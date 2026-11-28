@@ -3,6 +3,7 @@ import { createApi, DEFAULT_BASE_URL } from './api.mjs';
 import { supportsPasskeys, runPasskey } from './webauthn-client.mjs';
 import { messages, deviationRegistryErrorKeys, taskReconciliationErrorKeys, toolReconciliationErrorKeys } from './i18n.mjs';
 import { mountPlaces } from './places-ui.mjs';
+import { mountTaskLocationFields } from './task-locations-ui.mjs';
 import { mountRegistry } from './registry-ui.mjs';
 import { resolveSessionLanguage } from './language.mjs';
 import { hseAttachmentNeedsReview } from './domain.mjs';
@@ -10,7 +11,7 @@ import { hasOpenProgressSteps } from './domain.mjs';
 import { taskFormalAcceptance, taskVerificationOutcome } from './domain.mjs';
 import { INSPECTION_STATUSES, inspectionStatusLabelKey, filterHseAssets, sortHseAssets, hseAssetCounts, inspectionOutcomeLabelKey, inspectionModeLabelKey, inspectionItemResultLabelKey, inspectionTally, sortInspections, inspectionSuggestion, inspectionProgress, inspectionPayload } from './domain.mjs';
 import { DASHBOARD_WIDGETS, defaultDashboardLayout, validDashboardWidgets } from './dashboard-layout.mjs';
-import { openDb, enqueue, listOps, replayOps, removeOp, getMirror, setMirror, purgeScope, quarantineScope, overlayPending, scopeFor, registerSync, withSyncLock, confirmedCreation } from './offline.mjs';
+import { openDb, enqueue, listOps, replayOps, removeOp, getMirror, setMirror, purgeScope, quarantineScope, overlayPending, scopeFor, registerSync, withSyncLock, confirmedCreation, reviseTaskLocation, taskLocationNeedsReview } from './offline.mjs';
 
 const api = createApi({ baseUrl: new URL(document.querySelector('meta[name=siteassistant-api-base]')?.content || DEFAULT_BASE_URL, location.href).href, onUnauthorized: () => clearSession(true) });
 const freshApi = createApi({ baseUrl: api.baseUrl, fresh: true, onUnauthorized: () => clearSession(true) });
@@ -207,6 +208,9 @@ function toast(message) {
 }
 const errorKeys = {
   MOTIVATION_REQUIRED: 'diaryMotivationHint',
+  PLACE_ARCHIVED: 'taskLocationUnavailable', REFERENCE_NOT_FOUND: 'taskLocationUnavailable',
+  CROSS_SITE_REFERENCE: 'taskLocationUnavailable', TASK_LOCATION_ASSET_INACTIVE: 'taskLocationUnavailable',
+  TASK_LOCATION_CHANGED: 'taskLocationChanged', TASK_LOCATION_NOT_FOUND: 'taskLocationChanged',
   TASK_CLOSURE_EVIDENCE_REQUIRED: 'taskEvidenceRequired', TASK_ACCEPTANCE_EVIDENCE_REQUIRED: 'evidenceAcceptanceMissing',
   DEVIATION_OWNER_INVALID: 'evidenceOwnerError', DEVIATION_IDENTITY_UNRESOLVED: 'evidenceIdentityError',
   DEVIATION_EXPORT_META_INVALID: 'evidenceImportError', DEVIATION_EXPORT_INVALID: 'evidenceImportError',
@@ -434,12 +438,22 @@ async function writeOperation(op_type, payload, entity_id) {
   return op;
 }
 const syncBadge = entity => entity?.syncStatus ? `<span class="badge sync-${entity.syncStatus}">${t(entity.syncStatus === 'failed' ? 'syncFailed' : 'syncPending')}</span>` : '';
+function offlineOperationError(op) {
+  const key = op.error?.code === 'SYNC_UNCERTAIN' || op.status === 'uncertain' ? 'syncUncertain'
+    : op.error?.code === 'DUPLICATE_DIARY' ? 'duplicateDiary' : 'syncFailed';
+  const review = taskLocationNeedsReview(op) && op.payload.siteId === siteId && canEditTask() && !offline;
+  const id = `data-id="${esc(op.id)}"`;
+  const title = op.payload.title || op.payload.filename || op.payload.task?.title || op.payload.date || '';
+  return `<li>${esc(title)}: ${t(taskLocationNeedsReview(op) ? 'taskLocationUnavailable' : key)}
+    ${review ? button('taskLocationReview', 'task-location-draft', id) : ''}
+    ${op.status === 'failed' ? button('discardOperation', 'discard-op', id) : ''}</li>`;
+}
 function renderOffline() {
   const banner = $('#offline-banner');
   const failed = pendingOps.filter(op => op.status === 'failed' || op.status === 'uncertain');
   const state = offlineBannerState({ offline, storageError, swUnavailable, pending: pendingOps.length });
   banner.hidden = !state.visible;
-  banner.innerHTML = `${state.offline ? `<strong>${t('offlineNotice')}</strong> ` : ''}${state.storage ? `<strong>${t('offlineStorageUnavailable')}</strong> ` : ''}${state.serviceWorker ? `<strong>${t('offlineSwUnavailable')}</strong> ` : ''}${state.pending ? `<span>${state.pending} ${t('syncPending')}</span> ${button('syncNow', 'sync-now')}` : ''}${failed.length ? `<ul>${failed.map(op => `<li>${esc(op.payload.title || op.payload.filename || op.payload.task?.title || op.payload.date || '')}: ${t(op.error?.code === 'SYNC_UNCERTAIN' || op.status === 'uncertain' ? 'syncUncertain' : op.error?.code === 'DUPLICATE_DIARY' ? 'duplicateDiary' : 'syncFailed')} ${op.status === 'failed' ? button('discardOperation', 'discard-op', `data-id="${esc(op.id)}"`) : ''}</li>`).join('')}</ul>` : ''}`;
+  banner.innerHTML = `${state.offline ? `<strong>${t('offlineNotice')}</strong> ` : ''}${state.storage ? `<strong>${t('offlineStorageUnavailable')}</strong> ` : ''}${state.serviceWorker ? `<strong>${t('offlineSwUnavailable')}</strong> ` : ''}${state.pending ? `<span>${state.pending} ${t('syncPending')}</span> ${button('syncNow', 'sync-now')}` : ''}${failed.length ? `<ul>${failed.map(offlineOperationError).join('')}</ul>` : ''}`;
 }
 function rememberTask(task) {
   state.tasks = state.tasks.map(item => {
@@ -4248,9 +4262,14 @@ function wireTaskResponsibles(form) {
   };
 }
 async function showTaskForm() {
-  showModal(t('newTask'), `<form id="task-form"><div class="form-error" role="alert" tabindex="-1" hidden></div><div class="form-grid">${field('title', 'title', '', { full: true, required: true, max: 180 })}${field('area', 'area', '', { max: 100 })}${field('company', 'company', '', { max: 100 })}<div data-task-wbs>${field('wbs', 'wbsId', '', { options: `<option value="">${t('wbsUnassigned')}</option>` })}</div>${taskResponsibleFields()}${field('priority', 'priority', 'normal', { options: PRIORITIES.map(priority => `<option value="${esc(priority)}"${priority === 'normal' ? ' selected' : ''}>${esc(t(priority))}</option>`).join(''), required: true })}${field('kind', 'kind', 'ordinary', { options: TASK_KINDS.map(kind => `<option value="${esc(kind)}">${esc(t(taskKindLabelKey(kind)))}</option>`).join('') })}${field('due', 'due', today(), { type: 'date' })}</div>${canReconcileTasks() ? `<p class="note">${t('taskAssignmentAfterSave')}</p>` : ''}${formActions()}</form>`);
+  showModal(t('newTask'), `<form id="task-form"><div class="form-error" role="alert" tabindex="-1" hidden></div><div class="form-grid">${field('title', 'title', '', { full: true, required: true, max: 180 })}${field('area', 'area', '', { max: 100 })}${field('company', 'company', '', { max: 100 })}<div data-task-wbs>${field('wbs', 'wbsId', '', { options: `<option value="">${t('wbsUnassigned')}</option>` })}</div>${taskResponsibleFields()}${field('priority', 'priority', 'normal', { options: PRIORITIES.map(priority => `<option value="${esc(priority)}"${priority === 'normal' ? ' selected' : ''}>${esc(t(priority))}</option>`).join(''), required: true })}${field('kind', 'kind', 'ordinary', { options: TASK_KINDS.map(kind => `<option value="${esc(kind)}">${esc(t(taskKindLabelKey(kind)))}</option>`).join('') })}${field('due', 'due', today(), { type: 'date' })}</div>${canEditTask() && !offline ? '<div data-task-location-fields></div>' : ''}${canReconcileTasks() ? `<p class="note">${t('taskAssignmentAfterSave')}</p>` : ''}${formActions()}</form>`);
   const version = modalVersion, selectedSite = siteId;
   const form = $('#task-form');
+  const locationFields = form.querySelector('[data-task-location-fields]');
+  if (locationFields) {
+    mountTaskLocationFields(locationFields, { api: freshApi, site: currentSite(), areaInput: form.elements.area, t });
+    $('#modal').initialFormState = modalFormState();
+  }
   if (moduleVisible('wbs') && !offline) void taskWbsOptions(selectedSite).then(options => {
     if (version === modalVersion && selectedSite === siteId && form.isConnected) form.querySelector('[data-task-wbs]').innerHTML = field('wbs', 'wbsId', '', { options });
   }).catch(() => {});
@@ -4448,6 +4467,85 @@ function taskEvidence(task) {
     ${task.acceptance_date ? `<p>${dateLabel(task.acceptance_date)}${document ? ` · ${esc(document.filename)}` : ''}</p>` : ''}
     ${(task.acceptance_events || []).map(event => `<p class="event-meta">${esc(t('evidenceAcceptance'))} · ${personName(event.actor)} · ${timeLabel(event.at)}</p>`).join('')}${form}</section>`;
 }
+function taskLocationEntry(link) {
+  const names = link.recorded_path.map(node => node.name);
+  const label = link.place.name !== names.at(-1) || link.place.status === 'archived'
+    ? ` · ${esc(link.place.name)}${link.place.status === 'archived' ? ` · ${t('placeArchived')}` : ''}` : '';
+  const asset = link.asset;
+  return `<p>${esc(names.join(' › '))}${label}</p>
+    ${asset ? `<p>${esc(asset.tag)} · ${esc(asset.name)} · ${t(`assetStatus_${asset.status}`)}${asset.archived_at ? ` · ${t('placeArchived')}` : ''}</p>` : ''}
+    <p class="note">${esc(timeLabel(link.linked_at))}${link.ended_at ? ` – ${esc(timeLabel(link.ended_at))} · ${t(`taskLocation_${link.end_action}`)}` : ''}</p>`;
+}
+
+async function loadTaskLocations(root, task) {
+  const status = root.querySelector('[data-task-location-content]');
+  try {
+    const { area, current, history } = await freshApi.listTaskLocations(task.id);
+    if (!root.isConnected || !$('#modal').open || task.siteId !== siteId) return;
+    status.innerHTML = `${current ? taskLocationEntry(current) : `<p>${t('placeNoSelection')}</p>`}
+      ${canEditTask() && !offline ? `<button type="button" data-location-edit>${t('taskLocationEdit')}</button>` : ''}
+      ${history.length ? `<details><summary>${t('taskLocationHistory')}</summary><ol>${history.map(link =>
+        `<li>${taskLocationEntry(link)}</li>`).join('')}</ol></details>` : ''}`;
+    status.querySelector('[data-location-edit]')?.addEventListener('click', () => showTaskLocationForm({ task, current, area }));
+  } catch (error) {
+    if (!root.isConnected || !$('#modal').open || task.siteId !== siteId) return;
+    status.innerHTML = `<p role="alert">${esc(errorMessage(error))}</p><button type="button">${t('retry')}</button>`;
+    status.querySelector('button').addEventListener('click', () => {
+      status.innerHTML = `<p role="status">${t('loading')}</p>`;
+      void loadTaskLocations(root, task);
+    });
+  }
+}
+
+function showTaskLocationForm({ task, current, area, draft }) {
+  const selectedSite = siteId, user = session?.user.id, scope = offlineScope;
+  if (!canEditTask() || offline || (draft?.payload.siteId ?? task?.siteId) !== selectedSite) return;
+  showModal(t(draft ? 'taskLocationReview' : 'taskLocationEdit'), `<form id="task-location-form">
+    <div class="form-error" role="alert" tabindex="-1" hidden></div><div data-task-location-fields></div>
+    ${current ? `<button type="button" data-location-remove>${t('taskLocationRemove')}</button>` : ''}
+    ${formActions()}</form>`);
+  const version = modalVersion, form = $('#task-location-form');
+  mountTaskLocationFields(form.querySelector('[data-task-location-fields]'), {
+    api: freshApi, site: currentSite(), current, area, allowEmpty: Boolean(draft), t,
+  });
+  $('#modal').initialFormState = modalFormState();
+  const actions = form.querySelectorAll('button[type=submit], [data-location-remove]');
+  let pending = false, lastBody, key;
+  async function save(remove) {
+    if (pending) return;
+    pending = true;
+    for (const button of actions) button.disabled = true;
+    try {
+      if (siteId !== selectedSite || session?.user.id !== user || !canEditTask() || offline) throw new Error('forbidden');
+      const placeId = form.elements.placeId.value, assetId = form.elements.assetId.value || null;
+      if (!remove && !placeId && (!draft || assetId)) throw new Error('taskLocationPlaceRequired');
+      if (draft) {
+        await reviseTaskLocation(scope, draft.id, { placeId, assetId });
+        await refreshPending();
+        if (navigator.onLine) await syncQueue();
+        if (pendingOps.some(op => op.status !== 'failed')) await registerSync(swRegistration);
+      } else if (remove) {
+        await api.removeTaskLocation(task.id, current.id);
+      } else {
+        const input = { placeId, assetId, expectedLinkId: current?.id ?? null };
+        const body = JSON.stringify(input);
+        if (body !== lastBody) { lastBody = body; key = crypto.randomUUID(); }
+        await api.setTaskLocation(task.id, input, key);
+      }
+      if (version !== modalVersion || selectedSite !== siteId || user !== session?.user.id) return;
+      if (draft) { closeModal(); render(); }
+      else await showDetail(task.id);
+    } catch (error) {
+      if (version === modalVersion && $('#modal').open) formError(form, error);
+    } finally {
+      pending = false;
+      for (const button of actions) button.disabled = false;
+    }
+  }
+  form.addEventListener('submit', event => { event.preventDefault(); void save(false); });
+  form.querySelector('[data-location-remove]')?.addEventListener('click', () => { void save(true); });
+}
+
 async function showDetail(taskId, { history = false } = {}) {
   const modalStyle = { notebook: true };
   showModal(t('details'), `<p role="status">${t('loading')}</p>`, modalStyle);
@@ -4473,6 +4571,7 @@ async function showDetail(taskId, { history = false } = {}) {
     const actions = reviewDenied ? [] : taskTransitions(task);
     showModal(task.title, `<p class="notebook-card-meta">${notebookState(task.status)}${notebookPriority(task.priority)}${notebookSync(task)}</p>
       <dl class="detail-grid"><div><dt>${t('wbs')}</dt><dd>${esc(taskWbsText(task))}${canEditTask() && moduleVisible('wbs') && !offline && !task.localOnly ? button('wbsAssociate', 'task-wbs', `data-id="${esc(task.id)}"`, 'small') : ''}</dd></div>${['area', 'company', 'assignee', 'reviewer', 'due', 'priority'].map(key => `<div><dt>${t(key)}</dt><dd>${['assignee', 'reviewer'].includes(key) ? personName(task[key]) : key === 'due' ? dateLabel(task[key]) : key === 'priority' ? esc(t(task[key])) : esc(task[key] || '—')}</dd></div>`).join('')}</dl>
+      ${!offline && !task.localOnly ? `<section class="timeline" data-task-locations><h3>${t('taskLocationTitle')}</h3><div data-task-location-content><p role="status">${t('loading')}</p></div></section>` : ''}
       ${taskAssignmentsSection(task)}
       ${actions.length ? `<div class="detail-actions">${actions.map(to => taskActionButton(task.id, to, taskTransitionLabel(task, to), {
         primary: to === 'closed', resume: task.status === 'blocked',
@@ -4482,6 +4581,8 @@ async function showDetail(taskId, { history = false } = {}) {
       <section class="timeline"><h3 id="task-history" tabindex="-1">${t('history')}</h3>${[...(task.events || [])].reverse().map(event => `<div class="event"><strong>${event.from_status ? `${notebookState(event.from_status)} → ` : ''}${notebookState(event.to_status)}${event.waiver ? ` · ${t('evidenceWaiver')}` : ''}</strong><div class="event-meta num">${personName(event.actor)} · ${timeLabel(event.at)}</div>${event.note ? `<p>${t('note')}: ${esc(event.note)}</p>` : ''}${event.reason ? `<p>${t('reason')}: ${esc(event.reason)}</p>` : ''}${event.evidence_attachment_id &&
       state.attachments.some(file => file.id === event.evidence_attachment_id)
       ? button('openAttachment', 'open-attachment', `data-id="${esc(event.evidence_attachment_id)}"`) : ''}</div>`).join('')}</section>${attachmentSection('task', task.id)}`, modalStyle);
+    const locations = $('[data-task-locations]');
+    if (locations) void loadTaskLocations(locations, task);
     if (history) $('#task-history').focus();
   } catch (error) {
     if (version === modalVersion && $('#modal').open) showModal(t('details'), `<p role="alert">${esc(errorMessage(error))}</p>${button('retry', 'detail', `data-id="${esc(taskId)}"`)}`, modalStyle);
@@ -4755,6 +4856,10 @@ document.addEventListener('click', event => {
     'today-clear-filter': () => { if (view === 'tasks') filters = { search: '', status: '', person: '', priority: '', kind: '' }; else if (coreFilters[view]) delete coreFilters[view].id; render(); },
     'sync-now': () => { offline = !navigator.onLine; void syncQueue(); },
     'discard-op': async () => { await accountLock(async () => { await removeOp(id); }); await refreshPending(); render(); },
+    'task-location-draft': () => {
+      const draft = pendingOps.find(op => op.id === id && taskLocationNeedsReview(op));
+      if (draft) showTaskLocationForm({ draft, area: draft.payload.area });
+    },
     'new-attachment': () => showAttachmentForm(target.dataset.entityType, id),
     'open-attachment': () => openAttachment(id),
     'core-reload': () => { coreCache.delete(siteId); wbsCache.delete(siteId); render(); },

@@ -1347,6 +1347,34 @@
     "definition": "FOREIGN KEY (task_id) REFERENCES tasks(id)",
     "validated": true
   },
+  "constraint task_locations.task_locations_asset_fk": {
+    "definition": "FOREIGN KEY (site_id, asset_id) REFERENCES assets(site_id, id)",
+    "validated": true
+  },
+  "constraint task_locations.task_locations_end_check": {
+    "definition": "CHECK ((((ended_at IS NULL) AND (ended_by IS NULL) AND (end_action IS NULL)) OR ((ended_at IS NOT NULL) AND (ended_at >= linked_at) AND (ended_by IS NOT NULL) AND (end_action IS NOT NULL) AND (end_action = ANY (ARRAY['removed'::text, 'replaced'::text])))))",
+    "validated": true
+  },
+  "constraint task_locations.task_locations_pkey": {
+    "definition": "PRIMARY KEY (id)",
+    "validated": true
+  },
+  "constraint task_locations.task_locations_place_fk": {
+    "definition": "FOREIGN KEY (site_id, place_id) REFERENCES places(site_id, id)",
+    "validated": true
+  },
+  "constraint task_locations.task_locations_task_fk": {
+    "definition": "FOREIGN KEY (site_id, task_id) REFERENCES tasks(site_id, id)",
+    "validated": true
+  },
+  "constraint task_locations.task_locations_task_version_key": {
+    "definition": "UNIQUE (site_id, task_id, version)",
+    "validated": true
+  },
+  "constraint task_locations.task_locations_version_check": {
+    "definition": "CHECK ((version > 0))",
+    "validated": true
+  },
   "constraint tasks.tasks_acceptance_document_id_fkey": {
     "definition": "FOREIGN KEY (acceptance_document_id) REFERENCES attachments(id)",
     "validated": true
@@ -2314,6 +2342,26 @@
   },
   "index task_events_pkey": {
     "definition": "CREATE UNIQUE INDEX task_events_pkey ON task_events USING btree (id)",
+    "valid": true
+  },
+  "index task_locations_asset": {
+    "definition": "CREATE INDEX task_locations_asset ON task_locations USING btree (site_id, asset_id)",
+    "valid": true
+  },
+  "index task_locations_current": {
+    "definition": "CREATE UNIQUE INDEX task_locations_current ON task_locations USING btree (site_id, task_id) WHERE (ended_at IS NULL)",
+    "valid": true
+  },
+  "index task_locations_pkey": {
+    "definition": "CREATE UNIQUE INDEX task_locations_pkey ON task_locations USING btree (id)",
+    "valid": true
+  },
+  "index task_locations_place": {
+    "definition": "CREATE INDEX task_locations_place ON task_locations USING btree (site_id, place_id)",
+    "valid": true
+  },
+  "index task_locations_task_version_key": {
+    "definition": "CREATE UNIQUE INDEX task_locations_task_version_key ON task_locations USING btree (site_id, task_id, version)",
     "valid": true
   },
   "index tasks_pkey": {
@@ -8269,6 +8317,107 @@
       {
         "name": "evidence_attachment_id",
         "type": "uuid",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      }
+    ]
+  },
+  "table task_locations": {
+    "definition": null,
+    "columns": [
+      {
+        "name": "id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "site_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "task_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "version",
+        "type": "integer",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "place_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "asset_id",
+        "type": "uuid",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "recorded_path",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "linked_at",
+        "type": "timestamp with time zone",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "linked_by",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "ended_at",
+        "type": "timestamp with time zone",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "ended_by",
+        "type": "uuid",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "end_action",
+        "type": "text",
         "required": false,
         "default_value": null,
         "identity": "",

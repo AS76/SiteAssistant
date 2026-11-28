@@ -113,6 +113,22 @@ All roles with access to the site can read the collection, `GET /api/places/{id}
 
 `POST /api/tasks` accepts the names `executor` and `verifier` together with the identifiers `executor_id` and `verifier_id`: the names stay on the task as a readable reference, the identifiers link it to accounts and are the ones that count for permissions. With identifiers, review and reopening belong to the designated reviewer or an owner; without identifiers — a task assigned by free name — only owners can do it. Executor and reviewer must remain two different people by identifier too, otherwise the answer is `400 SEPARATE_PEOPLE_REQUIRED`. `GET /api/sites/{id}/assignable` is the list the creation form uses: active members only, without emails, for owners, editors and verifiers; `/members` stays reserved to owners and keeps the emails.
 
+### Task locations
+
+| Method | Path | Response |
+| :-- | :-- | :-- |
+| GET | `/api/tasks/{id}/location` | `200` with `{ area, current, history }`. `current` is the primary link or `null`. `history` contains ended links, newest first. |
+| PUT | `/api/tasks/{id}/location` | `200` with the saved link. Send `{ placeId, assetId?, expectedLinkId? }`. |
+| DELETE | `/api/tasks/{id}/location?linkId={linkId}` | `204` after ending the specified link. Returns `204` if that link has already ended. |
+
+The API uses the UUID of the place and of the optional asset, both within the task’s site. New links require an active place and an available planned or installed asset if one is selected. The user can explicitly choose a place that differs from the asset’s position. Each link has its own UUID, version, author, timestamps and `recorded_path` as an array of `{ id, kind, name }` nodes. History includes the `removed` or `replaced` end action and resolves references with their current names and statuses, including archived references and closed tasks.
+
+A PUT of the same pair returns the existing link. To guard against concurrent changes, use `expectedLinkId` with the current link UUID or `null` for an empty slot. A stale precondition returns `409 TASK_LOCATION_CHANGED`. DELETE targets the specified UUID even after a replacement. PUT and DELETE accept `Idempotency-Key`. Replaying the same request and key returns the original response. Reusing the key for a different request returns `409 IDEMPOTENCY_KEY_REUSED`.
+
+`POST /api/tasks` accepts optional `placeId` and `assetId` fields and returns `location` when it creates a link. The task and link are created in one transaction. The `area` text and WBS reference remain independent. Clients that send only `area` continue to use the same contract. A new attempt with an archived place or unavailable asset returns `409 PLACE_ARCHIVED` or `409 TASK_LOCATION_ASSET_INACTIVE`, respectively. A visible reference from another site returns `422 CROSS_SITE_REFERENCE`. A missing or inaccessible reference returns `404 REFERENCE_NOT_FOUND`.
+
+Listing requires site membership and access to the Tasks module. Owners and editors with module access can change links, as can `demo_user` in sandbox sites. The selector uses `GET /api/places` with `status=active` and the `q` search filter. The queue preserves `area`, WBS and the draft contents when references need correction before replay.
+
 ## Diary
 
 | Method | Path | Access | Notes |

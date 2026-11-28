@@ -38,13 +38,13 @@ export function filterPlaceOptions(options, query, area = '') {
 // places can supply a preloaded list for the same site. accept restricts eligible choices.
 export function mountPlaceSelector(root, {
   api, siteId, siteName, value = null, area = '', onSelect, allowEmpty = false,
-  places, accept, label, emptyLabel, t = key => messages.it[key],
+  places, accept, label, emptyLabel, initialLabel = '', searchOnServer = false, t = key => messages.it[key],
 }) {
   const id = `place-selector-${++nextSelectorId}`;
   const site = { id: siteId, name: siteName || t('site') };
   root.classList.add('place-selector');
   root.innerHTML = `<label class="field" for="${id}"><span></span>
-      <input id="${id}" type="text" role="combobox" autocomplete="off"
+      <input id="${id}" type="text" role="combobox" autocomplete="off"${searchOnServer ? ' maxlength="200"' : ''}
         aria-autocomplete="list" aria-expanded="false" aria-controls="${id}-list"
         aria-describedby="${id}-legacy ${id}-status">
     </label>
@@ -63,6 +63,7 @@ export function mountPlaceSelector(root, {
   retry.textContent = t('retry');
 
   let selected = value, selectedLabel = '', options, visible = [], active = -1, searching = false;
+  let tree, searchVersion = 0, searchTimer;
 
   function updateLegacy() {
     legacy.hidden = Boolean(selected) || !area;
@@ -71,6 +72,8 @@ export function mountPlaceSelector(root, {
   }
 
   function close() {
+    searchVersion++;
+    clearTimeout(searchTimer);
     list.hidden = true;
     input.setAttribute('aria-expanded', 'false');
     input.removeAttribute('aria-activedescendant');
@@ -93,10 +96,8 @@ export function mountPlaceSelector(root, {
     if (scroll) item.scrollIntoView({ block: 'nearest' });
   }
 
-  function show(query) {
-    if (!options) return;
-    searching = true;
-    visible = filterPlaceOptions(options, query, selected ? '' : area);
+  function renderOptions(matches, query) {
+    visible = matches;
     list.replaceChildren(...visible.map((option, index) => {
       const item = root.ownerDocument.createElement('li');
       item.id = `${id}-option-${index}`;
@@ -113,15 +114,42 @@ export function mountPlaceSelector(root, {
     status.textContent = visible.length || legacyMatches ? '' : t('placeNoMatches');
   }
 
-  function select(index) {
-    const option = visible[index];
-    if (!option) return;
+  function show(query) {
+    if (!options) return;
+    searching = true;
+    const version = ++searchVersion, q = query.trim();
+    clearTimeout(searchTimer);
+    if (!searchOnServer || !q) {
+      renderOptions(filterPlaceOptions(options, query, selected ? '' : area), query);
+      return;
+    }
+    renderOptions([], query);
+    status.textContent = t('loading');
+    searchTimer = setTimeout(async () => {
+      try {
+        const rows = await api.listPlaces(siteId, { q, status: 'active' });
+        if (version !== searchVersion || !root.isConnected) return;
+        const ids = new Set(rows.map(place => place.id));
+        const context = new Map([...tree, ...rows.map(place => [place.id, place])]);
+        const matches = buildPlaceOptions([...context.values()], site, accept).filter(option => ids.has(option.id));
+        renderOptions(matches, query);
+      } catch {
+        if (version === searchVersion && root.isConnected) status.textContent = t('placeLoadError');
+      }
+    }, 150);
+  }
+
+  function choose(option) {
     selected = option.id;
     selectedLabel = selected ? option.label : emptyLabel || '';
     close();
     updateLegacy();
     input.focus();
     onSelect(selected, option.place);
+  }
+
+  function select(index) {
+    if (visible[index]) choose(visible[index]);
   }
 
   input.addEventListener('input', () => show(input.value));
@@ -163,13 +191,13 @@ export function mountPlaceSelector(root, {
     retry.hidden = true;
     status.textContent = t('loading');
     try {
-      const rows = places ?? await api.listPlaces(siteId, { includeArchived: true });
-      const byId = new Map(rows.filter(place => place.site_id === siteId).map(place => [place.id, place]));
-      const current = byId.get(selected);
+      const rows = places ?? await api.listPlaces(siteId, searchOnServer ? { status: 'active' } : { includeArchived: true });
+      tree = new Map(rows.filter(place => place.site_id === siteId).map(place => [place.id, place]));
+      const current = tree.get(selected);
       options = buildPlaceOptions(rows, site, accept);
-      selectedLabel = options.find(option => option.id === selected)?.label ?? '';
-      if (current && !selectedLabel) {
-        selectedLabel = placeBreadcrumb(byId, selected, site).map(node => node.name).join(' › ');
+      selectedLabel = options.find(option => option.id === selected)?.label ?? initialLabel;
+      if (current && !options.some(option => option.id === selected)) {
+        selectedLabel = placeBreadcrumb(tree, selected, site).map(node => node.name).join(' › ');
         if (current.archived_at) selectedLabel += ` · ${t('placeArchived')}`;
       }
       if (allowEmpty) {
@@ -189,4 +217,12 @@ export function mountPlaceSelector(root, {
   retry.addEventListener('click', load);
   updateLegacy();
   void load();
+  return {
+    selectPlace(id) {
+      const match = options?.find(option => option.id === id);
+      if (match) choose(match);
+      return Boolean(match);
+    },
+    setLegacyArea(value) { area = value; updateLegacy(); },
+  };
 }

@@ -113,6 +113,22 @@ Tutti i ruoli con accesso al cantiere possono leggere l'elenco, `GET /api/places
 
 `POST /api/tasks` accetta i nomi `executor` e `verifier` insieme agli identificativi `executor_id` e `verifier_id`: i nomi restano sull'attività come riferimento leggibile, gli identificativi la collegano agli account e sono quelli che contano per i permessi. Con gli identificativi, la verifica e la riapertura spettano al verificatore designato o a un owner; senza identificativi — un'attività assegnata con un nome libero — servono solo gli owner. Esecutore e verificatore devono restare due persone diverse anche per identificativo, altrimenti la risposta è `400 SEPARATE_PEOPLE_REQUIRED`. `GET /api/sites/{id}/assignable` è l'elenco che usa il modulo di creazione: solo membri attivi, senza email, per owner, editor e verificatori; `/members` resta riservato agli owner e continua a includere le email.
 
+### Ubicazione delle attività
+
+| Metodo | Percorso | Risposta |
+| :-- | :-- | :-- |
+| GET | `/api/tasks/{id}/location` | `200` con `{ area, current, history }`. `current` è il collegamento principale o `null`. `history` elenca i collegamenti conclusi dal più recente. |
+| PUT | `/api/tasks/{id}/location` | `200` con il collegamento salvato. Invia `{ placeId, assetId?, expectedLinkId? }`. |
+| DELETE | `/api/tasks/{id}/location?linkId={linkId}` | `204` dopo aver concluso quel collegamento. Restituisce `204` anche se lo stesso collegamento era già concluso. |
+
+Il contratto usa gli UUID del luogo e dell’asset facoltativo dello stesso cantiere. Il luogo dev’essere attivo e l’asset deve essere pianificato o installato e disponibile. È possibile scegliere esplicitamente un luogo diverso dalla posizione dell’asset. Il collegamento conserva `recorded_path` come array di nodi `{ id, kind, name }`, il suo UUID, la versione, l’autore e le date. Lo storico include la chiusura `removed` o `replaced` e i riferimenti risolti con nome e stato correnti, inclusi gli elementi archiviati e le attività chiuse.
+
+Il PUT con la stessa coppia restituisce il collegamento esistente. Per evitare di sovrascrivere una modifica concorrente, specifica `expectedLinkId` con l’UUID del collegamento corrente oppure `null` quando il campo è libero. Un valore superato dà `409 TASK_LOCATION_CHANGED`. DELETE agisce sull’UUID richiesto anche dopo una sostituzione. PUT e DELETE accettano `Idempotency-Key`. Un replay con la stessa chiave e richiesta restituisce la risposta originale. L’uso della chiave per una richiesta diversa restituisce `409 IDEMPOTENCY_KEY_REUSED`.
+
+`POST /api/tasks` accetta i campi opzionali `placeId` e `assetId` e, quando li usa, restituisce `location`. La creazione dell’attività e del collegamento avviene in un’unica transazione. Il testo `area` e il riferimento WBS restano indipendenti. I client che inviano solo `area` continuano a usare lo stesso contratto. Un nuovo tentativo con un luogo archiviato o un asset indisponibile restituisce rispettivamente `409 PLACE_ARCHIVED` o `409 TASK_LOCATION_ASSET_INACTIVE`. Un riferimento di un altro cantiere visibile dà `422 CROSS_SITE_REFERENCE`. Un riferimento assente o inaccessibile dà `404 REFERENCE_NOT_FOUND`.
+
+La lettura richiede l’appartenenza al cantiere e l’accesso al modulo Attività. Le scritture del collegamento sono consentite a owner ed editor con accesso al modulo e al `demo_user` nei siti sandbox. Il selettore usa `GET /api/places` con `status=active` e il filtro `q` per la ricerca. La coda conserva `area`, WBS e il contenuto della bozza quando deve correggere i riferimenti prima del replay.
+
 ## Diario
 
 | Metodo | Percorso | Accesso | Note |

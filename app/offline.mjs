@@ -6,6 +6,9 @@ export const scopeFor = (baseUrl, userId, demoSandbox = false) =>
 const types = ['create_task', 'transition_task', 'create_diary', 'create_attachment'];
 const collection = type => ({ create_task: 'tasks', transition_task: 'tasks', create_diary: 'diary', create_attachment: 'attachments' })[type];
 const failed = code => Object.assign(new Error(code), { code, status: 409 });
+const taskLocationConflicts = new Set(['PLACE_ARCHIVED', 'REFERENCE_NOT_FOUND', 'CROSS_SITE_REFERENCE', 'TASK_LOCATION_ASSET_INACTIVE']);
+export const taskLocationNeedsReview = op => op?.op_type === 'create_task' && op.status === 'failed' &&
+  op.payload.placeId && taskLocationConflicts.has(op.error?.code);
 
 export function createOfflineStore({ indexedDB = globalThis.indexedDB, name = DB_NAME, locks = globalThis.navigator?.locks } = {}) {
   let opening;
@@ -67,6 +70,26 @@ export function createOfflineStore({ indexedDB = globalThis.indexedDB, name = DB
   function withSyncLock(run) {
     if (!locks) return Promise.reject(new Error('offlineLockUnavailable'));
     return locks.request(`${name}:sync`, run);
+  }
+  async function reviseTaskLocation(scope, id, { placeId, assetId }) {
+    const key = crypto.randomUUID();
+    const updated = await withSyncLock(() => transaction(['pending_ops', 'mirror'], 'readwrite', (tx, done) => {
+      const active = tx.objectStore('mirror').get('active');
+      active.onsuccess = () => {
+        if (!scope || active.result?.value?.scope !== scope) return;
+        const queue = tx.objectStore('pending_ops'), request = queue.get(id);
+        request.onsuccess = () => {
+          const op = request.result;
+          if (op?.scope !== scope || !taskLocationNeedsReview(op)) return;
+          const { placeId: _place, assetId: _asset, ...payload } = op.payload;
+          if (placeId) payload.placeId = placeId;
+          if (assetId) payload.assetId = assetId;
+          queue.put({ ...op, payload, status: 'pending', idempotency_key: key, error: null });
+          done(true);
+        };
+      };
+    }));
+    if (!updated) throw new Error('taskLocationDraftChanged');
   }
   async function enqueue(input, { requireActive = false } = {}) {
     if (!types.includes(input.op_type) || !input.scope) throw new Error('invalidData');
@@ -218,7 +241,7 @@ export function createOfflineStore({ indexedDB = globalThis.indexedDB, name = DB
       return summary;
     });
   }
-  return { openDb, enqueue, listOps, removeOp, replayOps, getMirror, setMirror, purgeScope, quarantineScope, withSyncLock, confirmedCreation };
+  return { openDb, enqueue, listOps, removeOp, replayOps, getMirror, setMirror, purgeScope, quarantineScope, withSyncLock, confirmedCreation, reviseTaskLocation };
 }
 
 // Overlay only queued local creations. A proposed transition never replaces the authoritative status.
@@ -240,7 +263,7 @@ export function overlayPending(state, ops) {
 }
 
 const defaultStore = createOfflineStore();
-export const { openDb, enqueue, listOps, removeOp, replayOps, getMirror, setMirror, purgeScope, quarantineScope, withSyncLock, confirmedCreation } = defaultStore;
+export const { openDb, enqueue, listOps, removeOp, replayOps, getMirror, setMirror, purgeScope, quarantineScope, withSyncLock, confirmedCreation, reviseTaskLocation } = defaultStore;
 export async function registerSync(registration) {
   try { await registration?.sync?.register(SYNC_TAG); } catch { /* The page's online/visibility/retry hooks remain available. */ }
 }
