@@ -22,6 +22,7 @@ export function assetActions(role, asset) {
   if (!['owner', 'editor', 'demo_user'].includes(role) || !asset || asset.archived_at) return [];
   if (asset.status === 'planned') return ['install', 'decommission'];
   if (asset.status === 'installed') return ['move', 'replace', 'decommission'];
+  if (asset.status === 'replaced' && asset.successor && !asset.successor.tagTransferProposal) return ['proposeTagTransfer'];
   return [];
 }
 
@@ -136,6 +137,13 @@ export function mountAssets(root, { api, site, role, canWrite = true, userId, la
     }
   }
 
+  function replacementFact(key, link) {
+    if (!link) return '';
+    return fact(key, `<button type="button" data-asset-open="${esc(link.id)}">${esc(link.tag)} · ${esc(link.name)}</button>
+      <div>${time(link.effectiveAt)} · ${esc(link.reason)}</div>
+      ${link.tagTransferProposal ? `<div>${label('assetTagTransferPending')} · ${esc(link.tagTransferProposal.tag)}</div>` : ''}`);
+  }
+
   async function showDetail(id, focus = true) {
     const version = ++detailVersion;
     selectedId = id;
@@ -157,6 +165,8 @@ export function mountAssets(root, { api, site, role, canWrite = true, userId, la
           ${fact('assetModel', value(asset.model))}
           ${fact('assetInstalledOn', date(asset.installed_on))}
           ${asset.archived_at ? fact('placeArchived', time(asset.archived_at)) : ''}
+          ${replacementFact('assetPredecessor', asset.predecessor)}
+          ${replacementFact('assetSuccessor', asset.successor)}
         </dl>
         <h3>${label('assetWarranty')}</h3>
         <dl class="places-facts">
@@ -197,18 +207,23 @@ export function mountAssets(root, { api, site, role, canWrite = true, userId, la
     if (!actions(asset).includes(action)) return;
     const record = asset;
     const needsPlace = action === 'install' || action === 'move';
+    const needsSuccessor = action === 'replace';
+    const needsTime = needsPlace || needsSuccessor;
     const needsReason = action === 'replace' || action === 'decommission';
+    const proposingTag = action === 'proposeTagTransfer';
     const now = new Date().toISOString().slice(0, 23);
     let destination = action === 'install' ? record.currentPosition?.place_id ?? null : null;
-    const installationKeys = new Map();
+    const requestKeys = new Map();
     let refresh = false;
     dialog.innerHTML = `<header class="modal-header"><h2 id="asset-dialog-title">${actionLabel(action)} · ${esc(record.tag)}</h2></header>
       <form class="modal-body">
         <p class="assets-dialog-error" role="alert"></p>
         <fieldset>
-          ${needsPlace ? `<div data-asset-destination></div>
-            ${field('assetEffectiveTime', `<input type="datetime-local" name="when" value="${now}" max="${now}" step="0.001" required>`)}` : ''}
-          ${field(needsReason ? 'assetReasonRequired' : 'reason',
+          ${needsPlace ? '<div data-asset-destination></div>' : ''}
+          ${needsSuccessor ? field('assetSuccessor', `<select name="successorId" required>
+            <option value="">${label('loading')}</option></select>`) : ''}
+          ${needsTime ? field('assetEffectiveTime', `<input type="datetime-local" name="when" value="${now}" max="${now}" step="0.001" required>`) : ''}
+          ${proposingTag ? `<p>${label('assetTagTransferConfirmation')}</p>` : field(needsReason ? 'assetReasonRequired' : 'reason',
             `<textarea name="reason" maxlength="2000"${needsReason ? ' required' : ''}></textarea>`)}
           <div class="form-actions">
             <button type="button" data-asset-cancel autofocus>${label('cancel')}</button>
@@ -233,6 +248,18 @@ export function mountAssets(root, { api, site, role, canWrite = true, userId, la
       api, siteId: site.id, siteName: site.name, value: destination, label: t('assetPlaceRequired'), t,
       onSelect: id => { destination = id; },
     });
+    if (needsSuccessor) {
+      const select = form.elements.successorId;
+      void api.listAssets(site.id).then(catalog => {
+        const candidates = sortAssets(catalog.filter(row => row.id !== record.id && !row.archived_at &&
+          ['planned', 'installed'].includes(row.status)), language);
+        select.innerHTML = `<option value="">${label(candidates.length ? 'assetChooseSuccessor' : 'assetNoSuccessors')}</option>
+          ${candidates.map(row => `<option value="${esc(row.id)}">${esc(row.tag)} · ${esc(row.name)}</option>`).join('')}`;
+      }).catch(error => {
+        select.innerHTML = `<option value="">${label('assetChooseSuccessor')}</option>`;
+        alert.textContent = errorText(error);
+      });
+    }
     dialog.showModal();
     cancel.focus();
 
@@ -257,18 +284,20 @@ export function mountAssets(root, { api, site, role, canWrite = true, userId, la
       form.setAttribute('aria-busy', 'true');
       refresh = true;
       try {
-        if (action === 'install') {
-          const input = { placeId: destination, effectiveAt: new Date(`${data.get('when')}Z`).toISOString(), reason: reason || null };
+        if (action === 'install' || needsSuccessor) {
+          const reference = needsSuccessor ? { successorId: data.get('successorId') } : { placeId: destination };
+          const input = { ...reference, effectiveAt: new Date(`${data.get('when')}Z`).toISOString(), reason: reason || null };
           const signature = JSON.stringify(input);
-          if (!installationKeys.has(signature)) installationKeys.set(signature, crypto.randomUUID());
-          await api.installAsset(record.id, input, installationKeys.get(signature));
+          if (!requestKeys.has(signature)) requestKeys.set(signature, crypto.randomUUID());
+          const key = requestKeys.get(signature);
+          if (needsSuccessor) await api.replaceAsset(record.id, input, key);
+          else await api.installAsset(record.id, input, key);
         } else if (action === 'move') {
           await api.moveAsset(record.id, {
             placeId: destination, validFrom: new Date(`${data.get('when')}Z`).toISOString(), reason: reason || null,
           });
-        } else {
-          await api.updateAsset(record.id, { status: action === 'replace' ? 'replaced' : 'decommissioned', reason });
-        }
+        } else if (proposingTag) await api.proposeAssetTagTransfer(record.id);
+        else await api.updateAsset(record.id, { status: 'decommissioned', reason });
         if (!active()) return;
         feedback.textContent = t(`assetSuccess_${action}`);
         dialog.close();

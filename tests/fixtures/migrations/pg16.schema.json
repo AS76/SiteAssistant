@@ -19,6 +19,30 @@
     "definition": "FOREIGN KEY (site_id, place_id) REFERENCES places(site_id, id)",
     "validated": true
   },
+  "constraint asset_replacements.asset_replacements_distinct_check": {
+    "definition": "CHECK ((predecessor_id <> successor_id))",
+    "validated": true
+  },
+  "constraint asset_replacements.asset_replacements_pkey": {
+    "definition": "PRIMARY KEY (site_id, predecessor_id)",
+    "validated": true
+  },
+  "constraint asset_replacements.asset_replacements_predecessor_fk": {
+    "definition": "FOREIGN KEY (site_id, predecessor_id) REFERENCES assets(site_id, id)",
+    "validated": true
+  },
+  "constraint asset_replacements.asset_replacements_proposal_check": {
+    "definition": "CHECK (((proposed_tag IS NULL) = (proposed_at IS NULL)))",
+    "validated": true
+  },
+  "constraint asset_replacements.asset_replacements_successor_fk": {
+    "definition": "FOREIGN KEY (site_id, successor_id) REFERENCES assets(site_id, id)",
+    "validated": true
+  },
+  "constraint asset_replacements.asset_replacements_successor_key": {
+    "definition": "UNIQUE (site_id, successor_id)",
+    "validated": true
+  },
   "constraint assets.assets_check": {
     "definition": "CHECK ((warranty_end >= warranty_start))",
     "validated": true
@@ -1628,6 +1652,14 @@
     "definition": "CREATE UNIQUE INDEX asset_positions_pkey ON asset_positions USING btree (asset_id, valid_from)",
     "valid": true
   },
+  "index asset_replacements_pkey": {
+    "definition": "CREATE UNIQUE INDEX asset_replacements_pkey ON asset_replacements USING btree (site_id, predecessor_id)",
+    "valid": true
+  },
+  "index asset_replacements_successor_key": {
+    "definition": "CREATE UNIQUE INDEX asset_replacements_successor_key ON asset_replacements USING btree (site_id, successor_id)",
+    "valid": true
+  },
   "index assets_pkey": {
     "definition": "CREATE UNIQUE INDEX assets_pkey ON assets USING btree (id)",
     "valid": true
@@ -2539,6 +2571,67 @@
         "name": "recorded_path",
         "type": "text",
         "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      }
+    ]
+  },
+  "table asset_replacements": {
+    "definition": null,
+    "columns": [
+      {
+        "name": "site_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "predecessor_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "successor_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "effective_at",
+        "type": "timestamp with time zone",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "reason",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "proposed_tag",
+        "type": "text",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "proposed_at",
+        "type": "timestamp with time zone",
+        "required": false,
         "default_value": null,
         "identity": "",
         "generated": ""

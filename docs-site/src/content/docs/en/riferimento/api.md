@@ -116,6 +116,16 @@ Site owners and editors with `assets_write` permission can modify assets. An own
 
 `POST /api/assets/{id}/archive` archives the asset and closes any open position interval in the register. The asset retains its operational status and tag. Decommissioning is a separate event. `GET /api/assets?siteId={siteId}&includeArchived=1` includes archived assets. `GET /api/assets/{id}` exposes `archived_at` and `statusHistory`, with `from`, `to`, `recordedAt` and `effectiveAt` (`null` when the effective instant was unavailable). `GET /api/assets/{id}/positions` also returns closed intervals and recorded paths. The collection's `asOf` filter applies to positions.
 
+### Replacement with a successor
+
+`POST /api/assets/{id}/replace` requires a UUID `Idempotency-Key` and a body of `{ successorId, effectiveAt, reason }`. The outgoing asset must be installed and in the register. Select another existing asset at the same site as the successor. It must be planned or installed, available and without a predecessor. `effectiveAt` uses the UTC format `YYYY-MM-DDTHH:mm:ss.sssZ`. It must be at or before the current time and after the open position began, and must not predate installation or a preceding replacement in the chain. `reason` is required and accepts up to 2000 characters.
+
+The `200` response contains the updated outgoing asset with `successorId` and `effectiveAt`. The server commits the link, `replaced` status, position closure, audit event and replay response in one transaction. Each record retains its serial number and tag. Manage the successor's position and status through their respective commands. Replays follow the same rules as `/install`. Use `/replace` to transition from `installed` to `replaced`. `PATCH /api/assets/{id}` rejects that transition with `422 ASSET_SUCCESSOR_REQUIRED`.
+
+`GET /api/assets/{id}` exposes `predecessor` and `successor` after archiving as well. Each link contains `{ id, tag, name, effectiveAt, reason, tagTransferProposal }`. A missing link is `null`, including for assets replaced before links were introduced. A successor on another visible site returns `422 CROSS_SITE_REFERENCE`. A missing or inaccessible reference returns `404 REFERENCE_NOT_FOUND`. An unavailable or already linked successor returns `409 ASSET_SUCCESSOR_INACTIVE` or `409 ASSET_SUCCESSOR_LINKED`, respectively.
+
+`POST /api/assets/{id}/tag-transfer-proposal` takes the UUID of the predecessor in the register and the body `{}`. It records a separate proposal for the existing link and returns `200` with `{ status: "pending", tag, proposedAt }`, visible in `tagTransferProposal` on both asset records. The field is `null` until a proposal exists. Repeating the action returns the saved proposal. Tag transfer requires separate approval.
+
 ## Tasks
 
 | Method | Path | Access | Notes |

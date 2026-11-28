@@ -181,6 +181,8 @@ export function createApi({ baseUrl = DEFAULT_BASE_URL, fetchImpl = globalThis.f
     getAsset: id => request(`/api/assets/${encodeURIComponent(id)}`),
     listAssetPositions: id => request(`/api/assets/${encodeURIComponent(id)}/positions`),
     installAsset: (id, input, idempotencyKey) => request(`/api/assets/${encodeURIComponent(id)}/install`, input, { idempotencyKey }),
+    replaceAsset: (id, input, idempotencyKey) => request(`/api/assets/${encodeURIComponent(id)}/replace`, input, { idempotencyKey }),
+    proposeAssetTagTransfer: id => request(`/api/assets/${encodeURIComponent(id)}/tag-transfer-proposal`, {}),
     updateAsset: (id, input) => request(`/api/assets/${encodeURIComponent(id)}`, input, { method: 'PATCH' }),
     moveAsset: (id, input) => request(`/api/assets/${encodeURIComponent(id)}/move`, input),
     listTasks: filters => listAll('/api/tasks', filters, taskFromApi, 'Task'),

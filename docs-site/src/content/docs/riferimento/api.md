@@ -116,6 +116,16 @@ L’owner e l’editor con permesso `assets_write` possono modificare gli asset.
 
 `POST /api/assets/{id}/archive` archivia logicamente l’asset e chiude l’eventuale intervallo di posizione aperto nel registro. Lo stato operativo e il tag restano registrati sull’asset e la dismissione è un evento separato. `GET /api/assets?siteId={siteId}&includeArchived=1` include gli asset archiviati. `GET /api/assets/{id}` espone `archived_at` e `statusHistory`, con `from`, `to`, `recordedAt` ed `effectiveAt` (`null` se l’istante effettivo non era registrato). `GET /api/assets/{id}/positions` restituisce anche gli intervalli chiusi e i percorsi registrati. Il filtro `asOf` dell’elenco si applica alle posizioni.
 
+### Sostituzione con successore
+
+`POST /api/assets/{id}/replace` richiede un `Idempotency-Key` in formato UUID e un corpo `{ successorId, effectiveAt, reason }`. L’asset uscente deve essere installato e nel registro. Seleziona come successore un’altra anagrafica dello stesso cantiere, pianificata o installata, disponibile e senza un predecessore. `effectiveAt` usa il formato UTC `YYYY-MM-DDTHH:mm:ss.sssZ`. Deve essere uguale o precedente all’ora corrente e successivo all’inizio della posizione aperta. Rispetta inoltre la data di installazione e l’eventuale sostituzione precedente nella catena. `reason` è obbligatorio e ammette fino a 2000 caratteri.
+
+La risposta `200` contiene l’anagrafica uscente aggiornata con `successorId` ed `effectiveAt`. Il server salva in una transazione il legame, lo stato `replaced`, la chiusura della posizione, l’audit e la risposta al replay. Le matricole e i tag restano sulle rispettive anagrafiche. La posizione e lo stato del successore si gestiscono con i rispettivi comandi. Un replay segue le stesse regole di `/install`. Per passare da `installed` a `replaced` usa `/replace`. `PATCH /api/assets/{id}` rifiuta tale transizione con `422 ASSET_SUCCESSOR_REQUIRED`.
+
+`GET /api/assets/{id}` espone `predecessor` e `successor` anche dopo l’archiviazione. Ogni collegamento contiene `{ id, tag, name, effectiveAt, reason, tagTransferProposal }`. Un collegamento assente vale `null`, anche per gli asset sostituiti prima dell’introduzione del legame. Un successore di un altro cantiere visibile restituisce `422 CROSS_SITE_REFERENCE`. Un riferimento assente o inaccessibile restituisce `404 REFERENCE_NOT_FOUND`. Un successore indisponibile o già collegato restituisce rispettivamente `409 ASSET_SUCCESSOR_INACTIVE` o `409 ASSET_SUCCESSOR_LINKED`.
+
+`POST /api/assets/{id}/tag-transfer-proposal`, con l’UUID del predecessore nel registro e il corpo `{}`, salva separatamente la proposta per il legame esistente. Restituisce `200` con `{ status: "pending", tag, proposedAt }`, visibile in `tagTransferProposal` su entrambe le schede. In assenza di proposta il campo vale `null`. Ripetere l’azione restituisce la proposta già salvata. Il passaggio del tag richiede un’approvazione separata.
+
 ## Attività
 
 | Metodo | Percorso | Accesso | Note |

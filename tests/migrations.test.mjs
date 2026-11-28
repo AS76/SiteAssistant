@@ -55,7 +55,7 @@ async function assertMigrations(t, db, driver) {
     t.assert.deepStrictEqual(await db.all(`SELECT * FROM registry_${entity}`), []);
   }
   for (const table of ['reconciliation_adoptions', 'reconciliation_batches', 'reconciliation_items', 'tool_company_links',
-    'task_assignment_links', 'deviation_registry_links', 'deviation_registry_source_revisions', 'task_locations']) {
+    'task_assignment_links', 'deviation_registry_links', 'deviation_registry_source_revisions', 'task_locations', 'asset_replacements']) {
     t.assert.deepStrictEqual(await db.all(`SELECT * FROM ${table}`), []);
   }
   const committed = [];
@@ -139,11 +139,11 @@ test('PostgreSQL migrations initialize an empty PGlite schema and repeat without
 });
 
 for (const [driver, open] of [['sqlite', temporarySqlite], ['pg', temporaryPGlite]]) {
-  test(`${driver} 060 through 063 append one migration each and keep existing labels and nulls`, async t => {
+  test(`${driver} 060 through 064 append one migration each and preserve existing records`, async t => {
     const { db } = await open(t);
-    const site = randomUUID(), tool = randomUUID(), task = randomUUID(), deviation = randomUUID();
+    const site = randomUUID(), tool = randomUUID(), task = randomUUID(), deviation = randomUUID(), asset = randomUUID();
     const at = '2026-01-01T00:00:00.000Z';
-    let toolBefore, taskBefore, deviationBefore;
+    let toolBefore, taskBefore, deviationBefore, assetBefore;
     const committed = [];
     const observed = observeMigrations(db, committed, async version => {
       if (version === '059') {
@@ -163,11 +163,16 @@ for (const [driver, open] of [['sqlite', temporarySqlite], ['pg', temporaryPGlit
         deviation, site, 'Synthetic deviation', 'Original  author', 'Original  crew', 'Original  company', at);
         deviationBefore = await db.get('SELECT * FROM deviations WHERE id = ?', deviation);
       }
+      if (version === '063') {
+        await db.run(`INSERT INTO assets (id, site_id, tag, name, category, status, serial_number, created_at, updated_at)
+          VALUES (?, ?, ?, ?, 'pump', 'replaced', ?, ?, ?)`, asset, site, 'SYN-LEGACY', 'Synthetic asset', 'SERIAL-LEGACY', at, at);
+        assetBefore = await db.get('SELECT * FROM assets WHERE id = ?', asset);
+      }
     });
     t.assert.strictEqual(await migrate(observed, { driver, demoSandbox: false }), versions.length);
     const index = committed.indexOf('059');
     t.assert.ok(index >= 0);
-    t.assert.deepStrictEqual(committed.slice(index + 1), ['060', '061', '062', '063']);
+    t.assert.deepStrictEqual(committed.slice(index + 1), ['060', '061', '062', '063', '064']);
     t.assert.deepStrictEqual({ ...await db.get('SELECT * FROM tools WHERE id = ?', tool) }, { ...toolBefore });
     t.assert.deepStrictEqual({ ...await db.get('SELECT * FROM tasks WHERE id = ?', task) }, { ...taskBefore });
     t.assert.strictEqual(taskBefore.company, null);
@@ -179,6 +184,8 @@ for (const [driver, open] of [['sqlite', temporarySqlite], ['pg', temporaryPGlit
     t.assert.deepStrictEqual(await db.all('SELECT * FROM deviation_registry_links'), []);
     t.assert.deepStrictEqual(await db.all('SELECT * FROM deviation_registry_source_revisions'), []);
     t.assert.deepStrictEqual(await db.all('SELECT * FROM task_locations'), []);
+    t.assert.deepStrictEqual({ ...await db.get('SELECT * FROM assets WHERE id = ?', asset) }, { ...assetBefore });
+    t.assert.deepStrictEqual(await db.all('SELECT * FROM asset_replacements'), []);
     t.assert.strictEqual(await migrate(db, { driver, demoSandbox: false }), 0);
   });
 

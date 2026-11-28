@@ -57,7 +57,8 @@ import { templatesForJurisdiction } from './checklists.mjs';
 import { archivePlace, createPlace, getPlace, listPlaceHistory, listPlaces, updatePlace } from './places.mjs';
 import { readRegistry, writeRegistry } from './site-registry.mjs';
 import { searchTaskAssignmentTargets, taskAssignmentReconciliation, withTaskAssignmentHistory } from './task-reconciliation.mjs';
-import { archiveAsset, createAsset, getAsset, installAsset, listAssetPositions, listAssets, moveAsset, updateAsset } from './assets.mjs';
+import { archiveAsset, createAsset, getAsset, installAsset, listAssetPositions, listAssets, moveAsset,
+  proposeAssetTagTransfer, replaceAsset, updateAsset } from './assets.mjs';
 import { listHseAssets, createHseAsset, updateHseAsset, deleteHseAsset } from './hse-assets.mjs';
 import { createInspection, listInspections, getInspection } from './hse-inspections.mjs';
 import { importRequest, MAX_IMPORT_BYTES, importDeviationWorkbook, listImportMappings, saveImportMapping, deleteImportMapping } from './planning-import.mjs';
@@ -664,6 +665,15 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
       if (assetInstall && method === 'POST') {
         const result = await installAsset(db, assetInstall[1], await readJson(request), user, request.headers['idempotency-key']);
         return json(response, result.status, result.body);
+      }
+      const assetReplace = /^\/api\/assets\/([^/]+)\/replace$/.exec(path);
+      if (assetReplace && method === 'POST') {
+        const result = await replaceAsset(db, assetReplace[1], await readJson(request), user, request.headers['idempotency-key']);
+        return json(response, result.status, result.body);
+      }
+      const assetTagProposal = /^\/api\/assets\/([^/]+)\/tag-transfer-proposal$/.exec(path);
+      if (assetTagProposal && method === 'POST') {
+        return json(response, 200, await proposeAssetTagTransfer(db, assetTagProposal[1], await readJson(request), user));
       }
       const assetArchive = /^\/api\/assets\/([^/]+)\/archive$/.exec(path);
       if (assetArchive && method === 'POST') {
