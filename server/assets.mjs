@@ -24,7 +24,7 @@ const calendarColumns = new Set([...dateFields].map(field => fields[field]));
 const positionFields = ['placeId', 'validFrom', 'reason'];
 
 function assetColumns(prefix = '') {
-  return ['id', 'site_id', ...columns, 'archived_at', 'created_at', 'updated_at'].map(column =>
+  return ['id', 'site_id', ...columns, 'archived_at', 'created_at', 'updated_at', 'revision'].map(column =>
     calendarColumns.has(column) ? `CAST(${prefix}${column} AS TEXT) AS ${column}` : `${prefix}${column}`).join(', ');
 }
 
@@ -235,7 +235,7 @@ export async function listAssetHistory(db, id, user) {
   });
 }
 
-export async function createAsset(db, input, user) {
+export async function createAsset(db, input, user, key) {
   requireUser(user);
   validateInput(input, ['siteId', ...Object.keys(fields), ...positionFields]);
   const siteId = uuid(input.siteId, 'siteId');
@@ -245,7 +245,10 @@ export async function createAsset(db, input, user) {
     invalid('Position metadata requires placeId.');
   }
   requireInstalledPosition(asset, input.placeId);
-  return await db.transaction(async tx => {
+  const { body } = await assetResponse(db, {
+    route: 'POST /api/assets', key, user, payload: orderedFields(input), status: 201,
+    authorizeReplay: () => authorizeSiteAssetWrite(db, siteId, user),
+  }, async tx => {
     await lockSite(tx, siteId, user);
     await requireModule(tx, siteId, user, 'assets_write');
     const now = new Date().toISOString();
@@ -258,13 +261,19 @@ export async function createAsset(db, input, user) {
       place_id: position?.place_id, valid_from: position?.valid_from }, actor: user.id, at: now, note: position?.reason });
     return after;
   });
+  return body;
+}
+
+async function authorizeSiteAssetWrite(db, siteId, user) {
+  await requireRole(db, siteId, user, EDIT_ROLES);
+  await requireModule(db, siteId, user, 'assets_write');
 }
 
 async function authorizeAssetWrite(db, id, user, { lock = false } = {}) {
   const initial = await db.get('SELECT site_id FROM assets WHERE id = ?', id);
   if (!initial) fail(404, 'ASSET_NOT_FOUND', 'Asset not found.');
-  if (lock) await lockSite(db, initial.site_id, user);
-  else await requireRole(db, initial.site_id, user, EDIT_ROLES);
+  if (!lock) return await authorizeSiteAssetWrite(db, initial.site_id, user);
+  await lockSite(db, initial.site_id, user);
   await requireModule(db, initial.site_id, user, 'assets_write');
 }
 
@@ -275,27 +284,49 @@ async function writableAsset(tx, id, user) {
   return asset;
 }
 
-async function writeAsset(db, id, user, write) {
+function orderedFields(input) {
+  return Object.keys(input).sort().map(field => [field, input[field]]);
+}
+
+function assetResponse(db, { route, key, user, payload, status, authorizeReplay }, write) {
+  const requestHash = key === undefined ? undefined : createHash('sha256')
+    .update(JSON.stringify([user.id, ...payload])).digest('hex');
+  return idempotentResponse(db, {
+    route, key: key === undefined ? undefined : uuid(key, 'Idempotency-Key'), requestHash, status, authorizeReplay,
+  }, write);
+}
+
+async function writeAsset(db, id, input, user, { key, method = 'POST', action = '', status = 200, fingerprint }, write) {
   requireUser(user);
   const assetId = uuid(id, 'id');
-  return await db.transaction(async tx => write(tx, await writableAsset(tx, assetId, user)));
+  const { revision } = input;
+  if (revision !== undefined && (!Number.isSafeInteger(revision) || revision < 1)) {
+    invalid('revision must be a positive integer.');
+  }
+  // Preserve fingerprints of installation and replacement requests made before revisions were available.
+  const payload = fingerprint ? (revision === undefined ? fingerprint : [...fingerprint, revision]) : orderedFields(input);
+  return await assetResponse(db, {
+    route: `${method} /api/assets/${assetId}${action}`, key, user, payload, status,
+    authorizeReplay: () => authorizeAssetWrite(db, assetId, user),
+  }, async tx => {
+    const before = await writableAsset(tx, assetId, user);
+    if (revision !== undefined && revision !== before.revision) {
+      fail(409, 'ASSET_REVISION_CONFLICT', 'The asset has changed. Reload it before saving.');
+    }
+    return await write(tx, before);
+  });
 }
 
 export async function installAsset(db, id, input, user, key) {
   requireUser(user);
   const assetId = uuid(id, 'id');
-  validateInput(input, ['placeId', 'effectiveAt', 'reason']);
+  validateInput(input, ['placeId', 'effectiveAt', 'reason', 'revision']);
   const placeId = uuid(input.placeId, 'placeId');
   const effectiveAt = instant(input.effectiveAt, 'effectiveAt');
   const reason = text(input.reason, 'reason', { optional: true, max: 2000 });
-  return await idempotentResponse(db, {
-    route: `POST /api/assets/${assetId}/install`,
-    key: uuid(key, 'Idempotency-Key'),
-    requestHash: createHash('sha256').update(JSON.stringify([user.id, placeId, effectiveAt, reason])).digest('hex'),
-    status: 200,
-    authorizeReplay: () => authorizeAssetWrite(db, assetId, user),
-  }, async tx => {
-    const before = await writableAsset(tx, assetId, user);
+  return await writeAsset(db, assetId, input, user, {
+    action: '/install', key: uuid(key, 'Idempotency-Key'), fingerprint: [placeId, effectiveAt, reason],
+  }, async (tx, before) => {
     if (before.status !== 'planned') fail(422, 'ASSET_STATUS_TRANSITION', 'Only a planned asset can be installed.');
     const now = new Date().toISOString();
     if (effectiveAt > now) fail(422, 'POSITION_IN_FUTURE', 'Installation cannot be in the future.');
@@ -309,7 +340,7 @@ export async function installAsset(db, id, input, user, key) {
     } else {
       destination = await setPosition(tx, before, position, { placeId, validFrom: effectiveAt, reason }, user, now);
     }
-    const after = await tx.get(`UPDATE assets SET status = 'installed', installed_on = ?, updated_at = ?
+    const after = await tx.get(`UPDATE assets SET status = 'installed', installed_on = ?, updated_at = ?, revision = revision + 1
       WHERE id = ? RETURNING ${assetColumns()}`, effectiveAt.slice(0, 10), now, assetId);
     await appendAuditEvent(tx, { entityType: 'asset', action: 'update',
       before: { ...before, place_id: position?.place_id ?? null, valid_from: position?.valid_from ?? null, effective_at: null },
@@ -322,18 +353,13 @@ export async function installAsset(db, id, input, user, key) {
 export async function replaceAsset(db, id, input, user, key) {
   requireUser(user);
   const assetId = uuid(id, 'id');
-  validateInput(input, ['successorId', 'effectiveAt', 'reason']);
+  validateInput(input, ['successorId', 'effectiveAt', 'reason', 'revision']);
   const successorId = uuid(input.successorId, 'successorId');
   const effectiveAt = instant(input.effectiveAt, 'effectiveAt');
   const reason = text(input.reason, 'reason', { max: 2000 });
-  return await idempotentResponse(db, {
-    route: `POST /api/assets/${assetId}/replace`,
-    key: uuid(key, 'Idempotency-Key'),
-    requestHash: createHash('sha256').update(JSON.stringify([user.id, successorId, effectiveAt, reason])).digest('hex'),
-    status: 200,
-    authorizeReplay: () => authorizeAssetWrite(db, assetId, user),
-  }, async tx => {
-    const before = await writableAsset(tx, assetId, user);
+  return await writeAsset(db, assetId, input, user, {
+    action: '/replace', key: uuid(key, 'Idempotency-Key'), fingerprint: [successorId, effectiveAt, reason],
+  }, async (tx, before) => {
     if (before.status !== 'installed') fail(422, 'ASSET_STATUS_TRANSITION', 'Only an installed asset can be replaced.');
     if (successorId === assetId) fail(422, 'ASSET_SUCCESSOR_SELF', 'An asset cannot replace itself.');
     const successor = await scopedReference(tx, await tx.get('SELECT site_id, status, archived_at FROM assets WHERE id = ?', successorId),
@@ -355,10 +381,11 @@ export async function replaceAsset(db, id, input, user, key) {
       fail(409, 'ASSET_REPLACEMENT_TIME_CONFLICT', 'Replacement cannot predate installation or the preceding replacement.');
     }
     await closePosition(tx, position, effectiveAt);
-    const after = await tx.get(`UPDATE assets SET status = 'replaced', updated_at = ?
+    const after = await tx.get(`UPDATE assets SET status = 'replaced', updated_at = ?, revision = revision + 1
       WHERE id = ? RETURNING ${assetColumns()}`, now, assetId);
     await tx.run(`INSERT INTO asset_replacements (site_id, predecessor_id, successor_id, effective_at, reason)
       VALUES (?, ?, ?, ?, ?)`, before.site_id, assetId, successorId, effectiveAt, reason);
+    await tx.run('UPDATE assets SET revision = revision + 1 WHERE id = ?', successorId);
     await appendAuditEvent(tx, { entityType: 'asset', action: 'update',
       before: { ...before, place_id: position.place_id, valid_to: null, successor_id: null, effective_at: null },
       after: { ...after, place_id: null, valid_to: effectiveAt, successor_id: successorId, effective_at: effectiveAt },
@@ -367,9 +394,9 @@ export async function replaceAsset(db, id, input, user, key) {
   });
 }
 
-export async function proposeAssetTagTransfer(db, id, input, user) {
-  validateInput(input, []);
-  return await writeAsset(db, id, user, async (tx, asset) => {
+export async function proposeAssetTagTransfer(db, id, input, user, key) {
+  validateInput(input, ['revision']);
+  const { body } = await writeAsset(db, id, input, user, { action: '/tag-transfer-proposal', key }, async (tx, asset) => {
     const link = await tx.get(`SELECT successor_id, proposed_tag, proposed_at FROM asset_replacements
       WHERE site_id = ? AND predecessor_id = ?`, asset.site_id, asset.id);
     if (!link) fail(409, 'ASSET_REPLACEMENT_REQUIRED', 'A replacement link is required to propose passing the tag.');
@@ -377,17 +404,19 @@ export async function proposeAssetTagTransfer(db, id, input, user) {
     const now = new Date().toISOString();
     const proposal = await tx.get(`UPDATE asset_replacements SET proposed_tag = ?, proposed_at = ?
       WHERE site_id = ? AND predecessor_id = ? RETURNING proposed_tag, proposed_at`, asset.tag, now, asset.site_id, asset.id);
+    await tx.run('UPDATE assets SET revision = revision + 1 WHERE id IN (?, ?)', asset.id, link.successor_id);
     await appendAuditEvent(tx, { entityType: 'asset', action: 'update',
       before: { ...asset, tag_transfer_proposed_tag: null, tag_transfer_proposed_at: null },
-      after: { ...asset, tag_transfer_proposed_tag: proposal.proposed_tag, tag_transfer_proposed_at: now },
+      after: { ...asset, revision: asset.revision + 1, tag_transfer_proposed_tag: proposal.proposed_tag, tag_transfer_proposed_at: now },
       actor: user.id, at: now });
     return tagTransferProposal(proposal);
   });
+  return body;
 }
 
-export async function updateAsset(db, id, input, user) {
-  validateInput(input, ['siteId', ...Object.keys(fields), 'reason']);
-  return await writeAsset(db, id, user, async (tx, before) => {
+export async function updateAsset(db, id, input, user, key) {
+  validateInput(input, ['siteId', ...Object.keys(fields), 'reason', 'revision']);
+  const { body } = await writeAsset(db, id, input, user, { method: 'PATCH', key }, async (tx, before) => {
     checkSite(input, before.site_id);
     const asset = values(input, before);
     const reason = text(input.reason, 'reason', { optional: true, max: 2000 });
@@ -404,45 +433,51 @@ export async function updateAsset(db, id, input, user) {
     requireInstalledPosition(asset, position);
     const now = new Date().toISOString();
     const closesPosition = position && !canHavePosition(asset.status);
+    const decommissionedAt = asset.status === 'decommissioned' && before.status !== asset.status ? now : null;
     if (closesPosition) await closePosition(tx, position, now);
     const after = await writeWithTag(tx, () => tx.get(`UPDATE assets SET
-      ${columns.map(column => `${column} = ?`).join(', ')}, updated_at = ? WHERE id = ? RETURNING ${assetColumns()}`,
+      ${columns.map(column => `${column} = ?`).join(', ')}, updated_at = ?, revision = revision + 1
+      WHERE id = ? RETURNING ${assetColumns()}`,
     ...columns.map(column => asset[column]), now, before.id));
     await appendAuditEvent(tx, { entityType: 'asset', action: 'update',
-      before: { ...before, place_id: position?.place_id ?? null },
-      after: { ...after, place_id: closesPosition ? null : position?.place_id ?? null },
+      before: { ...before, place_id: position?.place_id ?? null, effective_at: null },
+      after: { ...after, place_id: closesPosition ? null : position?.place_id ?? null, effective_at: decommissionedAt },
       actor: user.id, at: now, note: reason });
     return after;
   });
+  return body;
 }
 
-export async function archiveAsset(db, id, input, user) {
-  validateInput(input, ['reason']);
+export async function archiveAsset(db, id, input, user, key) {
+  validateInput(input, ['reason', 'revision']);
   const reason = text(input.reason, 'reason', { optional: true, max: 2000 });
-  return await writeAsset(db, id, user, async (tx, before) => {
+  const { body } = await writeAsset(db, id, input, user, { action: '/archive', key }, async (tx, before) => {
     const now = new Date().toISOString();
     const position = await currentPosition(tx, before.id);
     // The open register interval ends at archival. The last operational state remains on the record.
     await closePosition(tx, position, now);
-    const after = await tx.get(`UPDATE assets SET archived_at = ?, updated_at = ? WHERE id = ? RETURNING ${assetColumns()}`, now, now, before.id);
+    const after = await tx.get(`UPDATE assets SET archived_at = ?, updated_at = ?, revision = revision + 1
+      WHERE id = ? RETURNING ${assetColumns()}`, now, now, before.id);
     await appendAuditEvent(tx, { entityType: 'asset', action: 'archive', before: { ...before, place_id: position?.place_id ?? null },
       after: { ...after, place_id: null }, actor: user.id, at: now, note: reason });
     return after;
   });
+  return body;
 }
 
-export async function moveAsset(db, id, input, user) {
-  validateInput(input, positionFields);
-  return await writeAsset(db, id, user, async (tx, asset) => {
+export async function moveAsset(db, id, input, user, key) {
+  validateInput(input, [...positionFields, 'revision']);
+  const { body } = await writeAsset(db, id, input, user, { action: '/move', key, status: 201 }, async (tx, asset) => {
     if (!canHavePosition(asset.status)) fail(409, 'ASSET_STATUS_POSITION', 'This asset status cannot have a current position.');
     const before = await currentPosition(tx, asset.id);
     const now = new Date().toISOString();
     const after = await setPosition(tx, asset, before, input, user, now);
-    await tx.run('UPDATE assets SET updated_at = ? WHERE id = ?', now, asset.id);
+    const { revision } = await tx.get('UPDATE assets SET updated_at = ?, revision = revision + 1 WHERE id = ? RETURNING revision', now, asset.id);
     await appendAuditEvent(tx, { entityType: 'asset', action: 'move',
       before: { ...asset, place_id: before?.place_id ?? null, valid_from: before?.valid_from ?? null },
-      after: { ...asset, place_id: after.place_id, valid_from: after.valid_from },
+      after: { ...asset, revision, place_id: after.place_id, valid_from: after.valid_from },
       actor: user.id, at: now, note: after.reason });
-    return after;
+    return { ...after, revision };
   });
+  return body;
 }

@@ -162,6 +162,10 @@ This section distinguishes what is in production from what remains a proposal. T
 
 - `GET /api/assets/:id/history` exposes the existing asset audit on the card, including the author, effective time when known, and tracked changes. It follows the permissions for reading the card, including read-only access for viewer and verifier and sandbox membership for `demo_user`. See the [English API reference](../docs-site/src/content/docs/en/riferimento/api.md#tracked-changes) and the [Italian API reference](../docs-site/src/content/docs/riferimento/api.md#modifiche-tracciate).
 
+**C-01b checkout**
+
+- Asset creation and events support idempotent replay. Writes to an existing asset can supply its revision to reject stale requests. Migration 065 adds a per-asset revision in both database dialects. See the [English API reference](../docs-site/src/content/docs/en/riferimento/api.md#write-revisions-and-replay) and the [Italian API reference](../docs-site/src/content/docs/riferimento/api.md#revisioni-e-replay-delle-scritture).
+
 **Not yet implemented**
 
 - The proposed general route `POST /api/assets/:id/transitions`. The C-01c checkout adds `POST /api/assets/:id/install` for atomic installation. The [Assets API reference](../docs-site/src/content/docs/en/riferimento/api.md#assets) and the [Italian API reference](../docs-site/src/content/docs/riferimento/api.md#asset) describe the request, permissions and archive behavior.

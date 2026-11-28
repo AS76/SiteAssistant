@@ -106,11 +106,21 @@ All roles with access to the site can read the collection, `GET /api/places/{id}
 
 ## Assets
 
+### Write revisions and replay
+
+`GET /api/assets` and `GET /api/assets/{id}` expose `revision` as a positive integer. New records and records present when migration 065 is applied start at `1`. To update an asset, send the `revision` read from its record in the JSON body. `PATCH /api/assets/{id}` and the `move`, `install`, `replace`, `archive`, and `tag-transfer-proposal` commands accept this field. An invalid value returns `400 VALIDATION_ERROR`. A write to an asset in the register with an outdated revision returns `409 ASSET_REVISION_CONFLICT`. Reload the record before submitting the operation again. The server also accepts requests without `revision` from earlier clients.
+
+A new accepted write advances the revision by one. Replacement and recording the first tag transfer proposal advance the revision of both linked records. Creation, update, installation, replacement, transfer and archive return the resulting revision. When a repeat of an existing proposal is accepted, the response and current revision are retained. The proposal response keeps the format described below.
+
+Send a UUID in the `Idempotency-Key` header to make a creation or write replayable. The key remains required for `install` and `replace` and is optional on the other listed routes, including `POST /api/assets`. To retry, use the same user, route, key and body, including the original revision. After checking current write permissions, the server returns the saved HTTP status and body before checking the current revision, including after a later edit or archive. Responses saved before the migration may omit `revision`. Reusing a key for a different request returns `409 IDEMPOTENCY_KEY_REUSED`. JSON field order is immaterial.
+
+The revision, asset data, affected positions or links, audit event and replay response commit in one transaction. A failed attempt leaves the key available. Archiving preserves the operational status, and a tag transfer proposal keeps the tags on their respective records.
+
 ### Tracked changes
 
 `GET /api/assets/{id}/history` returns `200` with the asset’s audit events, including for archived assets, newest by recording time first. Viewers and verifiers read the same history as editors and owners, with read-only access. Editors can change assets when they have `assets_write` access. The `demo_user` role is limited to eligible memberships on sandbox sites. An absent or inaccessible asset returns `404 ASSET_NOT_FOUND`.
 
-Each event contains `kind`, `actorName`, `recordedAt`, `effectiveAt`, `reason` and `changes`. `kind` is one of `create`, `update`, `install`, `move`, `replace`, `decommission`, `archive` or `proposeTagTransfer`. `actorName` is the author’s display name or `null` if unavailable. `recordedAt` is the UTC audit timestamp. `effectiveAt` contains the explicit installation or replacement time, the start of the transfer interval or the archive time, and is `null` if the event has no recorded effective time. `reason` is the recorded reason, when present. `changes` contains tracked register fields as `{ from, to }` pairs and may be empty. Position paths and replacement links are available in their respective card sections. The history can be empty for assets without events.
+Each event contains `kind`, `actorName`, `recordedAt`, `effectiveAt`, `reason` and `changes`. `kind` is one of `create`, `update`, `install`, `move`, `replace`, `decommission`, `archive` or `proposeTagTransfer`. `actorName` is the author’s display name or `null` if unavailable. `recordedAt` is the UTC audit timestamp. `effectiveAt` contains the explicit installation or replacement time, the start of the transfer interval, or the server-assigned decommissioning or archive time. It is `null` when the event has no recorded effective time. `reason` is the recorded reason, when present. `changes` contains tracked register fields as `{ from, to }` pairs and may be empty. Position paths and replacement links are available in their respective card sections. The history can be empty for assets without events.
 
 Asset module error responses include `message` in Italian or English according to the account preference, or according to `lang` or `Accept-Language` when no preference is set. Clients can continue to use `code` and `error`.
 

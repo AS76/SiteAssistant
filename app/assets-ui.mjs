@@ -308,20 +308,29 @@ export function mountAssets(root, { api, site, role, canWrite = true, userId, la
       form.setAttribute('aria-busy', 'true');
       refresh = true;
       try {
+        const input = { revision: record.revision };
+        let write;
         if (action === 'install' || needsSuccessor) {
-          const reference = needsSuccessor ? { successorId: data.get('successorId') } : { placeId: destination };
-          const input = { ...reference, effectiveAt: new Date(`${data.get('when')}Z`).toISOString(), reason: reason || null };
-          const signature = JSON.stringify(input);
-          if (!requestKeys.has(signature)) requestKeys.set(signature, crypto.randomUUID());
-          const key = requestKeys.get(signature);
-          if (needsSuccessor) await api.replaceAsset(record.id, input, key);
-          else await api.installAsset(record.id, input, key);
+          if (needsSuccessor) input.successorId = data.get('successorId');
+          else input.placeId = destination;
+          input.effectiveAt = new Date(`${data.get('when')}Z`).toISOString();
+          input.reason = reason || null;
+          write = needsSuccessor ? api.replaceAsset : api.installAsset;
         } else if (action === 'move') {
-          await api.moveAsset(record.id, {
-            placeId: destination, validFrom: new Date(`${data.get('when')}Z`).toISOString(), reason: reason || null,
-          });
-        } else if (proposingTag) await api.proposeAssetTagTransfer(record.id);
-        else await api.updateAsset(record.id, { status: 'decommissioned', reason });
+          input.placeId = destination;
+          input.validFrom = new Date(`${data.get('when')}Z`).toISOString();
+          input.reason = reason || null;
+          write = api.moveAsset;
+        } else if (proposingTag) {
+          write = api.proposeAssetTagTransfer;
+        } else {
+          input.status = 'decommissioned';
+          input.reason = reason;
+          write = api.updateAsset;
+        }
+        const signature = JSON.stringify(input);
+        if (!requestKeys.has(signature)) requestKeys.set(signature, crypto.randomUUID());
+        await write(record.id, input, requestKeys.get(signature));
         if (!active()) return;
         feedback.textContent = t(`assetSuccess_${action}`);
         dialog.close();

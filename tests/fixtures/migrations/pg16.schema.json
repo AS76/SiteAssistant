@@ -55,6 +55,10 @@
     "definition": "PRIMARY KEY (id)",
     "validated": true
   },
+  "constraint assets.assets_revision_check": {
+    "definition": "CHECK ((revision > 0))",
+    "validated": true
+  },
   "constraint assets.assets_site_id_fkey": {
     "definition": "FOREIGN KEY (site_id) REFERENCES sites(id)",
     "validated": true
@@ -2774,6 +2778,14 @@
         "type": "timestamp with time zone",
         "required": true,
         "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "revision",
+        "type": "integer",
+        "required": true,
+        "default_value": "1",
         "identity": "",
         "generated": ""
       }
