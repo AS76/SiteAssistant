@@ -198,6 +198,7 @@ export function createOfflineStore({ indexedDB = globalThis.indexedDB, name = DB
         if (op.status === 'failed') continue;
         if ((await getMirror('active'))?.scope !== scope) break;
         const payload = structuredClone(op.payload);
+        const idempotent = op.op_type === 'create_task' || (op.op_type === 'create_attachment' && Boolean(payload.provenance));
         const dependency = op.op_type === 'transition_task' ? payload.task.id : op.op_type === 'create_attachment' ? payload.entity_id : null;
         try {
           if (dependency) {
@@ -207,14 +208,14 @@ export function createOfflineStore({ indexedDB = globalThis.indexedDB, name = DB
             if (op.op_type === 'transition_task') payload.task.id = resolved;
             else payload.entity_id = resolved;
           }
-          if (['sending', 'uncertain'].includes(op.status) && op.op_type !== 'create_task') {
+          if (['sending', 'uncertain'].includes(op.status) && !idempotent) {
             const result = await reconcile(api, op, payload);
             if (!result) throw failed('SYNC_UNCERTAIN');
             await confirm(op, result); summary.confirmed++; continue;
           }
           // Record the pre-request state before a non-idempotent write to reconcile a lost response.
           if (op.op_type === 'transition_task') op.before_ids = (await api.getTask(payload.task.id)).events?.map(event => event.id) || [];
-          if (op.op_type === 'create_attachment') op.before_ids = (await api.listAttachments({ site_id: payload.site_id, entity_type: payload.entity_type, entity_id: payload.entity_id })).map(entry => entry.id);
+          if (op.op_type === 'create_attachment' && !idempotent) op.before_ids = (await api.listAttachments({ site_id: payload.site_id, entity_type: payload.entity_type, entity_id: payload.entity_id })).map(entry => entry.id);
           op = { ...op, status: 'sending', retries: op.retries + 1 };
           await put('pending_ops', op);
           const options = { idempotencyKey: op.idempotency_key };
@@ -230,7 +231,7 @@ export function createOfflineStore({ indexedDB = globalThis.indexedDB, name = DB
           await confirm(op, result); summary.confirmed++;
         } catch (error) {
           const transient = !error.status || error.status >= 500 || [401, 408, 429].includes(error.status);
-          const uncertain = transient && op.status === 'sending' && op.op_type !== 'create_task' && ![401, 429].includes(error.status);
+          const uncertain = transient && op.status === 'sending' && !idempotent && ![401, 429].includes(error.status);
           op = { ...op, status: transient ? (uncertain ? 'uncertain' : 'pending') : 'failed', error: { code: error.code || error.message, status: error.status || 0 } };
           await put('pending_ops', op);
           if (transient) break; // Keep FIFO order when the server cannot confirm the head.

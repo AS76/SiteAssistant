@@ -57,6 +57,32 @@ test('lost task response retries with the same key and creates no duplicate, pre
   assert.equal(server.size, 1); assert.equal(keys[0], keys[1]); assert.equal(diaryCalls, 1);
 });
 
+test('lost evidence upload response retries with the same attachment key and context', async () => {
+  const f = await fixture(), server = new Map(), attempts = [];
+  const provenance = { source: 'file', reason: 'Synthetic checking phase' };
+  const location = { placeId: crypto.randomUUID(), assetId: crypto.randomUUID() };
+  const queued = await f.enqueue('create_attachment', {
+    site_id: task.siteId, entity_type: 'task', entity_id: 'server-task', filename: 'synthetic.png',
+    blob: new Blob(['synthetic'], { type: 'image/png' }), provenance, location,
+  });
+  f.api.listAttachments = async () => assert.fail('An idempotent upload should retry without guessing from a file list.');
+  f.api.createAttachment = async (payload, { idempotencyKey }) => {
+    attempts.push({ idempotencyKey, provenance: payload.provenance, location: payload.location });
+    if (!server.has(idempotencyKey)) {
+      server.set(idempotencyKey, { ...payload, id: 'server-file' });
+      throw networkError();
+    }
+    return server.get(idempotencyKey);
+  };
+  await f.replay();
+  assert.equal((await f.store.listOps(scope))[0].status, 'pending');
+  await f.replay();
+  assert.deepEqual(attempts, Array.from({ length: 2 }, () => ({ idempotencyKey: queued.idempotency_key, provenance, location })));
+  assert.equal(server.size, 1);
+  assert.deepEqual(await f.store.listOps(scope), []);
+  assert.equal((await f.store.getMirror(`state:${scope}`)).attachments[0].id, 'server-file');
+});
+
 test('a queued task can resolve an inactive place without losing the draft or its local identity', async () => {
   const f = await fixture();
   const draft = { ...task, area: 'Original  area', wbsId: 'synthetic-wbs',

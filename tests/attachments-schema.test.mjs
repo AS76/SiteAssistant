@@ -6,7 +6,7 @@ import { SqliteStorage } from '../server/storage/sqlite.mjs';
 import { translatePlaceholders } from '../server/storage/pg.mjs';
 import { applyMigration, migrate } from '../server/migrations/index.mjs';
 import { createTask, createAttachment, listAttachments, deleteAttachment } from '../server/repository.mjs';
-import { MemoryObjectStorage } from './helpers/object-storage.mjs';
+import { MemoryObjectStorage, syntheticProvenance } from './helpers/object-storage.mjs';
 import { assertUpgrade, versions as expectedVersions } from './helpers/migrations.mjs';
 
 // Upgrade tests start from an old schema: the site is inserted with only the columns
@@ -80,7 +80,8 @@ for (const driver of ['sqlite', 'pg']) {
     t.assert.deepStrictEqual(await Promise.all(tables.map(table => db.all(`SELECT * FROM ${table}`))), before);
     const storage = new MemoryObjectStorage();
     for (const [entity_type, entity_id] of [['site', site.id], ['task', task.id], ['diary', diary.id]]) {
-      const file = await createAttachment(db, { entity_type, entity_id, filename: 'synthetic.pdf', content_type: 'application/pdf', data_base64: Buffer.from('%PDF synthetic').toString('base64') }, user, storage);
+      const file = await createAttachment(db, { entity_type, entity_id, filename: 'synthetic.pdf', content_type: 'application/pdf',
+        data_base64: Buffer.from('%PDF synthetic').toString('base64'), provenance: syntheticProvenance }, user, storage);
       t.assert.strictEqual(file.site_id, site.id);
       t.assert.strictEqual((await listAttachments(db, { site_id: site.id, entity_type, entity_id }, user))[0].id, file.id);
     }
@@ -149,7 +150,7 @@ for (const driver of ['sqlite', 'pg']) {
     await t.assert.rejects(() => db.run("UPDATE attachments SET entity_type = 'hse_event'"), /check/i);
 
     await assertUpgrade(db, { driver, first: '027' });
-    t.assert.deepStrictEqual(await db.all('SELECT * FROM attachments ORDER BY id'), before);
+    t.assert.deepStrictEqual(JSON.parse(JSON.stringify(await db.all('SELECT * FROM attachments ORDER BY id'))), JSON.parse(JSON.stringify(before)).map(row => ({ ...row, provenance_source: null, provenance_reason: null })));
     await db.run(`INSERT INTO attachments (id, site_id, entity_type, entity_id, filename, mime, size,
       content_sha256, storage_locator, created_at) VALUES (?, ?, 'hse_event', ?, 'Synthetic condition.png',
       'image/png', 0, ?, 'synthetic/hse/v1', ?)`, randomUUID(), site.id, randomUUID(), 'b'.repeat(64), '2026-01-02T03:04:05.000Z');

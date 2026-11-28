@@ -16,7 +16,7 @@ import { apply as seedDemo, reset as resetDemo } from '../server/seed-demo.mjs';
 import { seed } from '../server/seed.mjs';
 import { authFixture, requestListener } from './helpers/auth.mjs';
 import { deviationsDatabase, deviationsSource } from './helpers/deviations.mjs';
-import { MemoryObjectStorage } from './helpers/object-storage.mjs';
+import { MemoryObjectStorage, syntheticProvenance } from './helpers/object-storage.mjs';
 import { wbsDatabase } from './helpers/wbs.mjs';
 
 const at = '2026-11-01T08:00:00.000Z';
@@ -24,6 +24,7 @@ const sha = value => createHash('sha256').update(value).digest('hex');
 const fileContent = Buffer.from('%PDF synthetic record');
 const fileInput = (entity_type, entity_id) => ({
   entity_type, entity_id, filename: 'synthetic.pdf', content_type: 'application/pdf', data_base64: fileContent.toString('base64'),
+  provenance: syntheticProvenance,
 });
 const taskInput = siteId => ({ siteId, title: 'Synthetic check', executor: 'Example crew', verifier: 'Example reviewer' });
 

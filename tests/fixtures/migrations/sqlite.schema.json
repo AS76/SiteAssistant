@@ -125,6 +125,78 @@
       }
     ]
   },
+  "index attachment_locations_asset": {
+    "relation": "attachment_locations",
+    "sql": "CREATE INDEX attachment_locations_asset ON attachment_locations(site_id, asset_id)",
+    "columns": [
+      {
+        "name": "site_id",
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 1
+      },
+      {
+        "name": "asset_id",
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 1
+      },
+      {
+        "name": null,
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 0
+      }
+    ]
+  },
+  "index attachment_locations_current": {
+    "relation": "attachment_locations",
+    "sql": "CREATE UNIQUE INDEX attachment_locations_current ON attachment_locations(site_id, attachment_id) WHERE ended_at IS NULL",
+    "columns": [
+      {
+        "name": "site_id",
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 1
+      },
+      {
+        "name": "attachment_id",
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 1
+      },
+      {
+        "name": null,
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 0
+      }
+    ]
+  },
+  "index attachment_locations_place": {
+    "relation": "attachment_locations",
+    "sql": "CREATE INDEX attachment_locations_place ON attachment_locations(site_id, place_id)",
+    "columns": [
+      {
+        "name": "site_id",
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 1
+      },
+      {
+        "name": "place_id",
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 1
+      },
+      {
+        "name": null,
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 0
+      }
+    ]
+  },
   "index attachments_entity": {
     "relation": "attachments",
     "sql": "CREATE INDEX attachments_entity ON attachments (site_id, entity_type, entity_id)",
@@ -143,6 +215,30 @@
       },
       {
         "name": "entity_id",
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 1
+      },
+      {
+        "name": null,
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 0
+      }
+    ]
+  },
+  "index attachments_site_id_id": {
+    "relation": "attachments",
+    "sql": "CREATE UNIQUE INDEX attachments_site_id_id ON attachments(site_id, id)",
+    "columns": [
+      {
+        "name": "site_id",
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 1
+      },
+      {
+        "name": "id",
         "descending": 0,
         "coll": "BINARY",
         "is_key": 1
@@ -2699,9 +2795,249 @@
       }
     ]
   },
+  "table attachment_locations": {
+    "relation": "attachment_locations",
+    "sql": "CREATE TABLE attachment_locations (\n  id TEXT PRIMARY KEY NOT NULL,\n  site_id TEXT NOT NULL,\n  attachment_id TEXT NOT NULL,\n  version INTEGER NOT NULL CHECK (version > 0),\n  source TEXT NOT NULL CHECK (source IN ('attachment', 'task')),\n  place_id TEXT,\n  asset_id TEXT,\n  recorded_path TEXT NOT NULL,\n  linked_at TEXT NOT NULL,\n  linked_by TEXT NOT NULL REFERENCES users(id),\n  ended_at TEXT,\n  ended_by TEXT REFERENCES users(id),\n  end_action TEXT,\n  FOREIGN KEY (site_id, attachment_id) REFERENCES attachments(site_id, id),\n  FOREIGN KEY (site_id, place_id) REFERENCES places(site_id, id),\n  FOREIGN KEY (site_id, asset_id) REFERENCES assets(site_id, id),\n  UNIQUE (site_id, attachment_id, version),\n  CHECK (place_id IS NOT NULL OR asset_id IS NOT NULL),\n  CHECK (\n    (ended_at IS NULL AND ended_by IS NULL AND end_action IS NULL)\n    OR (ended_at IS NOT NULL AND ended_at >= linked_at AND ended_by IS NOT NULL\n      AND end_action IS NOT NULL AND end_action IN ('removed', 'replaced'))\n  )\n)",
+    "columns": [
+      {
+        "name": "id",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 1,
+        "hidden": 0
+      },
+      {
+        "name": "site_id",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "attachment_id",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "version",
+        "type": "INTEGER",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "source",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "place_id",
+        "type": "TEXT",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "asset_id",
+        "type": "TEXT",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "recorded_path",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "linked_at",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "linked_by",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "ended_at",
+        "type": "TEXT",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "ended_by",
+        "type": "TEXT",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "end_action",
+        "type": "TEXT",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      }
+    ],
+    "foreignKeys": [
+      {
+        "id": 0,
+        "seq": 0,
+        "table": "assets",
+        "from": "site_id",
+        "to": "site_id",
+        "on_update": "NO ACTION",
+        "on_delete": "NO ACTION",
+        "match": "NONE"
+      },
+      {
+        "id": 0,
+        "seq": 1,
+        "table": "assets",
+        "from": "asset_id",
+        "to": "id",
+        "on_update": "NO ACTION",
+        "on_delete": "NO ACTION",
+        "match": "NONE"
+      },
+      {
+        "id": 1,
+        "seq": 0,
+        "table": "places",
+        "from": "site_id",
+        "to": "site_id",
+        "on_update": "NO ACTION",
+        "on_delete": "NO ACTION",
+        "match": "NONE"
+      },
+      {
+        "id": 1,
+        "seq": 1,
+        "table": "places",
+        "from": "place_id",
+        "to": "id",
+        "on_update": "NO ACTION",
+        "on_delete": "NO ACTION",
+        "match": "NONE"
+      },
+      {
+        "id": 2,
+        "seq": 0,
+        "table": "attachments",
+        "from": "site_id",
+        "to": "site_id",
+        "on_update": "NO ACTION",
+        "on_delete": "NO ACTION",
+        "match": "NONE"
+      },
+      {
+        "id": 2,
+        "seq": 1,
+        "table": "attachments",
+        "from": "attachment_id",
+        "to": "id",
+        "on_update": "NO ACTION",
+        "on_delete": "NO ACTION",
+        "match": "NONE"
+      },
+      {
+        "id": 3,
+        "seq": 0,
+        "table": "users",
+        "from": "ended_by",
+        "to": "id",
+        "on_update": "NO ACTION",
+        "on_delete": "NO ACTION",
+        "match": "NONE"
+      },
+      {
+        "id": 4,
+        "seq": 0,
+        "table": "users",
+        "from": "linked_by",
+        "to": "id",
+        "on_update": "NO ACTION",
+        "on_delete": "NO ACTION",
+        "match": "NONE"
+      }
+    ],
+    "implicitIndexes": [
+      {
+        "origin": "pk",
+        "columns": [
+          {
+            "name": "id",
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 1
+          },
+          {
+            "name": null,
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 0
+          }
+        ]
+      },
+      {
+        "origin": "u",
+        "columns": [
+          {
+            "name": "site_id",
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 1
+          },
+          {
+            "name": "attachment_id",
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 1
+          },
+          {
+            "name": "version",
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 1
+          },
+          {
+            "name": null,
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 0
+          }
+        ]
+      }
+    ]
+  },
   "table attachments": {
     "relation": "attachments",
-    "sql": "CREATE TABLE \"attachments\" (\n  id TEXT PRIMARY KEY NOT NULL,\n  site_id TEXT NOT NULL REFERENCES sites(id),\n  entity_type TEXT NOT NULL CHECK (entity_type IN ('task', 'diary', 'site', 'hse_event', 'hse_inspection', 'deviation')),\n  entity_id TEXT NOT NULL,\n  filename TEXT NOT NULL,\n  mime TEXT NOT NULL,\n  size INTEGER NOT NULL,\n  content_sha256 TEXT NOT NULL,\n  storage_locator TEXT NOT NULL,\n  manifest_version TEXT NOT NULL DEFAULT 'v1',\n  uploaded_by TEXT REFERENCES users(id),\n  created_at TEXT NOT NULL\n)",
+    "sql": "CREATE TABLE \"attachments\" (\n  id TEXT PRIMARY KEY NOT NULL,\n  site_id TEXT NOT NULL REFERENCES sites(id),\n  entity_type TEXT NOT NULL CHECK (entity_type IN ('task', 'diary', 'site', 'hse_event', 'hse_inspection', 'deviation')),\n  entity_id TEXT NOT NULL,\n  filename TEXT NOT NULL,\n  mime TEXT NOT NULL,\n  size INTEGER NOT NULL,\n  content_sha256 TEXT NOT NULL,\n  storage_locator TEXT NOT NULL,\n  manifest_version TEXT NOT NULL DEFAULT 'v1',\n  uploaded_by TEXT REFERENCES users(id),\n  created_at TEXT NOT NULL\n, provenance_source TEXT, provenance_reason TEXT\n  CONSTRAINT attachments_provenance_check CHECK (\n    (provenance_source IS NULL AND provenance_reason IS NULL)\n    OR (provenance_source IS NOT NULL AND provenance_reason IS NOT NULL AND uploaded_by IS NOT NULL\n      AND length(trim(provenance_source)) BETWEEN 1 AND 80\n      AND length(trim(provenance_reason)) BETWEEN 1 AND 1000)\n  ))",
     "columns": [
       {
         "name": "id",
@@ -2795,6 +3131,22 @@
         "name": "created_at",
         "type": "TEXT",
         "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "provenance_source",
+        "type": "TEXT",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "provenance_reason",
+        "type": "TEXT",
+        "required": 0,
         "default_value": null,
         "pk": 0,
         "hidden": 0

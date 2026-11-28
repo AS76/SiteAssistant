@@ -1,4 +1,5 @@
 import { assetErrorKey } from './i18n.mjs';
+import { loadEvidence } from './attachment-evidence-ui.mjs';
 import { mountPlaceSelector, placeBreadcrumb } from './place-selector.mjs';
 
 const statuses = ['planned', 'installed', 'replaced', 'decommissioned'];
@@ -217,7 +218,10 @@ export function mountAssets(root, { api, site, role, canWrite = true, userId, la
             ${fact('assetPositionTo', position.valid_to ? time(position.valid_to) : label('assetPositionOpen'))}
             ${fact('reason', value(position.reason))}
           </dl>
-        </li>`).join('')}</ol>` : `<p>${label('assetNoHistory')}</p>`}`;
+        </li>`).join('')}</ol>` : `<p>${label('assetNoHistory')}</p>`}
+        <section><h3>${label('attachmentEvidenceTitle')}</h3><div data-asset-evidence></div></section>`;
+      void loadEvidence(detail.querySelector('[data-asset-evidence]'), () => api.listAssetEvidence(id),
+        { baseUrl: api.baseUrl, t, time });
       if (restoreFocus) detail.firstElementChild.focus();
     } catch (error) {
       if (!active() || version !== detailVersion) return;

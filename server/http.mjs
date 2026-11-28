@@ -19,6 +19,7 @@ import { ACTIVATION_PATH, activationPage, activationScriptHash, activateInvitati
 import { canManageInvitations } from './admin.mjs';
 import { createTaskResponse, hasTaskLocation, idempotentResponse } from './idempotency.mjs';
 import { listTaskLocations, removeTaskLocation, setTaskLocation, taskLocationWriteScope } from './task-locations.mjs';
+import { listAttachmentLocations, listRecordEvidence, removeAttachmentLocation, setAttachmentLocation } from './attachment-evidence.mjs';
 import { createClientIpResolver, createRateLimiter } from './limits.mjs';
 import { readPagination } from './pagination.mjs';
 import { listAuditEvents, countAuditEvents, appendAttachmentRead } from './audit.mjs';
@@ -637,6 +638,10 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
       if (path === '/api/assets' && method === 'POST') {
         return json(response, 201, await createAsset(db, await readJson(request), user, request.headers['idempotency-key']));
       }
+      const recordEvidence = /^\/api\/(places|assets)\/([^/]+)\/evidence$/.exec(path);
+      if (recordEvidence && method === 'GET') {
+        return json(response, 200, await listRecordEvidence(db, recordEvidence[1] === 'places' ? 'place' : 'asset', recordEvidence[2], user));
+      }
       const place = /^\/api\/places\/([^/]+)$/.exec(path);
       if (place && method === 'GET') {
         return json(response, 200, await getPlace(db, place[1], user));
@@ -1060,7 +1065,7 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
       }
       if (path === '/api/attachments' && method === 'POST') {
         const input = await readJson(request, { maxBytes: 4 * Math.ceil(MAX_ATTACHMENT_BYTES / 3) + 65536 });
-        return json(response, 201, await createAttachment(db, input, user, storage));
+        return json(response, 201, await createAttachment(db, input, user, storage, request.headers['idempotency-key']));
       }
       if (path === '/api/attachments' && method === 'GET') {
         const input = {};
@@ -1068,6 +1073,21 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
           if (url.searchParams.has(key)) input[key] = url.searchParams.get(key);
         }
         return json(response, 200, await listAttachments(db, input, user));
+      }
+      const attachmentLocation = /^\/api\/attachments\/([^/]+)\/location$/.exec(path);
+      if (attachmentLocation && method === 'GET') {
+        return json(response, 200, await listAttachmentLocations(db, attachmentLocation[1], user));
+      }
+      if (attachmentLocation && method === 'PUT') {
+        const { status, body } = await setAttachmentLocation(db, attachmentLocation[1], await readJson(request), user,
+          request.headers['idempotency-key']);
+        return json(response, status, body);
+      }
+      if (attachmentLocation && method === 'DELETE') {
+        await removeAttachmentLocation(db, attachmentLocation[1], url.searchParams.get('linkId'), user);
+        response.writeHead(204);
+        response.end();
+        return;
       }
       const attachment = /^\/api\/attachments\/([^/]+)$/.exec(path);
       if (attachment && method === 'GET') {

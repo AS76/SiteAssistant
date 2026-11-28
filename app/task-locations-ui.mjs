@@ -1,6 +1,7 @@
 import { mountPlaceSelector } from './place-selector.mjs';
 
-export function mountTaskLocationFields(root, { api, site, current, areaInput, area = '', allowEmpty = true, t }) {
+export function mountTaskLocationFields(root, { api, site, current, areaInput, area = '', allowEmpty = true,
+  allowAssetOnly = false, showAsset = true, t }) {
   root.innerHTML = '<div data-place></div><input type="hidden" name="placeId"><label class="field"><span></span>' +
     '<select name="assetId"></select></label><button type="button" data-asset-place hidden></button>' +
     '<p role="status" data-asset-status></p><button type="button" data-asset-retry hidden></button>';
@@ -9,6 +10,8 @@ export function mountTaskLocationFields(root, { api, site, current, areaInput, a
   const suggest = root.querySelector('[data-asset-place]');
   const retry = root.querySelector('[data-asset-retry]');
   const status = root.querySelector('[data-asset-status]');
+  asset.closest('label').hidden = !showAsset;
+  asset.disabled = !showAsset;
   const doc = root.ownerDocument;
   const option = (label, value) => {
     const result = doc.createElement('option');
@@ -40,7 +43,7 @@ export function mountTaskLocationFields(root, { api, site, current, areaInput, a
     searchOnServer: true,
     onSelect(id) {
       place.value = id ?? '';
-      if (!id) asset.value = '';
+      if (!id && !allowAssetOnly) asset.value = '';
       updateSuggestion();
     },
   });
@@ -67,5 +70,5 @@ export function mountTaskLocationFields(root, { api, site, current, areaInput, a
     }
   }
   retry.addEventListener('click', loadAssets);
-  void loadAssets();
+  if (showAsset) void loadAssets();
 }

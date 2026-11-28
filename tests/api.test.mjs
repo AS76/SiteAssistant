@@ -6,7 +6,7 @@ import { once } from 'node:events';
 import { createApi, DEFAULT_BASE_URL, ApiError } from '../app/api.mjs';
 import { createServer } from '../server/http.mjs';
 import { openTestDb } from './helpers/db.mjs';
-import { MemoryObjectStorage } from './helpers/object-storage.mjs';
+import { MemoryObjectStorage, syntheticProvenance } from './helpers/object-storage.mjs';
 
 async function fixture(t) {
   const storage = await openTestDb();
@@ -50,6 +50,7 @@ test('API client round-trip: sites, tasks, transitions/events and diary against 
   const evidence = await api.createAttachment({
     entity_type: 'task', entity_id: task.id, filename: 'synthetic-evidence.pdf',
     blob: new Blob(['%PDF synthetic evidence'], { type: 'application/pdf' }),
+    provenance: syntheticProvenance,
   });
   await api.login({ email: users.verifier.email, password: 'Synthetic-test-password!' });
   updated = await api.transitionTask(updated, { to: 'closed', actor: 'Example verifier', note: 'Checked' });

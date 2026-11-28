@@ -548,7 +548,7 @@ The mapping is per site and family and also applies to API calls: `aliases` maps
 
 ## Attachments
 
-Attachments on **tasks, diary, HSE events and HSE inspections** can also be uploaded from the interface; for sites they stay API only. Removal is API only. `entity_type` is `task`, `diary`, `site`, `hse_event` or `hse_inspection`; an HSE event must exist and not be deleted, an HSE inspection must exist.
+Attachments on **tasks, diary, deviations, HSE events and HSE inspections** can also be uploaded from the interface; for sites they stay API only. Removal is API only. `entity_type` is `task`, `diary`, `site`, `deviation`, `hse_event` or `hse_inspection`; an HSE event must exist and not be deleted, an HSE inspection must exist.
 
 | Method | Path | Access | Notes |
 | :-- | :-- | :-- | :-- |
@@ -560,6 +560,25 @@ Attachments on **tasks, diary, HSE events and HSE inspections** can also be uplo
 Attachments on an HSE event follow the register's rules: the HSE module is required and reading is open to owners, editors and verifiers; upload and deletion stay with owners and editors. A deleted event hides its attachments: the list does not return them and the download answers `404 HSE_NOT_FOUND`. Attachments on an HSE inspection follow the register’s role matrix and require the HSE module; upload and deletion also stay with owners and editors, and the list returns them only when the inspection exists in the same site. Every download of an HSE attachment — on an event or an inspection — writes a `read` row in the audit register, with the file id and name; if the write fails the download still works. The optional description in the upload form only feeds the warning in the interface: it is neither sent nor saved.
 
 Files up to **15 MiB** are accepted, images or PDF only (`UNSUPPORTED_MEDIA_TYPE`, `ATTACHMENT_TOO_LARGE`). Upload and deletion are reserved to owners and editors; reading to all members, with the HSE exception above. Before registering the attachment the application reads the stored bytes back and compares the checksum: if it does not match, the file is removed and the response is `502`.
+
+### Evidence provenance and links
+
+For `task`, `diary`, `site` and `deviation`, `POST /api/attachments` requires `provenance: { "source": "file", "reason": "Installation check"}`. `source` (1–80 characters) is the declared origin and `reason` (1–1000) records the reason or phase. The interface distinguishes the file picker from the camera picker (`file`, `camera`). The server records `uploaded_by` from the session and `created_at` in UTC. Metadata for older files returns `provenance: null` when provenance was unrecorded. An incomplete new upload returns `400 ATTACHMENT_PROVENANCE_REQUIRED`.
+
+An upload can include `location: { placeId, assetId }` with at least one active UUID from the same site. An explicit place can differ from the asset position, for example for a photo taken in the workshop. An asset-only link has an empty recorded path. With no explicit context, a new attachment on a task with a current location keeps the path already recorded on the task. For older files, reads use the task location valid at upload or its first recorded location if the upload predates it.
+
+| Method | Path | Response |
+| :-- | :-- | :-- |
+| GET | `/api/places/{id}/evidence`, `/api/assets/{id}/evidence` | Array of visible attachments, each with `uploader_name` and a `locations` array of links to the record, including historical links |
+| GET | `/api/attachments/{id}/location` | Object with `current`, `history` and `inherited`. `inherited` exposes readable context for older files |
+| PUT | `/api/attachments/{id}/location` | Creates a revision with `placeId`, `assetId` and optional `expectedLinkId`. Pass an expected revision of `null` to check that there is no current link |
+| DELETE | `/api/attachments/{id}/location?linkId={linkId}` | Ends the specified revision and returns `204` even if it had already ended |
+
+Revisions expose the ID, version, `source` (`attachment` or `task`), `place_id`, `asset_id`, `recorded_path`, link time and author, any end event, and resolved references with current names and statuses. Archiving, installation and replacement keep the recorded path and file readable from the original record. Physical deletion of a file retained in history returns `409 ATTACHMENT_EVIDENCE_IN_USE`.
+
+Reads on both cards and downloads enforce site membership and permissions on the owning module, including for viewers and verifiers. An explicit place-only link requires an owner or an eligible demo user. An explicit asset link, with an optional place, requires a write role and the `assets_write` permission, plus write access to the owning module. Demo users operate within their own sandbox.
+
+To repeat `POST` or `PUT` after a lost response, send the same `Idempotency-Key` UUID and the same data. The server checks permissions and returns the saved response. Reusing the key for a different request returns `409 IDEMPOTENCY_KEY_REUSED`. A stale expected revision returns `409 ATTACHMENT_LOCATION_CHANGED`. A fresh request with an archived place or unavailable asset returns `409`. Cross-site references return `422` when visible to the user and `404` when inaccessible.
 
 ## Request limits and pagination
 
