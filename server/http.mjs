@@ -635,7 +635,7 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
         return json(response, 201, await createPlace(db, await readJson(request), user));
       }
       if (path === '/api/assets' && method === 'POST') {
-        return json(response, 201, await createAsset(db, await readJson(request), user));
+        return json(response, 201, await createAsset(db, await readJson(request), user, request.headers['idempotency-key']));
       }
       const place = /^\/api\/places\/([^/]+)$/.exec(path);
       if (place && method === 'GET') {
@@ -657,7 +657,7 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
         return json(response, 200, await getAsset(db, installedAsset[1], user));
       }
       if (installedAsset && method === 'PATCH') {
-        return json(response, 200, await updateAsset(db, installedAsset[1], await readJson(request), user));
+        return json(response, 200, await updateAsset(db, installedAsset[1], await readJson(request), user, request.headers['idempotency-key']));
       }
       const assetHistory = /^\/api\/assets\/([^/]+)\/history$/.exec(path);
       if (assetHistory && method === 'GET') {
@@ -679,15 +679,15 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
       }
       const assetTagProposal = /^\/api\/assets\/([^/]+)\/tag-transfer-proposal$/.exec(path);
       if (assetTagProposal && method === 'POST') {
-        return json(response, 200, await proposeAssetTagTransfer(db, assetTagProposal[1], await readJson(request), user));
+        return json(response, 200, await proposeAssetTagTransfer(db, assetTagProposal[1], await readJson(request), user, request.headers['idempotency-key']));
       }
       const assetArchive = /^\/api\/assets\/([^/]+)\/archive$/.exec(path);
       if (assetArchive && method === 'POST') {
-        return json(response, 200, await archiveAsset(db, assetArchive[1], await readJson(request), user));
+        return json(response, 200, await archiveAsset(db, assetArchive[1], await readJson(request), user, request.headers['idempotency-key']));
       }
       const assetMove = /^\/api\/assets\/([^/]+)\/move$/.exec(path);
       if (assetMove && method === 'POST') {
-        return json(response, 201, await moveAsset(db, assetMove[1], await readJson(request), user));
+        return json(response, 201, await moveAsset(db, assetMove[1], await readJson(request), user, request.headers['idempotency-key']));
       }
       if (path === '/api/hse/assets' && method === 'GET') {
         return json(response, 200, await listHseAssets(db, { siteId: url.searchParams.get('siteId') }, user));

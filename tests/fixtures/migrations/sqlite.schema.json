@@ -2388,7 +2388,7 @@
   },
   "table assets": {
     "relation": "assets",
-    "sql": "CREATE TABLE assets (\n  id UUID PRIMARY KEY NOT NULL,\n  site_id UUID NOT NULL REFERENCES sites(id),\n  tag TEXT NOT NULL,\n  name TEXT NOT NULL,\n  category TEXT NOT NULL,\n  status TEXT NOT NULL CHECK (status IN ('planned', 'installed', 'replaced', 'decommissioned')),\n  serial_number TEXT,\n  manufacturer TEXT,\n  model TEXT,\n  installed_on TEXT,\n  commissioned_on TEXT,\n  warranty_start TEXT,\n  warranty_end TEXT,\n  warranty_provider TEXT,\n  archived_at TEXT,\n  created_at TEXT NOT NULL,\n  updated_at TEXT NOT NULL,\n  UNIQUE (site_id, id),\n  CHECK (warranty_end >= warranty_start),\n  CHECK (status <> 'installed' OR installed_on IS NOT NULL)\n)",
+    "sql": "CREATE TABLE assets (\n  id UUID PRIMARY KEY NOT NULL,\n  site_id UUID NOT NULL REFERENCES sites(id),\n  tag TEXT NOT NULL,\n  name TEXT NOT NULL,\n  category TEXT NOT NULL,\n  status TEXT NOT NULL CHECK (status IN ('planned', 'installed', 'replaced', 'decommissioned')),\n  serial_number TEXT,\n  manufacturer TEXT,\n  model TEXT,\n  installed_on TEXT,\n  commissioned_on TEXT,\n  warranty_start TEXT,\n  warranty_end TEXT,\n  warranty_provider TEXT,\n  archived_at TEXT,\n  created_at TEXT NOT NULL,\n  updated_at TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 1 CONSTRAINT assets_revision_check CHECK (typeof(revision) = 'integer' AND revision > 0),\n  UNIQUE (site_id, id),\n  CHECK (warranty_end >= warranty_start),\n  CHECK (status <> 'installed' OR installed_on IS NOT NULL)\n)",
     "columns": [
       {
         "name": "id",
@@ -2523,6 +2523,14 @@
         "type": "TEXT",
         "required": 1,
         "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "revision",
+        "type": "INTEGER",
+        "required": 1,
+        "default_value": "1",
         "pk": 0,
         "hidden": 0
       }

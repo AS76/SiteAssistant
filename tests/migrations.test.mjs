@@ -139,7 +139,7 @@ test('PostgreSQL migrations initialize an empty PGlite schema and repeat without
 });
 
 for (const [driver, open] of [['sqlite', temporarySqlite], ['pg', temporaryPGlite]]) {
-  test(`${driver} 060 through 064 append one migration each and preserve existing records`, async t => {
+  test(`${driver} 060 through 065 append one migration each and preserve existing records`, async t => {
     const { db } = await open(t);
     const site = randomUUID(), tool = randomUUID(), task = randomUUID(), deviation = randomUUID(), asset = randomUUID();
     const at = '2026-01-01T00:00:00.000Z';
@@ -172,7 +172,7 @@ for (const [driver, open] of [['sqlite', temporarySqlite], ['pg', temporaryPGlit
     t.assert.strictEqual(await migrate(observed, { driver, demoSandbox: false }), versions.length);
     const index = committed.indexOf('059');
     t.assert.ok(index >= 0);
-    t.assert.deepStrictEqual(committed.slice(index + 1), ['060', '061', '062', '063', '064']);
+    t.assert.deepStrictEqual(committed.slice(index + 1), ['060', '061', '062', '063', '064', '065']);
     t.assert.deepStrictEqual({ ...await db.get('SELECT * FROM tools WHERE id = ?', tool) }, { ...toolBefore });
     t.assert.deepStrictEqual({ ...await db.get('SELECT * FROM tasks WHERE id = ?', task) }, { ...taskBefore });
     t.assert.strictEqual(taskBefore.company, null);
@@ -184,7 +184,7 @@ for (const [driver, open] of [['sqlite', temporarySqlite], ['pg', temporaryPGlit
     t.assert.deepStrictEqual(await db.all('SELECT * FROM deviation_registry_links'), []);
     t.assert.deepStrictEqual(await db.all('SELECT * FROM deviation_registry_source_revisions'), []);
     t.assert.deepStrictEqual(await db.all('SELECT * FROM task_locations'), []);
-    t.assert.deepStrictEqual({ ...await db.get('SELECT * FROM assets WHERE id = ?', asset) }, { ...assetBefore });
+    t.assert.deepStrictEqual({ ...await db.get('SELECT * FROM assets WHERE id = ?', asset) }, { ...assetBefore, revision: 1 });
     t.assert.deepStrictEqual(await db.all('SELECT * FROM asset_replacements'), []);
     t.assert.strictEqual(await migrate(db, { driver, demoSandbox: false }), 0);
   });
