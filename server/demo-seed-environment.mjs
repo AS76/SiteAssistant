@@ -4,11 +4,11 @@ export function requireDemoAppEnv() {
   if (process.env.APP_ENV !== 'demo') throw new Error('Demo seed operation requires APP_ENV=demo.');
 }
 
-export async function requireDemoDatabase(db) {
+export async function requireDemoDatabase(db, { readOnly = false } = {}) {
   requireDemoAppEnv();
   let row;
   try {
-    const lock = await demoDatabaseIsSqlite(db) ? '' : ' FOR UPDATE';
+    const lock = readOnly || await demoDatabaseIsSqlite(db) ? '' : ' FOR UPDATE';
     row = await db.get(`SELECT marker FROM demo_seed_environment WHERE singleton = 1${lock}`);
   } catch (error) {
     if (error.code !== '42P01' &&

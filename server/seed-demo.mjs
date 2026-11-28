@@ -6,16 +6,20 @@
 //   node server/seed-demo.mjs --apply       # write the rows
 //   node server/seed-demo.mjs --reset       # delete only the rows created here
 //   node server/seed-demo.mjs --reset-apply # reset and reseed in one transaction
+//   node server/seed-demo.mjs --classify-unregistered # inspect an existing demo database
 import { createHash } from 'node:crypto';
 import process from 'node:process';
 import { stat } from 'node:fs/promises';
 import { demoDatabaseIsSqlite, DEMO_SEED_MARKER, requireDemoAppEnv, requireDemoDatabase } from './demo-seed-environment.mjs';
 import { isDemoSandbox } from './demo-sandbox.mjs';
 import { openDb, closeDb } from './db.mjs';
+import { SqliteStorage } from './storage/sqlite.mjs';
+import { classifyFixtureRows, formatClassification, requireReconciledNorthlineLogistics } from './demo-seed-classification.mjs';
 import { registeredDeviationExport, storeDeviationExport } from './deviations.mjs';
 import { compositeKeys, fixtureRecordId, groupDemoReferences, inboundDemoReferences, keyForRecord, northlineLedgerPrefix, recordFixture, referencingOperationalLink, referencingParent, referencingTable } from './demo-seed-registry.mjs';
 import { stableId } from './wbs.mjs';
 import { TEMPLATES } from './checklists.mjs';
+import { buildDataset as northlineDataset, northlineSiteCodes } from './seed-northline.mjs';
 
 const NS = '6d1f7c42-8f0e-4a4c-9d2b0f7a2c9d1e3f';
 const DEMO_RESET_APPLY_LOCK = [0x53414445, 0x52535441]; // SADE / RSTA
@@ -887,6 +891,102 @@ function deterministicFixtures({ includeComposite }) {
   return tables;
 }
 
+function fittClassificationFixtures() {
+  const tables = new Map();
+  const add = (table, row) => {
+    if (!tables.has(table)) tables.set(table, []);
+    tables.get(table).push(row);
+  };
+  for (const code of SITES) {
+    const site_id = id(`${code}:site`);
+    add('sites', { id: site_id, code });
+    const orderId = poNo => id(`${code}:purchase-order:${poNo}`);
+    const lineId = (poNo, lineNo) => id(`${code}:purchase-order:${poNo}:line:${lineNo}`);
+    const packageId = key => id(`${code}:package:${key}`);
+    for (const { poNo, orderedOn, items } of PURCHASE_ORDERS[code]) {
+      const created_at = `${orderedOn}T08:00:00.000Z`;
+      const updated_at = `${REFERENCE_DAY}T08:00:00.000Z`;
+      add('purchase_orders', { id: orderId(poNo), site_id, po_no: poNo, created_at, updated_at });
+      for (const { lineNo } of items) {
+        add('purchase_order_items', { id: lineId(poNo, lineNo), purchase_order_id: orderId(poNo),
+          line_no: lineNo, created_at, updated_at });
+      }
+    }
+    for (const { key, poNo, packageNo, packedOn, status, items } of PACKAGES[code]) {
+      const created_at = `${packedOn}T08:00:00.000Z`;
+      const updated_at = status === 'closed' ? `${packedOn}T16:00:00.000Z` : created_at;
+      add('packages', { id: packageId(key), site_id, purchase_order_id: orderId(poNo), package_no: packageNo,
+        created_at, updated_at });
+      for (const { lineNo } of items) {
+        add('package_items', { id: id(`${code}:package:${key}:line:${lineNo}`), package_id: packageId(key),
+          purchase_order_item_id: lineId(poNo, lineNo), created_at });
+      }
+    }
+    for (const { shipmentNo, packageKeys, arrivedOn, shippedOn, receipts = [] } of SHIPMENTS[code]) {
+      const shipment_id = id(`${code}:shipment:${shipmentNo}`);
+      const { packedOn } = PACKAGES[code].find(pkg => pkg.key === packageKeys[0]);
+      add('shipments', { id: shipment_id, site_id, shipment_no: shipmentNo, created_at: `${packedOn}T16:00:00.000Z`,
+        updated_at: `${arrivedOn ?? shippedOn ?? packedOn}T16:00:00.000Z` });
+      for (const key of packageKeys) add('shipment_packages', { shipment_id, package_id: packageId(key) });
+      for (const { poNo, lineNo, quantity, receivedOn } of receipts) {
+        add('shipment_receipts', { id: id(`${code}:shipment:${shipmentNo}:receipt:${poNo}:${lineNo}`),
+          shipment_id, purchase_order_item_id: lineId(poNo, lineNo), quantity_received: quantity,
+          created_at: `${receivedOn}T16:00:00.000Z` });
+      }
+    }
+    for (const [index, status] of TASK_PROFILES[code].entries()) {
+      const task_id = id(`${code}:task:${index + 1}`);
+      for (const [time, from_status, to_status, action] of fixtureTaskEvents(code, status)) {
+        add('task_events', { task_id, at: time, from_status, to_status, action });
+      }
+    }
+  }
+  const task_id = id(waiverTaskKey);
+  add('task_events', { task_id, at: '2026-11-10T08:00:00.000Z', from_status: 'in_progress', to_status: 'to_verify', action: 'submit' });
+  add('task_events', { task_id, at: '2026-11-11T08:00:00.000Z', from_status: 'to_verify', to_status: 'closed', action: 'close' });
+  return tables;
+}
+
+function fixtureTaskEvents(code, status) {
+  const lastDay = workingDate(code, 39);
+  const reviewDay = lastDay < REFERENCE_DAY ? lastDay : REFERENCE_DAY;
+  if (status === 'todo') return [];
+  if (!['closed', 'to_verify'].includes(status)) return [[at, 'todo', status, null]];
+  const events = [[at, 'todo', 'in_progress', 'start'],
+    [`${reviewDay}T08:00:00.000Z`, 'in_progress', 'to_verify', 'submit']];
+  if (status === 'closed') events.push([`${reviewDay}T16:00:00.000Z`, 'to_verify', 'closed', 'verify']);
+  return events;
+}
+
+async function matchFittEvidence(db, rows) {
+  const matches = new Set();
+  const site = rows.get('sites').find(site => site.code === 'FITT-01');
+  if (!site) return matches;
+  for (const meta of evidenceExports(site.id)) {
+    const batch = await registeredDeviationExport(db, site.id, meta);
+    const deviations = rows.get('deviations').filter(row => row.site_id === site.id &&
+      row.source_system === meta.sourceSystem && meta.rows.some(fixture => fixture.source_id === row.source_id));
+    for (const row of deviations) matches.add(row);
+    if (batch) {
+      const exportRow = rows.get('deviation_exports').find(row => row.id === batch.id);
+      if (exportRow) matches.add(exportRow);
+      for (const row of rows.get('deviation_export_rows')) {
+        if (row.export_id === batch.id && deviations.some(deviation => deviation.id === row.deviation_id)) matches.add(row);
+      }
+    }
+  }
+  const evidenceMember = rows.get('site_members').find(row => row.site_id === site.id && row.user_id === evidenceOwnerId);
+  if (evidenceMember) matches.add(evidenceMember);
+  return matches;
+}
+
+export async function classifyUnregistered(db) {
+  const northline = northlineDataset();
+  const tables = [...new Set([...resetTables, ...northline.keys()])].sort();
+  return classifyFixtureRows(db, { tables, fitt: fittClassificationFixtures(), fittIds: deterministicFixtures({ includeComposite: true }),
+    northline, fixedClock: at, matchFittEvidence });
+}
+
 async function checkFixtureCollisions(db, { residual = new Map(), includeComposite = false } = {}) {
   const fixtures = deterministicFixtures({ includeComposite });
   const collisions = new Map();
@@ -979,6 +1079,7 @@ const cascadeParents = new Map(Object.entries({
 }));
 
 async function resetFixtures(db) {
+  await requireReconciledNorthlineLogistics(db, northlineSiteCodes);
   const sqlite = await demoDatabaseIsSqlite(db);
   const references = groupDemoReferences(await inboundDemoReferences(db, sqlite));
   const pending = new Map(resetTables.map(table => [table, new Map()]));
@@ -1515,12 +1616,9 @@ async function applyFixtures(db, demoSandbox) {
       textFor(code, 'Impresa dimostrativa', 'Demonstration contractor'), executor, verifier, ['low', 'medium', 'high'][index % 3],
       due, status, at2, declaredAt, verifiedAt, declaredAt ? executor : null);
       bump('tasks');
-      const events = declaredAt
-        ? [[at2, executor, 'todo', 'in_progress', 'start'], [declaredAt, executor, 'in_progress', 'to_verify', 'submit']]
-        : status === 'todo' ? [] : [[at2, executor, 'todo', status, null]];
-      if (verifiedAt) events.push([verifiedAt, verifier, 'to_verify', 'closed', 'verify']);
       if (!existingTask) {
-        for (const [time, actor, from, to, action] of events) {
+        for (const [time, from, to, action] of fixtureTaskEvents(code, status)) {
+          const actor = action === 'verify' ? verifier : executor;
           const event = await db.get(`INSERT INTO task_events (task_id, at, actor, from_status, to_status, action)
             VALUES (?, ?, ?, ?, ?, ?) RETURNING id`, taskId, time, actor, from, to, action);
           await recordFixture(db, 'task_events', event.id);
@@ -1586,8 +1684,8 @@ async function applyFixtures(db, demoSandbox) {
 if (process.argv[1] === new URL(import.meta.url).pathname) {
   const args = process.argv.slice(2);
   const [operation] = args;
-  if (args.length > 1 || (operation && !['--apply', '--reset', '--reset-apply', '--mark-demo-database'].includes(operation))) {
-    throw new Error('Usage: node server/seed-demo.mjs [--apply | --reset | --reset-apply | --mark-demo-database]');
+  if (args.length > 1 || (operation && !['--apply', '--reset', '--reset-apply', '--mark-demo-database', '--classify-unregistered'].includes(operation))) {
+    throw new Error('Usage: node server/seed-demo.mjs [--apply | --reset | --reset-apply | --mark-demo-database | --classify-unregistered]');
   }
   if (!operation) {
     const dataset = plan();
@@ -1595,15 +1693,21 @@ if (process.argv[1] === new URL(import.meta.url).pathname) {
       [key, key === 'counts' ? value : Array.isArray(value) ? value.length : typeof value === 'object' ? Object.keys(value).length : value])) }, null, 1));
   } else {
     requireDemoAppEnv();
-    if ((process.env.DB_DRIVER || 'sqlite') === 'sqlite') {
-      const path = process.env.DATA_DIR || './data/app.db';
+    const driver = process.env.DB_DRIVER || 'sqlite';
+    const path = process.env.DATA_DIR || './data/app.db';
+    if (driver === 'sqlite') {
       if (!(await stat(path, { throwIfNoEntry: false }))?.isFile()) {
         throw new Error('Demo seed operation requires an existing SQLite database file.');
       }
     }
-    const db = await openDb(undefined, { migrate: false, initializeSchema: false });
+    const classify = operation === '--classify-unregistered';
+    const db = classify && driver === 'sqlite'
+      ? new SqliteStorage(path, { readOnly: true })
+      : await openDb(undefined, { migrate: false, initializeSchema: false });
     try {
-      if (operation === '--mark-demo-database') {
+      if (classify) {
+        console.log(formatClassification(await classifyUnregistered(db)));
+      } else if (operation === '--mark-demo-database') {
         await db.transaction(async tx => {
           await requireDemoSeedRecords(tx);
           const existing = await tx.get('SELECT marker FROM demo_seed_environment WHERE singleton = 1');
