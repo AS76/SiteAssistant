@@ -180,15 +180,50 @@ async function main() {
       } finally { await context.close(); }
     }
 
-    // 7. A viewer must not see mutation actions.
+    // Replace through the card and navigate both ways through the saved link.
+    {
+      const { page, context, errors } = await openSession(env, { width: 390, height: 844 });
+      try {
+        await signIn(page, 'owner', env.site);
+        await page.evaluate(() => { location.hash = '#assets'; });
+        await page.locator('[data-asset-list] [data-asset-open]', { hasText: 'PUMP-01' }).click();
+        const detail = page.locator('[data-asset-detail]');
+        const dialog = page.locator('dialog.assets-dialog[open]');
+        await detail.locator('[data-asset-action=replace]').click();
+        const successor = dialog.locator('[name=successorId]');
+        const option = successor.locator('option', { hasText: 'PUMP-02' });
+        await option.waitFor({ state: 'attached' });
+        await successor.selectOption(await option.getAttribute('value'));
+        await dialog.locator('[name=when]').fill('2025-01-11T09:00:00.000');
+        await dialog.locator('[name=reason]').fill('Synthetic replacement');
+        await dialog.locator('button[type=submit]').click();
+        await dialog.waitFor({ state: 'detached' });
+        const forward = detail.locator('[data-asset-open]', { hasText: 'PUMP-02' });
+        await forward.waitFor({ state: 'visible' });
+        assert.match(await detail.innerText(), /SN-1001/);
+        await detail.locator('[data-asset-action=proposeTagTransfer]').click();
+        await dialog.locator('button[type=submit]').click();
+        await dialog.waitFor({ state: 'detached' });
+        await forward.click();
+        await detail.locator('h2', { hasText: 'PUMP-02' }).waitFor({ state: 'visible' });
+        assert.match(await detail.innerText(), /SN-2002/);
+        await detail.locator('[data-asset-open]', { hasText: 'PUMP-01' }).click();
+        await detail.locator('h2', { hasText: 'PUMP-01' }).waitFor({ state: 'visible' });
+        assert.equal(await detail.locator('[data-asset-action=proposeTagTransfer]').count(), 0);
+        assert.deepEqual(errors, [], `Page errors: ${errors.join(' | ')}`);
+        report.push('PASS replacement card: both links navigate, serial numbers stay visible, one proposal recorded');
+      } finally { await context.close(); }
+    }
+
+    // A viewer can read the linked replacement with no mutation actions.
     {
       const { page, context, errors } = await openSession(env, { width: 1440, height: 900 });
       try {
         await signIn(page, 'viewer', env.site);
         await page.evaluate(() => { location.hash = '#assets'; });
-        await page.locator('[data-asset-open]').first().waitFor({ state: 'attached' });
-        await page.locator('[data-asset-open]').first().click();
+        await page.locator('[data-asset-list] [data-asset-open]', { hasText: 'PUMP-01' }).click();
         await page.locator('[data-asset-detail] h2').first().waitFor({ state: 'attached' });
+        assert.equal(await page.locator('[data-asset-detail] [data-asset-open]', { hasText: 'PUMP-02' }).count(), 1);
         await page.waitForTimeout(300);
         const viewerActions = await page.locator('[data-asset-action]').count();
         assert.equal(viewerActions, 0, `Il viewer vede ${viewerActions} azioni di mutazione`);

@@ -4,7 +4,7 @@ import { idempotentResponse } from './idempotency.mjs';
 import { requireModule } from './module-access.mjs';
 import { activePlace, recordedPlacePath } from './places.mjs';
 import { EDIT_ROLES, requireRole } from './repository.mjs';
-import { checkSite, fail, instant, invalid, lockSite, requireUser, text, uuid, validateInput } from './place-asset-scope.mjs';
+import { checkSite, fail, instant, invalid, lockSite, requireUser, scopedReference, text, uuid, validateInput } from './place-asset-scope.mjs';
 
 const transitions = {
   planned: ['installed', 'decommissioned'],
@@ -143,6 +143,37 @@ function requireReadableAsset(row) {
   return row;
 }
 
+async function assetStatusHistory(db, asset) {
+  const events = await db.all(`SELECT action, at, changes FROM audit_events
+    WHERE site_id = ? AND entity_type = 'asset' AND entity_id = ? AND action IN ('create', 'update')
+    ORDER BY at, CASE WHEN action = 'create' THEN 0 ELSE 1 END, id`, asset.site_id, asset.id);
+  return events.flatMap(({ action, at, changes }) => {
+    const event = JSON.parse(changes);
+    if (!event.status) return [];
+    const { from, to } = action === 'create' ? { from: null, to: event.status } : event.status;
+    return [{ from, to, recordedAt: asIso(at), effectiveAt: event.effective_at?.to ?? null }];
+  });
+}
+
+function tagTransferProposal(row) {
+  return row.proposed_at == null ? null : { status: 'pending', tag: row.proposed_tag, proposedAt: asIso(row.proposed_at) };
+}
+
+async function assetReplacementLinks(db, asset) {
+  const rows = await db.all(`SELECT r.predecessor_id, r.effective_at, r.reason, r.proposed_tag, r.proposed_at,
+    linked.id, linked.tag, linked.name FROM asset_replacements r
+    JOIN assets linked ON linked.site_id = r.site_id AND linked.id =
+      CASE WHEN r.predecessor_id = ? THEN r.successor_id ELSE r.predecessor_id END
+    WHERE r.site_id = ? AND (r.predecessor_id = ? OR r.successor_id = ?)`, asset.id, asset.site_id, asset.id, asset.id);
+  const links = { predecessor: null, successor: null };
+  for (const row of rows) {
+    const direction = row.predecessor_id === asset.id ? 'successor' : 'predecessor';
+    links[direction] = { id: row.id, tag: row.tag, name: row.name, effectiveAt: asIso(row.effective_at),
+      reason: row.reason, tagTransferProposal: tagTransferProposal(row) };
+  }
+  return links;
+}
+
 export async function getAsset(db, id, user) {
   requireUser(user);
   const row = requireReadableAsset(await db.get(`SELECT ${assetColumns('a.')}, s.name AS site_name,
@@ -158,16 +189,9 @@ export async function getAsset(db, id, user) {
     currentPosition = { place_id, valid_from, valid_to: null, reason, recorded_path,
       path: [{ id: asset.site_id, kind: 'site', name: site_name }, ...path] };
   }
-  const events = await db.all(`SELECT action, at, changes FROM audit_events
-    WHERE site_id = ? AND entity_type = 'asset' AND entity_id = ? AND action IN ('create', 'update')
-    ORDER BY at, CASE WHEN action = 'create' THEN 0 ELSE 1 END, id`, asset.site_id, asset.id);
-  const statusHistory = events.flatMap(({ action, at, changes }) => {
-    const event = JSON.parse(changes);
-    if (!event.status) return [];
-    const { from, to } = action === 'create' ? { from: null, to: event.status } : event.status;
-    return [{ from, to, recordedAt: asIso(at), effectiveAt: event.effective_at?.to ?? null }];
-  });
-  return { ...asset, currentPosition, historyCount: Number(history_count), statusHistory };
+  const statusHistory = await assetStatusHistory(db, asset);
+  const links = await assetReplacementLinks(db, asset);
+  return { ...asset, currentPosition, historyCount: Number(history_count), statusHistory, ...links };
 }
 
 export async function listAssetPositions(db, id, user) {
@@ -263,6 +287,72 @@ export async function installAsset(db, id, input, user, key) {
   });
 }
 
+export async function replaceAsset(db, id, input, user, key) {
+  requireUser(user);
+  const assetId = uuid(id, 'id');
+  validateInput(input, ['successorId', 'effectiveAt', 'reason']);
+  const successorId = uuid(input.successorId, 'successorId');
+  const effectiveAt = instant(input.effectiveAt, 'effectiveAt');
+  const reason = text(input.reason, 'reason', { max: 2000 });
+  return await idempotentResponse(db, {
+    route: `POST /api/assets/${assetId}/replace`,
+    key: uuid(key, 'Idempotency-Key'),
+    requestHash: createHash('sha256').update(JSON.stringify([user.id, successorId, effectiveAt, reason])).digest('hex'),
+    status: 200,
+    authorizeReplay: () => authorizeAssetWrite(db, assetId, user),
+  }, async tx => {
+    const before = await writableAsset(tx, assetId, user);
+    if (before.status !== 'installed') fail(422, 'ASSET_STATUS_TRANSITION', 'Only an installed asset can be replaced.');
+    if (successorId === assetId) fail(422, 'ASSET_SUCCESSOR_SELF', 'An asset cannot replace itself.');
+    const successor = await scopedReference(tx, await tx.get('SELECT site_id, status, archived_at FROM assets WHERE id = ?', successorId),
+      before.site_id, user, 'Successor asset');
+    if (successor.archived_at || !canHavePosition(successor.status)) {
+      fail(409, 'ASSET_SUCCESSOR_INACTIVE', 'The successor must be a planned or installed asset in the register.');
+    }
+    if (await tx.get('SELECT 1 FROM asset_replacements WHERE site_id = ? AND successor_id = ?', before.site_id, successorId)) {
+      fail(409, 'ASSET_SUCCESSOR_LINKED', 'The successor already replaces another asset.');
+    }
+    const now = new Date().toISOString();
+    if (effectiveAt > now) fail(422, 'POSITION_IN_FUTURE', 'Replacement cannot be in the future.');
+    const position = await currentPosition(tx, assetId);
+    requireInstalledPosition(before, position);
+    const installedAt = (await assetStatusHistory(tx, before)).at(-1)?.effectiveAt;
+    const incoming = await tx.get('SELECT effective_at FROM asset_replacements WHERE site_id = ? AND successor_id = ?', before.site_id, assetId);
+    if (effectiveAt.slice(0, 10) < before.installed_on || (installedAt && effectiveAt < installedAt) ||
+        (incoming && effectiveAt < asIso(incoming.effective_at))) {
+      fail(409, 'ASSET_REPLACEMENT_TIME_CONFLICT', 'Replacement cannot predate installation or the preceding replacement.');
+    }
+    await closePosition(tx, position, effectiveAt);
+    const after = await tx.get(`UPDATE assets SET status = 'replaced', updated_at = ?
+      WHERE id = ? RETURNING ${assetColumns()}`, now, assetId);
+    await tx.run(`INSERT INTO asset_replacements (site_id, predecessor_id, successor_id, effective_at, reason)
+      VALUES (?, ?, ?, ?, ?)`, before.site_id, assetId, successorId, effectiveAt, reason);
+    await appendAuditEvent(tx, { entityType: 'asset', action: 'update',
+      before: { ...before, place_id: position.place_id, valid_to: null, successor_id: null, effective_at: null },
+      after: { ...after, place_id: null, valid_to: effectiveAt, successor_id: successorId, effective_at: effectiveAt },
+      actor: user.id, at: now, note: reason });
+    return { ...after, successorId, effectiveAt };
+  });
+}
+
+export async function proposeAssetTagTransfer(db, id, input, user) {
+  validateInput(input, []);
+  return await writeAsset(db, id, user, async (tx, asset) => {
+    const link = await tx.get(`SELECT successor_id, proposed_tag, proposed_at FROM asset_replacements
+      WHERE site_id = ? AND predecessor_id = ?`, asset.site_id, asset.id);
+    if (!link) fail(409, 'ASSET_REPLACEMENT_REQUIRED', 'A replacement link is required to propose passing the tag.');
+    if (link.proposed_at) return tagTransferProposal(link);
+    const now = new Date().toISOString();
+    const proposal = await tx.get(`UPDATE asset_replacements SET proposed_tag = ?, proposed_at = ?
+      WHERE site_id = ? AND predecessor_id = ? RETURNING proposed_tag, proposed_at`, asset.tag, now, asset.site_id, asset.id);
+    await appendAuditEvent(tx, { entityType: 'asset', action: 'update',
+      before: { ...asset, tag_transfer_proposed_tag: null, tag_transfer_proposed_at: null },
+      after: { ...asset, tag_transfer_proposed_tag: proposal.proposed_tag, tag_transfer_proposed_at: now },
+      actor: user.id, at: now });
+    return tagTransferProposal(proposal);
+  });
+}
+
 export async function updateAsset(db, id, input, user) {
   validateInput(input, ['siteId', ...Object.keys(fields), 'reason']);
   return await writeAsset(db, id, user, async (tx, before) => {
@@ -271,6 +361,9 @@ export async function updateAsset(db, id, input, user) {
     const reason = text(input.reason, 'reason', { optional: true, max: 2000 });
     if (asset.status !== before.status && !transitions[before.status].includes(asset.status)) {
       fail(422, 'ASSET_STATUS_TRANSITION', 'Invalid asset status transition.');
+    }
+    if (before.status !== 'replaced' && asset.status === 'replaced') {
+      fail(422, 'ASSET_SUCCESSOR_REQUIRED', 'Use the replacement command to specify a successor and effective date.');
     }
     if (before.status === 'planned' && asset.status === 'decommissioned' && !reason) {
       fail(422, 'ASSET_TRANSITION_REASON_REQUIRED', 'Cancelling a planned asset requires a reason.');

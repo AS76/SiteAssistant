@@ -154,9 +154,12 @@ This section distinguishes what is in production from what remains a proposal. T
 - Increment 2a (`4b99bf2`): place tree with breadcrumbs and filters, reusable place selector, and place detail and history. A transactional move uses `PATCH /api/places/:id` with `parentId`. `POST /api/places/:id/archive` checks dependencies before archiving.
 - Increment 2b (`0264c98`): `GET /api/assets/:id` with current position, warranty and history count; `GET /api/assets/:id/positions`; filters `tag`, `serial`, `status` and `placeId` as subtree on `GET /api/assets`; operational view with search, record card, history and role-based actions.
 
+**C-01d checkout**
+
+- `POST /api/assets/:id/replace` links an installed asset to an existing successor and closes the outgoing position at the effective UTC instant. Both asset cards show the historical link, and each asset retains its original serial number and tag at replacement. `POST /api/assets/:id/tag-transfer-proposal` records a separate proposal awaiting approval. See the [Assets API reference](../docs-site/src/content/docs/en/riferimento/api.md#replacement-with-a-successor) and the [Italian API reference](../docs-site/src/content/docs/riferimento/api.md#sostituzione-con-successore).
+
 **Not yet implemented**
 
-- Predecessor→successor link in replacement: today `replaced` is only a terminal state. It requires an additive migration.
 - The proposed general route `POST /api/assets/:id/transitions`. The C-01c checkout adds `POST /api/assets/:id/install` for atomic installation. The [Assets API reference](../docs-site/src/content/docs/en/riferimento/api.md#assets) and the [Italian API reference](../docs-site/src/content/docs/riferimento/api.md#asset) describe the request, permissions and archive behavior.
 - `GET /api/assets/:id/history` as a dedicated list of tracked changes: the audit exists, the route does not.
 - Links with tasks, attachments and HSE inspections (`/tasks/:id/location` and similar), typed place aliases, maps and backfills.

@@ -1040,7 +1040,7 @@ footer{font-size:11px}
 .assets-filters { margin-block-end: 12px; }
 .assets-dialog fieldset { border: 0; margin: 0; padding: 0; min-inline-size: 0; }
 .assets-view button, .assets-dialog button,
-.assets-view .field :is(input, select), .assets-dialog .field :is(input, textarea) {
+.assets-view .field :is(input, select), .assets-dialog .field :is(input, select, textarea) {
   min-block-size: 44px; min-inline-size: 44px; max-inline-size: 100%;
   border-color: var(--rule-2); border-radius: var(--radius); background: var(--surface);
 }
@@ -1051,6 +1051,7 @@ footer{font-size:11px}
 .assets-view button.primary:hover, .assets-dialog button.primary:hover { background: var(--brick-deep); }
 .assets-dialog button.danger { border-color: #e5c4c1; }
 .assets-dialog .form-actions { flex-wrap: wrap; }
+.assets-dialog select { max-inline-size: 100%; }
 .assets-dialog-error { overflow-wrap: anywhere; margin-block: 0 12px; }
 .assets-dialog-error:empty { margin: 0; }
 .assets-results { list-style: none; margin: 0; padding: 0; }

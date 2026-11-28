@@ -340,5 +340,11 @@
     "file": "063_task_locations.sql",
     "sqlite": "bd5b048cfb04823298ae4ce60c1401a379a92ec6890ba1f288f267e2a679042f",
     "pg": "d596dda676c572d8ea316d214d63513699902c9d61d2bfd47a5eff9b2b5a00c8"
+  },
+  {
+    "version": "064",
+    "file": "064_asset_replacements.sql",
+    "sqlite": "222ba9a087695fcc4a238422dfd827435e7c0f3e798a65b561cda22f7b91f172",
+    "pg": "5cc6c4ed71724d1597283abfb1d7b66d8b42666c784429d3bb8ddb288fde090c"
   }
 ]
