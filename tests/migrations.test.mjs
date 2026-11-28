@@ -56,7 +56,7 @@ async function assertMigrations(t, db, driver) {
   }
   for (const table of ['reconciliation_adoptions', 'reconciliation_batches', 'reconciliation_items', 'tool_company_links',
     'task_assignment_links', 'deviation_registry_links', 'deviation_registry_source_revisions', 'task_locations', 'asset_replacements',
-    'attachment_locations']) {
+    'attachment_locations', 'wbs_place_links']) {
     t.assert.deepStrictEqual(await db.all(`SELECT * FROM ${table}`), []);
   }
   const committed = [];
@@ -140,11 +140,12 @@ test('PostgreSQL migrations initialize an empty PGlite schema and repeat without
 });
 
 for (const [driver, open] of [['sqlite', temporarySqlite], ['pg', temporaryPGlite]]) {
-  test(`${driver} 060 through 066 append one migration each and preserve existing records`, async t => {
+  test(`${driver} 060 through 067 append one migration each and preserve existing records`, async t => {
     const { db } = await open(t);
     const site = randomUUID(), tool = randomUUID(), task = randomUUID(), deviation = randomUUID(), asset = randomUUID(), attachment = randomUUID();
     const at = '2026-01-01T00:00:00.000Z';
-    let toolBefore, taskBefore, deviationBefore, assetBefore, attachmentBefore;
+    let toolBefore, taskBefore, deviationBefore, assetBefore, attachmentBefore, auditBefore;
+    const audit = randomUUID();
     const committed = [];
     const observed = observeMigrations(db, committed, async version => {
       if (version === '059') {
@@ -175,11 +176,16 @@ for (const [driver, open] of [['sqlite', temporarySqlite], ['pg', temporaryPGlit
         attachment, site, task, '0'.repeat(64), 'synthetic/object/v1', at);
         attachmentBefore = await db.get('SELECT * FROM attachments WHERE id = ?', attachment);
       }
+      if (version === '066') {
+        await db.run(`INSERT INTO audit_events (id, site_id, entity_type, entity_id, action, at, actor, changes)
+          VALUES (?, ?, 'asset', ?, 'create', ?, ?, '{}')`, audit, site, asset, at, randomUUID());
+        auditBefore = await db.get('SELECT * FROM audit_events WHERE id = ?', audit);
+      }
     });
     t.assert.strictEqual(await migrate(observed, { driver, demoSandbox: false }), versions.length);
     const index = committed.indexOf('059');
     t.assert.ok(index >= 0);
-    t.assert.deepStrictEqual(committed.slice(index + 1), ['060', '061', '062', '063', '064', '065', '066']);
+    t.assert.deepStrictEqual(committed.slice(index + 1), ['060', '061', '062', '063', '064', '065', '066', '067']);
     t.assert.deepStrictEqual({ ...await db.get('SELECT * FROM tools WHERE id = ?', tool) }, { ...toolBefore });
     t.assert.deepStrictEqual({ ...await db.get('SELECT * FROM tasks WHERE id = ?', task) }, { ...taskBefore });
     t.assert.strictEqual(taskBefore.company, null);
@@ -196,6 +202,8 @@ for (const [driver, open] of [['sqlite', temporarySqlite], ['pg', temporaryPGlit
     t.assert.deepStrictEqual({ ...await db.get('SELECT * FROM attachments WHERE id = ?', attachment) },
       { ...attachmentBefore, provenance_source: null, provenance_reason: null });
     t.assert.deepStrictEqual(await db.all('SELECT * FROM attachment_locations'), []);
+    t.assert.deepStrictEqual(await db.all('SELECT * FROM wbs_place_links'), []);
+    t.assert.deepStrictEqual({ ...await db.get('SELECT * FROM audit_events WHERE id = ?', audit) }, { ...auditBefore });
     t.assert.strictEqual(await migrate(db, { driver, demoSandbox: false }), 0);
   });
 

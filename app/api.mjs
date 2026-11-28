@@ -169,9 +169,11 @@ export function createApi({ baseUrl = DEFAULT_BASE_URL, fetchImpl = globalThis.f
     createSite: async input => siteFromApi(await request('/api/sites', sitePayload(input))),
     updateSite: async (siteId, input) => siteFromApi(await request(`/api/sites/${encodeURIComponent(siteId)}`, input, { method: 'PATCH' })),
     updateSiteAssistant: (siteId, input) => request(`/api/sites/${encodeURIComponent(siteId)}/assistant`, input, { method: 'PATCH' }),
-    listPlaces: (siteId, { includeArchived = false, q, parentId, status } = {}) =>
-      request(`/api/places${query({ siteId, includeArchived: includeArchived ? 1 : undefined, q, parentId, status })}`),
+    listPlaces: (siteId, { includeArchived = false, q, parentId, status, wbsId } = {}) =>
+      request(`/api/places${query({ siteId, includeArchived: includeArchived ? 1 : undefined, q, parentId, status, wbs_id: wbsId })}`),
     getPlace: id => request(`/api/places/${encodeURIComponent(id)}`),
+    listPlaceWbs: (id, { includeHistory, asOf } = {}) =>
+      request(`/api/places/${encodeURIComponent(id)}/wbs${query({ include_history: includeHistory ? 1 : undefined, as_of: asOf })}`),
     listPlaceEvidence: id => request(`/api/places/${encodeURIComponent(id)}/evidence`),
     listPlaceHistory: id => request(`/api/places/${encodeURIComponent(id)}/history`),
     createPlace: input => request('/api/places', input),
@@ -312,8 +314,15 @@ export function createApi({ baseUrl = DEFAULT_BASE_URL, fetchImpl = globalThis.f
       `/api/site-progress/${encodeURIComponent(id)}/progress-type`, { progress_type_id: progressTypeId }, { method: 'PATCH' })),
     setStepProgress: async (id, steps) => progressFromApi(await request(
       `/api/site-progress/${encodeURIComponent(id)}/steps`, { steps }, { method: 'PUT' })),
-    listWbs: (siteId, flat = false) => request(`/api/wbs${query({ site_id: siteId, flat: flat ? 1 : undefined })}`),
+    listWbs: (siteId, flat = false, { placeId } = {}) =>
+      request(`/api/wbs${query({ site_id: siteId, flat: flat ? 1 : undefined, place_id: placeId })}`),
     getWbs: id => request(`/api/wbs/${encodeURIComponent(id)}`),
+    listWbsPlaces: (id, { includeHistory, asOf } = {}) =>
+      request(`/api/wbs/${encodeURIComponent(id)}/places${query({ include_history: includeHistory ? 1 : undefined, as_of: asOf })}`),
+    linkWbsPlace: (id, input, idempotencyKey) =>
+      request(`/api/wbs/${encodeURIComponent(id)}/places`, input, { idempotencyKey }),
+    unlinkWbsPlace: (id, linkId, input, idempotencyKey) =>
+      request(`/api/wbs/${encodeURIComponent(id)}/places/${encodeURIComponent(linkId)}/unlink`, input, { idempotencyKey }),
     createWbs: input => request('/api/wbs', input),
     updateWbs: (id, input) => request(`/api/wbs/${encodeURIComponent(id)}`, input, { method: 'PATCH' }),
     updateTaskWbs: async (id, wbsId) => taskFromApi(await request(`/api/tasks/${encodeURIComponent(id)}`, { wbsId }, { method: 'PATCH' })),

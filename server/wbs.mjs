@@ -45,10 +45,15 @@ async function effectiveRows(db, site) {
   return nodes.sort((a, b) => a.level - b.level || (a.sort_order ?? Infinity) - (b.sort_order ?? Infinity)
     || a.wbs_code.localeCompare(b.wbs_code) || a.id.localeCompare(b.id));
 }
-export async function listWbs(db, { siteId: input, flat } = {}) {
+export async function listWbs(db, { siteId: input, flat, placeId } = {}) {
   const site = siteId(input);
   await getSite(db, site);
   const rows = await effectiveRows(db, site);
+  if (placeId != null) {
+    const links = await db.all(`SELECT wbs_id FROM wbs_place_links WHERE site_id = ? AND place_id = ? AND valid_to IS NULL`, site, placeId);
+    const linked = new Set(links.map(link => link.wbs_id));
+    return rows.filter(row => linked.has(row.id));
+  }
   if (flat === 1 || flat === '1' || flat === true) return rows;
   const nodes = new Map(rows.map(row => [row.id, { ...row, children: [] }])), roots = [];
   for (const node of nodes.values()) {

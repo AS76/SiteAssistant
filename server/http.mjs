@@ -55,7 +55,9 @@ import { listTools, createTool, updateTool, deleteTool, toolCompanyReconciliatio
 import { listCertifications, createCertification, updateCertification, deleteCertification, certificationSummary } from './certifications.mjs';
 import { listHseEvents, createHseEvent, updateHseEvent, deleteHseEvent, hseSummary } from './hse.mjs';
 import { templatesForJurisdiction } from './checklists.mjs';
-import { archivePlace, createPlace, getPlace, listPlaceHistory, listPlaces, updatePlace } from './places.mjs';
+import { activePlace, archivePlace, createPlace, getPlace, listPlaceHistory, listPlaces, updatePlace } from './places.mjs';
+import { uuid as referenceUuid } from './place-asset-scope.mjs';
+import { linkWbsPlace, listPlaceWbs, listWbsPlaces, unlinkWbsPlace } from './wbs-places.mjs';
 import { readRegistry, writeRegistry } from './site-registry.mjs';
 import { searchTaskAssignmentTargets, taskAssignmentReconciliation, withTaskAssignmentHistory } from './task-reconciliation.mjs';
 import { archiveAsset, createAsset, getAsset, installAsset, listAssetHistory, listAssetPositions, listAssets, moveAsset,
@@ -73,6 +75,10 @@ import {
 function json(response, status, data) {
   response.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
   response.end(JSON.stringify(data));
+}
+
+function linkHistoryOptions(url) {
+  return { includeHistory: url.searchParams.get('include_history') === '1', asOf: url.searchParams.get('as_of') };
 }
 
 async function paginatedJson(response, url, db, list, count, filters, user) {
@@ -520,7 +526,7 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
           siteId: input.site_id, memberId: input.member_id, module: input.module, allowed: input.allowed,
         }, user));
       }
-      if (path === '/api/audit-events' && method === 'GET') {
+      if ((path === '/api/audit-events' || path === '/api/audit') && method === 'GET') {
         return await paginatedJson(response, url, db, listAuditEvents, countAuditEvents, {
           siteId: url.searchParams.get('site_id'), entityType: url.searchParams.get('entity_type'),
           entityId: url.searchParams.get('entity_id'),
@@ -627,7 +633,7 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
           includeArchived: url.searchParams.get('includeArchived') === '1' };
         if (path === '/api/places') {
           const filters = Object.fromEntries(['q', 'parentId', 'status'].map(key => [key, url.searchParams.get(key)]));
-          return json(response, 200, await listPlaces(db, { ...options, ...filters }, user));
+          return json(response, 200, await listPlaces(db, { ...options, ...filters, wbsId: url.searchParams.get('wbs_id') }, user));
         }
         const filters = Object.fromEntries(['asOf', 'tag', 'serial', 'status', 'placeId'].map(key => [key, url.searchParams.get(key)]));
         return json(response, 200, await listAssets(db, { ...options, ...filters }, user));
@@ -641,6 +647,10 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
       const recordEvidence = /^\/api\/(places|assets)\/([^/]+)\/evidence$/.exec(path);
       if (recordEvidence && method === 'GET') {
         return json(response, 200, await listRecordEvidence(db, recordEvidence[1] === 'places' ? 'place' : 'asset', recordEvidence[2], user));
+      }
+      const placeWbs = /^\/api\/places\/([^/]+)\/wbs$/.exec(path);
+      if (placeWbs && method === 'GET') {
+        return json(response, 200, await listPlaceWbs(db, placeWbs[1], linkHistoryOptions(url), user));
       }
       const place = /^\/api\/places\/([^/]+)$/.exec(path);
       if (place && method === 'GET') {
@@ -842,16 +852,31 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
         return json(response, 200, await getEmployee(db, employee[1], user));
       }
       if (path === '/api/wbs' && method === 'GET') {
-        const siteId = url.searchParams.get('site_id');
-        if (!siteId) throw new RepositoryError(400, 'site_id is required.', 'VALIDATION_ERROR');
+        const siteId = referenceUuid(url.searchParams.get('site_id'), 'site_id');
         await requireRole(db, siteId, user);
         await requireModule(db, siteId, user, 'wbs');
-        return json(response, 200, await listWbs(db, { siteId, flat: url.searchParams.get('flat') }));
+        const filter = url.searchParams.get('place_id');
+        const placeId = filter === null ? null : referenceUuid(filter, 'place_id');
+        if (placeId !== null) await activePlace(db, placeId, siteId, user, { includeArchived: true });
+        return json(response, 200, await listWbs(db, { siteId, flat: url.searchParams.get('flat'), placeId }));
       }
       if (path === '/api/wbs' && method === 'POST') return json(response, 201, await createWbs(db, await readJson(request), user));
       if (path === '/api/wbs/import' && method === 'POST') {
         const input = await readJson(request);
         return json(response, 200, await importWbs(db, input.site_id, user));
+      }
+      const wbsPlaces = /^\/api\/wbs\/([^/]+)\/places$/.exec(path);
+      if (wbsPlaces && method === 'GET') {
+        return json(response, 200, await listWbsPlaces(db, wbsPlaces[1], linkHistoryOptions(url), user));
+      }
+      if (wbsPlaces && method === 'POST') {
+        const { status, body } = await linkWbsPlace(db, wbsPlaces[1], await readJson(request), user, request.headers['idempotency-key']);
+        return json(response, status, body);
+      }
+      const unlinkWbs = /^\/api\/wbs\/([^/]+)\/places\/([^/]+)\/unlink$/.exec(path);
+      if (unlinkWbs && method === 'POST') {
+        const { status, body } = await unlinkWbsPlace(db, unlinkWbs[1], unlinkWbs[2], await readJson(request), user, request.headers['idempotency-key']);
+        return json(response, status, body);
       }
       const wbs = /^\/api\/wbs\/([^/]+)$/.exec(path);
       if (wbs && method === 'PATCH') return json(response, 200, await updateWbs(db, wbs[1], await readJson(request), user));

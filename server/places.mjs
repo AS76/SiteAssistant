@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { appendAuditEvent } from './audit.mjs';
+import { requireModule } from './module-access.mjs';
 import { DEMO_ROLE, requireRole } from './repository.mjs';
 import { checkSite, fail, invalid, lockSite, requireUser, scopedReference, text, uuid, validateInput } from './place-asset-scope.mjs';
 
 const kinds = ['building', 'floor', 'zone', 'room'];
-const placeWriteRoles = ['owner', DEMO_ROLE];
+export const placeWriteRoles = ['owner', DEMO_ROLE];
 
 async function placeById(db, id) {
   return await db.get('SELECT * FROM places WHERE id = ?', id);
@@ -18,7 +19,8 @@ export async function activePlace(db, id, siteId, user, { includeArchived = fals
 
 async function ancestors(db, place) {
   const path = [];
-  for (let node = place; node; node = node.parent_id ? await placeById(db, node.parent_id) : null) {
+  for (let node = place; node; node = node.parent_id
+    ? await db.get('SELECT * FROM places WHERE site_id = ? AND id = ?', place.site_id, node.parent_id) : null) {
     if (path.some(ancestor => ancestor.id === node.id)) fail(409, 'PLACE_CYCLE', 'The place hierarchy contains a cycle.');
     path.push({ id: node.id, kind: node.kind, name: node.name });
   }
@@ -44,7 +46,7 @@ function parentId(value) {
   return value == null ? null : uuid(value, 'parentId');
 }
 
-export async function listPlaces(db, { siteId, includeArchived = false, q, parentId: parentFilter, status }, user) {
+export async function listPlaces(db, { siteId, includeArchived = false, q, parentId: parentFilter, status, wbsId }, user) {
   requireUser(user);
   const site = uuid(siteId, 'siteId');
   await requireRole(db, site, user);
@@ -55,6 +57,14 @@ export async function listPlaces(db, { siteId, includeArchived = false, q, paren
 
   const clauses = ['site_id = ?'];
   const params = [site];
+  if (wbsId != null) {
+    await requireModule(db, site, user, 'wbs');
+    const id = uuid(wbsId, 'wbs_id');
+    await scopedReference(db, await db.get('SELECT site_id FROM project_structure WHERE id = ?', id), site, user, 'WBS node');
+    clauses.push(`EXISTS (SELECT 1 FROM wbs_place_links l
+      WHERE l.site_id = places.site_id AND l.place_id = places.id AND l.wbs_id = ? AND l.valid_to IS NULL)`);
+    params.push(id);
+  }
   if (name != null) {
     clauses.push("LOWER(name) LIKE LOWER(?) ESCAPE '!'");
     params.push(`%${name.replace(/[!%_]/g, character => `!${character}`)}%`);
