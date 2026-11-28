@@ -1,6 +1,6 @@
 import { isDemoSandbox } from './demo-sandbox.mjs';
 import { HSE_READ_ROLES } from '../app/hse-permissions.mjs';
-import { messages, deviationRegistryErrorKeys, taskReconciliationErrorKeys, toolReconciliationErrorKeys } from '../app/i18n.mjs';
+import { messages, assetErrorKey, deviationRegistryErrorKeys, taskReconciliationErrorKeys, toolReconciliationErrorKeys } from '../app/i18n.mjs';
 import { requireModule, listModuleAccess, saveModuleAccess } from './module-access.mjs';
 import { createServer as createHttpServer } from 'node:http';
 import { createHash } from 'node:crypto';
@@ -57,7 +57,7 @@ import { templatesForJurisdiction } from './checklists.mjs';
 import { archivePlace, createPlace, getPlace, listPlaceHistory, listPlaces, updatePlace } from './places.mjs';
 import { readRegistry, writeRegistry } from './site-registry.mjs';
 import { searchTaskAssignmentTargets, taskAssignmentReconciliation, withTaskAssignmentHistory } from './task-reconciliation.mjs';
-import { archiveAsset, createAsset, getAsset, installAsset, listAssetPositions, listAssets, moveAsset,
+import { archiveAsset, createAsset, getAsset, installAsset, listAssetHistory, listAssetPositions, listAssets, moveAsset,
   proposeAssetTagTransfer, replaceAsset, updateAsset } from './assets.mjs';
 import { listHseAssets, createHseAsset, updateHseAsset, deleteHseAsset } from './hse-assets.mjs';
 import { createInspection, listInspections, getInspection } from './hse-inspections.mjs';
@@ -267,9 +267,11 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
     }
     let url, path, reconciliationRoute, user = null, isDecision = false;
     const errorBody = (error, code) => {
-      if (!reconciliationRoute) return { error, code };
+      const assetRoute = path === '/api/assets' || path?.startsWith('/api/assets/');
+      if (!reconciliationRoute && !assetRoute) return { error, code };
       const language = ['it', 'en'].includes(user?.language) ? user.language : languageFromRequest(request, url);
-      const key = reconciliations[reconciliationRoute[2]].errors?.[code] ?? reconciliationHttpErrorKeys[code] ?? 'apiError';
+      const key = assetRoute ? assetErrorKey(code)
+        : reconciliations[reconciliationRoute[2]].errors?.[code] ?? reconciliationHttpErrorKeys[code] ?? 'apiError';
       return { error, code, message: messages[language][key] };
     };
     try {
@@ -656,6 +658,10 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
       }
       if (installedAsset && method === 'PATCH') {
         return json(response, 200, await updateAsset(db, installedAsset[1], await readJson(request), user));
+      }
+      const assetHistory = /^\/api\/assets\/([^/]+)\/history$/.exec(path);
+      if (assetHistory && method === 'GET') {
+        return json(response, 200, await listAssetHistory(db, assetHistory[1], user));
       }
       const assetPositions = /^\/api\/assets\/([^/]+)\/positions$/.exec(path);
       if (assetPositions && method === 'GET') {
