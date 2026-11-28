@@ -50,6 +50,7 @@ function makeForm(html) {
     id: 'hse-asset-form', dataset: { id: html.match(/data-id="([^"]*)"/)[1], site: html.match(/data-site="([^"]*)"/)[1] },
     elements, general, nameError, submit, isConnected: true, resetCount: 0,
     querySelector(selector) { return ({ '.form-error': general, '#hse-asset-name-error': nameError, '[type=submit]': submit })[selector]; },
+    querySelectorAll(selector) { return ({ '[data-date-input]:enabled': [] })[selector]; },
     reset() { this.resetCount++; for (const [key, defaults] of Object.entries(initial)) Object.assign(elements[key], defaults); },
   };
 }

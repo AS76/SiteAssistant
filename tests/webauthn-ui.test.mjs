@@ -136,6 +136,7 @@ test('passkey login validates email only, reuses session loading, and restores c
     querySelectorAll: () => controls, querySelector: selector => selector === '[type=submit]' ? submit : notice };
   const context = createContext({ $: () => form, api: {}, accountLock: async run => run(),
     Date: { now: () => 0 }, clearTimeout() {}, setTimeout() {}, t: key => messages.en[key],
+    flushLogout: async () => {},
     runPasskey: async (_api, kind, input) => { calls.push([kind, input]); if (failure) throw new Error('passkeyCancelled'); },
     forgetActive: async () => calls.push('forget'), clearSession: () => calls.push('clear'),
     accountChannel: { postMessage: value => calls.push(value) }, loadData: async () => calls.push('load'), syncQueue: async () => calls.push('sync'),
