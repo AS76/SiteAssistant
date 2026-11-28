@@ -12,7 +12,7 @@ const ORIGIN = 'https://siteassistant.asassi.cloud';
 const API_ORIGIN = 'https://api.siteassistant.asassi.cloud';
 const appRoot = path.join(__dirname, '..', 'app');
 const shell = ['index.html', 'app.mjs', 'api.mjs', 'webauthn-client.mjs', 'domain.mjs', 'hse-permissions.mjs',
-  'dashboard-layout.mjs', 'offline.mjs', 'i18n.mjs', 'language.mjs', 'places-ui.mjs', 'place-selector.mjs',
+  'dashboard-layout.mjs', 'offline.mjs', 'i18n.mjs', 'language.mjs', 'places-ui.mjs', 'place-selector.mjs', 'task-locations-ui.mjs',
   'assets-ui.mjs', 'registry-ui.mjs',
   'styles.css', 'fonts.css', 'manifest.webmanifest', 'assets/logo.svg'];
 
@@ -101,6 +101,24 @@ async function main() {
         assert.ok(overflow <= 0, `Overflow orizzontale ${overflow}px a ${viewport.width}px`);
         assert.deepEqual(errors, [], `Errori di pagina: ${errors.join(' | ')}`);
         await page.screenshot({ path: `/tmp/places-${viewport.width}.png`, fullPage: false });
+        await page.evaluate(() => { location.hash = '#tasks'; });
+        await page.locator('#main [data-command="new-task"]').click();
+        const selector = page.locator('#task-form [data-task-location-fields]');
+        const search = selector.locator('[data-place]').getByRole('combobox');
+        await search.waitFor({ state: 'visible' });
+        const filtered = page.waitForResponse(response => {
+          const url = new URL(response.url());
+          return url.pathname === '/api/places' && url.searchParams.get('q') === 'pompe'
+            && url.searchParams.get('status') === 'active' && url.searchParams.get('siteId') === env.site.id;
+        });
+        await search.fill('pompe');
+        assert.equal((await filtered).status(), 200);
+        const roomOption = selector.getByRole('option', { name: /Edificio A › Piano 1 › Sala pompe/ });
+        await roomOption.waitFor({ state: 'visible' });
+        await search.press('ArrowDown');
+        await search.press('Enter');
+        assert.match(await selector.locator('[name=placeId]').inputValue(), /^[0-9a-f-]{36}$/);
+        assert.deepEqual(errors, [], `Errori del selettore attività: ${errors.join(' | ')}`);
         console.log(`PASS ${viewport.width}px: ${count} nodi visibili, nessun overflow, nessun errore JS`);
       } finally { await context.close(); }
     }

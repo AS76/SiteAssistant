@@ -17,7 +17,8 @@ import { languageFromRequest, loadPrivacyConfig, privacyResponse } from './priva
 import { normalizeEmail, requestSignup, readSignupRequest, decideSignup, changePassword, forgotPassword, decisionPage, RESET_PATH, readPasswordReset, confirmPasswordReset, resetPage } from './signup.mjs';
 import { ACTIVATION_PATH, activationPage, activationScriptHash, activateInvitation, createInvitation, invitationMessage, readInvitation, revokeInvitation } from './invitations.mjs';
 import { canManageInvitations } from './admin.mjs';
-import { createTaskResponse } from './idempotency.mjs';
+import { createTaskResponse, hasTaskLocation, idempotentResponse } from './idempotency.mjs';
+import { listTaskLocations, removeTaskLocation, setTaskLocation, taskLocationWriteScope } from './task-locations.mjs';
 import { createClientIpResolver, createRateLimiter } from './limits.mjs';
 import { readPagination } from './pagination.mjs';
 import { listAuditEvents, countAuditEvents, appendAttachmentRead } from './audit.mjs';
@@ -63,7 +64,7 @@ import { importRequest, MAX_IMPORT_BYTES, importDeviationWorkbook, listImportMap
 import { importTemplate } from './import-template.mjs';
 import {
   RepositoryError, UnsupportedJurisdictionError, listSites, listJurisdictions, createSiteForUser, getSite, updateSite, updateSiteAssistant, updateTaskWbs, listTasks, countTasks, getTask,
-  transitionTask, acceptTask, listDiary, countDiary, createDiary, updateDiary, listDiaryVersions, requireRole, WRITE_ROLES, listMembers, setMember, listAssignable,
+  transitionTask, acceptTask, listDiary, countDiary, createDiary, updateDiary, listDiaryVersions, requireRole, EDIT_ROLES, WRITE_ROLES, listMembers, setMember, listAssignable,
   createAttachment, listAttachments, getAttachment, deleteAttachment, MAX_ATTACHMENT_BYTES,
 } from './repository.mjs';
 
@@ -1126,12 +1127,40 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
       if (path === '/api/tasks' && method === 'POST') {
         const { input, requestHash } = await readJson(request, { includeHash: true });
         if (typeof input.siteId !== 'string' || !input.siteId.trim()) throw new RepositoryError(400, 'siteId is required.', 'VALIDATION_ERROR');
-        await requireRole(db, input.siteId.trim(), user, WRITE_ROLES);
+        await requireRole(db, input.siteId.trim(), user, hasTaskLocation(input) ? EDIT_ROLES : WRITE_ROLES);
         await requireModule(db, input.siteId.trim(), user, 'tasks');
         const result = await createTaskResponse(db, { ...input, actor: user.name }, {
           key: request.headers['idempotency-key'],
           requestHash: createHash('sha256').update(user.id).update(requestHash).digest('hex'),
+          user,
         });
+        return json(response, result.status, result.body);
+      }
+      const taskLocation = /^\/api\/tasks\/([^/]+)\/location$/.exec(path);
+      if (taskLocation && method === 'GET') {
+        return json(response, 200, await listTaskLocations(db, taskLocation[1], user));
+      }
+      if (taskLocation && (method === 'PUT' || method === 'DELETE')) {
+        const taskId = taskLocation[1].toLowerCase();
+        const remove = method === 'DELETE';
+        const linkId = url.searchParams.get('linkId');
+        const { input, requestHash } = remove ? { requestHash: linkId ?? '' } : await readJson(request, { includeHash: true });
+        const result = await idempotentResponse(db, {
+          route: `${method} /api/tasks/${taskId}/location`,
+          key: request.headers['idempotency-key'],
+          requestHash: createHash('sha256').update(user.id).update(requestHash).digest('hex'),
+          status: remove ? 204 : 200,
+          authorizeReplay: () => taskLocationWriteScope(db, taskId, user),
+        }, async tx => {
+          const record = await taskLocationWriteScope(tx, taskId, user, { lock: true });
+          if (!remove) return setTaskLocation(tx, record, input, user);
+          await removeTaskLocation(tx, record, linkId, user);
+          return null;
+        });
+        if (result.status === 204) {
+          response.writeHead(204);
+          return response.end();
+        }
         return json(response, result.status, result.body);
       }
       const task = /^\/api\/tasks\/([^/]+)$/.exec(path);

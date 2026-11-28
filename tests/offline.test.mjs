@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createOfflineStore, overlayPending, scopeFor, registerSync, SYNC_TAG } from '../app/offline.mjs';
+import { createOfflineStore, overlayPending, scopeFor, registerSync, SYNC_TAG, taskLocationNeedsReview } from '../app/offline.mjs';
 import { createApi, ApiError } from '../app/api.mjs';
 import { mockIndexedDB, mockLocks } from './helpers/indexeddb.mjs';
 
@@ -55,6 +55,38 @@ test('lost task response retries with the same key and creates no duplicate, pre
   const reload = createOfflineStore({ indexedDB: f.indexedDB, locks: f.locks });
   await reload.replayOps(f.api, { scope, userId });
   assert.equal(server.size, 1); assert.equal(keys[0], keys[1]); assert.equal(diaryCalls, 1);
+});
+
+test('a queued task can resolve an inactive place without losing the draft or its local identity', async () => {
+  const f = await fixture();
+  const draft = { ...task, area: 'Original  area', wbsId: 'synthetic-wbs',
+    placeId: crypto.randomUUID(), assetId: crypto.randomUUID() };
+  const initial = await f.enqueue('create_task', draft);
+  const nextPlace = crypto.randomUUID(), calls = [];
+  f.api.createTask = async (payload, { idempotencyKey }) => {
+    calls.push({ payload, idempotencyKey });
+    if (payload.placeId !== nextPlace) throw new ApiError('Place is archived', { status: 409, code: 'PLACE_ARCHIVED' });
+    return { ...payload, id: 'server-task' };
+  };
+  await f.replay();
+  const [failed] = await f.store.listOps(scope);
+  assert.ok(taskLocationNeedsReview(failed));
+  assert.deepEqual(failed.payload, draft);
+  await f.replay();
+  assert.equal(calls.length, 1);
+  await assert.rejects(f.store.reviseTaskLocation('other-scope', initial.id, { placeId: nextPlace }), /taskLocationDraftChanged/);
+  await f.store.reviseTaskLocation(scope, initial.id, { placeId: nextPlace });
+  const [updated] = await f.store.listOps(scope);
+  assert.equal(updated.id, initial.id);
+  assert.equal(updated.entity_id, initial.entity_id);
+  assert.equal(updated.sequence, initial.sequence);
+  assert.notEqual(updated.idempotency_key, initial.idempotency_key);
+  const { assetId: _assetId, ...expected } = { ...draft, placeId: nextPlace };
+  assert.deepEqual(updated.payload, expected);
+  await f.replay();
+  assert.deepEqual(calls.map(call => call.idempotencyKey), [initial.idempotency_key, updated.idempotency_key]);
+  assert.deepEqual(await f.store.listOps(scope), []);
+  assert.equal((await f.store.confirmedCreation(scope, initial.entity_id)).id, 'server-task');
 });
 
 test('only the immediate diary submission delegates the slot to the server', async () => {

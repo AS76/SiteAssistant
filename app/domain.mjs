@@ -149,6 +149,11 @@ export function taskPayload(input) {
     executor: text(input.assignee, true), verifier: text(input.reviewer, true), priority: text(input.priority) || 'normal', due_date: date(input.due),
   };
   if (Object.hasOwn(input, 'wbsId')) result.wbsId = text(input.wbsId) || null;
+  if (input.placeId) result.placeId = text(input.placeId, true);
+  if (input.assetId) {
+    if (!result.placeId) fail('taskLocationPlaceRequired');
+    result.assetId = text(input.assetId, true);
+  }
   // Only an explicit corrective classification is sent; the server defaults to ordinary.
   if (input.kind === 'corrective') result.kind = 'corrective';
   else if (input.kind !== undefined && input.kind !== '' && input.kind !== 'ordinary') fail('invalidData');

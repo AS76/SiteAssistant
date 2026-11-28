@@ -22,19 +22,19 @@ function dateUi(language) {
     permissions: () => ({ hseWrite: true }), hseEditingId: '',
     HSE_TYPES, HSE_MANUAL_TYPES, HSE_SEVERITIES, filterHseEvents, hseCounts,
     showModal: (title, html) => dialogs.push(html),
-    wireLocationLookup: () => {}, wireTaskResponsibles: () => () => {},
+    wireLocationLookup: () => {}, wireTaskResponsibles: () => () => {}, mountTaskLocationFields: () => {}, modalFormState: () => ({}),
     modalVersion: 0, PRIORITIES: ['normal'], TASK_KINDS: ['ordinary'], taskKindLabelKey: () => 'ordinary',
     freshApi: { listAssignable: async () => [], listWbs: async () => [] },
     taskWbsOptions: async () => '<option value=""></option>',
     $: selector => selector === '#main' ? main : selector === '#modal' ? { open: true }
-      : selector === '#task-form' ? { querySelector: () => status } : null,
+      : selector === '#task-form' ? { querySelector: () => status, elements: { area: {} } } : null,
   });
   for (const [start, end] of [
     ['const esc =', '\nlet session'],
     ['const button =', 'function toast('],
     ['function field(', 'function formError('],
     ['const diaryContentFields =', 'async function loadWbs('],
-    ['const canAttachDiary =', 'const canTransitionTask ='],
+    ['const canWriteTask =', 'const canTransitionTask ='],
     ['function coreSelect(', 'const coreDetailButton'],
     ['function renderHse()', 'function showHseDelete('],
     ['function siteJurisdictionLabel(', 'function showSettingsForm('],

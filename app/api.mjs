@@ -88,6 +88,7 @@ export function createApi({ baseUrl = DEFAULT_BASE_URL, fetchImpl = globalThis.f
     } catch {
       throw new ApiError('apiUnavailable');
     }
+    if (response.status === 204) return null;
     if (binary && response.ok) {
       const blob = await response.blob();
       return binary === 'evidence' ? { blob, sha256: response.headers.get('X-Content-SHA256') } : blob;
@@ -307,6 +308,11 @@ export function createApi({ baseUrl = DEFAULT_BASE_URL, fetchImpl = globalThis.f
     createWbs: input => request('/api/wbs', input),
     updateWbs: (id, input) => request(`/api/wbs/${encodeURIComponent(id)}`, input, { method: 'PATCH' }),
     updateTaskWbs: async (id, wbsId) => taskFromApi(await request(`/api/tasks/${encodeURIComponent(id)}`, { wbsId }, { method: 'PATCH' })),
+    listTaskLocations: id => request(`/api/tasks/${encodeURIComponent(id)}/location`),
+    setTaskLocation: (id, input, idempotencyKey) => request(`/api/tasks/${encodeURIComponent(id)}/location`, input,
+      { method: 'PUT', idempotencyKey }),
+    removeTaskLocation: (id, linkId, idempotencyKey) => request(`/api/tasks/${encodeURIComponent(id)}/location${query({ linkId })}`,
+      undefined, { method: 'DELETE', idempotencyKey }),
     listDiary: filters => listAll('/api/diary', filters, diaryFromApi, 'Diary'),
     updateDiary: async (id, input) => diaryFromApi(await request(`/api/diary/${encodeURIComponent(id)}`, input, { method: 'PATCH' })),
     listDiaryVersions: id => request(`/api/diary/${encodeURIComponent(id)}/versions`),

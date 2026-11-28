@@ -334,5 +334,11 @@
     "file": "062_deviation_registry_links.sql",
     "sqlite": "3b8008be510293764ee344951194b0708254b8ca13fc7694b687b99309da5dfd",
     "pg": "740a355ba70ea72d4a714c22a27d0c47007ec2c29b28ed890e3e31f8229bb915"
+  },
+  {
+    "version": "063",
+    "file": "063_task_locations.sql",
+    "sqlite": "bd5b048cfb04823298ae4ce60c1401a379a92ec6890ba1f288f267e2a679042f",
+    "pg": "d596dda676c572d8ea316d214d63513699902c9d61d2bfd47a5eff9b2b5a00c8"
   }
 ]
