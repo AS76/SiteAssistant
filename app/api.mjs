@@ -180,6 +180,7 @@ export function createApi({ baseUrl = DEFAULT_BASE_URL, fetchImpl = globalThis.f
       request(`/api/assets${query({ siteId, includeArchived: includeArchived ? 1 : undefined, asOf, tag, serial, status, placeId })}`),
     getAsset: id => request(`/api/assets/${encodeURIComponent(id)}`),
     listAssetPositions: id => request(`/api/assets/${encodeURIComponent(id)}/positions`),
+    installAsset: (id, input, idempotencyKey) => request(`/api/assets/${encodeURIComponent(id)}/install`, input, { idempotencyKey }),
     updateAsset: (id, input) => request(`/api/assets/${encodeURIComponent(id)}`, input, { method: 'PATCH' }),
     moveAsset: (id, input) => request(`/api/assets/${encodeURIComponent(id)}/move`, input),
     listTasks: filters => listAll('/api/tasks', filters, taskFromApi, 'Task'),

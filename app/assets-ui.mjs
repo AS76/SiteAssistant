@@ -25,12 +25,14 @@ export function assetActions(role, asset) {
   return [];
 }
 
-export function mountAssets(root, { api, site, role, userId, language, offline, t }) {
+export function mountAssets(root, { api, site, role, canWrite = true, userId, language, offline, t }) {
   const previous = mounted.get(root);
   if (previous?.panel.parentElement === root && previous.siteId === site?.id &&
-      previous.role === role && previous.userId === userId && previous.language === language && previous.offline === offline) return;
+      previous.role === role && previous.canWrite === canWrite && previous.userId === userId &&
+      previous.language === language && previous.offline === offline) return;
 
   const label = key => esc(t(key));
+  const actions = record => canWrite ? assetActions(role, record) : [];
   const actionLabel = action => label(`assetAction_${action}`);
   const statusLabel = status => label(`assetStatus_${status}`);
   const field = (key, markup) => `<label class="field"><span>${label(key)}</span>${markup}</label>`;
@@ -52,7 +54,7 @@ export function mountAssets(root, { api, site, role, userId, language, offline, 
 
   root.innerHTML = `<div class="assets-view"><header class="page-heading"><h1>${label('assets')}</h1></header></div>`;
   const panel = root.firstElementChild;
-  mounted.set(root, { panel, siteId: site?.id, role, userId, language, offline });
+  mounted.set(root, { panel, siteId: site?.id, role, canWrite, userId, language, offline });
   if (!site || offline) {
     panel.insertAdjacentHTML('beforeend', `<p role="status">${label(offline ? 'assetOnlineOnly' : 'noSites')}</p>`);
     return;
@@ -67,6 +69,7 @@ export function mountAssets(root, { api, site, role, userId, language, offline, 
           ${field('status', `<select name="assetStatus"><option value="">${label('placeAllStatuses')}</option>
             ${statuses.map(status => `<option value="${status}">${statusLabel(status)}</option>`).join('')}</select>`)}
           <div data-asset-place-filter></div>
+          <label><input type="checkbox" name="includeArchived"> ${label('assetIncludeArchived')}</label>
         </div>
         <div data-asset-list></div>
       </section>
@@ -82,6 +85,7 @@ export function mountAssets(root, { api, site, role, userId, language, offline, 
   const placeFilter = panel.querySelector('[data-asset-place-filter]');
   const search = panel.querySelector('[name="assetSearch"]');
   const status = panel.querySelector('[name="assetStatus"]');
+  const includeArchived = panel.querySelector('[name="includeArchived"]');
   const dialog = panel.querySelector('dialog');
   let places, byId, rows, asset, selectedId, placeId = null;
   let listVersion = 0, detailVersion = 0, saving = false;
@@ -100,7 +104,7 @@ export function mountAssets(root, { api, site, role, userId, language, offline, 
     list.innerHTML = results.length ? `<ul class="assets-results">${results.map(row => `<li>
       <button type="button" data-asset-open="${esc(row.id)}">
         <strong>${esc(row.tag)} · ${esc(row.name)}</strong>
-        <span>${statusLabel(row.status)} · ${row.place_id ? path(placeBreadcrumb(byId, row.place_id, site)) : label('assetNoPosition')}</span>
+        <span>${statusLabel(row.status)}${row.archived_at ? ` · ${label('placeArchived')}` : ''} · ${row.place_id ? path(placeBreadcrumb(byId, row.place_id, site)) : label('assetNoPosition')}</span>
       </button></li>`).join('')}</ul>` : `<p role="status">${label('assetNoResults')}</p>`;
     selectRow();
   }
@@ -111,7 +115,7 @@ export function mountAssets(root, { api, site, role, userId, language, offline, 
     list.innerHTML = loading;
     try {
       const [catalog, locations] = await Promise.all([
-        api.listAssets(site.id, placeId ? { placeId } : {}), api.listPlaces(site.id, { includeArchived: true }),
+        api.listAssets(site.id, { includeArchived: includeArchived.checked, placeId }), api.listPlaces(site.id, { includeArchived: true }),
       ]);
       if (!active() || version !== listVersion) return;
       if (!places) mountPlaceSelector(placeFilter, {
@@ -147,7 +151,7 @@ export function mountAssets(root, { api, site, role, userId, language, offline, 
       asset = record;
       detail.innerHTML = `<h2 tabindex="-1">${esc(asset.tag)} · ${esc(asset.name)}</h2>
         <dl class="places-facts">
-          ${fact('status', statusLabel(asset.status))}
+          ${fact(asset.archived_at ? 'assetLastOperationalStatus' : 'status', statusLabel(asset.status))}
           ${fact('assetSerial', value(asset.serial_number))}
           ${fact('assetManufacturer', value(asset.manufacturer))}
           ${fact('assetModel', value(asset.model))}
@@ -162,7 +166,15 @@ export function mountAssets(root, { api, site, role, userId, language, offline, 
         </dl>
         <h3>${label('assetCurrentPosition')}</h3>
         <p>${asset.currentPosition ? path(asset.currentPosition.path) : label('assetNoPosition')}</p>
-        <div class="places-actions">${assetActions(role, asset).map(action => `<button type="button" data-asset-action="${action}"${action === 'install' || action === 'move' ? ' class="primary"' : ''}>${actionLabel(action)}</button>`).join('')}</div>
+        <div class="places-actions">${actions(asset).map(action => `<button type="button" data-asset-action="${action}"${action === 'install' || action === 'move' ? ' class="primary"' : ''}>${actionLabel(action)}</button>`).join('')}</div>
+        ${asset.statusHistory?.length ? `<h3>${label('assetStatusHistory')}</h3>
+          <ol class="places-history">${asset.statusHistory.map(event => `<li>
+            <strong>${event.from ? `${statusLabel(event.from)} → ` : ''}${statusLabel(event.to)}</strong>
+            <dl class="places-facts">
+              ${event.effectiveAt ? fact('assetStatusEffectiveAt', time(event.effectiveAt)) : ''}
+              ${fact('assetStatusRecordedAt', time(event.recordedAt))}
+            </dl>
+          </li>`).join('')}</ol>` : ''}
         <h3>${label('assetPositionHistory')}</h3>
         ${positions.length ? `<ol class="places-history">${positions.map(position => `<li>
           <strong>${path([{ name: site.name }, ...JSON.parse(position.recorded_path)])}</strong>
@@ -182,21 +194,22 @@ export function mountAssets(root, { api, site, role, userId, language, offline, 
   }
 
   function openAction(action, trigger) {
-    if (!assetActions(role, asset).includes(action)) return;
+    if (!actions(asset).includes(action)) return;
     const record = asset;
     const needsPlace = action === 'install' || action === 'move';
     const needsReason = action === 'replace' || action === 'decommission';
-    const now = new Date().toISOString().slice(0, 19);
+    const now = new Date().toISOString().slice(0, 23);
     let destination = action === 'install' ? record.currentPosition?.place_id ?? null : null;
-    let positionSaved = false, refresh = false;
+    const installationKeys = new Map();
+    let refresh = false;
     dialog.innerHTML = `<header class="modal-header"><h2 id="asset-dialog-title">${actionLabel(action)} · ${esc(record.tag)}</h2></header>
       <form class="modal-body">
         <p class="assets-dialog-error" role="alert"></p>
         <fieldset>
           ${needsPlace ? `<div data-asset-destination></div>
-            ${field('assetEffectiveTime', `<input type="datetime-local" name="when" value="${now}" max="${now}" step="1" required>`)}` : ''}
-          ${action !== 'install' ? field(needsReason ? 'assetReasonRequired' : 'reason',
-            `<textarea name="reason" maxlength="2000"${needsReason ? ' required' : ''}></textarea>`) : ''}
+            ${field('assetEffectiveTime', `<input type="datetime-local" name="when" value="${now}" max="${now}" step="0.001" required>`)}` : ''}
+          ${field(needsReason ? 'assetReasonRequired' : 'reason',
+            `<textarea name="reason" maxlength="2000"${needsReason ? ' required' : ''}></textarea>`)}
           <div class="form-actions">
             <button type="button" data-asset-cancel autofocus>${label('cancel')}</button>
             <button type="submit" class="${needsReason ? 'danger' : 'primary'}">${actionLabel(action)}</button>
@@ -245,21 +258,10 @@ export function mountAssets(root, { api, site, role, userId, language, offline, 
       refresh = true;
       try {
         if (action === 'install') {
-          const latest = await api.getAsset(record.id);
-          if (!active()) return;
-          if (!assetActions(role, latest).includes(action)) {
-            positionSaved = false;
-            throw new Error(t('assetChanged'));
-          }
-          const when = data.get('when');
-          // Installation requires an open position. A planned asset can keep
-          // a saved position if the subsequent status update fails.
-          if (latest.currentPosition?.place_id !== destination) {
-            await api.moveAsset(record.id, { placeId: destination, validFrom: new Date(`${when}Z`).toISOString() });
-            positionSaved = true;
-            if (!active()) return;
-          }
-          await api.updateAsset(record.id, { status: 'installed', installedOn: when.slice(0, 10) });
+          const input = { placeId: destination, effectiveAt: new Date(`${data.get('when')}Z`).toISOString(), reason: reason || null };
+          const signature = JSON.stringify(input);
+          if (!installationKeys.has(signature)) installationKeys.set(signature, crypto.randomUUID());
+          await api.installAsset(record.id, input, installationKeys.get(signature));
         } else if (action === 'move') {
           await api.moveAsset(record.id, {
             placeId: destination, validFrom: new Date(`${data.get('when')}Z`).toISOString(), reason: reason || null,
@@ -271,7 +273,7 @@ export function mountAssets(root, { api, site, role, userId, language, offline, 
         feedback.textContent = t(`assetSuccess_${action}`);
         dialog.close();
       } catch (error) {
-        if (active()) alert.textContent = [positionSaved ? t('assetPositionSaved') : '', errorText(error)].filter(Boolean).join(' ');
+        if (active()) alert.textContent = errorText(error);
       } finally {
         saving = controls.disabled = false;
         form.removeAttribute('aria-busy');
@@ -282,6 +284,7 @@ export function mountAssets(root, { api, site, role, userId, language, offline, 
   dialog.addEventListener('cancel', event => { if (saving) event.preventDefault(); });
   search.addEventListener('input', renderList);
   status.addEventListener('change', renderList);
+  includeArchived.addEventListener('change', loadList);
   panel.addEventListener('click', event => {
     const button = event.target.closest('button');
     if (!button) return;

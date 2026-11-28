@@ -66,3 +66,15 @@ test('asset API client uses the read routes and existing lifecycle mutations', a
     ['https://example.invalid/api/assets/asset/move', 'POST', { placeId: 'place' }],
   ]);
 });
+
+test('asset API client sends one installation request with the replay key and effective time', async () => {
+  const calls = [];
+  const api = createApi({ baseUrl: 'https://example.invalid', fetchImpl: async (url, options) => {
+    calls.push([url, options.method, options.headers['Idempotency-Key'], JSON.parse(options.body)]);
+    return new Response('{}');
+  } });
+  const key = '00000000-0000-4000-8000-000000000001';
+  const input = { placeId: 'place', effectiveAt: '2024-02-02T12:34:56.789Z' };
+  await api.installAsset('asset', input, key);
+  assert.deepEqual(calls, [['https://example.invalid/api/assets/asset/install', 'POST', key, input]]);
+});

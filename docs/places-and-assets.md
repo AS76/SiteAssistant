@@ -121,6 +121,7 @@ Check role, site membership and module permissions on the server at every reques
 | Migration and rollback | Nulls, blanks and variants remain recoverable. Ambiguous same-named items remain unresolved. Repeating the batch generates zero duplicates. Cancellation preserves later manual changes and the records created during adoption. |
 | Compatibility | A pre-existing client creates and displays the task with `area`. A repeated replay with the same key does not duplicate the task. HSE checks and attachment access continue to work with the original references. |
 | Permissions | A viewer cannot make mutations. A demo user cannot write on ordinary sites. A user without access to the originating module gets no files, results or counts by indirect routes. |
+| C-01c installation and archive | Installation of a planned asset records an explicit UTC instant and commits the position and status change together. Replaying the same request preserves the original response and history. Archiving closes the register interval and preserves the last operational status, tag and recorded history. |
 
 Run the constraint and concurrency cases on both SQLite and PostgreSQL. Serialise tree mutations per site within the same transaction that checks for cycles. Also protect movements, archiving and issued revisions from concurrent writes. SQLite already enables foreign key checking (`server/db.mjs:16`).
 
@@ -156,6 +157,6 @@ This section distinguishes what is in production from what remains a proposal. T
 **Not yet implemented**
 
 - Predecessor→successor link in replacement: today `replaced` is only a terminal state. It requires an additive migration.
-- Route `POST /api/assets/:id/transitions`: transitions use the existing routes `PATCH /api/assets/:id`, `POST /api/assets/:id/move` and `POST /api/assets/:id/archive`.
+- The proposed general route `POST /api/assets/:id/transitions`. The C-01c checkout adds `POST /api/assets/:id/install` for atomic installation. The [Assets API reference](../docs-site/src/content/docs/en/riferimento/api.md#assets) and the [Italian API reference](../docs-site/src/content/docs/riferimento/api.md#asset) describe the request, permissions and archive behavior.
 - `GET /api/assets/:id/history` as a dedicated list of tracked changes: the audit exists, the route does not.
 - Links with tasks, attachments and HSE inspections (`/tasks/:id/location` and similar), typed place aliases, maps and backfills.

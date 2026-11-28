@@ -1223,12 +1223,13 @@ function renderSites() {
       <p>${t('evidenceChecksumHint')}</p>${button('evidenceExport', 'evidence-export')}</div></section>`);
   }
   if (role() === 'owner' && siteId) {
-    const modules = [...navGroups(ownerModules).flatMap(group => group.items).filter(module => !['places', 'assets'].includes(module)), 'workforce_names'];
+    const modules = [...navGroups(ownerModules).flatMap(group => group.items).filter(module => !['places', 'assets'].includes(module)), 'workforce_names', 'assets_write'];
     const members = state.memberAccess?.[siteId]?.members || [];
     $('#main').insertAdjacentHTML('beforeend', `<section class="panel module-access"><div class="panel-body"><h2>${t('moduleAccess')}</h2><p>${t('moduleAccessHint')}</p><div class="table-scroll"><table><thead><tr><th scope="col">${t('accessMember')}</th>${modules.map(module => `<th scope="col">${t(module)}</th>`).join('')}</tr></thead><tbody>${members.map(member => `<tr><th scope="row">${esc(member.name)}<br><small>${esc(member.email)} · ${esc(member.role === 'owner' ? t('accessOwner') : member.role === 'demo_user' ? t('responsibleRole_demo_user') : member.role)}</small></th>${modules.map(module => {
+      const assetWriteExcluded = module === 'assets_write' && ['viewer', 'verifier'].includes(member.role);
       const locked = ['owner', 'demo_user'].includes(member.role) || ['sites', 'overview'].includes(module);
-      const registryExcluded = module === 'registry' && member.role === 'demo_user';
-      return `<td><input type="checkbox" data-member-access data-site="${esc(siteId)}" data-member="${esc(member.user_id)}" data-module="${module}" aria-label="${esc(member.name)} · ${t(module)}" ${!registryExcluded && (locked || visibleModules([module], member.modules).length) ? 'checked' : ''} ${locked || offline ? 'disabled' : ''}></td>`;
+      const excluded = assetWriteExcluded || (module === 'registry' && member.role === 'demo_user');
+      return `<td><input type="checkbox" data-member-access data-site="${esc(siteId)}" data-member="${esc(member.user_id)}" data-module="${module}" aria-label="${esc(member.name)} · ${t(module)}" ${!excluded && (locked || visibleModules([module], member.modules).length) ? 'checked' : ''} ${locked || assetWriteExcluded || offline ? 'disabled' : ''}></td>`;
     }).join('')}</tr>`).join('')}</tbody></table></div></div></section>`);
   }
 }
@@ -4099,7 +4100,7 @@ function render() {
     if (!root.firstElementChild?.matches('.assets-view')) root.innerHTML = `<p role="status">${esc(t('loading'))}</p>`;
     import('./assets-ui.mjs').then(({ mountAssets }) => {
       if (canMount()) {
-        mountAssets(root, { api, site: currentSite(), role: role(), userId, language, offline, t });
+        mountAssets(root, { api, site: currentSite(), role: role(), canWrite: moduleVisible('assets_write'), userId, language, offline, t });
       }
     }).catch(error => {
       if (canMount()) root.innerHTML = `<p role="alert">${esc(errorMessage(error))}</p>`;
