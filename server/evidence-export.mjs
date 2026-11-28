@@ -50,7 +50,7 @@ export async function evidenceExport(db, id, user, { generatedAt = new Date().to
         formal_acceptance: taskFormalAcceptance(row),
       })),
       ...deviations.map(row => ({ ...row, record: 'deviation', reference: row.deviation_no })),
-      ...attachments.map(row => ({ ...row, record: 'attachment', title: row.filename })),
+      ...attachments.map(row => ({ ...row, record: 'attachment', title: row.filename, provenance: null })),
     ];
     return [columns, ...rows.map(row => columns.map(key => row[key]))]
       .map(row => row.map(value => csvCell(value instanceof Date ? value.toISOString() : value)).join(',')).join('\r\n') + '\r\n';

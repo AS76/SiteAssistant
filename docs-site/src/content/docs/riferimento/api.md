@@ -548,7 +548,7 @@ La mappatura è per cantiere e famiglia e si applica anche alle chiamate API: `a
 
 ## Allegati
 
-Gli allegati a **attività, diario, eventi HSE e ispezioni HSE** si caricano anche dall'interfaccia; per il cantiere restano solo via API. La rimozione è solo via API. `entity_type` vale `task`, `diary`, `site`, `hse_event` o `hse_inspection`; un evento HSE deve esistere e non essere eliminato, un'ispezione HSE deve esistere.
+Gli allegati a **attività, diario, deviazioni, eventi HSE e ispezioni HSE** si caricano anche dall'interfaccia; per il cantiere restano solo via API. La rimozione è solo via API. `entity_type` vale `task`, `diary`, `site`, `deviation`, `hse_event` o `hse_inspection`; un evento HSE deve esistere e non essere eliminato, un'ispezione HSE deve esistere.
 
 | Metodo | Percorso | Accesso | Note |
 | :-- | :-- | :-- | :-- |
@@ -560,6 +560,25 @@ Gli allegati a **attività, diario, eventi HSE e ispezioni HSE** si caricano anc
 Per gli allegati a un evento HSE valgono le regole del registro: servono il modulo HSE e un ruolo tra owner, editor e verificatore per la lettura; caricamento ed eliminazione restano a owner ed editor. Un evento eliminato nasconde i suoi allegati: l'elenco non li restituisce e il download risponde `404 HSE_NOT_FOUND`. Gli allegati a un'ispezione HSE seguono la stessa matrice del registro HSE; anche per loro caricamento ed eliminazione restano a owner ed editor, e un allegato si vede solo se l'ispezione esiste nello stesso cantiere. Ogni download di un allegato HSE — di un evento o di un'ispezione — scrive una voce `read` nel registro di audit, con id e nome del file; se la scrittura fallisce il download riesce comunque. La descrizione facoltativa del modulo di caricamento serve solo all'avviso nell'interfaccia: non viene inviata né salvata.
 
 Sono ammessi file fino a **15 MiB**, di tipo immagine o PDF (`UNSUPPORTED_MEDIA_TYPE`, `ATTACHMENT_TOO_LARGE`). Il caricamento e l'eliminazione sono riservati a owner ed editor; la lettura a tutti i membri, con l'eccezione HSE qui sopra. Prima di registrare l'allegato l'applicazione rilegge i byte salvati e confronta il checksum: se non coincide, il file viene rimosso e la risposta è `502`.
+
+### Provenienza e collegamenti delle evidenze
+
+Per `task`, `diary`, `site` e `deviation`, `POST /api/attachments` richiede `provenance: { "source": "file", "reason": "Verifica di posa"}`. `source` (1–80 caratteri) identifica l’origine dichiarata e `reason` (1–1000) il motivo o la fase. L’interfaccia distingue la selezione file dal selettore fotocamera (`file`, `camera`). Il server registra `uploaded_by` dalla sessione e `created_at` in UTC. I metadati dei file preesistenti restituiscono `provenance: null` quando la provenienza non era registrata. Un nuovo caricamento incompleto restituisce `400 ATTACHMENT_PROVENANCE_REQUIRED`.
+
+Il caricamento può includere `location: { placeId, assetId }` con almeno un UUID attivo dello stesso cantiere. Si può indicare esplicitamente un luogo diverso dalla posizione dell’asset, per esempio per una foto scattata in officina. Con il solo asset il percorso è vuoto. Senza contesto esplicito, un nuovo allegato a un’attività con ubicazione corrente conserva il percorso già registrato dall’attività. Per i file precedenti la lettura mostra l’ubicazione dell’attività valida alla data del caricamento, o la sua prima ubicazione registrata se il caricamento la precede.
+
+| Metodo | Percorso | Risposta |
+| :-- | :-- | :-- |
+| GET | `/api/places/{id}/evidence`, `/api/assets/{id}/evidence` | Array di allegati visibili, ciascuno con `uploader_name` e l’array `locations` delle associazioni al record, comprese quelle storiche |
+| GET | `/api/attachments/{id}/location` | Oggetto con `current`, `history` e `inherited`. `inherited` espone il contesto leggibile dei file preesistenti |
+| PUT | `/api/attachments/{id}/location` | Crea una revisione con `placeId`, `assetId` e `expectedLinkId` facoltativo. Passare `null` come revisione attesa per verificare che il collegamento corrente sia assente |
+| DELETE | `/api/attachments/{id}/location?linkId={linkId}` | Termina la revisione indicata, restituisce `204` anche se era già terminata |
+
+Le revisioni espongono ID, versione, `source` (`attachment` o `task`), `place_id`, `asset_id`, `recorded_path`, istante e autore di collegamento, eventuale chiusura e riferimenti risolti con nomi e stati correnti. L’archiviazione, l’installazione e la sostituzione lasciano leggibili il percorso registrato e il file nel record originale. L’eliminazione fisica di un file presente nella storia restituisce `409 ATTACHMENT_EVIDENCE_IN_USE`.
+
+La lettura su entrambe le schede e il download applicano l’appartenenza al cantiere e i permessi del modulo titolare, anche per viewer e verificatori. Il collegamento esplicito al solo luogo è riservato a owner e demo user abilitati. Il collegamento a un asset, con luogo facoltativo, richiede un ruolo di scrittura e il permesso `assets_write`, oltre al diritto di scrittura nel modulo titolare. I demo user operano nel proprio sandbox.
+
+Per ripetere `POST` e `PUT` dopo una risposta persa, inviare lo stesso `Idempotency-Key` (UUID) con i medesimi dati. Dopo aver ricontrollato i permessi, il server restituisce la risposta salvata. Il riuso per una richiesta diversa restituisce `409 IDEMPOTENCY_KEY_REUSED`, mentre una revisione attesa superata restituisce `409 ATTACHMENT_LOCATION_CHANGED`. Una nuova richiesta con luogo archiviato o asset non disponibile restituisce `409`. I riferimenti di un altro cantiere restituiscono `422` se visibili all’utente e `404` se inaccessibili.
 
 ## Limiti di richiesta e paginazione
 

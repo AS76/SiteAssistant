@@ -11,7 +11,7 @@ import { hasOpenProgressSteps } from './domain.mjs';
 import { taskFormalAcceptance, taskVerificationOutcome } from './domain.mjs';
 import { INSPECTION_STATUSES, inspectionStatusLabelKey, filterHseAssets, sortHseAssets, hseAssetCounts, inspectionOutcomeLabelKey, inspectionModeLabelKey, inspectionItemResultLabelKey, inspectionTally, sortInspections, inspectionSuggestion, inspectionProgress, inspectionPayload } from './domain.mjs';
 import { DASHBOARD_WIDGETS, defaultDashboardLayout, validDashboardWidgets } from './dashboard-layout.mjs';
-import { openDb, enqueue, listOps, replayOps, removeOp, getMirror, setMirror, purgeScope, quarantineScope, overlayPending, scopeFor, registerSync, withSyncLock, confirmedCreation, reviseTaskLocation, taskLocationNeedsReview } from './offline.mjs';
+import { openDb, enqueue, listOps, replayOps, removeOp, getMirror, setMirror, purgeScope, quarantineScope, overlayPending, scopeFor, registerSync, withSyncLock, confirmedCreation, reviseTaskLocation, taskLocationNeedsReview, reviseAttachmentProvenance, attachmentProvenanceNeedsReview, canReplayOp } from './offline.mjs';
 
 const api = createApi({ baseUrl: new URL(document.querySelector('meta[name=siteassistant-api-base]')?.content || DEFAULT_BASE_URL, location.href).href, onUnauthorized: () => clearSession(true) });
 const freshApi = createApi({ baseUrl: api.baseUrl, fresh: true, onUnauthorized: () => clearSession(true) });
@@ -208,6 +208,8 @@ function toast(message) {
 }
 const errorKeys = {
   MOTIVATION_REQUIRED: 'diaryMotivationHint',
+  ATTACHMENT_PROVENANCE_REQUIRED: 'attachmentProvenanceRequired',
+  ATTACHMENT_ASSET_INACTIVE: 'taskLocationUnavailable',
   PLACE_ARCHIVED: 'taskLocationUnavailable', REFERENCE_NOT_FOUND: 'taskLocationUnavailable',
   CROSS_SITE_REFERENCE: 'taskLocationUnavailable', TASK_LOCATION_ASSET_INACTIVE: 'taskLocationUnavailable',
   TASK_LOCATION_CHANGED: 'taskLocationChanged', TASK_LOCATION_NOT_FOUND: 'taskLocationChanged',
@@ -414,7 +416,7 @@ async function syncQueue(currentDiaryId) {
       else toast(errorMessage(error));
       await refreshPending(); render();
     }
-    if (pendingOps.some(op => op.status !== 'failed')) await registerSync(swRegistration);
+    if (pendingOps.some(canReplayOp)) await registerSync(swRegistration);
   })().finally(() => { syncRun = null; });
   return syncRun;
 }
@@ -425,13 +427,18 @@ async function writeOperation(op_type, payload, entity_id) {
     if (op_type === 'create_task') { const task = await api.createTask(payload, { idempotencyKey: crypto.randomUUID() }); state.tasks.push(task); return task; }
     if (op_type === 'create_diary') { const entry = await api.createDiary(payload); state.diary.push(entry); return entry; }
     if (op_type === 'transition_task') { rememberTask(await api.transitionTask(payload.task, payload.input)); return; }
-    if (op_type === 'create_attachment') { const file = await api.createAttachment(payload); state.attachments.push(file); return file; }
+    if (op_type === 'create_attachment') {
+      const options = payload.provenance ? { idempotencyKey: crypto.randomUUID() } : undefined;
+      const file = await api.createAttachment(payload, options);
+      state.attachments.push(file);
+      return file;
+    }
     return;
   }
   const op = await enqueue({ op_type, payload, entity_id, scope: offlineScope }, { requireActive: true });
   await refreshPending();
   if (navigator.onLine && !offline) await syncQueue(op_type === 'create_diary' ? op.id : undefined);
-  if (pendingOps.some(item => item.status !== 'failed')) await registerSync(swRegistration);
+  if (pendingOps.some(canReplayOp)) await registerSync(swRegistration);
   const current = pendingOps.find(item => item.id === op.id);
   if (current?.status === 'failed') throw Object.assign(new Error('syncFailed'), current.error);
   if (op_type === 'create_diary') return confirmedCreation(op.scope, op.entity_id);
@@ -439,6 +446,17 @@ async function writeOperation(op_type, payload, entity_id) {
 }
 const syncBadge = entity => entity?.syncStatus ? `<span class="badge sync-${entity.syncStatus}">${t(entity.syncStatus === 'failed' ? 'syncFailed' : 'syncPending')}</span>` : '';
 function offlineOperationError(op) {
+  if (attachmentProvenanceNeedsReview(op)) return `<li>${esc(op.payload.filename)} · ${esc(t('attachmentProvenanceRequired'))}
+    <form data-offline-attachment-id="${esc(op.id)}">
+      <div class="form-error" role="alert" tabindex="-1" hidden></div>
+      <label class="field">${esc(t('attachmentEvidenceSource'))}<select name="source" required>
+        <option value="">${esc(t('attachmentSourceChoose'))}</option>
+        <option value="file">${esc(t('attachmentSourceFile'))}</option>
+        <option value="camera">${esc(t('attachmentSourceCamera'))}</option>
+      </select></label>
+      <label class="field">${esc(t('attachmentProvenanceReason'))}<textarea name="reason" maxlength="1000" rows="2" required></textarea></label>
+      <button type="submit">${esc(t('retry'))}</button>
+    </form></li>`;
   const key = op.error?.code === 'SYNC_UNCERTAIN' || op.status === 'uncertain' ? 'syncUncertain'
     : op.error?.code === 'DUPLICATE_DIARY' ? 'duplicateDiary' : 'syncFailed';
   const review = taskLocationNeedsReview(op) && op.payload.siteId === siteId && canEditTask() && !offline;
@@ -448,12 +466,29 @@ function offlineOperationError(op) {
     ${review ? button('taskLocationReview', 'task-location-draft', id) : ''}
     ${op.status === 'failed' ? button('discardOperation', 'discard-op', id) : ''}</li>`;
 }
+let offlineBannerMarkup;
 function renderOffline() {
   const banner = $('#offline-banner');
-  const failed = pendingOps.filter(op => op.status === 'failed' || op.status === 'uncertain');
+  const review = pendingOps.filter(op => attachmentProvenanceNeedsReview(op) || op.status === 'failed' || op.status === 'uncertain');
   const state = offlineBannerState({ offline, storageError, swUnavailable, pending: pendingOps.length });
   banner.hidden = !state.visible;
-  banner.innerHTML = `${state.offline ? `<strong>${t('offlineNotice')}</strong> ` : ''}${state.storage ? `<strong>${t('offlineStorageUnavailable')}</strong> ` : ''}${state.serviceWorker ? `<strong>${t('offlineSwUnavailable')}</strong> ` : ''}${state.pending ? `<span>${state.pending} ${t('syncPending')}</span> ${button('syncNow', 'sync-now')}` : ''}${failed.length ? `<ul>${failed.map(offlineOperationError).join('')}</ul>` : ''}`;
+  const markup = `${state.offline ? `<strong>${t('offlineNotice')}</strong> ` : ''}${state.storage ? `<strong>${t('offlineStorageUnavailable')}</strong> ` : ''}${state.serviceWorker ? `<strong>${t('offlineSwUnavailable')}</strong> ` : ''}${state.pending ? `<span>${state.pending} ${t('syncPending')}</span> ${button('syncNow', 'sync-now')}` : ''}${review.length ? `<ul>${review.map(offlineOperationError).join('')}</ul>` : ''}`;
+  if (markup !== offlineBannerMarkup) banner.innerHTML = offlineBannerMarkup = markup;
+}
+async function retryOfflineAttachment(form) {
+  const submit = form.querySelector('[type=submit]');
+  if (submit.disabled) return;
+  submit.disabled = true;
+  try {
+    await reviseAttachmentProvenance(offlineScope, form.dataset.offlineAttachmentId,
+      { source: form.elements.source.value, reason: form.elements.reason.value });
+    await refreshPending();
+    render();
+    await registerSync(swRegistration);
+    await syncRun;
+    await syncQueue();
+  } catch (error) { formError(form, error); }
+  finally { submit.disabled = false; }
 }
 function rememberTask(task) {
   state.tasks = state.tasks.map(item => {
@@ -4524,7 +4559,7 @@ function showTaskLocationForm({ task, current, area, draft }) {
         await reviseTaskLocation(scope, draft.id, { placeId, assetId });
         await refreshPending();
         if (navigator.onLine) await syncQueue();
-        if (pendingOps.some(op => op.status !== 'failed')) await registerSync(swRegistration);
+        if (pendingOps.some(canReplayOp)) await registerSync(swRegistration);
       } else if (remove) {
         await api.removeTaskLocation(task.id, current.id);
       } else {
@@ -4700,7 +4735,8 @@ function showEntryForm(preferredShift = '') {
   showModal(t(view === 'diary' ? 'diaryCloseShift' : 'newEntry'), `<form id="entry-form" data-date="${esc(reportDate)}" data-current="${isCurrent}"><div class="form-error" role="alert" tabindex="-1" hidden></div><p class="note">${t('forDate')} ${dateLabel(reportDate)}${isCurrent ? ` · ${t(shift)}` : ''}</p><p class="note">${t('dayRuleNote')}</p><div class="form-grid">${shiftField}${field('plan', 'plan', '', { type: 'textarea', full: true })}${field('actual', 'actual', '', { type: 'textarea', full: true })}${field('blockers', 'blockers', '', { type: 'textarea', full: true })}${field('next', 'next', '', { type: 'textarea', full: true })}${age > 7 ? diaryMotivationField() : ''}</div>
       ${canAttachDiary() ? `<label class="dropzone" id="entry-drop" for="entry-photos"><strong>${t('diaryPhotos')}</strong><span>${t('diaryPhotosHint')}</span>
         <input id="entry-photos" name="photos" type="file" accept="image/*,application/pdf" multiple hidden></label>
-      <p class="note" id="entry-photos-count" hidden></p>` : ''}${formActions()}</form>`);
+      <p class="note" id="entry-photos-count" hidden></p>
+      <label class="field" data-photo-reason hidden>${t('attachmentProvenanceReason')}<textarea name="photoReason" maxlength="1000"></textarea></label>` : ''}${formActions()}</form>`);
   wireDropzone();
 }
 // Photos: pick from the dialog or drop files straight from the desktop (Windows/macOS).
@@ -4714,6 +4750,9 @@ function wireDropzone() {
     const files = input.files || [];
     label.hidden = !files.length;
     label.textContent = `${files.length} ${t('diaryPhotosSelected')}`;
+    const reason = input.form.querySelector('[data-photo-reason]');
+    reason.hidden = !files.length;
+    reason.querySelector('textarea').required = Boolean(files.length);
   };
   input.addEventListener('change', count);
   const stop = event => { event.preventDefault(); event.stopPropagation(); };
@@ -4756,15 +4795,25 @@ function showAttachmentForm(entityType, entityId, { camera = false } = {}) {
   const hse = ['hse_event', 'hse_inspection'].includes(entityType);
   if ((entityType === 'task' && !canEditTask()) || (hse && !permissions().hseWrite) ||
       (entityType === 'diary' && !canAttachDiary()) || (entityType === 'deviation' && !deviationWrite())) return toast(t('forbidden'));
-  showModal(t('addAttachment'), `<form id="attachment-form" data-entity-type="${entityType}" data-entity-id="${esc(entityId)}"><div class="form-error" role="alert" tabindex="-1" hidden></div>${hse ? `<p class="note">${t('hseAttachmentRule')}</p><p class="note">${t('hseAttachmentAlternative')}</p>` : ''}<label class="field">${t('attachmentFile')}<input type="file" name="file" accept="${camera ? 'image/*' : 'image/*,application/pdf'}" ${camera ? 'capture="environment"' : ''} required></label><p class="note">${t('attachmentHint')}</p>${hse ? `<label class="field">${t('hseAttachmentDescription')}<textarea name="description" maxlength="200"></textarea></label><p class="note" data-hse-attachment-warning role="status" aria-live="polite" hidden>${t('hseAttachmentWarning')} ${t('hseAttachmentRule')}</p>` : ''}${formActions()}</form>`);
+  const canLinkPlace = !hse && ['owner', 'demo_user'].includes(role());
+  const canLinkAsset = !hse && (canLinkPlace || (role() === 'editor' && moduleVisible('assets_write')));
+  const evidenceFields = hse ? '' : `
+    <input name="attachmentSource" type="hidden" value="${camera ? 'camera' : 'file'}">
+    <label class="field">${t('attachmentProvenanceReason')}<textarea name="attachmentReason" maxlength="1000" required></textarea></label>
+    ${!offline && (canLinkPlace || canLinkAsset) ? `<details><summary>${t('attachmentLocationOptional')}</summary>
+      ${canLinkPlace ? '' : `<p class="note">${t('attachmentPlaceWithAsset')}</p>`}<div data-attachment-location></div></details>` : ''}`;
+  showModal(t('addAttachment'), `<form id="attachment-form" data-entity-type="${entityType}" data-entity-id="${esc(entityId)}"><div class="form-error" role="alert" tabindex="-1" hidden></div>${hse ? `<p class="note">${t('hseAttachmentRule')}</p><p class="note">${t('hseAttachmentAlternative')}</p>` : ''}<label class="field">${t('attachmentFile')}<input type="file" name="file" accept="${camera ? 'image/*' : 'image/*,application/pdf'}" ${camera ? 'capture="environment"' : ''} required></label><p class="note">${t('attachmentHint')}</p>${hse ? `<label class="field">${t('hseAttachmentDescription')}<textarea name="description" maxlength="200"></textarea></label><p class="note" data-hse-attachment-warning role="status" aria-live="polite" hidden>${t('hseAttachmentWarning')} ${t('hseAttachmentRule')}</p>` : evidenceFields}${formActions()}</form>`);
+  const form = $('#attachment-form');
   if (hse) {
-    const form = $('#attachment-form');
     const update = () => {
       form.querySelector('[data-hse-attachment-warning]').hidden = !hseAttachmentNeedsReview(
         form.elements.file.files?.[0]?.name, form.elements.description.value);
     };
     form.elements.file.addEventListener('change', update);
     form.elements.description.addEventListener('input', update);
+  } else {
+    const locationFields = form?.querySelector('[data-attachment-location]');
+    if (locationFields) mountTaskLocationFields(locationFields, { api: freshApi, site: currentSite(), t, allowAssetOnly: true, showAsset: canLinkAsset });
   }
 }
 async function openAttachment(id) {
@@ -4992,6 +5041,7 @@ document.addEventListener('click', event => {
 document.addEventListener('submit', async event => {
   if (event.target?.dataset?.passkeyAction) return submitPasskeyForm(event);
   const form = event.target;
+  if (form.dataset?.offlineAttachmentId) { event.preventDefault(); await retryOfflineAttachment(form); return; }
   if (form.id === 'workforce-summary-form') {
     event.preventDefault();
     const data = dateFormData(form);
@@ -5174,18 +5224,22 @@ document.addEventListener('submit', async event => {
     if (form.id === 'entry-form') {
       const photos = [...(form.querySelector('[name=photos]')?.files || [])];
       if (photos.length && !canAttachDiary()) throw new Error('forbidden');
-      const payload = { ...data, siteId: selectedSite, date: form.dataset.date,
-        useServerDay: form.dataset.current === 'true' && !offline };
-      delete payload.photos;
-      diaryPayload(payload);
-      const entry = await writeOperation('create_diary', payload);
-      if (entry?.date && siteId === selectedSite && version === modalVersion) reportDate = entry.date;
+      const photoReason = photos.length ? data.photoReason?.trim() : '';
+      if (photos.length && !photoReason) throw new Error('attachmentProvenanceRequired');
       for (const file of photos) {
         if (!file.size || file.size > 15 * 1024 * 1024 || !/^(image\/[a-z0-9.+-]+|application\/pdf)$/i.test(file.type)) throw new Error('attachmentInvalid');
       }
+      const payload = { ...data, siteId: selectedSite, date: form.dataset.date,
+        useServerDay: form.dataset.current === 'true' && !offline };
+      delete payload.photos;
+      delete payload.photoReason;
+      diaryPayload(payload);
+      const entry = await writeOperation('create_diary', payload);
+      if (entry?.date && siteId === selectedSite && version === modalVersion) reportDate = entry.date;
       if (photos.length && entry?.id) {
         for (const file of photos) {
-          await writeOperation('create_attachment', { site_id: selectedSite, entity_type: 'diary', entity_id: entry.id, filename: file.name, blob: file });
+          await writeOperation('create_attachment', { site_id: selectedSite, entity_type: 'diary', entity_id: entry.id,
+            filename: file.name, blob: file, provenance: { source: 'file', reason: photoReason } });
         }
       } else if (photos.length) {
         // Queued offline: the entry has no id yet, so the photos wait for the next online save.
@@ -5217,7 +5271,17 @@ document.addEventListener('submit', async event => {
           (entityType === 'diary' && !canAttachDiary()) || (entityType === 'deviation' && !deviationWrite())) throw new Error('forbidden');
       const blob = data.file;
       if (!blob?.size || blob.size > 15 * 1024 * 1024 || !/^(image\/[a-z0-9.+-]+|application\/pdf)$/i.test(blob.type)) throw new Error('attachmentInvalid');
-      await writeOperation('create_attachment', { site_id: selectedSite, entity_type: form.dataset.entityType, entity_id: form.dataset.entityId, filename: blob.name, blob });
+      const payload = { site_id: selectedSite, entity_type: entityType, entity_id: form.dataset.entityId, filename: blob.name, blob };
+      if (!['hse_event', 'hse_inspection'].includes(entityType)) {
+        const reason = data.attachmentReason?.trim();
+        if (!reason) throw new Error('attachmentProvenanceRequired');
+        payload.provenance = { source: data.attachmentSource, reason };
+        if (data.placeId || data.assetId) {
+          if (!data.assetId && !['owner', 'demo_user'].includes(role())) throw new Error('attachmentPlaceWithAsset');
+          payload.location = { placeId: data.placeId || null, assetId: data.assetId || null };
+        }
+      }
+      await writeOperation('create_attachment', payload);
       message = 'attachmentSaved';
     }
     const sameModal = version === modalVersion;
@@ -5401,7 +5465,7 @@ navigator.serviceWorker?.addEventListener('message', event => {
     else { void accountLock(forgetActive).catch(() => { storageError = true; }); state = { sites: [], tasks: [], diary: [], attachments: [] }; loadError = { status: 403 }; render(); }
   }
 });
-setInterval(() => { if (pendingOps.some(op => op.status !== 'failed') && navigator.onLine) void syncQueue(); }, 30000);
+setInterval(() => { if (pendingOps.some(canReplayOp) && navigator.onLine) void syncQueue(); }, 30000);
 async function start() {
   initDemoNotice();
   initLanguage();

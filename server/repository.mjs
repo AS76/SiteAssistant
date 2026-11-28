@@ -709,7 +709,7 @@ export async function listDiaryVersions(db, id, user) {
 
 export const MAX_ATTACHMENT_BYTES = 15 * 1024 * 1024;
 const attachmentTables = { task: 'tasks', diary: 'diary', site: 'sites', hse_event: 'hse_events', hse_inspection: 'hse_inspections', deviation: 'deviations' };
-const attachmentModules = { task: 'tasks', diary: 'diary', site: 'sites', hse_event: 'hse', hse_inspection: 'hse', deviation: 'deviations' };
+export const attachmentModules = { task: 'tasks', diary: 'diary', site: 'sites', hse_event: 'hse', hse_inspection: 'hse', deviation: 'deviations' };
 const hseAttachmentTypes = ['hse_event', 'hse_inspection'];
 
 function attachmentUser(user) {
@@ -721,7 +721,7 @@ function attachmentId(value, field) {
   return value.toLowerCase();
 }
 
-async function attachmentEntity(db, input, user, roles) {
+export async function attachmentEntity(db, input, user, roles) {
   attachmentUser(user);
   if (typeof input.entity_type !== 'string' || !Object.hasOwn(attachmentTables, input.entity_type)) fail(400, 'Invalid entity_type.', 'VALIDATION_ERROR');
   const entityId = attachmentId(input.entity_id, 'entity_id');
@@ -762,12 +762,15 @@ function attachmentData(input) {
   return { filename, mime, data };
 }
 
-function publicAttachment(row) {
-  const { storage_locator, ...metadata } = row;
-  return metadata;
+export function publicAttachment(row) {
+  const { storage_locator, provenance_source, provenance_reason, ...metadata } = row;
+  if (hseAttachmentTypes.includes(row.entity_type)) return metadata;
+  const createdAt = metadata.created_at instanceof Date ? metadata.created_at.toISOString() : metadata.created_at;
+  return { ...metadata, created_at: createdAt,
+    provenance: provenance_source == null ? null : { source: provenance_source, reason: provenance_reason } };
 }
 
-async function attachmentRecord(db, id, user, roles) {
+export async function attachmentRecord(db, id, user, roles) {
   attachmentUser(user);
   const row = await idLookup(() => db.get('SELECT * FROM attachments WHERE id = ?', id));
   if (!row) fail(404, 'Attachment not found.', 'ATTACHMENT_NOT_FOUND');
@@ -780,15 +783,41 @@ async function attachmentRecord(db, id, user, roles) {
   return row;
 }
 
-export async function createAttachment(db, input, user, storage = new S3Storage()) {
+export async function createAttachment(db, input, user, storage = new S3Storage(), key) {
   object(input);
   const { siteId, entityId } = await attachmentEntity(db, input, user, EDIT_ROLES);
   const { filename, mime, data } = attachmentData(input);
+  const hse = hseAttachmentTypes.includes(input.entity_type);
+  // Evidence also uses repository authorization and the place registry.
+  const evidence = hse ? null : await import('./attachment-evidence.mjs');
+  const provenance = evidence?.uploadProvenance(input.provenance);
+  const target = evidence && input.location !== undefined ? evidence.evidenceTarget(input.location) : null;
   const id = randomUUID();
   const sha256 = createHash('sha256').update(data).digest('hex');
   const locator = `attachments/${siteId}/${id}/v1`;
+  const authorizeReplay = async () => {
+    await attachmentEntity(db, input, user, EDIT_ROLES);
+    if (target) await evidence.authorizeEvidenceTarget(db, siteId, target, user);
+  };
+  const replayOptions = evidence?.evidenceReplay({ route: 'POST /api/attachments', key, user,
+    payload: [siteId, input.entity_type, entityId, filename, mime, sha256, provenance, target], status: 201, authorizeReplay });
+  const previous = evidence && await evidence.findUploadReplay(db, replayOptions);
+  if (previous) return previous.body;
+  if (target) await evidence.prepareEvidenceTarget(db, siteId, target, user);
+
+  const cleanup = async () => {
+    try { await storage.delete(locator); }
+    catch { throw new ObjectStorageError('ATTACHMENT_CLEANUP_FAILED'); }
+  };
   // Unique keys and conditional PUT prevent replacement of an existing object.
-  await storage.put(locator, data, { mime, sha256 });
+  try {
+    await storage.put(locator, data, { mime, sha256 });
+  } catch (error) {
+    // A failed response can arrive after the store accepted the bytes.
+    if (evidence && error.code !== 'STORAGE_CONFLICT') await cleanup();
+    throw error;
+  }
+  let result;
   try {
     const head = await storage.head(locator);
     if (head.sha256 !== sha256 || head.size !== data.length) {
@@ -807,21 +836,27 @@ export async function createAttachment(db, input, user, storage = new S3Storage(
     if (size !== data.length || digest.digest('hex') !== sha256) {
       fail(502, 'Attachment readback checksum mismatch.', 'ATTACHMENT_CHECKSUM_MISMATCH');
     }
-    return await db.transaction(async tx => {
+    const save = async tx => {
       // Recheck scope and membership after the storage round trip.
+      if (evidence) await tx.run('UPDATE sites SET id = id WHERE id = ?', siteId);
       const current = await attachmentEntity(tx, input, user, EDIT_ROLES);
       if (current.siteId !== siteId) fail(403, 'Attachment entity changed site.', 'FORBIDDEN');
-      await tx.run(`INSERT INTO attachments (id, site_id, entity_type, entity_id, filename, mime, size,
-        content_sha256, storage_locator, manifest_version, uploaded_by, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'v1', ?, ?)`,
-      id, siteId, input.entity_type, entityId, filename, mime, data.length, sha256, locator, user.id, new Date().toISOString());
-      return publicAttachment(await tx.get('SELECT * FROM attachments WHERE id = ?', id));
-    });
+      const file = await tx.get(`INSERT INTO attachments (id, site_id, entity_type, entity_id, filename, mime, size,
+        content_sha256, storage_locator, manifest_version, uploaded_by, created_at, provenance_source, provenance_reason)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'v1', ?, ?, ?, ?) RETURNING *`,
+      id, siteId, input.entity_type, entityId, filename, mime, data.length, sha256, locator, user.id,
+      new Date().toISOString(), provenance?.source ?? null, provenance?.reason ?? null);
+      if (evidence) await evidence.recordUploadLocation(tx, file, target, user);
+      return publicAttachment(file);
+    };
+    result = evidence ? (await evidence.commitUpload(db, replayOptions, save)).body : await db.transaction(save);
   } catch (error) {
-    try { await storage.delete(locator); }
-    catch { throw new ObjectStorageError('ATTACHMENT_CLEANUP_FAILED'); }
+    await cleanup();
     throw error;
   }
+  // A concurrent request can win the reservation after both have staged bytes.
+  if (result.id !== id) await cleanup();
+  return result;
 }
 
 export async function listAttachments(db, input, user) {
@@ -867,6 +902,11 @@ export async function getAttachment(db, id, user, storage = new S3Storage()) {
 export async function deleteAttachment(db, id, user, storage = new S3Storage()) {
   await db.transaction(async tx => {
     let row = await attachmentRecord(tx, id, user, DELETE_ROLES);
+    const evidence = hseAttachmentTypes.includes(row.entity_type) ? null : await import('./attachment-evidence.mjs');
+    if (evidence) {
+      await tx.run('UPDATE sites SET id = id WHERE id = ?', row.site_id);
+      row = await attachmentRecord(tx, id, user, DELETE_ROLES);
+    }
     if (row.entity_type === 'task') {
       await tx.run('UPDATE tasks SET id = id WHERE id = ?', row.entity_id);
       row = await attachmentRecord(tx, id, user, DELETE_ROLES);
@@ -876,6 +916,9 @@ export async function deleteAttachment(db, id, user, storage = new S3Storage()) 
       if (await tx.get('SELECT id FROM task_events WHERE evidence_attachment_id = ? LIMIT 1', row.id)) {
         fail(409, 'This attachment is referenced by a task verification.', 'TASK_VERIFICATION_DOCUMENT_IN_USE');
       }
+    }
+    if (evidence && await evidence.attachmentHasHistory(tx, row)) {
+      fail(409, 'This attachment is retained in the evidence history.', 'ATTACHMENT_EVIDENCE_IN_USE');
     }
     await tx.run('DELETE FROM attachments WHERE id = ?', row.id);
     // A storage failure rolls SQL back, preserving metadata for a retry.

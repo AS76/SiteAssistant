@@ -2,9 +2,12 @@ import { Readable } from 'node:stream';
 import { ObjectStorageError } from '../../server/s3.mjs';
 import { createAttachment } from '../../server/repository.mjs';
 
+export const syntheticProvenance = { source: 'file', reason: 'Synthetic verification' };
+
 export const taskEvidenceInput = id => ({
   entity_type: 'task', entity_id: id, filename: 'synthetic-evidence.pdf',
   content_type: 'application/pdf', data_base64: Buffer.from('%PDF synthetic evidence').toString('base64'),
+  provenance: syntheticProvenance,
 });
 
 export const attachTaskEvidence = (db, id, user) =>

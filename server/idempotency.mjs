@@ -10,6 +10,14 @@ function replay(row, route, requestHash) {
   return { status: row.status, body: JSON.parse(row.body) };
 }
 
+export async function replayIdempotentResponse(db, { route, key, requestHash, authorizeReplay }) {
+  if (key === undefined) return undefined;
+  const row = await db.get('SELECT * FROM idempotency_keys WHERE key = ?', key);
+  if (!row) return undefined;
+  await authorizeReplay?.();
+  return replay(row, route, requestHash);
+}
+
 export async function idempotentResponse(db, { route, key, requestHash, status, authorizeReplay }, write) {
   if (key === undefined) {
     const run = async tx => ({ status, body: await write(tx) });
@@ -19,8 +27,8 @@ export async function idempotentResponse(db, { route, key, requestHash, status, 
     await authorizeReplay?.();
     return replay(row, route, requestHash);
   };
-  const previous = await db.get('SELECT * FROM idempotency_keys WHERE key = ?', key);
-  if (previous) return saved(previous);
+  const previous = await replayIdempotentResponse(db, { route, key, requestHash, authorizeReplay });
+  if (previous) return previous;
   try {
     return await db.transaction(async tx => {
       // The reservation and final response commit with the write.

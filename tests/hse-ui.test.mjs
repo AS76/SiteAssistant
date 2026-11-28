@@ -111,7 +111,7 @@ async function hseUi(role = 'editor') {
     language: 'it', offline: false, navigator: { onLine: true }, hseEditingId: '',
     coreFilters: { hse: { type: '', severity: '', from: '', to: '' } },
     coreCache: new Map([['site-1', new Map([['hse', { data: [row] }]])]]),
-    coreData: () => [row], permissions: () => corePermissions(role), canEditTask: () => role === 'editor' || role === 'owner',
+    coreData: () => [row], permissions: () => corePermissions(role), role: () => role, moduleVisible: () => true, currentSite: () => ({}), mountTaskLocationFields: () => {}, freshApi: { listAssignable: async () => [], listWbs: async () => [], listTaskLocations: async () => ({ area: [], current: null, history: [] }) }, canEditTask: () => role === 'editor' || role === 'owner',
     canAttachDiary: () => ['owner', 'editor'].includes(role),
     state: { attachments: [{ id: 'file-1', entity_type: 'hse_event', entity_id: row.id, filename: 'Synthetic diagram.pdf' }] },
     syncBadge: () => '', hseAttachmentNeedsReview, validDate, formatDateInput, parseDateInput, errorMessage: error => messages.it[error.message] || error.message,

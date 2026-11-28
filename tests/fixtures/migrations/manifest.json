@@ -352,5 +352,11 @@
     "file": "065_asset_write_revision.sql",
     "sqlite": "217d4857964293abe78df7320613498d787da21f12f37c89168dd318ea382dda",
     "pg": "064e24367876b24e00d58a4f1a7616b9c36d2939b1fa99aecdc455c098af0f00"
+  },
+  {
+    "version": "066",
+    "file": "066_attachment_provenance.sql",
+    "sqlite": "b0a6e99efb52f13bd119c47e2521235a45a4ee886c057011b72a1c5eddae1ff7",
+    "pg": "085be51722a2553118cead20a5c8ce064e90e18d9dde3a955fbe32f4f0d6b94d"
   }
 ]

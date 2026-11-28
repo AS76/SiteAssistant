@@ -1,4 +1,5 @@
 import { mountPlaceSelector, placeBreadcrumb } from './place-selector.mjs';
+import { loadEvidence } from './attachment-evidence-ui.mjs';
 
 const kinds = ['building', 'floor', 'zone', 'room'];
 const mounted = new WeakMap();
@@ -205,7 +206,10 @@ export function mountPlaces(root, { api, site, role, userId, language, offline, 
           `data-place-action="${action}"${action === 'archive' ? ' class="danger"' : ''}`)).join('')}</div>
         <h3>${esc(t('placeDependencies'))}</h3>${dependenciesMarkup(place.dependencies)}
         <h3>${esc(t('history'))}</h3>${historyMarkup(history)}
+        <section><h3>${esc(t('attachmentEvidenceTitle'))}</h3><div data-place-evidence></div></section>
       `;
+      void loadEvidence(detailRoot.querySelector('[data-place-evidence]'), () => api.listPlaceEvidence(id),
+        { baseUrl: api.baseUrl, t, time });
       if (restoreFocus) detailRoot.firstElementChild.focus();
     } catch (error) {
       if (version !== detailVersion || !panel.isConnected) return;

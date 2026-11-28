@@ -166,7 +166,11 @@ This section distinguishes what is in production from what remains a proposal. T
 
 - Asset creation and events support idempotent replay. Writes to an existing asset can supply its revision to reject stale requests. Migration 065 adds a per-asset revision in both database dialects. See the [English API reference](../docs-site/src/content/docs/en/riferimento/api.md#write-revisions-and-replay) and the [Italian API reference](../docs-site/src/content/docs/riferimento/api.md#revisioni-e-replay-delle-scritture).
 
+**C-01g checkout**
+
+- The place and asset cards list visible attachments with their upload provenance and historical location links. Migration 066 adds provenance and typed links in both database dialects. The [English API reference](../docs-site/src/content/docs/en/riferimento/api.md#evidence-provenance-and-links) and the [Italian API reference](../docs-site/src/content/docs/riferimento/api.md#provenienza-e-collegamenti-delle-evidenze) describe upload, replay, permissions and link history.
+
 **Not yet implemented**
 
 - The proposed general route `POST /api/assets/:id/transitions`. The C-01c checkout adds `POST /api/assets/:id/install` for atomic installation. The [Assets API reference](../docs-site/src/content/docs/en/riferimento/api.md#assets) and the [Italian API reference](../docs-site/src/content/docs/riferimento/api.md#asset) describe the request, permissions and archive behavior.
-- Links with tasks, attachments and HSE inspections (`/tasks/:id/location` and similar), typed place aliases, maps and backfills.
+- Optional links from HSE inspections to places and installed assets, typed place aliases, maps and backfills.

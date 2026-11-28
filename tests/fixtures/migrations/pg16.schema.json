@@ -95,12 +95,60 @@
     "definition": "FOREIGN KEY (site_id) REFERENCES sites(id)",
     "validated": true
   },
+  "constraint attachment_locations.attachment_locations_check": {
+    "definition": "CHECK (((place_id IS NOT NULL) OR (asset_id IS NOT NULL)))",
+    "validated": true
+  },
+  "constraint attachment_locations.attachment_locations_check1": {
+    "definition": "CHECK ((((ended_at IS NULL) AND (ended_by IS NULL) AND (end_action IS NULL)) OR ((ended_at IS NOT NULL) AND (ended_at >= linked_at) AND (ended_by IS NOT NULL) AND (end_action IS NOT NULL) AND (end_action = ANY (ARRAY['removed'::text, 'replaced'::text])))))",
+    "validated": true
+  },
+  "constraint attachment_locations.attachment_locations_ended_by_fkey": {
+    "definition": "FOREIGN KEY (ended_by) REFERENCES users(id)",
+    "validated": true
+  },
+  "constraint attachment_locations.attachment_locations_linked_by_fkey": {
+    "definition": "FOREIGN KEY (linked_by) REFERENCES users(id)",
+    "validated": true
+  },
+  "constraint attachment_locations.attachment_locations_pkey": {
+    "definition": "PRIMARY KEY (id)",
+    "validated": true
+  },
+  "constraint attachment_locations.attachment_locations_site_id_asset_id_fkey": {
+    "definition": "FOREIGN KEY (site_id, asset_id) REFERENCES assets(site_id, id)",
+    "validated": true
+  },
+  "constraint attachment_locations.attachment_locations_site_id_attachment_id_fkey": {
+    "definition": "FOREIGN KEY (site_id, attachment_id) REFERENCES attachments(site_id, id)",
+    "validated": true
+  },
+  "constraint attachment_locations.attachment_locations_site_id_attachment_id_version_key": {
+    "definition": "UNIQUE (site_id, attachment_id, version)",
+    "validated": true
+  },
+  "constraint attachment_locations.attachment_locations_site_id_place_id_fkey": {
+    "definition": "FOREIGN KEY (site_id, place_id) REFERENCES places(site_id, id)",
+    "validated": true
+  },
+  "constraint attachment_locations.attachment_locations_source_check": {
+    "definition": "CHECK ((source = ANY (ARRAY['attachment'::text, 'task'::text])))",
+    "validated": true
+  },
+  "constraint attachment_locations.attachment_locations_version_check": {
+    "definition": "CHECK ((version > 0))",
+    "validated": true
+  },
   "constraint attachments.attachments_entity_type_check": {
     "definition": "CHECK ((entity_type = ANY (ARRAY['task'::text, 'diary'::text, 'site'::text, 'hse_event'::text, 'hse_inspection'::text, 'deviation'::text])))",
     "validated": true
   },
   "constraint attachments.attachments_pkey": {
     "definition": "PRIMARY KEY (id)",
+    "validated": true
+  },
+  "constraint attachments.attachments_provenance_check": {
+    "definition": "CHECK ((((provenance_source IS NULL) AND (provenance_reason IS NULL)) OR ((provenance_source IS NOT NULL) AND (provenance_reason IS NOT NULL) AND (uploaded_by IS NOT NULL) AND ((length(TRIM(BOTH FROM provenance_source)) >= 1) AND (length(TRIM(BOTH FROM provenance_source)) <= 80)) AND ((length(TRIM(BOTH FROM provenance_reason)) >= 1) AND (length(TRIM(BOTH FROM provenance_reason)) <= 1000)))))",
     "validated": true
   },
   "constraint attachments.attachments_site_id_fkey": {
@@ -1692,12 +1740,36 @@
     "definition": "CREATE UNIQUE INDEX assistant_usage_site_pending ON assistant_usage USING btree (site_id) WHERE (reason = 'provider_pending'::text)",
     "valid": true
   },
+  "index attachment_locations_asset": {
+    "definition": "CREATE INDEX attachment_locations_asset ON attachment_locations USING btree (site_id, asset_id)",
+    "valid": true
+  },
+  "index attachment_locations_current": {
+    "definition": "CREATE UNIQUE INDEX attachment_locations_current ON attachment_locations USING btree (site_id, attachment_id) WHERE (ended_at IS NULL)",
+    "valid": true
+  },
+  "index attachment_locations_pkey": {
+    "definition": "CREATE UNIQUE INDEX attachment_locations_pkey ON attachment_locations USING btree (id)",
+    "valid": true
+  },
+  "index attachment_locations_place": {
+    "definition": "CREATE INDEX attachment_locations_place ON attachment_locations USING btree (site_id, place_id)",
+    "valid": true
+  },
+  "index attachment_locations_site_id_attachment_id_version_key": {
+    "definition": "CREATE UNIQUE INDEX attachment_locations_site_id_attachment_id_version_key ON attachment_locations USING btree (site_id, attachment_id, version)",
+    "valid": true
+  },
   "index attachments_entity": {
     "definition": "CREATE INDEX attachments_entity ON attachments USING btree (site_id, entity_type, entity_id)",
     "valid": true
   },
   "index attachments_pkey": {
     "definition": "CREATE UNIQUE INDEX attachments_pkey ON attachments USING btree (id)",
+    "valid": true
+  },
+  "index attachments_site_id_id": {
+    "definition": "CREATE UNIQUE INDEX attachments_site_id_id ON attachments USING btree (site_id, id)",
     "valid": true
   },
   "index audit_events_pkey": {
@@ -2868,6 +2940,115 @@
       }
     ]
   },
+  "table attachment_locations": {
+    "definition": null,
+    "columns": [
+      {
+        "name": "id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "site_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "attachment_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "version",
+        "type": "integer",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "source",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "place_id",
+        "type": "uuid",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "asset_id",
+        "type": "uuid",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "recorded_path",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "linked_at",
+        "type": "timestamp with time zone",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "linked_by",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "ended_at",
+        "type": "timestamp with time zone",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "ended_by",
+        "type": "uuid",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "end_action",
+        "type": "text",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      }
+    ]
+  },
   "table attachments": {
     "definition": null,
     "columns": [
@@ -2963,6 +3144,22 @@
         "name": "created_at",
         "type": "timestamp with time zone",
         "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "provenance_source",
+        "type": "text",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "provenance_reason",
+        "type": "text",
+        "required": false,
         "default_value": null,
         "identity": "",
         "generated": ""

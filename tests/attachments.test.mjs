@@ -3,7 +3,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { Readable, Writable } from 'node:stream';
 import { buffer } from 'node:stream/consumers';
 import { openTestDb } from './helpers/db.mjs';
-import { MemoryObjectStorage } from './helpers/object-storage.mjs';
+import { MemoryObjectStorage, syntheticProvenance } from './helpers/object-storage.mjs';
 import { ObjectStorageError, S3Storage } from '../server/s3.mjs';
 import { createServer } from '../server/http.mjs';
 import { PGlite } from '@electric-sql/pglite';
@@ -44,7 +44,8 @@ async function fixture(t) {
     users[role] = user; cookies[role] = `sa_session=${token}`;
   }
   const storage = new MemoryObjectStorage();
-  const input = { entity_type: 'task', entity_id: task.id, filename: 'Synthetic résumé.pdf', content_type: 'application/pdf', data_base64: data.toString('base64') };
+  const input = { entity_type: 'task', entity_id: task.id, filename: 'Synthetic résumé.pdf', content_type: 'application/pdf',
+    data_base64: data.toString('base64'), provenance: syntheticProvenance };
   const upload = (extra = {}, user = users.editor) => createAttachment(db, { ...input, ...extra }, user, storage);
   return { db, site, other, task, diary, users, cookies, storage, input, upload };
 }
@@ -156,9 +157,10 @@ test('failed SQL insert rolls back and cleans storage; membership is checked aga
   const { db, users, storage, input, upload } = await fixture(t);
   const failingDb = {
     get: db.get.bind(db),
-    transaction: fn => db.transaction(tx => fn({ ...tx, run: async (...args) => {
-      await tx.run(...args);
-      throw new Error('Synthetic SQL failure after INSERT');
+    transaction: fn => db.transaction(tx => fn({ ...tx, get: async (sql, ...args) => {
+      const row = await tx.get(sql, ...args);
+      if (sql.startsWith('INSERT INTO attachments')) throw new Error('Synthetic SQL failure after INSERT');
+      return row;
     } })),
   };
   await t.assert.rejects(() => createAttachment(failingDb, input, users.editor, storage), /Synthetic SQL failure/);
@@ -343,7 +345,7 @@ test('download stream failure terminates the binary response without appending J
 async function hseFixture(t) {
   const f = await fixture(t);
   const event = await createHseEvent(f.db, { siteId: f.site.id, type: 'observation', severity: 'low', occurredOn: '2026-11-01' }, f.users.editor);
-  const input = { ...f.input, entity_type: 'hse_event', entity_id: event.id };
+  const input = { ...f.input, entity_type: 'hse_event', entity_id: event.id, provenance: undefined };
   return { ...f, event, input, upload: (extra = {}, user = f.users.editor) => createAttachment(f.db, { ...input, ...extra }, user, f.storage) };
 }
 
@@ -358,7 +360,7 @@ test('HSE attachment HTTP role matrix, minimal read audit and mixed-site listing
     if (created.status === 201) files.push(created.body);
   }
   t.assert.strictEqual(storage.objects.size, 2);
-  const taskFile = await createAttachment(db, { ...input, entity_type: 'task', entity_id: task.id }, users.editor, storage);
+  const taskFile = await createAttachment(db, { ...input, entity_type: 'task', entity_id: task.id, provenance: syntheticProvenance }, users.editor, storage);
   const file = files[0], path = `/api/attachments/${file.id}`;
   t.assert.strictEqual((await invoke(server, path)).status, 401);
   for (const role of ['owner', 'editor', 'verifier', 'viewer', 'outsider']) {
@@ -463,7 +465,7 @@ async function inspectionFixture(t) {
     performedBy: 'Synthetic inspector', mode: 'internal', outcome: 'pass',
     items: findTemplate('it_lifting').items.map(({ code }) => ({ code, result: 'ok' })),
   }, f.users.editor);
-  const input = { ...f.input, entity_type: 'hse_inspection', entity_id: inspection.id };
+  const input = { ...f.input, entity_type: 'hse_inspection', entity_id: inspection.id, provenance: undefined };
   return { ...f, asset, inspection, input,
     upload: (extra = {}, user = f.users.editor) => createAttachment(f.db, { ...input, ...extra }, user, f.storage) };
 }

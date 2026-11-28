@@ -172,6 +172,7 @@ export function createApi({ baseUrl = DEFAULT_BASE_URL, fetchImpl = globalThis.f
     listPlaces: (siteId, { includeArchived = false, q, parentId, status } = {}) =>
       request(`/api/places${query({ siteId, includeArchived: includeArchived ? 1 : undefined, q, parentId, status })}`),
     getPlace: id => request(`/api/places/${encodeURIComponent(id)}`),
+    listPlaceEvidence: id => request(`/api/places/${encodeURIComponent(id)}/evidence`),
     listPlaceHistory: id => request(`/api/places/${encodeURIComponent(id)}/history`),
     createPlace: input => request('/api/places', input),
     updatePlace: (id, input) => request(`/api/places/${encodeURIComponent(id)}`, input, { method: 'PATCH' }),
@@ -179,6 +180,7 @@ export function createApi({ baseUrl = DEFAULT_BASE_URL, fetchImpl = globalThis.f
     listAssets: (siteId, { includeArchived = false, asOf, tag, serial, status, placeId } = {}) =>
       request(`/api/assets${query({ siteId, includeArchived: includeArchived ? 1 : undefined, asOf, tag, serial, status, placeId })}`),
     getAsset: id => request(`/api/assets/${encodeURIComponent(id)}`),
+    listAssetEvidence: id => request(`/api/assets/${encodeURIComponent(id)}/evidence`),
     listAssetHistory: id => request(`/api/assets/${encodeURIComponent(id)}/history`),
     listAssetPositions: id => request(`/api/assets/${encodeURIComponent(id)}/positions`),
     createAsset: (input, idempotencyKey) => request('/api/assets', input, { idempotencyKey }),
