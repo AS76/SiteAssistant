@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { appendAuditEvent } from './audit.mjs';
-import { requireRole } from './repository.mjs';
+import { DEMO_ROLE, requireRole } from './repository.mjs';
 import { checkSite, fail, invalid, lockSite, requireUser, scopedReference, text, uuid, validateInput } from './place-asset-scope.mjs';
 
 const kinds = ['building', 'floor', 'zone', 'room'];
+const placeWriteRoles = ['owner', DEMO_ROLE];
 
 async function placeById(db, id) {
   return await db.get('SELECT * FROM places WHERE id = ?', id);
@@ -43,12 +44,33 @@ function parentId(value) {
   return value == null ? null : uuid(value, 'parentId');
 }
 
-export async function listPlaces(db, { siteId, includeArchived = false }, user) {
+export async function listPlaces(db, { siteId, includeArchived = false, q, parentId: parentFilter, status }, user) {
   requireUser(user);
   const site = uuid(siteId, 'siteId');
   await requireRole(db, site, user);
-  return await db.all(`SELECT * FROM places WHERE site_id = ?
-    ${includeArchived ? '' : 'AND archived_at IS NULL'} ORDER BY name, id`, site);
+
+  const name = text(q, 'q', { optional: true });
+  if (name?.includes('\0')) invalid('q must not contain a NUL character.');
+  if (status != null && status !== 'active' && status !== 'archived') invalid('Invalid place status.');
+
+  const clauses = ['site_id = ?'];
+  const params = [site];
+  if (name != null) {
+    clauses.push("LOWER(name) LIKE LOWER(?) ESCAPE '!'");
+    params.push(`%${name.replace(/[!%_]/g, character => `!${character}`)}%`);
+  }
+  if (parentFilter === 'root') {
+    clauses.push('parent_id IS NULL');
+  } else if (parentFilter != null) {
+    const parent = uuid(parentFilter, 'parentId');
+    await activePlace(db, parent, site, user, { includeArchived: true });
+    clauses.push('parent_id = ?');
+    params.push(parent);
+  }
+  if (status === 'archived') clauses.push('archived_at IS NOT NULL');
+  if (status === 'active' || (status == null && !includeArchived)) clauses.push('archived_at IS NULL');
+
+  return await db.all(`SELECT * FROM places WHERE ${clauses.join(' AND ')} ORDER BY name, id`, ...params);
 }
 
 async function readablePlace(db, id, user) {
@@ -99,7 +121,7 @@ export async function createPlace(db, input, user) {
   if (!kinds.includes(input.kind)) invalid('kind must be building, floor, zone or room.');
   const parent = parentId(input.parentId);
   return await db.transaction(async tx => {
-    await lockSite(tx, siteId, user);
+    await lockSite(tx, siteId, user, placeWriteRoles);
     const id = randomUUID();
     await validateParent(tx, { id, site_id: siteId, kind: input.kind }, parent, user);
     const now = new Date().toISOString();
@@ -116,7 +138,7 @@ async function writePlace(db, id, user, write) {
   const initial = await placeById(db, placeId);
   if (!initial) fail(404, 'PLACE_NOT_FOUND', 'Place not found.');
   return await db.transaction(async tx => {
-    await lockSite(tx, initial.site_id, user);
+    await lockSite(tx, initial.site_id, user, placeWriteRoles);
     return await write(tx, await activePlace(tx, placeId, initial.site_id, user));
   });
 }

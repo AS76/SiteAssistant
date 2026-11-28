@@ -99,7 +99,9 @@ for (const driver of ['sqlite', 'pg']) test(`places and assets (${driver === 'pg
     assert.equal((await db.all('SELECT 1 FROM asset_positions WHERE asset_id = ? AND valid_to IS NULL', row.id)).length, 1);
 
     await archivePlace(db, room.id, {}, owner);
-    await archiveAsset(db, row.id, { reason: 'Retired from register' }, owner);
+    const archivedAsset = await archiveAsset(db, row.id, { reason: 'Archived from register' }, owner);
+    assert.equal(archivedAsset.status, 'installed');
+    assert.ok(archivedAsset.archived_at);
     assert.equal(await db.get('SELECT 1 FROM asset_positions WHERE asset_id = ? AND valid_to IS NULL', row.id), undefined);
     await assert.rejects(updateAsset(db, row.id, { name: 'Blocked' }, owner), conflict('ASSET_ARCHIVED'));
     await asset('MOVE');
@@ -133,22 +135,23 @@ for (const driver of ['sqlite', 'pg']) test(`places and assets (${driver === 'pg
 
   await t.test('HTTP routes implement role checks and omit archived rows by default', async () => {
     const request = requestListener(createServer(db));
-    const api = (path, method = 'GET', body, role = 'editor') => request(`/api/${path}`, { method, body, cookie: cookies[role] });
+    const api = (path, method = 'GET', body, role = 'owner') => request(`/api/${path}`, { method, body, cookie: cookies[role] });
     const body = { siteId: site.id, kind: 'room', name: 'HTTP location' };
+    assert.equal((await api('places', 'POST', body, 'editor')).status, 403);
     assert.equal((await api('places', 'POST', body, 'viewer')).status, 403);
     assert.equal((await api('places', 'POST', body, 'verifier')).status, 403);
     const created = await api('places', 'POST', body);
     assert.equal(created.status, 201);
     const placeId = created.body.id;
     assert.equal((await api(`places/${placeId}`, 'PATCH', { name: 'HTTP rename' })).status, 200);
-    const createdAsset = await api('assets', 'POST', { siteId: site.id, name: 'Example', tag: 'HTTP', category: 'pump' });
+    const createdAsset = await api('assets', 'POST', { siteId: site.id, name: 'Example', tag: 'HTTP', category: 'pump' }, 'editor');
     assert.equal(createdAsset.status, 201);
     const id = createdAsset.body.id;
-    assert.equal((await api(`assets/${id}`, 'PATCH', { model: 'Synthetic' })).status, 200);
-    assert.equal((await api(`assets/${id}/move`, 'POST', { placeId, validFrom: start })).status, 201);
+    assert.equal((await api(`assets/${id}`, 'PATCH', { model: 'Synthetic' }, 'editor')).status, 200);
+    assert.equal((await api(`assets/${id}/move`, 'POST', { placeId, validFrom: start }, 'editor')).status, 201);
     assert.equal((await api(`assets?siteId=${site.id}`, 'GET', undefined, 'viewer')).body.find(row => row.id === id).place_id, placeId);
     assert.equal((await api(`places/${placeId}/archive`, 'POST', {})).status, 409);
-    assert.equal((await api(`assets/${id}/archive`, 'POST', {})).status, 200);
+    assert.equal((await api(`assets/${id}/archive`, 'POST', {}, 'editor')).status, 200);
     assert.equal((await api(`places/${placeId}/archive`, 'POST', {})).status, 200);
     assert.equal((await api(`places?siteId=${site.id}`, 'GET', undefined, 'viewer')).body.some(row => row.id === placeId), false);
     assert.equal((await api(`places?siteId=${site.id}&includeArchived=1`, 'GET', undefined, 'viewer')).body.some(row => row.id === placeId), true);

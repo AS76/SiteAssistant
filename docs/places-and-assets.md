@@ -65,7 +65,9 @@ The loader records the executed versions in `schema_migrations` (`server/migrati
 
 ## 6. API and interface
 
-Proposed contracts. The prefix is `/api/sites/:siteId`, and `:id` is a UUID of the indicated site. Operations with an effect on history are transactional. Use a revision to reject writes on superseded data, and idempotency keys for creations or retryable events.
+The [Places API reference](../docs-site/src/content/docs/en/riferimento/api.md#places) documents the current collection filters, hierarchy mutations and access rules. See also the [Italian API reference](../docs-site/src/content/docs/riferimento/api.md#luoghi).
+
+The table below describes proposed contracts. The proposed prefix is `/api/sites/:siteId`, and `:id` is a UUID of the indicated site. Operations with an effect on history are transactional. Use a revision to reject writes on superseded data, and idempotency keys for creations or retryable events.
 
 | Method | Relative path | Purpose |
 | --- | --- | --- |
@@ -148,7 +150,7 @@ This section distinguishes what is in production from what remains a proposal. T
 
 **Delivered**
 
-- Increment 2a (`4b99bf2`): place tree with breadcrumbs and filters, reusable place selector, routes `GET`/`PATCH` `/api/places/:id`, `POST /api/places/:id/moves`, `/archive`, `GET /api/places/:id/history`, transactional move with cycle rejection, and archive with dependency check.
+- Increment 2a (`4b99bf2`): place tree with breadcrumbs and filters, reusable place selector, and place detail and history. A transactional move uses `PATCH /api/places/:id` with `parentId`. `POST /api/places/:id/archive` checks dependencies before archiving.
 - Increment 2b (`0264c98`): `GET /api/assets/:id` with current position, warranty and history count; `GET /api/assets/:id/positions`; filters `tag`, `serial`, `status` and `placeId` as subtree on `GET /api/assets`; operational view with search, record card, history and role-based actions.
 
 **Not yet implemented**
