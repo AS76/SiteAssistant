@@ -5,7 +5,6 @@ import assert from 'node:assert/strict';
 import { createApi, deviationFromApi, progressFromApi, bookingFromApi, impactFromApi } from '../app/api.mjs';
 import { offlineBannerState, DEVIATION_STATUSES, IMPACT_RESULTS, impactTransitions, corePermissions, filterSortRecords, impactTotals, groupBookings, progressWithHours, flattenWbs, sanitizeViewState, viewStatePayload, lightTaskRows, transitionNeedsDialog, transitionRequirements, allowedTransitions, transitionPayload, counts, STATUSES, PRIORITIES, TASK_KINDS, taskKindLabelKey, taskFormalAcceptance, taskVerificationOutcome } from '../app/domain.mjs';
 import { messages } from '../app/i18n.mjs';
-import './task-verification-ui.test.mjs';
 
 test('deviation wire mapping preserves nulls, source timestamps and raw content', () => {
   const wire = { id: 'dev-a', site_id: 'site-a', deviation_no: 'DEMO-01', problem_description: '<b>Example</b>', creation_date: '2026-01-01T01:02:03.123456Z', due_date: null, completed_tasks_pct: '0.000', actual_cost: '9007199254740993.01', raw: { original_key: null }, links: [{ entity_type: 'task', entity_id: 'task-a' }] };

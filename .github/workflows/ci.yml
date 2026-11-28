@@ -37,6 +37,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
+      - run: node tests/check-discovery.mjs
       - run: npm ci || npm install --no-audit --no-fund
       - run: env -u DATABASE_URL npm test
         env:
@@ -69,6 +70,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
+      - run: node tests/check-discovery.mjs
       - run: npm ci || npm install --no-audit --no-fund
       - run: env -u DATABASE_URL npm run test:pg
         env:
