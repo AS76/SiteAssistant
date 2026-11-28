@@ -27,6 +27,7 @@ const SITES = [
   { code: 'NL-UK-01', jurisdiction: 'UK', contentLanguage: 'en', timeZone: 'Europe/London', start: '2026-09-14', finish: '2027-03-06',
     diaryStart: '2026-10-19', name: 'Northline Midlands — Intralogistics installation', location: 'Simulated site, Daventry, United Kingdom' },
 ];
+export const northlineSiteCodes = SITES.map(site => site.code);
 
 const ACCOUNTS = [
   ['owner.it', 'Direzione Tramagel', 'owner'], ['editor.it', 'Squadra Veltoluce', 'editor'],
@@ -261,7 +262,7 @@ const INSPECTIONS = [
   ['scaffolding', 14, 'external', 'fail', 'toe_boards', ['Accesso sospeso. Ripristinare il fissaggio e ricontrollare (DEV-05).', 'Access suspended. Reinstate and recheck the fixing (DEV-05).']],
 ];
 
-function buildDataset() {
+export function buildDataset() {
   const tables = new Map();
   const add = (table, row) => {
     if (!tables.has(table)) tables.set(table, []);

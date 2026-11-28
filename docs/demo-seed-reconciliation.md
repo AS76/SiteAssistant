@@ -1,0 +1,73 @@
+# Reconcile unregistered demo fixture rows
+
+Use this procedure for the Northline logistics data in a provisioned demo database. Run the rehearsal on an isolated, migrated synthetic copy. The classifier requires `APP_ENV=demo`, an existing database and the provisioning marker from migration 055. It performs reads in one SQLite snapshot or one PostgreSQL repeatable-read, read-only transaction.
+
+## Inspect the snapshot
+
+```sh
+env -u DATABASE_URL APP_ENV=demo DB_DRIVER=sqlite DATA_DIR="$DEMO_COPY" \
+  node server/seed-demo.mjs --classify-unregistered > "$REPORT_DIR/first.txt"
+env -u DATABASE_URL APP_ENV=demo DB_DRIVER=sqlite DATA_DIR="$DEMO_COPY" \
+  node server/seed-demo.mjs --classify-unregistered > "$REPORT_DIR/second.txt"
+cmp "$REPORT_DIR/first.txt" "$REPORT_DIR/second.txt"
+```
+
+For the PostgreSQL rehearsal, select `DB_DRIVER=pg` and supply the isolated copy through `DATABASE_URL`. The CLI opens the existing SQLite file read-only. Both modes skip schema initialization and migrations. Stdout contains a JSON object, a blank line, then a table with one row per finding. A successful exit means the report was generated. Inspect the counts to decide whether reconciliation is needed.
+
+The report covers the fixture tables of both seeds on sites with `demo_sandbox=true`. Child tables inherit scope from their owning parent. Global users appear with a null site when they have a sandbox membership or a current fixture identity. A row with a canonical `demo_seed_records` entry is registered. A Northline marker without its canonical entry is reported as a gap.
+
+- `legacy-seed` means that a row without ownership has a key emitted by the current generator. Logistics keys use the site and shipment or order numbers, with the package number, line number and other discriminator values where applicable. A receipt also compares quantity and creation timestamp because a shipment can have several receipts for a line. Other tables use deterministic seed identities, or fixture-specific keys for generated task events and deviation exports.
+- `undetermined` means that the current fixture key comparison found no match. The row can come from an application write or a removed fixture. Review its archived source before deciding.
+- The fingerprint gives available key values, business dates and recorded timestamps. `matches-fixture-clock` is a match against a known seed timestamp. `after-review-cutoff` flags a timestamp dated after 2026-11-20 for wall-clock review. Other recorded timestamps are unmatched or unavailable. A clock match, a date before the cutoff and a missing audit event each leave authorship open.
+- `links` lists visible foreign-key neighbours and their registration state. `block` identifies a connected set of unregistered rows at the same site. Registered logistics parents can connect these rows. A site shell or global user does not connect the whole site. `outsideScopeParents` names fixture tables referenced by rows whose parent was outside the report scope. Verify every inbound reference directly before an operation, including references from outside the report and application-managed links.
+- Use the full `ref` to correlate findings with a private manifest. It is SHA-256 of the UTF-8 JSON array `[table, record_id]`, serialised without whitespace. The ledger uses the primary key as text. The composite key for `shipment_packages` is the JSON string of `[shipment_id, package_id]`, with both values converted to text. The formatter abbreviates hashes for reading. Keep the report and any database key mappings private.
+
+Classification takes a snapshot at the start of its database reads. A concurrent commit can appear in a subsequent report. Run the two-report comparison against an unchanged copy. The concurrency test pauses a database read, commits a shipment and its link through the application service, then verifies that the in-flight report matches the previous snapshot and the next report includes the new rows. The SQLite concurrency test uses WAL.
+
+## Prepare an approved row manifest and backup
+
+1. Record the database schema version, seed checkout revision and classification output. Check that every proposed row and both ends of its foreign keys belong to the expected Northline demo sites. Save a digest of the rows and ledger entries for the `demo_sandbox=false` sites, including indirectly owned rows and cross-site references.
+2. Build a private manifest with the exact table and primary key, site, full row, expected ledger state, dependencies, decision and evidence for each candidate. Read the actual dependency graph in the target database. Include both the canonical ledger entry and the `northline:` marker in that check. Stop when the fixture evidence, a site check or an expected row count differs.
+3. Quiesce the app and seed writers before reconciliation. Take a consistent pre-operation database backup and verify that it restores to a separate copy. Use the SQLite backup API or PostgreSQL dump/restore for the selected engine. Export full rows and pre-existing ledger entries for the approved keys as well. They are the inputs for a compensating transaction.
+4. Rehearse the change and its compensation on the restored copy. Each mutation option below uses one transaction. Lock and re-read selected rows and existing references in PostgreSQL. Use `BEGIN IMMEDIATE` for a manual SQLite write transaction. Use parameter binding for values and the fixed table allowlist for identifiers. Check scope, ownership and full row equality against the manifest inside the transaction. Roll back on any mismatch or unexpected dependent.
+
+## 1. Selective adoption
+
+Require an archived fixture revision or trusted historical export that identifies the exact site and row. Reproduce its key generation and verify row values and FK endpoints. If a current key matches, compare the archived full row and any later app changes before approving it. Adopt only the individually verified rows, including any join rows with independent evidence for that exact relationship.
+
+For each approved Northline row insert the two ledger keys in the same transaction. Here `?` denotes a bound parameter in the repository storage adapter.
+
+```sql
+INSERT INTO demo_seed_records (table_name, record_id) VALUES (?, ?), (?, ?);
+```
+
+Bind the canonical table name and record key first, then `northline:` followed by that table name and the same record key. Expect two inserts for a fully absent pair. If a marker already exists, review that discrepancy before approving an explicit repair of the missing key. Verify the exact ledger delta and compare all application data with the pre-operation snapshot. Run classification twice again. Every approved adoption should disappear from the findings.
+
+The ownership markers protect these rows from the FITT reset. They describe seed ownership and can affect later maintenance. An incorrect adoption can conceal an app row from subsequent reviews. If compensation is needed, remove exactly the entries created by the adoption, after checking that the archived row and ledger still match the post-operation manifest. Stop and review if any later operation used the new ownership.
+
+## 2. Explicit removal
+
+Require evidence that the exact row is disposable and approval for each deletion. Review packages and items attached to registered rows individually. Enumerate all inbound FKs and application-managed references at the time of the transaction. Preserve registered children, non-demo rows and shared operational data. If a dependent must survive, retain its parent as well.
+
+Capture every full row before issuing the first delete. Delete approved child rows before parents, using one predicate per primary key. For the observed logistics tables the order starts with approved `shipment_packages` and `package_items`, then approved `shipments` and `packages`. Any approved receipt would also precede its shipment. Verify both endpoints for a shipment link and both the package and order-line paths for a package item.
+
+```sql
+DELETE FROM shipment_packages WHERE shipment_id = ? AND package_id = ?;
+DELETE FROM package_items WHERE id = ?;
+DELETE FROM shipments WHERE id = ?;
+DELETE FROM packages WHERE id = ?;
+```
+
+These are per-row statements for the corresponding reviewed manifest entries. Require one deletion for each approved key, the expected remaining row set, the same ledger, valid references and unchanged non-demo digests. Avoid using a site code, a number prefix or a block ID as a delete predicate. Preserve foreign-key enforcement throughout. Deleting a link can change a shipment's contents even when the shipment itself survives.
+
+For compensation, re-insert the captured rows with their original keys, values and timestamps, parents first and children next, in one transaction. Verify that keys are still free and parents have the expected values. Abort on key reuse or later dependent changes. Compare the resulting rows and ledger to the backup and rerun classification twice. Use the verified pre-operation backup on a separate database to recover from a compensation conflict.
+
+## 3. Fail-closed conservation
+
+Keep any row for which historical ownership or disposability remains uncertain. Leave the record and ledger unchanged. The FITT `--reset` and `--reset-apply` preflight refuses to proceed while the two Northline sandbox sites have unregistered logistics rows. This includes unknown origins. The preflight does not convert report blocks to ownership. Keep writers quiesced when verifying any reconciled reset on the copy.
+
+This option preserves the data and delays reset until all blocking rows receive an approved decision. Keep the classifications and record the missing evidence for each pending row. The separate Northline reset works from its generated fixture keys and clears its ownership entries. It is unsuitable for reconciling a historical manifest.
+
+## Verify the synthetic rehearsal
+
+Run `node --test tests/demo-seed-classification.test.mjs` to cover SQLite and PGlite. Repeat with the repository's isolated PostgreSQL test configuration using `DB_DRIVER=pg` and `DATABASE_URL_TEST`. The synthetic fixture contains four unregistered shipments, eight unregistered packages out of thirteen, nine unregistered shipment links and six unregistered package items. It includes registered Northline rows and a protected non-demo site. The tests compare repeated snapshots, run the real SQLite CLI, exercise snapshot isolation with application writes on SQLite and real PostgreSQL, and check the data and ledger after adoption, removal, compensation and refusal.
