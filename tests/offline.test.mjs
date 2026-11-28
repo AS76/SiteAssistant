@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createOfflineStore, overlayPending, scopeFor, registerSync, SYNC_TAG, taskLocationNeedsReview } from '../app/offline.mjs';
+import { attachmentProvenanceNeedsReview, createOfflineStore, overlayPending, scopeFor, registerSync, SYNC_TAG, taskLocationNeedsReview } from '../app/offline.mjs';
 import { createApi, ApiError } from '../app/api.mjs';
+import { offlineBannerState } from '../app/domain.mjs';
+import { messages } from '../app/i18n.mjs';
 import { mockIndexedDB, mockLocks } from './helpers/indexeddb.mjs';
 
 const baseUrl = 'https://example.invalid';
@@ -9,6 +11,7 @@ const userId = 'synthetic-user';
 const scope = scopeFor(baseUrl, userId);
 const task = { siteId: 'synthetic-site', title: 'Synthetic task', assignee: 'Executor', reviewer: 'Verifier', status: 'todo' };
 const diary = { siteId: task.siteId, date: '2026-01-02', shift: 'day', actual: 'Synthetic work' };
+const provenance = { source: 'file', reason: 'Synthetic checking phase' };
 const networkError = () => new ApiError('apiUnavailable');
 async function fixture() {
   const indexedDB = mockIndexedDB(), locks = mockLocks();
@@ -18,6 +21,18 @@ async function fixture() {
   const api = { baseUrl, me: async () => ({ user: { id: userId } }) };
   return { store, indexedDB, locks, api, replay: () => store.replayOps(api, { scope, userId }),
     enqueue: (op_type, payload, extra = {}) => store.enqueue({ op_type, payload, scope, ...extra }) };
+}
+async function seedLegacyAttachment(f, payload, { scope: opScope = scope, ...state } = {}) {
+  const queued = await f.enqueue('create_attachment', { ...payload, provenance }, { scope: opScope });
+  const legacy = { ...queued, payload, ...state };
+  const db = await f.store.openDb();
+  await new Promise((resolve, reject) => {
+    const tx = db.transaction(['pending_ops'], 'readwrite');
+    tx.oncomplete = resolve;
+    tx.onabort = tx.onerror = () => reject(tx.error);
+    tx.objectStore('pending_ops').put(legacy);
+  });
+  return legacy;
 }
 
 test('enqueue commits UUID/key once, FIFO survives connection reload and equal timestamps', async () => {
@@ -59,7 +74,6 @@ test('lost task response retries with the same key and creates no duplicate, pre
 
 test('lost evidence upload response retries with the same attachment key and context', async () => {
   const f = await fixture(), server = new Map(), attempts = [];
-  const provenance = { source: 'file', reason: 'Synthetic checking phase' };
   const location = { placeId: crypto.randomUUID(), assetId: crypto.randomUUID() };
   const queued = await f.enqueue('create_attachment', {
     site_id: task.siteId, entity_type: 'task', entity_id: 'server-task', filename: 'synthetic.png',
@@ -81,6 +95,88 @@ test('lost evidence upload response retries with the same attachment key and con
   assert.equal(server.size, 1);
   assert.deepEqual(await f.store.listOps(scope), []);
   assert.equal((await f.store.getMirror(`state:${scope}`)).attachments[0].id, 'server-file');
+});
+
+test('SQLite: legacy uploads wait for user provenance and retry with intact bytes and one upload per attachment', async t => {
+  const { openSqliteTestDb } = await import('./helpers/db.mjs');
+  const { createServer } = await import('../server/http.mjs');
+  const { createSite, createTask } = await import('../server/repository.mjs');
+  const { authFixture, requestListener } = await import('./helpers/auth.mjs');
+  const { MemoryObjectStorage } = await import('./helpers/object-storage.mjs');
+  const { db, close } = await openSqliteTestDb();
+  t.after(close);
+  const storage = new MemoryObjectStorage();
+  const site = await createSite(db, { code: 'SYN-OFFLINE', name: 'Example offline site' });
+  const parent = await createTask(db, { siteId: site.id, title: task.title, executor: task.assignee, verifier: task.reviewer });
+  const { users, cookies } = await authFixture(db, site);
+  const userId = users.editor.id, scope = scopeFor(baseUrl, userId);
+  const request = requestListener(createServer(db, { storage }));
+  const keys = [];
+  let loseNextUploadResponse = false;
+  const api = createApi({ baseUrl, fresh: true, fetchImpl: async (url, options) => {
+    const { pathname, search } = new URL(url);
+    const body = options.body ? JSON.parse(options.body) : undefined;
+    const key = options.headers?.['Idempotency-Key'];
+    const upload = pathname === '/api/attachments' && options.method === 'POST';
+    if (upload) keys.push(key);
+    const response = await request(pathname + search, { method: options.method, body, cookie: cookies.editor,
+      headers: key ? { 'idempotency-key': key } : {} });
+    if (upload && response.status === 201 && loseNextUploadResponse) {
+      loseNextUploadResponse = false;
+      throw new Error('Synthetic lost upload response');
+    }
+    return Response.json(response.body, { status: response.status });
+  } });
+  const f = await fixture();
+  await f.store.setMirror('active', { scope, baseUrl, session: { user: users.editor } });
+  const blob = new Blob([Uint8Array.of(0, 128, 255)], { type: 'image/png' });
+  const payload = { site_id: site.id, entity_type: 'task', entity_id: parent.id, filename: 'pending.png', blob };
+  await assert.rejects(f.enqueue('create_attachment', payload, { scope }), /attachmentProvenanceRequired/);
+  await assert.rejects(api.createAttachment(payload), { status: 400, code: 'ATTACHMENT_PROVENANCE_REQUIRED' });
+  assert.deepEqual(await f.store.listOps(scope), []);
+  keys.length = 0;
+  const pending = await seedLegacyAttachment(f, payload, { scope });
+  const failed = await seedLegacyAttachment(f, { ...payload, filename: 'failed.png' }, { scope,
+    status: 'failed', retries: 1, before_ids: [], error: { status: 400, code: 'ATTACHMENT_PROVENANCE_REQUIRED' } });
+  const store = createOfflineStore({ indexedDB: f.indexedDB, locks: f.locks });
+  const replay = () => store.replayOps(api, { scope, userId });
+
+  assert.deepEqual(await replay(), { confirmed: 0, failed: 0, pending: 0 });
+  const retained = await store.listOps(scope);
+  assert.deepEqual(retained.map(op => op.status), ['needs_provenance', 'needs_provenance']);
+  assert.ok(retained.every(attachmentProvenanceNeedsReview));
+  for (const op of retained) assert.deepEqual(await op.payload.blob.arrayBuffer(), await blob.arrayBuffer());
+  assert.deepEqual(keys, []);
+  assert.equal(storage.objects.size, 0);
+  await assert.rejects(store.reviseAttachmentProvenance(scope, pending.id, { source: 'camera', reason: ' ' }), /attachmentProvenanceRequired/);
+  await assert.rejects(store.reviseAttachmentProvenance('other-scope', pending.id, provenance), /attachmentProvenanceDraftChanged/);
+  const camera = { source: 'camera', reason: 'Synthetic closeout' };
+  await store.reviseAttachmentProvenance(scope, pending.id, camera);
+  await store.reviseAttachmentProvenance(scope, failed.id, provenance);
+  const revised = await store.listOps(scope);
+  for (const [i, original] of [pending, failed].entries()) {
+    assert.equal(revised[i].id, original.id);
+    assert.equal(revised[i].sequence, original.sequence);
+    assert.notEqual(revised[i].idempotency_key, original.idempotency_key);
+    assert.deepEqual(await revised[i].payload.blob.arrayBuffer(), await blob.arrayBuffer());
+  }
+  await assert.rejects(store.reviseAttachmentProvenance(scope, pending.id, provenance), /attachmentProvenanceDraftChanged/);
+
+  loseNextUploadResponse = true;
+  assert.deepEqual(await replay(), { confirmed: 0, failed: 0, pending: 2 });
+  const bytes = Buffer.from(await blob.arrayBuffer());
+  assert.deepEqual(await (await store.listOps(scope))[0].payload.blob.arrayBuffer(), await blob.arrayBuffer());
+  assert.deepEqual(await replay(), { confirmed: 2, failed: 0, pending: 0 });
+  assert.deepEqual(await replay(), { confirmed: 0, failed: 0, pending: 0 });
+  assert.deepEqual(await store.listOps(scope), []);
+  assert.deepEqual(keys, [revised[0].idempotency_key, revised[0].idempotency_key, revised[1].idempotency_key]);
+  const rows = await db.all('SELECT filename, provenance_source, provenance_reason FROM attachments ORDER BY filename');
+  assert.deepEqual(rows.map(row => [row.filename, row.provenance_source, row.provenance_reason]), [
+    ['failed.png', provenance.source, provenance.reason],
+    ['pending.png', camera.source, camera.reason],
+  ]);
+  assert.equal(storage.objects.size, 2);
+  for (const object of storage.objects.values()) assert.deepEqual(object.data, bytes);
 });
 
 test('a queued task can resolve an inactive place without losing the draft or its local identity', async () => {
@@ -184,14 +280,10 @@ test('replay 404 for a removed parent retains the failed operation without retry
   const f = await fixture();
   const blob = new Blob(['synthetic photo bytes'], { type: 'image/png' });
   const photo = await f.enqueue('create_attachment', {
-    site_id: task.siteId, entity_type: 'task', entity_id: 'removed-task', filename: 'synthetic.png', blob,
+    site_id: task.siteId, entity_type: 'task', entity_id: 'removed-task', filename: 'synthetic.png', blob, provenance,
   });
   const later = await f.enqueue('create_task', task);
   const calls = [];
-  f.api.listAttachments = async () => {
-    calls.push('list attachments');
-    return [];
-  };
   f.api.createAttachment = async () => {
     calls.push('upload');
     throw new ApiError('Parent not found', { status: 404, code: 'NOT_FOUND' });
@@ -202,7 +294,7 @@ test('replay 404 for a removed parent retains the failed operation without retry
   };
 
   assert.deepEqual(await f.replay(), { confirmed: 1, failed: 1, pending: 0 });
-  const retained = { ...photo, before_ids: [], retries: 1, status: 'failed', error: { status: 404, code: 'NOT_FOUND' } };
+  const retained = { ...photo, retries: 1, status: 'failed', error: { status: 404, code: 'NOT_FOUND' } };
   const ops = await f.store.listOps(scope);
   assert.deepEqual(ops, [retained]);
   assert.equal(await ops[0].payload.blob.text(), await blob.text());
@@ -210,18 +302,17 @@ test('replay 404 for a removed parent retains the failed operation without retry
   assert.equal((await f.store.confirmedCreation(scope, later.entity_id)).id, 'server-task');
 
   assert.deepEqual(await f.replay(), { confirmed: 0, failed: 0, pending: 0 });
-  assert.deepEqual(calls, ['list attachments', 'upload', 'task']);
+  assert.deepEqual(calls, ['upload', 'task']);
   assert.deepEqual(await f.store.listOps(scope), [retained]);
 });
 
 test('blobs survive reload and dependent photo uses confirmed server entity ID', async () => {
   const f = await fixture(); const parent = await f.enqueue('create_task', task);
   const blob = new Blob(['synthetic photo bytes'], { type: 'image/png' });
-  const photo = await f.enqueue('create_attachment', { site_id: task.siteId, entity_type: 'task', entity_id: parent.entity_id, filename: 'synthetic.png', blob });
+  const photo = await f.enqueue('create_attachment', { site_id: task.siteId, entity_type: 'task', entity_id: parent.entity_id, filename: 'synthetic.png', blob, provenance });
   const reloaded = createOfflineStore({ indexedDB: f.indexedDB, locks: f.locks });
   assert.equal(await (await reloaded.listOps(scope))[1].payload.blob.text(), await blob.text());
   f.api.createTask = async () => ({ ...task, id: 'server-parent' });
-  f.api.listAttachments = async () => [];
   f.api.createAttachment = async (payload, options) => {
     assert.equal(payload.entity_id, 'server-parent'); assert.equal(options.idempotencyKey, photo.idempotency_key);
     assert.equal(await payload.blob.text(), await blob.text()); return { id: 'server-photo', entity_id: payload.entity_id };
@@ -269,7 +360,7 @@ test('auth expiry and account/API changes stop replay without losing queued work
 
 test('failed parent prevents dependent uploads and does not block unrelated later work', async () => {
   const f = await fixture(); const parent = await f.enqueue('create_task', task);
-  await f.enqueue('create_attachment', { entity_id: parent.entity_id }); await f.enqueue('create_diary', diary);
+  await f.enqueue('create_attachment', { entity_type: 'task', entity_id: parent.entity_id, provenance }); await f.enqueue('create_diary', diary);
   f.api.createTask = async () => { throw new ApiError('Forbidden', { status: 403 }); };
   f.api.createDiary = async () => ({ ...diary, id: 'server-diary' });
   await f.replay(); const ops = await f.store.listOps(scope);
@@ -309,16 +400,71 @@ test('Background Sync registration has an optional unsupported/denied fallback',
   await registerSync({}); await registerSync({ sync: { register: async () => { throw new Error('Denied'); } } });
 });
 
+test('offline queue shows a provenance form and routes retry for pending and failed legacy uploads in IT and EN', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const { runInNewContext } = await import('node:vm');
+  const source = await readFile(new URL('../app/app.mjs', import.meta.url), 'utf8');
+  function fragment(start, end) {
+    const from = source.indexOf(start), to = source.indexOf(end, from);
+    assert.ok(from >= 0 && to > from, start);
+    return source.slice(from, to);
+  }
+  const queued = (status, id) => ({ id, status, op_type: 'create_attachment', payload: { entity_type: 'task', filename: `${id}.png` } });
+  const pending = queued('pending', 'legacy-pending');
+  const failed = { ...queued('failed', 'legacy-failed'), error: { code: 'ATTACHMENT_PROVENANCE_REQUIRED' } };
+  const current = queued('pending', 'with-provenance');
+  current.payload.provenance = provenance;
+  for (const language of ['it', 'en']) {
+    const banner = {}, calls = [];
+    let submitForm;
+    const context = {
+      offlineBannerState, attachmentProvenanceNeedsReview, taskLocationNeedsReview,
+      offline: true, storageError: false, swUnavailable: false, offlineScope: scope, swRegistration: {}, syncRun: null,
+      pendingOps: [pending, failed, current], $: () => banner,
+      t(key) { assert.ok(Object.hasOwn(messages[language], key), key); return messages[language][key]; },
+      document: { addEventListener(type, handler) { assert.equal(type, 'submit'); submitForm = handler; } },
+      reviseAttachmentProvenance: (scope, id, { source, reason }) => calls.push(['revise', scope, id, { source, reason }]),
+      refreshPending: () => calls.push(['refresh']), render: () => calls.push(['render']),
+      registerSync: () => calls.push(['register']), syncQueue: () => calls.push(['sync']), formError: (_form, error) => assert.fail(error),
+    };
+    runInNewContext([
+      fragment('const esc =', 'let session ='), fragment('const button =', 'const assignmentKind ='),
+      fragment('function offlineOperationError(', 'function rememberTask('),
+      fragment("document.addEventListener('submit',", "$('#modal').addEventListener('cancel'"),
+      'renderOffline();',
+    ].join('\n'), context);
+    assert.equal(banner.hidden, false);
+    const forms = [...banner.innerHTML.matchAll(/<form data-offline-attachment-id="([^"]+)">([\s\S]*?)<\/form>/g)];
+    assert.deepEqual(forms.map(([, id]) => id), [pending.id, failed.id]);
+    for (const [, , html] of forms) {
+      assert.match(html, /<select name="source" required>\s*<option value="">/);
+      assert.match(html, /<textarea name="reason"[^>]*required>/);
+      assert.match(html, /<button type="submit">/);
+      for (const key of ['attachmentEvidenceSource', 'attachmentProvenanceReason', 'attachmentSourceChoose',
+        'attachmentSourceFile', 'attachmentSourceCamera', 'retry']) assert.ok(html.includes(messages[language][key]));
+    }
+    assert.doesNotMatch(banner.innerHTML, /data-command="discard-op"/);
+    assert.doesNotMatch(banner.innerHTML, /with-provenance\.png/);
+    const submit = { disabled: false };
+    const form = { dataset: { offlineAttachmentId: failed.id }, elements: { source: { value: provenance.source }, reason: { value: provenance.reason } },
+      querySelector: selector => { assert.equal(selector, '[type=submit]'); return submit; } };
+    await submitForm({ target: form, preventDefault: () => calls.push(['prevent']) });
+    assert.deepEqual(calls, [['prevent'], ['revise', scope, failed.id, provenance], ['refresh'], ['render'], ['register'], ['sync']]);
+    assert.equal(submit.disabled, false);
+  }
+});
+
 test('lost photo response reconciles checksum and excludes files present before this upload', async () => {
   const f = await fixture(); const blob = new Blob(['synthetic'], { type: 'image/png' });
   const digest = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', await blob.arrayBuffer())), byte => byte.toString(16).padStart(2, '0')).join('');
   const original = { id: 'old-file', filename: 'synthetic.png', content_sha256: digest, size: blob.size };
-  const files = [original]; let calls = 0;
-  await f.enqueue('create_attachment', { site_id: task.siteId, entity_type: 'task', entity_id: 'server-task', filename: original.filename, blob });
+  const files = [original, { ...original, id: 'new-file' }];
+  await seedLegacyAttachment(f, { site_id: task.siteId, entity_type: 'task', entity_id: 'server-task', filename: original.filename, blob },
+    { status: 'uncertain', retries: 1, before_ids: [original.id] });
   f.api.listAttachments = async () => files;
-  f.api.createAttachment = async () => { calls++; files.push({ ...original, id: 'new-file' }); throw networkError(); };
-  await f.replay(); await f.replay();
-  assert.equal(calls, 1); assert.deepEqual(await f.store.listOps(scope), []);
+  f.api.createAttachment = async () => assert.fail('The already uploaded legacy file should be reconciled.');
+  assert.deepEqual(await f.replay(), { confirmed: 1, failed: 0, pending: 0 });
+  assert.deepEqual(await f.store.listOps(scope), []);
   assert.equal((await f.store.getMirror(`state:${scope}`)).attachments[0].id, 'new-file');
 });
 

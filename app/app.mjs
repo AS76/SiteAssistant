@@ -11,7 +11,7 @@ import { hasOpenProgressSteps } from './domain.mjs';
 import { taskFormalAcceptance, taskVerificationOutcome } from './domain.mjs';
 import { INSPECTION_STATUSES, inspectionStatusLabelKey, filterHseAssets, sortHseAssets, hseAssetCounts, inspectionOutcomeLabelKey, inspectionModeLabelKey, inspectionItemResultLabelKey, inspectionTally, sortInspections, inspectionSuggestion, inspectionProgress, inspectionPayload } from './domain.mjs';
 import { DASHBOARD_WIDGETS, defaultDashboardLayout, validDashboardWidgets } from './dashboard-layout.mjs';
-import { openDb, enqueue, listOps, replayOps, removeOp, getMirror, setMirror, purgeScope, quarantineScope, overlayPending, scopeFor, registerSync, withSyncLock, confirmedCreation, reviseTaskLocation, taskLocationNeedsReview } from './offline.mjs';
+import { openDb, enqueue, listOps, replayOps, removeOp, getMirror, setMirror, purgeScope, quarantineScope, overlayPending, scopeFor, registerSync, withSyncLock, confirmedCreation, reviseTaskLocation, taskLocationNeedsReview, reviseAttachmentProvenance, attachmentProvenanceNeedsReview, canReplayOp } from './offline.mjs';
 
 const api = createApi({ baseUrl: new URL(document.querySelector('meta[name=siteassistant-api-base]')?.content || DEFAULT_BASE_URL, location.href).href, onUnauthorized: () => clearSession(true) });
 const freshApi = createApi({ baseUrl: api.baseUrl, fresh: true, onUnauthorized: () => clearSession(true) });
@@ -416,7 +416,7 @@ async function syncQueue(currentDiaryId) {
       else toast(errorMessage(error));
       await refreshPending(); render();
     }
-    if (pendingOps.some(op => op.status !== 'failed')) await registerSync(swRegistration);
+    if (pendingOps.some(canReplayOp)) await registerSync(swRegistration);
   })().finally(() => { syncRun = null; });
   return syncRun;
 }
@@ -438,7 +438,7 @@ async function writeOperation(op_type, payload, entity_id) {
   const op = await enqueue({ op_type, payload, entity_id, scope: offlineScope }, { requireActive: true });
   await refreshPending();
   if (navigator.onLine && !offline) await syncQueue(op_type === 'create_diary' ? op.id : undefined);
-  if (pendingOps.some(item => item.status !== 'failed')) await registerSync(swRegistration);
+  if (pendingOps.some(canReplayOp)) await registerSync(swRegistration);
   const current = pendingOps.find(item => item.id === op.id);
   if (current?.status === 'failed') throw Object.assign(new Error('syncFailed'), current.error);
   if (op_type === 'create_diary') return confirmedCreation(op.scope, op.entity_id);
@@ -446,6 +446,17 @@ async function writeOperation(op_type, payload, entity_id) {
 }
 const syncBadge = entity => entity?.syncStatus ? `<span class="badge sync-${entity.syncStatus}">${t(entity.syncStatus === 'failed' ? 'syncFailed' : 'syncPending')}</span>` : '';
 function offlineOperationError(op) {
+  if (attachmentProvenanceNeedsReview(op)) return `<li>${esc(op.payload.filename)} · ${esc(t('attachmentProvenanceRequired'))}
+    <form data-offline-attachment-id="${esc(op.id)}">
+      <div class="form-error" role="alert" tabindex="-1" hidden></div>
+      <label class="field">${esc(t('attachmentEvidenceSource'))}<select name="source" required>
+        <option value="">${esc(t('attachmentSourceChoose'))}</option>
+        <option value="file">${esc(t('attachmentSourceFile'))}</option>
+        <option value="camera">${esc(t('attachmentSourceCamera'))}</option>
+      </select></label>
+      <label class="field">${esc(t('attachmentProvenanceReason'))}<textarea name="reason" maxlength="1000" rows="2" required></textarea></label>
+      <button type="submit">${esc(t('retry'))}</button>
+    </form></li>`;
   const key = op.error?.code === 'SYNC_UNCERTAIN' || op.status === 'uncertain' ? 'syncUncertain'
     : op.error?.code === 'DUPLICATE_DIARY' ? 'duplicateDiary' : 'syncFailed';
   const review = taskLocationNeedsReview(op) && op.payload.siteId === siteId && canEditTask() && !offline;
@@ -455,12 +466,29 @@ function offlineOperationError(op) {
     ${review ? button('taskLocationReview', 'task-location-draft', id) : ''}
     ${op.status === 'failed' ? button('discardOperation', 'discard-op', id) : ''}</li>`;
 }
+let offlineBannerMarkup;
 function renderOffline() {
   const banner = $('#offline-banner');
-  const failed = pendingOps.filter(op => op.status === 'failed' || op.status === 'uncertain');
+  const review = pendingOps.filter(op => attachmentProvenanceNeedsReview(op) || op.status === 'failed' || op.status === 'uncertain');
   const state = offlineBannerState({ offline, storageError, swUnavailable, pending: pendingOps.length });
   banner.hidden = !state.visible;
-  banner.innerHTML = `${state.offline ? `<strong>${t('offlineNotice')}</strong> ` : ''}${state.storage ? `<strong>${t('offlineStorageUnavailable')}</strong> ` : ''}${state.serviceWorker ? `<strong>${t('offlineSwUnavailable')}</strong> ` : ''}${state.pending ? `<span>${state.pending} ${t('syncPending')}</span> ${button('syncNow', 'sync-now')}` : ''}${failed.length ? `<ul>${failed.map(offlineOperationError).join('')}</ul>` : ''}`;
+  const markup = `${state.offline ? `<strong>${t('offlineNotice')}</strong> ` : ''}${state.storage ? `<strong>${t('offlineStorageUnavailable')}</strong> ` : ''}${state.serviceWorker ? `<strong>${t('offlineSwUnavailable')}</strong> ` : ''}${state.pending ? `<span>${state.pending} ${t('syncPending')}</span> ${button('syncNow', 'sync-now')}` : ''}${review.length ? `<ul>${review.map(offlineOperationError).join('')}</ul>` : ''}`;
+  if (markup !== offlineBannerMarkup) banner.innerHTML = offlineBannerMarkup = markup;
+}
+async function retryOfflineAttachment(form) {
+  const submit = form.querySelector('[type=submit]');
+  if (submit.disabled) return;
+  submit.disabled = true;
+  try {
+    await reviseAttachmentProvenance(offlineScope, form.dataset.offlineAttachmentId,
+      { source: form.elements.source.value, reason: form.elements.reason.value });
+    await refreshPending();
+    render();
+    await registerSync(swRegistration);
+    await syncRun;
+    await syncQueue();
+  } catch (error) { formError(form, error); }
+  finally { submit.disabled = false; }
 }
 function rememberTask(task) {
   state.tasks = state.tasks.map(item => {
@@ -4531,7 +4559,7 @@ function showTaskLocationForm({ task, current, area, draft }) {
         await reviseTaskLocation(scope, draft.id, { placeId, assetId });
         await refreshPending();
         if (navigator.onLine) await syncQueue();
-        if (pendingOps.some(op => op.status !== 'failed')) await registerSync(swRegistration);
+        if (pendingOps.some(canReplayOp)) await registerSync(swRegistration);
       } else if (remove) {
         await api.removeTaskLocation(task.id, current.id);
       } else {
@@ -5013,6 +5041,7 @@ document.addEventListener('click', event => {
 document.addEventListener('submit', async event => {
   if (event.target?.dataset?.passkeyAction) return submitPasskeyForm(event);
   const form = event.target;
+  if (form.dataset?.offlineAttachmentId) { event.preventDefault(); await retryOfflineAttachment(form); return; }
   if (form.id === 'workforce-summary-form') {
     event.preventDefault();
     const data = dateFormData(form);
@@ -5436,7 +5465,7 @@ navigator.serviceWorker?.addEventListener('message', event => {
     else { void accountLock(forgetActive).catch(() => { storageError = true; }); state = { sites: [], tasks: [], diary: [], attachments: [] }; loadError = { status: 403 }; render(); }
   }
 });
-setInterval(() => { if (pendingOps.some(op => op.status !== 'failed') && navigator.onLine) void syncQueue(); }, 30000);
+setInterval(() => { if (pendingOps.some(canReplayOp) && navigator.onLine) void syncQueue(); }, 30000);
 async function start() {
   initDemoNotice();
   initLanguage();

@@ -9,6 +9,12 @@ const failed = code => Object.assign(new Error(code), { code, status: 409 });
 const taskLocationConflicts = new Set(['PLACE_ARCHIVED', 'REFERENCE_NOT_FOUND', 'CROSS_SITE_REFERENCE', 'TASK_LOCATION_ASSET_INACTIVE']);
 export const taskLocationNeedsReview = op => op?.op_type === 'create_task' && op.status === 'failed' &&
   op.payload.placeId && taskLocationConflicts.has(op.error?.code);
+const evidenceEntityTypes = new Set(['task', 'diary', 'site', 'deviation']);
+const isEvidenceUpload = op => op?.op_type === 'create_attachment' && evidenceEntityTypes.has(op.payload?.entity_type);
+export const attachmentProvenanceNeedsReview = op => isEvidenceUpload(op) && !op.payload.provenance;
+export const canReplayOp = op => op.status !== 'failed' && op.status !== 'needs_provenance';
+const mayHaveUploaded = op => Array.isArray(op.before_ids) &&
+  (['sending', 'uncertain', 'needs_provenance'].includes(op.status) || op.error?.code === 'SYNC_UNCERTAIN');
 
 export function createOfflineStore({ indexedDB = globalThis.indexedDB, name = DB_NAME, locks = globalThis.navigator?.locks } = {}) {
   let opening;
@@ -91,8 +97,31 @@ export function createOfflineStore({ indexedDB = globalThis.indexedDB, name = DB
     }));
     if (!updated) throw new Error('taskLocationDraftChanged');
   }
+  async function reviseAttachmentProvenance(scope, id, { source, reason }) {
+    const valid = (value, limit) => typeof value === 'string' && value.trim().length > 0 &&
+      value.trim().length <= limit && value.isWellFormed() && !value.includes('\0');
+    if (!valid(source, 80) || !valid(reason, 1000)) throw new Error('attachmentProvenanceRequired');
+    const provenance = { source: source.trim(), reason: reason.trim() };
+    const updated = await withSyncLock(() => transaction(['pending_ops', 'mirror'], 'readwrite', (tx, done) => {
+      const active = tx.objectStore('mirror').get('active');
+      active.onsuccess = () => {
+        if (!scope || active.result?.value?.scope !== scope) return;
+        const queue = tx.objectStore('pending_ops'), request = queue.get(id);
+        request.onsuccess = () => {
+          const op = request.result;
+          if (op?.scope !== scope || !attachmentProvenanceNeedsReview(op)) return;
+          const { before_ids, ...queued } = op;
+          queue.put({ ...queued, ...(mayHaveUploaded(op) ? { before_ids } : {}), payload: { ...op.payload, provenance },
+            status: 'pending', idempotency_key: crypto.randomUUID(), error: null });
+          done(true);
+        };
+      };
+    }));
+    if (!updated) throw new Error('attachmentProvenanceDraftChanged');
+  }
   async function enqueue(input, { requireActive = false } = {}) {
     if (!types.includes(input.op_type) || !input.scope) throw new Error('invalidData');
+    if (attachmentProvenanceNeedsReview(input)) throw new Error('attachmentProvenanceRequired');
     const id = input.id || crypto.randomUUID();
     const op = { ...input, id, entity_id: input.entity_id || id, idempotency_key: input.idempotency_key || id,
       created_at: input.created_at || new Date().toISOString(), retries: 0, status: 'pending' };
@@ -165,6 +194,10 @@ export function createOfflineStore({ indexedDB = globalThis.indexedDB, name = DB
   }
   async function confirmedCreation(scope, id) { return (await read('mappings', `${scope}:${id}`))?.value; }
   async function resolveId(scope, id) { return (await confirmedCreation(scope, id))?.id || id; }
+  function holdAttachmentForProvenance(op) {
+    const { before_ids, ...queued } = op;
+    return put('pending_ops', { ...queued, ...(mayHaveUploaded(op) ? { before_ids } : {}), status: 'needs_provenance', error: null });
+  }
   async function reconcile(api, op, payload) {
     if (op.op_type === 'create_diary') {
       return (await api.listDiary({ siteId: payload.siteId })).find(entry =>
@@ -174,7 +207,8 @@ export function createOfflineStore({ indexedDB = globalThis.indexedDB, name = DB
       const digest = await crypto.subtle.digest('SHA-256', await payload.blob.arrayBuffer());
       const hash = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
       return (await api.listAttachments({ site_id: payload.site_id, entity_type: payload.entity_type, entity_id: payload.entity_id }))
-        .find(entry => !op.before_ids?.includes(entry.id) && entry.filename === payload.filename && entry.content_sha256 === hash && entry.size === payload.blob.size);
+        .find(entry => !op.before_ids?.includes(entry.id) && (!isEvidenceUpload(op) || !entry.provenance) &&
+          entry.filename === payload.filename && entry.content_sha256 === hash && entry.size === payload.blob.size);
     }
     if (op.op_type === 'transition_task') {
       const task = await api.getTask(payload.task.id);
@@ -195,8 +229,16 @@ export function createOfflineStore({ indexedDB = globalThis.indexedDB, name = DB
         // Earlier acknowledgements may have resolved this operation's client IDs.
         let op = await read('pending_ops', queued.id);
         if (!op) continue;
-        if (op.status === 'failed') continue;
         if ((await getMirror('active'))?.scope !== scope) break;
+        const needsProvenance = attachmentProvenanceNeedsReview(op);
+        // A pre-update upload may already have reached the server before its response was lost.
+        const reconcileLegacyUpload = isEvidenceUpload(op) && Array.isArray(op.before_ids) &&
+          (!needsProvenance || ['sending', 'uncertain'].includes(op.status));
+        if (needsProvenance && !reconcileLegacyUpload) {
+          if (op.status !== 'needs_provenance') await holdAttachmentForProvenance(op);
+          continue;
+        }
+        if (!canReplayOp(op)) continue;
         const payload = structuredClone(op.payload);
         const idempotent = op.op_type === 'create_task' || (op.op_type === 'create_attachment' && Boolean(payload.provenance));
         const dependency = op.op_type === 'transition_task' ? payload.task.id : op.op_type === 'create_attachment' ? payload.entity_id : null;
@@ -208,10 +250,12 @@ export function createOfflineStore({ indexedDB = globalThis.indexedDB, name = DB
             if (op.op_type === 'transition_task') payload.task.id = resolved;
             else payload.entity_id = resolved;
           }
-          if (['sending', 'uncertain'].includes(op.status) && !idempotent) {
+          if (reconcileLegacyUpload || (['sending', 'uncertain'].includes(op.status) && !idempotent)) {
             const result = await reconcile(api, op, payload);
-            if (!result) throw failed('SYNC_UNCERTAIN');
-            await confirm(op, result); summary.confirmed++; continue;
+            if (result) { await confirm(op, result); summary.confirmed++; continue; }
+            if (needsProvenance) { await holdAttachmentForProvenance(op); continue; }
+            if (!reconcileLegacyUpload) throw failed('SYNC_UNCERTAIN');
+            delete op.before_ids;
           }
           // Record the pre-request state before a non-idempotent write to reconcile a lost response.
           if (op.op_type === 'transition_task') op.before_ids = (await api.getTask(payload.task.id)).events?.map(event => event.id) || [];
@@ -231,6 +275,11 @@ export function createOfflineStore({ indexedDB = globalThis.indexedDB, name = DB
           await confirm(op, result); summary.confirmed++;
         } catch (error) {
           const transient = !error.status || error.status >= 500 || [401, 408, 429].includes(error.status);
+          if (needsProvenance) {
+            if (transient) break;
+            await holdAttachmentForProvenance(op);
+            continue;
+          }
           const uncertain = transient && op.status === 'sending' && !idempotent && ![401, 429].includes(error.status);
           op = { ...op, status: transient ? (uncertain ? 'uncertain' : 'pending') : 'failed', error: { code: error.code || error.message, status: error.status || 0 } };
           await put('pending_ops', op);
@@ -238,11 +287,11 @@ export function createOfflineStore({ indexedDB = globalThis.indexedDB, name = DB
           summary.failed++;
         }
       }
-      summary.pending = (await listOps(scope)).filter(op => op.status !== 'failed').length;
+      summary.pending = (await listOps(scope)).filter(canReplayOp).length;
       return summary;
     });
   }
-  return { openDb, enqueue, listOps, removeOp, replayOps, getMirror, setMirror, purgeScope, quarantineScope, withSyncLock, confirmedCreation, reviseTaskLocation };
+  return { openDb, enqueue, listOps, removeOp, replayOps, getMirror, setMirror, purgeScope, quarantineScope, withSyncLock, confirmedCreation, reviseTaskLocation, reviseAttachmentProvenance };
 }
 
 // Overlay only queued local creations. A proposed transition never replaces the authoritative status.
@@ -264,7 +313,7 @@ export function overlayPending(state, ops) {
 }
 
 const defaultStore = createOfflineStore();
-export const { openDb, enqueue, listOps, removeOp, replayOps, getMirror, setMirror, purgeScope, quarantineScope, withSyncLock, confirmedCreation, reviseTaskLocation } = defaultStore;
+export const { openDb, enqueue, listOps, removeOp, replayOps, getMirror, setMirror, purgeScope, quarantineScope, withSyncLock, confirmedCreation, reviseTaskLocation, reviseAttachmentProvenance } = defaultStore;
 export async function registerSync(registration) {
   try { await registration?.sync?.register(SYNC_TAG); } catch { /* The page's online/visibility/retry hooks remain available. */ }
 }
