@@ -83,6 +83,8 @@ Site list and detail responses include `assistant_enabled` (boolean) and `assist
 
 `logistics`, `workforce_names` and `workforce_presence` require an explicit grant with `allowed: true` for a member who is not an owner. Other modules are allowed by default. Site owners always have access to all modules. An owner can grant access in [Module access](../../amministrazione/utenti-e-ruoli/#module-access) or through the API.
 
+`PUT` also accepts the `assets_write` permission. This permission covers asset mutations only.
+
 ## Places
 
 `GET /api/places` requires a UUID in `siteId` and returns a flat array of site rows ordered by `name` and then `id`. The array contains only matching rows. Each row includes `parent_id`, which is `null` for direct children of the site, and `archived_at`, which is `null` for active places.
@@ -101,6 +103,18 @@ All roles with access to the site can read the collection, `GET /api/places/{id}
 `POST /api/places` creates a place. `PATCH /api/places/{id}` accepts `name`, `parentId`, an optional `reason` and, if sent, the current `siteId`. To move a subtree, send the UUID of a new active parent on the same site or send `parentId: null` to attach it directly to the site. A cycle returns `409 PLACE_CYCLE` and incompatible type order returns `422 PLACE_KIND_ORDER`. The move and its audit event are atomic. Repeating a PATCH with values already saved returns the current row without adding an event.
 
 `POST /api/places/{id}/archive` sets the archive status and retains the place and its history. Active children or open asset positions on the place block the operation with `409`. Asset operations manage asset positions, tags and lifecycle state.
+
+## Assets
+
+`POST /api/assets/{id}/install` installs a planned asset. It requires a UUID in the `Idempotency-Key` header and a JSON body with `placeId` (the UUID of an active place at the same site), `effectiveAt` (a UTC timestamp in `YYYY-MM-DDTHH:mm:ss.sssZ` format) and an optional `reason`. The timestamp must be at or before the current time. The server returns `200` with the updated asset and derives `installed_on` from the UTC date of the event.
+
+When the place changes, the server closes the previous interval and opens the next at the same instant. It retains the open interval if the place is the same. It opens an interval if the asset has no position. The `installed` status, position, audit event and replay response commit in one transaction. A date incompatible with the open interval returns `409 POSITION_TIME_CONFLICT`. An asset in a state other than `planned` returns `422 ASSET_STATUS_TRANSITION`. An archived asset returns `409 ASSET_ARCHIVED`.
+
+The same user may retry with the same key and input values to receive the original response, including after archiving, while they still have write access. Reusing a key for a different request returns `409 IDEMPOTENCY_KEY_REUSED`. Use the atomic command when installation and placement are part of the same event. `PATCH /api/assets/{id}` and `POST /api/assets/{id}/move` remain available to existing clients.
+
+Site owners and editors with `assets_write` permission can modify assets. An owner can revoke an editor's permission in site settings or through `PUT /api/member-access`. The permission follows the default for ordinary access grants, which allows existing editors. Viewers and verifiers have read access. A `demo_user` can operate on eligible sandbox sites.
+
+`POST /api/assets/{id}/archive` archives the asset and closes any open position interval in the register. The asset retains its operational status and tag. Decommissioning is a separate event. `GET /api/assets?siteId={siteId}&includeArchived=1` includes archived assets. `GET /api/assets/{id}` exposes `archived_at` and `statusHistory`, with `from`, `to`, `recordedAt` and `effectiveAt` (`null` when the effective instant was unavailable). `GET /api/assets/{id}/positions` also returns closed intervals and recorded paths. The collection's `asOf` filter applies to positions.
 
 ## Tasks
 

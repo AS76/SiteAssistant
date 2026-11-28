@@ -83,6 +83,8 @@ Le risposte di elenco e dettaglio dei cantieri includono `assistant_enabled` (bo
 
 `logistics`, `workforce_names` e `workforce_presence` richiedono un'autorizzazione esplicita con `allowed: true` per i membri che non sono owner. Gli altri moduli sono consentiti per impostazione predefinita. Gli owner del cantiere hanno sempre accesso a tutti i moduli. Un owner può concedere l'accesso da [Accessi per modulo](../../amministrazione/utenti-e-ruoli/#accessi-per-modulo) o via API.
 
+`PUT` accetta anche il permesso `assets_write`. Questo permesso riguarda le sole mutazioni degli asset.
+
 ## Luoghi
 
 `GET /api/places` richiede `siteId` come UUID e restituisce un array piatto delle righe del cantiere, ordinato per `name` e poi per `id`. L'array contiene solo le righe corrispondenti. Ogni riga espone `parent_id`, che vale `null` per i figli diretti del cantiere, e `archived_at`, che vale `null` per i luoghi attivi.
@@ -101,6 +103,18 @@ Tutti i ruoli con accesso al cantiere possono leggere l'elenco, `GET /api/places
 `POST /api/places` crea un luogo. `PATCH /api/places/{id}` accetta `name`, `parentId`, un motivo facoltativo `reason` e, se inviato, il `siteId` del cantiere corrente. Per spostare un sottoalbero, invia l'UUID del nuovo padre attivo dello stesso cantiere oppure `parentId: null` per agganciarlo direttamente al cantiere. Un ciclo restituisce `409 PLACE_CYCLE` e un ordine dei tipi incompatibile restituisce `422 PLACE_KIND_ORDER`. Lo spostamento e il relativo audit sono atomici. Ripetere un PATCH a valori già salvati restituisce la riga corrente senza aggiungere un evento.
 
 `POST /api/places/{id}/archive` imposta lo stato di archivio e conserva il luogo e la sua cronologia. Figli attivi o posizioni asset aperte sul luogo bloccano l'operazione con `409`. Le posizioni, i tag e lo stato operativo degli asset sono gestiti dalle operazioni sugli asset.
+
+## Asset
+
+`POST /api/assets/{id}/install` installa un asset pianificato. Richiede l’header `Idempotency-Key` con un UUID e un corpo JSON con `placeId` (UUID di un luogo attivo dello stesso cantiere), `effectiveAt` (timestamp UTC nel formato `YYYY-MM-DDTHH:mm:ss.sssZ`) e `reason` facoltativo. Il timestamp deve essere uguale o precedente all’ora corrente. Il server restituisce `200` con l’anagrafica aggiornata e ricava `installed_on` dalla data UTC dell’evento.
+
+Quando cambia il luogo, il server chiude l’intervallo precedente e apre il successivo allo stesso istante. Se il luogo coincide, conserva l’intervallo aperto. Se manca una posizione, la apre. Lo stato `installed`, la posizione, l’audit e la risposta al replay sono salvati nella stessa transazione. Una data incompatibile con l’intervallo aperto restituisce `409 POSITION_TIME_CONFLICT`. Un asset in uno stato diverso da `planned` restituisce `422 ASSET_STATUS_TRANSITION`, mentre un asset archiviato restituisce `409 ASSET_ARCHIVED`.
+
+Lo stesso utente può ritentare la stessa richiesta con la stessa chiave e gli stessi valori, ottenendo la risposta originaria anche dopo l’archiviazione, se conserva l’accesso di scrittura. Il riutilizzo della chiave per una richiesta diversa restituisce `409 IDEMPOTENCY_KEY_REUSED`. Usa il comando atomico quando installazione e posizione fanno parte dello stesso evento. `PATCH /api/assets/{id}` e `POST /api/assets/{id}/move` restano disponibili per i client esistenti.
+
+L’owner e l’editor con permesso `assets_write` possono modificare gli asset. L’owner può revocare il permesso all’editor nelle impostazioni del cantiere o con `PUT /api/member-access`. Il permesso segue il valore predefinito degli accessi ordinari, che abilita gli editor esistenti. Viewer e verifier hanno accesso di lettura. `demo_user` può operare nei cantieri sandbox consentiti.
+
+`POST /api/assets/{id}/archive` archivia logicamente l’asset e chiude l’eventuale intervallo di posizione aperto nel registro. Lo stato operativo e il tag restano registrati sull’asset e la dismissione è un evento separato. `GET /api/assets?siteId={siteId}&includeArchived=1` include gli asset archiviati. `GET /api/assets/{id}` espone `archived_at` e `statusHistory`, con `from`, `to`, `recordedAt` ed `effectiveAt` (`null` se l’istante effettivo non era registrato). `GET /api/assets/{id}/positions` restituisce anche gli intervalli chiusi e i percorsi registrati. Il filtro `asOf` dell’elenco si applica alle posizioni.
 
 ## Attività
 

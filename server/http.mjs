@@ -57,7 +57,7 @@ import { templatesForJurisdiction } from './checklists.mjs';
 import { archivePlace, createPlace, getPlace, listPlaceHistory, listPlaces, updatePlace } from './places.mjs';
 import { readRegistry, writeRegistry } from './site-registry.mjs';
 import { searchTaskAssignmentTargets, taskAssignmentReconciliation, withTaskAssignmentHistory } from './task-reconciliation.mjs';
-import { archiveAsset, createAsset, getAsset, listAssetPositions, listAssets, moveAsset, updateAsset } from './assets.mjs';
+import { archiveAsset, createAsset, getAsset, installAsset, listAssetPositions, listAssets, moveAsset, updateAsset } from './assets.mjs';
 import { listHseAssets, createHseAsset, updateHseAsset, deleteHseAsset } from './hse-assets.mjs';
 import { createInspection, listInspections, getInspection } from './hse-inspections.mjs';
 import { importRequest, MAX_IMPORT_BYTES, importDeviationWorkbook, listImportMappings, saveImportMapping, deleteImportMapping } from './planning-import.mjs';
@@ -659,6 +659,11 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
       const assetPositions = /^\/api\/assets\/([^/]+)\/positions$/.exec(path);
       if (assetPositions && method === 'GET') {
         return json(response, 200, await listAssetPositions(db, assetPositions[1], user));
+      }
+      const assetInstall = /^\/api\/assets\/([^/]+)\/install$/.exec(path);
+      if (assetInstall && method === 'POST') {
+        const result = await installAsset(db, assetInstall[1], await readJson(request), user, request.headers['idempotency-key']);
+        return json(response, result.status, result.body);
       }
       const assetArchive = /^\/api\/assets\/([^/]+)\/archive$/.exec(path);
       if (assetArchive && method === 'POST') {
