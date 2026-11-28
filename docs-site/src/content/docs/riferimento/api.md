@@ -83,6 +83,25 @@ Le risposte di elenco e dettaglio dei cantieri includono `assistant_enabled` (bo
 
 `logistics`, `workforce_names` e `workforce_presence` richiedono un'autorizzazione esplicita con `allowed: true` per i membri che non sono owner. Gli altri moduli sono consentiti per impostazione predefinita. Gli owner del cantiere hanno sempre accesso a tutti i moduli. Un owner può concedere l'accesso da [Accessi per modulo](../../amministrazione/utenti-e-ruoli/#accessi-per-modulo) o via API.
 
+## Luoghi
+
+`GET /api/places` richiede `siteId` come UUID e restituisce un array piatto delle righe del cantiere, ordinato per `name` e poi per `id`. L'array contiene solo le righe corrispondenti. Ogni riga espone `parent_id`, che vale `null` per i figli diretti del cantiere, e `archived_at`, che vale `null` per i luoghi attivi.
+
+| Parametro facoltativo | Valori ed effetto |
+| :-- | :-- |
+| `q` | Porzione letterale del nome, senza distinzione tra maiuscole e minuscole secondo il database. Da 1 a 200 caratteri, escluso il carattere NUL. Gli spazi iniziali e finali sono rimossi. I caratteri `%` e `_` sono letterali. |
+| `parentId` | L'UUID di un luogo del cantiere seleziona i suoi figli diretti. `root` seleziona i figli diretti del cantiere. |
+| `status` | `active` seleziona i luoghi attivi e `archived` quelli archiviati. |
+| `includeArchived` | Quando `status` è omesso, il valore `1` include entrambi gli stati. Il valore predefinito restituisce solo i luoghi attivi. |
+
+I filtri si combinano. Un valore malformato di `q`, `parentId` o `status` restituisce `400 VALIDATION_ERROR`. Un padre di un altro cantiere visibile restituisce `422 CROSS_SITE_REFERENCE`. Un padre assente o non accessibile restituisce `404 REFERENCE_NOT_FOUND`.
+
+Tutti i ruoli con accesso al cantiere possono leggere l'elenco, `GET /api/places/{id}` e `GET /api/places/{id}/history`. L'owner può creare, rinominare, spostare e archiviare. `demo_user` può eseguire queste operazioni nei cantieri sandbox a cui ha accesso. L'editor può gestire gli asset del cantiere e i collegamenti per cui ha i permessi di scrittura del modulo di origine.
+
+`POST /api/places` crea un luogo. `PATCH /api/places/{id}` accetta `name`, `parentId`, un motivo facoltativo `reason` e, se inviato, il `siteId` del cantiere corrente. Per spostare un sottoalbero, invia l'UUID del nuovo padre attivo dello stesso cantiere oppure `parentId: null` per agganciarlo direttamente al cantiere. Un ciclo restituisce `409 PLACE_CYCLE` e un ordine dei tipi incompatibile restituisce `422 PLACE_KIND_ORDER`. Lo spostamento e il relativo audit sono atomici. Ripetere un PATCH a valori già salvati restituisce la riga corrente senza aggiungere un evento.
+
+`POST /api/places/{id}/archive` imposta lo stato di archivio e conserva il luogo e la sua cronologia. Figli attivi o posizioni asset aperte sul luogo bloccano l'operazione con `409`. Le posizioni, i tag e lo stato operativo degli asset sono gestiti dalle operazioni sugli asset.
+
 ## Attività
 
 | Metodo | Percorso | Accesso | Note |

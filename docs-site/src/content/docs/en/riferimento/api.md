@@ -83,6 +83,25 @@ Site list and detail responses include `assistant_enabled` (boolean) and `assist
 
 `logistics`, `workforce_names` and `workforce_presence` require an explicit grant with `allowed: true` for a member who is not an owner. Other modules are allowed by default. Site owners always have access to all modules. An owner can grant access in [Module access](../../amministrazione/utenti-e-ruoli/#module-access) or through the API.
 
+## Places
+
+`GET /api/places` requires a UUID in `siteId` and returns a flat array of site rows ordered by `name` and then `id`. The array contains only matching rows. Each row includes `parent_id`, which is `null` for direct children of the site, and `archived_at`, which is `null` for active places.
+
+| Optional parameter | Values and effect |
+| :-- | :-- |
+| `q` | Literal substring of the name, case-insensitive according to the database. From 1 to 200 characters, excluding NUL. Leading and trailing whitespace are trimmed. The characters `%` and `_` are literal. |
+| `parentId` | The UUID of a place on the site selects its direct children. `root` selects direct children of the site. |
+| `status` | `active` selects active places and `archived` selects archived places. |
+| `includeArchived` | When `status` is omitted, `1` includes both states. The default returns active places only. |
+
+Filters are combined. A malformed `q`, `parentId` or `status` returns `400 VALIDATION_ERROR`. A parent on another visible site returns `422 CROSS_SITE_REFERENCE`. A missing or inaccessible parent returns `404 REFERENCE_NOT_FOUND`.
+
+All roles with access to the site can read the collection, `GET /api/places/{id}` and `GET /api/places/{id}/history`. Site owners can create, rename, move and archive places. A `demo_user` can perform these operations on sandbox sites they can access. Editors can manage the site's assets and links for which they have write permission in the originating module.
+
+`POST /api/places` creates a place. `PATCH /api/places/{id}` accepts `name`, `parentId`, an optional `reason` and, if sent, the current `siteId`. To move a subtree, send the UUID of a new active parent on the same site or send `parentId: null` to attach it directly to the site. A cycle returns `409 PLACE_CYCLE` and incompatible type order returns `422 PLACE_KIND_ORDER`. The move and its audit event are atomic. Repeating a PATCH with values already saved returns the current row without adding an event.
+
+`POST /api/places/{id}/archive` sets the archive status and retains the place and its history. Active children or open asset positions on the place block the operation with `409`. Asset operations manage asset positions, tags and lifecycle state.
+
 ## Tasks
 
 | Method | Path | Access | Notes |

@@ -620,7 +620,10 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
       if ((path === '/api/places' || path === '/api/assets') && method === 'GET') {
         const options = { siteId: url.searchParams.get('siteId'),
           includeArchived: url.searchParams.get('includeArchived') === '1' };
-        if (path === '/api/places') return json(response, 200, await listPlaces(db, options, user));
+        if (path === '/api/places') {
+          const filters = Object.fromEntries(['q', 'parentId', 'status'].map(key => [key, url.searchParams.get(key)]));
+          return json(response, 200, await listPlaces(db, { ...options, ...filters }, user));
+        }
         const filters = Object.fromEntries(['asOf', 'tag', 'serial', 'status', 'placeId'].map(key => [key, url.searchParams.get(key)]));
         return json(response, 200, await listAssets(db, { ...options, ...filters }, user));
       }

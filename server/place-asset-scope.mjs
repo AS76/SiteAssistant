@@ -42,11 +42,11 @@ export function requireUser(user) {
   if (!user?.id) fail(401, 'UNAUTHENTICATED', 'Authentication required.');
 }
 
-export async function lockSite(tx, siteId, user) {
-  await requireRole(tx, siteId, user, EDIT_ROLES);
+export async function lockSite(tx, siteId, user, roles = EDIT_ROLES) {
+  await requireRole(tx, siteId, user, roles);
   // Serialize hierarchy and position writes with one another and membership updates.
   await tx.run('UPDATE sites SET id = id WHERE id = ?', siteId);
-  await requireRole(tx, siteId, user, EDIT_ROLES);
+  await requireRole(tx, siteId, user, roles);
 }
 
 export async function scopedReference(db, row, siteId, user, label) {

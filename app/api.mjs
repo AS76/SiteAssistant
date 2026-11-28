@@ -168,8 +168,8 @@ export function createApi({ baseUrl = DEFAULT_BASE_URL, fetchImpl = globalThis.f
     createSite: async input => siteFromApi(await request('/api/sites', sitePayload(input))),
     updateSite: async (siteId, input) => siteFromApi(await request(`/api/sites/${encodeURIComponent(siteId)}`, input, { method: 'PATCH' })),
     updateSiteAssistant: (siteId, input) => request(`/api/sites/${encodeURIComponent(siteId)}/assistant`, input, { method: 'PATCH' }),
-    listPlaces: (siteId, { includeArchived = false } = {}) =>
-      request(`/api/places${query({ siteId, includeArchived: includeArchived ? 1 : undefined })}`),
+    listPlaces: (siteId, { includeArchived = false, q, parentId, status } = {}) =>
+      request(`/api/places${query({ siteId, includeArchived: includeArchived ? 1 : undefined, q, parentId, status })}`),
     getPlace: id => request(`/api/places/${encodeURIComponent(id)}`),
     listPlaceHistory: id => request(`/api/places/${encodeURIComponent(id)}/history`),
     createPlace: input => request('/api/places', input),
