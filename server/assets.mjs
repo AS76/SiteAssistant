@@ -203,6 +203,38 @@ export async function listAssetPositions(db, id, user) {
   return rows.filter(row => row.place_id != null);
 }
 
+export async function listAssetHistory(db, id, user) {
+  requireUser(user);
+  const rows = await db.all(`SELECT e.action, e.at, e.changes, u.name AS actor_name
+    FROM assets a LEFT JOIN audit_events e ON e.site_id = a.site_id AND e.entity_id = a.id
+      AND e.entity_type = 'asset' AND e.action IN ('create', 'update', 'move', 'archive')
+    LEFT JOIN users u ON u.id = e.actor
+    WHERE ${assetReadScope} ORDER BY e.at DESC, e.id DESC`, uuid(id, 'id'), user.id);
+  requireReadableAsset(rows[0]);
+  return rows.filter(row => row.action != null).map(({ action, at, changes, actor_name }) => {
+    const event = JSON.parse(changes);
+    let kind = action;
+    if (action === 'update') {
+      if (event.status?.to === 'installed') kind = 'install';
+      else if (event.status?.to === 'replaced') kind = 'replace';
+      else if (event.status?.to === 'decommissioned') kind = 'decommission';
+      else if (event.tag_transfer_proposed_at) kind = 'proposeTagTransfer';
+    }
+    const recordedAt = asIso(at);
+    let effectiveAt = event.effective_at?.to ?? null;
+    if (action === 'archive') effectiveAt = event.archived_at?.to ?? recordedAt;
+    if (action === 'move') effectiveAt = event.valid_from?.to ?? null;
+    // Position paths and linked assets are already resolved elsewhere on the card.
+    const tracked = [...columns, 'tag_transfer_proposed_tag'].filter(field => Object.hasOwn(event, field));
+    const changesByField = Object.fromEntries(tracked.map(field => [
+      field, action === 'create' ? { from: null, to: event[field] } : event[field],
+    ]));
+    return {
+      kind, actorName: actor_name, recordedAt, effectiveAt, reason: event.note ?? null, changes: changesByField,
+    };
+  });
+}
+
 export async function createAsset(db, input, user) {
   requireUser(user);
   validateInput(input, ['siteId', ...Object.keys(fields), ...positionFields]);

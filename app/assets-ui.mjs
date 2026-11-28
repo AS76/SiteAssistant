@@ -1,6 +1,14 @@
+import { assetErrorKey } from './i18n.mjs';
 import { mountPlaceSelector, placeBreadcrumb } from './place-selector.mjs';
 
 const statuses = ['planned', 'installed', 'replaced', 'decommissioned'];
+const historyFieldLabels = {
+  tag: 'assetTag', name: 'name', category: 'assetCategory', status: 'status', serial_number: 'assetSerial',
+  manufacturer: 'assetManufacturer', model: 'assetModel', installed_on: 'assetInstalledOn',
+  commissioned_on: 'assetCommissionedOn', warranty_start: 'assetWarrantyStart', warranty_end: 'assetWarrantyEnd',
+  warranty_provider: 'assetWarrantyProvider', tag_transfer_proposed_tag: 'assetProposedTag',
+};
+const historyDateFields = ['installed_on', 'commissioned_on', 'warranty_start', 'warranty_end'];
 const mounted = new WeakMap();
 const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
@@ -47,8 +55,7 @@ export function mountAssets(root, { api, site, role, canWrite = true, userId, la
   const time = instant => `<time datetime="${esc(instant)}">${esc(formatTime.format(new Date(instant)))} UTC</time>`;
   const date = day => day ? `<time datetime="${esc(day)}">${esc(formatDate.format(new Date(day)))}</time>` : missing;
   const path = nodes => esc(nodes.map(node => node.name).join(' › '));
-  const errorText = error => ['apiError', 'apiUnavailable'].includes(error.message) ? t(error.message)
-    : (error.code ? `${error.code} · ${error.message}` : error.message);
+  const errorText = error => t(error.message === 'apiUnavailable' ? 'apiUnavailable' : assetErrorKey(error.code));
   const errorMarkup = (error, retry) => `<div class="places-error"><p role="alert">${esc(errorText(error))}</p>
     <button type="button" data-asset-retry="${retry}">${label('retry')}</button></div>`;
   const loading = '<p role="status" tabindex="-1">' + label('loading') + '</p>';
@@ -144,6 +151,29 @@ export function mountAssets(root, { api, site, role, canWrite = true, userId, la
       ${link.tagTransferProposal ? `<div>${label('assetTagTransferPending')} · ${esc(link.tagTransferProposal.tag)}</div>` : ''}`);
   }
 
+  function historyValue(field, item) {
+    if (field === 'status' && item != null) return statusLabel(item);
+    return historyDateFields.includes(field) ? date(item) : value(item);
+  }
+
+  function historyMarkup(events) {
+    return `<section data-asset-history>
+      <h3>${label('assetHistory')}</h3>
+      ${events.length ? `<ol class="places-history">${events.map(event => `<li>
+        <strong>${label(`assetHistoryEvent_${event.kind}`)}</strong>
+        <dl class="places-facts">
+          ${fact('assetHistoryActor', event.actorName == null ? label('assetHistoryUnknownActor') : esc(event.actorName))}
+          ${event.effectiveAt ? fact('assetStatusEffectiveAt', time(event.effectiveAt)) : ''}
+          ${event.effectiveAt !== event.recordedAt ? fact('assetStatusRecordedAt', time(event.recordedAt)) : ''}
+          ${Object.entries(event.changes).filter(([field]) => Object.hasOwn(historyFieldLabels, field)).map(([field, change]) =>
+            fact(historyFieldLabels[field], event.kind === 'create' || field === 'tag_transfer_proposed_tag'
+              ? historyValue(field, change.to) : `${historyValue(field, change.from)} → ${historyValue(field, change.to)}`)).join('')}
+          ${event.reason ? fact('reason', esc(event.reason)) : ''}
+        </dl>
+      </li>`).join('')}</ol>` : `<p>${label('assetHistoryEmpty')}</p>`}
+    </section>`;
+  }
+
   async function showDetail(id, focus = true) {
     const version = ++detailVersion;
     selectedId = id;
@@ -153,10 +183,11 @@ export function mountAssets(root, { api, site, role, canWrite = true, userId, la
     const placeholder = detail.firstElementChild;
     if (focus) placeholder.focus();
     try {
-      const [record, positions] = await Promise.all([api.getAsset(id), api.listAssetPositions(id)]);
+      const [record, positions, history] = await Promise.all([api.getAsset(id), api.listAssetPositions(id), api.listAssetHistory(id)]);
       if (!active() || version !== detailVersion) return;
       const restoreFocus = root.ownerDocument.activeElement === placeholder;
       asset = record;
+      const availableActions = actions(asset);
       detail.innerHTML = `<h2 tabindex="-1">${esc(asset.tag)} · ${esc(asset.name)}</h2>
         <dl class="places-facts">
           ${fact(asset.archived_at ? 'assetLastOperationalStatus' : 'status', statusLabel(asset.status))}
@@ -176,15 +207,8 @@ export function mountAssets(root, { api, site, role, canWrite = true, userId, la
         </dl>
         <h3>${label('assetCurrentPosition')}</h3>
         <p>${asset.currentPosition ? path(asset.currentPosition.path) : label('assetNoPosition')}</p>
-        <div class="places-actions">${actions(asset).map(action => `<button type="button" data-asset-action="${action}"${action === 'install' || action === 'move' ? ' class="primary"' : ''}>${actionLabel(action)}</button>`).join('')}</div>
-        ${asset.statusHistory?.length ? `<h3>${label('assetStatusHistory')}</h3>
-          <ol class="places-history">${asset.statusHistory.map(event => `<li>
-            <strong>${event.from ? `${statusLabel(event.from)} → ` : ''}${statusLabel(event.to)}</strong>
-            <dl class="places-facts">
-              ${event.effectiveAt ? fact('assetStatusEffectiveAt', time(event.effectiveAt)) : ''}
-              ${fact('assetStatusRecordedAt', time(event.recordedAt))}
-            </dl>
-          </li>`).join('')}</ol>` : ''}
+        ${availableActions.length ? `<div class="places-actions">${availableActions.map(action => `<button type="button" data-asset-action="${action}"${action === 'install' || action === 'move' ? ' class="primary"' : ''}>${actionLabel(action)}</button>`).join('')}</div>` : ''}
+        ${historyMarkup(history)}
         <h3>${label('assetPositionHistory')}</h3>
         ${positions.length ? `<ol class="places-history">${positions.map(position => `<li>
           <strong>${path([{ name: site.name }, ...JSON.parse(position.recorded_path)])}</strong>

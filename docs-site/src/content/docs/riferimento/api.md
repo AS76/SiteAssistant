@@ -106,6 +106,16 @@ Tutti i ruoli con accesso al cantiere possono leggere l'elenco, `GET /api/places
 
 ## Asset
 
+### Modifiche tracciate
+
+`GET /api/assets/{id}/history` restituisce `200` con gli eventi di audit dell’asset, anche archiviato, dal più recente per data di registrazione. Viewer e verifier leggono la stessa cronologia di editor e owner, in sola lettura. Gli editor possono modificare gli asset quando hanno accesso ad `assets_write`. Il ruolo `demo_user` è ammesso solo nei cantieri sandbox per le appartenenze abilitate. Un asset assente o non accessibile restituisce `404 ASSET_NOT_FOUND`.
+
+Ogni evento ha `kind`, `actorName`, `recordedAt`, `effectiveAt`, `reason` e `changes`. `kind` è uno di `create`, `update`, `install`, `move`, `replace`, `decommission`, `archive` o `proposeTagTransfer`. `actorName` è il nome visualizzato dell’autore oppure `null` se non risolvibile. `recordedAt` è l’istante UTC dell’audit. `effectiveAt` riporta l’istante esplicito di installazione o sostituzione, l’inizio validità del trasferimento o l’istante di archiviazione, e vale `null` se l’evento è privo di una data effettiva registrata. `reason` è il motivo registrato, se presente. `changes` riporta i campi anagrafici tracciati come coppie `{ from, to }` e può essere vuoto. I percorsi e i collegamenti di sostituzione si leggono nelle rispettive sezioni della scheda. La cronologia può essere vuota per asset privi di eventi.
+
+Le risposte di errore del modulo asset includono `message` in italiano o inglese, secondo la preferenza dell’account, oppure secondo `lang` o `Accept-Language` in assenza di una preferenza. I client possono continuare a usare `code` e `error`.
+
+### Installazione atomica
+
 `POST /api/assets/{id}/install` installa un asset pianificato. Richiede l’header `Idempotency-Key` con un UUID e un corpo JSON con `placeId` (UUID di un luogo attivo dello stesso cantiere), `effectiveAt` (timestamp UTC nel formato `YYYY-MM-DDTHH:mm:ss.sssZ`) e `reason` facoltativo. Il timestamp deve essere uguale o precedente all’ora corrente. Il server restituisce `200` con l’anagrafica aggiornata e ricava `installed_on` dalla data UTC dell’evento.
 
 Quando cambia il luogo, il server chiude l’intervallo precedente e apre il successivo allo stesso istante. Se il luogo coincide, conserva l’intervallo aperto. Se manca una posizione, la apre. Lo stato `installed`, la posizione, l’audit e la risposta al replay sono salvati nella stessa transazione. Una data incompatibile con l’intervallo aperto restituisce `409 POSITION_TIME_CONFLICT`. Un asset in uno stato diverso da `planned` restituisce `422 ASSET_STATUS_TRANSITION`, mentre un asset archiviato restituisce `409 ASSET_ARCHIVED`.

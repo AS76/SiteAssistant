@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { assetActions, filterAssets, sortAssets } from '../app/assets-ui.mjs';
 import { createApi } from '../app/api.mjs';
 import { initialView, navGroups } from '../app/domain.mjs';
+import { assetErrorKey, messages } from '../app/i18n.mjs';
 
 const rows = [
   { id: 'three', tag: 'PUMP-10', name: 'Pump', serial_number: 'SYN-84', status: 'installed' },
@@ -55,16 +56,30 @@ test('asset API client uses the read routes and existing lifecycle mutations', a
   const filters = { tag: 'PUMP & 1', serial: 'SYN-1', status: 'planned', placeId: 'place', includeArchived: true };
   await api.listAssets('site', filters);
   await api.getAsset('asset');
+  await api.listAssetHistory('asset');
   await api.listAssetPositions('asset');
   await api.updateAsset('asset', { status: 'installed', installedOn: '2026-01-01' });
   await api.moveAsset('asset', { placeId: 'place' });
   assert.deepEqual(calls, [
     ['https://example.invalid/api/assets?siteId=site&includeArchived=1&tag=PUMP+%26+1&serial=SYN-1&status=planned&placeId=place', 'GET', undefined],
     ['https://example.invalid/api/assets/asset', 'GET', undefined],
+    ['https://example.invalid/api/assets/asset/history', 'GET', undefined],
     ['https://example.invalid/api/assets/asset/positions', 'GET', undefined],
     ['https://example.invalid/api/assets/asset', 'PATCH', { status: 'installed', installedOn: '2026-01-01' }],
     ['https://example.invalid/api/assets/asset/move', 'POST', { placeId: 'place' }],
   ]);
+});
+
+test('asset error codes resolve to Italian and English messages with a safe fallback', () => {
+  for (const code of ['ASSET_NOT_FOUND', 'ASSET_ARCHIVED', 'ASSET_SUCCESSOR_LINKED', 'ASSET_REPLACEMENT_TIME_CONFLICT',
+    'POSITION_TIME_CONFLICT', 'MODULE_FORBIDDEN', 'IDEMPOTENCY_KEY_REUSED']) {
+    const key = assetErrorKey(code);
+    assert.notEqual(key, 'apiError');
+    assert.ok(messages.it[key] && messages.en[key]);
+    assert.notEqual(messages.it[key], messages.en[key]);
+  }
+  assert.equal(assetErrorKey('INTERNAL_ERROR'), 'apiError');
+  assert.equal(assetErrorKey('constructor'), 'apiError');
 });
 
 test('asset API client sends one installation request with the replay key and effective time', async () => {

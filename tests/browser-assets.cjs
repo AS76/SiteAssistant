@@ -73,7 +73,7 @@ async function signIn(page, role, site) {
 async function seedAssets(page, siteId) {
   return page.evaluate(async siteId => {
     const get = (url) => fetch(url).then(r => r.json());
-    const post = (url, body) => fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' },
+    const post = (url, body, headers = {}) => fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', ...headers },
       body: JSON.stringify(body) }).then(async r => ({ status: r.status, body: await r.json() }));
 
     let places = await get(`/api/places?siteId=${siteId}`);
@@ -91,15 +91,16 @@ async function seedAssets(page, siteId) {
         roomName: rooms[0]?.name ?? null };
     }
     const a = await post('/api/assets', { siteId, tag: 'PUMP-01', name: 'Pompa centrifuga', category: 'Pompe',
-      status: 'installed', serialNumber: 'SN-1001', manufacturer: 'Acme', model: 'X200',
-      installedOn: '2025-01-10',
-      warrantyStart: '2025-01-10', warrantyEnd: '2027-01-10', warrantyProvider: 'Acme Service',
-      placeId: rooms[0].id, validFrom: '2025-01-10T08:00:00.000Z' });
+      serialNumber: 'SN-1001', manufacturer: 'Acme', model: 'X200',
+      warrantyStart: '2025-01-10', warrantyEnd: '2027-01-10', warrantyProvider: 'Acme Service' });
+    if (a.status !== 201) throw new Error(`Creazione asset: ${a.status}`);
+    const installation = await post(`/api/assets/${a.body.id}/install`, {
+      placeId: rooms[0].id, effectiveAt: '2025-01-10T08:00:00.000Z', reason: 'Synthetic installation',
+    }, { 'idempotency-key': crypto.randomUUID() });
+    if (installation.status !== 200) throw new Error(`Installazione asset: ${installation.status}`);
     const b = await post('/api/assets', { siteId, tag: 'PUMP-02', name: 'Pompa sommergibile', category: 'Pompe',
       status: 'planned', serialNumber: 'SN-2002' });
-    if (![201, 409].includes(a.status) || ![201, 409].includes(b.status)) {
-      throw new Error(`Creazione asset: ${a.status}/${b.status} ${JSON.stringify(a.body)} ${JSON.stringify(b.body)}`);
-    }
+    if (b.status !== 201) throw new Error(`Creazione asset: ${b.status}`);
     const list = await get(`/api/assets?siteId=${siteId}`);
     return { places: places.length, assets: list.length, first: list[0].tag, roomName: rooms[0].name };
   }, siteId);
@@ -147,7 +148,7 @@ async function main() {
         for (const expected of ['SN-1001', 'Acme', 'X200', 'Edificio A', seeded.roomName]) {
           assert.ok(detailText.includes(expected), `Record missing «${expected}» at ${viewport.width}px`);
         }
-        const historyItems = await detail.locator('.places-history li').count();
+        const historyItems = await detail.locator(':scope > .places-history li').count();
         assert.ok(historyItems >= 1, `Location history empty at ${viewport.width}px`);
 
         // 5. Actions per role: an owner sees the buttons, a viewer does not.
@@ -194,10 +195,14 @@ async function main() {
         const option = successor.locator('option', { hasText: 'PUMP-02' });
         await option.waitFor({ state: 'attached' });
         await successor.selectOption(await option.getAttribute('value'));
-        await dialog.locator('[name=when]').fill('2025-01-11T09:00:00.000');
         await dialog.locator('[name=reason]').fill('Synthetic replacement');
+        await dialog.locator('[name=when]').fill('2025-01-09T09:00:00.000');
+        await dialog.locator('button[type=submit]').click();
+        await dialog.getByText('La sostituzione non può precedere l’installazione o la sostituzione precedente.').waitFor();
+        await dialog.locator('[name=when]').fill('2025-01-11T09:00:00.000');
         await dialog.locator('button[type=submit]').click();
         await dialog.waitFor({ state: 'detached' });
+        await page.getByText('Asset registrato come sostituito.', { exact: true }).waitFor();
         const forward = detail.locator('[data-asset-open]', { hasText: 'PUMP-02' });
         await forward.waitFor({ state: 'visible' });
         assert.match(await detail.innerText(), /SN-1001/);
@@ -210,25 +215,47 @@ async function main() {
         await detail.locator('[data-asset-open]', { hasText: 'PUMP-01' }).click();
         await detail.locator('h2', { hasText: 'PUMP-01' }).waitFor({ state: 'visible' });
         assert.equal(await detail.locator('[data-asset-action=proposeTagTransfer]').count(), 0);
+        const outgoingId = await page.locator('[data-asset-list] [data-asset-open]', { hasText: 'PUMP-01' }).getAttribute('data-asset-open');
+        const archived = await page.evaluate(async id => {
+          const response = await fetch(`/api/assets/${id}/archive`, { method: 'POST', headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ reason: 'Synthetic archiving' }) });
+          return response.status;
+        }, outgoingId);
+        assert.equal(archived, 200);
         assert.deepEqual(errors, [], `Page errors: ${errors.join(' | ')}`);
         report.push('PASS replacement card: both links navigate, serial numbers stay visible, one proposal recorded');
       } finally { await context.close(); }
     }
 
-    // A viewer can read the linked replacement with no mutation actions.
-    {
+    for (const role of ['viewer', 'verifier']) {
       const { page, context, errors } = await openSession(env, { width: 1440, height: 900 });
       try {
-        await signIn(page, 'viewer', env.site);
+        await signIn(page, role, env.site);
         await page.evaluate(() => { location.hash = '#assets'; });
+        await page.locator('[name=includeArchived]').check();
         await page.locator('[data-asset-list] [data-asset-open]', { hasText: 'PUMP-01' }).click();
-        await page.locator('[data-asset-detail] h2').first().waitFor({ state: 'attached' });
-        assert.equal(await page.locator('[data-asset-detail] [data-asset-open]', { hasText: 'PUMP-02' }).count(), 1);
-        await page.waitForTimeout(300);
-        const viewerActions = await page.locator('[data-asset-action]').count();
-        assert.equal(viewerActions, 0, `Il viewer vede ${viewerActions} azioni di mutazione`);
-        assert.deepEqual(errors, [], `Errori di pagina (viewer): ${errors.join(' | ')}`);
-        report.push('PASS viewer: 0 azioni di mutazione, nessun errore JS');
+        const detail = page.locator('[data-asset-detail]');
+        const history = detail.locator('[data-asset-history]');
+        for (const [title, reason, effectiveAt] of [
+          ['Installazione', 'Synthetic installation', '2025-01-10T08:00:00.000Z'],
+          ['Sostituzione', 'Synthetic replacement', '2025-01-11T09:00:00.000Z'],
+          ['Archiviazione', 'Synthetic archiving', null],
+        ]) {
+          const event = history.locator('li').filter({ has: page.getByText(title, { exact: true }) });
+          await event.waitFor();
+          const summary = await event.innerText();
+          assert.match(summary, /Demo owner/);
+          assert.ok(summary.includes(reason));
+          const time = await event.getByText('Data e ora effettive').locator('..').locator('time').getAttribute('datetime');
+          if (effectiveAt) assert.equal(time, effectiveAt);
+          else assert.match(time, /^\d{4}-\d{2}-\d{2}T.*Z$/);
+        }
+        assert.equal(await detail.locator('[data-asset-action]').count(), 0);
+        await detail.locator('[data-asset-open]', { hasText: 'PUMP-02' }).click();
+        await detail.locator('h2', { hasText: 'PUMP-02' }).waitFor();
+        assert.equal(await detail.locator('[data-asset-action]').count(), 0);
+        assert.deepEqual(errors, [], `Errori di pagina (${role}): ${errors.join(' | ')}`);
+        report.push(`PASS ${role}: audit leggibile e nessuna azione di mutazione`);
       } finally { await context.close(); }
     }
 

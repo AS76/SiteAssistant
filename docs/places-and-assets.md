@@ -145,7 +145,7 @@ Decisions to approve with the owner:
 4. Decide whether to release the tree, register, tasks and attachments first, and when to fund defects, documents and handover. Decide the scope of the integrations with deviations and HSE.
 5. Approve editor and demo user permissions, audit depth, dossier retention and the contractual constraints on warranty.
 
-## 10. Implementation status (27 November 2026)
+## 10. Implementation status (28 November 2026)
 
 This section distinguishes what is in production from what remains a proposal. The previous sections describe the complete model and should be read as a specification, not as a report.
 
@@ -158,8 +158,11 @@ This section distinguishes what is in production from what remains a proposal. T
 
 - `POST /api/assets/:id/replace` links an installed asset to an existing successor and closes the outgoing position at the effective UTC instant. Both asset cards show the historical link, and each asset retains its original serial number and tag at replacement. `POST /api/assets/:id/tag-transfer-proposal` records a separate proposal awaiting approval. See the [Assets API reference](../docs-site/src/content/docs/en/riferimento/api.md#replacement-with-a-successor) and the [Italian API reference](../docs-site/src/content/docs/riferimento/api.md#sostituzione-con-successore).
 
+**C-01e checkout**
+
+- `GET /api/assets/:id/history` exposes the existing asset audit on the card, including the author, effective time when known, and tracked changes. It follows the permissions for reading the card, including read-only access for viewer and verifier and sandbox membership for `demo_user`. See the [English API reference](../docs-site/src/content/docs/en/riferimento/api.md#tracked-changes) and the [Italian API reference](../docs-site/src/content/docs/riferimento/api.md#modifiche-tracciate).
+
 **Not yet implemented**
 
 - The proposed general route `POST /api/assets/:id/transitions`. The C-01c checkout adds `POST /api/assets/:id/install` for atomic installation. The [Assets API reference](../docs-site/src/content/docs/en/riferimento/api.md#assets) and the [Italian API reference](../docs-site/src/content/docs/riferimento/api.md#asset) describe the request, permissions and archive behavior.
-- `GET /api/assets/:id/history` as a dedicated list of tracked changes: the audit exists, the route does not.
 - Links with tasks, attachments and HSE inspections (`/tasks/:id/location` and similar), typed place aliases, maps and backfills.

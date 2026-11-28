@@ -106,6 +106,16 @@ All roles with access to the site can read the collection, `GET /api/places/{id}
 
 ## Assets
 
+### Tracked changes
+
+`GET /api/assets/{id}/history` returns `200` with the asset’s audit events, including for archived assets, newest by recording time first. Viewers and verifiers read the same history as editors and owners, with read-only access. Editors can change assets when they have `assets_write` access. The `demo_user` role is limited to eligible memberships on sandbox sites. An absent or inaccessible asset returns `404 ASSET_NOT_FOUND`.
+
+Each event contains `kind`, `actorName`, `recordedAt`, `effectiveAt`, `reason` and `changes`. `kind` is one of `create`, `update`, `install`, `move`, `replace`, `decommission`, `archive` or `proposeTagTransfer`. `actorName` is the author’s display name or `null` if unavailable. `recordedAt` is the UTC audit timestamp. `effectiveAt` contains the explicit installation or replacement time, the start of the transfer interval or the archive time, and is `null` if the event has no recorded effective time. `reason` is the recorded reason, when present. `changes` contains tracked register fields as `{ from, to }` pairs and may be empty. Position paths and replacement links are available in their respective card sections. The history can be empty for assets without events.
+
+Asset module error responses include `message` in Italian or English according to the account preference, or according to `lang` or `Accept-Language` when no preference is set. Clients can continue to use `code` and `error`.
+
+### Atomic installation
+
 `POST /api/assets/{id}/install` installs a planned asset. It requires a UUID in the `Idempotency-Key` header and a JSON body with `placeId` (the UUID of an active place at the same site), `effectiveAt` (a UTC timestamp in `YYYY-MM-DDTHH:mm:ss.sssZ` format) and an optional `reason`. The timestamp must be at or before the current time. The server returns `200` with the updated asset and derives `installed_on` from the UTC date of the event.
 
 When the place changes, the server closes the previous interval and opens the next at the same instant. It retains the open interval if the place is the same. It opens an interval if the asset has no position. The `installed` status, position, audit event and replay response commit in one transaction. A date incompatible with the open interval returns `409 POSITION_TIME_CONFLICT`. An asset in a state other than `planned` returns `422 ASSET_STATUS_TRANSITION`. An archived asset returns `409 ASSET_ARCHIVED`.
