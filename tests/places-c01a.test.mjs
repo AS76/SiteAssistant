@@ -42,12 +42,16 @@ async function checkPlaces(t, { db, close }) {
   }
 
   await t.test('HTTP filters combine name, direct parent and status while keeping the flat response and order', async () => {
-    const orderedRooms = [special.id, ...[room.id, sameName.id].sort()];
-    assert.deepEqual(ids(await list({})), [floor.id, ...orderedRooms, building.id, destination.id]);
-    assert.deepEqual(ids(await list({ includeArchived: 1 })), [floor.id, special.id, archived.id, ...orderedRooms.slice(1), building.id, destination.id]);
+    // Select the expected members explicitly and apply the database's collation to their names.
+    async function orderedIds(...places) {
+      const placeholders = places.map(() => '?').join(', ');
+      return ids(await db.all(`SELECT id FROM places WHERE id IN (${placeholders}) ORDER BY name, id`, ...ids(places)));
+    }
+    assert.deepEqual(ids(await list({})), await orderedIds(special, floor, room, sameName, building, destination));
+    assert.deepEqual(ids(await list({ includeArchived: 1 })), await orderedIds(special, floor, archived, room, sameName, building, destination));
     assert.deepEqual(ids(await list({ parentId: 'root' })), [building.id, destination.id]);
     assert.deepEqual(ids(await list({ parentId: building.id })), [floor.id]);
-    assert.deepEqual(ids(await list({ parentId: floor.id, q: '  ALPHA  ', status: 'active', includeArchived: 1 }, 'verifier')), orderedRooms);
+    assert.deepEqual(ids(await list({ parentId: floor.id, q: '  ALPHA  ', status: 'active', includeArchived: 1 }, 'verifier')), await orderedIds(special, room, sameName));
     assert.deepEqual(ids(await list({ parentId: floor.id, q: 'RETIRED', status: 'archived' }, 'viewer')), [archived.id]);
     for (const q of ['%', '_', '!', '100%_!']) {
       const rows = await list({ q }, 'editor');
