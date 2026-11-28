@@ -1,8 +1,9 @@
 import { formatDisplayNumber, formatDateInput, parseDateInput, initialView, todayActions, todayBlockedTaskMeta, recentActions, defaultViewState, sanitizeViewState, viewStatePayload, lightTaskRows, transitionNeedsDialog, TASK_COLUMNS, REPORT_PROGRESS_COLUMNS, REPORT_DEVIATION_COLUMNS, reportProgressRows, reportDeviationRows, offlineBannerState, STATUSES, PRIORITIES, today, validDate, allowedTransitions, transitionRequirements, counts, csvCell, taskPayload, diaryPayload, transitionPayload, DEVIATION_STATUSES, groupDeviationRows, IMPACT_STATUSES, IMPACT_RESULTS, TOOL_STATUSES, TASK_KINDS, taskKindLabelKey, impactTransitions, corePermissions, filterSortRecords, impactTotals, groupBookings, weeklyBookingHours, flattenWbs, navGroups, visibleModules, toolCompanies, filterTools, toolStatusLabelKey, filterCertifications, certificationCounts, CERT_CATEGORIES, CERT_STATUSES, certCategoryLabelKey, certStatusLabelKey, HSE_TYPES, HSE_MANUAL_TYPES, HSE_SEVERITIES, filterHseEvents, hseCounts } from './domain.mjs';
 import { createApi, DEFAULT_BASE_URL } from './api.mjs';
 import { supportsPasskeys, runPasskey } from './webauthn-client.mjs';
-import { messages, deviationRegistryErrorKeys, taskReconciliationErrorKeys, toolReconciliationErrorKeys } from './i18n.mjs';
-import { mountPlaces } from './places-ui.mjs';
+import { messages, deviationRegistryErrorKeys, taskReconciliationErrorKeys, toolReconciliationErrorKeys, wbsPlaceErrorKeys } from './i18n.mjs';
+import { mountPlaces, mountWbsPlaceLinks } from './places-ui.mjs';
+import { placeBreadcrumb } from './place-selector.mjs';
 import { mountTaskLocationFields } from './task-locations-ui.mjs';
 import { mountRegistry } from './registry-ui.mjs';
 import { resolveSessionLanguage } from './language.mjs';
@@ -60,6 +61,7 @@ let taskSort = defaultViewState().sort, taskColumns = [...TASK_COLUMNS];
 let selectedViewId = '', savedViewsCache = null;
 let wbsView = 'tree', wbsLoad = null;
 const wbsCache = new Map();
+let wbsPlaceFilter = '', linkedPlaceToOpen;
 let reportDate = operationalDay(new Date(), null).date;
 let reportPrintIntent = null, lastReport = null;
 let assistantUsageLoad = 0;
@@ -218,6 +220,7 @@ const errorKeys = {
   DEVIATION_EXPORT_META_INVALID: 'evidenceImportError', DEVIATION_EXPORT_INVALID: 'evidenceImportError',
   DEVIATION_EXPORT_CHECKSUM_MISMATCH: 'evidenceImportError', SHIPMENT_NOT_FOUND: 'shpNotFound', SHIPMENT_DUPLICATE_NUMBER: 'shpDuplicateNumber', SHIPMENT_PACKAGE_NOT_FOUND: 'shpPackageUnavailable', SHIPMENT_PACKAGE_SITE_MISMATCH: 'shpPackageUnavailable', SHIPMENT_PACKAGE_TAKEN: 'shpPackageTaken', SHIPMENT_STATUS_CONFLICT: 'shpStatusConflict', SHIPMENT_ITEM_NOT_FOUND: 'shpItemNotFound', PACKAGE_NOT_FOUND: 'pkgNotFound', PACKAGE_ITEM_NOT_FOUND: 'poItemNotFound', PACKAGE_DUPLICATE_NUMBER: 'pkgDuplicateNumber', PACKAGE_QUANTITY_EXCEEDED: 'pkgQuantityExceeded', PACKAGE_STATUS_CONFLICT: 'pkgStatusConflict', PO_STATUS_CONFLICT: 'poStatusConflict', PO_DUPLICATE_NUMBER: 'poDuplicateNumber', PO_DUPLICATE_LINE: 'poDuplicateLine', PO_NOT_FOUND: 'poNotFound', PO_ITEM_NOT_FOUND: 'poItemNotFound', HSE_INVALID: 'hseInvalid', HSE_FORBIDDEN: 'forbidden', HSE_NOT_FOUND: 'hseNotFound', MODULE_FORBIDDEN: 'moduleUnavailable', ACCESS_INVALID: 'accessInvalid', LAYOUT_INVALID: 'layoutInvalid', MAP_INVALID: 'importMappingInvalid', PREVIEW_MISMATCH: 'importPreviewStale', PREVIEW_EXPIRED: 'importPreviewStale', VIEW_NAME_TAKEN: 'viewNameTaken', VIEW_NOT_FOUND: 'viewNotFound', VIEW_FORBIDDEN: 'forbidden', VIEW_INVALID: 'viewInvalid', TOOL_NOT_FOUND: 'toolNotFound', TOOL_FORBIDDEN: 'forbidden', TOOL_INVALID: 'toolInvalid', VALIDATION_ERROR: 'invalidData', TIME_BOOKING_NOT_FOUND: 'coreRecordGone', WORK_DAY_NOT_FOUND: 'coreRecordGone', SITE_PROGRESS_ITEM_NOT_FOUND: 'coreRecordGone', DEVIATION_NOT_FOUND: 'coreRecordGone', COST_IMPACT_NOT_FOUND: 'coreRecordGone', TIME_BOOKING_DUPLICATE: 'coreDuplicateBooking', TIME_BOOKING_SITE_MISMATCH: 'coreSiteMismatch', COST_IMPACT_CONFLICT: 'coreImpactConflict', SHARED_DEMO_PREFERENCE: 'sharedDemoPreference', MAIL_NOT_CONFIGURED: 'mailUnavailable', MAIL_UNAVAILABLE: 'mailUnavailable', DUPLICATE_SITE_CODE: 'duplicateCode', DUPLICATE_DIARY: 'duplicateDiary', SEPARATE_PEOPLE_REQUIRED: 'separatePeople', INVALID_TRANSITION: 'actionDenied', VERIFIER_REQUIRED: 'verifierRequired', NOTE_REQUIRED: 'noteRequired', REASON_REQUIRED: 'reasonRequired' };
 function errorMessage(error) { if (error.code === 'PASSWORD_CHANGE_REQUIRED') return t('passwordChangeNotice'); if (error.code === 'MODULE_FORBIDDEN') return t('moduleUnavailable'); if (error.code === 'PAGINATION_LIMIT') return t('paginationLimit'); return t(({ 401: error.code === 'INVALID_CREDENTIALS' ? 'invalidCredentials' : 'authRequired', 403: 'forbidden', 429: 'rateLimited' })[error.status] || errorKeys[error.code] || (error.message in messages[language] ? error.message : 'apiError')); }
+const wbsPlaceErrorMessage = error => wbsPlaceErrorKeys[error.code] ? t(wbsPlaceErrorKeys[error.code]) : errorMessage(error);
 function clearSession(invalidate = false) {
   reportPrintIntent = null; lastReport = null;
   resetSavedViews();
@@ -1638,19 +1641,37 @@ async function loadWbs() {
   return token.promise;
 }
 const canWriteWbs = () => ['owner', 'editor', 'demo_user'].includes(role()) && moduleVisible('wbs') && !offline;
+const canWriteWbsPlaces = () => ['owner', 'demo_user'].includes(role()) && moduleVisible('wbs') && !offline && navigator.onLine;
 function wbsState(node) {
   return `${node.archived_at ? ` <span class="badge">${t('wbsArchived')}</span>` : ''}${node.missing_from_source ? ` <span class="badge">${t('wbsMissing')}</span>` : ''}${Object.keys(node.conflicts || {}).length ? ` <span class="badge">${t('wbsConflict')}</span>` : ''}`;
 }
 function wbsNodeControl(node) {
   return button(canWriteWbs() ? 'edit' : 'details', 'wbs-edit', `data-id="${esc(node.id)}"`, 'small');
 }
-async function showWbsForm(id = '') {
+function openLinkedPlace(id) {
+  linkedPlaceToOpen = { id, siteId };
+  closeModal();
+  go('places');
+}
+function invalidateWbsPlaceResults() {
+  coreCache.get(siteId)?.delete('wbsPlaceResults');
+  if (view === 'wbs' && wbsPlaceFilter) render();
+}
+function setWbsPlaceFilter(id) {
+  wbsPlaceFilter = id;
+  invalidateWbsPlaceResults();
+  if (!id) render();
+  $('#wbs-place-filter')?.focus();
+}
+async function showWbsForm(id = '', onMappingChange = () => {}) {
   const selected = siteId, user = session?.user.id;
-  showModal(t(id ? 'wbsEdit' : 'wbsCreate'), `<p role="status">${t('loading')}</p>`);
+  const title = id ? (canWriteWbs() ? 'wbsEdit' : 'wbs') : 'wbsCreate';
+  showModal(t(title), `<p role="status">${t('loading')}</p>`);
   const version = modalVersion;
   try {
     const nodes = await freshApi.listWbs(selected, true), node = nodes.find(row => row.id === id);
     if (version !== modalVersion || selected !== siteId || user !== session?.user.id) return;
+    if (id && !node) throw new Error('wbsPlaceWbsNotFound');
     const editable = canWriteWbs(), value = node || {};
     const origin = node?.is_synthetic ? 'synthetic' : node?.provenance?.origin;
     const originLabel = { source: 'wbsImported', native: 'wbsNative', synthetic: 'wbsSyntheticOrigin' }[origin] || 'coreUnknown';
@@ -1665,15 +1686,26 @@ async function showWbsForm(id = '') {
     }).join('') : '';
     const resolutions = ['description', 'parent_id', 'sort_order'].filter(key => Object.hasOwn(node?.local_overrides || {}, key)).map(key =>
       field(({ description: 'wbsDescription', parent_id: 'wbsParent', sort_order: 'wbsOrder' })[key], `resolve_${key}`, '', { options: `<option value="">${t('wbsLeaveLocal')}</option><option value="source">${t(source ? 'wbsUseSource' : 'wbsUseInitial')}</option><option value="keep">${t('wbsKeepLocal')}</option>` })).join('');
-    showModal(t(id ? 'wbsEdit' : 'wbsCreate'), `<form id="wbs-form" data-id="${esc(id)}" data-site="${esc(selected)}" data-user="${esc(user)}"><div class="form-error" role="alert" tabindex="-1" hidden></div>
+    showModal(t(title), `<form id="wbs-form" data-id="${esc(id)}" data-site="${esc(selected)}" data-user="${esc(user)}"><div class="form-error" role="alert" tabindex="-1" hidden></div>
       ${Object.keys(node?.conflicts || {}).length ? `<p role="alert" class="note">${t('wbsConflictHint')}</p>` : ''}
       ${node ? `<p>${t('wbsOrigin')}: ${t(originLabel)}${wbsState(node)}</p><p>${t('wbsUpdated')}: ${esc(node.provenance?.updated_at ?? node.created_at)} UTC</p>` : ''}
       ${source ? `<details><summary>${t('wbsSource')}</summary><dl class="detail-grid" data-wbs-source>${sourceRows}</dl></details>` : ''}
       <fieldset ${editable ? '' : 'disabled'}><legend>${t('wbsLocal')}</legend><div class="form-grid">
       ${!id ? field('wbsCode', 'wbs_code', '', { required: true, max: 100 }) : ''}${field('wbsDescription', 'description', value.description ?? '')}${field('wbsParent', 'parent_id', '', { options: parentOptions })}${field('wbsOrder', 'sort_order', value.sort_order ?? '', { type: 'number' })}${resolutions}</div>
       ${id ? `<label class="view-checkbox"><input type="checkbox" name="archived" ${value.archived_at ? 'checked' : ''}>${t('wbsArchive')}</label>` : ''}</fieldset>
-      ${editable ? formActions() : button('cancel', 'close-modal')}</form>`);
+      ${editable ? formActions() : button('cancel', 'close-modal')}</form>
+      ${node ? '<section class="wbs-place-links" data-wbs-place-links></section>' : ''}`);
     $('#wbs-form').wbsOriginal = node;
+    if (node) {
+      const linksRoot = $('[data-wbs-place-links]');
+      if (offline) linksRoot.innerHTML = `<h3>${esc(t('wbsPlacesTitle'))}</h3><p>${esc(t('wbsPlaceOnlineOnly'))}</p>`;
+      else mountWbsPlaceLinks(linksRoot, {
+        api: freshApi, site: currentSite(), wbs: node, language, t, errorMessage: wbsPlaceErrorMessage,
+        canWrite: () => canWriteWbsPlaces() && $('#modal').open && siteId === selected && session?.user.id === user,
+        openRelated: openLinkedPlace,
+        onChange: () => { invalidateWbsPlaceResults(); onMappingChange(); },
+      });
+    }
   } catch (error) { if (version === modalVersion) showModal(t('wbs'), `<p role="alert">${esc(errorMessage(error))}</p>`); }
 }
 async function submitWbs(form, data) {
@@ -1709,31 +1741,51 @@ async function showTaskWbsForm(id) {
 }
 function renderWbs() {
   const cached = wbsCache.get(siteId);
+  const selected = siteId;
+  const restoreFilterFocus = document.activeElement?.id === 'wbs-place-filter';
+  const placeFilter = offline ? '' : wbsPlaceFilter;
+  const matching = placeFilter ? coreResource('wbsPlaceResults', () => freshApi.listWbs(selected, true, { placeId: placeFilter })) : null;
   $('#main').innerHTML = heading('wbs', 'wbsSub',
-    button('wbsTree', 'wbs-view', `data-value="tree" aria-pressed="${wbsView === 'tree'}"`) +
-    button('wbsFlat', 'wbs-view', `data-value="flat" aria-pressed="${wbsView === 'flat'}"`) + button('retry', 'wbs-reload') + (canWriteWbs() ? button('wbsCreate', 'wbs-create', '', 'primary') : ''));
-  if (!cached) {
+    (placeFilter ? '' : button('wbsTree', 'wbs-view', `data-value="tree" aria-pressed="${wbsView === 'tree'}"`) +
+      button('wbsFlat', 'wbs-view', `data-value="flat" aria-pressed="${wbsView === 'flat'}"`)) + button('retry', 'wbs-reload') + (canWriteWbs() ? button('wbsCreate', 'wbs-create', '', 'primary') : ''));
+  if (!offline) {
+    const choices = coreResource('wbsPlaceChoices', () => freshApi.listPlaces(selected, { includeArchived: true }));
+    const places = choices.data || [], byId = new Map(places.map(place => [place.id, place]));
+    const options = places.map(place => `<option value="${esc(place.id)}"${place.id === placeFilter ? ' selected' : ''}>${esc(
+      placeBreadcrumb(byId, place.id, currentSite()).map(node => node.name).join(' › '))}</option>`).join('');
+    $('#main').insertAdjacentHTML('beforeend', `<div class="toolbar wbs-place-filter">
+      <label class="field"><span>${esc(t('wbsPlaceFilter'))}</span><select id="wbs-place-filter" ${places.length ? '' : 'disabled'}>
+        <option value="">${esc(t('wbsPlaceAllPlaces'))}</option>${options}</select></label>
+      ${placeFilter ? button('wbsPlaceClearFilter', 'wbs-place-clear') : ''}
+      ${choices.error ? `<p role="alert">${esc(wbsPlaceErrorMessage(choices.error))}</p>` : ''}
+    </div>`);
+    if (restoreFilterFocus) $('#wbs-place-filter').focus();
+  }
+  if (matching?.pending || (!placeFilter && !cached)) {
     $('#main').insertAdjacentHTML('beforeend', `<div class="skeleton-list" role="status" aria-label="${t('loading')}">${Array.from({ length: 6 }, () => '<span></span>').join('')}</div>`);
     $('#main').setAttribute('aria-busy', 'true');
-    if (!wbsLoad) void loadWbs();
+    if (!placeFilter && !wbsLoad) void loadWbs();
     return;
   }
-  if (cached.error) {
-    $('#main').insertAdjacentHTML('beforeend', `<p role="alert">${esc(errorMessage(cached.error))}</p>`); return;
+  const error = matching ? matching.error : cached.error;
+  const nodes = matching ? matching.data : cached.nodes;
+  if (error) {
+    $('#main').insertAdjacentHTML('beforeend', `<p role="alert">${esc(wbsPlaceErrorMessage(error))}</p>`); return;
   }
-  if (!cached.nodes.length) { $('#main').insertAdjacentHTML('beforeend', empty('wbsEmpty', 'wbsEmptyHint')); return; }
+  if (!nodes.length) {
+    $('#main').insertAdjacentHTML('beforeend', placeFilter ? `<p role="status">${esc(t('wbsPlaceNoResults'))}</p>` : empty('wbsEmpty', 'wbsEmptyHint'));
+    return;
+  }
   const label = node => `<strong>${esc(node.wbs_code)}</strong> ${esc(node.description ?? '—')}${wbsState(node)} ${wbsNodeControl(node)}${node.is_synthetic ? ` <span class="badge">${t('wbsSynthetic')}</span>` : ''}${node.progress_pct == null ? '' : ` <span class="badge wbs-progress">${esc(node.progress_pct)}%</span>`}`;
   const branches = nodes => `<ul class="wbs-tree">${nodes.map(node => `<li>${node.children.length
     ? `<details open><summary>${label(node)}</summary>${branches(node.children)}</details>`
     : `<div class="wbs-leaf">${label(node)}</div>`}</li>`).join('')}</ul>`;
-  if (wbsView === 'tree') {
-    $('#main').insertAdjacentHTML('beforeend', `<section class="panel panel-body">${button('wbsExpand', 'wbs-expand')}${button('wbsCollapse', 'wbs-collapse')}${branches(cached.nodes)}</section>`);
+  if (!placeFilter && wbsView === 'tree') {
+    $('#main').insertAdjacentHTML('beforeend', `<section class="panel panel-body">${button('wbsExpand', 'wbs-expand')}${button('wbsCollapse', 'wbs-collapse')}${branches(nodes)}</section>`);
   } else {
-    const rows = [];
-    const flatten = nodes => { for (const node of nodes) { rows.push(node); flatten(node.children); } };
-    flatten(cached.nodes);
+    const rows = placeFilter ? [...nodes] : flattenWbs(nodes);
     rows.sort((a, b) => a.level - b.level || (a.sort_order ?? Infinity) - (b.sort_order ?? Infinity) || a.wbs_code.localeCompare(b.wbs_code) || a.id.localeCompare(b.id));
-    const byId = new Map(rows.map(node => [node.id, node]));
+    const byId = new Map((placeFilter && cached?.nodes ? flattenWbs(cached.nodes) : rows).map(node => [node.id, node]));
     $('#main').insertAdjacentHTML('beforeend', `<div class="table-scroll"><table><thead><tr>${['wbsCode', 'wbsDescription', 'wbsParent', 'wbsLevel', 'wbsOrder', 'wbsProgress', 'wbsPlannedStart', 'wbsPlannedFinish'].map(key => `<th scope="col">${t(key)}</th>`).join('')}</tr></thead><tbody>${rows.map(node => `<tr><td>${esc(node.wbs_code)}${node.is_synthetic ? ` <span class="badge">${t('wbsSynthetic')}</span>` : ''}</td><td>${esc(node.description ?? '—')}${wbsState(node)} ${wbsNodeControl(node)}</td><td>${esc(byId.get(node.parent_id)?.wbs_code ?? '—')}</td><td>${node.level}</td><td>${esc(node.sort_order ?? '—')}</td><td>${node.progress_pct === null ? '—' : `${esc(node.progress_pct)}%`}</td><td>${esc(node.planned_start ?? '—')}</td><td>${esc(node.planned_finish ?? '—')}</td></tr>`).join('')}</tbody></table></div>`);
   }
 }
@@ -1750,7 +1802,7 @@ const currentModules = () => {
 const moduleVisible = module => visibleModules([module], currentModules()).length > 0;
 
 const permissions = () => corePermissions(role());
-const moduleResources = { deviations: ['deviations', 'reconciliation'], progress: ['progress', 'wbs', 'progressTypes'], bookings: ['bookings', 'workDays', 'employees', 'progress', 'workforceSummary'], workforce_presence: ['workforcePresence'], impacts: ['impacts'], tools: ['tools'], certifications: ['certifications', 'employees'], hse: ['hse', 'hseAssets'], logistics: ['purchaseOrders', 'packages', 'shipments'] };
+const moduleResources = { wbs: ['wbsPlaceChoices', 'wbsPlaceResults'], deviations: ['deviations', 'reconciliation'], progress: ['progress', 'wbs', 'progressTypes'], bookings: ['bookings', 'workDays', 'employees', 'progress', 'workforceSummary'], workforce_presence: ['workforcePresence'], impacts: ['impacts'], tools: ['tools'], certifications: ['certifications', 'employees'], hse: ['hse', 'hseAssets'], logistics: ['purchaseOrders', 'packages', 'shipments'] };
 // Mobile keeps four destinations reachable with the thumb; the rest lives behind «Altro».
 const NAV_ITEMS = ['overview', 'sites', 'tasks', 'wbs', 'places', 'assets', 'registry', 'deviations', 'progress', 'bookings', 'workforce_presence', 'impacts', 'diary', 'tools', 'certifications', 'hse', 'logistics', 'reporting'];
 const MOBILE_PRIMARY = ['today', 'tasks', 'diary', 'deviations', 'progress'];
@@ -1829,6 +1881,7 @@ function selectHseView(value, assetId = '', inspectionId = '') {
 }
 function resetCore() {
   coreCache.clear();
+  wbsPlaceFilter = ''; linkedPlaceToOpen = undefined;
   workforceSummaryFilters = undefined;
   coreFilters = { deviations: { status: '', priority: '' }, progress: { wbsId: '' }, bookings: { date: '' }, impacts: { status: '', result: '' }, tools: { company: '', status: '' }, certifications: { employee: '', category: '', status: '' }, hse: { type: '', severity: '', from: '', to: '' }, logistics: { status: '', supplier: '' } };
   shipmentDetailId = ''; shipmentFilters = { status: '' };
@@ -4124,7 +4177,12 @@ function render() {
     return;
   }
   if (view === 'places') {
-    mountPlaces($('#main'), { api, site: currentSite(), role: role(), userId: session.user.id, language, offline, t });
+    const initialPlaceId = linkedPlaceToOpen?.siteId === siteId ? linkedPlaceToOpen.id : undefined;
+    linkedPlaceToOpen = undefined;
+    mountPlaces($('#main'), { api: freshApi, site: currentSite(), role: role(), userId: session.user.id, language, offline, t,
+      wbsVisible: moduleVisible('wbs'), initialPlaceId, openWbs: showWbsForm, onMappingChange: invalidateWbsPlaceResults,
+      errorMessage: wbsPlaceErrorMessage,
+    });
     return;
   }
   if (view === 'assets') {
@@ -4976,7 +5034,12 @@ document.addEventListener('click', event => {
     'wbs-edit': () => { void showWbsForm(target.dataset.id); },
     'task-wbs': () => { void showTaskWbsForm(target.dataset.id); },
     'wbs-view': () => { wbsView = target.dataset.value; render(); },
-    'wbs-reload': () => { wbsCache.delete(siteId); wbsLoad = null; render(); },
+    'wbs-place-clear': () => setWbsPlaceFilter(''),
+    'wbs-reload': () => {
+      wbsCache.delete(siteId); wbsLoad = null;
+      coreCache.get(siteId)?.delete('wbsPlaceChoices'); coreCache.get(siteId)?.delete('wbsPlaceResults');
+      render();
+    },
     'wbs-expand': () => { document.querySelectorAll('.wbs-tree details').forEach(node => { node.open = true; }); },
     'wbs-collapse': () => { document.querySelectorAll('.wbs-tree details').forEach(node => { node.open = false; }); },
     'change-password': showPasswordForm, 'request-access': () => showEmailForm('request'), 'forgot-password': () => showEmailForm('forgot'),
@@ -5341,6 +5404,7 @@ document.addEventListener('change', async event => {
 });
 $('#site-select').addEventListener('change', event => selectSite(event.target.value));
 document.addEventListener('change', event => {
+  if (event.target.id === 'wbs-place-filter') { setWbsPlaceFilter(event.target.value); return; }
   if (event.target.hasAttribute('data-date-input')) {
     const iso = validateDateInput(event.target);
     if (iso === null) return;
@@ -5442,13 +5506,13 @@ $('#language').addEventListener('click', () => {
 window.addEventListener('resize', updateDeviationBoardScroll);
 window.matchMedia('(max-width: 520px)').addEventListener('change', () => { if (view === 'deviations') render(); });
 window.addEventListener('hashchange', () => { const next = location.hash.slice(1); view = initialView({ width: window.innerWidth, hash: next ? `#${next}` : '#overview' }); if (view !== 'report') reportPrintIntent = null; closeModal(); render(); $('#main').focus(); });
-window.addEventListener('offline', () => { offline = true; renderOffline(); if (moduleResources[view] || ['today', 'assets', 'registry'].includes(view)) { closeModal(); render(); } void loadAssistantUsage(); });
+window.addEventListener('offline', () => { offline = true; renderOffline(); if (moduleResources[view] || ['today', 'places', 'assets', 'registry'].includes(view)) { closeModal(); render(); } void loadAssistantUsage(); });
 for (const breakpoint of ['(width < 640px)', '(min-width: 1180px)']) {
   window.matchMedia(breakpoint).addEventListener('change', renderChrome);
 }
 window.addEventListener('online', () => {
   offline = false; coreCache.clear(); renderOffline();
-  if (moduleResources[view] || ['today', 'tasks', 'assets', 'registry'].includes(view)) render();
+  if (moduleResources[view] || ['today', 'tasks', 'places', 'assets', 'registry'].includes(view)) render();
   void loadAssistantUsage();
   if (session) void syncQueue();
   else void accountLock(flushLogout).catch(error => toast(errorMessage(error)));

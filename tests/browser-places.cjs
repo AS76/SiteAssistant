@@ -69,9 +69,60 @@ async function signIn(page, role, site) {
   await page.waitForFunction(() => !document.querySelector('#site-select').disabled);
 }
 
+async function mappingFlow(page, { language, room, node }, writer) {
+  if (await page.locator('html').getAttribute('lang') !== language) await page.locator('#language').click();
+  await page.locator(`html[lang="${language}"]`).waitFor({ state: 'attached' });
+  await page.evaluate(() => { location.hash = '#places'; });
+  await page.locator(`[data-place-open="${room.id}"]`).click();
+  const links = page.locator('[data-place-wbs-links]');
+  await links.getByRole('heading', { name: language === 'it' ? 'Nodi WBS collegati' : 'Linked WBS', exact: true }).waitFor();
+  const active = links.locator('[data-active=true]').filter({ hasText: node.wbs_code });
+  const history = links.locator('[data-active=false]').filter({ hasText: node.wbs_code });
+  if (writer) {
+    const controls = links.locator('[data-wbs-place-add]');
+    const add = async () => {
+      await controls.locator('select').selectOption(node.id);
+      await controls.locator('textarea').fill('Synthetic place mapping ' + 'x'.repeat(100));
+      await controls.locator('[data-wbs-place-action=link]').click();
+      await active.waitFor();
+    };
+    await add();
+    await active.locator('textarea').fill('Synthetic scope completed');
+    await active.locator('[data-wbs-place-action=unlink]').click();
+    await history.waitFor();
+    await add();
+  } else {
+    await active.waitFor();
+    await history.waitFor();
+    assert.equal(await links.locator('[data-wbs-place-action=link], [data-wbs-place-action=unlink]').count(), 0);
+  }
+  assert.match(await active.textContent(), language === 'it' ? /Livello/ : /Level/);
+  assert.ok(await links.evaluate(element => element.scrollWidth <= element.clientWidth));
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+  const filter = page.locator('.places-filters [name=wbsId]');
+  await filter.locator(`option[value="${node.id}"]`).waitFor({ state: 'attached' });
+  const matches = page.waitForResponse(response => {
+    const url = new URL(response.url());
+    return url.pathname === '/api/places' && url.searchParams.get('wbs_id') === node.id;
+  });
+  await filter.selectOption(node.id);
+  assert.equal((await matches).status(), 200);
+  const visible = page.locator('[data-place-tree] [data-place-open]');
+  await visible.first().waitFor();
+  assert.deepEqual(await visible.evaluateAll(nodes => nodes.map(button => button.dataset.placeOpen)), [room.id]);
+  await filter.selectOption('');
+  await active.locator('[data-wbs-place-action=open]').click();
+  await page.locator(`#wbs-form[data-id="${node.id}"]`).waitFor();
+  await page.locator('#modal [data-wbs-place-links]').getByRole('heading').waitFor();
+  await page.locator('#modal .modal-header [data-command=close-modal]').click();
+}
+
 async function main() {
   const env = await setup();
   try {
+    const { createWbs } = await import('../server/wbs.mjs');
+    const { createPlace } = await import('../server/places.mjs');
+    const owner = await env.db.get("SELECT * FROM users WHERE email = 'owner@example.invalid'");
     for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
       const { page, context, errors } = await openSession(env, viewport);
       try {
@@ -118,8 +169,21 @@ async function main() {
         await search.press('ArrowDown');
         await search.press('Enter');
         assert.match(await selector.locator('[name=placeId]').inputValue(), /^[0-9a-f-]{36}$/);
-        assert.deepEqual(errors, [], `Errori del selettore attività: ${errors.join(' | ')}`);
-        console.log(`PASS ${viewport.width}px: ${count} nodi visibili, nessun overflow, nessun errore JS`);
+        await page.locator('#modal .modal-header [data-command=close-modal]').click();
+        const mappings = [];
+        for (const language of ['it', 'en']) {
+          const suffix = `${viewport.width}-${language.toUpperCase()}`;
+          const node = await createWbs(env.db, { site_id: env.site.id, wbs_code: `PLACE-${suffix}`, description: 'Synthetic mapping work' }, owner);
+          const room = await createPlace(env.db, { siteId: env.site.id, kind: 'room', name: `Synthetic mapping room ${suffix}` }, owner);
+          mappings.push({ language, node, room });
+        }
+        for (const mapping of mappings) await mappingFlow(page, mapping, true);
+        await page.locator('[data-command=logout]').click();
+        await page.locator('#login-form').waitFor();
+        await signIn(page, 'viewer', env.site);
+        for (const mapping of mappings) await mappingFlow(page, mapping, false);
+        assert.deepEqual(errors, [], `Page errors: ${errors.join(' | ')}`);
+        console.log(`PASS ${viewport.width}px: place tree, task selector and WBS mapping in IT/EN as owner and viewer`);
       } finally { await context.close(); }
     }
   } finally {

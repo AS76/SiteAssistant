@@ -164,7 +164,7 @@
     "validated": true
   },
   "constraint audit_events.audit_events_entity_type_check": {
-    "definition": "CHECK ((entity_type = ANY (ARRAY['hse_event'::text, 'certification'::text, 'tool'::text, 'site'::text, 'hse_asset'::text, 'hse_inspection'::text, 'purchase_order'::text, 'purchase_order_item'::text, 'package'::text, 'package_item'::text, 'shipment'::text, 'shipment_receipt'::text, 'deviation'::text, 'task'::text, 'place'::text, 'asset'::text])))",
+    "definition": "CHECK ((entity_type = ANY (ARRAY['hse_event'::text, 'certification'::text, 'tool'::text, 'site'::text, 'hse_asset'::text, 'hse_inspection'::text, 'purchase_order'::text, 'purchase_order_item'::text, 'package'::text, 'package_item'::text, 'shipment'::text, 'shipment_receipt'::text, 'deviation'::text, 'task'::text, 'place'::text, 'asset'::text, 'wbs_place_link'::text])))",
     "validated": true
   },
   "constraint audit_events.audit_events_pkey": {
@@ -1639,6 +1639,46 @@
     "definition": "FOREIGN KEY (wbs_id, site_id) REFERENCES project_structure(id, site_id)",
     "validated": true
   },
+  "constraint wbs_place_links.wbs_place_links_created_by_fkey": {
+    "definition": "FOREIGN KEY (created_by) REFERENCES users(id)",
+    "validated": true
+  },
+  "constraint wbs_place_links.wbs_place_links_end_check": {
+    "definition": "CHECK ((((valid_to IS NULL) AND (ended_by IS NULL) AND (end_reason IS NULL)) OR ((valid_to IS NOT NULL) AND (ended_by IS NOT NULL) AND (end_reason IS NOT NULL))))",
+    "validated": true
+  },
+  "constraint wbs_place_links.wbs_place_links_ended_by_fkey": {
+    "definition": "FOREIGN KEY (ended_by) REFERENCES users(id)",
+    "validated": true
+  },
+  "constraint wbs_place_links.wbs_place_links_interval_check": {
+    "definition": "CHECK (((valid_to IS NULL) OR (valid_to > valid_from)))",
+    "validated": true
+  },
+  "constraint wbs_place_links.wbs_place_links_pair_version_key": {
+    "definition": "UNIQUE (site_id, wbs_id, place_id, version)",
+    "validated": true
+  },
+  "constraint wbs_place_links.wbs_place_links_pkey": {
+    "definition": "PRIMARY KEY (id)",
+    "validated": true
+  },
+  "constraint wbs_place_links.wbs_place_links_place_fk": {
+    "definition": "FOREIGN KEY (site_id, place_id) REFERENCES places(site_id, id)",
+    "validated": true
+  },
+  "constraint wbs_place_links.wbs_place_links_provenance_check": {
+    "definition": "CHECK ((provenance = 'explicit'::text))",
+    "validated": true
+  },
+  "constraint wbs_place_links.wbs_place_links_version_check": {
+    "definition": "CHECK ((version > 0))",
+    "validated": true
+  },
+  "constraint wbs_place_links.wbs_place_links_wbs_fk": {
+    "definition": "FOREIGN KEY (wbs_id, site_id) REFERENCES project_structure(id, site_id)",
+    "validated": true
+  },
   "constraint webauthn_challenges.webauthn_challenges_kind_check": {
     "definition": "CHECK ((kind = ANY (ARRAY['registration'::text, 'authentication'::text])))",
     "validated": true
@@ -2554,6 +2594,26 @@
   },
   "index wbs_node_overrides_pkey": {
     "definition": "CREATE UNIQUE INDEX wbs_node_overrides_pkey ON wbs_node_overrides USING btree (wbs_id)",
+    "valid": true
+  },
+  "index wbs_place_links_active_pair": {
+    "definition": "CREATE UNIQUE INDEX wbs_place_links_active_pair ON wbs_place_links USING btree (site_id, wbs_id, place_id) WHERE (valid_to IS NULL)",
+    "valid": true
+  },
+  "index wbs_place_links_by_place": {
+    "definition": "CREATE INDEX wbs_place_links_by_place ON wbs_place_links USING btree (site_id, place_id, valid_from)",
+    "valid": true
+  },
+  "index wbs_place_links_by_wbs": {
+    "definition": "CREATE INDEX wbs_place_links_by_wbs ON wbs_place_links USING btree (site_id, wbs_id, valid_from)",
+    "valid": true
+  },
+  "index wbs_place_links_pair_version_key": {
+    "definition": "CREATE UNIQUE INDEX wbs_place_links_pair_version_key ON wbs_place_links USING btree (site_id, wbs_id, place_id, version)",
+    "valid": true
+  },
+  "index wbs_place_links_pkey": {
+    "definition": "CREATE UNIQUE INDEX wbs_place_links_pkey ON wbs_place_links USING btree (id)",
     "valid": true
   },
   "index webauthn_challenges_pkey": {
@@ -9539,6 +9599,115 @@
         "name": "updated_by",
         "type": "uuid",
         "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      }
+    ]
+  },
+  "table wbs_place_links": {
+    "definition": null,
+    "columns": [
+      {
+        "name": "id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "site_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "wbs_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "place_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "version",
+        "type": "integer",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "valid_from",
+        "type": "timestamp with time zone",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "valid_to",
+        "type": "timestamp with time zone",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "created_by",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "ended_by",
+        "type": "uuid",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "reason",
+        "type": "text",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "end_reason",
+        "type": "text",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "provenance",
+        "type": "text",
+        "required": true,
+        "default_value": "'explicit'::text",
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "recorded_path",
+        "type": "text",
+        "required": true,
         "default_value": null,
         "identity": "",
         "generated": ""

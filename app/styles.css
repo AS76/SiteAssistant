@@ -1059,3 +1059,21 @@ footer{font-size:11px}
 .assets-view .assets-results button { display: grid; gap: 4px; inline-size: 100%; text-align: start; }
 .assets-results button span { color: var(--ink-2); font-size: 0.875rem; font-weight: 400; }
 .assets-view .assets-results button[aria-current] { background: var(--brick-tint); border-color: var(--brick); }
+
+.wbs-place-filter { align-items: end; }
+.wbs-place-filter .field, .places-filters .field { min-width: 0; max-width: 100%; }
+.wbs-place-filter select { min-width: 0; }
+.wbs-place-links { margin-block: 1.25rem; padding-block-start: 1rem; border-block-start: 1px solid var(--line); }
+.wbs-place-list { list-style: none; margin-block: .65rem; padding: 0; }
+.wbs-place-list > li { padding: .75rem; border: 1px solid var(--line); border-radius: var(--radius); margin-block: .55rem; }
+.wbs-place-links .detail-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem; }
+.wbs-place-heading { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; }
+.wbs-place-heading button { min-width: 0; max-width: 100%; overflow-wrap: anywhere; text-align: start; }
+.wbs-place-links dd { white-space: pre-wrap; }
+.wbs-place-controls { display: grid; gap: .55rem; min-width: 0; margin-block: .75rem; }
+.wbs-place-controls button { justify-self: start; }
+.wbs-place-controls textarea { min-height: 3rem; }
+@media (max-width: 520px) {
+  .wbs-place-links .detail-grid { grid-template-columns: minmax(0, 1fr); }
+  .wbs-place-filter .field { flex-basis: 100%; }
+}

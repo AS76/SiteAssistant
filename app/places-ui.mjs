@@ -46,10 +46,141 @@ const errors = {
   NETWORK_ERROR: 'apiUnavailable',
 };
 
-export function mountPlaces(root, { api, site, role, userId, language, offline, t }) {
+const wbsLabel = node => [node.wbs_code, node.description].filter(Boolean).join(' · ');
+const pathLabel = path => path.map(node => node.name).join(' › ');
+
+export function mountWbsPlaceLinks(root, { api, site, wbs, place, canWrite, language, t, errorMessage, openRelated, onChange }) {
+  const title = wbs ? 'wbsPlacesTitle' : 'placeWbsTitle';
+  const format = new Intl.DateTimeFormat(language, { dateStyle: 'medium', timeStyle: 'medium', timeZone: 'UTC' });
+  const date = at => at ? format.format(new Date(at)) : '—';
+  const button = (key, action, extra = '') => `<button type="button" data-wbs-place-action="${action}" ${extra}>${esc(t(key))}</button>`;
+  const value = (label, data) => `<div><dt>${esc(t(label))}</dt><dd>${esc(data ?? '—')}</dd></div>`;
+  const input = (label, marker) => `<label class="field"><span>${esc(t(label))}</span><textarea ${marker} maxlength="2000" rows="2"></textarea></label>`;
+  const list = () => wbs ? api.listWbsPlaces(wbs.id, { includeHistory: true }) : api.listPlaceWbs(place.id, { includeHistory: true });
+  const titleMarkup = `<h3 tabindex="-1">${esc(t(title))}</h3>`;
+  const alertMarkup = '<p class="form-error" role="alert" tabindex="-1" hidden></p>';
+  let links = [], busy = false;
+  const requests = new Map();
+
+  function item(link) {
+    const related = wbs ? link.place : link.wbs;
+    const relatedStatus = related.archived_at ? t(wbs ? 'placeArchived' : 'wbsArchived')
+      : related.missing_from_source ? t('wbsMissing') : t('placeActive');
+    return `<li data-wbs-place-link="${esc(link.id)}" data-active="${link.active}">
+      <div class="wbs-place-heading">
+        <button type="button" class="small" data-wbs-place-action="open" data-id="${esc(related.id)}">${esc(wbs ? related.name : wbsLabel(related))}</button>
+        <span class="badge">${esc(t(link.active ? 'placeActive' : 'wbsPlaceClosed'))}</span>
+      </div>
+      <dl class="detail-grid">
+        ${value('status', relatedStatus)}
+        ${wbs ? value('wbsPlaceCurrentPath', pathLabel(related.path)) : value('wbsLevel', related.level)}
+        ${!wbs && related.is_synthetic ? value('wbsOrigin', t('wbsSynthetic')) : ''}
+        ${value('wbsPlaceRecordedPath', pathLabel(link.recorded_path))}
+        ${value('placeAuthor', link.created_by)}
+        ${value('reason', link.reason)}
+        ${value('wbsOrigin', t('wbsPlaceExplicit'))}
+        ${value('wbsPlaceValidFrom', date(link.valid_from))}
+        ${value('wbsPlaceValidTo', date(link.valid_to))}
+        ${!link.active ? value('wbsPlaceEndedBy', link.ended_by) + value('wbsPlaceEndReason', link.end_reason) : ''}
+      </dl>
+      ${canWrite() && link.active ? `<div class="wbs-place-controls">${input('wbsPlaceEndReason', 'data-wbs-place-reason')}
+        ${button('wbsPlaceRemove', 'unlink', 'class="danger"')}</div>` : ''}
+    </li>`;
+  }
+
+  async function refresh() {
+    root.innerHTML = titleMarkup + `<p role="status">${esc(t('loading'))}</p>`;
+    const canAdd = canWrite() && !(wbs || place).archived_at && !wbs?.missing_from_source;
+    try {
+      const result = await list();
+      const active = result.links.filter(link => link.active);
+      const history = result.links.filter(link => !link.active);
+      const linked = new Set(active.map(link => wbs ? link.place_id : link.wbs_id));
+      let options = '';
+      let choicesError = '';
+      if (canAdd) {
+        try {
+          const records = wbs ? await api.listPlaces(site.id, { includeArchived: true }) : await api.listWbs(site.id, true);
+          const byId = new Map(records.map(record => [record.id, record]));
+          options = records.filter(record => !record.archived_at && !record.missing_from_source && !linked.has(record.id))
+            .map(record => `<option value="${esc(record.id)}">${esc(wbs ? pathLabel(placeBreadcrumb(byId, record.id, site)) : wbsLabel(record))}</option>`).join('');
+        } catch (error) { choicesError = errorMessage(error); }
+      }
+      if (!root.isConnected) return;
+      links = result.links;
+      root.innerHTML = titleMarkup + alertMarkup +
+        (active.length ? `<ul class="wbs-place-list">${active.map(item).join('')}</ul>` : `<p>${esc(t('wbsPlaceNoActive'))}</p>`) +
+        `<details ${history.length ? 'open' : ''}><summary>${esc(t('wbsPlaceHistory'))}</summary>
+          ${history.length ? `<ul class="wbs-place-list">${history.map(item).join('')}</ul>` : `<p>${esc(t('wbsPlaceNoHistory'))}</p>`}
+        </details>` +
+        (choicesError ? `<p role="alert">${esc(choicesError)}</p>${button('retry', 'refresh')}` : '') +
+        (options && canWrite() ? `<div class="wbs-place-controls" data-wbs-place-add>
+          <label class="field"><span>${esc(t(wbs ? 'wbsPlaceChoosePlace' : 'wbsPlaceChooseWbs'))}</span>
+            <select data-wbs-place-choice><option value=""></option>${options}</select></label>
+          ${input('wbsPlaceReasonOptional', 'data-wbs-place-reason')}
+          ${button('wbsPlaceAdd', 'link', 'class="primary"')}
+        </div>` : '');
+    } catch (error) {
+      if (root.isConnected) root.innerHTML = titleMarkup + `<p role="alert">${esc(errorMessage(error))}</p>${button('retry', 'refresh')}`;
+    }
+  }
+
+  root.addEventListener('click', async event => {
+    const target = event.target.closest('[data-wbs-place-action]');
+    if (!target || busy) return;
+    const { wbsPlaceAction: action, id } = target.dataset;
+    if (action === 'open') return openRelated(id);
+    if (action === 'refresh') return await refresh();
+    if (!canWrite()) return;
+    const adding = action === 'link';
+    const controls = target.closest('.wbs-place-controls');
+    const reasonInput = controls.querySelector('[data-wbs-place-reason]');
+    const choice = controls.querySelector('[data-wbs-place-choice]');
+    const reason = reasonInput.value.trim();
+    const link = adding ? null : links.find(row => row.id === target.closest('[data-wbs-place-link]').dataset.wbsPlaceLink);
+    const message = root.querySelector('.form-error');
+    if ((adding && !choice.value) || (!adding && !reason)) {
+      message.textContent = t(adding ? 'invalidData' : 'reasonRequired');
+      message.hidden = false;
+      (adding ? choice : reasonInput).focus();
+      return;
+    }
+    const wbsId = wbs?.id ?? (adding ? choice.value : link.wbs_id);
+    const payload = adding ? { placeId: place?.id ?? choice.value, ...(reason ? { reason } : {}) }
+      : { reason, expectedLinkId: link.id, expectedVersion: link.version };
+    const fingerprint = JSON.stringify([wbsId, payload]);
+    const key = requests.get(fingerprint) ?? crypto.randomUUID();
+    requests.set(fingerprint, key);
+    busy = target.disabled = true;
+    message.hidden = true;
+    try {
+      if (adding) await api.linkWbsPlace(wbsId, payload, key);
+      else await api.unlinkWbsPlace(wbsId, link.id, payload, key);
+      requests.delete(fingerprint);
+      if (!root.isConnected) return;
+      onChange();
+      await refresh();
+      root.querySelector('h3')?.focus();
+    } catch (error) {
+      message.textContent = errorMessage(error);
+      message.hidden = false;
+      message.focus();
+    } finally {
+      busy = target.disabled = false;
+    }
+  });
+  void refresh();
+}
+
+export function mountPlaces(root, { api, site, role, userId, language, offline, wbsVisible = false, initialPlaceId,
+  openWbs, onMappingChange, errorMessage, t }) {
   const previous = mounted.get(root);
   if (previous?.panel.parentElement === root && previous.siteId === site?.id &&
-      previous.role === role && previous.userId === userId && previous.language === language && previous.offline === offline) return;
+      previous.role === role && previous.userId === userId && previous.language === language && previous.offline === offline &&
+      previous.wbsVisible === wbsVisible) {
+    if (initialPlaceId) void previous.openPlace?.(initialPlaceId);
+    return;
+  }
 
   const button = (key, attributes = '') => `<button type="button" ${attributes}>${esc(t(key))}</button>`;
   const actionKey = action => `placeAction_${action}`;
@@ -70,7 +201,7 @@ export function mountPlaces(root, { api, site, role, userId, language, offline, 
     <div data-place-content></div>
   </div>`;
   const panel = root.firstElementChild;
-  mounted.set(root, { panel, siteId: site?.id, role, userId, language, offline });
+  mounted.set(root, { panel, siteId: site?.id, role, userId, language, offline, wbsVisible, openPlace: site && !offline ? showDetail : null });
   const content = panel.querySelector('[data-place-content]');
   if (!site || offline) {
     content.innerHTML = `<p role="status">${esc(t(offline ? 'placeOnlineOnly' : 'noSites'))}</p>`;
@@ -87,6 +218,7 @@ export function mountPlaces(root, { api, site, role, userId, language, offline, 
         <div class="places-filters">
           ${field('placeKind', `<select name="kind">${option('', t('placeAllKinds'))}${kinds.map(kind => option(kind, kindName(kind))).join('')}</select>`)}
           ${field('placeStatus', `<select name="status">${option('active', statusName(false))}${option('archived', statusName(true))}${option('', t('placeAllStatuses'))}</select>`)}
+          ${wbsVisible ? field('placeWbsFilter', `<select name="wbsId" disabled>${option('', t('coreAllWbs'))}</select>`) : ''}
         </div>
         <div data-place-tree></div>
       </section>
@@ -99,12 +231,13 @@ export function mountPlaces(root, { api, site, role, userId, language, offline, 
   const detailRoot = panel.querySelector('.places-detail');
   const feedback = panel.querySelector('.places-feedback');
   const create = panel.querySelector('[data-place-action="create"]');
-  const filter = { kind: '', status: 'active' };
+  const filter = { kind: '', status: 'active', wbsId: '' };
+  const wbsFilter = filters.querySelector('[name=wbsId]');
   const expanded = new Set();
-  let places = [], byId = new Map(), tree = [], selectedId, detail, detailVersion = 0, opening = false;
+  let places = [], byId = new Map(), tree = [], linkedPlaces = [], selectedId, detail, detailVersion = 0, filterVersion = 0, opening = false;
 
   function renderTree() {
-    const filtered = filterPlaceTree(tree, filter);
+    const filtered = filterPlaceTree(filter.wbsId ? buildPlaceTree(linkedPlaces.map(place => ({ ...place, parent_id: null }))) : tree, filter);
     const branches = nodes => `<ul>${nodes.map(node => {
       const id = esc(node.id);
       const open = expanded.has(node.id) || filter.kind || filter.status === 'archived';
@@ -116,7 +249,7 @@ export function mountPlaces(root, { api, site, role, userId, language, offline, 
         </button>
       </div>${node.children.length ? `<div class="places-branch" id="place-children-${id}"${open ? '' : ' hidden'}>${branches(node.children)}</div>` : ''}</li>`;
     }).join('')}</ul>`;
-    treeRoot.innerHTML = filtered.length ? branches(filtered) : `<p role="status">${esc(t('placeEmptyTree'))}</p>`;
+    treeRoot.innerHTML = filtered.length ? branches(filtered) : `<p role="status">${esc(t(filter.wbsId ? 'placeWbsNoResults' : 'placeEmptyTree'))}</p>`;
   }
 
   function selectInTree(id) {
@@ -134,11 +267,26 @@ export function mountPlaces(root, { api, site, role, userId, language, offline, 
       tree = buildPlaceTree(places);
       const path = placeBreadcrumb(byId, selectedId, site);
       for (const parent of path.slice(1, -1)) expanded.add(parent.id);
-      renderTree();
+      await loadFilteredPlaces();
       if (create) create.disabled = false;
-      for (const select of filters.querySelectorAll('select')) select.disabled = false;
+      for (const select of filters.querySelectorAll('select:not([name=wbsId])')) select.disabled = false;
+      if (wbsFilter) wbsFilter.disabled = wbsFilter.options.length <= 1;
     } catch (error) {
       treeRoot.innerHTML = errorWithRetry(errorText(error), 'tree');
+    }
+  }
+
+  async function loadFilteredPlaces() {
+    const version = ++filterVersion;
+    if (!filter.wbsId) return renderTree();
+    treeRoot.innerHTML = `<p role="status">${esc(t('loading'))}</p>`;
+    try {
+      const rows = await api.listPlaces(site.id, { includeArchived: true, wbsId: filter.wbsId });
+      if (version !== filterVersion || !panel.isConnected) return;
+      linkedPlaces = rows;
+      renderTree();
+    } catch (error) {
+      if (version === filterVersion && panel.isConnected) treeRoot.innerHTML = errorWithRetry(errorMessage(error), 'filter');
     }
   }
 
@@ -205,11 +353,23 @@ export function mountPlaces(root, { api, site, role, userId, language, offline, 
         <div class="places-actions">${placeActions(role, place).map(action => button(actionKey(action),
           `data-place-action="${action}"${action === 'archive' ? ' class="danger"' : ''}`)).join('')}</div>
         <h3>${esc(t('placeDependencies'))}</h3>${dependenciesMarkup(place.dependencies)}
+        ${wbsVisible ? '<section class="wbs-place-links" data-place-wbs-links></section>' : ''}
         <h3>${esc(t('history'))}</h3>${historyMarkup(history)}
         <section><h3>${esc(t('attachmentEvidenceTitle'))}</h3><div data-place-evidence></div></section>
       `;
       void loadEvidence(detailRoot.querySelector('[data-place-evidence]'), () => api.listPlaceEvidence(id),
         { baseUrl: api.baseUrl, t, time });
+      if (wbsVisible) mountWbsPlaceLinks(detailRoot.querySelector('[data-place-wbs-links]'), {
+        api, site, place, language, t, errorMessage,
+        openRelated: wbsId => openWbs(wbsId, () => {
+          if (selectedId === place.id && panel.isConnected) {
+            void showDetail(place.id, false);
+            void loadFilteredPlaces();
+          }
+        }),
+        canWrite: () => canCreate && navigator.onLine,
+        onChange: () => { onMappingChange(); void loadFilteredPlaces(); },
+      });
       if (restoreFocus) detailRoot.firstElementChild.focus();
     } catch (error) {
       if (version !== detailVersion || !panel.isConnected) return;
@@ -315,7 +475,8 @@ export function mountPlaces(root, { api, site, role, userId, language, offline, 
 
   filters.addEventListener('change', event => {
     filter[event.target.name] = event.target.value;
-    renderTree();
+    if (filter.wbsId || event.target === wbsFilter) void loadFilteredPlaces();
+    else renderTree();
   });
   panel.addEventListener('click', async event => {
     const target = event.target.closest('button');
@@ -332,6 +493,8 @@ export function mountPlaces(root, { api, site, role, userId, language, offline, 
       void showDetail(placeOpen);
     } else if (placeRetry === 'tree') {
       void loadTree();
+    } else if (placeRetry === 'filter') {
+      void loadFilteredPlaces();
     } else if (placeRetry === 'detail') {
       void showDetail(selectedId);
     } else if (placeAction && !opening) {
@@ -362,4 +525,10 @@ export function mountPlaces(root, { api, site, role, userId, language, offline, 
   });
 
   void loadTree();
+  if (wbsFilter) void api.listWbs(site.id, true).then(nodes => {
+    if (!panel.isConnected) return;
+    wbsFilter.innerHTML = option('', t('coreAllWbs')) + nodes.map(node => option(node.id, wbsLabel(node))).join('');
+    wbsFilter.disabled = nodes.length === 0;
+  }).catch(error => { if (panel.isConnected) feedback.textContent = errorMessage(error); });
+  if (initialPlaceId) void showDetail(initialPlaceId);
 }

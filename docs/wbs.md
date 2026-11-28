@@ -21,7 +21,7 @@ Import accepts only a `ready` run with `completeness_verified`, its `time_schedu
 - Duplicate codes remain distinct nodes if they have different UUIDs. If a duplicate makes a parent ambiguous within the same plan, the entire promotion fails with `409 WBS_AMBIGUOUS_PARENT`. Different plans remain separate during reconstruction.
 - Lists and siblings are ordered by level, order (nulls last), code and ID. The UI explicitly indicates synthetic parents and absent values.
 
-Promotion is atomic and serialized per site. Repeating the same run/batch returns `unchanged: true` without changing nodes or timestamps. A new run replaces the current projection, preserves IDs and `created_at` of identities still present, removes nodes no longer present and may replace synthetic parents with source ones. Historical snapshots remain in ingestion. Completed runs and batches are treated as immutable: corrections require a new run.
+Promotion is atomic and serialized per site. Repeating the same run/batch returns `unchanged: true` without changing nodes or timestamps. A new run updates the projection, preserves IDs and `created_at`, and marks absent nodes as `missing_from_source`. Historical snapshots remain in ingestion. Corrections to completed data require a new run.
 
 The four source dates without offsets are converted using only explicit `import_runs.source_timezone`. A missing/invalid time zone or an ambiguous/nonexistent local time prevents promotion; neither UTC nor the machine's time zone is assumed. Dates already carrying an offset are normalized to UTC. Null, zero and unknown flags remain distinct. Original values remain in snapshots; PostgreSQL timestamp serialization follows the existing driver contract.
 
@@ -29,14 +29,30 @@ The four source dates without offsets are converted using only explicit `import_
 
 | Operation | Contract | Permissions |
 | --- | --- | --- |
-| `GET /api/wbs?site_id=…` | Array of roots, each node with `children` | Site membership, including viewer |
-| `GET /api/wbs?site_id=…&flat=1` | Complete array with `parent_id`, `level`, `sort_order` | Site membership |
-| `GET /api/wbs/:id` | Node with immediate children in `children` | Membership of the node's site |
-| `POST /api/wbs/import` | Body `{ "site_id": "UUID sintetico del cantiere" }`; result `{ imported, synthetic, unchanged, run_id }` | Site owner |
+| `GET /api/wbs?site_id=…` | Array of roots, each node with `children` | Site membership and WBS module |
+| `GET /api/wbs?site_id=…&flat=1` | Complete array with `parent_id`, `level`, `sort_order` | Site membership and WBS module |
+| `GET /api/wbs/:id` | Node with immediate children in `children` | Membership of the node's site and WBS module |
+| `POST /api/wbs/import` | Body `{ "site_id": "site UUID" }`. Returns `{ imported, synthetic, unchanged, run_id }`. | Site owner |
 
 The current model has no distinct `admin` role: the site administrator is `owner`. An owner of another site is not authorized. All routes require a session. The repository checks import permissions independently; as with the other repositories, internal reads are trusted and routes apply membership checks.
 
-Configuration/source-not-ready errors return `409` with a specific code (`WBS_SOURCE_NOT_CONFIGURED`, `WBS_SOURCE_UNAVAILABLE`, `WBS_RUN_NOT_READY`, `WBS_INCOMPLETE_SNAPSHOT`); they do not change the previous projection. The UI is for viewing and exposes no import or editing controls.
+Configuration and source readiness errors return `409` with a specific code (`WBS_SOURCE_NOT_CONFIGURED`, `WBS_SOURCE_UNAVAILABLE`, `WBS_RUN_NOT_READY`, `WBS_INCOMPLETE_SNAPSHOT`), preserving the previous projection.
+
+## WBS–place mapping
+
+Migration `067_wbs_place_links` adds a site-scoped, many-to-many mapping between WBS and place UUIDs in SQLite and PostgreSQL. Each link records its revision for that pair, author, optional link reason, explicit provenance, and the place path at linking. Unlinking closes the validity interval and records the author and required reason. Relinking creates a new revision. A unique partial index allows one open interval per pair, and composite foreign keys keep both endpoints in the same site.
+
+| Operation | Contract |
+| --- | --- |
+| `GET /api/wbs/:id/places` and `GET /api/places/:id/wbs` | Active links by default. `include_history=1` includes closed links. `as_of` selects intervals valid at an ISO timestamp, from inclusive to exclusive, and takes precedence over `include_history`. |
+| `GET /api/wbs?site_id=…&place_id=…` | Flat WBS results with an active link to the selected place. |
+| `GET /api/places?siteId=…&wbs_id=…` | Places with an active link to the selected WBS node, subject to the existing place filters. |
+| `POST /api/wbs/:id/places` | Link with `placeId` and optional `reason`. |
+| `POST /api/wbs/:id/places/:linkId/unlink` | Close the link with `reason` and optional `expectedLinkId` and `expectedVersion`. |
+
+Mapping reads and filters require site membership and the WBS module. Site owners and authorized demo users in their sandbox can manage links. Both writes accept an `Idempotency-Key` and append `wbs_place_link` events to `GET /api/audit?entity_type=wbs_place_link&site_id=…`, subject to WBS and audit permissions.
+
+Users create and close links explicitly. Imports, hierarchy, names, codes, and task assignments never create links. Archived places and archived or missing WBS nodes remain readable in existing mappings and are unavailable for new links. Reimport preserves mapping rows. Renames and moves appear in the current summaries while each recorded place path retains its original names and hierarchy. The mapping leaves task WBS assignments, task locations, progress, and asset positions independent.
 
 ## Checks
 

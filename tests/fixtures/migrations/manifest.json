@@ -358,5 +358,11 @@
     "file": "066_attachment_provenance.sql",
     "sqlite": "b0a6e99efb52f13bd119c47e2521235a45a4ee886c057011b72a1c5eddae1ff7",
     "pg": "085be51722a2553118cead20a5c8ce064e90e18d9dde3a955fbe32f4f0d6b94d"
+  },
+  {
+    "version": "067",
+    "file": "067_wbs_place_links.sql",
+    "sqlite": "6658980c869e5b2e5bea5f2019b74c8e92697312ff1976c30a230c10999293e4",
+    "pg": "afdee3f0a8289d78b6ecd1feadf669045a9d2914a1523d3dc6f9b4f02f07a9b8"
   }
 ]
