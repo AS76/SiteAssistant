@@ -42,7 +42,12 @@ function ui({ role = 'editor', language = 'it', files = [], entityType = 'hse_in
     $: selector => selector === '#attachment-form' ? form : null,
     coreData: () => [{ id: 'synthetic-subject', name: 'Synthetic subject', templateCode: 'synthetic-family', status: 'ok' }],
     coreValue: value => String(value ?? '—'),
-    coreResource: name => ({ data: name === 'hseInspectionTemplates' ? { templates: [] } : name.startsWith('hseInspectionHistory:') ? [row] : row }),
+    coreResource: name => {
+      if (name.startsWith('hseFindings:')) return { data: [] };
+      if (name === 'hseInspectionTemplates') return { data: { templates: [] } };
+      if (name.startsWith('hseInspectionHistory:')) return { data: [row] };
+      return { data: row };
+    },
     showModal(title, html) { context.modalVersion++; dialogs.push({ title, html }); if (html.includes('id="attachment-form"')) form = makeForm(html); },
     closeModal() { context.modalVersion++; if (form) form.isConnected = false; },
     toast: message => notifications.push(message),
