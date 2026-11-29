@@ -33,11 +33,20 @@ test('inspection outcomes require complete results and notes for non-applicable 
   const critical = { code: 'guardrails', result: 'not_ok', critical: true };
   assert.deepEqual(inspectionSuggestion([critical]), { outcome: 'fail', reasons: [{ code: 'INSPECTION_CRITICAL_NOT_OK', itemCode: 'guardrails' }] });
   assert.deepEqual(inspectionSuggestion([{ ...critical, critical: false }]), { outcome: 'pass_with_notes', reasons: [] });
+  const unverified = { code: 'power', result: 'not_verified' };
+  assert.deepEqual(inspectionSuggestion([unverified]), { outcome: 'pass_with_notes', reasons: [] });
+  assert.deepEqual(inspectionSuggestion([critical, { ...unverified, critical: true }]), {
+    outcome: 'fail', reasons: [{ code: 'INSPECTION_CRITICAL_NOT_OK', itemCode: 'guardrails' },
+      { code: 'INSPECTION_CRITICAL_NOT_VERIFIED', itemCode: 'power' }],
+  });
+  assert.deepEqual(inspectionSuggestion([{ code: 'access', result: 'ok' },
+    { code: 'platforms', result: 'na', na_requires_reason: false }]), { outcome: 'pass', reasons: [] });
   assert.deepEqual(inspectionSuggestion([{ code: 'access', result: 'na', note: 'Synthetic explanation' }]), { outcome: 'pass', reasons: [] });
   assert.deepEqual(inspectionSuggestion([{ code: 'access', result: 'na', note: '  ' }, { code: 'platforms' }]), {
     outcome: null, reasons: [{ code: 'INSPECTION_ITEMS_INCOMPLETE', itemCode: 'platforms' }, { code: 'INSPECTION_NA_NOTE_REQUIRED', itemCode: 'access' }],
   });
   assert.equal(inspectionSuggestion([critical, { code: 'platforms' }]).outcome, null);
+  assert.equal(inspectionSuggestion([{ ...unverified, critical: true }, { code: 'platforms' }]).outcome, null);
   assert.equal(inspectionSuggestion().outcome, null);
 });
 

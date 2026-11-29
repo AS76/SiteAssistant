@@ -27,6 +27,7 @@ const ITEM_FIELDS = ['code', 'label', 'position', 'critical', 'itemType', 'naAll
 const STORED_ITEM_FIELDS = 'code, position, label, item_type, critical, na_allowed, na_requires_reason, evidence_required_on, guidance';
 const SUMMARY_FIELDS = `id, code, version, status, title, jurisdiction, kind, category,
   frequency_verified, frequency_interval_months AS interval_months`;
+const INSPECTION_FIELDS = 'id, code, version, status, jurisdiction, content_hash, frequency_verified, frequency_interval_months';
 const INSPECTION_VERSION_ORDER = "CASE status WHEN 'approved' THEN 0 WHEN 'draft' THEN 1 ELSE 2 END, version DESC";
 const UNSUPPORTED_INSPECTION_JURISDICTIONS = new Set(['UK-GB', 'UK-NI']);
 
@@ -232,9 +233,25 @@ async function inspectionVersionForSite(db, code, siteId, columns) {
   return row;
 }
 
-export async function resolveTemplateForInspection(db, code, siteId) {
-  const { jurisdiction, frequency_interval_months, ...row } = await inspectionVersionForSite(db, code, siteId,
-    'id, code, version, status, jurisdiction, content_hash, frequency_verified, frequency_interval_months');
+async function exactInspectionVersion(db, code, siteId, { templateId = null, templateVersion = null }) {
+  const { jurisdiction } = await getSite(db, siteId);
+  const row = templateId !== null
+    ? await db.get(`SELECT ${INSPECTION_FIELDS} FROM form_templates WHERE id = ?`, templateId)
+    : await db.get(`SELECT ${INSPECTION_FIELDS} FROM form_templates WHERE code = ? AND version = CAST(? AS BIGINT)`, code, templateVersion);
+  if (!row || row.jurisdiction !== jurisdiction || UNSUPPORTED_INSPECTION_JURISDICTIONS.has(jurisdiction)) {
+    fail(409, 'The requested inspection template version is unavailable.', 'TEMPLATE_VERSION_UNAVAILABLE');
+  }
+  if (row.code !== code) fail(400, 'Template code must match the asset.', 'TEMPLATE_CODE_MISMATCH');
+  if (!['approved', 'draft'].includes(row.status) || (templateVersion !== null && row.version !== templateVersion)) {
+    fail(409, 'The requested inspection template version is unavailable.', 'TEMPLATE_VERSION_UNAVAILABLE');
+  }
+  return row;
+}
+
+export async function resolveTemplateForInspection(db, code, siteId, pin) {
+  const { frequency_interval_months, jurisdiction, ...row } = pin
+    ? await exactInspectionVersion(db, code, siteId, pin)
+    : await inspectionVersionForSite(db, code, siteId, INSPECTION_FIELDS);
   return {
     ...row,
     frequency_verified: asBoolean(row.frequency_verified),

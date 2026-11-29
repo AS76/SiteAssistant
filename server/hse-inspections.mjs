@@ -1,11 +1,12 @@
 import { HSE_READ_ROLES, HSE_WRITE_ROLES } from '../app/hse-permissions.mjs';
 import { inspectionSuggestion } from '../app/domain.mjs';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { RepositoryError, requireRole } from './repository.mjs';
 import { requireModule } from './module-access.mjs';
 import { appendAuditEvent } from './audit.mjs';
 import { resolveTemplateForInspection } from './hse-templates.mjs';
-import { scopedReference } from './place-asset-scope.mjs';
+import { idempotentResponse } from './idempotency.mjs';
+import { scopedReference, validateInput } from './place-asset-scope.mjs';
 
 const COLUMNS = `id, site_id, asset_id, CAST(performed_on AS TEXT) AS performed_on,
   performed_by, performer_role, mode, outcome, notes, CAST(next_due_on AS TEXT) AS next_due_on,
@@ -15,6 +16,7 @@ const CONTEXT_COLUMNS = `place.name AS place_name, place.kind AS place_kind,
   asset.name AS installed_asset_name, asset.status AS installed_asset_status, asset.tag AS installed_asset_tag`;
 const CONTEXT_JOINS = `LEFT JOIN places AS place ON place.id = inspection.place_id AND place.site_id = inspection.site_id
   LEFT JOIN assets AS asset ON asset.id = inspection.installed_asset_id AND asset.site_id = inspection.site_id`;
+const RESULTS = ['ok', 'not_ok', 'na', 'not_verified'];
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const fail = (status, message, code) => { throw new RepositoryError(status, message, code); };
 const invalid = message => fail(400, message, 'VALIDATION_ERROR');
@@ -66,6 +68,13 @@ async function inspectionRole(db, siteId, user, roles = HSE_READ_ROLES) {
   await requireModule(db, siteId, user, 'hse');
 }
 
+async function lockInspectionSite(tx, siteId, user) {
+  await inspectionRole(tx, siteId, user, HSE_WRITE_ROLES);
+  // Use the same lock order as asset edits and membership/module changes.
+  await tx.run('UPDATE sites SET id = id WHERE id = ?', siteId);
+  await inspectionRole(tx, siteId, user, HSE_WRITE_ROLES);
+}
+
 async function findAsset(db, siteId, assetId) {
   const asset = await db.get(`SELECT id, name, code, template_code FROM hse_assets
     WHERE id = ? AND site_id = ? AND deleted_at IS NULL`, assetId, siteId);
@@ -90,26 +99,31 @@ async function inspectionContext(tx, siteId, user, placeId, installedAssetId) {
   return { place, installed_asset };
 }
 
-function snapshotItems(input, template) {
+function normalizeAnswers(input) {
   if (!Array.isArray(input)) fail(400, 'Every template item is required exactly once.', 'INSPECTION_ITEMS_INCOMPLETE');
+  return input.map(item => {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) invalid('Invalid inspection item.');
+    if (typeof item.code !== 'string') fail(400, 'Unknown inspection item code.', 'INSPECTION_ITEMS_UNKNOWN');
+    return { code: item.code, result: item.result == null || item.result === '' ? null : choice(item.result, RESULTS, 'result'),
+      note: text(item.note, 'note') };
+  }).sort((a, b) => a.code.localeCompare(b.code));
+}
+
+function snapshotItems(input, template) {
   const codes = new Set(template.items.map(item => item.code));
   const submitted = new Map();
   for (const item of input) {
-    if (!item || typeof item !== 'object' || Array.isArray(item)) invalid('Invalid inspection item.');
     if (!codes.has(item.code)) fail(400, 'Unknown inspection item code.', 'INSPECTION_ITEMS_UNKNOWN');
     if (submitted.has(item.code)) fail(400, 'Every template item is required exactly once.', 'INSPECTION_ITEMS_INCOMPLETE');
-    submitted.set(item.code, {
-      result: item.result == null || item.result === '' ? null : choice(item.result, ['ok', 'not_ok', 'na'], 'result'),
-      note: text(item.note, 'note'),
-    });
+    submitted.set(item.code, item);
   }
   if (submitted.size !== codes.size) fail(400, 'Every template item is required exactly once.', 'INSPECTION_ITEMS_INCOMPLETE');
-  return template.items.map(({ code, label, critical, position, na_allowed = true, na_requires_reason = true }) => {
-    const answer = submitted.get(code);
-    if (answer.result === 'na' && na_allowed === false) {
+  return template.items.map(({ code, label, critical, position, na_allowed, na_requires_reason, evidence_required_on }) => {
+    const { result, note } = submitted.get(code);
+    if (result === 'na' && na_allowed === false) {
       fail(400, 'Not applicable is not allowed for this checklist item.', 'INSPECTION_NA_NOT_ALLOWED');
     }
-    return { code, label, critical, position, na_requires_reason, ...answer };
+    return { code, label, critical, position, na_requires_reason, evidence_required_on, result, note };
   });
 }
 
@@ -123,12 +137,22 @@ function inspectionView({ place_name, place_kind, installed_asset_name, installe
   };
 }
 
-function itemView(row) {
-  return { ...row, critical: row.critical === null ? null : Boolean(row.critical) };
+function itemView({ evidence_required_on, ...row }) {
+  const evidence_required = evidence_required_on?.split(/[\s,]+/).includes(row.result) ?? false;
+  return { ...row, critical: row.critical === null ? null : Boolean(row.critical),
+    evidence_required, evidence_missing: evidence_required && row.evidence_attachment_id === null };
 }
 
-export async function createInspection(db, input, user) {
-  requireUser(user);
+async function readInspectionItems(db, filter, ...values) {
+  const rows = await db.all(`SELECT item.*, template_item.evidence_required_on FROM hse_inspection_items AS item
+    JOIN hse_inspections AS inspection ON inspection.id = item.inspection_id
+    LEFT JOIN form_template_items AS template_item
+      ON template_item.template_id = inspection.template_id AND template_item.code = item.item_code
+    WHERE ${filter} ORDER BY item.position`, ...values);
+  return rows.map(itemView);
+}
+
+function normalizeInspection(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) invalid('Expected a JSON object.');
   const siteId = validId(input.siteId, 'siteId');
   const assetId = validId(input.assetId, 'assetId');
@@ -146,17 +170,42 @@ export async function createInspection(db, input, user) {
     invalid('Conflicting nextDueOn and nextOn values.');
   }
   const suppliedDue = Object.hasOwn(input, 'nextDueOn') || Object.hasOwn(input, 'nextOn');
-  const due = suppliedDue ? date(Object.hasOwn(input, 'nextDueOn') ? input.nextDueOn : input.nextOn, 'nextDueOn') : null;
-  return await db.transaction(async tx => {
-    await inspectionRole(tx, siteId, user, HSE_WRITE_ROLES);
-    // Use the same lock order as asset edits and membership/module changes.
-    await tx.run('UPDATE sites SET id = id WHERE id = ?', siteId);
-    await inspectionRole(tx, siteId, user, HSE_WRITE_ROLES);
+  const nextDueOn = suppliedDue ? date(Object.hasOwn(input, 'nextDueOn') ? input.nextDueOn : input.nextOn, 'nextDueOn') : null;
+  const templateId = Object.hasOwn(input, 'templateId') ? text(input.templateId, 'templateId') : null;
+  const templateVersion = Object.hasOwn(input, 'templateVersion') ? input.templateVersion : null;
+  if (Object.hasOwn(input, 'templateId') && (!templateId || !templateId.isWellFormed() || templateId.includes('\0'))) {
+    invalid('Invalid templateId.');
+  }
+  if (Object.hasOwn(input, 'templateVersion') && (!Number.isSafeInteger(templateVersion) || templateVersion < 1)) {
+    invalid('templateVersion must be a positive integer.');
+  }
+  const pin = templateId !== null || templateVersion !== null ? { templateId, templateVersion } : null;
+  return { siteId, assetId, placeId, installedAssetId, performedOn, performedBy, performerRole, mode,
+    declaredOutcome, notes, nextDueOn, pin, answers: normalizeAnswers(input.items) };
+}
+
+export async function createInspection(db, input, user) {
+  return (await createInspectionResponse(db, input, user)).body;
+}
+
+export async function createInspectionResponse(db, input, user, key) {
+  requireUser(user);
+  const normalized = normalizeInspection(input);
+  const { siteId, assetId, placeId, installedAssetId, performedOn, performedBy, performerRole, mode,
+    declaredOutcome, notes, nextDueOn: suppliedDue, pin, answers } = normalized;
+  const requestHash = key === undefined ? undefined : createHash('sha256')
+    .update(JSON.stringify([user.id, normalized])).digest('hex');
+  const authorizeReplay = () => db.transaction(async tx => {
+    await lockInspectionSite(tx, siteId, user);
+    await findAsset(tx, siteId, assetId);
+  });
+  return await idempotentResponse(db, { route: 'POST /api/hse/inspections', key, requestHash, status: 201, authorizeReplay }, async tx => {
+    await lockInspectionSite(tx, siteId, user);
     await tx.run('UPDATE hse_assets SET id = id WHERE id = ? AND site_id = ? AND deleted_at IS NULL', assetId, siteId);
     const asset = await findAsset(tx, siteId, assetId);
-    const template = await resolveTemplateForInspection(tx, asset.template_code, siteId);
+    const template = await resolveTemplateForInspection(tx, asset.template_code, siteId, pin);
     const context = await inspectionContext(tx, siteId, user, placeId, installedAssetId);
-    const items = snapshotItems(input.items, template);
+    const items = snapshotItems(answers, template);
     const { outcome: computedOutcome, reasons } = inspectionSuggestion(items);
     if (reasons.some(reason => reason.code === 'INSPECTION_ITEMS_INCOMPLETE')) {
       fail(400, 'Every template item must have a result.', 'INSPECTION_ITEMS_INCOMPLETE');
@@ -167,7 +216,7 @@ export async function createInspection(db, input, user) {
     if (declaredOutcome !== computedOutcome) {
       fail(400, 'The declared outcome contradicts the checklist outcome.', 'OUTCOME_CONTRADICTS_ITEMS');
     }
-    const nextDueOn = suppliedDue ? due : addMonths(performedOn, template.intervalMonths);
+    const nextDueOn = suppliedDue ?? addMonths(performedOn, template.intervalMonths);
     const id = randomUUID(), now = new Date().toISOString();
     const row = await tx.get(`INSERT INTO hse_inspections
       (id, site_id, asset_id, performed_on, performed_by, performer_role, mode, outcome, notes, next_due_on,
@@ -180,13 +229,14 @@ export async function createInspection(db, input, user) {
     template.content_hash, placeId, installedAssetId);
     const storedItems = [];
     for (const item of items) {
-      storedItems.push(await tx.get(`INSERT INTO hse_inspection_items
+      const storedItem = await tx.get(`INSERT INTO hse_inspection_items
         (id, inspection_id, item_code, label, result, note, position, critical)
         VALUES (?, ?, ?, ?, ?, ?, ?, ${item.critical ? 'TRUE' : 'FALSE'}) RETURNING *`,
-      randomUUID(), id, item.code, item.label, item.result, item.note, item.position));
+      randomUUID(), id, item.code, item.label, item.result, item.note, item.position);
+      storedItems.push(itemView({ ...storedItem, evidence_required_on: item.evidence_required_on }));
     }
     await appendAuditEvent(tx, { entityType: 'hse_inspection', action: 'create', after: row, actor: user.id, at: now });
-    return { ...row, frequency_verified: Boolean(row.frequency_verified), ...context, items: storedItems.map(itemView), asset };
+    return { ...row, frequency_verified: Boolean(row.frequency_verified), ...context, items: storedItems, asset };
   });
 }
 
@@ -195,17 +245,22 @@ export async function listInspections(db, { siteId, assetId } = {}, user) {
   const site = validId(siteId, 'siteId');
   await inspectionRole(db, site, user);
   const values = [site];
-  let filter = '';
+  let filter = 'inspection.site_id = ?';
   if (assetId != null) {
     const asset = validId(assetId, 'assetId');
     await findAsset(db, site, asset);
-    filter = ' AND asset_id = ?';
+    filter += ' AND inspection.asset_id = ?';
     values.push(asset);
   }
   const rows = await db.all(`SELECT inspection.*, ${CONTEXT_COLUMNS}
-    FROM (SELECT ${COLUMNS} FROM hse_inspections WHERE site_id = ?${filter}) AS inspection
+    FROM (SELECT ${COLUMNS} FROM hse_inspections AS inspection WHERE ${filter}) AS inspection
     ${CONTEXT_JOINS} ORDER BY inspection.performed_on DESC, inspection.created_at DESC, inspection.id DESC`, ...values);
-  return rows.map(inspectionView);
+  if (!rows.length) return [];
+  const items = new Map(rows.map(row => [row.id, []]));
+  for (const item of await readInspectionItems(db, filter, ...values)) {
+    items.get(item.inspection_id)?.push(item);
+  }
+  return rows.map(row => ({ ...inspectionView(row), items: items.get(row.id) }));
 }
 
 export async function getInspection(db, id, user) {
@@ -216,6 +271,48 @@ export async function getInspection(db, id, user) {
   await inspectionRole(db, row.site_id, user);
   // Historical inspections remain readable after an asset is soft-deleted.
   const asset = await db.get('SELECT id, name, code, template_code FROM hse_assets WHERE id = ?', row.asset_id);
-  const items = await db.all('SELECT * FROM hse_inspection_items WHERE inspection_id = ? ORDER BY position', row.id);
-  return { ...inspectionView(row), items: items.map(itemView), asset };
+  const items = await readInspectionItems(db, 'inspection.id = ?', row.id);
+  return { ...inspectionView(row), items, asset };
+}
+
+export async function linkInspectionEvidence(db, id, input, user) {
+  requireUser(user);
+  id = validId(id, 'id');
+  validateInput(input, ['items']);
+  if (!Array.isArray(input.items) || !input.items.length) invalid('items must be a non-empty array.');
+  const links = new Map();
+  for (const entry of input.items) {
+    validateInput(entry, ['code', 'attachmentId']);
+    const { code, attachmentId } = entry;
+    if (typeof code !== 'string' || !code.trim() || links.has(code)) invalid('Expected unique inspection item codes.');
+    links.set(code, validId(attachmentId, 'attachmentId'));
+  }
+
+  return db.transaction(async tx => {
+    const inspection = await tx.get('SELECT site_id FROM hse_inspections WHERE id = ?', id);
+    if (!inspection) fail(404, 'Inspection not found.', 'INSPECTION_NOT_FOUND');
+    const { site_id } = inspection;
+    await lockInspectionSite(tx, site_id, user);
+    const detail = await getInspection(tx, id, user);
+    const items = new Map(detail.items.map(item => [item.item_code, item]));
+    const before = [], after = [];
+    for (const [code, attachmentId] of links) {
+      const item = items.get(code);
+      if (!item) fail(400, 'Unknown inspection item code.', 'INSPECTION_ITEMS_UNKNOWN');
+      const attachment = await tx.get('SELECT site_id, entity_type, entity_id FROM attachments WHERE id = ?', attachmentId);
+      if (!attachment) fail(404, 'Attachment not found.', 'ATTACHMENT_NOT_FOUND');
+      if (attachment.site_id !== site_id) fail(403, 'Attachment belongs to another site.', 'ATTACHMENT_SITE_MISMATCH');
+      if (attachment.entity_type !== 'hse_inspection' || attachment.entity_id !== id) {
+        fail(422, 'Attachment must belong to this inspection.', 'ATTACHMENT_ENTITY_MISMATCH');
+      }
+      if (attachmentId === item.evidence_attachment_id) continue;
+      before.push({ code, evidence_attachment_id: item.evidence_attachment_id });
+      after.push({ code, evidence_attachment_id: attachmentId });
+      await tx.run('UPDATE hse_inspection_items SET evidence_attachment_id = ? WHERE id = ?', attachmentId, item.id);
+    }
+    if (!after.length) return detail;
+    await appendAuditEvent(tx, { entityType: 'hse_inspection', action: 'update', actor: user.id,
+      before: { id, site_id, item_evidence: before }, after: { id, site_id, item_evidence: after } });
+    return getInspection(tx, id, user);
+  });
 }

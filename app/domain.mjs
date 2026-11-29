@@ -515,20 +515,24 @@ export function inspectionSuggestion(items = []) {
   const { missing } = inspectionProgress(items);
   const reasons = missing.map(itemCode => ({ code: 'INSPECTION_ITEMS_INCOMPLETE', itemCode }));
   if (!items.length) reasons.push({ code: 'INSPECTION_ITEMS_INCOMPLETE', itemCode: null });
+  const negative = item => item.result === 'not_ok' || item.result === 'not_verified';
   for (const item of items) {
     if (item.result === 'na' && item.na_requires_reason !== false && !(typeof item.note === 'string' && item.note.trim())) {
       reasons.push({ code: 'INSPECTION_NA_NOTE_REQUIRED', itemCode: item.code });
     }
-    if (item.result === 'not_ok' && item.critical === true) {
-      reasons.push({ code: 'INSPECTION_CRITICAL_NOT_OK', itemCode: item.code });
+    if (item.critical === true && negative(item)) {
+      reasons.push({ code: item.result === 'not_ok' ? 'INSPECTION_CRITICAL_NOT_OK' : 'INSPECTION_CRITICAL_NOT_VERIFIED',
+        itemCode: item.code });
     }
   }
-  if (reasons.some(reason => reason.code !== 'INSPECTION_CRITICAL_NOT_OK')) return { outcome: null, reasons };
+  if (!items.length || missing.length || reasons.some(reason => reason.code === 'INSPECTION_NA_NOTE_REQUIRED')) {
+    return { outcome: null, reasons };
+  }
   if (reasons.length) return { outcome: 'fail', reasons };
-  return { outcome: items.some(item => item.result === 'not_ok') ? 'pass_with_notes' : 'pass', reasons };
+  return { outcome: items.some(negative) ? 'pass_with_notes' : 'pass', reasons };
 }
 export function inspectionProgress(items = []) {
-  const missing = items.filter(item => !['ok', 'not_ok', 'na'].includes(item.result)).map(item => item.code);
+  const missing = items.filter(item => !['ok', 'not_ok', 'na', 'not_verified'].includes(item.result)).map(item => item.code);
   return { answered: items.length - missing.length, total: items.length, missing };
 }
 export function inspectionPayload({ asset, siteId, fields, items }) {
