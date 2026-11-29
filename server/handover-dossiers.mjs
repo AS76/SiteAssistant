@@ -479,7 +479,19 @@ export async function getRevision(db, id, user, context = {}) {
   if (!revision || !contextMatches(revision, context)) fail(404, 'Handover revision not found.', 'HANDOVER_REVISION_NOT_FOUND');
   await requireRole(db, revision.site_id, user, ROLES);
   const refs = await readRefs(db, revision.id);
-  const publicRow = publicRevision(revision, refs);
+  const visibleRefs = [];
+  for (const ref of refs) {
+    if (ref.ref_kind === 'document' || ref.ref_kind === 'evidence') {
+      try {
+        await attachmentRecord(db, ref.ref_id, user);
+      } catch (error) {
+        if (error instanceof RepositoryError && [403, 404].includes(error.status)) continue;
+        throw error;
+      }
+    }
+    visibleRefs.push(ref);
+  }
+  const publicRow = publicRevision(revision, visibleRefs);
   publicRow.hash_valid = revision.status === 'draft' ? null
     : Boolean(revision.content_hash && revision.content_hash === handoverContentHash(revision, refs));
   return publicRow;
