@@ -1,5 +1,4 @@
 import { isDemoSandbox } from './demo-sandbox.mjs';
-import { HSE_READ_ROLES } from '../app/hse-permissions.mjs';
 import { messages, assetErrorKey, deviationRegistryErrorKeys, taskReconciliationErrorKeys, toolReconciliationErrorKeys } from '../app/i18n.mjs';
 import { requireModule, listModuleAccess, saveModuleAccess } from './module-access.mjs';
 import { createServer as createHttpServer } from 'node:http';
@@ -54,7 +53,7 @@ import { listViews, createView, updateView, deleteView } from './view-settings.m
 import { listTools, createTool, updateTool, deleteTool, toolCompanyReconciliation } from './tools.mjs';
 import { listCertifications, createCertification, updateCertification, deleteCertification, certificationSummary } from './certifications.mjs';
 import { listHseEvents, createHseEvent, updateHseEvent, deleteHseEvent, hseSummary } from './hse.mjs';
-import { templatesForJurisdiction } from './checklists.mjs';
+import { approveTemplate, createTemplate, getTemplate, listTemplatesForSite, retireTemplate } from './hse-templates.mjs';
 import { activePlace, archivePlace, createPlace, getPlace, listPlaceHistory, listPlaces, updatePlace } from './places.mjs';
 import { uuid as referenceUuid } from './place-asset-scope.mjs';
 import { linkWbsPlace, listPlaceWbs, listWbsPlaces, unlinkWbsPlace } from './wbs-places.mjs';
@@ -718,15 +717,33 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
         return json(response, 200, await deleteHseAsset(db, hseAsset[1], user));
       }
       if (path === '/api/hse/inspection-templates' && method === 'GET') {
-        const siteId = url.searchParams.get('siteId');
-        if (!siteId || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(siteId)) {
-          throw new RepositoryError(400, 'siteId must be a UUID.', 'VALIDATION_ERROR');
+        return json(response, 200, await listTemplatesForSite(db, url.searchParams.get('siteId'), user));
+      }
+      if (path === '/api/hse/inspection-templates' && method === 'POST') {
+        return json(response, 201, await createTemplate(db, await readJson(request), user));
+      }
+      const templateVersion = /^\/api\/hse\/inspection-templates\/([^/]+)$/.exec(path);
+      if (templateVersion && method === 'GET') {
+        return json(response, 200, await getTemplate(db, templateVersion[1], url.searchParams.get('siteId'), user));
+      }
+      const templateAction = /^\/api\/hse\/inspection-templates\/([^/]+)\/(approve|retire)$/.exec(path);
+      if (templateAction && method === 'POST') {
+        const [, id, action] = templateAction;
+        const approving = action === 'approve';
+        const querySiteId = url.searchParams.get('siteId');
+        const hasBody = request.headers['content-type'] || request.headers['transfer-encoding'] ||
+          Number(request.headers['content-length']) > 0;
+        const input = hasBody || querySiteId === null ? await readJson(request) : {};
+        const { siteId = querySiteId, partialReferenceConfirmed, ...unknown } = input;
+        if (Object.keys(unknown).length || (Object.hasOwn(input, 'partialReferenceConfirmed') &&
+            (!approving || typeof partialReferenceConfirmed !== 'boolean')) ||
+            (querySiteId !== null && typeof siteId === 'string' && querySiteId.toLowerCase() !== siteId.toLowerCase())) {
+          throw new RepositoryError(400, 'Invalid template status change request.', 'VALIDATION_ERROR');
         }
-        const id = siteId.toLowerCase();
-        await requireRole(db, id, user, HSE_READ_ROLES);
-        await requireModule(db, id, user, 'hse');
-        const { jurisdiction } = await getSite(db, id);
-        return json(response, 200, { jurisdiction, templates: templatesForJurisdiction(jurisdiction) });
+        const result = approving
+          ? await approveTemplate(db, id, siteId, user, { partialReferenceConfirmed })
+          : await retireTemplate(db, id, siteId, user);
+        return json(response, 200, result);
       }
       if (path === '/api/hse-events' && method === 'GET') {
         const siteId = url.searchParams.get('site_id') ?? url.searchParams.get('siteId');

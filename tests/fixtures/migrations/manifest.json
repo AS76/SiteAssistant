@@ -364,5 +364,17 @@
     "file": "067_wbs_place_links.sql",
     "sqlite": "6658980c869e5b2e5bea5f2019b74c8e92697312ff1976c30a230c10999293e4",
     "pg": "afdee3f0a8289d78b6ecd1feadf669045a9d2914a1523d3dc6f9b4f02f07a9b8"
+  },
+  {
+    "version": "068",
+    "file": "068_hse_templates.sql",
+    "sqlite": "a9887f7be6d5127000c32c71b4252b861a82542dd6e0b21b563c3514a7fa8099",
+    "pg": "e998ee8d67540e7cb2ba645b729cf9f009e900ddb51f57e2cd7ef92af77b48df"
+  },
+  {
+    "version": "069",
+    "file": "069_hse_template_audit.sql",
+    "sqlite": "69fb6a126d5235f3c8584c3c56400b585f152d354b5ced32c28a568ccc054940",
+    "pg": "bbe339090e0494acd5b5660b44fa0c8ac5b5ca5bf6b1b60e9e28a024289088e9"
   }
 ]

@@ -164,7 +164,7 @@
     "validated": true
   },
   "constraint audit_events.audit_events_entity_type_check": {
-    "definition": "CHECK ((entity_type = ANY (ARRAY['hse_event'::text, 'certification'::text, 'tool'::text, 'site'::text, 'hse_asset'::text, 'hse_inspection'::text, 'purchase_order'::text, 'purchase_order_item'::text, 'package'::text, 'package_item'::text, 'shipment'::text, 'shipment_receipt'::text, 'deviation'::text, 'task'::text, 'place'::text, 'asset'::text, 'wbs_place_link'::text])))",
+    "definition": "CHECK ((entity_type = ANY (ARRAY['hse_event'::text, 'certification'::text, 'tool'::text, 'site'::text, 'hse_asset'::text, 'hse_inspection'::text, 'hse_inspection_template'::text, 'purchase_order'::text, 'purchase_order_item'::text, 'package'::text, 'package_item'::text, 'shipment'::text, 'shipment_receipt'::text, 'deviation'::text, 'task'::text, 'place'::text, 'asset'::text, 'wbs_place_link'::text])))",
     "validated": true
   },
   "constraint audit_events.audit_events_pkey": {
@@ -461,6 +461,42 @@
   },
   "constraint employees.employees_site_id_fkey": {
     "definition": "FOREIGN KEY (site_id) REFERENCES sites(id)",
+    "validated": true
+  },
+  "constraint form_template_items.form_template_items_pkey": {
+    "definition": "PRIMARY KEY (id)",
+    "validated": true
+  },
+  "constraint form_template_items.form_template_items_template_id_code_key": {
+    "definition": "UNIQUE (template_id, code)",
+    "validated": true
+  },
+  "constraint form_template_items.form_template_items_template_id_fkey": {
+    "definition": "FOREIGN KEY (template_id) REFERENCES form_templates(id)",
+    "validated": true
+  },
+  "constraint form_template_items.form_template_items_template_id_position_key": {
+    "definition": "UNIQUE (template_id, \"position\")",
+    "validated": true
+  },
+  "constraint form_templates.form_templates_approved_by_id_fkey": {
+    "definition": "FOREIGN KEY (approved_by_id) REFERENCES users(id)",
+    "validated": true
+  },
+  "constraint form_templates.form_templates_code_version_key": {
+    "definition": "UNIQUE (code, version)",
+    "validated": true
+  },
+  "constraint form_templates.form_templates_pkey": {
+    "definition": "PRIMARY KEY (id)",
+    "validated": true
+  },
+  "constraint form_templates.form_templates_status_check": {
+    "definition": "CHECK ((status = ANY (ARRAY['draft'::text, 'approved'::text, 'retired'::text])))",
+    "validated": true
+  },
+  "constraint form_templates.form_templates_supersedes_id_fkey": {
+    "definition": "FOREIGN KEY (supersedes_id) REFERENCES form_templates(id)",
     "validated": true
   },
   "constraint hr_import_sources.hr_import_sources_pkey": {
@@ -1970,6 +2006,34 @@
   },
   "index employees_site_id_employee_no_key": {
     "definition": "CREATE UNIQUE INDEX employees_site_id_employee_no_key ON employees USING btree (site_id, employee_no)",
+    "valid": true
+  },
+  "index form_template_items_pkey": {
+    "definition": "CREATE UNIQUE INDEX form_template_items_pkey ON form_template_items USING btree (id)",
+    "valid": true
+  },
+  "index form_template_items_template_id_code_key": {
+    "definition": "CREATE UNIQUE INDEX form_template_items_template_id_code_key ON form_template_items USING btree (template_id, code)",
+    "valid": true
+  },
+  "index form_template_items_template_id_position_key": {
+    "definition": "CREATE UNIQUE INDEX form_template_items_template_id_position_key ON form_template_items USING btree (template_id, \"position\")",
+    "valid": true
+  },
+  "index form_template_items_template_position": {
+    "definition": "CREATE INDEX form_template_items_template_position ON form_template_items USING btree (template_id, \"position\")",
+    "valid": true
+  },
+  "index form_templates_code_version": {
+    "definition": "CREATE INDEX form_templates_code_version ON form_templates USING btree (code, version)",
+    "valid": true
+  },
+  "index form_templates_code_version_key": {
+    "definition": "CREATE UNIQUE INDEX form_templates_code_version_key ON form_templates USING btree (code, version)",
+    "valid": true
+  },
+  "index form_templates_pkey": {
+    "definition": "CREATE UNIQUE INDEX form_templates_pkey ON form_templates USING btree (id)",
     "valid": true
   },
   "index hr_import_sources_pkey": {
@@ -4641,6 +4705,272 @@
       },
       {
         "name": "created_at",
+        "type": "timestamp with time zone",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      }
+    ]
+  },
+  "table form_template_items": {
+    "definition": null,
+    "columns": [
+      {
+        "name": "id",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "template_id",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "code",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "position",
+        "type": "integer",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "label",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "item_type",
+        "type": "text",
+        "required": true,
+        "default_value": "'conformity'::text",
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "critical",
+        "type": "boolean",
+        "required": true,
+        "default_value": "false",
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "na_allowed",
+        "type": "boolean",
+        "required": true,
+        "default_value": "true",
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "na_requires_reason",
+        "type": "boolean",
+        "required": true,
+        "default_value": "true",
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "evidence_required_on",
+        "type": "text",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "guidance",
+        "type": "text",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      }
+    ]
+  },
+  "table form_templates": {
+    "definition": null,
+    "columns": [
+      {
+        "name": "id",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "code",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "version",
+        "type": "integer",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "jurisdiction",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "language",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "scope_kind",
+        "type": "text",
+        "required": true,
+        "default_value": "'inspection'::text",
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "category",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "kind",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "title",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "reference",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "source",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "reference_json",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "status",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "frequency_interval_months",
+        "type": "integer",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "frequency_verified",
+        "type": "boolean",
+        "required": true,
+        "default_value": "false",
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "content_hash",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "approved_by_id",
+        "type": "uuid",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "approved_at",
+        "type": "timestamp with time zone",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "supersedes_id",
+        "type": "text",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "created_at",
+        "type": "timestamp with time zone",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "updated_at",
         "type": "timestamp with time zone",
         "required": true,
         "default_value": null,

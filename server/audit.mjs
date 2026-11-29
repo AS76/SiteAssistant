@@ -1,16 +1,23 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { moduleAllowed, requireModule } from './module-access.mjs';
 import { REVIEW_ROLES, RepositoryError, requireRole } from './repository.mjs';
 
-const entityTypes = ['hse_event', 'certification', 'tool', 'site', 'hse_asset', 'hse_inspection', 'purchase_order', 'purchase_order_item', 'package', 'package_item', 'shipment', 'shipment_receipt', 'deviation', 'task', 'place', 'asset', 'wbs_place_link'];
+const entityTypes = ['hse_event', 'certification', 'tool', 'site', 'hse_asset', 'hse_inspection', 'hse_inspection_template', 'purchase_order', 'purchase_order_item', 'package', 'package_item', 'shipment', 'shipment_receipt', 'deviation', 'task', 'place', 'asset', 'wbs_place_link'];
 const actions = ['create', 'update', 'delete', 'move', 'archive'];
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const seededTemplateId = /^tpl_[a-z][a-z0-9_]{1,63}_v1$/;
 const metadata = new Set(['id', 'site_id', 'created_at', 'updated_at', 'deleted_at']);
 const invalid = message => { throw new RepositoryError(400, message, 'AUDIT_INVALID'); };
 
 function validId(value, field) {
   if (typeof value !== 'string' || !uuid.test(value)) invalid(`${field} must be a UUID.`);
   return value.toLowerCase();
+}
+
+// PostgreSQL audit identifiers are UUIDs. Seeded template IDs are readable text.
+function templateAuditId(id) {
+  const hash = createHash('sha256').update(`siteassistant:hse_inspection_template:${id}`).digest('hex');
+  return `${hash.slice(0, 8)}-${hash.slice(8, 12)}-8${hash.slice(13, 16)}-a${hash.slice(17, 20)}-${hash.slice(20, 32)}`;
 }
 
 // Internal append primitive: callers supply the same transaction as the domain write.
@@ -31,8 +38,11 @@ export async function appendAuditEvent(tx, { entityType, action, before, after, 
       : row;
   }
   if (note != null) changes.note = note;
+  const seededTemplate = entityType === 'hse_inspection_template' && seededTemplateId.test(row.id);
+  if (seededTemplate) changes.template_id = row.id;
+  const entityId = seededTemplate ? templateAuditId(row.id) : row.id;
   await tx.run(`INSERT INTO audit_events (id, site_id, entity_type, entity_id, action, at, actor, changes)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, randomUUID(), entityType === 'site' ? row.id : row.site_id, entityType, row.id, action,
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, randomUUID(), entityType === 'site' ? row.id : row.site_id, entityType, entityId, action,
   at, actor, JSON.stringify(changes));
 }
 
@@ -52,13 +62,16 @@ async function filters(db, { siteId, entityType, entityId }, user) {
   if (entityType != null && entityType !== '') {
     if (!entityTypes.includes(entityType)) invalid('Invalid entity_type.');
     if (entityType === 'wbs_place_link') await requireModule(db, site, user, 'wbs');
+    if (entityType === 'hse_inspection_template') await requireModule(db, site, user, 'hse');
     clauses.push('entity_type = ?'); values.push(entityType);
-  } else if (!await moduleAllowed(db, site, user, 'wbs')) {
-    // General audit feeds still enforce the visibility of WBS–place snapshots.
-    clauses.push("entity_type <> 'wbs_place_link'");
+  } else {
+    if (!await moduleAllowed(db, site, user, 'wbs')) clauses.push("entity_type <> 'wbs_place_link'");
+    if (!await moduleAllowed(db, site, user, 'hse')) clauses.push("entity_type <> 'hse_inspection_template'");
   }
   if (entityId != null && entityId !== '') {
-    clauses.push('entity_id = ?'); values.push(validId(entityId, 'entity_id'));
+    clauses.push('entity_id = ?');
+    values.push(entityType === 'hse_inspection_template' && seededTemplateId.test(entityId)
+      ? templateAuditId(entityId) : validId(entityId, 'entity_id'));
   }
   return { where: clauses.join(' AND '), values };
 }
