@@ -125,7 +125,7 @@ function ui({ role = 'editor', language = 'en', rows = [], respond } = {}) {
     ...domain, messages, language, siteId, view: 'hse', hseView: 'inspections', session: { user: { id: 'synthetic-user' } },
     coreCache: new Map([[siteId, new Map([['hseAssets', { data: [asset] }]])]]), moduleResources: { hse: ['hseAssets'] },
     api, freshApi: api, permissions: () => domain.corePermissions(role), offline: false, navigator: { onLine: true },
-    state: { attachments: [] }, crypto: globalThis.crypto, modalVersion: 0,
+    state: { tasks: [], attachments: [] }, crypto: globalThis.crypto, modalVersion: 0,
     t(key) { if (!Object.hasOwn(messages[language], key)) missingKeys.push(key); return messages[language][key] ?? key; },
     $: selector => selector === '#main' ? main : selector === `#${form?.id}` ? form : form?.dateErrors[selector],
     document: { addEventListener(type, callback) { listeners[type] = callback; } },
@@ -149,7 +149,8 @@ function ui({ role = 'editor', language = 'en', rows = [], respond } = {}) {
   for (const [start, end] of [
     ['const esc =', 'let session ='], ['const dateLabel =', 'function timeZoneForSite('],
     ['const paths =', 'const badge ='], ['const button =', 'function toast('],
-    ['const errorKeys =', 'function clearSession('], ['function coreResource(', 'function progressBar('],
+    ['const errorKeys =', 'function clearSession('], ['function rememberTask(', 'function heading('],
+    ['function coreResource(', 'function progressBar('],
     ['function renderHseViewToggle()', 'function renderHse()'], ['function field(', 'function showPasswordForm()'],
     ["document.addEventListener('click',", "document.addEventListener('submit',"],
     ["document.addEventListener('submit',", "$('#modal').addEventListener('cancel'"],
@@ -299,6 +300,73 @@ test('immediate danger requires stop-work and event fields and sends the event w
       location: 'Synthetic work area', measures: 'Stopped the work' },
   });
   assert.deepEqual(screen.missingKeys, []);
+});
+
+test('creating a finding refreshes its corrective task and invalidates the HSE register', async t => {
+  const task = { ...linkedFinding.task, site_id: siteId, executor: 'Synthetic executor', verifier: 'Synthetic verifier' };
+  const created = finding({ kind: 'immediate_danger', stop_work_declared: true, task: linkedFinding.task,
+    hse_event: linkedFinding.hse_event });
+  const taskPath = `/api/tasks/${task.id}`;
+  const taskListPath = `/api/tasks?limit=200&offset=0&siteId=${siteId}`;
+  const failed = () => Response.json({ error: 'Synthetic error' }, { status: 500 });
+  for (const refresh of ['detail', 'list fallback', 'unavailable']) {
+    await t.test(refresh, async () => {
+      let saved = false, releaseDetail;
+      const detail = new Promise(resolve => { releaseDetail = resolve; });
+      const screen = ui({ respond: ({ path, options }) => {
+        if (path === '/api/hse/findings' && options.method === 'POST') {
+          saved = true;
+          return Response.json(created, { status: 201 });
+        }
+        if (path === findingsPath && saved) return Response.json([created]);
+        if (path === taskPath) return detail;
+        if (path === taskListPath) return refresh === 'list fallback' ? Response.json([task]) : failed();
+      } });
+      const cache = screen.context.coreCache.get(siteId);
+      cache.set('hse', { data: [] });
+      cache.set('progress', { data: [] });
+      const otherTask = { id: 'other-task', localOnly: true };
+      screen.context.state.tasks.push(otherTask);
+      if (refresh === 'list fallback') screen.context.state.tasks.push({ id: task.id, status: 'open' });
+      await screen.expand();
+      screen.newFinding();
+      screen.form.change('description', created.description);
+      screen.form.change('kind', created.kind);
+      screen.form.change('stopWorkDeclared', true);
+      screen.form.change('eventType', created.hse_event.type);
+      screen.form.change('eventSeverity', created.hse_event.severity);
+      screen.date('occurredOn', created.hse_event.occurred_on);
+      screen.form.change('addTask', true);
+      screen.form.change('executor', task.executor);
+      screen.form.change('verifier', task.verifier);
+      screen.date('dueDate', task.due_date);
+
+      const saving = screen.save();
+      await new Promise(resolve => setImmediate(resolve));
+      const closedBeforeRefresh = screen.closed;
+      releaseDetail(refresh === 'detail' ? Response.json(task) : failed());
+      await saving;
+      await screen.settle();
+
+      assert.equal(closedBeforeRefresh, 1);
+      assert.deepEqual(screen.notifications, [messages.en.hseFindingSaved]);
+      assert.match(screen.html, /Synthetic finding/);
+      assert.equal(cache.has('hse'), false);
+      const taskRequests = screen.requests.filter(({ path }) => path.startsWith('/api/tasks')).map(({ path }) => path);
+      assert.deepEqual(taskRequests, refresh === 'detail' ? [taskPath] : [taskPath, taskListPath]);
+      const [unchanged, corrective, ...extra] = screen.context.state.tasks;
+      assert.equal(unchanged, otherTask);
+      assert.equal(extra.length, 0);
+      if (refresh === 'unavailable') assert.equal(corrective, undefined);
+      else {
+        assert.equal(corrective.id, task.id);
+        assert.equal(corrective.siteId, siteId);
+        assert.equal(corrective.assignee, task.executor);
+        assert.equal(corrective.status, task.status);
+        assert.equal(cache.has('progress'), false);
+      }
+    });
+  }
 });
 
 test('offline writes are blocked and failed create retries use the same key and show localized errors', async () => {

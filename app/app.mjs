@@ -494,7 +494,12 @@ async function retryOfflineAttachment(form) {
   } catch (error) { formError(form, error); }
   finally { submit.disabled = false; }
 }
-function rememberTask(task) {
+function rememberTask(task, { insert = false } = {}) {
+  if (insert && !state.tasks.some(item => item.id === task.id)) {
+    state.tasks.push(task);
+    coreCache.get(task.siteId)?.delete('progress');
+    return;
+  }
   state.tasks = state.tasks.map(item => {
     if (item.id !== task.id) return item;
     if (item.status !== task.status || item.acceptance_state !== task.acceptance_state || item.wbsId !== task.wbsId) {
@@ -3143,15 +3148,30 @@ async function submitHseFinding(form) {
   submit.disabled = true;
   form.querySelector('.form-error').hidden = true;
   try {
-    if (creating) await api.createFinding(input, { idempotencyKey: form.findingKey });
+    let result;
+    if (creating) result = await api.createFinding(input, { idempotencyKey: form.findingKey });
     else await api.transitionFinding(id, input);
     if (user !== session?.user.id) return;
     coreCache.get(selected)?.delete(`hseFindings:${inspectionId}`);
+    if (result?.hseEvent) coreCache.get(selected)?.delete('hse');
     if (current()) {
       closeModal();
       toast(t(creating ? 'hseFindingSaved' : 'hseFindingStatusSaved'));
     }
     if (selected === siteId) render();
+
+    if (result?.task) {
+      const taskId = result.task.id;
+      const task = await freshApi.getTask(taskId).catch(async () => {
+        if (user !== session?.user.id) return;
+        const tasks = await freshApi.listTasks({ siteId: selected }).catch(() => []);
+        return tasks.find(item => item.id === taskId);
+      });
+      if (task && user === session?.user.id) {
+        rememberTask(task, { insert: true });
+        if (selected === siteId) render();
+      }
+    }
   } catch (error) {
     if (current()) formError(form, error, hseFindingMessage);
   } finally {
