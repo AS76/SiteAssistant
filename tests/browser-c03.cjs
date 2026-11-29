@@ -333,6 +333,7 @@ async function online(env) {
   }
   const asset = await onlineInspections(env);
   await onlineFindings({ ...env, asset });
+  await onlineReview({ ...env, asset });
   console.log('PASS online: C03 cold Today → deviation/task → WBS → progress → bookings → night diary; reload, site isolation, 1440×900/390×844; named bookings visible to owner/editor/verifier; viewer sees summary and gets 403 MODULE_FORBIDDEN from bookings API');
 }
 
@@ -793,6 +794,199 @@ async function onlineFindings(env) {
     desktop.check();
   } finally { await desktop.context.close(); }
   console.log('PASS C04d online: findings item default, corrective task refresh, editor/verifier lifecycle and revision audit, immediate danger and HSE register, 44px actions at 360×640, screenshots at 360×640 and 1440×900');
+}
+
+async function onlineReview(env) {
+  const { db, site, asset } = env;
+  const editor = await db.get('SELECT id FROM users WHERE email = ?', 'editor@example.invalid');
+  const verifier = await db.get('SELECT id FROM users WHERE email = ?', 'verifier@example.invalid');
+  const savedInspection = id => db.get('SELECT * FROM hse_inspections WHERE id = ?', id);
+  const reviewNote = 'Browser review';
+  const reopenNote = 'Browser recurrence';
+
+  for (const viewport of [{ width: 360, height: 640 }, { width: 1440, height: 900 }]) {
+    const { width } = viewport;
+    const mobile = width === 360;
+    const s = await session(env, viewport, { mobile });
+    const { page } = s;
+    const modal = page.locator('#modal');
+    const rowFor = id => page.locator('.hse-history-row').filter({
+      has: page.locator(`[data-command=hse-inspection-toggle][data-id="${id}"]`),
+    });
+    const badge = id => rowFor(id).locator('.hse-inspection-workflow');
+    const openAsset = async () => {
+      await go(page, 'hse');
+      await page.locator('[data-command=hse-view][data-value=inspections]').click();
+      await page.locator(`[data-module=hseAssets][data-id="${asset.id}"]`).click();
+    };
+    const openAs = async role => {
+      await signIn(page, role, site);
+      await openAsset();
+    };
+    const switchRole = async role => {
+      const [response] = await Promise.all([
+        page.waitForResponse(response => new URL(response.url()).pathname === '/api/auth/logout'),
+        page.locator('#logout').click(),
+      ]);
+      assert.equal(response.status(), 200);
+      await page.locator('#login-form').waitFor({ state: 'visible' });
+      await openAs(role);
+    };
+    const checkLayout = async buttons => {
+      await noOverflow(page);
+      assert.ok(await modal.evaluate(dialog => !dialog.open || dialog.scrollWidth <= dialog.clientWidth + 1),
+        `Inspection workflow dialog overflow at ${width}px`);
+      if (!mobile) return;
+      assert.equal(await page.evaluate(() => innerWidth), width);
+      const sizes = await buttons.evaluateAll(nodes => nodes.map(node => {
+        const { width, height } = node.getBoundingClientRect();
+        return { label: node.textContent.trim(), width, height };
+      }));
+      assert.ok(sizes.length, 'Expected visible inspection workflow actions');
+      for (const { label, width, height } of sizes) {
+        assert.ok(width >= 44 && height >= 44, `Inspection action "${label}" measures ${width}×${height}px`);
+      }
+    };
+    const saveForm = async form => {
+      await form.locator('[type=submit]').click();
+      await modal.waitFor({ state: 'hidden' });
+    };
+    const create = async purpose => {
+      const marker = `Synthetic C05c ${purpose} ${width}`;
+      await page.locator('[data-command=hse-inspection-new]').click();
+      const form = modal.locator('#hse-inspection-form');
+      await form.locator('[name=performedBy]').fill(marker);
+      const checks = form.locator('[data-inspection-row]');
+      const count = await checks.count();
+      assert.ok(count, 'Expected the C03b checklist fixture');
+      const next = form.locator('[data-step="1"]');
+      for (let index = 0; index < count; index++) {
+        await next.click();
+        await checks.nth(index).locator('[data-result=ok]').click();
+      }
+      await next.click();
+      await form.locator('[name=outcome]').selectOption('pass');
+      await saveForm(form);
+      const rows = await db.all('SELECT id, status, revision, submitted_by_id FROM hse_inspections WHERE asset_id = ? AND performed_by = ?',
+        asset.id, marker);
+      assert.equal(rows.length, 1);
+      const [inspection] = rows;
+      assert.deepEqual([inspection.status, inspection.revision, inspection.submitted_by_id], ['submitted', 1, editor.id]);
+      await hasText(badge(inspection.id), 'Inviata');
+      await hasText(rowFor(inspection.id).locator(':scope > p.note'), 'Revisione 1');
+      await rowFor(inspection.id).locator('.hse-inspection-items').waitFor({ state: 'visible' });
+      return inspection.id;
+    };
+    const transition = async (id, to, note, rejection) => {
+      const action = rowFor(id).locator(`[data-command=hse-inspection-status][data-to="${to}"]`);
+      await action.waitFor({ state: 'visible' });
+      await checkLayout(rowFor(id).locator('.hse-inspection-actions button:visible'));
+      await action.click();
+      const form = modal.locator(`#hse-inspection-status-form[data-id="${id}"][data-to="${to}"]`);
+      const noteField = form.locator('[name=note]');
+      await noteField.waitFor({ state: 'visible' });
+      assert.equal(await noteField.evaluate(field => field.required), to !== 'closed');
+      await noteField.fill(note);
+      await checkLayout(modal.locator('button:visible'));
+      const [response] = await Promise.all([
+        page.waitForResponse(response => new URL(response.url()).pathname === `/api/hse/inspections/${id}/status` &&
+          response.request().method() === 'PATCH'),
+        form.locator('[type=submit]').click(),
+      ]);
+      if (rejection) {
+        assert.equal(response.status(), 409);
+        assert.equal((await response.json()).code, rejection.code);
+        await hasText(form.locator('[role=alert]'), rejection.message);
+        await closeModal(page);
+      } else {
+        assert.equal(response.status(), 200);
+        await modal.waitFor({ state: 'hidden' });
+      }
+    };
+    const openAudit = async id => {
+      await rowFor(id).locator('[data-command=hse-inspection-history]').click();
+      const entries = modal.locator('.hse-inspection-audit li.event');
+      await entries.first().waitFor({ state: 'visible' });
+      await hasText(modal.locator('#modal-title'), 'Cronologia dell’ispezione');
+      await checkLayout(modal.locator('button:visible'));
+      return entries;
+    };
+
+    try {
+      await openAs('editor');
+      const clean = await create('clean');
+      await absent(rowFor(clean).locator('[data-command=hse-inspection-status][data-to=reviewed]'));
+      const blocked = await create('with open finding');
+      const findings = rowFor(blocked).locator('.hse-findings');
+      const findingDescription = 'Synthetic C05c unresolved observation';
+      await findings.locator('[data-command=hse-finding-new]').click();
+      const findingForm = modal.locator('#hse-finding-form');
+      await findingForm.locator('[name=kind]').selectOption('observation');
+      await findingForm.locator('[name=severity]').selectOption('low');
+      await findingForm.locator('[name=description]').fill(findingDescription);
+      await saveForm(findingForm);
+      const finding = findings.locator('.hse-finding-card').filter({ hasText: findingDescription });
+      await hasText(finding.locator('.hse-finding-status'), 'Aperto');
+      assert.equal((await db.get('SELECT status FROM inspection_findings WHERE inspection_id = ? AND description = ?',
+        blocked, findingDescription)).status, 'open');
+
+      await switchRole('verifier');
+      for (const id of [clean, blocked]) {
+        await transition(id, 'reviewed', reviewNote);
+        await hasText(badge(id), 'Verificata');
+        const reviewed = await savedInspection(id);
+        assert.equal(reviewed.status, 'reviewed');
+        assert.equal(reviewed.reviewed_by_id, verifier.id);
+        assert.ok(reviewed.reviewed_at);
+      }
+      await transition(blocked, 'closed', '', {
+        code: 'FINDINGS_OPEN', message: 'Risolvi i rilievi aperti prima di chiudere l’ispezione.',
+      });
+      await hasText(badge(blocked), 'Verificata');
+      const stillReviewed = await savedInspection(blocked);
+      assert.deepEqual([stillReviewed.status, stillReviewed.closed_at], ['reviewed', null]);
+      const unresolved = await db.all(`SELECT id FROM inspection_findings WHERE inspection_id = ?
+        AND status IN ('open', 'actioned', 'corrected')`, clean);
+      assert.deepEqual(unresolved, []);
+      await transition(clean, 'closed', '');
+      await hasText(badge(clean), 'Chiusa');
+      const closed = await savedInspection(clean);
+      assert.equal(closed.status, 'closed');
+      assert.ok(closed.closed_at);
+
+      await switchRole('editor');
+      await transition(clean, 'reopened', reopenNote);
+      await hasText(badge(clean), 'Riaperta');
+      await hasText(rowFor(clean).locator(':scope > p.note'), 'Revisione 1');
+      const previous = await savedInspection(clean);
+      const successors = await db.all('SELECT id, status, revision, submitted_by_id FROM hse_inspections WHERE supersedes_id = ?', clean);
+      assert.equal(successors.length, 1);
+      const [successor] = successors;
+      assert.deepEqual([previous.status, previous.revision, previous.superseded_by_id], ['reopened', 1, successor.id]);
+      assert.deepEqual([successor.status, successor.revision, successor.submitted_by_id], ['submitted', 2, editor.id]);
+      await hasText(badge(successor.id), 'Inviata');
+      await hasText(rowFor(successor.id).locator(':scope > p.note'), 'Revisione 2 · Sostituisce la revisione 1');
+
+      // Inspection audit entries are scoped to a revision.
+      const previousAudit = await openAudit(clean);
+      assert.deepEqual(await previousAudit.locator('strong').allTextContents(),
+        ['Creata · Inviata', 'Inviata → Verificata', 'Verificata → Chiusa', 'Chiusa → Riaperta']);
+      const reviewEvent = previousAudit.filter({ hasText: 'Inviata → Verificata' });
+      await hasText(reviewEvent.locator('p'), reviewNote);
+      assert.equal(await reviewEvent.locator('time').getAttribute('datetime'), closed.reviewed_at);
+      await closeModal(page);
+      const successorAudit = await openAudit(successor.id);
+      assert.deepEqual(await successorAudit.locator('strong').allTextContents(), ['Creata · Inviata']);
+      await hasText(successorAudit.locator('p'), reopenNote);
+      await closeModal(page);
+
+      await checkLayout(rowFor(successor.id).locator('.hse-inspection-actions button:visible'));
+      await rowFor(successor.id).evaluate(row => row.scrollIntoView({ block: 'center' }));
+      await page.screenshot({ path: `/tmp/siteassistant-c05c-review-${width}.png` });
+      s.check();
+    } finally { await s.context.close(); }
+  }
+  console.log('PASS C05c online: editor submission and review action hidden, verifier review and close, open finding blocks close, editor reopen and revision audit, 44px actions at 360×640, screenshots at 360×640 and 1440×900');
 }
 
 async function pending(page) {
