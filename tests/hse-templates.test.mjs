@@ -51,14 +51,23 @@ for (const driver of ['sqlite', 'pg']) {
     const db = await openDatabase(t, driver);
     const readCatalogue = () => db.all('SELECT * FROM form_templates ORDER BY code, version');
     const readItems = () => db.all('SELECT * FROM form_template_items ORDER BY template_id, position');
+    const readCodes = () => db.all('SELECT * FROM form_template_codes ORDER BY code');
 
     await t.test('upgrades from 067, preserves existing rows and seeds exactly once', async () => {
       const legacySiteId = randomUUID(), legacyAuditId = randomUUID(), actor = randomUUID();
+      const legacyCode = 'synthetic_legacy_template';
       const at = '2026-01-01T00:00:00.000Z';
       const legacySite = () => db.get('SELECT * FROM sites WHERE id = ?', legacySiteId);
       const legacyAudit = () => db.get('SELECT * FROM audit_events WHERE id = ?', legacyAuditId);
       let siteBefore, auditBefore;
       await assertUpgrade(db, { driver, async afterCommit(version) {
+        if (version === '069') {
+          await db.run(`INSERT INTO form_templates (id, code, version, jurisdiction, language, category, kind, title,
+            reference, source, reference_json, status, frequency_interval_months, content_hash, created_at, updated_at)
+            VALUES (?, ?, 1, 'IT', 'it', 'example', 'site_work', 'Synthetic retired template',
+              'Synthetic reference', 'Synthetic source', '[]', 'retired', 6, ?, ?, ?)`,
+          legacyCode, legacyCode, '0'.repeat(64), at, at);
+        }
         if (version !== '067') return;
         await db.run('INSERT INTO sites (id, code, name, created_at) VALUES (?, ?, ?, ?)',
           legacySiteId, 'SYN-TEMPLATE-LEGACY', 'Synthetic legacy site', at);
@@ -67,16 +76,22 @@ for (const driver of ['sqlite', 'pg']) {
         siteBefore = await legacySite();
         auditBefore = await legacyAudit();
       } });
+      const backfilled = await readCodes();
+      assert.deepEqual(backfilled.map(row => row.code), [legacyCode]);
+      assert.equal(new Date(backfilled[0].created_at).toISOString(), at);
       await seedTemplateCatalogue(db);
       assert.ok(siteBefore);
       assert.ok(auditBefore);
       assert.deepEqual(await legacySite(), siteBefore);
       assert.deepEqual(await legacyAudit(), auditBefore);
-      const templates = await readCatalogue();
+      const catalogue = await readCatalogue();
+      const templates = catalogue.filter(row => row.code !== legacyCode);
       const items = await readItems();
+      const codes = await readCodes();
       assert.equal(templates.length, 7);
       assert.equal(items.length, 70);
       assert.equal(new Set(templates.map(template => template.code)).size, 7);
+      assert.deepEqual(codes.map(row => row.code).sort(), [...TEMPLATES.map(template => template.code), legacyCode].sort());
       for (const row of templates) {
         assert.equal(row.version, 1);
         assert.equal(row.id, `tpl_${row.code}_v1`);
@@ -89,8 +104,9 @@ for (const driver of ['sqlite', 'pg']) {
         assert.equal(row.content_hash, templateContentHash(row, templateItems));
       }
       await seedTemplateCatalogue(db);
-      assert.deepEqual(await readCatalogue(), templates);
+      assert.deepEqual(await readCatalogue(), catalogue);
       assert.deepEqual(await readItems(), items);
+      assert.deepEqual(await readCodes(), codes);
       assert.deepEqual(await db.all('SELECT * FROM audit_events'), [auditBefore]);
     });
 
@@ -104,7 +120,7 @@ for (const driver of ['sqlite', 'pg']) {
       return site;
     };
     const it = await addSite('IT'), uk = await addSite('UK', { content_language: 'it' });
-    const path = '/api/hse/inspection-templates';
+    const path = '/api/hse/inspection-template-registry';
     const listener = requestListener(createServer(db));
     const api = (pathname, options = {}, role = 'owner') => listener(pathname, { ...options, cookie: cookies[role] });
     const list = (site = it, role) => api(`${path}?siteId=${site.id}`, {}, role);
@@ -155,8 +171,14 @@ for (const driver of ['sqlite', 'pg']) {
     });
 
     await t.test('creates new versions with canonical hashes and preserves older versions', async () => {
-      const first = await create({ code: 'synthetic_version' });
+      const code = 'synthetic_version';
+      const readCode = () => db.get('SELECT * FROM form_template_codes WHERE code = ?', code);
+      assert.equal(await readCode(), undefined);
+      const first = await create({ code });
       assert.equal(first.status, 201);
+      const lockRow = await readCode();
+      assert.equal(lockRow.code, code);
+      assert.ok(Number.isFinite(Date.parse(lockRow.created_at)));
       assert.equal(first.body.version, 1);
       assert.equal(first.body.supersedes_id, null);
       assert.equal(first.body.language, 'it');
@@ -177,6 +199,7 @@ for (const driver of ['sqlite', 'pg']) {
       assert.equal(second.body.version, 2);
       assert.equal(second.body.supersedes_id, first.body.id);
       assert.equal(second.body.content_hash, first.body.content_hash);
+      assert.deepEqual(await readCode(), lockRow);
       assert.deepEqual((await detail(first.body.id)).body, first.body);
 
       const changed = await create({ code: first.body.code, title: 'Synthetic revision' });

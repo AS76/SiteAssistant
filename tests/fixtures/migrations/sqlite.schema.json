@@ -5712,6 +5712,48 @@
       }
     ]
   },
+  "table form_template_codes": {
+    "relation": "form_template_codes",
+    "sql": "CREATE TABLE form_template_codes (\n  code TEXT PRIMARY KEY NOT NULL,\n  created_at TEXT NOT NULL\n)",
+    "columns": [
+      {
+        "name": "code",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 1,
+        "hidden": 0
+      },
+      {
+        "name": "created_at",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      }
+    ],
+    "foreignKeys": [],
+    "implicitIndexes": [
+      {
+        "origin": "pk",
+        "columns": [
+          {
+            "name": "code",
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 1
+          },
+          {
+            "name": null,
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 0
+          }
+        ]
+      }
+    ]
+  },
   "table form_template_items": {
     "relation": "form_template_items",
     "sql": "CREATE TABLE form_template_items (\n  id TEXT PRIMARY KEY NOT NULL,\n  template_id TEXT NOT NULL REFERENCES form_templates(id),\n  code TEXT NOT NULL,\n  position INTEGER NOT NULL,\n  label TEXT NOT NULL,\n  item_type TEXT NOT NULL DEFAULT 'conformity',\n  critical INTEGER NOT NULL DEFAULT FALSE,\n  na_allowed INTEGER NOT NULL DEFAULT TRUE,\n  na_requires_reason INTEGER NOT NULL DEFAULT TRUE,\n  evidence_required_on TEXT,\n  guidance TEXT,\n  UNIQUE (template_id, code),\n  UNIQUE (template_id, position)\n)",

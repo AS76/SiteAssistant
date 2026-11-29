@@ -463,6 +463,10 @@
     "definition": "FOREIGN KEY (site_id) REFERENCES sites(id)",
     "validated": true
   },
+  "constraint form_template_codes.form_template_codes_pkey": {
+    "definition": "PRIMARY KEY (code)",
+    "validated": true
+  },
   "constraint form_template_items.form_template_items_pkey": {
     "definition": "PRIMARY KEY (id)",
     "validated": true
@@ -2006,6 +2010,10 @@
   },
   "index employees_site_id_employee_no_key": {
     "definition": "CREATE UNIQUE INDEX employees_site_id_employee_no_key ON employees USING btree (site_id, employee_no)",
+    "valid": true
+  },
+  "index form_template_codes_pkey": {
+    "definition": "CREATE UNIQUE INDEX form_template_codes_pkey ON form_template_codes USING btree (code)",
     "valid": true
   },
   "index form_template_items_pkey": {
@@ -4699,6 +4707,27 @@
         "name": "source_entity_key_id",
         "type": "uuid",
         "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "created_at",
+        "type": "timestamp with time zone",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      }
+    ]
+  },
+  "table form_template_codes": {
+    "definition": null,
+    "columns": [
+      {
+        "name": "code",
+        "type": "text",
+        "required": true,
         "default_value": null,
         "identity": "",
         "generated": ""

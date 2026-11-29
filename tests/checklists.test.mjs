@@ -112,21 +112,13 @@ test('inspection template HTTP catalogue', async t => {
     for (const jurisdiction of ['IT', 'UK']) {
       const response = await get(`${path}?siteId=${sites[jurisdiction].id}`);
       assert.equal(response.status, 200);
-      const catalogueContent = response.body.templates.map(template => {
-        const original = findTemplate(template.code);
-        return Object.fromEntries(Object.keys(original).map(key => [key, key === 'items'
-          ? template.items.map(({ code, label, critical }) => ({ code, label, critical }))
-          : template[key]]));
-      });
-      assert.deepEqual({ ...response.body, templates: catalogueContent },
-        { jurisdiction, templates: templatesForJurisdiction(jurisdiction) });
+      assert.deepEqual(response.body, { jurisdiction, templates: templatesForJurisdiction(jurisdiction) });
     }
   });
 
   await t.test('the HTTP catalogue exposes only draft, frequency-unverified templates', async () => {
-    const templateFields = ['id', 'code', 'version', 'jurisdiction', 'language', 'scope_kind',
-      'category', 'kind', 'title', 'reference', 'source', 'references', 'status', 'draft',
-      'frequency_verified', 'intervalMonths', 'items'].sort();
+    const templateFields = ['category', 'code', 'draft', 'frequency_verified', 'intervalMonths',
+      'items', 'jurisdiction', 'kind', 'reference', 'source', 'status', 'title'];
     for (const jurisdiction of ['IT', 'UK']) {
       const { status, body } = await get(`${path}?siteId=${sites[jurisdiction].id}`);
       assert.equal(status, 200);
@@ -136,12 +128,6 @@ test('inspection template HTTP catalogue', async t => {
         assert.equal(template.status, 'draft');
         assert.equal(template.draft, true);
         assert.equal(template.frequency_verified, false);
-        assert.equal(template.id, `tpl_${template.code}_v1`);
-        assert.equal(template.version, 1);
-        assert.equal(template.language, jurisdiction === 'IT' ? 'it' : 'en');
-        assert.equal(template.scope_kind, 'inspection');
-        assert.equal(template.references.length, 1);
-        assert.deepEqual(template.items.map(item => item.position), template.items.map((_, index) => index));
       }
     }
   });

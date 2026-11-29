@@ -101,6 +101,11 @@ async function insertVersion(tx, template, items, now, { seed = false } = {}) {
   return row;
 }
 
+async function ensureTemplateCode(tx, code, now) {
+  await tx.run(`INSERT INTO form_template_codes (code, created_at) VALUES (?, ?)
+    ON CONFLICT (code) DO NOTHING`, code, now);
+}
+
 export async function seedTemplateCatalogue(db) {
   await db.transaction(async tx => {
     const now = new Date().toISOString();
@@ -116,6 +121,7 @@ export async function seedTemplateCatalogue(db) {
         frequency_verified: false,
         references: [referenceEntry(entry.reference, article, status)],
       };
+      await ensureTemplateCode(tx, entry.code, now);
       await insertVersion(tx, template, entry.items.map(newItem), now, { seed: true });
     }
   });
@@ -247,7 +253,9 @@ export async function createTemplate(db, input, user) {
       jurisdiction: site.jurisdiction, scope_kind: 'inspection', frequency_verified: frequencyVerified,
       references: [referenceEntry(source, reference, referenceStatus)],
     };
-    // Sites have separate locks. Retry a version collision with an owner on another site.
+    // The code lock serializes version allocation and status changes across sites.
+    await ensureTemplateCode(tx, code, new Date().toISOString());
+    await tx.run('UPDATE form_template_codes SET code = code WHERE code = ?', code);
     for (;;) {
       const previous = await tx.get('SELECT id, version, jurisdiction FROM form_templates WHERE code = ? ORDER BY version DESC LIMIT 1', code);
       if (previous && previous.jurisdiction !== site.jurisdiction) {
@@ -270,6 +278,9 @@ export async function createTemplate(db, input, user) {
 async function changeTemplateStatus(db, id, siteId, user, status, partialReferenceConfirmed = false) {
   siteId = validSiteId(siteId, user);
   return await withOwnerSite(db, siteId, user, async (tx, site) => {
+    await tx.run(`UPDATE form_template_codes SET code = code WHERE code = (
+      SELECT code FROM form_templates WHERE id = ? AND jurisdiction = ?
+    )`, id, site.jurisdiction);
     const before = await findVersion(tx, id, site.jurisdiction);
     const approving = status === 'approved';
     if (approving ? before.status !== 'draft' : before.status === 'retired') {
@@ -297,7 +308,6 @@ async function changeTemplateStatus(db, id, siteId, user, status, partialReferen
       }
     }
     const now = new Date().toISOString();
-    // The status predicate also protects updates from owners on other sites.
     const after = approving
       ? await tx.get(`UPDATE form_templates SET status = 'approved', approved_by_id = ?, approved_at = ?, updated_at = ?
           WHERE id = ? AND status = 'draft' RETURNING *`, user.id, now, now, id)

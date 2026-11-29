@@ -376,5 +376,11 @@
     "file": "069_hse_template_audit.sql",
     "sqlite": "69fb6a126d5235f3c8584c3c56400b585f152d354b5ced32c28a568ccc054940",
     "pg": "bbe339090e0494acd5b5660b44fa0c8ac5b5ca5bf6b1b60e9e28a024289088e9"
+  },
+  {
+    "version": "070",
+    "file": "070_hse_template_codes.sql",
+    "sqlite": "8ec85a33b9855879d4b218859fd400723b5a9d49a4508709543bda9bab548677",
+    "pg": "eaa865586a77ef1b6870481300e55aa2236fc1cf7add19a6f79443cb200223b5"
   }
 ]
