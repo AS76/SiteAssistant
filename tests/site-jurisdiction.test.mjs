@@ -10,6 +10,7 @@ import { listAuditEvents } from '../server/audit.mjs';
 import { findTemplate } from '../server/checklists.mjs';
 import { createHseAsset } from '../server/hse-assets.mjs';
 import { createInspection, getInspection } from '../server/hse-inspections.mjs';
+import { createTemplate, seedTemplateCatalogue } from '../server/hse-templates.mjs';
 import { createServer } from '../server/http.mjs';
 import { authFixture, requestListener } from './helpers/auth.mjs';
 import { observeMigrations } from './helpers/migrations.mjs';
@@ -34,6 +35,7 @@ async function database(t, driver, afterCommit) {
     db = { ...adapt(pg), transaction: fn => pg.transaction(tx => fn(adapt(tx))) };
   }
   await migrate(afterCommit ? observeMigrations(db, [], version => afterCommit(db, version)) : db, { driver });
+  await seedTemplateCatalogue(db);
   return db;
 }
 
@@ -148,6 +150,31 @@ for (const driver of ['sqlite', 'pg']) test(`Site jurisdiction ${driver === 'pg'
       }
       await assert.rejects(() => createInspection(db, input, owner), { status: 400, code: 'TEMPLATE_JURISDICTION_MISMATCH' });
       assert.deepEqual(await getInspection(db, inspection.id, owner), historical);
+    }
+  });
+
+  await t.test('GB and NI registry entries remain unavailable for live inspections and HSE assets', async () => {
+    for (const jurisdiction of ['UK-GB', 'UK-NI']) {
+      const { id: siteId } = await site(randomUUID(), { jurisdiction });
+      const code = jurisdiction.toLowerCase().replace('-', '_') + '_synthetic';
+      const { id } = await createTemplate(db, { siteId, code, kind: 'tool', category: 'lifting', title: 'Synthetic checklist',
+        reference: 'Synthetic reference', source: 'Synthetic source', intervalMonths: 12,
+        items: [{ code: 'structure', label: 'Synthetic structure check', critical: true }] }, users.owner);
+      const query = `?siteId=${siteId}`, auth = { cookie: cookies.owner };
+      const live = await api(`/api/hse/inspection-templates${query}`, auth);
+      assert.equal(live.status, 200);
+      assert.deepEqual(live.body, { jurisdiction, templates: [] });
+      const registry = await api(`/api/hse/inspection-template-registry${query}`, auth);
+      assert.equal(registry.status, 200);
+      assert.deepEqual(registry.body.templates.map(template => template.id), [id]);
+      const error = { status: 400, code: 'TEMPLATE_JURISDICTION_UNSUPPORTED' };
+      await assert.rejects(() => createHseAsset(db, { siteId, name: 'Synthetic asset', templateCode: code }, users.owner), error);
+      const assetId = randomUUID(), at = '2026-01-01T00:00:00Z';
+      await db.run(`INSERT INTO hse_assets (id, site_id, kind, category, name, template_code, created_at, updated_at)
+        VALUES (?, ?, 'tool', 'lifting', 'Synthetic legacy asset', ?, ?, ?)`, assetId, siteId, code, at, at);
+      await assert.rejects(() => createInspection(db, { siteId, assetId, performedOn: '2026-01-31',
+        performedBy: 'Synthetic inspector', mode: 'internal', outcome: 'pass',
+        items: [{ code: 'structure', result: 'ok' }] }, users.owner), error);
     }
   });
 

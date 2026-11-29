@@ -382,5 +382,11 @@
     "file": "070_hse_template_codes.sql",
     "sqlite": "8ec85a33b9855879d4b218859fd400723b5a9d49a4508709543bda9bab548677",
     "pg": "eaa865586a77ef1b6870481300e55aa2236fc1cf7add19a6f79443cb200223b5"
+  },
+  {
+    "version": "071",
+    "file": "071_hse_inspection_template_links.sql",
+    "sqlite": "459d89af340375e1d6e8c6d8513024105597b0b9cb8dc3844f6d8dd24e291c67",
+    "pg": "459d89af340375e1d6e8c6d8513024105597b0b9cb8dc3844f6d8dd24e291c67"
   }
 ]

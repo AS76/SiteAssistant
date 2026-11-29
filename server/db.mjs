@@ -17,7 +17,9 @@ export async function openDb(location, { driver = process.env.DB_DRIVER || 'sqli
     if (driver === 'sqlite') await db.exec('PRAGMA foreign_keys = ON;');
     if (shouldMigrate) {
       const applied = await migrate(db, { driver });
-      await seedTemplateCatalogue(db);
+      const backfill = await seedTemplateCatalogue(db);
+      const { unlinkedInspections, unmatchedItems } = backfill.anomalies;
+      if (unlinkedInspections || unmatchedItems) console.warn('HSE inspection template backfill has unmatched rows.', backfill);
       if (applied > 0) onMigrationsApplied?.(applied);
     }
     return db;
