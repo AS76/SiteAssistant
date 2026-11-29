@@ -333,4 +333,34 @@ for (const driver of ['sqlite', 'pg']) test(`Inspection findings ${driver === 'p
     t.assert.strictEqual(await db.get('SELECT key FROM idempotency_keys WHERE key = ?', key), undefined);
     t.assert.strictEqual((await post({ ...payload, hseEvent: eventInput }, 'editor', key)).status, 201);
   });
+
+  await t.test('F-11 finding reads respect access to linked task and deviation summaries', async t => {
+    const { input } = await fixture();
+    const links = await existingLinks(input.siteId);
+    const created = await post({ ...input, ...links });
+    t.assert.strictEqual(created.status, 201);
+    const row = created.body;
+    t.assert.strictEqual(row.task.id, links.taskId);
+    t.assert.strictEqual(row.deviation.id, links.deviationId);
+    t.assert.strictEqual(row.hse_event.id, links.hseEventId);
+
+    await gate(input.siteId, 'tasks', false, 'verifier');
+    await gate(input.siteId, 'deviations', false, 'verifier');
+    const redacted = { ...row, task: null, deviation: null };
+    const hiddenList = await list(input);
+    const hiddenDetail = await detail(row.id);
+    t.assert.strictEqual(hiddenList.status, 200);
+    t.assert.strictEqual(hiddenDetail.status, 200);
+    t.assert.deepStrictEqual(hiddenList.body, [redacted]);
+    t.assert.deepStrictEqual(hiddenDetail.body, redacted);
+
+    await gate(input.siteId, 'tasks', true, 'verifier');
+    await gate(input.siteId, 'deviations', true, 'verifier');
+    const restoredList = await list(input);
+    const restoredDetail = await detail(row.id);
+    t.assert.strictEqual(restoredList.status, 200);
+    t.assert.strictEqual(restoredDetail.status, 200);
+    t.assert.deepStrictEqual(restoredList.body, [row]);
+    t.assert.deepStrictEqual(restoredDetail.body, row);
+  });
 });

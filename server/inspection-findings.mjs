@@ -3,7 +3,7 @@ import { HSE_READ_ROLES, HSE_WRITE_ROLES } from '../app/hse-permissions.mjs';
 import { appendAuditEvent } from './audit.mjs';
 import { createHseEventInTransaction, HSE_MANUAL_TYPES, HSE_SEVERITIES } from './hse.mjs';
 import { idempotentResponse } from './idempotency.mjs';
-import { requireModule } from './module-access.mjs';
+import { moduleAllowed, requireModule } from './module-access.mjs';
 import { fail, invalid, requireUser, validateInput, uuid } from './place-asset-scope.mjs';
 import { createTask, requireRole } from './repository.mjs';
 
@@ -148,6 +148,17 @@ function findingView({ item_label, item_result, task_summary_id, task_title, tas
   };
 }
 
+async function findingReadView(db, row, user, moduleChecks = {}) {
+  const view = findingView(row);
+  if (view.task && !await (moduleChecks.tasks ??= moduleAllowed(db, row.site_id, user, 'tasks'))) {
+    view.task = null;
+  }
+  if (view.deviation && !await (moduleChecks.deviations ??= moduleAllowed(db, row.site_id, user, 'deviations'))) {
+    view.deviation = null;
+  }
+  return view;
+}
+
 export async function createFindingResponse(db, input, user, key) {
   requireUser(user);
   const normalized = normalizeFinding(input);
@@ -202,7 +213,8 @@ export async function listFindings(db, { siteId, inspectionId } = {}, user) {
     values.push(inspection);
   }
   const rows = await db.all(`${SELECT_FINDING} WHERE ${filter} ORDER BY f.raised_at, f.id`, ...values);
-  return rows.map(findingView);
+  const moduleChecks = {};
+  return Promise.all(rows.map(row => findingReadView(db, row, user, moduleChecks)));
 }
 
 export async function getFinding(db, id, user) {
@@ -210,5 +222,5 @@ export async function getFinding(db, id, user) {
   const row = await db.get(`${SELECT_FINDING} WHERE f.id = ?`, uuid(id, 'id'));
   if (!row) fail(404, 'FINDING_NOT_FOUND', 'Finding not found.');
   await findingRole(db, row.site_id, user);
-  return findingView(row);
+  return findingReadView(db, row, user);
 }
