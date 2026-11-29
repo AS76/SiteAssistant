@@ -920,6 +920,9 @@ export async function deleteAttachment(db, id, user, storage = new S3Storage()) 
         AND revision.status IN ('published', 'superseded') LIMIT 1`, row.id)) {
       fail(409, 'This attachment is frozen in a handover revision.', 'HANDOVER_REVISION_IN_USE');
     }
+    await tx.run(`DELETE FROM handover_revision_refs
+      WHERE ref_id = ? AND ref_kind IN ('document', 'evidence')
+        AND revision_id IN (SELECT id FROM handover_dossier_revisions WHERE status = 'draft')`, row.id);
     if (inspectionEvidence && await tx.get('SELECT id FROM hse_inspection_items WHERE evidence_attachment_id = ? LIMIT 1', row.id)) {
       fail(409, 'This attachment is linked to an inspection item.', 'ATTACHMENT_EVIDENCE_IN_USE');
     }
