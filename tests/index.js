@@ -122,6 +122,7 @@ import './hse-inspections.test.mjs';
 import './inspection-legacy-migration.test.mjs';
 import './inspection-findings.test.mjs';
 import './inspection-findings-ui.test.mjs';
+import './inspection-review-ui.test.mjs';
 import './hse-templates.test.mjs';
 import './increment-42-ui.test.mjs';
 import './increment-43-ui.test.mjs';
