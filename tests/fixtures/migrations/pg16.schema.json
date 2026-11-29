@@ -164,7 +164,7 @@
     "validated": true
   },
   "constraint audit_events.audit_events_entity_type_check": {
-    "definition": "CHECK ((entity_type = ANY (ARRAY['hse_event'::text, 'certification'::text, 'tool'::text, 'site'::text, 'hse_asset'::text, 'hse_inspection'::text, 'hse_inspection_template'::text, 'purchase_order'::text, 'purchase_order_item'::text, 'package'::text, 'package_item'::text, 'shipment'::text, 'shipment_receipt'::text, 'deviation'::text, 'task'::text, 'place'::text, 'asset'::text, 'wbs_place_link'::text])))",
+    "definition": "CHECK ((entity_type = ANY (ARRAY['hse_event'::text, 'certification'::text, 'tool'::text, 'site'::text, 'hse_asset'::text, 'hse_inspection'::text, 'hse_inspection_template'::text, 'inspection_finding'::text, 'purchase_order'::text, 'purchase_order_item'::text, 'package'::text, 'package_item'::text, 'shipment'::text, 'shipment_receipt'::text, 'deviation'::text, 'task'::text, 'place'::text, 'asset'::text, 'wbs_place_link'::text])))",
     "validated": true
   },
   "constraint audit_events.audit_events_pkey": {
@@ -613,6 +613,62 @@
   },
   "constraint import_mappings.import_mappings_site_id_fkey": {
     "definition": "FOREIGN KEY (site_id) REFERENCES sites(id)",
+    "validated": true
+  },
+  "constraint inspection_findings.inspection_findings_corrected_by_id_fkey": {
+    "definition": "FOREIGN KEY (corrected_by_id) REFERENCES users(id)",
+    "validated": true
+  },
+  "constraint inspection_findings.inspection_findings_deviation_id_fkey": {
+    "definition": "FOREIGN KEY (deviation_id) REFERENCES deviations(id)",
+    "validated": true
+  },
+  "constraint inspection_findings.inspection_findings_hse_event_id_fkey": {
+    "definition": "FOREIGN KEY (hse_event_id) REFERENCES hse_events(id)",
+    "validated": true
+  },
+  "constraint inspection_findings.inspection_findings_inspection_id_fkey": {
+    "definition": "FOREIGN KEY (inspection_id) REFERENCES hse_inspections(id)",
+    "validated": true
+  },
+  "constraint inspection_findings.inspection_findings_kind_check": {
+    "definition": "CHECK ((kind = ANY (ARRAY['observation'::text, 'non_conformity'::text, 'immediate_danger'::text, 'recommendation'::text, 'to_verify'::text])))",
+    "validated": true
+  },
+  "constraint inspection_findings.inspection_findings_pkey": {
+    "definition": "PRIMARY KEY (id)",
+    "validated": true
+  },
+  "constraint inspection_findings.inspection_findings_raised_by_id_fkey": {
+    "definition": "FOREIGN KEY (raised_by_id) REFERENCES users(id)",
+    "validated": true
+  },
+  "constraint inspection_findings.inspection_findings_severity_check": {
+    "definition": "CHECK ((severity = ANY (ARRAY['low'::text, 'medium'::text, 'high'::text])))",
+    "validated": true
+  },
+  "constraint inspection_findings.inspection_findings_site_id_fkey": {
+    "definition": "FOREIGN KEY (site_id) REFERENCES sites(id)",
+    "validated": true
+  },
+  "constraint inspection_findings.inspection_findings_status_check": {
+    "definition": "CHECK ((status = ANY (ARRAY['open'::text, 'actioned'::text, 'corrected'::text, 'verified'::text, 'closed'::text, 'reopened'::text])))",
+    "validated": true
+  },
+  "constraint inspection_findings.inspection_findings_superseded_by_id_fkey": {
+    "definition": "FOREIGN KEY (superseded_by_id) REFERENCES inspection_findings(id)",
+    "validated": true
+  },
+  "constraint inspection_findings.inspection_findings_supersedes_id_fkey": {
+    "definition": "FOREIGN KEY (supersedes_id) REFERENCES inspection_findings(id)",
+    "validated": true
+  },
+  "constraint inspection_findings.inspection_findings_task_id_fkey": {
+    "definition": "FOREIGN KEY (task_id) REFERENCES tasks(id)",
+    "validated": true
+  },
+  "constraint inspection_findings.inspection_findings_verified_by_id_fkey": {
+    "definition": "FOREIGN KEY (verified_by_id) REFERENCES users(id)",
     "validated": true
   },
   "constraint invitations.invitations_created_by_fkey": {
@@ -2118,6 +2174,18 @@
   },
   "index import_mappings_site_id_family_key": {
     "definition": "CREATE UNIQUE INDEX import_mappings_site_id_family_key ON import_mappings USING btree (site_id, family)",
+    "valid": true
+  },
+  "index inspection_findings_inspection_raised": {
+    "definition": "CREATE INDEX inspection_findings_inspection_raised ON inspection_findings USING btree (inspection_id, raised_at, id)",
+    "valid": true
+  },
+  "index inspection_findings_pkey": {
+    "definition": "CREATE UNIQUE INDEX inspection_findings_pkey ON inspection_findings USING btree (id)",
+    "valid": true
+  },
+  "index inspection_findings_site_status_raised": {
+    "definition": "CREATE INDEX inspection_findings_site_status_raised ON inspection_findings USING btree (site_id, status, raised_at)",
     "valid": true
   },
   "index invitations_pending_email": {
@@ -5708,6 +5776,203 @@
       {
         "name": "updated_at",
         "type": "timestamp with time zone",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      }
+    ]
+  },
+  "table inspection_findings": {
+    "definition": null,
+    "columns": [
+      {
+        "name": "id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "site_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "inspection_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "item_code",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "kind",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "description",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "severity",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "status",
+        "type": "text",
+        "required": true,
+        "default_value": "'open'::text",
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "task_id",
+        "type": "uuid",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "deviation_id",
+        "type": "uuid",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "hse_event_id",
+        "type": "uuid",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "stop_work_declared",
+        "type": "boolean",
+        "required": true,
+        "default_value": "false",
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "raised_by_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "raised_at",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "corrected_by_id",
+        "type": "uuid",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "corrected_at",
+        "type": "text",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "verified_by_id",
+        "type": "uuid",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "verified_at",
+        "type": "text",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "closed_at",
+        "type": "text",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "revision",
+        "type": "integer",
+        "required": true,
+        "default_value": "1",
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "supersedes_id",
+        "type": "uuid",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "superseded_by_id",
+        "type": "uuid",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "created_at",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "updated_at",
+        "type": "text",
         "required": true,
         "default_value": null,
         "identity": "",

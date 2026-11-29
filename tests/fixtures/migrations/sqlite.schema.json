@@ -833,6 +833,66 @@
       }
     ]
   },
+  "index inspection_findings_inspection_raised": {
+    "relation": "inspection_findings",
+    "sql": "CREATE INDEX inspection_findings_inspection_raised ON inspection_findings(inspection_id, raised_at, id)",
+    "columns": [
+      {
+        "name": "inspection_id",
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 1
+      },
+      {
+        "name": "raised_at",
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 1
+      },
+      {
+        "name": "id",
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 1
+      },
+      {
+        "name": null,
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 0
+      }
+    ]
+  },
+  "index inspection_findings_site_status_raised": {
+    "relation": "inspection_findings",
+    "sql": "CREATE INDEX inspection_findings_site_status_raised ON inspection_findings(site_id, status, raised_at)",
+    "columns": [
+      {
+        "name": "site_id",
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 1
+      },
+      {
+        "name": "status",
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 1
+      },
+      {
+        "name": "raised_at",
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 1
+      },
+      {
+        "name": null,
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 0
+      }
+    ]
+  },
   "index invitations_pending_email": {
     "relation": "invitations",
     "sql": "CREATE UNIQUE INDEX invitations_pending_email ON invitations (email)\n  WHERE used_at IS NULL AND revoked_at IS NULL",
@@ -3334,7 +3394,7 @@
   },
   "table audit_events": {
     "relation": "audit_events",
-    "sql": "CREATE TABLE \"audit_events\" (\n  id TEXT PRIMARY KEY NOT NULL,\n  site_id TEXT NOT NULL REFERENCES sites(id),\n  entity_type TEXT NOT NULL CONSTRAINT audit_events_entity_type_check CHECK (entity_type IN ('hse_event', 'certification', 'tool', 'site', 'hse_asset', 'hse_inspection', 'hse_inspection_template', 'purchase_order', 'purchase_order_item', 'package', 'package_item', 'shipment', 'shipment_receipt', 'deviation', 'task', 'place', 'asset', 'wbs_place_link')),\n  entity_id TEXT NOT NULL,\n  action TEXT NOT NULL CHECK (action IN ('create', 'update', 'delete', 'read', 'move', 'archive')),\n  at TEXT NOT NULL,\n  actor TEXT NOT NULL,\n  changes TEXT NOT NULL\n)",
+    "sql": "CREATE TABLE \"audit_events\" (\n  id TEXT PRIMARY KEY NOT NULL,\n  site_id TEXT NOT NULL REFERENCES sites(id),\n  entity_type TEXT NOT NULL CONSTRAINT audit_events_entity_type_check CHECK (entity_type IN ('hse_event', 'certification', 'tool', 'site', 'hse_asset', 'hse_inspection', 'hse_inspection_template', 'inspection_finding', 'purchase_order', 'purchase_order_item', 'package', 'package_item', 'shipment', 'shipment_receipt', 'deviation', 'task', 'place', 'asset', 'wbs_place_link')),\n  entity_id TEXT NOT NULL,\n  action TEXT NOT NULL CHECK (action IN ('create', 'update', 'delete', 'read', 'move', 'archive')),\n  at TEXT NOT NULL,\n  actor TEXT NOT NULL,\n  changes TEXT NOT NULL\n)",
     "columns": [
       {
         "name": "id",
@@ -7215,6 +7275,325 @@
           },
           {
             "name": "family",
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 1
+          },
+          {
+            "name": null,
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 0
+          }
+        ]
+      }
+    ]
+  },
+  "table inspection_findings": {
+    "relation": "inspection_findings",
+    "sql": "CREATE TABLE inspection_findings (\n  id TEXT PRIMARY KEY NOT NULL,\n  site_id TEXT NOT NULL REFERENCES sites(id),\n  inspection_id TEXT NOT NULL REFERENCES hse_inspections(id),\n  item_code TEXT NOT NULL,\n  kind TEXT NOT NULL CHECK (kind IN ('observation', 'non_conformity', 'immediate_danger', 'recommendation', 'to_verify')),\n  description TEXT NOT NULL,\n  severity TEXT NOT NULL CHECK (severity IN ('low', 'medium', 'high')),\n  status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'actioned', 'corrected', 'verified', 'closed', 'reopened')),\n  task_id TEXT REFERENCES tasks(id),\n  deviation_id TEXT REFERENCES deviations(id),\n  hse_event_id TEXT REFERENCES hse_events(id),\n  stop_work_declared BOOLEAN NOT NULL DEFAULT FALSE,\n  raised_by_id TEXT NOT NULL REFERENCES users(id),\n  raised_at TEXT NOT NULL,\n  corrected_by_id TEXT REFERENCES users(id),\n  corrected_at TEXT,\n  verified_by_id TEXT REFERENCES users(id),\n  verified_at TEXT,\n  closed_at TEXT,\n  revision INTEGER NOT NULL DEFAULT 1,\n  supersedes_id TEXT REFERENCES inspection_findings(id),\n  superseded_by_id TEXT REFERENCES inspection_findings(id),\n  created_at TEXT NOT NULL,\n  updated_at TEXT NOT NULL\n)",
+    "columns": [
+      {
+        "name": "id",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 1,
+        "hidden": 0
+      },
+      {
+        "name": "site_id",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "inspection_id",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "item_code",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "kind",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "description",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "severity",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "status",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": "'open'",
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "task_id",
+        "type": "TEXT",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "deviation_id",
+        "type": "TEXT",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "hse_event_id",
+        "type": "TEXT",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "stop_work_declared",
+        "type": "BOOLEAN",
+        "required": 1,
+        "default_value": "FALSE",
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "raised_by_id",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "raised_at",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "corrected_by_id",
+        "type": "TEXT",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "corrected_at",
+        "type": "TEXT",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "verified_by_id",
+        "type": "TEXT",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "verified_at",
+        "type": "TEXT",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "closed_at",
+        "type": "TEXT",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "revision",
+        "type": "INTEGER",
+        "required": 1,
+        "default_value": "1",
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "supersedes_id",
+        "type": "TEXT",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "superseded_by_id",
+        "type": "TEXT",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "created_at",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "updated_at",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      }
+    ],
+    "foreignKeys": [
+      {
+        "id": 0,
+        "seq": 0,
+        "table": "inspection_findings",
+        "from": "superseded_by_id",
+        "to": "id",
+        "on_update": "NO ACTION",
+        "on_delete": "NO ACTION",
+        "match": "NONE"
+      },
+      {
+        "id": 1,
+        "seq": 0,
+        "table": "inspection_findings",
+        "from": "supersedes_id",
+        "to": "id",
+        "on_update": "NO ACTION",
+        "on_delete": "NO ACTION",
+        "match": "NONE"
+      },
+      {
+        "id": 2,
+        "seq": 0,
+        "table": "users",
+        "from": "verified_by_id",
+        "to": "id",
+        "on_update": "NO ACTION",
+        "on_delete": "NO ACTION",
+        "match": "NONE"
+      },
+      {
+        "id": 3,
+        "seq": 0,
+        "table": "users",
+        "from": "corrected_by_id",
+        "to": "id",
+        "on_update": "NO ACTION",
+        "on_delete": "NO ACTION",
+        "match": "NONE"
+      },
+      {
+        "id": 4,
+        "seq": 0,
+        "table": "users",
+        "from": "raised_by_id",
+        "to": "id",
+        "on_update": "NO ACTION",
+        "on_delete": "NO ACTION",
+        "match": "NONE"
+      },
+      {
+        "id": 5,
+        "seq": 0,
+        "table": "hse_events",
+        "from": "hse_event_id",
+        "to": "id",
+        "on_update": "NO ACTION",
+        "on_delete": "NO ACTION",
+        "match": "NONE"
+      },
+      {
+        "id": 6,
+        "seq": 0,
+        "table": "deviations",
+        "from": "deviation_id",
+        "to": "id",
+        "on_update": "NO ACTION",
+        "on_delete": "NO ACTION",
+        "match": "NONE"
+      },
+      {
+        "id": 7,
+        "seq": 0,
+        "table": "tasks",
+        "from": "task_id",
+        "to": "id",
+        "on_update": "NO ACTION",
+        "on_delete": "NO ACTION",
+        "match": "NONE"
+      },
+      {
+        "id": 8,
+        "seq": 0,
+        "table": "hse_inspections",
+        "from": "inspection_id",
+        "to": "id",
+        "on_update": "NO ACTION",
+        "on_delete": "NO ACTION",
+        "match": "NONE"
+      },
+      {
+        "id": 9,
+        "seq": 0,
+        "table": "sites",
+        "from": "site_id",
+        "to": "id",
+        "on_update": "NO ACTION",
+        "on_delete": "NO ACTION",
+        "match": "NONE"
+      }
+    ],
+    "implicitIndexes": [
+      {
+        "origin": "pk",
+        "columns": [
+          {
+            "name": "id",
             "descending": 0,
             "coll": "BINARY",
             "is_key": 1

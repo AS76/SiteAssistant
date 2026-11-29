@@ -63,6 +63,7 @@ import { archiveAsset, createAsset, getAsset, installAsset, listAssetHistory, li
   proposeAssetTagTransfer, replaceAsset, updateAsset } from './assets.mjs';
 import { listHseAssets, createHseAsset, updateHseAsset, deleteHseAsset } from './hse-assets.mjs';
 import { createInspectionResponse, listInspections, getInspection, linkInspectionEvidence } from './hse-inspections.mjs';
+import { createFindingResponse, listFindings, getFinding } from './inspection-findings.mjs';
 import { importRequest, MAX_IMPORT_BYTES, importDeviationWorkbook, listImportMappings, saveImportMapping, deleteImportMapping } from './planning-import.mjs';
 import { importTemplate } from './import-template.mjs';
 import {
@@ -609,6 +610,20 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
       const hseInspectionEvidence = /^\/api\/hse\/inspections\/([^/]+)\/evidence$/.exec(path);
       if (hseInspectionEvidence && method === 'PATCH') {
         return json(response, 200, await linkInspectionEvidence(db, hseInspectionEvidence[1], await readJson(request), user));
+      }
+      if (path === '/api/hse/findings' && method === 'POST') {
+        const { input } = await readJson(request, { includeHash: true });
+        const { status, body } = await createFindingResponse(db, input, user, request.headers['idempotency-key']);
+        return json(response, status, body);
+      }
+      if (path === '/api/hse/findings' && method === 'GET') {
+        return json(response, 200, await listFindings(db, {
+          siteId: url.searchParams.get('siteId'), inspectionId: url.searchParams.get('inspectionId'),
+        }, user));
+      }
+      const hseFinding = /^\/api\/hse\/findings\/([^/]+)$/.exec(path);
+      if (hseFinding && method === 'GET') {
+        return json(response, 200, await getFinding(db, hseFinding[1], user));
       }
       if (registryRoute) {
         const [, siteId, collection, id, action] = registryRoute;

@@ -125,23 +125,25 @@ export async function listHseEvents(db, { siteId, type, severity, from, to } = {
 }
 
 export async function createHseEvent(db, input, user) {
-  return await db.transaction(async tx => {
-    requireUser(user);
-    object(input);
-    const siteId = validId(value(input, 'siteId', 'site_id'), 'site_id');
-    await hseRole(tx, siteId, user, HSE_WRITE_ROLES);
-    const event = { ...nextEvent(input), site_id: siteId };
-    await checkDeviation(tx, event);
-    const id = randomUUID(), at = new Date().toISOString();
-    await write(tx, `INSERT INTO hse_events (id, site_id, event_no, type, severity, occurred_on,
-      location, persons_involved, measures, notes, deviation_id, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    id, siteId, event.event_no, event.type, event.severity, event.occurred_on, event.location,
-    event.persons_involved, event.measures, event.notes, event.deviation_id, at, at);
-    const row = await findEvent(tx, id);
-    await appendAuditEvent(tx, { entityType: 'hse_event', action: 'create', after: row, actor: user.id, at });
-    return row;
-  });
+  return db.transaction(tx => createHseEventInTransaction(tx, input, user));
+}
+
+export async function createHseEventInTransaction(tx, input, user) {
+  requireUser(user);
+  object(input);
+  const siteId = validId(value(input, 'siteId', 'site_id'), 'site_id');
+  await hseRole(tx, siteId, user, HSE_WRITE_ROLES);
+  const event = { ...nextEvent(input), site_id: siteId };
+  await checkDeviation(tx, event);
+  const id = randomUUID(), at = new Date().toISOString();
+  await write(tx, `INSERT INTO hse_events (id, site_id, event_no, type, severity, occurred_on,
+    location, persons_involved, measures, notes, deviation_id, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  id, siteId, event.event_no, event.type, event.severity, event.occurred_on, event.location,
+  event.persons_involved, event.measures, event.notes, event.deviation_id, at, at);
+  const row = await findEvent(tx, id);
+  await appendAuditEvent(tx, { entityType: 'hse_event', action: 'create', after: row, actor: user.id, at });
+  return row;
 }
 
 export async function updateHseEvent(db, id, input, user) {

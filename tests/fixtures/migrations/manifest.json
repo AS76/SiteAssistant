@@ -394,5 +394,11 @@
     "file": "072_hse_inspection_evidence.sql",
     "sqlite": "8e93b40bac0d28abdcc7771dfb609d074b91fff24009ff1a988697b269039f00",
     "pg": "9c0ea82ac716530f8d59a88513739f039a76ef7d7daf3db37ce0557c00299eba"
+  },
+  {
+    "version": "073",
+    "file": "073_inspection_findings.sql",
+    "sqlite": "facdb059ec028f5c75ef96b73b37b73e055efa663d809fe662abc603c4894444",
+    "pg": "490e371c83f01706e6bfc466e73483f86fe50d82f44f4ae2c6ce2b8496d6803a"
   }
 ]

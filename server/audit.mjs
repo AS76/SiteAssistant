@@ -2,7 +2,8 @@ import { createHash, randomUUID } from 'node:crypto';
 import { moduleAllowed, requireModule } from './module-access.mjs';
 import { REVIEW_ROLES, RepositoryError, requireRole } from './repository.mjs';
 
-const entityTypes = ['hse_event', 'certification', 'tool', 'site', 'hse_asset', 'hse_inspection', 'hse_inspection_template', 'purchase_order', 'purchase_order_item', 'package', 'package_item', 'shipment', 'shipment_receipt', 'deviation', 'task', 'place', 'asset', 'wbs_place_link'];
+const entityTypes = ['hse_event', 'certification', 'tool', 'site', 'hse_asset', 'hse_inspection', 'hse_inspection_template', 'inspection_finding', 'purchase_order', 'purchase_order_item', 'package', 'package_item', 'shipment', 'shipment_receipt', 'deviation', 'task', 'place', 'asset', 'wbs_place_link'];
+const hseEntityTypes = ['hse_inspection_template', 'inspection_finding'];
 const actions = ['create', 'update', 'delete', 'move', 'archive'];
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const seededTemplateId = /^tpl_[a-z][a-z0-9_]{1,63}_v1$/;
@@ -62,11 +63,13 @@ async function filters(db, { siteId, entityType, entityId }, user) {
   if (entityType != null && entityType !== '') {
     if (!entityTypes.includes(entityType)) invalid('Invalid entity_type.');
     if (entityType === 'wbs_place_link') await requireModule(db, site, user, 'wbs');
-    if (entityType === 'hse_inspection_template') await requireModule(db, site, user, 'hse');
+    if (hseEntityTypes.includes(entityType)) await requireModule(db, site, user, 'hse');
     clauses.push('entity_type = ?'); values.push(entityType);
   } else {
     if (!await moduleAllowed(db, site, user, 'wbs')) clauses.push("entity_type <> 'wbs_place_link'");
-    if (!await moduleAllowed(db, site, user, 'hse')) clauses.push("entity_type <> 'hse_inspection_template'");
+    if (!await moduleAllowed(db, site, user, 'hse')) {
+      clauses.push('entity_type NOT IN (?, ?)'); values.push(...hseEntityTypes);
+    }
   }
   if (entityId != null && entityId !== '') {
     clauses.push('entity_id = ?');
