@@ -1,6 +1,6 @@
 # F0-10A · HSE inspections endpoint matrix
 
-This matrix records the F0-D authorization and inspection semantics after PR #62, the C-03a submission and evidence contract, and the C-04 findings API through C-04b. Verifiers can read inspections and findings and can verify or close findings. Inspection review and closure belong to C-05.
+This matrix records the F0-D authorization and inspection semantics after PR #62, the C-03a submission and evidence contract, the C-04 findings API through C-04b, and the C-05a inspection review and closure API.
 
 ## Endpoint inventory
 
@@ -8,6 +8,8 @@ This matrix records the F0-D authorization and inspection semantics after PR #62
 | --- | --- | --- | --- | --- | --- | --- |
 | POST | `/api/hse/inspections` | `createInspectionResponse` | — | owner, editor, demo_user | `hse` | Checks membership on the body’s `siteId` and repeats the role and module checks after locking the site. The asset must be available on that site. The selected or pinned template must match the asset code and the site jurisdiction. Keyed replays recheck the same scope. |
 | PATCH | `/api/hse/inspections/:id/evidence` | `linkInspectionEvidence` | — | owner, editor, demo_user | `hse` | Loads the inspection and rechecks role and module access after locking its site. Each attachment must belong to that site and identify that inspection as its entity. |
+| PATCH | `/api/hse/inspections/:id/status` | `transitionInspection` | — | owner, verifier, demo_user for review and closure. Owner, editor, demo_user for reopening. | `hse` | Locks the site and inspection before checking the current status and role on the stored `site_id`. |
+| GET | `/api/hse/inspections/:id/history` | `getInspectionHistory` | owner, editor, verifier, demo_user | — | `hse` | Applies inspection detail access checks and returns audit rows for the requested revision. |
 | GET | `/api/hse/inspections` | `listInspections` | owner, editor, verifier, demo_user | — | `hse` | Checks membership on query `siteId` and restricts rows and their items to that site. Optional `assetId` must identify a non-deleted asset on that site. |
 | GET | `/api/hse/inspections/:id` | `getInspection` | owner, editor, verifier, demo_user | — | `hse` | Validates the UUID and looks up the inspection first. Checks membership on the stored `site_id` before returning the inspection, its items and its asset summary. |
 | GET | `/api/hse/inspection-templates` | `listTemplatesForSite` | owner, editor, verifier, demo_user | — | `hse` | Checks membership on query `siteId` and returns inspection templates for the site’s jurisdiction. |
@@ -218,6 +220,35 @@ Other transitions return `409 INVALID_TRANSITION`, including another reopen requ
 
 F-12 through F-18 exercise both endpoints through the request listener on SQLite and PGlite. [Finding tests](../tests/inspection-findings.test.mjs).
 
+## C-05a inspection review, closure and history
+
+Inspection views include `status`, `revision`, `supersedes_id`, `superseded_by_id`, `submitted_by_id`, `submitted_at`, `reviewed_by_id`, `reviewed_at` and `closed_at`. New inspections start at `submitted`, revision `1`, with the submitter’s user ID and submission timestamp. Migration 074 assigns `submitted` and revision `1` to existing records and leaves their submission identity and timestamp null.
+
+`PATCH /api/hse/inspections/:id/status` accepts `{ to, note? }` and returns `200` with the inspection detail view. A supplied note is trimmed and limited to 2,000 characters. Status transitions write `hse_inspection` audit events containing the changed fields and any supplied note. Reopening records an update on the original revision and a create on the successor, with the reopen reason in the successor’s `changes.note`.
+
+| Current status | Target | Roles | Effect |
+| --- | --- | --- | --- |
+| `submitted` | `reviewed` | owner, verifier, demo_user | Requires a note and records `reviewed_by_id` and `reviewed_at`. When the submitter is known, the reviewer must be a different user. |
+| `reviewed` | `closed` | owner, verifier, demo_user | Records `closed_at` once this revision has no `open`, `actioned` or `corrected` findings. |
+| `closed` | `reopened` | owner, editor, demo_user | Requires a note. Marks the original `reopened` and returns a new `submitted` inspection at the next revision, with the current actor as submitter. |
+| `submitted`, `reviewed`, `closed` | Same status | HSE read roles for `submitted`. Review roles for `reviewed` and `closed`. | Returns the current view with `200` and creates no audit entry. |
+
+Reopening writes both revision links and copies the inspection snapshot and all checklist items in one transaction. The copied items have fresh IDs and retain their evidence attachment IDs. Attachments remain bound and readable through the original revision. Reopening leaves findings on their existing revision and creates no HSE event.
+
+`GET /api/hse/inspections/:id/history` returns `{ inspection, history }`. History includes the requested revision’s audit rows, ordered by `at` and then `id` ascending. Each audit row’s `changes` field is JSON text.
+
+| Case | Condition | Expected result |
+| --- | --- | --- |
+| R-01 | Create an inspection or migrate an existing one | Both start at `submitted`, revision `1`. Creation records the submitting user and timestamp. Historical rows retain their outcomes, checklist snapshots and audit rows. |
+| R-02 | Review a submission | An eligible independent reviewer receives `200` and records a note. An editor gets `403 FORBIDDEN`, a known submitter gets `409 SELF_REVIEW_FORBIDDEN`, and a missing or blank note gives `400 VALIDATION_ERROR`. A legacy row with a null submitter is reviewable by an eligible reviewer. |
+| R-03 | Close an inspection | A reviewed inspection closes with `200` when eligible findings are resolved. An `open`, `actioned` or `corrected` finding on this revision gives `409 FINDINGS_OPEN`. `verified`, `closed` and `reopened` findings and findings on other revisions do not block closure. The note is optional. |
+| R-04 | Reopen a closed inspection | `200` returns the successor with copied items and evidence links. The original and successor each expose their own audit history. Repeating reopen on the original or attempting it on the new submission gives `409 INVALID_TRANSITION`. |
+| R-05 | Retry the current status or send concurrent reopen requests | Authorized ordinary same-status requests return `200` with no new audit. Other disallowed transitions give `409 INVALID_TRANSITION`. Concurrent reopens produce one `200`, one `409` and one successor. |
+| R-06 | Read inspection history | `200` for an eligible HSE reader with only the specified revision’s audit. A viewer or non-member gets `403 FORBIDDEN`, an HSE deny gives `403 MODULE_FORBIDDEN`, and no session gives `401 AUTH_REQUIRED`. |
+| R-07 | Send invalid status input or an invalid or missing inspection ID | Invalid fields, status, notes or UUIDs give `400 VALIDATION_ERROR`. Non-object JSON gives `400 INVALID_JSON`. An unknown UUID gives `404 INSPECTION_NOT_FOUND`. |
+
+R-01 through R-07 are exercised on SQLite and PGlite. [Inspection tests](../tests/hse-inspections.test.mjs), [Migration tests](../tests/migrations.test.mjs).
+
 ## Verification
 
 The F0-10A baseline reviewer ran `env -u DATABASE_URL node --test tests/hse-inspections.test.mjs tests/checklists.test.mjs` on SQLite and PGlite and recorded **69/69 pass**. The C-03a focused run covered the inspection, shared outcome, migration, asset, catalogue and jurisdiction suites: **186 pass / 0 fail / 2 skip** on SQLite and PGlite. The CI matrix is the release gate.
@@ -232,7 +263,6 @@ The seven seeded templates remain draft and frequency-unverified. The response r
 | --- | --- | --- |
 | C-03b | Mobile inspection form, offline drafts, and photo capture and upload UI | Planned |
 | C-04c | Finding workflow UI | Planned |
-| C-05 | Inspection review and closure workflow | Planned |
 
 ## Findings and residual gaps
 

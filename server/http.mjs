@@ -62,7 +62,8 @@ import { searchTaskAssignmentTargets, taskAssignmentReconciliation, withTaskAssi
 import { archiveAsset, createAsset, getAsset, installAsset, listAssetHistory, listAssetPositions, listAssets, moveAsset,
   proposeAssetTagTransfer, replaceAsset, updateAsset } from './assets.mjs';
 import { listHseAssets, createHseAsset, updateHseAsset, deleteHseAsset } from './hse-assets.mjs';
-import { createInspectionResponse, listInspections, getInspection, linkInspectionEvidence } from './hse-inspections.mjs';
+import { createInspectionResponse, listInspections, getInspection, linkInspectionEvidence,
+  getInspectionHistory, transitionInspection } from './hse-inspections.mjs';
 import { createFindingResponse, listFindings, getFinding, getFindingHistory, transitionFinding } from './inspection-findings.mjs';
 import { importRequest, MAX_IMPORT_BYTES, importDeviationWorkbook, listImportMappings, saveImportMapping, deleteImportMapping } from './planning-import.mjs';
 import { importTemplate } from './import-template.mjs';
@@ -603,13 +604,21 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
           siteId: url.searchParams.get('siteId'), assetId: url.searchParams.get('assetId'),
         }, user));
       }
-      const hseInspection = /^\/api\/hse\/inspections\/([^/]+)$/.exec(path);
-      if (hseInspection && method === 'GET') {
-        return json(response, 200, await getInspection(db, hseInspection[1], user));
+      const hseInspectionStatus = /^\/api\/hse\/inspections\/([^/]+)\/status$/.exec(path);
+      if (hseInspectionStatus && method === 'PATCH') {
+        return json(response, 200, await transitionInspection(db, hseInspectionStatus[1], await readJson(request), user));
+      }
+      const hseInspectionHistory = /^\/api\/hse\/inspections\/([^/]+)\/history$/.exec(path);
+      if (hseInspectionHistory && method === 'GET') {
+        return json(response, 200, await getInspectionHistory(db, hseInspectionHistory[1], user));
       }
       const hseInspectionEvidence = /^\/api\/hse\/inspections\/([^/]+)\/evidence$/.exec(path);
       if (hseInspectionEvidence && method === 'PATCH') {
         return json(response, 200, await linkInspectionEvidence(db, hseInspectionEvidence[1], await readJson(request), user));
+      }
+      const hseInspection = /^\/api\/hse\/inspections\/([^/]+)$/.exec(path);
+      if (hseInspection && method === 'GET') {
+        return json(response, 200, await getInspection(db, hseInspection[1], user));
       }
       if (path === '/api/hse/findings' && method === 'POST') {
         const { input } = await readJson(request, { includeHash: true });

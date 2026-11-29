@@ -138,17 +138,18 @@ test('PostgreSQL migrations initialize an empty PGlite schema and repeat without
   assertCatalog(logicalCatalog(actual), logicalCatalog(sqlite), 'SQLite/PGlite logical schema');
   const pg16 = await readSnapshot('pg16');
   // PGlite catalogs NOT NULL constraints separately. The column entries already compare nullability.
-  const findingsSchema = snapshot => Object.fromEntries(Object.entries(snapshot).filter(([key]) =>
-    key === 'table inspection_findings' || key.startsWith('index inspection_findings_') ||
-    (key.startsWith('constraint inspection_findings.') && !key.endsWith('_not_null')) ||
+  const inspectionSchema = snapshot => Object.fromEntries(Object.entries(snapshot).filter(([key]) =>
+    ['table inspection_findings', 'table hse_inspections'].includes(key) || key.startsWith('index inspection_findings_') ||
+    ((key.startsWith('constraint inspection_findings.') || key.startsWith('constraint hse_inspections.')) &&
+      !key.endsWith('_not_null')) ||
     key === 'constraint audit_events.audit_events_entity_type_check'));
-  assertCatalog(findingsSchema(actual), findingsSchema(pg16), 'PGlite inspection findings schema');
+  assertCatalog(inspectionSchema(actual), inspectionSchema(pg16), 'PGlite inspection and findings schema');
   await assertMigrations(t, db, 'pg');
   t.assert.strictEqual((await pg.query("SELECT table_schema FROM information_schema.tables WHERE table_name = 'schema_migrations'")).rows[0].table_schema, 'migration_test');
 });
 
 for (const [driver, open] of [['sqlite', temporarySqlite], ['pg', temporaryPGlite]]) {
-  test(`${driver} 060 through 073 append one migration each and preserve existing records`, async t => {
+  test(`${driver} 060 through 074 append one migration each and preserve existing records`, async t => {
     const { db } = await open(t);
     const site = randomUUID(), tool = randomUUID(), task = randomUUID(), deviation = randomUUID(), asset = randomUUID(), attachment = randomUUID();
     const at = '2026-01-01T00:00:00.000Z';
@@ -193,7 +194,8 @@ for (const [driver, open] of [['sqlite', temporarySqlite], ['pg', temporaryPGlit
     t.assert.strictEqual(await migrate(observed, { driver, demoSandbox: false }), versions.length);
     const index = committed.indexOf('059');
     t.assert.ok(index >= 0);
-    t.assert.deepStrictEqual(committed.slice(index + 1), ['060', '061', '062', '063', '064', '065', '066', '067', '068', '069', '070', '071', '072', '073']);
+    t.assert.deepStrictEqual(committed.slice(index + 1),
+      ['060', '061', '062', '063', '064', '065', '066', '067', '068', '069', '070', '071', '072', '073', '074']);
     t.assert.deepStrictEqual({ ...await db.get('SELECT * FROM tools WHERE id = ?', tool) }, { ...toolBefore });
     t.assert.deepStrictEqual({ ...await db.get('SELECT * FROM tasks WHERE id = ?', task) }, { ...taskBefore });
     t.assert.strictEqual(taskBefore.company, null);

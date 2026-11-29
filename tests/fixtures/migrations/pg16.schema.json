@@ -591,8 +591,28 @@
     "definition": "FOREIGN KEY (place_id) REFERENCES places(id)",
     "validated": true
   },
+  "constraint hse_inspections.hse_inspections_reviewed_by_id_fkey": {
+    "definition": "FOREIGN KEY (reviewed_by_id) REFERENCES users(id)",
+    "validated": true
+  },
   "constraint hse_inspections.hse_inspections_site_id_fkey": {
     "definition": "FOREIGN KEY (site_id) REFERENCES sites(id)",
+    "validated": true
+  },
+  "constraint hse_inspections.hse_inspections_status_check": {
+    "definition": "CHECK ((status = ANY (ARRAY['submitted'::text, 'reviewed'::text, 'closed'::text, 'reopened'::text])))",
+    "validated": true
+  },
+  "constraint hse_inspections.hse_inspections_submitted_by_id_fkey": {
+    "definition": "FOREIGN KEY (submitted_by_id) REFERENCES users(id)",
+    "validated": true
+  },
+  "constraint hse_inspections.hse_inspections_superseded_by_id_fkey": {
+    "definition": "FOREIGN KEY (superseded_by_id) REFERENCES hse_inspections(id)",
+    "validated": true
+  },
+  "constraint hse_inspections.hse_inspections_supersedes_id_fkey": {
+    "definition": "FOREIGN KEY (supersedes_id) REFERENCES hse_inspections(id)",
     "validated": true
   },
   "constraint hse_inspections.hse_inspections_template_id_fkey": {
@@ -5661,6 +5681,78 @@
       },
       {
         "name": "legacy_id",
+        "type": "text",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "status",
+        "type": "text",
+        "required": true,
+        "default_value": "'submitted'::text",
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "revision",
+        "type": "integer",
+        "required": true,
+        "default_value": "1",
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "supersedes_id",
+        "type": "uuid",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "superseded_by_id",
+        "type": "uuid",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "submitted_by_id",
+        "type": "uuid",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "submitted_at",
+        "type": "text",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "reviewed_by_id",
+        "type": "uuid",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "reviewed_at",
+        "type": "text",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "closed_at",
         "type": "text",
         "required": false,
         "default_value": null,
