@@ -142,7 +142,18 @@ export async function backfillInspectionTemplates(db) {
       JOIN form_templates AS template ON template.code = asset.template_code
         AND template.jurisdiction = COALESCE(site.jurisdiction_code, site.jurisdiction)
         AND template.version = 1 AND template.id = 'tpl_' || template.code || '_v1'
-      WHERE inspection.template_id IS NULL AND inspection.asset_id = asset.id AND inspection.site_id = site.id`);
+      WHERE inspection.template_id IS NULL AND inspection.asset_id = asset.id AND inspection.site_id = site.id
+        AND (SELECT COUNT(*) FROM hse_inspection_items AS answer WHERE answer.inspection_id = inspection.id)
+          = (SELECT COUNT(*) FROM form_template_items AS item WHERE item.template_id = template.id)
+        AND NOT EXISTS (
+          SELECT 1 FROM hse_inspection_items AS answer
+          WHERE answer.inspection_id = inspection.id
+            AND NOT EXISTS (
+              SELECT 1 FROM form_template_items AS item
+              WHERE item.template_id = template.id AND item.code = answer.item_code
+                AND item.label = answer.label AND item.position = answer.position
+            )
+        )`);
     const filled = await tx.run(`UPDATE hse_inspection_items AS answer
       SET critical = item.critical
       FROM hse_inspections AS inspection

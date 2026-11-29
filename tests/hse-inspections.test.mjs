@@ -69,46 +69,68 @@ for (const driver of ['sqlite', 'pg']) test(`HSE inspections ${driver === 'pg' &
   });
   await seedTemplateCatalogue(db);
 
-  await t.test('071 links legacy snapshots to the seeded version and reports unmatched items', async t => {
-    const legacy = await database(t, driver);
-    const [siteId, assetId, inspectionId, auditId, actor, matchedId, unmatchedId] = Array.from({ length: 7 }, () => randomUUID());
-    const at = '2026-01-31T12:00:00Z';
-    const inspection = () => legacy.get('SELECT * FROM hse_inspections WHERE id = ?', inspectionId);
-    const items = () => legacy.all('SELECT * FROM hse_inspection_items WHERE inspection_id = ? ORDER BY position', inspectionId);
-    const audit = () => legacy.get('SELECT * FROM audit_events WHERE id = ?', auditId);
-    let before;
-    await assertUpgrade(legacy, { driver, async afterCommit(version) {
-      if (version !== '070') return;
-      await legacy.run('INSERT INTO sites (id, code, name, created_at) VALUES (?, ?, ?, ?)',
-        siteId, 'SYNTHETIC-071', 'Synthetic legacy site', at);
-      await legacy.run(`INSERT INTO hse_assets (id, site_id, kind, category, name, template_code, created_at, updated_at)
-        VALUES (?, ?, 'tool', 'lifting', 'Synthetic legacy asset', 'it_lifting', ?, ?)`, assetId, siteId, at, at);
-      await legacy.run(`INSERT INTO hse_inspections (id, site_id, asset_id, performed_on, performed_by, mode, outcome,
-        computed_outcome, declared_outcome, outcome_source, template_status, created_at, updated_at)
-        VALUES (?, ?, ?, '2026-01-31', 'Synthetic inspector', 'internal', 'pass', 'pass', 'pass', 'computed', 'draft', ?, ?)`,
-      inspectionId, siteId, assetId, at, at);
-      await legacy.run(`INSERT INTO hse_inspection_items (id, inspection_id, item_code, label, result, position)
-        VALUES (?, ?, 'structure', 'Original structural check', 'not_ok', 0),
-          (?, ?, 'unmatched', 'Original unmatched check', 'ok', 1)`, matchedId, inspectionId, unmatchedId, inspectionId);
-      await legacy.run(`INSERT INTO audit_events (id, site_id, entity_type, entity_id, action, at, actor, changes)
-        VALUES (?, ?, 'hse_inspection', ?, 'create', ?, ?, '{}')`, auditId, siteId, inspectionId, at, actor);
-      before = { inspection: await inspection(), items: await items(), audit: await audit() };
-    } });
-    const anomalies = { unlinkedInspections: 0, unmatchedItems: 1 };
-    t.assert.deepStrictEqual(await seedTemplateCatalogue(legacy), { inspectionsLinked: 1, itemsBackfilled: 1, anomalies });
-    const template = await legacy.get('SELECT id, content_hash FROM form_templates WHERE id = ?', 'tpl_it_lifting_v1');
-    const expected = { ...before.inspection, template_id: template.id, template_code: 'it_lifting', template_version: 1,
-      template_content_hash: template.content_hash, frequency_verified: driver === 'sqlite' ? 0 : false,
-      place_id: null, installed_asset_id: null, legacy_source: null, legacy_id: null };
-    const expectedItems = [{ ...before.items[0], critical: driver === 'sqlite' ? 1 : true }, { ...before.items[1], critical: null }];
-    t.assert.deepStrictEqual({ ...await inspection() }, expected);
-    t.assert.deepStrictEqual((await items()).map(row => ({ ...row })), expectedItems);
-    t.assert.deepStrictEqual(await audit(), before.audit);
-    t.assert.deepStrictEqual(await seedTemplateCatalogue(legacy), { inspectionsLinked: 0, itemsBackfilled: 0, anomalies });
-    t.assert.deepStrictEqual({ ...await inspection() }, expected);
-    t.assert.deepStrictEqual((await items()).map(row => ({ ...row })), expectedItems);
-    t.assert.deepStrictEqual(await audit(), before.audit);
-  });
+  const liftingItems = findTemplate('it_lifting').items;
+  for (const { name, assetTemplateCode, snapshot, links } of [
+    { name: 'links a legacy snapshot that matches the seeded template exactly',
+      assetTemplateCode: 'it_lifting', snapshot: liftingItems, links: true },
+    { name: 'leaves a lifting snapshot unlinked after the asset switches to PPE',
+      assetTemplateCode: 'it_ppe', snapshot: liftingItems, links: false },
+    { name: 'leaves a legacy snapshot with an extra item unlinked',
+      assetTemplateCode: 'it_lifting', snapshot: [...liftingItems, { code: 'unmatched', label: 'Original unmatched check' }],
+      links: false },
+  ]) {
+    await t.test(`071 ${name}`, async t => {
+      const legacy = await database(t, driver);
+      const [siteId, assetId, inspectionId, auditId, actor] = Array.from({ length: 5 }, () => randomUUID());
+      const at = '2026-01-31T12:00:00Z';
+      const inspection = () => legacy.get('SELECT * FROM hse_inspections WHERE id = ?', inspectionId);
+      const items = () => legacy.all('SELECT * FROM hse_inspection_items WHERE inspection_id = ? ORDER BY position', inspectionId);
+      const audit = () => legacy.get('SELECT * FROM audit_events WHERE id = ?', auditId);
+      let before;
+      await assertUpgrade(legacy, { driver, async afterCommit(version) {
+        if (version !== '070') return;
+        await legacy.run('INSERT INTO sites (id, code, name, created_at) VALUES (?, ?, ?, ?)',
+          siteId, 'SYNTHETIC-071', 'Synthetic legacy site', at);
+        await legacy.run(`INSERT INTO hse_assets (id, site_id, kind, category, name, template_code, created_at, updated_at)
+          VALUES (?, ?, 'tool', 'lifting', 'Synthetic legacy asset', 'it_lifting', ?, ?)`, assetId, siteId, at, at);
+        await legacy.run(`INSERT INTO hse_inspections (id, site_id, asset_id, performed_on, performed_by, mode, outcome,
+          computed_outcome, declared_outcome, outcome_source, template_status, created_at, updated_at)
+          VALUES (?, ?, ?, '2026-01-31', 'Synthetic inspector', 'internal', 'pass', 'pass', 'pass', 'computed', 'draft', ?, ?)`,
+        inspectionId, siteId, assetId, at, at);
+        for (const [position, { code, label }] of snapshot.entries()) {
+          await legacy.run(`INSERT INTO hse_inspection_items (id, inspection_id, item_code, label, result, position)
+            VALUES (?, ?, ?, ?, ?, ?)`, randomUUID(), inspectionId, code, label, code === 'structure' ? 'not_ok' : 'ok', position);
+        }
+        await legacy.run(`INSERT INTO audit_events (id, site_id, entity_type, entity_id, action, at, actor, changes)
+          VALUES (?, ?, 'hse_inspection', ?, 'create', ?, ?, '{}')`, auditId, siteId, inspectionId, at, actor);
+        if (assetTemplateCode !== 'it_lifting') {
+          await legacy.run('UPDATE hse_assets SET template_code = ? WHERE id = ?', assetTemplateCode, assetId);
+        }
+        before = { inspection: await inspection(), items: await items(), audit: await audit() };
+      } });
+      const anomalies = { unlinkedInspections: links ? 0 : 1, unmatchedItems: 0 };
+      t.assert.deepStrictEqual(await seedTemplateCatalogue(legacy), {
+        inspectionsLinked: links ? 1 : 0, itemsBackfilled: links ? snapshot.length : 0, anomalies,
+      });
+      const template = await legacy.get('SELECT id, content_hash FROM form_templates WHERE id = ?', `tpl_${assetTemplateCode}_v1`);
+      t.assert.ok(template);
+      const expected = { ...before.inspection, template_id: links ? template.id : null,
+        template_code: links ? assetTemplateCode : null, template_version: links ? 1 : null,
+        template_content_hash: links ? template.content_hash : null, frequency_verified: driver === 'sqlite' ? 0 : false,
+        place_id: null, installed_asset_id: null, legacy_source: null, legacy_id: null };
+      const expectedItems = before.items.map((row, index) => {
+        const critical = snapshot[index].critical;
+        return { ...row, critical: links ? (driver === 'sqlite' ? Number(critical) : critical) : null };
+      });
+      t.assert.deepStrictEqual({ ...await inspection() }, expected);
+      t.assert.deepStrictEqual((await items()).map(row => ({ ...row })), expectedItems);
+      t.assert.deepStrictEqual(await audit(), before.audit);
+      t.assert.deepStrictEqual(await seedTemplateCatalogue(legacy), { inspectionsLinked: 0, itemsBackfilled: 0, anomalies });
+      t.assert.deepStrictEqual({ ...await inspection() }, expected);
+      t.assert.deepStrictEqual((await items()).map(row => ({ ...row })), expectedItems);
+      t.assert.deepStrictEqual(await audit(), before.audit);
+    });
+  }
 
   const { users, cookies } = await authFixture(db);
   const error = (status, code) => ({ status, code });
