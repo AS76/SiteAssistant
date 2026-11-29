@@ -331,7 +331,8 @@ async function online(env) {
       s.check();
     } finally { await s.context.close(); }
   }
-  await onlineInspections(env);
+  const asset = await onlineInspections(env);
+  await onlineFindings({ ...env, asset });
   console.log('PASS online: C03 cold Today → deviation/task → WBS → progress → bookings → night diary; reload, site isolation, 1440×900/390×844; named bookings visible to owner/editor/verifier; viewer sees summary and gets 403 MODULE_FORBIDDEN from bookings API');
 }
 
@@ -561,6 +562,237 @@ async function onlineInspections(env) {
     } finally { await s.context.close(); }
   }
   console.log('PASS C03b online: four outcomes, template pin, create replay, upload and link recovery at 360×640, 390×844 and 1440×900');
+  return asset;
+}
+
+async function onlineFindings(env) {
+  const { db, site, asset } = env;
+  const inspection = await db.get(`SELECT id FROM hse_inspections WHERE site_id = ? AND asset_id = ?
+    ORDER BY performed_on DESC, created_at DESC, id DESC LIMIT 1`, site.id, asset.id);
+  assert.ok(inspection, 'GRU-T04 needs a saved inspection');
+  const preferred = await db.get(`SELECT item_code FROM hse_inspection_items WHERE inspection_id = ?
+    AND result IN ('not_ok', 'not_verified') ORDER BY position LIMIT 1`, inspection.id);
+  assert.ok(preferred, 'The newest inspection needs an eligible finding item');
+
+  const observation = 'Synthetic browser finding';
+  const danger = 'Synthetic immediate danger';
+  const correction = 'Browser correction';
+  const verification = 'Browser verification';
+  const recurrence = 'Browser recurrence';
+  const findingsRows = () => db.all('SELECT * FROM inspection_findings WHERE inspection_id = ? ORDER BY revision', inspection.id);
+  const findingsSection = page => page.locator(`#hse-inspection-${inspection.id} .hse-findings`);
+  const eventCount = async () => (await db.get('SELECT count(*) AS count FROM hse_events')).count;
+  const taskCount = async () => (await db.get("SELECT count(*) AS count FROM tasks WHERE kind = 'corrective'")).count;
+
+  async function openLatestFindings(page) {
+    await go(page, 'hse');
+    await page.locator('[data-command=hse-view][data-value=inspections]').click();
+    await page.locator(`[data-module=hseAssets][data-id="${asset.id}"]`).click();
+    const newest = page.locator('.hse-history [data-command=hse-inspection-toggle]').first();
+    await newest.waitFor({ state: 'visible' });
+    assert.equal(await newest.getAttribute('data-id'), inspection.id);
+    await newest.click();
+    const findings = findingsSection(page);
+    await hasText(findings.locator('h4'), 'Rilievi');
+    return findings;
+  }
+
+  const mobile = await session(env, { width: 360, height: 640 }, { mobile: true });
+  const { page, reads } = mobile;
+  try {
+    const modal = page.locator('#modal');
+    const form = modal.locator('#hse-finding-form');
+    const findings = findingsSection(page);
+    const cards = findings.locator('.hse-finding-card');
+    const cardFor = id => cards.filter({ has: page.locator(`[data-command=hse-finding-history][data-id="${id}"]`) });
+    const openForm = async () => {
+      await findings.getByRole('button', { name: 'Nuovo rilievo' }).click();
+      await form.waitFor({ state: 'visible' });
+    };
+    const submit = async target => {
+      await target.locator('[type=submit]').click();
+      await modal.waitFor({ state: 'hidden' });
+    };
+    const checkLayout = async () => {
+      await noOverflow(page);
+      const buttons = page.locator('.hse-finding-actions button:visible, #modal:visible button');
+      const sizes = await buttons.evaluateAll(nodes => nodes.map(node => {
+        const { width, height } = node.getBoundingClientRect();
+        return { label: node.textContent.trim(), width, height };
+      }));
+      assert.ok(sizes.length, 'Expected visible finding actions');
+      for (const { label, width, height } of sizes) {
+        assert.ok(width >= 44 && height >= 44, `Finding action "${label}" measures ${width}×${height}px at 360px`);
+      }
+    };
+    const transition = async (card, to, note = '') => {
+      const action = card.locator(`[data-command=hse-finding-status][data-to="${to}"]`);
+      await action.waitFor({ state: 'visible' });
+      await checkLayout();
+      await action.click();
+      const statusForm = modal.locator('#hse-finding-status-form');
+      await statusForm.locator('[name=note]').fill(note);
+      await checkLayout();
+      await submit(statusForm);
+    };
+    const switchRole = async role => {
+      const [response] = await Promise.all([
+        page.waitForResponse(response => new URL(response.url()).pathname === '/api/auth/logout'),
+        page.locator('#logout').click(),
+      ]);
+      assert.equal(response.status(), 200);
+      await page.locator('#login-form').waitFor();
+      await signIn(page, role, site);
+      await openLatestFindings(page);
+    };
+    const openHistory = async (card, id) => {
+      await card.locator('[data-command=hse-finding-history]').click();
+      const entries = modal.locator('.hse-finding-audit li');
+      await entries.first().waitFor({ state: 'visible' });
+      await checkLayout();
+      const read = reads.find(({ pathname }) => pathname === `/api/hse/findings/${id}/history`);
+      assert.ok(read, 'Expected a successful finding history request');
+      assert.equal(read.body.finding.id, id);
+      return { entries, events: read.body.history.map(({ action, changes }) => {
+        const { status, note } = JSON.parse(changes);
+        return [action, status, note ?? ''];
+      }) };
+    };
+
+    const eventsBefore = await eventCount();
+    const tasksBefore = await taskCount();
+    await signIn(page, 'editor', site);
+    await openLatestFindings(page);
+    await hasText(findings.locator('p'), 'Nessun rilievo per questa ispezione.');
+    await absent(cards);
+    await checkLayout();
+    await openForm();
+    assert.equal(await form.locator('[name=itemCode]').inputValue(), preferred.item_code);
+    await form.locator('[name=kind]').selectOption('observation');
+    await form.locator('[name=description]').fill(observation);
+    await form.locator('[name=addTask]').check();
+    await form.locator('[name=executor]').fill('Synthetic executor');
+    await form.locator('[name=verifier]').fill('Synthetic verifier');
+    await form.locator('[name=dueDate]').fill('20/11/2026');
+    await checkLayout();
+    await submit(form);
+
+    await hasText(cards.locator('.hse-finding-status'), 'Presa in carico');
+    await hasText(cards.locator('.hse-finding-links dt'), 'Attività collegata');
+    await hasText(cards.locator('.hse-finding-links dd'), observation);
+    const [original, ...extra] = await findingsRows();
+    assert.ok(original);
+    assert.equal(extra.length, 0);
+    assert.equal(original.item_code, preferred.item_code);
+    assert.equal(original.kind, 'observation');
+    assert.equal(original.revision, 1);
+    assert.equal(original.status, 'actioned');
+    assert.equal(original.hse_event_id, null);
+    assert.equal(await eventCount(), eventsBefore);
+    assert.equal(await taskCount(), tasksBefore + 1);
+    const task = await db.get('SELECT title, kind, executor, verifier, due_date FROM tasks WHERE site_id = ? AND id = ?', site.id, original.task_id);
+    assert.deepEqual({ ...task }, { title: observation, kind: 'corrective', executor: 'Synthetic executor',
+      verifier: 'Synthetic verifier', due_date: '2026-11-20' });
+    await go(page, 'tasks');
+    await page.locator('[data-command=task-view][data-value=list]').click();
+    await hasText(page.locator(`#task-results [data-command=detail][data-id="${original.task_id}"]`), observation);
+    await openLatestFindings(page);
+
+    const first = cardFor(original.id);
+    await transition(first, 'corrected', correction);
+    await hasText(first.locator('.hse-finding-status'), 'Corretto');
+    await hasText(first.locator('.note'), 'Revisione 1');
+    await switchRole('verifier');
+    await transition(first, 'verified', verification);
+    await hasText(first.locator('.hse-finding-status'), 'Verificato');
+    await transition(first, 'closed');
+    await hasText(first.locator('.hse-finding-status'), 'Chiuso');
+    await switchRole('editor');
+    await transition(first, 'reopened', recurrence);
+    await hasText(first.locator('.hse-finding-status'), 'Riaperto');
+    const [reopened, successor, ...duplicates] = await findingsRows();
+    assert.ok(successor);
+    assert.equal(duplicates.length, 0);
+    assert.deepEqual([reopened.id, reopened.status, reopened.revision, reopened.superseded_by_id],
+      [original.id, 'reopened', 1, successor.id]);
+    assert.deepEqual([successor.revision, successor.supersedes_id, successor.task_id], [2, original.id, original.task_id]);
+    const second = cardFor(successor.id);
+    await hasText(second.locator('.note'), 'Revisione 2 · Sostituisce la revisione 1');
+
+    // History belongs to each revision. The original has the correction and verification;
+    // the successor's creation carries the recurrence note.
+    const oldHistory = await openHistory(first, original.id);
+    assert.deepEqual(oldHistory.events, [
+      ['create', 'actioned', ''],
+      ['update', { from: 'actioned', to: 'corrected' }, correction],
+      ['update', { from: 'corrected', to: 'verified' }, verification],
+      ['update', { from: 'verified', to: 'closed' }, ''],
+      ['update', { from: 'closed', to: 'reopened' }, ''],
+    ]);
+    assert.equal(await oldHistory.entries.count(), 5);
+    await hasText(oldHistory.entries.nth(1), correction);
+    await hasText(oldHistory.entries.nth(2), verification);
+    await closeModal(page);
+    const newHistory = await openHistory(second, successor.id);
+    assert.deepEqual(newHistory.events, [['create', 'actioned', recurrence]]);
+    assert.equal(await newHistory.entries.count(), 1);
+    await hasText(newHistory.entries, recurrence);
+    await closeModal(page);
+
+    const location = 'Synthetic lifting area';
+    const measures = 'Synthetic work stopped and area secured';
+    const [year, month, day] = DAY.slice(0, 10).split('-');
+    await openForm();
+    await form.locator('[name=kind]').selectOption('immediate_danger');
+    await form.locator('[name=severity]').selectOption('high');
+    await form.locator('[name=description]').fill(danger);
+    await form.locator('[name=stopWorkDeclared]').check();
+    await form.locator('[name=eventType]').selectOption('near_miss');
+    await form.locator('[name=eventSeverity]').selectOption('high');
+    await form.locator('[name=occurredOn]').fill(`${day}/${month}/${year}`);
+    await form.locator('[name=location]').fill(location);
+    await form.locator('[name=measures]').fill(measures);
+    await checkLayout();
+    await submit(form);
+
+    const dangerCard = cards.filter({ hasText: danger });
+    await hasText(dangerCard.locator('strong'), 'Fermo dei lavori dichiarato');
+    await hasText(dangerCard.locator('.hse-finding-links dd'), 'Near miss');
+    const rows = await findingsRows();
+    assert.equal(rows.length, 3);
+    const savedDanger = rows.find(row => row.description === danger);
+    assert.ok(savedDanger?.hse_event_id);
+    assert.equal(savedDanger.kind, 'immediate_danger');
+    assert.equal(Boolean(savedDanger.stop_work_declared), true);
+    assert.equal(await eventCount(), eventsBefore + 1);
+    assert.equal(await taskCount(), tasksBefore + 1);
+    const event = await db.get('SELECT type, severity, occurred_on, location, measures FROM hse_events WHERE site_id = ? AND id = ?',
+      site.id, savedDanger.hse_event_id);
+    assert.deepEqual({ ...event }, { type: 'near_miss', severity: 'high', occurred_on: DAY.slice(0, 10), location, measures });
+    await checkLayout();
+    await dangerCard.evaluate(card => card.scrollIntoView({ block: 'center' }));
+    await page.screenshot({ path: '/tmp/siteassistant-c04d-findings-360.png' });
+
+    await page.locator('[data-command=hse-view][data-value=register]').click();
+    const eventRow = page.locator('#main tr').filter({ has: page.locator(`[data-command=hse-edit][data-id="${savedDanger.hse_event_id}"]`) });
+    for (const value of ['Near miss', 'Alta', location, measures]) await hasText(eventRow, value);
+    mobile.check();
+  } finally { await mobile.context.close(); }
+
+  const desktop = await session(env, { width: 1440, height: 900 });
+  try {
+    await signIn(desktop.page, 'editor', site);
+    const findings = await openLatestFindings(desktop.page);
+    const cards = findings.locator('.hse-finding-card');
+    await hasText(cards.filter({ hasText: observation }).locator('.note'), 'Revisione 2 · Sostituisce la revisione 1');
+    await hasText(cards.filter({ hasText: danger }).locator('strong'), 'Fermo dei lavori dichiarato');
+    assert.equal(await cards.count(), 3);
+    await noOverflow(desktop.page);
+    await findings.evaluate(section => section.scrollIntoView({ block: 'center' }));
+    await desktop.page.screenshot({ path: '/tmp/siteassistant-c04d-findings-1440.png' });
+    desktop.check();
+  } finally { await desktop.context.close(); }
+  console.log('PASS C04d online: findings item default, corrective task refresh, editor/verifier lifecycle and revision audit, immediate danger and HSE register, 44px actions at 360×640, screenshots at 360×640 and 1440×900');
 }
 
 async function pending(page) {
