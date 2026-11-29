@@ -187,6 +187,26 @@ for (const driver of ['sqlite', 'pg']) test(`handover dossier domain ${driver ==
       [2, directFirst.id, []]);
   });
 
+  await t.test('publishing cannot skip the current published lineage', async () => {
+    const lineage = await createDossier(db, { siteId: site.id, title: 'Publish lineage guard' }, users.owner);
+    const firstDraft = await createRevision(db, {
+      dossierId: lineage.id, title: 'First pre-publication draft', intendedUse: 'Delivery', excludedPlaceIds: [],
+    }, users.owner);
+    const secondDraft = await createRevision(db, {
+      dossierId: lineage.id, title: 'Second pre-publication draft', intendedUse: 'Delivery', excludedPlaceIds: [],
+    }, users.owner);
+
+    await publishRevision(db, secondDraft.id, users.owner);
+    await t.assert.rejects(() => publishRevision(db, firstDraft.id, users.owner), {
+      status: 409, code: 'HANDOVER_SUPERSEDES_REQUIRED',
+      message: 'a newer published revision exists; create a new draft that supersedes it',
+    });
+
+    const detail = await getDossier(db, lineage.id, users.viewer);
+    t.assert.equal(detail.current_revision_id, secondDraft.id);
+    t.assert.deepEqual(detail.revisions.filter(row => row.status === 'published').map(row => row.id), [secondDraft.id]);
+  });
+
   await t.test('site-scoped HTTP routes cover the dossier and revision workflow', async () => {
     const server = createServer(db);
     t.after(() => server.close());
@@ -213,6 +233,12 @@ for (const driver of ['sqlite', 'pg']) test(`handover dossier domain ${driver ==
     t.assert.equal((await request(`${revisionPath}/refs/${assetRef.id}`, {
       method: 'DELETE', cookie: cookies.editor,
     })).status, 200);
+    const removalAudit = await db.get(`SELECT changes FROM audit_events WHERE site_id = ?
+      AND entity_type = 'handover_revision' AND entity_id = ? AND changes LIKE ?
+      ORDER BY at DESC LIMIT 1`, site.id, revision.body.id, '%"reference":{"from":%"to":null}%');
+    const removalChanges = JSON.parse(removalAudit.changes);
+    t.assert.equal(removalChanges.reference.from.id, assetRef.id);
+    t.assert.equal(removalChanges.reference.to, null);
     t.assert.equal((await request(revisionPath, {
       method: 'PATCH', cookie: cookies.editor, body: { title: 'HTTP issue edited' },
     })).status, 200);

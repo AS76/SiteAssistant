@@ -4,8 +4,24 @@ import { createApi } from '../app/api.mjs';
 import { initialView, navGroups } from '../app/domain.mjs';
 import { messages } from '../app/i18n.mjs';
 import {
-  handoverRoleCanEdit, renderHandoverDetail, renderHandoverList, renderHandoverRevision,
+  handoverRoleCanEdit, mountHandoverDossiers, renderHandoverDetail, renderHandoverList, renderHandoverRevision,
 } from '../app/handover-ui.mjs';
+
+function handoverRoot() {
+  let current = null;
+  const root = {
+    isConnected: true,
+    get firstElementChild() { return current; },
+    get innerHTML() { return current?.innerHTML || ''; },
+    set innerHTML(value) {
+      const element = { innerHTML: value, onclick: null, onsubmit: null, querySelector: () => null };
+      Object.defineProperty(element, 'isConnected', { get: () => root.isConnected && current === element });
+      current = element;
+    },
+  };
+  root.innerHTML = '';
+  return root;
+}
 
 const revision = {
   id: 'revision-1', dossier_id: 'dossier-1', revision: 1, status: 'published', title: 'Issued handover',
@@ -63,6 +79,50 @@ test('mutation controls are derived only from edit roles', () => {
   assert.doesNotMatch(viewer, /data-handover-form="edit-revision"/);
   assert.doesNotMatch(viewer, /data-handover-action="publish"/);
   assert.doesNotMatch(editor, /data-handover-action="approve"/);
+});
+
+test('handover remount aborts the previous mount without throwing', () => {
+  const root = handoverRoot();
+  const t = key => messages.it[key] || key;
+  const options = { api: {}, site: 'site-1', role: 'viewer', offline: true, t };
+  assert.doesNotThrow(() => mountHandoverDossiers(root, options));
+  assert.doesNotThrow(() => mountHandoverDossiers(root, options));
+  assert.match(root.firstElementChild.innerHTML, /role="status"/);
+});
+
+test('a pending handover list render cannot overwrite a newer screen', async () => {
+  const root = handoverRoot();
+  const pending = Promise.withResolvers();
+  const t = key => messages.it[key] || key;
+  mountHandoverDossiers(root, {
+    api: { listHandoverDossiers: () => pending.promise },
+    site: 'site-1', role: 'viewer', t,
+  });
+
+  root.innerHTML = '<p data-new-screen>Another screen</p>';
+  pending.resolve([{ id: 'dossier-1', title: 'Delayed handover', revision_count: 0 }]);
+  await new Promise(resolve => setImmediate(resolve));
+
+  assert.match(root.innerHTML, /data-new-screen/);
+  assert.doesNotMatch(root.innerHTML, /Delayed handover/);
+});
+
+test('a list-level dossier create error keeps the list rendered', async () => {
+  const root = handoverRoot();
+  const t = key => messages.it[key] || key;
+  mountHandoverDossiers(root, {
+    api: {
+      listHandoverDossiers: async () => [],
+      createHandoverDossier: async () => { throw new Error('create failed'); },
+    },
+    site: 'site-1', role: 'owner', t,
+  });
+  await new Promise(resolve => setImmediate(resolve));
+
+  const form = { dataset: { handoverForm: 'create-dossier' }, elements: { title: { value: 'Rejected dossier' } } };
+  await root.firstElementChild.onsubmit({ preventDefault() {}, target: { closest: () => form } });
+  assert.match(root.innerHTML, /role="alert">create failed/);
+  assert.match(root.innerHTML, /data-handover-view="list"/);
 });
 
 test('handover is a core site destination and its API client uses site-scoped routes', async () => {
