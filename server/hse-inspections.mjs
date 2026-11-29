@@ -4,11 +4,17 @@ import { randomUUID } from 'node:crypto';
 import { RepositoryError, requireRole } from './repository.mjs';
 import { requireModule } from './module-access.mjs';
 import { appendAuditEvent } from './audit.mjs';
-import { templateForSite } from './hse-assets.mjs';
+import { resolveTemplateForInspection } from './hse-templates.mjs';
+import { scopedReference } from './place-asset-scope.mjs';
 
 const COLUMNS = `id, site_id, asset_id, CAST(performed_on AS TEXT) AS performed_on,
   performed_by, performer_role, mode, outcome, notes, CAST(next_due_on AS TEXT) AS next_due_on,
-  hse_event_id, created_at, updated_at, computed_outcome, declared_outcome, outcome_source, template_status`;
+  hse_event_id, created_at, updated_at, computed_outcome, declared_outcome, outcome_source, template_status,
+  template_id, template_code, template_version, template_content_hash, frequency_verified, place_id, installed_asset_id`;
+const CONTEXT_COLUMNS = `place.name AS place_name, place.kind AS place_kind,
+  asset.name AS installed_asset_name, asset.status AS installed_asset_status, asset.tag AS installed_asset_tag`;
+const CONTEXT_JOINS = `LEFT JOIN places AS place ON place.id = inspection.place_id AND place.site_id = inspection.site_id
+  LEFT JOIN assets AS asset ON asset.id = inspection.installed_asset_id AND asset.site_id = inspection.site_id`;
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const fail = (status, message, code) => { throw new RepositoryError(status, message, code); };
 const invalid = message => fail(400, message, 'VALIDATION_ERROR');
@@ -67,6 +73,23 @@ async function findAsset(db, siteId, assetId) {
   return asset;
 }
 
+async function inspectionContext(tx, siteId, user, placeId, installedAssetId) {
+  let place = null, installed_asset = null;
+  if (placeId !== null) {
+    const row = await tx.get('SELECT id, site_id, name, kind, archived_at FROM places WHERE id = ?', placeId);
+    const { id, name, kind, archived_at } = await scopedReference(tx, row, siteId, user, 'Place');
+    if (archived_at !== null) fail(409, 'The place is archived.', 'PLACE_ARCHIVED');
+    place = { id, name, kind };
+  }
+  if (installedAssetId !== null) {
+    const row = await tx.get('SELECT id, site_id, name, status, tag, archived_at FROM assets WHERE id = ?', installedAssetId);
+    const { id, name, status, tag, archived_at } = await scopedReference(tx, row, siteId, user, 'Installed asset');
+    if (archived_at !== null) fail(409, 'The asset is archived.', 'ASSET_ARCHIVED');
+    installed_asset = { id, name, status, tag };
+  }
+  return { place, installed_asset };
+}
+
 function snapshotItems(input, template) {
   if (!Array.isArray(input)) fail(400, 'Every template item is required exactly once.', 'INSPECTION_ITEMS_INCOMPLETE');
   const codes = new Set(template.items.map(item => item.code));
@@ -81,14 +104,27 @@ function snapshotItems(input, template) {
     });
   }
   if (submitted.size !== codes.size) fail(400, 'Every template item is required exactly once.', 'INSPECTION_ITEMS_INCOMPLETE');
-  return template.items.map((item, position) => ({
-    code: item.code, label: item.label, critical: item.critical, ...submitted.get(item.code), position,
-  }));
+  return template.items.map(({ code, label, critical, position, na_allowed = true, na_requires_reason = true }) => {
+    const answer = submitted.get(code);
+    if (answer.result === 'na' && na_allowed === false) {
+      fail(400, 'Not applicable is not allowed for this checklist item.', 'INSPECTION_NA_NOT_ALLOWED');
+    }
+    return { code, label, critical, position, na_requires_reason, ...answer };
+  });
 }
 
-function withFrequencyVerification(row) {
-  // A stored due date has no record of a verified frequency.
-  return { ...row, frequency_verified: false };
+function inspectionView({ place_name, place_kind, installed_asset_name, installed_asset_status, installed_asset_tag, ...row }) {
+  return {
+    ...row,
+    frequency_verified: Boolean(row.frequency_verified),
+    place: place_name == null ? null : { id: row.place_id, name: place_name, kind: place_kind },
+    installed_asset: installed_asset_name == null ? null : { id: row.installed_asset_id, name: installed_asset_name,
+      status: installed_asset_status, tag: installed_asset_tag },
+  };
+}
+
+function itemView(row) {
+  return { ...row, critical: row.critical === null ? null : Boolean(row.critical) };
 }
 
 export async function createInspection(db, input, user) {
@@ -96,6 +132,8 @@ export async function createInspection(db, input, user) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) invalid('Expected a JSON object.');
   const siteId = validId(input.siteId, 'siteId');
   const assetId = validId(input.assetId, 'assetId');
+  const placeId = input.placeId == null ? null : validId(input.placeId, 'placeId');
+  const installedAssetId = input.installedAssetId == null ? null : validId(input.installedAssetId, 'installedAssetId');
   const performedOn = date(input.performedOn, 'performedOn');
   const performedBy = text(input.performedBy, 'performedBy');
   if (!performedBy || performedBy.length > 200) invalid('performedBy must contain between 1 and 200 characters.');
@@ -116,7 +154,8 @@ export async function createInspection(db, input, user) {
     await inspectionRole(tx, siteId, user, HSE_WRITE_ROLES);
     await tx.run('UPDATE hse_assets SET id = id WHERE id = ? AND site_id = ? AND deleted_at IS NULL', assetId, siteId);
     const asset = await findAsset(tx, siteId, assetId);
-    const template = await templateForSite(tx, asset.template_code, siteId);
+    const template = await resolveTemplateForInspection(tx, asset.template_code, siteId);
+    const context = await inspectionContext(tx, siteId, user, placeId, installedAssetId);
     const items = snapshotItems(input.items, template);
     const { outcome: computedOutcome, reasons } = inspectionSuggestion(items);
     if (reasons.some(reason => reason.code === 'INSPECTION_ITEMS_INCOMPLETE')) {
@@ -132,18 +171,22 @@ export async function createInspection(db, input, user) {
     const id = randomUUID(), now = new Date().toISOString();
     const row = await tx.get(`INSERT INTO hse_inspections
       (id, site_id, asset_id, performed_on, performed_by, performer_role, mode, outcome, notes, next_due_on,
-        created_at, updated_at, computed_outcome, declared_outcome, outcome_source, template_status)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'computed', ?) RETURNING ${COLUMNS}`,
+        created_at, updated_at, computed_outcome, declared_outcome, outcome_source, template_status,
+        template_id, template_code, template_version, template_content_hash, frequency_verified, place_id, installed_asset_id)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'computed', ?, ?, ?, ?, ?,
+        ${template.frequency_verified ? 'TRUE' : 'FALSE'}, ?, ?) RETURNING ${COLUMNS}`,
     id, siteId, assetId, performedOn, performedBy, performerRole, mode, computedOutcome, notes, nextDueOn,
-    now, now, computedOutcome, declaredOutcome, template.status);
+    now, now, computedOutcome, declaredOutcome, template.status, template.id, template.code, template.version,
+    template.content_hash, placeId, installedAssetId);
     const storedItems = [];
     for (const item of items) {
       storedItems.push(await tx.get(`INSERT INTO hse_inspection_items
-        (id, inspection_id, item_code, label, result, note, position) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING *`,
+        (id, inspection_id, item_code, label, result, note, position, critical)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ${item.critical ? 'TRUE' : 'FALSE'}) RETURNING *`,
       randomUUID(), id, item.code, item.label, item.result, item.note, item.position));
     }
     await appendAuditEvent(tx, { entityType: 'hse_inspection', action: 'create', after: row, actor: user.id, at: now });
-    return { ...withFrequencyVerification(row), items: storedItems, asset };
+    return { ...row, frequency_verified: Boolean(row.frequency_verified), ...context, items: storedItems.map(itemView), asset };
   });
 }
 
@@ -159,18 +202,20 @@ export async function listInspections(db, { siteId, assetId } = {}, user) {
     filter = ' AND asset_id = ?';
     values.push(asset);
   }
-  const rows = await db.all(`SELECT ${COLUMNS} FROM hse_inspections WHERE site_id = ?${filter}
-    ORDER BY performed_on DESC, created_at DESC, id DESC`, ...values);
-  return rows.map(withFrequencyVerification);
+  const rows = await db.all(`SELECT inspection.*, ${CONTEXT_COLUMNS}
+    FROM (SELECT ${COLUMNS} FROM hse_inspections WHERE site_id = ?${filter}) AS inspection
+    ${CONTEXT_JOINS} ORDER BY inspection.performed_on DESC, inspection.created_at DESC, inspection.id DESC`, ...values);
+  return rows.map(inspectionView);
 }
 
 export async function getInspection(db, id, user) {
   requireUser(user);
-  const row = await db.get(`SELECT ${COLUMNS} FROM hse_inspections WHERE id = ?`, validId(id, 'id'));
+  const row = await db.get(`SELECT inspection.*, ${CONTEXT_COLUMNS}
+    FROM (SELECT ${COLUMNS} FROM hse_inspections WHERE id = ?) AS inspection ${CONTEXT_JOINS}`, validId(id, 'id'));
   if (!row) fail(404, 'Inspection not found.', 'INSPECTION_NOT_FOUND');
   await inspectionRole(db, row.site_id, user);
   // Historical inspections remain readable after an asset is soft-deleted.
   const asset = await db.get('SELECT id, name, code, template_code FROM hse_assets WHERE id = ?', row.asset_id);
   const items = await db.all('SELECT * FROM hse_inspection_items WHERE inspection_id = ? ORDER BY position', row.id);
-  return { ...withFrequencyVerification(row), items, asset };
+  return { ...inspectionView(row), items: items.map(itemView), asset };
 }

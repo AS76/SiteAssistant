@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { TEMPLATES, templatesForJurisdiction, findTemplate } from '../server/checklists.mjs';
+import { approveTemplate, createTemplate } from '../server/hse-templates.mjs';
 import { createServer } from '../server/http.mjs';
 import { createSite } from '../server/repository.mjs';
 import { saveModuleAccess } from '../server/module-access.mjs';
@@ -110,15 +111,19 @@ test('inspection template HTTP catalogue', async t => {
 
   await t.test('Italian and British sites receive only their own families', async () => {
     for (const jurisdiction of ['IT', 'UK']) {
-      const response = await get(`${path}?siteId=${sites[jurisdiction].id}`);
+      const query = `?siteId=${sites[jurisdiction].id}`;
+      const response = await get(`${path}${query}`);
       assert.equal(response.status, 200);
-      assert.deepEqual(response.body, { jurisdiction, templates: templatesForJurisdiction(jurisdiction) });
+      assert.deepEqual(response, await get(`/api/hse/inspection-template-registry${query}`));
+      assert.equal(response.body.jurisdiction, jurisdiction);
+      assert.deepEqual(response.body.templates.map(template => template.code),
+        templatesForJurisdiction(jurisdiction).map(template => template.code).sort());
     }
   });
 
-  await t.test('the HTTP catalogue exposes only draft, frequency-unverified templates', async () => {
-    const templateFields = ['category', 'code', 'draft', 'frequency_verified', 'intervalMonths',
-      'items', 'jurisdiction', 'kind', 'reference', 'source', 'status', 'title'];
+  await t.test('the HTTP catalogue exposes the seed versions as frequency-unverified drafts', async () => {
+    const templateFields = ['category', 'code', 'draft', 'frequency_verified', 'id', 'intervalMonths',
+      'items', 'jurisdiction', 'kind', 'language', 'reference', 'references', 'scope_kind', 'source', 'status', 'title', 'version'];
     for (const jurisdiction of ['IT', 'UK']) {
       const { status, body } = await get(`${path}?siteId=${sites[jurisdiction].id}`);
       assert.equal(status, 200);
@@ -128,8 +133,34 @@ test('inspection template HTTP catalogue', async t => {
         assert.equal(template.status, 'draft');
         assert.equal(template.draft, true);
         assert.equal(template.frequency_verified, false);
+        assert.equal(template.id, `tpl_${template.code}_v1`);
+        assert.equal(template.version, 1);
+        assert.deepEqual(template.items, findTemplate(template.code).items.map((item, position) => ({
+          ...item, position, item_type: 'conformity', na_allowed: true, na_requires_reason: true,
+          evidence_required_on: null, guidance: null,
+        })));
       }
     }
+  });
+
+  await t.test('the live catalogue shows the version that can be used to record an inspection', async () => {
+    const siteId = sites.IT.id, code = 'synthetic_live_catalogue';
+    const fields = { siteId, code, kind: 'tool', category: 'lifting', title: 'Approved checklist',
+      intervalMonths: 12, frequencyVerified: true, referenceStatus: 'VERIFICATO',
+      reference: 'Synthetic reference', source: 'Synthetic source',
+      items: [{ code: 'first', label: 'Approved check', critical: true }] };
+    const first = await createTemplate(db, fields, users.owner);
+    await approveTemplate(db, first.id, siteId, users.owner);
+    const draft = await createTemplate(db, { ...fields, title: 'Later draft', items: [
+      { code: 'second', label: 'Draft check', critical: true },
+    ] }, users.owner);
+    const live = await get(`${path}?siteId=${siteId}`);
+    const manage = await get(`/api/hse/inspection-template-registry?siteId=${siteId}`);
+    assert.equal(live.status, 200);
+    assert.equal(manage.status, 200);
+    const selected = live.body.templates.find(template => template.code === code);
+    assert.deepEqual([selected.id, selected.status, selected.items[0].code], [first.id, 'approved', 'first']);
+    assert.equal(manage.body.templates.find(template => template.code === code).id, draft.id);
   });
 
   await t.test('the catalogue follows the HSE read roles', async () => {

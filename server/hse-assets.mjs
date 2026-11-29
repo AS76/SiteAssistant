@@ -1,12 +1,13 @@
 import { HSE_READ_ROLES, HSE_WRITE_ROLES } from '../app/hse-permissions.mjs';
 import { randomUUID } from 'node:crypto';
-import { RepositoryError, getSite, requireRole } from './repository.mjs';
+import { RepositoryError, requireRole } from './repository.mjs';
 import { requireModule } from './module-access.mjs';
 import { appendAuditEvent } from './audit.mjs';
-import { findTemplate } from './checklists.mjs';
+import { listTemplateSummariesForSite, templateSummaryForSite } from './hse-templates.mjs';
 
 const COLUMNS = `id, site_id, kind, category, name, code, tool_id, template_code, active,
   notes, deleted_at, created_at, updated_at`;
+const LATEST_INSPECTION_ORDER = 'performed_on DESC, created_at DESC, id DESC';
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const fail = (status, message, code) => { throw new RepositoryError(status, message, code); };
 const invalid = message => fail(400, message, 'VALIDATION_ERROR');
@@ -56,19 +57,17 @@ async function writableSite(tx, siteId, user) {
 }
 
 export async function templateForSite(db, code, siteId) {
-  const template = typeof code === 'string' ? findTemplate(code) : undefined;
-  if (!template) invalid('Unknown templateCode.');
-  const { jurisdiction } = await getSite(db, siteId);
-  if (template.jurisdiction !== jurisdiction) {
-    fail(400, 'Template jurisdiction must match the site.', 'TEMPLATE_JURISDICTION_MISMATCH');
+  try {
+    return await templateSummaryForSite(db, code, siteId);
+  } catch (error) {
+    if (error.code === 'TEMPLATE_NOT_FOUND') invalid('Unknown templateCode.');
+    throw error;
   }
-  return template;
 }
 
-function withTemplate(row) {
-  const template = findTemplate(row.template_code);
+function withTemplate(row, template, inspectionFrequencyVerified) {
   return { ...row, templateTitle: template?.title ?? null, jurisdiction: template?.jurisdiction ?? null,
-    frequencyVerified: template?.frequency_verified ?? false };
+    frequencyVerified: Boolean(inspectionFrequencyVerified ?? template?.frequency_verified) };
 }
 
 async function findAsset(db, id) {
@@ -108,24 +107,28 @@ export async function listHseAssets(db, { siteId } = {}, user) {
   await assetRole(db, site, user);
   const rows = await db.all(`SELECT asset.*,
       CAST(inspection.performed_on AS TEXT) AS last_inspection_on,
-      inspection.outcome AS last_outcome, CAST(inspection.next_due_on AS TEXT) AS next_due_on
+      inspection.outcome AS last_outcome, CAST(inspection.next_due_on AS TEXT) AS next_due_on,
+      inspection.frequency_verified AS inspection_frequency_verified
     FROM (SELECT ${COLUMNS} FROM hse_assets WHERE site_id = ? AND deleted_at IS NULL) asset
     LEFT JOIN hse_inspections inspection ON inspection.id = (
       SELECT latest.id FROM hse_inspections latest
       WHERE latest.site_id = asset.site_id AND latest.asset_id = asset.id
-      ORDER BY latest.performed_on DESC, latest.created_at DESC, latest.id DESC LIMIT 1
+      ORDER BY ${LATEST_INSPECTION_ORDER} LIMIT 1
     ) ORDER BY asset.category, asset.name, asset.id`, site);
+  const templates = new Map((await listTemplateSummariesForSite(db, site)).map(template => [template.code, template]));
   // Local calendar arithmetic keeps the window independent of UTC and DST shifts.
   const calendarDate = date => `${String(date.getFullYear()).padStart(4, '0')}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
   const now = new Date(), today = calendarDate(now);
   now.setDate(now.getDate() + 30);
   const dueSoonThrough = calendarDate(now);
-  return rows.map(({ last_inspection_on: lastInspectionOn, last_outcome: lastOutcome, next_due_on: nextDueOn, ...row }) => {
+  return rows.map(({ last_inspection_on: lastInspectionOn, last_outcome: lastOutcome, next_due_on: nextDueOn,
+    inspection_frequency_verified: inspectionFrequencyVerified, ...row }) => {
     const status = lastInspectionOn === null ? 'never'
       : lastOutcome === 'fail' ? 'failed'
         : nextDueOn !== null && nextDueOn < today ? 'overdue'
           : nextDueOn !== null && nextDueOn <= dueSoonThrough ? 'due_soon' : 'ok';
-    return { ...withTemplate(row), lastInspectionOn, lastOutcome, nextDueOn, status };
+    return { ...withTemplate(row, templates.get(row.template_code), inspectionFrequencyVerified),
+      lastInspectionOn, lastOutcome, nextDueOn, status };
   });
 }
 
@@ -133,7 +136,10 @@ export async function getHseAsset(db, id, user) {
   requireUser(user);
   const row = await findAsset(db, validId(id, 'id'));
   await assetRole(db, row.site_id, user);
-  return withTemplate(row);
+  const templates = await listTemplateSummariesForSite(db, row.site_id);
+  const latest = await db.get(`SELECT frequency_verified FROM hse_inspections
+    WHERE site_id = ? AND asset_id = ? ORDER BY ${LATEST_INSPECTION_ORDER} LIMIT 1`, row.site_id, row.id);
+  return withTemplate(row, templates.find(template => template.code === row.template_code), latest?.frequency_verified);
 }
 
 export async function createHseAsset(db, input, user) {

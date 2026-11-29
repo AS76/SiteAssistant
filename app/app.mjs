@@ -2992,7 +2992,9 @@ async function showHseInspectionForm() {
       <p id="hse-inspection-progress" role="status" aria-live="polite"></p>
       <div class="hse-inspection-checklist">${family.items.map((item, index) => `<div class="hse-inspection-check" data-inspection-row="${index}">
         <span id="hse-check-label-${index}" class="hse-check-label">${esc(item.label)}${item.critical === true ? ` <small class="note">(${esc(t('hseInspectionCriticalItem'))})</small>` : ''}</span>
-        <div class="hse-check-choices" role="group" aria-labelledby="hse-check-label-${index}">${['ok', 'not_ok', 'na'].map(result => button(inspectionItemResultLabelKey(result), 'hse-inspection-result', `data-index="${index}" data-result="${result}" aria-pressed="false"`)).join('')}</div>
+        <div class="hse-check-choices" role="group" aria-labelledby="hse-check-label-${index}">${(item.na_allowed === false ? ['ok', 'not_ok'] : ['ok', 'not_ok', 'na'])
+          .map(result => button(inspectionItemResultLabelKey(result), 'hse-inspection-result', `data-index="${index}" data-result="${result}" aria-pressed="false"`))
+          .join('')}</div>
         <label class="field hse-check-note" hidden for="hse-check-note-${index}">${t('hseInspectionItemNote')}<textarea id="hse-check-note-${index}" data-inspection-note="${index}" maxlength="2000" disabled></textarea></label>
       </div>`).join('')}</div>
       ${field('hseInspectionNotes', 'notes', '', { type: 'textarea', full: true, max: 2000 })}
@@ -3001,7 +3003,9 @@ async function showHseInspectionForm() {
     const form = $('#hse-inspection-form');
     form.inspectionAsset = asset;
     form.inspectionUser = user;
-    form.inspectionItems = family.items.map(({ code, label, critical }) => ({ code, label, critical, result: '', note: '' }));
+    form.inspectionItems = family.items.map(({ code, label, critical, na_requires_reason }) => ({
+      code, label, critical, na_requires_reason, result: '', note: '',
+    }));
     form.addEventListener('change', () => updateHseInspectionForm(form));
     form.addEventListener('input', event => {
       const index = event.target.dataset.inspectionNote;

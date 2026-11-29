@@ -5,7 +5,8 @@ import { createSite } from '../server/repository.mjs';
 import { createTool } from '../server/tools.mjs';
 import { createServer } from '../server/http.mjs';
 import { createHseAsset, listHseAssets, getHseAsset, updateHseAsset, deleteHseAsset } from '../server/hse-assets.mjs';
-import { findTemplate } from '../server/checklists.mjs';
+import { createInspection } from '../server/hse-inspections.mjs';
+import { approveTemplate, createTemplate, seedTemplateCatalogue, templateSummaryForSite } from '../server/hse-templates.mjs';
 import { listAuditEvents } from '../server/audit.mjs';
 import { saveModuleAccess } from '../server/module-access.mjs';
 import { translatePlaceholders } from '../server/storage/pg.mjs';
@@ -30,6 +31,7 @@ async function database(t, driver) {
   });
   const db = { ...adapt(pg), transaction: fn => pg.transaction(tx => fn(adapt(tx))) };
   await migrate(db, { driver });
+  await seedTemplateCatalogue(db);
   return db;
 }
 
@@ -83,6 +85,56 @@ for (const driver of ['sqlite', 'pg']) test(`HSE assets ${driver === 'pg' && !is
     for (const templateCode of ['unknown_template', '', null, undefined, 42, {}]) {
       await t.assert.rejects(() => f.create({ templateCode }), error(400, 'VALIDATION_ERROR'));
       await t.assert.rejects(() => updateHseAsset(db, row.id, { templateCode }, users.owner), error(400, 'VALIDATION_ERROR'));
+    }
+  });
+
+  await t.test('creates and updates assets from registry-only codes and uses the selected title on reads', async t => {
+    const f = await fixture();
+    const input = { siteId: f.site.id, code: 'synthetic_lifting', kind: 'tool', category: 'synthetic_lifting',
+      title: 'Synthetic approved checklist', reference: 'Synthetic reference', source: 'Synthetic source',
+      intervalMonths: 12, referenceStatus: 'VERIFICATO', frequencyVerified: true,
+      items: [{ code: 'condition', label: 'Synthetic condition check', critical: true }] };
+    const first = await createTemplate(db, input, users.owner);
+    await approveTemplate(db, first.id, f.site.id, users.owner);
+    await createTemplate(db, { ...input, title: 'Synthetic later draft', kind: 'ppe', category: 'synthetic_ppe' }, users.owner);
+    const created = await f.create({ templateCode: input.code });
+    const original = await f.create({ name: 'Other synthetic asset' });
+    const updated = await updateHseAsset(db, original.id, { templateCode: input.code }, users.owner);
+    const list = await f.list();
+    for (const row of [created, updated]) {
+      t.assert.deepStrictEqual([row.kind, row.category, row.template_code], [input.kind, input.category, input.code]);
+      for (const view of [list.find(item => item.id === row.id), await getHseAsset(db, row.id, users.verifier)]) {
+        t.assert.deepStrictEqual([view.templateTitle, view.jurisdiction, view.frequencyVerified], [input.title, 'IT', true]);
+      }
+    }
+  });
+
+  await t.test('uses the latest inspection frequency snapshot and falls back to the template for uninspected assets', async t => {
+    const f = await fixture();
+    const input = { siteId: f.site.id, code: 'synthetic_frequency_snapshot', kind: 'tool', category: 'lifting',
+      title: 'Synthetic checklist', reference: 'Synthetic reference', source: 'Synthetic source',
+      intervalMonths: 12, frequencyVerified: false,
+      items: [{ code: 'condition', label: 'Synthetic condition check', critical: true }] };
+    const first = await createTemplate(db, input, users.owner);
+    const inspected = await f.create({ templateCode: input.code });
+    const uninspected = await f.create({ name: 'Synthetic uninspected asset', templateCode: input.code });
+    const inspection = await createInspection(db, {
+      siteId: f.site.id, assetId: inspected.id, performedOn: '2026-01-31', performedBy: 'Example inspector',
+      mode: 'internal', outcome: 'pass', items: [{ code: 'condition', result: 'ok' }],
+    }, users.owner);
+    t.assert.deepStrictEqual([inspection.template_id, inspection.frequency_verified], [first.id, false]);
+
+    const revision = await createTemplate(db, { ...input, title: 'Synthetic revised checklist',
+      referenceStatus: 'VERIFICATO', frequencyVerified: true }, users.owner);
+    await approveTemplate(db, revision.id, f.site.id, users.owner);
+
+    const list = await f.list();
+    t.assert.strictEqual(list.find(row => row.id === inspected.id).nextDueOn, inspection.next_due_on);
+    t.assert.strictEqual(list.find(row => row.id === uninspected.id).status, 'never');
+    for (const [asset, frequencyVerified] of [[inspected, false], [uninspected, true]]) {
+      for (const view of [list.find(row => row.id === asset.id), await getHseAsset(db, asset.id, users.verifier)]) {
+        t.assert.deepStrictEqual([view.templateTitle, view.frequencyVerified], [revision.title, frequencyVerified]);
+      }
     }
   });
 
@@ -222,7 +274,7 @@ for (const driver of ['sqlite', 'pg']) test(`HSE assets ${driver === 'pg' && !is
     const rows = await listHseAssets(db, { siteId: f.site.id.toUpperCase() }, users.verifier);
     t.assert.deepStrictEqual(rows.map(row => row.id), [a.id, z.id, ppe.id, scaffold.id]);
     for (const row of rows) {
-      t.assert.strictEqual(row.templateTitle, findTemplate(row.template_code).title);
+      t.assert.strictEqual(row.templateTitle, (await templateSummaryForSite(db, row.template_code, f.site.id)).title);
       t.assert.strictEqual(row.jurisdiction, 'IT');
       t.assert.strictEqual(row.deleted_at, null);
     }
@@ -352,7 +404,7 @@ for (const driver of ['sqlite', 'pg']) test(`HSE assets ${driver === 'pg' && !is
     const listed = await api(`${path}?siteId=${f.site.id}`, { role: 'verifier' });
     t.assert.strictEqual(listed.status, 200);
     t.assert.deepStrictEqual(listed.body.map(row => row.id), [id]);
-    t.assert.strictEqual(listed.body[0].templateTitle, findTemplate('it_lifting').title);
+    t.assert.strictEqual(listed.body[0].templateTitle, (await templateSummaryForSite(db, 'it_lifting', f.site.id)).title);
     t.assert.strictEqual(listed.body[0].jurisdiction, 'IT');
     const patched = await api(`${path}/${id}`, { method: 'PATCH', role: 'editor', body: { templateCode: 'it_ppe', active: false } });
     t.assert.strictEqual(patched.status, 200);

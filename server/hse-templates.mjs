@@ -25,6 +25,10 @@ const TEMPLATE_FIELDS = ['siteId', 'code', 'jurisdiction', 'language', 'category
 const ITEM_FIELDS = ['code', 'label', 'position', 'critical', 'itemType', 'naAllowed', 'naRequiresReason',
   'evidenceRequiredOn', 'guidance'];
 const STORED_ITEM_FIELDS = 'code, position, label, item_type, critical, na_allowed, na_requires_reason, evidence_required_on, guidance';
+const SUMMARY_FIELDS = `id, code, version, status, title, jurisdiction, kind, category,
+  frequency_verified, frequency_interval_months AS interval_months`;
+const INSPECTION_VERSION_ORDER = "CASE status WHEN 'approved' THEN 0 WHEN 'draft' THEN 1 ELSE 2 END, version DESC";
+const UNSUPPORTED_INSPECTION_JURISDICTIONS = new Set(['UK-GB', 'UK-NI']);
 
 const fail = (status, message, code) => { throw new RepositoryError(status, message, code); };
 const invalid = message => fail(400, message, 'VALIDATION_ERROR');
@@ -125,6 +129,47 @@ export async function seedTemplateCatalogue(db) {
       await insertVersion(tx, template, entry.items.map(newItem), now, { seed: true });
     }
   });
+  return await backfillInspectionTemplates(db);
+}
+
+export async function backfillInspectionTemplates(db) {
+  return await db.transaction(async tx => {
+    const linked = await tx.run(`UPDATE hse_inspections AS inspection
+      SET template_id = template.id, template_code = template.code, template_version = template.version,
+        template_content_hash = template.content_hash, frequency_verified = FALSE
+      FROM hse_assets AS asset
+      JOIN sites AS site ON site.id = asset.site_id
+      JOIN form_templates AS template ON template.code = asset.template_code
+        AND template.jurisdiction = COALESCE(site.jurisdiction_code, site.jurisdiction)
+        AND template.version = 1 AND template.id = 'tpl_' || template.code || '_v1'
+      WHERE inspection.template_id IS NULL AND inspection.asset_id = asset.id AND inspection.site_id = site.id
+        AND (SELECT COUNT(*) FROM hse_inspection_items AS answer WHERE answer.inspection_id = inspection.id)
+          = (SELECT COUNT(*) FROM form_template_items AS item WHERE item.template_id = template.id)
+        AND NOT EXISTS (
+          SELECT 1 FROM hse_inspection_items AS answer
+          WHERE answer.inspection_id = inspection.id
+            AND NOT EXISTS (
+              SELECT 1 FROM form_template_items AS item
+              WHERE item.template_id = template.id AND item.code = answer.item_code
+                AND item.label = answer.label AND item.position = answer.position
+            )
+        )`);
+    const filled = await tx.run(`UPDATE hse_inspection_items AS answer
+      SET critical = item.critical
+      FROM hse_inspections AS inspection
+      JOIN form_template_items AS item ON item.template_id = inspection.template_id
+      WHERE answer.critical IS NULL AND answer.inspection_id = inspection.id AND answer.item_code = item.code`);
+    const { count: unlinkedInspections } = await tx.get(
+      'SELECT COUNT(*) AS count FROM hse_inspections WHERE template_id IS NULL');
+    const { count: unmatchedItems } = await tx.get(`SELECT COUNT(*) AS count FROM hse_inspection_items AS answer
+      JOIN hse_inspections AS inspection ON inspection.id = answer.inspection_id
+      WHERE answer.critical IS NULL AND inspection.template_id IS NOT NULL`);
+    return {
+      inspectionsLinked: linked.rowCount,
+      itemsBackfilled: filled.rowCount,
+      anomalies: { unlinkedInspections: Number(unlinkedInspections), unmatchedItems: Number(unmatchedItems) },
+    };
+  });
 }
 
 function validSiteId(value, user) {
@@ -171,18 +216,64 @@ async function findVersion(db, id, jurisdiction) {
   return row;
 }
 
-export async function listTemplatesForSite(db, siteId, user) {
+async function inspectionVersionForSite(db, code, siteId, columns) {
+  if (typeof code !== 'string' || !TEMPLATE_CODE.test(code)) invalid('Invalid templateCode.');
+  const { jurisdiction } = await getSite(db, siteId);
+  const row = await db.get(`SELECT ${columns} FROM form_templates WHERE code = ?
+    ORDER BY CASE WHEN jurisdiction = ? THEN 0 ELSE 1 END, ${INSPECTION_VERSION_ORDER} LIMIT 1`, code, jurisdiction);
+  if (!row) fail(404, 'Inspection template code not found.', 'TEMPLATE_NOT_FOUND');
+  if (row.jurisdiction !== jurisdiction) {
+    fail(400, 'Template jurisdiction must match the site.', 'TEMPLATE_JURISDICTION_MISMATCH');
+  }
+  if (UNSUPPORTED_INSPECTION_JURISDICTIONS.has(jurisdiction)) {
+    fail(400, 'Inspection templates are unavailable in the site jurisdiction.', 'TEMPLATE_JURISDICTION_UNSUPPORTED');
+  }
+  if (row.status === 'retired') fail(409, 'No active version for this template code.', 'TEMPLATE_UNAVAILABLE');
+  return row;
+}
+
+export async function resolveTemplateForInspection(db, code, siteId) {
+  const { jurisdiction, frequency_interval_months, ...row } = await inspectionVersionForSite(db, code, siteId,
+    'id, code, version, status, jurisdiction, content_hash, frequency_verified, frequency_interval_months');
+  return {
+    ...row,
+    frequency_verified: asBoolean(row.frequency_verified),
+    intervalMonths: frequency_interval_months,
+    items: (await readItems(db, row.id)).map(contentItem),
+  };
+}
+
+function summaryView(row) {
+  return { ...row, frequency_verified: asBoolean(row.frequency_verified) };
+}
+
+export async function templateSummaryForSite(db, code, siteId) {
+  return summaryView(await inspectionVersionForSite(db, code, siteId, SUMMARY_FIELDS));
+}
+
+async function listVersions(db, jurisdiction, columns, order) {
+  return await db.all(`SELECT ${columns} FROM (
+      SELECT form_templates.*, ROW_NUMBER() OVER (PARTITION BY code ORDER BY ${order}) AS selection_rank
+      FROM form_templates WHERE jurisdiction = ? AND status <> 'retired'
+    ) AS ranked WHERE selection_rank = 1 ORDER BY code`, jurisdiction);
+}
+
+export async function listTemplateSummariesForSite(db, siteId) {
+  const { jurisdiction } = await getSite(db, siteId);
+  if (UNSUPPORTED_INSPECTION_JURISDICTIONS.has(jurisdiction)) return [];
+  return (await listVersions(db, jurisdiction, SUMMARY_FIELDS, INSPECTION_VERSION_ORDER)).map(summaryView);
+}
+
+export async function listTemplatesForSite(db, siteId, user, { forInspection = false } = {}) {
   siteId = validSiteId(siteId, user);
   await templateRole(db, siteId, user);
   const { jurisdiction } = await getSite(db, siteId);
-  const rows = await db.all(`SELECT template.* FROM form_templates template
-    JOIN (
-      SELECT code, MAX(version) AS version FROM form_templates
-      WHERE jurisdiction = ? AND status <> 'retired' GROUP BY code
-    ) latest ON latest.code = template.code AND latest.version = template.version
-    ORDER BY template.code`, jurisdiction);
+  if (forInspection && UNSUPPORTED_INSPECTION_JURISDICTIONS.has(jurisdiction)) return { jurisdiction, templates: [] };
+  const rows = await listVersions(db, jurisdiction, '*', forInspection ? INSPECTION_VERSION_ORDER : 'version DESC');
   const templates = [];
-  for (const row of rows) templates.push(templateView(row, await readItems(db, row.id), { summary: true }));
+  for (const { selection_rank, ...row } of rows) {
+    templates.push(templateView(row, await readItems(db, row.id), { summary: true }));
+  }
   return { jurisdiction, templates };
 }
 

@@ -5,6 +5,7 @@ import { createSite } from '../server/repository.mjs';
 import { createServer } from '../server/http.mjs';
 import { createHseAsset, listHseAssets, updateHseAsset, deleteHseAsset } from '../server/hse-assets.mjs';
 import { createInspection, listInspections, getInspection } from '../server/hse-inspections.mjs';
+import { approveTemplate, createTemplate, resolveTemplateForInspection, retireTemplate, seedTemplateCatalogue } from '../server/hse-templates.mjs';
 import { hseSummary, listHseEvents } from '../server/hse.mjs';
 import { findTemplate } from '../server/checklists.mjs';
 import { listAuditEvents } from '../server/audit.mjs';
@@ -60,17 +61,84 @@ for (const driver of ['sqlite', 'pg']) test(`HSE inspections ${driver === 'pg' &
     } });
     t.assert.ok(registry.some(row => row.version === '056'));
     t.assert.deepStrictEqual({ ...await inspection() }, { ...before.inspection, computed_outcome: 'pass',
-      declared_outcome: null, outcome_source: 'backfilled', template_status: null });
-    t.assert.deepStrictEqual(await items(), before.items);
+      declared_outcome: null, outcome_source: 'backfilled', template_status: null, template_id: null, template_code: null,
+      template_version: null, template_content_hash: null, frequency_verified: driver === 'sqlite' ? 0 : false,
+      place_id: null, installed_asset_id: null, legacy_source: null, legacy_id: null });
+    t.assert.deepStrictEqual((await items()).map(row => ({ ...row })), before.items.map(row => ({ ...row, critical: null })));
     t.assert.deepStrictEqual(await event(), before.event);
   });
+  await seedTemplateCatalogue(db);
+
+  const liftingItems = findTemplate('it_lifting').items;
+  for (const { name, assetTemplateCode, snapshot, links } of [
+    { name: 'links a legacy snapshot that matches the seeded template exactly',
+      assetTemplateCode: 'it_lifting', snapshot: liftingItems, links: true },
+    { name: 'leaves a lifting snapshot unlinked after the asset switches to PPE',
+      assetTemplateCode: 'it_ppe', snapshot: liftingItems, links: false },
+    { name: 'leaves a legacy snapshot with an extra item unlinked',
+      assetTemplateCode: 'it_lifting', snapshot: [...liftingItems, { code: 'unmatched', label: 'Original unmatched check' }],
+      links: false },
+  ]) {
+    await t.test(`071 ${name}`, async t => {
+      const legacy = await database(t, driver);
+      const [siteId, assetId, inspectionId, auditId, actor] = Array.from({ length: 5 }, () => randomUUID());
+      const at = '2026-01-31T12:00:00Z';
+      const inspection = () => legacy.get('SELECT * FROM hse_inspections WHERE id = ?', inspectionId);
+      const items = () => legacy.all('SELECT * FROM hse_inspection_items WHERE inspection_id = ? ORDER BY position', inspectionId);
+      const audit = () => legacy.get('SELECT * FROM audit_events WHERE id = ?', auditId);
+      let before;
+      await assertUpgrade(legacy, { driver, async afterCommit(version) {
+        if (version !== '070') return;
+        await legacy.run('INSERT INTO sites (id, code, name, created_at) VALUES (?, ?, ?, ?)',
+          siteId, 'SYNTHETIC-071', 'Synthetic legacy site', at);
+        await legacy.run(`INSERT INTO hse_assets (id, site_id, kind, category, name, template_code, created_at, updated_at)
+          VALUES (?, ?, 'tool', 'lifting', 'Synthetic legacy asset', 'it_lifting', ?, ?)`, assetId, siteId, at, at);
+        await legacy.run(`INSERT INTO hse_inspections (id, site_id, asset_id, performed_on, performed_by, mode, outcome,
+          computed_outcome, declared_outcome, outcome_source, template_status, created_at, updated_at)
+          VALUES (?, ?, ?, '2026-01-31', 'Synthetic inspector', 'internal', 'pass', 'pass', 'pass', 'computed', 'draft', ?, ?)`,
+        inspectionId, siteId, assetId, at, at);
+        for (const [position, { code, label }] of snapshot.entries()) {
+          await legacy.run(`INSERT INTO hse_inspection_items (id, inspection_id, item_code, label, result, position)
+            VALUES (?, ?, ?, ?, ?, ?)`, randomUUID(), inspectionId, code, label, code === 'structure' ? 'not_ok' : 'ok', position);
+        }
+        await legacy.run(`INSERT INTO audit_events (id, site_id, entity_type, entity_id, action, at, actor, changes)
+          VALUES (?, ?, 'hse_inspection', ?, 'create', ?, ?, '{}')`, auditId, siteId, inspectionId, at, actor);
+        if (assetTemplateCode !== 'it_lifting') {
+          await legacy.run('UPDATE hse_assets SET template_code = ? WHERE id = ?', assetTemplateCode, assetId);
+        }
+        before = { inspection: await inspection(), items: await items(), audit: await audit() };
+      } });
+      const anomalies = { unlinkedInspections: links ? 0 : 1, unmatchedItems: 0 };
+      t.assert.deepStrictEqual(await seedTemplateCatalogue(legacy), {
+        inspectionsLinked: links ? 1 : 0, itemsBackfilled: links ? snapshot.length : 0, anomalies,
+      });
+      const template = await legacy.get('SELECT id, content_hash FROM form_templates WHERE id = ?', `tpl_${assetTemplateCode}_v1`);
+      t.assert.ok(template);
+      const expected = { ...before.inspection, template_id: links ? template.id : null,
+        template_code: links ? assetTemplateCode : null, template_version: links ? 1 : null,
+        template_content_hash: links ? template.content_hash : null, frequency_verified: driver === 'sqlite' ? 0 : false,
+        place_id: null, installed_asset_id: null, legacy_source: null, legacy_id: null };
+      const expectedItems = before.items.map((row, index) => {
+        const critical = snapshot[index].critical;
+        return { ...row, critical: links ? (driver === 'sqlite' ? Number(critical) : critical) : null };
+      });
+      t.assert.deepStrictEqual({ ...await inspection() }, expected);
+      t.assert.deepStrictEqual((await items()).map(row => ({ ...row })), expectedItems);
+      t.assert.deepStrictEqual(await audit(), before.audit);
+      t.assert.deepStrictEqual(await seedTemplateCatalogue(legacy), { inspectionsLinked: 0, itemsBackfilled: 0, anomalies });
+      t.assert.deepStrictEqual({ ...await inspection() }, expected);
+      t.assert.deepStrictEqual((await items()).map(row => ({ ...row })), expectedItems);
+      t.assert.deepStrictEqual(await audit(), before.audit);
+    });
+  }
 
   const { users, cookies } = await authFixture(db);
   const error = (status, code) => ({ status, code });
   const fixture = async (templateCode = 'it_lifting', roles = ['owner', 'editor', 'verifier', 'viewer']) => {
-    const template = findTemplate(templateCode);
-    const site = await createSite(db, { code: randomUUID(), name: 'Synthetic inspection site', jurisdiction: template.jurisdiction });
+    const { jurisdiction } = findTemplate(templateCode);
+    const site = await createSite(db, { code: randomUUID(), name: 'Synthetic inspection site', jurisdiction });
     for (const role of roles) await db.run('INSERT INTO site_members VALUES (?, ?, ?)', site.id, users[role].id, role);
+    const template = await resolveTemplateForInspection(db, templateCode, site.id);
     const asset = await createHseAsset(db, { siteId: site.id, name: 'Synthetic asset', code: 'ASSET-1', templateCode }, users.owner);
     const input = { siteId: site.id, assetId: asset.id, performedOn: '2026-01-31',
       performedBy: 'Example inspector', mode: 'internal', outcome: 'pass',
@@ -103,6 +171,8 @@ for (const driver of ['sqlite', 'pg']) test(`HSE inspections ${driver === 'pg' &
     t.assert.strictEqual(row.outcome, 'pass_with_notes');
     t.assert.strictEqual(row.notes, 'Header note');
     t.assert.strictEqual(row.hse_event_id, null);
+    t.assert.deepStrictEqual([row.template_id, row.template_code, row.template_version, row.template_content_hash,
+      row.template_status, row.frequency_verified], [f.template.id, f.template.code, 1, f.template.content_hash, 'draft', false]);
     t.assert.strictEqual(row.performed_on, '2026-01-31');
     t.assert.ok(Number.isFinite(Date.parse(row.created_at)));
     t.assert.strictEqual(new Date(row.updated_at).toISOString(), new Date(row.created_at).toISOString());
@@ -110,13 +180,14 @@ for (const driver of ['sqlite', 'pg']) test(`HSE inspections ${driver === 'pg' &
     t.assert.strictEqual(stored.length, f.template.items.length);
     t.assert.deepStrictEqual(stored.map(item => [item.item_code, item.label, item.position, item.result]),
       f.template.items.map((item, position) => [item.code, item.label, position, results[position]]));
+    t.assert.deepStrictEqual(row.items.map(item => item.critical), f.template.items.map(item => item.critical));
     t.assert.strictEqual(stored[0].note, 'Example note');
     t.assert.strictEqual(stored[1].note, 'Example note');
     t.assert.strictEqual(new Set(stored.map(item => item.id)).size, stored.length);
     t.assert.ok(await db.get('SELECT id FROM hse_inspections WHERE id = ?', row.id));
   });
 
-  await t.test('stores computed and declared outcomes without creating register rows or event audits', async t => {
+  await t.test('A01 stores computed and declared outcomes without creating register rows or event audits', async t => {
     const f = await fixture();
     for (const [mode, outcome] of [
       ['internal', 'pass'], ['external', 'pass_with_notes'], ['internal', 'fail'],
@@ -133,6 +204,102 @@ for (const driver of ['sqlite', 'pg']) test(`HSE inspections ${driver === 'pg' &
       by_type: { near_miss: 0, accident: 0, observation: 0, inspection: 0, external_visit: 0 },
       by_severity: { low: 0, medium: 0, high: 0 }, total: 0,
     });
+  });
+
+  for (const approve of [false, true]) {
+    await t.test(`A03 retains version 1 snapshots when version 2 is ${approve ? 'approved' : 'draft'}`, async t => {
+      const f = await fixture();
+      const code = approve ? 'synthetic_approved_snapshot' : 'synthetic_draft_snapshot';
+      const input = { siteId: f.site.id, code, category: 'lifting', kind: 'tool', title: 'Synthetic versioned checklist',
+        reference: 'Synthetic reference', source: 'Synthetic source', intervalMonths: 12 };
+      const first = await createTemplate(db, { ...input, items: [
+        { code: 'structure', label: 'Original structure check', critical: true, position: 4 },
+        { code: 'label', label: 'Original label check', critical: false, position: 1 },
+      ] }, users.owner);
+      await updateHseAsset(db, f.asset.id, { templateCode: code }, users.owner);
+      const historical = await f.create({ items: [{ code: 'structure', result: 'ok' }, { code: 'label', result: 'ok' }] });
+      const storedSnapshot = await getInspection(db, historical.id, users.verifier);
+      const revisionFields = { ...input, referenceStatus: 'VERIFICATO', frequencyVerified: approve, items: [
+        { code: 'structure', label: 'Revised structure check', critical: false },
+        { code: 'control', label: 'New control check', critical: true },
+      ] };
+      const second = await createTemplate(db, revisionFields, users.owner);
+      if (approve) {
+        await approveTemplate(db, second.id, f.site.id, users.owner);
+        await createTemplate(db, { ...input, items: [{ code: 'draft_only', label: 'Draft check', critical: true }] }, users.owner);
+      }
+      const current = await f.create({ items: [{ code: 'control', result: 'ok' }, { code: 'structure', result: 'ok' }] });
+      t.assert.notStrictEqual(second.content_hash, first.content_hash);
+      t.assert.deepStrictEqual([current.template_id, current.template_version, current.template_content_hash,
+        current.template_status, current.frequency_verified], [second.id, 2, second.content_hash, approve ? 'approved' : 'draft', approve]);
+      const detail = await getInspection(db, historical.id, users.verifier);
+      t.assert.deepStrictEqual(detail, storedSnapshot);
+      t.assert.deepStrictEqual([detail.template_id, detail.template_code, detail.template_version, detail.template_content_hash,
+        detail.template_status, detail.frequency_verified], [first.id, code, 1, first.content_hash, 'draft', false]);
+      t.assert.deepStrictEqual(detail.items.map(item => [item.item_code, item.label, item.position, item.critical]), [
+        ['label', 'Original label check', 1, false], ['structure', 'Original structure check', 4, true],
+      ]);
+      t.assert.deepStrictEqual((await f.list()).map(row => [row.template_id, row.template_version, row.frequency_verified]).sort(),
+        [[first.id, 1, false], [second.id, 2, approve]].sort());
+    });
+  }
+
+  await t.test('reports unknown and retired-only template codes explicitly', async t => {
+    const f = await fixture(), code = 'synthetic_retired_snapshot';
+    await t.assert.rejects(() => resolveTemplateForInspection(db, code, f.site.id), error(404, 'TEMPLATE_NOT_FOUND'));
+    const { id } = await createTemplate(db, { siteId: f.site.id, code, kind: 'tool', category: 'lifting',
+      title: 'Synthetic checklist', reference: 'Synthetic reference', source: 'Synthetic source', intervalMonths: 12,
+      items: [{ code: 'structure', label: 'Synthetic structural check', critical: true }] }, users.owner);
+    await updateHseAsset(db, f.asset.id, { templateCode: code }, users.owner);
+    await retireTemplate(db, id, f.site.id, users.owner);
+    await t.assert.rejects(() => f.create(), error(409, 'TEMPLATE_UNAVAILABLE'));
+    t.assert.deepStrictEqual(await f.list(), []);
+  });
+
+  await t.test('stores optional same-site context and rejects invalid references without side effects', async t => {
+    const f = await fixture(), foreign = await fixture();
+    const at = '2026-01-01T00:00:00Z';
+    const place = async (site, archivedAt = null) => {
+      const id = randomUUID();
+      await db.run(`INSERT INTO places (id, site_id, kind, name, created_by, archived_at, created_at, updated_at)
+        VALUES (?, ?, 'room', 'Synthetic room', ?, ?, ?, ?)`, id, site.id, users.owner.id, archivedAt, at, at);
+      return { id, name: 'Synthetic room', kind: 'room' };
+    };
+    const asset = async (site, archivedAt = null) => {
+      const id = randomUUID(), tag = `SYN-${id}`;
+      await db.run(`INSERT INTO assets (id, site_id, tag, name, category, status, installed_on, archived_at, created_at, updated_at)
+        VALUES (?, ?, ?, 'Synthetic installed asset', 'pump', 'installed', '2026-01-01', ?, ?, ?)`, id, site.id, tag, archivedAt, at, at);
+      return { id, name: 'Synthetic installed asset', status: 'installed', tag };
+    };
+    const localPlace = await place(f.site), localAsset = await asset(f.site);
+    const linked = await f.create({ placeId: localPlace.id.toUpperCase(), installedAssetId: localAsset.id });
+    const unlinked = await f.create({ placeId: null });
+    for (const view of [linked, (await f.list()).find(row => row.id === linked.id), await getInspection(db, linked.id, users.verifier)]) {
+      t.assert.deepStrictEqual([view.place_id, view.installed_asset_id, view.place, view.installed_asset],
+        [localPlace.id, localAsset.id, localPlace, localAsset]);
+    }
+    t.assert.deepStrictEqual([unlinked.place_id, unlinked.installed_asset_id, unlinked.place, unlinked.installed_asset],
+      [null, null, null, null]);
+    const readState = async () => ({
+      inspections: await db.all('SELECT * FROM hse_inspections ORDER BY id'),
+      answers: await db.all('SELECT * FROM hse_inspection_items ORDER BY id'),
+      audit: await db.all('SELECT * FROM audit_events ORDER BY id'),
+    });
+    const failures = [
+      [{ placeId: 'malformed' }, 400, 'VALIDATION_ERROR'],
+      [{ installedAssetId: 'malformed' }, 400, 'VALIDATION_ERROR'],
+      [{ placeId: randomUUID() }, 404, 'REFERENCE_NOT_FOUND'],
+      [{ installedAssetId: randomUUID() }, 404, 'REFERENCE_NOT_FOUND'],
+      [{ placeId: (await place(foreign.site)).id }, 422, 'CROSS_SITE_REFERENCE'],
+      [{ installedAssetId: (await asset(foreign.site)).id }, 422, 'CROSS_SITE_REFERENCE'],
+      [{ placeId: (await place(f.site, at)).id }, 409, 'PLACE_ARCHIVED'],
+      [{ installedAssetId: (await asset(f.site, at)).id }, 409, 'ASSET_ARCHIVED'],
+    ];
+    const before = await readState();
+    for (const [input, status, code] of failures) {
+      await t.assert.rejects(() => f.create(input), error(status, code));
+      t.assert.deepStrictEqual(await readState(), before);
+    }
   });
 
   await t.test('derives every status in order using local calendar dates and an inclusive 30-day window', async t => {
@@ -222,6 +389,34 @@ for (const driver of ['sqlite', 'pg']) test(`HSE inspections ${driver === 'pg' &
     const saved = await f.create({ items });
     t.assert.strictEqual(saved.computed_outcome, 'pass');
     t.assert.strictEqual(saved.items[0].note, 'Synthetic explanation');
+  });
+
+  await t.test('enforces the selected template N/A rules before writing an inspection', async t => {
+    const f = await fixture(), code = 'synthetic_na_rules';
+    const template = await createTemplate(db, { siteId: f.site.id, code, kind: 'tool', category: 'lifting',
+      title: 'Synthetic N/A checklist', reference: 'Synthetic reference', source: 'Synthetic source', intervalMonths: 12,
+      items: [
+        { code: 'required_check', label: 'Synthetic required check', critical: true, naAllowed: false },
+        { code: 'optional_reason', label: 'Synthetic optional reason', critical: false, naRequiresReason: false },
+        { code: 'required_reason', label: 'Synthetic required reason', critical: false, naRequiresReason: true },
+      ] }, users.owner);
+    await updateHseAsset(db, f.asset.id, { templateCode: code }, users.owner);
+    const answers = change => template.items.map(({ code }) => code === change.code ? change : { code, result: 'ok' });
+    for (const [answer, errorCode] of [
+      [{ code: 'required_check', result: 'na', note: 'Synthetic explanation', na_allowed: true }, 'INSPECTION_NA_NOT_ALLOWED'],
+      [{ code: 'required_reason', result: 'na', note: '  ', na_requires_reason: false }, 'INSPECTION_NA_NOTE_REQUIRED'],
+    ]) {
+      await t.assert.rejects(() => f.create({ items: answers(answer) }), error(400, errorCode));
+      t.assert.deepStrictEqual(await f.list(), []);
+      t.assert.deepStrictEqual(await db.all(`SELECT item.id FROM hse_inspection_items item
+        JOIN hse_inspections inspection ON inspection.id = item.inspection_id WHERE inspection.site_id = ?`, f.site.id), []);
+      t.assert.deepStrictEqual(await listAuditEvents(db, { siteId: f.site.id, entityType: 'hse_inspection' }, users.owner), []);
+    }
+
+    const saved = await f.create({ items: answers({ code: 'optional_reason', result: 'na' }) });
+    t.assert.deepStrictEqual([saved.template_id, saved.computed_outcome], [template.id, 'pass']);
+    const item = (await getInspection(db, saved.id, users.verifier)).items.find(item => item.item_code === 'optional_reason');
+    t.assert.deepStrictEqual([item.result, item.note], ['na', null]);
   });
 
   await t.test('computes month intervals with end-of-month clamping and leap years', async t => {
@@ -397,7 +592,7 @@ for (const driver of ['sqlite', 'pg']) test(`HSE inspections ${driver === 'pg' &
     for (const [column, value] of [['mode', 'bad'], ['outcome', 'bad']]) {
       await t.assert.rejects(() => db.run(`UPDATE hse_inspections SET ${column} = ? WHERE id = ?`, value, row.id), /check/i);
     }
-    for (const column of ['site_id', 'asset_id']) {
+    for (const column of ['site_id', 'asset_id', 'template_id', 'place_id', 'installed_asset_id']) {
       await t.assert.rejects(() => db.run(`UPDATE hse_inspections SET ${column} = ? WHERE id = ?`, randomUUID(), row.id), /foreign key/i);
     }
     const item = row.items[0];
@@ -467,6 +662,12 @@ for (const driver of ['sqlite', 'pg']) test(`HSE inspections ${driver === 'pg' &
     const detail = await api(`${path}/${id}`, { role: 'verifier' });
     t.assert.strictEqual(detail.status, 200);
     t.assert.deepStrictEqual(detail.body.items.map(item => item.position), f.template.items.map((_, index) => index));
+    t.assert.deepStrictEqual(detail.body.items.map(item => item.critical), f.template.items.map(item => item.critical));
+    for (const row of [created.body, listed.body[0], detail.body]) {
+      t.assert.deepStrictEqual([row.template_id, row.template_code, row.template_version, row.template_content_hash,
+        row.frequency_verified, row.place, row.installed_asset],
+      [f.template.id, f.template.code, 1, f.template.content_hash, false, null, null]);
+    }
     t.assert.deepStrictEqual(detail.body.asset, { id: f.asset.id, name: f.asset.name, code: f.asset.code, template_code: f.asset.template_code });
     const privateRow = await restricted.create();
     for (const [url, method, body, role, status, code] of [
@@ -576,7 +777,7 @@ for (const driver of ['sqlite', 'pg']) test(`HSE inspections ${driver === 'pg' &
     });
 
     await t.test('HTTP demo inspections require an accessible sandbox membership', async t => {
-      const sandbox = await createSite(db, { code: randomUUID(), name: 'Synthetic sandbox', jurisdiction: f.template.jurisdiction },
+      const sandbox = await createSite(db, { code: randomUUID(), name: 'Synthetic sandbox', jurisdiction: f.site.jurisdiction },
         { demoSandbox: true });
       await db.run("INSERT INTO site_members VALUES (?, ?, 'owner')", sandbox.id, users.owner.id);
       const asset = await createHseAsset(db, { siteId: sandbox.id, name: 'Synthetic sandbox asset', templateCode: f.template.code }, users.owner);

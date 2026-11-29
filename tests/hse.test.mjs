@@ -6,6 +6,7 @@ import { createServer } from '../server/http.mjs';
 import { HSE_TYPES, HSE_MANUAL_TYPES, HSE_SEVERITIES, listHseEvents, createHseEvent, updateHseEvent, deleteHseEvent, hseSummary } from '../server/hse.mjs';
 import { createHseAsset } from '../server/hse-assets.mjs';
 import { createInspection } from '../server/hse-inspections.mjs';
+import { seedTemplateCatalogue } from '../server/hse-templates.mjs';
 import { findTemplate } from '../server/checklists.mjs';
 import { saveModuleAccess } from '../server/module-access.mjs';
 import { translatePlaceholders } from '../server/storage/pg.mjs';
@@ -30,6 +31,7 @@ async function database(t, driver) {
   });
   const db = { ...adapt(pg), transaction: fn => pg.transaction(tx => fn(adapt(tx))) };
   await migrate(db, { driver });
+  await seedTemplateCatalogue(db);
   return db;
 }
 

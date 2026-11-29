@@ -567,6 +567,10 @@
     "definition": "FOREIGN KEY (asset_id) REFERENCES hse_assets(id)",
     "validated": true
   },
+  "constraint hse_inspections.hse_inspections_installed_asset_id_fkey": {
+    "definition": "FOREIGN KEY (installed_asset_id) REFERENCES assets(id)",
+    "validated": true
+  },
   "constraint hse_inspections.hse_inspections_mode_check": {
     "definition": "CHECK ((mode = ANY (ARRAY['internal'::text, 'external'::text])))",
     "validated": true
@@ -579,8 +583,16 @@
     "definition": "PRIMARY KEY (id)",
     "validated": true
   },
+  "constraint hse_inspections.hse_inspections_place_id_fkey": {
+    "definition": "FOREIGN KEY (place_id) REFERENCES places(id)",
+    "validated": true
+  },
   "constraint hse_inspections.hse_inspections_site_id_fkey": {
     "definition": "FOREIGN KEY (site_id) REFERENCES sites(id)",
+    "validated": true
+  },
+  "constraint hse_inspections.hse_inspections_template_id_fkey": {
+    "definition": "FOREIGN KEY (template_id) REFERENCES form_templates(id)",
     "validated": true
   },
   "constraint idempotency_keys.idempotency_keys_pkey": {
@@ -5353,6 +5365,14 @@
         "default_value": null,
         "identity": "",
         "generated": ""
+      },
+      {
+        "name": "critical",
+        "type": "boolean",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
       }
     ]
   },
@@ -5489,6 +5509,78 @@
       },
       {
         "name": "template_status",
+        "type": "text",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "template_id",
+        "type": "text",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "template_code",
+        "type": "text",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "template_version",
+        "type": "integer",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "template_content_hash",
+        "type": "text",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "frequency_verified",
+        "type": "boolean",
+        "required": true,
+        "default_value": "false",
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "place_id",
+        "type": "uuid",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "installed_asset_id",
+        "type": "uuid",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "legacy_source",
+        "type": "text",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "legacy_id",
         "type": "text",
         "required": false,
         "default_value": null,
