@@ -1,6 +1,6 @@
 # F0-10A · HSE inspections endpoint matrix
 
-This matrix records the F0-D authorization and inspection semantics after PR #62 and the C-03a submission and evidence contract. Verifiers can read inspections. Review and closure belong to C-05.
+This matrix records the F0-D authorization and inspection semantics after PR #62, the C-03a submission and evidence contract, and the C-04a findings API. Verifiers can read inspections and findings. Inspection review and closure belong to C-05.
 
 ## Endpoint inventory
 
@@ -11,6 +11,9 @@ This matrix records the F0-D authorization and inspection semantics after PR #62
 | GET | `/api/hse/inspections` | `listInspections` | owner, editor, verifier, demo_user | — | `hse` | Checks membership on query `siteId` and restricts rows and their items to that site. Optional `assetId` must identify a non-deleted asset on that site. |
 | GET | `/api/hse/inspections/:id` | `getInspection` | owner, editor, verifier, demo_user | — | `hse` | Validates the UUID and looks up the inspection first. Checks membership on the stored `site_id` before returning the inspection, its items and its asset summary. |
 | GET | `/api/hse/inspection-templates` | `listTemplatesForSite` | owner, editor, verifier, demo_user | — | `hse` | Checks membership on query `siteId` and returns inspection templates for the site’s jurisdiction. |
+| POST | `/api/hse/findings` | `createFindingResponse` | — | owner, editor, demo_user | `hse`, `tasks` for task creation or linking, `deviations` for deviation linking | Checks the inspection, stored item and existing links within the body’s `siteId`. |
+| GET | `/api/hse/findings?siteId=&inspectionId=` | `listFindings` | owner, editor, verifier, demo_user | — | `hse` | Requires `siteId`. The optional `inspectionId` must belong to that site. |
+| GET | `/api/hse/findings/:id` | `getFinding` | owner, editor, verifier, demo_user | — | `hse` | Checks membership on the finding’s stored `site_id`. |
 
 Under standard session authentication, the router rejects unauthenticated requests with `401 AUTH_REQUIRED` before route validation. POST and PATCH use `readJson` before invoking their handlers and return `400 INVALID_JSON` for invalid JSON or a non-object body. The inspection handlers also check for an authenticated user when called directly. [Router](../server/http.mjs), [Session authentication](../server/auth.mjs), [Inspection handlers](../server/hse-inspections.mjs), [Template registry](../server/hse-templates.mjs).
 
@@ -162,6 +165,27 @@ Catalogue tests are in [tests/checklists.test.mjs](../tests/checklists.test.mjs)
 - **C9** — `the catalogue requires authentication`.
 - **C10** — `all seven draft templates have valid metadata and unique visual checks` (static catalogue test).
 
+## C-04a finding cases
+
+Finding creation uses the item snapshot on the submitted inspection. A negative inspection or an unlinked finding creates zero HSE events. Supply `hseEvent` to create a manual event or `hseEventId` to link an existing one. A finding can have one task, one deviation and one HSE event. The POST can create a corrective task and a manual HSE event in the same transaction. Existing deviations come from the deviations register.
+
+Creation, list and detail return the stored item as `{code, label, result}`, `stop_work_declared` as a boolean, and `task`, `deviation` and `hse_event` summaries. Absent links are null. Lists sort ascending by `raised_at` and then `id`. [Finding handlers](../server/inspection-findings.mjs).
+
+| Case | Condition | Expected result |
+| --- | --- | --- |
+| F-01 | Create an unlinked finding and read it through list and detail | `201` with `open` status and one `inspection_finding` create audit event. Both reads return `200`. |
+| F-02 | Supply a task with executor, verifier and due date | `201` with `actioned` status and a same-site task of kind `corrective`. An omitted title defaults to the finding description. |
+| F-03 | Submit a negative inspection, then create an unlinked finding and a finding with an explicit manual event | The inspection and unlinked finding create zero HSE events. The explicit event is saved and linked to the `actioned` finding. |
+| F-04 | Submit `immediate_danger` without an event or without `stopWorkDeclared: true` | `400 FINDING_IMMEDIATE_DANGER_EVENT_REQUIRED` or `400 FINDING_STOP_WORK_REQUIRED`. No finding or linked record is created. |
+| F-05 | Request another site’s finding, inspection or linked record, or request access with an ineligible role or denied module | `403 FORBIDDEN` for membership or role denial and `403 MODULE_FORBIDDEN` for module denial. A reference outside the request site returns `404`. Rejected writes have no side effects. |
+| F-06 | Retry the same POST with the same `Idempotency-Key` (A02) | The same user and normalized input receive the original `201` response, with one finding, one task and one event in the database. An eligible user reusing the key with another payload or identity receives `409 IDEMPOTENCY_KEY_REUSED`. |
+| F-07 | Link an existing same-site task, deviation and HSE event | `201` with `actioned` status and summaries for all three. A soft-deleted event is rejected with `404 HSE_NOT_FOUND` on a new link. |
+| F-08 | Supply an unknown item, an invalid result for the chosen kind, or an unsupported field or conflicting link | `400 INSPECTION_ITEMS_UNKNOWN`, `400 FINDING_ITEM_RESULT_INVALID` or `400 VALIDATION_ERROR`. `non_conformity` and `immediate_danger` require `not_ok` or `not_verified`. Other kinds accept any stored result. |
+| F-09 | Retry after write permission is lost, a required module is denied, or the item has disappeared | Replay rechecks role, modules and inspection/item existence. It returns the corresponding `403`, `404` or `400`. |
+| F-10 | Event creation fails after the transaction creates a task | The transaction rolls back the task, task history and idempotency reservation. A corrected request can reuse the key. |
+
+The finding cases exercise the HTTP request listener on SQLite and PGlite. Migration tests also check that existing audit rows survive migration 073. [Finding tests](../tests/inspection-findings.test.mjs), [Migration tests](../tests/migrations.test.mjs).
+
 ## Verification
 
 The F0-10A baseline reviewer ran `env -u DATABASE_URL node --test tests/hse-inspections.test.mjs tests/checklists.test.mjs` on SQLite and PGlite and recorded **69/69 pass**. The C-03a focused run covered the inspection, shared outcome, migration, asset, catalogue and jurisdiction suites: **186 pass / 0 fail / 2 skip** on SQLite and PGlite. The CI matrix is the release gate.
@@ -175,7 +199,7 @@ The seven seeded templates remain draft and frequency-unverified. The response r
 | Increment | Planned surface | Coverage |
 | --- | --- | --- |
 | C-03b | Mobile inspection form, offline drafts, and photo capture and upload UI | Planned |
-| C-04 | Inspection findings and task links | Planned |
+| C-04b | Finding status transitions and revision history (A04) | Planned |
 | C-05 | Inspection review and closure workflow | Planned |
 
 ## Findings and residual gaps
