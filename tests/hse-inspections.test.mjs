@@ -369,6 +369,34 @@ for (const driver of ['sqlite', 'pg']) test(`HSE inspections ${driver === 'pg' &
     t.assert.strictEqual(saved.items[0].note, 'Synthetic explanation');
   });
 
+  await t.test('enforces the selected template N/A rules before writing an inspection', async t => {
+    const f = await fixture(), code = 'synthetic_na_rules';
+    const template = await createTemplate(db, { siteId: f.site.id, code, kind: 'tool', category: 'lifting',
+      title: 'Synthetic N/A checklist', reference: 'Synthetic reference', source: 'Synthetic source', intervalMonths: 12,
+      items: [
+        { code: 'required_check', label: 'Synthetic required check', critical: true, naAllowed: false },
+        { code: 'optional_reason', label: 'Synthetic optional reason', critical: false, naRequiresReason: false },
+        { code: 'required_reason', label: 'Synthetic required reason', critical: false, naRequiresReason: true },
+      ] }, users.owner);
+    await updateHseAsset(db, f.asset.id, { templateCode: code }, users.owner);
+    const answers = change => template.items.map(({ code }) => code === change.code ? change : { code, result: 'ok' });
+    for (const [answer, errorCode] of [
+      [{ code: 'required_check', result: 'na', note: 'Synthetic explanation', na_allowed: true }, 'INSPECTION_NA_NOT_ALLOWED'],
+      [{ code: 'required_reason', result: 'na', note: '  ', na_requires_reason: false }, 'INSPECTION_NA_NOTE_REQUIRED'],
+    ]) {
+      await t.assert.rejects(() => f.create({ items: answers(answer) }), error(400, errorCode));
+      t.assert.deepStrictEqual(await f.list(), []);
+      t.assert.deepStrictEqual(await db.all(`SELECT item.id FROM hse_inspection_items item
+        JOIN hse_inspections inspection ON inspection.id = item.inspection_id WHERE inspection.site_id = ?`, f.site.id), []);
+      t.assert.deepStrictEqual(await listAuditEvents(db, { siteId: f.site.id, entityType: 'hse_inspection' }, users.owner), []);
+    }
+
+    const saved = await f.create({ items: answers({ code: 'optional_reason', result: 'na' }) });
+    t.assert.deepStrictEqual([saved.template_id, saved.computed_outcome], [template.id, 'pass']);
+    const item = (await getInspection(db, saved.id, users.verifier)).items.find(item => item.item_code === 'optional_reason');
+    t.assert.deepStrictEqual([item.result, item.note], ['na', null]);
+  });
+
   await t.test('computes month intervals with end-of-month clamping and leap years', async t => {
     for (const [template, performedOn, expected] of [
       ['it_lifting', '2026-01-31', '2028-01-31'],

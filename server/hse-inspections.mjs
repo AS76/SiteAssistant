@@ -104,9 +104,13 @@ function snapshotItems(input, template) {
     });
   }
   if (submitted.size !== codes.size) fail(400, 'Every template item is required exactly once.', 'INSPECTION_ITEMS_INCOMPLETE');
-  return template.items.map(item => ({
-    code: item.code, label: item.label, critical: item.critical, ...submitted.get(item.code), position: item.position,
-  }));
+  return template.items.map(({ code, label, critical, position, na_allowed = true, na_requires_reason = true }) => {
+    const answer = submitted.get(code);
+    if (answer.result === 'na' && na_allowed === false) {
+      fail(400, 'Not applicable is not allowed for this checklist item.', 'INSPECTION_NA_NOT_ALLOWED');
+    }
+    return { code, label, critical, position, na_requires_reason, ...answer };
+  });
 }
 
 function inspectionView({ place_name, place_kind, installed_asset_name, installed_asset_status, installed_asset_tag, ...row }) {

@@ -7,6 +7,7 @@ import { listTemplateSummariesForSite, templateSummaryForSite } from './hse-temp
 
 const COLUMNS = `id, site_id, kind, category, name, code, tool_id, template_code, active,
   notes, deleted_at, created_at, updated_at`;
+const LATEST_INSPECTION_ORDER = 'performed_on DESC, created_at DESC, id DESC';
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const fail = (status, message, code) => { throw new RepositoryError(status, message, code); };
 const invalid = message => fail(400, message, 'VALIDATION_ERROR');
@@ -64,9 +65,9 @@ export async function templateForSite(db, code, siteId) {
   }
 }
 
-function withTemplate(row, template) {
+function withTemplate(row, template, inspectionFrequencyVerified) {
   return { ...row, templateTitle: template?.title ?? null, jurisdiction: template?.jurisdiction ?? null,
-    frequencyVerified: template?.frequency_verified ?? false };
+    frequencyVerified: Boolean(inspectionFrequencyVerified ?? template?.frequency_verified) };
 }
 
 async function findAsset(db, id) {
@@ -106,12 +107,13 @@ export async function listHseAssets(db, { siteId } = {}, user) {
   await assetRole(db, site, user);
   const rows = await db.all(`SELECT asset.*,
       CAST(inspection.performed_on AS TEXT) AS last_inspection_on,
-      inspection.outcome AS last_outcome, CAST(inspection.next_due_on AS TEXT) AS next_due_on
+      inspection.outcome AS last_outcome, CAST(inspection.next_due_on AS TEXT) AS next_due_on,
+      inspection.frequency_verified AS inspection_frequency_verified
     FROM (SELECT ${COLUMNS} FROM hse_assets WHERE site_id = ? AND deleted_at IS NULL) asset
     LEFT JOIN hse_inspections inspection ON inspection.id = (
       SELECT latest.id FROM hse_inspections latest
       WHERE latest.site_id = asset.site_id AND latest.asset_id = asset.id
-      ORDER BY latest.performed_on DESC, latest.created_at DESC, latest.id DESC LIMIT 1
+      ORDER BY ${LATEST_INSPECTION_ORDER} LIMIT 1
     ) ORDER BY asset.category, asset.name, asset.id`, site);
   const templates = new Map((await listTemplateSummariesForSite(db, site)).map(template => [template.code, template]));
   // Local calendar arithmetic keeps the window independent of UTC and DST shifts.
@@ -119,12 +121,14 @@ export async function listHseAssets(db, { siteId } = {}, user) {
   const now = new Date(), today = calendarDate(now);
   now.setDate(now.getDate() + 30);
   const dueSoonThrough = calendarDate(now);
-  return rows.map(({ last_inspection_on: lastInspectionOn, last_outcome: lastOutcome, next_due_on: nextDueOn, ...row }) => {
+  return rows.map(({ last_inspection_on: lastInspectionOn, last_outcome: lastOutcome, next_due_on: nextDueOn,
+    inspection_frequency_verified: inspectionFrequencyVerified, ...row }) => {
     const status = lastInspectionOn === null ? 'never'
       : lastOutcome === 'fail' ? 'failed'
         : nextDueOn !== null && nextDueOn < today ? 'overdue'
           : nextDueOn !== null && nextDueOn <= dueSoonThrough ? 'due_soon' : 'ok';
-    return { ...withTemplate(row, templates.get(row.template_code)), lastInspectionOn, lastOutcome, nextDueOn, status };
+    return { ...withTemplate(row, templates.get(row.template_code), inspectionFrequencyVerified),
+      lastInspectionOn, lastOutcome, nextDueOn, status };
   });
 }
 
@@ -133,7 +137,9 @@ export async function getHseAsset(db, id, user) {
   const row = await findAsset(db, validId(id, 'id'));
   await assetRole(db, row.site_id, user);
   const templates = await listTemplateSummariesForSite(db, row.site_id);
-  return withTemplate(row, templates.find(template => template.code === row.template_code));
+  const latest = await db.get(`SELECT frequency_verified FROM hse_inspections
+    WHERE site_id = ? AND asset_id = ? ORDER BY ${LATEST_INSPECTION_ORDER} LIMIT 1`, row.site_id, row.id);
+  return withTemplate(row, templates.find(template => template.code === row.template_code), latest?.frequency_verified);
 }
 
 export async function createHseAsset(db, input, user) {

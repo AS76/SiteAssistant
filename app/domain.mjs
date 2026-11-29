@@ -516,7 +516,7 @@ export function inspectionSuggestion(items = []) {
   const reasons = missing.map(itemCode => ({ code: 'INSPECTION_ITEMS_INCOMPLETE', itemCode }));
   if (!items.length) reasons.push({ code: 'INSPECTION_ITEMS_INCOMPLETE', itemCode: null });
   for (const item of items) {
-    if (item.result === 'na' && !(typeof item.note === 'string' && item.note.trim())) {
+    if (item.result === 'na' && item.na_requires_reason !== false && !(typeof item.note === 'string' && item.note.trim())) {
       reasons.push({ code: 'INSPECTION_NA_NOTE_REQUIRED', itemCode: item.code });
     }
     if (item.result === 'not_ok' && item.critical === true) {

@@ -5,6 +5,7 @@ import { createSite } from '../server/repository.mjs';
 import { createTool } from '../server/tools.mjs';
 import { createServer } from '../server/http.mjs';
 import { createHseAsset, listHseAssets, getHseAsset, updateHseAsset, deleteHseAsset } from '../server/hse-assets.mjs';
+import { createInspection } from '../server/hse-inspections.mjs';
 import { approveTemplate, createTemplate, seedTemplateCatalogue, templateSummaryForSite } from '../server/hse-templates.mjs';
 import { listAuditEvents } from '../server/audit.mjs';
 import { saveModuleAccess } from '../server/module-access.mjs';
@@ -104,6 +105,35 @@ for (const driver of ['sqlite', 'pg']) test(`HSE assets ${driver === 'pg' && !is
       t.assert.deepStrictEqual([row.kind, row.category, row.template_code], [input.kind, input.category, input.code]);
       for (const view of [list.find(item => item.id === row.id), await getHseAsset(db, row.id, users.verifier)]) {
         t.assert.deepStrictEqual([view.templateTitle, view.jurisdiction, view.frequencyVerified], [input.title, 'IT', true]);
+      }
+    }
+  });
+
+  await t.test('uses the latest inspection frequency snapshot and falls back to the template for uninspected assets', async t => {
+    const f = await fixture();
+    const input = { siteId: f.site.id, code: 'synthetic_frequency_snapshot', kind: 'tool', category: 'lifting',
+      title: 'Synthetic checklist', reference: 'Synthetic reference', source: 'Synthetic source',
+      intervalMonths: 12, frequencyVerified: false,
+      items: [{ code: 'condition', label: 'Synthetic condition check', critical: true }] };
+    const first = await createTemplate(db, input, users.owner);
+    const inspected = await f.create({ templateCode: input.code });
+    const uninspected = await f.create({ name: 'Synthetic uninspected asset', templateCode: input.code });
+    const inspection = await createInspection(db, {
+      siteId: f.site.id, assetId: inspected.id, performedOn: '2026-01-31', performedBy: 'Example inspector',
+      mode: 'internal', outcome: 'pass', items: [{ code: 'condition', result: 'ok' }],
+    }, users.owner);
+    t.assert.deepStrictEqual([inspection.template_id, inspection.frequency_verified], [first.id, false]);
+
+    const revision = await createTemplate(db, { ...input, title: 'Synthetic revised checklist',
+      referenceStatus: 'VERIFICATO', frequencyVerified: true }, users.owner);
+    await approveTemplate(db, revision.id, f.site.id, users.owner);
+
+    const list = await f.list();
+    t.assert.strictEqual(list.find(row => row.id === inspected.id).nextDueOn, inspection.next_due_on);
+    t.assert.strictEqual(list.find(row => row.id === uninspected.id).status, 'never');
+    for (const [asset, frequencyVerified] of [[inspected, false], [uninspected, true]]) {
+      for (const view of [list.find(row => row.id === asset.id), await getHseAsset(db, asset.id, users.verifier)]) {
+        t.assert.deepStrictEqual([view.templateTitle, view.frequencyVerified], [revision.title, frequencyVerified]);
       }
     }
   });
