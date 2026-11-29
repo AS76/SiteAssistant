@@ -1,3 +1,4 @@
+import { seedTemplateCatalogue } from './hse-templates.mjs';
 import { migrate } from './migrations/index.mjs';
 import { SqliteStorage, PgStorage } from './storage/index.mjs';
 
@@ -16,6 +17,7 @@ export async function openDb(location, { driver = process.env.DB_DRIVER || 'sqli
     if (driver === 'sqlite') await db.exec('PRAGMA foreign_keys = ON;');
     if (shouldMigrate) {
       const applied = await migrate(db, { driver });
+      await seedTemplateCatalogue(db);
       if (applied > 0) onMigrationsApplied?.(applied);
     }
     return db;
