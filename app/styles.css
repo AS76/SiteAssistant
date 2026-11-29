@@ -866,6 +866,28 @@ footer{font-size:11px}
 .hse-inspection-items { padding-left: 22px; }
 .hse-inspection-items li { padding: 10px 0; }
 .hse-inspection-items .badge { white-space: normal; }
+.hse-findings { border-top: 1px solid var(--line); margin-top: 16px; padding-top: 14px; }
+.hse-finding-card { border: 1px solid var(--line); border-radius: var(--radius); margin-top: 12px; padding: 12px; }
+.hse-finding-card h5, .hse-findings h4 { margin: 0; font-size: 1rem; }
+.hse-finding-card p { margin: 8px 0; }
+.hse-finding-meta, .hse-finding-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.hse-finding-meta { margin-top: 6px; }
+.hse-finding-status { white-space: normal; }
+.hse-finding-links { display: grid; gap: 6px; margin: 10px 0; }
+.hse-finding-links dt { font-weight: 600; }
+.hse-finding-links dd { margin: 0; }
+:is(.hse-finding-actions, .hse-finding-form .form-actions, #modal:has(.hse-finding-form, .hse-finding-history) .modal-header) button {
+  min-width: 44px; min-height: 44px; max-width: 100%; white-space: normal; overflow-wrap: anywhere;
+}
+.hse-finding-form .form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.hse-finding-form fieldset { min-width: 0; margin: 12px 0 0; padding: 10px; border: 1px solid var(--line); }
+.hse-finding-form .form-actions { flex-wrap: wrap; }
+.hse-finding-check { display: flex; align-items: center; gap: 8px; min-height: 44px; }
+.hse-finding-check input { flex-shrink: 0; }
+.hse-finding-audit { padding: 0; margin: 0 0 12px; list-style: none; overflow-wrap: anywhere; }
+@media (max-width: 480px) {
+  .hse-finding-form .form-grid { grid-template-columns: minmax(0, 1fr); }
+}
 .hse-inspection-modal {
   --hse-form-padding: 24px;
   max-height: calc(var(--inspection-viewport-height, 100dvh) - 40px);

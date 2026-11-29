@@ -120,6 +120,7 @@ import './assets-replacement.test.mjs';
 import './assets-history.test.mjs';
 import './hse-inspections.test.mjs';
 import './inspection-findings.test.mjs';
+import './inspection-findings-ui.test.mjs';
 import './hse-templates.test.mjs';
 import './increment-42-ui.test.mjs';
 import './increment-43-ui.test.mjs';

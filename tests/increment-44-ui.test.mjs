@@ -41,6 +41,7 @@ function ui({ language = 'it', rows = [asset()], templates = [family()], history
     const response = await respond?.(url, options);
     if (response) return response;
     if (url.includes('inspection-templates')) return Response.json({ templates });
+    if (url.includes('/findings?')) return Response.json([]);
     if (url.includes('/inspections?')) return Response.json(history);
     if (url.includes('/inspections/')) {
       const id = decodeURIComponent(url.split('/').at(-1));
@@ -188,7 +189,8 @@ for (const language of ['it', 'en']) {
       assert.ok(screen.html.includes(`>${result}</span>`));
       if (item.note) assert.ok(screen.html.includes(item.note));
     }
-    assert.equal(screen.requests.length, requestCount);
+    assert.equal(screen.requests.length, requestCount + 1);
+    assert.match(screen.requests.at(-1).url, /\/findings\?siteId=synthetic-site&inspectionId=synthetic-new$/);
     screen.click('hse-inspection-toggle', { id: 'synthetic-new' });
     assert.match(screen.html, /data-id="synthetic-new" aria-expanded="false"/);
     assert.doesNotMatch(screen.html, /Stored first check/);

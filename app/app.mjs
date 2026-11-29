@@ -11,6 +11,7 @@ import { hseAttachmentNeedsReview } from './domain.mjs';
 import { hasOpenProgressSteps } from './domain.mjs';
 import { taskFormalAcceptance, taskVerificationOutcome } from './domain.mjs';
 import { INSPECTION_STATUSES, inspectionStatusLabelKey, filterHseAssets, sortHseAssets, hseAssetCounts, inspectionOutcomeLabelKey, inspectionModeLabelKey, inspectionItemResultLabelKey, inspectionTally, sortInspections, inspectionSuggestion, inspectionProgress, inspectionPayload, inspectionPhotoRequired } from './domain.mjs';
+import { FINDING_KINDS, findingKindLabelKey, findingStatusLabelKey, findingSeverityLabelKey, findingStatusActions } from './domain.mjs';
 import { DASHBOARD_WIDGETS, defaultDashboardLayout, validDashboardWidgets } from './dashboard-layout.mjs';
 import { openDb, enqueue, listOps, replayOps, removeOp, getMirror, setMirror, purgeScope, quarantineScope, overlayPending, scopeFor, registerSync, withSyncLock, confirmedCreation, reviseTaskLocation, taskLocationNeedsReview, reviseAttachmentProvenance, attachmentProvenanceNeedsReview, canReplayOp } from './offline.mjs';
 
@@ -493,7 +494,12 @@ async function retryOfflineAttachment(form) {
   } catch (error) { formError(form, error); }
   finally { submit.disabled = false; }
 }
-function rememberTask(task) {
+function rememberTask(task, { insert = false } = {}) {
+  if (insert && !state.tasks.some(item => item.id === task.id)) {
+    state.tasks.push(task);
+    coreCache.get(task.siteId)?.delete('progress');
+    return;
+  }
   state.tasks = state.tasks.map(item => {
     if (item.id !== task.id) return item;
     if (item.status !== task.status || item.acceptance_state !== task.acceptance_state || item.wbsId !== task.wbsId) {
@@ -2885,9 +2891,9 @@ function hseInspectionStatus(status) {
   const [css, symbol] = styles[status] || styles.never;
   return `<span class="badge core-status inspection-status ${css}">${icon(symbol)}<span>${esc(t(inspectionStatusLabelKey(status)))}</span></span>`;
 }
-function hseReadBlock(entry) {
-  if (entry.error) return `<p role="alert">${esc(errorMessage(entry.error))}</p>`;
-  if (entry.pending) return `<p role="status">${t('loading')}</p>`;
+function hseReadBlock(entry, loadingKey = 'loading', errorKey) {
+  if (entry.error) return `<p role="alert">${esc(errorKey ? t(errorKey) : errorMessage(entry.error))}</p>`;
+  if (entry.pending) return `<p role="status">${t(loadingKey)}</p>`;
   return '';
 }
 function hseDueDate(value, frequencyVerified) {
@@ -2934,9 +2940,49 @@ function renderHseAssetDetail() {
       <dl class="detail-grid"><div><dt>${t('hseInspectionPerformer')}</dt><dd>${coreValue(row.performedBy)}</dd></div><div><dt>${t('hseInspectionRole')}</dt><dd>${coreValue(row.performerRole)}</dd></div><div><dt>${t('hseInspectionMode')}</dt><dd>${esc(t(inspectionModeLabelKey(row.mode)))}</dd></div><div><dt>${t(outcomeLabel)}</dt><dd><span class="badge ${outcomeStyle}">${esc(t(inspectionOutcomeLabelKey(outcome)))}</span></dd></div><div><dt>${t('hseInspectionDeclaredOutcome')}</dt><dd>${declaration}</dd></div><div><dt>${t('hseAssetNextDue')}</dt><dd>${hseDueDate(row.nextDueOn, row.frequencyVerified)}</dd></div></dl>
       ${row.notes ? `<p class="prewrap">${esc(row.notes)}</p>` : ''}
       ${tally ? `<p class="note hse-inspection-tally">${counts.map(([result, count]) => `${esc(t(inspectionItemResultLabelKey(result)))}: ${count}`).join(' · ')}</p>` : hseReadBlock(detail)}
-      <div id="hse-inspection-${esc(row.id)}"${expanded ? '' : ' hidden'}>${detailHtml}</div></article>`;
+      <div id="hse-inspection-${esc(row.id)}"${expanded ? '' : ' hidden'}>${detailHtml}${expanded ? renderHseFindings(selected, row.id, Boolean(items)) : ''}</div></article>`;
   }).join('');
   return html + '</div></section>';
+}
+function renderHseFindings(selected, inspectionId, detailLoaded) {
+  const entry = coreResource(`hseFindings:${inspectionId}`, () => freshApi.listFindings({ siteId: selected, inspectionId }));
+  const access = permissions();
+  const findings = entry.data ?? [];
+  return `<section class="hse-findings" aria-labelledby="hse-findings-${esc(inspectionId)}">
+    <div class="hse-finding-actions"><h4 id="hse-findings-${esc(inspectionId)}">${t('hseFindings')}</h4>
+      ${access.hseWrite && detailLoaded ? button('hseFindingNew', 'hse-finding-new', `data-id="${esc(inspectionId)}"`, 'primary') : ''}</div>
+    ${hseReadBlock(entry, 'hseFindingsLoading', 'hseFindingsError')}
+    ${entry.data && !findings.length ? `<p>${t('hseFindingsEmpty')}</p>` : ''}
+    ${findings.map(finding => renderHseFinding(finding, inspectionId, access)).join('')}
+  </section>`;
+}
+function renderHseFinding(finding, inspectionId, access) {
+  const { item, task, deviation, hseEvent, kind, severity, status, revision, description, supersedesId } = finding;
+  const data = `data-id="${esc(finding.id)}" data-inspection-id="${esc(inspectionId)}"`;
+  const revisionLabel = t('hseFindingRevision').replace('{revision}', String(revision));
+  const supersedes = supersedesId ? t('hseFindingSupersedes').replace('{revision}', String(revision - 1)) : '';
+  const linked = [
+    task && ['hseFindingLinkedTask', [task.title, t(taskKindLabelKey(task.kind)), t(STATUSES.includes(task.status) ? task.status : 'coreUnknown'), task.dueDate && dateLabel(task.dueDate)]],
+    deviation && ['hseFindingLinkedDeviation', [deviation.deviationNo, deviation.title, t(DEVIATION_STATUSES.includes(deviation.status) ? deviation.status : 'coreUnknown')]],
+    hseEvent && ['hseFindingLinkedEvent', [hseEvent.eventNo, t(HSE_TYPES.includes(hseEvent.type) ? `hseType_${hseEvent.type}` : 'coreUnknown'),
+      t(findingSeverityLabelKey(hseEvent.severity)), hseEvent.occurredOn && dateLabel(hseEvent.occurredOn)]],
+  ].filter(Boolean);
+  const tone = ({ open: 'urgent', actioned: 'high', verified: 'closed', closed: 'closed' })[status];
+  return `<article class="hse-finding-card">
+    <h5>${esc(item.label)}</h5>
+    <div class="hse-finding-meta">
+      <span>${t(findingKindLabelKey(kind))}</span>
+      <span>${t('hseSeverity')} · ${t(findingSeverityLabelKey(severity))}</span>
+      <span class="badge hse-finding-status ${typeof tone === 'string' ? tone : ''}">${t(findingStatusLabelKey(status))}</span>
+    </div>
+    <p class="prewrap">${esc(description)}</p>
+    <p class="note">${esc(revisionLabel)}${supersedes ? ` · ${esc(supersedes)}` : ''}</p>
+    ${kind === 'immediate_danger' && finding.stopWorkDeclared ? `<p><strong>${t('hseFindingStopWorkDeclared')}</strong></p>` : ''}
+    ${linked.length ? `<dl class="hse-finding-links">${linked.map(([label, parts]) => `<div><dt>${t(label)}</dt><dd>${esc(parts.filter(Boolean).join(' · '))}</dd></div>`).join('')}</dl>` : ''}
+    <div class="hse-finding-actions">${findingStatusActions(status, access).map(({ to }) =>
+      button(`hseFindingAction_${to}`, 'hse-finding-status', `${data} data-to="${to}"`)).join('')}
+      ${button('history', 'hse-finding-history', data)}</div>
+  </article>`;
 }
 function hseAssetCategoryLabel(category) {
   const key = `inspectionCategory_${category}`;
@@ -2972,6 +3018,192 @@ function hseInspectionMessage(error) {
     TEMPLATE_VERSION_UNAVAILABLE: 'hseInspectionTemplateChanged', TEMPLATE_CODE_MISMATCH: 'hseInspectionTemplateChanged',
   }[error.code];
   return t(key ?? error.message);
+}
+function hseFindingMessage(error) {
+  if (error.code === 'INVALID_TRANSITION') {
+    return t(error.message === 'The person who raised or corrected the finding cannot verify it.'
+      ? 'hseFindingIndependentVerification' : 'hseFindingInvalidTransition');
+  }
+  const key = {
+    FINDING_NOT_FOUND: 'hseFindingNotFound',
+    INSPECTION_NOT_FOUND: 'hseFindingInspectionNotFound',
+    INSPECTION_ITEMS_UNKNOWN: 'hseFindingUnknownItem',
+    FINDING_ITEM_RESULT_INVALID: 'hseFindingItemResultInvalid',
+    FINDING_IMMEDIATE_DANGER_EVENT_REQUIRED: 'hseFindingEventRequired',
+    FINDING_STOP_WORK_REQUIRED: 'hseFindingStopWorkRequired',
+    IDEMPOTENCY_KEY_REUSED: 'hseFindingKeyReused',
+  }[error.code];
+  if (key) return t(key);
+  if (error.status === 401 || error.status === 403 || error.status === 429 || error.code === 'NETWORK_ERROR') return errorMessage(error);
+  if (Object.hasOwn(messages[language], error.message)) return hseInspectionMessage(error);
+  return error.message || t('apiError');
+}
+function hseFindingOptions(values, labelKey) {
+  return values.map(value => `<option value="${value}">${esc(t(labelKey(value)))}</option>`).join('');
+}
+function showHseFindingForm(inspectionId) {
+  if (!permissions().hseWrite) return;
+  if (offline || !navigator.onLine) return toast(t('hseInspectionOffline'));
+  const inspection = coreCache.get(siteId)?.get(`hseInspection:${inspectionId}`)?.data;
+  if (!inspection?.items.length) return;
+  const preferred = inspection.items.find(item => ['not_ok', 'not_verified'].includes(item.result)) ?? inspection.items[0];
+  const items = inspection.items.map(item => `<option value="${esc(item.itemCode)}"${item === preferred ? ' selected' : ''}>${esc(item.label)} · ${t(inspectionItemResultLabelKey(item.result))}</option>`).join('');
+  const eventChoice = `<option value="">${t('hseFindingSelect')}</option>`;
+  showModal(t('hseFindingNew'), `<form id="hse-finding-form" class="hse-finding-form" data-site="${esc(siteId)}" data-inspection-id="${esc(inspectionId)}" novalidate>
+    <div class="form-error" role="alert" tabindex="-1" hidden></div>
+    <div class="form-grid">
+      ${field('hseFindingItem', 'itemCode', '', { options: items, required: true, full: true })}
+      ${field('kind', 'kind', '', { options: hseFindingOptions(FINDING_KINDS, findingKindLabelKey), required: true })}
+      ${field('hseSeverity', 'severity', '', { options: hseFindingOptions(HSE_SEVERITIES, findingSeverityLabelKey), required: true })}
+      ${field('hseFindingDescription', 'description', '', { type: 'textarea', required: true, full: true, max: 2000 })}
+    </div>
+    <label class="hse-finding-check"><input type="checkbox" name="addTask"> ${t('hseFindingAddTask')}</label>
+    <fieldset data-finding-task hidden disabled><legend>${t('hseFindingCorrectiveTask')}</legend><div class="form-grid">
+      ${field('title', 'taskTitle', '', { full: true, hint: 'hseFindingTaskTitleHint' })}
+      ${field('assignee', 'executor', '', { required: true })}
+      ${field('reviewer', 'verifier', '', { required: true })}
+      ${field('due', 'dueDate', '', { type: 'date', required: true, full: true })}
+    </div></fieldset>
+    <fieldset data-finding-event hidden disabled><legend>${t('hseFindingLinkedEvent')}</legend>
+      <label class="hse-finding-check"><input type="checkbox" name="stopWorkDeclared" required> ${t('hseFindingDeclareStopWork')} *</label>
+      <div class="form-grid">
+        ${field('hseType', 'eventType', '', { options: eventChoice + hseFindingOptions(HSE_MANUAL_TYPES, type => `hseType_${type}`), required: true })}
+        ${field('hseSeverity', 'eventSeverity', '', { options: eventChoice + hseFindingOptions(HSE_SEVERITIES, findingSeverityLabelKey), required: true })}
+        ${field('hseOccurredOn', 'occurredOn', '', { type: 'date', required: true, full: true })}
+        ${field('hseLocation', 'location', '', { full: true, max: 200 })}
+        ${field('hseMeasures', 'measures', '', { type: 'textarea', full: true, max: 2000 })}
+      </div>
+    </fieldset>
+    ${formActions()}
+  </form>`);
+  const form = $('#hse-finding-form');
+  form.findingUser = session.user.id;
+  form.findingKey = crypto.randomUUID();
+  const update = () => {
+    const task = form.querySelector('[data-finding-task]');
+    const event = form.querySelector('[data-finding-event]');
+    task.hidden = task.disabled = !form.elements.addTask.checked;
+    event.hidden = event.disabled = form.elements.kind.value !== 'immediate_danger';
+  };
+  form.addEventListener('change', update);
+  update();
+}
+function hseFindingStatusAction(inspectionId, id, to) {
+  const finding = coreCache.get(siteId)?.get(`hseFindings:${inspectionId}`)?.data?.find(row => row.id === id);
+  return finding && findingStatusActions(finding.status, permissions()).find(action => action.to === to);
+}
+function showHseFindingStatusForm(inspectionId, id, to) {
+  const action = hseFindingStatusAction(inspectionId, id, to);
+  if (!action) return;
+  if (offline || !navigator.onLine) return toast(t('hseInspectionOffline'));
+  showModal(t(`hseFindingAction_${to}`), `<form id="hse-finding-status-form" class="hse-finding-form" data-site="${esc(siteId)}" data-inspection-id="${esc(inspectionId)}" data-id="${esc(id)}" data-to="${to}" novalidate>
+    <div class="form-error" role="alert" tabindex="-1" hidden></div>
+    ${field('note', 'note', '', { type: 'textarea', required: action.requiresNote, max: 2000 })}
+    ${formActions()}
+  </form>`);
+  $('#hse-finding-status-form').findingUser = session.user.id;
+}
+async function submitHseFinding(form) {
+  const { site: selected, inspectionId, id, to } = form.dataset;
+  if (form.dataset.saving || selected !== siteId || form.findingUser !== session?.user.id) return;
+  const fail = key => formError(form, new Error(key), hseFindingMessage);
+  if (offline || !navigator.onLine) return fail('hseInspectionOffline');
+  const creating = form.id === 'hse-finding-form';
+  const action = creating ? null : hseFindingStatusAction(inspectionId, id, to);
+  if (creating ? !permissions().hseWrite : !action) return fail('forbidden');
+  let input;
+  if (creating) {
+    const controls = form.elements;
+    const withTask = controls.addTask.checked;
+    const immediateDanger = controls.kind.value === 'immediate_danger';
+    if (!controls.description.value.trim()) return fail('hseFindingDescriptionRequired');
+    if (withTask && (!controls.executor.value.trim() || !controls.verifier.value.trim())) return fail('hseFindingTaskPeopleRequired');
+    if (immediateDanger && !controls.stopWorkDeclared.checked) return fail('hseFindingStopWorkRequired');
+    if (immediateDanger && (!controls.eventType.value || !controls.eventSeverity.value)) return fail('hseFindingEventRequired');
+    const data = dateFormData(form);
+    if (!data || !form.reportValidity()) return;
+    const { itemCode, kind, severity, description } = data;
+    input = { siteId: selected, inspectionId, itemCode, kind, severity, description: description.trim() };
+    if (withTask) input.task = {
+      title: data.taskTitle.trim() || input.description,
+      executor: data.executor.trim(), verifier: data.verifier.trim(), dueDate: data.dueDate,
+    };
+    if (immediateDanger) {
+      input.stopWorkDeclared = true;
+      input.hseEvent = { type: data.eventType, severity: data.eventSeverity, occurredOn: data.occurredOn };
+      if (data.location.trim()) input.hseEvent.location = data.location.trim();
+      if (data.measures.trim()) input.hseEvent.measures = data.measures.trim();
+    }
+  } else {
+    const note = form.elements.note.value.trim();
+    if (action.requiresNote && !note) return fail('hseFindingNoteRequired');
+    if (!form.reportValidity()) return;
+    input = { to, note };
+  }
+
+  const version = modalVersion, user = form.findingUser;
+  const current = () => version === modalVersion && selected === siteId && user === session?.user.id;
+  const submit = form.querySelector('[type=submit]');
+  form.dataset.saving = 'true';
+  submit.disabled = true;
+  form.querySelector('.form-error').hidden = true;
+  try {
+    let result;
+    if (creating) result = await api.createFinding(input, { idempotencyKey: form.findingKey });
+    else await api.transitionFinding(id, input);
+    if (user !== session?.user.id) return;
+    coreCache.get(selected)?.delete(`hseFindings:${inspectionId}`);
+    if (result?.hseEvent) coreCache.get(selected)?.delete('hse');
+    if (current()) {
+      closeModal();
+      toast(t(creating ? 'hseFindingSaved' : 'hseFindingStatusSaved'));
+    }
+    if (selected === siteId) render();
+
+    if (result?.task) {
+      const taskId = result.task.id;
+      const task = await freshApi.getTask(taskId).catch(async () => {
+        if (user !== session?.user.id) return;
+        const tasks = await freshApi.listTasks({ siteId: selected }).catch(() => []);
+        return tasks.find(item => item.id === taskId);
+      });
+      if (task && user === session?.user.id) {
+        rememberTask(task, { insert: true });
+        if (selected === siteId) render();
+      }
+    }
+  } catch (error) {
+    if (current()) formError(form, error, hseFindingMessage);
+  } finally {
+    delete form.dataset.saving;
+    submit.disabled = false;
+  }
+}
+async function showHseFindingHistory(id) {
+  if (!permissions().hse) return;
+  const title = t('hseFindingHistory');
+  const selected = siteId, user = session.user.id;
+  const body = content => `<div class="hse-finding-history">${content}<div class="hse-finding-actions">${button('close', 'close-modal')}</div></div>`;
+  showModal(title, body(`<p role="status">${t('hseFindingHistoryLoading')}</p>`));
+  const version = modalVersion;
+  const current = () => version === modalVersion && selected === siteId && user === session?.user.id;
+  try {
+    const { history } = await freshApi.findingHistory(id);
+    if (!current()) return;
+    const status = value => t(findingStatusLabelKey(value));
+    const rows = history.map(({ action, at, actor, changes }) => {
+      const change = changes.status;
+      const summary = action === 'create' ? `${t('auditCreated')} · ${status(change)}`
+        : `${status(change?.from)} → ${status(change?.to)}`;
+      const timestamp = Number.isFinite(Date.parse(at)) ? timeLabel(at) : at;
+      return `<li class="event"><strong>${esc(summary)}</strong>
+        <div class="event-meta"><time datetime="${esc(at)}">${esc(timestamp)}</time> · ${esc(actor || t('auditUnknownUser'))}</div>
+        ${changes.note ? `<p>${esc(changes.note)}</p>` : ''}</li>`;
+    }).join('');
+    showModal(title, body(rows ? `<ol class="hse-finding-audit">${rows}</ol>` : `<p>${t('hseFindingHistoryEmpty')}</p>`));
+  } catch {
+    if (current()) showModal(title, body(`<p role="alert">${t('hseFindingHistoryError')}</p>`));
+  }
 }
 function hseInspectionEvidenceStatus(item) {
   if (item.evidenceMissing) return `<p class="note" data-evidence-missing="true">${t('hseInspectionEvidenceMissing')}</p>`;
@@ -5311,6 +5543,9 @@ document.addEventListener('click', event => {
     'hse-inspection-result': () => setHseInspectionResult(target),
     'hse-inspection-remove-photo': () => removeHsePhoto(target),
     'hse-inspection-resume-evidence': () => resumeHseEvidence(id),
+    'hse-finding-new': () => showHseFindingForm(id),
+    'hse-finding-status': () => showHseFindingStatusForm(target.dataset.inspectionId, id, target.dataset.to),
+    'hse-finding-history': () => showHseFindingHistory(id),
     'core-detail': () => target.dataset.module === 'hseAssets' ? openHseAssetDetail(id) : showCoreDetail(target.dataset.module, id),
     'booking-delete': () => showBookingDelete(id),
     'booking-step': () => { const input = $('#booking-form [name=hours]'); if (input) input.value = Math.max(0, (Number(input.value) || 0) + Number(target.dataset.step)); },
@@ -5442,6 +5677,9 @@ document.addEventListener('submit', async event => {
   if (form.id.startsWith('deviation-registry-')) { event.preventDefault(); await submitDeviationRegistry(form); return; }
   if (form.id === 'hse-inspection-form') { event.preventDefault(); await submitHseInspection(form); return; }
   if (form.id === 'hse-inspection-evidence-form') { event.preventDefault(); await submitHseEvidence(form); return; }
+  if (form.id === 'hse-finding-form' || form.id === 'hse-finding-status-form') {
+    event.preventDefault(); await submitHseFinding(form); return;
+  }
   if (form.id === 'dashboard-layout-form') { event.preventDefault(); await submitDashboardLayout(form); return; }
   if (form.id === 'ai-form') {
     event.preventDefault();

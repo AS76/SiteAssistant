@@ -9,6 +9,14 @@ const diaryFromApi = entry => ({ ...entry, siteId: entry.site_id, date: entry.op
 const camelRecord = row => Object.fromEntries(Object.entries(row).map(([key, value]) =>
   [key.replace(/_([a-z])/g, (_, letter) => letter.toUpperCase()), value]));
 const inspectionFromApi = row => ({ ...camelRecord(row), items: row.items.map(camelRecord), asset: row.asset ? camelRecord(row.asset) : null });
+const findingFromApi = row => ({ ...camelRecord(row), item: camelRecord(row.item),
+  task: row.task ? camelRecord(row.task) : null,
+  deviation: row.deviation ? camelRecord(row.deviation) : null,
+  hseEvent: row.hse_event ? camelRecord(row.hse_event) : null,
+});
+const findingAuditFromApi = event => ({ ...camelRecord(event),
+  changes: camelRecord(typeof event.changes === 'string' ? JSON.parse(event.changes) : event.changes),
+});
 export const deviationFromApi = row => ({ ...camelRecord(row), ...(row.links ? { links: row.links.map(camelRecord) } : {}) });
 export const progressFromApi = camelRecord;
 export const bookingFromApi = camelRecord;
@@ -241,6 +249,15 @@ export function createApi({ baseUrl = DEFAULT_BASE_URL, fetchImpl = globalThis.f
     getInspection: async id => inspectionFromApi(await request(`/api/hse/inspections/${encodeURIComponent(id)}`)),
     linkInspectionEvidence: async (id, input) => inspectionFromApi(await request(
       `/api/hse/inspections/${encodeURIComponent(id)}/evidence`, input, { method: 'PATCH' })),
+    listFindings: async ({ siteId, inspectionId }) =>
+      (await request(`/api/hse/findings${query({ siteId, inspectionId })}`)).map(findingFromApi),
+    createFinding: async (input, options) => findingFromApi(await request('/api/hse/findings', input, options)),
+    transitionFinding: async (id, input) => findingFromApi(await request(
+      `/api/hse/findings/${encodeURIComponent(id)}/status`, input, { method: 'PATCH' })),
+    findingHistory: async id => {
+      const { finding, history } = await request(`/api/hse/findings/${encodeURIComponent(id)}/history`);
+      return { finding: findingFromApi(finding), history: history.map(findingAuditFromApi) };
+    },
     createHseAsset: async input => camelRecord(await request('/api/hse/assets', input)),
     updateHseAsset: async (id, input) => camelRecord(await request(`/api/hse/assets/${encodeURIComponent(id)}`, input, { method: 'PATCH' })),
     listHseEvents: async (filters = {}) => (await request(`/api/hse-events${query(wireFilters(filters))}`)).map(hseFromApi),
