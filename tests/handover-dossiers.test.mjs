@@ -240,7 +240,8 @@ for (const driver of ['sqlite', 'pg']) test(`handover dossier domain ${driver ==
       request(path, { method: 'POST', cookie: cookies.owner }),
     ]);
     t.assert.deepEqual(results.map(result => result.status).sort(), [201, 409]);
-    t.assert.equal(results.find(result => result.status === 409).body.code, 'HANDOVER_REVISION_CONFLICT');
+    // The loser may see the publication in flight (CONFLICT) or already committed (IMMUTABLE).
+    t.assert.ok(['HANDOVER_REVISION_CONFLICT', 'HANDOVER_REVISION_IMMUTABLE'].includes(results.find(result => result.status === 409).body.code));
     t.assert.equal((await getRevision(db, revision.id, users.viewer)).status, 'published');
   });
 });
