@@ -51,9 +51,14 @@ test('published and superseded handover revisions freeze attachment deletion whi
   const draftRevision = await createRevision(db, {
     dossierId: draftDossier.id, title: 'Draft revision', intendedUse: 'Delivery documentation', excludedPlaceIds: [],
   }, users.owner);
-  await addRevisionRef(db, draftRevision.id, { refKind: 'evidence', refId: draftFile.id }, users.owner);
+  await addRevisionRef(db, draftRevision.id, { refKind: 'document', refId: draftFile.id }, users.owner);
   await deleteAttachment(db, draftFile.id, users.owner, storage);
   t.assert.equal(storage.objects.has(`attachments/${site.id}/${draftFile.id}/v1`), false);
+  const draftAfterDelete = await getRevision(db, draftRevision.id, users.owner);
+  t.assert.equal(draftAfterDelete.refs.some(ref => ref.ref_id === draftFile.id), false);
+  const publishedDraft = await publishRevision(db, draftRevision.id, users.owner);
+  t.assert.equal(publishedDraft.status, 'published');
+  t.assert.deepEqual(publishedDraft.refs, []);
 });
 
 test('revision reference reads apply attachment permissions while hashing the full reference set', async t => {
