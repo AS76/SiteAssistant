@@ -731,6 +731,72 @@
       }
     ]
   },
+  "index handover_dossier_revisions_dossier_revision": {
+    "relation": "handover_dossier_revisions",
+    "sql": "CREATE INDEX handover_dossier_revisions_dossier_revision ON handover_dossier_revisions(dossier_id, revision)",
+    "columns": [
+      {
+        "name": "dossier_id",
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 1
+      },
+      {
+        "name": "revision",
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 1
+      },
+      {
+        "name": null,
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 0
+      }
+    ]
+  },
+  "index handover_dossiers_site": {
+    "relation": "handover_dossiers",
+    "sql": "CREATE INDEX handover_dossiers_site ON handover_dossiers(site_id)",
+    "columns": [
+      {
+        "name": "site_id",
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 1
+      },
+      {
+        "name": null,
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 0
+      }
+    ]
+  },
+  "index handover_revision_refs_revision_position": {
+    "relation": "handover_revision_refs",
+    "sql": "CREATE INDEX handover_revision_refs_revision_position ON handover_revision_refs(revision_id, position)",
+    "columns": [
+      {
+        "name": "revision_id",
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 1
+      },
+      {
+        "name": "position",
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 1
+      },
+      {
+        "name": null,
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 0
+      }
+    ]
+  },
   "index hse_assets_site_kind": {
     "relation": "hse_assets",
     "sql": "CREATE INDEX hse_assets_site_kind ON hse_assets(site_id, kind)",
@@ -3394,7 +3460,7 @@
   },
   "table audit_events": {
     "relation": "audit_events",
-    "sql": "CREATE TABLE \"audit_events\" (\n  id TEXT PRIMARY KEY NOT NULL,\n  site_id TEXT NOT NULL REFERENCES sites(id),\n  entity_type TEXT NOT NULL CONSTRAINT audit_events_entity_type_check CHECK (entity_type IN ('hse_event', 'certification', 'tool', 'site', 'hse_asset', 'hse_inspection', 'hse_inspection_template', 'inspection_finding', 'purchase_order', 'purchase_order_item', 'package', 'package_item', 'shipment', 'shipment_receipt', 'deviation', 'task', 'place', 'asset', 'wbs_place_link')),\n  entity_id TEXT NOT NULL,\n  action TEXT NOT NULL CHECK (action IN ('create', 'update', 'delete', 'read', 'move', 'archive')),\n  at TEXT NOT NULL,\n  actor TEXT NOT NULL,\n  changes TEXT NOT NULL\n)",
+    "sql": "CREATE TABLE \"audit_events\" (\n  id TEXT PRIMARY KEY NOT NULL,\n  site_id TEXT NOT NULL REFERENCES sites(id),\n  entity_type TEXT NOT NULL CONSTRAINT audit_events_entity_type_check CHECK (entity_type IN ('hse_event', 'certification', 'tool', 'site', 'hse_asset', 'hse_inspection', 'hse_inspection_template', 'purchase_order', 'purchase_order_item', 'package', 'package_item', 'shipment', 'shipment_receipt', 'deviation', 'task', 'place', 'asset', 'wbs_place_link', 'handover_dossier', 'handover_revision')),\n  entity_id TEXT NOT NULL,\n  action TEXT NOT NULL CHECK (action IN ('create', 'update', 'delete', 'read', 'move', 'archive')),\n  at TEXT NOT NULL,\n  actor TEXT NOT NULL,\n  changes TEXT NOT NULL\n)",
     "columns": [
       {
         "name": "id",
@@ -6209,6 +6275,465 @@
           },
           {
             "name": "version",
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 1
+          },
+          {
+            "name": null,
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 0
+          }
+        ]
+      }
+    ]
+  },
+  "table handover_dossier_revisions": {
+    "relation": "handover_dossier_revisions",
+    "sql": "CREATE TABLE handover_dossier_revisions (\n  id TEXT PRIMARY KEY NOT NULL,\n  dossier_id TEXT NOT NULL REFERENCES handover_dossiers(id),\n  revision INTEGER NOT NULL,\n  supersedes_id TEXT REFERENCES handover_dossier_revisions(id),\n  status TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft', 'published', 'superseded')),\n  title TEXT NOT NULL,\n  intended_use TEXT NOT NULL,\n  excluded_place_ids TEXT NOT NULL DEFAULT '[]',\n  valid_until TEXT,\n  completion_due TEXT,\n  content_hash TEXT,\n  published_by_id TEXT REFERENCES users(id),\n  published_at TEXT,\n  created_by_id TEXT REFERENCES users(id),\n  created_at TEXT NOT NULL,\n  updated_at TEXT NOT NULL,\n  UNIQUE (dossier_id, revision)\n)",
+    "columns": [
+      {
+        "name": "id",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 1,
+        "hidden": 0
+      },
+      {
+        "name": "dossier_id",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "revision",
+        "type": "INTEGER",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "supersedes_id",
+        "type": "TEXT",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "status",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": "'draft'",
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "title",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "intended_use",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "excluded_place_ids",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": "'[]'",
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "valid_until",
+        "type": "TEXT",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "completion_due",
+        "type": "TEXT",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "content_hash",
+        "type": "TEXT",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "published_by_id",
+        "type": "TEXT",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "published_at",
+        "type": "TEXT",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "created_by_id",
+        "type": "TEXT",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "created_at",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "updated_at",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      }
+    ],
+    "foreignKeys": [
+      {
+        "id": 0,
+        "seq": 0,
+        "table": "users",
+        "from": "created_by_id",
+        "to": "id",
+        "on_update": "NO ACTION",
+        "on_delete": "NO ACTION",
+        "match": "NONE"
+      },
+      {
+        "id": 1,
+        "seq": 0,
+        "table": "users",
+        "from": "published_by_id",
+        "to": "id",
+        "on_update": "NO ACTION",
+        "on_delete": "NO ACTION",
+        "match": "NONE"
+      },
+      {
+        "id": 2,
+        "seq": 0,
+        "table": "handover_dossier_revisions",
+        "from": "supersedes_id",
+        "to": "id",
+        "on_update": "NO ACTION",
+        "on_delete": "NO ACTION",
+        "match": "NONE"
+      },
+      {
+        "id": 3,
+        "seq": 0,
+        "table": "handover_dossiers",
+        "from": "dossier_id",
+        "to": "id",
+        "on_update": "NO ACTION",
+        "on_delete": "NO ACTION",
+        "match": "NONE"
+      }
+    ],
+    "implicitIndexes": [
+      {
+        "origin": "pk",
+        "columns": [
+          {
+            "name": "id",
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 1
+          },
+          {
+            "name": null,
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 0
+          }
+        ]
+      },
+      {
+        "origin": "u",
+        "columns": [
+          {
+            "name": "dossier_id",
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 1
+          },
+          {
+            "name": "revision",
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 1
+          },
+          {
+            "name": null,
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 0
+          }
+        ]
+      }
+    ]
+  },
+  "table handover_dossiers": {
+    "relation": "handover_dossiers",
+    "sql": "CREATE TABLE handover_dossiers (\n  id TEXT PRIMARY KEY NOT NULL,\n  site_id TEXT NOT NULL REFERENCES sites(id),\n  title TEXT NOT NULL,\n  current_revision_id TEXT,\n  created_by_id TEXT REFERENCES users(id),\n  created_at TEXT NOT NULL,\n  updated_at TEXT NOT NULL\n)",
+    "columns": [
+      {
+        "name": "id",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 1,
+        "hidden": 0
+      },
+      {
+        "name": "site_id",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "title",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "current_revision_id",
+        "type": "TEXT",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "created_by_id",
+        "type": "TEXT",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "created_at",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "updated_at",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      }
+    ],
+    "foreignKeys": [
+      {
+        "id": 0,
+        "seq": 0,
+        "table": "users",
+        "from": "created_by_id",
+        "to": "id",
+        "on_update": "NO ACTION",
+        "on_delete": "NO ACTION",
+        "match": "NONE"
+      },
+      {
+        "id": 1,
+        "seq": 0,
+        "table": "sites",
+        "from": "site_id",
+        "to": "id",
+        "on_update": "NO ACTION",
+        "on_delete": "NO ACTION",
+        "match": "NONE"
+      }
+    ],
+    "implicitIndexes": [
+      {
+        "origin": "pk",
+        "columns": [
+          {
+            "name": "id",
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 1
+          },
+          {
+            "name": null,
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 0
+          }
+        ]
+      }
+    ]
+  },
+  "table handover_revision_refs": {
+    "relation": "handover_revision_refs",
+    "sql": "CREATE TABLE handover_revision_refs (\n  id TEXT PRIMARY KEY NOT NULL,\n  revision_id TEXT NOT NULL REFERENCES handover_dossier_revisions(id),\n  ref_kind TEXT NOT NULL CHECK (ref_kind IN ('place', 'asset', 'document', 'evidence')),\n  ref_id TEXT NOT NULL,\n  label TEXT NOT NULL,\n  ref_status TEXT NOT NULL,\n  recorded_path TEXT,\n  position INTEGER NOT NULL,\n  created_at TEXT NOT NULL,\n  UNIQUE (revision_id, ref_kind, ref_id)\n)",
+    "columns": [
+      {
+        "name": "id",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 1,
+        "hidden": 0
+      },
+      {
+        "name": "revision_id",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "ref_kind",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "ref_id",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "label",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "ref_status",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "recorded_path",
+        "type": "TEXT",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "position",
+        "type": "INTEGER",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "created_at",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      }
+    ],
+    "foreignKeys": [
+      {
+        "id": 0,
+        "seq": 0,
+        "table": "handover_dossier_revisions",
+        "from": "revision_id",
+        "to": "id",
+        "on_update": "NO ACTION",
+        "on_delete": "NO ACTION",
+        "match": "NONE"
+      }
+    ],
+    "implicitIndexes": [
+      {
+        "origin": "pk",
+        "columns": [
+          {
+            "name": "id",
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 1
+          },
+          {
+            "name": null,
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 0
+          }
+        ]
+      },
+      {
+        "origin": "u",
+        "columns": [
+          {
+            "name": "revision_id",
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 1
+          },
+          {
+            "name": "ref_kind",
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 1
+          },
+          {
+            "name": "ref_id",
             "descending": 0,
             "coll": "BINARY",
             "is_key": 1

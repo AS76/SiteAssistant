@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { moduleAllowed, requireModule } from './module-access.mjs';
 import { REVIEW_ROLES, RepositoryError, requireRole } from './repository.mjs';
 
-const entityTypes = ['hse_event', 'certification', 'tool', 'site', 'hse_asset', 'hse_inspection', 'hse_inspection_template', 'inspection_finding', 'purchase_order', 'purchase_order_item', 'package', 'package_item', 'shipment', 'shipment_receipt', 'deviation', 'task', 'place', 'asset', 'wbs_place_link'];
+const entityTypes = ['hse_event', 'certification', 'tool', 'site', 'hse_asset', 'hse_inspection', 'hse_inspection_template', 'inspection_finding', 'purchase_order', 'purchase_order_item', 'package', 'package_item', 'shipment', 'shipment_receipt', 'deviation', 'task', 'place', 'asset', 'wbs_place_link', 'handover_dossier', 'handover_revision'];
 const hseEntityTypes = ['hse_inspection_template', 'inspection_finding'];
 const actions = ['create', 'update', 'delete', 'move', 'archive'];
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
