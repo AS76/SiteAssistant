@@ -416,7 +416,7 @@
   {
     "version": "076",
     "file": "076_handover_audit.sql",
-    "sqlite": "cc4ff3c1007eb6692dbae8eb49db2270096106dacbb41dab3cff79ffbdacebb1",
-    "pg": "ee4cbb30b1507b9fe875b249dfb01a630d75f5bfaddb2660937bc27d240f52cb"
+    "sqlite": "9c2df2158465fd77e84997999faf9d75379fdbd24b544912c39ec9026b24d8f3",
+    "pg": "fa28236c0521e8a7b4d3edacb37a2077d33887496e6c9b85b4b3e659d5877123"
   }
 ]
