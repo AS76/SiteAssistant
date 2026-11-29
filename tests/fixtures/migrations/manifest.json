@@ -406,5 +406,17 @@
     "file": "074_hse_inspection_review.sql",
     "sqlite": "a56b0edb995e36446ae48c52b02b4cf94515c31ef1b7fbc4226b7b419cf75a7c",
     "pg": "11ff60c16e144a4c61b476a7a5cb944b8a183c90548eaa42ea734ff904bf0603"
+  },
+  {
+    "version": "075",
+    "file": "075_handover_dossiers.sql",
+    "sqlite": "a80188982b72deaebfbe9a7d267622d35dee2cd7832387a4e6b3342ff2d8424e",
+    "pg": "fdd68aeab3b23430eba3e59f1ce67131a801d22b07e5c9625437a1649d2fa59e"
+  },
+  {
+    "version": "076",
+    "file": "076_handover_audit.sql",
+    "sqlite": "9c2df2158465fd77e84997999faf9d75379fdbd24b544912c39ec9026b24d8f3",
+    "pg": "fa28236c0521e8a7b4d3edacb37a2077d33887496e6c9b85b4b3e659d5877123"
   }
 ]

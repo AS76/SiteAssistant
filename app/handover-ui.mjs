@@ -1,0 +1,275 @@
+const mounted = new WeakMap();
+const editRoles = new Set(['owner', 'editor', 'demo_user']);
+const kindKeys = { place: 'handoverRefPlace', asset: 'handoverRefAsset', document: 'handoverRefDocument', evidence: 'handoverRefEvidence' };
+const statusKeys = { draft: 'handoverStatusDraft', published: 'handoverStatusPublished', superseded: 'handoverStatusSuperseded' };
+const esc = value => String(value ?? '').replace(/[&<>"']/g, character => ({
+  '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+})[character]);
+
+export function handoverRoleCanEdit(role) {
+  return editRoles.has(role);
+}
+
+function statusBadge(status, t) {
+  return `<span class="badge" data-status="${esc(status)}">${esc(t(statusKeys[status] || 'coreUnknown'))}</span>`;
+}
+
+function date(value) {
+  return value ? esc(String(value).slice(0, 10)) : '—';
+}
+
+function dateInputValue(value) {
+  return value ? esc(String(value).slice(0, 10)) : '';
+}
+
+function pathText(value) {
+  if (value == null || value === '') return '—';
+  try {
+    const path = JSON.parse(value);
+    if (Array.isArray(path)) return path.map(node => node.name || node.id || node.kind).filter(Boolean).join(' / ') || '—';
+  } catch { /* The stored value may be plain text. */ }
+  return String(value);
+}
+
+export function renderHandoverList({ dossiers = [], canWrite = false, t }) {
+  return `<section class="handover-view" data-handover-view="list">
+    <div class="panel"><div class="panel-header"><div><h1>${esc(t('handoverTitle'))}</h1><p class="subtitle">${esc(t('handoverDeliveryNotice'))}</p></div></div>
+      <div class="panel-body">
+        ${canWrite ? `<form data-handover-form="create-dossier" class="form-grid">
+          <label class="field"><span>${esc(t('handoverDossierTitle'))}</span><input name="title" required maxlength="200"></label>
+          <div class="form-actions"><button type="submit" class="primary">${esc(t('handoverNewDossier'))}</button></div>
+        </form>` : ''}
+        <h2>${esc(t('handoverDossiers'))}</h2>
+        ${dossiers.length ? `<ul class="handover-dossier-list">${dossiers.map(dossier => `<li>
+          <button type="button" class="text-button" data-handover-action="open" data-id="${esc(dossier.id)}">${esc(dossier.title)}</button>
+          <span>${esc(t('handoverRevisions'))}: ${Number(dossier.revision_count || 0)}</span>
+          ${dossier.current_revision ? statusBadge(dossier.current_revision.status, t) : `<span class="note">${esc(t('handoverNoCurrent'))}</span>`}
+        </li>`).join('')}</ul>` : `<p class="note">${esc(t('handoverNoDossiers'))}</p>`}
+      </div>
+    </div>
+  </section>`;
+}
+
+export function renderHandoverRevision({ revision, canWrite = false, isCurrent = false, t }) {
+  if (!revision) return `<p class="note">${esc(t('handoverSelectRevision'))}</p>`;
+  const refs = Array.isArray(revision.refs) ? revision.refs : [];
+  const excluded = Array.isArray(revision.excluded_place_ids) ? revision.excluded_place_ids : [];
+  const grouped = Object.fromEntries(Object.keys(kindKeys).map(kind => [kind, refs.filter(ref => ref.ref_kind === kind)]));
+  const draft = revision.status === 'draft';
+  const hashKey = revision.hash_valid == null ? 'handoverHashDraft' : revision.hash_valid ? 'handoverHashValid' : 'handoverHashInvalid';
+  return `<article class="handover-snapshot" data-handover-revision="${esc(revision.id)}" data-status="${esc(revision.status)}">
+    <div class="panel-header"><div><h2>${esc(t('handoverSnapshot'))} · ${Number(revision.revision)}</h2>
+      <p>${esc(revision.title)} ${statusBadge(revision.status, t)}</p></div></div>
+    <div class="panel-body">
+      <dl class="detail-grid">
+        <div><dt>${esc(t('handoverIntendedUse'))}</dt><dd class="prewrap">${esc(revision.intended_use)}</dd></div>
+        <div><dt>${esc(t('handoverExcludedPlaceIds'))}</dt><dd>${excluded.length ? excluded.map(esc).join(', ') : '—'}</dd></div>
+        <div><dt>${esc(t('handoverValidUntil'))}</dt><dd>${date(revision.valid_until)}</dd></div>
+        <div><dt>${esc(t('handoverCompletionDue'))}</dt><dd>${date(revision.completion_due)}</dd></div>
+        <div><dt>${esc(t('handoverHash'))}</dt><dd><code>${esc(revision.content_hash || '—')}</code> · ${esc(t(hashKey))}</dd></div>
+      </dl>
+      ${Object.entries(kindKeys).map(([kind, key]) => `<section class="handover-ref-group" data-ref-kind="${kind}">
+        <h3>${esc(t(key))}</h3>
+        ${grouped[kind].length ? `<div class="table-scroll"><table><thead><tr><th>${esc(t('handoverLabel'))}</th><th>${esc(t('handoverStatus'))}</th><th>${esc(t('handoverRecordedPath'))}</th>${draft && canWrite ? `<th>${esc(t('handoverActions'))}</th>` : ''}</tr></thead><tbody>
+          ${grouped[kind].map(ref => `<tr data-ref-id="${esc(ref.id)}"><td>${esc(ref.label)}</td><td>${esc(ref.ref_status)}</td><td>${esc(pathText(ref.recorded_path))}</td>${draft && canWrite ? `<td><button type="button" class="text-button" data-handover-action="remove-ref" data-id="${esc(ref.id)}">${esc(t('handoverRemove'))}</button></td>` : ''}</tr>`).join('')}
+        </tbody></table></div>` : `<p class="note">${esc(t('handoverNoRefs'))}</p>`}
+      </section>`).join('')}
+      ${canWrite && draft ? `<form data-handover-form="edit-revision" class="form-grid">
+        <label class="field"><span>${esc(t('handoverRevisionTitle'))}</span><input name="title" required maxlength="200" value="${esc(revision.title)}"></label>
+        <label class="field full"><span>${esc(t('handoverIntendedUse'))}</span><textarea name="intendedUse" required maxlength="10000">${esc(revision.intended_use)}</textarea></label>
+        <label class="field"><span>${esc(t('handoverExcludedPlaceIds'))}</span><input name="excludedPlaceIds" value="${esc(excluded.join(','))}"></label>
+        <label class="field"><span>${esc(t('handoverValidUntil'))}</span><input type="date" name="validUntil" value="${dateInputValue(revision.valid_until)}"></label>
+        <label class="field"><span>${esc(t('handoverCompletionDue'))}</span><input type="date" name="completionDue" value="${dateInputValue(revision.completion_due)}"></label>
+        <div class="form-actions"><button type="submit" class="primary">${esc(t('handoverSaveChanges'))}</button></div>
+      </form>
+      <form data-handover-form="add-ref" class="form-grid">
+        <label class="field"><span>${esc(t('handoverRefKind'))}</span><select name="refKind">${Object.entries(kindKeys).map(([kind, key]) => `<option value="${kind}">${esc(t(key))}</option>`).join('')}</select></label>
+        <label class="field full"><span>${esc(t('handoverRefId'))}</span><select name="refId" required></select></label>
+        <div class="form-actions"><button type="submit" class="primary">${esc(t('handoverAddRef'))}</button></div>
+      </form>
+      <div class="form-actions"><button type="button" class="primary" data-handover-action="publish">${esc(t('handoverPublish'))}</button></div>` : ''}
+      ${canWrite && revision.status === 'published' && isCurrent ? `<div class="form-actions"><button type="button" data-handover-action="supersede">${esc(t('handoverSupersede'))}</button></div>` : ''}
+      ${revision.status !== 'draft' ? `<p class="note">${esc(t('handoverFrozen'))}</p>` : ''}
+    </div>
+  </article>`;
+}
+
+export function renderHandoverDetail({ dossier, selectedRevision, canWrite = false, t }) {
+  const currentId = dossier.current_revision_id;
+  return `<section class="handover-view" data-handover-view="detail">
+    <div class="panel"><div class="panel-header"><div><button type="button" class="text-button" data-handover-action="back">← ${esc(t('handoverDossiers'))}</button>
+      <h1>${esc(dossier.title)}</h1><p class="subtitle">${esc(t('handoverDeliveryNotice'))}</p></div></div>
+      <div class="panel-body">
+        ${canWrite ? `<form data-handover-form="rename-dossier" class="form-grid"><label class="field"><span>${esc(t('handoverDossierTitle'))}</span><input name="title" required maxlength="200" value="${esc(dossier.title)}"></label><div class="form-actions"><button type="submit">${esc(t('handoverRenameDossier'))}</button></div></form>` : ''}
+        <h2>${esc(t('handoverRevisions'))}</h2>
+        ${dossier.revisions.length ? `<ol class="handover-timeline">${dossier.revisions.map(revision => `<li data-status="${esc(revision.status)}">
+          <button type="button" class="text-button" data-handover-action="open-revision" data-id="${esc(revision.id)}">${esc(t('handoverVersion'))} ${Number(revision.revision)} · ${esc(revision.title)}</button>
+          ${statusBadge(revision.status, t)} ${revision.id === currentId ? `<strong>${esc(t('handoverCurrent'))}</strong>` : ''}
+        </li>`).join('')}</ol>` : `<p class="note">${esc(t('handoverNoRevisions'))}</p>`}
+        ${canWrite ? `<form data-handover-form="create-revision" class="form-grid">
+          <label class="field"><span>${esc(t('handoverRevisionTitle'))}</span><input name="title" required maxlength="200" value="${esc(dossier.title)}"></label>
+          <label class="field full"><span>${esc(t('handoverIntendedUse'))}</span><textarea name="intendedUse" required maxlength="10000">${esc(t('handoverDeliveryNotice'))}</textarea></label>
+          <label class="field"><span>${esc(t('handoverExcludedPlaceIds'))}</span><input name="excludedPlaceIds"></label>
+          <label class="field"><span>${esc(t('handoverValidUntil'))}</span><input type="date" name="validUntil"></label>
+          <label class="field"><span>${esc(t('handoverCompletionDue'))}</span><input type="date" name="completionDue"></label>
+          <div class="form-actions"><button type="submit" class="primary">${esc(t('handoverCreateRevision'))}</button></div>
+        </form>` : ''}
+      </div>
+    </div>
+    ${renderHandoverRevision({ revision: selectedRevision, canWrite,
+      isCurrent: selectedRevision?.id === currentId, t })}
+  </section>`;
+}
+
+function formText(form, name) {
+  return String(form.elements[name]?.value || '').trim();
+}
+
+function revisionInput(form) {
+  const excluded = formText(form, 'excludedPlaceIds');
+  return {
+    title: formText(form, 'title'),
+    intendedUse: formText(form, 'intendedUse'),
+    excludedPlaceIds: excluded ? excluded.split(',').map(value => value.trim()).filter(Boolean) : [],
+    validUntil: formText(form, 'validUntil') || null,
+    completionDue: formText(form, 'completionDue') || null,
+  };
+}
+
+function referenceEntries(references) {
+  return Object.entries(references).flatMap(([kind, rows]) => rows.map(row => ({
+    kind, id: row.id, label: row.label || row.filename || row.name || row.tag || row.id,
+  })));
+}
+
+export function mountHandoverDossiers(root, { api, site, role, language = 'it', offline = false, t, errorMessage = error => error?.message || 'error' }) {
+  const previous = mounted.get(root);
+  previous?.abort?.();
+  const controller = new AbortController();
+  mounted.set(root, { abort: () => controller.abort() });
+  root.innerHTML = '<div data-handover-mount></div>';
+  const container = root.firstElementChild;
+  const canWrite = handoverRoleCanEdit(role);
+  let dossiers = [], dossier = null, revision = null, references = { place: [], asset: [], document: [], evidence: [] };
+  const alive = () => !controller.signal.aborted && root.isConnected && container.isConnected;
+  const failure = error => `<p role="alert">${esc(errorMessage(error))}</p>`;
+
+  function renderList(error = null) {
+    if (!alive()) return;
+    container.innerHTML = `${error ? failure(error) : ''}${renderHandoverList({ dossiers, canWrite, t })}`;
+  }
+
+  function renderDetail(error = null) {
+    if (!alive()) return;
+    container.innerHTML = `${error ? failure(error) : ''}${renderHandoverDetail({ dossier, selectedRevision: revision, canWrite, t })}`;
+    populateReferences();
+  }
+
+  function populateReferences() {
+    const refKind = container.querySelector('select[name="refKind"]'), refId = container.querySelector('select[name="refId"]');
+    if (!refKind || !refId) return;
+    const update = () => {
+      refId.innerHTML = referenceEntries({ [refKind.value]: references[refKind.value] || [] })
+        .map(entry => `<option value="${esc(entry.id)}">${esc(entry.label)}</option>`).join('');
+    };
+    refKind.onchange = update;
+    update();
+  }
+
+  async function loadList() {
+    try {
+      dossiers = await api.listHandoverDossiers(site);
+      if (alive()) renderList();
+    } catch (error) { if (alive()) renderList(error); }
+  }
+
+  async function loadReferenceChoices() {
+    if (!canWrite) return;
+    const [places, assets, attachments] = await Promise.all([
+      api.listPlaces(site, { includeArchived: true }), api.listAssets(site, { includeArchived: true }),
+      api.listAttachments({ site_id: site }),
+    ]);
+    references = {
+      place: places.map(row => ({ id: row.id, label: row.name })),
+      asset: assets.map(row => ({ id: row.id, label: [row.tag, row.name].filter(Boolean).join(' · ') })),
+      document: attachments.map(row => ({ id: row.id, label: row.filename })),
+      evidence: attachments.map(row => ({ id: row.id, label: row.filename })),
+    };
+    if (dossier && revision?.status === 'draft' && alive()) populateReferences();
+  }
+
+  async function loadRevision(id) {
+    revision = await api.getHandoverRevision(site, dossier.id, id);
+    if (alive()) renderDetail();
+  }
+
+  async function openDossier(id, revisionId = null) {
+    try {
+      dossier = await api.getHandoverDossier(site, id);
+      const selected = revisionId || dossier.current_revision_id || dossier.revisions[0]?.id;
+      revision = selected ? await api.getHandoverRevision(site, dossier.id, selected) : null;
+      if (!alive()) return;
+      renderDetail();
+      void loadReferenceChoices().catch(error => { if (alive()) renderDetail(error); });
+    } catch (error) { if (alive()) renderList(error); }
+  }
+
+  container.onclick = async event => {
+    const control = event.target.closest('[data-handover-action]');
+    if (!control || !alive()) return;
+    const action = control.dataset.handoverAction;
+    try {
+      if (action === 'open') await openDossier(control.dataset.id);
+      else if (action === 'open-revision') await loadRevision(control.dataset.id);
+      else if (action === 'back') { dossier = null; revision = null; await loadList(); }
+      else if (action === 'remove-ref') {
+        revision = await api.removeHandoverRef(site, dossier.id, revision.id, control.dataset.id);
+        await openDossier(dossier.id, revision.id);
+      } else if (action === 'publish') {
+        revision = await api.publishHandoverRevision(site, dossier.id, revision.id);
+        await openDossier(dossier.id, revision.id);
+      } else if (action === 'supersede') {
+        revision = await api.supersedeHandoverRevision(site, dossier.id, revision.id);
+        await openDossier(dossier.id, revision.id);
+      }
+    } catch (error) { if (alive()) renderDetail(error); }
+  };
+
+  container.onsubmit = async event => {
+    const form = event.target.closest('[data-handover-form]');
+    if (!form || !alive()) return;
+    event.preventDefault();
+    const operation = form.dataset.handoverForm;
+    try {
+      if (operation === 'create-dossier') {
+        const created = await api.createHandoverDossier(site, { title: formText(form, 'title') });
+        await loadList();
+        await openDossier(created.id);
+      } else if (!dossier) return;
+      else if (operation === 'rename-dossier') {
+        dossier = await api.updateHandoverDossier(site, dossier.id, { title: formText(form, 'title') });
+        renderDetail();
+      } else if (operation === 'create-revision') {
+        const prior = dossier.current_revision?.status === 'published' ? dossier.current_revision_id : null;
+        const created = await api.createHandoverRevision(site, dossier.id, { ...revisionInput(form), supersedesId: prior });
+        await openDossier(dossier.id, created.id);
+      } else if (operation === 'edit-revision') {
+        revision = await api.updateHandoverRevision(site, dossier.id, revision.id, revisionInput(form));
+        await openDossier(dossier.id, revision.id);
+      } else if (operation === 'add-ref') {
+        revision = await api.addHandoverRef(site, dossier.id, revision.id,
+          { refKind: formText(form, 'refKind'), refId: formText(form, 'refId') });
+        await openDossier(dossier.id, revision.id);
+      }
+    } catch (error) {
+      if (!alive()) return;
+      if (dossier) renderDetail(error);
+      else renderList(error);
+    }
+  };
+
+  container.innerHTML = `<p role="status">${esc(t(offline ? 'handoverOnlineOnly' : 'loading'))}</p>`;
+  if (offline) return;
+  void loadList();
+  return { reload: loadList, destroy: () => controller.abort() };
+}

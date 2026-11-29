@@ -174,6 +174,7 @@ const paths = {
   workforce_presence: '<circle cx="9" cy="8" r="3"/><path d="M3 20v-2a6 6 0 0 1 12 0v2m1-13a3 3 0 0 1 0 6m1 3a4 4 0 0 1 4 4"/>',
   places: '<path d="M19 10c0 5-7 11-7 11s-7-6-7-11a7 7 0 1 1 14 0Z"/><circle cx="12" cy="10" r="2.5"/>',
   assets: '<path d="m12 3 8 4.5v9L12 21l-8-4.5v-9L12 3Zm0 9 8-4.5M12 12 4 7.5M12 12v9"/>',
+  handover: '<path d="M5 3.5h9l5 5v12H5z"/><path d="M14 3.5v5h5M8 12h8M8 15.5h8M8 19h5"/>',
   registry: '<circle cx="9" cy="7" r="3"/><path d="M3 20v-2a6 6 0 0 1 12 0v2M17 4a3 3 0 0 1 0 6m1 3a5 5 0 0 1 3 5v2"/>',
   wbs: '<path d="M12 8v4M5 16v-4h14v4"/><rect x="9" y="3" width="6" height="5" rx="1"/><rect x="2" y="16" width="6" height="5" rx="1"/><rect x="16" y="16" width="6" height="5" rx="1"/>',
   impacts: '<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8M8 12h8M8 16h4"/>',
@@ -211,6 +212,12 @@ function toast(message) {
   toastTimer = setTimeout(() => { $('#toast').hidden = true; }, 5000);
 }
 const errorKeys = {
+  HANDOVER_REVISION_IMMUTABLE: 'handoverFrozen',
+  HANDOVER_REVISION_CONFLICT: 'handoverConflict',
+  HANDOVER_REVISION_IN_USE: 'handoverAttachmentInUse',
+  HANDOVER_REVISION_NOT_CURRENT: 'handoverNotCurrent',
+  HANDOVER_SUPERSEDES_INVALID: 'handoverSupersedesInvalid',
+  HANDOVER_SUPERSEDES_REQUIRED: 'handoverSupersedesRequired',
   MOTIVATION_REQUIRED: 'diaryMotivationHint',
   ATTACHMENT_PROVENANCE_REQUIRED: 'attachmentProvenanceRequired',
   ATTACHMENT_ASSET_INACTIVE: 'taskLocationUnavailable',
@@ -1268,7 +1275,7 @@ function renderSites() {
       <p>${t('evidenceChecksumHint')}</p>${button('evidenceExport', 'evidence-export')}</div></section>`);
   }
   if (role() === 'owner' && siteId) {
-    const modules = [...navGroups(ownerModules).flatMap(group => group.items).filter(module => !['places', 'assets'].includes(module)), 'workforce_names', 'assets_write'];
+    const modules = [...navGroups(ownerModules).flatMap(group => group.items).filter(module => !['places', 'assets', 'handover'].includes(module)), 'workforce_names', 'assets_write'];
     const members = state.memberAccess?.[siteId]?.members || [];
     $('#main').insertAdjacentHTML('beforeend', `<section class="panel module-access"><div class="panel-body"><h2>${t('moduleAccess')}</h2><p>${t('moduleAccessHint')}</p><div class="table-scroll"><table><thead><tr><th scope="col">${t('accessMember')}</th>${modules.map(module => `<th scope="col">${t(module)}</th>`).join('')}</tr></thead><tbody>${members.map(member => `<tr><th scope="row">${esc(member.name)}<br><small>${esc(member.email)} · ${esc(member.role === 'owner' ? t('accessOwner') : member.role === 'demo_user' ? t('responsibleRole_demo_user') : member.role)}</small></th>${modules.map(module => {
       const assetWriteExcluded = module === 'assets_write' && ['viewer', 'verifier'].includes(member.role);
@@ -4811,6 +4818,19 @@ function render() {
       if (canMount()) {
         mountAssets(root, { api, site: currentSite(), role: role(), canWrite: moduleVisible('assets_write'), userId, language, offline, t });
       }
+    }).catch(error => {
+      if (canMount()) root.innerHTML = `<p role="alert">${esc(errorMessage(error))}</p>`;
+    });
+    return;
+  }
+  if (view === 'handover') {
+    const root = $('#main');
+    const mount = root.handoverMount = Symbol();
+    const userId = session.user.id;
+    const canMount = () => view === 'handover' && root.handoverMount === mount && session?.user.id === userId;
+    root.innerHTML = `<p role="status">${esc(t('loading'))}</p>`;
+    import('./handover-ui.mjs').then(({ mountHandoverDossiers }) => {
+      if (canMount()) mountHandoverDossiers(root, { api: freshApi, site: siteId, role: role(), language, offline, t, errorMessage });
     }).catch(error => {
       if (canMount()) root.innerHTML = `<p role="alert">${esc(errorMessage(error))}</p>`;
     });

@@ -911,10 +911,18 @@ export async function deleteAttachment(db, id, user, storage = new S3Storage()) 
     let row = await attachmentRecord(tx, id, user, DELETE_ROLES);
     const inspectionEvidence = row.entity_type === 'hse_inspection';
     const evidence = hseAttachmentTypes.includes(row.entity_type) ? null : await import('./attachment-evidence.mjs');
-    if (evidence || inspectionEvidence) {
-      await tx.run('UPDATE sites SET id = id WHERE id = ?', row.site_id);
-      row = await attachmentRecord(tx, id, user, DELETE_ROLES);
+    // Serialize deletion with dossier publication, which re-resolves and freezes references.
+    await tx.run('UPDATE sites SET id = id WHERE id = ?', row.site_id);
+    row = await attachmentRecord(tx, id, user, DELETE_ROLES);
+    if (await tx.get(`SELECT 1 FROM handover_revision_refs AS handover_ref
+      JOIN handover_dossier_revisions AS revision ON revision.id = handover_ref.revision_id
+      WHERE handover_ref.ref_id = ? AND handover_ref.ref_kind IN ('document', 'evidence')
+        AND revision.status IN ('published', 'superseded') LIMIT 1`, row.id)) {
+      fail(409, 'This attachment is frozen in a handover revision.', 'HANDOVER_REVISION_IN_USE');
     }
+    await tx.run(`DELETE FROM handover_revision_refs
+      WHERE ref_id = ? AND ref_kind IN ('document', 'evidence')
+        AND revision_id IN (SELECT id FROM handover_dossier_revisions WHERE status = 'draft')`, row.id);
     if (inspectionEvidence && await tx.get('SELECT id FROM hse_inspection_items WHERE evidence_attachment_id = ? LIMIT 1', row.id)) {
       fail(409, 'This attachment is linked to an inspection item.', 'ATTACHMENT_EVIDENCE_IN_USE');
     }

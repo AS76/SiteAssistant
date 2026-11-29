@@ -85,5 +85,5 @@ test('Places deep links resolve on desktop and mobile, even with an explicit mod
   for (const width of [390, 1440]) assert.equal(initialView({ width, hash: '#places' }), 'places');
   const [, siteGroup] = navGroups({ places: false, progress: false, bookings: false, wbs: false, impacts: false });
   // Places stays visible under an explicit denial; assets is the other core Site destination.
-  assert.deepEqual(siteGroup.items, ['places', 'assets']);
+  assert.deepEqual(siteGroup.items, ['places', 'assets', 'handover']);
 });

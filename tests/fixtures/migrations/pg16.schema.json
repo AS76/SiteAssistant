@@ -164,7 +164,7 @@
     "validated": true
   },
   "constraint audit_events.audit_events_entity_type_check": {
-    "definition": "CHECK ((entity_type = ANY (ARRAY['hse_event'::text, 'certification'::text, 'tool'::text, 'site'::text, 'hse_asset'::text, 'hse_inspection'::text, 'hse_inspection_template'::text, 'inspection_finding'::text, 'purchase_order'::text, 'purchase_order_item'::text, 'package'::text, 'package_item'::text, 'shipment'::text, 'shipment_receipt'::text, 'deviation'::text, 'task'::text, 'place'::text, 'asset'::text, 'wbs_place_link'::text])))",
+    "definition": "CHECK ((entity_type = ANY (ARRAY['hse_event'::text, 'certification'::text, 'tool'::text, 'site'::text, 'hse_asset'::text, 'hse_inspection'::text, 'hse_inspection_template'::text, 'inspection_finding'::text, 'purchase_order'::text, 'purchase_order_item'::text, 'package'::text, 'package_item'::text, 'shipment'::text, 'shipment_receipt'::text, 'deviation'::text, 'task'::text, 'place'::text, 'asset'::text, 'wbs_place_link'::text, 'handover_dossier'::text, 'handover_revision'::text])))",
     "validated": true
   },
   "constraint audit_events.audit_events_pkey": {
@@ -10860,6 +10860,365 @@
         "name": "role",
         "type": "text",
         "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      }
+    ]
+  },
+  "constraint handover_dossier_revisions.handover_dossier_revisions_created_by_id_fkey": {
+    "definition": "FOREIGN KEY (created_by_id) REFERENCES users(id)",
+    "validated": true
+  },
+  "constraint handover_dossier_revisions.handover_dossier_revisions_dossier_id_fkey": {
+    "definition": "FOREIGN KEY (dossier_id) REFERENCES handover_dossiers(id)",
+    "validated": true
+  },
+  "constraint handover_dossier_revisions.handover_dossier_revisions_dossier_id_revision_key": {
+    "definition": "UNIQUE (dossier_id, revision)",
+    "validated": true
+  },
+  "constraint handover_dossier_revisions.handover_dossier_revisions_pkey": {
+    "definition": "PRIMARY KEY (id)",
+    "validated": true
+  },
+  "constraint handover_dossier_revisions.handover_dossier_revisions_published_by_id_fkey": {
+    "definition": "FOREIGN KEY (published_by_id) REFERENCES users(id)",
+    "validated": true
+  },
+  "constraint handover_dossier_revisions.handover_dossier_revisions_status_check": {
+    "definition": "CHECK ((status = ANY (ARRAY['draft'::text, 'published'::text, 'superseded'::text])))",
+    "validated": true
+  },
+  "constraint handover_dossier_revisions.handover_dossier_revisions_supersedes_id_fkey": {
+    "definition": "FOREIGN KEY (supersedes_id) REFERENCES handover_dossier_revisions(id)",
+    "validated": true
+  },
+  "constraint handover_dossiers.handover_dossiers_created_by_id_fkey": {
+    "definition": "FOREIGN KEY (created_by_id) REFERENCES users(id)",
+    "validated": true
+  },
+  "constraint handover_dossiers.handover_dossiers_pkey": {
+    "definition": "PRIMARY KEY (id)",
+    "validated": true
+  },
+  "constraint handover_dossiers.handover_dossiers_site_id_fkey": {
+    "definition": "FOREIGN KEY (site_id) REFERENCES sites(id)",
+    "validated": true
+  },
+  "constraint handover_revision_refs.handover_revision_refs_pkey": {
+    "definition": "PRIMARY KEY (id)",
+    "validated": true
+  },
+  "constraint handover_revision_refs.handover_revision_refs_ref_kind_check": {
+    "definition": "CHECK ((ref_kind = ANY (ARRAY['place'::text, 'asset'::text, 'document'::text, 'evidence'::text])))",
+    "validated": true
+  },
+  "constraint handover_revision_refs.handover_revision_refs_revision_id_fkey": {
+    "definition": "FOREIGN KEY (revision_id) REFERENCES handover_dossier_revisions(id)",
+    "validated": true
+  },
+  "constraint handover_revision_refs.handover_revision_refs_revision_id_ref_kind_ref_id_key": {
+    "definition": "UNIQUE (revision_id, ref_kind, ref_id)",
+    "validated": true
+  },
+  "index handover_dossier_revisions_dossier_id_revision_key": {
+    "definition": "CREATE UNIQUE INDEX handover_dossier_revisions_dossier_id_revision_key ON handover_dossier_revisions USING btree (dossier_id, revision)",
+    "valid": true
+  },
+  "index handover_dossier_revisions_dossier_revision": {
+    "definition": "CREATE INDEX handover_dossier_revisions_dossier_revision ON handover_dossier_revisions USING btree (dossier_id, revision)",
+    "valid": true
+  },
+  "index handover_dossier_revisions_pkey": {
+    "definition": "CREATE UNIQUE INDEX handover_dossier_revisions_pkey ON handover_dossier_revisions USING btree (id)",
+    "valid": true
+  },
+  "index handover_dossiers_pkey": {
+    "definition": "CREATE UNIQUE INDEX handover_dossiers_pkey ON handover_dossiers USING btree (id)",
+    "valid": true
+  },
+  "index handover_dossiers_site": {
+    "definition": "CREATE INDEX handover_dossiers_site ON handover_dossiers USING btree (site_id)",
+    "valid": true
+  },
+  "index handover_revision_refs_pkey": {
+    "definition": "CREATE UNIQUE INDEX handover_revision_refs_pkey ON handover_revision_refs USING btree (id)",
+    "valid": true
+  },
+  "index handover_revision_refs_revision_id_ref_kind_ref_id_key": {
+    "definition": "CREATE UNIQUE INDEX handover_revision_refs_revision_id_ref_kind_ref_id_key ON handover_revision_refs USING btree (revision_id, ref_kind, ref_id)",
+    "valid": true
+  },
+  "index handover_revision_refs_revision_position": {
+    "definition": "CREATE INDEX handover_revision_refs_revision_position ON handover_revision_refs USING btree (revision_id, \"position\")",
+    "valid": true
+  },
+  "table handover_dossier_revisions": {
+    "definition": null,
+    "columns": [
+      {
+        "name": "id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "dossier_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "revision",
+        "type": "integer",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "supersedes_id",
+        "type": "uuid",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "status",
+        "type": "text",
+        "required": true,
+        "default_value": "'draft'::text",
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "title",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "intended_use",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "excluded_place_ids",
+        "type": "text",
+        "required": true,
+        "default_value": "'[]'::text",
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "valid_until",
+        "type": "date",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "completion_due",
+        "type": "date",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "content_hash",
+        "type": "text",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "published_by_id",
+        "type": "uuid",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "published_at",
+        "type": "timestamp with time zone",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "created_by_id",
+        "type": "uuid",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "created_at",
+        "type": "timestamp with time zone",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "updated_at",
+        "type": "timestamp with time zone",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      }
+    ]
+  },
+  "table handover_dossiers": {
+    "definition": null,
+    "columns": [
+      {
+        "name": "id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "site_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "title",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "current_revision_id",
+        "type": "uuid",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "created_by_id",
+        "type": "uuid",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "created_at",
+        "type": "timestamp with time zone",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "updated_at",
+        "type": "timestamp with time zone",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      }
+    ]
+  },
+  "table handover_revision_refs": {
+    "definition": null,
+    "columns": [
+      {
+        "name": "id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "revision_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "ref_kind",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "ref_id",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "label",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "ref_status",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "recorded_path",
+        "type": "text",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "position",
+        "type": "integer",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "created_at",
+        "type": "timestamp with time zone",
+        "required": true,
         "default_value": null,
         "identity": "",
         "generated": ""

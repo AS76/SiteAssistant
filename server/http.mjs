@@ -64,6 +64,8 @@ import { archiveAsset, createAsset, getAsset, installAsset, listAssetHistory, li
 import { listHseAssets, createHseAsset, updateHseAsset, deleteHseAsset } from './hse-assets.mjs';
 import { createInspectionResponse, listInspections, getInspection, linkInspectionEvidence,
   getInspectionHistory, transitionInspection } from './hse-inspections.mjs';
+import { addRevisionRef, createDossier, createRevision, getDossier, getRevision, listDossiers, publishRevision,
+  removeRevisionRef, renameDossier, supersedeRevision, updateDraftRevision } from './handover-dossiers.mjs';
 import { createFindingResponse, listFindings, getFinding, getFindingHistory, transitionFinding } from './inspection-findings.mjs';
 import { importRequest, MAX_IMPORT_BYTES, importDeviationWorkbook, listImportMappings, saveImportMapping, deleteImportMapping } from './planning-import.mjs';
 import { importTemplate } from './import-template.mjs';
@@ -1220,6 +1222,60 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
         });
         response.end(Buffer.from(sidecar ? sha256 : csv, 'utf8'));
         return;
+      }
+      const handoverDossiers = /^\/api\/sites\/([^/]+)\/handover\/dossiers$/.exec(path);
+      if (handoverDossiers && method === 'GET') {
+        return json(response, 200, await listDossiers(db, { siteId: handoverDossiers[1] }, user));
+      }
+      if (handoverDossiers && method === 'POST') {
+        const input = await readJson(request);
+        return json(response, 201, await createDossier(db, { ...input, siteId: handoverDossiers[1] }, user));
+      }
+      const handoverDossier = /^\/api\/sites\/([^/]+)\/handover\/dossiers\/([^/]+)$/.exec(path);
+      if (handoverDossier && method === 'GET') {
+        return json(response, 200, await getDossier(db, handoverDossier[2], user, { siteId: handoverDossier[1] }));
+      }
+      if (handoverDossier && method === 'PATCH') {
+        return json(response, 200, await renameDossier(db, handoverDossier[2], await readJson(request), user,
+          { siteId: handoverDossier[1] }));
+      }
+      const handoverRevisions = /^\/api\/sites\/([^/]+)\/handover\/dossiers\/([^/]+)\/revisions$/.exec(path);
+      if (handoverRevisions && method === 'POST') {
+        const input = await readJson(request);
+        return json(response, 201, await createRevision(db, { ...input, dossierId: handoverRevisions[2] }, user,
+          { siteId: handoverRevisions[1], dossierId: handoverRevisions[2] }));
+      }
+      const handoverRevision = /^\/api\/sites\/([^/]+)\/handover\/dossiers\/([^/]+)\/revisions\/([^/]+)$/.exec(path);
+      if (handoverRevision && method === 'GET') {
+        return json(response, 200, await getRevision(db, handoverRevision[3], user,
+          { siteId: handoverRevision[1], dossierId: handoverRevision[2] }));
+      }
+      if (handoverRevision && method === 'PATCH') {
+        return json(response, 200, await updateDraftRevision(db, handoverRevision[3], await readJson(request), user,
+          { siteId: handoverRevision[1], dossierId: handoverRevision[2] }));
+      }
+      const handoverRefs = /^\/api\/sites\/([^/]+)\/handover\/dossiers\/([^/]+)\/revisions\/([^/]+)\/refs$/.exec(path);
+      if (handoverRefs && method === 'POST') {
+        return json(response, 201, await addRevisionRef(db, handoverRefs[3], await readJson(request), user,
+          { siteId: handoverRefs[1], dossierId: handoverRefs[2] }));
+      }
+      const handoverRef = /^\/api\/sites\/([^/]+)\/handover\/dossiers\/([^/]+)\/revisions\/([^/]+)\/refs\/([^/]+)$/.exec(path);
+      if (handoverRef && method === 'DELETE') {
+        return json(response, 200, await removeRevisionRef(db, handoverRef[3], handoverRef[4], user,
+          { siteId: handoverRef[1], dossierId: handoverRef[2] }));
+      }
+      const handoverRevisionAction = /^\/api\/sites\/([^/]+)\/handover\/dossiers\/([^/]+)\/revisions\/([^/]+)\/(publish|supersede)$/.exec(path);
+      if (handoverRevisionAction && method === 'POST') {
+        const hasBody = request.headers['content-type'] || request.headers['transfer-encoding'] ||
+          Number(request.headers['content-length']) > 0;
+        const input = handoverRevisionAction[4] === 'supersede' && hasBody ? await readJson(request) : {};
+        const operation = handoverRevisionAction[4] === 'publish' ? publishRevision : supersedeRevision;
+        const result = handoverRevisionAction[4] === 'publish'
+          ? await operation(db, handoverRevisionAction[3], user,
+            { siteId: handoverRevisionAction[1], dossierId: handoverRevisionAction[2] })
+          : await operation(db, handoverRevisionAction[3], user, input,
+            { siteId: handoverRevisionAction[1], dossierId: handoverRevisionAction[2] });
+        return json(response, 201, result);
       }
       const site = /^\/api\/sites\/([^/]+)$/.exec(path);
       if (site && method === 'GET') {

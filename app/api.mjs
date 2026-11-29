@@ -118,6 +118,9 @@ export function createApi({ baseUrl = DEFAULT_BASE_URL, fetchImpl = globalThis.f
   };
   const registryPath = (siteId, collection, id, action) =>
     '/api/sites/' + [siteId, collection, id, action].filter(value => value != null).map(encodeURIComponent).join('/');
+  const handoverPath = (siteId, dossierId, revisionId, action) =>
+    '/api/sites/' + [siteId, 'handover', 'dossiers', dossierId, revisionId == null ? null : 'revisions', revisionId, action]
+      .filter(value => value != null).map(encodeURIComponent).join('/');
   const reconciliationPath = (siteId, module, ...segments) =>
     '/api/sites/' + [siteId, 'people-reconciliation', module, ...segments].map(encodeURIComponent).join('/');
   const toolReconciliationPath = (siteId, ...segments) => reconciliationPath(siteId, 'tools', ...segments);
@@ -273,6 +276,23 @@ export function createApi({ baseUrl = DEFAULT_BASE_URL, fetchImpl = globalThis.f
     updateHseEvent: async (id, input) => hseFromApi(await request(`/api/hse-events/${encodeURIComponent(id)}`, hsePayload(input), { method: 'PATCH' })),
     deleteHseEvent: id => request(`/api/hse-events/${encodeURIComponent(id)}`, undefined, { method: 'DELETE' }),
     evidenceExport: id => request(`/api/sites/${encodeURIComponent(id)}/evidence-export`, undefined, { binary: 'evidence' }),
+    listHandoverDossiers: siteId => request(handoverPath(siteId)),
+    createHandoverDossier: (siteId, input) => request(handoverPath(siteId), input),
+    getHandoverDossier: (siteId, dossierId) => request(handoverPath(siteId, dossierId)),
+    updateHandoverDossier: (siteId, dossierId, input) => request(handoverPath(siteId, dossierId), input, { method: 'PATCH' }),
+    createHandoverRevision: (siteId, dossierId, input) =>
+      request(handoverPath(siteId, dossierId, null, 'revisions'), input),
+    getHandoverRevision: (siteId, dossierId, revisionId) => request(handoverPath(siteId, dossierId, revisionId)),
+    updateHandoverRevision: (siteId, dossierId, revisionId, input) =>
+      request(handoverPath(siteId, dossierId, revisionId), input, { method: 'PATCH' }),
+    addHandoverRef: (siteId, dossierId, revisionId, input) =>
+      request(handoverPath(siteId, dossierId, revisionId, 'refs'), input),
+    removeHandoverRef: (siteId, dossierId, revisionId, refId) =>
+      request(`${handoverPath(siteId, dossierId, revisionId, 'refs')}/${encodeURIComponent(refId)}`, undefined, { method: 'DELETE' }),
+    publishHandoverRevision: (siteId, dossierId, revisionId) =>
+      request(handoverPath(siteId, dossierId, revisionId, 'publish'), {}),
+    supersedeHandoverRevision: (siteId, dossierId, revisionId, input = {}) =>
+      request(handoverPath(siteId, dossierId, revisionId, 'supersede'), input),
     acceptTask: async (id, input) => taskFromApi(await request(`/api/tasks/${encodeURIComponent(id)}/acceptance`, input, { method: 'PATCH' })),
     getTask: async (id, { assignmentHistory = false } = {}) => taskFromApi(await request(
       `/api/tasks/${encodeURIComponent(id)}${assignmentHistory ? '?include=assignment_history' : ''}`)),
