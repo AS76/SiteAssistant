@@ -51,6 +51,8 @@ for (const driver of ['sqlite', 'pg']) test(`Inspection findings ${driver === 'p
   const post = (body, role = 'editor', key) => request(path, { method: 'POST', body, cookie: cookies[role],
     headers: key === undefined ? {} : { 'idempotency-key': key } });
   const detail = (id, role = 'verifier') => request(`${path}/${id}`, { cookie: cookies[role] });
+  const patch = (id, body, role = 'editor') => request(`${path}/${id}/status`, { method: 'PATCH', body, cookie: cookies[role] });
+  const history = (id, role = 'verifier') => request(`${path}/${id}/history`, { cookie: cookies[role] });
   const list = ({ siteId, inspectionId }, role = 'verifier') => request(
     `${path}?${new URLSearchParams(inspectionId === undefined ? { siteId } : { siteId, inspectionId })}`,
     { cookie: cookies[role] });
@@ -94,6 +96,17 @@ for (const driver of ['sqlite', 'pg']) test(`Inspection findings ${driver === 'p
       VALUES (?, ?, 'SYN-001', 'Existing synthetic deviation', 'open', ?)`, deviationId, siteId, `${day}T00:00:00Z`);
     const event = await createHseEvent(db, { ...eventInput, siteId, eventNo: 'SYN-002' }, users.owner);
     return { taskId: task.id, deviationId, hseEventId: event.id };
+  };
+
+  const closeFinding = async (t, input) => {
+    const created = await post(input);
+    t.assert.strictEqual(created.status, 201);
+    const { id } = created.body;
+    t.assert.strictEqual((await patch(id, { to: 'corrected', note: 'Synthetic correction' })).status, 200);
+    t.assert.strictEqual((await patch(id, { to: 'verified', note: 'Synthetic verification' }, 'verifier')).status, 200);
+    const closed = await patch(id, { to: 'closed' }, 'verifier');
+    t.assert.strictEqual(closed.status, 200);
+    return closed.body;
   };
 
   await t.test('F-01 creates and reads an open finding with the stored item and one audit entry', async t => {
@@ -362,5 +375,266 @@ for (const driver of ['sqlite', 'pg']) test(`Inspection findings ${driver === 'p
     t.assert.strictEqual(restoredDetail.status, 200);
     t.assert.deepStrictEqual(restoredList.body, [row]);
     t.assert.deepStrictEqual(restoredDetail.body, row);
+  });
+
+  await t.test('F-12 advances through action, correction, verification and closure with one audit per step', async t => {
+    const { input } = await fixture();
+    const created = await post(input);
+    t.assert.strictEqual(created.status, 201);
+    const { id } = created.body;
+    const before = await effects(input.siteId);
+    t.assert.deepStrictEqual(outcome(await patch(id, { to: 'closed' }, 'owner')), [409, 'INVALID_TRANSITION']);
+    t.assert.deepStrictEqual((await detail(id)).body, created.body);
+    t.assert.deepStrictEqual(await effects(input.siteId), before);
+
+    const steps = [
+      ['actioned', 'editor', ' Started work ', []],
+      ['corrected', 'editor', ' Correction recorded ', ['corrected_by_id', 'corrected_at']],
+      ['verified', 'verifier', ' Verification recorded ', ['verified_by_id', 'verified_at']],
+      ['closed', 'verifier', '  ', ['closed_at']],
+    ];
+    let current = created.body;
+    const expected = [];
+    for (const [to, role, note, fields] of steps) {
+      const response = await patch(id, { to, note }, role);
+      t.assert.strictEqual(response.status, 200);
+      t.assert.strictEqual(response.body.status, to);
+      const next = response.body;
+      t.assert.strictEqual(new Date(next.updated_at).toISOString(), next.updated_at);
+      const changes = { status: { from: current.status, to }, note: note.trim() };
+      for (const field of fields) {
+        t.assert.strictEqual(next[field], field.endsWith('_at') ? next.updated_at : users[role].id);
+        changes[field] = { from: null, to: next[field] };
+      }
+      const timestampsAndActors = Object.fromEntries(fields.map(field => [field, next[field]]));
+      t.assert.deepStrictEqual(next, { ...current, ...timestampsAndActors, status: to, updated_at: next.updated_at });
+      expected.push({ status: to, at: next.updated_at, actor: users[role].id, changes });
+      current = next;
+    }
+
+    const response = await history(id, 'editor');
+    t.assert.strictEqual(response.status, 200);
+    t.assert.deepStrictEqual(response.body.finding, current);
+    const events = response.body.history;
+    t.assert.strictEqual(events.length, 5);
+    t.assert.ok(events.every(event => event.entity_type === 'inspection_finding' && event.entity_id === id &&
+      event.site_id === input.siteId));
+    const updates = events.filter(event => event.action === 'update');
+    for (const step of expected) {
+      const event = updates.find(event => JSON.parse(event.changes).status.to === step.status);
+      t.assert.ok(event);
+      t.assert.deepStrictEqual([event.at, event.actor, JSON.parse(event.changes)], [step.at, step.actor, step.changes]);
+    }
+    t.assert.strictEqual(events.filter(event => event.action === 'create').length, 1);
+    t.assert.deepStrictEqual(await effects(input.siteId), { ...before, audit_events: before.audit_events + 4 });
+  });
+
+  await t.test('F-13 enforces site roles, HSE access and independent verification', async t => {
+    const { input } = await fixture();
+    const raisedByOwner = await post(input, 'owner');
+    const raisedByEditor = await post(input);
+    t.assert.strictEqual(raisedByOwner.status, 201);
+    t.assert.strictEqual(raisedByEditor.status, 201);
+    const first = raisedByOwner.body.id, second = raisedByEditor.body.id;
+    const correction = { to: 'corrected', note: 'Synthetic correction' };
+    const verification = { to: 'verified', note: 'Synthetic verification' };
+    const before = await effects(input.siteId);
+    t.assert.deepStrictEqual(outcome(await patch(first, correction, 'verifier')), [403, 'FORBIDDEN']);
+    t.assert.deepStrictEqual(outcome(await patch(first, correction, 'viewer')), [403, 'FORBIDDEN']);
+    await gate(input.siteId, 'hse', false);
+    t.assert.deepStrictEqual(outcome(await patch(first, correction)), [403, 'MODULE_FORBIDDEN']);
+    await gate(input.siteId, 'hse', true);
+    t.assert.deepStrictEqual(await effects(input.siteId), before);
+
+    t.assert.strictEqual((await patch(first, correction)).status, 200);
+    t.assert.strictEqual((await patch(second, correction, 'owner')).status, 200);
+    const corrected = await effects(input.siteId);
+    t.assert.deepStrictEqual(outcome(await patch(first, verification)), [403, 'FORBIDDEN']);
+    for (const id of [first, second]) {
+      t.assert.deepStrictEqual(outcome(await patch(id, verification, 'owner')), [409, 'INVALID_TRANSITION']);
+      t.assert.strictEqual((await detail(id)).body.verified_by_id, null);
+    }
+    t.assert.deepStrictEqual(await effects(input.siteId), corrected);
+    t.assert.strictEqual((await patch(first, verification, 'verifier')).status, 200);
+    t.assert.deepStrictEqual(outcome(await patch(first, { to: 'closed' })), [403, 'FORBIDDEN']);
+    t.assert.strictEqual((await patch(first, { to: 'closed' }, 'verifier')).status, 200);
+
+    const foreign = await fixture(['owner']);
+    const foreignFinding = await post(foreign.input, 'owner');
+    t.assert.strictEqual(foreignFinding.status, 201);
+    const foreignBefore = await effects(foreign.input.siteId);
+    t.assert.deepStrictEqual(outcome(await patch(foreignFinding.body.id, correction)), [403, 'FORBIDDEN']);
+    t.assert.deepStrictEqual(await effects(foreign.input.siteId), foreignBefore);
+  });
+
+  await t.test('F-14 A04 reopens as a linked or unlinked successor with two per-revision audit events', async t => {
+    const { input } = await fixture();
+    const links = await existingLinks(input.siteId);
+    const linkedRows = () => Promise.all([
+      db.get('SELECT * FROM tasks WHERE id = ?', links.taskId),
+      db.get('SELECT * FROM deviations WHERE id = ?', links.deviationId),
+      db.get('SELECT * FROM hse_events WHERE id = ?', links.hseEventId),
+    ]);
+    const records = await linkedRows();
+    for (const [payload, status] of [
+      [input, 'open'],
+      [{ ...input, ...links, kind: 'immediate_danger', stopWorkDeclared: true }, 'actioned'],
+    ]) {
+      const closed = await closeFinding(t, payload);
+      const before = await effects(input.siteId);
+      const reopen = { to: 'reopened', note: '  Issue recurred  ' };
+      const response = await patch(closed.id, reopen, 'owner');
+      t.assert.strictEqual(response.status, 200);
+      const next = response.body;
+      t.assert.notStrictEqual(next.id, closed.id);
+      t.assert.deepStrictEqual([next.status, next.revision, next.supersedes_id, next.superseded_by_id,
+        next.raised_by_id, next.created_at, next.updated_at],
+      [status, closed.revision + 1, closed.id, null, users.owner.id, next.raised_at, next.raised_at]);
+      for (const field of ['site_id', 'inspection_id', 'item_code', 'kind', 'description', 'severity',
+        'stop_work_declared', 'task_id', 'deviation_id', 'hse_event_id', 'item', 'task', 'deviation', 'hse_event']) {
+        t.assert.deepStrictEqual(next[field], closed[field], field);
+      }
+      for (const field of ['corrected_by_id', 'corrected_at', 'verified_by_id', 'verified_at', 'closed_at']) {
+        t.assert.strictEqual(next[field], null, field);
+      }
+      const old = { ...closed, status: 'reopened', superseded_by_id: next.id, updated_at: next.raised_at };
+      t.assert.deepStrictEqual((await detail(closed.id)).body, old);
+      t.assert.deepStrictEqual((await detail(next.id)).body, next);
+
+      const oldHistory = await history(closed.id);
+      const newHistory = await history(next.id);
+      t.assert.strictEqual(oldHistory.status, 200);
+      t.assert.strictEqual(newHistory.status, 200);
+      t.assert.deepStrictEqual(oldHistory.body.finding, old);
+      t.assert.deepStrictEqual(newHistory.body.finding, next);
+      t.assert.strictEqual(oldHistory.body.history.length, 5);
+      t.assert.strictEqual(newHistory.body.history.length, 1);
+      const oldAudit = oldHistory.body.history.find(event => JSON.parse(event.changes).status?.to === 'reopened');
+      const [newAudit] = newHistory.body.history;
+      t.assert.deepStrictEqual([oldAudit.action, oldAudit.entity_id, oldAudit.actor, oldAudit.at, JSON.parse(oldAudit.changes)],
+        ['update', old.id, users.owner.id, next.raised_at, { status: { from: 'closed', to: 'reopened' },
+          superseded_by_id: { from: null, to: next.id } }]);
+      const changes = JSON.parse(newAudit.changes);
+      t.assert.deepStrictEqual([newAudit.action, newAudit.entity_id, newAudit.actor, newAudit.at,
+        changes.supersedes_id, changes.note, changes.stop_work_declared],
+      ['create', next.id, users.owner.id, next.raised_at, old.id, 'Issue recurred', next.stop_work_declared]);
+
+      t.assert.deepStrictEqual(outcome(await patch(closed.id, reopen, 'owner')), [409, 'INVALID_TRANSITION']);
+      t.assert.deepStrictEqual(outcome(await patch(next.id, reopen, 'owner')), [409, 'INVALID_TRANSITION']);
+      t.assert.deepStrictEqual(await effects(input.siteId), { ...before, inspection_findings: before.inspection_findings + 1,
+        audit_events: before.audit_events + 2 });
+    }
+    t.assert.deepStrictEqual(await linkedRows(), records);
+  });
+
+  await t.test('F-15 competing reopen requests commit exactly one successor and its audit records', async t => {
+    const { input } = await fixture();
+    const closed = await closeFinding(t, input);
+    const before = await effects(input.siteId);
+    const attempts = ['First reason', 'Second reason'];
+    const responses = await Promise.all(attempts.map(note => patch(closed.id, { to: 'reopened', note })));
+    t.assert.deepStrictEqual(responses.map(response => response.status).sort(), [200, 409]);
+    t.assert.deepStrictEqual(outcome(responses.find(response => response.status === 409)), [409, 'INVALID_TRANSITION']);
+    const winner = responses.findIndex(response => response.status === 200);
+    const next = responses[winner].body;
+    const result = await list(input);
+    t.assert.strictEqual(result.status, 200);
+    t.assert.strictEqual(result.body.length, 2);
+    t.assert.deepStrictEqual(result.body.find(row => row.id === closed.id),
+      { ...closed, status: 'reopened', superseded_by_id: next.id, updated_at: next.raised_at });
+    t.assert.deepStrictEqual(result.body.find(row => row.id === next.id), next);
+    t.assert.deepStrictEqual([next.status, next.supersedes_id, next.revision], ['open', closed.id, 2]);
+    const events = (await history(next.id)).body.history;
+    t.assert.strictEqual(events.length, 1);
+    t.assert.strictEqual(JSON.parse(events[0].changes).note, attempts[winner]);
+    t.assert.deepStrictEqual(await effects(input.siteId), { ...before, inspection_findings: 2, audit_events: before.audit_events + 2 });
+  });
+
+  await t.test('F-16 history returns only this finding audit in order and filters linked summaries', async t => {
+    const { input } = await fixture();
+    const links = await existingLinks(input.siteId);
+    const created = await post({ ...input, ...links });
+    t.assert.strictEqual(created.status, 201);
+    t.assert.strictEqual((await post(input)).status, 201);
+    const { id } = created.body;
+    t.assert.strictEqual((await patch(id, { to: 'corrected', note: 'Correction recorded' })).status, 200);
+    const other = await fixture(['owner']);
+    const foreign = await post(other.input, 'owner');
+    t.assert.strictEqual(foreign.status, 201);
+
+    await gate(input.siteId, 'tasks', false, 'verifier');
+    await gate(input.siteId, 'deviations', false, 'verifier');
+    const verified = await patch(id, { to: 'verified', note: 'Verification recorded' }, 'verifier');
+    t.assert.strictEqual(verified.status, 200);
+    const verifiedView = (await detail(id, 'owner')).body;
+    t.assert.strictEqual(verifiedView.task.id, links.taskId);
+    t.assert.strictEqual(verifiedView.deviation.id, links.deviationId);
+    t.assert.deepStrictEqual(verified.body, { ...verifiedView, task: null, deviation: null });
+
+    const response = await history(id.toUpperCase());
+    t.assert.strictEqual(response.status, 200);
+    t.assert.deepStrictEqual(response.body.finding, verified.body);
+    const events = response.body.history;
+    t.assert.strictEqual(events.length, 3);
+    t.assert.ok(events.every(event => event.entity_id === id && event.entity_type === 'inspection_finding'));
+    const ordered = events.map(event => `${event.at}/${event.id}`);
+    t.assert.deepStrictEqual(ordered, [...ordered].sort());
+
+    t.assert.deepStrictEqual(outcome(await history(id, 'viewer')), [403, 'FORBIDDEN']);
+    t.assert.deepStrictEqual(outcome(await history(foreign.body.id)), [403, 'FORBIDDEN']);
+    t.assert.deepStrictEqual(outcome(await history(id, 'anonymous')), [401, 'AUTH_REQUIRED']);
+    t.assert.deepStrictEqual(outcome(await history('invalid')), [400, 'VALIDATION_ERROR']);
+    t.assert.deepStrictEqual(outcome(await history(randomUUID())), [404, 'FINDING_NOT_FOUND']);
+    await gate(input.siteId, 'hse', false, 'verifier');
+    t.assert.deepStrictEqual(outcome(await history(id)), [403, 'MODULE_FORBIDDEN']);
+  });
+
+  await t.test('F-17 same-status requests return the current view without touching timestamps or audit', async t => {
+    const { input } = await fixture();
+    const created = await post(input);
+    t.assert.strictEqual(created.status, 201);
+    const { id } = created.body;
+    const before = await effects(input.siteId);
+    const open = await patch(id, { to: 'open' }, 'verifier');
+    t.assert.strictEqual(open.status, 200);
+    t.assert.deepStrictEqual(open.body, created.body);
+    t.assert.deepStrictEqual(await effects(input.siteId), before);
+
+    const correction = await patch(id, { to: 'corrected', note: 'Correction recorded' });
+    t.assert.strictEqual(correction.status, 200);
+    const repeat = await patch(id, { to: 'corrected' });
+    t.assert.strictEqual(repeat.status, 200);
+    t.assert.deepStrictEqual(repeat.body, correction.body);
+    t.assert.deepStrictEqual(outcome(await patch(id, { to: 'corrected' }, 'verifier')), [403, 'FORBIDDEN']);
+    t.assert.deepStrictEqual(await effects(input.siteId), { ...before, audit_events: before.audit_events + 1 });
+  });
+
+  await t.test('F-18 validates status payloads and requires bounded, nonempty notes', async t => {
+    const { input } = await fixture();
+    const created = await post(input);
+    t.assert.strictEqual(created.status, 201);
+    const { id } = created.body;
+    const before = await effects(input.siteId);
+    for (const body of [{}, { to: 'unknown' }, { to: 'actioned', status: 'verified' }, { to: 'actioned', note: 42 },
+      { to: 'corrected' }, { to: 'corrected', note: ' \t ' }, { to: 'corrected', note: 'x'.repeat(2001) }]) {
+      t.assert.deepStrictEqual(outcome(await patch(id, body)), [400, 'VALIDATION_ERROR']);
+    }
+    t.assert.deepStrictEqual(outcome(await patch(id, [])), [400, 'INVALID_JSON']);
+    t.assert.deepStrictEqual(outcome(await patch('invalid', { to: 'actioned' })), [400, 'VALIDATION_ERROR']);
+    t.assert.deepStrictEqual(outcome(await patch(randomUUID(), { to: 'actioned' })), [404, 'FINDING_NOT_FOUND']);
+    t.assert.deepStrictEqual(outcome(await patch(id, { to: 'actioned' }, 'anonymous')), [401, 'AUTH_REQUIRED']);
+    t.assert.deepStrictEqual(await effects(input.siteId), before);
+    t.assert.deepStrictEqual((await detail(id)).body, created.body);
+
+    const maxNote = 'x'.repeat(2000);
+    t.assert.strictEqual((await patch(id, { to: 'corrected', note: ` ${maxNote} ` })).status, 200);
+    const corrected = await effects(input.siteId);
+    t.assert.deepStrictEqual(outcome(await patch(id, { to: 'verified' }, 'verifier')), [400, 'VALIDATION_ERROR']);
+    t.assert.deepStrictEqual(await effects(input.siteId), corrected);
+    t.assert.strictEqual((await patch(id, { to: 'verified', note: 'Verification recorded' }, 'verifier')).status, 200);
+    t.assert.strictEqual((await patch(id, { to: 'closed' }, 'verifier')).status, 200);
+    const closed = await effects(input.siteId);
+    t.assert.deepStrictEqual(outcome(await patch(id, { to: 'reopened' })), [400, 'VALIDATION_ERROR']);
+    t.assert.deepStrictEqual(await effects(input.siteId), closed);
   });
 });

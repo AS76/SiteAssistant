@@ -63,7 +63,7 @@ import { archiveAsset, createAsset, getAsset, installAsset, listAssetHistory, li
   proposeAssetTagTransfer, replaceAsset, updateAsset } from './assets.mjs';
 import { listHseAssets, createHseAsset, updateHseAsset, deleteHseAsset } from './hse-assets.mjs';
 import { createInspectionResponse, listInspections, getInspection, linkInspectionEvidence } from './hse-inspections.mjs';
-import { createFindingResponse, listFindings, getFinding } from './inspection-findings.mjs';
+import { createFindingResponse, listFindings, getFinding, getFindingHistory, transitionFinding } from './inspection-findings.mjs';
 import { importRequest, MAX_IMPORT_BYTES, importDeviationWorkbook, listImportMappings, saveImportMapping, deleteImportMapping } from './planning-import.mjs';
 import { importTemplate } from './import-template.mjs';
 import {
@@ -620,6 +620,14 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
         return json(response, 200, await listFindings(db, {
           siteId: url.searchParams.get('siteId'), inspectionId: url.searchParams.get('inspectionId'),
         }, user));
+      }
+      const hseFindingStatus = /^\/api\/hse\/findings\/([^/]+)\/status$/.exec(path);
+      if (hseFindingStatus && method === 'PATCH') {
+        return json(response, 200, await transitionFinding(db, hseFindingStatus[1], await readJson(request), user));
+      }
+      const hseFindingHistory = /^\/api\/hse\/findings\/([^/]+)\/history$/.exec(path);
+      if (hseFindingHistory && method === 'GET') {
+        return json(response, 200, await getFindingHistory(db, hseFindingHistory[1], user));
       }
       const hseFinding = /^\/api\/hse\/findings\/([^/]+)$/.exec(path);
       if (hseFinding && method === 'GET') {

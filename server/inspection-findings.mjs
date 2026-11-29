@@ -5,13 +5,21 @@ import { createHseEventInTransaction, HSE_MANUAL_TYPES, HSE_SEVERITIES } from '.
 import { idempotentResponse } from './idempotency.mjs';
 import { moduleAllowed, requireModule } from './module-access.mjs';
 import { fail, invalid, requireUser, validateInput, uuid } from './place-asset-scope.mjs';
-import { createTask, requireRole } from './repository.mjs';
+import { createTask, requireRole, REVIEW_ROLES } from './repository.mjs';
 
 const KINDS = ['observation', 'non_conformity', 'immediate_danger', 'recommendation', 'to_verify'];
 const FINDING_FIELDS = ['siteId', 'inspectionId', 'itemCode', 'kind', 'description', 'severity', 'stopWorkDeclared',
   'task', 'taskId', 'deviationId', 'hseEvent', 'hseEventId'];
 const TASK_FIELDS = ['title', 'executor', 'verifier', 'dueDate', 'priority', 'area', 'company', 'executorId', 'verifierId'];
 const EVENT_FIELDS = ['eventNo', 'type', 'severity', 'occurredOn', 'location', 'measures', 'notes'];
+const TRANSITIONS = {
+  open: { from: [], roles: HSE_READ_ROLES },
+  actioned: { from: ['open'], roles: HSE_WRITE_ROLES },
+  corrected: { from: ['open', 'actioned'], roles: HSE_WRITE_ROLES, requiresNote: true },
+  verified: { from: ['corrected'], roles: REVIEW_ROLES, requiresNote: true },
+  closed: { from: ['verified'], roles: REVIEW_ROLES },
+  reopened: { from: ['closed'], roles: HSE_WRITE_ROLES, requiresNote: true },
+};
 const SELECT_FINDING = `SELECT f.*, i.label AS item_label, i.result AS item_result,
   t.id AS task_summary_id, t.title AS task_title, t.kind AS task_kind, t.status AS task_status,
   CAST(t.due_date AS TEXT) AS task_due_date,
@@ -223,4 +231,77 @@ export async function getFinding(db, id, user) {
   if (!row) fail(404, 'FINDING_NOT_FOUND', 'Finding not found.');
   await findingRole(db, row.site_id, user);
   return findingReadView(db, row, user);
+}
+
+async function reopenFinding(tx, finding, user, at, note) {
+  const id = randomUUID();
+  const status = finding.task_id || finding.deviation_id || finding.hse_event_id ? 'actioned' : 'open';
+  const revision = await tx.get(`INSERT INTO inspection_findings
+    (id, site_id, inspection_id, item_code, kind, description, severity, status, task_id, deviation_id, hse_event_id,
+     stop_work_declared, raised_by_id, raised_at, revision, supersedes_id, created_at, updated_at)
+    SELECT ?, site_id, inspection_id, item_code, kind, description, severity, ?, task_id, deviation_id, hse_event_id,
+      stop_work_declared, ?, ?, revision + 1, id, ?, ?
+    FROM inspection_findings WHERE id = ? RETURNING *`, id, status, user.id, at, at, at, finding.id);
+  const previousRevision = await tx.get(`UPDATE inspection_findings
+    SET status = 'reopened', superseded_by_id = ?, updated_at = ? WHERE id = ? RETURNING *`, id, at, finding.id);
+  await appendAuditEvent(tx, { entityType: 'inspection_finding', action: 'update',
+    before: finding, after: previousRevision, actor: user.id, at });
+  await appendAuditEvent(tx, { entityType: 'inspection_finding', action: 'create',
+    after: { ...revision, stop_work_declared: Boolean(revision.stop_work_declared) }, actor: user.id, at, note });
+  return id;
+}
+
+export async function transitionFinding(db, id, input, user) {
+  requireUser(user);
+  const findingId = uuid(id, 'id');
+  validateInput(input, ['to', 'note']);
+  const to = choice(input.to, Object.keys(TRANSITIONS), 'to');
+  const { from, roles, requiresNote } = TRANSITIONS[to];
+  if (input.note !== undefined && typeof input.note !== 'string') invalid('note must be valid text.');
+  const note = input.note === undefined ? null : (text(input.note, 'note') ?? '');
+  if (note?.length > 2000) invalid('note must be at most 2000 characters.');
+
+  return db.transaction(async tx => {
+    // Lock before reading so concurrent requests validate against the committed status.
+    await tx.run('UPDATE inspection_findings SET id = id WHERE id = ?', findingId);
+    const finding = await tx.get('SELECT * FROM inspection_findings WHERE id = ?', findingId);
+    if (!finding) fail(404, 'FINDING_NOT_FOUND', 'Finding not found.');
+    await findingRole(tx, finding.site_id, user, roles);
+
+    let resultId = findingId;
+    // A reopen creates a successor, so a retry against the previous revision conflicts.
+    if (to !== finding.status || to === 'reopened') {
+      if (!from.includes(finding.status)) {
+        fail(409, 'INVALID_TRANSITION', `Transition from ${finding.status} to ${to} is not allowed.`);
+      }
+      if (requiresNote && !note) invalid('note is required.');
+      if (to === 'verified' && [finding.corrected_by_id, finding.raised_by_id].includes(user.id)) {
+        fail(409, 'INVALID_TRANSITION', 'The person who raised or corrected the finding cannot verify it.');
+      }
+
+      const at = new Date().toISOString();
+      if (to === 'reopened') {
+        resultId = await reopenFinding(tx, finding, user, at, note);
+      } else {
+        const fields = { status: to, updated_at: at };
+        if (to === 'corrected') Object.assign(fields, { corrected_by_id: user.id, corrected_at: at });
+        if (to === 'verified') Object.assign(fields, { verified_by_id: user.id, verified_at: at });
+        if (to === 'closed') fields.closed_at = at;
+        const assignments = Object.keys(fields).map(field => `${field} = ?`).join(', ');
+        const after = await tx.get(`UPDATE inspection_findings SET ${assignments} WHERE id = ? RETURNING *`,
+          ...Object.values(fields), findingId);
+        await appendAuditEvent(tx, { entityType: 'inspection_finding', action: 'update',
+          before: finding, after, actor: user.id, at, note });
+      }
+    }
+    return findingReadView(tx, await tx.get(`${SELECT_FINDING} WHERE f.id = ?`, resultId), user);
+  });
+}
+
+export async function getFindingHistory(db, id, user) {
+  const finding = await getFinding(db, id, user);
+  const history = await db.all(`SELECT * FROM audit_events
+    WHERE site_id = ? AND entity_type = 'inspection_finding' AND entity_id = ? ORDER BY at, id`,
+  finding.site_id, finding.id);
+  return { finding, history };
 }
