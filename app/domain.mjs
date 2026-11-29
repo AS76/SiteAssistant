@@ -511,6 +511,24 @@ export function inspectionModeLabelKey(mode) {
 export function inspectionItemResultLabelKey(result) {
   return ['ok', 'not_ok', 'na', 'not_verified'].includes(result) ? `inspectionItemResult_${result}` : 'coreUnknown';
 }
+export const FINDING_KINDS = Object.freeze(['observation', 'non_conformity', 'immediate_danger', 'recommendation', 'to_verify']);
+export const FINDING_STATUSES = Object.freeze(['open', 'actioned', 'corrected', 'verified', 'closed', 'reopened']);
+export const findingKindLabelKey = kind => FINDING_KINDS.includes(kind) ? `findingKind_${kind}` : 'coreUnknown';
+export const findingStatusLabelKey = status => FINDING_STATUSES.includes(status) ? `findingStatus_${status}` : 'coreUnknown';
+export const findingSeverityLabelKey = severity => HSE_SEVERITIES.includes(severity) ? `hseSeverity_${severity}` : 'coreUnknown';
+
+const findingTransitions = [
+  { to: 'actioned', from: ['open'], permission: 'hseWrite', requiresNote: false },
+  { to: 'corrected', from: ['open', 'actioned'], permission: 'hseWrite', requiresNote: true },
+  { to: 'verified', from: ['corrected'], permission: 'transition', requiresNote: true },
+  { to: 'closed', from: ['verified'], permission: 'transition', requiresNote: false },
+  { to: 'reopened', from: ['closed'], permission: 'hseWrite', requiresNote: true },
+];
+export function findingStatusActions(status, permissions) {
+  return findingTransitions.filter(({ from, permission }) => from.includes(status) && permissions[permission])
+    .map(({ to, requiresNote }) => ({ to, requiresNote }));
+}
+
 export function inspectionPhotoRequired({ result, evidence_required_on, evidenceMissing }) {
   return ['not_ok', 'not_verified'].includes(result)
     && (evidenceMissing ?? evidence_required_on?.split(/[\s,]+/).includes(result) ?? false);
