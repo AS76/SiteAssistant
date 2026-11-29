@@ -511,6 +511,20 @@ export function inspectionModeLabelKey(mode) {
 export function inspectionItemResultLabelKey(result) {
   return ['ok', 'not_ok', 'na', 'not_verified'].includes(result) ? `inspectionItemResult_${result}` : 'coreUnknown';
 }
+export const INSPECTION_WORKFLOW_STATUSES = Object.freeze(['submitted', 'reviewed', 'closed', 'reopened']);
+export const inspectionWorkflowStatusLabelKey = status =>
+  INSPECTION_WORKFLOW_STATUSES.includes(status) ? `inspectionWorkflow_${status}` : 'coreUnknown';
+
+const inspectionTransitions = [
+  { from: 'submitted', to: 'reviewed', permission: 'transition', requiresNote: true },
+  { from: 'reviewed', to: 'closed', permission: 'transition', requiresNote: false },
+  { from: 'closed', to: 'reopened', permission: 'hseWrite', requiresNote: true },
+];
+export function inspectionStatusActions(status, permissions) {
+  return inspectionTransitions.filter(({ from, permission }) => from === status && permissions[permission])
+    .map(({ to, requiresNote }) => ({ to, requiresNote }));
+}
+
 export const FINDING_KINDS = Object.freeze(['observation', 'non_conformity', 'immediate_danger', 'recommendation', 'to_verify']);
 export const FINDING_STATUSES = Object.freeze(['open', 'actioned', 'corrected', 'verified', 'closed', 'reopened']);
 export const findingKindLabelKey = kind => FINDING_KINDS.includes(kind) ? `findingKind_${kind}` : 'coreUnknown';

@@ -11,6 +11,7 @@ import { hseAttachmentNeedsReview } from './domain.mjs';
 import { hasOpenProgressSteps } from './domain.mjs';
 import { taskFormalAcceptance, taskVerificationOutcome } from './domain.mjs';
 import { INSPECTION_STATUSES, inspectionStatusLabelKey, filterHseAssets, sortHseAssets, hseAssetCounts, inspectionOutcomeLabelKey, inspectionModeLabelKey, inspectionItemResultLabelKey, inspectionTally, sortInspections, inspectionSuggestion, inspectionProgress, inspectionPayload, inspectionPhotoRequired } from './domain.mjs';
+import { inspectionWorkflowStatusLabelKey, inspectionStatusActions } from './domain.mjs';
 import { FINDING_KINDS, findingKindLabelKey, findingStatusLabelKey, findingSeverityLabelKey, findingStatusActions } from './domain.mjs';
 import { DASHBOARD_WIDGETS, defaultDashboardLayout, validDashboardWidgets } from './dashboard-layout.mjs';
 import { openDb, enqueue, listOps, replayOps, removeOp, getMirror, setMirror, purgeScope, quarantineScope, overlayPending, scopeFor, registerSync, withSyncLock, confirmedCreation, reviseTaskLocation, taskLocationNeedsReview, reviseAttachmentProvenance, attachmentProvenanceNeedsReview, canReplayOp } from './offline.mjs';
@@ -2900,10 +2901,16 @@ function hseDueDate(value, frequencyVerified) {
   if (!value) return '—';
   return esc(dateLabel(value)) + (frequencyVerified === false ? ` <small class="note">${esc(t('hseFrequencyUnverified'))}</small>` : '');
 }
+function hseInspectionStatusActions(inspection, access) {
+  if (inspection.supersededById || (inspection.status === 'submitted'
+    && inspection.submittedById && inspection.submittedById === session?.user.id)) return [];
+  return inspectionStatusActions(inspection.status, access);
+}
 function renderHseAssetDetail() {
   const asset = coreData('hseAssets').find(row => row.id === hseAssetDetail.id);
   if (!asset) return `<p role="alert">${t('hseAssetNotFound')}</p>`;
   const selected = siteId;
+  const access = permissions();
   const templates = coreResource('hseInspectionTemplates', () => freshApi.listInspectionTemplates(selected));
   const family = templates.data?.templates.find(row => row.code === asset.templateCode);
   const history = coreResource(`hseInspectionHistory:${asset.id}`, () => freshApi.listInspections({ siteId: selected, assetId: asset.id }));
@@ -2913,20 +2920,20 @@ function renderHseAssetDetail() {
     ${family?.status === 'draft' || family?.draft ? `<p class="note">${t('hseAssetChecklistReview')}</p>` : ''}${hseReadBlock(templates)}
     <dl class="detail-grid"><div><dt>${t('status')}</dt><dd>${hseInspectionStatus(asset.status)}</dd></div><div><dt>${t('hseAssetLastInspection')}</dt><dd>${date(asset.lastInspectionOn)}</dd></div><div><dt>${t('hseAssetNextDue')}</dt><dd>${hseDueDate(asset.nextDueOn, asset.frequencyVerified ?? family?.frequency_verified)}</dd></div></dl>
     ${family ? `<p class="note">${family.items.length} ${t(family.items.length === 1 ? 'hseAssetCheck' : 'hseAssetChecks')}</p>` : ''}
-    ${permissions().hseWrite && family ? button('hseInspectionNew', 'hse-inspection-new', '', 'primary') : ''}
+    ${access.hseWrite && family ? button('hseInspectionNew', 'hse-inspection-new', '', 'primary') : ''}
     ${templates.data && !family ? `<p class="note">${t('hseInspectionTemplateMissing')}</p>` : ''}</div></section>
     <section class="panel section-gap hse-history" aria-labelledby="hse-history-title"><div class="panel-header"><h2 id="hse-history-title">${t('hseInspectionHistory')}</h2></div><div class="panel-body">`;
   html += hseReadBlock(history);
   if (history.data && !history.data.length) html += `<p>${t('hseInspectionEmpty')}</p>`;
   if (history.data?.length) html += sortInspections(history.data).map(row => {
-    // List headers have no items: fetch the stored snapshot for the tally and reuse it on expansion.
+    // Fetch the detail for the checklist tally, evidence and workflow controls.
     const detail = coreResource(`hseInspection:${row.id}`, () => freshApi.getInspection(row.id));
     const expanded = hseAssetDetail.expanded.has(row.id);
     const items = detail.data?.items;
     const tally = items ? inspectionTally(items) : null;
     const counts = tally ? [['ok', tally.ok], ['not_ok', tally.notOk], ['na', tally.na],
       ['not_verified', items.filter(item => item.result === 'not_verified').length]] : [];
-    const resume = expanded && permissions().hseWrite && items?.some(inspectionPhotoRequired);
+    const resume = expanded && access.hseWrite && items?.some(inspectionPhotoRequired);
     const detailHtml = expanded && items ? `<ol class="hse-inspection-items">${items.map(item => `<li>
       <span>${esc(item.label)}</span> <span class="badge ${item.result === 'not_ok' ? 'urgent' : item.result === 'ok' ? 'closed' : ''}">${esc(t(inspectionItemResultLabelKey(item.result)))}</span>
       ${item.note ? `<p class="prewrap">${esc(item.note)}</p>` : ''}${hseInspectionEvidenceStatus(item)}</li>`).join('')}</ol>
@@ -2936,10 +2943,21 @@ function renderHseAssetDetail() {
     const outcomeStyle = { pass: 'closed', pass_with_notes: 'high', fail: 'urgent' }[outcome] || '';
     const outcomeLabel = row.outcomeSource === 'computed' ? 'hseInspectionComputedOutcome' : 'hseInspectionRecordedOutcome';
     const declaration = row.declaredOutcome ? esc(t(inspectionOutcomeLabelKey(row.declaredOutcome))) : '—';
+    const { status, revision, supersedesId } = detail.data ?? row;
+    const tone = { submitted: 'high', reviewed: 'closed', closed: 'closed' }[status];
+    const workflow = status == null ? '' : `<span class="badge hse-inspection-workflow ${typeof tone === 'string' ? tone : ''}">${esc(t(inspectionWorkflowStatusLabelKey(status)))}</span>`;
+    const revisionLabel = revision == null ? '' : t('hseInspectionRevision').replace('{revision}', String(revision));
+    const supersedes = supersedesId ? t('hseInspectionSupersedes').replace('{revision}', String(revision - 1)) : '';
+    const actions = detail.data && !detail.pending && !detail.error && !row.supersededById
+      ? hseInspectionStatusActions(detail.data, access) : [];
+    const data = `data-id="${esc(row.id)}"`;
     return `<article class="hse-history-row"><h3><button type="button" data-command="hse-inspection-toggle" data-id="${esc(row.id)}" aria-expanded="${expanded}" aria-controls="hse-inspection-${esc(row.id)}">${date(row.performedOn)}</button></h3>
-      <dl class="detail-grid"><div><dt>${t('hseInspectionPerformer')}</dt><dd>${coreValue(row.performedBy)}</dd></div><div><dt>${t('hseInspectionRole')}</dt><dd>${coreValue(row.performerRole)}</dd></div><div><dt>${t('hseInspectionMode')}</dt><dd>${esc(t(inspectionModeLabelKey(row.mode)))}</dd></div><div><dt>${t(outcomeLabel)}</dt><dd><span class="badge ${outcomeStyle}">${esc(t(inspectionOutcomeLabelKey(outcome)))}</span></dd></div><div><dt>${t('hseInspectionDeclaredOutcome')}</dt><dd>${declaration}</dd></div><div><dt>${t('hseAssetNextDue')}</dt><dd>${hseDueDate(row.nextDueOn, row.frequencyVerified)}</dd></div></dl>
+      <dl class="detail-grid"><div><dt>${t('hseInspectionPerformer')}</dt><dd>${coreValue(row.performedBy)}</dd></div><div><dt>${t('hseInspectionRole')}</dt><dd>${coreValue(row.performerRole)}</dd></div><div><dt>${t('hseInspectionMode')}</dt><dd>${esc(t(inspectionModeLabelKey(row.mode)))}</dd></div><div><dt>${t(outcomeLabel)}</dt><dd class="hse-inspection-outcome"><span class="badge ${outcomeStyle}">${esc(t(inspectionOutcomeLabelKey(outcome)))}</span>${workflow}</dd></div><div><dt>${t('hseInspectionDeclaredOutcome')}</dt><dd>${declaration}</dd></div><div><dt>${t('hseAssetNextDue')}</dt><dd>${hseDueDate(row.nextDueOn, row.frequencyVerified)}</dd></div></dl>
+      ${revisionLabel ? `<p class="note">${esc(revisionLabel)}${supersedes ? ` · ${esc(supersedes)}` : ''}</p>` : ''}
       ${row.notes ? `<p class="prewrap">${esc(row.notes)}</p>` : ''}
       ${tally ? `<p class="note hse-inspection-tally">${counts.map(([result, count]) => `${esc(t(inspectionItemResultLabelKey(result)))}: ${count}`).join(' · ')}</p>` : hseReadBlock(detail)}
+      <div class="hse-inspection-actions">${actions.map(({ to }) => button(`hseInspectionAction_${to}`, 'hse-inspection-status', `${data} data-to="${to}"`)).join('')}
+        ${button('history', 'hse-inspection-history', data)}</div>
       <div id="hse-inspection-${esc(row.id)}"${expanded ? '' : ' hidden'}>${detailHtml}${expanded ? renderHseFindings(selected, row.id, Boolean(items)) : ''}</div></article>`;
   }).join('');
   return html + '</div></section>';
@@ -3018,6 +3036,92 @@ function hseInspectionMessage(error) {
     TEMPLATE_VERSION_UNAVAILABLE: 'hseInspectionTemplateChanged', TEMPLATE_CODE_MISMATCH: 'hseInspectionTemplateChanged',
   }[error.code];
   return t(key ?? error.message);
+}
+function hseInspectionReviewMessage(error) {
+  const key = {
+    SELF_REVIEW_FORBIDDEN: 'hseInspectionSelfReviewForbidden',
+    FINDINGS_OPEN: 'hseInspectionFindingsOpen',
+    INVALID_TRANSITION: 'hseInspectionInvalidTransition',
+    INSPECTION_NOT_FOUND: 'hseFindingInspectionNotFound',
+  }[error.code];
+  return key ? t(key) : errorMessage(error);
+}
+function hseInspectionStatusAction(id, to) {
+  const entry = coreCache.get(siteId)?.get(`hseInspection:${id}`);
+  if (!entry?.data || entry.pending || entry.error) return;
+  const action = hseInspectionStatusActions(entry.data, permissions()).find(action => action.to === to);
+  if (action) return { ...action, assetId: entry.data.assetId };
+}
+function showHseInspectionStatusForm(id, to) {
+  const action = hseInspectionStatusAction(id, to);
+  if (!action) return;
+  if (offline || !navigator.onLine) return toast(t('hseInspectionOffline'));
+  showModal(t(`hseInspectionAction_${to}`), `<form id="hse-inspection-status-form" data-site="${esc(siteId)}" data-id="${esc(id)}" data-to="${to}" novalidate>
+    <div class="form-error" role="alert" tabindex="-1" hidden></div>
+    ${field('note', 'note', '', { type: 'textarea', required: action.requiresNote, max: 2000 })}
+    ${formActions()}
+  </form>`);
+  $('#hse-inspection-status-form').inspectionUser = session.user.id;
+}
+async function submitHseInspectionStatus(form) {
+  const { site: selected, id, to } = form.dataset;
+  const user = form.inspectionUser, version = modalVersion;
+  if (form.dataset.saving || selected !== siteId || user !== session?.user.id) return;
+  const fail = key => formError(form, new Error(key), hseInspectionReviewMessage);
+  if (offline || !navigator.onLine) return fail('hseInspectionOffline');
+  const action = hseInspectionStatusAction(id, to);
+  if (!action) return fail('forbidden');
+  const note = form.elements.note.value.trim();
+  if (action.requiresNote && !note) return fail('hseInspectionStatusNoteRequired');
+  if (!form.reportValidity()) return;
+
+  const current = () => version === modalVersion && selected === siteId && user === session?.user.id;
+  const submit = form.querySelector('[type=submit]');
+  form.dataset.saving = 'true';
+  submit.disabled = true;
+  form.querySelector('.form-error').hidden = true;
+  try {
+    await api.transitionInspection(id, { to, note });
+    if (user !== session?.user.id) return;
+    const cache = coreCache.get(selected);
+    cache?.delete(`hseInspection:${id}`);
+    cache?.delete(`hseInspectionHistory:${action.assetId}`);
+    const active = current();
+    if (active) closeModal();
+    if (selected === siteId) render();
+    if (active) toast(t('hseInspectionStatusSaved'));
+  } catch (error) {
+    if (current()) formError(form, error, hseInspectionReviewMessage);
+  } finally {
+    delete form.dataset.saving;
+    submit.disabled = false;
+  }
+}
+async function showHseInspectionHistory(id) {
+  if (!permissions().hse) return;
+  const title = t('hseInspectionAudit');
+  const selected = siteId, user = session.user.id;
+  const body = content => `<div class="hse-inspection-audit">${content}<div class="hse-inspection-actions">${button('close', 'close-modal')}</div></div>`;
+  showModal(title, body(`<p role="status">${t('hseInspectionAuditLoading')}</p>`));
+  const version = modalVersion;
+  const current = () => version === modalVersion && selected === siteId && user === session?.user.id;
+  try {
+    const { history } = await freshApi.inspectionHistory(id);
+    if (!current()) return;
+    const status = value => t(inspectionWorkflowStatusLabelKey(value));
+    const rows = history.map(({ action, at, actor, changes }) => {
+      const change = changes.status;
+      const summary = change && action !== 'create' ? `${status(change.from)} → ${status(change.to)}`
+        : [t(action === 'create' ? 'auditCreated' : 'auditUpdated'), change && status(change)].filter(Boolean).join(' · ');
+      const timestamp = Number.isFinite(Date.parse(at)) ? timeLabel(at) : at;
+      return `<li class="event"><strong>${esc(summary)}</strong>
+        <div class="event-meta"><time datetime="${esc(at)}">${esc(timestamp)}</time> · ${esc(actor || t('auditUnknownUser'))}</div>
+        ${changes.note ? `<p>${esc(changes.note)}</p>` : ''}</li>`;
+    }).join('');
+    showModal(title, body(rows ? `<ol>${rows}</ol>` : `<p>${t('hseInspectionAuditEmpty')}</p>`));
+  } catch {
+    if (current()) showModal(title, body(`<p role="alert">${t('hseInspectionAuditError')}</p>`));
+  }
 }
 function hseFindingMessage(error) {
   if (error.code === 'INVALID_TRANSITION') {
@@ -5543,6 +5647,8 @@ document.addEventListener('click', event => {
     'hse-inspection-result': () => setHseInspectionResult(target),
     'hse-inspection-remove-photo': () => removeHsePhoto(target),
     'hse-inspection-resume-evidence': () => resumeHseEvidence(id),
+    'hse-inspection-status': () => showHseInspectionStatusForm(id, target.dataset.to),
+    'hse-inspection-history': () => showHseInspectionHistory(id),
     'hse-finding-new': () => showHseFindingForm(id),
     'hse-finding-status': () => showHseFindingStatusForm(target.dataset.inspectionId, id, target.dataset.to),
     'hse-finding-history': () => showHseFindingHistory(id),
@@ -5677,6 +5783,7 @@ document.addEventListener('submit', async event => {
   if (form.id.startsWith('deviation-registry-')) { event.preventDefault(); await submitDeviationRegistry(form); return; }
   if (form.id === 'hse-inspection-form') { event.preventDefault(); await submitHseInspection(form); return; }
   if (form.id === 'hse-inspection-evidence-form') { event.preventDefault(); await submitHseEvidence(form); return; }
+  if (form.id === 'hse-inspection-status-form') { event.preventDefault(); await submitHseInspectionStatus(form); return; }
   if (form.id === 'hse-finding-form' || form.id === 'hse-finding-status-form') {
     event.preventDefault(); await submitHseFinding(form); return;
   }
