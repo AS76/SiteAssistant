@@ -45,6 +45,8 @@ async function run() {
     await click('hse-inspection-new');
     const form = page.locator('#hse-inspection-form');
     const checks = form.locator('[data-inspection-row]');
+    const next = form.locator('[data-step="1"]');
+    await next.click();
     await checks.first().waitFor();
     assert.ok(await form.locator('[type=submit]').isDisabled());
     await assertFits();
@@ -54,14 +56,14 @@ async function run() {
       const size = await button.boundingBox();
       assert.ok(size.width >= 44 && size.height >= 44);
       await button.click();
+      if (i === 0) await form.locator('[data-inspection-note="0"]').fill('Synthetic follow-up');
+      await next.click();
     }
-    await form.locator('[data-inspection-note="0"]').fill('Synthetic follow-up');
     assert.equal(await form.locator('#hse-inspection-computed').textContent(), 'Conforme con note');
     assert.ok(await form.locator('[type=submit]').isDisabled());
     await form.locator('[name=outcome]').selectOption('pass_with_notes');
     await form.locator('[type=submit]').click();
     await page.locator('#modal').waitFor({ state: 'hidden' });
-    await click('hse-inspection-toggle');
     await page.locator('.hse-inspection-items').getByText('Synthetic follow-up').waitFor();
     await assertFits();
 

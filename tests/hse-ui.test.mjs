@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { corePermissions, navGroups, HSE_TYPES, HSE_MANUAL_TYPES, HSE_SEVERITIES, filterHseEvents, hseCounts, hseAttachmentNeedsReview, validDate, formatDateInput, parseDateInput, inspectionSuggestion } from '../app/domain.mjs';
+import { corePermissions, navGroups, HSE_TYPES, HSE_MANUAL_TYPES, HSE_SEVERITIES, filterHseEvents, hseCounts, hseAttachmentNeedsReview, validDate, formatDateInput, parseDateInput, inspectionSuggestion, inspectionPhotoRequired } from '../app/domain.mjs';
 import { HSE_TYPES as SERVER_TYPES, HSE_SEVERITIES as SERVER_SEVERITIES } from '../server/hse.mjs';
 import { createApi } from '../app/api.mjs';
 import { messages } from '../app/i18n.mjs';
@@ -27,6 +27,21 @@ test('HSE navigation, roles and bilingual labels match the register contract', (
     ...HSE_TYPES.map(type => `hseType_${type}`), ...HSE_SEVERITIES.map(severity => `hseSeverity_${severity}`)];
   for (const language of ['it', 'en']) for (const key of keys) assert.equal(typeof messages[language][key], 'string', `${language}.${key}`);
   assert.equal(messages.it.hsePrivacy, 'Nessun dato sanitario: si registrano fatti, luoghi e misure.');
+});
+
+test('inspection photo controls require an eligible result explicitly listed by the template', () => {
+  const requiredOn = 'not_ok, \nnot_verified';
+  for (const result of ['not_ok', 'not_verified']) {
+    assert.equal(inspectionPhotoRequired({ result, evidence_required_on: requiredOn }), true);
+    assert.equal(inspectionPhotoRequired({ result, evidence_required_on: null }), false);
+  }
+  assert.equal(inspectionPhotoRequired({ result: 'not_verified', evidence_required_on: 'not_ok' }), false);
+  for (const result of ['ok', 'na', '']) {
+    assert.equal(inspectionPhotoRequired({ result, evidence_required_on: `not_ok, ${result}` }), false);
+  }
+  assert.equal(inspectionPhotoRequired({ result: 'not_verified', evidenceMissing: true }), true);
+  assert.equal(inspectionPhotoRequired({ result: 'not_ok', evidenceMissing: false }), false);
+  assert.equal(inspectionPhotoRequired({ result: 'na', evidenceMissing: true }), false);
 });
 
 test('inspection outcomes require complete results and notes for non-applicable checks', () => {

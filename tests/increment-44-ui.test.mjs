@@ -55,6 +55,8 @@ function ui({ language = 'it', rows = [asset()], templates = [family()], history
     view: 'hse', hseView: 'inspections', hseAssetFilters: { category: '', status: '', ...filters }, hseAssetOrder: order,
     coreFilters: { hse: {} }, moduleResources: { hse: ['hse', 'hseAssets'] },
     coreCache: new Map([['synthetic-site', new Map([['hseAssets', { data: rows }]])]]),
+    state: { attachments: [] },
+    attachmentSection: () => '',
     freshApi: api, permissions: () => domain.corePermissions(role),
     offline: false, navigator: { onLine: true }, columnFiltersOn: false,
     t(key) { if (!Object.hasOwn(messages[language], key)) missingKeys.push(key); return messages[language][key] ?? key; },
@@ -104,7 +106,7 @@ test('pure label helpers translate known and unknown values in both languages', 
   for (const [helper, values] of [
     [domain.inspectionOutcomeLabelKey, ['pass', 'pass_with_notes', 'fail']],
     [domain.inspectionModeLabelKey, ['internal', 'external']],
-    [domain.inspectionItemResultLabelKey, ['ok', 'not_ok', 'na']],
+    [domain.inspectionItemResultLabelKey, ['ok', 'not_ok', 'na', 'not_verified']],
   ]) {
     for (const language of ['it', 'en']) for (const value of [...values, null, undefined, 'unmapped', '__proto__']) {
       const key = helper(value);
@@ -180,7 +182,7 @@ for (const language of ['it', 'en']) {
     const requestCount = screen.requests.length;
     screen.click('hse-inspection-toggle', { id: 'synthetic-new' }); await screen.settle();
     assert.match(screen.html, /data-id="synthetic-new" aria-expanded="true" aria-controls="hse-inspection-synthetic-new"/);
-    assert.deepEqual([...screen.html.matchAll(/<li><span>([^<]+)<\/span>/g)].map(match => match[1]), items().map(item => item.label));
+    assert.deepEqual([...screen.html.matchAll(/<li>\s*<span>([^<]+)<\/span>/g)].map(match => match[1]), items().map(item => item.label));
     for (const item of items()) {
       const result = messages[language][domain.inspectionItemResultLabelKey(item.result)];
       assert.ok(screen.html.includes(`>${result}</span>`));

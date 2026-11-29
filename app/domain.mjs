@@ -509,7 +509,11 @@ export function inspectionModeLabelKey(mode) {
   return ['internal', 'external'].includes(mode) ? `inspectionMode_${mode}` : 'coreUnknown';
 }
 export function inspectionItemResultLabelKey(result) {
-  return ['ok', 'not_ok', 'na'].includes(result) ? `inspectionItemResult_${result}` : 'coreUnknown';
+  return ['ok', 'not_ok', 'na', 'not_verified'].includes(result) ? `inspectionItemResult_${result}` : 'coreUnknown';
+}
+export function inspectionPhotoRequired({ result, evidence_required_on, evidenceMissing }) {
+  return ['not_ok', 'not_verified'].includes(result)
+    && (evidenceMissing ?? evidence_required_on?.split(/[\s,]+/).includes(result) ?? false);
 }
 export function inspectionSuggestion(items = []) {
   const { missing } = inspectionProgress(items);
