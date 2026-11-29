@@ -1,6 +1,6 @@
 # F0-10A · HSE inspections endpoint matrix
 
-This matrix records the F0-D authorization and inspection semantics after PR #62, the C-03a submission and evidence contract, and the C-04a findings API. Verifiers can read inspections and findings. Inspection review and closure belong to C-05.
+This matrix records the F0-D authorization and inspection semantics after PR #62, the C-03a submission and evidence contract, and the C-04 findings API through C-04b. Verifiers can read inspections and findings and can verify or close findings. Inspection review and closure belong to C-05.
 
 ## Endpoint inventory
 
@@ -14,6 +14,8 @@ This matrix records the F0-D authorization and inspection semantics after PR #62
 | POST | `/api/hse/findings` | `createFindingResponse` | — | owner, editor, demo_user | `hse`, `tasks` for task creation or linking, `deviations` for deviation linking | Checks the inspection, stored item and existing links within the body’s `siteId`. |
 | GET | `/api/hse/findings?siteId=&inspectionId=` | `listFindings` | owner, editor, verifier, demo_user | — | `hse` | Requires `siteId`. The optional `inspectionId` must belong to that site. |
 | GET | `/api/hse/findings/:id` | `getFinding` | owner, editor, verifier, demo_user | — | `hse` | Checks membership on the finding’s stored `site_id`. |
+| PATCH | `/api/hse/findings/:id/status` | `transitionFinding` | — | owner, editor, demo_user for action, correction and reopening. Owner, verifier, demo_user for verification and closure. | `hse` | Locks the finding before checking its current status and the caller’s role on its stored `site_id`. |
+| GET | `/api/hse/findings/:id/history` | `getFindingHistory` | owner, editor, verifier, demo_user | — | `hse` | Checks membership on the finding’s stored `site_id` and scopes audit rows to that finding revision. |
 
 Under standard session authentication, the router rejects unauthenticated requests with `401 AUTH_REQUIRED` before route validation. POST and PATCH use `readJson` before invoking their handlers and return `400 INVALID_JSON` for invalid JSON or a non-object body. The inspection handlers also check for an authenticated user when called directly. [Router](../server/http.mjs), [Session authentication](../server/auth.mjs), [Inspection handlers](../server/hse-inspections.mjs), [Template registry](../server/hse-templates.mjs).
 
@@ -183,8 +185,38 @@ Creation, list and detail return the stored item as `{code, label, result}`, `st
 | F-08 | Supply an unknown item, an invalid result for the chosen kind, or an unsupported field or conflicting link | `400 INSPECTION_ITEMS_UNKNOWN`, `400 FINDING_ITEM_RESULT_INVALID` or `400 VALIDATION_ERROR`. `non_conformity` and `immediate_danger` require `not_ok` or `not_verified`. Other kinds accept any stored result. |
 | F-09 | Retry after write permission is lost, a required module is denied, or the item has disappeared | Replay rechecks role, modules and inspection/item existence. It returns the corresponding `403`, `404` or `400`. |
 | F-10 | Event creation fails after the transaction creates a task | The transaction rolls back the task, task history and idempotency reservation. A corrected request can reuse the key. |
+| F-11 | Read a finding with task and deviation links while those modules are denied | List and detail return `200` with null task and deviation summaries. The linked IDs and HSE event summary remain available. |
 
 The finding cases exercise the HTTP request listener on SQLite and PGlite. Migration tests also check that existing audit rows survive migration 073. [Finding tests](../tests/inspection-findings.test.mjs), [Migration tests](../tests/migrations.test.mjs).
+
+## C-04b finding status and history (A04)
+
+`PATCH /api/hse/findings/:id/status` accepts `{ to, note? }` and returns `200` with the finding view. A supplied note is trimmed and limited to 2,000 characters. Correction, verification and reopening require a nonempty note for a status change. Notes are recorded in the audit event’s `changes.note`.
+
+| Current status | Target | Roles | Effect |
+| --- | --- | --- | --- |
+| `open` | `actioned` | owner, editor, demo_user | Records the status change. |
+| `open`, `actioned` | `corrected` | owner, editor, demo_user | Requires a note and records `corrected_by_id` and `corrected_at`. |
+| `corrected` | `verified` | owner, verifier, demo_user | Requires a note. The actor must differ from both the raiser and the corrector. Records `verified_by_id` and `verified_at`. |
+| `verified` | `closed` | owner, verifier, demo_user | Records `closed_at`. |
+| `closed` | `reopened` | owner, editor, demo_user | Requires a reason in `note`. Marks the old revision `reopened` and returns the new revision with `revision + 1`. The new revision starts `actioned` when it carries any task, deviation or HSE event link and starts `open` otherwise. |
+| `open`, `actioned`, `corrected`, `verified`, `closed` | Same status | Roles for the target status. `open` uses the HSE read roles. | Returns the current view with `200` and creates no audit event. |
+
+Other transitions return `409 INVALID_TRANSITION`, including another reopen request on a superseded revision. Reopening writes one update audit event on the old revision and one create audit event with the reopen reason on its successor. The old revision points forward through `superseded_by_id`, and the successor points back through `supersedes_id`. Status changes leave the linked task, deviation and HSE event records untouched.
+
+`GET /api/hse/findings/:id/history` returns `200` with `{ finding, history }`. History contains this revision’s audit rows in ascending `at`, then `id`, order. Audit `changes` is JSON text. Both status and history responses apply the detail endpoint’s task and deviation summary filtering.
+
+| Case | Condition | Expected result |
+| --- | --- | --- |
+| F-12 | Advance from `open` to `closed` through `actioned`, `corrected` and `verified` | `200` per step. Each status change records one update audit event with the changed fields and any supplied note. An invalid transition returns `409` and leaves finding state and audit intact. |
+| F-13 | Editor attempts verification or closure, verifier attempts correction, or viewer or non-member attempts a write | `403 FORBIDDEN`. A denied HSE module gives `403 MODULE_FORBIDDEN`. Verification by the raiser or corrector gives `409 INVALID_TRANSITION`. An independent verifier can verify and close. |
+| F-14 | Reopen linked and unlinked closed findings | `200` with the successor. Both revisions and their audit histories are readable. Repeating the request on the old revision gives `409`. Linked records and task history are unchanged. |
+| F-15 | Two concurrent reopen requests on the same closed revision | One `200` and one `409`. Exactly one successor and its two audit events persist. |
+| F-16 | Read history with linked-module restrictions or missing access | `200` for an HSE reader with only the requested finding’s audit. Task and deviation summaries follow module access. Viewer or non-member gets `403 FORBIDDEN`, an HSE denial gets `403 MODULE_FORBIDDEN`, and no session gets `401 AUTH_REQUIRED`. A malformed ID gives `400 VALIDATION_ERROR`, and an unknown ID gives `404 FINDING_NOT_FOUND`. |
+| F-17 | Retry an authorized same-status request | `200` with the current finding and no change to timestamps or audit. Role checks still apply. |
+| F-18 | Send an invalid status, unknown field, invalid ID or missing, blank or oversized required note | `400 VALIDATION_ERROR` with no change to finding state or audit. Non-object JSON gets `400 INVALID_JSON`, an unknown ID gets `404 FINDING_NOT_FOUND`, and no session gets `401 AUTH_REQUIRED`. |
+
+F-12 through F-18 exercise both endpoints through the request listener on SQLite and PGlite. [Finding tests](../tests/inspection-findings.test.mjs).
 
 ## Verification
 
@@ -199,7 +231,7 @@ The seven seeded templates remain draft and frequency-unverified. The response r
 | Increment | Planned surface | Coverage |
 | --- | --- | --- |
 | C-03b | Mobile inspection form, offline drafts, and photo capture and upload UI | Planned |
-| C-04b | Finding status transitions and revision history (A04) | Planned |
+| C-04c | Finding workflow UI | Planned |
 | C-05 | Inspection review and closure workflow | Planned |
 
 ## Findings and residual gaps
