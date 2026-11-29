@@ -100,7 +100,7 @@ test('inspection template HTTP catalogue', async t => {
   }
   const path = '/api/hse/inspection-templates';
   const get = async (url, role = 'editor') => {
-    const response = await fetch(`${base}${url}`, { headers: { cookie: cookies[role] } });
+    const response = await fetch(`${base}${url}`, { headers: role ? { cookie: cookies[role] } : {} });
     return { status: response.status, body: await response.json() };
   };
   const error = (response, status, code) => {
@@ -113,6 +113,22 @@ test('inspection template HTTP catalogue', async t => {
       const response = await get(`${path}?siteId=${sites[jurisdiction].id}`);
       assert.equal(response.status, 200);
       assert.deepEqual(response.body, { jurisdiction, templates: templatesForJurisdiction(jurisdiction) });
+    }
+  });
+
+  await t.test('the HTTP catalogue exposes only draft, frequency-unverified templates', async () => {
+    const templateFields = ['category', 'code', 'draft', 'frequency_verified', 'intervalMonths',
+      'items', 'jurisdiction', 'kind', 'reference', 'source', 'status', 'title'];
+    for (const jurisdiction of ['IT', 'UK']) {
+      const { status, body } = await get(`${path}?siteId=${sites[jurisdiction].id}`);
+      assert.equal(status, 200);
+      assert.ok(body.templates.length > 0);
+      for (const template of body.templates) {
+        assert.deepEqual(Object.keys(template).sort(), templateFields);
+        assert.equal(template.status, 'draft');
+        assert.equal(template.draft, true);
+        assert.equal(template.frequency_verified, false);
+      }
     }
   });
 
@@ -158,5 +174,24 @@ test('inspection template HTTP catalogue', async t => {
       assert.equal((await get(`${route}?siteId=${sites.UK.id}`)).status, 200);
       assert.equal((await get(`${route}?siteId=${sites.IT.id}`, 'owner')).status, 200);
     }
+  });
+
+  await t.test('the catalogue requires authentication', async () => {
+    error(await get(`${path}?siteId=${sites.IT.id}`, null), 401, 'AUTH_REQUIRED');
+  });
+
+  await t.test('demo catalogue reads require an accessible sandbox membership', async () => {
+    const sandbox = await createSite(db, { code: randomUUID(), name: 'Synthetic checklist sandbox', jurisdiction: 'IT' },
+      { demoSandbox: true });
+    const demo = users.viewer;
+    await db.run('UPDATE users SET demo_sandbox = TRUE WHERE id = ?', demo.id);
+    await db.run("UPDATE site_members SET role = 'demo_user' WHERE site_id = ? AND user_id = ?", sites.IT.id, demo.id);
+    const sandboxUrl = `${path}?siteId=${sandbox.id}`;
+    error(await get(sandboxUrl, 'viewer'), 403, 'FORBIDDEN');
+    await db.run("INSERT INTO site_members VALUES (?, ?, 'demo_user')", sandbox.id, demo.id);
+    const response = await get(sandboxUrl, 'viewer');
+    assert.equal(response.status, 200);
+    assert.equal(response.body.jurisdiction, 'IT');
+    error(await get(`${path}?siteId=${sites.IT.id}`, 'viewer'), 403, 'FORBIDDEN');
   });
 });
