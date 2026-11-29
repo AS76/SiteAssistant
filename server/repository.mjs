@@ -794,6 +794,13 @@ export async function createAttachment(db, input, user, storage = new S3Storage(
   const target = evidence && input.location !== undefined ? evidence.evidenceTarget(input.location) : null;
   const id = randomUUID();
   const sha256 = createHash('sha256').update(data).digest('hex');
+  if (input.entity_type === 'hse_inspection') {
+    const existing = await db.get(`SELECT * FROM attachments
+      WHERE site_id = ? AND entity_type = 'hse_inspection' AND entity_id = ?
+        AND uploaded_by = ? AND filename = ? AND content_sha256 = ?
+      LIMIT 1`, siteId, entityId, user.id, filename, sha256);
+    if (existing) return publicAttachment(existing);
+  }
   const locator = `attachments/${siteId}/${id}/v1`;
   const authorizeReplay = async () => {
     await attachmentEntity(db, input, user, EDIT_ROLES);
