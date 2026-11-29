@@ -6816,7 +6816,7 @@
   },
   "table hse_inspections": {
     "relation": "hse_inspections",
-    "sql": "CREATE TABLE hse_inspections (\n  id TEXT PRIMARY KEY NOT NULL,\n  site_id TEXT NOT NULL REFERENCES sites(id),\n  asset_id TEXT NOT NULL REFERENCES hse_assets(id),\n  performed_on DATE NOT NULL,\n  performed_by TEXT NOT NULL,\n  performer_role TEXT,\n  mode TEXT NOT NULL CHECK (mode IN ('internal', 'external')),\n  outcome TEXT NOT NULL CHECK (outcome IN ('pass', 'pass_with_notes', 'fail')),\n  notes TEXT,\n  next_due_on DATE,\n  hse_event_id TEXT,\n  created_at TEXT NOT NULL,\n  updated_at TEXT NOT NULL\n, computed_outcome TEXT, declared_outcome TEXT, outcome_source TEXT, template_status TEXT, template_id TEXT REFERENCES form_templates(id), template_code TEXT, template_version INTEGER, template_content_hash TEXT, frequency_verified BOOLEAN NOT NULL DEFAULT FALSE, place_id UUID REFERENCES places(id), installed_asset_id UUID REFERENCES assets(id), legacy_source TEXT, legacy_id TEXT)",
+    "sql": "CREATE TABLE hse_inspections (\n  id TEXT PRIMARY KEY NOT NULL,\n  site_id TEXT NOT NULL REFERENCES sites(id),\n  asset_id TEXT NOT NULL REFERENCES hse_assets(id),\n  performed_on DATE NOT NULL,\n  performed_by TEXT NOT NULL,\n  performer_role TEXT,\n  mode TEXT NOT NULL CHECK (mode IN ('internal', 'external')),\n  outcome TEXT NOT NULL CHECK (outcome IN ('pass', 'pass_with_notes', 'fail')),\n  notes TEXT,\n  next_due_on DATE,\n  hse_event_id TEXT,\n  created_at TEXT NOT NULL,\n  updated_at TEXT NOT NULL\n, computed_outcome TEXT, declared_outcome TEXT, outcome_source TEXT, template_status TEXT, template_id TEXT REFERENCES form_templates(id), template_code TEXT, template_version INTEGER, template_content_hash TEXT, frequency_verified BOOLEAN NOT NULL DEFAULT FALSE, place_id UUID REFERENCES places(id), installed_asset_id UUID REFERENCES assets(id), legacy_source TEXT, legacy_id TEXT, status TEXT NOT NULL DEFAULT 'submitted'\n  CHECK (status IN ('submitted', 'reviewed', 'closed', 'reopened')), revision INTEGER NOT NULL DEFAULT 1, supersedes_id TEXT REFERENCES hse_inspections(id), superseded_by_id TEXT REFERENCES hse_inspections(id), submitted_by_id TEXT REFERENCES users(id), submitted_at TEXT, reviewed_by_id TEXT REFERENCES users(id), reviewed_at TEXT, closed_at TEXT)",
     "columns": [
       {
         "name": "id",
@@ -7025,11 +7025,123 @@
         "default_value": null,
         "pk": 0,
         "hidden": 0
+      },
+      {
+        "name": "status",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": "'submitted'",
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "revision",
+        "type": "INTEGER",
+        "required": 1,
+        "default_value": "1",
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "supersedes_id",
+        "type": "TEXT",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "superseded_by_id",
+        "type": "TEXT",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "submitted_by_id",
+        "type": "TEXT",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "submitted_at",
+        "type": "TEXT",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "reviewed_by_id",
+        "type": "TEXT",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "reviewed_at",
+        "type": "TEXT",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "closed_at",
+        "type": "TEXT",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
       }
     ],
     "foreignKeys": [
       {
         "id": 0,
+        "seq": 0,
+        "table": "users",
+        "from": "reviewed_by_id",
+        "to": "id",
+        "on_update": "NO ACTION",
+        "on_delete": "NO ACTION",
+        "match": "NONE"
+      },
+      {
+        "id": 1,
+        "seq": 0,
+        "table": "users",
+        "from": "submitted_by_id",
+        "to": "id",
+        "on_update": "NO ACTION",
+        "on_delete": "NO ACTION",
+        "match": "NONE"
+      },
+      {
+        "id": 2,
+        "seq": 0,
+        "table": "hse_inspections",
+        "from": "superseded_by_id",
+        "to": "id",
+        "on_update": "NO ACTION",
+        "on_delete": "NO ACTION",
+        "match": "NONE"
+      },
+      {
+        "id": 3,
+        "seq": 0,
+        "table": "hse_inspections",
+        "from": "supersedes_id",
+        "to": "id",
+        "on_update": "NO ACTION",
+        "on_delete": "NO ACTION",
+        "match": "NONE"
+      },
+      {
+        "id": 4,
         "seq": 0,
         "table": "assets",
         "from": "installed_asset_id",
@@ -7039,7 +7151,7 @@
         "match": "NONE"
       },
       {
-        "id": 1,
+        "id": 5,
         "seq": 0,
         "table": "places",
         "from": "place_id",
@@ -7049,7 +7161,7 @@
         "match": "NONE"
       },
       {
-        "id": 2,
+        "id": 6,
         "seq": 0,
         "table": "form_templates",
         "from": "template_id",
@@ -7059,7 +7171,7 @@
         "match": "NONE"
       },
       {
-        "id": 3,
+        "id": 7,
         "seq": 0,
         "table": "hse_assets",
         "from": "asset_id",
@@ -7069,7 +7181,7 @@
         "match": "NONE"
       },
       {
-        "id": 4,
+        "id": 8,
         "seq": 0,
         "table": "sites",
         "from": "site_id",

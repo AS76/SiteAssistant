@@ -5,6 +5,7 @@ import { createSite } from '../server/repository.mjs';
 import { createServer } from '../server/http.mjs';
 import { createHseAsset, listHseAssets, updateHseAsset, deleteHseAsset } from '../server/hse-assets.mjs';
 import { createInspection, listInspections, getInspection } from '../server/hse-inspections.mjs';
+import { createFindingResponse, transitionFinding } from '../server/inspection-findings.mjs';
 import { approveTemplate, createTemplate, resolveTemplateForInspection, retireTemplate, seedTemplateCatalogue } from '../server/hse-templates.mjs';
 import { hseSummary, listHseEvents } from '../server/hse.mjs';
 import { findTemplate } from '../server/checklists.mjs';
@@ -12,9 +13,12 @@ import { listAuditEvents } from '../server/audit.mjs';
 import { saveModuleAccess } from '../server/module-access.mjs';
 import { translatePlaceholders } from '../server/storage/pg.mjs';
 import { migrate } from '../server/migrations/index.mjs';
-import { authFixture } from './helpers/auth.mjs';
+import { authFixture, requestListener } from './helpers/auth.mjs';
 import { isPg, openTestDb, openSqliteTestDb } from './helpers/db.mjs';
 import { assertUpgrade } from './helpers/migrations.mjs';
+
+const legacyReviewFields = { status: 'submitted', revision: 1, supersedes_id: null, superseded_by_id: null,
+  submitted_by_id: null, submitted_at: null, reviewed_by_id: null, reviewed_at: null, closed_at: null };
 
 async function database(t, driver) {
   if (driver === 'sqlite' || isPg) {
@@ -38,8 +42,10 @@ async function database(t, driver) {
 
 for (const driver of ['sqlite', 'pg']) test(`HSE inspections ${driver === 'pg' && !isPg ? 'PGlite' : driver}`, async t => {
   const db = await database(t, driver);
+  const legacy = { siteId: randomUUID(), inspectionId: randomUUID() };
   await t.test('056 backfills the stored historical outcome without recalculating or changing linked records', async t => {
-    const [siteId, assetId, id, eventId, itemId] = Array.from({ length: 5 }, () => randomUUID());
+    const { siteId, inspectionId: id } = legacy;
+    const [assetId, eventId, itemId] = Array.from({ length: 3 }, () => randomUUID());
     const day = '2026-01-31', at = '2026-01-31T12:00:00Z';
     const inspection = () => db.get('SELECT * FROM hse_inspections WHERE id = ?', id);
     const items = () => db.all('SELECT * FROM hse_inspection_items WHERE inspection_id = ?', id);
@@ -63,7 +69,7 @@ for (const driver of ['sqlite', 'pg']) test(`HSE inspections ${driver === 'pg' &
     t.assert.deepStrictEqual({ ...await inspection() }, { ...before.inspection, computed_outcome: 'pass',
       declared_outcome: null, outcome_source: 'backfilled', template_status: null, template_id: null, template_code: null,
       template_version: null, template_content_hash: null, frequency_verified: driver === 'sqlite' ? 0 : false,
-      place_id: null, installed_asset_id: null, legacy_source: null, legacy_id: null });
+      place_id: null, installed_asset_id: null, legacy_source: null, legacy_id: null, ...legacyReviewFields });
     t.assert.deepStrictEqual((await items()).map(row => ({ ...row })), before.items.map(row =>
       ({ ...row, critical: null, evidence_attachment_id: null })));
     t.assert.deepStrictEqual(await event(), before.event);
@@ -118,7 +124,7 @@ for (const driver of ['sqlite', 'pg']) test(`HSE inspections ${driver === 'pg' &
       t.assert.deepStrictEqual(seedResult, {
         inspectionsLinked: links ? 1 : 0, itemsBackfilled: links ? snapshot.length : 0, anomalies,
       });
-      t.assert.deepStrictEqual(await inspection(), linkedBefore072.inspection);
+      t.assert.deepStrictEqual({ ...await inspection() }, { ...linkedBefore072.inspection, ...legacyReviewFields });
       t.assert.deepStrictEqual((await items()).map(row => ({ ...row })), linkedBefore072.items.map(row =>
         ({ ...row, evidence_attachment_id: null })));
       t.assert.deepStrictEqual(await audit(), linkedBefore072.audit);
@@ -127,7 +133,7 @@ for (const driver of ['sqlite', 'pg']) test(`HSE inspections ${driver === 'pg' &
       const expected = { ...before.inspection, template_id: links ? template.id : null,
         template_code: links ? assetTemplateCode : null, template_version: links ? 1 : null,
         template_content_hash: links ? template.content_hash : null, frequency_verified: driver === 'sqlite' ? 0 : false,
-        place_id: null, installed_asset_id: null, legacy_source: null, legacy_id: null };
+        place_id: null, installed_asset_id: null, legacy_source: null, legacy_id: null, ...legacyReviewFields };
       const expectedItems = before.items.map((row, index) => {
         const critical = snapshot[index].critical;
         return { ...row, critical: links ? (driver === 'sqlite' ? Number(critical) : critical) : null, evidence_attachment_id: null };
@@ -623,6 +629,259 @@ for (const driver of ['sqlite', 'pg']) test(`HSE inspections ${driver === 'pg' &
         t.assert.strictEqual(columns.find(row => row.column_name === name).udt_name, type);
       }
     }
+  });
+
+  await t.test('C-05a inspection workflow over the HTTP request listener', async t => {
+    const request = requestListener(createServer(db, { authBypassUser: '', demoSandbox: false }));
+    const api = async (url, { method = 'GET', body, role = 'owner' } = {}) => {
+      const response = await request(url, { method, body, cookie: cookies[role] });
+      return { status: response.status, body: response.body };
+    };
+    const path = '/api/hse/inspections';
+    const restricted = await fixture('it_lifting', ['owner']);
+    const status = (id, to, role = 'verifier', note) => api(`${path}/${id}/status`, { method: 'PATCH', body: { to, note }, role });
+    const history = (id, role = 'verifier') => api(`${path}/${id}/history`, { role });
+    const outcome = response => [response.status, response.body.code];
+
+    await t.test('R-01 and R-02 record submission and require an independent reviewer with a note', async t => {
+      const site = await fixture();
+      const created = await api(path, { method: 'POST', body: site.input });
+      t.assert.strictEqual(created.status, 201);
+      const submitted = created.body;
+      const listed = await api(`${path}?siteId=${site.site.id}`, { role: 'verifier' });
+      const detail = await api(`${path}/${submitted.id}`, { role: 'verifier' });
+      t.assert.strictEqual(listed.status, 200);
+      t.assert.strictEqual(detail.status, 200);
+      for (const row of [submitted, listed.body[0], detail.body]) {
+        t.assert.deepStrictEqual([row.status, row.revision, row.submitted_by_id, row.submitted_at],
+          ['submitted', 1, users.owner.id, new Date(row.created_at).toISOString()]);
+      }
+      for (const [role, note, expected] of [
+        ['editor', 'Reviewed checklist', [403, 'FORBIDDEN']],
+        ['owner', 'Reviewed checklist', [409, 'SELF_REVIEW_FORBIDDEN']],
+        ['verifier', undefined, [400, 'VALIDATION_ERROR']],
+        ['verifier', '  ', [400, 'VALIDATION_ERROR']],
+      ]) t.assert.deepStrictEqual(outcome(await status(submitted.id, 'reviewed', role, note)), expected);
+      t.assert.strictEqual((await history(submitted.id)).body.history.length, 1);
+
+      const reviewed = await status(submitted.id, 'reviewed', 'verifier', '  Reviewed checklist  ');
+      t.assert.deepStrictEqual(outcome(reviewed), [200, undefined]);
+      t.assert.strictEqual(reviewed.body.status, 'reviewed');
+      t.assert.strictEqual(reviewed.body.reviewed_by_id, users.verifier.id);
+      t.assert.strictEqual(reviewed.body.reviewed_at, new Date(reviewed.body.updated_at).toISOString());
+      const [update] = (await history(submitted.id)).body.history.filter(event => event.action === 'update');
+      t.assert.strictEqual(update.actor, users.verifier.id);
+      t.assert.deepStrictEqual(JSON.parse(update.changes), {
+        status: { from: 'submitted', to: 'reviewed' }, reviewed_by_id: { from: null, to: users.verifier.id },
+        reviewed_at: { from: null, to: reviewed.body.reviewed_at }, note: 'Reviewed checklist',
+      });
+
+      const editorSubmission = await site.create({}, users.editor);
+      t.assert.strictEqual((await status(editorSubmission.id, 'reviewed', 'owner', 'Owner review')).body.reviewed_by_id, users.owner.id);
+      await db.run("INSERT INTO site_members VALUES (?, ?, 'owner')", legacy.siteId, users.owner.id);
+      const legacyReviewed = await status(legacy.inspectionId, 'reviewed', 'owner', 'Review of historical record');
+      t.assert.strictEqual(legacyReviewed.status, 200);
+      t.assert.deepStrictEqual([legacyReviewed.body.submitted_by_id, legacyReviewed.body.submitted_at,
+        legacyReviewed.body.status, legacyReviewed.body.reviewed_by_id], [null, null, 'reviewed', users.owner.id]);
+    });
+
+    await t.test('R-03 closure checks unresolved findings on the current inspection revision', async t => {
+      const site = await fixture();
+      const inspection = await site.create();
+      const raise = async (inspectionId, description) => (await createFindingResponse(db, {
+        siteId: site.site.id, inspectionId, itemCode: inspection.items[0].item_code,
+        kind: 'observation', severity: 'low', description,
+      }, users.editor)).body;
+      const move = (id, to, role, note) => transitionFinding(db, id, { to, note }, users[role]);
+      const close = () => status(inspection.id, 'closed');
+
+      t.assert.deepStrictEqual(outcome(await close()), [409, 'INVALID_TRANSITION']);
+      t.assert.strictEqual((await status(inspection.id, 'reviewed', 'verifier', 'Reviewed checklist')).status, 200);
+      t.assert.deepStrictEqual(outcome(await status(inspection.id, 'closed', 'editor')), [403, 'FORBIDDEN']);
+
+      const { id: findingId } = await raise(inspection.id, 'Synthetic finding to verify');
+      t.assert.deepStrictEqual(outcome(await close()), [409, 'FINDINGS_OPEN']);
+      for (const [state, note] of [['actioned', undefined], ['corrected', 'Synthetic correction']]) {
+        t.assert.strictEqual((await move(findingId, state, 'editor', note)).status, state);
+        t.assert.deepStrictEqual(outcome(await close()), [409, 'FINDINGS_OPEN']);
+      }
+      await move(findingId, 'verified', 'verifier', 'Synthetic verification');
+
+      const { id: priorFinding } = await raise(inspection.id, 'Synthetic finding to reopen');
+      const resolveFinding = async id => {
+        await move(id, 'corrected', 'editor', 'Synthetic correction');
+        await move(id, 'verified', 'verifier', 'Synthetic verification');
+        await move(id, 'closed', 'verifier');
+      };
+      await resolveFinding(priorFinding);
+      const reopenedFinding = await move(priorFinding, 'reopened', 'editor', 'Synthetic reason');
+      t.assert.strictEqual(reopenedFinding.status, 'open');
+      t.assert.deepStrictEqual(outcome(await close()), [409, 'FINDINGS_OPEN']);
+      await resolveFinding(reopenedFinding.id);
+      const closed = await close();
+      t.assert.strictEqual(closed.status, 200);
+      t.assert.strictEqual(closed.body.status, 'closed');
+      t.assert.strictEqual(closed.body.closed_at, new Date(closed.body.updated_at).toISOString());
+      const inspectionHistory = (await history(inspection.id)).body.history;
+      t.assert.strictEqual(inspectionHistory.length, 3);
+      const closure = inspectionHistory.map(event => JSON.parse(event.changes)).find(changes => changes.status?.to === 'closed');
+      t.assert.deepStrictEqual(closure, {
+        status: { from: 'reviewed', to: 'closed' }, closed_at: { from: null, to: closed.body.closed_at },
+      });
+
+      const successor = await status(inspection.id, 'reopened', 'editor', 'Inspect again');
+      t.assert.strictEqual(successor.status, 200);
+      await raise(inspection.id, 'Synthetic observation on predecessor');
+      t.assert.strictEqual((await status(successor.body.id, 'reviewed', 'verifier', 'Reviewed successor')).status, 200);
+      const successorClosed = await status(successor.body.id, 'closed', 'verifier', 'Closure confirmed');
+      t.assert.strictEqual(successorClosed.status, 200);
+      const successorHistory = (await history(successor.body.id)).body.history;
+      t.assert.ok(successorHistory.some(event => JSON.parse(event.changes).note === 'Closure confirmed'));
+    });
+
+    await t.test('R-04 reopening copies the inspection snapshot and links while keeping attachments on the original', async t => {
+      const site = await fixture();
+      const [placeId, installedAssetId] = [randomUUID(), randomUUID()];
+      const at = '2026-01-01T00:00:00Z';
+      await db.run(`INSERT INTO places (id, site_id, kind, name, created_by, created_at, updated_at)
+        VALUES (?, ?, 'room', 'Synthetic room', ?, ?, ?)`, placeId, site.site.id, users.owner.id, at, at);
+      await db.run(`INSERT INTO assets (id, site_id, tag, name, category, status, installed_on, created_at, updated_at)
+        VALUES (?, ?, 'SYN', 'Synthetic installed asset', 'pump', 'installed', '2026-01-01', ?, ?)`,
+      installedAssetId, site.site.id, at, at);
+      const input = { placeId, installedAssetId, outcome: 'fail', notes: 'Snapshot note', performerRole: 'Synthetic inspector',
+        items: site.itemsFor('fail').map(item => ({ ...item, note: 'Item note' })) };
+      const original = await site.create(input);
+      const { id } = original;
+      const links = [];
+      for (const item of original.items.slice(0, 2)) {
+        const attachmentId = randomUUID();
+        await db.run(`INSERT INTO attachments (id, site_id, entity_type, entity_id, filename, mime, size,
+          content_sha256, storage_locator, created_at)
+          VALUES (?, ?, 'hse_inspection', ?, 'synthetic.png', 'image/png', 1, ?, 'synthetic-locator', ?)`,
+        attachmentId, site.site.id, id, '0'.repeat(64), at);
+        links.push({ code: item.item_code, attachmentId });
+      }
+      const evidence = await api(`${path}/${id}/evidence`, { method: 'PATCH', body: { items: links }, role: 'editor' });
+      t.assert.strictEqual(evidence.status, 200);
+      t.assert.deepStrictEqual([evidence.body.status, evidence.body.revision, evidence.body.submitted_by_id, evidence.body.submitted_at],
+        ['submitted', 1, users.owner.id, original.submitted_at]);
+      t.assert.deepStrictEqual(outcome(await status(id, 'reopened', 'editor', 'Inspect again')), [409, 'INVALID_TRANSITION']);
+      t.assert.strictEqual((await status(id, 'reviewed', 'verifier', 'Reviewed checklist')).status, 200);
+      const closed = await status(id, 'closed');
+      t.assert.strictEqual(closed.status, 200);
+      t.assert.deepStrictEqual(outcome(await status(id, 'reopened', 'verifier', 'Inspect again')), [403, 'FORBIDDEN']);
+      t.assert.deepStrictEqual(outcome(await status(id, 'reopened', 'editor')), [400, 'VALIDATION_ERROR']);
+
+      const response = await status(id, 'reopened', 'editor', 'Inspect again');
+      t.assert.strictEqual(response.status, 200);
+      const successor = response.body;
+      t.assert.notStrictEqual(successor.id, id);
+      t.assert.deepStrictEqual([successor.status, successor.revision, successor.supersedes_id, successor.superseded_by_id,
+        successor.submitted_by_id, successor.submitted_at, successor.reviewed_by_id, successor.reviewed_at, successor.closed_at],
+      ['submitted', 2, id, null, users.editor.id, new Date(successor.updated_at).toISOString(), null, null, null]);
+      for (const field of ['site_id', 'asset_id', 'performed_on', 'performed_by', 'performer_role', 'mode', 'outcome', 'notes',
+        'next_due_on', 'computed_outcome', 'declared_outcome', 'outcome_source', 'template_status', 'template_id',
+        'template_code', 'template_version', 'template_content_hash', 'frequency_verified', 'place_id', 'installed_asset_id',
+        'place', 'installed_asset']) t.assert.deepStrictEqual(successor[field], closed.body[field], field);
+      t.assert.strictEqual(successor.items.length, original.items.length);
+      const itemSnapshot = ({ id, inspection_id, ...item }) => item;
+      t.assert.deepStrictEqual(successor.items.map(itemSnapshot), evidence.body.items.map(itemSnapshot));
+      t.assert.deepStrictEqual(successor.items.filter(item => item.evidence_attachment_id).map(item =>
+        ({ code: item.item_code, attachmentId: item.evidence_attachment_id })), links);
+      const originalItemIds = new Set(original.items.map(item => item.id));
+      t.assert.ok(successor.items.every(item => item.inspection_id === successor.id && !originalItemIds.has(item.id)));
+
+      const old = (await history(id)).body;
+      t.assert.deepStrictEqual(old.inspection, { ...closed.body, status: 'reopened', superseded_by_id: successor.id,
+        updated_at: successor.updated_at });
+      t.assert.strictEqual(old.history.length, 5);
+      const audit = old.history.map(row => JSON.parse(row.changes)).find(changes => changes.status?.to === 'reopened');
+      t.assert.deepStrictEqual(audit, { status: { from: 'closed', to: 'reopened' },
+        superseded_by_id: { from: null, to: successor.id } });
+      const next = (await history(successor.id)).body;
+      t.assert.deepStrictEqual(next.inspection, successor);
+      t.assert.deepStrictEqual(next.history.map(event => [event.action, event.actor, JSON.parse(event.changes).note]),
+        [['create', users.editor.id, 'Inspect again']]);
+      for (const [inspectionId, expected] of [[id, links.map(link => link.attachmentId).sort()], [successor.id, []]]) {
+        const files = await api(`/api/attachments?site_id=${site.site.id}&entity_type=hse_inspection&entity_id=${inspectionId}`,
+          { role: 'verifier' });
+        t.assert.strictEqual(files.status, 200);
+        t.assert.deepStrictEqual(files.body.map(file => file.id).sort(), expected);
+      }
+      t.assert.deepStrictEqual(await listHseEvents(db, { siteId: site.site.id }, users.owner), []);
+      for (const inspectionId of [id, successor.id]) {
+        t.assert.deepStrictEqual(outcome(await status(inspectionId, 'reopened', 'editor', 'Repeat')),
+          [409, 'INVALID_TRANSITION']);
+      }
+    });
+
+    await t.test('R-05 ordinary same-status requests are idempotent and concurrent reopens conflict', async t => {
+      const site = await fixture();
+      const { id } = await site.create();
+      const submitted = await history(id);
+      t.assert.deepStrictEqual((await status(id, 'submitted', 'editor')).body, submitted.body.inspection);
+      t.assert.deepStrictEqual(await history(id), submitted);
+      const reviewed = await status(id, 'reviewed', 'verifier', 'Reviewed checklist');
+      t.assert.strictEqual(reviewed.status, 200);
+      const reviewHistory = await history(id);
+      t.assert.deepStrictEqual(await status(id, 'reviewed'), reviewed);
+      t.assert.deepStrictEqual(outcome(await status(id, 'reviewed', 'editor')), [403, 'FORBIDDEN']);
+      t.assert.deepStrictEqual(outcome(await status(id, 'submitted')), [409, 'INVALID_TRANSITION']);
+      t.assert.deepStrictEqual(await history(id), reviewHistory);
+      const closed = await status(id, 'closed');
+      t.assert.strictEqual(closed.status, 200);
+      const closedHistory = await history(id);
+      t.assert.deepStrictEqual(await status(id, 'closed'), closed);
+      t.assert.deepStrictEqual(await history(id), closedHistory);
+
+      const competing = await Promise.all(['First reopen', 'Second reopen'].map(note => status(id, 'reopened', 'editor', note)));
+      const [winner, rejected] = competing.sort((a, b) => a.status - b.status);
+      t.assert.strictEqual(winner.status, 200);
+      t.assert.deepStrictEqual(outcome(rejected), [409, 'INVALID_TRANSITION']);
+      const revisions = await site.list();
+      t.assert.deepStrictEqual(revisions.map(row => [row.id, row.status, row.revision]).sort(),
+        [[id, 'reopened', 1], [winner.body.id, 'submitted', 2]].sort());
+      t.assert.strictEqual((await history(id)).body.history.length, closedHistory.body.history.length + 1);
+      t.assert.strictEqual((await history(winner.body.id)).body.history.length, 1);
+    });
+
+    await t.test('R-06 and R-07 order per-inspection history and enforce access and request validation', async t => {
+      const site = await fixture();
+      const { id } = await site.create();
+      const unrelated = await site.create();
+      const [first, second] = [randomUUID(), randomUUID()].sort();
+      for (const auditId of [second, first]) {
+        await db.run(`INSERT INTO audit_events (id, site_id, entity_type, entity_id, action, at, actor, changes)
+          VALUES (?, ?, 'hse_inspection', ?, 'read', '2026-01-01T00:00:00Z', ?, '{}')`,
+        auditId, site.site.id, id, users.editor.id);
+      }
+      const historyResponse = await history(id, 'editor');
+      t.assert.strictEqual(historyResponse.status, 200);
+      t.assert.deepStrictEqual(historyResponse.body.inspection, (await api(`${path}/${id}`)).body);
+      t.assert.deepStrictEqual(historyResponse.body.history.map(event => event.action), ['read', 'read', 'create']);
+      t.assert.deepStrictEqual(historyResponse.body.history.slice(0, 2).map(event => event.id), [first, second]);
+      t.assert.ok(historyResponse.body.history.every(event => event.entity_type === 'hse_inspection' && event.entity_id === id));
+      t.assert.strictEqual((await history(unrelated.id)).body.history.length, 1);
+
+      const inaccessible = await restricted.create();
+      const missingId = randomUUID();
+      await saveModuleAccess(db, { siteId: site.site.id, memberId: users.verifier.id, module: 'hse', allowed: false }, users.owner);
+      for (const [inspectionId, role, expected] of [
+        [id, 'viewer', [403, 'FORBIDDEN']], [inaccessible.id, 'verifier', [403, 'FORBIDDEN']],
+        [id, 'verifier', [403, 'MODULE_FORBIDDEN']], [id, null, [401, 'AUTH_REQUIRED']],
+        ['invalid', 'owner', [400, 'VALIDATION_ERROR']], [missingId, 'owner', [404, 'INSPECTION_NOT_FOUND']],
+      ]) {
+        t.assert.deepStrictEqual(outcome(await history(inspectionId, role)), expected);
+        t.assert.deepStrictEqual(outcome(await status(inspectionId, 'reviewed', role, 'Reviewed checklist')), expected);
+      }
+      for (const [body, expected] of [
+        [{}, [400, 'VALIDATION_ERROR']], [{ to: 'unknown' }, [400, 'VALIDATION_ERROR']],
+        [{ to: 'reviewed', note: null }, [400, 'VALIDATION_ERROR']],
+        [{ to: 'reviewed', note: 'x'.repeat(2001) }, [400, 'VALIDATION_ERROR']],
+        [{ to: 'reviewed', extra: true }, [400, 'VALIDATION_ERROR']], [[], [400, 'INVALID_JSON']],
+      ]) t.assert.deepStrictEqual(outcome(await api(`${path}/${id}/status`, { method: 'PATCH', body })), expected);
+      t.assert.deepStrictEqual(await history(id, 'editor'), historyResponse);
+    });
   });
 
   await t.test('HTTP create, list, detail, validation, role matrix and module gates over a real socket', async t => {

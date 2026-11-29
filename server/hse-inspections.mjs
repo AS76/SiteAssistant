@@ -1,7 +1,7 @@
 import { HSE_READ_ROLES, HSE_WRITE_ROLES } from '../app/hse-permissions.mjs';
 import { inspectionSuggestion } from '../app/domain.mjs';
 import { createHash, randomUUID } from 'node:crypto';
-import { RepositoryError, requireRole } from './repository.mjs';
+import { RepositoryError, requireRole, REVIEW_ROLES } from './repository.mjs';
 import { requireModule } from './module-access.mjs';
 import { appendAuditEvent } from './audit.mjs';
 import { resolveTemplateForInspection } from './hse-templates.mjs';
@@ -11,12 +11,19 @@ import { scopedReference, validateInput } from './place-asset-scope.mjs';
 const COLUMNS = `id, site_id, asset_id, CAST(performed_on AS TEXT) AS performed_on,
   performed_by, performer_role, mode, outcome, notes, CAST(next_due_on AS TEXT) AS next_due_on,
   hse_event_id, created_at, updated_at, computed_outcome, declared_outcome, outcome_source, template_status,
-  template_id, template_code, template_version, template_content_hash, frequency_verified, place_id, installed_asset_id`;
+  template_id, template_code, template_version, template_content_hash, frequency_verified, place_id, installed_asset_id,
+  status, revision, supersedes_id, superseded_by_id, submitted_by_id, submitted_at, reviewed_by_id, reviewed_at, closed_at`;
 const CONTEXT_COLUMNS = `place.name AS place_name, place.kind AS place_kind,
   asset.name AS installed_asset_name, asset.status AS installed_asset_status, asset.tag AS installed_asset_tag`;
 const CONTEXT_JOINS = `LEFT JOIN places AS place ON place.id = inspection.place_id AND place.site_id = inspection.site_id
   LEFT JOIN assets AS asset ON asset.id = inspection.installed_asset_id AND asset.site_id = inspection.site_id`;
 const RESULTS = ['ok', 'not_ok', 'na', 'not_verified'];
+const TRANSITIONS = {
+  submitted: { from: [], roles: HSE_READ_ROLES },
+  reviewed: { from: ['submitted'], roles: REVIEW_ROLES, requiresNote: true },
+  closed: { from: ['reviewed'], roles: REVIEW_ROLES },
+  reopened: { from: ['closed'], roles: HSE_WRITE_ROLES, requiresNote: true },
+};
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const fail = (status, message, code) => { throw new RepositoryError(status, message, code); };
 const invalid = message => fail(400, message, 'VALIDATION_ERROR');
@@ -221,12 +228,13 @@ export async function createInspectionResponse(db, input, user, key) {
     const row = await tx.get(`INSERT INTO hse_inspections
       (id, site_id, asset_id, performed_on, performed_by, performer_role, mode, outcome, notes, next_due_on,
         created_at, updated_at, computed_outcome, declared_outcome, outcome_source, template_status,
-        template_id, template_code, template_version, template_content_hash, frequency_verified, place_id, installed_asset_id)
+        template_id, template_code, template_version, template_content_hash, frequency_verified, place_id, installed_asset_id,
+        status, revision, submitted_by_id, submitted_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'computed', ?, ?, ?, ?, ?,
-        ${template.frequency_verified ? 'TRUE' : 'FALSE'}, ?, ?) RETURNING ${COLUMNS}`,
+        ${template.frequency_verified ? 'TRUE' : 'FALSE'}, ?, ?, 'submitted', 1, ?, ?) RETURNING ${COLUMNS}`,
     id, siteId, assetId, performedOn, performedBy, performerRole, mode, computedOutcome, notes, nextDueOn,
     now, now, computedOutcome, declaredOutcome, template.status, template.id, template.code, template.version,
-    template.content_hash, placeId, installedAssetId);
+    template.content_hash, placeId, installedAssetId, user.id, now);
     const storedItems = [];
     for (const item of items) {
       const storedItem = await tx.get(`INSERT INTO hse_inspection_items
@@ -273,6 +281,87 @@ export async function getInspection(db, id, user) {
   const asset = await db.get('SELECT id, name, code, template_code FROM hse_assets WHERE id = ?', row.asset_id);
   const items = await readInspectionItems(db, 'inspection.id = ?', row.id);
   return { ...inspectionView(row), items, asset };
+}
+
+async function reopenInspection(tx, inspection, user, at, note) {
+  const id = randomUUID();
+  const successor = await tx.get(`INSERT INTO hse_inspections
+    (id, site_id, asset_id, performed_on, performed_by, performer_role, mode, outcome, notes, next_due_on,
+     created_at, updated_at, computed_outcome, declared_outcome, outcome_source, template_status,
+     template_id, template_code, template_version, template_content_hash, frequency_verified, place_id, installed_asset_id,
+     status, revision, supersedes_id, submitted_by_id, submitted_at)
+    SELECT ?, site_id, asset_id, performed_on, performed_by, performer_role, mode, outcome, notes, next_due_on,
+      ?, ?, computed_outcome, declared_outcome, outcome_source, template_status,
+      template_id, template_code, template_version, template_content_hash, frequency_verified, place_id, installed_asset_id,
+      'submitted', revision + 1, id, ?, ?
+    FROM hse_inspections WHERE id = ? RETURNING ${COLUMNS}`, id, at, at, user.id, at, inspection.id);
+  const items = await tx.all('SELECT id FROM hse_inspection_items WHERE inspection_id = ?', inspection.id);
+  for (const item of items) {
+    await tx.run(`INSERT INTO hse_inspection_items
+      (id, inspection_id, item_code, label, result, note, position, critical, evidence_attachment_id)
+      SELECT ?, ?, item_code, label, result, note, position, critical, evidence_attachment_id
+      FROM hse_inspection_items WHERE id = ?`, randomUUID(), id, item.id);
+  }
+  const previous = await tx.get(`UPDATE hse_inspections SET status = 'reopened', superseded_by_id = ?, updated_at = ?
+    WHERE id = ? RETURNING ${COLUMNS}`, id, at, inspection.id);
+  await appendAuditEvent(tx, { entityType: 'hse_inspection', action: 'update',
+    before: inspection, after: previous, actor: user.id, at });
+  await appendAuditEvent(tx, { entityType: 'hse_inspection', action: 'create', after: successor, actor: user.id, at, note });
+  return id;
+}
+
+export async function transitionInspection(db, id, input, user) {
+  requireUser(user);
+  id = validId(id, 'id');
+  validateInput(input, ['to', 'note']);
+  const to = choice(input.to, Object.keys(TRANSITIONS), 'to');
+  const { from, roles, requiresNote } = TRANSITIONS[to];
+  if (input.note !== undefined && typeof input.note !== 'string') invalid('note must be valid text.');
+  const note = input.note === undefined ? null : input.note.trim();
+  if (note?.length > 2000) invalid('note must be at most 2000 characters.');
+
+  return db.transaction(async tx => {
+    // Use the site lock shared by evidence writes, finding creation and module changes.
+    await tx.run('UPDATE sites SET name = name WHERE id = (SELECT site_id FROM hse_inspections WHERE id = ?)', id);
+    // Read the committed inspection status only after acquiring its row lock.
+    await tx.run('UPDATE hse_inspections SET id = id WHERE id = ?', id);
+    const inspection = await tx.get(`SELECT ${COLUMNS} FROM hse_inspections WHERE id = ?`, id);
+    if (!inspection) fail(404, 'Inspection not found.', 'INSPECTION_NOT_FOUND');
+    await inspectionRole(tx, inspection.site_id, user, roles);
+
+    if (to === inspection.status && to !== 'reopened') return getInspection(tx, id, user);
+    if (!from.includes(inspection.status)) {
+      fail(409, `Transition from ${inspection.status} to ${to} is not allowed.`, 'INVALID_TRANSITION');
+    }
+    if (requiresNote && !note) invalid('note is required.');
+    if (to === 'reviewed' && inspection.submitted_by_id === user.id) {
+      fail(409, 'The person who submitted the inspection cannot review it.', 'SELF_REVIEW_FORBIDDEN');
+    }
+    if (to === 'closed' && await tx.get(`SELECT 1 FROM inspection_findings WHERE inspection_id = ?
+      AND status IN ('open', 'actioned', 'corrected') LIMIT 1`, id)) {
+      fail(409, 'The inspection has unresolved findings.', 'FINDINGS_OPEN');
+    }
+
+    const at = new Date().toISOString();
+    if (to === 'reopened') return getInspection(tx, await reopenInspection(tx, inspection, user, at, note), user);
+
+    const after = to === 'reviewed'
+      ? await tx.get(`UPDATE hse_inspections SET status = 'reviewed', reviewed_by_id = ?, reviewed_at = ?, updated_at = ?
+        WHERE id = ? RETURNING ${COLUMNS}`, user.id, at, at, id)
+      : await tx.get(`UPDATE hse_inspections SET status = 'closed', closed_at = ?, updated_at = ?
+        WHERE id = ? RETURNING ${COLUMNS}`, at, at, id);
+    await appendAuditEvent(tx, { entityType: 'hse_inspection', action: 'update',
+      before: inspection, after, actor: user.id, at, note });
+    return getInspection(tx, id, user);
+  });
+}
+
+export async function getInspectionHistory(db, id, user) {
+  const inspection = await getInspection(db, id, user);
+  const history = await db.all(`SELECT * FROM audit_events
+    WHERE site_id = ? AND entity_type = 'hse_inspection' AND entity_id = ? ORDER BY at, id`,
+  inspection.site_id, inspection.id);
+  return { inspection, history };
 }
 
 export async function linkInspectionEvidence(db, id, input, user) {

@@ -400,5 +400,11 @@
     "file": "073_inspection_findings.sql",
     "sqlite": "facdb059ec028f5c75ef96b73b37b73e055efa663d809fe662abc603c4894444",
     "pg": "490e371c83f01706e6bfc466e73483f86fe50d82f44f4ae2c6ce2b8496d6803a"
+  },
+  {
+    "version": "074",
+    "file": "074_hse_inspection_review.sql",
+    "sqlite": "a56b0edb995e36446ae48c52b02b4cf94515c31ef1b7fbc4226b7b419cf75a7c",
+    "pg": "11ff60c16e144a4c61b476a7a5cb944b8a183c90548eaa42ea734ff904bf0603"
   }
 ]
