@@ -479,6 +479,12 @@ for (const driver of ['sqlite', 'pg']) test(`HSE inspections ${driver === 'pg' &
       [`${path}/${privateRow.id}`, 'GET', undefined, 'verifier', 403, 'FORBIDDEN'],
       [path, 'POST', { ...f.input, siteId: undefined }, 'owner', 400, 'VALIDATION_ERROR'],
       [path, 'POST', { ...f.input, items: [] }, 'owner', 400, 'INSPECTION_ITEMS_INCOMPLETE'],
+      [path, 'POST', { ...f.input, items: [...f.input.items, f.input.items[0]] },
+        'owner', 400, 'INSPECTION_ITEMS_INCOMPLETE'],
+      [path, 'POST', { ...f.input, items: [{ code: 'unknown', result: 'ok' }, ...f.input.items.slice(1)] },
+        'owner', 400, 'INSPECTION_ITEMS_UNKNOWN'],
+      [path, 'POST', { ...f.input, items: [{ code: f.input.items[0].code }, ...f.input.items.slice(1)] },
+        'owner', 400, 'INSPECTION_ITEMS_INCOMPLETE'],
       [path, 'POST', { ...f.input, items: f.itemsFor('fail').map(item => ({ ...item, critical: false })),
         computedOutcome: 'pass' }, 'editor', 400, 'OUTCOME_CONTRADICTS_ITEMS'],
       [path, 'POST', { ...f.input, items: [{ code: f.input.items[0].code, result: 'na' }, ...f.input.items.slice(1)] },
@@ -487,16 +493,136 @@ for (const driver of ['sqlite', 'pg']) test(`HSE inspections ${driver === 'pg' &
       [path, 'POST', { ...f.input, nextOn: '2027-02-29' }, 'owner', 400, 'VALIDATION_ERROR'],
       [`${path}?siteId=${f.site.id}&assetId=${other.asset.id}`, 'GET', undefined, 'owner', 404, 'ASSET_NOT_FOUND'],
       [`${path}?siteId=${f.site.id}`, 'GET', undefined, null, 401, 'AUTH_REQUIRED'],
+      [path, 'POST', f.input, null, 401, 'AUTH_REQUIRED'],
+      [`${path}/${id}`, 'GET', undefined, null, 401, 'AUTH_REQUIRED'],
     ]) {
       const response = await api(url, { method, body, role });
       t.assert.strictEqual(response.status, status, `${method} ${url}`);
       t.assert.strictEqual(response.body.code, code);
     }
     t.assert.deepStrictEqual((await f.list()).map(row => row.id), [id]);
+    t.assert.deepStrictEqual(await other.list(), []);
+
+    await t.test('HTTP inspection detail rejects unknown and malformed IDs', async t => {
+      const unknown = await api(`${path}/${randomUUID()}`, { role: 'verifier' });
+      t.assert.strictEqual(unknown.status, 404);
+      t.assert.strictEqual(unknown.body.code, 'INSPECTION_NOT_FOUND');
+      const malformed = await api(`${path}/not-a-uuid`, { role: 'verifier' });
+      t.assert.strictEqual(malformed.status, 400);
+      t.assert.strictEqual(malformed.body.code, 'VALIDATION_ERROR');
+    });
+
+    await t.test('HTTP inspection list rejects malformed and unknown site IDs', async t => {
+      const malformed = await api(`${path}?siteId=not-a-uuid`, { role: 'verifier' });
+      t.assert.strictEqual(malformed.status, 400);
+      t.assert.strictEqual(malformed.body.code, 'VALIDATION_ERROR');
+      const unknown = await api(`${path}?siteId=${randomUUID()}`, { role: 'verifier' });
+      t.assert.strictEqual(unknown.status, 404);
+      t.assert.strictEqual(unknown.body.code, 'SITE_NOT_FOUND');
+    });
+
+    await t.test('HTTP inspection creates for inaccessible and unknown sites leave no rows', async t => {
+      const unknownSiteId = randomUUID();
+      for (const [siteId, status, code] of [
+        [restricted.site.id, 403, 'FORBIDDEN'],
+        [unknownSiteId, 404, 'SITE_NOT_FOUND'],
+      ]) {
+        const response = await api(path, { method: 'POST', body: { ...restricted.input, siteId }, role: 'editor' });
+        t.assert.strictEqual(response.status, status);
+        t.assert.strictEqual(response.body.code, code);
+        const rows = await db.all('SELECT id FROM hse_inspections WHERE site_id IN (?, ?) ORDER BY id', restricted.site.id, unknownSiteId);
+        t.assert.deepStrictEqual(rows.map(row => row.id), [privateRow.id]);
+      }
+    });
+
+    await t.test('HTTP inspection create rejects malformed JSON and non-object bodies', async t => {
+      const malformed = await fetch(`${base}${path}`, {
+        method: 'POST',
+        headers: { cookie: cookies.owner, 'content-type': 'application/json' },
+        body: '{',
+      });
+      t.assert.strictEqual(malformed.status, 400);
+      t.assert.strictEqual((await malformed.json()).code, 'INVALID_JSON');
+      const array = await api(path, { method: 'POST', body: [] });
+      t.assert.strictEqual(array.status, 400);
+      t.assert.strictEqual(array.body.code, 'INVALID_JSON');
+    });
+
+    await t.test('HTTP inspection history survives asset deletion and rejects new use', async t => {
+      const archived = await fixture();
+      const historical = await archived.create();
+      await deleteHseAsset(db, archived.asset.id, users.owner);
+      const create = await api(path, { method: 'POST', body: archived.input });
+      t.assert.strictEqual(create.status, 404);
+      t.assert.strictEqual(create.body.code, 'ASSET_NOT_FOUND');
+      const filtered = await api(`${path}?siteId=${archived.site.id}&assetId=${archived.asset.id}`, { role: 'verifier' });
+      t.assert.strictEqual(filtered.status, 404);
+      t.assert.strictEqual(filtered.body.code, 'ASSET_NOT_FOUND');
+      const history = await api(`${path}?siteId=${archived.site.id}`, { role: 'verifier' });
+      t.assert.strictEqual(history.status, 200);
+      t.assert.deepStrictEqual(history.body.map(row => row.id), [historical.id]);
+      const detail = await api(`${path}/${historical.id}`, { role: 'verifier' });
+      t.assert.strictEqual(detail.status, 200);
+      t.assert.strictEqual(detail.body.id, historical.id);
+    });
+
+    await t.test('HTTP inspection persists fail for a critical negative item', async t => {
+      const response = await api(path, { method: 'POST', role: 'editor',
+        body: { ...f.input, outcome: 'fail', items: f.itemsFor('fail') } });
+      t.assert.strictEqual(response.status, 201);
+      t.assert.strictEqual(response.body.computed_outcome, 'fail');
+      const stored = await db.get('SELECT computed_outcome FROM hse_inspections WHERE id = ?', response.body.id);
+      t.assert.strictEqual(stored.computed_outcome, 'fail');
+    });
+
+    await t.test('HTTP demo inspections require an accessible sandbox membership', async t => {
+      const sandbox = await createSite(db, { code: randomUUID(), name: 'Synthetic sandbox', jurisdiction: f.template.jurisdiction },
+        { demoSandbox: true });
+      await db.run("INSERT INTO site_members VALUES (?, ?, 'owner')", sandbox.id, users.owner.id);
+      const asset = await createHseAsset(db, { siteId: sandbox.id, name: 'Synthetic sandbox asset', templateCode: f.template.code }, users.owner);
+      const demo = users.viewer;
+      await db.run('UPDATE users SET demo_sandbox = TRUE WHERE id = ?', demo.id);
+      await db.run("INSERT INTO site_members VALUES (?, ?, 'demo_user')", sandbox.id, demo.id);
+      await db.run("UPDATE site_members SET role = 'demo_user' WHERE site_id = ? AND user_id = ?", f.site.id, demo.id);
+      const sandboxInput = { ...f.input, siteId: sandbox.id, assetId: asset.id };
+      const role = 'viewer'; // The existing viewer session now resolves to the demo membership.
+      const create = await api(path, { method: 'POST', body: sandboxInput, role });
+      t.assert.strictEqual(create.status, 201);
+      t.assert.strictEqual(create.body.site_id, sandbox.id);
+      const list = await api(`${path}?siteId=${sandbox.id}`, { role });
+      t.assert.strictEqual(list.status, 200);
+      t.assert.deepStrictEqual(list.body.map(row => row.id), [create.body.id]);
+      const detail = await api(`${path}/${create.body.id}`, { role });
+      t.assert.strictEqual(detail.status, 200);
+      t.assert.strictEqual(detail.body.id, create.body.id);
+
+      await db.run('DELETE FROM site_members WHERE site_id = ? AND user_id = ?', sandbox.id, demo.id);
+      for (const [input, inspectionId] of [[f.input, id], [sandboxInput, create.body.id]]) {
+        const before = await db.all('SELECT id FROM hse_inspections WHERE site_id = ? ORDER BY id', input.siteId);
+        for (const [url, method, body] of [
+          [path, 'POST', input],
+          [`${path}?siteId=${input.siteId}`, 'GET'],
+          [`${path}/${inspectionId}`, 'GET'],
+        ]) {
+          const response = await api(url, { method, body, role });
+          t.assert.strictEqual(response.status, 403, `${method} ${url}`);
+          t.assert.strictEqual(response.body.code, 'FORBIDDEN');
+        }
+        t.assert.deepStrictEqual(await db.all('SELECT id FROM hse_inspections WHERE site_id = ? ORDER BY id', input.siteId), before);
+      }
+    });
+
     await saveModuleAccess(db, { siteId: f.site.id, memberId: users.editor.id, module: 'hse', allowed: false }, users.owner);
     for (const [url, method, body] of [[path, 'POST', f.input], [`${path}?siteId=${f.site.id}`, 'GET'], [`${path}/${id}`, 'GET']]) {
       const response = await api(url, { method, body, role: 'editor' });
       t.assert.strictEqual(response.status, 403);
+      t.assert.strictEqual(response.body.code, 'MODULE_FORBIDDEN');
+    }
+
+    await saveModuleAccess(db, { siteId: f.site.id, memberId: users.verifier.id, module: 'hse', allowed: false }, users.owner);
+    for (const url of [`${path}?siteId=${f.site.id}`, `${path}/${id}`]) {
+      const response = await api(url, { role: 'verifier' });
+      t.assert.strictEqual(response.status, 403, `GET ${url}`);
       t.assert.strictEqual(response.body.code, 'MODULE_FORBIDDEN');
     }
   });
