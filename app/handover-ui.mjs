@@ -144,25 +144,29 @@ function referenceEntries(references) {
 
 export function mountHandoverDossiers(root, { api, site, role, language = 'it', offline = false, t, errorMessage = error => error?.message || 'error' }) {
   const previous = mounted.get(root);
-  previous?.abort?.abort();
+  previous?.abort?.();
   const controller = new AbortController();
   mounted.set(root, { abort: () => controller.abort() });
+  root.innerHTML = '<div data-handover-mount></div>';
+  const container = root.firstElementChild;
   const canWrite = handoverRoleCanEdit(role);
   let dossiers = [], dossier = null, revision = null, references = { place: [], asset: [], document: [], evidence: [] };
-  const alive = () => !controller.signal.aborted && root.isConnected;
+  const alive = () => !controller.signal.aborted && root.isConnected && container.isConnected;
   const failure = error => `<p role="alert">${esc(errorMessage(error))}</p>`;
 
   function renderList(error = null) {
-    root.innerHTML = `${error ? failure(error) : ''}${renderHandoverList({ dossiers, canWrite, t })}`;
+    if (!alive()) return;
+    container.innerHTML = `${error ? failure(error) : ''}${renderHandoverList({ dossiers, canWrite, t })}`;
   }
 
   function renderDetail(error = null) {
-    root.innerHTML = `${error ? failure(error) : ''}${renderHandoverDetail({ dossier, selectedRevision: revision, canWrite, t })}`;
+    if (!alive()) return;
+    container.innerHTML = `${error ? failure(error) : ''}${renderHandoverDetail({ dossier, selectedRevision: revision, canWrite, t })}`;
     populateReferences();
   }
 
   function populateReferences() {
-    const refKind = root.querySelector('select[name="refKind"]'), refId = root.querySelector('select[name="refId"]');
+    const refKind = container.querySelector('select[name="refKind"]'), refId = container.querySelector('select[name="refId"]');
     if (!refKind || !refId) return;
     const update = () => {
       refId.innerHTML = referenceEntries({ [refKind.value]: references[refKind.value] || [] })
@@ -210,7 +214,7 @@ export function mountHandoverDossiers(root, { api, site, role, language = 'it', 
     } catch (error) { if (alive()) renderList(error); }
   }
 
-  root.onclick = async event => {
+  container.onclick = async event => {
     const control = event.target.closest('[data-handover-action]');
     if (!control || !alive()) return;
     const action = control.dataset.handoverAction;
@@ -231,7 +235,7 @@ export function mountHandoverDossiers(root, { api, site, role, language = 'it', 
     } catch (error) { if (alive()) renderDetail(error); }
   };
 
-  root.onsubmit = async event => {
+  container.onsubmit = async event => {
     const form = event.target.closest('[data-handover-form]');
     if (!form || !alive()) return;
     event.preventDefault();
@@ -257,10 +261,14 @@ export function mountHandoverDossiers(root, { api, site, role, language = 'it', 
           { refKind: formText(form, 'refKind'), refId: formText(form, 'refId') });
         await openDossier(dossier.id, revision.id);
       }
-    } catch (error) { if (alive()) renderDetail(error); }
+    } catch (error) {
+      if (!alive()) return;
+      if (dossier) renderDetail(error);
+      else renderList(error);
+    }
   };
 
-  root.innerHTML = `<p role="status">${esc(t(offline ? 'handoverOnlineOnly' : 'loading'))}</p>`;
+  container.innerHTML = `<p role="status">${esc(t(offline ? 'handoverOnlineOnly' : 'loading'))}</p>`;
   if (offline) return;
   void loadList();
   return { reload: loadList, destroy: () => controller.abort() };

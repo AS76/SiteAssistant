@@ -394,7 +394,7 @@ export async function removeRevisionRef(db, revisionId, refId, user, context = {
     await tx.run('UPDATE handover_dossier_revisions SET updated_at = ? WHERE id = ?', now, revisionId);
     await tx.run('UPDATE handover_dossiers SET updated_at = ? WHERE id = ?', now, revision.dossier_id);
     await auditRevision(tx, { action: 'update', before: { ...revision, reference: removed },
-      after: { ...revision, updated_at: now, site_id: revision.site_id }, user, at: now });
+      after: { ...revision, updated_at: now, site_id: revision.site_id, reference: null }, user, at: now });
     return await getRevision(tx, revisionId, user, context);
   });
 }
@@ -411,6 +411,11 @@ export async function publishRevision(db, id, user, context = {}) {
     if (!revision || !contextMatches(revision, context)) fail(404, 'Handover revision not found.', 'HANDOVER_REVISION_NOT_FOUND');
     if (revision.status !== 'draft') {
       fail(409, 'Another publication changed this revision. Read the dossier before retrying.', 'HANDOVER_REVISION_CONFLICT');
+    }
+    const published = await latestPublished(tx, revision.dossier_id);
+    if (published && revision.supersedes_id !== published.id) {
+      fail(409, 'a newer published revision exists; create a new draft that supersedes it',
+        'HANDOVER_SUPERSEDES_REQUIRED');
     }
     const refs = await readRefs(tx, id);
     for (const ref of refs) {
