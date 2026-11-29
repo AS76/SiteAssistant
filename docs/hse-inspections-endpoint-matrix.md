@@ -1,25 +1,26 @@
 # F0-10A · HSE inspections endpoint matrix
 
-This matrix covers baseline endpoints only, at commit `661b1aa1e022e3409a4cd1f7b5cbc946b83a2f31`. It records the F0-D authorization and inspection semantics after PR #62. The verifier is read-only for baseline inspections. Review and closure belong to C-05.
+This matrix records the F0-D authorization and inspection semantics after PR #62 and the C-03a submission and evidence contract. Verifiers can read inspections. Review and closure belong to C-05.
 
 ## Endpoint inventory
 
 | Method | Path | Handler | Read roles | Write roles | Module gate | Site isolation |
 | --- | --- | --- | --- | --- | --- | --- |
-| POST | `/api/hse/inspections` | `createInspection` | — | owner, editor, demo_user | `hse` | Checks membership on the body’s `siteId` and repeats the role and module checks after locking the site. The asset must belong to that site and have no `deleted_at`. The asset’s template must match the site jurisdiction. |
-| GET | `/api/hse/inspections` | `listInspections` | owner, editor, verifier, demo_user | — | `hse` | Checks membership on query `siteId` and restricts rows to that site. Optional `assetId` must identify a non-deleted asset on that site. |
+| POST | `/api/hse/inspections` | `createInspectionResponse` | — | owner, editor, demo_user | `hse` | Checks membership on the body’s `siteId` and repeats the role and module checks after locking the site. The asset must be available on that site. The selected or pinned template must match the asset code and the site jurisdiction. Keyed replays recheck the same scope. |
+| PATCH | `/api/hse/inspections/:id/evidence` | `linkInspectionEvidence` | — | owner, editor, demo_user | `hse` | Loads the inspection and rechecks role and module access after locking its site. Each attachment must belong to that site and identify that inspection as its entity. |
+| GET | `/api/hse/inspections` | `listInspections` | owner, editor, verifier, demo_user | — | `hse` | Checks membership on query `siteId` and restricts rows and their items to that site. Optional `assetId` must identify a non-deleted asset on that site. |
 | GET | `/api/hse/inspections/:id` | `getInspection` | owner, editor, verifier, demo_user | — | `hse` | Validates the UUID and looks up the inspection first. Checks membership on the stored `site_id` before returning the inspection, its items and its asset summary. |
-| GET | `/api/hse/inspection-templates` | Inline in `server/http.mjs`, then `templatesForJurisdiction` | owner, editor, verifier, demo_user | — | `hse` | Checks membership on query `siteId` and returns the catalogue subset for the site’s jurisdiction. |
+| GET | `/api/hse/inspection-templates` | `listTemplatesForSite` | owner, editor, verifier, demo_user | — | `hse` | Checks membership on query `siteId` and returns inspection templates for the site’s jurisdiction. |
 
-Under standard session authentication, the router rejects unauthenticated requests with `401 AUTH_REQUIRED` before route validation. POST uses `readJson` before invoking its handler. It returns `400 INVALID_JSON` for invalid JSON or a non-object body. The inspection handlers also check for an authenticated user when called directly. [Router](../server/http.mjs), [Session authentication](../server/auth.mjs), [Inspection handlers](../server/hse-inspections.mjs), [Template lookup for an asset](../server/hse-assets.mjs), [Catalogue filter](../server/checklists.mjs).
+Under standard session authentication, the router rejects unauthenticated requests with `401 AUTH_REQUIRED` before route validation. POST and PATCH use `readJson` before invoking their handlers and return `400 INVALID_JSON` for invalid JSON or a non-object body. The inspection handlers also check for an authenticated user when called directly. [Router](../server/http.mjs), [Session authentication](../server/auth.mjs), [Inspection handlers](../server/hse-inspections.mjs), [Template registry](../server/hse-templates.mjs).
 
 `requireRole` resolves the site first and then looks up the caller in `accessible_site_members`. A missing site gives `404 SITE_NOT_FOUND`. Inaccessible membership or a role outside the endpoint’s set gives `403 FORBIDDEN`. The view admits a sandbox account only through a membership on a sandbox site with a role other than owner. For an ordinary account, it excludes memberships with the `demo_user` role. A stored demo membership on a normal site therefore grants no access. [HSE role sets](../app/hse-permissions.mjs), [Repository guard](../server/repository.mjs), [SQLite membership view](../server/migrations/sqlite/051_demo_user.sql), [PostgreSQL membership view](../server/migrations/pg/051_demo_user.sql).
 
-All four endpoints run `requireModule('hse')` after the site role check. HSE access defaults to allowed for an eligible role. An explicit deny gives `403 MODULE_FORBIDDEN` for eligible editors and verifiers. Accessible owner and `demo_user` memberships grant HSE access automatically. [Module access](../server/module-access.mjs).
+All listed endpoints run `requireModule('hse')` after the site role check. HSE access defaults to allowed for an eligible role. An explicit deny gives `403 MODULE_FORBIDDEN` for eligible editors and verifiers. Accessible owner and `demo_user` memberships grant HSE access automatically. [Module access](../server/module-access.mjs).
 
 ## Endpoint × role × outcome
 
-Each outcome cell reads **expected HTTP status and error code / observed HTTP status and error code / evidence**. `none` means a successful response has no error code. All observed values were verified by the focused suite run on 2026-11-29 (`69/69 pass` on SQLite and PGlite) and are asserted by the named tests. A cell containing only an em dash marks roles outside the case as stated. `gap` marks a case without an HTTP assertion; handler evidence is named where it exists. Grouped roles share an expected result. Evidence names the role when a test covers only part of a group. Cases assume otherwise valid input, an authentic session and HSE access unless the row varies one of those conditions.
+Each baseline outcome cell reads **expected HTTP status and error code / observed HTTP status and error code / evidence**. `none` denotes a successful response. The observations come from the focused SQLite and PGlite run at baseline commit `661b1aa1e022e3409a4cd1f7b5cbc946b83a2f31` on 2026-11-29. An em dash marks roles outside the case as stated. `gap` marks a case without an HTTP assertion. Grouped roles share an expected result. Evidence names the role when a test covers only part of a group. Cases assume otherwise valid input, an authentic session and HSE access unless the row varies one of those conditions.
 
 ### POST `/api/hse/inspections`
 
@@ -89,6 +90,45 @@ Each outcome cell reads **expected HTTP status and error code / observed HTTP st
 | Only draft templates and no validation field (editor request) | `200 none` / `200 none` / C2, C7, C10 | — | — | — | — |
 | Valid request without a session | — | — | — | — | `401 AUTH_REQUIRED` / `401 AUTH_REQUIRED` / C9 |
 
+### C-03a submission and evidence cases
+
+The following rows record expected responses and the tests that assert them. The observed responses were verified by the focused SQLite/PGlite run on 2026-11-29; the CI matrix is the release gate.
+
+| Surface | Case | Expected | Test evidence |
+| --- | --- | --- | --- |
+| POST | Every item is `ok` or `na`, with notes where required | `201`, computed `pass` | S1, I1 |
+| POST | Non-critical `not_ok` or `not_verified` | `201`, computed `pass_with_notes` if no critical item fails | S1 |
+| POST | Critical `not_ok` or `not_verified` | `201`, computed `fail` when declared `fail` | N5, S1 |
+| POST | Declared outcome contradicts the derived outcome | `400 OUTCOME_CONTRADICTS_ITEMS` | I1, S1 |
+| POST | Missing item or result, duplicate code, or missing required N/A note | `400 INSPECTION_ITEMS_INCOMPLETE` or `400 INSPECTION_NA_NOTE_REQUIRED` | I1, I3 |
+| POST | Pin v1 while v2 exists, pin v2, or omit the pin | `201` with the requested version or the active version when omitted | S2 |
+| POST | Pin identifies a retired or unknown version, wrong jurisdiction, or conflicting ID and version | `409 TEMPLATE_VERSION_UNAVAILABLE` | S2 |
+| POST | Pin identifies a different code within the site jurisdiction | `400 TEMPLATE_CODE_MISMATCH` | S2 |
+| POST | Same key, user, and normalized submission, with current site and asset access | Original `201` body, one inspection and one create audit | S3 |
+| POST | Same key with changed answers or header fields, including the pin, or a different authorized user | `409 IDEMPOTENCY_KEY_REUSED` | S3 |
+| POST | Same key after site access is revoked or the asset is deleted | `403 FORBIDDEN` or `404 ASSET_NOT_FOUND` | S3 |
+| POST | Key omitted | `201` with a new inspection | S3 |
+| PATCH evidence | Owner, editor, or accessible demo writer links attachments for the inspection | `200` with updated detail and one update audit | S4 covers editor |
+| PATCH evidence | Same links repeated | `200` with current detail and no additional audit | S4 |
+| PATCH evidence | Viewer, verifier, or non-member | `403 FORBIDDEN` | S4 |
+| PATCH evidence | Eligible editor denied the HSE module | `403 MODULE_FORBIDDEN` | S4 |
+| PATCH evidence | Unauthenticated | `401 AUTH_REQUIRED` | S4 |
+| PATCH evidence | Nonexistent inspection or attachment | `404 INSPECTION_NOT_FOUND` or `404 ATTACHMENT_NOT_FOUND` | S4 |
+| PATCH evidence | Attachment on another site | `403 ATTACHMENT_SITE_MISMATCH` | S4 |
+| PATCH evidence | Attachment has another entity type or inspection ID | `422 ATTACHMENT_ENTITY_MISMATCH` | S4 |
+| PATCH evidence | Unknown code or empty or duplicate item entries | `400 INSPECTION_ITEMS_UNKNOWN` or `400 VALIDATION_ERROR`. The batch leaves items and audit intact. | S4 |
+| POST, GET list, GET detail | A stored template rule requires evidence for a result and the item has no link | Success with `evidence_required: true`, `evidence_missing: true` and `evidence_attachment_id: null` | S4 covers `not_ok` and `not_verified` |
+| PATCH evidence, GET list, GET detail | Evidence is linked for a result requiring it | `200` with `evidence_required: true`, `evidence_missing: false` and the attachment ID | S4 |
+| DELETE attachment | Attachment is linked as inspection evidence | `409 ATTACHMENT_EVIDENCE_IN_USE` | S4 |
+
+### API contract
+
+- Submit each template item once as `{ code, result, note? }` with one of `ok`, `not_ok`, `na` or `not_verified`. The declared `outcome` must equal the derived outcome. Template N/A rules still govern whether the answer is allowed and requires a reason.
+- Add `templateId`, `templateVersion` as a positive integer, or both, to pin the version used to render the checklist. Both fields, when supplied, must identify the same approved or draft version of the asset’s template for the site jurisdiction. Omitting both selects the latest approved version, or the latest draft when no approved version exists.
+- Send `Idempotency-Key` on creation to retry the same normalized submission for the same user. Item order, surrounding whitespace on notes and performer text, and the due-date alias are normalized. The original 201 response stays fixed. Use GET for evidence links added afterward.
+- Upload each attachment through the existing attachment API with `entity_type: "hse_inspection"` and the created inspection ID as `entity_id`. Then send `{ "items": [{ "code": "structure", "attachmentId": "<uuid>" }] }` to the evidence endpoint. The array must contain at least one entry and each code may appear once. A PATCH can set or replace a link and preserves the inspection’s outcomes and checklist snapshot. A changed batch records the old and new IDs in the inspection’s `item_evidence` audit change.
+- Creation, list, detail and evidence PATCH include ordered items with `evidence_attachment_id`, `evidence_required` and `evidence_missing`. Requirements are based on exact result values in the stored template version’s `evidence_required_on`, a text field with values separated by commas or whitespace. Items without a template rule have both flags set to false. Missing evidence is informational. Item responses carry attachment IDs and omit storage locators.
+
 ### Test evidence
 
 Inspection tests are in [tests/hse-inspections.test.mjs](../tests/hse-inspections.test.mjs).
@@ -104,6 +144,10 @@ Inspection tests are in [tests/hse-inspections.test.mjs](../tests/hse-inspection
 - **N5** — `HTTP inspection persists fail for a critical negative item`.
 - **N6** — `HTTP demo inspections require an accessible sandbox membership`.
 - **N7** — `HTTP inspection history survives asset deletion and rejects new use`.
+- **S1** — `HTTP inspection accepts four results and rejects a contradictory declaration`.
+- **S2** — `HTTP inspection pins an exact template version and rejects unavailable pins`.
+- **S3** — `HTTP inspection creation replays its original response only within the authorized user scope`.
+- **S4** — `HTTP inspection evidence validates scope, reports missing evidence and audits changed links once`.
 
 Catalogue tests are in [tests/checklists.test.mjs](../tests/checklists.test.mjs).
 
@@ -120,20 +164,19 @@ Catalogue tests are in [tests/checklists.test.mjs](../tests/checklists.test.mjs)
 
 ## Verification
 
-The reviewer ran `env -u DATABASE_URL node --test tests/hse-inspections.test.mjs tests/checklists.test.mjs` on SQLite and PGlite after the follow-up and recorded **69/69 pass, 0 fail**. The same files run in the CI matrix on the pull request head; the full SQLite/PGlite, real PostgreSQL, browser and scan jobs are the release gate.
+The F0-10A baseline reviewer ran `env -u DATABASE_URL node --test tests/hse-inspections.test.mjs tests/checklists.test.mjs` on SQLite and PGlite and recorded **69/69 pass**. The C-03a focused run covered the inspection, shared outcome, migration, asset, catalogue and jurisdiction suites: **186 pass / 0 fail / 2 skip** on SQLite and PGlite. The CI matrix is the release gate.
 
 ## Template status
 
-Source inspection at this baseline shows seven catalogue templates, each with `status: 'draft'`, `draft: true` and `frequency_verified: false`. Creation accepts the matching draft template and persists its `status` in the inspection’s `template_status`, which the response returns. Inspection responses also set `frequency_verified: false`, including when they return a due date. The catalogue and inspection responses make no claim of template validation. [Catalogue](../server/checklists.mjs), [Inspection persistence and responses](../server/hse-inspections.mjs).
+The seven seeded templates remain draft and frequency-unverified. The response reports the selected version’s status and frequency verification flag as snapshotted at submission. A due date can be calculated from a draft template’s interval while its frequency remains unverified. [Catalogue](../server/checklists.mjs), [Inspection persistence and responses](../server/hse-inspections.mjs).
 
-## Future endpoints — not implemented
+## Future endpoints and workflows
 
-| Increment | Planned surface | Baseline coverage |
+| Increment | Planned surface | Coverage |
 | --- | --- | --- |
-| C-02 | Template CRUD and versioning | not implemented at this baseline — not covered by this matrix |
-| C-03 | Inspection evidence upload | not implemented at this baseline — not covered by this matrix |
-| C-04 | Inspection findings and task links | not implemented at this baseline — not covered by this matrix |
-| C-05 | Inspection review and closure workflow | not implemented at this baseline — not covered by this matrix |
+| C-03b | Mobile inspection form, offline drafts, and photo capture and upload UI | Planned |
+| C-04 | Inspection findings and task links | Planned |
+| C-05 | Inspection review and closure workflow | Planned |
 
 ## Findings and residual gaps
 

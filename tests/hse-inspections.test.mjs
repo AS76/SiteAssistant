@@ -64,7 +64,8 @@ for (const driver of ['sqlite', 'pg']) test(`HSE inspections ${driver === 'pg' &
       declared_outcome: null, outcome_source: 'backfilled', template_status: null, template_id: null, template_code: null,
       template_version: null, template_content_hash: null, frequency_verified: driver === 'sqlite' ? 0 : false,
       place_id: null, installed_asset_id: null, legacy_source: null, legacy_id: null });
-    t.assert.deepStrictEqual((await items()).map(row => ({ ...row })), before.items.map(row => ({ ...row, critical: null })));
+    t.assert.deepStrictEqual((await items()).map(row => ({ ...row })), before.items.map(row =>
+      ({ ...row, critical: null, evidence_attachment_id: null })));
     t.assert.deepStrictEqual(await event(), before.event);
   });
   await seedTemplateCatalogue(db);
@@ -86,8 +87,12 @@ for (const driver of ['sqlite', 'pg']) test(`HSE inspections ${driver === 'pg' &
       const inspection = () => legacy.get('SELECT * FROM hse_inspections WHERE id = ?', inspectionId);
       const items = () => legacy.all('SELECT * FROM hse_inspection_items WHERE inspection_id = ? ORDER BY position', inspectionId);
       const audit = () => legacy.get('SELECT * FROM audit_events WHERE id = ?', auditId);
-      let before;
+      let before, linkedBefore072, seedResult;
       await assertUpgrade(legacy, { driver, async afterCommit(version) {
+        if (version === '071') {
+          seedResult = await seedTemplateCatalogue(legacy);
+          linkedBefore072 = { inspection: await inspection(), items: await items(), audit: await audit() };
+        }
         if (version !== '070') return;
         await legacy.run('INSERT INTO sites (id, code, name, created_at) VALUES (?, ?, ?, ?)',
           siteId, 'SYNTHETIC-071', 'Synthetic legacy site', at);
@@ -98,8 +103,9 @@ for (const driver of ['sqlite', 'pg']) test(`HSE inspections ${driver === 'pg' &
           VALUES (?, ?, ?, '2026-01-31', 'Synthetic inspector', 'internal', 'pass', 'pass', 'pass', 'computed', 'draft', ?, ?)`,
         inspectionId, siteId, assetId, at, at);
         for (const [position, { code, label }] of snapshot.entries()) {
-          await legacy.run(`INSERT INTO hse_inspection_items (id, inspection_id, item_code, label, result, position)
-            VALUES (?, ?, ?, ?, ?, ?)`, randomUUID(), inspectionId, code, label, code === 'structure' ? 'not_ok' : 'ok', position);
+          await legacy.run(`INSERT INTO hse_inspection_items (id, inspection_id, item_code, label, result, note, position)
+            VALUES (?, ?, ?, ?, ?, ?, ?)`, randomUUID(), inspectionId, code, label,
+          code === 'structure' ? 'not_ok' : 'ok', position === 0 ? 'Original note' : null, position);
         }
         await legacy.run(`INSERT INTO audit_events (id, site_id, entity_type, entity_id, action, at, actor, changes)
           VALUES (?, ?, 'hse_inspection', ?, 'create', ?, ?, '{}')`, auditId, siteId, inspectionId, at, actor);
@@ -109,9 +115,13 @@ for (const driver of ['sqlite', 'pg']) test(`HSE inspections ${driver === 'pg' &
         before = { inspection: await inspection(), items: await items(), audit: await audit() };
       } });
       const anomalies = { unlinkedInspections: links ? 0 : 1, unmatchedItems: 0 };
-      t.assert.deepStrictEqual(await seedTemplateCatalogue(legacy), {
+      t.assert.deepStrictEqual(seedResult, {
         inspectionsLinked: links ? 1 : 0, itemsBackfilled: links ? snapshot.length : 0, anomalies,
       });
+      t.assert.deepStrictEqual(await inspection(), linkedBefore072.inspection);
+      t.assert.deepStrictEqual((await items()).map(row => ({ ...row })), linkedBefore072.items.map(row =>
+        ({ ...row, evidence_attachment_id: null })));
+      t.assert.deepStrictEqual(await audit(), linkedBefore072.audit);
       const template = await legacy.get('SELECT id, content_hash FROM form_templates WHERE id = ?', `tpl_${assetTemplateCode}_v1`);
       t.assert.ok(template);
       const expected = { ...before.inspection, template_id: links ? template.id : null,
@@ -120,7 +130,7 @@ for (const driver of ['sqlite', 'pg']) test(`HSE inspections ${driver === 'pg' &
         place_id: null, installed_asset_id: null, legacy_source: null, legacy_id: null };
       const expectedItems = before.items.map((row, index) => {
         const critical = snapshot[index].critical;
-        return { ...row, critical: links ? (driver === 'sqlite' ? Number(critical) : critical) : null };
+        return { ...row, critical: links ? (driver === 'sqlite' ? Number(critical) : critical) : null, evidence_attachment_id: null };
       });
       t.assert.deepStrictEqual({ ...await inspection() }, expected);
       t.assert.deepStrictEqual((await items()).map(row => ({ ...row })), expectedItems);
@@ -598,6 +608,7 @@ for (const driver of ['sqlite', 'pg']) test(`HSE inspections ${driver === 'pg' &
     const item = row.items[0];
     await t.assert.rejects(() => db.run('UPDATE hse_inspection_items SET result = ? WHERE id = ?', 'bad', item.id), /check/i);
     await t.assert.rejects(() => db.run('UPDATE hse_inspection_items SET inspection_id = ? WHERE id = ?', randomUUID(), item.id), /foreign key/i);
+    await t.assert.rejects(() => db.run('UPDATE hse_inspection_items SET evidence_attachment_id = ? WHERE id = ?', randomUUID(), item.id), /foreign key/i);
     await t.assert.rejects(() => db.run(`INSERT INTO hse_inspection_items
       (id, inspection_id, item_code, label, result, position) VALUES (?, ?, ?, ?, 'ok', 0)`,
     randomUUID(), row.id, item.item_code, item.label), /unique/i);
@@ -628,9 +639,10 @@ for (const driver of ['sqlite', 'pg']) test(`HSE inspections ${driver === 'pg' &
       server.listen(0, '127.0.0.1', resolve);
     });
     const base = `http://127.0.0.1:${server.address().port}`;
-    const api = async (path, { method = 'GET', body, role = 'owner' } = {}) => {
+    const api = async (path, { method = 'GET', body, role = 'owner', key } = {}) => {
       const response = await fetch(`${base}${path}`, { method,
-        headers: { ...(role ? { cookie: cookies[role] } : {}), ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
+        headers: { ...(role ? { cookie: cookies[role] } : {}), ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+          ...(key === undefined ? {} : { 'idempotency-key': key }) },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       });
       return { status: response.status, body: await response.json() };
@@ -774,6 +786,206 @@ for (const driver of ['sqlite', 'pg']) test(`HSE inspections ${driver === 'pg' &
       t.assert.strictEqual(response.body.computed_outcome, 'fail');
       const stored = await db.get('SELECT computed_outcome FROM hse_inspections WHERE id = ?', response.body.id);
       t.assert.strictEqual(stored.computed_outcome, 'fail');
+    });
+
+    await t.test('HTTP inspection accepts four results and rejects a contradictory declaration', async t => {
+      const site = await fixture();
+      for (const [result, critical, outcome] of [
+        ['ok', false, 'pass'], ['na', false, 'pass'], ['not_ok', false, 'pass_with_notes'],
+        ['not_verified', false, 'pass_with_notes'], ['not_verified', true, 'fail'],
+      ]) {
+        const { code } = site.template.items.find(item => item.critical === critical);
+        const items = site.input.items.map(item => item.code === code
+          ? { code, result, note: result === 'na' ? 'Synthetic reason' : undefined } : item);
+        const body = { ...site.input, items, outcome };
+        if (critical) {
+          const contradiction = await api(path, { method: 'POST', body: { ...body, outcome: 'pass' } });
+          t.assert.deepStrictEqual([contradiction.status, contradiction.body.code], [400, 'OUTCOME_CONTRADICTS_ITEMS']);
+        }
+        const response = await api(path, { method: 'POST', body });
+        t.assert.strictEqual(response.status, 201);
+        t.assert.strictEqual(response.body.computed_outcome, outcome);
+        t.assert.strictEqual(response.body.items.find(item => item.item_code === code).result, result);
+      }
+      t.assert.strictEqual((await site.list()).length, 5);
+    });
+
+    await t.test('HTTP inspection pins an exact template version and rejects unavailable pins', async t => {
+      const site = await fixture();
+      const input = { siteId: site.site.id, code: 'synthetic_pin', kind: 'tool', category: 'lifting',
+        title: 'Synthetic pinning checklist', reference: 'Synthetic reference', source: 'Synthetic source',
+        items: [{ code: 'check', label: 'Original check', critical: true }] };
+      const first = await createTemplate(db, { ...input, intervalMonths: 6 }, users.owner);
+      const draft = await createTemplate(db, { ...input, intervalMonths: 12, frequencyVerified: true, referenceStatus: 'VERIFICATO',
+        items: [{ code: 'check', label: 'Revised check', critical: false }] }, users.owner);
+      const second = await approveTemplate(db, draft.id, site.site.id, users.owner);
+      await updateHseAsset(db, site.asset.id, { templateCode: first.code }, users.owner);
+      const submit = (pin, key) => api(path, { method: 'POST', role: 'editor', key,
+        body: { ...site.input, items: [{ code: 'check', result: 'ok' }], ...pin } });
+      const retryKey = randomUUID();
+      let original;
+      for (const [pin, template, due, key] of [
+        [{ templateId: first.id }, first, '2026-07-31', retryKey],
+        [{ templateVersion: 1 }, first, '2026-07-31'],
+        [{ templateId: second.id, templateVersion: 2 }, second, '2027-01-31'],
+        [{}, second, '2027-01-31'],
+      ]) {
+        const response = await submit(pin, key);
+        t.assert.strictEqual(response.status, 201);
+        if (key === retryKey) original = response;
+        const stored = await db.get('SELECT * FROM hse_inspections WHERE id = ?', response.body.id);
+        t.assert.deepStrictEqual([stored.template_id, stored.template_code, stored.template_version,
+          stored.template_content_hash, stored.template_status, Boolean(stored.frequency_verified)],
+        [template.id, template.code, template.version, template.content_hash, template.status, template.frequency_verified]);
+        t.assert.strictEqual(response.body.next_due_on, due);
+        t.assert.strictEqual(response.body.items[0].label, template.items[0].label);
+      }
+      await retireTemplate(db, first.id, site.site.id, users.owner);
+      t.assert.deepStrictEqual(await submit({ templateId: first.id }, retryKey), original);
+      for (const [pin, status, code] of [
+        [{ templateId: first.id }, 409, 'TEMPLATE_VERSION_UNAVAILABLE'],
+        [{ templateVersion: 1 }, 409, 'TEMPLATE_VERSION_UNAVAILABLE'],
+        [{ templateVersion: 99 }, 409, 'TEMPLATE_VERSION_UNAVAILABLE'],
+        [{ templateId: randomUUID() }, 409, 'TEMPLATE_VERSION_UNAVAILABLE'],
+        [{ templateId: second.id, templateVersion: 1 }, 409, 'TEMPLATE_VERSION_UNAVAILABLE'],
+        [{ templateId: 'tpl_uk_ppe_v1' }, 409, 'TEMPLATE_VERSION_UNAVAILABLE'],
+        [{ templateId: 'tpl_it_ppe_v1' }, 400, 'TEMPLATE_CODE_MISMATCH'],
+      ]) {
+        const response = await submit(pin);
+        t.assert.deepStrictEqual([response.status, response.body.code], [status, code]);
+      }
+      t.assert.strictEqual((await site.list()).length, 4);
+    });
+
+    await t.test('HTTP inspection creation replays its original response only within the authorized user scope', async t => {
+      const site = await fixture(), key = randomUUID();
+      const body = { ...site.input, templateVersion: 1 };
+      const submit = (input, options = {}) => api(path, { method: 'POST', role: 'editor', body: input, key, ...options });
+      const [first, retry] = await Promise.all([submit(body), submit({ ...body,
+        performedBy: ` ${body.performedBy} `, items: [...body.items].reverse() })]);
+      t.assert.strictEqual(first.status, 201);
+      t.assert.deepStrictEqual(retry, first);
+      t.assert.deepStrictEqual((await site.list()).map(row => row.id), [first.body.id]);
+      const audit = await listAuditEvents(db, { siteId: site.site.id, entityType: 'hse_inspection' }, users.owner);
+      t.assert.deepStrictEqual(audit.map(row => [row.entity_id, row.action]), [[first.body.id, 'create']]);
+      for (const response of [
+        await submit({ ...body, notes: 'Changed submission' }),
+        await submit({ ...body, items: [{ ...body.items[0], result: 'na', note: 'Synthetic reason' }, ...body.items.slice(1)] }),
+        await submit({ ...body, templateVersion: 2 }),
+        await submit(body, { role: 'owner' }),
+      ]) t.assert.deepStrictEqual([response.status, response.body.code], [409, 'IDEMPOTENCY_KEY_REUSED']);
+
+      const withoutKey = await submit(body, { key: undefined });
+      t.assert.strictEqual(withoutKey.status, 201);
+      t.assert.notStrictEqual(withoutKey.body.id, first.body.id);
+      await db.run('DELETE FROM site_members WHERE site_id = ? AND user_id = ?', site.site.id, users.editor.id);
+      const inaccessible = await submit(body);
+      t.assert.deepStrictEqual([inaccessible.status, inaccessible.body.code], [403, 'FORBIDDEN']);
+      await db.run("INSERT INTO site_members VALUES (?, ?, 'editor')", site.site.id, users.editor.id);
+      await deleteHseAsset(db, site.asset.id, users.owner);
+      const missing = await submit(body);
+      t.assert.deepStrictEqual([missing.status, missing.body.code], [404, 'ASSET_NOT_FOUND']);
+      t.assert.strictEqual((await site.list()).length, 2);
+    });
+
+    await t.test('HTTP inspection evidence validates scope, reports missing evidence and audits changed links once', async t => {
+      const site = await fixture();
+      const templateInput = { siteId: site.site.id, code: 'synthetic_evidence', kind: 'tool', category: 'lifting',
+        title: 'Synthetic evidence checklist', reference: 'Synthetic reference', source: 'Synthetic source', intervalMonths: 12,
+        items: [
+          { code: 'structure', label: 'Structure check', critical: true, evidenceRequiredOn: 'not_ok, not_verified' },
+          { code: 'label', label: 'Label check', critical: false, evidenceRequiredOn: 'not_ok' },
+          { code: 'cover', label: 'Cover check', critical: false, evidenceRequiredOn: 'not_ok' },
+        ] };
+      const template = await createTemplate(db, templateInput, users.owner);
+      await updateHseAsset(db, site.asset.id, { templateCode: template.code }, users.owner);
+      const body = { ...site.input, templateId: template.id, outcome: 'fail',
+        items: [{ code: 'structure', result: 'not_verified' }, { code: 'label', result: 'not_ok' }, { code: 'cover', result: 'ok' }] };
+      const created = await api(path, { method: 'POST', body });
+      t.assert.strictEqual(created.status, 201);
+      const inspectionId = created.body.id;
+      const foreign = await other.create();
+      const attach = async (siteId, entityType, entityId) => {
+        const attachmentId = randomUUID();
+        await db.run(`INSERT INTO attachments
+          (id, site_id, entity_type, entity_id, filename, mime, size, content_sha256, storage_locator, created_at)
+          VALUES (?, ?, ?, ?, 'synthetic.png', 'image/png', 1, ?, 'synthetic-storage-locator', ?)`,
+        attachmentId, siteId, entityType, entityId, '0'.repeat(64), '2026-01-31T12:00:00Z');
+        return attachmentId;
+      };
+      const attachmentId = await attach(site.site.id, 'hse_inspection', inspectionId);
+      const wrongSite = await attach(other.site.id, 'hse_inspection', foreign.id);
+      const wrongType = await attach(site.site.id, 'site', site.site.id);
+      const wrongInspection = await attach(site.site.id, 'hse_inspection', (await site.create(body)).id);
+      const detail = `${path}/${inspectionId}`, evidence = `${detail}/evidence`;
+      const link = { code: 'structure', attachmentId };
+      const patch = (items, role = 'editor', url = evidence) => api(url, { method: 'PATCH', body: { items }, role });
+      const evidenceFields = row => row.items.map(item =>
+        [item.item_code, item.evidence_attachment_id, item.evidence_required, item.evidence_missing]);
+      const missing = [['structure', null, true, true], ['label', null, true, true], ['cover', null, false, false]];
+      const updates = async () => (await listAuditEvents(db, { siteId: site.site.id,
+        entityType: 'hse_inspection', entityId: inspectionId }, users.owner)).filter(event => event.action === 'update');
+      t.assert.deepStrictEqual(evidenceFields(created.body), missing);
+      await createTemplate(db, { ...templateInput, items: templateInput.items.map(item => ({ ...item, evidenceRequiredOn: null })) }, users.owner);
+      for (const response of [
+        await api(detail, { role: 'verifier' }),
+        await api(`${path}?siteId=${site.site.id}`, { role: 'verifier' }),
+      ]) {
+        t.assert.strictEqual(response.status, 200);
+        const row = Array.isArray(response.body) ? response.body.find(row => row.id === inspectionId) : response.body;
+        t.assert.deepStrictEqual(evidenceFields(row), missing);
+      }
+      for (const [items, role, status, code] of [
+        [[link], null, 401, 'AUTH_REQUIRED'],
+        [[link], 'viewer', 403, 'FORBIDDEN'],
+        [[link], 'verifier', 403, 'FORBIDDEN'],
+        [[], 'editor', 400, 'VALIDATION_ERROR'],
+        [[link, link], 'editor', 400, 'VALIDATION_ERROR'],
+        [[link, { code: 'unknown', attachmentId }], 'editor', 400, 'INSPECTION_ITEMS_UNKNOWN'],
+        [[{ ...link, attachmentId: wrongSite }], 'editor', 403, 'ATTACHMENT_SITE_MISMATCH'],
+        [[{ ...link, attachmentId: wrongType }], 'editor', 422, 'ATTACHMENT_ENTITY_MISMATCH'],
+        [[{ ...link, attachmentId: wrongInspection }], 'editor', 422, 'ATTACHMENT_ENTITY_MISMATCH'],
+        [[{ ...link, attachmentId: randomUUID() }], 'editor', 404, 'ATTACHMENT_NOT_FOUND'],
+      ]) {
+        const response = await patch(items, role);
+        t.assert.deepStrictEqual([response.status, response.body.code], [status, code]);
+      }
+      const foreignScope = await patch([link], 'editor', `${path}/${privateRow.id}/evidence`);
+      t.assert.deepStrictEqual([foreignScope.status, foreignScope.body.code], [403, 'FORBIDDEN']);
+      const unknown = await patch([link], 'editor', `${path}/${randomUUID()}/evidence`);
+      t.assert.deepStrictEqual([unknown.status, unknown.body.code], [404, 'INSPECTION_NOT_FOUND']);
+      t.assert.deepStrictEqual(evidenceFields((await api(detail)).body), missing);
+      t.assert.deepStrictEqual(await updates(), []);
+
+      const labelAttachment = await attach(site.site.id, 'hse_inspection', inspectionId);
+      const links = [link, { code: 'label', attachmentId: labelAttachment }];
+      const updated = await patch(links);
+      t.assert.strictEqual(updated.status, 200);
+      t.assert.deepStrictEqual(await patch(links), updated);
+      const persisted = await api(detail);
+      t.assert.deepStrictEqual(persisted, updated);
+      const listed = await api(`${path}?siteId=${site.site.id}`);
+      t.assert.strictEqual(listed.status, 200);
+      t.assert.deepStrictEqual(listed.body.find(row => row.id === inspectionId).items, updated.body.items);
+      t.assert.deepStrictEqual(evidenceFields(updated.body), [
+        ['structure', attachmentId, true, false], ['label', labelAttachment, true, false], missing[2],
+      ]);
+      t.assert.strictEqual(updated.body.outcome, 'fail');
+      t.assert.deepStrictEqual(updated.body.items.map(({ result, label, critical }) => [result, label, critical]),
+        created.body.items.map(({ result, label, critical }) => [result, label, critical]));
+      t.assert.ok(!JSON.stringify(updated.body).includes('synthetic-storage-locator'));
+      const audit = await updates();
+      t.assert.strictEqual(audit.length, 1);
+      t.assert.strictEqual(audit[0].actor, users.editor.id);
+      t.assert.deepStrictEqual(JSON.parse(audit[0].changes), { item_evidence: {
+        from: links.map(({ code }) => ({ code, evidence_attachment_id: null })),
+        to: links.map(({ code, attachmentId }) => ({ code, evidence_attachment_id: attachmentId })),
+      } });
+      const deletion = await api(`/api/attachments/${attachmentId}`, { method: 'DELETE' });
+      t.assert.deepStrictEqual([deletion.status, deletion.body.code], [409, 'ATTACHMENT_EVIDENCE_IN_USE']);
+      await saveModuleAccess(db, { siteId: site.site.id, memberId: users.editor.id, module: 'hse', allowed: false }, users.owner);
+      const denied = await patch(links);
+      t.assert.deepStrictEqual([denied.status, denied.body.code], [403, 'MODULE_FORBIDDEN']);
     });
 
     await t.test('HTTP demo inspections require an accessible sandbox membership', async t => {

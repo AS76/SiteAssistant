@@ -62,7 +62,7 @@ import { searchTaskAssignmentTargets, taskAssignmentReconciliation, withTaskAssi
 import { archiveAsset, createAsset, getAsset, installAsset, listAssetHistory, listAssetPositions, listAssets, moveAsset,
   proposeAssetTagTransfer, replaceAsset, updateAsset } from './assets.mjs';
 import { listHseAssets, createHseAsset, updateHseAsset, deleteHseAsset } from './hse-assets.mjs';
-import { createInspection, listInspections, getInspection } from './hse-inspections.mjs';
+import { createInspectionResponse, listInspections, getInspection, linkInspectionEvidence } from './hse-inspections.mjs';
 import { importRequest, MAX_IMPORT_BYTES, importDeviationWorkbook, listImportMappings, saveImportMapping, deleteImportMapping } from './planning-import.mjs';
 import { importTemplate } from './import-template.mjs';
 import {
@@ -594,7 +594,8 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
         return json(response, 200, await deleteCertification(db, certification[1], user));
       }
       if (path === '/api/hse/inspections' && method === 'POST') {
-        return json(response, 201, await createInspection(db, await readJson(request), user));
+        const { status, body } = await createInspectionResponse(db, await readJson(request), user, request.headers['idempotency-key']);
+        return json(response, status, body);
       }
       if (path === '/api/hse/inspections' && method === 'GET') {
         return json(response, 200, await listInspections(db, {
@@ -604,6 +605,10 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
       const hseInspection = /^\/api\/hse\/inspections\/([^/]+)$/.exec(path);
       if (hseInspection && method === 'GET') {
         return json(response, 200, await getInspection(db, hseInspection[1], user));
+      }
+      const hseInspectionEvidence = /^\/api\/hse\/inspections\/([^/]+)\/evidence$/.exec(path);
+      if (hseInspectionEvidence && method === 'PATCH') {
+        return json(response, 200, await linkInspectionEvidence(db, hseInspectionEvidence[1], await readJson(request), user));
       }
       if (registryRoute) {
         const [, siteId, collection, id, action] = registryRoute;

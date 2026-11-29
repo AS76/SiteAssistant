@@ -6614,7 +6614,7 @@
   },
   "table hse_inspection_items": {
     "relation": "hse_inspection_items",
-    "sql": "CREATE TABLE hse_inspection_items (\n  id TEXT PRIMARY KEY NOT NULL,\n  inspection_id TEXT NOT NULL REFERENCES hse_inspections(id),\n  item_code TEXT NOT NULL,\n  label TEXT NOT NULL,\n  result TEXT NOT NULL CHECK (result IN ('ok', 'not_ok', 'na')),\n  note TEXT,\n  position INTEGER NOT NULL, critical BOOLEAN,\n  UNIQUE (inspection_id, item_code)\n)",
+    "sql": "CREATE TABLE \"hse_inspection_items\" (\n  id TEXT PRIMARY KEY NOT NULL,\n  inspection_id TEXT NOT NULL REFERENCES hse_inspections(id),\n  item_code TEXT NOT NULL,\n  label TEXT NOT NULL,\n  result TEXT NOT NULL CHECK (result IN ('ok', 'not_ok', 'na', 'not_verified')),\n  note TEXT,\n  position INTEGER NOT NULL,\n  critical BOOLEAN,\n  evidence_attachment_id TEXT REFERENCES attachments(id),\n  UNIQUE (inspection_id, item_code)\n)",
     "columns": [
       {
         "name": "id",
@@ -6679,11 +6679,29 @@
         "default_value": null,
         "pk": 0,
         "hidden": 0
+      },
+      {
+        "name": "evidence_attachment_id",
+        "type": "TEXT",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
       }
     ],
     "foreignKeys": [
       {
         "id": 0,
+        "seq": 0,
+        "table": "attachments",
+        "from": "evidence_attachment_id",
+        "to": "id",
+        "on_update": "NO ACTION",
+        "on_delete": "NO ACTION",
+        "match": "NONE"
+      },
+      {
+        "id": 1,
         "seq": 0,
         "table": "hse_inspections",
         "from": "inspection_id",

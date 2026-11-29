@@ -547,6 +547,10 @@
     "definition": "FOREIGN KEY (site_id) REFERENCES sites(id)",
     "validated": true
   },
+  "constraint hse_inspection_items.hse_inspection_items_evidence_attachment_id_fkey": {
+    "definition": "FOREIGN KEY (evidence_attachment_id) REFERENCES attachments(id)",
+    "validated": true
+  },
   "constraint hse_inspection_items.hse_inspection_items_inspection_id_fkey": {
     "definition": "FOREIGN KEY (inspection_id) REFERENCES hse_inspections(id)",
     "validated": true
@@ -560,7 +564,7 @@
     "validated": true
   },
   "constraint hse_inspection_items.hse_inspection_items_result_check": {
-    "definition": "CHECK ((result = ANY (ARRAY['ok'::text, 'not_ok'::text, 'na'::text])))",
+    "definition": "CHECK ((result = ANY (ARRAY['ok'::text, 'not_ok'::text, 'na'::text, 'not_verified'::text])))",
     "validated": true
   },
   "constraint hse_inspections.hse_inspections_asset_id_fkey": {
@@ -5369,6 +5373,14 @@
       {
         "name": "critical",
         "type": "boolean",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "evidence_attachment_id",
+        "type": "uuid",
         "required": false,
         "default_value": null,
         "identity": "",

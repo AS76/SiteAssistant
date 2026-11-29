@@ -902,10 +902,14 @@ export async function getAttachment(db, id, user, storage = new S3Storage()) {
 export async function deleteAttachment(db, id, user, storage = new S3Storage()) {
   await db.transaction(async tx => {
     let row = await attachmentRecord(tx, id, user, DELETE_ROLES);
+    const inspectionEvidence = row.entity_type === 'hse_inspection';
     const evidence = hseAttachmentTypes.includes(row.entity_type) ? null : await import('./attachment-evidence.mjs');
-    if (evidence) {
+    if (evidence || inspectionEvidence) {
       await tx.run('UPDATE sites SET id = id WHERE id = ?', row.site_id);
       row = await attachmentRecord(tx, id, user, DELETE_ROLES);
+    }
+    if (inspectionEvidence && await tx.get('SELECT id FROM hse_inspection_items WHERE evidence_attachment_id = ? LIMIT 1', row.id)) {
+      fail(409, 'This attachment is linked to an inspection item.', 'ATTACHMENT_EVIDENCE_IN_USE');
     }
     if (row.entity_type === 'task') {
       await tx.run('UPDATE tasks SET id = id WHERE id = ?', row.entity_id);
