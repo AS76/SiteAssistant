@@ -13,12 +13,13 @@ function fragment(start, end) {
   return source.slice(from, to);
 }
 const asset = () => ({ id: 'synthetic-subject', templateCode: 'synthetic-family', name: 'Synthetic subject', status: 'never' });
-const family = () => ({ code: 'synthetic-family', title: 'Synthetic family', status: 'draft', frequency_verified: false,
+const family = () => ({ id: 'synthetic-template', version: 2, code: 'synthetic-family', title: 'Synthetic family', status: 'draft', frequency_verified: false,
   items: Array.from({ length: 10 }, (_, index) => ({ code: `check-${index}`, label: `Synthetic check ${index}`, critical: index === 3 })) });
 const plain = value => JSON.parse(JSON.stringify(value));
 function node(value = '') {
   return { value, hidden: true, textContent: '', dataset: {}, attributes: {},
-    focus() { this.focused = true; }, setCustomValidity() {}, removeAttribute(key) { delete this.attributes[key]; }, setAttribute(key, value) { this.attributes[key] = value; } };
+    focus() { this.focused = true; }, setCustomValidity() {}, reportValidity() { return true; }, matches() { return false; },
+    removeAttribute(key) { delete this.attributes[key]; }, setAttribute(key, value) { this.attributes[key] = value; } };
 }
 function makeForm(html) {
   const elements = {}, listeners = {};
@@ -31,19 +32,28 @@ function makeForm(html) {
   const progress = node(), missing = node(), computed = node(), external = node(), error = node(), submit = { disabled: true };
   const dateInput = Object.assign(elements.performedOn, { required: true, id: 'field-performedOn' });
   const dateError = node();
+  const panels = Array.from(html.matchAll(/\bdata-inspection-step\b/g), () => ({ ...node(), querySelector: () => node() }));
+  const previous = node(), next = node(), reload = node(), scroller = node();
   const form = {
     id: 'hse-inspection-form', dataset: { site: html.match(/data-site="([^"]+)"/)[1] }, elements, isConnected: true,
     progress, missing, computed, external, error, submit, rows: [],
-    addEventListener(type, callback) { listeners[type] = callback; },
-    dispatch(type, target) { listeners[type]?.({ target }); },
-    querySelectorAll() { return [dateInput]; },
+    addEventListener(type, callback) { (listeners[type] ??= []).push(callback); },
+    dispatch(type, target) { for (const callback of listeners[type] ?? []) callback({ target }); },
+    querySelectorAll(selector) {
+      if (selector === '[data-inspection-row]') return this.rows;
+      if (selector === '[data-inspection-step]') return panels;
+      return [dateInput];
+    },
     querySelector(selector) { return ({ '#field-performedOn-error': dateError, '#hse-inspection-progress': progress, '#hse-inspection-missing': missing,
-      '#hse-inspection-computed': computed, '#hse-inspection-external': external, '.form-error': error, '[type=submit]': submit })[selector]; },
+      '#hse-inspection-computed': computed, '#hse-inspection-external': external, '.form-error': error, '[type=submit]': submit,
+      '[data-step="-1"]': previous, '[data-step="1"]': next, '[data-inspection-reload]': reload, '.hse-form-scroll': scroller })[selector]; },
   };
   for (const [, index] of html.matchAll(/data-inspection-row="(\d+)"/g)) {
-    const note = node(), textarea = { ...node(), dataset: { inspectionNote: index }, disabled: true };
-    const row = { note, textarea, choices: [], querySelector(selector) { return selector === 'textarea' ? textarea : note; }, querySelectorAll() { return this.choices; } };
-    row.choices = ['ok', 'not_ok', 'na'].map(result => ({ ...node(), dataset: { command: 'hse-inspection-result', index, result }, attributes: { 'aria-pressed': 'false' }, closest(selector) { return selector === '#hse-inspection-form' ? form : selector === '[data-inspection-row]' ? row : this; } }));
+    const textarea = { ...node(), dataset: { inspectionNote: index } }, label = node();
+    const note = { ...node(), querySelector: selector => selector === 'textarea' ? textarea : label };
+    const other = { '.hse-check-photo': node(), '[data-photo-error]': node(), '[data-critical-unverified]': node() };
+    const row = { note, textarea, choices: [], querySelector(selector) { return selector === '.hse-check-note' ? note : other[selector]; }, querySelectorAll() { return this.choices; } };
+    row.choices = ['ok', 'not_ok', 'na', 'not_verified'].map(result => ({ ...node(), dataset: { command: 'hse-inspection-result', index, result }, attributes: { 'aria-pressed': 'false' }, closest(selector) { return selector === '#hse-inspection-form' ? form : selector === '[data-inspection-row]' ? row : this; } }));
     form.rows.push(row);
   }
   return form;
@@ -71,7 +81,7 @@ function ui({ role = 'editor', language = 'it', templates = [family()], respond 
     throw new Error('Unexpected synthetic request');
   } });
   const context = createContext({
-    ...domain, messages, language, api, freshApi: api, modalVersion: 0,
+    ...domain, messages, language, api, freshApi: api, modalVersion: 0, crypto: globalThis.crypto,
     siteId: 'synthetic-site', session: { user: { id: 'synthetic-user', name: 'Synthetic inspector' } },
     view: 'hse', hseView: 'inspections', hseAssetFilters: { category: '', status: '' }, hseAssetOrder: 'due',
     coreFilters: { hse: {} }, moduleResources: { hse: ['hse', 'hseAssets'] },
@@ -113,10 +123,11 @@ function ui({ role = 'editor', language = 'it', templates = [family()], respond 
     get form() { return form; }, get closed() { return closed; }, get html() { return dialogs.at(-1)?.html ?? ''; },
     async detail() { run("openHseAssetDetail('synthetic-subject')"); await settle(); },
     async open() { await this.detail(); await run('showHseInspectionForm()'); },
+    review() { while (form.inspectionStep <= form.inspectionItems.length) run("stepHseInspection($('#hse-inspection-form'), 1)"); },
     result(index, value) { const control = form.rows[index].choices.find(choice => choice.dataset.result === value); listeners.click({ target: control }); },
     field(name, value) { form.elements[name].value = value; form.dispatch('change', form.elements[name]); },
     note(index, value) { const input = form.rows[index].textarea; input.value = value; form.dispatch('input', input); },
-    answerAll(value = 'ok') { for (let index = 0; index < form.rows.length; index++) this.result(index, value); },
+    answerAll(value = 'ok') { for (let index = 0; index < form.rows.length; index++) this.result(index, value); this.review(); },
     save() { return listeners.submit({ target: form, preventDefault() {} }); },
   };
   return screen;
@@ -132,7 +143,7 @@ await test('new inspection is a primary subject-detail action only for owner and
   }
 });
 
-await test('form selects the matching family, renders every labelled three-way group and header defaults in both languages', async () => {
+await test('form selects the matching family, renders four labelled choices per question and defaults in both languages', async () => {
   for (const language of ['it', 'en']) {
     const screen = ui({ language, templates: [{ code: 'other-family', items: [{ code: 'other', label: 'Unrelated check' }] }, family()] });
     await screen.open();
@@ -145,10 +156,10 @@ await test('form selects the matching family, renders every labelled three-way g
     assert.ok(screen.html.includes(messages[language].hseFrequencyUnverified));
     assert.equal(screen.form.rows.length, 10);
     assert.equal((screen.html.match(/role="group" aria-labelledby="hse-check-label-/g) ?? []).length, 10);
-    assert.equal((screen.html.match(/aria-pressed="false"/g) ?? []).length, 30);
+    assert.equal((screen.html.match(/aria-pressed="false"/g) ?? []).length, 40);
     for (const item of family().items) assert.ok(screen.html.includes(item.label));
     assert.ok(!screen.html.includes('Unrelated check'));
-    for (const result of ['ok', 'not_ok', 'na']) assert.equal(screen.html.split(`>${messages[language][domain.inspectionItemResultLabelKey(result)]}</button>`).length - 1, 10);
+    for (const result of ['ok', 'not_ok', 'na', 'not_verified']) assert.equal(screen.html.split(`>${messages[language][domain.inspectionItemResultLabelKey(result)]}</button>`).length - 1, 10);
     assert.match(screen.html, /name="performedOn"[^>]*required/);
     assert.match(screen.html, /name="performedBy"[^>]*required[^>]*maxlength="200"/);
     assert.match(screen.html, /name="performerRole" maxlength="120" list=/);
@@ -170,17 +181,18 @@ await test('save requires complete results, notes for NA and a matching declarat
     await screen.save(); assert.equal(screen.requests.filter(row => row.options.method === 'POST').length, 0);
     for (let index = 0; index < 7; index++) screen.result(index, 'ok');
     assert.equal(screen.form.progress.textContent, messages[language].hseInspectionProgress.replace('{answered}', 7).replace('{total}', 10));
-    assert.equal(screen.form.missing.textContent, messages[language].hseInspectionMissing.replace('{count}', 3));
+    assert.equal(screen.form.missing.innerHTML, `<p>${messages[language].hseInspectionMissing.replace('{count}', 3)}</p>`);
     assert.equal(screen.form.submit.disabled, true);
     screen.field('outcome', 'pass');
     for (let index = 7; index < 10; index++) screen.result(index, 'na');
+    screen.review();
     assert.equal(screen.form.submit.disabled, true);
     assert.equal(screen.form.computed.textContent, '—');
-    assert.equal(screen.form.missing.textContent, messages[language].hseInspectionNaNoteItems.replace('{items}', 'Synthetic check 7, Synthetic check 8, Synthetic check 9'));
+    assert.equal(screen.form.missing.innerHTML, `<p>${messages[language].hseInspectionNaNoteItems.replace('{items}', 'Synthetic check 7, Synthetic check 8, Synthetic check 9')}</p>`);
     for (let index = 7; index < 10; index++) screen.note(index, 'Synthetic explanation');
     assert.equal(screen.form.submit.disabled, false);
     assert.equal(screen.form.computed.textContent, messages[language].inspectionOutcome_pass);
-    assert.equal(screen.form.missing.textContent, '');
+    assert.equal(screen.form.missing.innerHTML, '');
   }
 });
 
@@ -190,8 +202,8 @@ await test('a critical failure updates the computed outcome without overwriting 
     screen.field('outcome', 'pass'); screen.result(3, 'not_ok');
     assert.equal(screen.form.elements.outcome.value, 'pass');
     assert.equal(screen.form.computed.textContent, messages[language].inspectionOutcome_fail);
-    assert.ok(screen.form.missing.textContent.includes(messages[language].hseInspectionCriticalFailed.replace('{items}', 'Synthetic check 3')));
-    assert.ok(screen.form.missing.textContent.includes(messages[language].hseInspectionOutcomeMismatch));
+    assert.ok(screen.form.missing.innerHTML.includes(messages[language].hseInspectionCriticalFailed.replace('{items}', 'Synthetic check 3')));
+    assert.ok(screen.form.missing.innerHTML.includes(messages[language].hseInspectionOutcomeMismatch));
     assert.equal(screen.form.submit.disabled, true);
     await screen.save(); assert.equal(screen.requests.filter(row => row.options.method === 'POST').length, 0);
     screen.field('outcome', 'fail');
@@ -201,14 +213,14 @@ await test('a critical failure updates the computed outcome without overwriting 
 
 await test('notes appear for failed and non-applicable rows, and each choice updates aria-pressed', async () => {
   const screen = ui(); await screen.open();
-  assert.ok(screen.form.rows.every(row => row.note.hidden && row.textarea.disabled));
+  assert.ok(screen.form.rows.every(row => row.note.hidden));
   screen.result(2, 'not_ok'); screen.note(2, 'Synthetic evidence');
   assert.equal(screen.form.rows[2].note.hidden, false);
-  assert.equal(screen.form.rows[2].textarea.disabled, false);
-  assert.deepEqual(screen.form.rows[2].choices.map(control => control.attributes['aria-pressed']), ['false', 'true', 'false']);
+  assert.equal(screen.form.rows[2].textarea.required, false);
+  assert.deepEqual(screen.form.rows[2].choices.map(control => control.attributes['aria-pressed']), ['false', 'true', 'false', 'false']);
   screen.result(2, 'ok'); assert.equal(screen.form.rows[2].note.hidden, true);
   screen.result(2, 'na'); assert.equal(screen.form.rows[2].note.hidden, false);
-  assert.equal(screen.form.rows[2].textarea.disabled, false);
+  assert.equal(screen.form.rows[2].textarea.required, true);
   assert.equal(screen.form.rows[1].note.hidden, true);
 });
 
@@ -272,7 +284,9 @@ await test('success posts the exact payload, closes, refreshes subject/history a
     assert.equal(writes.length, 1); assert.equal(writes[0].url, 'https://api.example.invalid/api/hse/inspections');
     assert.equal(writes[0].options.credentials, 'include');
     const payload = JSON.parse(writes[0].options.body);
-    assert.deepEqual(payload, domain.inspectionPayload({ asset: asset(), siteId: 'synthetic-site', fields: { performedOn: '2026-11-15', performedBy: 'Synthetic inspector', performerRole: 'Synthetic specialist', notes: 'Synthetic report', mode: 'internal', outcome: 'pass_with_notes' }, items: plain(screen.form.inspectionItems) }));
+    assert.deepEqual(payload, { ...domain.inspectionPayload({ asset: asset(), siteId: 'synthetic-site',
+      fields: { performedOn: '2026-11-15', performedBy: 'Synthetic inspector', performerRole: 'Synthetic specialist', notes: 'Synthetic report', mode: 'internal', outcome: 'pass_with_notes' },
+      items: plain(screen.form.inspectionItems) }), templateId: family().id, templateVersion: family().version });
     assert.ok(!('note' in payload.items[0])); assert.equal(payload.items[2].note, 'Synthetic explanation');
     assert.equal(payload.items[1].note, 'Keep synthetic evidence');
     assert.equal(screen.closed, 1); assert.equal(screen.form.isConnected, false);
@@ -297,7 +311,7 @@ await test('a pending save disables submission and suppresses duplicate requests
   assert.equal(screen.form.submit.disabled, true); assert.equal(screen.form.dataset.saving, 'true');
   screen.result(0, 'not_ok'); assert.equal(screen.form.inspectionItems[0].result, 'ok');
   await screen.save(); assert.equal(screen.requests.filter(row => row.options.method === 'POST').length, 1);
-  release(Response.json({ id: 'synthetic-saved', next_due_on: '2027-05-15' })); await pending; await screen.settle();
+  release(Response.json({ id: 'synthetic-saved', asset_id: asset().id, next_due_on: '2027-05-15', items: [] })); await pending; await screen.settle();
   assert.equal(screen.closed, 1); assert.equal(screen.notifications.length, 1);
 });
 
@@ -328,8 +342,8 @@ await test('new translations have IT/EN parity including placeholders; touch lay
   }
   const css = await readFile(new URL('../app/styles.css', import.meta.url), 'utf8');
   assert.match(css, /\.hse-check-choices button\s*\{[^}]*min-width: 44px;[^}]*min-height: 44px;/);
-  assert.match(css, /@media \(max-width: 520px\)\s*\{\s*\.hse-inspection-check \{ grid-template-columns: minmax\(0, 1fr\);/);
-  assert.match(css, /\.hse-check-choices\s*\{[^}]*repeat\(3, minmax\(0, 1fr\)\)/);
+  assert.match(css, /\.hse-check-choices\s*\{[^}]*repeat\(2, minmax\(0, 1fr\)\)/);
+  assert.match(css, /\.hse-check-choices\s*\{[^}]*repeat\(4, minmax\(0, 1fr\)\)/);
   const sw = await readFile(new URL('../app/sw.js', import.meta.url), 'utf8');
   const version = Number(/siteassistant-v15-(\d+)/.exec(sw)?.[1]);
   assert.ok(version >= 25, `cache version ${version} must follow the current build`);

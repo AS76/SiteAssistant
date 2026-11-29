@@ -10,7 +10,7 @@ import { resolveSessionLanguage } from './language.mjs';
 import { hseAttachmentNeedsReview } from './domain.mjs';
 import { hasOpenProgressSteps } from './domain.mjs';
 import { taskFormalAcceptance, taskVerificationOutcome } from './domain.mjs';
-import { INSPECTION_STATUSES, inspectionStatusLabelKey, filterHseAssets, sortHseAssets, hseAssetCounts, inspectionOutcomeLabelKey, inspectionModeLabelKey, inspectionItemResultLabelKey, inspectionTally, sortInspections, inspectionSuggestion, inspectionProgress, inspectionPayload } from './domain.mjs';
+import { INSPECTION_STATUSES, inspectionStatusLabelKey, filterHseAssets, sortHseAssets, hseAssetCounts, inspectionOutcomeLabelKey, inspectionModeLabelKey, inspectionItemResultLabelKey, inspectionTally, sortInspections, inspectionSuggestion, inspectionProgress, inspectionPayload, inspectionPhotoRequired } from './domain.mjs';
 import { DASHBOARD_WIDGETS, defaultDashboardLayout, validDashboardWidgets } from './dashboard-layout.mjs';
 import { openDb, enqueue, listOps, replayOps, removeOp, getMirror, setMirror, purgeScope, quarantineScope, overlayPending, scopeFor, registerSync, withSyncLock, confirmedCreation, reviseTaskLocation, taskLocationNeedsReview, reviseAttachmentProvenance, attachmentProvenanceNeedsReview, canReplayOp } from './offline.mjs';
 
@@ -2916,7 +2916,16 @@ function renderHseAssetDetail() {
     // List headers have no items: fetch the stored snapshot for the tally and reuse it on expansion.
     const detail = coreResource(`hseInspection:${row.id}`, () => freshApi.getInspection(row.id));
     const expanded = hseAssetDetail.expanded.has(row.id);
-    const tally = detail.data ? inspectionTally(detail.data.items) : null;
+    const items = detail.data?.items;
+    const tally = items ? inspectionTally(items) : null;
+    const counts = tally ? [['ok', tally.ok], ['not_ok', tally.notOk], ['na', tally.na],
+      ['not_verified', items.filter(item => item.result === 'not_verified').length]] : [];
+    const resume = expanded && permissions().hseWrite && items?.some(inspectionPhotoRequired);
+    const detailHtml = expanded && items ? `<ol class="hse-inspection-items">${items.map(item => `<li>
+      <span>${esc(item.label)}</span> <span class="badge ${item.result === 'not_ok' ? 'urgent' : item.result === 'ok' ? 'closed' : ''}">${esc(t(inspectionItemResultLabelKey(item.result)))}</span>
+      ${item.note ? `<p class="prewrap">${esc(item.note)}</p>` : ''}${hseInspectionEvidenceStatus(item)}</li>`).join('')}</ol>
+      ${resume ? button('hseInspectionResumeEvidence', 'hse-inspection-resume-evidence', `data-id="${esc(row.id)}"`) : ''}
+      ${attachmentSection('hse_inspection', row.id)}` : '';
     const outcome = row.computedOutcome ?? row.outcome;
     const outcomeStyle = { pass: 'closed', pass_with_notes: 'high', fail: 'urgent' }[outcome] || '';
     const outcomeLabel = row.outcomeSource === 'computed' ? 'hseInspectionComputedOutcome' : 'hseInspectionRecordedOutcome';
@@ -2924,8 +2933,8 @@ function renderHseAssetDetail() {
     return `<article class="hse-history-row"><h3><button type="button" data-command="hse-inspection-toggle" data-id="${esc(row.id)}" aria-expanded="${expanded}" aria-controls="hse-inspection-${esc(row.id)}">${date(row.performedOn)}</button></h3>
       <dl class="detail-grid"><div><dt>${t('hseInspectionPerformer')}</dt><dd>${coreValue(row.performedBy)}</dd></div><div><dt>${t('hseInspectionRole')}</dt><dd>${coreValue(row.performerRole)}</dd></div><div><dt>${t('hseInspectionMode')}</dt><dd>${esc(t(inspectionModeLabelKey(row.mode)))}</dd></div><div><dt>${t(outcomeLabel)}</dt><dd><span class="badge ${outcomeStyle}">${esc(t(inspectionOutcomeLabelKey(outcome)))}</span></dd></div><div><dt>${t('hseInspectionDeclaredOutcome')}</dt><dd>${declaration}</dd></div><div><dt>${t('hseAssetNextDue')}</dt><dd>${hseDueDate(row.nextDueOn, row.frequencyVerified)}</dd></div></dl>
       ${row.notes ? `<p class="prewrap">${esc(row.notes)}</p>` : ''}
-      ${tally ? `<p class="note hse-inspection-tally">${[['ok', tally.ok], ['not_ok', tally.notOk], ['na', tally.na]].map(([result, count]) => `${esc(t(inspectionItemResultLabelKey(result)))}: ${count}`).join(' · ')}</p>` : hseReadBlock(detail)}
-      <div id="hse-inspection-${esc(row.id)}"${expanded ? '' : ' hidden'}>${expanded && detail.data ? `<ol class="hse-inspection-items">${detail.data.items.map(item => `<li><span>${esc(item.label)}</span> <span class="badge ${item.result === 'not_ok' ? 'urgent' : item.result === 'ok' ? 'closed' : ''}">${esc(t(inspectionItemResultLabelKey(item.result)))}</span>${item.note ? `<p class="prewrap">${esc(item.note)}</p>` : ''}</li>`).join('')}</ol>${attachmentSection('hse_inspection', row.id)}` : ''}</div></article>`;
+      ${tally ? `<p class="note hse-inspection-tally">${counts.map(([result, count]) => `${esc(t(inspectionItemResultLabelKey(result)))}: ${count}`).join(' · ')}</p>` : hseReadBlock(detail)}
+      <div id="hse-inspection-${esc(row.id)}"${expanded ? '' : ' hidden'}>${detailHtml}</div></article>`;
   }).join('');
   return html + '</div></section>';
 }
@@ -2959,127 +2968,394 @@ function renderHseAssets() {
 }
 function hseInspectionMessage(error) {
   const key = { INSPECTION_ITEMS_INCOMPLETE: 'hseInspectionIncomplete', INSPECTION_NA_NOTE_REQUIRED: 'hseInspectionNaNoteRequired',
-    OUTCOME_CONTRADICTS_ITEMS: 'hseInspectionOutcomeMismatch', TEMPLATE_JURISDICTION_MISMATCH: 'hseInspectionTemplateMissing' }[error.code];
+    OUTCOME_CONTRADICTS_ITEMS: 'hseInspectionOutcomeMismatch', TEMPLATE_JURISDICTION_MISMATCH: 'hseInspectionTemplateMissing',
+    TEMPLATE_VERSION_UNAVAILABLE: 'hseInspectionTemplateChanged', TEMPLATE_CODE_MISMATCH: 'hseInspectionTemplateChanged',
+  }[error.code];
   return t(key ?? error.message);
 }
-async function showHseInspectionForm() {
+function hseInspectionEvidenceStatus(item) {
+  if (item.evidenceMissing) return `<p class="note" data-evidence-missing="true">${t('hseInspectionEvidenceMissing')}</p>`;
+  if (!item.evidenceAttachmentId) return '';
+  const hash = state.attachments?.find(file => file.id === item.evidenceAttachmentId)?.content_sha256;
+  return `<p class="note" data-evidence-missing="false">${t('hseInspectionEvidenceLinked')}${hash ? ` · SHA-256 <code>${esc(hash)}</code>` : ''}</p>`;
+}
+function hsePhotoControl(index, { guidance = false } = {}) {
+  return `<div class="hse-check-photo" hidden>
+    <p class="note">${t('hseInspectionEvidenceRequired')}</p>
+    ${guidance ? `<p class="note">${t('hseAttachmentRule')}</p>` : ''}
+    <label class="field" for="hse-photo-${index}"><span data-photo-picker-label>${t('addPhoto')}</span>
+      <input id="hse-photo-${index}" type="file" accept="image/*" capture="environment" data-inspection-photo>
+    </label>
+    <p class="note" data-photo-error role="alert" hidden></p>
+    <div class="hse-photo-preview" hidden>
+      <img class="attachment-thumbnail" width="72" height="72" alt="">
+      <span data-photo-filename></span>
+      ${button('hseInspectionRemovePhoto', 'hse-inspection-remove-photo')}
+    </div>
+    <p class="note" data-photo-upload role="status" hidden></p>
+  </div>`;
+}
+function setHsePhoto(row, file) {
+  const preview = row.querySelector('.hse-photo-preview');
+  const image = preview.querySelector('img');
+  if (image.hasAttribute('src')) URL.revokeObjectURL(image.src);
+  if (file) image.src = URL.createObjectURL(file);
+  else {
+    image.removeAttribute('src');
+    row.querySelector('[data-inspection-photo]').value = '';
+  }
+  row.querySelector('[data-photo-picker-label]').textContent = t(file ? 'hseInspectionReplacePhoto' : 'addPhoto');
+  preview.querySelector('[data-photo-filename]').textContent = file?.name ?? '';
+  preview.hidden = !file;
+  row.photo = file ? { file } : null;
+}
+function bindHsePhotoControls(form) {
+  form.addEventListener('change', ({ target }) => {
+    if (!target.matches('[data-inspection-photo]') || !target.files.length) return;
+    const row = target.closest('[data-inspection-row]');
+    const error = row.querySelector('[data-photo-error]');
+    const file = target.files[0];
+    if (!file.type.startsWith('image/') || !file.size || file.size > 15 * 1024 * 1024) {
+      error.textContent = t('hseInspectionInvalidImage');
+      error.hidden = false;
+      target.value = '';
+      return;
+    }
+    error.hidden = true;
+    setHsePhoto(row, file);
+    if (form.id === 'hse-inspection-evidence-form') updateHseEvidenceForm(form);
+  });
+}
+function removeHsePhoto(target) {
+  const row = target.closest('[data-inspection-row]');
+  setHsePhoto(row, null);
+  row.querySelector('[data-photo-error]').hidden = true;
+  const form = target.closest('form');
+  if (form.id === 'hse-inspection-evidence-form') updateHseEvidenceForm(form);
+  row.querySelector('[data-inspection-photo]').focus();
+}
+async function showHseInspectionForm({ reload = false } = {}) {
   if (!permissions().hseWrite) return toast(t('forbidden'));
-  if (offline || !navigator.onLine) return toast(t('coreOnlineOnly'));
+  if (offline || !navigator.onLine) return toast(t('hseInspectionOffline'));
   const selected = siteId, user = session?.user.id;
-  const asset = coreData('hseAssets').find(row => row.id === hseAssetDetail.id);
-  if (!asset) return toast(t('hseAssetNotFound'));
+  const assetId = hseAssetDetail.id;
   showModal(t('hseInspectionNew'), `<p role="status">${t('loading')}</p>`);
   const version = modalVersion;
   try {
-    const { templates } = await freshApi.listInspectionTemplates(selected);
+    const [{ templates }, assets] = await Promise.all([
+      freshApi.listInspectionTemplates(selected),
+      reload ? freshApi.listHseAssets({ siteId: selected }) : coreData('hseAssets'),
+    ]);
     if (selected !== siteId || session?.user.id !== user || version !== modalVersion) return;
+    const asset = assets.find(row => row.id === assetId);
+    if (!asset) throw new Error('hseAssetNotFound');
     const family = templates.find(row => row.code === asset.templateCode);
     if (!family?.items.length) throw new Error('hseInspectionTemplateMissing');
     const options = (values, labelKey) => values.map(value => `<option value="${value}">${esc(t(labelKey(value)))}</option>`).join('');
-    showModal(t('hseInspectionNew'), `<form id="hse-inspection-form" data-site="${esc(selected)}">
-      <div class="form-error" role="alert" tabindex="-1" hidden></div>
-      ${family.status === 'draft' || family.draft ? `<p class="note">${t('hseAssetChecklistReview')}</p>` : ''}
-      ${family.frequency_verified === false ? `<p class="note">${t('hseFrequencyUnverified')}</p>` : ''}
-      <div class="form-grid">
-      ${field('hseInspectionDate', 'performedOn', today(), { type: 'date', required: true })}
-      ${field('hseInspectionPerformer', 'performedBy', session.user.name, { required: true, max: 200 })}
-      <label class="field" for="field-performerRole"><span>${t('hseInspectionRole')} <small>(${t('optional')})</small></span><input id="field-performerRole" name="performerRole" maxlength="120" list="hse-inspection-roles"></label>
-      <datalist id="hse-inspection-roles"><option value="${esc(t('hseInspectionRoleManager'))}"></option><option value="${esc(t('hseInspectionRoleTechnician'))}"></option></datalist>
-      ${field('hseInspectionMode', 'mode', 'internal', { required: true, options: options(['internal', 'external'], inspectionModeLabelKey) })}
-      <p class="note full" id="hse-inspection-external" hidden>${t('hseInspectionExternalHint')}</p>
-      <p class="note"><strong>${t('hseInspectionComputedOutcome')}</strong> <output id="hse-inspection-computed" aria-live="polite">—</output></p>
-      ${field('hseInspectionDeclaredOutcome', 'outcome', '', { required: true, options: `<option value="">${t('coreChoose')}</option>` + options(['pass', 'pass_with_notes', 'fail'], inspectionOutcomeLabelKey) })}</div>
+    showModal(t('hseInspectionNew'), `<form id="hse-inspection-form" class="hse-stepper" data-site="${esc(selected)}" novalidate>
       <p id="hse-inspection-progress" role="status" aria-live="polite"></p>
-      <div class="hse-inspection-checklist">${family.items.map((item, index) => `<div class="hse-inspection-check" data-inspection-row="${index}">
-        <span id="hse-check-label-${index}" class="hse-check-label">${esc(item.label)}${item.critical === true ? ` <small class="note">(${esc(t('hseInspectionCriticalItem'))})</small>` : ''}</span>
-        <div class="hse-check-choices" role="group" aria-labelledby="hse-check-label-${index}">${(item.na_allowed === false ? ['ok', 'not_ok'] : ['ok', 'not_ok', 'na'])
-          .map(result => button(inspectionItemResultLabelKey(result), 'hse-inspection-result', `data-index="${index}" data-result="${result}" aria-pressed="false"`))
-          .join('')}</div>
-        <label class="field hse-check-note" hidden for="hse-check-note-${index}">${t('hseInspectionItemNote')}<textarea id="hse-check-note-${index}" data-inspection-note="${index}" maxlength="2000" disabled></textarea></label>
-      </div>`).join('')}</div>
-      ${field('hseInspectionNotes', 'notes', '', { type: 'textarea', full: true, max: 2000 })}
-      <p id="hse-inspection-missing" role="status" aria-live="polite"></p>
-      <div class="form-actions">${button('cancel', 'close-modal')}<button type="submit" class="primary" aria-describedby="hse-inspection-missing" disabled>${t('save')}</button></div></form>`);
+      <div class="hse-form-scroll">
+        <section data-inspection-step>
+          ${family.status === 'draft' || family.draft ? `<p class="note">${t('hseAssetChecklistReview')}</p>` : ''}
+          ${family.frequency_verified === false ? `<p class="note">${t('hseFrequencyUnverified')}</p>` : ''}
+          <div class="form-grid">
+            ${field('hseInspectionDate', 'performedOn', today(), { type: 'date', required: true })}
+            ${field('hseInspectionPerformer', 'performedBy', session.user.name, { required: true, max: 200 })}
+            <label class="field" for="field-performerRole"><span>${t('hseInspectionRole')} <small>(${t('optional')})</small></span><input id="field-performerRole" name="performerRole" maxlength="120" list="hse-inspection-roles"></label>
+            <datalist id="hse-inspection-roles"><option value="${esc(t('hseInspectionRoleManager'))}"></option><option value="${esc(t('hseInspectionRoleTechnician'))}"></option></datalist>
+            ${field('hseInspectionMode', 'mode', 'internal', { required: true, options: options(['internal', 'external'], inspectionModeLabelKey) })}
+            <p class="note full" id="hse-inspection-external" hidden>${t('hseInspectionExternalHint')}</p>
+            ${field('hseInspectionNotes', 'notes', '', { type: 'textarea', full: true, max: 2000 })}
+          </div>
+        </section>
+        ${family.items.map((item, index) => `<section class="hse-inspection-check" data-inspection-step data-inspection-row="${index}" hidden>
+          <h3 id="hse-check-label-${index}" tabindex="-1">${esc(item.label)}${item.critical === true ? ` <small class="note">(${esc(t('hseInspectionCriticalItem'))})</small>` : ''}</h3>
+          <div class="hse-check-choices" role="group" aria-labelledby="hse-check-label-${index}">${['ok', 'not_ok', 'na', 'not_verified']
+            .map(result => button(inspectionItemResultLabelKey(result), 'hse-inspection-result',
+              `data-index="${index}" data-result="${result}" aria-pressed="false"${result === 'na' && item.na_allowed === false ? ' disabled' : ''}`)).join('')}</div>
+          <p class="note" data-critical-unverified role="status" hidden>${esc(t('hseInspectionCriticalNotVerified').replace('{items}', () => item.label))}</p>
+          <label class="field hse-check-note" hidden for="hse-check-note-${index}">
+            <span>${t('hseInspectionItemNote')}</span><textarea id="hse-check-note-${index}" data-inspection-note="${index}" maxlength="2000"></textarea>
+          </label>
+          ${hsePhotoControl(index, { guidance: true })}
+        </section>`).join('')}
+        <section data-inspection-step hidden>
+          <h3 tabindex="-1">${t('hseInspectionReview')}</h3>
+          <p><strong>${t('hseInspectionComputedOutcome')}</strong> <output id="hse-inspection-computed" aria-live="polite">—</output></p>
+          ${field('hseInspectionDeclaredOutcome', 'outcome', '', { required: true, options: `<option value="">${t('coreChoose')}</option>` + options(['pass', 'pass_with_notes', 'fail'], inspectionOutcomeLabelKey) })}
+          <div id="hse-inspection-missing" role="status" aria-live="polite"></div>
+          <div class="form-error" role="alert" tabindex="-1" hidden></div>
+          ${button('hseInspectionReloadTemplate', 'hse-inspection-reload', 'data-inspection-reload hidden')}
+        </section>
+      </div>
+      <div class="hse-form-footer">
+        ${button('hseInspectionPrevious', 'hse-inspection-step', 'data-step="-1" hidden')}
+        ${button('hseInspectionNext', 'hse-inspection-step', 'data-step="1"', 'primary')}
+        <button type="submit" class="primary" aria-describedby="hse-inspection-missing" disabled>${t('save')}</button>
+      </div></form>`, { inspection: true });
     const form = $('#hse-inspection-form');
     form.inspectionAsset = asset;
     form.inspectionUser = user;
-    form.inspectionItems = family.items.map(({ code, label, critical, na_requires_reason }) => ({
-      code, label, critical, na_requires_reason, result: '', note: '',
-    }));
+    form.inspectionTemplate = { templateId: family.id, templateVersion: family.version };
+    form.inspectionKey = crypto.randomUUID();
+    form.inspectionStep = 0;
+    form.inspectionItems = family.items.map(item => ({ ...item, result: '', note: '' }));
+    bindHsePhotoControls(form);
     form.addEventListener('change', () => updateHseInspectionForm(form));
     form.addEventListener('input', event => {
       const index = event.target.dataset.inspectionNote;
-      if (index !== undefined) {
-        form.inspectionItems[Number(index)].note = event.target.value;
-        updateHseInspectionForm(form);
-      }
+      if (index === undefined) return;
+      form.inspectionItems[Number(index)].note = event.target.value;
+      updateHseInspectionForm(form);
     });
     updateHseInspectionForm(form);
   } catch (error) {
-    if (selected === siteId && session?.user.id === user && version === modalVersion) showModal(t('hseInspectionNew'), `<p role="alert">${esc(hseInspectionMessage(error))}</p>${button('retry', 'hse-inspection-new')}`);
+    if (selected === siteId && session?.user.id === user && version === modalVersion) showModal(t('hseInspectionNew'), `<p role="alert">${esc(hseInspectionMessage(error))}</p>${button('retry', reload ? 'hse-inspection-reload' : 'hse-inspection-new')}`);
   }
 }
 function updateHseInspectionForm(form) {
-  const { answered, total, missing } = inspectionProgress(form.inspectionItems);
-  const { outcome, reasons } = inspectionSuggestion(form.inspectionItems);
+  const items = form.inspectionItems;
+  const { answered, total, missing } = inspectionProgress(items);
+  const { outcome, reasons } = inspectionSuggestion(items);
   const declaration = form.elements.outcome.value;
   const statusMessages = [];
   if (missing.length) statusMessages.push(t('hseInspectionMissing').replace('{count}', missing.length));
-  for (const [code, key] of [['INSPECTION_NA_NOTE_REQUIRED', 'hseInspectionNaNoteItems'], ['INSPECTION_CRITICAL_NOT_OK', 'hseInspectionCriticalFailed']]) {
-    const labels = reasons.filter(reason => reason.code === code)
-      .map(reason => form.inspectionItems.find(item => item.code === reason.itemCode).label);
+  for (const [code, key] of [['INSPECTION_NA_NOTE_REQUIRED', 'hseInspectionNaNoteItems'], ['INSPECTION_CRITICAL_NOT_OK', 'hseInspectionCriticalFailed'],
+    ['INSPECTION_CRITICAL_NOT_VERIFIED', 'hseInspectionCriticalNotVerified']]) {
+    const labels = reasons.filter(reason => reason.code === code).map(reason => items.find(item => item.code === reason.itemCode).label);
     if (labels.length) statusMessages.push(t(key).replace('{items}', () => labels.join(', ')));
   }
+  const photosMissing = [...form.querySelectorAll('[data-inspection-row]')].filter((row, index) => inspectionPhotoRequired(items[index]) && !row.photo);
+  if (photosMissing.length) statusMessages.push(t('hseInspectionEvidencePending').replace('{count}', photosMissing.length));
   if (outcome && !declaration) statusMessages.push(t('hseInspectionDeclareOutcome'));
   if (outcome && declaration && declaration !== outcome) statusMessages.push(t('hseInspectionOutcomeMismatch'));
   const ready = outcome !== null && declaration === outcome;
-  form.querySelector('#hse-inspection-progress').textContent = t('hseInspectionProgress').replace('{answered}', answered).replace('{total}', total);
-  form.querySelector('#hse-inspection-missing').textContent = statusMessages.join(' ');
-  form.querySelector('#hse-inspection-computed').textContent = outcome ? t(inspectionOutcomeLabelKey(outcome)) : '—';
+  const reviewing = form.inspectionStep === total + 1;
+  const saving = Boolean(form.dataset.saving);
+  const progress = form.querySelector('#hse-inspection-progress');
+  const count = t('hseInspectionProgress').replace('{answered}', answered).replace('{total}', total);
+  if (progress.textContent !== count) progress.textContent = count;
+  const review = form.querySelector('#hse-inspection-missing');
+  const status = statusMessages.map(message => `<p>${esc(message)}</p>`).join('');
+  if (form.inspectionStatus !== status) {
+    review.innerHTML = status;
+    form.inspectionStatus = status;
+  }
+  const computed = form.querySelector('#hse-inspection-computed');
+  const outcomeLabel = outcome ? t(inspectionOutcomeLabelKey(outcome)) : '—';
+  if (computed.textContent !== outcomeLabel) computed.textContent = outcomeLabel;
   form.querySelector('#hse-inspection-external').hidden = form.elements.mode.value !== 'external';
-  form.querySelector('[type=submit]').disabled = Boolean(form.dataset.saving) || !ready;
+  const previous = form.querySelector('[data-step="-1"]'), next = form.querySelector('[data-step="1"]');
+  previous.hidden = form.inspectionStep === 0;
+  previous.disabled = saving || Boolean(form.inspectionRequest);
+  next.hidden = reviewing;
+  const submit = form.querySelector('[type=submit]');
+  submit.disabled = !reviewing || saving || !ready || Boolean(form.inspectionTemplateChanged);
+  submit.textContent = t(form.inspectionRequest && !saving ? 'retry' : 'save');
+  form.elements.outcome.disabled = saving || Boolean(form.inspectionRequest);
   return ready;
+}
+function stepHseInspection(form, direction) {
+  if (form.dataset.saving || form.inspectionRequest) return;
+  const step = form.inspectionStep + direction;
+  const panels = form.querySelectorAll('[data-inspection-step]');
+  if (step < 0 || step >= panels.length) return;
+  if (form.inspectionStep === 0) {
+    const { performedOn, performedBy } = form.elements;
+    if (validateDateInput(performedOn) === null) { performedOn.focus(); return; }
+    if (!performedBy.reportValidity()) return;
+  }
+  panels[form.inspectionStep].hidden = true;
+  panels[step].hidden = false;
+  form.inspectionStep = step;
+  updateHseInspectionForm(form);
+  (step === 0 ? form.elements.performedOn : panels[step].querySelector('h3')).focus();
+  form.querySelector('.hse-form-scroll').scrollTop = 0;
 }
 function setHseInspectionResult(target) {
   const form = target.closest('#hse-inspection-form');
-  if (!form || form.dataset.saving) return;
-  const index = Number(target.dataset.index), result = target.dataset.result;
-  if (!form.inspectionItems[index] || !['ok', 'not_ok', 'na'].includes(result)) return;
-  form.inspectionItems[index].result = result;
+  if (!form || form.dataset.saving || form.inspectionRequest || target.disabled) return;
+  const item = form.inspectionItems[Number(target.dataset.index)];
+  item.result = target.dataset.result;
   const row = target.closest('[data-inspection-row]');
-  row.querySelectorAll('[data-result]').forEach(control => control.setAttribute('aria-pressed', String(control.dataset.result === result)));
-  row.querySelector('.hse-check-note').hidden = result === 'ok';
-  row.querySelector('textarea').disabled = result === 'ok';
+  row.querySelectorAll('[data-result]').forEach(control => control.setAttribute('aria-pressed', String(control === target)));
+  row.querySelector('[data-critical-unverified]').hidden = !(item.critical === true && item.result === 'not_verified');
+  const note = row.querySelector('.hse-check-note');
+  const reasonRequired = item.result === 'na' && item.na_requires_reason !== false;
+  note.hidden = item.result !== 'na' && item.result !== 'not_ok';
+  note.querySelector('span').textContent = t(reasonRequired ? 'hseInspectionNaReason' : 'hseInspectionItemNote');
+  note.querySelector('textarea').required = reasonRequired;
+  const photoControl = row.querySelector('.hse-check-photo');
+  photoControl.hidden = !inspectionPhotoRequired(item);
+  if (photoControl.hidden && row.photo) setHsePhoto(row, null);
+  row.querySelector('[data-photo-error]').hidden = true;
   updateHseInspectionForm(form);
 }
+function refreshHseInspection(saved, selected) {
+  const cache = coreCache.get(selected);
+  for (const key of ['hseAssets', `hseInspectionHistory:${saved.assetId}`, `hseInspection:${saved.id}`]) cache?.delete(key);
+  if (selected !== siteId) return;
+  if (hseAssetDetail.id === saved.assetId) hseAssetDetail.expanded.add(saved.id);
+  render();
+}
 async function submitHseInspection(form) {
-  if (form.dataset.saving) return;
+  if (form.dataset.saving || form.inspectionTemplateChanged) return;
+  if (form.inspectionStep !== form.inspectionItems.length + 1) return stepHseInspection(form, 1);
   const selected = form.dataset.site, user = form.inspectionUser, version = modalVersion;
-  const errorBox = form.querySelector('.form-error');
+  if (offline || !navigator.onLine) {
+    formError(form, new Error('hseInspectionOffline'), hseInspectionMessage);
+    return;
+  }
+  if (selected !== siteId || user !== session?.user.id || !permissions().hseWrite) {
+    formError(form, new Error('forbidden'), hseInspectionMessage);
+    return;
+  }
   try {
-    if (offline || !navigator.onLine) throw new Error('coreOnlineOnly');
-    if (selected !== siteId || user !== session?.user.id || !permissions().hseWrite) throw new Error('forbidden');
     if (!updateHseInspectionForm(form)) return;
-    const fields = typeof dateFormData === 'function' ? dateFormData(form) : Object.fromEntries(new FormData(form));
-    if (!fields) return;
-    form.dataset.saving = 'true'; errorBox.hidden = true;
+    if (!form.inspectionRequest) {
+      const fields = dateFormData(form);
+      if (!fields) return;
+      // An unconfirmed create must replay exactly the same body with its original key.
+      form.inspectionRequest = { ...inspectionPayload({ asset: form.inspectionAsset, siteId: selected, fields, items: form.inspectionItems }),
+        ...form.inspectionTemplate };
+    }
+    form.dataset.saving = 'true';
+    form.querySelector('.form-error').hidden = true;
     updateHseInspectionForm(form);
-    const saved = await api.createInspection(inspectionPayload({ asset: form.inspectionAsset, siteId: selected, fields, items: form.inspectionItems }));
-    if (session?.user.id !== user) return;
-    const cache = coreCache.get(selected);
-    for (const key of ['hseAssets', `hseInspectionHistory:${form.inspectionAsset.id}`]) cache?.delete(key);
-    if (selected !== siteId) return;
-    if (version === modalVersion) closeModal();
-    render();
-    const message = t('hseInspectionSaved').replace('{date}', saved.nextDueOn ? dateLabel(saved.nextDueOn) : t('noDue'));
-    toast(saved.nextDueOn && saved.frequencyVerified === false ? `${message} ${t('hseFrequencyUnverified')}` : message);
+    const saved = await api.createInspection(form.inspectionRequest, { idempotencyKey: form.inspectionKey });
+    if (user !== session?.user.id) return;
+    refreshHseInspection(saved, selected);
+    if (selected !== siteId || version !== modalVersion) return;
+    const files = new Map([...form.querySelectorAll('[data-inspection-row]')].flatMap((row, index) => {
+      const item = form.inspectionItems[index];
+      return row.photo && inspectionPhotoRequired(item) ? [[item.code, row.photo.file]] : [];
+    }));
+    if (saved.items.some(item => inspectionPhotoRequired(item) && files.has(item.itemCode))) {
+      const evidenceForm = showHseEvidenceForm(saved, files);
+      await submitHseEvidence(evidenceForm);
+    } else {
+      closeModal();
+      const message = t('hseInspectionSaved').replace('{date}', saved.nextDueOn ? dateLabel(saved.nextDueOn) : t('noDue'));
+      toast(saved.nextDueOn && saved.frequencyVerified === false ? `${message} ${t('hseFrequencyUnverified')}` : message);
+    }
   } catch (error) {
     if (version === modalVersion && form.isConnected) {
-      errorBox.textContent = hseInspectionMessage(error); errorBox.hidden = false; errorBox.focus();
+      const uncertain = error.code === 'NETWORK_ERROR' || (error.code === 'INVALID_RESPONSE' && error.status < 300)
+        || error.status === 408 || error.status >= 500;
+      if (!uncertain) delete form.inspectionRequest;
+      form.inspectionTemplateChanged = ['TEMPLATE_VERSION_UNAVAILABLE', 'TEMPLATE_CODE_MISMATCH'].includes(error.code);
+      form.querySelector('[data-inspection-reload]').hidden = !form.inspectionTemplateChanged;
+      formError(form, error, failure => uncertain ? t('hseInspectionRetryCreate') : hseInspectionMessage(failure));
     }
   } finally {
     delete form.dataset.saving;
-    if (form.isConnected) updateHseInspectionForm(form);
+    if (version === modalVersion && form.isConnected) updateHseInspectionForm(form);
+  }
+}
+function resumeHseEvidence(id) {
+  if (!permissions().hseWrite) return toast(t('forbidden'));
+  if (offline || !navigator.onLine) return toast(t('hseInspectionOffline'));
+  const saved = coreCache.get(siteId)?.get(`hseInspection:${id}`)?.data;
+  if (saved?.items.some(inspectionPhotoRequired)) showHseEvidenceForm(saved);
+}
+function showHseEvidenceForm(saved, files = new Map()) {
+  const items = saved.items.filter(inspectionPhotoRequired);
+  showModal(t('hseInspectionResumeEvidence'), `<form id="hse-inspection-evidence-form" class="hse-stepper" data-site="${esc(siteId)}" novalidate>
+    <p class="hse-evidence-heading" role="status">${t('hseInspectionSavedEvidence')}</p>
+    <div class="hse-form-scroll">
+      <div class="form-error" role="alert" tabindex="-1" hidden></div>
+      <p class="note">${t('hseAttachmentRule')} ${t('hseAttachmentAlternative')}</p>
+      ${items.map((item, index) => `<section class="hse-inspection-check" data-inspection-row="${index}">
+        <h3>${esc(item.label)}</h3><div data-evidence-status></div>${hsePhotoControl(index)}
+      </section>`).join('')}
+    </div>
+    <div class="hse-form-footer">${button('hseInspectionViewSaved', 'close-modal')}<button type="submit" class="primary">${t('save')}</button></div>
+  </form>`, { inspection: true });
+  const form = $('#hse-inspection-evidence-form');
+  form.savedInspection = saved;
+  form.inspectionUser = session.user.id;
+  form.evidenceRows = [...form.querySelectorAll('[data-inspection-row]')];
+  form.evidenceRows.forEach((row, index) => {
+    row.evidenceCode = items[index].itemCode;
+    const file = files.get(row.evidenceCode);
+    if (file) setHsePhoto(row, file);
+  });
+  bindHsePhotoControls(form);
+  updateHseEvidenceForm(form);
+  return form;
+}
+function updateHseEvidenceForm(form) {
+  const saving = Boolean(form.dataset.saving);
+  let pending = false;
+  for (const row of form.evidenceRows) {
+    const item = form.savedInspection.items.find(item => item.itemCode === row.evidenceCode);
+    row.querySelector('[data-evidence-status]').innerHTML = hseInspectionEvidenceStatus(item);
+    row.querySelector('.hse-check-photo').hidden = !item.evidenceMissing;
+    pending ||= item.evidenceMissing && Boolean(row.photo);
+    row.querySelector('[data-inspection-photo]').disabled = saving || Boolean(row.photo?.attachment);
+    row.querySelector('[data-command="hse-inspection-remove-photo"]').disabled = saving || Boolean(row.photo?.attachment);
+  }
+  const submit = form.querySelector('[type=submit]');
+  submit.disabled = saving || !pending;
+  submit.textContent = t(form.evidenceAttempted ? 'hseInspectionRetryEvidence' : 'save');
+  form.querySelector('[data-command="close-modal"]').disabled = saving;
+}
+async function submitHseEvidence(form) {
+  if (form.dataset.saving) return;
+  const { site: selected } = form.dataset, user = form.inspectionUser, version = modalVersion;
+  const current = () => user === session?.user.id && selected === siteId && version === modalVersion;
+  const errorBox = form.querySelector('.form-error');
+  const id = form.savedInspection.id;
+  if (!current()) return;
+  if (!permissions().hseWrite) { formError(form, new Error('forbidden'), hseInspectionMessage); return; }
+  if (offline || !navigator.onLine) { formError(form, new Error('hseInspectionOffline'), hseInspectionMessage); return; }
+  form.dataset.saving = 'true';
+  errorBox.hidden = true;
+  updateHseEvidenceForm(form);
+  const links = [], errors = new Set();
+  try {
+    for (const row of form.evidenceRows) {
+      if (!current()) return;
+      const photo = row.photo;
+      if (!photo || !form.savedInspection.items.some(item => item.itemCode === row.evidenceCode && item.evidenceMissing)) continue;
+      const status = row.querySelector('[data-photo-upload]');
+      status.hidden = false;
+      try {
+        if (!photo.attachment) {
+          status.textContent = t('hseInspectionUploading');
+          const { file } = photo;
+          photo.attachment = await api.createAttachment({ site_id: selected, entity_type: 'hse_inspection', entity_id: id, filename: file.name, blob: file });
+          if (!current()) return;
+          if (!state.attachments.some(entry => entry.id === photo.attachment.id)) state.attachments.push(photo.attachment);
+        }
+        const hash = photo.attachment.content_sha256;
+        status.textContent = hash ? `${t('hseInspectionChecksum')} ${hash}` : t('hseInspectionChecksumMissing');
+        links.push({ code: row.evidenceCode, attachmentId: photo.attachment.id });
+      } catch (error) {
+        const message = `${t('hseInspectionUploadFailed')} ${hseInspectionMessage(error)}`;
+        status.textContent = message;
+        errors.add(message);
+      }
+    }
+    if (links.length && current()) {
+      try {
+        form.savedInspection = await api.linkInspectionEvidence(id, { items: links });
+      } catch (error) {
+        errors.add(`${t('hseInspectionLinkFailed')} ${hseInspectionMessage(error)}`);
+      }
+    }
+    if (!current()) return;
+    refreshHseInspection(form.savedInspection, selected);
+    if (errors.size) {
+      formError(form, new Error([...errors].join(' ')), hseInspectionMessage);
+    } else {
+      closeModal();
+      toast(t('hseInspectionSavedEvidence'));
+    }
+  } finally {
+    delete form.dataset.saving;
+    form.evidenceAttempted = true;
+    if (current()) updateHseEvidenceForm(form);
   }
 }
 async function showHseAssetForm(id = '') {
@@ -4215,20 +4491,57 @@ function selectSite(id) {
   filters = { search: '', status: '', person: '', priority: '', kind: '' }; render();
   if (!offline) void loadData();
 }
-function showModal(title, content, { notebook = false } = {}) {
-  $('#modal').classList.remove('core-modal');
-  $('#modal').classList.toggle('notebook-detail', notebook);
-  delete $('#modal').evidenceDownload;
+function showModal(title, content, { notebook = false, inspection = false } = {}) {
+  const modal = $('#modal');
+  modal.inspectionCleanup?.();
+  modal.classList.remove('core-modal');
+  modal.classList.toggle('notebook-detail', notebook);
+  modal.classList.toggle('hse-inspection-modal', inspection);
+  delete modal.evidenceDownload;
   modalVersion++;
   $('#modal-content').innerHTML = `<div class="modal-header"><h2 id="modal-title">${esc(title)}</h2><button class="close" type="button" data-command="close-modal" aria-label="${t('close')}">×</button></div><div class="modal-body">${content}</div>`;
-  $('#modal').initialFormState = modalFormState();
-  if (!$('#modal').open) $('#modal').showModal();
-  $('#modal').scrollTop = 0;
-  const first = $('#modal-content input:not([type=hidden]):not(:disabled), #modal-content textarea:not(:disabled), #modal-content select:not(:disabled)');
-  const safe = $('#modal-content button.danger') && $('#modal-content .form-actions [data-command="close-modal"]');
-  (safe || first || $('#modal')).focus();
+  modal.initialFormState = modalFormState();
+  if (!modal.open) modal.showModal();
+  modal.scrollTop = 0;
+  if (inspection) {
+    const viewport = window.visualViewport;
+    const fit = () => {
+      modal.style.setProperty('--inspection-viewport-height', `${viewport.height}px`);
+      modal.style.setProperty('--inspection-viewport-top', `${viewport.offsetTop}px`);
+    };
+    if (viewport) {
+      viewport.addEventListener('resize', fit);
+      viewport.addEventListener('scroll', fit);
+      fit();
+    }
+    modal.inspectionCleanup = () => {
+      viewport?.removeEventListener('resize', fit);
+      viewport?.removeEventListener('scroll', fit);
+      for (const image of modal.querySelectorAll('.hse-photo-preview img[src]')) URL.revokeObjectURL(image.src);
+      modal.style.removeProperty('--inspection-viewport-height');
+      modal.style.removeProperty('--inspection-viewport-top');
+      delete modal.inspectionCleanup;
+    };
+    const title = $('#modal-title');
+    title.tabIndex = -1;
+    title.focus();
+  } else {
+    const first = $('#modal-content input:not([type=hidden]):not(:disabled), #modal-content textarea:not(:disabled), #modal-content select:not(:disabled)');
+    const safe = $('#modal-content button.danger') && $('#modal-content .form-actions [data-command="close-modal"]');
+    (safe || first || modal).focus();
+  }
 }
-function closeModal() { modalVersion++; delete $('#modal').evidenceDownload; $('#modal').close(); }
+function closeModal({ userInitiated = false } = {}) {
+  const modal = $('#modal');
+  if (userInitiated && modal.inspectionCleanup && modal.querySelector('.hse-stepper[data-saving]')) return;
+  modalVersion++;
+  delete modal.evidenceDownload;
+  if (modal.inspectionCleanup) {
+    modal.inspectionCleanup();
+    $('#modal-content').replaceChildren();
+  }
+  modal.close();
+}
 function modalFormState() {
   // Read live controls as some values (file drops, step buttons) change without input events.
   return JSON.stringify(Array.from($('#modal').querySelectorAll('form input, form textarea, form select, form button[aria-pressed]'), control => {
@@ -4993,7 +5306,11 @@ document.addEventListener('click', event => {
     'hse-asset-back': backToHseInspections,
     'hse-inspection-toggle': () => toggleHseInspection(id),
     'hse-inspection-new': showHseInspectionForm,
+    'hse-inspection-reload': () => showHseInspectionForm({ reload: true }),
+    'hse-inspection-step': () => stepHseInspection(target.closest('form'), Number(target.dataset.step)),
     'hse-inspection-result': () => setHseInspectionResult(target),
+    'hse-inspection-remove-photo': () => removeHsePhoto(target),
+    'hse-inspection-resume-evidence': () => resumeHseEvidence(id),
     'core-detail': () => target.dataset.module === 'hseAssets' ? openHseAssetDetail(id) : showCoreDetail(target.dataset.module, id),
     'booking-delete': () => showBookingDelete(id),
     'booking-step': () => { const input = $('#booking-form [name=hours]'); if (input) input.value = Math.max(0, (Number(input.value) || 0) + Number(target.dataset.step)); },
@@ -5057,7 +5374,7 @@ document.addEventListener('click', event => {
     'view-delete': () => showSavedViewForm('delete'), 'view-update': updateSelectedView,
     'views-retry': () => { savedViewsCache = null; selectedViewId = ''; renderTasks(); },
     'report-csv-progress': () => exportReportCsv('progress'), 'report-csv-deviations': () => exportReportCsv('deviations'),
-    'close-modal': closeModal, 'task-view': () => { taskView = target.dataset.value; renderTasks(); },
+    'close-modal': () => closeModal({ userInitiated: true }), 'task-view': () => { taskView = target.dataset.value; renderTasks(); },
     'clear-filters': () => { filters = { search: '', status: '', person: '', priority: '', kind: '' }; renderTasks(); },
     csv: exportCsv, print: () => window.print(),
     'open-report': () => { reportPrintIntent = { site: siteId, user: session?.user.id }; go('report'); },
@@ -5124,6 +5441,7 @@ document.addEventListener('submit', async event => {
   if (form.id.startsWith('task-assignment-')) { event.preventDefault(); await submitTaskAssignment(form); return; }
   if (form.id.startsWith('deviation-registry-')) { event.preventDefault(); await submitDeviationRegistry(form); return; }
   if (form.id === 'hse-inspection-form') { event.preventDefault(); await submitHseInspection(form); return; }
+  if (form.id === 'hse-inspection-evidence-form') { event.preventDefault(); await submitHseEvidence(form); return; }
   if (form.id === 'dashboard-layout-form') { event.preventDefault(); await submitDashboardLayout(form); return; }
   if (form.id === 'ai-form') {
     event.preventDefault();
@@ -5382,7 +5700,13 @@ document.addEventListener('submit', async event => {
   }
 });
 $('#modal').addEventListener('cancel', event => {
-  if (modalFormState() !== $('#modal').initialFormState) { event.preventDefault(); return; }
+  const modal = $('#modal');
+  if (modalFormState() !== modal.initialFormState) { event.preventDefault(); return; }
+  if (modal.inspectionCleanup) {
+    event.preventDefault();
+    closeModal({ userInitiated: true });
+    return;
+  }
   modalVersion++;
 });
 document.addEventListener('change', async event => {

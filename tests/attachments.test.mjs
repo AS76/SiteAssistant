@@ -470,6 +470,18 @@ async function inspectionFixture(t) {
     upload: (extra = {}, user = f.users.editor) => createAttachment(f.db, { ...input, ...extra }, user, f.storage) };
 }
 
+test('inspection attachment retries by the same uploader reuse the stored attachment', async t => {
+  const { db, inspection, storage, upload } = await inspectionFixture(t);
+  const first = await upload();
+  const storageCalls = storage.calls.length;
+  const retry = await upload();
+
+  t.assert.strictEqual(retry.id, first.id);
+  const rows = await db.all("SELECT id FROM attachments WHERE entity_type = 'hse_inspection' AND entity_id = ?", inspection.id);
+  t.assert.strictEqual(rows.length, 1);
+  t.assert.strictEqual(storage.calls.length, storageCalls);
+});
+
 test('inspection attachments accept writer uploads and authorized HSE reads with minimal read audit rows', async t => {
   const { db, site, inspection, input, users, cookies, storage } = await inspectionFixture(t);
   const server = createServer(db, { storage });

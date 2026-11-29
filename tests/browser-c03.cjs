@@ -3,7 +3,8 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { once } = require('node:events');
-const { randomUUID } = require('node:crypto');
+const { createHash, randomUUID } = require('node:crypto');
+const { tmpdir } = require('node:os');
 
 const ORIGIN = 'https://siteassistant.asassi.cloud';
 const API_ORIGIN = 'https://api.siteassistant.asassi.cloud';
@@ -67,6 +68,7 @@ async function setup() {
   const { provisionDemoFixture, withDemoEnvironment } = await import('./helpers/demo-seed.mjs');
   const { apply } = await import('../server/seed-demo.mjs');
   const { saveModuleAccess } = await import('../server/module-access.mjs');
+  const { MemoryObjectStorage } = await import('./helpers/object-storage.mjs');
   const db = await openDb(':memory:', { driver: 'sqlite' });
   let server, browser;
   try {
@@ -90,7 +92,7 @@ async function setup() {
     assert.equal(task.wbs_id, progress.wbs_id);
     server = createServer(db, { authBypassUser: '', production: false, staticDir: null,
       mailer: async () => { throw new Error('Unexpected mail in synthetic browser test'); },
-      storage: {} });
+      storage: new MemoryObjectStorage() });
     server.listen(0, '127.0.0.1');
     await once(server, 'listening');
     browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined,
@@ -105,11 +107,12 @@ async function setup() {
   }
 }
 
-async function session(env, viewport) {
+async function session(env, viewport, { mobile = false, loseInspectionResponse = false } = {}) {
   // A loaded page can queue diary writes in IndexedDB without a service worker.
   // Blocking workers keeps every request inside this local-only routing boundary;
   // the offline case tests the visible sync path, not shell caching or reload offline.
-  const context = await env.browser.newContext({ viewport, serviceWorkers: 'block', locale: 'it-IT', timezoneId: 'UTC' });
+  const context = await env.browser.newContext({ viewport, isMobile: mobile, hasTouch: mobile,
+    serviceWorkers: 'block', locale: 'it-IT', timezoneId: 'UTC' });
   const initial = await context.storageState({ indexedDB: true });
   assert.deepEqual(initial, { cookies: [], origins: [] });
   await context.addInitScript(() => {
@@ -133,7 +136,14 @@ async function session(env, viewport) {
       const response = await route.fetch({ url: `${env.apiUrl}${url.pathname}${url.search}`,
         headers: { ...request.headers(), origin: ORIGIN }, maxRedirects: 0 });
       assert.ok(response.status() < 300 || response.status() >= 400, 'Unexpected API redirect');
-      if (request.method() === 'GET' && response.ok()) {
+      if (loseInspectionResponse && url.pathname === '/api/hse/inspections' && request.method() === 'POST') {
+        assert.equal(response.status(), 201);
+        loseInspectionResponse = false;
+        return route.abort('failed');
+      }
+      const mediaType = response.headers()['content-type']?.split(';', 1)[0].trim().toLowerCase();
+      if (request.method() === 'GET' && response.ok() &&
+          (mediaType === 'application/json' || mediaType?.endsWith('+json'))) {
         reads.push({ pathname: url.pathname, query: url.searchParams.toString(),
           hash: new URL(page.url()).hash, body: await response.json() });
       }
@@ -321,7 +331,236 @@ async function online(env) {
       s.check();
     } finally { await s.context.close(); }
   }
+  await onlineInspections(env);
   console.log('PASS online: C03 cold Today → deviation/task → WBS → progress → bookings → night diary; reload, site isolation, 1440×900/390×844; named bookings visible to owner/editor/verifier; viewer sees summary and gets 403 MODULE_FORBIDDEN from bookings API');
+}
+
+async function onlineInspections(env) {
+  const { createTemplate } = await import('../server/hse-templates.mjs');
+  const asset = await env.db.get('SELECT * FROM hse_assets WHERE site_id = ? AND code = ?', env.site.id, 'GRU-T04');
+  const owner = await env.db.get('SELECT id FROM users WHERE email = ?', 'owner@example.invalid');
+  assert.ok(asset && owner, 'Synthetic HSE fixture must be seeded');
+  // Supply a versioned checklist in this test's in-memory database.
+  const template = await createTemplate(env.db, {
+    siteId: env.site.id, code: asset.template_code, kind: 'tool', category: 'lifting', intervalMonths: 6,
+    title: 'Synthetic C03 inspection', reference: 'Synthetic reference', source: 'Synthetic fixture',
+    items: [
+      { code: 'critical_check', label: 'Synthetic critical check', critical: true, evidenceRequiredOn: 'not_ok, not_verified' },
+      { code: 'failed_check', label: 'Synthetic non-compliant check', critical: false },
+      { code: 'na_check', label: 'Synthetic applicability check', naRequiresReason: true, critical: false },
+      { code: 'passed_check', label: 'Synthetic compliant check', critical: false },
+    ],
+  }, owner);
+  const png = { name: 'synthetic-condition.png', mimeType: 'image/png',
+    buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAABgAAAAQCAIAAACDRijCAAAAVElEQVR4nJ3MSQ0AIBADQPQghQSHOMIDWviSZY+2ybyn9TleZy9NM5F8OZF2+ZFwhRF7ZRF1FRF+1RF4QRFyoVF5EVF+cVFy0VF0KZF7idF/6ZG5LpNuOH/8kacTAAAAAElFTkSuQmCC', 'base64') };
+  const expectedHash = createHash('sha256').update(png.buffer).digest('hex');
+
+  for (const { width, height, role, denyEvidence = false, loseCreate = false } of [
+    { width: 360, height: 640, role: 'editor' },
+    { width: 390, height: 844, role: 'owner', denyEvidence: true },
+    { width: 1440, height: 900, role: 'owner', loseCreate: true },
+  ]) {
+    const mobile = width < 520;
+    const s = await session(env, { width, height }, { mobile, loseInspectionResponse: loseCreate });
+    const { page } = s;
+    const marker = `Synthetic C03 inspector ${width}`;
+    const savedRows = () => env.db.all('SELECT * FROM hse_inspections WHERE asset_id = ? AND performed_by = ?', asset.id, marker);
+    const created = [], uploads = [], links = [];
+    page.on('request', request => {
+      const pathname = new URL(request.url()).pathname;
+      if (pathname === '/api/hse/inspections' && request.method() === 'POST') created.push(request);
+      if (pathname === '/api/attachments' && request.method() === 'POST') uploads.push(request);
+      if (pathname.endsWith('/evidence') && request.method() === 'PATCH') links.push(request);
+    });
+    if (denyEvidence) {
+      for (const [match, method, message] of [
+        ['**/api/attachments', 'POST', 'Synthetic upload denied'],
+        ['**/api/hse/inspections/*/evidence', 'PATCH', 'Synthetic link denied'],
+      ]) {
+        let denyNext = true;
+        await page.route(match, route => {
+          if (!denyNext || route.request().method() !== method) return route.fallback();
+          denyNext = false;
+          return route.fulfill({ status: 403, json: { code: 'FORBIDDEN', error: message },
+            headers: { 'access-control-allow-origin': ORIGIN, 'access-control-allow-credentials': 'true' } });
+        });
+      }
+    }
+    try {
+      await signIn(page, role, env.site);
+      await go(page, 'hse');
+      await page.locator('[data-command=hse-view][data-value=register]').click();
+      assert.equal(await page.locator('[data-command=hse-view][data-value=register]').getAttribute('aria-pressed'), 'true');
+      await page.locator('[data-command=hse-view][data-value=inspections]').click();
+      await page.locator(`[data-module=hseAssets][data-id="${asset.id}"]`).click();
+      await page.locator('[data-command=hse-inspection-new]').click();
+      const form = page.locator('#hse-inspection-form');
+      const rows = form.locator('[data-inspection-row]:visible');
+      const next = form.locator('[data-step="1"]'), previous = form.locator('[data-step="-1"]');
+      const submit = form.locator('[type=submit]');
+      const progress = form.locator('#hse-inspection-progress');
+      const fit = async () => {
+        await noOverflow(page);
+        assert.ok(await page.locator('#modal').evaluate(dialog => {
+          const scroller = dialog.querySelector('.hse-form-scroll');
+          return dialog.scrollWidth <= dialog.clientWidth + 1 && scroller.scrollWidth <= scroller.clientWidth + 1;
+        }), `Inspection overflow at ${width}px`);
+        await page.waitForFunction(() => {
+          const save = document.querySelector('#hse-inspection-form [type=submit]').getBoundingClientRect();
+          const { height, offsetTop } = visualViewport;
+          return save.height >= 44 && save.top >= offsetTop && save.bottom <= offsetTop + height + 1;
+        });
+      };
+      const touchSize = async controls => {
+        const sizes = await controls.evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().toJSON()));
+        assert.ok(sizes.length && sizes.every(box => box.width >= 44 && box.height >= 44));
+      };
+      await form.locator('[name=performedBy]').fill(marker);
+      await hasText(progress, '0 di 4');
+      await absent(rows);
+      assert.ok(await submit.isDisabled());
+      for (const [index, result] of ['not_verified', 'not_ok', 'na', 'ok'].entries()) {
+        await next.click();
+        await rows.waitFor({ state: 'visible' });
+        assert.equal(await rows.count(), 1);
+        assert.equal(await rows.getAttribute('data-inspection-row'), String(index));
+        assert.ok(await rows.locator('h3').evaluate(heading => document.activeElement === heading));
+        await hasText(progress, `${index} di 4`);
+        const choices = rows.locator('[data-result]');
+        assert.deepEqual(await choices.allTextContents(), ['Conforme', 'Non conforme', 'N.A.', 'Non verificato']);
+        await touchSize(choices);
+        await touchSize(form.locator('.hse-form-footer button:visible'));
+        await fit();
+        if (index === 0) {
+          // Starting from the focused heading, the first Tab goes to the first answer.
+          await page.keyboard.press('Tab');
+          assert.equal(await page.locator(':focus').getAttribute('data-result'), 'ok');
+        }
+        const choice = rows.locator(`[data-result=${result}]`);
+        await choice.click();
+        assert.equal(await choice.getAttribute('aria-pressed'), 'true');
+        assert.equal(await rows.locator('[data-result]:visible').count(), 4);
+        assert.equal(await rows.locator('[data-result][aria-pressed=true]').count(), 1);
+        await hasText(progress, `${index + 1} di 4`);
+        const input = rows.locator('[data-inspection-photo]');
+        if (index === 0) {
+          await hasText(rows.locator('h3'), 'Critico');
+          await hasText(rows.locator('[data-critical-unverified]'), 'Controlli critici non verificati');
+          assert.ok(!(await rows.locator('[data-inspection-note]').isVisible()));
+          await hasText(rows.locator('.hse-check-photo'), 'Evidenza fotografica richiesta');
+          assert.equal(await input.getAttribute('accept'), 'image/*');
+          assert.equal(await input.getAttribute('capture'), 'environment');
+          await input.setInputFiles({ name: 'synthetic.txt', mimeType: 'text/plain', buffer: Buffer.from('Synthetic text') });
+          await hasText(rows.locator('[data-photo-error]'), 'Scegli un’immagine');
+          await input.setInputFiles(png);
+          await hasText(rows.locator('.hse-photo-preview'), png.name);
+          await hasText(rows.locator('[data-photo-picker-label]'), 'Sostituisci foto');
+          await rows.locator('.hse-photo-preview [data-command=hse-inspection-remove-photo]').click();
+          assert.ok(!(await rows.locator('.hse-photo-preview').isVisible()));
+          await input.setInputFiles(png);
+          await previous.click();
+          await absent(rows);
+          await next.click();
+          assert.equal(await rows.locator('[data-result=not_verified]').getAttribute('aria-pressed'), 'true');
+          await hasText(rows.locator('.hse-photo-preview'), png.name);
+          await rows.locator('.hse-photo-preview img').evaluate(image => image.decode());
+          if (mobile) await page.screenshot({ path: path.join(tmpdir(), `siteassistant-c03b-inspection-${width}.png`) });
+        } else {
+          assert.ok(!(await input.isVisible()));
+        }
+      }
+      await next.click();
+      const review = form.locator('#hse-inspection-missing');
+      const declared = form.locator('[name=outcome]');
+      await declared.selectOption('fail');
+      await hasText(review, 'Aggiungi una nota');
+      assert.ok(await submit.isDisabled());
+      assert.equal(await form.locator('#hse-inspection-computed').textContent(), '—');
+      await previous.click();
+      await previous.click();
+      const reason = rows.locator('[data-inspection-note]');
+      assert.equal(await reason.getAttribute('required'), '');
+      await reason.fill('Synthetic reason for N/A');
+      if (mobile) {
+        await page.setViewportSize({ width, height: height - 240 });
+        await fit();
+        await page.setViewportSize({ width, height });
+      }
+      await next.click();
+      await next.click();
+      await hasText(form.locator('#hse-inspection-computed'), 'Non conforme');
+      await hasText(review, 'Controlli critici non verificati');
+      await declared.selectOption('pass');
+      await hasText(review, 'L’esito dichiarato deve corrispondere');
+      assert.ok(await submit.isDisabled());
+      assert.equal(created.length, 0);
+      await declared.selectOption('fail');
+      assert.ok(await submit.isEnabled());
+      await fit();
+      if (!mobile) await page.screenshot({ path: path.join(tmpdir(), `siteassistant-c03b-inspection-${width}.png`) });
+
+      await submit.click();
+      if (loseCreate) {
+        await hasText(form.locator('.form-error'), 'Il salvataggio non è stato confermato');
+        assert.equal((await savedRows()).length, 1);
+        await submit.click();
+      }
+      if (denyEvidence) {
+        const evidence = page.locator('#hse-inspection-evidence-form');
+        await hasText(evidence.locator('.form-error'), 'Synthetic upload denied');
+        await hasText(evidence.locator('[data-evidence-missing=true]'), 'Evidenza mancante');
+        assert.equal((await savedRows()).length, 1);
+        assert.equal(created.length, 1);
+        await evidence.getByRole('button', { name: 'Riprova le evidenze mancanti' }).click();
+        await hasText(evidence.locator('.form-error'), 'Synthetic link denied');
+        await hasText(evidence.locator('[data-photo-upload]'), expectedHash);
+        assert.equal(uploads.length, 2);
+        await evidence.getByRole('button', { name: 'Riprova le evidenze mancanti' }).click();
+      }
+      await page.locator('#modal').waitFor({ state: 'hidden' });
+      const [saved, ...duplicates] = await savedRows();
+      assert.ok(saved);
+      assert.equal(duplicates.length, 0);
+      assert.equal(saved.template_id, template.id);
+      assert.equal(saved.template_version, template.version);
+      assert.equal(saved.computed_outcome, 'fail');
+      assert.equal(created.length, loseCreate ? 2 : 1);
+      const key = created[0].headers()['idempotency-key'];
+      assert.match(key, /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/);
+      for (const request of created) {
+        const body = request.postDataJSON();
+        assert.equal(request.headers()['idempotency-key'], key);
+        assert.equal(body.templateId, template.id);
+        assert.equal(body.templateVersion, template.version);
+        assert.deepEqual(body.items.map(item => item.result), ['not_verified', 'not_ok', 'na', 'ok']);
+        assert.deepEqual(body, created[0].postDataJSON());
+      }
+      assert.equal(uploads.length, denyEvidence ? 2 : 1);
+      for (const request of uploads) {
+        const input = request.postDataJSON();
+        assert.equal(input.entity_type, 'hse_inspection');
+        assert.equal(input.entity_id, saved.id);
+        assert.equal(input.filename, png.name);
+      }
+      const detail = page.locator(`#hse-inspection-${saved.id}`);
+      await hasText(detail.locator('[data-evidence-missing=false]'), expectedHash);
+      const wire = [...s.reads].reverse().find(read => read.pathname === `/api/hse/inspections/${saved.id}` &&
+        read.body.items.some(item => item.evidence_attachment_id))?.body;
+      assert.ok(wire, 'Expected refreshed inspection detail with linked evidence');
+      const proof = wire.items.find(item => item.item_code === 'critical_check');
+      assert.equal(proof.evidence_missing, false);
+      assert.equal(links.length, denyEvidence ? 2 : 1);
+      for (const request of links) assert.deepEqual(request.postDataJSON(), {
+        items: [{ code: 'critical_check', attachmentId: proof.evidence_attachment_id }],
+      });
+      const files = await env.db.all('SELECT id, content_sha256 FROM attachments WHERE entity_type = ? AND entity_id = ?', 'hse_inspection', saved.id);
+      assert.deepEqual(files.map(({ id, content_sha256 }) => ({ id, content_sha256 })), [{ id: proof.evidence_attachment_id, content_sha256: expectedHash }]);
+      assert.ok(!(await detail.textContent()).includes('attachments/'));
+      await noOverflow(page);
+      s.check();
+    } finally { await s.context.close(); }
+  }
+  console.log('PASS C03b online: four outcomes, template pin, create replay, upload and link recovery at 360×640, 390×844 and 1440×900');
 }
 
 async function pending(page) {
