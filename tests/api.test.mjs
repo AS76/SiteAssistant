@@ -145,6 +145,25 @@ test('password client retains the session on wrong current password but clears e
   t.assert.deepStrictEqual(calls.slice(2).map(call => new URL(call.url).pathname), ['/api/auth/request', '/api/auth/forgot']);
 });
 
+test('re-authentication client keeps the session on a wrong password but clears a real expiry', async t => {
+  let code = 'REAUTHENTICATION_FAILED', cleared = 0;
+  const calls = [];
+  const api = createApi({ baseUrl: 'https://app.example.invalid', onUnauthorized: () => cleared++, fetchImpl: async (url, options) => {
+    calls.push({ url, options });
+    return Response.json({ code, error: 'Password confirmation failed.' }, { status: 401 });
+  } });
+  await t.assert.rejects(() => api.reauthenticate({ password: 'Wrong-password!' }),
+    error => error.status === 401 && error.code === 'REAUTHENTICATION_FAILED');
+  t.assert.strictEqual(cleared, 0);
+  t.assert.match(calls[0].url, /\/api\/auth\/reauthenticate$/);
+  t.assert.strictEqual(calls[0].options.credentials, 'include');
+  // Any other 401 from the same route is an expired session and must still clear it.
+  code = 'AUTH_REQUIRED';
+  await t.assert.rejects(() => api.reauthenticate({ password: 'Synthetic-test-password!' }),
+    error => error.status === 401 && error.code === 'AUTH_REQUIRED');
+  t.assert.strictEqual(cleared, 1);
+});
+
 test('task and diary lists accept site_id and siteId, and refuse unknown query parameters', async t => {
   const { baseUrl, bootstrap, cookie } = await fixture(t);
   const request = path => fetch(`${baseUrl}${path}`, { headers: { cookie } });
