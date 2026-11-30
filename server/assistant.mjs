@@ -364,9 +364,11 @@ function statusPeriodAssociations(text, families) {
 // answered by a query counting some other status.
 // A call covers a family's window when it named one of the periods requested for that family,
 // or, when the question requested none for it, when it stayed unrestricted.
+// A status is covered only together with the window the question paired with it: the family's
+// windows are not interchangeable between its statuses.
 const periodCovers = (requested, period) => requested.length ? requested.includes(period) : period === undefined;
 
-function isPertinent({ name, args, result }, families, associations, periodsFor) {
+function isPertinent({ name, args, result }, families, associations, periodsFor, statusPeriods = []) {
   if (name === 'sum_hours') {
     return (!families.length || families.includes('time_bookings')) && periodCovers(periodsFor('time_bookings'), args?.period);
   }
@@ -381,7 +383,13 @@ function isPertinent({ name, args, result }, families, associations, periodsFor)
   const familyStatuses = associations.filter(association => association.family === family)
     .map(association => association.status);
   if (args?.status !== undefined) {
-    return familyStatuses.includes(args.status) && STATUS_VALUES[family]?.includes(args.status);
+    if (!(familyStatuses.includes(args.status) && STATUS_VALUES[family]?.includes(args.status))) return false;
+    // A status and its window are asked for together: a count of open deviations this week is
+    // no evidence about the same deviations today, even when both windows were requested for
+    // another pair of the question. A pair without a window of its own leaves the family's
+    // coverage above in charge.
+    const joint = statusPeriods.filter(pair => pair.family === family && pair.status === args.status);
+    return !joint.length || joint.some(pair => !pair.period || pair.period === args.period);
   }
   return familyStatuses.length ? grouped : true;
 }
@@ -464,9 +472,9 @@ export function claimGuard({ reply, lang, intent, question, prior = [], calls, r
   // A failing tool alongside a usable, pertinent result is not a failed verification: the
   // recovery round after the error keeps the answer, and the user keeps its citations.
   const usable = lastRound.some(({ name, args, result }) => !isFailure(result) && !isEmptyResult(name, result) &&
-    isPertinent({ name, args, result }, families, associations, periodsFor));
+    isPertinent({ name, args, result }, families, associations, periodsFor, statusPeriods));
   if (lastRound.some(({ result }) => isFailure(result)) && !usable) return UNVERIFIED[lang];
-  const pertinent = successful.filter(entry => isPertinent(entry, families, associations, periodsFor));
+  const pertinent = successful.filter(entry => isPertinent(entry, families, associations, periodsFor, statusPeriods));
   if (!pertinent.length) return UNVERIFIED[lang];
   const records = pertinent.filter(entry => entry.name !== 'sum_hours');
   // An absence is a statement about the whole question: every family it names must have
