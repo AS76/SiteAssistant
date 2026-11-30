@@ -1,9 +1,10 @@
 # Handover release decisions
 
 Status: **implemented in the repository** (C-08, migration 078; C-09 effective
-state, migrations 079 and 080). The presence of the migration in the repository
-does not attest that it has been applied in any environment; the truth about an
-environment is `select max(version) from app.schema_migrations`.
+state, migrations 079 and 080; C-10 execution links, migration 081). The presence
+of the migration in the repository does not attest that it has been applied in
+any environment; the truth about an environment is
+`select max(version) from app.schema_migrations`.
 
 A release decision states explicitly whether an area of a handover dossier may be
 used, and under which conditions. It is a separate act from the dossier state:
@@ -352,3 +353,12 @@ conditional forms and the wording used when the state is not verifiable.
   describes the content it released, but not the dossier as it is now.
 - No cache: every read recomputes the state from the database, and the interface
   makes no optimistic assumption while the call is pending or after it fails.
+
+## 16. Execution links (C-10)
+
+The scope a decision covers is connected to execution by typed links to WBS
+nodes, tasks and deviations (migration 081). A link declares that one explicit
+transition needs a valid release; it is a prerequisite, not an authorisation. The
+dependent check reads the effective state of section 10 at every call, never a
+cache, and a progress value never records, renews or satisfies a release. See
+[handover-execution.md](handover-execution.md).

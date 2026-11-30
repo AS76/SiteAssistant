@@ -1,0 +1,414 @@
+import test from 'node:test';
+import { randomUUID } from 'node:crypto';
+import { PGlite } from '@electric-sql/pglite';
+import { createServer } from '../server/http.mjs';
+import { createLoginLimiter, login } from '../server/auth.mjs';
+import { migrate } from '../server/migrations/index.mjs';
+import { createSite } from '../server/repository.mjs';
+import { translatePlaceholders } from '../server/storage/pg.mjs';
+import { authFixture, requestListener } from './helpers/auth.mjs';
+import { isPg, openSqliteTestDb, openTestDb } from './helpers/db.mjs';
+
+const PASSWORD = 'Synthetic-test-password!';
+const start = '2030-02-01T09:00:00.000Z';
+const attestedAt = '2030-02-01T10:00:00.000Z';
+const decidedAt = '2030-02-01T11:00:00.000Z';
+const end = '2031-12-31T12:00:00.000Z';
+
+async function pgliteDatabase() {
+  const pg = new PGlite();
+  const adapt = connection => ({
+    exec: sql => connection.exec(sql),
+    all: async (sql, ...values) => (await connection.query(translatePlaceholders(sql), values)).rows,
+    get: async (sql, ...values) => (await connection.query(translatePlaceholders(sql), values)).rows[0],
+    run: async (sql, ...values) => ({ rowCount: (await connection.query(translatePlaceholders(sql), values)).affectedRows }),
+    isUniqueViolation: error => error.code === '23505',
+  });
+  const db = { ...adapt(pg), transaction: fn => pg.transaction(tx => fn(adapt(tx))) };
+  await migrate(db, { driver: 'pg' });
+  return { db, close: () => pg.close() };
+}
+
+async function database(t, driver) {
+  const fixture = driver === 'sqlite' || isPg
+    ? await (driver === 'sqlite' ? openSqliteTestDb : openTestDb)(':memory:')
+    : await pgliteDatabase();
+  t.after(fixture.close);
+  return fixture.db;
+}
+
+function checked(t, response, status, code) {
+  t.assert.equal(response.status, status, JSON.stringify(response.body));
+  if (code) t.assert.equal(response.body.code, code);
+  return response.body;
+}
+
+// C-10 links the released scope of a dossier to the execution records without
+// turning progress into authority. H11 checks that a high progress value never
+// records a release and that a task without a link keeps working unchanged; H12
+// checks that a dependent access or transition is refused unless the effective
+// state computed now is a valid release, that links are site-scoped, role-scoped
+// and frozen, and that existing snapshots are untouched.
+for (const driver of ['sqlite', 'pg']) test(`handover execution links ${driver === 'pg' && !isPg ? 'PGlite' : driver}`, async t => {
+  const db = await database(t, driver);
+  t.mock.timers.enable({ apis: ['Date'], now: new Date(start) });
+  const site = await createSite(db, { code: `EXEC-${randomUUID().slice(0, 8)}`, name: 'Synthetic execution site' });
+  const other = await createSite(db, { code: `OTHER-${randomUUID().slice(0, 8)}`, name: 'Other execution site' });
+  const { users, cookies } = await authFixture(db, site);
+  await db.run("INSERT INTO site_members (site_id, user_id, role) VALUES (?, ?, 'owner')", other.id, users.owner.id);
+  for (const role of ['editor', 'verifier', 'viewer']) {
+    await db.run(`INSERT INTO member_module_access (id, site_id, user_id, module, allowed, created_at, updated_at)
+      VALUES (?, ?, ?, 'registry', TRUE, ?, ?)`, randomUUID(), site.id, users[role].id, start, start);
+  }
+  const server = createServer(db);
+  t.after(() => server.close());
+  const request = requestListener(server);
+  const relogin = async role => `sa_session=${(await login(db,
+    { email: users[role].email, password: PASSWORD }, { limiter: createLoginLimiter() })).token}`;
+  const reauth = async cookie => checked(t, await request('/api/auth/reauthenticate',
+    { method: 'POST', cookie, body: { password: PASSWORD } }), 200);
+  const send = (path, { method = 'GET', body, cookie = cookies.owner, key, siteId = site.id } = {}) =>
+    request(`/api/sites/${siteId}/${path}`, { method, body, cookie, headers: key ? { 'idempotency-key': key } : {} });
+  const create = async (path, body, options = {}) =>
+    checked(t, await send(path, { method: 'POST', body: { reason: 'Synthetic execution fixture', ...body }, ...options }), 201);
+  const handover = async (path, body, options = {}) =>
+    checked(t, await send(path, { method: 'POST', body, ...options }), 201);
+
+  const place = checked(t, await request('/api/places', { method: 'POST', cookie: cookies.owner,
+    body: { siteId: site.id, kind: 'room', name: 'Synthetic execution room' } }), 201);
+  const person = await create('people', { name: 'Example execution maker' });
+  await create('account-links', { personId: person.id, accountId: users.owner.id });
+  const grant = await create('authority-roles', { personId: person.id, role: 'verifier', validFrom: start, validTo: end });
+
+  const linksPath = dossierId => `handover/dossiers/${dossierId}/execution-links`;
+  const decide = (dossierId, body, options = {}) =>
+    send(`handover/dossiers/${dossierId}/releases`, { method: 'POST', body, ...options });
+  const addLink = (dossierId, body, options = {}) => send(linksPath(dossierId), { method: 'POST', body, ...options });
+  const revokeLink = (dossierId, linkId, body, options = {}) =>
+    send(`${linksPath(dossierId)}/${linkId}/revoke`, { method: 'POST', body, ...options });
+  const access = (targetKind, targetId, requirement = 'access', options = {}) =>
+    send(`handover/execution-access?target_kind=${targetKind}&target_id=${targetId}&requirement=${requirement}`, options);
+  const transition = (taskId, body, options = {}) =>
+    request(`/api/tasks/${taskId}/transition`, { method: 'POST', body, cookie: cookies.owner, ...options });
+
+  const newTask = async (title, { siteId = site.id, cookie = cookies.owner } = {}) => checked(t,
+    await request('/api/tasks', { method: 'POST', cookie, body: {
+      siteId, title, executor: 'Synthetic execution crew', verifier: 'Synthetic execution reviewer',
+    } }), 201);
+
+  const prepare = async title => {
+    const dossier = await handover('handover/dossiers', { title });
+    const revision = await handover(`handover/dossiers/${dossier.id}/revisions`,
+      { title: 'Synthetic issue', intendedUse: 'Delivery documentation', excludedPlaceIds: [] });
+    await handover(`handover/dossiers/${dossier.id}/revisions/${revision.id}/refs`, { refKind: 'place', refId: place.id });
+    const published = await handover(`handover/dossiers/${dossier.id}/revisions/${revision.id}/publish`, undefined);
+    await reauth(cookies.owner);
+    checked(t, await send(`handover/dossiers/${dossier.id}/revisions/${revision.id}/attestations`, {
+      method: 'POST', key: randomUUID(), body: { authorityRoleId: grant.id, text: 'Synthetic delivery confirmed.',
+        revisionContentHash: published.content_hash },
+    }), 201);
+    return { dossier, revision: published };
+  };
+
+  // The WBS is its own perimeter: the release perimeter and the project
+  // structure are linked, never unified into one concept.
+  const wbs = checked(t, await request('/api/wbs', { method: 'POST', cookie: cookies.owner, body: {
+    site_id: site.id, wbs_code: 'S10.1', description: 'Synthetic execution scope',
+  } }), 201);
+  const revokedWbs = checked(t, await request('/api/wbs', { method: 'POST', cookie: cookies.owner, body: {
+    site_id: site.id, wbs_code: 'S10.2', description: 'Synthetic second scope',
+  } }), 201);
+  // Deviations are an imported, read-only projection: the fixture inserts the
+  // imported state directly, exactly as the import projection stores it.
+  const deviationId = randomUUID();
+  await db.run(`INSERT INTO deviations (id, site_id, deviation_no, title, status, created_at)
+    VALUES (?, ?, 'D-10', 'Synthetic execution deviation', 'open', ?)`, deviationId, site.id, start);
+  // Progress is imported state, also not writable as a percentage through the API.
+  const progressId = randomUUID();
+  await db.run(`INSERT INTO site_progress_items (id, site_id, wbs_id, description, progress_pct, source_row, created_at)
+    VALUES (?, ?, ?, 'Synthetic completed work', 100, 9010, ?)`, progressId, site.id, wbs.id, start);
+
+  const prepared = await prepare('Synthetic execution dossier');
+  const releaseState = () => send(`handover/dossiers/${prepared.dossier.id}/release-state`);
+  const decisionsFor = dossierId => db.get('SELECT COUNT(*) AS count FROM release_decisions WHERE dossier_id = ?', dossierId);
+  const taskEvents = async taskId => (await db.all('SELECT action, from_status, to_status FROM task_events WHERE task_id = ? ORDER BY at, id', taskId))
+    .map(row => row.action);
+
+  t.mock.timers.setTime(Date.parse(attestedAt));
+
+  await t.test('H11: a high progress value neither records nor satisfies a release', async () => {
+    const progress = checked(t, await request(`/api/site-progress?site_id=${site.id}`, { cookie: cookies.owner }), 200);
+    t.assert.equal(Number(progress.find(item => item.id === progressId).progress_pct), 100);
+    // The progress projection is left exactly as imported.
+    t.assert.equal(Number((await db.get('SELECT progress_pct FROM site_progress_items WHERE id = ?', progressId)).progress_pct), 100);
+
+    const state = checked(t, await releaseState(), 200);
+    t.assert.equal(state.state, 'not_released');
+    t.assert.equal(state.decision, null);
+    t.assert.equal(Number((await decisionsFor(prepared.dossier.id)).count), 0);
+    t.assert.equal((await db.all("SELECT * FROM audit_events WHERE entity_type = 'handover_release'")).length, 0);
+
+    // A linked task remains refused: progress is not an authorisation.
+    const gated = await newTask('Synthetic gated task');
+    checked(t, await addLink(prepared.dossier.id, {
+      revisionId: prepared.revision.id, scopeKind: 'place', scopeRefId: place.id,
+      targetKind: 'task', targetId: gated.id, requirement: 'start',
+    }), 201);
+    checked(t, await transition(gated.id, { to: 'in_progress' }), 409, 'release_prerequisite_not_met');
+    checked(t, await access('task', gated.id, 'start'), 409, 'release_prerequisite_not_met');
+    t.assert.equal((await db.get('SELECT status FROM tasks WHERE id = ?', gated.id)).status, 'todo');
+    t.assert.deepEqual(await taskEvents(gated.id), ['create']);
+
+    // A task without a link is not dependent and keeps working as before.
+    const free = await newTask('Synthetic independent task');
+    checked(t, await transition(free.id, { to: 'in_progress' }), 200);
+    checked(t, await transition(free.id, { to: 'to_verify', note: 'Synthetic evidence' }, { cookie: cookies.editor }), 200);
+    checked(t, await transition(free.id, { to: 'closed', waiver: true, reason: 'Synthetic waiver justification',
+      note: 'Synthetic review' }, { cookie: cookies.owner }), 200);
+    const closed = checked(t, await request(`/api/tasks/${free.id}`, { cookie: cookies.owner }), 200);
+    t.assert.equal(closed.status, 'closed');
+    t.assert.deepEqual(await taskEvents(free.id), ['create', 'start', 'submit', 'close']);
+    // The undecided dossier did not interfere with the independent task.
+    t.assert.equal(Number((await decisionsFor(prepared.dossier.id)).count), 0);
+  });
+
+  await t.test('H12: cross-site links and unauthorised roles are refused', async () => {
+    const linkTarget = await newTask('Synthetic link target task');
+    const body = { revisionId: prepared.revision.id, scopeKind: 'place', scopeRefId: place.id,
+      targetKind: 'task', targetId: linkTarget.id, requirement: 'start' };
+
+    // A task of another site is a cross-site reference for a member of both.
+    const foreignTask = await newTask('Synthetic foreign task', { siteId: other.id });
+    checked(t, await addLink(prepared.dossier.id, { ...body, targetId: foreignTask.id }), 422, 'CROSS_SITE_REFERENCE');
+    // A revision of another site is refused the same way.
+    const foreignDossier = await handover('handover/dossiers', { title: 'Synthetic other dossier' }, { siteId: other.id });
+    const foreignRevision = await handover(`handover/dossiers/${foreignDossier.id}/revisions`,
+      { title: 'Synthetic other issue', intendedUse: 'Delivery', excludedPlaceIds: [] }, { siteId: other.id });
+    checked(t, await addLink(prepared.dossier.id, { ...body, revisionId: foreignRevision.id }), 422, 'CROSS_SITE_REFERENCE');
+    // The dossier addressed through another site is a cross-site reference too.
+    checked(t, await addLink(prepared.dossier.id, body, { siteId: other.id }), 422, 'CROSS_SITE_REFERENCE');
+
+    // An area that the revision does not carry cannot be linked.
+    const secondPlace = checked(t, await request('/api/places', { method: 'POST', cookie: cookies.owner,
+      body: { siteId: site.id, kind: 'room', name: 'Synthetic unlinked room' } }), 201);
+    checked(t, await addLink(prepared.dossier.id, { ...body, scopeRefId: secondPlace.id }), 422, 'invalid_scope');
+    // Only a task can require a specific transition.
+    checked(t, await addLink(prepared.dossier.id, { ...body, targetKind: 'wbs', targetId: wbs.id, requirement: 'start' }),
+      400, 'VALIDATION_ERROR');
+    checked(t, await addLink(prepared.dossier.id, { ...body, requirement: 'promoted' }), 400, 'VALIDATION_ERROR');
+
+    // Links are created and revoked only by the handover writer roles.
+    const existing = (await db.get('SELECT * FROM handover_execution_links WHERE dossier_id = ? LIMIT 1', prepared.dossier.id)).id;
+    checked(t, await send(linksPath(prepared.dossier.id), { cookie: cookies.viewer }), 200);
+    for (const role of ['viewer', 'verifier']) {
+      checked(t, await addLink(prepared.dossier.id, body, { cookie: cookies[role] }), 403, 'FORBIDDEN');
+      checked(t, await revokeLink(prepared.dossier.id, existing, { reason: 'Synthetic attempt' }, { cookie: cookies[role] }),
+        403, 'FORBIDDEN');
+    }
+    // The same link cannot be declared twice while it is active.
+    checked(t, await addLink(prepared.dossier.id, body), 201);
+    checked(t, await addLink(prepared.dossier.id, body), 409, 'EXECUTION_LINK_EXISTS');
+    // A target that does not exist is not found, never silently linked.
+    checked(t, await addLink(prepared.dossier.id, { ...body, targetId: randomUUID() }), 404, 'REFERENCE_NOT_FOUND');
+  });
+
+  await t.test('H12: links freeze their snapshot and never rewrite existing records', async () => {
+    const refsBefore = await db.all('SELECT * FROM handover_revision_refs WHERE revision_id = ? ORDER BY id', prepared.revision.id);
+    const attestationsBefore = await db.all('SELECT * FROM handover_attestations WHERE revision_id = ? ORDER BY id', prepared.revision.id);
+    const decisionsBefore = await decisionsFor(prepared.dossier.id);
+
+    const link = checked(t, await addLink(prepared.dossier.id, {
+      revisionId: prepared.revision.id, scopeKind: 'place', scopeRefId: place.id,
+      targetKind: 'wbs', targetId: wbs.id, requirement: 'access',
+    }), 201);
+    t.assert.equal(link.scope.kind, 'place');
+    t.assert.equal(link.scope.ref_id, place.id.toLowerCase());
+    t.assert.equal(link.target.kind, 'wbs');
+    t.assert.equal(link.target.label, 'S10.1 · Synthetic execution scope');
+    t.assert.equal(link.active, true);
+
+    // A later rename changes the WBS, not the link snapshot.
+    checked(t, await request(`/api/wbs/${wbs.id}`, { method: 'PATCH', cookie: cookies.owner,
+      body: { description: 'Renamed after linking' } }), 200);
+    const list = checked(t, await send(linksPath(prepared.dossier.id)), 200);
+    const stale = list.links.find(entry => entry.id === link.id);
+    t.assert.equal(stale.target.label, 'S10.1 · Synthetic execution scope');
+    const renamed = checked(t, await request(`/api/wbs/${wbs.id}`, { cookie: cookies.owner }), 200);
+    t.assert.equal(renamed.description, 'Renamed after linking');
+    t.assert.equal((await db.get('SELECT description FROM project_structure WHERE id = ?', wbs.id)).description,
+      'Synthetic execution scope');
+
+    // The revision references, the attestations and the decisions are untouched.
+    t.assert.deepEqual(await db.all('SELECT * FROM handover_revision_refs WHERE revision_id = ? ORDER BY id', prepared.revision.id),
+      refsBefore);
+    t.assert.deepEqual(await db.all('SELECT * FROM handover_attestations WHERE revision_id = ? ORDER BY id', prepared.revision.id),
+      attestationsBefore);
+    t.assert.deepEqual(await decisionsFor(prepared.dossier.id), decisionsBefore);
+
+    // The link is not append-only history but a revocable declaration: the
+    // revocation keeps the row and records who ended it and why.
+    const revoked = checked(t, await revokeLink(prepared.dossier.id, link.id,
+      { reason: 'Synthetic prerequisite withdrawn' }), 200);
+    t.assert.equal(revoked.active, false);
+    t.assert.equal(revoked.revoked_by_id, users.owner.id);
+    t.assert.equal(revoked.revoke_reason, 'Synthetic prerequisite withdrawn');
+    const reloaded = (await db.get('SELECT * FROM handover_execution_links WHERE id = ?', link.id));
+    t.assert.equal(reloaded.revoke_reason, 'Synthetic prerequisite withdrawn');
+    checked(t, await revokeLink(prepared.dossier.id, link.id, { reason: 'Synthetic second attempt' }),
+      409, 'EXECUTION_LINK_NOT_ACTIVE');
+    // A revoked prerequisite no longer blocks anything, even without a release.
+    const afterRevocation = checked(t, await access('wbs', wbs.id, 'access'), 200);
+    t.assert.equal(afterRevocation.dependent, false);
+    // The same prerequisite can be declared again as a new, distinct row.
+    checked(t, await addLink(prepared.dossier.id, {
+      revisionId: prepared.revision.id, scopeKind: 'place', scopeRefId: place.id,
+      targetKind: 'wbs', targetId: wbs.id, requirement: 'access',
+    }), 201);
+    const audit = await db.all(`SELECT * FROM audit_events WHERE entity_id = ? ORDER BY at, id`, link.id);
+    t.assert.deepEqual(audit.map(row => row.action).sort(), ['create', 'delete']);
+    const revocation = audit.find(row => row.action === 'delete');
+    t.assert.equal(JSON.parse(revocation.changes).revoke_reason, 'Synthetic prerequisite withdrawn');
+  });
+
+  await t.test('H12: an invalid effective state refuses access to WBS, tasks and deviations', async () => {
+    const deviationLink = checked(t, await addLink(prepared.dossier.id, {
+      revisionId: prepared.revision.id, scopeKind: 'place', scopeRefId: place.id,
+      targetKind: 'deviation', targetId: deviationId, requirement: 'access',
+    }), 201);
+    t.assert.equal(deviationLink.target.status, 'open');
+    const notReleased = checked(t, await decide(prepared.dossier.id,
+      { outcome: 'not_released', revisionId: prepared.revision.id }), 201);
+    t.assert.equal(notReleased.outcome, 'not_released');
+    const defined = checked(t, await releaseState(), 200);
+    t.assert.equal(defined.state, 'not_released');
+
+    const wbsAccess = await access('wbs', wbs.id, 'access');
+    checked(t, wbsAccess, 409, 'release_prerequisite_not_met');
+    checked(t, await access('deviation', deviationId, 'access'), 409, 'release_prerequisite_not_met');
+    const task = await newTask('Synthetic refused access task');
+    checked(t, await addLink(prepared.dossier.id, {
+      revisionId: prepared.revision.id, scopeKind: 'place', scopeRefId: place.id,
+      targetKind: 'task', targetId: task.id, requirement: 'start',
+    }), 201);
+    const refused = await transition(task.id, { to: 'in_progress' });
+    checked(t, refused, 409, 'release_prerequisite_not_met');
+    t.assert.match(refused.body.error, /not_released/);
+    t.assert.equal((await db.get('SELECT status FROM tasks WHERE id = ?', task.id)).status, 'todo');
+    // The refusal is not recorded as a task event: nothing happened.
+    t.assert.deepEqual(await taskEvents(task.id), ['create']);
+  });
+
+  await t.test('H12: a valid release lets the dependent transition and access through', async () => {
+    t.mock.timers.setTime(Date.parse(decidedAt));
+    const decision = checked(t, await decide(prepared.dossier.id,
+      { outcome: 'released_for_defined_use', revisionId: prepared.revision.id }), 201);
+    t.assert.equal(decision.outcome, 'released_for_defined_use');
+    const state = checked(t, await releaseState(), 200);
+    t.assert.equal(state.state, 'released_for_defined_use');
+    t.assert.equal(state.basis, 'verified');
+    t.assert.equal(state.expiresAt, null);
+
+    const wbsAccess = checked(t, await access('wbs', wbs.id, 'access'), 200);
+    t.assert.equal(wbsAccess.dependent, true);
+    t.assert.equal(wbsAccess.allowed, true);
+    t.assert.equal(wbsAccess.prerequisites[0].released, true);
+    t.assert.equal(wbsAccess.prerequisites[0].dossier_id, prepared.dossier.id);
+    checked(t, await access('deviation', deviationId, 'access'), 200);
+
+    const validTask = await newTask('Synthetic released task');
+    checked(t, await addLink(prepared.dossier.id, {
+      revisionId: prepared.revision.id, scopeKind: 'place', scopeRefId: place.id,
+      targetKind: 'task', targetId: validTask.id, requirement: 'start',
+    }), 201);
+    const started = checked(t, await transition(validTask.id, { to: 'in_progress' }, { cookie: cookies.editor }), 200);
+    t.assert.equal(started.status, 'in_progress');
+    t.assert.deepEqual(await taskEvents(validTask.id), ['create', 'start']);
+  });
+
+  await t.test('H12: suspension, revocation, expiry and an unverifiable basis refuse the same transition', async () => {
+    const eventsPath = `handover/dossiers/${prepared.dossier.id}/release-state/events`;
+    const current = checked(t, await releaseState(), 200);
+    // A bounded suspension can lapse; while it is active nothing is released.
+    checked(t, await send(eventsPath, { method: 'POST', body: {
+      kind: 'suspension', decisionId: current.decision.id, reason: 'Synthetic safety finding',
+      suspendedUntil: '2030-02-01T13:00:00.000Z',
+    } }), 201);
+    const suspendedTask = await newTask('Synthetic suspended task');
+    await addLink(prepared.dossier.id, { revisionId: prepared.revision.id, scopeKind: 'place', scopeRefId: place.id,
+      targetKind: 'task', targetId: suspendedTask.id, requirement: 'start' });
+    checked(t, await transition(suspendedTask.id, { to: 'in_progress' }, { cookie: cookies.editor }),
+      409, 'release_prerequisite_not_met');
+    checked(t, await access('wbs', wbs.id, 'access'), 409, 'release_prerequisite_not_met');
+
+    // The declared end of the suspension resumes the recorded outcome.
+    t.mock.timers.setTime(Date.parse('2030-02-01T14:00:00.000Z'));
+    t.assert.equal(checked(t, await releaseState(), 200).state, 'released_for_defined_use');
+    const resumed = await newTask('Synthetic resumed task');
+    await addLink(prepared.dossier.id, { revisionId: prepared.revision.id, scopeKind: 'place', scopeRefId: place.id,
+      targetKind: 'task', targetId: resumed.id, requirement: 'start' });
+    checked(t, await transition(resumed.id, { to: 'in_progress' }, { cookie: cookies.editor }), 200);
+
+    // A revocation is immediate and terminal for the decision it names.
+    const revokedCookie = await relogin('owner');
+    await reauth(revokedCookie);
+    checked(t, await send(eventsPath, { method: 'POST', cookie: revokedCookie, body: {
+      kind: 'revocation', decisionId: current.decision.id, reason: 'Synthetic withdrawal of the release',
+    } }), 201);
+    t.assert.equal(checked(t, await releaseState(), 200).state, 'revoked');
+    const revokedTask = await newTask('Synthetic revoked task');
+    await addLink(prepared.dossier.id, { revisionId: prepared.revision.id, scopeKind: 'place', scopeRefId: place.id,
+      targetKind: 'task', targetId: revokedTask.id, requirement: 'start' });
+    checked(t, await transition(revokedTask.id, { to: 'in_progress' }, { cookie: cookies.editor }),
+      409, 'release_prerequisite_not_met');
+
+    // A new decision governs the state and can release again.
+    t.mock.timers.setTime(Date.parse('2030-02-01T14:05:00.000Z'));
+    checked(t, await decide(prepared.dossier.id, { outcome: 'released_with_restrictions', revisionId: prepared.revision.id,
+      conditions: 'Synthetic conditions', measures: 'Synthetic measures',
+      scope: [{ kind: 'place', id: place.id }], users: [{ role: 'editor' }],
+      validity: { until: '2030-02-02' },
+      residualActions: [{ action: 'Synthetic residual action', responsibleUserId: users.owner.id }] }, { cookie: revokedCookie }), 201);
+    t.assert.equal(checked(t, await releaseState(), 200).state, 'released_with_restrictions');
+
+    // The validity is a calendar day: the day after the declared end the same
+    // transition is refused as not_released with expired set.
+    t.mock.timers.setTime(Date.parse('2030-02-03T00:00:00.000Z'));
+    const lateCookie = await relogin('editor');
+    const expired = checked(t, await releaseState(), 200);
+    t.assert.equal(expired.state, 'not_released');
+    t.assert.equal(expired.expired, true);
+    const expiredTask = await newTask('Synthetic expired task');
+    await addLink(prepared.dossier.id, { revisionId: prepared.revision.id, scopeKind: 'place', scopeRefId: place.id,
+      targetKind: 'task', targetId: expiredTask.id, requirement: 'start' });
+    checked(t, await transition(expiredTask.id, { to: 'in_progress' }, { cookie: lateCookie }),
+      409, 'release_prerequisite_not_met');
+
+    // A newer revision makes the recorded basis unverifiable, never a release.
+    const ownerCookie = await relogin('owner');
+    t.mock.timers.setTime(Date.parse('2030-02-03T00:05:00.000Z'));
+    checked(t, await decide(prepared.dossier.id, { outcome: 'released_for_defined_use', revisionId: prepared.revision.id },
+      { cookie: ownerCookie }), 201);
+    t.assert.equal(checked(t, await releaseState(), 200).state, 'released_for_defined_use');
+    // Declared while the revision is still current, so the link itself is valid;
+    // the state is what changes afterwards.
+    const submitTask = await newTask('Synthetic submit-gated task');
+    await addLink(prepared.dossier.id, { revisionId: prepared.revision.id, scopeKind: 'place', scopeRefId: place.id,
+      targetKind: 'task', targetId: submitTask.id, requirement: 'start' });
+    checked(t, await transition(submitTask.id, { to: 'in_progress' }, { cookie: lateCookie }), 200);
+    await addLink(prepared.dossier.id, { revisionId: prepared.revision.id, scopeKind: 'place', scopeRefId: place.id,
+      targetKind: 'task', targetId: submitTask.id, requirement: 'submit' });
+    t.mock.timers.setTime(Date.parse('2030-02-03T00:06:00.000Z'));
+    await handover(`handover/dossiers/${prepared.dossier.id}/revisions/${prepared.revision.id}/supersede`, {},
+      { cookie: ownerCookie });
+    const unverifiable = checked(t, await releaseState(), 200);
+    t.assert.equal(unverifiable.state, 'unverifiable');
+    t.assert.equal(unverifiable.basis, 'revision_not_current');
+    checked(t, await transition(submitTask.id, { to: 'to_verify', note: 'Synthetic evidence' }, { cookie: lateCookie }),
+      409, 'release_prerequisite_not_met');
+    checked(t, await access('wbs', wbs.id, 'access'), 409, 'release_prerequisite_not_met');
+    // A later revision cannot receive a link either: the area must be recorded
+    // in the current published revision.
+    checked(t, await addLink(prepared.dossier.id, { revisionId: prepared.revision.id, scopeKind: 'place', scopeRefId: place.id,
+      targetKind: 'task', targetId: submitTask.id, requirement: 'verify' }), 409, 'revision_not_current');
+  });
+});

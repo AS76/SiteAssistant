@@ -508,6 +508,19 @@ export async function transitionTask(db, id, input, user) {
       if (!waiver) evidenceId = evidence.id;
       if (!waiver && !note) fail(400, 'A non-empty note is required.', 'NOTE_REQUIRED');
     }
+    // A transition declared dependent on a handover release is checked against
+    // the effective state recomputed now, never a cached one. The gate lives in
+    // the handover module, which imports this one: the dynamic import keeps the
+    // dependency one-way at load time. It runs after the authorisation and input
+    // checks, so a refusal never hides a permission error. A task without an
+    // active link is untouched, so every other transition keeps working as
+    // before.
+    if (user) {
+      const { requireExecutionRelease } = await import('./handover-execution.mjs');
+      await requireExecutionRelease(tx, {
+        siteId: task.site_id, targetKind: 'task', targetId: task.id, requirement: action,
+      }, user);
+    }
     const eventAction = waiver ? 'close' : action;
     const { rowCount } = await tx.run(
       `UPDATE tasks SET status = ?, blocked_from = ?, submitted_by = ?, submitted_by_id = ?,

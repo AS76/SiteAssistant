@@ -68,6 +68,7 @@ import { addRevisionRef, createDossier, createRevision, getDossier, getRevision,
   removeRevisionRef, renameDossier, supersedeRevision, updateDraftRevision } from './handover-dossiers.mjs';
 import { createAttestation, getAttestationSet, setAttestationRequirement } from './handover-attestations.mjs';
 import { createReleaseDecision, effectiveReleaseState, getLatestReleaseDecision, listReleaseDecisions, recordReleaseStateEvent } from './handover-releases.mjs';
+import { createExecutionLink, executionAccess, listExecutionLinks, revokeExecutionLink } from './handover-execution.mjs';
 import { createFindingResponse, listFindings, getFinding, getFindingHistory, transitionFinding } from './inspection-findings.mjs';
 import { importRequest, MAX_IMPORT_BYTES, importDeviationWorkbook, listImportMappings, saveImportMapping, deleteImportMapping } from './planning-import.mjs';
 import { importTemplate } from './import-template.mjs';
@@ -1313,6 +1314,33 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
       if (handoverReleaseStateEvents && method === 'POST') {
         return json(response, 201, await recordReleaseStateEvent(db, handoverReleaseStateEvents[2],
           await readJson(request), user, { siteId: handoverReleaseStateEvents[1] }));
+      }
+      const handoverExecutionAccess = /^\/api\/sites\/([^/]+)\/handover\/execution-access$/.exec(path);
+      if (handoverExecutionAccess && method === 'GET') {
+        return json(response, 200, await executionAccess(db, {
+          siteId: handoverExecutionAccess[1],
+          targetKind: url.searchParams.get('target_kind'),
+          targetId: url.searchParams.get('target_id'),
+          requirement: url.searchParams.get('requirement') ?? 'access',
+        }, user));
+      }
+      const handoverExecutionLinks = /^\/api\/sites\/([^/]+)\/handover\/dossiers\/([^/]+)\/execution-links$/.exec(path);
+      if (handoverExecutionLinks && method === 'GET') {
+        return json(response, 200, await listExecutionLinks(db, {
+          siteId: handoverExecutionLinks[1], dossierId: handoverExecutionLinks[2],
+          targetKind: url.searchParams.get('target_kind'),
+          targetId: url.searchParams.get('target_id'),
+          requirement: url.searchParams.get('requirement'),
+        }, user));
+      }
+      if (handoverExecutionLinks && method === 'POST') {
+        return json(response, 201, await createExecutionLink(db, handoverExecutionLinks[2],
+          await readJson(request), user, { siteId: handoverExecutionLinks[1] }));
+      }
+      const handoverExecutionLinkRevoke = /^\/api\/sites\/([^/]+)\/handover\/dossiers\/([^/]+)\/execution-links\/([^/]+)\/revoke$/.exec(path);
+      if (handoverExecutionLinkRevoke && method === 'POST') {
+        return json(response, 200, await revokeExecutionLink(db, handoverExecutionLinkRevoke[2],
+          handoverExecutionLinkRevoke[3], await readJson(request), user, { siteId: handoverExecutionLinkRevoke[1] }));
       }
       const handoverRevisionAction = /^\/api\/sites\/([^/]+)\/handover\/dossiers\/([^/]+)\/revisions\/([^/]+)\/(publish|supersede)$/.exec(path);
       if (handoverRevisionAction && method === 'POST') {

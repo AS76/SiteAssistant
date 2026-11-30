@@ -1,0 +1,211 @@
+# Handover execution links
+
+Status: **implemented in the repository** (C-10, migration 081). The presence of
+the migration in the repository does not attest that it has been applied in any
+environment; the truth about an environment is
+`select max(version) from app.schema_migrations`.
+
+C-10 connects the scope a handover release covers to the execution records that
+live in that scope — WBS nodes, tasks and deviations. It does so without turning
+execution into authority: a link **declares that a transition needs a valid
+release**, and the release itself is still the explicit C-08 decision read through
+the C-09 effective state. Progress never records, renews, extends or replaces a
+release.
+
+## 1. What a link is and what it is not
+
+| A link **is** | A link **is not** |
+| --- | --- |
+| A typed, dated declaration that one transition of one target requires the dossier's release. | A release decision, an attestation or a promotion of the dossier. |
+| Bound to the current published revision whose scope contains the named area. | A second document registry or a copy of the perimeter. |
+| A frozen snapshot of the area and of the target at the moment it is declared. | A live mirror of the target: renaming a record never rewrites the link. |
+| Revocable with an author and a reason; the row stays in the history. | Deletable: there is no physical delete route. |
+
+The **release perimeter** (places, assets, documents and evidence recorded in the
+dossier revision) and the **WBS** (the project structure of the site) remain two
+distinct concepts. A link only names the area of the revision and the execution
+record it covers; it never merges the two models, and it does not derive the WBS
+from the perimeter or the perimeter from the WBS.
+
+## 2. Recorded data
+
+| Element | Rule |
+| --- | --- |
+| Site and dossier | The link belongs to one site and one dossier, as the decision does. |
+| Revision | The exact revision whose perimeter was read. It must be the **current published** revision at creation. |
+| Area | `scope_kind` (`place`, `asset`, `document`, `evidence`) and the reference already recorded in the revision, with its recorded label and status. |
+| Target | `target_kind` (`wbs`, `task`, `deviation`) and the target UUID, with the label and status read at creation. |
+| Requirement | The one transition the link gates (section 3). |
+| Author and instant | The account that declared the link and the server instant. |
+| Revocation | `revoked_at`, the account and a non-empty reason, frozen together by a database check. |
+
+At most one **active** link exists for the same site, dossier, area, target and
+requirement (partial unique index). A revoked link stays readable and the same
+prerequisite can be declared again as a new row.
+
+## 3. Requirements: explicit, never widened
+
+`requirement` is exactly the transition that needs the release:
+
+- `access` — the explicit access check of the target; it is the only requirement
+  a WBS node or a deviation can carry, because they have no state transition of
+  their own;
+- `start`, `submit`, `verify`, `reopen` — the task transition actions.
+
+A link with `start` gates only the transition to `in_progress`; it does not gate
+`submit`, `verify` or any other action. A link with `access` does not implicitly
+gate every task transition. Nothing is added by convention: the declared
+prerequisite is the only one checked. Blocking, rejecting and resuming are safety
+actions and can never be declared as gated.
+
+Progress is not a transition and is not a prerequisite. A high percentage does
+not create a decision, does not satisfy a link and does not change the effective
+state (acceptance **H11**).
+
+## 4. The check depends on the effective state (C-09)
+
+A dependent check recomputes the effective state of the linked dossier with
+`effectiveReleaseState` at every call. There is no cache and no optimistic
+assumption, and no copy of the state is stored on the link.
+
+| Effective state | Dependent access or transition |
+| --- | --- |
+| `released_with_restrictions` | Allowed, inside the restrictions the decision records. |
+| `released_for_defined_use` | Allowed, for the use declared in the revision. |
+| `not_released` (including `expired: true`) | Refused. |
+| `suspended` | Refused while the suspension is active. |
+| `revoked` | Refused. |
+| `unverifiable` (basis `revision_not_current`, `content_changed`, `revision_missing`, `validity_unreadable`) | Refused: the server cannot state that the dossier is released. |
+
+Every active prerequisite must hold. Two links on the same target cannot average
+two states into a permission: if one dossier is not released, the transition is
+refused. A link can be declared before any decision exists: it states the
+prerequisite in advance, and the transition stays refused until a valid release
+is recorded. A stale link left on an older revision can only **over-restrict** — a
+new decision on the current revision still governs the state, and no link can
+ever release anything by itself.
+
+A task without an active link is not dependent: the transition behaves exactly as
+before (acceptance **H11**).
+
+## 5. Permissions and scoping
+
+The link reuses the permissions and the references already present; it adds no
+authorisation system.
+
+| Action | Role | Rule |
+| --- | --- | --- |
+| List links, read the state of a dependent target | Handover reader roles (`owner`, `editor`, `verifier`, `viewer`) | Same perimeter as the other handover reads. |
+| Create or revoke a link | Handover writer roles (`owner`, `editor`, the demo role) | A `verifier` or a `viewer` is refused with `403 FORBIDDEN`. |
+| Resolve the target | The caller must be able to read it | A record of another site is `422 CROSS_SITE_REFERENCE` for a member of both sites and `404 REFERENCE_NOT_FOUND` otherwise. |
+| Resolve the area | The reference must belong to the revision and the site | An area the revision does not carry is `422 invalid_scope`; a revision of another site is `422 CROSS_SITE_REFERENCE`. |
+
+## 6. Rejections
+
+| Condition | Result |
+| --- | --- |
+| Missing or unsupported field, unknown kind or requirement, a specific requirement on a WBS node or deviation, an area that is not a UUID | `400 VALIDATION_ERROR` |
+| Area not recorded in the revision | `422 invalid_scope` |
+| Revision not published, or no longer the current published one | `409 revision_not_current` |
+| An active link already declares the same prerequisite | `409 EXECUTION_LINK_EXISTS` |
+| Target of another site | `422 CROSS_SITE_REFERENCE` or `404 REFERENCE_NOT_FOUND` |
+| Revoked link revoked again | `409 EXECUTION_LINK_NOT_ACTIVE` |
+| Unknown link | `404 EXECUTION_LINK_NOT_FOUND` |
+| Dependent access or transition without a valid release | `409 release_prerequisite_not_met` |
+| Reader role creating or revoking a link | `403 FORBIDDEN` |
+
+`invalid_scope` and `revision_not_current` are written in lower case as the
+C-08 refusals are; `cross-site`, role and not-found codes keep the upper-case form
+used by the rest of the API. `release_prerequisite_not_met` is lower case because
+it belongs to the handover refusals.
+
+## 7. API
+
+| Method and path | Purpose |
+| --- | --- |
+| `GET /api/sites/:site/handover/dossiers/:dossier/execution-links` | Lists the links of the dossier, newest first. Optional `target_kind`, `target_id`, `requirement`. |
+| `POST /api/sites/:site/handover/dossiers/:dossier/execution-links` | Declares a link. |
+| `POST /api/sites/:site/handover/dossiers/:dossier/execution-links/:link/revoke` | Revokes a link with a reason. |
+| `GET /api/sites/:site/handover/execution-access?target_kind=…&target_id=…&requirement=…` | Explicit access check; `404`/`409` when the target is unknown or a prerequisite is not met. |
+
+Request body of a link:
+
+```json
+{
+  "revisionId": "00000000-0000-0000-0000-000000000000",
+  "scopeKind": "place",
+  "scopeRefId": "00000000-0000-0000-0000-000000000000",
+  "targetKind": "task",
+  "targetId": "00000000-0000-0000-0000-000000000000",
+  "requirement": "start"
+}
+```
+
+A link is returned as
+`{ id, site_id, dossier_id, revision_id, scope, target, requirement, created_by_id, created_at, revoked_at, revoked_by_id, revoke_reason, active }`,
+where `scope` is `{ kind, ref_id, label, status }` and `target` is
+`{ kind, id, label, status }`, both frozen at creation.
+
+The access check returns
+`{ site_id, target_kind, target_id, requirement, dependent, allowed, prerequisites }`.
+`dependent` is `false` when no active link exists: the absence of a link never
+blocks anything. Each prerequisite reports the link, the dossier, the revision,
+the effective state, the basis, the expiry and `released`.
+
+### Task transitions
+
+`POST /api/tasks/:id/transition` consults the links of the task for the exact
+action (`start`, `submit`, `verify`, `reopen`) inside the same transaction that
+applies the transition. A refusal is `409 release_prerequisite_not_met`, the task
+status and the task events are unchanged, and nothing is written.
+
+## 8. Snapshots and audit
+
+- Linking never rewrites the revision, its references, the attestations, the
+  decisions or a progress row. Existing snapshots remain exactly as recorded.
+- A later rename, archive or status change of the target does not rewrite the
+  link; the frozen label and status stay the ones read when the link was declared.
+- Creation appends an audit event with `entity_type = 'handover_execution_link'`
+  and `action = 'create'`. Revocation appends `action = 'delete'` with the
+  revoked row, which carries the author and the reason.
+- A refused transition is not audited: nothing happened.
+
+## 9. Acceptance criteria H11 and H12
+
+`tests/c10-handover-execution.test.mjs` runs on SQLite, PGlite and, through
+`DB_DRIVER=pg`, on the real PostgreSQL service in CI.
+
+- **H11** — a progress value of 100 % is left exactly as imported, records no
+  release decision, leaves the effective state `not_released`, does not satisfy a
+  linked task and does not allow access; a task without a link runs
+  `create → start → submit → close` exactly as before, in the same site and with
+  the dossier still undecided.
+- **H12** — a dependent access or transition is refused for `not_released`
+  (no decision), `suspended`, `revoked`, `expired` and `unverifiable`
+  (`revision_not_current`), and allowed with a valid `released_for_defined_use`
+  and after a restricted release; a cross-site target, a cross-site revision and
+  a dossier addressed through another site are refused; a `viewer` and a
+  `verifier` cannot create or revoke a link; the existing references,
+  attestations and decisions are unchanged before and after linking, and a
+  later rename of the target leaves the frozen link snapshot intact. The same
+  file covers the positive path, the revocation (which stops blocking) and the
+  refusal to link an area of a non-current revision.
+
+## 10. Conservative choices and out of scope
+
+- The requirement is one exact action. Widening `access` to every task
+  transition, or `start` to the whole lifecycle, was rejected: the card requires
+  blocking **only** the transitions that explicitly require a release.
+- A link names the current published revision, as a decision does. A superseded
+  revision keeps its history but cannot receive new links.
+- Every active prerequisite must hold; the check is not a vote.
+- A revoked link is kept with its author and reason instead of being deleted,
+  because it explains why a transition was blocked in the past.
+- The database cannot express a foreign key to three different target tables, so
+  the target is resolved and site-checked in the domain and frozen in the link;
+  the same choice already applies to the dossier references.
+- Out of scope: automatic release, promotion or renewal; turning progress,
+  acceptance or task closure into a release; write-back to the planning system;
+  unifying the release perimeter with the WBS; and an interface for C-10. The API
+  is consumed by the execution modules, and the bilingual copy of the existing
+  handover pages is unchanged because this increment adds no user-facing text.
