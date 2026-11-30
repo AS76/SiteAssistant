@@ -304,6 +304,11 @@ export function createApi({ baseUrl = DEFAULT_BASE_URL, fetchImpl = globalThis.f
       request(handoverPath(siteId, dossierId, revisionId, 'attestations'), input, { idempotencyKey }),
     setHandoverAttestationRequirement: (siteId, dossierId, revisionId, input) =>
       request(handoverPath(siteId, dossierId, revisionId, 'attestation-requirement'), input, { method: 'PUT' }),
+    listHandoverReleases: (siteId, dossierId) => request(handoverPath(siteId, dossierId, null, 'releases')),
+    latestHandoverRelease: (siteId, dossierId) =>
+      request(`${handoverPath(siteId, dossierId, null, 'releases')}/latest`),
+    createHandoverRelease: (siteId, dossierId, input) =>
+      request(handoverPath(siteId, dossierId, null, 'releases'), input),
     acceptTask: async (id, input) => taskFromApi(await request(`/api/tasks/${encodeURIComponent(id)}/acceptance`, input, { method: 'PATCH' })),
     getTask: async (id, { assignmentHistory = false } = {}) => taskFromApi(await request(
       `/api/tasks/${encodeURIComponent(id)}${assignmentHistory ? '?include=assignment_history' : ''}`)),
