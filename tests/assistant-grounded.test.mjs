@@ -575,6 +575,45 @@ test('assistant: a factual follow-up inherits the subject from the conversation'
   assert.equal(result.reply, 'One closed deviation.');
 });
 
+test('assistant: a follow-up without a data marker keeps the conversation scope', async t => {
+  const { db, auth, site, close } = await fixture();
+  t.after(close);
+  // A factual follow-up of a question about deviations is a data question even when it names
+  // no family and no counting verb: a how-to follow-up is not.
+  assert.equal(dataIntent('And the closed ones?'), false);
+  const messages = [
+    { role: 'user', content: 'How many open deviations are there?' },
+    { role: 'assistant', content: 'One open deviation.' },
+    { role: 'user', content: 'And the closed ones?' },
+  ];
+  // The provider answers without a tool result: the answer is not grounded.
+  const ungrounded = provider([{ role: 'assistant', content: 'Two closed deviations.' }]);
+  const first = await chat(db, { siteId: site.id, user: auth.users.viewer, language: 'en', messages },
+    { fetchImpl: ungrounded.fetchImpl, apiKey: 'test-key', now: NOW });
+  assert.equal(ungrounded.bodies[0].tool_choice, 'required');
+  assert.equal(first.reply, 'I could not verify it');
+  assert.deepEqual(first.citations, []);
+
+  // With the borrowed family and status, the same follow-up keeps its supported answer.
+  const grounded = provider([
+    { role: 'assistant', content: '', tool_calls: [toolCall('count_records', { family: 'deviations', status: 'closed' })] },
+    { role: 'assistant', content: 'One closed deviation.' },
+  ]);
+  const second = await chat(db, { siteId: site.id, user: auth.users.viewer, language: 'en', messages },
+    { fetchImpl: grounded.fetchImpl, apiKey: 'test-key', now: NOW });
+  assert.equal(second.reply, 'One closed deviation.');
+
+  // A how-to follow-up stays a direct answer, without a forced tool round.
+  const navigation = provider([{ role: 'assistant', content: 'Open the Deviations view from the menu.' }]);
+  const third = await chat(db, { siteId: site.id, user: auth.users.viewer, language: 'en', messages: [
+    { role: 'user', content: 'How many open deviations are there?' },
+    { role: 'assistant', content: 'One open deviation.' },
+    { role: 'user', content: 'How do I open that screen?' },
+  ] }, { fetchImpl: navigation.fetchImpl, apiKey: 'test-key', now: NOW });
+  assert.equal(navigation.bodies[0].tool_choice, 'auto');
+  assert.equal(third.reply, 'Open the Deviations view from the menu.');
+});
+
 test('assistant: separate results answer multiple requested periods', async t => {
   const { db, auth, site, close } = await fixture();
   t.after(close);

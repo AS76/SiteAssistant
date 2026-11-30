@@ -363,6 +363,16 @@ function resolveScope(question, prior) {
   return scope;
 }
 
+// A follow-up that names only a status or a period ("And the closed ones?") carries no data
+// marker of its own. The conversation already named the family, so the answer is as factual as
+// the question it follows: without this the guard would treat it as ordinary conversation and
+// let an ungrounded reply through. A how-to follow-up stays a direct answer.
+function conversationIntent(question, prior) {
+  if (dataIntent(question)) return true;
+  if (typeof question !== 'string' || NAVIGATION.test(question)) return false;
+  return requestedFamilies(question).length === 0 && resolveScope(question, prior).families.length > 0;
+}
+
 export function claimGuard({ reply, lang, intent, question, prior = [], calls, results, lastRound }) {
   if (!intent) return reply;
   const { families, associations, periods } = resolveScope(question, prior);
@@ -546,7 +556,7 @@ export async function chat(db, { siteId, user, messages, view, language = 'it' }
   // The guard resolves a follow-up ("How many closed ones?") against the earlier questions,
   // the same history the provider receives.
   const priorQuestions = history.filter(message => message.role === 'user').slice(0, -1).map(message => message.content);
-  const intent = dataIntent(question);
+  const intent = conversationIntent(question, priorQuestions);
   const context = lang === 'en' ? `Current view: ${view || 'overview'}. Interface language: English.`
     : `Vista corrente: ${view || 'panoramica'}. Lingua dell'interfaccia: italiano.`;
   const conversation = [{ role: 'system', content: `${SYSTEM[lang]({ today, timeZone })}\n${context}` }, ...history];
