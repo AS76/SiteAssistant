@@ -67,6 +67,7 @@ import { createInspectionResponse, listInspections, getInspection, linkInspectio
 import { addRevisionRef, createDossier, createRevision, getDossier, getRevision, listDossiers, publishRevision,
   removeRevisionRef, renameDossier, supersedeRevision, updateDraftRevision } from './handover-dossiers.mjs';
 import { createAttestation, getAttestationSet, setAttestationRequirement } from './handover-attestations.mjs';
+import { createReleaseDecision, getLatestReleaseDecision, listReleaseDecisions } from './handover-releases.mjs';
 import { createFindingResponse, listFindings, getFinding, getFindingHistory, transitionFinding } from './inspection-findings.mjs';
 import { importRequest, MAX_IMPORT_BYTES, importDeviationWorkbook, listImportMappings, saveImportMapping, deleteImportMapping } from './planning-import.mjs';
 import { importTemplate } from './import-template.mjs';
@@ -1285,6 +1286,22 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
           siteId: handoverAttestations[1], dossierId: handoverAttestations[2],
           key: request.headers['idempotency-key'], requestHash,
         }));
+      }
+      const handoverReleaseLatest = /^\/api\/sites\/([^/]+)\/handover\/dossiers\/([^/]+)\/releases\/latest$/.exec(path);
+      if (handoverReleaseLatest && method === 'GET') {
+        return json(response, 200, await getLatestReleaseDecision(db, {
+          siteId: handoverReleaseLatest[1], dossierId: handoverReleaseLatest[2],
+        }, user));
+      }
+      const handoverReleases = /^\/api\/sites\/([^/]+)\/handover\/dossiers\/([^/]+)\/releases$/.exec(path);
+      if (handoverReleases && method === 'GET') {
+        return json(response, 200, await listReleaseDecisions(db, {
+          siteId: handoverReleases[1], dossierId: handoverReleases[2],
+        }, user));
+      }
+      if (handoverReleases && method === 'POST') {
+        return json(response, 201, await createReleaseDecision(db, handoverReleases[2], await readJson(request), user,
+          { siteId: handoverReleases[1] }));
       }
       const handoverRevisionAction = /^\/api\/sites\/([^/]+)\/handover\/dossiers\/([^/]+)\/revisions\/([^/]+)\/(publish|supersede)$/.exec(path);
       if (handoverRevisionAction && method === 'POST') {
