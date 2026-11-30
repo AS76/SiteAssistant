@@ -158,3 +158,4 @@ import './handover-ui.test.mjs';
 import './handover-attestations.test.mjs';
 import './handover-attestations-ui.test.mjs';
 import './handover-releases.test.mjs';
+import './handover-releases-ui.test.mjs';

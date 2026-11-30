@@ -83,7 +83,44 @@ function releaseValidity(value, t) {
   return value.indefinite ? esc(t('releaseValidityIndefinite')) : date(value.until);
 }
 
-export function renderHandoverReleases({ releases = null, canWrite = false, revision = null, t }) {
+// The scope of a historical decision is resolved against the revision it was
+// recorded on; the labels of the selected revision are used only as a fallback.
+function releaseScopeText(decision, revision, t) {
+  const areas = Array.isArray(decision.scope) ? decision.scope : [];
+  if (!areas.length) return '—';
+  const refs = Array.isArray(revision?.refs) ? revision.refs : [];
+  return areas.map(area => {
+    const ref = refs.find(row => row.ref_kind === area.kind &&
+      String(row.ref_id).toLowerCase() === String(area.id).toLowerCase());
+    return `${esc(t(kindKeys[area.kind] || 'coreUnknown'))}: ${esc(ref?.label || area.id)}`;
+  }).join('<br>');
+}
+
+function releaseUsersText(decision, t) {
+  const users = Array.isArray(decision.users) ? decision.users : [];
+  if (!users.length) return '—';
+  return users.map(entry => entry.role
+    ? esc(t(`responsibleRole_${entry.role}`))
+    : `<code>${esc(entry.userId)}</code>`).join(', ');
+}
+
+function releaseResidualText(decision, t) {
+  const actions = Array.isArray(decision.residual_actions) ? decision.residual_actions : [];
+  if (!actions.length) return '—';
+  return actions.map(row => `${esc(row.action)} — ${esc(t('releaseResponsible'))}: <code>${esc(row.responsibleUserId)}</code>`)
+    .join('<br>');
+}
+
+function releaseRevisionBadge(decision, { revision, currentRevisionId }, t) {
+  const current = currentRevisionId != null && decision.revision_id === currentRevisionId;
+  const selected = revision != null && decision.revision_id === revision.id;
+  return `<span class="badge" data-release-revision-badge="${current ? 'current' : 'historical'}"
+    data-release-selected="${selected}">${esc(t(current ? 'releaseCurrentRevision' : 'releaseHistoricalRevision'))}</span>`;
+}
+
+export function renderHandoverReleases({
+  releases = null, canWrite = false, revision = null, currentRevisionId = null, t,
+}) {
   if (releases == null) return '';
   const decisions = Array.isArray(releases) ? releases : Array.isArray(releases.decisions) ? releases.decisions : [];
   const refs = Array.isArray(revision?.refs) ? revision.refs : [];
@@ -122,17 +159,25 @@ export function renderHandoverReleases({ releases = null, canWrite = false, revi
     <div class="panel-header"><div><h2>${esc(t('handoverReleases'))}</h2>
       <p class="subtitle">${esc(t('releaseNotice'))}</p></div></div>
     <div class="panel-body">
-      ${decisions.length ? `<div class="table-scroll"><table><thead><tr>
-        <th scope="col">${esc(t('releaseOutcome'))}</th><th scope="col">${esc(t('releaseValidity'))}</th>
-        <th scope="col">${esc(t('releaseDecidedAt'))}</th><th scope="col">${esc(t('releaseConditions'))}</th>
-      </tr></thead><tbody>
-        ${decisions.map(decision => `<tr data-release-id="${esc(decision.id)}" data-release-outcome="${esc(decision.outcome)}">
-          <td><span class="badge" data-status="${esc(decision.outcome)}">${esc(t(releaseOutcomeKeys[decision.outcome] || 'coreUnknown'))}</span></td>
-          <td>${releaseValidity(decision.validity, t)}</td>
-          <td>${esc(String(decision.decided_at || '').replace('T', ' ').slice(0, 19))}</td>
-          <td class="prewrap">${esc(decision.conditions || '—')}</td>
-        </tr>`).join('')}
-      </tbody></table></div>` : `<p class="note">${esc(t('releaseNone'))}</p>`}
+      ${decisions.length ? `<ol class="handover-release-history">${decisions.map(decision => `
+        <li data-release-id="${esc(decision.id)}" data-release-outcome="${esc(decision.outcome)}"
+            data-release-revision="${esc(decision.revision_id)}">
+          <div class="panel-header"><div>
+            <h3><span class="badge" data-status="${esc(decision.outcome)}">${esc(t(releaseOutcomeKeys[decision.outcome] || 'coreUnknown'))}</span>
+              ${esc(t('handoverVersion'))} ${Number(decision.revision_number)}
+              ${releaseRevisionBadge(decision, { revision, currentRevisionId }, t)}</h3>
+            <p class="subtitle">${esc(t('releaseDecidedAt'))}: ${esc(String(decision.decided_at || '').replace('T', ' ').slice(0, 19))}
+              · ${esc(t('releaseDecidedBy'))}: <code>${esc(decision.decided_by_id || '—')}</code></p>
+          </div></div>
+          <dl class="detail-grid">
+            <div><dt>${esc(t('releaseValidity'))}</dt><dd>${releaseValidity(decision.validity, t)}</dd></div>
+            <div><dt>${esc(t('releaseConditions'))}</dt><dd class="prewrap">${esc(decision.conditions || '—')}</dd></div>
+            <div><dt>${esc(t('releaseMeasures'))}</dt><dd class="prewrap">${esc(decision.measures || '—')}</dd></div>
+            <div><dt>${esc(t('releaseScope'))}</dt><dd>${releaseScopeText(decision, decision.revision_id === revision?.id ? revision : null, t)}</dd></div>
+            <div><dt>${esc(t('releaseUsers'))}</dt><dd>${releaseUsersText(decision, t)}</dd></div>
+            <div><dt>${esc(t('releaseResidualActions'))}</dt><dd>${releaseResidualText(decision, t)}</dd></div>
+          </dl>
+        </li>`).join('')}</ol>` : `<p class="note">${esc(t('releaseNone'))}</p>`}
       ${form}
     </div>
   </section>`;
@@ -243,7 +288,8 @@ export function renderHandoverDetail({ dossier, selectedRevision, canWrite = fal
     ${renderHandoverRevision({ revision: selectedRevision, canWrite,
       isCurrent: selectedRevision?.id === currentId, t })}
     ${renderHandoverAttestations({ set: attestationSet, canWrite, t })}
-    ${renderHandoverReleases({ releases, canWrite, revision: selectedRevision, t })}
+    ${renderHandoverReleases({ releases, canWrite, revision: selectedRevision,
+      currentRevisionId: dossier.current_revision_id, t })}
   </section>`;
 }
 
