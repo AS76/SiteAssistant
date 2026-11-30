@@ -420,6 +420,34 @@ test('assistant: a status phrase does not add the progress family', async t => {
   assert.equal(second.reply, 'no such data in this site');
 });
 
+test('assistant: multi-part status questions accept each requested filter', async t => {
+  const { db, auth, site, close } = await fixture();
+  t.after(close);
+  // Two families, the same requested status: each filtered count answers its own part.
+  const multiFamily = provider([
+    { role: 'assistant', content: '', tool_calls: [
+      toolCall('count_records', { family: 'tasks', status: 'closed' }),
+      toolCall('count_records', { family: 'deviations', status: 'closed' }),
+    ] },
+    { role: 'assistant', content: 'One closed task and one closed deviation.' },
+  ]);
+  const first = await ask(db, site, auth.users.viewer, 'How many closed tasks and closed deviations are there?', 'en',
+    { fetchImpl: multiFamily.fetchImpl, apiKey: 'test-key', now: NOW });
+  assert.equal(first.reply, 'One closed task and one closed deviation.');
+
+  // One family, two requested statuses: separate filtered counts are both pertinent.
+  const multiStatus = provider([
+    { role: 'assistant', content: '', tool_calls: [
+      toolCall('count_records', { family: 'deviations', status: 'open' }),
+      toolCall('count_records', { family: 'deviations', status: 'closed' }),
+    ] },
+    { role: 'assistant', content: 'One open and one closed deviation.' },
+  ]);
+  const second = await ask(db, site, auth.users.viewer, 'How many open and closed deviations are there?', 'en',
+    { fetchImpl: multiStatus.fetchImpl, apiKey: 'test-key', now: NOW });
+  assert.equal(second.reply, 'One open and one closed deviation.');
+});
+
 test('assistant: a narrowed count cannot prove a site-wide absence', async t => {
   const { db, auth, site, close } = await fixture();
   t.after(close);

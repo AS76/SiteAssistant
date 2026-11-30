@@ -267,11 +267,14 @@ const PERIOD_INTENT = {
   this_week: /\b(questa settimana|settimana corrente|this week)\b/i,
 };
 
-function requestedStatusFilter(text, families) {
-  if (typeof text !== 'string' || families.length !== 1) return null;
-  const statuses = Object.entries(STATUS_INTENT).filter(([, pattern]) => pattern.test(text)).map(([status]) => status);
-  if (statuses.length !== 1 || !STATUS_VALUES[families[0]]?.includes(statuses[0])) return null;
-  return { family: families[0], status: statuses[0] };
+// Every status the question names and that is meaningful for at least one of its families.
+// A multi-part question ("closed tasks and closed deviations", "open and closed deviations")
+// asks for each of these combinations, so a call is checked against the question, not against
+// a single global filter.
+function requestedStatuses(text, families) {
+  if (typeof text !== 'string' || !families.length) return [];
+  const mentioned = Object.entries(STATUS_INTENT).filter(([, pattern]) => pattern.test(text)).map(([status]) => status);
+  return mentioned.filter(status => families.some(family => STATUS_VALUES[family]?.includes(status)));
 }
 
 function requestedPeriod(text) {
@@ -288,7 +291,7 @@ function requestedPeriod(text) {
 // Coverage matters as much as the subject: an unrestricted question ("are there deviations?")
 // is not answered by a query narrowed to one status or one period, and a status question is not
 // answered by a query counting some other status.
-function isPertinent({ name, args, result }, families, filter, period) {
+function isPertinent({ name, args, result }, families, statuses, period) {
   if (period ? args?.period !== period : args?.period !== undefined) return false;
   if (name === 'sum_hours') return !families.length || families.includes('time_bookings');
   const family = args?.family;
@@ -298,8 +301,8 @@ function isPertinent({ name, args, result }, families, filter, period) {
   // Grouped counts list every status of the family, so they cover a requested status even when
   // its count is zero and it therefore has no row in by_status.
   const grouped = args?.group_by_status === true && Array.isArray(result?.by_status);
-  if (args?.status !== undefined) return filter ? args.status === filter.status : false;
-  return filter ? grouped : true;
+  if (args?.status !== undefined) return statuses.includes(args.status) && STATUS_VALUES[family]?.includes(args.status);
+  return statuses.length ? grouped : true;
 }
 
 // A claim about site data must rest on a successful and pertinent tool result. When it does
@@ -313,7 +316,7 @@ export function claimGuard({ reply, lang, intent, question, calls, results, last
   // The question names a data subject the tools cannot read: a successful query on another
   // family must not be presented as an answer about it.
   if (!families.length && UNSUPPORTED_SUBJECT.test(question || '')) return UNVERIFIED[lang];
-  const filter = requestedStatusFilter(question, families);
+  const statuses = requestedStatuses(question, families);
   const period = requestedPeriod(question);
   const successful = results.map((result, index) => ({ result, name: calls[index].name, args: calls[index].args }))
     .filter(({ result }) => !isFailure(result));
@@ -321,9 +324,9 @@ export function claimGuard({ reply, lang, intent, question, calls, results, last
   // A failing tool alongside a usable, pertinent result is not a failed verification: the
   // recovery round after the error keeps the answer, and the user keeps its citations.
   const usable = lastRound.some(({ name, args, result }) => !isFailure(result) && !isEmptyResult(name, result) &&
-    isPertinent({ name, args, result }, families, filter, period));
+    isPertinent({ name, args, result }, families, statuses, period));
   if (lastRound.some(({ result }) => isFailure(result)) && !usable) return UNVERIFIED[lang];
-  const pertinent = successful.filter(entry => isPertinent(entry, families, filter, period));
+  const pertinent = successful.filter(entry => isPertinent(entry, families, statuses, period));
   if (!pertinent.length) return UNVERIFIED[lang];
   const records = pertinent.filter(entry => entry.name !== 'sum_hours');
   // An absence is a statement about the whole question: every family it names must have
