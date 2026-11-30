@@ -191,14 +191,28 @@ const FAMILY_INTENT = {
   site_progress_items: /\b(avanzamento|progress)\b/i,
   wbs: /\b(wbs|struttura|work structure)\b/i,
 };
-// Data the assistant is asked about but has no read tool for: still a data question.
-const OTHER_DATA_NOUN = /\b(ispezion\w*|inspection\w*|finding\w*)\b/i;
+// "in progress" is a task status, not a mention of the progress family: status phrases are
+// removed before the subject is detected, or one question would name two families.
+const STATUS_PHRASE = /\b(in progress|in corso|da verificare|to verify|lavori completati|work completed)\b/gi;
+// Data the assistant is asked about but has no read tool for. A successful query on some other
+// family cannot answer these: it must not be treated as a pertinent result.
+const UNSUPPORTED_SUBJECT = new RegExp('\\b(' + [
+  'ispezion\\w*', 'inspection\\w*', 'finding\\w*', 'certificat\\w*', 'certification\\w*',
+  'attrezzatur\\w*', 'equipment\\w*', 'tool\\w*', 'pacchett\\w*', 'package\\w*',
+  'spedizion\\w*', 'shipment\\w*', 'asset\\w*',
+].join('|') + ')\\b', 'i');
+
+export function requestedFamilies(text) {
+  if (typeof text !== 'string') return [];
+  const subject = text.replace(STATUS_PHRASE, ' ');
+  return Object.entries(FAMILY_INTENT).filter(([, pattern]) => pattern.test(subject)).map(([family]) => family);
+}
 
 export function dataIntent(text) {
   if (typeof text !== 'string') return false;
   if (DATA_INTENT.some(pattern => pattern.test(text))) return true;
   if (NAVIGATION.test(text)) return false;
-  return Object.values(FAMILY_INTENT).some(pattern => pattern.test(text)) || OTHER_DATA_NOUN.test(text);
+  return requestedFamilies(text).length > 0 || UNSUPPORTED_SUBJECT.test(text);
 }
 
 const isFailure = result => typeof result?.error === 'string';
@@ -230,11 +244,6 @@ const PERIOD_INTENT = {
   this_week: /\b(questa settimana|settimana corrente|this week)\b/i,
 };
 
-export function requestedFamilies(text) {
-  if (typeof text !== 'string') return [];
-  return Object.entries(FAMILY_INTENT).filter(([, pattern]) => pattern.test(text)).map(([family]) => family);
-}
-
 function requestedStatusFilter(text, families) {
   if (typeof text !== 'string' || families.length !== 1) return null;
   const statuses = Object.entries(STATUS_INTENT).filter(([, pattern]) => pattern.test(text)).map(([status]) => status);
@@ -248,9 +257,11 @@ function requestedPeriod(text) {
   return periods.length === 1 ? periods[0] : null;
 }
 
-// A result is pertinent when it covers the requested period, queried a requested record
-// family, and, for an unambiguous status question, when the family's status column was
-// actually filtered by that value.
+// A result is pertinent when it covers the requested period and queried a record family the
+// question named; for an unambiguous status question, the family's status column must have
+// been filtered by that value. A question that names no queryable family keeps the historical
+// cross-family behaviour, unless it names a subject without a read tool: that case is rejected
+// in claimGuard, before any result is considered.
 function isPertinent({ name, args }, families, filter, period) {
   if (period && args?.period !== period) return false;
   if (name === 'sum_hours') return !families.length || families.includes('time_bookings');
@@ -267,10 +278,13 @@ function isPertinent({ name, args }, families, filter, period) {
 // not, the reply is replaced: no pertinent result, or a last round with nothing usable, means
 // "not verified"; a pertinent search that returns no rows means "no such data in this site".
 // A search on another family, without the requested status, or over another period cannot
-// support either statement.
+// support either statement. A cited subject the assistant cannot query is never supported.
 export function claimGuard({ reply, lang, intent, question, calls, results, lastRound }) {
   if (!intent) return reply;
   const families = requestedFamilies(question);
+  // The question names a data subject the tools cannot read: a successful query on another
+  // family must not be presented as an answer about it.
+  if (!families.length && UNSUPPORTED_SUBJECT.test(question || '')) return UNVERIFIED[lang];
   const filter = requestedStatusFilter(question, families);
   const period = requestedPeriod(question);
   const successful = results.map((result, index) => ({ result, name: calls[index].name, args: calls[index].args }))

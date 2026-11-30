@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { createSite, updateSiteAssistant } from '../server/repository.mjs';
-import { assistantApiKey, assistantProviderConfig, chat, claimGuard, dataIntent } from '../server/assistant.mjs';
+import { assistantApiKey, assistantProviderConfig, chat, claimGuard, dataIntent, requestedFamilies } from '../server/assistant.mjs';
 import { authFixture } from './helpers/auth.mjs';
 import { openSqliteTestDb } from './helpers/db.mjs';
 
@@ -372,6 +372,52 @@ test('assistant: a result over another period cannot support the answer', async 
   assert.equal(third.reply, 'non risulta nei dati di questo cantiere');
   assert.deepEqual(JSON.parse(correctWindow.bodies[1].messages.at(-1).content).period,
     { from: '2026-11-30', to: '2026-12-06' });
+});
+
+test('assistant: a subject without a read tool cannot be answered from another family', async t => {
+  const { db, auth, site, close } = await fixture();
+  t.after(close);
+  for (const [language, question, expected] of [['en', 'Are there inspections?', 'I could not verify it'],
+    ['it', 'Ci sono ispezioni?', 'non ho potuto verificarlo']]) {
+    assert.deepEqual(requestedFamilies(question), []);
+    const { fetchImpl } = provider([
+      // The diary has rows: the search succeeds and is not empty, but it is about another subject.
+      { role: 'assistant', content: '', tool_calls: [toolCall('find_records', { family: 'diary' })] },
+      { role: 'assistant', content: 'Yes, there are three inspections.' },
+    ]);
+    const result = await ask(db, site, auth.users.viewer, question, language,
+      { fetchImpl, apiKey: 'test-key', now: NOW });
+    assert.equal(result.reply, expected, question);
+    assert.deepEqual(result.citations, []);
+  }
+});
+
+test('assistant: a status phrase does not add the progress family', async t => {
+  // "in progress" is a task status; it must not also name the progress family.
+  assert.deepEqual(requestedFamilies('Are there tasks in progress?'), ['tasks']);
+  assert.deepEqual(requestedFamilies('Ci sono attività in corso?'), ['tasks']);
+  assert.deepEqual(requestedFamilies("Come va l'avanzamento per sezione?"), ['site_progress_items']);
+  assert.deepEqual(requestedFamilies('How is progress going by section?'), ['site_progress_items']);
+
+  const { db, auth, site, close } = await fixture();
+  t.after(close);
+  // One family and one status, so the status filter is validated: a count of closed tasks
+  // proves nothing about the tasks in progress the question asked for.
+  const wrongStatus = provider([
+    { role: 'assistant', content: '', tool_calls: [toolCall('count_records', { family: 'tasks', status: 'closed' })] },
+    { role: 'assistant', content: 'No tasks are in progress.' },
+  ]);
+  const first = await ask(db, site, auth.users.viewer, 'Are there tasks in progress?', 'en',
+    { fetchImpl: wrongStatus.fetchImpl, apiKey: 'test-key', now: NOW });
+  assert.equal(first.reply, 'I could not verify it');
+
+  const rightStatus = provider([
+    { role: 'assistant', content: '', tool_calls: [toolCall('count_records', { family: 'tasks', status: 'in_progress' })] },
+    { role: 'assistant', content: 'No tasks are in progress.' },
+  ]);
+  const second = await ask(db, site, auth.users.viewer, 'Are there tasks in progress?', 'en',
+    { fetchImpl: rightStatus.fetchImpl, apiKey: 'test-key', now: NOW });
+  assert.equal(second.reply, 'no such data in this site');
 });
 
 test('assistant: a status filter narrows the count instead of counting every row', async t => {
