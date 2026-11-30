@@ -103,10 +103,21 @@ authorisation system.
 
 | Action | Role | Rule |
 | --- | --- | --- |
-| List links, read the state of a dependent target | Handover reader roles (`owner`, `editor`, `verifier`, `viewer`) | Same perimeter as the other handover reads. |
+| List links, read the state of a dependent target | Handover reader roles (`owner`, `editor`, `verifier`, `viewer`) | Same perimeter as the other handover reads, and the module of each target (`wbs`, `tasks`, `deviations`) as the ordinary routes require it. |
 | Create or revoke a link | Handover writer roles (`owner`, `editor`, the demo role) | A `verifier` or a `viewer` is refused with `403 FORBIDDEN`. |
-| Resolve the target | The caller must be able to read it | A record of another site is `422 CROSS_SITE_REFERENCE` for a member of both sites and `404 REFERENCE_NOT_FOUND` otherwise. |
+| Resolve the target | The caller must be able to read it | A record of another site is `422 CROSS_SITE_REFERENCE` for a member of both sites and `404 REFERENCE_NOT_FOUND` otherwise; a member denied the target module is `403 MODULE_FORBIDDEN`. |
 | Resolve the area | The reference must belong to the revision and the site | An area the revision does not carry is `422 invalid_scope`; a revision of another site is `422 CROSS_SITE_REFERENCE`. |
+
+The module permission is the one the ordinary routes already enforce (`GET` WBS,
+tasks and deviations call `requireModule`). The link is not a way around it:
+
+- creating a link resolves the target through the target module, so a member
+  denied that module is refused with `403 MODULE_FORBIDDEN`;
+- the explicit access check resolves the target the same way;
+- the listing returns only the snapshots of the modules the caller may read. A
+  link whose target module is denied is omitted, and an explicit `target_kind`
+  naming a denied module is refused instead of being silently emptied;
+- a revocation returns the revoked snapshot, so it reads the target module too.
 
 ## 6. Rejections
 
@@ -121,6 +132,7 @@ authorisation system.
 | Unknown link | `404 EXECUTION_LINK_NOT_FOUND` |
 | Dependent access or transition without a valid release | `409 release_prerequisite_not_met` |
 | Dependent access or transition whose linked area is outside the perimeter the decision records | `409 release_prerequisite_not_met` |
+| Target module (`wbs`, `tasks`, `deviations`) denied to the caller, when resolving the target, in the listing, with an explicit filter or on revocation | `403 MODULE_FORBIDDEN` |
 | Reader role creating or revoking a link | `403 FORBIDDEN` |
 
 `invalid_scope` and `revision_not_current` are written in lower case as the
@@ -132,7 +144,7 @@ it belongs to the handover refusals.
 
 | Method and path | Purpose |
 | --- | --- |
-| `GET /api/sites/:site/handover/dossiers/:dossier/execution-links` | Lists the links of the dossier, newest first. Optional `target_kind`, `target_id`, `requirement`. |
+| `GET /api/sites/:site/handover/dossiers/:dossier/execution-links` | Lists the links of the dossier, newest first. Optional `target_kind`, `target_id`, `requirement`. Only the targets whose module the caller may read are returned. |
 | `POST /api/sites/:site/handover/dossiers/:dossier/execution-links` | Declares a link. |
 | `POST /api/sites/:site/handover/dossiers/:dossier/execution-links/:link/revoke` | Revokes a link with a reason. |
 | `GET /api/sites/:site/handover/execution-access?target_kind=…&target_id=…&requirement=…` | Explicit access check; `404`/`409` when the target is unknown or a prerequisite is not met. |
@@ -202,8 +214,12 @@ status and the task events are unchanged, and nothing is written.
   file covers the positive path, the revocation (which stops blocking) and the
   refusal to link an area of a non-current revision. It also checks that a
   restricted release whose perimeter records only one of the two areas of the
-  revision releases the link on that area and refuses the link on the other one,
-  for the access check and for the task transition.
+  revision releases the link on that area and refuses the link on the other one
+  (access and transition), and that a member denied the target module is refused
+  at creation and at the explicit access check. It also verifies that the listing
+  never returns the snapshot of a denied module, that an explicit `target_kind`
+  naming it is refused, and that an authorised role keeps creating and reading
+  the same links.
 
 ## 10. Conservative choices and out of scope
 

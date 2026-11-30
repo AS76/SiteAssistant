@@ -471,4 +471,64 @@ for (const driver of ['sqlite', 'pg']) test(`handover execution links ${driver =
     checked(t, await transition(taskA.id, { to: 'in_progress' }, { cookie: ownerCookie }), 200);
     t.assert.deepEqual(await taskEvents(taskA.id), ['create', 'start']);
   });
+
+  await t.test('H12: a denied target module is enforced on links and on their snapshots', async () => {
+    // The module permission of the target is the one the ordinary routes use: the
+    // viewer keeps the tasks module denied only, the editor loses the WBS and the
+    // deviations modules and keeps tasks.
+    t.mock.timers.setTime(Date.parse('2030-02-03T02:00:00.000Z'));
+    for (const [role, module] of [['viewer', 'tasks'], ['editor', 'wbs'], ['editor', 'deviations']]) {
+      await db.run(`INSERT INTO member_module_access (id, site_id, user_id, module, allowed, created_at, updated_at)
+        VALUES (?, ?, ?, ?, FALSE, ?, ?)`, randomUUID(), site.id, users[role].id, module, start, start);
+    }
+    const twoAreas = await prepare('Synthetic module dossier', { cookie: cookies.owner });
+    const wbsModule = checked(t, await request('/api/wbs', { method: 'POST', cookie: cookies.owner, body: {
+      site_id: site.id, wbs_code: 'S10.4', description: 'Synthetic module target',
+    } }), 201);
+    const taskModule = await newTask('Synthetic module task');
+    const moduleLinks = {};
+    for (const [targetKind, targetId] of [['wbs', wbsModule.id], ['task', taskModule.id], ['deviation', deviationId]]) {
+      moduleLinks[targetKind] = checked(t, await addLink(twoAreas.dossier.id, { revisionId: twoAreas.revision.id,
+        scopeKind: 'place', scopeRefId: place.id, targetKind, targetId, requirement: 'access' }), 201);
+    }
+
+    // The listing never hands over the snapshot of a module the reader is denied,
+    // while the modules it may read stay visible.
+    const viewerList = checked(t, await send(linksPath(twoAreas.dossier.id), { cookie: cookies.viewer }), 200);
+    t.assert.deepEqual(viewerList.links.map(entry => entry.target.kind).sort(), ['deviation', 'wbs']);
+    checked(t, await send(`${linksPath(twoAreas.dossier.id)}?target_id=${taskModule.id}`, { cookie: cookies.viewer }), 200)
+      .links.forEach(entry => t.assert.notEqual(entry.target.kind, 'task'));
+    // An explicit filter is a request for the denied module: it is refused.
+    checked(t, await send(`${linksPath(twoAreas.dossier.id)}?target_kind=task`, { cookie: cookies.viewer }),
+      403, 'MODULE_FORBIDDEN');
+    const viewerWbs = checked(t, await send(`${linksPath(twoAreas.dossier.id)}?target_kind=wbs`, { cookie: cookies.viewer }), 200);
+    t.assert.equal(viewerWbs.links.some(entry => entry.target.id === wbsModule.id), true);
+
+    // The same permission is checked when the target is resolved: neither the
+    // explicit access check nor the creation reaches a denied record.
+    checked(t, await access('task', taskModule.id, 'access', { cookie: cookies.viewer }), 403, 'MODULE_FORBIDDEN');
+    checked(t, await addLink(twoAreas.dossier.id, { revisionId: twoAreas.revision.id, scopeKind: 'place',
+      scopeRefId: place.id, targetKind: 'wbs', targetId: wbsModule.id, requirement: 'access' }, { cookie: cookies.editor }),
+    403, 'MODULE_FORBIDDEN');
+    checked(t, await addLink(twoAreas.dossier.id, { revisionId: twoAreas.revision.id, scopeKind: 'place',
+      scopeRefId: place.id, targetKind: 'deviation', targetId: deviationId, requirement: 'access' }, { cookie: cookies.editor }),
+    403, 'MODULE_FORBIDDEN');
+    // Control: the roles and the modules that are authorised keep working, and
+    // the owner still reads the whole set of links.
+    const editorTask = await newTask('Synthetic editor module task');
+    checked(t, await addLink(twoAreas.dossier.id, { revisionId: twoAreas.revision.id, scopeKind: 'place',
+      scopeRefId: place.id, targetKind: 'task', targetId: editorTask.id, requirement: 'access' }, { cookie: cookies.editor }), 201);
+    // The viewer keeps the WBS module: the refusal is the missing release, never
+    // the module permission.
+    checked(t, await access('wbs', wbsModule.id, 'access', { cookie: cookies.viewer }), 409, 'release_prerequisite_not_met');
+    const ownerList = checked(t, await send(linksPath(twoAreas.dossier.id)), 200);
+    const snapshot = ownerList.links.find(entry => entry.target.id === taskModule.id);
+    t.assert.equal(snapshot.target.label, 'Synthetic module task');
+    t.assert.equal(snapshot.target.status, 'todo');
+    // The revocation returns the revoked snapshot: the denied module is refused
+    // there too, while the owner ends the same link.
+    checked(t, await revokeLink(twoAreas.dossier.id, moduleLinks.wbs.id, { reason: 'Synthetic module attempt' },
+      { cookie: cookies.editor }), 403, 'MODULE_FORBIDDEN');
+    checked(t, await revokeLink(twoAreas.dossier.id, moduleLinks.wbs.id, { reason: 'Synthetic owner withdrawal' }), 200);
+  });
 });

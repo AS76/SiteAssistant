@@ -3,6 +3,7 @@ import { appendAuditEvent } from './audit.mjs';
 import {
   effectiveReleaseState, RELEASED_RELEASE_STATES, RELEASE_SCOPE_KINDS, scopedDossier, scopedRevision,
 } from './handover-releases.mjs';
+import { moduleAllowed, requireModule } from './module-access.mjs';
 import { fail, invalid, lockSite, requireUser, scopedReference, text, uuid, validateInput } from './place-asset-scope.mjs';
 import { ROLES, requireRole } from './repository.mjs';
 
@@ -15,6 +16,10 @@ export const EXECUTION_TARGET_KINDS = ['wbs', 'task', 'deviation'];
 // WBS node or a deviation can carry. The others are the task transition actions.
 export const EXECUTION_REQUIREMENTS = ['access', 'start', 'submit', 'verify', 'reopen'];
 const TARGET_KIND_LABELS = { wbs: 'WBS node', task: 'Task', deviation: 'Deviation' };
+// Resolving a target reads the module that owns it, exactly as the ordinary
+// routes do: a member denied `wbs`, `tasks` or `deviations` must not reach the
+// same records through a handover link.
+const TARGET_KIND_MODULES = { wbs: 'wbs', task: 'tasks', deviation: 'deviations' };
 const MAX_REASON = 2000;
 
 function instantText(value) {
@@ -49,8 +54,10 @@ export function publicExecutionLink(row) {
 
 // The target is resolved with the same site scoping as every other reference:
 // a record of another site is a cross-site reference for a member of that site
-// and simply not found otherwise.
-async function targetSummary(db, kind, id, siteId, user) {
+// and simply not found otherwise. The resolution is followed by the module
+// permission of the target, so the link never becomes a side door to a module
+// the member has been denied.
+async function resolveTarget(db, kind, id, siteId, user) {
   if (kind === 'wbs') {
     const record = await db.get(`SELECT id, site_id, wbs_code, description, archived_at, missing_from_source
       FROM project_structure WHERE id = ?`, id);
@@ -69,6 +76,12 @@ async function targetSummary(db, kind, id, siteId, user) {
   const record = await db.get('SELECT id, site_id, deviation_no, title, status FROM deviations WHERE id = ?', id);
   const row = await scopedReference(db, record, siteId, user, TARGET_KIND_LABELS[kind]);
   return { id: row.id, label: `${row.deviation_no ?? 'no number'} · ${row.title ?? 'untitled'}`, status: row.status ?? null };
+}
+
+async function targetSummary(db, kind, id, siteId, user) {
+  const summary = await resolveTarget(db, kind, id, siteId, user);
+  await requireModule(db, siteId, user, TARGET_KIND_MODULES[kind]);
+  return summary;
 }
 
 // The area of the revision the link refers to. It must already be a recorded
@@ -94,6 +107,17 @@ function requirementInput(kind, requirement) {
   return requirement;
 }
 
+// A reader sees the snapshots of the links whose target module it may read. The
+// frozen label and status of a task, a WBS node or a deviation are that module's
+// data: the link must not hand them over to an account the module is denied.
+async function readableTargetKinds(db, siteId, user) {
+  const kinds = new Set();
+  for (const kind of EXECUTION_TARGET_KINDS) {
+    if (await moduleAllowed(db, siteId, user, TARGET_KIND_MODULES[kind])) kinds.add(kind);
+  }
+  return kinds;
+}
+
 export async function listExecutionLinks(db, { siteId, dossierId, targetKind, targetId, requirement } = {}, user) {
   requireUser(user);
   const site = uuid(siteId, 'siteId');
@@ -105,6 +129,9 @@ export async function listExecutionLinks(db, { siteId, dossierId, targetKind, ta
     if (!EXECUTION_TARGET_KINDS.includes(targetKind)) {
       invalid(`target_kind must be one of ${EXECUTION_TARGET_KINDS.join(', ')}.`);
     }
+    // An explicit filter is a request for that module's records: it is refused,
+    // not silently emptied, when the module is not available.
+    await requireModule(db, site, user, TARGET_KIND_MODULES[targetKind]);
     clauses.push('target_kind = ?');
     values.push(targetKind);
   }
@@ -119,8 +146,11 @@ export async function listExecutionLinks(db, { siteId, dossierId, targetKind, ta
     clauses.push('requirement = ?');
     values.push(requirement);
   }
+  const readable = await readableTargetKinds(db, site, user);
   const links = (await db.all(`SELECT * FROM handover_execution_links WHERE ${clauses.join(' AND ')}
-    ORDER BY created_at DESC, id`, ...values)).map(publicExecutionLink);
+    ORDER BY created_at DESC, id`, ...values))
+    .filter(row => readable.has(row.target_kind))
+    .map(publicExecutionLink);
   return { dossier_id: dossier, links };
 }
 
@@ -193,6 +223,9 @@ export async function revokeExecutionLink(db, dossierId, linkId, input, user, { 
       site, dossier, link);
     if (!current) fail(404, 'EXECUTION_LINK_NOT_FOUND', 'Execution link not found.');
     if (current.revoked_at != null) fail(409, 'EXECUTION_LINK_NOT_ACTIVE', 'The execution link is already revoked.');
+    // The revocation returns the revoked snapshot, so it reads the target module
+    // like the listing does.
+    await requireModule(tx, site, user, TARGET_KIND_MODULES[current.target_kind]);
     const now = new Date().toISOString();
     const revoked = await tx.get(`UPDATE handover_execution_links SET revoked_at = ?, revoked_by_id = ?, revoke_reason = ?
       WHERE id = ? AND site_id = ? AND revoked_at IS NULL RETURNING *`, now, user.id, reason, link, site);
