@@ -237,10 +237,42 @@ test('assistant: data intent separates site questions from navigation', () => {
     'How are deviations distributed by area?', 'Are there days without bookings?']) {
     assert.equal(dataIntent(question), true, question);
   }
+  // A data marker wins over a navigation phrase in the same question.
+  for (const question of ['Help me count the open deviations', 'Come posso sapere quante deviazioni sono aperte?',
+    'Where can I see how many tasks are blocked?']) {
+    assert.equal(dataIntent(question), true, question);
+  }
   for (const question of ['Come si usa la schermata delle deviazioni?', 'How do I create a task?',
-    'Dove trovo il pulsante AI?', 'Where is the diary screen?']) {
+    'Dove trovo il pulsante AI?', 'Where is the diary screen?', 'Come si usa la schermata Deviazioni?']) {
     assert.equal(dataIntent(question), false, question);
   }
+});
+
+test('assistant: a data question phrased with a navigation opening still forces a tool round', async t => {
+  const { db, auth, site, close } = await fixture();
+  t.after(close);
+  for (const [language, question] of [['en', 'Help me count the open deviations'],
+    ['it', 'Come posso sapere quante deviazioni sono aperte?']]) {
+    const { bodies, fetchImpl } = provider([
+      { role: 'assistant', content: '', tool_calls: [toolCall('count_records', { family: 'deviations', status: 'open' })] },
+      { role: 'assistant', content: 'One open deviation.' },
+    ]);
+    const result = await ask(db, site, auth.users.viewer, question, language,
+      { fetchImpl, apiKey: 'test-key', now: NOW });
+    assert.equal(bodies[0].tool_choice, 'required', question);
+    assert.equal(bodies[1].messages.at(-1).role, 'tool', question);
+    assert.equal(result.reply, 'One open deviation.');
+  }
+});
+
+test('assistant: a how-to question about the deviations screen stays a direct answer', async t => {
+  const { db, auth, site, close } = await fixture();
+  t.after(close);
+  const { bodies, fetchImpl } = provider([{ role: 'assistant', content: 'Apri la vista Deviazioni dal menu.' }]);
+  const result = await ask(db, site, auth.users.viewer, 'Come si usa la schermata Deviazioni?', 'it',
+    { fetchImpl, apiKey: 'test-key', now: NOW });
+  assert.equal(bodies[0].tool_choice, 'auto');
+  assert.equal(result.reply, 'Apri la vista Deviazioni dal menu.');
 });
 
 test('assistant: the claim guard keeps answers grounded on successful results', () => {

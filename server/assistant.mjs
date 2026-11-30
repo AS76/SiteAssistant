@@ -165,6 +165,9 @@ Non-negotiable rules:
 };
 
 // Questions that ask for site facts need a tool result; "how do I use this screen" does not.
+// A data marker always wins: "help me count the open deviations" is a data question even when
+// it opens with a navigation phrase. Navigation only suppresses a bare mention of a record
+// family, as in "how do I open the deviations screen".
 const NAVIGATION = /\b(how (do|can|does|should|to)\b|where (do|can|is|are)\b|come (si|posso|faccio|devo)\b|dove (si|posso|trovo)\b|aiuto|help me|explain how|spiega come)\b/i;
 const DATA_INTENT = [
   /\b(quant[oa]|quanti|quante|numero|conteggio|totale|somma)\b/i,
@@ -176,13 +179,25 @@ const DATA_INTENT = [
   /\b(are there|is there|does .* exist|do .* exist|exist)\b/i,
   /\b(list|show|find|search|tell me|due|overdue|late)\b/i,
   /\b(today|yesterday|this week|last week|this month)\b/i,
-  /\b(deviazion\w*|deviation\w*|attivit\w*|activit\w*|task\w*|ispezion\w*|inspection\w*|finding\w*|ore|hours|prenotazion\w*|booking\w*|diario|diary|impatt\w*|impact\w*|claim\w*|avanzamento|progress|wbs|struttura)\b/i,
 ];
+// Record families the assistant can query, keyed by the FAMILIES table.
+const FAMILY_INTENT = {
+  deviations: /\b(deviazion\w*|deviation\w*)\b/i,
+  tasks: /\b(attivit\w*|activit\w*|task\w*)\b/i,
+  diary: /\b(diario|diary)\b/i,
+  time_bookings: /\b(ore|hours|prenotazion\w*|booking\w*)\b/i,
+  cost_impacts: /\b(impatt\w*|impact\w*|claim\w*)\b/i,
+  site_progress_items: /\b(avanzamento|progress)\b/i,
+  wbs: /\b(wbs|struttura|work structure)\b/i,
+};
+// Data the assistant is asked about but has no read tool for: still a data question.
+const OTHER_DATA_NOUN = /\b(ispezion\w*|inspection\w*|finding\w*)\b/i;
 
 export function dataIntent(text) {
   if (typeof text !== 'string') return false;
+  if (DATA_INTENT.some(pattern => pattern.test(text))) return true;
   if (NAVIGATION.test(text)) return false;
-  return DATA_INTENT.some(pattern => pattern.test(text));
+  return Object.values(FAMILY_INTENT).some(pattern => pattern.test(text)) || OTHER_DATA_NOUN.test(text);
 }
 
 const isFailure = result => typeof result?.error === 'string';
