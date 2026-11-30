@@ -912,6 +912,84 @@ test('assistant: a follow-up inherits the scope through intermediate questions',
   assert.equal(result.reply, 'no such data in this site');
 });
 
+test('assistant: an unlimited follow-up drops the inherited window', async t => {
+  const { db, auth, site, close } = await fixture();
+  t.after(close);
+  // The follow-up names no family and no period, but "at all"/"in generale" is the same
+  // clause marker a named clause carries: the earlier "today" is not inherited, so the zero
+  // of the closed deviations recorded today says nothing about the site's history.
+  for (const [language, first, followUp, absent, cautious] of [
+    ['en', 'Are there open deviations today?', 'Are there any closed ones at all?',
+      'no such data in this site', 'I could not verify it'],
+    ['it', 'Ci sono deviazioni aperte oggi?', 'Ce ne sono di chiuse in generale?',
+      'non risulta nei dati di questo cantiere', 'non ho potuto verificarlo'],
+  ]) {
+    const messages = [
+      { role: 'user', content: first },
+      { role: 'assistant', content: 'One open deviation.' },
+      { role: 'user', content: followUp },
+    ];
+    // The count over the inherited window is zero and must not be read as an absence: the
+    // closed deviation of the fixture was recorded on 2026-11-02.
+    const windowed = provider([
+      { role: 'assistant', content: '',
+        tool_calls: [toolCall('count_records', { family: 'deviations', status: 'closed', period: 'today' })] },
+      { role: 'assistant', content: absent },
+    ]);
+    const firstTurn = await chat(db, { siteId: site.id, user: auth.users.viewer, language, messages },
+      { fetchImpl: windowed.fetchImpl, apiKey: 'test-key', now: NOW });
+    assert.equal(firstTurn.reply, cautious, followUp);
+    assert.deepEqual(firstTurn.citations, [], followUp);
+
+    // The explicitly unlimited clause is a window-less query, and the guard asks for it.
+    const unlimited = provider([
+      { role: 'assistant', content: '',
+        tool_calls: [toolCall('count_records', { family: 'deviations', status: 'closed' })] },
+      { role: 'assistant', content: 'One closed deviation, none today.' },
+    ]);
+    const secondTurn = await chat(db, { siteId: site.id, user: auth.users.viewer, language, messages },
+      { fetchImpl: unlimited.fetchImpl, apiKey: 'test-key', now: NOW });
+    assert.equal(secondTurn.reply, 'One closed deviation, none today.', followUp);
+  }
+});
+
+test('assistant: a follow-up without the unlimited wording keeps the inherited window', async t => {
+  const { db, auth, site, close } = await fixture();
+  t.after(close);
+  // The same follow-up without "at all"/"in generale" still asks about the earlier window, so
+  // an unrestricted count that finds the older closed deviation cannot rewrite its scope.
+  for (const [language, first, followUp, absent, cautious] of [
+    ['en', 'Are there open deviations today?', 'And the closed ones?',
+      'no such data in this site', 'I could not verify it'],
+    ['it', 'Ci sono deviazioni aperte oggi?', 'E quelle chiuse?',
+      'non risulta nei dati di questo cantiere', 'non ho potuto verificarlo'],
+  ]) {
+    const messages = [
+      { role: 'user', content: first },
+      { role: 'assistant', content: 'One open deviation.' },
+      { role: 'user', content: followUp },
+    ];
+    const windowed = provider([
+      { role: 'assistant', content: '',
+        tool_calls: [toolCall('count_records', { family: 'deviations', status: 'closed', period: 'today' })] },
+      { role: 'assistant', content: 'None closed today.' },
+    ]);
+    const kept = await chat(db, { siteId: site.id, user: auth.users.viewer, language, messages },
+      { fetchImpl: windowed.fetchImpl, apiKey: 'test-key', now: NOW });
+    assert.equal(kept.reply, absent, followUp);
+
+    // A window-less count does not answer the inherited window.
+    const unrestricted = provider([
+      { role: 'assistant', content: '',
+        tool_calls: [toolCall('count_records', { family: 'deviations', status: 'closed' })] },
+      { role: 'assistant', content: 'None closed today.' },
+    ]);
+    const narrowed = await chat(db, { siteId: site.id, user: auth.users.viewer, language, messages },
+      { fetchImpl: unrestricted.fetchImpl, apiKey: 'test-key', now: NOW });
+    assert.equal(narrowed.reply, cautious, followUp);
+  }
+});
+
 test('assistant: a status belongs to the family named next to it', async t => {
   const { db, auth, site, close } = await fixture();
   t.after(close);
