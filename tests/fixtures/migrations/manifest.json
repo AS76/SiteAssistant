@@ -430,5 +430,11 @@
     "file": "078_release_decisions.sql",
     "sqlite": "2731c434723658bd979301d344fae27b0306de21e82d421427eec5a723c60dca",
     "pg": "dbb55a31878cbcc59a2887a96570d779b6b38fba40d0ca83d44b7ce105e6ce14"
+  },
+  {
+    "version": "079",
+    "file": "079_release_state_events.sql",
+    "sqlite": "26fc3f2b76b652110f3cfd388f47ab08550e2c9ca1baa9a0a051c920694a887b",
+    "pg": "cbc9224e260cce1fd5d503a3d8e1d85f8aaf902796839d1db42bc38886b3e3ba"
   }
 ]
