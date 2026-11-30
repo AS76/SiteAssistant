@@ -1275,3 +1275,185 @@ test('assistant: a clause without a period blocks a whole-question absence', asy
     assert.equal(result.reply, expected, question);
   }
 });
+
+test('assistant: a positive result over the wrong window does not answer the paired clause', async t => {
+  const { db, auth, site, close } = await fixture();
+  t.after(close);
+  // Seven open deviations fall in this week (one fixture row plus six more), none of them
+  // today; the closed deviation predates this week. The question pairs open with today and
+  // closed with this week, so the crossed counts are both wrong, even though one is positive.
+  const createdAt = '2026-12-01T08:00:00.000Z';
+  for (let index = 0; index < 6; index++) {
+    await db.run(`INSERT INTO deviations (id, site_id, deviation_no, title, status, creation_date, created_at)
+      VALUES (?, ?, ?, 'Synthetic weekly deviation', 'open', '2026-12-01', ?)`,
+    randomUUID(), site.id, `DEV-71${index}`, createdAt);
+  }
+  const crossed = provider([
+    { role: 'assistant', content: '', tool_calls: [
+      toolCall('count_records', { family: 'deviations', status: 'open', period: 'this_week' }),
+      toolCall('count_records', { family: 'deviations', status: 'closed', period: 'today' }),
+    ] },
+    { role: 'assistant', content: 'There are seven open deviations today.' },
+  ]);
+  const first = await ask(db, site, auth.users.viewer, 'How many open deviations today and closed deviations this week?',
+    'en', { fetchImpl: crossed.fetchImpl, apiKey: 'test-key', now: NOW });
+  assert.equal(JSON.parse(crossed.bodies[1].messages.at(-2).content).total, 7);
+  assert.equal(JSON.parse(crossed.bodies[1].messages.at(-1).content).total, 0);
+  assert.equal(first.reply, 'I could not verify it');
+
+  const crossedIt = provider([
+    { role: 'assistant', content: '', tool_calls: [
+      toolCall('count_records', { family: 'deviations', status: 'open', period: 'this_week' }),
+      toolCall('count_records', { family: 'deviations', status: 'closed', period: 'today' }),
+    ] },
+    { role: 'assistant', content: 'Ci sono sette deviazioni aperte oggi.' },
+  ]);
+  const second = await ask(db, site, auth.users.viewer, 'Quante deviazioni aperte oggi e deviazioni chiuse questa settimana?',
+    'it', { fetchImpl: crossedIt.fetchImpl, apiKey: 'test-key', now: NOW });
+  assert.equal(second.reply, 'non ho potuto verificarlo');
+
+  // The pairs the question actually named are the only ones that can support the absence:
+  // open today and closed this week are both empty here.
+  for (const [language, question, answer] of [
+    ['en', 'How many open deviations today and closed deviations this week?', 'None open today and none closed this week.'],
+    ['it', 'Quante deviazioni aperte oggi e deviazioni chiuse questa settimana?',
+      'Nessuna aperta oggi e nessuna chiusa questa settimana.'],
+  ]) {
+    const matched = provider([
+      { role: 'assistant', content: '', tool_calls: [
+        toolCall('count_records', { family: 'deviations', status: 'open', period: 'today' }),
+        toolCall('count_records', { family: 'deviations', status: 'closed', period: 'this_week' }),
+      ] },
+      { role: 'assistant', content: answer },
+    ]);
+    const result = await ask(db, site, auth.users.viewer, question, language,
+      { fetchImpl: matched.fetchImpl, apiKey: 'test-key', now: NOW });
+    assert.equal(result.reply, language === 'en' ? 'no such data in this site' : 'non risulta nei dati di questo cantiere', question);
+  }
+});
+
+test('assistant: a window-less clause keeps its own query apart from the windowed one', async t => {
+  const { db, auth, site, close } = await fixture();
+  t.after(close);
+  for (const [language, question, cautious, positive] of [
+    ['en', 'Are there open deviations today or any open deviations at all?', 'I could not verify it', 'One open deviation, none today.'],
+    ['it', 'Ci sono deviazioni aperte oggi o qualche deviazione aperta in assoluto?',
+      'non ho potuto verificarlo', 'Una deviazione aperta, nessuna oggi.'],
+  ]) {
+    // Only the windowed clause was queried: the zero over today says nothing about the
+    // explicitly unlimited clause, so the answer stays cautious.
+    const partial = provider([
+      { role: 'assistant', content: '',
+        tool_calls: [toolCall('count_records', { family: 'deviations', status: 'open', period: 'today' })] },
+      { role: 'assistant', content: 'No, there are no open deviations today.' },
+    ]);
+    const first = await ask(db, site, auth.users.viewer, question, language,
+      { fetchImpl: partial.fetchImpl, apiKey: 'test-key', now: NOW });
+    assert.equal(first.reply, cautious, question);
+
+    // The unlimited clause has its own result and it is positive: the reply stands.
+    const full = provider([
+      { role: 'assistant', content: '', tool_calls: [
+        toolCall('count_records', { family: 'deviations', status: 'open', period: 'today' }),
+        toolCall('count_records', { family: 'deviations', status: 'open' }),
+      ] },
+      { role: 'assistant', content: positive },
+    ]);
+    const second = await ask(db, site, auth.users.viewer, question, language,
+      { fetchImpl: full.fetchImpl, apiKey: 'test-key', now: NOW });
+    assert.equal(second.reply, positive, question);
+  }
+
+  // With no open deviation anywhere, both clauses are empty and the absence is supported.
+  await db.run('DELETE FROM deviations WHERE site_id = ?', site.id);
+  for (const [language, question, expected] of [
+    ['en', 'Are there open deviations today or any open deviations at all?', 'no such data in this site'],
+    ['it', 'Ci sono deviazioni aperte oggi o qualche deviazione aperta in assoluto?',
+      'non risulta nei dati di questo cantiere'],
+  ]) {
+    const absent = provider([
+      { role: 'assistant', content: '', tool_calls: [
+        toolCall('count_records', { family: 'deviations', status: 'open', period: 'today' }),
+        toolCall('count_records', { family: 'deviations', status: 'open' }),
+      ] },
+      { role: 'assistant', content: 'No, there are no open deviations.' },
+    ]);
+    const result = await ask(db, site, auth.users.viewer, question, language,
+      { fetchImpl: absent.fetchImpl, apiKey: 'test-key', now: NOW });
+    assert.equal(result.reply, expected, question);
+  }
+});
+
+test('assistant: a status-less question keeps the windowed and unlimited clauses apart', async t => {
+  const { db, auth, site, close } = await fixture();
+  t.after(close);
+  // No deviation exists, so the question can only end in an absence once both the windowed
+  // and the unlimited clause have been queried.
+  await db.run('DELETE FROM deviations WHERE site_id = ?', site.id);
+  for (const [language, question, cautious, absent] of [
+    ['en', 'Are there deviations today or any deviations at all?', 'I could not verify it', 'no such data in this site'],
+    ['it', 'Ci sono deviazioni oggi o qualche deviazione in assoluto?',
+      'non ho potuto verificarlo', 'non risulta nei dati di questo cantiere'],
+  ]) {
+    const partial = provider([
+      { role: 'assistant', content: '', tool_calls: [toolCall('count_records', { family: 'deviations', period: 'today' })] },
+      { role: 'assistant', content: 'There are no deviations today.' },
+    ]);
+    const first = await ask(db, site, auth.users.viewer, question, language,
+      { fetchImpl: partial.fetchImpl, apiKey: 'test-key', now: NOW });
+    assert.equal(first.reply, cautious, question);
+
+    const full = provider([
+      { role: 'assistant', content: '', tool_calls: [
+        toolCall('count_records', { family: 'deviations', period: 'today' }),
+        toolCall('count_records', { family: 'deviations' }),
+      ] },
+      { role: 'assistant', content: 'There are no deviations.' },
+    ]);
+    const second = await ask(db, site, auth.users.viewer, question, language,
+      { fetchImpl: full.fetchImpl, apiKey: 'test-key', now: NOW });
+    assert.equal(second.reply, absent, question);
+  }
+});
+
+test('assistant: a follow-up that names no period keeps the family-period pairs', async t => {
+  const { db, auth, site, close } = await fixture();
+  t.after(close);
+  for (const [language, first, followUp, answer, absent, cautious] of [
+    ['en', 'Are there open deviations today and closed deviations this week?', 'And how many?',
+      'None open today and none closed this week.', 'no such data in this site', 'I could not verify it'],
+    ['it', 'Ci sono deviazioni aperte oggi e deviazioni chiuse questa settimana?', 'E quante sono?',
+      'Nessuna aperta oggi e nessuna chiusa questa settimana.', 'non risulta nei dati di questo cantiere',
+      'non ho potuto verificarlo'],
+  ]) {
+    const messages = [
+      { role: 'user', content: first },
+      { role: 'assistant', content: answer },
+      { role: 'user', content: followUp },
+    ];
+    // The follow-up names no period: the resolved pairs still apply, so the matching queries
+    // are the only ones that can support the absence.
+    const paired = provider([
+      { role: 'assistant', content: '', tool_calls: [
+        toolCall('count_records', { family: 'deviations', status: 'open', period: 'today' }),
+        toolCall('count_records', { family: 'deviations', status: 'closed', period: 'this_week' }),
+      ] },
+      { role: 'assistant', content: 'None open today and none closed this week.' },
+    ]);
+    const matched = await chat(db, { siteId: site.id, user: auth.users.viewer, language, messages },
+      { fetchImpl: paired.fetchImpl, apiKey: 'test-key', now: NOW });
+    assert.equal(matched.reply, absent, followUp);
+
+    // The crossed windows were never asked for, even though the earlier question named both.
+    const crossed = provider([
+      { role: 'assistant', content: '', tool_calls: [
+        toolCall('count_records', { family: 'deviations', status: 'open', period: 'this_week' }),
+        toolCall('count_records', { family: 'deviations', status: 'closed', period: 'today' }),
+      ] },
+      { role: 'assistant', content: 'None open today and none closed this week.' },
+    ]);
+    const wrong = await chat(db, { siteId: site.id, user: auth.users.viewer, language, messages },
+      { fetchImpl: crossed.fetchImpl, apiKey: 'test-key', now: NOW });
+    assert.equal(wrong.reply, cautious, followUp);
+  }
+});
