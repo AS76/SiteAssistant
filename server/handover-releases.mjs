@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { appendAuditEvent } from './audit.mjs';
-import { attestationHash, DEFAULT_REQUIRED_SIGNATORIES } from './handover-attestations.mjs';
-import { fail, invalid, lockSite, requireUser, text, uuid, validateInput } from './place-asset-scope.mjs';
+import { attestationHash, DEFAULT_REQUIRED_SIGNATORIES, REAUTHENTICATION_WINDOW_MS } from './handover-attestations.mjs';
+import { fail, instant, invalid, lockSite, requireUser, text, uuid, validateInput } from './place-asset-scope.mjs';
 import { ROLES, requireRole } from './repository.mjs';
 
 // A release decision is an explicit act, never a promotion of the dossier: the
@@ -13,6 +13,14 @@ export const RELEASE_OUTCOMES = ['not_released', 'released_with_restrictions', '
 export const RELEASE_AUDIENCE_ROLES = ['owner', 'editor', 'verifier', 'viewer'];
 export const RELEASE_SCOPE_KINDS = ['place', 'asset', 'document', 'evidence'];
 export const INDEFINITE_VALIDITY = 'indefinite';
+// C-09: the only events that may change what a recorded decision authorises.
+// They are appended, never merged into the decision row.
+export const RELEASE_STATE_EVENT_KINDS = ['suspension', 'revocation'];
+// The effective state is always one of these values. `unverifiable` is used
+// when the recorded basis cannot be checked any more; it is never a release.
+export const EFFECTIVE_RELEASE_STATES = [
+  'not_released', 'released_with_restrictions', 'released_for_defined_use', 'suspended', 'revoked', 'unverifiable',
+];
 const MAX_TEXT = 10000;
 const MAX_ACTION_TEXT = 2000;
 const calendarDatePattern = /^\d{4}-\d{2}-\d{2}$/;
@@ -276,13 +284,18 @@ export async function createReleaseDecision(db, dossierId, input, user, { siteId
     const scope = scopeInput(input.scope ?? [], refs);
     const users = await usersInput(input.users ?? [], tx, site);
     const residualActions = await residualActionsInput(input.residualActions ?? [], tx, site);
+    // The validity is a calendar day: the zone in force now is the one that
+    // gives it meaning, and it is frozen with the decision so a later change of
+    // the site time zone cannot move the expiry of this release.
+    const validityTimeZone = await siteTimeZone(tx, site);
     const now = new Date().toISOString();
     const row = await tx.get(`INSERT INTO release_decisions
       (id, site_id, dossier_id, revision_id, revision_number, revision_content_hash, outcome,
-       conditions, measures, scope, users, validity, residual_actions, decided_by_id, decided_at, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`,
+       conditions, measures, scope, users, validity, validity_timezone, residual_actions,
+       decided_by_id, decided_at, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`,
     randomUUID(), site, dossier, revision.id, Number(revision.revision), revision.content_hash, outcome,
-    conditions, measures, JSON.stringify(scope), JSON.stringify(users), validity,
+    conditions, measures, JSON.stringify(scope), JSON.stringify(users), validity, validityTimeZone,
     JSON.stringify(residualActions), user.id, now, now);
     // The audit event is the immutable record of the act; it repeats the
     // attestations it relied on so the basis of the decision stays readable.
@@ -292,5 +305,243 @@ export async function createReleaseDecision(db, dossierId, input, user, { siteId
       actor: user.id, at: now, note: `Release decision recorded: ${outcome}.`,
     });
     return publicReleaseDecision(row);
+  });
+}
+
+// --- C-09: effective release state -----------------------------------------
+
+// A validity is a calendar day, not an instant: the recorded date is the last
+// day the release covers, and the expiry is the first instant of the next day
+// in the time zone frozen with the decision. The inverse of a local calendar
+// date is computed from the offsets in force around that moment, so a release
+// ending on a daylight-saving change keeps its declared day.
+function localWallClock(timeZone) {
+  try {
+    return new Intl.DateTimeFormat('en-GB', {
+      timeZone, calendar: 'iso8601', numberingSystem: 'latn',
+      year: 'numeric', month: '2-digit', day: '2-digit',
+      hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+    });
+  } catch {
+    return null;
+  }
+}
+
+const DAY_MS = 86_400_000;
+
+// The wall clock of an instant, read back as if it were UTC: the difference
+// with the instant is the zone offset in force at that moment.
+function localWallInstant(instant, formatter) {
+  const parts = Object.fromEntries(formatter.formatToParts(new Date(instant))
+    .filter(part => part.type !== 'literal').map(part => [part.type, part.value]));
+  return Date.parse(`${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}:${parts.second}.000Z`);
+}
+
+// The first instant whose local calendar day is `day` or later. On most days
+// that is the local midnight itself; when a daylight-saving change removes the
+// local midnight (the clock jumps from 23:59 to 01:00), the first existing
+// instant of that day is used instead, so the declared day is never shortened
+// and the boundary never oscillates between the two candidate offsets.
+function dayStartInstant(day, timeZone) {
+  const target = Date.parse(`${day}T00:00:00.000Z`);
+  const formatter = localWallClock(timeZone);
+  if (!formatter || !Number.isFinite(target)) return NaN;
+  const offsetAt = instant => {
+    const wall = localWallInstant(instant, formatter);
+    return Number.isFinite(wall) ? wall - instant : null;
+  };
+  // A zone changes offset at most once in a day, so the offsets 24 hours before
+  // and after the target bracket every candidate midnight.
+  const before = offsetAt(target - DAY_MS);
+  const after = offsetAt(target + DAY_MS);
+  if (before == null || after == null) return NaN;
+  const candidates = [...new Set([target - before, target - after])].sort((left, right) => left - right);
+  for (const instant of candidates) {
+    const wall = localWallInstant(instant, formatter);
+    if (Number.isFinite(wall) && wall >= target) return instant;
+  }
+  // Unreachable for the zones the platform knows: no candidate reaches the
+  // declared day, so the later one is the closest safe boundary.
+  return candidates[candidates.length - 1];
+}
+
+// `null` means "no expiry": an indefinite validity, an absent validity, a
+// validity that cannot be read as a calendar day and a time zone the platform
+// does not know have none. The caller decides what that means; it is never
+// silently treated as valid.
+export function releaseValidityExpiry(validity, timeZone = 'UTC') {
+  if (validity == null || validity === INDEFINITE_VALIDITY) return null;
+  const parsed = new Date(`${validity}T00:00:00.000Z`);
+  // The pattern alone accepts impossible months and days: the round-trip check
+  // keeps an unreadable day from silently becoming a different date.
+  if (!Number.isFinite(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== validity) return null;
+  const next = new Date(parsed.getTime());
+  next.setUTCDate(next.getUTCDate() + 1);
+  const instant = dayStartInstant(next.toISOString().slice(0, 10), timeZone);
+  return Number.isFinite(instant) ? new Date(instant).toISOString() : null;
+}
+
+function instantText(value) {
+  if (value == null) return null;
+  const parsed = value instanceof Date ? value : new Date(value);
+  return Number.isFinite(parsed.getTime()) ? parsed.toISOString() : String(value);
+}
+
+export function publicReleaseStateEvent(row) {
+  return {
+    id: row.id,
+    site_id: row.site_id,
+    dossier_id: row.dossier_id,
+    decision_id: row.decision_id,
+    kind: row.kind,
+    reason: row.reason,
+    suspended_until: instantText(row.suspended_until),
+    actor_id: row.actor_id,
+    created_at: instantText(row.created_at),
+  };
+}
+
+// The decision is trustworthy only while the revision it names still carries
+// the frozen content it recorded. A basis that cannot be checked is reported as
+// such, never assumed to be a release.
+function decisionBasis(revision, decision) {
+  if (!revision) return 'revision_missing';
+  if (revision.content_hash == null || revision.content_hash !== decision.revision_content_hash) return 'content_changed';
+  if (revision.status !== 'published' || revision.current_revision_id !== revision.id) return 'revision_not_current';
+  return 'verified';
+}
+
+const latestDecisionQuery = `SELECT * FROM release_decisions WHERE site_id = ? AND dossier_id = ?
+  ORDER BY decided_at DESC, id LIMIT 1`;
+
+async function siteTimeZone(db, siteId) {
+  const row = await db.get('SELECT time_zone FROM sites WHERE id = ?', siteId);
+  return row?.time_zone || 'UTC';
+}
+
+// Recomputed at every read: the latest decision, its validity and the state
+// events appended to it. Nothing is cached, nothing is promoted and a lapsed
+// validity is never extended. `unverifiable` means the server cannot state that
+// the dossier is released, so the interface must not present it as valid.
+export async function effectiveReleaseState(db, { siteId, dossierId } = {}, user) {
+  requireUser(user);
+  const site = uuid(siteId, 'siteId');
+  const dossier = uuid(dossierId, 'dossierId');
+  await scopedDossier(db, dossier, site, user);
+  await requireRole(db, site, user, ROLES);
+  const latest = await db.get(latestDecisionQuery, site, dossier);
+  if (!latest) {
+    return {
+      site_id: site, dossier_id: dossier, state: 'not_released', decision: null,
+      expiresAt: null, expired: false, basis: 'no_decision', revoked_at: null, suspended_until: null, events: [],
+    };
+  }
+  const decision = publicReleaseDecision(latest);
+  const events = (await db.all(`SELECT * FROM release_state_events
+    WHERE site_id = ? AND dossier_id = ? AND decision_id = ? ORDER BY created_at DESC, id DESC`,
+  site, dossier, decision.id)).map(publicReleaseStateEvent);
+  const revision = await db.get(`SELECT revision.id, revision.status, revision.content_hash, dossier.current_revision_id
+    FROM handover_dossier_revisions AS revision
+    JOIN handover_dossiers AS dossier ON dossier.id = revision.dossier_id
+    WHERE revision.id = ? AND revision.dossier_id = ?`, decision.revision_id, dossier);
+  const expiresAt = releaseValidityExpiry(latest.validity, latest.validity_timezone || 'UTC');
+  // The database only checks the shape of a validity, not that the day exists.
+  // A day that cannot be interpreted makes the recorded interval unreadable, so
+  // the state is reported as unverifiable instead of having no expiry.
+  const validityReadable = latest.validity == null || latest.validity === INDEFINITE_VALIDITY || expiresAt != null;
+  const basis = validityReadable ? decisionBasis(revision, decision) : 'validity_unreadable';
+  const now = Date.now();
+  const revocation = events.find(event => event.kind === 'revocation') ?? null;
+  // Overlapping suspensions are one state: any active open-ended suspension
+  // makes it indefinite, otherwise the state ends with the latest active end.
+  const suspensions = events.filter(event => event.kind === 'suspension'
+    && (event.suspended_until == null || Date.parse(event.suspended_until) > now));
+  const suspensionUntil = !suspensions.length ? null
+    : suspensions.some(event => event.suspended_until == null) ? null
+      : suspensions.map(event => event.suspended_until).sort((left, right) => Date.parse(left) - Date.parse(right)).at(-1);
+  const expired = basis === 'verified' && expiresAt != null && now >= Date.parse(expiresAt);
+  // A revocation is an act of authority over the release as a whole, so it
+  // stays terminal even when the revision basis later drifts. Everything else
+  // is stated only when the basis can be checked.
+  const state = revocation ? 'revoked'
+    : basis !== 'verified' ? 'unverifiable'
+      : suspensions.length ? 'suspended'
+        : expired ? 'not_released'
+          : decision.outcome;
+  return {
+    site_id: site, dossier_id: dossier, state, decision, expiresAt, expired, basis,
+    revoked_at: revocation?.created_at ?? null,
+    suspended_until: suspensionUntil,
+    events,
+  };
+}
+
+async function requireRecentReauthentication(db, user, now) {
+  const session = await db.get(`SELECT reauthenticated_at FROM sessions WHERE id = ? AND user_id = ?
+    AND revoked_at IS NULL AND expires_at > ?`, user.session_id, user.id, now);
+  const at = session?.reauthenticated_at ? new Date(session.reauthenticated_at).toISOString() : null;
+  if (!at || Date.parse(now) - Date.parse(at) > REAUTHENTICATION_WINDOW_MS) {
+    fail(401, 'REAUTHENTICATION_REQUIRED', 'Confirm the account password before revoking a release.');
+  }
+}
+
+// A suspension or a revocation is appended to the decision that currently
+// governs the release. A decision that released nothing cannot be suspended or
+// revoked, a revocation is never repeated and no event revives a revoked
+// decision. The audit event is the immutable record of the act.
+export async function recordReleaseStateEvent(db, dossierId, input, user, { siteId } = {}) {
+  requireUser(user);
+  validateInput(input, ['kind', 'decisionId', 'reason', 'suspendedUntil']);
+  if (!RELEASE_STATE_EVENT_KINDS.includes(input.kind)) {
+    invalid(`kind must be one of ${RELEASE_STATE_EVENT_KINDS.join(', ')}.`);
+  }
+  const kind = input.kind;
+  const site = uuid(siteId, 'siteId');
+  const dossier = uuid(dossierId, 'dossierId');
+  const decisionId = uuid(input.decisionId, 'decisionId');
+  const reason = text(input.reason, 'reason', { max: MAX_ACTION_TEXT });
+  let suspendedUntil = null;
+  if (kind === 'suspension') {
+    if (input.suspendedUntil != null) {
+      suspendedUntil = instant(input.suspendedUntil, 'suspendedUntil');
+      // A suspension that already ended would change nothing at the instant it
+      // is recorded: the declaration must look forward.
+      if (Date.parse(suspendedUntil) <= Date.now()) invalid('suspendedUntil must be in the future.');
+    }
+  } else if (input.suspendedUntil != null) {
+    invalid('suspendedUntil is allowed only for a suspension.');
+  }
+  await scopedDossier(db, dossier, site, user);
+  return await db.transaction(async tx => {
+    await lockSite(tx, site, user);
+    await scopedDossier(tx, dossier, site, user);
+    const decisionRow = await tx.get('SELECT * FROM release_decisions WHERE id = ?', decisionId);
+    if (!decisionRow || decisionRow.site_id !== site || decisionRow.dossier_id !== dossier) {
+      fail(404, 'RELEASE_DECISION_NOT_FOUND', 'No release decision is recorded for this dossier.');
+    }
+    if (decisionRow.outcome === 'not_released') {
+      fail(409, 'RELEASE_NOT_RELEASED',
+        'A decision that releases nothing cannot be suspended or revoked.');
+    }
+    const latest = await tx.get(latestDecisionQuery, site, dossier);
+    if (latest?.id !== decisionRow.id) {
+      fail(409, 'RELEASE_DECISION_NOT_CURRENT',
+        'Only the decision that currently governs the release can be suspended or revoked.');
+    }
+    const recorded = await tx.all('SELECT kind FROM release_state_events WHERE decision_id = ?', decisionId);
+    if (recorded.some(event => event.kind === 'revocation')) {
+      fail(409, 'RELEASE_ALREADY_REVOKED', 'The release decision is already revoked.');
+    }
+    const now = new Date().toISOString();
+    if (kind === 'revocation') await requireRecentReauthentication(tx, user, now);
+    const row = await tx.get(`INSERT INTO release_state_events
+      (id, site_id, dossier_id, decision_id, kind, reason, suspended_until, actor_id, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`,
+    randomUUID(), site, dossier, decisionId, kind, reason, suspendedUntil, user.id, now);
+    await appendAuditEvent(tx, {
+      entityType: 'handover_release_state', action: 'create', after: { ...row, site_id: site },
+      actor: user.id, at: now, note: `Release state event recorded: ${kind}.`,
+    });
+    return await effectiveReleaseState(tx, { siteId: site, dossierId: dossier }, user);
   });
 }

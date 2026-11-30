@@ -183,6 +183,115 @@ export function renderHandoverReleases({
   </section>`;
 }
 
+const stateKeys = {
+  not_released: 'releaseOutcomeNotReleased',
+  released_with_restrictions: 'releaseOutcomeRestricted',
+  released_for_defined_use: 'releaseOutcomeDefinedUse',
+  suspended: 'stateSuspended',
+  revoked: 'stateRevoked',
+  unverifiable: 'stateUnverifiable',
+};
+const stateEventKeys = { suspension: 'stateEventSuspension', revocation: 'stateEventRevocation' };
+const basisKeys = {
+  revision_not_current: 'stateBasisRevisionNotCurrent',
+  content_changed: 'stateBasisContentChanged',
+  revision_missing: 'stateBasisRevisionMissing',
+  validity_unreadable: 'stateBasisValidityUnreadable',
+};
+
+// Instants are shown as recorded, in UTC, because the recorded calendar day of
+// a validity and the instant it expires are different things.
+function instantLabel(value) {
+  if (!value) return '—';
+  return `${esc(String(value).replace('T', ' ').slice(0, 19))} UTC`;
+}
+
+// The effective state is what the server computed for this dossier; the
+// interface never derives a release from a historical decision. When the state
+// cannot be verified the panel says so instead of leaving a release implied.
+export function renderHandoverState({ state = undefined, canWrite = false, t }) {
+  if (state === undefined) return '';
+  const notice = `<p class="subtitle">${esc(t('stateNotice'))}</p>`;
+  if (state == null) {
+    return `<section class="handover-state panel" data-handover-state data-release-state="unverifiable">
+      <div class="panel-header"><div><h2>${esc(t('handoverEffectiveState'))}</h2>${notice}</div></div>
+      <div class="panel-body">
+        <p><span class="badge" data-state="unverifiable">${esc(t('stateUnverifiable'))}</span></p>
+        <p class="note">${esc(t('stateUnverifiableHint'))}</p>
+      </div>
+    </section>`;
+  }
+  const effective = stateKeys[state.state] ? state.state : 'unverifiable';
+  const decision = state.decision || null;
+  const events = Array.isArray(state.events) ? state.events : [];
+  const released = Boolean(decision) && decision.outcome !== 'not_released';
+  // A revoked release is terminal; a decision that releases nothing has no
+  // suspension to record.
+  const canAct = canWrite && released && effective !== 'revoked';
+  const notes = [];
+  if (effective === 'unverifiable' && basisKeys[state.basis]) {
+    notes.push(`<p class="note" data-state-basis="${esc(state.basis)}">${esc(t(basisKeys[state.basis]))}</p>`);
+  }
+  if (effective === 'revoked') {
+    notes.push(`<p class="note">${esc(t('stateRevokedAt'))}: ${instantLabel(state.revoked_at)}</p>`);
+  }
+  if (effective === 'suspended') {
+    notes.push(`<p class="note">${esc(t('stateSuspendedUntil'))}: ${state.suspended_until == null
+      ? esc(t('stateIndefinite')) : instantLabel(state.suspended_until)}</p>`);
+  }
+  if (state.expired) {
+    notes.push(`<p class="note" data-state-expired="true">${esc(t('stateExpired'))} ${instantLabel(state.expiresAt)}</p>`);
+  }
+  const eventsTable = events.length ? `<div class="table-scroll"><table><thead><tr>
+    <th scope="col">${esc(t('stateEventKind'))}</th><th scope="col">${esc(t('stateReason'))}</th>
+    <th scope="col">${esc(t('stateSuspendedUntil'))}</th><th scope="col">${esc(t('stateActor'))}</th>
+    <th scope="col">${esc(t('stateAt'))}</th></tr></thead><tbody>
+    ${events.map(event => `<tr data-state-event-id="${esc(event.id)}" data-event-kind="${esc(event.kind)}">
+      <td><span class="badge" data-status="${esc(event.kind)}">${esc(t(stateEventKeys[event.kind] || 'coreUnknown'))}</span></td>
+      <td class="prewrap">${esc(event.reason)}</td>
+      <td>${event.kind !== 'suspension' ? esc(t('stateFinal'))
+        : event.suspended_until == null ? esc(t('stateIndefinite')) : instantLabel(event.suspended_until)}</td>
+      <td><code>${esc(event.actor_id)}</code></td>
+      <td>${instantLabel(event.created_at)}</td></tr>`).join('')}
+    </tbody></table></div>` : `<p class="note">${esc(t('stateNoEvents'))}</p>`;
+  const suspendForm = canAct ? `<form data-handover-form="release-suspend" class="form-grid">
+    <label class="field full"><span>${esc(t('stateReason'))}</span>
+      <textarea name="reason" required maxlength="2000" rows="2"></textarea></label>
+    <label class="field"><span>${esc(t('stateSuspendedUntil'))}</span>
+      <input type="datetime-local" name="suspendedUntil"></label>
+    <div class="form-actions"><button type="submit">${esc(t('stateSuspend'))}</button></div>
+    <p class="note full">${esc(t('stateSuspendHint'))}</p>
+  </form>` : '';
+  const revokeForm = canAct ? `<form data-handover-form="release-revoke" class="form-grid">
+    <label class="field full"><span>${esc(t('stateReason'))}</span>
+      <textarea name="reason" required maxlength="2000" rows="2"></textarea></label>
+    <label class="field"><span>${esc(t('statePassword'))}</span>
+      <input type="password" name="password" required autocomplete="current-password"></label>
+    <div class="form-actions"><button type="submit" class="primary">${esc(t('stateRevoke'))}</button></div>
+    <p class="note full">${esc(t('stateRevokeHint'))}</p>
+  </form>` : '';
+  return `<section class="handover-state panel" data-handover-state data-release-state="${esc(effective)}">
+    <div class="panel-header"><div><h2>${esc(t('handoverEffectiveState'))}</h2>${notice}</div></div>
+    <div class="panel-body">
+      <p><span class="badge" data-state="${esc(effective)}">${esc(t(stateKeys[effective]))}</span>
+        ${decision ? `<span class="note">${esc(t('handoverVersion'))} ${Number(decision.revision_number)}
+          · ${esc(t(releaseOutcomeKeys[decision.outcome] || 'coreUnknown'))}</span>` : ''}</p>
+      ${decision ? `<dl class="detail-grid">
+        <div><dt>${esc(t('releaseValidity'))}</dt><dd>${releaseValidity(decision.validity, t)}
+          ${decision.validity_timezone ? ` · ${esc(decision.validity_timezone)}` : ''}</dd></div>
+        <div><dt>${esc(t('stateExpiresAt'))}</dt><dd>${state.expiresAt == null
+          ? esc(t('stateExpiryNone')) : instantLabel(state.expiresAt)}</dd></div>
+        <div><dt>${esc(t('releaseDecidedAt'))}</dt><dd>${instantLabel(decision.decided_at)}</dd></div>
+        <div><dt>${esc(t('releaseDecidedBy'))}</dt><dd><code>${esc(decision.decided_by_id || '—')}</code></dd></div>
+      </dl>` : `<p class="note">${esc(t('releaseNone'))}</p>`}
+      ${notes.join('')}
+      ${decision ? `<h3>${esc(t('stateEvents'))}</h3>${eventsTable}` : ''}
+      ${suspendForm}
+      ${revokeForm}
+    </div>
+  </section>`;
+}
+
 function date(value) {
   return value ? esc(String(value).slice(0, 10)) : '—';
 }
@@ -263,7 +372,8 @@ export function renderHandoverRevision({ revision, canWrite = false, isCurrent =
   </article>`;
 }
 
-export function renderHandoverDetail({ dossier, selectedRevision, canWrite = false, attestationSet = null, releases = null, t }) {
+export function renderHandoverDetail({ dossier, selectedRevision, canWrite = false, attestationSet = null, releases = null,
+  releaseState = undefined, t }) {
   const currentId = dossier.current_revision_id;
   return `<section class="handover-view" data-handover-view="detail">
     <div class="panel"><div class="panel-header"><div><button type="button" class="text-button" data-handover-action="back">← ${esc(t('handoverDossiers'))}</button>
@@ -288,6 +398,7 @@ export function renderHandoverDetail({ dossier, selectedRevision, canWrite = fal
     ${renderHandoverRevision({ revision: selectedRevision, canWrite,
       isCurrent: selectedRevision?.id === currentId, t })}
     ${renderHandoverAttestations({ set: attestationSet, canWrite, t })}
+    ${renderHandoverState({ state: releaseState, canWrite, t })}
     ${renderHandoverReleases({ releases, canWrite, revision: selectedRevision,
       currentRevisionId: dossier.current_revision_id, t })}
   </section>`;
@@ -357,7 +468,7 @@ export function mountHandoverDossiers(root, { api, site, role, language = 'it', 
   root.innerHTML = '<div data-handover-mount></div>';
   const container = root.firstElementChild;
   const canWrite = handoverRoleCanEdit(role);
-  let dossiers = [], dossier = null, revision = null, attestationSet = null, releases = null,
+  let dossiers = [], dossier = null, revision = null, attestationSet = null, releases = null, releaseState,
     references = { place: [], asset: [], document: [], evidence: [] };
   // A lost response re-renders the form, so the retry key of the pending attempt lives here and not
   // in the form dataset: the same declaration must retry with the same key and cannot duplicate.
@@ -373,7 +484,7 @@ export function mountHandoverDossiers(root, { api, site, role, language = 'it', 
   function renderDetail(error = null) {
     if (!alive()) return;
     container.innerHTML = `${error ? failure(error) : ''}${renderHandoverDetail({ dossier, selectedRevision: revision,
-      canWrite, attestationSet, releases, t })}`;
+      canWrite, attestationSet, releases, releaseState, t })}`;
     populateReferences();
   }
 
@@ -420,6 +531,14 @@ export function mountHandoverDossiers(root, { api, site, role, language = 'it', 
     catch { return null; }
   }
 
+  // The effective state is recomputed by the server at every read. When the
+  // call fails the panel states that the state is not verifiable: the interface
+  // never falls back to the last known decision.
+  async function loadReleaseState() {
+    try { return await api.getHandoverReleaseState(site, dossier.id); }
+    catch { return null; }
+  }
+
   async function loadRevision(id) {
     revision = await api.getHandoverRevision(site, dossier.id, id);
     attestationSet = revision.status === 'draft' ? null : await loadAttestations(id);
@@ -433,6 +552,7 @@ export function mountHandoverDossiers(root, { api, site, role, language = 'it', 
       revision = selected ? await api.getHandoverRevision(site, dossier.id, selected) : null;
       attestationSet = revision && revision.status !== 'draft' ? await loadAttestations(revision.id) : null;
       releases = await loadReleases();
+      releaseState = await loadReleaseState();
       if (!alive()) return;
       renderDetail();
       void loadReferenceChoices().catch(error => { if (alive()) renderDetail(error); });
@@ -446,7 +566,7 @@ export function mountHandoverDossiers(root, { api, site, role, language = 'it', 
     try {
       if (action === 'open') await openDossier(control.dataset.id);
       else if (action === 'open-revision') await loadRevision(control.dataset.id);
-      else if (action === 'back') { dossier = null; revision = null; attestationSet = null; releases = null; await loadList(); }
+      else if (action === 'back') { dossier = null; revision = null; attestationSet = null; releases = null; releaseState = undefined; await loadList(); }
       else if (action === 'remove-ref') {
         revision = await api.removeHandoverRef(site, dossier.id, revision.id, control.dataset.id);
         await openDossier(dossier.id, revision.id);
@@ -504,6 +624,20 @@ export function mountHandoverDossiers(root, { api, site, role, language = 'it', 
       } else if (operation === 'release-decision') {
         await api.createHandoverRelease(site, dossier.id, releaseInput(form, revision));
         releases = await loadReleases();
+        releaseState = await loadReleaseState();
+        renderDetail();
+      } else if (operation === 'release-suspend') {
+        const until = formText(form, 'suspendedUntil');
+        releaseState = await api.recordHandoverReleaseState(site, dossier.id, {
+          kind: 'suspension', decisionId: releaseState?.decision?.id, reason: formText(form, 'reason'),
+          suspendedUntil: until && Number.isFinite(Date.parse(until)) ? new Date(until).toISOString() : null,
+        });
+        renderDetail();
+      } else if (operation === 'release-revoke') {
+        await api.reauthenticate({ password: form.elements.password?.value || '' });
+        releaseState = await api.recordHandoverReleaseState(site, dossier.id, {
+          kind: 'revocation', decisionId: releaseState?.decision?.id, reason: formText(form, 'reason'),
+        });
         renderDetail();
       }
     } catch (error) {

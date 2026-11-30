@@ -1823,6 +1823,90 @@
       }
     ]
   },
+  "index release_decisions_scope": {
+    "relation": "release_decisions",
+    "sql": "CREATE UNIQUE INDEX release_decisions_scope ON release_decisions(site_id, dossier_id, id)",
+    "columns": [
+      {
+        "name": "site_id",
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 1
+      },
+      {
+        "name": "dossier_id",
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 1
+      },
+      {
+        "name": "id",
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 1
+      },
+      {
+        "name": null,
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 0
+      }
+    ]
+  },
+  "index release_state_events_decision": {
+    "relation": "release_state_events",
+    "sql": "CREATE INDEX release_state_events_decision ON release_state_events(decision_id, created_at)",
+    "columns": [
+      {
+        "name": "decision_id",
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 1
+      },
+      {
+        "name": "created_at",
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 1
+      },
+      {
+        "name": null,
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 0
+      }
+    ]
+  },
+  "index release_state_events_dossier": {
+    "relation": "release_state_events",
+    "sql": "CREATE INDEX release_state_events_dossier ON release_state_events(site_id, dossier_id, decision_id)",
+    "columns": [
+      {
+        "name": "site_id",
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 1
+      },
+      {
+        "name": "dossier_id",
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 1
+      },
+      {
+        "name": "decision_id",
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 1
+      },
+      {
+        "name": null,
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 0
+      }
+    ]
+  },
   "index shipment_receipts_shipment": {
     "relation": "shipment_receipts",
     "sql": "CREATE INDEX shipment_receipts_shipment ON shipment_receipts(shipment_id)",
@@ -3592,7 +3676,7 @@
   },
   "table audit_events": {
     "relation": "audit_events",
-    "sql": "CREATE TABLE \"audit_events\" (\n  id TEXT PRIMARY KEY NOT NULL,\n  site_id TEXT NOT NULL REFERENCES sites(id),\n  entity_type TEXT NOT NULL CONSTRAINT audit_events_entity_type_check CHECK (entity_type IN ('hse_event', 'certification', 'tool', 'site', 'hse_asset', 'hse_inspection', 'hse_inspection_template', 'inspection_finding', 'purchase_order', 'purchase_order_item', 'package', 'package_item', 'shipment', 'shipment_receipt', 'deviation', 'task', 'place', 'asset', 'wbs_place_link', 'handover_dossier', 'handover_revision', 'handover_attestation', 'handover_release')),\n  entity_id TEXT NOT NULL,\n  action TEXT NOT NULL CHECK (action IN ('create', 'update', 'delete', 'read', 'move', 'archive')),\n  at TEXT NOT NULL,\n  actor TEXT NOT NULL,\n  changes TEXT NOT NULL\n)",
+    "sql": "CREATE TABLE \"audit_events\" (\n  id TEXT PRIMARY KEY NOT NULL,\n  site_id TEXT NOT NULL REFERENCES sites(id),\n  entity_type TEXT NOT NULL CONSTRAINT audit_events_entity_type_check CHECK (entity_type IN ('hse_event', 'certification', 'tool', 'site', 'hse_asset', 'hse_inspection', 'hse_inspection_template', 'inspection_finding', 'purchase_order', 'purchase_order_item', 'package', 'package_item', 'shipment', 'shipment_receipt', 'deviation', 'task', 'place', 'asset', 'wbs_place_link', 'handover_dossier', 'handover_revision', 'handover_attestation', 'handover_release', 'handover_release_state')),\n  entity_id TEXT NOT NULL,\n  action TEXT NOT NULL CHECK (action IN ('create', 'update', 'delete', 'read', 'move', 'archive')),\n  at TEXT NOT NULL,\n  actor TEXT NOT NULL,\n  changes TEXT NOT NULL\n)",
     "columns": [
       {
         "name": "id",
@@ -13482,7 +13566,7 @@
   },
   "table release_decisions": {
     "relation": "release_decisions",
-    "sql": "CREATE TABLE release_decisions (\n  id TEXT PRIMARY KEY NOT NULL,\n  site_id TEXT NOT NULL REFERENCES sites(id),\n  dossier_id TEXT NOT NULL REFERENCES handover_dossiers(id),\n  revision_id TEXT NOT NULL REFERENCES handover_dossier_revisions(id),\n  revision_number INTEGER NOT NULL,\n  revision_content_hash TEXT NOT NULL,\n  outcome TEXT NOT NULL CHECK (outcome IN ('not_released', 'released_with_restrictions', 'released_for_defined_use')),\n  conditions TEXT,\n  measures TEXT,\n  scope TEXT NOT NULL DEFAULT '[]',\n  users TEXT NOT NULL DEFAULT '[]',\n  validity TEXT,\n  residual_actions TEXT NOT NULL DEFAULT '[]',\n  decided_by_id TEXT NOT NULL REFERENCES users(id),\n  decided_at TEXT NOT NULL,\n  created_at TEXT NOT NULL,\n  -- A restricted release is meaningful only with conditions, measures, a\n  -- perimeter, an audience, a validity and at least one accountable owner.\n  CONSTRAINT release_decisions_restrictions_complete CHECK (outcome <> 'released_with_restrictions' OR (\n    conditions IS NOT NULL AND length(trim(conditions)) > 0\n    AND measures IS NOT NULL AND length(trim(measures)) > 0\n    AND scope <> '[]'\n    AND users <> '[]'\n    AND residual_actions <> '[]'\n    AND validity IS NOT NULL\n    AND (validity = 'indefinite' OR validity GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]')\n  )),\n  CONSTRAINT release_decisions_validity_format CHECK (\n    validity IS NULL OR validity = 'indefinite' OR validity GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]')\n)",
+    "sql": "CREATE TABLE release_decisions (\n  id TEXT PRIMARY KEY NOT NULL,\n  site_id TEXT NOT NULL REFERENCES sites(id),\n  dossier_id TEXT NOT NULL REFERENCES handover_dossiers(id),\n  revision_id TEXT NOT NULL REFERENCES handover_dossier_revisions(id),\n  revision_number INTEGER NOT NULL,\n  revision_content_hash TEXT NOT NULL,\n  outcome TEXT NOT NULL CHECK (outcome IN ('not_released', 'released_with_restrictions', 'released_for_defined_use')),\n  conditions TEXT,\n  measures TEXT,\n  scope TEXT NOT NULL DEFAULT '[]',\n  users TEXT NOT NULL DEFAULT '[]',\n  validity TEXT,\n  residual_actions TEXT NOT NULL DEFAULT '[]',\n  decided_by_id TEXT NOT NULL REFERENCES users(id),\n  decided_at TEXT NOT NULL,\n  created_at TEXT NOT NULL, validity_timezone TEXT NOT NULL DEFAULT 'UTC',\n  -- A restricted release is meaningful only with conditions, measures, a\n  -- perimeter, an audience, a validity and at least one accountable owner.\n  CONSTRAINT release_decisions_restrictions_complete CHECK (outcome <> 'released_with_restrictions' OR (\n    conditions IS NOT NULL AND length(trim(conditions)) > 0\n    AND measures IS NOT NULL AND length(trim(measures)) > 0\n    AND scope <> '[]'\n    AND users <> '[]'\n    AND residual_actions <> '[]'\n    AND validity IS NOT NULL\n    AND (validity = 'indefinite' OR validity GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]')\n  )),\n  CONSTRAINT release_decisions_validity_format CHECK (\n    validity IS NULL OR validity = 'indefinite' OR validity GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]')\n)",
     "columns": [
       {
         "name": "id",
@@ -13611,6 +13695,14 @@
         "default_value": null,
         "pk": 0,
         "hidden": 0
+      },
+      {
+        "name": "validity_timezone",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": "'UTC'",
+        "pk": 0,
+        "hidden": 0
       }
     ],
     "foreignKeys": [
@@ -13629,6 +13721,165 @@
         "seq": 0,
         "table": "handover_dossier_revisions",
         "from": "revision_id",
+        "to": "id",
+        "on_update": "NO ACTION",
+        "on_delete": "NO ACTION",
+        "match": "NONE"
+      },
+      {
+        "id": 2,
+        "seq": 0,
+        "table": "handover_dossiers",
+        "from": "dossier_id",
+        "to": "id",
+        "on_update": "NO ACTION",
+        "on_delete": "NO ACTION",
+        "match": "NONE"
+      },
+      {
+        "id": 3,
+        "seq": 0,
+        "table": "sites",
+        "from": "site_id",
+        "to": "id",
+        "on_update": "NO ACTION",
+        "on_delete": "NO ACTION",
+        "match": "NONE"
+      }
+    ],
+    "implicitIndexes": [
+      {
+        "origin": "pk",
+        "columns": [
+          {
+            "name": "id",
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 1
+          },
+          {
+            "name": null,
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 0
+          }
+        ]
+      }
+    ]
+  },
+  "table release_state_events": {
+    "relation": "release_state_events",
+    "sql": "CREATE TABLE release_state_events (\n  id TEXT PRIMARY KEY NOT NULL,\n  site_id TEXT NOT NULL REFERENCES sites(id),\n  dossier_id TEXT NOT NULL REFERENCES handover_dossiers(id),\n  decision_id TEXT NOT NULL,\n  kind TEXT NOT NULL CHECK (kind IN ('suspension', 'revocation')),\n  reason TEXT NOT NULL CHECK (length(trim(reason)) > 0),\n  -- An open-ended suspension stores NULL; a revocation is final at once and\n  -- therefore never carries an end.\n  suspended_until TEXT,\n  actor_id TEXT NOT NULL REFERENCES users(id),\n  created_at TEXT NOT NULL,\n  CONSTRAINT release_state_events_suspension_end CHECK (kind = 'suspension' OR suspended_until IS NULL),\n  FOREIGN KEY (site_id, dossier_id, decision_id) REFERENCES release_decisions(site_id, dossier_id, id)\n)",
+    "columns": [
+      {
+        "name": "id",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 1,
+        "hidden": 0
+      },
+      {
+        "name": "site_id",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "dossier_id",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "decision_id",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "kind",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "reason",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "suspended_until",
+        "type": "TEXT",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "actor_id",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "created_at",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      }
+    ],
+    "foreignKeys": [
+      {
+        "id": 0,
+        "seq": 0,
+        "table": "release_decisions",
+        "from": "site_id",
+        "to": "site_id",
+        "on_update": "NO ACTION",
+        "on_delete": "NO ACTION",
+        "match": "NONE"
+      },
+      {
+        "id": 0,
+        "seq": 1,
+        "table": "release_decisions",
+        "from": "dossier_id",
+        "to": "dossier_id",
+        "on_update": "NO ACTION",
+        "on_delete": "NO ACTION",
+        "match": "NONE"
+      },
+      {
+        "id": 0,
+        "seq": 2,
+        "table": "release_decisions",
+        "from": "decision_id",
+        "to": "id",
+        "on_update": "NO ACTION",
+        "on_delete": "NO ACTION",
+        "match": "NONE"
+      },
+      {
+        "id": 1,
+        "seq": 0,
+        "table": "users",
+        "from": "actor_id",
         "to": "id",
         "on_update": "NO ACTION",
         "on_delete": "NO ACTION",
@@ -17834,6 +18085,14 @@
   "trigger release_decisions_no_update": {
     "relation": "release_decisions",
     "sql": "CREATE TRIGGER release_decisions_no_update BEFORE UPDATE ON release_decisions\nBEGIN SELECT RAISE(ABORT, 'release_decisions is append-only'); END"
+  },
+  "trigger release_state_events_no_delete": {
+    "relation": "release_state_events",
+    "sql": "CREATE TRIGGER release_state_events_no_delete BEFORE DELETE ON release_state_events\nBEGIN SELECT RAISE(ABORT, 'release_state_events is append-only'); END"
+  },
+  "trigger release_state_events_no_update": {
+    "relation": "release_state_events",
+    "sql": "CREATE TRIGGER release_state_events_no_update BEFORE UPDATE ON release_state_events\nBEGIN SELECT RAISE(ABORT, 'release_state_events is append-only'); END"
   },
   "view accessible_site_members": {
     "relation": "accessible_site_members",
