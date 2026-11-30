@@ -215,8 +215,9 @@ const FAMILY_INTENT = {
   wbs: /\b(wbs|struttura|work structure)\b/i,
 };
 // "in progress" is a task status, not a mention of the progress family: status phrases are
-// removed before the subject is detected, or one question would name two families.
-const STATUS_PHRASE = /\b(in progress|in corso|da verificare|to verify|lavori completati|work completed)\b/gi;
+// removed before the subject is detected, or one question would name two families. The
+// separator may be a space or a hyphen ("in-progress", "work-in-progress").
+const STATUS_PHRASE = /\b(in[\s-]+progress|in[\s-]+corso|da verificare|to verify|lavori completati|work completed)\b/gi;
 // Data the assistant is asked about but has no read tool for. A successful query on some other
 // family cannot answer these: it must not be treated as a pertinent result.
 const UNSUPPORTED_SUBJECT = new RegExp('\\b(' + [
@@ -252,7 +253,7 @@ const STATUS_INTENT = {
   blocked: /\b(bloccat[aei]|bloccata|blocked)\b/i,
   todo: /\b(da fare|da eseguire|to do|to-do|todo)\b/i,
   to_verify: /\b(da verificare|to verify)\b/i,
-  in_progress: /\b(in corso|in progress)\b/i,
+  in_progress: /\b(in[\s-]+corso|in[\s-]+progress)\b/i,
   work_completed: /\b(lavori completati|work completed)\b/i,
   submitted: /(?<!notifica )(?<!notifiche )\b(inviat[aei]|submitted)\b/i,
   notification_sent: /\b(notifica inviata|notifiche inviate|notificat[oaie]|notification sent)\b/i,

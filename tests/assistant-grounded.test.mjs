@@ -424,6 +424,9 @@ test('assistant: a status phrase does not add the progress family', async t => {
   // "in progress" is a task status; it must not also name the progress family.
   assert.deepEqual(requestedFamilies('Are there tasks in progress?'), ['tasks']);
   assert.deepEqual(requestedFamilies('Ci sono attività in corso?'), ['tasks']);
+  // A hyphenated status phrase is the same phrase: it names one family and keeps its status.
+  assert.deepEqual(requestedFamilies('Are there tasks in-progress?'), ['tasks']);
+  assert.deepEqual(requestedFamilies('Are there tasks work-in-progress?'), ['tasks']);
   assert.deepEqual(requestedFamilies("Come va l'avanzamento per sezione?"), ['site_progress_items']);
   assert.deepEqual(requestedFamilies('How is progress going by section?'), ['site_progress_items']);
 
@@ -446,6 +449,24 @@ test('assistant: a status phrase does not add the progress family', async t => {
   const second = await ask(db, site, auth.users.viewer, 'Are there tasks in progress?', 'en',
     { fetchImpl: rightStatus.fetchImpl, apiKey: 'test-key', now: NOW });
   assert.equal(second.reply, 'no such data in this site');
+
+  // The hyphenated phrase keeps the same status: a closed count is still not an answer, and
+  // the in-progress count is still accepted.
+  const hyphenWrong = provider([
+    { role: 'assistant', content: '', tool_calls: [toolCall('count_records', { family: 'tasks', status: 'closed' })] },
+    { role: 'assistant', content: 'No tasks are in progress.' },
+  ]);
+  const third = await ask(db, site, auth.users.viewer, 'Are there tasks in-progress?', 'en',
+    { fetchImpl: hyphenWrong.fetchImpl, apiKey: 'test-key', now: NOW });
+  assert.equal(third.reply, 'I could not verify it');
+
+  const hyphenRight = provider([
+    { role: 'assistant', content: '', tool_calls: [toolCall('count_records', { family: 'tasks', status: 'in_progress' })] },
+    { role: 'assistant', content: 'No tasks are in progress.' },
+  ]);
+  const fourth = await ask(db, site, auth.users.viewer, 'Are there tasks in-progress?', 'en',
+    { fetchImpl: hyphenRight.fetchImpl, apiKey: 'test-key', now: NOW });
+  assert.equal(fourth.reply, 'no such data in this site');
 });
 
 test('assistant: multi-part status questions accept each requested filter', async t => {
