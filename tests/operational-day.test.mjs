@@ -1,5 +1,5 @@
 import test from 'node:test';
-import { operationalDate, shiftOf, crossesMidnight } from '../server/operational-day.mjs';
+import { operationalDate, shiftOf, crossesMidnight, calendarDayStart } from '../server/operational-day.mjs';
 
 const options = { timeZone: 'Europe/Rome' };
 const cases = [
@@ -42,6 +42,18 @@ test('crossesMidnight compares HH:MM and includes equal times', t => {
   t.assert.strictEqual(crossesMidnight('23:00', '05:00'), true);
   t.assert.strictEqual(crossesMidnight('08:00', '17:00'), false);
   t.assert.strictEqual(crossesMidnight('06:00', '06:00'), true);
+});
+
+test('calendarDayStart resolves the first instant of a local day', t => {
+  // A normal winter day in Rome begins at 23:00Z of the previous date.
+  t.assert.strictEqual(calendarDayStart('2026-12-02', 'Europe/Rome'), Date.parse('2026-12-01T23:00:00.000Z'));
+  // UTC is the identity.
+  t.assert.strictEqual(calendarDayStart('2026-12-02', 'UTC'), Date.parse('2026-12-02T00:00:00.000Z'));
+  // Beirut skips local midnight on the DST start: the day begins at 01:00 local (22:00Z).
+  t.assert.strictEqual(calendarDayStart('2026-03-29', 'Asia/Beirut'), Date.parse('2026-03-28T22:00:00.000Z'));
+  // A day that does not exist and an unknown zone have no start.
+  t.assert.ok(Number.isNaN(calendarDayStart('2026-02-30', 'UTC')));
+  t.assert.ok(Number.isNaN(calendarDayStart('2026-12-02', 'Invalid/Zone')));
 });
 
 test('invalid instants, time zones and boundaries are rejected', t => {

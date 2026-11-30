@@ -4,7 +4,7 @@ import { requireModule } from './module-access.mjs';
 // role, and the model can only read: writes stay in the forms the user confirms.
 import { getSite, RepositoryError, requireRole } from './repository.mjs';
 import { assistantPrices, assertAssistantBudget, beginAssistantUsage, finishAssistantUsage } from './assistant-usage.mjs';
-import { calendarDateFormatter, weekStart } from './operational-day.mjs';
+import { calendarDateFormatter, calendarDayStart, weekStart } from './operational-day.mjs';
 
 const fail = (code, message, status = 400) => { throw new RepositoryError(status, message, code); };
 // The provider-specific default belongs to the legacy DeepSeek credential only.
@@ -65,7 +65,8 @@ const DEFAULT_PROVIDER = providerPolicy();
 const FAMILIES = {
   deviations: { table: 'deviations', label: 'deviation_no',
     columns: 'id, deviation_no, title, status, priority, assigned_to, creation_date, closed_date',
-    search: ['deviation_no', 'title', 'problem_description'], order: 'creation_date DESC', dateColumn: 'creation_date' },
+    search: ['deviation_no', 'title', 'problem_description'], order: 'creation_date DESC',
+    dateColumn: 'creation_date', dateKind: 'timestamp' },
   site_progress_items: { table: 'site_progress_items', label: 'description',
     columns: 'id, description, section, plc_area, progress_pct, planned_progress_pct, progress_type_id',
     search: ['description', 'section', 'plc_area'], order: 'source_row' },
@@ -92,6 +93,28 @@ function periodRange(period, today) {
   const monday = weekStart(today), sunday = new Date(`${monday}T00:00:00Z`);
   sunday.setUTCDate(sunday.getUTCDate() + 6);
   return { from: monday, to: sunday.toISOString().slice(0, 10) };
+}
+
+// A stored calendar day and a stored instant are different things: `creation_date` of an
+// imported deviation is a timestamp, so a date-only bound would exclude every record after
+// midnight. A timestamp column is filtered on the half-open interval of the site's calendar
+// day, with the boundary computed in the site time zone (a daylight-saving change included).
+function nextCalendarDay(day) {
+  const next = new Date(`${day}T00:00:00.000Z`);
+  next.setUTCDate(next.getUTCDate() + 1);
+  return next.toISOString().slice(0, 10);
+}
+
+// SQLite stores imported instants with microsecond precision; the bound uses the same
+// shape so text ordering stays chronological, and PostgreSQL accepts the same literal.
+const sqlInstant = instant => new Date(instant).toISOString().replace(/\.(\d{3})Z$/, '.$1000Z');
+
+function rangeFilter(family, range, timeZone) {
+  if (family.dateKind !== 'timestamp') return { sql: `${family.dateColumn} BETWEEN ? AND ?`, values: [range.from, range.to] };
+  const from = calendarDayStart(range.from, timeZone);
+  const to = calendarDayStart(nextCalendarDay(range.to), timeZone);
+  if (!Number.isFinite(from) || !Number.isFinite(to)) fail('TOOL_INVALID_PERIOD', 'Fuso orario non valido.');
+  return { sql: `${family.dateColumn} >= ? AND ${family.dateColumn} < ?`, values: [sqlInstant(from), sqlInstant(to)] };
 }
 
 const PERIOD_PARAM = { type: 'string', enum: PERIODS,
@@ -303,7 +326,19 @@ export function claimGuard({ reply, lang, intent, question, calls, results, last
   const pertinent = successful.filter(entry => isPertinent(entry, families, filter, period));
   if (!pertinent.length) return UNVERIFIED[lang];
   const records = pertinent.filter(entry => entry.name !== 'sum_hours');
-  if (records.length && records.every(({ name, result }) => isEmptyResult(name, result))) return ABSENT[lang];
+  // An absence is a statement about the whole question: every family it names must have
+  // been queried successfully. One empty family says nothing about the others. A text
+  // filter the question did not ask for narrows the search instead of covering it.
+  const familyOf = entry => entry.name === 'sum_hours' ? 'time_bookings' : entry.args?.family;
+  const requestedText = entry => typeof entry.args?.text === 'string' ? entry.args.text.toLowerCase() : null;
+  const coversFamily = entry => requestedText(entry) === null
+    || String(question || '').toLowerCase().includes(requestedText(entry));
+  const absenceRecords = records.filter(coversFamily);
+  const covered = new Set(absenceRecords.map(familyOf).filter(Boolean));
+  const missing = families.filter(family => !covered.has(family));
+  if (records.length && records.every(({ name, result }) => isEmptyResult(name, result))) {
+    return missing.length ? UNVERIFIED[lang] : ABSENT[lang];
+  }
   return reply;
 }
 
@@ -321,7 +356,7 @@ export function allowRequest(userId, now = Date.now()) {
 
 const escapeLike = value => String(value).replace(/[%_\\]/g, match => `\\${match}`);
 
-async function runTool(db, { siteId, user, today }, name, args) {
+async function runTool(db, { siteId, user, today, timeZone }, name, args) {
   if (!TOOLS.some(tool => tool.function.name === name)) fail('UNKNOWN_TOOL', 'Strumento non disponibile.');
   const family = Object.hasOwn(FAMILIES, args?.family) ? FAMILIES[args.family] : undefined;
   if (name !== 'sum_hours' && !family) fail('UNKNOWN_FAMILY', 'Famiglia non supportata.');
@@ -350,7 +385,7 @@ async function runTool(db, { siteId, user, today }, name, args) {
       clauses.push(`(${family.search.map(column => `LOWER(${column}) LIKE LOWER(?)`).join(' OR ')})`);
       for (const _ of family.search) values.push(`%${escapeLike(args.text)}%`);
     }
-    if (range) { clauses.push(`${family.dateColumn} BETWEEN ? AND ?`); values.push(range.from, range.to); }
+    if (range) { const bound = rangeFilter(family, range, timeZone); clauses.push(bound.sql); values.push(...bound.values); }
     const rows = await db.all(`SELECT ${family.columns} FROM ${family.table} WHERE ${clauses.join(' AND ')}
       ORDER BY ${family.order} LIMIT ${limit}`, ...values);
     return { args: resolved, result: { family: args.family, count: rows.length, ...(range ? { period: range } : {}), rows } };
@@ -363,7 +398,7 @@ async function runTool(db, { siteId, user, today }, name, args) {
     if (args.status && typeof args.status === 'string' && family.columns.includes('status')) {
       clauses.push('status = ?'); values.push(args.status);
     }
-    if (range) { clauses.push(`${family.dateColumn} BETWEEN ? AND ?`); values.push(range.from, range.to); }
+    if (range) { const bound = rangeFilter(family, range, timeZone); clauses.push(bound.sql); values.push(...bound.values); }
     if (args.group_by_status && family.columns.includes('status')) {
       const rows = await db.all(`SELECT status, COUNT(*) AS count FROM ${family.table} WHERE ${clauses.join(' AND ')}
         GROUP BY status ORDER BY count DESC`, ...values);
@@ -445,7 +480,7 @@ export async function chat(db, { siteId, user, messages, view, language = 'it' }
     }, site.assistant_timeout_ms);
   });
   try {
-    return await Promise.race([deadline, completeChat(db, { siteId, user, lang, today, question, intent, conversation },
+    return await Promise.race([deadline, completeChat(db, { siteId, user, lang, today, timeZone, question, intent, conversation },
       { fetchImpl, apiKey: destination.key, baseUrl: destination.baseUrl, model, provider, prices,
         signal: controller.signal, deadline })]);
   } finally {
@@ -492,7 +527,7 @@ async function meteredCompletion(db, { siteId, user, conversation }, provider) {
   }
 }
 
-async function completeChat(db, { siteId, user, lang, today, question, intent, conversation }, provider) {
+async function completeChat(db, { siteId, user, lang, today, timeZone, question, intent, conversation }, provider) {
   const toolCalls = [], toolResults = [];
   let lastRound = [];
   for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
@@ -515,7 +550,7 @@ async function completeChat(db, { siteId, user, lang, today, question, intent, c
       let args = {};
       try { args = JSON.parse(call.function?.arguments || '{}'); } catch { args = {}; }
       let outcome;
-      try { outcome = await runTool(db, { siteId, user, today }, call.function?.name, args); }
+      try { outcome = await runTool(db, { siteId, user, today, timeZone }, call.function?.name, args); }
       catch (error) { outcome = { args, result: { error: error.code || 'TOOL_ERROR', message: error.message } }; }
       toolCalls.push({ name: call.function?.name, args: outcome.args });
       toolResults.push(outcome.result);

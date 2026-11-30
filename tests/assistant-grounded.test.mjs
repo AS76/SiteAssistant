@@ -487,3 +487,85 @@ test('assistant: a status filter narrows the count instead of counting every row
     { fetchImpl, apiKey: 'test-key', now: NOW });
   assert.equal(JSON.parse(bodies[1].messages.at(-1).content).total, 1);
 });
+
+test('assistant: deviation periods use site-zone timestamp boundaries', async t => {
+  const { db, auth, site, close } = await fixture();
+  t.after(close);
+  const createdAt = '2026-11-01T08:00:00.000Z';
+  // Imported deviations store instants: 2026-12-02 starts at 23:00Z on December 1 in Rome.
+  const rows = [
+    ['DEV-703', '2026-12-01T23:30:00.000000Z'], // 00:30 on December 2 in Rome: today
+    ['DEV-704', '2026-12-02T22:59:59.000000Z'], // 23:59:59 on December 2 in Rome: today
+    ['DEV-705', '2026-12-02T23:00:00.000000Z'], // 00:00 on December 3 in Rome: not today
+    ['DEV-706', '2026-12-06T12:00:00.000000Z'], // Sunday: the last day of the week
+  ];
+  for (const [number, date] of rows) {
+    await db.run(`INSERT INTO deviations (id, site_id, deviation_no, title, status, creation_date, created_at)
+      VALUES (?, ?, ?, 'Synthetic boundary deviation', 'open', ?, ?)`, randomUUID(), site.id, number, date, createdAt);
+  }
+
+  const today = provider([
+    { role: 'assistant', content: '', tool_calls: [toolCall('find_records', { family: 'deviations', period: 'today' })] },
+    { role: 'assistant', content: 'Due deviazioni oggi.' },
+  ]);
+  const first = await ask(db, site, auth.users.viewer, 'Quante deviazioni ci sono oggi?', 'it',
+    { fetchImpl: today.fetchImpl, apiKey: 'test-key', now: NOW });
+  const todayRows = JSON.parse(today.bodies[1].messages.at(-1).content).rows;
+  assert.deepEqual(todayRows.map(row => row.deviation_no).sort(), ['DEV-703', 'DEV-704']);
+  assert.equal(first.reply, 'Due deviazioni oggi.');
+
+  // The week runs to Sunday midnight in the site zone: a Sunday record is covered, and the
+  // fixture's DEV-701 (December 1) is covered too.
+  const week = provider([
+    { role: 'assistant', content: '', tool_calls: [toolCall('count_records', { family: 'deviations', period: 'this_week' })] },
+    { role: 'assistant', content: 'Cinque deviazioni questa settimana.' },
+  ]);
+  const second = await ask(db, site, auth.users.viewer, 'Quante deviazioni ci sono questa settimana?', 'it',
+    { fetchImpl: week.fetchImpl, apiKey: 'test-key', now: NOW });
+  assert.equal(JSON.parse(week.bodies[1].messages.at(-1).content).total, 5);
+  assert.equal(second.reply, 'Cinque deviazioni questa settimana.');
+});
+
+test('assistant: every requested family must be queried before claiming absence', async t => {
+  const { db, auth, site, close } = await fixture();
+  t.after(close);
+  const partial = provider([
+    { role: 'assistant', content: '', tool_calls: [toolCall('count_records', { family: 'cost_impacts' })] },
+    { role: 'assistant', content: 'There are no cost impacts or tasks.' },
+  ]);
+  const first = await ask(db, site, auth.users.viewer, 'Are there cost impacts or tasks?', 'en',
+    { fetchImpl: partial.fetchImpl, apiKey: 'test-key', now: NOW });
+  assert.equal(first.reply, 'I could not verify it');
+
+  const full = provider([
+    { role: 'assistant', content: '', tool_calls: [
+      toolCall('count_records', { family: 'cost_impacts' }),
+      toolCall('count_records', { family: 'tasks' }),
+    ] },
+    { role: 'assistant', content: 'There are no cost impacts or tasks.' },
+  ]);
+  const second = await ask(db, site, auth.users.viewer, 'Are there cost impacts or tasks?', 'en',
+    { fetchImpl: full.fetchImpl, apiKey: 'test-key', now: NOW });
+  assert.equal(second.reply, 'no such data in this site');
+});
+
+test('assistant: a text filter the question did not ask for cannot prove absence', async t => {
+  const { db, auth, site, close } = await fixture();
+  t.after(close);
+  const narrowed = provider([
+    { role: 'assistant', content: '', tool_calls: [toolCall('find_records', { family: 'deviations', text: 'scaffold' })] },
+    { role: 'assistant', content: 'There are no deviations.' },
+  ]);
+  const first = await ask(db, site, auth.users.viewer, 'Are there deviations?', 'en',
+    { fetchImpl: narrowed.fetchImpl, apiKey: 'test-key', now: NOW });
+  assert.equal(first.reply, 'I could not verify it');
+
+  // The question asked for that text, so the empty search does answer it.
+  const requested = provider([
+    { role: 'assistant', content: '', tool_calls: [toolCall('find_records', { family: 'deviations', text: 'scaffold' })] },
+    { role: 'assistant', content: 'There are no deviations about scaffold.' },
+  ]);
+  const second = await ask(db, site, auth.users.viewer, 'Are there deviations about scaffold?', 'en',
+    { fetchImpl: requested.fetchImpl, apiKey: 'test-key', now: NOW });
+  assert.equal(second.reply, 'no such data in this site');
+});
