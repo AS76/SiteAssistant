@@ -333,20 +333,27 @@ function periodAssociations(text, families) {
 // The status and the period a question names belong to each other when they sit in the same
 // clause: "open deviations today and closed deviations this week" asks for two pairs, not for
 // the four combinations of the family's statuses and periods. A status named without a period
-// has no window of its own and takes the one resolved for its family.
+// has no window of its own and takes the one resolved for its family. A clause that names its
+// own family and no period, while the question names a window elsewhere ("open deviations today
+// or any open deviations at all"), asks the window-less question itself: that clause is kept
+// apart, so a zero over one window cannot stand for the whole question.
 function statusPeriodAssociations(text, families) {
   if (typeof text !== 'string' || !families.length) return [];
   const pairs = [];
+  const namesWindow = requestedPeriods(text).length > 0;
   for (const segment of text.split(/\b(?:and|or|e|o)\b|,/i)) {
     const segmentFamilies = requestedFamilies(segment);
     const segmentStatuses = mentionedStatuses(segment);
     const segmentPeriods = requestedPeriods(segment);
+    // A bare status in "todo or blocked tasks today" only lists one of the statuses the window
+    // applies to; it does not ask the window-less question.
+    const unrestricted = namesWindow && segmentFamilies.length > 0;
     for (const status of segmentStatuses) {
       for (const family of (segmentFamilies.length ? segmentFamilies : families)) {
         if (!STATUS_VALUES[family]?.includes(status)) continue;
         for (const period of (segmentPeriods.length ? segmentPeriods : [null])) {
           if (!pairs.some(pair => pair.family === family && pair.status === status && pair.period === period)) {
-            pairs.push({ family, status, period });
+            pairs.push(period ? { family, status, period } : { family, status, period, unrestricted });
           }
         }
       }
@@ -363,10 +370,10 @@ function statusPeriodAssociations(text, families) {
 // is not answered by a query narrowed to one status or one period, and a status question is not
 // answered by a query counting some other status.
 // A call covers a family's window when it named one of the periods requested for that family,
-// or, when the question requested none for it, when it stayed unrestricted.
-// A status is covered only together with the window the question paired with it: the family's
-// windows are not interchangeable between its statuses.
-const periodCovers = (requested, period) => requested.length ? requested.includes(period) : period === undefined;
+// or, when the question requested none for it, when it stayed unrestricted. A request may
+// include the window-less question itself ("any open at all"), which a call with no period
+// covers.
+const periodCovers = (requested, period) => requested.length ? requested.includes(period ?? null) : period === undefined;
 
 function isPertinent({ name, args, result }, families, associations, periodsFor, statusPeriods = []) {
   if (name === 'sum_hours') {
@@ -464,7 +471,11 @@ export function claimGuard({ reply, lang, intent, question, prior = [], calls, r
   const periodPairs = periodsByFamily;
   const periodsFor = family => {
     const named = periodPairs.filter(pair => pair.family === family).map(pair => pair.period);
-    return named.length ? named : (periodPairs.length ? [] : periods);
+    const windows = [...(named.length ? named : (periodPairs.length ? [] : periods))];
+    // A clause that named no period at all asks a question of its own ("any open deviations at
+    // all"): the window-less query joins the windows requested for its family.
+    if (statusPeriods.some(pair => pair.family === family && pair.unrestricted)) windows.push(null);
+    return windows;
   };
   const successful = results.map((result, index) => ({ result, name: calls[index].name, args: calls[index].args }))
     .filter(({ result }) => !isFailure(result));
@@ -498,10 +509,11 @@ export function claimGuard({ reply, lang, intent, question, prior = [], calls, r
   const combinations = statusOptions.flatMap(({ family, status }) => {
     // A status keeps the periods named next to it: "open today and closed this week" is two
     // pairs, not the four combinations of the family's statuses and periods. A status named
-    // without a period takes the window resolved for its family.
+    // without a period takes the window resolved for its family, but a clause that named no
+    // period on purpose keeps that window-less question as a combination of its own.
     const paired = status
-      ? statusPeriods.filter(pair => pair.family === family && pair.status === status && pair.period)
-        .map(pair => pair.period)
+      ? statusPeriods.filter(pair => pair.family === family && pair.status === status
+        && (pair.period || pair.unrestricted)).map(pair => pair.period)
       : [];
     const requested = paired.length ? paired : periodsFor(family);
     const options = requested.length ? requested : [null];
