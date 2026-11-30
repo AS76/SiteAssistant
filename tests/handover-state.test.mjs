@@ -413,6 +413,58 @@ for (const driver of ['sqlite', 'pg']) test(`handover effective release state ${
     checked(t, await state(randomUUID()), 404, 'HANDOVER_DOSSIER_NOT_FOUND');
   });
 
+  await t.test('overlapping suspensions keep the latest end or stay open-ended', async () => {
+    const prepared = await prepare('Synthetic overlapping suspensions dossier');
+    t.mock.timers.setTime(Date.parse(decidedAt));
+    const decision = checked(t, await decide(prepared.dossier.id, restricted(prepared.revision)), 201);
+    // An open-ended suspension and a later bounded one: the state is indefinite,
+    // because the open-ended hold does not end when the other one does.
+    checked(t, await recordEvent(prepared.dossier.id, {
+      kind: 'suspension', decisionId: decision.id, reason: 'Synthetic open-ended hold.',
+    }), 201);
+    t.mock.timers.setTime(Date.parse('2030-02-01T11:30:00.000Z'));
+    sessions.owner = await relogin('owner');
+    const combined = checked(t, await recordEvent(prepared.dossier.id, {
+      kind: 'suspension', decisionId: decision.id, reason: 'Synthetic bounded hold.',
+      suspendedUntil: '2030-02-01T14:00:00.000Z',
+    }), 201);
+    t.assert.equal(combined.state, 'suspended');
+    t.assert.equal(combined.suspended_until, null);
+    t.mock.timers.setTime(Date.parse('2030-02-01T15:00:00.000Z'));
+    sessions.owner = await relogin('owner');
+    t.assert.equal(checked(t, await state(prepared.dossier.id), 200).state, 'suspended');
+    t.assert.equal(checked(t, await state(prepared.dossier.id), 200).suspended_until, null);
+
+    // Two bounded suspensions recorded in the opposite order of their ends: the
+    // later end governs, not the end of the newest event.
+    const finite = await prepare('Synthetic bounded suspensions dossier');
+    t.mock.timers.setTime(Date.parse('2030-02-01T16:00:00.000Z'));
+    sessions.owner = await relogin('owner');
+    const bounded = checked(t, await decide(finite.dossier.id, restricted(finite.revision)), 201);
+    checked(t, await recordEvent(finite.dossier.id, {
+      kind: 'suspension', decisionId: bounded.id, reason: 'Synthetic long hold.',
+      suspendedUntil: '2030-02-01T19:00:00.000Z',
+    }), 201);
+    t.mock.timers.setTime(Date.parse('2030-02-01T16:10:00.000Z'));
+    sessions.owner = await relogin('owner');
+    const newest = checked(t, await recordEvent(finite.dossier.id, {
+      kind: 'suspension', decisionId: bounded.id, reason: 'Synthetic short hold.',
+      suspendedUntil: '2030-02-01T18:00:00.000Z',
+    }), 201);
+    t.assert.equal(newest.state, 'suspended');
+    t.assert.equal(newest.suspended_until, '2030-02-01T19:00:00.000Z');
+    // The short hold lapses first; the long one still applies.
+    t.mock.timers.setTime(Date.parse('2030-02-01T18:30:00.000Z'));
+    sessions.owner = await relogin('owner');
+    const stillSuspended = checked(t, await state(finite.dossier.id), 200);
+    t.assert.equal(stillSuspended.state, 'suspended');
+    t.assert.equal(stillSuspended.suspended_until, '2030-02-01T19:00:00.000Z');
+    // Both have lapsed: the recorded outcome resumes unchanged.
+    t.mock.timers.setTime(Date.parse('2030-02-01T19:00:00.000Z'));
+    sessions.owner = await relogin('owner');
+    t.assert.equal(checked(t, await state(finite.dossier.id), 200).state, 'released_with_restrictions');
+  });
+
   await t.test('the state is unverifiable when the released revision is no longer the current one', async () => {
     const prepared = await prepare('Synthetic superseded release dossier');
     t.mock.timers.setTime(Date.parse(decidedAt));

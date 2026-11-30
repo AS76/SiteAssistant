@@ -452,21 +452,26 @@ export async function effectiveReleaseState(db, { siteId, dossierId } = {}, user
   const basis = validityReadable ? decisionBasis(revision, decision) : 'validity_unreadable';
   const now = Date.now();
   const revocation = events.find(event => event.kind === 'revocation') ?? null;
-  const suspension = events.find(event => event.kind === 'suspension'
-    && (event.suspended_until == null || Date.parse(event.suspended_until) > now)) ?? null;
+  // Overlapping suspensions are one state: any active open-ended suspension
+  // makes it indefinite, otherwise the state ends with the latest active end.
+  const suspensions = events.filter(event => event.kind === 'suspension'
+    && (event.suspended_until == null || Date.parse(event.suspended_until) > now));
+  const suspensionUntil = !suspensions.length ? null
+    : suspensions.some(event => event.suspended_until == null) ? null
+      : suspensions.map(event => event.suspended_until).sort((left, right) => Date.parse(left) - Date.parse(right)).at(-1);
   const expired = basis === 'verified' && expiresAt != null && now >= Date.parse(expiresAt);
   // A revocation is an act of authority over the release as a whole, so it
   // stays terminal even when the revision basis later drifts. Everything else
   // is stated only when the basis can be checked.
   const state = revocation ? 'revoked'
     : basis !== 'verified' ? 'unverifiable'
-      : suspension ? 'suspended'
+      : suspensions.length ? 'suspended'
         : expired ? 'not_released'
           : decision.outcome;
   return {
     site_id: site, dossier_id: dossier, state, decision, expiresAt, expired, basis,
     revoked_at: revocation?.created_at ?? null,
-    suspended_until: suspension?.suspended_until ?? null,
+    suspended_until: suspensionUntil,
     events,
   };
 }
