@@ -7,18 +7,32 @@ import { assistantPrices, assertAssistantBudget, beginAssistantUsage, finishAssi
 import { calendarDateFormatter, weekStart } from './operational-day.mjs';
 
 const fail = (code, message, status = 400) => { throw new RepositoryError(status, message, code); };
-const DEFAULT_BASE = process.env.ASSISTANT_BASE_URL || 'https://api.deepseek.com';
+// The provider-specific default belongs to the legacy DeepSeek credential only.
+const LEGACY_BASE = 'https://api.deepseek.com';
 const DEFAULT_MODEL = process.env.ASSISTANT_MODEL || 'deepseek-flash';
 const MAX_TOOL_ROUNDS = 4;
 const MAX_ROWS = 20;
 
+const trimmed = value => typeof value === 'string' ? value.trim() : '';
+
 // One credential, two names. ASSISTANT_API_KEY is the current variable; DEEPSEEK_API_KEY is
-// read only as a fallback, for installations configured before the rename. An explicitly
-// configured key always wins, and a missing key never falls back to another provider.
+// read only as a fallback, for installations configured before the rename. The source decides
+// the destination: a generic key must name its base URL, so the key is never sent to a default
+// endpoint that belongs to another provider.
+export function assistantProviderConfig({ apiKey, baseUrl, env = process.env } = {}) {
+  const source = apiKey !== undefined ? 'option' : trimmed(env.ASSISTANT_API_KEY) ? 'env' : 'legacy';
+  const key = apiKey !== undefined ? trimmed(apiKey)
+    : source === 'env' ? trimmed(env.ASSISTANT_API_KEY) : trimmed(env.DEEPSEEK_API_KEY);
+  const configured = baseUrl !== undefined ? trimmed(baseUrl) : trimmed(env.ASSISTANT_BASE_URL);
+  if (!key) return { key: '', baseUrl: configured || null, source };
+  if (configured) return { key, baseUrl: configured, source };
+  // Only a key passed programmatically or the legacy DeepSeek variable keep the old default.
+  if (source === 'env') return { key, baseUrl: null, source };
+  return { key, baseUrl: LEGACY_BASE, source };
+}
+
 export function assistantApiKey(env = process.env) {
-  const preferred = typeof env.ASSISTANT_API_KEY === 'string' ? env.ASSISTANT_API_KEY.trim() : '';
-  if (preferred) return preferred;
-  return typeof env.DEEPSEEK_API_KEY === 'string' ? env.DEEPSEEK_API_KEY.trim() : '';
+  return assistantProviderConfig({ env }).key;
 }
 
 // Optional provider-routing policy for OpenAI-compatible gateways. OpenRouter uses
@@ -284,13 +298,19 @@ function citationsFrom(calls, results) {
 }
 
 export async function chat(db, { siteId, user, messages, view, language = 'it' },
-  { fetchImpl = fetch, apiKey = assistantApiKey(), baseUrl = DEFAULT_BASE, model = DEFAULT_MODEL, provider = DEFAULT_PROVIDER, now = new Date() } = {}) {
+  { fetchImpl = fetch, apiKey, baseUrl, model = DEFAULT_MODEL, provider = DEFAULT_PROVIDER, now = new Date() } = {}) {
   if (!user?.id) fail('UNAUTHENTICATED', 'Authentication required.', 401);
   await requireRole(db, siteId, user);
   const site = await getSite(db, siteId);
   if (!site.assistant_enabled) fail('ASSISTANT_DISABLED', 'Assistente disattivato per questo cantiere.', 409);
   await assertAssistantBudget(db, siteId);
-  if (!apiKey) fail('ASSISTANT_NOT_CONFIGURED', 'Assistente non configurato.', 503);
+  const destination = assistantProviderConfig({ apiKey, baseUrl });
+  if (!destination.key) fail('ASSISTANT_NOT_CONFIGURED', 'Assistente non configurato.', 503);
+  // A generic key without its own endpoint is a configuration error, not a guess: the request
+  // stops here, before any outbound call.
+  if (!destination.baseUrl) {
+    fail('ASSISTANT_NOT_CONFIGURED', 'ASSISTANT_BASE_URL è obbligatoria con ASSISTANT_API_KEY.', 503);
+  }
   if (provider && (!validProvider(provider) || provider.invalid)) fail('ASSISTANT_NOT_CONFIGURED', 'Configurazione del provider non valida.', 503);
   if (!allowRequest(user.id)) fail('ASSISTANT_RATE_LIMITED', 'Troppe richieste: riprova tra qualche minuto.', 429);
   const history = (Array.isArray(messages) ? messages : []).slice(-8)
@@ -318,7 +338,8 @@ export async function chat(db, { siteId, user, messages, view, language = 'it' }
   });
   try {
     return await Promise.race([deadline, completeChat(db, { siteId, user, lang, today, intent, conversation },
-      { fetchImpl, apiKey, baseUrl, model, provider, prices, signal: controller.signal, deadline })]);
+      { fetchImpl, apiKey: destination.key, baseUrl: destination.baseUrl, model, provider, prices,
+        signal: controller.signal, deadline })]);
   } finally {
     clearTimeout(timer);
   }

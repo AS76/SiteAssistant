@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { createSite, updateSiteAssistant } from '../server/repository.mjs';
-import { assistantApiKey, chat, claimGuard, dataIntent } from '../server/assistant.mjs';
+import { assistantApiKey, assistantProviderConfig, chat, claimGuard, dataIntent } from '../server/assistant.mjs';
 import { authFixture } from './helpers/auth.mjs';
 import { openSqliteTestDb } from './helpers/db.mjs';
 
@@ -66,10 +66,10 @@ test('assistant: ASSISTANT_API_KEY wins over the legacy variable and each works 
   assert.equal(assistantApiKey({}), '');
 
   const { db, auth, site, close } = await fixture();
-  const previous = { current: process.env.ASSISTANT_API_KEY, legacy: process.env.DEEPSEEK_API_KEY };
+  const environment = ['ASSISTANT_API_KEY', 'DEEPSEEK_API_KEY', 'ASSISTANT_BASE_URL'].map(name => [name, process.env[name]]);
   t.after(async () => {
-    for (const [key, name] of [[previous.current, 'ASSISTANT_API_KEY'], [previous.legacy, 'DEEPSEEK_API_KEY']]) {
-      if (key === undefined) delete process.env[name]; else process.env[name] = key;
+    for (const [name, value] of environment) {
+      if (value === undefined) delete process.env[name]; else process.env[name] = value;
     }
     await close();
   });
@@ -79,6 +79,7 @@ test('assistant: ASSISTANT_API_KEY wins over the legacy variable and each works 
     return reply({ role: 'assistant', content: 'ok' });
   };
 
+  process.env.ASSISTANT_BASE_URL = 'https://provider.example.invalid/v1';
   process.env.ASSISTANT_API_KEY = 'current-key';
   process.env.DEEPSEEK_API_KEY = 'legacy-key';
   await ask(db, site, auth.users.viewer, 'x', 'it', { fetchImpl, now: NOW });
@@ -87,6 +88,49 @@ test('assistant: ASSISTANT_API_KEY wins over the legacy variable and each works 
   delete process.env.ASSISTANT_API_KEY;
   await ask(db, site, auth.users.viewer, 'x', 'it', { fetchImpl, now: NOW });
   assert.equal(sent.at(-1), 'Bearer legacy-key');
+});
+
+test('assistant: a generic key without an explicit base URL stops before any request', async t => {
+  const config = (value) => assistantProviderConfig({ env: value });
+  assert.deepEqual(config({ ASSISTANT_API_KEY: 'generic' }), { key: 'generic', baseUrl: null, source: 'env' });
+  assert.deepEqual(config({ ASSISTANT_API_KEY: 'generic', ASSISTANT_BASE_URL: 'https://eu.example.invalid/v1' }),
+    { key: 'generic', baseUrl: 'https://eu.example.invalid/v1', source: 'env' });
+  assert.deepEqual(config({ ASSISTANT_API_KEY: 'generic', DEEPSEEK_API_KEY: 'legacy' }),
+    { key: 'generic', baseUrl: null, source: 'env' });
+  // Only the legacy credential keeps the DeepSeek default.
+  assert.deepEqual(config({ DEEPSEEK_API_KEY: 'legacy' }),
+    { key: 'legacy', baseUrl: 'https://api.deepseek.com', source: 'legacy' });
+  assert.deepEqual(config({ DEEPSEEK_API_KEY: 'legacy', ASSISTANT_BASE_URL: 'https://eu.example.invalid/v1' }),
+    { key: 'legacy', baseUrl: 'https://eu.example.invalid/v1', source: 'legacy' });
+  assert.deepEqual(config({}), { key: '', baseUrl: null, source: 'legacy' });
+
+  const { db, auth, site, close } = await fixture();
+  const environment = ['ASSISTANT_API_KEY', 'DEEPSEEK_API_KEY', 'ASSISTANT_BASE_URL'].map(name => [name, process.env[name]]);
+  t.after(async () => {
+    for (const [name, value] of environment) {
+      if (value === undefined) delete process.env[name]; else process.env[name] = value;
+    }
+    await close();
+  });
+  const urls = [];
+  const fetchImpl = async url => { urls.push(url); return reply({ role: 'assistant', content: 'ok' }); };
+
+  process.env.ASSISTANT_API_KEY = 'generic-key';
+  delete process.env.DEEPSEEK_API_KEY;
+  delete process.env.ASSISTANT_BASE_URL;
+  await assert.rejects(() => ask(db, site, auth.users.viewer, 'x', 'it', { fetchImpl, now: NOW }),
+    { status: 503, code: 'ASSISTANT_NOT_CONFIGURED' });
+  assert.deepEqual(urls, []);
+
+  process.env.ASSISTANT_BASE_URL = 'https://eu.example.invalid/v1';
+  await ask(db, site, auth.users.viewer, 'x', 'it', { fetchImpl, now: NOW });
+  assert.deepEqual(urls, ['https://eu.example.invalid/v1/chat/completions']);
+
+  delete process.env.ASSISTANT_API_KEY;
+  process.env.DEEPSEEK_API_KEY = 'legacy-key';
+  delete process.env.ASSISTANT_BASE_URL;
+  await ask(db, site, auth.users.viewer, 'x', 'it', { fetchImpl, now: NOW });
+  assert.equal(urls.at(-1), 'https://api.deepseek.com/chat/completions');
 });
 
 test('assistant: "today" resolves to the site calendar date and filters the diary (IT)', async t => {
