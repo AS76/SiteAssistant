@@ -337,6 +337,43 @@ test('assistant: absence may only rest on a pertinent search with zero rows', as
   assert.equal(second.reply, 'non ho potuto verificarlo');
 });
 
+test('assistant: a result over another period cannot support the answer', async t => {
+  const { db, auth, site, close } = await fixture();
+  t.after(close);
+  const zeroRow = { family: 'deviations', total: 0 };
+  // The question asks for this week; the successful count covers today only. An empty result
+  // over the wrong window proves nothing about the requested one.
+  const wrongWindow = provider([
+    { role: 'assistant', content: '', tool_calls: [toolCall('count_records', { family: 'deviations', period: 'today' })] },
+    { role: 'assistant', content: 'Nessuna deviazione questa settimana.' },
+  ]);
+  const first = await ask(db, site, auth.users.viewer, 'Quante deviazioni ci sono questa settimana?', 'it',
+    { fetchImpl: wrongWindow.fetchImpl, apiKey: 'test-key', now: NOW });
+  assert.deepEqual(JSON.parse(wrongWindow.bodies[1].messages.at(-1).content), { ...zeroRow, period: { from: '2026-12-02', to: '2026-12-02' } });
+  assert.equal(first.reply, 'non ho potuto verificarlo');
+
+  // No period at all is just as unsupported as a different one.
+  const noWindow = provider([
+    { role: 'assistant', content: '', tool_calls: [toolCall('count_records', { family: 'deviations' })] },
+    { role: 'assistant', content: 'Nessuna deviazione questa settimana.' },
+  ]);
+  const second = await ask(db, site, auth.users.viewer, 'Quante deviazioni ci sono questa settimana?', 'it',
+    { fetchImpl: noWindow.fetchImpl, apiKey: 'test-key', now: NOW });
+  assert.equal(second.reply, 'non ho potuto verificarlo');
+
+  // A pertinent search over the requested week that finds nothing supports the absence.
+  const correctWindow = provider([
+    { role: 'assistant', content: '',
+      tool_calls: [toolCall('find_records', { family: 'deviations', status: 'rejected', period: 'this_week' })] },
+    { role: 'assistant', content: 'Ci sono deviazioni rifiutate questa settimana.' },
+  ]);
+  const third = await ask(db, site, auth.users.viewer, 'Ci sono deviazioni rifiutate questa settimana?', 'it',
+    { fetchImpl: correctWindow.fetchImpl, apiKey: 'test-key', now: NOW });
+  assert.equal(third.reply, 'non risulta nei dati di questo cantiere');
+  assert.deepEqual(JSON.parse(correctWindow.bodies[1].messages.at(-1).content).period,
+    { from: '2026-11-30', to: '2026-12-06' });
+});
+
 test('assistant: a status filter narrows the count instead of counting every row', async t => {
   const { db, auth, site, close } = await fixture();
   t.after(close);

@@ -223,6 +223,13 @@ const STATUS_VALUES = {
   cost_impacts: ['open', 'notification_sent', 'submitted', 'closed'],
 };
 
+// Relative periods the tools accept, keyed by the value the model must pass. A question that
+// names exactly one of them commits the answer to that window.
+const PERIOD_INTENT = {
+  today: /\b(oggi|today)\b/i,
+  this_week: /\b(questa settimana|settimana corrente|this week)\b/i,
+};
+
 export function requestedFamilies(text) {
   if (typeof text !== 'string') return [];
   return Object.entries(FAMILY_INTENT).filter(([, pattern]) => pattern.test(text)).map(([family]) => family);
@@ -235,9 +242,17 @@ function requestedStatusFilter(text, families) {
   return { family: families[0], status: statuses[0] };
 }
 
-// A result is pertinent when it queried a requested record family, and, for an unambiguous
-// status question, when the family's status column was actually filtered by that value.
-function isPertinent({ name, args }, families, filter) {
+function requestedPeriod(text) {
+  if (typeof text !== 'string') return null;
+  const periods = Object.keys(PERIOD_INTENT).filter(period => PERIOD_INTENT[period].test(text));
+  return periods.length === 1 ? periods[0] : null;
+}
+
+// A result is pertinent when it covers the requested period, queried a requested record
+// family, and, for an unambiguous status question, when the family's status column was
+// actually filtered by that value.
+function isPertinent({ name, args }, families, filter, period) {
+  if (period && args?.period !== period) return false;
   if (name === 'sum_hours') return !families.length || families.includes('time_bookings');
   const family = args?.family;
   if (!Object.hasOwn(FAMILIES, family)) return false;
@@ -251,20 +266,22 @@ function isPertinent({ name, args }, families, filter) {
 // A claim about site data must rest on a successful and pertinent tool result. When it does
 // not, the reply is replaced: no pertinent result, or a last round with nothing usable, means
 // "not verified"; a pertinent search that returns no rows means "no such data in this site".
-// A search on another family cannot support either statement.
+// A search on another family, without the requested status, or over another period cannot
+// support either statement.
 export function claimGuard({ reply, lang, intent, question, calls, results, lastRound }) {
   if (!intent) return reply;
   const families = requestedFamilies(question);
   const filter = requestedStatusFilter(question, families);
+  const period = requestedPeriod(question);
   const successful = results.map((result, index) => ({ result, name: calls[index].name, args: calls[index].args }))
     .filter(({ result }) => !isFailure(result));
   if (!successful.length) return UNVERIFIED[lang];
   // A failing tool alongside a usable, pertinent result is not a failed verification: the
   // recovery round after the error keeps the answer, and the user keeps its citations.
   const usable = lastRound.some(({ name, args, result }) => !isFailure(result) && !isEmptyResult(name, result) &&
-    isPertinent({ name, args }, families, filter));
+    isPertinent({ name, args }, families, filter, period));
   if (lastRound.some(({ result }) => isFailure(result)) && !usable) return UNVERIFIED[lang];
-  const pertinent = successful.filter(entry => isPertinent(entry, families, filter));
+  const pertinent = successful.filter(entry => isPertinent(entry, families, filter, period));
   if (!pertinent.length) return UNVERIFIED[lang];
   const records = pertinent.filter(entry => entry.name !== 'sum_hours');
   if (records.length && records.every(({ name, result }) => isEmptyResult(name, result))) return ABSENT[lang];
