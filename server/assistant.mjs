@@ -189,21 +189,29 @@ Non-negotiable rules:
 };
 
 // Questions that ask for site facts need a tool result; "how do I use this screen" does not.
-// A data marker always wins: "help me count the open deviations" is a data question even when
-// it opens with a navigation phrase. Navigation only suppresses a bare mention of a record
-// family, as in "how do I open the deviations screen".
+// Two kinds of wording mark a data question and they do not rank the same way. A measurement
+// or an existence word ("how many", "are there", "today") always wins: "help me count the open
+// deviations" is a data question even when it opens with a navigation phrase. A retrieval
+// imperative ("show", "list", "tell me") is a marker only when the same question is not asking
+// how to do something: "show me the open deviations" reports data, while "show me how to use
+// the diary screen" asks for instructions and is answered from the interface. Navigation only
+// suppresses a bare mention of a record family, as in "how do I open the deviations screen".
 const NAVIGATION = /\b(how (do|can|does|should|to)\b|where (do|can|is|are)\b|come (si|posso|faccio|devo)\b|dove (si|posso|trovo)\b|aiuto|help me|explain how|spiega come)\b/i;
 const DATA_INTENT = [
   /\b(quant[oa]|quanti|quante|numero|conteggio|totale|somma)\b/i,
   /\b(ci sono|esist[eo]|esistono|risulta|risultano|sono presenti)\b/i,
-  /\b(elenco|elenca|lista|mostra|trova|cerca|dimmi|riassumi)\b/i,
+  /\briassumi\b/i,
   /\b(in ritardo|in scadenza|scade|scadenza|ritardo)\b/i,
   /\b(oggi|ieri|questa settimana|settimana scorsa|mese scorso)\b/i,
   /\b(how many|count|number of|total|sum|summar\w*)\b/i,
   /\b(are there|is there|does .* exist|do .* exist|exist)\b/i,
-  /\b(list|show|find|search|tell me|due|overdue|late)\b/i,
+  /\b(due|overdue|late)\b/i,
   /\b(today|yesterday|this week|last week|this month)\b/i,
 ];
+// Retrieval verbs the user aims at the data ("list", "tell me") or at the procedure ("tell me
+// how"). Italian imperatives carry a pronoun suffix ("mostrami", "trovami"), so they match on
+// their stem.
+const RETRIEVAL_INTENT = /\b(list|show|find|search|tell me|elenco|elenca\w*|lista|mostra\w*|trova\w*|cerca\w*|dimmi)\b/i;
 // Record families the assistant can query, keyed by the FAMILIES table.
 const FAMILY_INTENT = {
   deviations: /\b(deviazion\w*|deviation\w*)\b/i,
@@ -235,7 +243,10 @@ export function requestedFamilies(text) {
 export function dataIntent(text) {
   if (typeof text !== 'string') return false;
   if (DATA_INTENT.some(pattern => pattern.test(text))) return true;
+  // A how-to request is answered from the interface, whatever verb opens it: "show me how to
+  // use the diary screen" and "tell me how to create a task" name no site fact to verify.
   if (NAVIGATION.test(text)) return false;
+  if (RETRIEVAL_INTENT.test(text)) return true;
   return requestedFamilies(text).length > 0 || UNSUPPORTED_SUBJECT.test(text);
 }
 

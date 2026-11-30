@@ -234,16 +234,21 @@ test('assistant: data intent separates site questions from navigation', () => {
   for (const question of ['Quante deviazioni sono aperte?', 'Cosa è in ritardo in questo cantiere?',
     'Cosa scade nei prossimi giorni?', 'Riassumi il diario della settimana.', 'Ci sono giorni senza prenotazioni?',
     'How many hours were booked this week?', 'What is due in the next days?', 'Which tasks are blocked?',
-    'How are deviations distributed by area?', 'Are there days without bookings?']) {
+    'How are deviations distributed by area?', 'Are there days without bookings?',
+    // A retrieval verb aimed at the data, with no how-to phrasing in the same question.
+    'Show me the open deviations', 'Mostrami le deviazioni aperte', 'Tell me the open deviations']) {
     assert.equal(dataIntent(question), true, question);
   }
   // A data marker wins over a navigation phrase in the same question.
   for (const question of ['Help me count the open deviations', 'Come posso sapere quante deviazioni sono aperte?',
-    'Where can I see how many tasks are blocked?']) {
+    'Where can I see how many tasks are blocked?', 'Dimmi quante deviazioni sono aperte']) {
     assert.equal(dataIntent(question), true, question);
   }
   for (const question of ['Come si usa la schermata delle deviazioni?', 'How do I create a task?',
-    'Dove trovo il pulsante AI?', 'Where is the diary screen?', 'Come si usa la schermata Deviazioni?']) {
+    'Dove trovo il pulsante AI?', 'Where is the diary screen?', 'Come si usa la schermata Deviazioni?',
+    // A retrieval verb opening a how-to request: the verb asks for the procedure, not the data.
+    'Show me how to use the diary screen', 'Tell me how to create a task',
+    'Mostrami come si usa la schermata del diario', 'Dimmi come si crea un’attività']) {
     assert.equal(dataIntent(question), false, question);
   }
 });
@@ -1717,6 +1722,78 @@ test('assistant: an unlimited clause that omits the repeated family still blocks
     ]);
     const result = await ask(db, site, auth.users.viewer, question, language,
       { fetchImpl: empty.fetchImpl, apiKey: 'test-key', now: NOW });
+    assert.equal(result.reply, absent, question);
+  }
+});
+
+test('assistant: an instructional request is answered directly, without a tool or an absence', async t => {
+  const { db, auth, site, close } = await fixture();
+  t.after(close);
+  for (const [language, question, answer] of [
+    ['en', 'Show me how to use the diary screen', 'Open the Diary view, choose the day and press New entry.'],
+    ['en', 'Tell me how to create a task', 'Open the Tasks view and press New task.'],
+    ['it', 'Mostrami come si usa la schermata del diario', 'Apri la vista Diario, scegli il giorno e premi Nuova voce.'],
+    ['it', 'Dimmi come si crea un’attività', 'Apri la vista Attività e premi Nuova attività.'],
+  ]) {
+    // The provider does what a forced round asks for: it searches the diary, which returns no
+    // row, and only then answers. Forced, that empty search becomes "no such data"; answered
+    // directly, the instruction survives and no tool round is paid for.
+    const bodies = [];
+    const fetchImpl = async (url, options) => {
+      const body = JSON.parse(options.body);
+      bodies.push(body);
+      return body.tool_choice === 'required'
+        ? reply({ role: 'assistant', content: '',
+          tool_calls: [toolCall('find_records', { family: 'diary', text: 'screen' })] })
+        : reply({ role: 'assistant', content: answer });
+    };
+    const result = await ask(db, site, auth.users.viewer, question, language,
+      { fetchImpl, apiKey: 'test-key', now: NOW });
+    assert.equal(bodies.length, 1, question);
+    assert.equal(bodies[0].tool_choice, 'auto', question);
+    assert.equal(result.reply, answer, question);
+    assert.deepEqual(result.citations, [], question);
+  }
+
+  // The same retrieval verb aimed at the data stays a verified question: the tool round is
+  // forced, a grounded answer is kept and an answer no result supports is replaced.
+  for (const [language, question, grounded, ungrounded] of [
+    ['en', 'Show me the open deviations', 'One open deviation [DEV-701].', 'I could not verify it'],
+    ['it', 'Mostrami le deviazioni aperte', 'Una deviazione aperta [DEV-701].', 'non ho potuto verificarlo'],
+  ]) {
+    const searched = provider([
+      { role: 'assistant', content: '',
+        tool_calls: [toolCall('count_records', { family: 'deviations', status: 'open' })] },
+      { role: 'assistant', content: grounded },
+    ]);
+    const kept = await ask(db, site, auth.users.viewer, question, language,
+      { fetchImpl: searched.fetchImpl, apiKey: 'test-key', now: NOW });
+    assert.equal(searched.bodies[0].tool_choice, 'required', question);
+    assert.equal(kept.reply, grounded, question);
+
+    const elsewhere = provider([
+      { role: 'assistant', content: '', tool_calls: [toolCall('count_records', { family: 'diary' })] },
+      { role: 'assistant', content: grounded },
+    ]);
+    const replaced = await ask(db, site, auth.users.viewer, question, language,
+      { fetchImpl: elsewhere.fetchImpl, apiKey: 'test-key', now: NOW });
+    assert.equal(replaced.reply, ungrounded, question);
+  }
+
+  // A pertinent query with zero rows is still an absence: "show me" does not exempt the
+  // question from verification, it only opens it.
+  for (const [language, question, absent] of [
+    ['en', 'Show me the rejected deviations', 'no such data in this site'],
+    ['it', 'Mostrami le deviazioni rifiutate', 'non risulta nei dati di questo cantiere'],
+  ]) {
+    const { bodies, fetchImpl } = provider([
+      { role: 'assistant', content: '',
+        tool_calls: [toolCall('count_records', { family: 'deviations', status: 'rejected' })] },
+      { role: 'assistant', content: 'There are rejected deviations.' },
+    ]);
+    const result = await ask(db, site, auth.users.viewer, question, language,
+      { fetchImpl, apiKey: 'test-key', now: NOW });
+    assert.equal(bodies[0].tool_choice, 'required', question);
     assert.equal(result.reply, absent, question);
   }
 });
