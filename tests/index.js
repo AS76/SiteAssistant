@@ -156,3 +156,4 @@ import './handover-dossiers.test.mjs';
 import './handover-attachments.test.mjs';
 import './handover-ui.test.mjs';
 import './handover-attestations.test.mjs';
+import './handover-attestations-ui.test.mjs';
