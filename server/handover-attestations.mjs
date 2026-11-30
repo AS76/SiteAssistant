@@ -99,12 +99,14 @@ async function loadSet(db, { site, user, row }) {
     'SELECT required_signatories FROM handover_attestation_requirements WHERE revision_id = ?', row.id);
   const rows = await db.all('SELECT * FROM handover_attestations WHERE revision_id = ? ORDER BY position', row.id);
   const required = Number(requirement?.required_signatories ?? DEFAULT_REQUIRED_SIGNATORIES);
-  const attestedLinks = new Set(rows.map(attestation => attestation.account_link_id));
+  // Distinct signatories are counted by person, not by account link: a revoked
+  // and recreated link belongs to the same signatory.
+  const attestedPersons = new Set(rows.map(attestation => attestation.person_id));
   // The register keeps requiring module access; without it only the recorded
   // historical attestations are visible.
   const authorities = await moduleAllowed(db, site, user, 'registry') && row.status === 'published'
     ? (await listAttestingAuthorities(db, { siteId: site, user, roles: ATTESTING_AUTHORITY_ROLES }))
-      .filter(item => !attestedLinks.has(item.accountLinkId))
+      .filter(item => !attestedPersons.has(item.personId))
     : [];
   return {
     revision_id: row.id,
@@ -234,8 +236,10 @@ export async function createAttestation(db, revisionId, input, user, {
     if (Number(existing.count) >= required) {
       fail(409, 'ATTESTATION_SET_COMPLETE', 'The required number of attestations has been reached.');
     }
-    if (await tx.get('SELECT 1 FROM handover_attestations WHERE revision_id = ? AND account_link_id = ?',
-      revision, authority.link.id)) {
+    // Identity is the person, not the current account link: revoking and
+    // recreating a link cannot create a second attestation for the same person.
+    if (await tx.get('SELECT 1 FROM handover_attestations WHERE revision_id = ? AND person_id = ?',
+      revision, authority.actor.personId)) {
       fail(409, 'ATTESTATION_DUPLICATE', 'This person has already attested this revision.');
     }
     const company = await affiliationCompany(tx, site, authority.actor.personId, now);

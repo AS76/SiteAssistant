@@ -429,25 +429,35 @@ export async function listAttestingAuthorities(db, { siteId, user, at = new Date
   if (person.archived_at) return [];
   const membership = await member(db, siteId, user.id);
   if (!membership) return [];
+  const eligible = grant => roles.includes(grant.role) && active(grant, at)
+    && exerciseRoles[grant.role]?.includes(membership.role);
+  const holderOf = async grant => {
+    const holder = await recordById(db, siteId, 'people', grant.person_id);
+    return holder.archived_at ? null : { personId: holder.id, label: holder.name };
+  };
+  const result = [];
   const grants = await db.all(`SELECT * FROM registry_authority_roles WHERE site_id = ? AND person_id = ?
     ORDER BY id`, siteId, person.id);
-  const result = [];
   for (const grant of grants) {
-    if (!roles.includes(grant.role) || !active(grant, at) || !exerciseRoles[grant.role]?.includes(membership.role)) continue;
+    if (!eligible(grant)) continue;
     result.push({ authorityRoleId: grant.id, role: grant.role, delegationId: null,
-      accountLinkId: link.id, holder: { personId: person.id, label: person.name } });
-    const delegations = await db.all(`SELECT * FROM registry_authority_delegations WHERE site_id = ?
-      AND authority_role_id = ? ORDER BY id`, siteId, grant.id);
-    for (const delegation of delegations) {
-      if (!active(delegation, at) || delegation.recipient_link_id !== link.id) continue;
-      const grantor = await db.get('SELECT * FROM registry_account_links WHERE site_id = ? AND id = ?',
-        siteId, delegation.grantor_link_id);
-      if (!grantor || !active(grantor, at)) continue;
-      const holderPerson = await recordById(db, siteId, 'people', grant.person_id);
-      if (holderPerson.archived_at) continue;
-      result.push({ authorityRoleId: grant.id, role: grant.role, delegationId: delegation.id,
-        accountLinkId: link.id, holder: { personId: holderPerson.id, label: holderPerson.name } });
-    }
+      accountLinkId: link.id, personId: person.id, holder: { personId: person.id, label: person.name } });
+  }
+  // Delegations received from another person belong to the grantor's authority
+  // role, so they are not among the caller's own grants.
+  const delegations = await db.all(`SELECT * FROM registry_authority_delegations
+    WHERE site_id = ? AND recipient_link_id = ? ORDER BY id`, siteId, link.id);
+  for (const delegation of delegations) {
+    if (!active(delegation, at)) continue;
+    const grant = await recordById(db, siteId, 'authority-roles', delegation.authority_role_id);
+    if (!eligible(grant)) continue;
+    const grantor = await db.get('SELECT * FROM registry_account_links WHERE site_id = ? AND id = ?',
+      siteId, delegation.grantor_link_id);
+    if (!grantor || !active(grantor, at)) continue;
+    const holder = await holderOf(grant);
+    if (!holder) continue;
+    result.push({ authorityRoleId: grant.id, role: grant.role, delegationId: delegation.id,
+      accountLinkId: link.id, personId: person.id, holder });
   }
   return result;
 }

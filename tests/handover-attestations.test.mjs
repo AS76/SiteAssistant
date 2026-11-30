@@ -75,7 +75,7 @@ for (const driver of ['sqlite', 'pg']) test(`handover attestations ${driver === 
   const company = await create('companies', { name: 'Example Company' });
   await create('affiliations', { personId: person.id, companyId: company.id, relationship: 'contracted',
     source: 'manual', validFrom: start });
-  await create('account-links', { personId: person.id, accountId: users.owner.id });
+  const ownerLink = await create('account-links', { personId: person.id, accountId: users.owner.id });
   await create('account-links', { personId: recipient.id, accountId: users.verifier.id });
   await create('account-links', { personId: viewerPerson.id, accountId: users.viewer.id });
   const holderGrant = await create('authority-roles', { personId: person.id, role: 'verifier',
@@ -209,6 +209,11 @@ for (const driver of ['sqlite', 'pg']) test(`handover attestations ${driver === 
     t.mock.timers.setTime(Date.parse(midday));
     checked(t, await reauth(cookies.verifier), 200);
     const body = { authorityRoleId: holderGrant.id, text: 'Recipient confirmation.', revisionContentHash: hash };
+    // A delegation received from another person is offered to its recipient,
+    // even though the authority role belongs to the grantor.
+    const offered = checked(t, await send(attestationsPath(dossier.id, revision.id), { cookie: cookies.verifier }), 200);
+    t.assert.deepEqual(offered.authorities.map(item => [item.role, item.delegationId, item.holder.label]),
+      [['verifier', delegated.id, 'Example holder']]);
     checked(t, await attest(dossier.id, revision, { ...body, delegationId: expired.id },
       { cookie: cookies.verifier }), 403, 'REGISTRY_AUTHORITY_REQUIRED');
     const recorded = checked(t, await attest(dossier.id, revision, { ...body, delegationId: delegated.id },
@@ -230,6 +235,8 @@ for (const driver of ['sqlite', 'pg']) test(`handover attestations ${driver === 
     const after = checked(t, await send(attestationsPath(dossier.id, revision.id)), 200).attestations;
     t.assert.deepEqual(after, before);
     t.assert.ok(after.every(row => row.hash_valid));
+    t.assert.deepEqual(checked(t, await send(attestationsPath(dossier.id, revision.id),
+      { cookie: cookies.verifier }), 200).authorities, []);
   });
 
   await t.test('H03: the issued attestation and its audit event stay unchanged after authority changes', async () => {
@@ -277,6 +284,28 @@ for (const driver of ['sqlite', 'pg']) test(`handover attestations ${driver === 
     const draft = detail.revisions.find(row => row.status === 'draft');
     checked(t, await attest(dossier.id, draft, { authorityRoleId: holderGrant.id, text: 'Draft revision.',
       revisionContentHash: draft.content_hash ?? 'c'.repeat(64) }), 409, 'ATTESTATION_REVISION_NOT_PUBLISHED');
+  });
+
+  await t.test('a revoked and recreated account link cannot attest the same person twice', async () => {
+    const relinkDossier = checked(t, await dossierBody('Synthetic relink dossier'), 201);
+    const relinkRevision = await publish(relinkDossier.id);
+    checked(t, await send(requirementPath(relinkDossier.id, relinkRevision.id), { method: 'PUT',
+      body: { requiredSignatories: 2 } }), 200);
+    checked(t, await reauth(cookies.owner), 200);
+    const body = { authorityRoleId: holderGrant.id, text: 'First identity.',
+      revisionContentHash: relinkRevision.content_hash };
+    checked(t, await attest(relinkDossier.id, relinkRevision, body), 201);
+    t.assert.deepEqual(checked(t, await send(attestationsPath(relinkDossier.id, relinkRevision.id)), 200).authorities, []);
+
+    checked(t, await send(`account-links/${ownerLink.id}/revoke`, { method: 'POST',
+      body: { reason, revision: ownerLink.revision } }), 200);
+    const replacement = await create('account-links', { personId: person.id, accountId: users.owner.id });
+    t.assert.notEqual(replacement.id, ownerLink.id);
+    t.assert.deepEqual(checked(t, await send(attestationsPath(relinkDossier.id, relinkRevision.id)), 200).authorities, []);
+    checked(t, await reauth(cookies.owner), 200);
+    checked(t, await attest(relinkDossier.id, relinkRevision, body), 409, 'ATTESTATION_DUPLICATE');
+    t.assert.equal(Number((await db.get('SELECT COUNT(*) AS count FROM handover_attestations WHERE revision_id = ?',
+      relinkRevision.id)).count), 1);
   });
 
   await t.test('the attestation table is append-only at the database level', async () => {
