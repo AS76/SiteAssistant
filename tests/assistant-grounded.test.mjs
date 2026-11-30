@@ -494,6 +494,47 @@ test('assistant: every supported status value is recognized in the question', as
   assert.equal(second.reply, 'no such data in this site');
 });
 
+test('assistant: a factual follow-up inherits the subject from the conversation', async t => {
+  const { db, auth, site, close } = await fixture();
+  t.after(close);
+  // The follow-up names no family; the guard resolves it against the previous question.
+  const { fetchImpl } = provider([
+    { role: 'assistant', content: '', tool_calls: [toolCall('count_records', { family: 'deviations', status: 'closed' })] },
+    { role: 'assistant', content: 'One closed deviation.' },
+  ]);
+  const result = await chat(db, { siteId: site.id, user: auth.users.viewer, language: 'en', messages: [
+    { role: 'user', content: 'How many open deviations are there?' },
+    { role: 'assistant', content: 'One open deviation.' },
+    { role: 'user', content: 'How many closed ones?' },
+  ] }, { fetchImpl, apiKey: 'test-key', now: NOW });
+  assert.equal(result.reply, 'One closed deviation.');
+});
+
+test('assistant: separate results answer multiple requested periods', async t => {
+  const { db, auth, site, close } = await fixture();
+  t.after(close);
+  // Only today was queried: the week part is still unanswered.
+  const partial = provider([
+    { role: 'assistant', content: '', tool_calls: [toolCall('count_records', { family: 'deviations', period: 'today' })] },
+    { role: 'assistant', content: 'No deviations today or this week.' },
+  ]);
+  const first = await ask(db, site, auth.users.viewer, 'How many deviations today and this week?', 'en',
+    { fetchImpl: partial.fetchImpl, apiKey: 'test-key', now: NOW });
+  assert.equal(first.reply, 'I could not verify it');
+
+  // Each requested window has its own successful count: both answers are supported.
+  const full = provider([
+    { role: 'assistant', content: '', tool_calls: [
+      toolCall('count_records', { family: 'deviations', period: 'today' }),
+      toolCall('count_records', { family: 'deviations', period: 'this_week' }),
+    ] },
+    { role: 'assistant', content: 'None today, one this week.' },
+  ]);
+  const second = await ask(db, site, auth.users.viewer, 'How many deviations today and this week?', 'en',
+    { fetchImpl: full.fetchImpl, apiKey: 'test-key', now: NOW });
+  assert.equal(second.reply, 'None today, one this week.');
+});
+
 test('assistant: a narrowed count cannot prove a site-wide absence', async t => {
   const { db, auth, site, close } = await fixture();
   t.after(close);

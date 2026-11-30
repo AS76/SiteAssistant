@@ -276,14 +276,20 @@ const PERIOD_INTENT = {
 // a single global filter.
 function requestedStatuses(text, families) {
   if (typeof text !== 'string' || !families.length) return [];
-  const mentioned = Object.entries(STATUS_INTENT).filter(([, pattern]) => pattern.test(text)).map(([status]) => status);
+  const mentioned = mentionedStatuses(text);
   return mentioned.filter(status => families.some(family => STATUS_VALUES[family]?.includes(status)));
 }
 
-function requestedPeriod(text) {
-  if (typeof text !== 'string') return null;
-  const periods = Object.keys(PERIOD_INTENT).filter(period => PERIOD_INTENT[period].test(text));
-  return periods.length === 1 ? periods[0] : null;
+function mentionedStatuses(text) {
+  if (typeof text !== 'string') return [];
+  return Object.entries(STATUS_INTENT).filter(([, pattern]) => pattern.test(text)).map(([status]) => status);
+}
+
+// Every period the question names. A question can ask for more than one ("today and this
+// week"): each answer is validated against the period it actually queried.
+function requestedPeriods(text) {
+  if (typeof text !== 'string') return [];
+  return Object.keys(PERIOD_INTENT).filter(period => PERIOD_INTENT[period].test(text));
 }
 
 // A result is pertinent when it covers the requested period and queried a record family the
@@ -294,8 +300,8 @@ function requestedPeriod(text) {
 // Coverage matters as much as the subject: an unrestricted question ("are there deviations?")
 // is not answered by a query narrowed to one status or one period, and a status question is not
 // answered by a query counting some other status.
-function isPertinent({ name, args, result }, families, statuses, period) {
-  if (period ? args?.period !== period : args?.period !== undefined) return false;
+function isPertinent({ name, args, result }, families, statuses, periods) {
+  if (periods.length ? !periods.includes(args?.period) : args?.period !== undefined) return false;
   if (name === 'sum_hours') return !families.length || families.includes('time_bookings');
   const family = args?.family;
   if (!Object.hasOwn(FAMILIES, family)) return false;
@@ -313,23 +319,40 @@ function isPertinent({ name, args, result }, families, statuses, period) {
 // "not verified"; a pertinent search that returns no rows means "no such data in this site".
 // A search on another family, without the requested status, or over another period cannot
 // support either statement. A cited subject the assistant cannot query is never supported.
-export function claimGuard({ reply, lang, intent, question, calls, results, lastRound }) {
-  if (!intent) return reply;
+// The latest message is authoritative; a follow-up that names no family borrows the subject
+// from the nearest earlier question that named one, so the guard resolves references the same
+// way the provider does. A status or period named by the follow-up stays; one it does not name
+// is inherited with the subject.
+function resolveScope(question, prior) {
   const families = requestedFamilies(question);
+  const statusWords = mentionedStatuses(question);
+  const periods = requestedPeriods(question);
+  if (families.length) return { families, statuses: requestedStatuses(question, families), periods };
+  for (let index = prior.length - 1; index >= 0; index -= 1) {
+    const inherited = requestedFamilies(prior[index]);
+    if (!inherited.length) continue;
+    const statuses = statusWords.length ? requestedStatuses(question, inherited)
+      : requestedStatuses(prior[index], inherited);
+    return { families: inherited, statuses, periods: periods.length ? periods : requestedPeriods(prior[index]) };
+  }
+  return { families: [], statuses: [], periods };
+}
+
+export function claimGuard({ reply, lang, intent, question, prior = [], calls, results, lastRound }) {
+  if (!intent) return reply;
+  const { families, statuses, periods } = resolveScope(question, prior);
   // The question names a data subject the tools cannot read: a successful query on another
   // family must not be presented as an answer about it.
   if (!families.length && UNSUPPORTED_SUBJECT.test(question || '')) return UNVERIFIED[lang];
-  const statuses = requestedStatuses(question, families);
-  const period = requestedPeriod(question);
   const successful = results.map((result, index) => ({ result, name: calls[index].name, args: calls[index].args }))
     .filter(({ result }) => !isFailure(result));
   if (!successful.length) return UNVERIFIED[lang];
   // A failing tool alongside a usable, pertinent result is not a failed verification: the
   // recovery round after the error keeps the answer, and the user keeps its citations.
   const usable = lastRound.some(({ name, args, result }) => !isFailure(result) && !isEmptyResult(name, result) &&
-    isPertinent({ name, args, result }, families, statuses, period));
+    isPertinent({ name, args, result }, families, statuses, periods));
   if (lastRound.some(({ result }) => isFailure(result)) && !usable) return UNVERIFIED[lang];
-  const pertinent = successful.filter(entry => isPertinent(entry, families, statuses, period));
+  const pertinent = successful.filter(entry => isPertinent(entry, families, statuses, periods));
   if (!pertinent.length) return UNVERIFIED[lang];
   const records = pertinent.filter(entry => entry.name !== 'sum_hours');
   // An absence is a statement about the whole question: every family it names must have
@@ -356,8 +379,18 @@ export function claimGuard({ reply, lang, intent, question, calls, results, last
     return entry.args?.status === undefined ? [] : [`${family}:${entry.args.status}`];
   }));
   const missingStatuses = statusPairs.filter(pair => !coveredStatuses.has(pair));
+  // A question may name more than one period: each family/period pair needs its own
+  // successful result before the answer can speak for all of them.
+  const periodPairs = families
+    .filter(family => family === 'time_bookings' || FAMILIES[family]?.dateColumn)
+    .flatMap(family => periods.map(period => `${family}:${period}`));
+  const coveredPeriods = new Set(absenceRecords.flatMap(entry => {
+    const family = familyOf(entry);
+    return !family || entry.args?.period === undefined ? [] : [`${family}:${entry.args.period}`];
+  }));
+  const missingPeriods = periodPairs.filter(pair => !coveredPeriods.has(pair));
   if (records.length && records.every(({ name, result }) => isEmptyResult(name, result))) {
-    return missing.length || missingStatuses.length ? UNVERIFIED[lang] : ABSENT[lang];
+    return missing.length || missingStatuses.length || missingPeriods.length ? UNVERIFIED[lang] : ABSENT[lang];
   }
   return reply;
 }
@@ -486,6 +519,9 @@ export async function chat(db, { siteId, user, messages, view, language = 'it' }
   const timeZone = site.time_zone || 'Europe/Rome';
   const today = calendarDateFormatter(timeZone)(now);
   const question = history.filter(message => message.role === 'user').at(-1)?.content;
+  // The guard resolves a follow-up ("How many closed ones?") against the earlier questions,
+  // the same history the provider receives.
+  const priorQuestions = history.filter(message => message.role === 'user').slice(0, -1).map(message => message.content);
   const intent = dataIntent(question);
   const context = lang === 'en' ? `Current view: ${view || 'overview'}. Interface language: English.`
     : `Vista corrente: ${view || 'panoramica'}. Lingua dell'interfaccia: italiano.`;
@@ -500,7 +536,7 @@ export async function chat(db, { siteId, user, messages, view, language = 'it' }
     }, site.assistant_timeout_ms);
   });
   try {
-    return await Promise.race([deadline, completeChat(db, { siteId, user, lang, today, timeZone, question, intent, conversation },
+    return await Promise.race([deadline, completeChat(db, { siteId, user, lang, today, timeZone, question, priorQuestions, intent, conversation },
       { fetchImpl, apiKey: destination.key, baseUrl: destination.baseUrl, model, provider, prices,
         signal: controller.signal, deadline })]);
   } finally {
@@ -547,7 +583,7 @@ async function meteredCompletion(db, { siteId, user, conversation }, provider) {
   }
 }
 
-async function completeChat(db, { siteId, user, lang, today, timeZone, question, intent, conversation }, provider) {
+async function completeChat(db, { siteId, user, lang, today, timeZone, question, priorQuestions, intent, conversation }, provider) {
   const toolCalls = [], toolResults = [];
   let lastRound = [];
   for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
@@ -558,7 +594,7 @@ async function completeChat(db, { siteId, user, lang, today, timeZone, question,
     const message = payload?.choices?.[0]?.message;
     if (!message) fail('ASSISTANT_UNAVAILABLE', 'Risposta non valida del provider.', 502);
     if (!message.tool_calls?.length) {
-      const reply = claimGuard({ reply: String(message.content || '').trim(), lang, intent, question,
+      const reply = claimGuard({ reply: String(message.content || '').trim(), lang, intent, question, prior: priorQuestions,
         calls: toolCalls, results: toolResults, lastRound });
       const replaced = reply !== String(message.content || '').trim();
       return { reply, citations: replaced ? [] : citationsFrom(toolCalls, toolResults), model: payload.model || provider.model };
