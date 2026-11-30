@@ -424,5 +424,11 @@
     "file": "077_handover_attestations.sql",
     "sqlite": "ee087bafd07372117040aba23418dda631a7fa900a1d70d46c4ec84cdc3f9ebf",
     "pg": "ac7e60a32bccef2973915a9a58eef3114fd4477230d2707e2c5fd8cd7ba32ba9"
+  },
+  {
+    "version": "078",
+    "file": "078_release_decisions.sql",
+    "sqlite": "2731c434723658bd979301d344fae27b0306de21e82d421427eec5a723c60dca",
+    "pg": "dbb55a31878cbcc59a2887a96570d779b6b38fba40d0ca83d44b7ce105e6ce14"
   }
 ]
