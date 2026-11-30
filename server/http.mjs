@@ -67,7 +67,7 @@ import { createInspectionResponse, listInspections, getInspection, linkInspectio
 import { addRevisionRef, createDossier, createRevision, getDossier, getRevision, listDossiers, publishRevision,
   removeRevisionRef, renameDossier, supersedeRevision, updateDraftRevision } from './handover-dossiers.mjs';
 import { createAttestation, getAttestationSet, setAttestationRequirement } from './handover-attestations.mjs';
-import { createReleaseDecision, getLatestReleaseDecision, listReleaseDecisions } from './handover-releases.mjs';
+import { createReleaseDecision, effectiveReleaseState, getLatestReleaseDecision, listReleaseDecisions, recordReleaseStateEvent } from './handover-releases.mjs';
 import { createFindingResponse, listFindings, getFinding, getFindingHistory, transitionFinding } from './inspection-findings.mjs';
 import { importRequest, MAX_IMPORT_BYTES, importDeviationWorkbook, listImportMappings, saveImportMapping, deleteImportMapping } from './planning-import.mjs';
 import { importTemplate } from './import-template.mjs';
@@ -1302,6 +1302,17 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
       if (handoverReleases && method === 'POST') {
         return json(response, 201, await createReleaseDecision(db, handoverReleases[2], await readJson(request), user,
           { siteId: handoverReleases[1] }));
+      }
+      const handoverReleaseState = /^\/api\/sites\/([^/]+)\/handover\/dossiers\/([^/]+)\/release-state$/.exec(path);
+      if (handoverReleaseState && method === 'GET') {
+        return json(response, 200, await effectiveReleaseState(db, {
+          siteId: handoverReleaseState[1], dossierId: handoverReleaseState[2],
+        }, user));
+      }
+      const handoverReleaseStateEvents = /^\/api\/sites\/([^/]+)\/handover\/dossiers\/([^/]+)\/release-state\/events$/.exec(path);
+      if (handoverReleaseStateEvents && method === 'POST') {
+        return json(response, 201, await recordReleaseStateEvent(db, handoverReleaseStateEvents[2],
+          await readJson(request), user, { siteId: handoverReleaseStateEvents[1] }));
       }
       const handoverRevisionAction = /^\/api\/sites\/([^/]+)\/handover\/dossiers\/([^/]+)\/revisions\/([^/]+)\/(publish|supersede)$/.exec(path);
       if (handoverRevisionAction && method === 'POST') {
