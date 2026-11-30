@@ -164,6 +164,7 @@ export function createApi({ baseUrl = DEFAULT_BASE_URL, fetchImpl = globalThis.f
     deleteCredential: id => request(`/api/auth/credentials/${encodeURIComponent(id)}`, undefined, { method: 'DELETE' }),
     logout: () => request('/api/auth/logout', {}),
     me: () => request('/api/auth/me'),
+    reauthenticate: input => request('/api/auth/reauthenticate', input),
     updatePreferences: input => request('/api/auth/me/preferences', input, { method: 'PATCH' }),
     changePassword: input => request('/api/auth/password', input),
     requestAccess: input => request('/api/auth/request', input),
@@ -293,6 +294,12 @@ export function createApi({ baseUrl = DEFAULT_BASE_URL, fetchImpl = globalThis.f
       request(handoverPath(siteId, dossierId, revisionId, 'publish'), {}),
     supersedeHandoverRevision: (siteId, dossierId, revisionId, input = {}) =>
       request(handoverPath(siteId, dossierId, revisionId, 'supersede'), input),
+    getHandoverAttestations: (siteId, dossierId, revisionId) =>
+      request(handoverPath(siteId, dossierId, revisionId, 'attestations')),
+    attestHandoverRevision: (siteId, dossierId, revisionId, input, idempotencyKey) =>
+      request(handoverPath(siteId, dossierId, revisionId, 'attestations'), input, { idempotencyKey }),
+    setHandoverAttestationRequirement: (siteId, dossierId, revisionId, input) =>
+      request(handoverPath(siteId, dossierId, revisionId, 'attestation-requirement'), input, { method: 'PUT' }),
     acceptTask: async (id, input) => taskFromApi(await request(`/api/tasks/${encodeURIComponent(id)}/acceptance`, input, { method: 'PATCH' })),
     getTask: async (id, { assignmentHistory = false } = {}) => taskFromApi(await request(
       `/api/tasks/${encodeURIComponent(id)}${assignmentHistory ? '?include=assignment_history' : ''}`)),

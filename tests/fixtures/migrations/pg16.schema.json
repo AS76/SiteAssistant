@@ -164,7 +164,7 @@
     "validated": true
   },
   "constraint audit_events.audit_events_entity_type_check": {
-    "definition": "CHECK ((entity_type = ANY (ARRAY['hse_event'::text, 'certification'::text, 'tool'::text, 'site'::text, 'hse_asset'::text, 'hse_inspection'::text, 'hse_inspection_template'::text, 'inspection_finding'::text, 'purchase_order'::text, 'purchase_order_item'::text, 'package'::text, 'package_item'::text, 'shipment'::text, 'shipment_receipt'::text, 'deviation'::text, 'task'::text, 'place'::text, 'asset'::text, 'wbs_place_link'::text, 'handover_dossier'::text, 'handover_revision'::text])))",
+    "definition": "CHECK ((entity_type = ANY (ARRAY['hse_event'::text, 'certification'::text, 'tool'::text, 'site'::text, 'hse_asset'::text, 'hse_inspection'::text, 'hse_inspection_template'::text, 'inspection_finding'::text, 'purchase_order'::text, 'purchase_order_item'::text, 'package'::text, 'package_item'::text, 'shipment'::text, 'shipment_receipt'::text, 'deviation'::text, 'task'::text, 'place'::text, 'asset'::text, 'wbs_place_link'::text, 'handover_dossier'::text, 'handover_revision'::text, 'handover_attestation'::text])))",
     "validated": true
   },
   "constraint audit_events.audit_events_pkey": {
@@ -8600,6 +8600,14 @@
         "default_value": null,
         "identity": "",
         "generated": ""
+      },
+      {
+        "name": "reauthenticated_at",
+        "type": "timestamp with time zone",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
       }
     ]
   },
@@ -11224,5 +11232,334 @@
         "generated": ""
       }
     ]
+  },
+  "constraint handover_attestation_requirements.handover_attestation_requirements_created_by_id_fkey": {
+    "definition": "FOREIGN KEY (created_by_id) REFERENCES users(id)",
+    "validated": true
+  },
+  "constraint handover_attestation_requirements.handover_attestation_requirements_pkey": {
+    "definition": "PRIMARY KEY (revision_id)",
+    "validated": true
+  },
+  "constraint handover_attestation_requirements.handover_attestation_requirements_required_signatories_check": {
+    "definition": "CHECK (((required_signatories >= 1) AND (required_signatories <= 20)))",
+    "validated": true
+  },
+  "constraint handover_attestation_requirements.handover_attestation_requirements_revision_id_fkey": {
+    "definition": "FOREIGN KEY (revision_id) REFERENCES handover_dossier_revisions(id)",
+    "validated": true
+  },
+  "constraint handover_attestation_requirements.handover_attestation_requirements_site_id_fkey": {
+    "definition": "FOREIGN KEY (site_id) REFERENCES sites(id)",
+    "validated": true
+  },
+  "constraint handover_attestation_requirements.handover_attestation_requirements_updated_by_id_fkey": {
+    "definition": "FOREIGN KEY (updated_by_id) REFERENCES users(id)",
+    "validated": true
+  },
+  "constraint handover_attestations.handover_attestations_account_id_fkey": {
+    "definition": "FOREIGN KEY (account_id) REFERENCES users(id)",
+    "validated": true
+  },
+  "constraint handover_attestations.handover_attestations_dossier_id_fkey": {
+    "definition": "FOREIGN KEY (dossier_id) REFERENCES handover_dossiers(id)",
+    "validated": true
+  },
+  "constraint handover_attestations.handover_attestations_pkey": {
+    "definition": "PRIMARY KEY (id)",
+    "validated": true
+  },
+  "constraint handover_attestations.handover_attestations_revision_id_account_link_id_key": {
+    "definition": "UNIQUE (revision_id, account_link_id)",
+    "validated": true
+  },
+  "constraint handover_attestations.handover_attestations_revision_id_fkey": {
+    "definition": "FOREIGN KEY (revision_id) REFERENCES handover_dossier_revisions(id)",
+    "validated": true
+  },
+  "constraint handover_attestations.handover_attestations_revision_id_position_key": {
+    "definition": "UNIQUE (revision_id, \"position\")",
+    "validated": true
+  },
+  "constraint handover_attestations.handover_attestations_site_id_account_link_id_fkey": {
+    "definition": "FOREIGN KEY (site_id, account_link_id) REFERENCES registry_account_links(site_id, id)",
+    "validated": true
+  },
+  "constraint handover_attestations.handover_attestations_site_id_authority_role_id_fkey": {
+    "definition": "FOREIGN KEY (site_id, authority_role_id) REFERENCES registry_authority_roles(site_id, id)",
+    "validated": true
+  },
+  "constraint handover_attestations.handover_attestations_site_id_company_id_fkey": {
+    "definition": "FOREIGN KEY (site_id, company_id) REFERENCES registry_companies(site_id, id)",
+    "validated": true
+  },
+  "constraint handover_attestations.handover_attestations_site_id_delegation_id_fkey": {
+    "definition": "FOREIGN KEY (site_id, delegation_id) REFERENCES registry_authority_delegations(site_id, id)",
+    "validated": true
+  },
+  "constraint handover_attestations.handover_attestations_site_id_fkey": {
+    "definition": "FOREIGN KEY (site_id) REFERENCES sites(id)",
+    "validated": true
+  },
+  "constraint handover_attestations.handover_attestations_site_id_person_id_fkey": {
+    "definition": "FOREIGN KEY (site_id, person_id) REFERENCES registry_people(site_id, id)",
+    "validated": true
+  },
+  "function handover_attestations_append_only()": {
+    "definition": "CREATE OR REPLACE FUNCTION handover_attestations_append_only()\n RETURNS trigger\n LANGUAGE plpgsql\nAS $function$\nBEGIN RAISE EXCEPTION 'handover_attestations is append-only'; END;\n$function$\n"
+  },
+  "index handover_attestation_requirements_pkey": {
+    "definition": "CREATE UNIQUE INDEX handover_attestation_requirements_pkey ON handover_attestation_requirements USING btree (revision_id)",
+    "valid": true
+  },
+  "index handover_attestation_requirements_site": {
+    "definition": "CREATE INDEX handover_attestation_requirements_site ON handover_attestation_requirements USING btree (site_id, revision_id)",
+    "valid": true
+  },
+  "index handover_attestations_person": {
+    "definition": "CREATE INDEX handover_attestations_person ON handover_attestations USING btree (site_id, person_id, attested_at)",
+    "valid": true
+  },
+  "index handover_attestations_pkey": {
+    "definition": "CREATE UNIQUE INDEX handover_attestations_pkey ON handover_attestations USING btree (id)",
+    "valid": true
+  },
+  "index handover_attestations_revision": {
+    "definition": "CREATE INDEX handover_attestations_revision ON handover_attestations USING btree (revision_id, \"position\")",
+    "valid": true
+  },
+  "index handover_attestations_revision_id_account_link_id_key": {
+    "definition": "CREATE UNIQUE INDEX handover_attestations_revision_id_account_link_id_key ON handover_attestations USING btree (revision_id, account_link_id)",
+    "valid": true
+  },
+  "index handover_attestations_revision_id_position_key": {
+    "definition": "CREATE UNIQUE INDEX handover_attestations_revision_id_position_key ON handover_attestations USING btree (revision_id, \"position\")",
+    "valid": true
+  },
+  "table handover_attestation_requirements": {
+    "definition": null,
+    "columns": [
+      {
+        "name": "revision_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "site_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "required_signatories",
+        "type": "integer",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "created_by_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "created_at",
+        "type": "timestamp with time zone",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "updated_by_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "updated_at",
+        "type": "timestamp with time zone",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      }
+    ]
+  },
+  "table handover_attestations": {
+    "definition": null,
+    "columns": [
+      {
+        "name": "id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "site_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "dossier_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "revision_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "revision_number",
+        "type": "integer",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "revision_content_hash",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "position",
+        "type": "integer",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "text",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "account_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "person_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "company_id",
+        "type": "uuid",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "account_link_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "authority_role_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "delegation_id",
+        "type": "uuid",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "application_role",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "reauthenticated_at",
+        "type": "timestamp with time zone",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "evidence",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "attestation_hash",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "attested_at",
+        "type": "timestamp with time zone",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      }
+    ]
+  },
+  "trigger handover_attestations.handover_attestations_no_mutation": {
+    "definition": "CREATE TRIGGER handover_attestations_no_mutation BEFORE DELETE OR UPDATE ON handover_attestations FOR EACH ROW EXECUTE FUNCTION handover_attestations_append_only()",
+    "enabled": "O"
+  },
+  "trigger handover_attestations.handover_attestations_no_truncate": {
+    "definition": "CREATE TRIGGER handover_attestations_no_truncate BEFORE TRUNCATE ON handover_attestations FOR EACH STATEMENT EXECUTE FUNCTION handover_attestations_append_only()",
+    "enabled": "O"
   }
 }

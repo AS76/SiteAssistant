@@ -7,7 +7,7 @@ import { extname } from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import { pipeline } from 'node:stream/promises';
 import { S3Storage, ObjectStorageError, encodeS3Component } from './s3.mjs';
-import { authenticate, assertAuthBypassAllowed, login, logout, memberships, publicUser, updateLanguage, sessionCookie, isSecureRequest, createLoginLimiter } from './auth.mjs';
+import { authenticate, assertAuthBypassAllowed, login, logout, memberships, publicUser, reauthenticate, updateLanguage, sessionCookie, isSecureRequest, createLoginLimiter } from './auth.mjs';
 import { recordLoginFailure } from './auth-events.mjs';
 import { createWebAuthn } from './webauthn.mjs';
 import { sendMail, MailNotConfiguredError, MailDeliveryError } from './auth-mail.mjs';
@@ -66,6 +66,7 @@ import { createInspectionResponse, listInspections, getInspection, linkInspectio
   getInspectionHistory, transitionInspection } from './hse-inspections.mjs';
 import { addRevisionRef, createDossier, createRevision, getDossier, getRevision, listDossiers, publishRevision,
   removeRevisionRef, renameDossier, supersedeRevision, updateDraftRevision } from './handover-dossiers.mjs';
+import { createAttestation, getAttestationSet, setAttestationRequirement } from './handover-attestations.mjs';
 import { createFindingResponse, listFindings, getFinding, getFindingHistory, transitionFinding } from './inspection-findings.mjs';
 import { importRequest, MAX_IMPORT_BYTES, importDeviationWorkbook, listImportMappings, saveImportMapping, deleteImportMapping } from './planning-import.mjs';
 import { importTemplate } from './import-template.mjs';
@@ -477,6 +478,9 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
         }
       }
       if (authError) throw authError;
+      if (path === '/api/auth/reauthenticate' && method === 'POST') {
+        return json(response, 200, await reauthenticate(db, user, await readJson(request), { ...authContext, limiter }));
+      }
       if (method === 'POST' && (path === invitationsPath || revoke)) {
         if (!await canManageInvitations(db, user.id)) {
           throw new RepositoryError(403, 'Invitation management permission is required.', 'FORBIDDEN');
@@ -1263,6 +1267,24 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
       if (handoverRef && method === 'DELETE') {
         return json(response, 200, await removeRevisionRef(db, handoverRef[3], handoverRef[4], user,
           { siteId: handoverRef[1], dossierId: handoverRef[2] }));
+      }
+      const handoverAttestationRequirement = /^\/api\/sites\/([^/]+)\/handover\/dossiers\/([^/]+)\/revisions\/([^/]+)\/attestation-requirement$/.exec(path);
+      if (handoverAttestationRequirement && method === 'PUT') {
+        return json(response, 200, await setAttestationRequirement(db, handoverAttestationRequirement[2],
+          handoverAttestationRequirement[3], await readJson(request), user, { siteId: handoverAttestationRequirement[1] }));
+      }
+      const handoverAttestations = /^\/api\/sites\/([^/]+)\/handover\/dossiers\/([^/]+)\/revisions\/([^/]+)\/attestations$/.exec(path);
+      if (handoverAttestations && method === 'GET') {
+        return json(response, 200, await getAttestationSet(db, {
+          siteId: handoverAttestations[1], dossierId: handoverAttestations[2], revisionId: handoverAttestations[3],
+        }, user));
+      }
+      if (handoverAttestations && method === 'POST') {
+        const { input, requestHash } = await readJson(request, { includeHash: true });
+        return json(response, 201, await createAttestation(db, handoverAttestations[3], input, user, {
+          siteId: handoverAttestations[1], dossierId: handoverAttestations[2],
+          key: request.headers['idempotency-key'], requestHash,
+        }));
       }
       const handoverRevisionAction = /^\/api\/sites\/([^/]+)\/handover\/dossiers\/([^/]+)\/revisions\/([^/]+)\/(publish|supersede)$/.exec(path);
       if (handoverRevisionAction && method === 'POST') {

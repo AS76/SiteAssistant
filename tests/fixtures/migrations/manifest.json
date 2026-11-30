@@ -418,5 +418,11 @@
     "file": "076_handover_audit.sql",
     "sqlite": "9c2df2158465fd77e84997999faf9d75379fdbd24b544912c39ec9026b24d8f3",
     "pg": "fa28236c0521e8a7b4d3edacb37a2077d33887496e6c9b85b4b3e659d5877123"
+  },
+  {
+    "version": "077",
+    "file": "077_handover_attestations.sql",
+    "sqlite": "ee087bafd07372117040aba23418dda631a7fa900a1d70d46c4ec84cdc3f9ebf",
+    "pg": "ac7e60a32bccef2973915a9a58eef3114fd4477230d2707e2c5fd8cd7ba32ba9"
   }
 ]

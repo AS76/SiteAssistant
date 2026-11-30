@@ -47,6 +47,7 @@ for (const driver of ['sqlite', 'pg']) {
     t.assert.deepStrictEqual(after, before);
     for (const session of sessions) Object.assign(session, {
       auth_method: null, assurance: null, last_seen_at: null, credential_id: null, expiry_logged_at: null,
+      reauthenticated_at: null,
     });
     t.assert.deepStrictEqual(await db.all('SELECT * FROM sessions'), sessions);
     for (let i = 0; i < 2; i++) {

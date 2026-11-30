@@ -2,6 +2,7 @@ const mounted = new WeakMap();
 const editRoles = new Set(['owner', 'editor', 'demo_user']);
 const kindKeys = { place: 'handoverRefPlace', asset: 'handoverRefAsset', document: 'handoverRefDocument', evidence: 'handoverRefEvidence' };
 const statusKeys = { draft: 'handoverStatusDraft', published: 'handoverStatusPublished', superseded: 'handoverStatusSuperseded' };
+const authorityKeys = { executor: 'attestationAuthorityExecutor', verifier: 'attestationAuthorityVerifier' };
 const esc = value => String(value ?? '').replace(/[&<>"']/g, character => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
 })[character]);
@@ -12,6 +13,63 @@ export function handoverRoleCanEdit(role) {
 
 function statusBadge(status, t) {
   return `<span class="badge" data-status="${esc(status)}">${esc(t(statusKeys[status] || 'coreUnknown'))}</span>`;
+}
+
+const authorityLabel = (role, t) => esc(t(authorityKeys[role] || 'coreUnknown'));
+
+export function attestationAuthorityValue(authority) {
+  return `${authority.authorityRoleId}:${authority.delegationId ?? ''}`;
+}
+
+export function renderHandoverAttestations({ set, canWrite = false, t }) {
+  if (!set) return '';
+  const attestations = Array.isArray(set.attestations) ? set.attestations : [];
+  const authorities = Array.isArray(set.authorities) ? set.authorities : [];
+  const published = set.revision_status === 'published';
+  const requirementForm = canWrite && published && Number(set.attested_count) === 0
+    ? `<form data-handover-form="attestation-requirement" class="form-grid">
+      <label class="field"><span>${esc(t('attestationRequirement'))}</span>
+        <input type="number" name="requiredSignatories" min="1" max="20" required value="${Number(set.required_signatories)}"></label>
+      <div class="form-actions"><button type="submit">${esc(t('attestationRequirementSave'))}</button></div>
+      <p class="note full">${esc(t('attestationRequirementLocked'))}</p>
+    </form>` : '';
+  const attestForm = published && !set.complete && authorities.length
+    ? `<form data-handover-form="attest" class="form-grid">
+      <label class="field"><span>${esc(t('attestationChooseAuthority'))}</span>
+        <select name="authority" required>${authorities.map(authority => `<option value="${esc(attestationAuthorityValue(authority))}">
+          ${authorityLabel(authority.role, t)} · ${esc(authority.holder?.label || '')}${authority.delegationId ? ` · ${esc(t('attestationDelegatedFrom'))}` : ''}
+        </option>`).join('')}</select></label>
+      <label class="field full"><span>${esc(t('attestationText'))}</span>
+        <textarea name="text" required maxlength="5000" rows="3"></textarea></label>
+      <label class="field"><span>${esc(t('attestationPassword'))}</span>
+        <input type="password" name="password" required autocomplete="current-password"></label>
+      <div class="form-actions"><button type="submit" class="primary">${esc(t('attestationSubmit'))}</button></div>
+    </form>`
+    : published && !set.complete ? `<p class="note">${esc(t('attestationNoAuthority'))}</p>` : '';
+  return `<section class="handover-attestations panel" data-handover-attestations data-status="${esc(set.revision_status)}">
+    <div class="panel-header"><div><h2>${esc(t('handoverAttestations'))}</h2>
+      <p class="subtitle">${esc(t('attestationNotice'))}</p></div></div>
+    <div class="panel-body">
+      <p data-attestation-summary>${esc(t('attestationRequired'))}: <strong>${Number(set.required_signatories)}</strong>
+        · ${esc(t('attestationCollected'))}: <strong>${Number(set.attested_count)}</strong>
+        ${set.complete ? `<span class="badge">${esc(t('attestationComplete'))}</span>` : ''}</p>
+      ${attestations.length ? `<div class="table-scroll"><table><thead><tr>
+        <th scope="col">${esc(t('attestationPerson'))}</th><th scope="col">${esc(t('attestationCompany'))}</th>
+        <th scope="col">${esc(t('attestationAuthority'))}</th><th scope="col">${esc(t('attestationAt'))}</th>
+        <th scope="col">${esc(t('attestationHash'))}</th></tr></thead><tbody>
+        ${attestations.map(row => `<tr data-attestation-id="${esc(row.id)}">
+          <td>${esc(row.person?.label || '—')}</td>
+          <td>${esc(row.person?.company?.label || '—')}</td>
+          <td>${authorityLabel(row.authority_role, t)}${row.delegation ? ` · ${esc(t('attestationDelegatedFrom'))} ${esc(row.holder?.label || '')}` : ''}</td>
+          <td>${esc(String(row.attested_at || '').replace('T', ' ').slice(0, 19))}</td>
+          <td><code>${esc(row.attestation_hash || '—')}</code><br>
+            <span class="badge" data-hash-valid="${row.hash_valid ? 'true' : 'false'}">${esc(t(row.hash_valid ? 'attestationHashValid' : 'attestationHashInvalid'))}</span></td>
+        </tr>`).join('')}
+      </tbody></table></div>` : `<p class="note">${esc(t('attestationNone'))}</p>`}
+      ${requirementForm}
+      ${attestForm}
+    </div>
+  </section>`;
 }
 
 function date(value) {
@@ -94,7 +152,7 @@ export function renderHandoverRevision({ revision, canWrite = false, isCurrent =
   </article>`;
 }
 
-export function renderHandoverDetail({ dossier, selectedRevision, canWrite = false, t }) {
+export function renderHandoverDetail({ dossier, selectedRevision, canWrite = false, attestationSet = null, t }) {
   const currentId = dossier.current_revision_id;
   return `<section class="handover-view" data-handover-view="detail">
     <div class="panel"><div class="panel-header"><div><button type="button" class="text-button" data-handover-action="back">← ${esc(t('handoverDossiers'))}</button>
@@ -118,6 +176,7 @@ export function renderHandoverDetail({ dossier, selectedRevision, canWrite = fal
     </div>
     ${renderHandoverRevision({ revision: selectedRevision, canWrite,
       isCurrent: selectedRevision?.id === currentId, t })}
+    ${renderHandoverAttestations({ set: attestationSet, canWrite, t })}
   </section>`;
 }
 
@@ -150,7 +209,8 @@ export function mountHandoverDossiers(root, { api, site, role, language = 'it', 
   root.innerHTML = '<div data-handover-mount></div>';
   const container = root.firstElementChild;
   const canWrite = handoverRoleCanEdit(role);
-  let dossiers = [], dossier = null, revision = null, references = { place: [], asset: [], document: [], evidence: [] };
+  let dossiers = [], dossier = null, revision = null, attestationSet = null,
+    references = { place: [], asset: [], document: [], evidence: [] };
   const alive = () => !controller.signal.aborted && root.isConnected && container.isConnected;
   const failure = error => `<p role="alert">${esc(errorMessage(error))}</p>`;
 
@@ -161,7 +221,8 @@ export function mountHandoverDossiers(root, { api, site, role, language = 'it', 
 
   function renderDetail(error = null) {
     if (!alive()) return;
-    container.innerHTML = `${error ? failure(error) : ''}${renderHandoverDetail({ dossier, selectedRevision: revision, canWrite, t })}`;
+    container.innerHTML = `${error ? failure(error) : ''}${renderHandoverDetail({ dossier, selectedRevision: revision,
+      canWrite, attestationSet, t })}`;
     populateReferences();
   }
 
@@ -198,8 +259,14 @@ export function mountHandoverDossiers(root, { api, site, role, language = 'it', 
     if (dossier && revision?.status === 'draft' && alive()) populateReferences();
   }
 
+  async function loadAttestations(revisionId) {
+    try { return await api.getHandoverAttestations(site, dossier.id, revisionId); }
+    catch { return null; }
+  }
+
   async function loadRevision(id) {
     revision = await api.getHandoverRevision(site, dossier.id, id);
+    attestationSet = revision.status === 'draft' ? null : await loadAttestations(id);
     if (alive()) renderDetail();
   }
 
@@ -208,6 +275,7 @@ export function mountHandoverDossiers(root, { api, site, role, language = 'it', 
       dossier = await api.getHandoverDossier(site, id);
       const selected = revisionId || dossier.current_revision_id || dossier.revisions[0]?.id;
       revision = selected ? await api.getHandoverRevision(site, dossier.id, selected) : null;
+      attestationSet = revision && revision.status !== 'draft' ? await loadAttestations(revision.id) : null;
       if (!alive()) return;
       renderDetail();
       void loadReferenceChoices().catch(error => { if (alive()) renderDetail(error); });
@@ -221,7 +289,7 @@ export function mountHandoverDossiers(root, { api, site, role, language = 'it', 
     try {
       if (action === 'open') await openDossier(control.dataset.id);
       else if (action === 'open-revision') await loadRevision(control.dataset.id);
-      else if (action === 'back') { dossier = null; revision = null; await loadList(); }
+      else if (action === 'back') { dossier = null; revision = null; attestationSet = null; await loadList(); }
       else if (action === 'remove-ref') {
         revision = await api.removeHandoverRef(site, dossier.id, revision.id, control.dataset.id);
         await openDossier(dossier.id, revision.id);
@@ -260,6 +328,24 @@ export function mountHandoverDossiers(root, { api, site, role, language = 'it', 
         revision = await api.addHandoverRef(site, dossier.id, revision.id,
           { refKind: formText(form, 'refKind'), refId: formText(form, 'refId') });
         await openDossier(dossier.id, revision.id);
+      } else if (operation === 'attestation-requirement') {
+        attestationSet = await api.setHandoverAttestationRequirement(site, dossier.id, revision.id,
+          { requiredSignatories: Number(formText(form, 'requiredSignatories')) });
+        renderDetail();
+      } else if (operation === 'attest') {
+        const [authorityRoleId, delegated = ''] = formText(form, 'authority').split(':');
+        const body = { authorityRoleId, delegationId: delegated || null, text: formText(form, 'text'),
+          revisionContentHash: attestationSet.revision_content_hash };
+        const fingerprint = JSON.stringify([body, revision.id]);
+        // The same content keeps one idempotency key, so a retried submission cannot duplicate it.
+        if (form.dataset.attestationBody !== fingerprint) {
+          form.dataset.attestationBody = fingerprint;
+          form.dataset.attestationKey = crypto.randomUUID();
+        }
+        await api.reauthenticate({ password: form.elements.password?.value || '' });
+        attestationSet = await api.attestHandoverRevision(site, dossier.id, revision.id, body,
+          form.dataset.attestationKey);
+        renderDetail();
       }
     } catch (error) {
       if (!alive()) return;

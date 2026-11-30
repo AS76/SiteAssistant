@@ -377,11 +377,12 @@ async function delegationFields(ctx, input, fields) {
   return { authority_role_id: grant.id, grantor_link_id: grantor.id, recipient_link_id: recipient.id };
 }
 
-async function authorityEvidence(ctx, input) {
+async function authorityHolder(ctx, input, allowedRoles = null) {
   validateInput(input, ['authorityRoleId', 'delegationId']);
   const { tx, site, at, user } = ctx;
   const grant = await recordById(tx, site, 'authority-roles', uuid(input.authorityRoleId, 'authorityRoleId'));
   if (!active(grant, at)) authorityDenied();
+  if (allowedRoles && !allowedRoles.includes(grant.role)) authorityDenied();
   const link = await tx.get(`SELECT * FROM registry_account_links WHERE site_id = ? AND account_id = ?
     AND revoked_at IS NULL`, site, user.id);
   const actor = await actingLink(ctx, link, grant.role);
@@ -393,12 +394,72 @@ async function authorityEvidence(ctx, input) {
     holder = await actingLink(ctx, await recordById(tx, site, 'account-links', delegation.grantor_link_id), grant.role);
   }
   if (holder.personId !== grant.person_id) authorityDenied();
+  return { grant, delegation, link, holder, actor };
+}
+
+function authorityEvidencePayload({ grant, delegation, holder, actor }) {
+  return { role: grant.role, authorityRevision: grant.revision, validFrom: iso(grant.valid_from),
+    validTo: iso(grant.valid_to), holder, actor, delegation: delegation && { revision: delegation.revision,
+      validFrom: iso(delegation.valid_from), validTo: iso(delegation.valid_to) } };
+}
+
+async function authorityEvidence(ctx, input) {
+  const resolved = await authorityHolder(ctx, input);
   return {
-    authority_role_id: grant.id, delegation_id: delegation?.id ?? null, account_link_id: link.id,
-    evidence: JSON.stringify({ role: grant.role, authorityRevision: grant.revision, validFrom: iso(grant.valid_from),
-      validTo: iso(grant.valid_to), holder, actor, delegation: delegation && { revision: delegation.revision,
-        validFrom: iso(delegation.valid_from), validTo: iso(delegation.valid_to) } }),
+    authority_role_id: resolved.grant.id, delegation_id: resolved.delegation?.id ?? null,
+    account_link_id: resolved.link.id, evidence: JSON.stringify(authorityEvidencePayload(resolved)),
   };
+}
+
+// Read and write callers outside the registry reuse these checks so a snapshot
+// records the authority actually in force at the instant of the operation.
+export async function resolveAttestingAuthority(db, {
+  siteId, user, authorityRoleId, delegationId, at = new Date().toISOString(), roles,
+}) {
+  const ctx = { tx: db, site: siteId, at, user };
+  const resolved = await authorityHolder(ctx, { authorityRoleId, delegationId }, roles);
+  return { ...resolved, evidence: authorityEvidencePayload(resolved) };
+}
+
+export async function listAttestingAuthorities(db, { siteId, user, at = new Date().toISOString(), roles }) {
+  const link = await db.get(`SELECT * FROM registry_account_links WHERE site_id = ? AND account_id = ?
+    AND revoked_at IS NULL`, siteId, user.id);
+  if (!link || !active(link, at)) return [];
+  const person = await recordById(db, siteId, 'people', link.person_id);
+  if (person.archived_at) return [];
+  const membership = await member(db, siteId, user.id);
+  if (!membership) return [];
+  const eligible = grant => roles.includes(grant.role) && active(grant, at)
+    && exerciseRoles[grant.role]?.includes(membership.role);
+  const holderOf = async grant => {
+    const holder = await recordById(db, siteId, 'people', grant.person_id);
+    return holder.archived_at ? null : { personId: holder.id, label: holder.name };
+  };
+  const result = [];
+  const grants = await db.all(`SELECT * FROM registry_authority_roles WHERE site_id = ? AND person_id = ?
+    ORDER BY id`, siteId, person.id);
+  for (const grant of grants) {
+    if (!eligible(grant)) continue;
+    result.push({ authorityRoleId: grant.id, role: grant.role, delegationId: null,
+      accountLinkId: link.id, personId: person.id, holder: { personId: person.id, label: person.name } });
+  }
+  // Delegations received from another person belong to the grantor's authority
+  // role, so they are not among the caller's own grants.
+  const delegations = await db.all(`SELECT * FROM registry_authority_delegations
+    WHERE site_id = ? AND recipient_link_id = ? ORDER BY id`, siteId, link.id);
+  for (const delegation of delegations) {
+    if (!active(delegation, at)) continue;
+    const grant = await recordById(db, siteId, 'authority-roles', delegation.authority_role_id);
+    if (!eligible(grant)) continue;
+    const grantor = await db.get('SELECT * FROM registry_account_links WHERE site_id = ? AND id = ?',
+      siteId, delegation.grantor_link_id);
+    if (!grantor || !active(grantor, at)) continue;
+    const holder = await holderOf(grant);
+    if (!holder) continue;
+    result.push({ authorityRoleId: grant.id, role: grant.role, delegationId: delegation.id,
+      accountLinkId: link.id, personId: person.id, holder });
+  }
+  return result;
 }
 
 export async function writeRegistry(db, scope, input, user, { key, requestHash } = {}) {
