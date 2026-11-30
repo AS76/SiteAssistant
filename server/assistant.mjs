@@ -330,6 +330,31 @@ function periodAssociations(text, families) {
   });
 }
 
+// The status and the period a question names belong to each other when they sit in the same
+// clause: "open deviations today and closed deviations this week" asks for two pairs, not for
+// the four combinations of the family's statuses and periods. A status named without a period
+// has no window of its own and takes the one resolved for its family.
+function statusPeriodAssociations(text, families) {
+  if (typeof text !== 'string' || !families.length) return [];
+  const pairs = [];
+  for (const segment of text.split(/\b(?:and|or|e|o)\b|,/i)) {
+    const segmentFamilies = requestedFamilies(segment);
+    const segmentStatuses = mentionedStatuses(segment);
+    const segmentPeriods = requestedPeriods(segment);
+    for (const status of segmentStatuses) {
+      for (const family of (segmentFamilies.length ? segmentFamilies : families)) {
+        if (!STATUS_VALUES[family]?.includes(status)) continue;
+        for (const period of (segmentPeriods.length ? segmentPeriods : [null])) {
+          if (!pairs.some(pair => pair.family === family && pair.status === status && pair.period === period)) {
+            pairs.push({ family, status, period });
+          }
+        }
+      }
+    }
+  }
+  return pairs;
+}
+
 // A result is pertinent when it covers the requested period and queried a record family the
 // question named; for an unambiguous status question, the family's status column must have
 // been filtered by that value. A question that names no queryable family is rejected in
@@ -376,20 +401,30 @@ function resolveScope(question, prior) {
   // names a family starts a new subject; one that names only a status or a period updates
   // that part and keeps the rest. A resolved family keeps the period named next to it, so
   // "deviations today and tasks this week" keeps its two windows in a follow-up that names
-  // no period: the global union of the periods is not the same answer.
-  let scope = { families: [], associations: [], periods: [], periodsByFamily: [] };
+  // no period: the global union of the periods is not the same answer. A status keeps the
+  // period named next to it, and both survive a follow-up that names neither.
+  let scope = { families: [], associations: [], periods: [], periodsByFamily: [], statusPeriods: [] };
   for (const message of [...prior, question]) {
     const families = requestedFamilies(message);
     const statusWords = mentionedStatuses(message);
     const periods = requestedPeriods(message);
     if (families.length) {
       scope = { families, associations: statusAssociations(message, families), periods,
-        periodsByFamily: periodAssociations(message, families) };
+        periodsByFamily: periodAssociations(message, families),
+        statusPeriods: statusPeriodAssociations(message, families) };
     } else if (statusWords.length || periods.length) {
-      if (statusWords.length) scope.associations = statusAssociations(message, scope.families);
+      if (statusWords.length) {
+        scope.associations = statusAssociations(message, scope.families);
+        scope.statusPeriods = statusPeriodAssociations(message, scope.families);
+      }
       if (periods.length) {
         scope.periods = periods;
         scope.periodsByFamily = periodAssociations(message, scope.families);
+        // A new window replaces the inherited ones, so a status that named no window of its
+        // own is answered over the periods this question asked for.
+        if (!statusWords.length) {
+          scope.statusPeriods = scope.associations.map(({ family, status }) => ({ family, status, period: null }));
+        }
       }
     }
   }
@@ -408,7 +443,7 @@ function conversationIntent(question, prior) {
 
 export function claimGuard({ reply, lang, intent, question, prior = [], calls, results, lastRound }) {
   if (!intent) return reply;
-  const { families, associations, periods, periodsByFamily } = resolveScope(question, prior);
+  const { families, associations, periods, periodsByFamily, statusPeriods } = resolveScope(question, prior);
   // A data question must name a record family the tools can read, and must not name a subject
   // they cannot read: a successful query on another family establishes neither the absence nor
   // the existence of the requested fact.
@@ -453,7 +488,14 @@ export function claimGuard({ reply, lang, intent, question, prior = [], calls, r
     ...families.filter(family => !associatedFamilies.has(family)).map(family => ({ family, status: null })),
   ];
   const combinations = statusOptions.flatMap(({ family, status }) => {
-    const requested = periodsFor(family);
+    // A status keeps the periods named next to it: "open today and closed this week" is two
+    // pairs, not the four combinations of the family's statuses and periods. A status named
+    // without a period takes the window resolved for its family.
+    const paired = status
+      ? statusPeriods.filter(pair => pair.family === family && pair.status === status && pair.period)
+        .map(pair => pair.period)
+      : [];
+    const requested = paired.length ? paired : periodsFor(family);
     const options = requested.length ? requested : [null];
     return options.flatMap(period => {
       if (period && !(family === 'time_bookings' || FAMILIES[family]?.dateColumn)) return [];
