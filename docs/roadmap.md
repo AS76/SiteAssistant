@@ -78,7 +78,7 @@ Quality and acceptance, document register, attention and escalation, measurement
 
 | Topic | Who decides | Status |
 | --- | --- | --- |
-| Re-enabling the nightly demo reset | owner | no active cron or timer; last scheduled run 26/11 04:00 |
+| Re-enabling the nightly demo reset | owner | retired on 30/11 (owner decision): the `demo-reset` Railway service is deleted; the manual `seed:demo:reset` script stays for local use |
 | QR label: authoritative subject when `tools` and `hse_assets` describe the same object | owner | closed on 27/11: `tools` authoritative, explicit reconciliation with physical verification; open at the time of the `asset_id` increment (`docs/qr-identification-inventory.md` §14) |
 | `materials` module: *strict* visibility like `logistics` | owner | closed on 27/11: strict approved; five decisions remain in `docs/site-materials-inventory.md` §14 |
 | Mobile and rented containers: site location or tracked object in its own right | owner | `docs/site-materials-inventory.md` §14 |
