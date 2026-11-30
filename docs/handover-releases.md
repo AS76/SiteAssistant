@@ -1,9 +1,9 @@
 # Handover release decisions
 
-Status: **implemented in the repository** (C-08, migration 078). The presence of
-the migration in the repository does not attest that it has been applied in any
-environment; the truth about an environment is `select max(version) from
-app.schema_migrations`.
+Status: **implemented in the repository** (C-08, migration 078; C-09 effective
+state, migration 079). The presence of the migration in the repository does not
+attest that it has been applied in any environment; the truth about an
+environment is `select max(version) from app.schema_migrations`.
 
 A release decision states explicitly whether an area of a handover dossier may be
 used, and under which conditions. It is a separate act from the dossier state:
@@ -21,8 +21,8 @@ decision the software does not take.
 | `released_for_defined_use` | The dossier is released for the use declared in the revision (`intended_use`). |
 
 The decision is append-only history: a later outcome is recorded as a new row.
-Revocation and suspension are **not** part of this increment; they arrive in
-C-09 as further decisions over the same recorded history.
+Revocation and suspension are recorded as separate events over the same history
+and never edit the decision (section 10).
 
 ## 2. Mandatory data for a restricted release
 
@@ -143,8 +143,179 @@ handover section and the existing error messages.
 - Happy paths for the three outcomes, the audit basis, the dossier status left
   unchanged and the append-only triggers.
 
+The effective state introduced in C-09 has its own suite, described in
+section 14.
+
 ## 9. Out of scope
 
-- Revocation, suspension and any change of an existing decision (C-09).
 - Automatic promotion of the dossier, the revision or the attestations.
 - Legal, contractual or regulatory conformity.
+- Extending, renewing or editing a decision: a later decision is a new row.
+
+## 10. Effective release state (C-09)
+
+The **effective state** answers a different question from the decision history:
+what may be used *now*. It is computed on the server at every read from three
+inputs and it is never cached:
+
+1. the latest recorded decision of the dossier (by `decided_at`, then `id`);
+2. its validity (`validity.until` or `validity.indefinite`);
+3. the `suspension` and `revocation` events appended to that decision.
+
+| State | When |
+| --- | --- |
+| `not_released` | No decision exists, the latest decision says `not_released`, or the validity of a release has lapsed. |
+| `released_with_restrictions` | The latest decision is `released_with_restrictions`, its validity holds, and no active suspension or revocation applies. |
+| `released_for_defined_use` | The latest decision is `released_for_defined_use`, under the same conditions. |
+| `suspended` | An active suspension applies to the decision. |
+| `revoked` | A revocation applies to the decision. |
+| `unverifiable` | The server cannot state that the dossier is released (see section 12). |
+
+The response is
+`{ site_id, dossier_id, state, decision, expiresAt, expired, basis, revoked_at,
+suspended_until, events }`:
+
+- `decision` is the latest decision exactly as recorded, or `null`;
+- `expiresAt` is the instant the validity lapses (section 11) or `null`;
+- `expired` says whether that instant has passed;
+- `basis` is `verified`, `no_decision`, `revision_not_current`,
+  `content_changed`, `revision_missing` or `validity_unreadable`;
+- `revoked_at` and `suspended_until` repeat the active event, or `null`;
+- `events` lists the events of the governing decision, newest first.
+
+The decision row itself is never modified: the history keeps the original
+outcome, the original validity and the original deciding account.
+
+## 11. Validity, expiry and the completion date
+
+The decision records a **calendar day**, not an instant. A release `until
+2030-12-31` covers that whole day in the time zone of the site that recorded the
+decision, and expires at the first instant of the following local day, which is
+returned as `expiresAt` (for example `2030-12-31T23:00:00.000Z` in
+`Europe/Rome`, `2030-03-31T22:00:00.000Z` when summer time is already in force).
+
+- No implicit extension: once `expiresAt` has passed, the state is
+  `not_released` with `expired: true`. Nothing renews a decision.
+- No automatic promotion: a lapsed restricted release does not become an
+  unrestricted one, and an expired release never regains effect.
+- `validity.indefinite` has no `expiresAt`; only an explicit suspension or
+  revocation ends it.
+- The dossier **completion date** (`completion_due` of the revision) is a
+  different fact: it is when the dossier work must be complete, it is not the
+  release validity and the state never reads it. The revision's `valid_until` is
+  the document's own validity, also distinct from the decision's.
+
+## 12. Suspension, revocation and what cannot be verified
+
+A `suspension` or a `revocation` is appended to **one** decision, with a mandatory
+`reason`, the recording account and the instant. The decision and its basis stay
+untouched.
+
+| Rule | Effect |
+| --- | --- |
+| Only the decision that currently governs the release can be suspended or revoked | `409 RELEASE_DECISION_NOT_CURRENT` |
+| A decision with outcome `not_released` cannot be suspended or revoked | `409 RELEASE_NOT_RELEASED` |
+| A suspension may declare `suspended_until` (an instant, in the future); `null` means open-ended | An ended suspension no longer applies; the recorded outcome resumes unchanged |
+| A suspension never extends the validity and never widens the outcome | The state returns to the recorded outcome, restrictions included |
+| A revocation is immediate and terminal | `409 RELEASE_ALREADY_REVOKED` on a second revocation or on a suspension of a revoked decision |
+| A revocation requires a recent password confirmation (5 minutes) | `401 REAUTHENTICATION_REQUIRED` |
+| Reader roles (`owner`, `editor`, `verifier`, `viewer`) can read the state | A `verifier` or `viewer` cannot suspend or revoke: `403 FORBIDDEN` |
+| The writer roles (`owner`, `editor`, demo role) suspend and revoke | Same perimeter as recording a decision |
+
+The effective state is `unverifiable`, never a release, when the recorded basis
+can no longer be checked:
+
+- `revision_not_current` — a newer revision was published, so the decision
+  describes content the dossier no longer carries;
+- `content_changed` — the revision hash no longer matches the hash the decision
+  recorded;
+- `revision_missing` — the revision named by the decision is gone;
+- `validity_unreadable` — the stored validity is not a calendar day the server
+  can interpret (the database only checks the shape of the value).
+
+A revocation stays `revoked` even after the basis drifts, because an explicit act
+of authority over the release does not depend on the revision content. The
+interface must state `unverifiable` — also when the state cannot be read at all
+(network or server failure) — and must never fall back to the last known
+decision.
+
+## 13. API and interface for the effective state
+
+| Method and path | Purpose |
+| --- | --- |
+| `GET /api/sites/:site/handover/dossiers/:dossier/release-state` | Effective state, recomputed at every call |
+| `POST /api/sites/:site/handover/dossiers/:dossier/release-state/events` | Records a `suspension` or a `revocation` and returns the new state |
+
+Request body of the event:
+
+```json
+{
+  "kind": "suspension",
+  "decisionId": "00000000-0000-0000-0000-000000000000",
+  "reason": "Safety finding under verification.",
+  "suspendedUntil": "2030-02-01T12:00:00.000Z"
+}
+```
+
+`suspendedUntil` is a UTC instant with milliseconds and is accepted only for a
+suspension; omitting it records an open-ended suspension. `kind` accepts only
+`suspension` and `revocation`; any other value or an unsupported field is a
+`400 VALIDATION_ERROR`.
+
+The interface shows the effective state as a badge above the decision history,
+with the validity, the expiry, the recorded events (kind, reason, end of the
+suspension, recording account, instant) and the reason when the state is not
+verifiable. The suspension and revocation forms are offered only to a writer
+role, only for a decision that released something and never on a revoked
+release; the revocation form asks for the password confirmation. Italian and
+English copy are part of the handover section.
+
+## 14. Tests of the effective state
+
+`tests/handover-state.test.mjs` runs on SQLite, PGlite and real PostgreSQL:
+
+- **H05** — a validity holds through its last calendar day and lapses exactly at
+  the next local midnight: one second before the instant the release is still in
+  force, one second after it is not, including a release that ends on a
+  daylight-saving change.
+- **H06** — an expired release is not extended; a revocation recorded after the
+  expiry applies at the same instant; the following decision governs the state
+  and the previous one can no longer receive events.
+- **H07** — two suspensions coexist, each ends at its declared instant, the
+  recorded outcome resumes unchanged, a revocation by the authority is immediate
+  and terminal, a reader cannot revoke and a revocation without a recent
+  confirmation is refused.
+- **H10** — a dossier without a decision is `not_released` with `decision: null`,
+  an unknown decision is `404`, and a dossier addressed through another site is
+  `422 CROSS_SITE_REFERENCE`.
+- The unverifiable basis (`revision_not_current`, `content_changed`), the
+  append-only triggers and the audit event of the state event.
+
+`tests/handover-state-ui.test.mjs` covers the badge, the event history, the
+conditional forms and the wording used when the state is not verifiable.
+
+## 15. Conservative choices recorded for C-09
+
+- The validity of a decision is a calendar day in the site's time zone, and the
+  expiry is the first instant of the next local day. The boundary is computed
+  from the zone offset in force at that moment, so a daylight-saving change does
+  not shorten or lengthen the declared day.
+- An expired release is reported as `not_released` with `expired: true` rather
+  than as a state of its own, because the state vocabulary is closed. The
+  interface names the lapse, so `not_released` never hides a release that simply
+  ran out.
+- A suspension that reaches its declared end stops applying; the state returns to
+  the recorded outcome, restrictions included. This is not a promotion: an
+  explicit outcome is resumed, nothing is widened, and the suspension stays in
+  the history.
+- Events can be appended only to the decision that currently governs the
+  release. Suspending a superseded decision would record a fact with no effect,
+  so it is refused.
+- A revocation requires a recent password confirmation although C-08 did not
+  require one for the decision itself: this closes the open point left by C-08
+  for the act that removes a release rather than recording one.
+- The basis of the decision is re-checked at every read. A release whose revision
+  is no longer current is `unverifiable`, not `released`: the decision still
+  describes the content it released, but not the dossier as it is now.
+- No cache: every read recomputes the state from the database, and the interface
+  makes no optimistic assumption while the call is pending or after it fails.
