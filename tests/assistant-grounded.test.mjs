@@ -548,6 +548,8 @@ test('assistant: every supported status value is recognized in the question', as
     ['Quante deviazioni con lavoro completato ci sono?', 'deviations', 'work_completed'],
     ['Quante deviazioni respinte ci sono?', 'deviations', 'rejected'],
     ['Quanti impatti presentati ci sono?', 'cost_impacts', 'submitted'],
+    ['Quante deviazioni approvate ci sono?', 'deviations', 'approved'],
+    ['Quante attività da verificare ci sono?', 'tasks', 'to_verify'],
   ]) {
     const wording = provider([
       { role: 'assistant', content: '', tool_calls: [toolCall('count_records', { family, status })] },
