@@ -448,6 +448,11 @@ function windowsByFamily(model, requirements, inherited) {
 // family starts a new subject with its own clauses; one that names only a status replaces the
 // statuses of the resolved clauses; one that names only a period moves every resolved clause
 // to that window. A message that names neither keeps the clauses as they are.
+// A follow-up borrows the families of the conversation, but it carries the same clause markers
+// a named clause carries: a window it names itself and the explicitly unlimited wording ("at
+// all", "in general"). A named window wins over the marker and the marker wins over
+// inheritance, so an unlimited follow-up stops asking about the earlier window instead of
+// reading its zero as an absence.
 function resolveClauses(question, prior) {
   let scope = { families: [], requirements: [], windows: new Map() };
   for (const message of [...prior, question]) {
@@ -455,20 +460,25 @@ function resolveClauses(question, prior) {
     const families = requestedFamilies(message);
     const statusWords = mentionedStatuses(message);
     const periods = requestedPeriods(message);
+    const unlimited = UNBOUNDED_CLAUSE.test(message);
+    // The marker drops the inherited window, unless the follow-up names a window itself.
+    const clearsWindow = unlimited && !periods.length;
     if (families.length) {
       const model = questionClauses(message);
       const requirements = requiredQueries(model, scope.windows);
       scope = { families: model.families, requirements,
         windows: windowsByFamily(model, requirements, scope.windows) };
     } else if (statusWords.length) {
-      const windows = periods.length ? new Map(scope.families.map(family => [family, periods])) : scope.windows;
+      const windows = periods.length ? new Map(scope.families.map(family => [family, periods]))
+        : clearsWindow ? new Map(scope.families.map(family => [family, []])) : scope.windows;
       const requirements = [];
       for (const status of statusWords) {
         for (const family of scope.families) {
           if (!STATUS_VALUES[family]?.includes(status)) continue;
           const named = windows.get(family) || [];
           for (const period of (named.length ? named : [null])) {
-            requirements.push({ family, status, period, source: period ? 'named' : 'inherit' });
+            requirements.push({ family, status, period,
+              source: period ? 'named' : clearsWindow ? 'unbounded' : 'inherit' });
           }
         }
       }
@@ -477,6 +487,13 @@ function resolveClauses(question, prior) {
       const windows = new Map(scope.families.map(family => [family, periods]));
       const requirements = scope.requirements.flatMap(requirement =>
         periods.map(period => ({ ...requirement, period, source: 'named' })));
+      scope = { ...scope, windows, requirements: uniqueRequirements(requirements) };
+    } else if (clearsWindow) {
+      // A follow-up with neither a family nor a status keeps the resolved clauses, but its
+      // explicit wording still moves them out of the inherited window.
+      const windows = new Map(scope.families.map(family => [family, []]));
+      const requirements = scope.requirements.map(requirement =>
+        ({ ...requirement, period: null, source: 'unbounded' }));
       scope = { ...scope, windows, requirements: uniqueRequirements(requirements) };
     }
   }
