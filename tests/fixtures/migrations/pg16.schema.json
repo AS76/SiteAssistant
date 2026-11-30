@@ -164,7 +164,7 @@
     "validated": true
   },
   "constraint audit_events.audit_events_entity_type_check": {
-    "definition": "CHECK ((entity_type = ANY (ARRAY['hse_event'::text, 'certification'::text, 'tool'::text, 'site'::text, 'hse_asset'::text, 'hse_inspection'::text, 'hse_inspection_template'::text, 'inspection_finding'::text, 'purchase_order'::text, 'purchase_order_item'::text, 'package'::text, 'package_item'::text, 'shipment'::text, 'shipment_receipt'::text, 'deviation'::text, 'task'::text, 'place'::text, 'asset'::text, 'wbs_place_link'::text, 'handover_dossier'::text, 'handover_revision'::text, 'handover_attestation'::text, 'handover_release'::text, 'handover_release_state'::text])))",
+    "definition": "CHECK ((entity_type = ANY (ARRAY['hse_event'::text, 'certification'::text, 'tool'::text, 'site'::text, 'hse_asset'::text, 'hse_inspection'::text, 'hse_inspection_template'::text, 'inspection_finding'::text, 'purchase_order'::text, 'purchase_order_item'::text, 'package'::text, 'package_item'::text, 'shipment'::text, 'shipment_receipt'::text, 'deviation'::text, 'task'::text, 'place'::text, 'asset'::text, 'wbs_place_link'::text, 'handover_dossier'::text, 'handover_revision'::text, 'handover_attestation'::text, 'handover_release'::text])))",
     "validated": true
   },
   "constraint audit_events.audit_events_pkey": {
@@ -1463,38 +1463,6 @@
     "definition": "CHECK (((validity IS NULL) OR (validity = 'indefinite'::text) OR (validity ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'::text)))",
     "validated": true
   },
-  "constraint release_state_events.release_state_events_actor_id_fkey": {
-    "definition": "FOREIGN KEY (actor_id) REFERENCES users(id)",
-    "validated": true
-  },
-  "constraint release_state_events.release_state_events_dossier_id_fkey": {
-    "definition": "FOREIGN KEY (dossier_id) REFERENCES handover_dossiers(id)",
-    "validated": true
-  },
-  "constraint release_state_events.release_state_events_kind_check": {
-    "definition": "CHECK ((kind = ANY (ARRAY['suspension'::text, 'revocation'::text])))",
-    "validated": true
-  },
-  "constraint release_state_events.release_state_events_pkey": {
-    "definition": "PRIMARY KEY (id)",
-    "validated": true
-  },
-  "constraint release_state_events.release_state_events_reason_check": {
-    "definition": "CHECK ((length(TRIM(BOTH FROM reason)) > 0))",
-    "validated": true
-  },
-  "constraint release_state_events.release_state_events_site_id_dossier_id_decision_id_fkey": {
-    "definition": "FOREIGN KEY (site_id, dossier_id, decision_id) REFERENCES release_decisions(site_id, dossier_id, id)",
-    "validated": true
-  },
-  "constraint release_state_events.release_state_events_site_id_fkey": {
-    "definition": "FOREIGN KEY (site_id) REFERENCES sites(id)",
-    "validated": true
-  },
-  "constraint release_state_events.release_state_events_suspension_end": {
-    "definition": "CHECK (((kind = 'suspension'::text) OR (suspended_until IS NULL)))",
-    "validated": true
-  },
   "constraint schema_migrations.schema_migrations_pkey": {
     "definition": "PRIMARY KEY (version)",
     "validated": true
@@ -2061,9 +2029,6 @@
   },
   "function release_decisions_append_only()": {
     "definition": "CREATE OR REPLACE FUNCTION release_decisions_append_only()\n RETURNS trigger\n LANGUAGE plpgsql\nAS $function$\nBEGIN RAISE EXCEPTION 'release_decisions is append-only'; END;\n$function$\n"
-  },
-  "function release_state_events_append_only()": {
-    "definition": "CREATE OR REPLACE FUNCTION release_state_events_append_only()\n RETURNS trigger\n LANGUAGE plpgsql\nAS $function$\nBEGIN RAISE EXCEPTION 'release_state_events is append-only'; END;\n$function$\n"
   },
   "index asset_positions_open": {
     "definition": "CREATE UNIQUE INDEX asset_positions_open ON asset_positions USING btree (asset_id) WHERE (valid_to IS NULL)",
@@ -2803,22 +2768,6 @@
   },
   "index release_decisions_revision": {
     "definition": "CREATE INDEX release_decisions_revision ON release_decisions USING btree (revision_id, decided_at)",
-    "valid": true
-  },
-  "index release_decisions_scope": {
-    "definition": "CREATE UNIQUE INDEX release_decisions_scope ON release_decisions USING btree (site_id, dossier_id, id)",
-    "valid": true
-  },
-  "index release_state_events_decision": {
-    "definition": "CREATE INDEX release_state_events_decision ON release_state_events USING btree (decision_id, created_at)",
-    "valid": true
-  },
-  "index release_state_events_dossier": {
-    "definition": "CREATE INDEX release_state_events_dossier ON release_state_events USING btree (site_id, dossier_id, decision_id)",
-    "valid": true
-  },
-  "index release_state_events_pkey": {
-    "definition": "CREATE UNIQUE INDEX release_state_events_pkey ON release_state_events USING btree (id)",
     "valid": true
   },
   "index schema_migrations_pkey": {
@@ -9384,83 +9333,6 @@
       }
     ]
   },
-  "table release_state_events": {
-    "definition": null,
-    "columns": [
-      {
-        "name": "id",
-        "type": "uuid",
-        "required": true,
-        "default_value": null,
-        "identity": "",
-        "generated": ""
-      },
-      {
-        "name": "site_id",
-        "type": "uuid",
-        "required": true,
-        "default_value": null,
-        "identity": "",
-        "generated": ""
-      },
-      {
-        "name": "dossier_id",
-        "type": "uuid",
-        "required": true,
-        "default_value": null,
-        "identity": "",
-        "generated": ""
-      },
-      {
-        "name": "decision_id",
-        "type": "uuid",
-        "required": true,
-        "default_value": null,
-        "identity": "",
-        "generated": ""
-      },
-      {
-        "name": "kind",
-        "type": "text",
-        "required": true,
-        "default_value": null,
-        "identity": "",
-        "generated": ""
-      },
-      {
-        "name": "reason",
-        "type": "text",
-        "required": true,
-        "default_value": null,
-        "identity": "",
-        "generated": ""
-      },
-      {
-        "name": "suspended_until",
-        "type": "timestamp with time zone",
-        "required": false,
-        "default_value": null,
-        "identity": "",
-        "generated": ""
-      },
-      {
-        "name": "actor_id",
-        "type": "uuid",
-        "required": true,
-        "default_value": null,
-        "identity": "",
-        "generated": ""
-      },
-      {
-        "name": "created_at",
-        "type": "timestamp with time zone",
-        "required": true,
-        "default_value": null,
-        "identity": "",
-        "generated": ""
-      }
-    ]
-  },
   "table schema_migrations": {
     "definition": null,
     "columns": [
@@ -11847,14 +11719,6 @@
   },
   "trigger release_decisions.release_decisions_no_truncate": {
     "definition": "CREATE TRIGGER release_decisions_no_truncate BEFORE TRUNCATE ON release_decisions FOR EACH STATEMENT EXECUTE FUNCTION release_decisions_append_only()",
-    "enabled": "O"
-  },
-  "trigger release_state_events.release_state_events_no_mutation": {
-    "definition": "CREATE TRIGGER release_state_events_no_mutation BEFORE DELETE OR UPDATE ON release_state_events FOR EACH ROW EXECUTE FUNCTION release_state_events_append_only()",
-    "enabled": "O"
-  },
-  "trigger release_state_events.release_state_events_no_truncate": {
-    "definition": "CREATE TRIGGER release_state_events_no_truncate BEFORE TRUNCATE ON release_state_events FOR EACH STATEMENT EXECUTE FUNCTION release_state_events_append_only()",
     "enabled": "O"
   },
   "view accessible_site_members": {
