@@ -280,170 +280,208 @@ function mentionedStatuses(text) {
   return Object.entries(STATUS_INTENT).filter(([, pattern]) => pattern.test(text)).map(([status]) => status);
 }
 
-// The status a question names belongs to the family named next to it: "open deviations and
-// closed tasks" asks for two specific pairs, not for the four combinations of a Cartesian
-// product. A status segment without a family applies to every named family that has it.
-function statusAssociations(text, families) {
-  if (typeof text !== 'string' || !families.length) return [];
-  const pairs = [];
-  for (const segment of text.split(/\b(?:and|or|e|o)\b|,/i)) {
-    const segmentFamilies = requestedFamilies(segment);
-    for (const status of mentionedStatuses(segment)) {
-      for (const family of (segmentFamilies.length ? segmentFamilies : families)) {
-        if (!STATUS_VALUES[family]?.includes(status)) continue;
-        const pair = `${family}:${status}`;
-        if (!pairs.includes(pair)) pairs.push(pair);
-      }
-    }
-  }
-  return pairs.map(pair => {
-    const [family, status] = pair.split(':');
-    return { family, status };
-  });
-}
-
 // Every period the question names. A question can ask for more than one ("today and this
-// week"): each answer is validated against the period it actually queried.
+// week"); each answer is validated against the window it actually queried.
 function requestedPeriods(text) {
   if (typeof text !== 'string') return [];
   return Object.keys(PERIOD_INTENT).filter(period => PERIOD_INTENT[period].test(text));
 }
 
-// The period a question names belongs to the family named next to it: "deviations today and
-// tasks this week" asks for two windows, not for the four combinations of a Cartesian product.
-// A period segment without a family applies to every named family, like a status segment.
-function periodAssociations(text, families) {
-  if (typeof text !== 'string' || !families.length) return [];
-  const pairs = [];
-  for (const segment of text.split(/\b(?:and|or|e|o)\b|,/i)) {
-    const segmentFamilies = requestedFamilies(segment);
-    for (const period of requestedPeriods(segment)) {
-      for (const family of (segmentFamilies.length ? segmentFamilies : families)) {
-        const pair = `${family}:${period}`;
-        if (!pairs.includes(pair)) pairs.push(pair);
-      }
-    }
-  }
-  return pairs.map(pair => {
-    const [family, period] = pair.split(':');
-    return { family, period };
+// A question is a list of clauses. Each clause names the family it asks about, the status it
+// names (if any) and the window it names (if any), and the three are resolved together, so
+// "open deviations today and closed deviations this week" stays two clauses instead of the
+// four combinations of a Cartesian product. A clause may leave out the status, the family or
+// the window; what counts is the query the clause requires, never the wording that produced
+// it. A missing window has two meanings that stay distinct:
+//   named     -> the clause names that window ("today", "this week");
+//   inherit   -> the question names no window, so the clause inherits the resolved window;
+//   unbounded -> the clause asks without any window ("at all", "in general", "any").
+const CLAUSE_SEPARATOR = /\b(?:and|or|e|o)\b|,/i;
+const UNBOUNDED_CLAUSE = /\b(at all|in general|overall|in assoluto|in generale|qualsiasi|qualunque|comunque|senza limiti)\b/i;
+
+const unique = values => [...new Set(values)];
+const requirementKey = ({ family, status, period }) => `${family}|${status ?? ''}|${period ?? ''}`;
+function uniqueRequirements(requirements) {
+  const seen = new Set();
+  return requirements.filter(requirement => {
+    const key = requirementKey(requirement);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
   });
 }
 
-// The status and the period a question names belong to each other when they sit in the same
-// clause: "open deviations today and closed deviations this week" asks for two pairs, not for
-// the four combinations of the family's statuses and periods. A status named without a period
-// has no window of its own and takes the one resolved for its family. A clause that names its
-// own family and no period, while the question names a window elsewhere ("open deviations today
-// or any open deviations at all"), asks the window-less question itself: that clause is kept
-// apart, so a zero over one window cannot stand for the whole question.
-function statusPeriodAssociations(text, families) {
-  if (typeof text !== 'string' || !families.length) return [];
-  const pairs = [];
-  const namesWindow = requestedPeriods(text).length > 0;
-  for (const segment of text.split(/\b(?:and|or|e|o)\b|,/i)) {
+// Read the question once and keep the clauses it is made of. Each clause carries the family
+// it names (or null, meaning every family the question names), the status it names (or null)
+// and the windows it names, plus whether it is explicitly unlimited. Segmentation keeps a
+// status, a family and a window that sit next to each other together; a status or a window
+// without its own family applies to every family the question names. No clause is dropped
+// because it has no status: a bare family is a clause asking the unrestricted question, and
+// a status without a family is still a clause of the named subject.
+function questionClauses(text) {
+  if (typeof text !== 'string') {
+    return { families: [], clauses: [], windows: new Map(), windowless: new Set(), unlimited: new Set(), periods: [] };
+  }
+  const families = requestedFamilies(text);
+  const periods = requestedPeriods(text);
+  const clauses = [];
+  const windows = new Map(families.map(family => [family, []]));
+  const windowless = new Set(), unlimited = new Set();
+  for (const segment of text.split(CLAUSE_SEPARATOR)) {
     const segmentFamilies = requestedFamilies(segment);
     const segmentStatuses = mentionedStatuses(segment);
     const segmentPeriods = requestedPeriods(segment);
-    // A bare status in "todo or blocked tasks today" only lists one of the statuses the window
-    // applies to; it does not ask the window-less question.
-    const unrestricted = namesWindow && segmentFamilies.length > 0;
-    for (const status of segmentStatuses) {
-      for (const family of (segmentFamilies.length ? segmentFamilies : families)) {
-        if (!STATUS_VALUES[family]?.includes(status)) continue;
-        for (const period of (segmentPeriods.length ? segmentPeriods : [null])) {
-          if (!pairs.some(pair => pair.family === family && pair.status === status && pair.period === period)) {
-            pairs.push(period ? { family, status, period } : { family, status, period, unrestricted });
-          }
+    const unlimitedClause = UNBOUNDED_CLAUSE.test(segment);
+    const targets = segmentFamilies.length ? segmentFamilies : families;
+    if (segmentStatuses.length) {
+      for (const status of segmentStatuses) {
+        for (const family of targets) {
+          if (!STATUS_VALUES[family]?.includes(status)) continue;
+          clauses.push({ family, status, periods: segmentPeriods,
+            ownFamily: segmentFamilies.length > 0, unlimited: unlimitedClause });
         }
       }
+      continue;
+    }
+    if (segmentPeriods.length) {
+      for (const family of targets) if (windows.has(family)) windows.get(family).push(...segmentPeriods);
+      continue;
+    }
+    for (const family of segmentFamilies) {
+      windowless.add(family);
+      if (unlimitedClause) unlimited.add(family);
     }
   }
-  return pairs;
+  return { families, clauses, windows, windowless, unlimited, periods };
 }
 
-// A result is pertinent when it covers the requested period and queried a record family the
-// question named; for an unambiguous status question, the family's status column must have
-// been filtered by that value. A question that names no queryable family is rejected in
-// claimGuard before any result is considered: no family can be shown to answer it.
-// Coverage matters as much as the subject: an unrestricted question ("are there deviations?")
-// is not answered by a query narrowed to one status or one period, and a status question is not
-// answered by a query counting some other status.
-// A call covers a family's window when it named one of the periods requested for that family,
-// or, when the question requested none for it, when it stayed unrestricted. A request may
-// include the window-less question itself ("any open at all"), which a call with no period
-// covers.
-const periodCovers = (requested, period) => requested.length ? requested.includes(period ?? null) : period === undefined;
-
-function isPertinent({ name, args, result }, families, associations, periodsFor, statusPeriods = []) {
-  if (name === 'sum_hours') {
-    return (!families.length || families.includes('time_bookings')) && periodCovers(periodsFor('time_bookings'), args?.period);
+// The queries a question requires: one for every (family, status, window) a clause asks for.
+// A status clause keeps the window named next to it plus the windows the question names for
+// its family. A clause that names its own family and no window, while the question names a
+// window elsewhere, is a window-less question of its own. A clause that names no window and
+// the question names none either inherits the window already resolved for its family; only
+// an explicitly unlimited clause forbids that inheritance.
+function requiredQueries(model, inherited = new Map()) {
+  const { families, clauses, windows, windowless, unlimited, periods: questionPeriods } = model;
+  const requirements = [];
+  const push = (family, status, period, source) => requirements.push({ family, status, period, source });
+  const statusFamilies = new Set();
+  for (const clause of clauses) {
+    statusFamilies.add(clause.family);
+    const shared = windows.get(clause.family) || [];
+    const named = clause.periods.length ? unique([...clause.periods, ...shared])
+      : unique([...shared, ...(clause.ownFamily ? [] : questionPeriods)]);
+    if (clause.unlimited) push(clause.family, clause.status, null, 'unbounded');
+    if (named.length) {
+      for (const period of named) push(clause.family, clause.status, period, 'named');
+    }
+    if (clause.unlimited || named.length) continue;
+    if (clause.ownFamily && questionPeriods.length) {
+      push(clause.family, clause.status, null, 'unbounded');
+      continue;
+    }
+    const inheritedPeriods = inherited.get(clause.family) || [];
+    if (inheritedPeriods.length) {
+      for (const period of inheritedPeriods) push(clause.family, clause.status, period, 'inherited');
+      continue;
+    }
+    push(clause.family, clause.status, null, 'inherit');
   }
-  const family = args?.family;
-  if (!Object.hasOwn(FAMILIES, family)) return false;
-  if (families.length && !families.includes(family)) return false;
-  if (!periodCovers(periodsFor(family), args?.period)) return false;
-  if (!FAMILIES[family].columns.includes('status')) return true;
-  // Grouped counts list every status of the family, so they cover a requested status even when
-  // its count is zero and it therefore has no row in by_status.
-  const grouped = args?.group_by_status === true && Array.isArray(result?.by_status);
-  const familyStatuses = associations.filter(association => association.family === family)
-    .map(association => association.status);
-  if (args?.status !== undefined) {
-    if (!(familyStatuses.includes(args.status) && STATUS_VALUES[family]?.includes(args.status))) return false;
-    // A status and its window are asked for together: a count of open deviations this week is
-    // no evidence about the same deviations today, even when both windows were requested for
-    // another pair of the question. A pair without a window of its own leaves the family's
-    // coverage above in charge.
-    const joint = statusPeriods.filter(pair => pair.family === family && pair.status === args.status);
-    return !joint.length || joint.some(pair => !pair.period || pair.period === args.period);
+  for (const family of families) {
+    if (statusFamilies.has(family)) continue;
+    const named = unique(windows.get(family) || []);
+    if (unlimited.has(family)) push(family, null, null, 'unbounded');
+    if (named.length) {
+      for (const period of named) push(family, null, period, 'named');
+    }
+    if (unlimited.has(family) || named.length) continue;
+    if (windowless.has(family) && questionPeriods.length) {
+      push(family, null, null, 'unbounded');
+      continue;
+    }
+    const inheritedPeriods = inherited.get(family) || [];
+    if (inheritedPeriods.length) {
+      for (const period of inheritedPeriods) push(family, null, period, 'inherited');
+      continue;
+    }
+    push(family, null, null, 'inherit');
   }
-  return familyStatuses.length ? grouped : true;
+  return uniqueRequirements(requirements);
 }
 
-// A claim about site data must rest on a successful and pertinent tool result. When it does
-// not, the reply is replaced: no pertinent result, or a last round with nothing usable, means
-// "not verified"; a pertinent search that returns no rows means "no such data in this site".
-// A search on another family, without the requested status, or over another period cannot
-// support either statement. A cited subject the assistant cannot query is never supported.
-// The latest message is authoritative; a follow-up that names no family borrows the subject
-// from the nearest earlier question that named one, so the guard resolves references the same
-// way the provider does. A status or period named by the follow-up stays; one it does not name
-// is inherited with the subject.
-function resolveScope(question, prior) {
-  // Walk the conversation in order so an intermediate follow-up ("How many closed ones?")
-  // updates the scope the next follow-up ("How many today?") inherits. A question that
-  // names a family starts a new subject; one that names only a status or a period updates
-  // that part and keeps the rest. A resolved family keeps the period named next to it, so
-  // "deviations today and tasks this week" keeps its two windows in a follow-up that names
-  // no period: the global union of the periods is not the same answer. A status keeps the
-  // period named next to it, and both survive a follow-up that names neither.
-  let scope = { families: [], associations: [], periods: [], periodsByFamily: [], statusPeriods: [] };
+// The window each family keeps for the rest of the conversation. A named window travels with
+// its family; a question that names no window keeps the window already resolved, so a
+// follow-up that names no period still asks the earlier question. An explicitly unlimited
+// clause drops it instead.
+function windowsByFamily(model, requirements, inherited) {
+  const windows = new Map();
+  for (const family of model.families) {
+    const familyRequirements = requirements.filter(requirement => requirement.family === family);
+    const named = unique(familyRequirements.filter(requirement => requirement.period).map(requirement => requirement.period));
+    if (named.length) windows.set(family, named);
+    else if (familyRequirements.some(requirement => requirement.source === 'unbounded')) windows.set(family, []);
+    else windows.set(family, inherited.get(family) || []);
+  }
+  return windows;
+}
+
+// Walk the conversation in order so an intermediate follow-up ("How many closed ones?")
+// updates the scope the next follow-up ("How many today?") inherits. A question that names a
+// family starts a new subject with its own clauses; one that names only a status replaces the
+// statuses of the resolved clauses; one that names only a period moves every resolved clause
+// to that window. A message that names neither keeps the clauses as they are.
+function resolveClauses(question, prior) {
+  let scope = { families: [], requirements: [], windows: new Map() };
   for (const message of [...prior, question]) {
+    if (typeof message !== 'string') continue;
     const families = requestedFamilies(message);
     const statusWords = mentionedStatuses(message);
     const periods = requestedPeriods(message);
     if (families.length) {
-      scope = { families, associations: statusAssociations(message, families), periods,
-        periodsByFamily: periodAssociations(message, families),
-        statusPeriods: statusPeriodAssociations(message, families) };
-    } else if (statusWords.length || periods.length) {
-      if (statusWords.length) {
-        scope.associations = statusAssociations(message, scope.families);
-        scope.statusPeriods = statusPeriodAssociations(message, scope.families);
-      }
-      if (periods.length) {
-        scope.periods = periods;
-        scope.periodsByFamily = periodAssociations(message, scope.families);
-        // A new window replaces the inherited ones, so a status that named no window of its
-        // own is answered over the periods this question asked for.
-        if (!statusWords.length) {
-          scope.statusPeriods = scope.associations.map(({ family, status }) => ({ family, status, period: null }));
+      const model = questionClauses(message);
+      const requirements = requiredQueries(model, scope.windows);
+      scope = { families: model.families, requirements,
+        windows: windowsByFamily(model, requirements, scope.windows) };
+    } else if (statusWords.length) {
+      const windows = periods.length ? new Map(scope.families.map(family => [family, periods])) : scope.windows;
+      const requirements = [];
+      for (const status of statusWords) {
+        for (const family of scope.families) {
+          if (!STATUS_VALUES[family]?.includes(status)) continue;
+          const named = windows.get(family) || [];
+          for (const period of (named.length ? named : [null])) {
+            requirements.push({ family, status, period, source: period ? 'named' : 'inherit' });
+          }
         }
       }
+      scope = { ...scope, windows, requirements: uniqueRequirements(requirements) };
+    } else if (periods.length) {
+      const windows = new Map(scope.families.map(family => [family, periods]));
+      const requirements = scope.requirements.flatMap(requirement =>
+        periods.map(period => ({ ...requirement, period, source: 'named' })));
+      scope = { ...scope, windows, requirements: uniqueRequirements(requirements) };
     }
   }
   return scope;
+}
+
+const familyOf = entry => entry.name === 'sum_hours' ? 'time_bookings' : entry.args?.family;
+
+// A result answers a required query when it queried that family, that status and that window.
+// A status-filtered query does not stand for the unrestricted clause, a grouped count stands
+// for any single status of its family, and a window-less query does not stand for a named
+// window (nor the other way round). A result that answers no required query supports nothing,
+// whether it is positive or negative.
+function matchesRequirement(entry, { family, status, period }) {
+  if (familyOf(entry) !== family) return false;
+  if (entry.name !== 'sum_hours') {
+    if (status) {
+      const grouped = entry.args?.group_by_status === true && entry.args?.status === undefined
+        && Array.isArray(entry.result?.by_status);
+      if (entry.args?.status !== status && !grouped) return false;
+    } else if (entry.args?.status !== undefined) return false;
+  }
+  return period ? entry.args?.period === period : entry.args?.period === undefined;
 }
 
 // A follow-up that names only a status or a period ("And the closed ones?") carries no data
@@ -453,88 +491,47 @@ function resolveScope(question, prior) {
 function conversationIntent(question, prior) {
   if (dataIntent(question)) return true;
   if (typeof question !== 'string' || NAVIGATION.test(question)) return false;
-  return requestedFamilies(question).length === 0 && resolveScope(question, prior).families.length > 0;
+  return requestedFamilies(question).length === 0 && resolveClauses(question, prior).families.length > 0;
 }
 
+// A claim about site data must rest on a successful result for every clause of the question.
+// The coverage model above decides what "every clause" means: each required (family, status,
+// window) query must have its own successful result. A result over another family, another
+// status or another window supports neither the positive answer nor the absence. When the
+// coverage is incomplete the reply is the cautious one: an unjustified absence is never
+// allowed. "No such data" is returned only when every required query succeeded and returned
+// no rows, and the question asked nothing else.
 export function claimGuard({ reply, lang, intent, question, prior = [], calls, results, lastRound }) {
   if (!intent) return reply;
-  const { families, associations, periods, periodsByFamily, statusPeriods } = resolveScope(question, prior);
+  const { families, requirements } = resolveClauses(question, prior);
   // A data question must name a record family the tools can read, and must not name a subject
   // they cannot read: a successful query on another family establishes neither the absence nor
   // the existence of the requested fact.
   if (!families.length || UNSUPPORTED_SUBJECT.test(question || '')) return UNVERIFIED[lang];
-  // Each family keeps the periods named next to it, so two pairs are not turned into a
-  // Cartesian product. The pairs resolved by resolveScope survive a follow-up that names no
-  // period: "And how many?" after "...deviations today and tasks this week" still means one
-  // window per family. A question that names no period at all inherits the resolved window
-  // for every family: "How many closed ones?" after "...deviations today?" still means today.
-  const periodPairs = periodsByFamily;
-  const periodsFor = family => {
-    const named = periodPairs.filter(pair => pair.family === family).map(pair => pair.period);
-    const windows = [...(named.length ? named : (periodPairs.length ? [] : periods))];
-    // A clause that named no period at all asks a question of its own ("any open deviations at
-    // all"): the window-less query joins the windows requested for its family.
-    if (statusPeriods.some(pair => pair.family === family && pair.unrestricted)) windows.push(null);
-    return windows;
-  };
+  if (!requirements.length) return UNVERIFIED[lang];
   const successful = results.map((result, index) => ({ result, name: calls[index].name, args: calls[index].args }))
     .filter(({ result }) => !isFailure(result));
   if (!successful.length) return UNVERIFIED[lang];
   // A failing tool alongside a usable, pertinent result is not a failed verification: the
   // recovery round after the error keeps the answer, and the user keeps its citations.
-  const usable = lastRound.some(({ name, args, result }) => !isFailure(result) && !isEmptyResult(name, result) &&
-    isPertinent({ name, args, result }, families, associations, periodsFor, statusPeriods));
+  const usable = lastRound.some(entry => !isFailure(entry.result) && !isEmptyResult(entry.name, entry.result)
+    && requirements.some(requirement => matchesRequirement(entry, requirement)));
   if (lastRound.some(({ result }) => isFailure(result)) && !usable) return UNVERIFIED[lang];
-  const pertinent = successful.filter(entry => isPertinent(entry, families, associations, periodsFor, statusPeriods));
+  const pertinent = successful.filter(entry => requirements.some(requirement => matchesRequirement(entry, requirement)));
   if (!pertinent.length) return UNVERIFIED[lang];
   const records = pertinent.filter(entry => entry.name !== 'sum_hours');
-  // An absence is a statement about the whole question: every family it names must have
-  // been queried successfully. One empty family says nothing about the others. A text
-  // filter the question did not ask for narrows the search instead of covering it.
-  const familyOf = entry => entry.name === 'sum_hours' ? 'time_bookings' : entry.args?.family;
+  // A text filter the question did not ask for narrows the search instead of covering it.
   const requestedText = entry => typeof entry.args?.text === 'string' ? entry.args.text.toLowerCase() : null;
   const coversFamily = entry => requestedText(entry) === null
     || String(question || '').toLowerCase().includes(requestedText(entry));
   const absenceRecords = records.filter(coversFamily);
-  // Absence is claimed only when every requested combination of family, status and period
-  // has its own successful result: two separate coverage sets would let open/today and
-  // rejected/this_week stand for open or rejected today or this week. A family keeps the
-  // periods named next to it, so another family's window does not stand for it. A grouped
-  // count covers every status of its family only when it is not itself filtered by a status.
-  const associatedFamilies = new Set(associations.map(association => association.family));
-  const statusOptions = [
-    ...associations,
-    ...families.filter(family => !associatedFamilies.has(family)).map(family => ({ family, status: null })),
-  ];
-  const combinations = statusOptions.flatMap(({ family, status }) => {
-    // A status keeps the periods named next to it: "open today and closed this week" is two
-    // pairs, not the four combinations of the family's statuses and periods. A status named
-    // without a period takes the window resolved for its family, but a clause that named no
-    // period on purpose keeps that window-less question as a combination of its own.
-    const paired = status
-      ? statusPeriods.filter(pair => pair.family === family && pair.status === status
-        && (pair.period || pair.unrestricted)).map(pair => pair.period)
-      : [];
-    const requested = paired.length ? paired : periodsFor(family);
-    const options = requested.length ? requested : [null];
-    return options.flatMap(period => {
-      if (period && !(family === 'time_bookings' || FAMILIES[family]?.dateColumn)) return [];
-      return [{ family, status, period }];
-    });
-  });
-  const covers = (entry, { family, status, period }) => {
-    if (familyOf(entry) !== family) return false;
-    if (status) {
-      const groupedAll = entry.args?.group_by_status === true && entry.args?.status === undefined
-        && Array.isArray(entry.result?.by_status);
-      if (entry.args?.status !== status && !groupedAll) return false;
-    }
-    return period ? entry.args?.period === period : entry.args?.period === undefined;
-  };
-  const missing = combinations.filter(combination => !absenceRecords.some(entry => covers(entry, combination)));
-  // The absence rule speaks for the whole question, so it only applies when no requested
-  // family has a positive result. A successful total on one family ("7 booked hours") is
-  // not an empty result: it supports the answer even though another family counted zero.
+  // Absence is a statement about the whole question: each required (family, status, window)
+  // must have its own successful empty result. One empty clause says nothing about the others.
+  const missing = requirements.filter(requirement =>
+    !absenceRecords.some(entry => matchesRequirement(entry, requirement)));
+  // The absence rule speaks for the whole question, so it only applies when no pertinent
+  // result is positive. A successful total on one family ("7 booked hours") is not an empty
+  // result: it supports the answer even though another family counted zero.
   if (pertinent.every(({ name, result }) => isEmptyResult(name, result))) {
     return missing.length ? UNVERIFIED[lang] : ABSENT[lang];
   }
