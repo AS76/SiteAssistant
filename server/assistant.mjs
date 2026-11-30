@@ -250,9 +250,12 @@ const STATUS_INTENT = {
   rejected: /\b(rifiutat[aei]|rifiutata|rejected)\b/i,
   approved: /\b(approvat[aei]|approvata|approved)\b/i,
   blocked: /\b(bloccat[aei]|bloccata|blocked)\b/i,
+  todo: /\b(da fare|da eseguire|to do|to-do|todo)\b/i,
   to_verify: /\b(da verificare|to verify)\b/i,
   in_progress: /\b(in corso|in progress)\b/i,
   work_completed: /\b(lavori completati|work completed)\b/i,
+  submitted: /\b(inviat[aei]|submitted)\b/i,
+  notification_sent: /\b(notifica inviata|notificat[oaie]|notification sent)\b/i,
 };
 const STATUS_VALUES = {
   deviations: ['open', 'approved', 'in_progress', 'work_completed', 'closed', 'rejected'],

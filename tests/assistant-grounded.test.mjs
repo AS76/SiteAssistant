@@ -473,6 +473,27 @@ test('assistant: every requested status must be queried before claiming absence'
   assert.equal(second.reply, 'no such data in this site');
 });
 
+test('assistant: every supported status value is recognized in the question', async t => {
+  const { db, auth, site, close } = await fixture();
+  t.after(close);
+  // The UI statuses todo and submitted are valid filters: a filtered count is pertinent.
+  const todo = provider([
+    { role: 'assistant', content: '', tool_calls: [toolCall('count_records', { family: 'tasks', status: 'todo' })] },
+    { role: 'assistant', content: 'Nessuna attività da fare.' },
+  ]);
+  const first = await ask(db, site, auth.users.viewer, 'Quante attività da fare ci sono?', 'it',
+    { fetchImpl: todo.fetchImpl, apiKey: 'test-key', now: NOW });
+  assert.equal(first.reply, 'non risulta nei dati di questo cantiere');
+
+  const submitted = provider([
+    { role: 'assistant', content: '', tool_calls: [toolCall('count_records', { family: 'cost_impacts', status: 'submitted' })] },
+    { role: 'assistant', content: 'No submitted cost impacts.' },
+  ]);
+  const second = await ask(db, site, auth.users.viewer, 'How many submitted cost impacts are there?', 'en',
+    { fetchImpl: submitted.fetchImpl, apiKey: 'test-key', now: NOW });
+  assert.equal(second.reply, 'no such data in this site');
+});
+
 test('assistant: a narrowed count cannot prove a site-wide absence', async t => {
   const { db, auth, site, close } = await fixture();
   t.after(close);
