@@ -4,6 +4,7 @@ import { requireModule } from './module-access.mjs';
 import { RepositoryError, requireRole } from './repository.mjs';
 import { effectiveProgressSql } from './site-progress.mjs';
 import { earnedValue } from './earned-value.mjs';
+import { weekStart } from './operational-day.mjs';
 
 const fail = (code, message, status = 400) => { throw new RepositoryError(status, message, code); };
 
@@ -119,10 +120,3 @@ export async function dashboard(db, options = {}) {
 
 const round = value => value == null ? null : Number(Number(value).toFixed(1));
 const moneyTotal = value => value == null ? null : Number(Number(value).toFixed(2));
-
-function weekStart(day) {
-  const date = new Date(`${day}T00:00:00Z`);
-  const offset = (date.getUTCDay() + 6) % 7;
-  date.setUTCDate(date.getUTCDate() - offset);
-  return date.toISOString().slice(0, 10);
-}

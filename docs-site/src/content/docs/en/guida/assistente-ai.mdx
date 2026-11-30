@@ -79,14 +79,15 @@ It does not see other sites and does not read the content of photos and PDFs.
 ## What it does not do
 
 - **It does not write**: it does not create, edit or close records. If you ask for a change, it points to the screen to use.
-- **It does not invent**: if a piece of data is missing, it says it is not in the data.
+- **It does not invent**: when a search finds nothing it answers "no such data in this site"; when it cannot verify, it answers "I could not verify it".
 - **It does not compute totals it did not query**: the numbers in the answers come from queries on the data.
+- **It knows the site date**: it knows the selected site's current date and time zone, so "today" and "this week" mean that date, with the week running Monday to Sunday.
 
 :::caution[If the assistant does not answer]
 - If the **AI** button is missing, check the selected site and its status in the **Assistant** section of **Settings**.
 - If the request times out, the panel shows a message. Try again, perhaps with a narrower question.
 - If you see a message about too many requests, wait before trying again. If the service is unavailable, check your connection and report the problem to whoever administers the installation if it persists.
-- If the answer says the data is missing, check the selected site and the view you opened the panel from.
+- If the answer says "no such data in this site", check the selected site and the view you opened the panel from.
 :::
 
 ## Practical limits

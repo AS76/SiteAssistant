@@ -27,6 +27,47 @@ export function calendarDateFormatter(timeZone) {
   return instant => localParts(instant, formatter).date;
 }
 
+const DAY_MS = 86_400_000;
+
+// The UTC instant at which a local calendar day begins in a time zone. Most days begin
+// at local midnight; when a daylight-saving change removes midnight (the clock jumps
+// from 23:59 to 01:00), the first instant that exists on that day is returned, so the
+// declared day is never shortened and the boundary never oscillates.
+export function calendarDayStart(day, timeZone = 'UTC') {
+  const target = Date.parse(`${day}T00:00:00.000Z`);
+  // The pattern alone accepts impossible days: the round-trip check keeps February 30 from
+  // silently becoming March 2.
+  if (!Number.isFinite(target) || new Date(target).toISOString().slice(0, 10) !== day) return NaN;
+  let formatter;
+  try { formatter = localFormatter(timeZone); } catch { return NaN; }
+  const wallAt = instant => {
+    const parts = localParts(instant, formatter);
+    return Date.parse(`${parts.date}T${parts.time}:00.000Z`);
+  };
+  const offsetAt = instant => wallAt(instant) - instant;
+  // A zone changes offset at most once in a day, so the offsets 24 hours before and
+  // after the target bracket every candidate midnight.
+  const before = offsetAt(target - DAY_MS);
+  const after = offsetAt(target + DAY_MS);
+  if (!Number.isFinite(before) || !Number.isFinite(after)) return NaN;
+  const candidates = [...new Set([target - before, target - after])].sort((left, right) => left - right);
+  for (const instant of candidates) {
+    const wall = wallAt(instant);
+    if (Number.isFinite(wall) && wall >= target) return instant;
+  }
+  // Unreachable for the zones the platform knows: no candidate reaches the declared day,
+  // so the later one is the closest safe boundary.
+  return candidates[candidates.length - 1];
+}
+
+// Weeks start on Monday, the convention the dashboard already uses.
+export function weekStart(day) {
+  const date = new Date(`${day}T00:00:00Z`);
+  const offset = (date.getUTCDay() + 6) % 7;
+  date.setUTCDate(date.getUTCDate() - offset);
+  return date.toISOString().slice(0, 10);
+}
+
 export function calendarDayAge(eventDay, today) {
   return (Date.parse(today) - Date.parse(eventDay)) / 86_400_000;
 }

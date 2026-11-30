@@ -6,7 +6,9 @@ import { applyMigration } from '../server/migrations/index.mjs';
 import { authFixture, requestListener } from './helpers/auth.mjs';
 import { wbsDatabase } from './helpers/wbs.mjs';
 
-const message = [{ role: 'user', content: 'Show tasks for this site.' }];
+// A navigation question: the provider may answer without a tool, so this suite checks the
+// settings and the HTTP contract. Grounded data answers are covered by assistant-grounded.test.mjs.
+const message = [{ role: 'user', content: 'How do I open the tasks screen?' }];
 const reply = message => ({ ok: true, json: async () => ({ choices: [{ message }] }) });
 const toolCall = (name, args) => ({ id: name, type: 'function', function: { name, arguments: JSON.stringify(args) } });
 const settings = ({ assistant_enabled, assistant_timeout_ms }) => [assistant_enabled, assistant_timeout_ms];
