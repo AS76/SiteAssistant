@@ -448,6 +448,31 @@ test('assistant: multi-part status questions accept each requested filter', asyn
   assert.equal(second.reply, 'One open and one closed deviation.');
 });
 
+test('assistant: every requested status must be queried before claiming absence', async t => {
+  const { db, auth, site, close } = await fixture();
+  t.after(close);
+  // Only the open subset was queried: closed cost impacts may still exist.
+  const partial = provider([
+    { role: 'assistant', content: '', tool_calls: [toolCall('count_records', { family: 'cost_impacts', status: 'open' })] },
+    { role: 'assistant', content: 'There are no open or closed cost impacts.' },
+  ]);
+  const first = await ask(db, site, auth.users.viewer, 'Are there open or closed cost impacts?', 'en',
+    { fetchImpl: partial.fetchImpl, apiKey: 'test-key', now: NOW });
+  assert.equal(first.reply, 'I could not verify it');
+
+  // Both requested statuses queried and empty: the absence is supported.
+  const full = provider([
+    { role: 'assistant', content: '', tool_calls: [
+      toolCall('count_records', { family: 'cost_impacts', status: 'open' }),
+      toolCall('count_records', { family: 'cost_impacts', status: 'closed' }),
+    ] },
+    { role: 'assistant', content: 'There are no open or closed cost impacts.' },
+  ]);
+  const second = await ask(db, site, auth.users.viewer, 'Are there open or closed cost impacts?', 'en',
+    { fetchImpl: full.fetchImpl, apiKey: 'test-key', now: NOW });
+  assert.equal(second.reply, 'no such data in this site');
+});
+
 test('assistant: a narrowed count cannot prove a site-wide absence', async t => {
   const { db, auth, site, close } = await fixture();
   t.after(close);

@@ -339,8 +339,22 @@ export function claimGuard({ reply, lang, intent, question, calls, results, last
   const absenceRecords = records.filter(coversFamily);
   const covered = new Set(absenceRecords.map(familyOf).filter(Boolean));
   const missing = families.filter(family => !covered.has(family));
+  // A status question names one pair per family and status: one filtered count answers one
+  // pair, a grouped count answers every status of its family, and an unfiltered count answers
+  // none of them. Absence is claimed only when every requested pair is covered.
+  const statusPairs = families.flatMap(family => statuses
+    .filter(status => STATUS_VALUES[family]?.includes(status)).map(status => `${family}:${status}`));
+  const coveredStatuses = new Set(absenceRecords.flatMap(entry => {
+    const family = familyOf(entry);
+    if (!family || entry.name === 'sum_hours') return [];
+    if (entry.args?.group_by_status === true && Array.isArray(entry.result?.by_status)) {
+      return statuses.filter(status => STATUS_VALUES[family]?.includes(status)).map(status => `${family}:${status}`);
+    }
+    return entry.args?.status === undefined ? [] : [`${family}:${entry.args.status}`];
+  }));
+  const missingStatuses = statusPairs.filter(pair => !coveredStatuses.has(pair));
   if (records.length && records.every(({ name, result }) => isEmptyResult(name, result))) {
-    return missing.length ? UNVERIFIED[lang] : ABSENT[lang];
+    return missing.length || missingStatuses.length ? UNVERIFIED[lang] : ABSENT[lang];
   }
   return reply;
 }
