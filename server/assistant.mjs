@@ -315,9 +315,10 @@ function uniqueRequirements(requirements) {
 // it names (or null, meaning every family the question names), the status it names (or null)
 // and the windows it names, plus whether it is explicitly unlimited. Segmentation keeps a
 // status, a family and a window that sit next to each other together; a status or a window
-// without its own family applies to every family the question names. No clause is dropped
-// because it has no status: a bare family is a clause asking the unrestricted question, and
-// a status without a family is still a clause of the named subject.
+// without its own family applies to every family the question names, while a clause that
+// leaves out the family it continues is resolved on the family of the segment before it. No
+// clause is dropped because it has no status: a bare family is a clause asking the
+// unrestricted question, and a status without a family is still a clause of the named subject.
 function questionClauses(text) {
   if (typeof text !== 'string') {
     return { families: [], clauses: [], windows: new Map(), bareWindows: new Map(),
@@ -332,12 +333,20 @@ function questionClauses(text) {
   // clause of an unrestricted family is not confused with a window the clauses inherit.
   const bareWindows = new Map(families.map(family => [family, []]));
   const windowless = new Set(), unlimited = new Set();
+  let previousFamilies = [];
   for (const segment of text.split(CLAUSE_SEPARATOR)) {
     const segmentFamilies = requestedFamilies(segment);
     const segmentStatuses = mentionedStatuses(segment);
     const segmentPeriods = requestedPeriods(segment);
     const unlimitedClause = UNBOUNDED_CLAUSE.test(segment);
     const targets = segmentFamilies.length ? segmentFamilies : families;
+    // A clause may also leave out the family it continues: in "Are there deviations today or
+    // any at all?" the second clause names neither a family, a status nor a window, and it
+    // asks about the family of the segment before it. A question whose first segment names no
+    // family falls back to every family the question names.
+    const continued = segmentFamilies.length ? segmentFamilies
+      : previousFamilies.length ? previousFamilies : families;
+    if (segmentFamilies.length) previousFamilies = segmentFamilies;
     if (segmentStatuses.length) {
       for (const status of segmentStatuses) {
         for (const family of targets) {
@@ -355,8 +364,10 @@ function questionClauses(text) {
       }
       continue;
     }
-    for (const family of segmentFamilies) {
-      windowless.add(family);
+    for (const family of continued) {
+      // Only a segment that names its family is a bare clause of it: a continuation keeps the
+      // markers it carries ("at all") without inventing a window-less clause of its own.
+      if (segmentFamilies.length) windowless.add(family);
       if (unlimitedClause) unlimited.add(family);
     }
   }

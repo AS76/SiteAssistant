@@ -1663,3 +1663,60 @@ test('assistant: a positive count cannot stand for a clause that was never queri
     'en', { fetchImpl: covered.fetchImpl, apiKey: 'test-key', now: NOW });
   assert.equal(fourth.reply, '7 open deviations and 7 booked hours.');
 });
+
+test('assistant: an unlimited clause that omits the repeated family still blocks the absence', async t => {
+  const { db, auth, site, close } = await fixture();
+  t.after(close);
+  // Two deviations exist and neither was created today (2026-12-02): one open on 12-01, one
+  // closed on 11-02. The second clause names no family, no status and no window, but "or any at
+  // all" still asks about the deviations of the clause before it, so the zero over today alone
+  // cannot deny the two records that exist.
+  for (const [language, question, answer, cautious, positive] of [
+    ['en', 'Are there deviations today or any at all?', 'No deviations today.', 'I could not verify it',
+      'One open and one closed deviation, none today.'],
+    ['it', 'Ci sono deviazioni oggi o in assoluto?', 'Nessuna deviazione oggi.', 'non ho potuto verificarlo',
+      'Una deviazione aperta e una chiusa, nessuna oggi.'],
+  ]) {
+    const partial = provider([
+      { role: 'assistant', content: '',
+        tool_calls: [toolCall('count_records', { family: 'deviations', period: 'today' })] },
+      { role: 'assistant', content: answer },
+    ]);
+    const first = await ask(db, site, auth.users.viewer, question, language,
+      { fetchImpl: partial.fetchImpl, apiKey: 'test-key', now: NOW });
+    assert.equal(first.reply, cautious, question);
+    assert.deepEqual(first.citations, [], question);
+
+    // The unlimited clause has its own query, resolved on the deviations of the first clause:
+    // the wider count finds both records and the reply stands.
+    const full = provider([
+      { role: 'assistant', content: '', tool_calls: [
+        toolCall('count_records', { family: 'deviations', period: 'today' }),
+        toolCall('count_records', { family: 'deviations' }),
+      ] },
+      { role: 'assistant', content: positive },
+    ]);
+    const second = await ask(db, site, auth.users.viewer, question, language,
+      { fetchImpl: full.fetchImpl, apiKey: 'test-key', now: NOW });
+    assert.deepEqual(JSON.parse(full.bodies[1].messages.at(-1).content), { family: 'deviations', total: 2 }, question);
+    assert.equal(second.reply, positive, question);
+  }
+
+  // With no deviation at all both clauses are empty, so the whole-question absence is real.
+  await db.run('DELETE FROM deviations WHERE site_id = ?', site.id);
+  for (const [language, question, absent] of [
+    ['en', 'Are there deviations today or any at all?', 'no such data in this site'],
+    ['it', 'Ci sono deviazioni oggi o in assoluto?', 'non risulta nei dati di questo cantiere'],
+  ]) {
+    const empty = provider([
+      { role: 'assistant', content: '', tool_calls: [
+        toolCall('count_records', { family: 'deviations', period: 'today' }),
+        toolCall('count_records', { family: 'deviations' }),
+      ] },
+      { role: 'assistant', content: 'There are no deviations.' },
+    ]);
+    const result = await ask(db, site, auth.users.viewer, question, language,
+      { fetchImpl: empty.fetchImpl, apiKey: 'test-key', now: NOW });
+    assert.equal(result.reply, absent, question);
+  }
+});
