@@ -320,12 +320,17 @@ function uniqueRequirements(requirements) {
 // a status without a family is still a clause of the named subject.
 function questionClauses(text) {
   if (typeof text !== 'string') {
-    return { families: [], clauses: [], windows: new Map(), windowless: new Set(), unlimited: new Set(), periods: [] };
+    return { families: [], clauses: [], windows: new Map(), bareWindows: new Map(),
+      windowless: new Set(), unlimited: new Set(), periods: [] };
   }
   const families = requestedFamilies(text);
   const periods = requestedPeriods(text);
   const clauses = [];
   const windows = new Map(families.map(family => [family, []]));
+  // A window named together with its own family belongs to that family's clause; a window
+  // named without a family belongs to the clauses already read. The two are kept apart so a
+  // clause of an unrestricted family is not confused with a window the clauses inherit.
+  const bareWindows = new Map(families.map(family => [family, []]));
   const windowless = new Set(), unlimited = new Set();
   for (const segment of text.split(CLAUSE_SEPARATOR)) {
     const segmentFamilies = requestedFamilies(segment);
@@ -345,6 +350,9 @@ function questionClauses(text) {
     }
     if (segmentPeriods.length) {
       for (const family of targets) if (windows.has(family)) windows.get(family).push(...segmentPeriods);
+      if (segmentFamilies.length) {
+        for (const family of targets) if (bareWindows.has(family)) bareWindows.get(family).push(...segmentPeriods);
+      }
       continue;
     }
     for (const family of segmentFamilies) {
@@ -352,7 +360,7 @@ function questionClauses(text) {
       if (unlimitedClause) unlimited.add(family);
     }
   }
-  return { families, clauses, windows, windowless, unlimited, periods };
+  return { families, clauses, windows, bareWindows, windowless, unlimited, periods };
 }
 
 // The queries a question requires: one for every (family, status, window) a clause asks for.
@@ -362,7 +370,7 @@ function questionClauses(text) {
 // the question names none either inherits the window already resolved for its family; only
 // an explicitly unlimited clause forbids that inheritance.
 function requiredQueries(model, inherited = new Map()) {
-  const { families, clauses, windows, windowless, unlimited, periods: questionPeriods } = model;
+  const { families, clauses, windows, bareWindows, windowless, unlimited, periods: questionPeriods } = model;
   const requirements = [];
   const push = (family, status, period, source) => requirements.push({ family, status, period, source });
   const statusFamilies = new Set();
@@ -388,9 +396,19 @@ function requiredQueries(model, inherited = new Map()) {
     push(clause.family, clause.status, null, 'inherit');
   }
   for (const family of families) {
-    if (statusFamilies.has(family)) continue;
     const named = unique(windows.get(family) || []);
+    // An unrestricted clause is a clause of its own: a status filter elsewhere in the same
+    // family does not absorb it. "Open deviations or any deviations at all" asks two
+    // questions, and the absence is declared only once both scopes have been queried.
     if (unlimited.has(family)) push(family, null, null, 'unbounded');
+    if (statusFamilies.has(family)) {
+      // The unrestricted clause of a family that also has a status clause: a bare family
+      // ("deviations") or a family with its own window ("deviations today"). A window named
+      // without a family is not a clause of its own: the status clauses already carry it.
+      if (windowless.has(family)) push(family, null, null, 'unbounded');
+      for (const period of unique(bareWindows.get(family) || [])) push(family, null, period, 'named');
+      continue;
+    }
     if (named.length) {
       for (const period of named) push(family, null, period, 'named');
     }

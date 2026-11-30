@@ -1457,3 +1457,66 @@ test('assistant: a follow-up that names no period keeps the family-period pairs'
     assert.equal(wrong.reply, cautious, followUp);
   }
 });
+
+test('assistant: an unrestricted clause survives a status filter on the same family', async t => {
+  const { db, auth, site, close } = await fixture();
+  t.after(close);
+  // No deviation is open, but one is closed: a zero over the status filter says nothing about
+  // the unrestricted clause the same question asks for. The two clauses are two scopes, and
+  // the absence is declared only once the wider one has been queried as well.
+  await db.run('DELETE FROM deviations WHERE site_id = ?', site.id);
+  await db.run(`INSERT INTO deviations (id, site_id, deviation_no, title, status, creation_date, created_at)
+    VALUES (?, ?, 'DEV-707', 'Synthetic closed deviation', 'closed', '2026-12-01', '2026-11-01T08:00:00.000Z')`,
+  randomUUID(), site.id);
+  for (const [language, question, cautious, positive] of [
+    ['en', 'Are there open deviations or any deviations at all?', 'I could not verify it',
+      'One deviation is closed, none is open.'],
+    ['it', 'Ci sono deviazioni aperte o qualsiasi deviazione in assoluto?',
+      'non ho potuto verificarlo', 'Una deviazione chiusa, nessuna aperta.'],
+  ]) {
+    // Only the status-filtered clause was queried: the closed deviation stays invisible, so
+    // "no such data" would deny a record that exists.
+    const partial = provider([
+      { role: 'assistant', content: '',
+        tool_calls: [toolCall('count_records', { family: 'deviations', status: 'open' })] },
+      { role: 'assistant', content: 'No, there are no open deviations.' },
+    ]);
+    const first = await ask(db, site, auth.users.viewer, question, language,
+      { fetchImpl: partial.fetchImpl, apiKey: 'test-key', now: NOW });
+    assert.equal(first.reply, cautious, question);
+    assert.deepEqual(first.citations, [], question);
+
+    // Both scopes have their own result: the unrestricted count is positive and the reply
+    // stands. The filtered clause must not have absorbed the unlimited one.
+    const full = provider([
+      { role: 'assistant', content: '', tool_calls: [
+        toolCall('count_records', { family: 'deviations', status: 'open' }),
+        toolCall('count_records', { family: 'deviations' }),
+      ] },
+      { role: 'assistant', content: positive },
+    ]);
+    const second = await ask(db, site, auth.users.viewer, question, language,
+      { fetchImpl: full.fetchImpl, apiKey: 'test-key', now: NOW });
+    assert.deepEqual(JSON.parse(full.bodies[1].messages.at(-1).content), { family: 'deviations', total: 1 }, question);
+    assert.equal(second.reply, positive, question);
+  }
+
+  // With no deviation at all, both clauses are empty and the absence is established.
+  await db.run('DELETE FROM deviations WHERE site_id = ?', site.id);
+  for (const [language, question, absent] of [
+    ['en', 'Are there open deviations or any deviations at all?', 'no such data in this site'],
+    ['it', 'Ci sono deviazioni aperte o qualsiasi deviazione in assoluto?',
+      'non risulta nei dati di questo cantiere'],
+  ]) {
+    const empty = provider([
+      { role: 'assistant', content: '', tool_calls: [
+        toolCall('count_records', { family: 'deviations', status: 'open' }),
+        toolCall('count_records', { family: 'deviations' }),
+      ] },
+      { role: 'assistant', content: 'No, there are no deviations.' },
+    ]);
+    const result = await ask(db, site, auth.users.viewer, question, language,
+      { fetchImpl: empty.fetchImpl, apiKey: 'test-key', now: NOW });
+    assert.equal(result.reply, absent, question);
+  }
+});
