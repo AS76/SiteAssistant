@@ -1520,3 +1520,68 @@ test('assistant: an unrestricted clause survives a status filter on the same fam
     assert.equal(result.reply, absent, question);
   }
 });
+
+test('assistant: a positive count cannot stand for a clause that was never queried', async t => {
+  const { db, auth, site, close } = await fixture();
+  t.after(close);
+  // Seven open deviations exist (one fixture row plus six) and no task at all. One successful
+  // count of the open deviations leaves the closed tasks unqueried, so a reply that also states
+  // "0 closed tasks" asserts a fact no tool result supports.
+  const createdAt = '2026-12-01T08:00:00.000Z';
+  for (let index = 0; index < 6; index++) {
+    await db.run(`INSERT INTO deviations (id, site_id, deviation_no, title, status, creation_date, created_at)
+      VALUES (?, ?, ?, 'Synthetic weekly deviation', 'open', '2026-12-01', ?)`,
+    randomUUID(), site.id, `DEV-72${index}`, createdAt);
+  }
+  for (const [language, question, answer, cautious] of [
+    ['en', 'How many open deviations and closed tasks are there?',
+      'There are 7 open deviations and 0 closed tasks.', 'I could not verify it'],
+    ['it', 'Quante deviazioni aperte e attività chiuse ci sono?',
+      'Ci sono 7 deviazioni aperte e 0 attività chiuse.', 'non ho potuto verificarlo'],
+  ]) {
+    const partial = provider([
+      { role: 'assistant', content: '',
+        tool_calls: [toolCall('count_records', { family: 'deviations', status: 'open' })] },
+      { role: 'assistant', content: answer },
+    ]);
+    const first = await ask(db, site, auth.users.viewer, question, language,
+      { fetchImpl: partial.fetchImpl, apiKey: 'test-key', now: NOW });
+    assert.deepEqual(JSON.parse(partial.bodies[1].messages.at(-1).content),
+      { family: 'deviations', total: 7 }, question);
+    assert.equal(first.reply, cautious, question);
+    assert.deepEqual(first.citations, [], question);
+
+    // Both clauses queried: the positive count is kept.
+    const full = provider([
+      { role: 'assistant', content: '', tool_calls: [
+        toolCall('count_records', { family: 'deviations', status: 'open' }),
+        toolCall('count_records', { family: 'tasks', status: 'closed' }),
+      ] },
+      { role: 'assistant', content: answer },
+    ]);
+    const second = await ask(db, site, auth.users.viewer, question, language,
+      { fetchImpl: full.fetchImpl, apiKey: 'test-key', now: NOW });
+    assert.equal(second.reply, answer, question);
+  }
+
+  // A summed window is the coverage of the bookings of that window, and of that window only:
+  // the sum alone cannot stand for the deviation clause.
+  const hoursOnly = provider([
+    { role: 'assistant', content: '', tool_calls: [toolCall('sum_hours', {})] },
+    { role: 'assistant', content: 'There are 7 hours booked and 7 open deviations.' },
+  ]);
+  const third = await ask(db, site, auth.users.viewer, 'How many open deviations and how many booked hours are there?',
+    'en', { fetchImpl: hoursOnly.fetchImpl, apiKey: 'test-key', now: NOW });
+  assert.equal(third.reply, 'I could not verify it');
+
+  const covered = provider([
+    { role: 'assistant', content: '', tool_calls: [
+      toolCall('sum_hours', {}),
+      toolCall('count_records', { family: 'deviations', status: 'open' }),
+    ] },
+    { role: 'assistant', content: '7 open deviations and 7 booked hours.' },
+  ]);
+  const fourth = await ask(db, site, auth.users.viewer, 'How many open deviations and how many booked hours are there?',
+    'en', { fetchImpl: covered.fetchImpl, apiKey: 'test-key', now: NOW });
+  assert.equal(fourth.reply, '7 open deviations and 7 booked hours.');
+});

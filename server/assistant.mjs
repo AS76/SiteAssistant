@@ -517,8 +517,9 @@ function conversationIntent(question, prior) {
 // window) query must have its own successful result. A result over another family, another
 // status or another window supports neither the positive answer nor the absence. When the
 // coverage is incomplete the reply is the cautious one: an unjustified absence is never
-// allowed. "No such data" is returned only when every required query succeeded and returned
-// no rows, and the question asked nothing else.
+// allowed, and neither is a positive count that leaves another clause unqueried. "No such
+// data" is returned only when every required query succeeded and returned no rows, and the
+// question asked nothing else.
 export function claimGuard({ reply, lang, intent, question, prior = [], calls, results, lastRound }) {
   if (!intent) return reply;
   const { families, requirements } = resolveClauses(question, prior);
@@ -537,6 +538,13 @@ export function claimGuard({ reply, lang, intent, question, prior = [], calls, r
   if (lastRound.some(({ result }) => isFailure(result)) && !usable) return UNVERIFIED[lang];
   const pertinent = successful.filter(entry => requirements.some(requirement => matchesRequirement(entry, requirement)));
   if (!pertinent.length) return UNVERIFIED[lang];
+  // Coverage is demanded whichever way the answer goes. One positive count cannot carry the
+  // other clauses of the question: "7 open deviations and 0 closed tasks" asserts a task count
+  // that nothing queried. Every required (family, status, window) needs its own successful
+  // result, and a sum over a window is the coverage of the bookings of that window.
+  const uncovered = requirements.filter(requirement =>
+    !successful.some(entry => matchesRequirement(entry, requirement)));
+  if (uncovered.length) return UNVERIFIED[lang];
   const records = pertinent.filter(entry => entry.name !== 'sum_hours');
   // A text filter the question did not ask for narrows the search instead of covering it.
   const requestedText = entry => typeof entry.args?.text === 'string' ? entry.args.text.toLowerCase() : null;
