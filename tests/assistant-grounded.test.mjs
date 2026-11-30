@@ -1182,3 +1182,96 @@ test('assistant: a successful filtered count is kept, not replaced', async t => 
     assert.equal(result.reply, answer, question);
   }
 });
+
+test('assistant: a crossed status-period result cannot support an answer', async t => {
+  const { db, auth, site, close } = await fixture();
+  t.after(close);
+  // One pair per status was asked for: open today and closed this week. The calls are crossed
+  // instead, and the crossed one is positive: the open deviation was recorded yesterday, so it
+  // falls in this week but not today. A positive count over a window the question did not pair
+  // with that status cannot keep "seven open today" standing.
+  for (const [language, question, answer, expected] of [
+    ['en', 'How many open deviations today and closed deviations this week?',
+      'There are seven open deviations today.', 'I could not verify it'],
+    ['it', 'Quante deviazioni aperte oggi e deviazioni chiuse questa settimana?',
+      'Ci sono sette deviazioni aperte oggi.', 'non ho potuto verificarlo'],
+  ]) {
+    const { bodies, fetchImpl } = provider([
+      { role: 'assistant', content: '', tool_calls: [
+        toolCall('count_records', { family: 'deviations', status: 'open', period: 'this_week' }),
+        toolCall('count_records', { family: 'deviations', status: 'closed', period: 'today' }),
+      ] },
+      { role: 'assistant', content: answer },
+    ]);
+    const result = await ask(db, site, auth.users.viewer, question, language,
+      { fetchImpl, apiKey: 'test-key', now: NOW });
+    assert.deepEqual(JSON.parse(bodies[1].messages.at(-2).content),
+      { family: 'deviations', total: 1, period: { from: '2026-11-30', to: '2026-12-06' } }, question);
+    assert.equal(result.reply, expected, question);
+  }
+
+  // The pairs the question actually named answer it, and both are empty in this site.
+  const matched = provider([
+    { role: 'assistant', content: '', tool_calls: [
+      toolCall('count_records', { family: 'deviations', status: 'open', period: 'today' }),
+      toolCall('count_records', { family: 'deviations', status: 'closed', period: 'this_week' }),
+    ] },
+    { role: 'assistant', content: 'None open today and none closed this week.' },
+  ]);
+  const result = await ask(db, site, auth.users.viewer, 'How many open deviations today and closed deviations this week?',
+    'en', { fetchImpl: matched.fetchImpl, apiKey: 'test-key', now: NOW });
+  assert.equal(result.reply, 'no such data in this site');
+});
+
+test('assistant: a clause without a period blocks a whole-question absence', async t => {
+  const { db, auth, site, close } = await fixture();
+  t.after(close);
+  // The question asks twice: open deviations today, and open deviations without a window. The
+  // zero over today says nothing about the open deviation recorded yesterday, so the absence
+  // stated over the whole question is not established by that one count.
+  for (const [language, question, answer, expected] of [
+    ['en', 'Are there open deviations today or any open deviations at all?',
+      'No, there are no open deviations today.', 'I could not verify it'],
+    ['it', 'Ci sono deviazioni aperte oggi o qualche deviazione aperta in assoluto?',
+      'No, non ci sono deviazioni aperte oggi.', 'non ho potuto verificarlo'],
+  ]) {
+    const { fetchImpl } = provider([
+      { role: 'assistant', content: '',
+        tool_calls: [toolCall('count_records', { family: 'deviations', status: 'open', period: 'today' })] },
+      { role: 'assistant', content: answer },
+    ]);
+    const result = await ask(db, site, auth.users.viewer, question, language,
+      { fetchImpl, apiKey: 'test-key', now: NOW });
+    assert.equal(result.reply, expected, question);
+  }
+
+  // The window-less query answers the second clause: a positive count keeps the reply, and two
+  // zero counts support the absence the question asks about.
+  const positive = provider([
+    { role: 'assistant', content: '', tool_calls: [
+      toolCall('count_records', { family: 'deviations', status: 'open', period: 'today' }),
+      toolCall('count_records', { family: 'deviations', status: 'open' }),
+    ] },
+    { role: 'assistant', content: 'One open deviation, none today.' },
+  ]);
+  const first = await ask(db, site, auth.users.viewer, 'Are there open deviations today or any open deviations at all?',
+    'en', { fetchImpl: positive.fetchImpl, apiKey: 'test-key', now: NOW });
+  assert.equal(first.reply, 'One open deviation, none today.');
+
+  for (const [language, question, expected] of [
+    ['en', 'Are there rejected deviations today or any rejected deviations at all?', 'no such data in this site'],
+    ['it', 'Ci sono deviazioni rifiutate oggi o qualche deviazione rifiutata in assoluto?',
+      'non risulta nei dati di questo cantiere'],
+  ]) {
+    const { fetchImpl } = provider([
+      { role: 'assistant', content: '', tool_calls: [
+        toolCall('count_records', { family: 'deviations', status: 'rejected', period: 'today' }),
+        toolCall('count_records', { family: 'deviations', status: 'rejected' }),
+      ] },
+      { role: 'assistant', content: 'None rejected today or otherwise.' },
+    ]);
+    const result = await ask(db, site, auth.users.viewer, question, language,
+      { fetchImpl, apiKey: 'test-key', now: NOW });
+    assert.equal(result.reply, expected, question);
+  }
+});
