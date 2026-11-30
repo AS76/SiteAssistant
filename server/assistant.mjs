@@ -4,12 +4,22 @@ import { requireModule } from './module-access.mjs';
 // role, and the model can only read: writes stay in the forms the user confirms.
 import { getSite, RepositoryError, requireRole } from './repository.mjs';
 import { assistantPrices, assertAssistantBudget, beginAssistantUsage, finishAssistantUsage } from './assistant-usage.mjs';
+import { calendarDateFormatter, weekStart } from './operational-day.mjs';
 
 const fail = (code, message, status = 400) => { throw new RepositoryError(status, message, code); };
 const DEFAULT_BASE = process.env.ASSISTANT_BASE_URL || 'https://api.deepseek.com';
 const DEFAULT_MODEL = process.env.ASSISTANT_MODEL || 'deepseek-flash';
 const MAX_TOOL_ROUNDS = 4;
 const MAX_ROWS = 20;
+
+// One credential, two names. ASSISTANT_API_KEY is the current variable; DEEPSEEK_API_KEY is
+// read only as a fallback, for installations configured before the rename. An explicitly
+// configured key always wins, and a missing key never falls back to another provider.
+export function assistantApiKey(env = process.env) {
+  const preferred = typeof env.ASSISTANT_API_KEY === 'string' ? env.ASSISTANT_API_KEY.trim() : '';
+  if (preferred) return preferred;
+  return typeof env.DEEPSEEK_API_KEY === 'string' ? env.DEEPSEEK_API_KEY.trim() : '';
+}
 
 // Optional provider-routing policy for OpenAI-compatible gateways. OpenRouter uses
 // this to enforce ZDR and a provider allowlist per request; direct providers ignore it.
@@ -41,7 +51,7 @@ const DEFAULT_PROVIDER = providerPolicy();
 const FAMILIES = {
   deviations: { table: 'deviations', label: 'deviation_no',
     columns: 'id, deviation_no, title, status, priority, assigned_to, creation_date, closed_date',
-    search: ['deviation_no', 'title', 'problem_description'], order: 'creation_date DESC' },
+    search: ['deviation_no', 'title', 'problem_description'], order: 'creation_date DESC', dateColumn: 'creation_date' },
   site_progress_items: { table: 'site_progress_items', label: 'description',
     columns: 'id, description, section, plc_area, progress_pct, planned_progress_pct, progress_type_id',
     search: ['description', 'section', 'plc_area'], order: 'source_row' },
@@ -50,13 +60,28 @@ const FAMILIES = {
   time_bookings: { table: 'time_bookings', label: 'hours',
     columns: 'id, work_day_id, site_progress_item_id, hours, created_at', search: [], order: 'created_at DESC' },
   tasks: { table: 'tasks', label: 'title',
-    columns: 'id, title, status, priority, executor, verifier, due_date', search: ['title', 'area'], order: 'created_at DESC' },
+    columns: 'id, title, status, priority, executor, verifier, due_date', search: ['title', 'area'], order: 'created_at DESC',
+    dateColumn: 'due_date' },
   diary: { table: 'diary', label: 'operational_date',
-    columns: 'id, operational_date, shift, plan, actual, impediments, next_step', search: ['actual', 'plan'], order: 'operational_date DESC' },
+    columns: 'id, operational_date, shift, plan, actual, impediments, next_step', search: ['actual', 'plan'], order: 'operational_date DESC',
+    dateColumn: 'operational_date' },
   wbs: { table: 'project_structure', label: 'wbs_code',
     columns: 'id, wbs_code, description, level, progress_pct, planned_start, planned_finish',
     search: ['wbs_code', 'description'], order: 'sort_order' },
 };
+
+// Relative periods are resolved on the server from the site's current calendar date, so the
+// model never has to do date arithmetic and the tool arguments stay verifiable.
+const PERIODS = ['today', 'this_week'];
+function periodRange(period, today) {
+  if (period === 'today') return { from: today, to: today };
+  const monday = weekStart(today), sunday = new Date(`${monday}T00:00:00Z`);
+  sunday.setUTCDate(sunday.getUTCDate() + 6);
+  return { from: monday, to: sunday.toISOString().slice(0, 10) };
+}
+
+const PERIOD_PARAM = { type: 'string', enum: PERIODS,
+  description: 'Intervallo sulla data corrente: today = oggi, this_week = lunedì-domenica. Il server calcola le date.' };
 
 const TOOLS = [
   {
@@ -68,6 +93,7 @@ const TOOLS = [
         family: { type: 'string', enum: Object.keys(FAMILIES) },
         text: { type: 'string', description: 'Testo da cercare (codice, titolo, descrizione).' },
         status: { type: 'string', description: 'Filtro esatto sullo stato, quando la famiglia ne ha uno.' },
+        period: PERIOD_PARAM,
         limit: { type: 'integer', minimum: 1, maximum: 20 },
       }, required: ['family'] },
     },
@@ -80,6 +106,7 @@ const TOOLS = [
       parameters: { type: 'object', properties: {
         family: { type: 'string', enum: Object.keys(FAMILIES) },
         group_by_status: { type: 'boolean' },
+        period: PERIOD_PARAM,
       }, required: ['family'] },
     },
   },
@@ -88,29 +115,81 @@ const TOOLS = [
     function: {
       name: 'sum_hours',
       description: 'Somma le ore prenotate, totali o per elemento di avanzamento.',
-      parameters: { type: 'object', properties: { by_item: { type: 'boolean' } }, required: [] },
+      parameters: { type: 'object', properties: { by_item: { type: 'boolean' }, period: PERIOD_PARAM }, required: [] },
     },
   },
 ];
 
+const ABSENT = { it: 'non risulta nei dati di questo cantiere', en: 'no such data in this site' };
+const UNVERIFIED = { it: 'non ho potuto verificarlo', en: 'I could not verify it' };
+
 const SYSTEM = {
-  it: `Sei l'assistente dentro SiteAssistant, un gestionale di cantiere. Rispondi in italiano, breve e concreto.
+  it: ({ today, timeZone }) => `Sei l'assistente dentro SiteAssistant, un gestionale di cantiere. Rispondi in italiano, breve e concreto.
+Oggi è il ${today}. Fuso orario del cantiere: ${timeZone}.
 Regole non negoziabili:
-- Usa solo i dati che ottieni dai tool. Se un dato non c'è, dillo: "non risulta nei dati".
+- Usa solo i dati che ottieni dai tool. Non inventare numeri, stati, date o nomi. Non dedurre un totale che non hai calcolato.
+- Ogni affermazione su esistenza, assenza, conteggio o stato di dati di cantiere deve poggiare su un risultato di uno strumento per questo cantiere e per i filtri richiesti.
+- Se una ricerca pertinente non restituisce righe, rispondi esattamente: "${ABSENT.it}".
+- Se uno strumento fallisce o non puoi verificare, rispondi esattamente: "${UNVERIFIED.it}".
+- Per "oggi" e "questa settimana" passa period "today" o "this_week": il server calcola le date, la settimana va dal lunedì alla domenica. Non calcolare date a mano.
 - Cita sempre i record che usi con il loro codice tra parentesi quadre, per esempio [DEV-014] o [WBS 2.1].
-- Non inventare numeri, stati, date o nomi. Non dedurre un totale che non hai calcolato.
 - Non puoi scrivere: se l'utente chiede di modificare qualcosa, spiega quale schermata aprire.
 - Massimo 120 parole, salvo richiesta esplicita di dettaglio.
 - Se la domanda è in inglese, rispondi in inglese con gli stessi codici.`,
-  en: `You are the assistant inside SiteAssistant, a construction site management tool. Answer in English, briefly and concretely.
+  en: ({ today, timeZone }) => `You are the assistant inside SiteAssistant, a construction site management tool. Answer in English, briefly and concretely.
+Today is ${today}. Site time zone: ${timeZone}.
 Non-negotiable rules:
-- Use only the data returned by the tools. If something is missing, say "not in the data".
+- Use only the data returned by the tools. Never invent numbers, statuses, dates or names. Do not derive a total you did not compute.
+- Any statement about existence, absence, count or status of site data must rest on a tool result for this site and for the requested filters.
+- If a relevant search returns no rows, answer exactly: "${ABSENT.en}".
+- If a tool fails or you cannot verify, answer exactly: "${UNVERIFIED.en}".
+- For "today" and "this week" pass period "today" or "this_week": the server computes the dates, Monday to Sunday. Do not compute dates yourself.
 - Always cite the records you use with their code in square brackets, for example [DEV-014] or [WBS 2.1].
-- Never invent numbers, statuses, dates or names. Do not derive a total you did not compute.
 - You cannot write: if the user asks to change something, explain which screen to open.
 - At most 120 words unless the user explicitly asks for detail.
 - If the question is in Italian, answer in Italian with the same codes.`,
 };
+
+// Questions that ask for site facts need a tool result; "how do I use this screen" does not.
+const NAVIGATION = /\b(how (do|can|does|should|to)\b|where (do|can|is|are)\b|come (si|posso|faccio|devo)\b|dove (si|posso|trovo)\b|aiuto|help me|explain how|spiega come)\b/i;
+const DATA_INTENT = [
+  /\b(quant[oa]|quanti|quante|numero|conteggio|totale|somma)\b/i,
+  /\b(ci sono|esist[eo]|esistono|risulta|risultano|sono presenti)\b/i,
+  /\b(elenco|elenca|lista|mostra|trova|cerca|dimmi|riassumi)\b/i,
+  /\b(in ritardo|in scadenza|scade|scadenza|ritardo)\b/i,
+  /\b(oggi|ieri|questa settimana|settimana scorsa|mese scorso)\b/i,
+  /\b(how many|count|number of|total|sum|summar\w*)\b/i,
+  /\b(are there|is there|does .* exist|do .* exist|exist)\b/i,
+  /\b(list|show|find|search|tell me|due|overdue|late)\b/i,
+  /\b(today|yesterday|this week|last week|this month)\b/i,
+  /\b(deviazion\w*|deviation\w*|attivit\w*|activit\w*|task\w*|ispezion\w*|inspection\w*|finding\w*|ore|hours|prenotazion\w*|booking\w*|diario|diary|impatt\w*|impact\w*|claim\w*|avanzamento|progress|wbs|struttura)\b/i,
+];
+
+export function dataIntent(text) {
+  if (typeof text !== 'string') return false;
+  if (NAVIGATION.test(text)) return false;
+  return DATA_INTENT.some(pattern => pattern.test(text));
+}
+
+const isFailure = result => typeof result?.error === 'string';
+const isEmptyResult = (name, result) => name === 'find_records' ? result?.count === 0
+  : name === 'count_records' ? result?.total === 0 : false;
+
+// A claim about site data must rest on a successful, relevant tool result. When it does not,
+// the reply is replaced: no result at all or a last round with nothing usable means "not
+// verified"; successful searches that all come back empty mean "no such data in this site".
+export function claimGuard({ reply, lang, intent, calls, results, lastRound }) {
+  if (!intent) return reply;
+  const successful = results.map((result, index) => ({ result, name: calls[index].name }))
+    .filter(({ result }) => !isFailure(result));
+  if (!successful.length) return UNVERIFIED[lang];
+  // A failing tool alongside a usable result is not a failed verification: the recovery
+  // round after the error keeps the answer, and the user keeps its citations.
+  const usable = lastRound.some(({ name, result }) => !isFailure(result) && !isEmptyResult(name, result));
+  if (lastRound.some(({ result }) => isFailure(result)) && !usable) return UNVERIFIED[lang];
+  if (successful.every(({ name, result }) => isEmptyResult(name, result))) return ABSENT[lang];
+  return reply;
+}
 
 // One rate limiter per process: the demo runs a single instance.
 const attempts = new Map();
@@ -126,16 +205,27 @@ export function allowRequest(userId, now = Date.now()) {
 
 const escapeLike = value => String(value).replace(/[%_\\]/g, match => `\\${match}`);
 
-async function runTool(db, { siteId, user }, name, args) {
+async function runTool(db, { siteId, user, today }, name, args) {
   if (!TOOLS.some(tool => tool.function.name === name)) fail('UNKNOWN_TOOL', 'Strumento non disponibile.');
   const family = Object.hasOwn(FAMILIES, args?.family) ? FAMILIES[args.family] : undefined;
   if (name !== 'sum_hours' && !family) fail('UNKNOWN_FAMILY', 'Famiglia non supportata.');
+  // The period is resolved here, not by the model, so "today" and "this week" are the site's
+  // calendar dates and the resulting tool arguments can be checked.
+  const resolved = { ...args };
+  let range;
+  if (args?.period !== undefined) {
+    if (!PERIODS.includes(args.period)) fail('TOOL_INVALID_PERIOD', 'Intervallo non supportato.');
+    range = periodRange(args.period, today);
+    resolved.from = range.from;
+    resolved.to = range.to;
+  }
   await requireRole(db, siteId, user);
   const module = name === 'sum_hours' ? 'bookings'
     : ({ site_progress_items: 'progress', cost_impacts: 'impacts', time_bookings: 'bookings' })[args.family] || args.family;
   await requireModule(db, siteId, user, module);
   if (name === 'find_records') {
     if (args.family === 'time_bookings') await requireModule(db, siteId, user, 'workforce_names');
+    if (range && !family.dateColumn) fail('TOOL_UNSUPPORTED_PERIOD', 'Intervallo non disponibile per questa famiglia.');
     const limit = Number.isInteger(args.limit) ? Math.min(Math.max(args.limit, 1), MAX_ROWS) : 10;
     const clauses = ['site_id = ?'], values = [siteId];
     if (args.status && typeof args.status === 'string' && family.columns.includes('status')) { clauses.push('status = ?'); values.push(args.status); }
@@ -144,26 +234,37 @@ async function runTool(db, { siteId, user }, name, args) {
       clauses.push(`(${family.search.map(column => `LOWER(${column}) LIKE LOWER(?)`).join(' OR ')})`);
       for (const _ of family.search) values.push(`%${escapeLike(args.text)}%`);
     }
+    if (range) { clauses.push(`${family.dateColumn} BETWEEN ? AND ?`); values.push(range.from, range.to); }
     const rows = await db.all(`SELECT ${family.columns} FROM ${family.table} WHERE ${clauses.join(' AND ')}
       ORDER BY ${family.order} LIMIT ${limit}`, ...values);
-    return { family: args.family, count: rows.length, rows };
+    return { args: resolved, result: { family: args.family, count: rows.length, ...(range ? { period: range } : {}), rows } };
   }
   if (name === 'count_records') {
+    if (range && !family.dateColumn) fail('TOOL_UNSUPPORTED_PERIOD', 'Intervallo non disponibile per questa famiglia.');
+    const clauses = ['site_id = ?'], values = [siteId];
+    if (range) { clauses.push(`${family.dateColumn} BETWEEN ? AND ?`); values.push(range.from, range.to); }
     if (args.group_by_status && family.columns.includes('status')) {
-      const rows = await db.all(`SELECT status, COUNT(*) AS count FROM ${family.table} WHERE site_id = ? GROUP BY status ORDER BY count DESC`, siteId);
-      return { family: args.family, total: rows.reduce((sum, row) => sum + Number(row.count), 0),
-        by_status: rows.map(row => ({ status: row.status, count: Number(row.count) })) };
+      const rows = await db.all(`SELECT status, COUNT(*) AS count FROM ${family.table} WHERE ${clauses.join(' AND ')}
+        GROUP BY status ORDER BY count DESC`, ...values);
+      return { args: resolved, result: { family: args.family, total: rows.reduce((sum, row) => sum + Number(row.count), 0),
+        ...(range ? { period: range } : {}), by_status: rows.map(row => ({ status: row.status, count: Number(row.count) })) } };
     }
-    const row = await db.get(`SELECT COUNT(*) AS count FROM ${family.table} WHERE site_id = ?`, siteId);
-    return { family: args.family, total: Number(row.count) };
+    const row = await db.get(`SELECT COUNT(*) AS count FROM ${family.table} WHERE ${clauses.join(' AND ')}`, ...values);
+    return { args: resolved, result: { family: args.family, total: Number(row.count), ...(range ? { period: range } : {}) } };
   }
+  // Booked hours are dated on the work day, not on the booking row.
+  const hoursFrom = range ? `FROM time_bookings b JOIN work_days w ON w.id = b.work_day_id AND w.site_id = b.site_id`
+    : 'FROM time_bookings b';
+  const hoursWhere = range ? 'b.site_id = ? AND w.operational_date BETWEEN ? AND ?' : 'b.site_id = ?';
+  const hoursValues = range ? [siteId, range.from, range.to] : [siteId];
   if (args?.by_item) {
-    const rows = await db.all(`SELECT site_progress_item_id, SUM(hours) AS hours FROM time_bookings
-      WHERE site_id = ? GROUP BY site_progress_item_id ORDER BY hours DESC LIMIT ${MAX_ROWS}`, siteId);
-    return { by_item: rows.map(row => ({ item_id: row.site_progress_item_id, hours: Number(row.hours) })) };
+    const rows = await db.all(`SELECT b.site_progress_item_id, SUM(b.hours) AS hours ${hoursFrom}
+      WHERE ${hoursWhere} GROUP BY b.site_progress_item_id ORDER BY hours DESC LIMIT ${MAX_ROWS}`, ...hoursValues);
+    return { args: resolved, result: { ...(range ? { period: range } : {}),
+      by_item: rows.map(row => ({ item_id: row.site_progress_item_id, hours: Number(row.hours) })) } };
   }
-  const row = await db.get('SELECT COALESCE(SUM(hours), 0) AS hours FROM time_bookings WHERE site_id = ?', siteId);
-  return { total_hours: Number(row.hours) };
+  const row = await db.get(`SELECT COALESCE(SUM(b.hours), 0) AS hours ${hoursFrom} WHERE ${hoursWhere}`, ...hoursValues);
+  return { args: resolved, result: { ...(range ? { period: range } : {}), total_hours: Number(row.hours) } };
 }
 
 function citationsFrom(calls, results) {
@@ -182,8 +283,8 @@ function citationsFrom(calls, results) {
   return citations.slice(0, 12);
 }
 
-export async function chat(db, { siteId, user, messages, view, language = 'it' }, { fetchImpl = fetch, apiKey = process.env.DEEPSEEK_API_KEY,
-  baseUrl = DEFAULT_BASE, model = DEFAULT_MODEL, provider = DEFAULT_PROVIDER } = {}) {
+export async function chat(db, { siteId, user, messages, view, language = 'it' },
+  { fetchImpl = fetch, apiKey = assistantApiKey(), baseUrl = DEFAULT_BASE, model = DEFAULT_MODEL, provider = DEFAULT_PROVIDER, now = new Date() } = {}) {
   if (!user?.id) fail('UNAUTHENTICATED', 'Authentication required.', 401);
   await requireRole(db, siteId, user);
   const site = await getSite(db, siteId);
@@ -199,9 +300,13 @@ export async function chat(db, { siteId, user, messages, view, language = 'it' }
   const prices = assistantPrices();
 
   const lang = language === 'en' ? 'en' : 'it';
+  // Same time convention as the rest of the server: the site's IANA zone from the site row.
+  const timeZone = site.time_zone || 'Europe/Rome';
+  const today = calendarDateFormatter(timeZone)(now);
+  const intent = dataIntent(history.filter(message => message.role === 'user').at(-1)?.content);
   const context = lang === 'en' ? `Current view: ${view || 'overview'}. Interface language: English.`
     : `Vista corrente: ${view || 'panoramica'}. Lingua dell'interfaccia: italiano.`;
-  const conversation = [{ role: 'system', content: `${SYSTEM[lang]}\n${context}` }, ...history];
+  const conversation = [{ role: 'system', content: `${SYSTEM[lang]({ today, timeZone })}\n${context}` }, ...history];
   const controller = new AbortController();
   let timer;
   const deadline = new Promise((_, reject) => {
@@ -212,19 +317,19 @@ export async function chat(db, { siteId, user, messages, view, language = 'it' }
     }, site.assistant_timeout_ms);
   });
   try {
-    return await Promise.race([deadline, completeChat(db, { siteId, user, lang, conversation },
+    return await Promise.race([deadline, completeChat(db, { siteId, user, lang, today, intent, conversation },
       { fetchImpl, apiKey, baseUrl, model, provider, prices, signal: controller.signal, deadline })]);
   } finally {
     clearTimeout(timer);
   }
 }
 
-async function providerCompletion(conversation, { fetchImpl, apiKey, baseUrl, model, provider, signal }) {
+async function providerCompletion(conversation, { fetchImpl, apiKey, baseUrl, model, provider, signal, toolChoice = 'auto' }) {
   signal.throwIfAborted();
   try {
     const response = await fetchImpl(`${baseUrl}/chat/completions`, {
       method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
-      body: JSON.stringify({ model, messages: conversation, tools: TOOLS, tool_choice: 'auto', temperature: 0.2, max_tokens: 700,
+      body: JSON.stringify({ model, messages: conversation, tools: TOOLS, tool_choice: toolChoice, temperature: 0.2, max_tokens: 700,
         ...(provider ? { provider } : {}) }),
       signal,
     });
@@ -258,27 +363,35 @@ async function meteredCompletion(db, { siteId, user, conversation }, provider) {
   }
 }
 
-async function completeChat(db, { siteId, user, lang, conversation }, provider) {
+async function completeChat(db, { siteId, user, lang, today, intent, conversation }, provider) {
   const toolCalls = [], toolResults = [];
+  let lastRound = [];
   for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
-    const payload = await meteredCompletion(db, { siteId, user, conversation }, provider);
+    // A question about site data must start from a tool result. Navigation questions keep
+    // "auto", so a how-to answer costs no tool round.
+    const toolChoice = round === 0 && intent ? 'required' : 'auto';
+    const payload = await meteredCompletion(db, { siteId, user, conversation }, { ...provider, toolChoice });
     const message = payload?.choices?.[0]?.message;
     if (!message) fail('ASSISTANT_UNAVAILABLE', 'Risposta non valida del provider.', 502);
     if (!message.tool_calls?.length) {
-      return { reply: String(message.content || '').trim(), citations: citationsFrom(toolCalls, toolResults),
-        model: payload.model || provider.model };
+      const reply = claimGuard({ reply: String(message.content || '').trim(), lang, intent,
+        calls: toolCalls, results: toolResults, lastRound });
+      const replaced = reply !== String(message.content || '').trim();
+      return { reply, citations: replaced ? [] : citationsFrom(toolCalls, toolResults), model: payload.model || provider.model };
     }
     conversation.push({ role: 'assistant', content: message.content || '', tool_calls: message.tool_calls });
+    lastRound = [];
     for (const call of message.tool_calls) {
       provider.signal.throwIfAborted();
       let args = {};
       try { args = JSON.parse(call.function?.arguments || '{}'); } catch { args = {}; }
-      let result;
-      try { result = await runTool(db, { siteId, user }, call.function?.name, args); }
-      catch (error) { result = { error: error.code || 'TOOL_ERROR', message: error.message }; }
-      toolCalls.push({ name: call.function?.name, args });
-      toolResults.push(result);
-      conversation.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify(result).slice(0, 8000) });
+      let outcome;
+      try { outcome = await runTool(db, { siteId, user, today }, call.function?.name, args); }
+      catch (error) { outcome = { args, result: { error: error.code || 'TOOL_ERROR', message: error.message } }; }
+      toolCalls.push({ name: call.function?.name, args: outcome.args });
+      toolResults.push(outcome.result);
+      lastRound.push({ name: call.function?.name, result: outcome.result });
+      conversation.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify(outcome.result).slice(0, 8000) });
     }
   }
   return { reply: lang === 'en' ? 'I could not answer with the available data. Try narrowing the question.'

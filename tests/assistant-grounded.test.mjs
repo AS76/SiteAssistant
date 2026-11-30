@@ -1,0 +1,222 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { createSite, updateSiteAssistant } from '../server/repository.mjs';
+import { assistantApiKey, chat, claimGuard, dataIntent } from '../server/assistant.mjs';
+import { authFixture } from './helpers/auth.mjs';
+import { openSqliteTestDb } from './helpers/db.mjs';
+
+// Fixed instant: in Europe/Rome this is 2026-12-02, a Wednesday. Its Monday-based week
+// runs from 2026-11-30 to 2026-12-06.
+const NOW = new Date('2026-12-02T10:00:00.000Z');
+
+const reply = message => ({ ok: true, json: async () => ({ model: 'fake', choices: [{ message }], usage: { total_tokens: 10 } }) });
+const toolCall = (name, args) => ({ id: `call_${name}`, type: 'function', function: { name, arguments: JSON.stringify(args) } });
+
+async function fixture() {
+  const database = await openSqliteTestDb();
+  const db = database.db;
+  const auth = await authFixture(db);
+  const site = await createSite(db, { code: randomUUID(), name: 'Synthetic grounded site' });
+  for (const role of ['owner', 'viewer']) await db.run('INSERT INTO site_members VALUES (?, ?, ?)', site.id, auth.users[role].id, role);
+  await updateSiteAssistant(db, site.id, { enabled: true }, auth.users.owner);
+
+  const createdAt = '2026-11-01T08:00:00.000Z';
+  await db.run(`INSERT INTO deviations (id, site_id, deviation_no, title, status, creation_date, created_at)
+    VALUES (?, ?, 'DEV-701', 'Synthetic open deviation', 'open', '2026-12-01', ?)`, randomUUID(), site.id, createdAt);
+  await db.run(`INSERT INTO deviations (id, site_id, deviation_no, title, status, creation_date, created_at)
+    VALUES (?, ?, 'DEV-702', 'Synthetic closed deviation', 'closed', '2026-11-02', ?)`, randomUUID(), site.id, createdAt);
+
+  await db.run(`INSERT INTO diary (id, site_id, operational_date, shift, actual, created_at)
+    VALUES (?, ?, '2026-12-02', 'day', 'Concrete pour', ?)`, randomUUID(), site.id, createdAt);
+  await db.run(`INSERT INTO diary (id, site_id, operational_date, shift, actual, created_at)
+    VALUES (?, ?, '2026-11-25', 'day', 'Excavation', ?)`, randomUUID(), site.id, createdAt);
+
+  const item = randomUUID();
+  await db.run(`INSERT INTO site_progress_items (id, site_id, description, source_row, created_at)
+    VALUES (?, ?, 'Synthetic item', 1, ?)`, item, site.id, createdAt);
+  for (const [day, hours] of [['2026-12-02', 4], ['2026-11-20', 3]]) {
+    const workDay = randomUUID();
+    await db.run(`INSERT INTO work_days (id, site_id, operational_date, shift, created_at)
+      VALUES (?, ?, ?, 'day', ?)`, workDay, site.id, day, createdAt);
+    await db.run(`INSERT INTO time_bookings (id, site_id, work_day_id, site_progress_item_id, hours, created_at)
+      VALUES (?, ?, ?, ?, ?, ?)`, randomUUID(), site.id, workDay, item, hours, createdAt);
+  }
+  return { db, auth, site, close: database.close };
+}
+
+function provider(responses) {
+  const bodies = [];
+  const fetchImpl = async (url, options) => {
+    bodies.push(JSON.parse(options.body));
+    const next = responses[bodies.length - 1];
+    if (!next) throw new Error(`Unexpected provider call ${bodies.length}`);
+    return reply(next);
+  };
+  return { bodies, fetchImpl };
+}
+
+const ask = (db, site, user, content, language, options) => chat(db,
+  { siteId: site.id, user, messages: [{ role: 'user', content }], language }, options);
+
+test('assistant: ASSISTANT_API_KEY wins over the legacy variable and each works alone', async t => {
+  assert.equal(assistantApiKey({ ASSISTANT_API_KEY: 'current', DEEPSEEK_API_KEY: 'legacy' }), 'current');
+  assert.equal(assistantApiKey({ DEEPSEEK_API_KEY: 'legacy' }), 'legacy');
+  assert.equal(assistantApiKey({ ASSISTANT_API_KEY: '   ', DEEPSEEK_API_KEY: 'legacy' }), 'legacy');
+  assert.equal(assistantApiKey({}), '');
+
+  const { db, auth, site, close } = await fixture();
+  const previous = { current: process.env.ASSISTANT_API_KEY, legacy: process.env.DEEPSEEK_API_KEY };
+  t.after(async () => {
+    for (const [key, name] of [[previous.current, 'ASSISTANT_API_KEY'], [previous.legacy, 'DEEPSEEK_API_KEY']]) {
+      if (key === undefined) delete process.env[name]; else process.env[name] = key;
+    }
+    await close();
+  });
+  const sent = [];
+  const fetchImpl = async (url, options) => {
+    sent.push(options.headers.Authorization);
+    return reply({ role: 'assistant', content: 'ok' });
+  };
+
+  process.env.ASSISTANT_API_KEY = 'current-key';
+  process.env.DEEPSEEK_API_KEY = 'legacy-key';
+  await ask(db, site, auth.users.viewer, 'x', 'it', { fetchImpl, now: NOW });
+  assert.equal(sent.at(-1), 'Bearer current-key');
+
+  delete process.env.ASSISTANT_API_KEY;
+  await ask(db, site, auth.users.viewer, 'x', 'it', { fetchImpl, now: NOW });
+  assert.equal(sent.at(-1), 'Bearer legacy-key');
+});
+
+test('assistant: "today" resolves to the site calendar date and filters the diary (IT)', async t => {
+  const { db, auth, site, close } = await fixture();
+  t.after(close);
+  const { bodies, fetchImpl } = provider([
+    { role: 'assistant', content: '', tool_calls: [toolCall('find_records', { family: 'diary', period: 'today' })] },
+    { role: 'assistant', content: 'Oggi risulta la gettata [2026-12-02].' },
+  ]);
+  const result = await ask(db, site, auth.users.viewer, 'Cosa è stato registrato oggi in diario?', 'it',
+    { fetchImpl, apiKey: 'test-key', now: NOW });
+
+  assert.equal(bodies[0].tool_choice, 'required');
+  assert.match(bodies[0].messages[0].content, /Oggi è il 2026-12-02\./);
+  assert.match(bodies[0].messages[0].content, /Europe\/Rome/);
+  const outcome = JSON.parse(bodies[1].messages.at(-1).content);
+  assert.deepEqual(outcome.period, { from: '2026-12-02', to: '2026-12-02' });
+  assert.deepEqual(outcome.rows.map(row => row.operational_date), ['2026-12-02']);
+  assert.match(result.reply, /2026-12-02/);
+});
+
+test('assistant: "this week" resolves to Monday–Sunday and filters the count (EN)', async t => {
+  const { db, auth, site, close } = await fixture();
+  t.after(close);
+  const { bodies, fetchImpl } = provider([
+    { role: 'assistant', content: '', tool_calls: [toolCall('count_records', { family: 'deviations', period: 'this_week' })] },
+    { role: 'assistant', content: 'One deviation was created this week.' },
+  ]);
+  await ask(db, site, auth.users.viewer, 'How many deviations were created this week?', 'en',
+    { fetchImpl, apiKey: 'test-key', now: NOW });
+
+  assert.match(bodies[0].messages[0].content, /Today is 2026-12-02\./);
+  const outcome = JSON.parse(bodies[1].messages.at(-1).content);
+  assert.deepEqual(outcome.period, { from: '2026-11-30', to: '2026-12-06' });
+  assert.equal(outcome.total, 1);
+});
+
+test('assistant: "this week" filters booked hours by the work day (IT)', async t => {
+  const { db, auth, site, close } = await fixture();
+  t.after(close);
+  const { bodies, fetchImpl } = provider([
+    { role: 'assistant', content: '', tool_calls: [toolCall('sum_hours', { period: 'this_week' })] },
+    { role: 'assistant', content: 'Questa settimana sono 4 ore.' },
+  ]);
+  await ask(db, site, auth.users.viewer, 'Quante ore sono state prenotate questa settimana?', 'it',
+    { fetchImpl, apiKey: 'test-key', now: NOW });
+
+  const outcome = JSON.parse(bodies[1].messages.at(-1).content);
+  assert.deepEqual(outcome.period, { from: '2026-11-30', to: '2026-12-06' });
+  assert.equal(outcome.total_hours, 4);
+});
+
+test('assistant: a successful empty search always answers "no such data in this site"', async t => {
+  const { db, auth, site, close } = await fixture();
+  t.after(close);
+  for (const [language, question, fabricated, expected] of [
+    ['it', 'Ci sono deviazioni rifiutate?', 'Ci sono 3 deviazioni rifiutate.', /^non risulta nei dati di questo cantiere$/],
+    ['en', 'Are there any rejected deviations?', 'There are three rejected deviations.', /^no such data in this site$/],
+  ]) {
+    const { fetchImpl } = provider([
+      { role: 'assistant', content: '', tool_calls: [toolCall('find_records', { family: 'deviations', status: 'rejected' })] },
+      { role: 'assistant', content: fabricated },
+    ]);
+    const result = await ask(db, site, auth.users.viewer, question, language,
+      { fetchImpl, apiKey: 'test-key', now: NOW });
+    assert.match(result.reply, expected);
+    assert.deepEqual(result.citations, []);
+  }
+});
+
+test('assistant: a failing tool always answers "I could not verify it"', async t => {
+  const { db, auth, site, close } = await fixture();
+  t.after(close);
+  for (const [language, question, expected] of [
+    ['it', 'Quante deviazioni aperte ci sono?', /^non ho potuto verificarlo$/],
+    ['en', 'How many open deviations are there?', /^I could not verify it$/],
+  ]) {
+    const { bodies, fetchImpl } = provider([
+      { role: 'assistant', content: '', tool_calls: [toolCall('find_records', { family: 'unknown_family' })] },
+      { role: 'assistant', content: 'There are two open deviations.' },
+    ]);
+    const result = await ask(db, site, auth.users.viewer, question, language,
+      { fetchImpl, apiKey: 'test-key', now: NOW });
+    assert.match(result.reply, expected);
+    assert.deepEqual(result.citations, []);
+    assert.equal(JSON.parse(bodies[1].messages.at(-1).content).error, 'UNKNOWN_FAMILY');
+  }
+});
+
+test('assistant: navigation questions are answered directly, without forcing a tool', async t => {
+  const { db, auth, site, close } = await fixture();
+  t.after(close);
+  const { bodies, fetchImpl } = provider([{ role: 'assistant', content: 'Apri la vista Deviazioni dal menu.' }]);
+  const result = await ask(db, site, auth.users.viewer, 'Come si usa la schermata delle deviazioni?', 'it',
+    { fetchImpl, apiKey: 'test-key', now: NOW });
+  assert.equal(bodies[0].tool_choice, 'auto');
+  assert.equal(result.reply, 'Apri la vista Deviazioni dal menu.');
+});
+
+test('assistant: data intent separates site questions from navigation', () => {
+  for (const question of ['Quante deviazioni sono aperte?', 'Cosa è in ritardo in questo cantiere?',
+    'Cosa scade nei prossimi giorni?', 'Riassumi il diario della settimana.', 'Ci sono giorni senza prenotazioni?',
+    'How many hours were booked this week?', 'What is due in the next days?', 'Which tasks are blocked?',
+    'How are deviations distributed by area?', 'Are there days without bookings?']) {
+    assert.equal(dataIntent(question), true, question);
+  }
+  for (const question of ['Come si usa la schermata delle deviazioni?', 'How do I create a task?',
+    'Dove trovo il pulsante AI?', 'Where is the diary screen?']) {
+    assert.equal(dataIntent(question), false, question);
+  }
+});
+
+test('assistant: the claim guard keeps answers grounded on successful results', () => {
+  const calls = [{ name: 'find_records', args: { family: 'deviations' } }, { name: 'count_records', args: { family: 'tasks' } }];
+  const success = [{ family: 'deviations', count: 1, rows: [{ id: 'x' }] }, { family: 'tasks', total: 2 }];
+  const round = (name, result) => ({ name, result });
+  assert.equal(claimGuard({ reply: 'ok', lang: 'it', intent: true, calls,
+    results: success, lastRound: [round('find_records', success[0]), round('count_records', success[1])] }), 'ok');
+  // A recovered conversation stays usable: the earlier error is not the last round.
+  const recovered = [success[0], { error: 'MODULE_FORBIDDEN', message: 'x' }];
+  assert.equal(claimGuard({ reply: 'ok', lang: 'it', intent: true, calls,
+    results: recovered, lastRound: [round('count_records', success[1])] }), 'ok');
+  // A rejected write next to a successful search does not invalidate the finding.
+  assert.equal(claimGuard({ reply: 'ok', lang: 'it', intent: true, calls,
+    results: [success[0], { error: 'UNKNOWN_TOOL', message: 'x' }],
+    lastRound: [round('find_records', success[0]), round('update_task', { error: 'UNKNOWN_TOOL', message: 'x' })] }), 'ok');
+  // An error with nothing usable in the last round cannot support an answer.
+  assert.equal(claimGuard({ reply: 'ok', lang: 'it', intent: true, calls,
+    results: [success[0], { error: 'MODULE_FORBIDDEN', message: 'x' }],
+    lastRound: [round('find_records', { family: 'deviations', count: 0, rows: [] }),
+      round('count_records', { error: 'MODULE_FORBIDDEN', message: 'x' })] }), 'non ho potuto verificarlo');
+  assert.equal(claimGuard({ reply: 'ok', lang: 'it', intent: false, calls, results: success, lastRound: [] }), 'ok');
+});

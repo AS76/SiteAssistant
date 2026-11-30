@@ -58,6 +58,11 @@ for (const [driver, engine] of [['sqlite', 'SQLite'], ['pg', 'PGlite']]) {
     });
 
     const site = await createSite(db, { code: 'SYN-AI-A', name: 'Synthetic assistant A' }, { demoSandbox: true });
+    // One synthetic task so the counted family is not empty: an empty result would be
+    // replaced by the assistant's "no such data" answer, which this metering test does not assert.
+    await db.run(`INSERT INTO tasks (id, site_id, title, executor, verifier, status, created_at)
+      VALUES (?, ?, 'Synthetic metered task', 'Synthetic executor', 'Synthetic verifier', 'todo', ?)`,
+    randomUUID(), site.id, now);
     const other = await createSite(db, { code: 'SYN-AI-B', name: 'Synthetic assistant B' });
     const { users, cookies } = await authFixture(db, site);
     await db.run("INSERT INTO site_members (site_id, user_id, role) VALUES (?, ?, 'owner')", other.id, users.verifier.id);
