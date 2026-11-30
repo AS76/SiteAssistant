@@ -320,6 +320,8 @@ Repository and technical documentation are written in **English**. The published
 
 The user manual lives in `docs-site/`. Its content is reviewed through the repository workflow; GitHub Actions builds and publishes the documentation when relevant changes reach `main`.
 
+Handover delivery documentation, its attestations and the explicit release decision (three outcomes, conditions, perimeter, users, validity and residual actions) are described in [`docs/handover-attestations.md`](docs/handover-attestations.md) and [`docs/handover-releases.md`](docs/handover-releases.md).
+
 ## Contributing
 
 Contributions are welcome from **developers, site professionals, testers and technical writers**. A reproducible bug report, a clear account of a difficult site workflow, an accessibility finding or a tested improvement can be as useful as a code change.

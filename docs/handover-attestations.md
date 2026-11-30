@@ -98,7 +98,16 @@ test table of the specification. In `tests/handover-attestations.test.mjs`:
 The same file runs on SQLite, PGlite and, through `DB_DRIVER=pg`, on the real
 PostgreSQL service in CI; the interface is bilingual (IT/EN).
 
-## 7. Out of scope
+## 7. Release decisions (C-08)
+
+The attestations are the basis of the explicit release decision described in
+[handover-releases.md](handover-releases.md). A decision records one of three
+outcomes — `not_released`, `released_with_restrictions` or
+`released_for_defined_use` — and, for a restricted release, the conditions,
+measures, perimeter, users, validity and residual-action owners. It never
+changes the dossier or revision status.
+
+## 8. Out of scope
 
 - Contributions from external links and any second document registry.
 - Automatic permission widening: an attestation never grants a role, a
