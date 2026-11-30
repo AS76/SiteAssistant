@@ -133,6 +133,20 @@ for (const driver of ['sqlite', 'pg']) test(`handover release decisions ${driver
       WHERE entity_type = 'handover_release'`)).count), 0);
   });
 
+  await t.test('F3: an impossible calendar date is refused as a validation error', async () => {
+    const prepared = await prepare('Synthetic invalid date dossier');
+    t.mock.timers.setTime(Date.parse(decidedAt));
+    for (const until of ['2030-13-01', '2030-00-10', '2030-02-30', '2030-12-32']) {
+      const response = await decide(prepared.dossier.id,
+        restricted(prepared.revision, { validity: { until } }));
+      t.assert.equal(response.status, 400, `${until}: ${JSON.stringify(response.body)}`);
+      t.assert.equal(response.body.code, 'VALIDATION_ERROR');
+      t.assert.match(response.body.error, /valid YYYY-MM-DD date/);
+    }
+    t.assert.equal(Number((await db.get('SELECT COUNT(*) AS count FROM release_decisions WHERE dossier_id = ?',
+      prepared.dossier.id)).count), 0);
+  });
+
   await t.test('H02: the decision requires the current published revision with valid attestations', async () => {
     const unattested = await handover('handover/dossiers', { title: 'Synthetic unattested dossier' });
     const revision = await handover(`handover/dossiers/${unattested.id}/revisions`,

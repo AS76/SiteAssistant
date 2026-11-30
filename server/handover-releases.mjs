@@ -33,8 +33,13 @@ function optionalText(value, field, max = MAX_TEXT) {
 }
 
 function calendarDate(value, field) {
-  if (typeof value !== 'string' || !calendarDatePattern.test(value) || value.startsWith('0000') ||
-      new Date(`${value}T00:00:00.000Z`).toISOString().slice(0, 10) !== value) {
+  if (typeof value !== 'string' || !calendarDatePattern.test(value) || value.startsWith('0000')) {
+    invalid(`${field} must be a valid YYYY-MM-DD date.`);
+  }
+  // The pattern alone accepts impossible months and days; parsing must be
+  // finite before the round-trip check so the failure stays a validation error.
+  const parsed = new Date(`${value}T00:00:00.000Z`);
+  if (!Number.isFinite(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== value) {
     invalid(`${field} must be a valid YYYY-MM-DD date.`);
   }
   return value;
