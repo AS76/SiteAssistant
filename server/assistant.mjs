@@ -119,6 +119,7 @@ const TOOLS = [
       description: 'Conta i record di una famiglia, eventualmente per stato.',
       parameters: { type: 'object', properties: {
         family: { type: 'string', enum: Object.keys(FAMILIES) },
+        status: { type: 'string', description: 'Filtro esatto sullo stato, quando la famiglia ne ha uno.' },
         group_by_status: { type: 'boolean' },
         period: PERIOD_PARAM,
       }, required: ['family'] },
@@ -204,19 +205,69 @@ const isFailure = result => typeof result?.error === 'string';
 const isEmptyResult = (name, result) => name === 'find_records' ? result?.count === 0
   : name === 'count_records' ? result?.total === 0 : false;
 
-// A claim about site data must rest on a successful, relevant tool result. When it does not,
-// the reply is replaced: no result at all or a last round with nothing usable means "not
-// verified"; successful searches that all come back empty mean "no such data in this site".
-export function claimGuard({ reply, lang, intent, calls, results, lastRound }) {
+// Status words that name a stored value, per family. Only an unambiguous question (one family,
+// one valid status) makes the filter checkable.
+const STATUS_INTENT = {
+  open: /\b(apert[aei]|aperta|open)\b/i,
+  closed: /\b(chius[aei]|chiusa|closed)\b/i,
+  rejected: /\b(rifiutat[aei]|rifiutata|rejected)\b/i,
+  approved: /\b(approvat[aei]|approvata|approved)\b/i,
+  blocked: /\b(bloccat[aei]|bloccata|blocked)\b/i,
+  to_verify: /\b(da verificare|to verify)\b/i,
+  in_progress: /\b(in corso|in progress)\b/i,
+  work_completed: /\b(lavori completati|work completed)\b/i,
+};
+const STATUS_VALUES = {
+  deviations: ['open', 'approved', 'in_progress', 'work_completed', 'closed', 'rejected'],
+  tasks: ['todo', 'in_progress', 'to_verify', 'closed', 'blocked'],
+  cost_impacts: ['open', 'notification_sent', 'submitted', 'closed'],
+};
+
+export function requestedFamilies(text) {
+  if (typeof text !== 'string') return [];
+  return Object.entries(FAMILY_INTENT).filter(([, pattern]) => pattern.test(text)).map(([family]) => family);
+}
+
+function requestedStatusFilter(text, families) {
+  if (typeof text !== 'string' || families.length !== 1) return null;
+  const statuses = Object.entries(STATUS_INTENT).filter(([, pattern]) => pattern.test(text)).map(([status]) => status);
+  if (statuses.length !== 1 || !STATUS_VALUES[families[0]]?.includes(statuses[0])) return null;
+  return { family: families[0], status: statuses[0] };
+}
+
+// A result is pertinent when it queried a requested record family, and, for an unambiguous
+// status question, when the family's status column was actually filtered by that value.
+function isPertinent({ name, args }, families, filter) {
+  if (name === 'sum_hours') return !families.length || families.includes('time_bookings');
+  const family = args?.family;
+  if (!Object.hasOwn(FAMILIES, family)) return false;
+  if (families.length && !families.includes(family)) return false;
+  if (filter && family === filter.family && FAMILIES[family].columns.includes('status')) {
+    return args?.status === filter.status;
+  }
+  return true;
+}
+
+// A claim about site data must rest on a successful and pertinent tool result. When it does
+// not, the reply is replaced: no pertinent result, or a last round with nothing usable, means
+// "not verified"; a pertinent search that returns no rows means "no such data in this site".
+// A search on another family cannot support either statement.
+export function claimGuard({ reply, lang, intent, question, calls, results, lastRound }) {
   if (!intent) return reply;
-  const successful = results.map((result, index) => ({ result, name: calls[index].name }))
+  const families = requestedFamilies(question);
+  const filter = requestedStatusFilter(question, families);
+  const successful = results.map((result, index) => ({ result, name: calls[index].name, args: calls[index].args }))
     .filter(({ result }) => !isFailure(result));
   if (!successful.length) return UNVERIFIED[lang];
-  // A failing tool alongside a usable result is not a failed verification: the recovery
-  // round after the error keeps the answer, and the user keeps its citations.
-  const usable = lastRound.some(({ name, result }) => !isFailure(result) && !isEmptyResult(name, result));
+  // A failing tool alongside a usable, pertinent result is not a failed verification: the
+  // recovery round after the error keeps the answer, and the user keeps its citations.
+  const usable = lastRound.some(({ name, args, result }) => !isFailure(result) && !isEmptyResult(name, result) &&
+    isPertinent({ name, args }, families, filter));
   if (lastRound.some(({ result }) => isFailure(result)) && !usable) return UNVERIFIED[lang];
-  if (successful.every(({ name, result }) => isEmptyResult(name, result))) return ABSENT[lang];
+  const pertinent = successful.filter(entry => isPertinent(entry, families, filter));
+  if (!pertinent.length) return UNVERIFIED[lang];
+  const records = pertinent.filter(entry => entry.name !== 'sum_hours');
+  if (records.length && records.every(({ name, result }) => isEmptyResult(name, result))) return ABSENT[lang];
   return reply;
 }
 
@@ -271,6 +322,11 @@ async function runTool(db, { siteId, user, today }, name, args) {
   if (name === 'count_records') {
     if (range && !family.dateColumn) fail('TOOL_UNSUPPORTED_PERIOD', 'Intervallo non disponibile per questa famiglia.');
     const clauses = ['site_id = ?'], values = [siteId];
+    // A status argument must narrow the count: silently counting every row would report a
+    // number for a filter the caller asked for and did not get.
+    if (args.status && typeof args.status === 'string' && family.columns.includes('status')) {
+      clauses.push('status = ?'); values.push(args.status);
+    }
     if (range) { clauses.push(`${family.dateColumn} BETWEEN ? AND ?`); values.push(range.from, range.to); }
     if (args.group_by_status && family.columns.includes('status')) {
       const rows = await db.all(`SELECT status, COUNT(*) AS count FROM ${family.table} WHERE ${clauses.join(' AND ')}
@@ -338,7 +394,8 @@ export async function chat(db, { siteId, user, messages, view, language = 'it' }
   // Same time convention as the rest of the server: the site's IANA zone from the site row.
   const timeZone = site.time_zone || 'Europe/Rome';
   const today = calendarDateFormatter(timeZone)(now);
-  const intent = dataIntent(history.filter(message => message.role === 'user').at(-1)?.content);
+  const question = history.filter(message => message.role === 'user').at(-1)?.content;
+  const intent = dataIntent(question);
   const context = lang === 'en' ? `Current view: ${view || 'overview'}. Interface language: English.`
     : `Vista corrente: ${view || 'panoramica'}. Lingua dell'interfaccia: italiano.`;
   const conversation = [{ role: 'system', content: `${SYSTEM[lang]({ today, timeZone })}\n${context}` }, ...history];
@@ -352,7 +409,7 @@ export async function chat(db, { siteId, user, messages, view, language = 'it' }
     }, site.assistant_timeout_ms);
   });
   try {
-    return await Promise.race([deadline, completeChat(db, { siteId, user, lang, today, intent, conversation },
+    return await Promise.race([deadline, completeChat(db, { siteId, user, lang, today, question, intent, conversation },
       { fetchImpl, apiKey: destination.key, baseUrl: destination.baseUrl, model, provider, prices,
         signal: controller.signal, deadline })]);
   } finally {
@@ -399,7 +456,7 @@ async function meteredCompletion(db, { siteId, user, conversation }, provider) {
   }
 }
 
-async function completeChat(db, { siteId, user, lang, today, intent, conversation }, provider) {
+async function completeChat(db, { siteId, user, lang, today, question, intent, conversation }, provider) {
   const toolCalls = [], toolResults = [];
   let lastRound = [];
   for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
@@ -410,7 +467,7 @@ async function completeChat(db, { siteId, user, lang, today, intent, conversatio
     const message = payload?.choices?.[0]?.message;
     if (!message) fail('ASSISTANT_UNAVAILABLE', 'Risposta non valida del provider.', 502);
     if (!message.tool_calls?.length) {
-      const reply = claimGuard({ reply: String(message.content || '').trim(), lang, intent,
+      const reply = claimGuard({ reply: String(message.content || '').trim(), lang, intent, question,
         calls: toolCalls, results: toolResults, lastRound });
       const replaced = reply !== String(message.content || '').trim();
       return { reply, citations: replaced ? [] : citationsFrom(toolCalls, toolResults), model: payload.model || provider.model };
@@ -426,7 +483,7 @@ async function completeChat(db, { siteId, user, lang, today, intent, conversatio
       catch (error) { outcome = { args, result: { error: error.code || 'TOOL_ERROR', message: error.message } }; }
       toolCalls.push({ name: call.function?.name, args: outcome.args });
       toolResults.push(outcome.result);
-      lastRound.push({ name: call.function?.name, result: outcome.result });
+      lastRound.push({ name: call.function?.name, args: outcome.args, result: outcome.result });
       conversation.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify(outcome.result).slice(0, 8000) });
     }
   }

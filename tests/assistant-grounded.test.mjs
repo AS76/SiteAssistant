@@ -276,23 +276,75 @@ test('assistant: a how-to question about the deviations screen stays a direct an
 });
 
 test('assistant: the claim guard keeps answers grounded on successful results', () => {
-  const calls = [{ name: 'find_records', args: { family: 'deviations' } }, { name: 'count_records', args: { family: 'tasks' } }];
+  const question = 'Quali deviazioni sono aperte?';
+  const calls = [{ name: 'find_records', args: { family: 'deviations', status: 'open' } },
+    { name: 'count_records', args: { family: 'tasks' } }];
   const success = [{ family: 'deviations', count: 1, rows: [{ id: 'x' }] }, { family: 'tasks', total: 2 }];
-  const round = (name, result) => ({ name, result });
-  assert.equal(claimGuard({ reply: 'ok', lang: 'it', intent: true, calls,
-    results: success, lastRound: [round('find_records', success[0]), round('count_records', success[1])] }), 'ok');
+  const round = (call, result) => ({ name: call.name, args: call.args, result });
+  const guard = ({ calls: c = calls, results, lastRound, text = question } = {}) => claimGuard({
+    reply: 'ok', lang: 'it', intent: true, question: text, calls: c, results, lastRound,
+  });
+  assert.equal(guard({ results: success, lastRound: [round(calls[0], success[0]), round(calls[1], success[1])] }), 'ok');
   // A recovered conversation stays usable: the earlier error is not the last round.
-  const recovered = [success[0], { error: 'MODULE_FORBIDDEN', message: 'x' }];
-  assert.equal(claimGuard({ reply: 'ok', lang: 'it', intent: true, calls,
-    results: recovered, lastRound: [round('count_records', success[1])] }), 'ok');
+  assert.equal(guard({ results: [success[0], { error: 'MODULE_FORBIDDEN', message: 'x' }],
+    lastRound: [round(calls[1], success[1])] }), 'ok');
   // A rejected write next to a successful search does not invalidate the finding.
-  assert.equal(claimGuard({ reply: 'ok', lang: 'it', intent: true, calls,
-    results: [success[0], { error: 'UNKNOWN_TOOL', message: 'x' }],
-    lastRound: [round('find_records', success[0]), round('update_task', { error: 'UNKNOWN_TOOL', message: 'x' })] }), 'ok');
+  const write = { name: 'update_task', args: { id: 'x' } };
+  assert.equal(guard({ results: [success[0], { error: 'UNKNOWN_TOOL', message: 'x' }],
+    lastRound: [round(calls[0], success[0]), round(write, { error: 'UNKNOWN_TOOL', message: 'x' })] }), 'ok');
   // An error with nothing usable in the last round cannot support an answer.
-  assert.equal(claimGuard({ reply: 'ok', lang: 'it', intent: true, calls,
-    results: [success[0], { error: 'MODULE_FORBIDDEN', message: 'x' }],
-    lastRound: [round('find_records', { family: 'deviations', count: 0, rows: [] }),
-      round('count_records', { error: 'MODULE_FORBIDDEN', message: 'x' })] }), 'non ho potuto verificarlo');
-  assert.equal(claimGuard({ reply: 'ok', lang: 'it', intent: false, calls, results: success, lastRound: [] }), 'ok');
+  const emptyDeviations = { family: 'deviations', count: 0, rows: [] };
+  assert.equal(guard({ results: [success[0], { error: 'MODULE_FORBIDDEN', message: 'x' }],
+    lastRound: [round(calls[0], emptyDeviations), round(calls[1], { error: 'MODULE_FORBIDDEN', message: 'x' })] }),
+  'non ho potuto verificarlo');
+  assert.equal(claimGuard({ reply: 'ok', lang: 'it', intent: false, question, calls, results: success, lastRound: [] }), 'ok');
+});
+
+test('assistant: a successful result on another family cannot support the answer', async t => {
+  const { db, auth, site, close } = await fixture();
+  t.after(close);
+  // The diary row exists: the search succeeded and was not empty, but it is not about deviations.
+  const { fetchImpl } = provider([
+    { role: 'assistant', content: '', tool_calls: [toolCall('find_records', { family: 'diary' })] },
+    { role: 'assistant', content: 'Ci sono due deviazioni aperte.' },
+  ]);
+  const result = await ask(db, site, auth.users.viewer, 'Ci sono deviazioni aperte?', 'it',
+    { fetchImpl, apiKey: 'test-key', now: NOW });
+  assert.equal(result.reply, 'non ho potuto verificarlo');
+  assert.deepEqual(result.citations, []);
+});
+
+test('assistant: absence may only rest on a pertinent search with zero rows', async t => {
+  const { db, auth, site, close } = await fixture();
+  t.after(close);
+  // Pertinent question, pertinent status filter, no matching record: absence is supported.
+  const absent = provider([
+    { role: 'assistant', content: '', tool_calls: [toolCall('count_records', { family: 'deviations', status: 'rejected' })] },
+    { role: 'assistant', content: 'Ci sono molte deviazioni rifiutate.' },
+  ]);
+  const first = await ask(db, site, auth.users.viewer, 'Ci sono deviazioni rifiutate?', 'it',
+    { fetchImpl: absent.fetchImpl, apiKey: 'test-key', now: NOW });
+  assert.equal(first.reply, 'non risulta nei dati di questo cantiere');
+  assert.deepEqual(JSON.parse(absent.bodies[1].messages.at(-1).content), { family: 'deviations', total: 0 });
+
+  // The requested status filter is missing from the call: the empty count proves nothing.
+  const unfiltered = provider([
+    { role: 'assistant', content: '', tool_calls: [toolCall('count_records', { family: 'deviations' })] },
+    { role: 'assistant', content: 'Nessuna deviazione aperta.' },
+  ]);
+  const second = await ask(db, site, auth.users.viewer, 'Quante deviazioni aperte ci sono?', 'it',
+    { fetchImpl: unfiltered.fetchImpl, apiKey: 'test-key', now: NOW });
+  assert.equal(second.reply, 'non ho potuto verificarlo');
+});
+
+test('assistant: a status filter narrows the count instead of counting every row', async t => {
+  const { db, auth, site, close } = await fixture();
+  t.after(close);
+  const { bodies, fetchImpl } = provider([
+    { role: 'assistant', content: '', tool_calls: [toolCall('count_records', { family: 'deviations', status: 'open' })] },
+    { role: 'assistant', content: 'Una deviazione aperta.' },
+  ]);
+  await ask(db, site, auth.users.viewer, 'Quante deviazioni aperte ci sono?', 'it',
+    { fetchImpl, apiKey: 'test-key', now: NOW });
+  assert.equal(JSON.parse(bodies[1].messages.at(-1).content).total, 1);
 });
