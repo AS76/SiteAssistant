@@ -390,6 +390,21 @@ test('assistant: a subject without a read tool cannot be answered from another f
     assert.equal(result.reply, expected, question);
     assert.deepEqual(result.citations, []);
   }
+  // A zero count on a readable family is not evidence about inspections either: the question
+  // names no queryable family, so the empty result is unverified, not "no such data".
+  for (const [language, question, expected] of [['en', 'Are there inspections?', 'I could not verify it'],
+    ['it', 'Ci sono ispezioni?', 'non ho potuto verificarlo']]) {
+    assert.deepEqual(requestedFamilies(question), []);
+    assert.equal(dataIntent(question), true, question);
+    const { fetchImpl } = provider([
+      { role: 'assistant', content: '', tool_calls: [toolCall('count_records', { family: 'tasks' })] },
+      { role: 'assistant', content: 'No, there are no inspections.' },
+    ]);
+    const result = await ask(db, site, auth.users.viewer, question, language,
+      { fetchImpl, apiKey: 'test-key', now: NOW });
+    assert.equal(result.reply, expected, question);
+    assert.deepEqual(result.citations, []);
+  }
 });
 
 test('assistant: a data question with no queryable family is never answered from another family', async t => {
@@ -469,6 +484,41 @@ test('assistant: a status phrase does not add the progress family', async t => {
   assert.equal(fourth.reply, 'no such data in this site');
 });
 
+test('assistant: a zero count on another status cannot deny tasks in progress', async t => {
+  const { db, auth, site, close } = await fixture();
+  t.after(close);
+  // A task really is in progress, so a zero count of closed tasks says nothing about the
+  // status the question asked for.
+  await db.run(`INSERT INTO tasks (id, site_id, title, executor, verifier, status, created_at)
+    VALUES (?, ?, 'Synthetic in-progress task', 'Synthetic crew', 'Synthetic checker', 'in_progress', '2026-12-01T08:00:00.000Z')`,
+  randomUUID(), site.id);
+  // The status phrase is not a mention of the progress family: the sentence holds one family.
+  assert.deepEqual(requestedFamilies('Are there tasks in progress?'), ['tasks']);
+  assert.deepEqual(requestedFamilies('Ci sono attività in corso?'), ['tasks']);
+  for (const [language, question, expected] of [
+    ['en', 'Are there tasks in progress?', 'I could not verify it'],
+    ['it', 'Ci sono attività in corso?', 'non ho potuto verificarlo'],
+  ]) {
+    const { fetchImpl } = provider([
+      { role: 'assistant', content: '', tool_calls: [toolCall('count_records', { family: 'tasks', status: 'closed' })] },
+      { role: 'assistant', content: 'No tasks are in progress.' },
+    ]);
+    const result = await ask(db, site, auth.users.viewer, question, language,
+      { fetchImpl, apiKey: 'test-key', now: NOW });
+    assert.equal(result.reply, expected, question);
+    assert.deepEqual(result.citations, [], question);
+  }
+
+  // The count of the status the question named keeps the answer.
+  const rightStatus = provider([
+    { role: 'assistant', content: '', tool_calls: [toolCall('count_records', { family: 'tasks', status: 'in_progress' })] },
+    { role: 'assistant', content: 'One task is in progress.' },
+  ]);
+  const kept = await ask(db, site, auth.users.viewer, 'Are there tasks in progress?', 'en',
+    { fetchImpl: rightStatus.fetchImpl, apiKey: 'test-key', now: NOW });
+  assert.equal(kept.reply, 'One task is in progress.');
+});
+
 test('assistant: multi-part status questions accept each requested filter', async t => {
   const { db, auth, site, close } = await fixture();
   t.after(close);
@@ -541,6 +591,24 @@ test('assistant: every supported status value is recognized in the question', as
   const second = await ask(db, site, auth.users.viewer, 'How many submitted cost impacts are there?', 'en',
     { fetchImpl: submitted.fetchImpl, apiKey: 'test-key', now: NOW });
   assert.equal(second.reply, 'no such data in this site');
+
+  // The remaining UI statuses are recognized in both languages as well: a to-do task and a
+  // cost impact whose notification was sent are supported filters, not unknown wording.
+  for (const [language, question, family, status, expected, answer] of [
+    ['en', 'How many to-do tasks are there?', 'tasks', 'todo', 'no such data in this site', 'There are none.'],
+    ['en', 'How many cost impacts with a notification sent are there?', 'cost_impacts', 'notification_sent',
+      'no such data in this site', 'There are none.'],
+    ['it', 'Quanti impatti con notifiche inviate ci sono?', 'cost_impacts', 'notification_sent',
+      'non risulta nei dati di questo cantiere', 'Non ce ne sono.'],
+  ]) {
+    const wording = provider([
+      { role: 'assistant', content: '', tool_calls: [toolCall('count_records', { family, status })] },
+      { role: 'assistant', content: answer },
+    ]);
+    const result = await ask(db, site, auth.users.viewer, question, language,
+      { fetchImpl: wording.fetchImpl, apiKey: 'test-key', now: NOW });
+    assert.equal(result.reply, expected, question);
+  }
 
   // The wording the interface uses for the same values is recognized as well: the singular
   // "lavoro completato", "respinto" and "presentato" name a supported status.
@@ -797,7 +865,7 @@ test('assistant: a family keeps its period in a follow-up that names none', asyn
 test('assistant: status and period coverage is joint, not separate', async t => {
   const { db, auth, site, close } = await fixture();
   t.after(close);
-  // Two of the four requested combinations are missing: the absence is not established.
+  // Two of the requested pairs are missing: the absence is not established.
   const partial = provider([
     { role: 'assistant', content: '', tool_calls: [
       toolCall('count_records', { family: 'tasks', status: 'todo', period: 'today' }),
@@ -1023,4 +1091,94 @@ test('assistant: a text filter the question did not ask for cannot prove absence
   const second = await ask(db, site, auth.users.viewer, 'Are there deviations about scaffold?', 'en',
     { fetchImpl: requested.fetchImpl, apiKey: 'test-key', now: NOW });
   assert.equal(second.reply, 'no such data in this site');
+});
+
+test('assistant: a status keeps the period named next to it in the same family', async t => {
+  const { db, auth, site, close } = await fixture();
+  t.after(close);
+  // Two requested pairs inside one family: open today and closed this week. The other two
+  // combinations of the family's statuses and periods were never asked for.
+  for (const [language, question, answer, expected] of [
+    ['en', 'Are there open deviations today and closed deviations this week?',
+      'None open today and none closed this week.', 'no such data in this site'],
+    ['it', 'Ci sono deviazioni aperte oggi e deviazioni chiuse questa settimana?',
+      'Nessuna aperta oggi e nessuna chiusa questa settimana.', 'non risulta nei dati di questo cantiere'],
+  ]) {
+    const { fetchImpl } = provider([
+      { role: 'assistant', content: '', tool_calls: [
+        toolCall('count_records', { family: 'deviations', status: 'open', period: 'today' }),
+        toolCall('count_records', { family: 'deviations', status: 'closed', period: 'this_week' }),
+      ] },
+      { role: 'assistant', content: answer },
+    ]);
+    const result = await ask(db, site, auth.users.viewer, question, language,
+      { fetchImpl, apiKey: 'test-key', now: NOW });
+    assert.equal(result.reply, expected, question);
+  }
+
+  // The crossed pairs are not the requested ones: the task family is empty, so the absence
+  // can only rest on the two pairs the question asked for (todo today, blocked this week).
+  const matched = provider([
+    { role: 'assistant', content: '', tool_calls: [
+      toolCall('count_records', { family: 'tasks', status: 'todo', period: 'today' }),
+      toolCall('count_records', { family: 'tasks', status: 'blocked', period: 'this_week' }),
+    ] },
+    { role: 'assistant', content: 'None to do today and none blocked this week.' },
+  ]);
+  const first = await ask(db, site, auth.users.viewer, 'Are there todo tasks today and blocked tasks this week?', 'en',
+    { fetchImpl: matched.fetchImpl, apiKey: 'test-key', now: NOW });
+  assert.equal(first.reply, 'no such data in this site');
+
+  const crossed = provider([
+    { role: 'assistant', content: '', tool_calls: [
+      toolCall('count_records', { family: 'tasks', status: 'todo', period: 'this_week' }),
+      toolCall('count_records', { family: 'tasks', status: 'blocked', period: 'today' }),
+    ] },
+    { role: 'assistant', content: 'None to do today and none blocked this week.' },
+  ]);
+  const second = await ask(db, site, auth.users.viewer, 'Are there todo tasks today and blocked tasks this week?', 'en',
+    { fetchImpl: crossed.fetchImpl, apiKey: 'test-key', now: NOW });
+  assert.equal(second.reply, 'I could not verify it');
+
+  // The resolved pairs survive a follow-up that names neither a status nor a period.
+  const followUp = provider([
+    { role: 'assistant', content: '', tool_calls: [
+      toolCall('count_records', { family: 'deviations', status: 'open', period: 'today' }),
+      toolCall('count_records', { family: 'deviations', status: 'closed', period: 'this_week' }),
+    ] },
+    { role: 'assistant', content: 'None open today and none closed this week.' },
+  ]);
+  const third = await chat(db, { siteId: site.id, user: auth.users.viewer, language: 'en', messages: [
+    { role: 'user', content: 'Are there open deviations today and closed deviations this week?' },
+    { role: 'assistant', content: 'None open today and none closed this week.' },
+    { role: 'user', content: 'And how many?' },
+  ] }, { fetchImpl: followUp.fetchImpl, apiKey: 'test-key', now: NOW });
+  assert.equal(third.reply, 'no such data in this site');
+});
+
+test('assistant: a successful filtered count is kept, not replaced', async t => {
+  const { db, auth, site, close } = await fixture();
+  t.after(close);
+  const createdAt = '2026-12-01T08:00:00.000Z';
+  await db.run(`INSERT INTO tasks (id, site_id, title, executor, verifier, status, created_at)
+    VALUES (?, ?, 'Synthetic todo task', 'Synthetic crew', 'Synthetic checker', 'todo', ?)`,
+  randomUUID(), site.id, createdAt);
+  for (const status of ['submitted', 'notification_sent']) {
+    await db.run(`INSERT INTO cost_impacts (id, site_id, title, status, created_at)
+      VALUES (?, ?, ?, ?, ?)`, randomUUID(), site.id, `Synthetic ${status} claim`, status, createdAt);
+  }
+  for (const [language, question, family, status, answer] of [
+    ['it', 'Quante attività da fare ci sono?', 'tasks', 'todo', 'Una attività da fare.'],
+    ['en', 'How many submitted cost impacts are there?', 'cost_impacts', 'submitted', 'One submitted cost impact.'],
+    ['it', 'Quanti impatti con notifica inviata ci sono?', 'cost_impacts', 'notification_sent',
+      'Un impatto con notifica inviata.'],
+  ]) {
+    const { fetchImpl } = provider([
+      { role: 'assistant', content: '', tool_calls: [toolCall('count_records', { family, status })] },
+      { role: 'assistant', content: answer },
+    ]);
+    const result = await ask(db, site, auth.users.viewer, question, language,
+      { fetchImpl, apiKey: 'test-key', now: NOW });
+    assert.equal(result.reply, answer, question);
+  }
 });
