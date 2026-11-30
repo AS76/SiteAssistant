@@ -327,26 +327,48 @@ function localWallClock(timeZone) {
   }
 }
 
-function dayStartInstant(day, timeZone) {
-  const wall = Date.parse(`${day}T00:00:00.000Z`);
-  const formatter = localWallClock(timeZone);
-  if (!formatter || !Number.isFinite(wall)) return wall;
-  let instant = wall;
-  for (let attempt = 0; attempt < 3; attempt += 1) {
-    const parts = Object.fromEntries(formatter.formatToParts(new Date(instant))
-      .filter(part => part.type !== 'literal').map(part => [part.type, part.value]));
-    const localWall = Date.parse(`${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}:${parts.second}.000Z`);
-    if (!Number.isFinite(localWall)) return wall;
-    const corrected = wall - (localWall - instant);
-    if (corrected === instant) break;
-    instant = corrected;
-  }
-  return instant;
+const DAY_MS = 86_400_000;
+
+// The wall clock of an instant, read back as if it were UTC: the difference
+// with the instant is the zone offset in force at that moment.
+function localWallInstant(instant, formatter) {
+  const parts = Object.fromEntries(formatter.formatToParts(new Date(instant))
+    .filter(part => part.type !== 'literal').map(part => [part.type, part.value]));
+  return Date.parse(`${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}:${parts.second}.000Z`);
 }
 
-// `null` means "no expiry": an indefinite validity, an absent validity and a
-// validity that cannot be read as a calendar day have none. The caller decides
-// what an unreadable validity means; it is never silently treated as valid.
+// The first instant whose local calendar day is `day` or later. On most days
+// that is the local midnight itself; when a daylight-saving change removes the
+// local midnight (the clock jumps from 23:59 to 01:00), the first existing
+// instant of that day is used instead, so the declared day is never shortened
+// and the boundary never oscillates between the two candidate offsets.
+function dayStartInstant(day, timeZone) {
+  const target = Date.parse(`${day}T00:00:00.000Z`);
+  const formatter = localWallClock(timeZone);
+  if (!formatter || !Number.isFinite(target)) return NaN;
+  const offsetAt = instant => {
+    const wall = localWallInstant(instant, formatter);
+    return Number.isFinite(wall) ? wall - instant : null;
+  };
+  // A zone changes offset at most once in a day, so the offsets 24 hours before
+  // and after the target bracket every candidate midnight.
+  const before = offsetAt(target - DAY_MS);
+  const after = offsetAt(target + DAY_MS);
+  if (before == null || after == null) return NaN;
+  const candidates = [...new Set([target - before, target - after])].sort((left, right) => left - right);
+  for (const instant of candidates) {
+    const wall = localWallInstant(instant, formatter);
+    if (Number.isFinite(wall) && wall >= target) return instant;
+  }
+  // Unreachable for the zones the platform knows: no candidate reaches the
+  // declared day, so the later one is the closest safe boundary.
+  return candidates[candidates.length - 1];
+}
+
+// `null` means "no expiry": an indefinite validity, an absent validity, a
+// validity that cannot be read as a calendar day and a time zone the platform
+// does not know have none. The caller decides what that means; it is never
+// silently treated as valid.
 export function releaseValidityExpiry(validity, timeZone = 'UTC') {
   if (validity == null || validity === INDEFINITE_VALIDITY) return null;
   const parsed = new Date(`${validity}T00:00:00.000Z`);

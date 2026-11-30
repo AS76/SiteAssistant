@@ -450,9 +450,16 @@ test('a validity is read as a calendar day in the time zone of the site', t => {
   t.assert.equal(releaseValidityExpiry('2030-03-31', 'Europe/Rome'), '2030-03-31T22:00:00.000Z');
   t.assert.equal(releaseValidityExpiry('2030-12-31', 'UTC'), '2031-01-01T00:00:00.000Z');
   t.assert.equal(releaseValidityExpiry('2030-12-31', 'Pacific/Kiritimati'), '2030-12-31T10:00:00.000Z');
+  // Beirut removes the local midnight of 2026-03-29: the day starts at 01:00
+  // local, 22:00Z, not at the previous 23:00 nor an hour later.
+  t.assert.equal(releaseValidityExpiry('2026-03-28', 'Asia/Beirut'), '2026-03-28T22:00:00.000Z');
+  t.assert.equal(releaseValidityExpiry('2026-03-29', 'Asia/Beirut'), '2026-03-29T21:00:00.000Z');
+  t.assert.equal(releaseValidityExpiry('2026-03-30', 'Asia/Beirut'), '2026-03-30T21:00:00.000Z');
   t.assert.equal(releaseValidityExpiry('indefinite', 'Europe/Rome'), null);
   t.assert.equal(releaseValidityExpiry(null, 'Europe/Rome'), null);
   // The database checks only the shape: an impossible day is not a valid end.
   t.assert.equal(releaseValidityExpiry('2030-13-01', 'Europe/Rome'), null);
   t.assert.equal(releaseValidityExpiry('2030-02-30', 'Europe/Rome'), null);
+  // An unknown time zone makes the interval unreadable, not indefinite.
+  t.assert.equal(releaseValidityExpiry('2030-12-31', 'Not/AZone'), null);
 });
