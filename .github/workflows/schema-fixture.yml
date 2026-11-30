@@ -1,0 +1,48 @@
+name: schema-fixture
+
+# Rigenera le fixture di schema con un PostgreSQL 16 reale (vincolo owner:
+# PG reale solo in GitHub Actions, mai sulla VPS).
+on:
+  push:
+    paths:
+      - '.github/workflows/schema-fixture.yml'
+  workflow_dispatch:
+    inputs:
+      engine:
+        description: 'Engine (pg16 | sqlite)'
+        required: true
+        default: 'pg16'
+  # push trigger uses pg16 by default via the default below
+
+jobs:
+  regenerate:
+    name: Regenerate pg16 fixture
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: siteassistant_test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DB_DRIVER: pg
+      SA_TEST_DB: siteassistant_test
+      DATABASE_URL_TEST: postgres://postgres:postgres@127.0.0.1:5432/siteassistant_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm ci || npm install --no-audit --no-fund
+      - run: node scripts/migrations-schema.mjs ${{ inputs.engine || 'pg16' }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: schema-fixture-pg16
+          path: tests/fixtures/migrations/pg16.schema.json
+          if-no-files-found: error

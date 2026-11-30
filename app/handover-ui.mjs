@@ -72,6 +72,117 @@ export function renderHandoverAttestations({ set, canWrite = false, t }) {
   </section>`;
 }
 
+const releaseOutcomeKeys = {
+  not_released: 'releaseOutcomeNotReleased',
+  released_with_restrictions: 'releaseOutcomeRestricted',
+  released_for_defined_use: 'releaseOutcomeDefinedUse',
+};
+
+function releaseValidity(value, t) {
+  if (!value) return '—';
+  return value.indefinite ? esc(t('releaseValidityIndefinite')) : date(value.until);
+}
+
+// The scope of a historical decision is resolved against the revision it was
+// recorded on; the labels of the selected revision are used only as a fallback.
+function releaseScopeText(decision, revision, t) {
+  const areas = Array.isArray(decision.scope) ? decision.scope : [];
+  if (!areas.length) return '—';
+  const refs = Array.isArray(revision?.refs) ? revision.refs : [];
+  return areas.map(area => {
+    const ref = refs.find(row => row.ref_kind === area.kind &&
+      String(row.ref_id).toLowerCase() === String(area.id).toLowerCase());
+    return `${esc(t(kindKeys[area.kind] || 'coreUnknown'))}: ${esc(ref?.label || area.id)}`;
+  }).join('<br>');
+}
+
+function releaseUsersText(decision, t) {
+  const users = Array.isArray(decision.users) ? decision.users : [];
+  if (!users.length) return '—';
+  return users.map(entry => entry.role
+    ? esc(t(`responsibleRole_${entry.role}`))
+    : `<code>${esc(entry.userId)}</code>`).join(', ');
+}
+
+function releaseResidualText(decision, t) {
+  const actions = Array.isArray(decision.residual_actions) ? decision.residual_actions : [];
+  if (!actions.length) return '—';
+  return actions.map(row => `${esc(row.action)} — ${esc(t('releaseResponsible'))}: <code>${esc(row.responsibleUserId)}</code>`)
+    .join('<br>');
+}
+
+function releaseRevisionBadge(decision, { revision, currentRevisionId }, t) {
+  const current = currentRevisionId != null && decision.revision_id === currentRevisionId;
+  const selected = revision != null && decision.revision_id === revision.id;
+  return `<span class="badge" data-release-revision-badge="${current ? 'current' : 'historical'}"
+    data-release-selected="${selected}">${esc(t(current ? 'releaseCurrentRevision' : 'releaseHistoricalRevision'))}</span>`;
+}
+
+export function renderHandoverReleases({
+  releases = null, canWrite = false, revision = null, currentRevisionId = null, t,
+}) {
+  if (releases == null) return '';
+  const decisions = Array.isArray(releases) ? releases : Array.isArray(releases.decisions) ? releases.decisions : [];
+  const refs = Array.isArray(revision?.refs) ? revision.refs : [];
+  const form = canWrite && revision?.status === 'published' ? `<form data-handover-form="release-decision" class="form-grid">
+    <label class="field"><span>${esc(t('releaseOutcome'))}</span>
+      <select name="outcome" required>${Object.entries(releaseOutcomeKeys).map(([outcome, key]) =>
+        `<option value="${outcome}">${esc(t(key))}</option>`).join('')}</select></label>
+    <label class="field"><span>${esc(t('releaseValidity'))}</span>
+      <select name="validityKind">
+        <option value="">${esc(t('releaseValidityNone'))}</option>
+        <option value="until">${esc(t('releaseValidityUntil'))}</option>
+        <option value="indefinite">${esc(t('releaseValidityIndefinite'))}</option>
+      </select></label>
+    <label class="field"><span>${esc(t('releaseValidityUntil'))}</span>
+      <input type="date" name="validityUntil"></label>
+    <label class="field full"><span>${esc(t('releaseConditions'))}</span>
+      <textarea name="conditions" maxlength="10000" rows="2"></textarea></label>
+    <label class="field full"><span>${esc(t('releaseMeasures'))}</span>
+      <textarea name="measures" maxlength="10000" rows="2"></textarea></label>
+    <fieldset class="field full"><legend>${esc(t('releaseScope'))}</legend>
+      ${refs.length ? refs.map(ref => `<label><input type="checkbox" name="scope" value="${esc(ref.ref_kind)}:${esc(ref.ref_id)}">
+        ${esc(ref.label)}</label>`).join('') : `<p class="note">${esc(t('releaseNoScope'))}</p>`}
+    </fieldset>
+    <fieldset class="field full"><legend>${esc(t('releaseUsers'))}</legend>
+      ${['owner', 'editor', 'verifier', 'viewer'].map(role => `<label><input type="checkbox" name="userRole" value="${role}">
+        ${esc(t(`responsibleRole_${role}`))}</label>`).join('')}
+      <label class="full"><span>${esc(t('releaseUserIds'))}</span>
+        <input name="userIds" placeholder="${esc(t('releaseUserIdsHint'))}"></label>
+    </fieldset>
+    <label class="field full"><span>${esc(t('releaseResidualActions'))}</span>
+      <textarea name="residualActions" rows="3" placeholder="${esc(t('releaseResidualActionsHint'))}"></textarea></label>
+    <div class="form-actions"><button type="submit" class="primary">${esc(t('releaseSubmit'))}</button></div>
+    <p class="note full">${esc(t('releaseNotice'))}</p>
+  </form>` : '';
+  return `<section class="handover-releases panel" data-handover-releases>
+    <div class="panel-header"><div><h2>${esc(t('handoverReleases'))}</h2>
+      <p class="subtitle">${esc(t('releaseNotice'))}</p></div></div>
+    <div class="panel-body">
+      ${decisions.length ? `<ol class="handover-release-history">${decisions.map(decision => `
+        <li data-release-id="${esc(decision.id)}" data-release-outcome="${esc(decision.outcome)}"
+            data-release-revision="${esc(decision.revision_id)}">
+          <div class="panel-header"><div>
+            <h3><span class="badge" data-status="${esc(decision.outcome)}">${esc(t(releaseOutcomeKeys[decision.outcome] || 'coreUnknown'))}</span>
+              ${esc(t('handoverVersion'))} ${Number(decision.revision_number)}
+              ${releaseRevisionBadge(decision, { revision, currentRevisionId }, t)}</h3>
+            <p class="subtitle">${esc(t('releaseDecidedAt'))}: ${esc(String(decision.decided_at || '').replace('T', ' ').slice(0, 19))}
+              · ${esc(t('releaseDecidedBy'))}: <code>${esc(decision.decided_by_id || '—')}</code></p>
+          </div></div>
+          <dl class="detail-grid">
+            <div><dt>${esc(t('releaseValidity'))}</dt><dd>${releaseValidity(decision.validity, t)}</dd></div>
+            <div><dt>${esc(t('releaseConditions'))}</dt><dd class="prewrap">${esc(decision.conditions || '—')}</dd></div>
+            <div><dt>${esc(t('releaseMeasures'))}</dt><dd class="prewrap">${esc(decision.measures || '—')}</dd></div>
+            <div><dt>${esc(t('releaseScope'))}</dt><dd>${releaseScopeText(decision, decision.revision_id === revision?.id ? revision : null, t)}</dd></div>
+            <div><dt>${esc(t('releaseUsers'))}</dt><dd>${releaseUsersText(decision, t)}</dd></div>
+            <div><dt>${esc(t('releaseResidualActions'))}</dt><dd>${releaseResidualText(decision, t)}</dd></div>
+          </dl>
+        </li>`).join('')}</ol>` : `<p class="note">${esc(t('releaseNone'))}</p>`}
+      ${form}
+    </div>
+  </section>`;
+}
+
 function date(value) {
   return value ? esc(String(value).slice(0, 10)) : '—';
 }
@@ -152,7 +263,7 @@ export function renderHandoverRevision({ revision, canWrite = false, isCurrent =
   </article>`;
 }
 
-export function renderHandoverDetail({ dossier, selectedRevision, canWrite = false, attestationSet = null, t }) {
+export function renderHandoverDetail({ dossier, selectedRevision, canWrite = false, attestationSet = null, releases = null, t }) {
   const currentId = dossier.current_revision_id;
   return `<section class="handover-view" data-handover-view="detail">
     <div class="panel"><div class="panel-header"><div><button type="button" class="text-button" data-handover-action="back">← ${esc(t('handoverDossiers'))}</button>
@@ -177,11 +288,48 @@ export function renderHandoverDetail({ dossier, selectedRevision, canWrite = fal
     ${renderHandoverRevision({ revision: selectedRevision, canWrite,
       isCurrent: selectedRevision?.id === currentId, t })}
     ${renderHandoverAttestations({ set: attestationSet, canWrite, t })}
+    ${renderHandoverReleases({ releases, canWrite, revision: selectedRevision,
+      currentRevisionId: dossier.current_revision_id, t })}
   </section>`;
 }
 
 function formText(form, name) {
   return String(form.elements[name]?.value || '').trim();
+}
+
+function checkedValues(form, name) {
+  if (typeof form.querySelectorAll === 'function') {
+    return [...form.querySelectorAll(`[name="${name}"]:checked`)].map(element => String(element.value));
+  }
+  const field = form.elements?.[name];
+  if (!field) return [];
+  return (Array.isArray(field) ? field : [field]).filter(element => element.checked).map(element => String(element.value));
+}
+
+function releaseInput(form, revision) {
+  const scope = checkedValues(form, 'scope').flatMap(value => {
+    const index = value.indexOf(':');
+    return index < 0 ? [] : [{ kind: value.slice(0, index), id: value.slice(index + 1) }];
+  });
+  const users = [
+    ...checkedValues(form, 'userRole').map(role => ({ role })),
+    ...formText(form, 'userIds').split(',').map(value => value.trim()).filter(Boolean).map(userId => ({ userId })),
+  ];
+  const kind = formText(form, 'validityKind');
+  const validity = kind === 'indefinite' ? { indefinite: true }
+    : kind === 'until' ? { until: formText(form, 'validityUntil') } : null;
+  const residualActions = formText(form, 'residualActions').split('\n').map(line => line.trim()).filter(Boolean)
+    .map(line => {
+      const [action = '', responsibleUserId = ''] = line.split('|').map(value => value.trim());
+      return { action, responsibleUserId };
+    });
+  return {
+    revisionId: revision.id,
+    outcome: formText(form, 'outcome'),
+    conditions: formText(form, 'conditions') || null,
+    measures: formText(form, 'measures') || null,
+    scope, users, validity, residualActions,
+  };
 }
 
 function revisionInput(form) {
@@ -209,7 +357,7 @@ export function mountHandoverDossiers(root, { api, site, role, language = 'it', 
   root.innerHTML = '<div data-handover-mount></div>';
   const container = root.firstElementChild;
   const canWrite = handoverRoleCanEdit(role);
-  let dossiers = [], dossier = null, revision = null, attestationSet = null,
+  let dossiers = [], dossier = null, revision = null, attestationSet = null, releases = null,
     references = { place: [], asset: [], document: [], evidence: [] };
   // A lost response re-renders the form, so the retry key of the pending attempt lives here and not
   // in the form dataset: the same declaration must retry with the same key and cannot duplicate.
@@ -225,7 +373,7 @@ export function mountHandoverDossiers(root, { api, site, role, language = 'it', 
   function renderDetail(error = null) {
     if (!alive()) return;
     container.innerHTML = `${error ? failure(error) : ''}${renderHandoverDetail({ dossier, selectedRevision: revision,
-      canWrite, attestationSet, t })}`;
+      canWrite, attestationSet, releases, t })}`;
     populateReferences();
   }
 
@@ -267,6 +415,11 @@ export function mountHandoverDossiers(root, { api, site, role, language = 'it', 
     catch { return null; }
   }
 
+  async function loadReleases() {
+    try { return await api.listHandoverReleases(site, dossier.id); }
+    catch { return null; }
+  }
+
   async function loadRevision(id) {
     revision = await api.getHandoverRevision(site, dossier.id, id);
     attestationSet = revision.status === 'draft' ? null : await loadAttestations(id);
@@ -279,6 +432,7 @@ export function mountHandoverDossiers(root, { api, site, role, language = 'it', 
       const selected = revisionId || dossier.current_revision_id || dossier.revisions[0]?.id;
       revision = selected ? await api.getHandoverRevision(site, dossier.id, selected) : null;
       attestationSet = revision && revision.status !== 'draft' ? await loadAttestations(revision.id) : null;
+      releases = await loadReleases();
       if (!alive()) return;
       renderDetail();
       void loadReferenceChoices().catch(error => { if (alive()) renderDetail(error); });
@@ -292,7 +446,7 @@ export function mountHandoverDossiers(root, { api, site, role, language = 'it', 
     try {
       if (action === 'open') await openDossier(control.dataset.id);
       else if (action === 'open-revision') await loadRevision(control.dataset.id);
-      else if (action === 'back') { dossier = null; revision = null; attestationSet = null; await loadList(); }
+      else if (action === 'back') { dossier = null; revision = null; attestationSet = null; releases = null; await loadList(); }
       else if (action === 'remove-ref') {
         revision = await api.removeHandoverRef(site, dossier.id, revision.id, control.dataset.id);
         await openDossier(dossier.id, revision.id);
@@ -346,6 +500,10 @@ export function mountHandoverDossiers(root, { api, site, role, language = 'it', 
         await api.reauthenticate({ password: form.elements.password?.value || '' });
         attestationSet = await api.attestHandoverRevision(site, dossier.id, revision.id, body,
           attestationAttempt.key);
+        renderDetail();
+      } else if (operation === 'release-decision') {
+        await api.createHandoverRelease(site, dossier.id, releaseInput(form, revision));
+        releases = await loadReleases();
         renderDetail();
       }
     } catch (error) {
