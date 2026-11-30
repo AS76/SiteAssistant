@@ -328,7 +328,55 @@ for (const driver of ['sqlite', 'pg']) test(`handover effective release state ${
     t.assert.equal(JSON.parse(audit[0].changes).kind, 'revocation');
   });
 
+  await t.test('the validity is read in the time zone frozen with the decision', async () => {
+    const frozen = await prepare('Synthetic frozen zone dossier');
+    const later = await prepare('Synthetic later decision dossier');
+    t.mock.timers.setTime(Date.parse(decidedAt));
+    const decision = checked(t, await decide(frozen.dossier.id, restricted(frozen.revision)), 201);
+    t.assert.equal(decision.validity_timezone, 'Europe/Rome');
+    const rome = checked(t, await state(frozen.dossier.id), 200);
+    t.assert.equal(rome.expiresAt, '2030-12-31T23:00:00.000Z');
+
+    // The owner moves the site to another time zone: a past decision keeps the
+    // zone that gave its calendar day meaning, so its expiry does not move.
+    const moved = checked(t, await request(`/api/sites/${site.id}`, { method: 'PATCH', cookie: sessions.owner,
+      body: { time_zone: 'America/New_York' } }), 200);
+    t.assert.equal(moved.time_zone, 'America/New_York');
+    const frozenState = checked(t, await state(frozen.dossier.id), 200);
+    t.assert.equal(frozenState.expiresAt, '2030-12-31T23:00:00.000Z');
+    t.assert.equal(frozenState.decision.validity_timezone, 'Europe/Rome');
+    t.assert.equal((await db.get('SELECT validity_timezone FROM release_decisions WHERE id = ?', decision.id))
+      .validity_timezone, 'Europe/Rome');
+
+    // The boundary is the one of the frozen zone: still released one second
+    // before it, not released at it.
+    t.mock.timers.setTime(Date.parse(frozenState.expiresAt) - 1000);
+    sessions.owner = await relogin('owner');
+    t.assert.equal(checked(t, await state(frozen.dossier.id), 200).state, 'released_with_restrictions');
+    t.mock.timers.setTime(Date.parse(frozenState.expiresAt));
+    sessions.owner = await relogin('owner');
+    t.assert.equal(checked(t, await state(frozen.dossier.id), 200).state, 'not_released');
+
+    // A decision recorded after the change freezes the new zone, and its
+    // calendar day ends at 2031-01-01T05:00Z in New York.
+    const newYork = checked(t, await decide(later.dossier.id, restricted(later.revision)), 201);
+    t.assert.equal(newYork.validity_timezone, 'America/New_York');
+    const laterState = checked(t, await state(later.dossier.id), 200);
+    t.assert.equal(laterState.expiresAt, '2031-01-01T05:00:00.000Z');
+
+    // Restoring the site leaves the recorded decisions untouched.
+    checked(t, await request(`/api/sites/${site.id}`, { method: 'PATCH', cookie: sessions.owner,
+      body: { time_zone: 'Europe/Rome' } }), 200);
+    t.assert.equal(checked(t, await state(frozen.dossier.id), 200).expiresAt, '2030-12-31T23:00:00.000Z');
+    t.assert.equal(checked(t, await state(later.dossier.id), 200).expiresAt, '2031-01-01T05:00:00.000Z');
+  });
+
   await t.test('H10: a missing decision is not a release and a cross-site access is refused', async () => {
+    // This case only needs a reader and a writer session, so it sets its own
+    // instant instead of inheriting the clock of the previous case.
+    t.mock.timers.setTime(Date.parse(decidedAt));
+    sessions.owner = await relogin('owner');
+    sessions.viewer = await relogin('viewer');
     const prepared = await prepare('Synthetic undecided state dossier');
     const empty = checked(t, await state(prepared.dossier.id), 200);
     t.assert.equal(empty.state, 'not_released');
@@ -356,7 +404,7 @@ for (const driver of ['sqlite', 'pg']) test(`handover effective release state ${
 
     // A dossier of another site is a cross-site reference, for reads as well.
     const another = checked(t, await request(`/api/sites/${other.id}/handover/dossiers`,
-      { method: 'POST', cookie: cookies.owner, body: { title: 'Other site state dossier' } }), 201);
+      { method: 'POST', cookie: sessions.owner, body: { title: 'Other site state dossier' } }), 201);
     t.assert.equal(checked(t, await state(another.id, { siteId: other.id }), 200).state, 'not_released');
     checked(t, await recordEvent(another.id, {
       kind: 'revocation', decisionId: foreign.id, reason: 'Synthetic cross-site withdrawal.',

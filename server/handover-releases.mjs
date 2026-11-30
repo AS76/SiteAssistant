@@ -284,13 +284,18 @@ export async function createReleaseDecision(db, dossierId, input, user, { siteId
     const scope = scopeInput(input.scope ?? [], refs);
     const users = await usersInput(input.users ?? [], tx, site);
     const residualActions = await residualActionsInput(input.residualActions ?? [], tx, site);
+    // The validity is a calendar day: the zone in force now is the one that
+    // gives it meaning, and it is frozen with the decision so a later change of
+    // the site time zone cannot move the expiry of this release.
+    const validityTimeZone = await siteTimeZone(tx, site);
     const now = new Date().toISOString();
     const row = await tx.get(`INSERT INTO release_decisions
       (id, site_id, dossier_id, revision_id, revision_number, revision_content_hash, outcome,
-       conditions, measures, scope, users, validity, residual_actions, decided_by_id, decided_at, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`,
+       conditions, measures, scope, users, validity, validity_timezone, residual_actions,
+       decided_by_id, decided_at, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`,
     randomUUID(), site, dossier, revision.id, Number(revision.revision), revision.content_hash, outcome,
-    conditions, measures, JSON.stringify(scope), JSON.stringify(users), validity,
+    conditions, measures, JSON.stringify(scope), JSON.stringify(users), validity, validityTimeZone,
     JSON.stringify(residualActions), user.id, now, now);
     // The audit event is the immutable record of the act; it repeats the
     // attestations it relied on so the basis of the decision stays readable.
@@ -307,9 +312,9 @@ export async function createReleaseDecision(db, dossierId, input, user, { siteId
 
 // A validity is a calendar day, not an instant: the recorded date is the last
 // day the release covers, and the expiry is the first instant of the next day
-// in the time zone of the site that recorded the decision. The inverse of a
-// local calendar date is computed from the offset in force at that moment, so a
-// release ending on a daylight-saving change keeps its declared day.
+// in the time zone frozen with the decision. The inverse of a local calendar
+// date is computed from the offsets in force around that moment, so a release
+// ending on a daylight-saving change keeps its declared day.
 function localWallClock(timeZone) {
   try {
     return new Intl.DateTimeFormat('en-GB', {
@@ -417,7 +422,7 @@ export async function effectiveReleaseState(db, { siteId, dossierId } = {}, user
     FROM handover_dossier_revisions AS revision
     JOIN handover_dossiers AS dossier ON dossier.id = revision.dossier_id
     WHERE revision.id = ? AND revision.dossier_id = ?`, decision.revision_id, dossier);
-  const expiresAt = releaseValidityExpiry(latest.validity, await siteTimeZone(db, site));
+  const expiresAt = releaseValidityExpiry(latest.validity, latest.validity_timezone || 'UTC');
   // The database only checks the shape of a validity, not that the day exists.
   // A day that cannot be interpreted makes the recorded interval unreadable, so
   // the state is reported as unverifiable instead of having no expiry.
