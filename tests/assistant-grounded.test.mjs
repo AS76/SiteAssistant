@@ -665,6 +665,59 @@ test('assistant: a grouped count filtered by status covers only that status', as
   assert.equal(second.reply, 'no such data in this site');
 });
 
+test('assistant: a requested period stays with the family that names it', async t => {
+  const { db, auth, site, close } = await fixture();
+  t.after(close);
+  // Two pairs, not four: deviations today and tasks this week answer the question.
+  const paired = provider([
+    { role: 'assistant', content: '', tool_calls: [
+      toolCall('count_records', { family: 'deviations', period: 'today' }),
+      toolCall('count_records', { family: 'tasks', period: 'this_week' }),
+    ] },
+    { role: 'assistant', content: 'None today and none this week.' },
+  ]);
+  const first = await ask(db, site, auth.users.viewer, 'Are there deviations today and tasks this week?', 'en',
+    { fetchImpl: paired.fetchImpl, apiKey: 'test-key', now: NOW });
+  assert.equal(first.reply, 'no such data in this site');
+
+  // The other family's window does not cover the pair: the calls are crossed.
+  const crossed = provider([
+    { role: 'assistant', content: '', tool_calls: [
+      toolCall('count_records', { family: 'deviations', period: 'this_week' }),
+      toolCall('count_records', { family: 'tasks', period: 'today' }),
+    ] },
+    { role: 'assistant', content: 'None today and none this week.' },
+  ]);
+  const second = await ask(db, site, auth.users.viewer, 'Are there deviations today and tasks this week?', 'en',
+    { fetchImpl: crossed.fetchImpl, apiKey: 'test-key', now: NOW });
+  assert.equal(second.reply, 'I could not verify it');
+
+  // A family named without a period is not forced into the other family's window.
+  const unrestricted = provider([
+    { role: 'assistant', content: '', tool_calls: [
+      toolCall('count_records', { family: 'deviations', period: 'today' }),
+      toolCall('count_records', { family: 'tasks' }),
+    ] },
+    { role: 'assistant', content: 'No deviations today and no tasks.' },
+  ]);
+  const third = await ask(db, site, auth.users.viewer, 'Are there deviations today and tasks?', 'en',
+    { fetchImpl: unrestricted.fetchImpl, apiKey: 'test-key', now: NOW });
+  assert.equal(third.reply, 'no such data in this site');
+
+  // The same association in Italian: "oggi" belongs to the deviations, "questa settimana" to
+  // the tasks.
+  const italian = provider([
+    { role: 'assistant', content: '', tool_calls: [
+      toolCall('count_records', { family: 'deviations', period: 'today' }),
+      toolCall('count_records', { family: 'tasks', period: 'this_week' }),
+    ] },
+    { role: 'assistant', content: 'Nessuna deviazione oggi e nessuna attività questa settimana.' },
+  ]);
+  const fourth = await ask(db, site, auth.users.viewer, 'Ci sono deviazioni oggi e attività questa settimana?', 'it',
+    { fetchImpl: italian.fetchImpl, apiKey: 'test-key', now: NOW });
+  assert.equal(fourth.reply, 'non risulta nei dati di questo cantiere');
+});
+
 test('assistant: status and period coverage is joint, not separate', async t => {
   const { db, auth, site, close } = await fixture();
   t.after(close);

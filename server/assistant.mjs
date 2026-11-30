@@ -309,6 +309,27 @@ function requestedPeriods(text) {
   return Object.keys(PERIOD_INTENT).filter(period => PERIOD_INTENT[period].test(text));
 }
 
+// The period a question names belongs to the family named next to it: "deviations today and
+// tasks this week" asks for two windows, not for the four combinations of a Cartesian product.
+// A period segment without a family applies to every named family, like a status segment.
+function periodAssociations(text, families) {
+  if (typeof text !== 'string' || !families.length) return [];
+  const pairs = [];
+  for (const segment of text.split(/\b(?:and|or|e|o)\b|,/i)) {
+    const segmentFamilies = requestedFamilies(segment);
+    for (const period of requestedPeriods(segment)) {
+      for (const family of (segmentFamilies.length ? segmentFamilies : families)) {
+        const pair = `${family}:${period}`;
+        if (!pairs.includes(pair)) pairs.push(pair);
+      }
+    }
+  }
+  return pairs.map(pair => {
+    const [family, period] = pair.split(':');
+    return { family, period };
+  });
+}
+
 // A result is pertinent when it covers the requested period and queried a record family the
 // question named; for an unambiguous status question, the family's status column must have
 // been filtered by that value. A question that names no queryable family is rejected in
@@ -316,12 +337,18 @@ function requestedPeriods(text) {
 // Coverage matters as much as the subject: an unrestricted question ("are there deviations?")
 // is not answered by a query narrowed to one status or one period, and a status question is not
 // answered by a query counting some other status.
-function isPertinent({ name, args, result }, families, associations, periods) {
-  if (periods.length ? !periods.includes(args?.period) : args?.period !== undefined) return false;
-  if (name === 'sum_hours') return !families.length || families.includes('time_bookings');
+// A call covers a family's window when it named one of the periods requested for that family,
+// or, when the question requested none for it, when it stayed unrestricted.
+const periodCovers = (requested, period) => requested.length ? requested.includes(period) : period === undefined;
+
+function isPertinent({ name, args, result }, families, associations, periodsFor) {
+  if (name === 'sum_hours') {
+    return (!families.length || families.includes('time_bookings')) && periodCovers(periodsFor('time_bookings'), args?.period);
+  }
   const family = args?.family;
   if (!Object.hasOwn(FAMILIES, family)) return false;
   if (families.length && !families.includes(family)) return false;
+  if (!periodCovers(periodsFor(family), args?.period)) return false;
   if (!FAMILIES[family].columns.includes('status')) return true;
   // Grouped counts list every status of the family, so they cover a requested status even when
   // its count is zero and it therefore has no row in by_status.
@@ -380,15 +407,23 @@ export function claimGuard({ reply, lang, intent, question, prior = [], calls, r
   // they cannot read: a successful query on another family establishes neither the absence nor
   // the existence of the requested fact.
   if (!families.length || UNSUPPORTED_SUBJECT.test(question || '')) return UNVERIFIED[lang];
+  // Each family keeps the periods named next to it, so two pairs are not turned into a
+  // Cartesian product. A question that names no period at all inherits the resolved window
+  // for every family: "How many closed ones?" after "...deviations today?" still means today.
+  const periodPairs = periodAssociations(question, families);
+  const periodsFor = family => {
+    const named = periodPairs.filter(pair => pair.family === family).map(pair => pair.period);
+    return named.length ? named : (periodPairs.length ? [] : periods);
+  };
   const successful = results.map((result, index) => ({ result, name: calls[index].name, args: calls[index].args }))
     .filter(({ result }) => !isFailure(result));
   if (!successful.length) return UNVERIFIED[lang];
   // A failing tool alongside a usable, pertinent result is not a failed verification: the
   // recovery round after the error keeps the answer, and the user keeps its citations.
   const usable = lastRound.some(({ name, args, result }) => !isFailure(result) && !isEmptyResult(name, result) &&
-    isPertinent({ name, args, result }, families, associations, periods));
+    isPertinent({ name, args, result }, families, associations, periodsFor));
   if (lastRound.some(({ result }) => isFailure(result)) && !usable) return UNVERIFIED[lang];
-  const pertinent = successful.filter(entry => isPertinent(entry, families, associations, periods));
+  const pertinent = successful.filter(entry => isPertinent(entry, families, associations, periodsFor));
   if (!pertinent.length) return UNVERIFIED[lang];
   const records = pertinent.filter(entry => entry.name !== 'sum_hours');
   // An absence is a statement about the whole question: every family it names must have
@@ -401,18 +436,22 @@ export function claimGuard({ reply, lang, intent, question, prior = [], calls, r
   const absenceRecords = records.filter(coversFamily);
   // Absence is claimed only when every requested combination of family, status and period
   // has its own successful result: two separate coverage sets would let open/today and
-  // rejected/this_week stand for open or rejected today or this week. A grouped count
-  // covers every status of its family only when it is not itself filtered by a status.
-  const periodOptions = periods.length ? periods : [null];
+  // rejected/this_week stand for open or rejected today or this week. A family keeps the
+  // periods named next to it, so another family's window does not stand for it. A grouped
+  // count covers every status of its family only when it is not itself filtered by a status.
   const associatedFamilies = new Set(associations.map(association => association.family));
   const statusOptions = [
     ...associations,
     ...families.filter(family => !associatedFamilies.has(family)).map(family => ({ family, status: null })),
   ];
-  const combinations = statusOptions.flatMap(({ family, status }) => periodOptions.flatMap(period => {
-    if (period && !(family === 'time_bookings' || FAMILIES[family]?.dateColumn)) return [];
-    return [{ family, status, period }];
-  }));
+  const combinations = statusOptions.flatMap(({ family, status }) => {
+    const requested = periodsFor(family);
+    const options = requested.length ? requested : [null];
+    return options.flatMap(period => {
+      if (period && !(family === 'time_bookings' || FAMILIES[family]?.dateColumn)) return [];
+      return [{ family, status, period }];
+    });
+  });
   const covers = (entry, { family, status, period }) => {
     if (familyOf(entry) !== family) return false;
     if (status) {
