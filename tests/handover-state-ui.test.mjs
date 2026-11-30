@@ -10,7 +10,7 @@ const decision = {
   revision_content_hash: 'a'.repeat(64), outcome: 'released_with_restrictions',
   conditions: 'Delivery allowed only with supervision.', measures: 'Daily punch-list check.',
   scope: [{ kind: 'place', id: 'place-1' }], users: [{ role: 'verifier' }],
-  validity: { until: '2030-12-31' },
+  validity: { until: '2030-12-31' }, validity_timezone: 'Europe/Rome',
   residual_actions: [{ action: 'Close the punch list', responsibleUserId: 'user-owner' }],
   decided_by_id: 'user-owner', decided_at: '2030-02-01T11:00:00.000Z', created_at: '2030-02-01T11:00:00.000Z',
 };
@@ -46,6 +46,8 @@ for (const language of ['it', 'en']) {
     assert.ok(html.includes(messages[language].releaseOutcomeRestricted));
     assert.ok(html.includes(messages[language].handoverEffectiveState));
     assert.ok(html.includes(messages[language].stateEvents));
+    // The validity is shown with the zone frozen with the decision.
+    assert.match(html, /2030-12-31\s+· Europe\/Rome/);
     assert.match(html, /data-state-event-id="event-1"/);
     assert.ok(html.includes(messages[language].stateEventSuspension));
     assert.match(html, /Synthetic safety hold\./);

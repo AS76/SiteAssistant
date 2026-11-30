@@ -1,8 +1,8 @@
 # Handover release decisions
 
 Status: **implemented in the repository** (C-08, migration 078; C-09 effective
-state, migration 079). The presence of the migration in the repository does not
-attest that it has been applied in any environment; the truth about an
+state, migrations 079 and 080). The presence of the migration in the repository
+does not attest that it has been applied in any environment; the truth about an
 environment is `select max(version) from app.schema_migrations`.
 
 A release decision states explicitly whether an area of a handover dossier may be
@@ -194,12 +194,30 @@ decision, and expires at the first instant of the following local day, which is
 returned as `expiresAt` (for example `2030-12-31T23:00:00.000Z` in
 `Europe/Rome`, `2030-03-31T22:00:00.000Z` when summer time is already in force).
 
+The zone is **frozen with the decision**: `release_decisions.validity_timezone`
+is written when the decision is recorded (migration 080, backfilled from the site
+for the decisions already present) and the effective state reads that value, not
+the current site time zone. Moving the site to another zone therefore does not
+move the expiry of a past release; only decisions recorded after the change use
+the new zone. The recorded zone is returned inside `decision.validity_timezone`.
+
+The boundary is computed from the offsets in force around the following local
+midnight. On the rare days where a daylight-saving change removes the local
+midnight (for example `Asia/Beirut` on 2026-03-29, where the clock jumps from
+23:59 to 01:00), the expiry is the **first existing instant of that day**
+(`2026-03-28T22:00:00.000Z`), never the previous 23:00 local and never an hour
+later: the declared day is not shortened and the boundary does not oscillate
+between the two candidate offsets.
+
 - No implicit extension: once `expiresAt` has passed, the state is
   `not_released` with `expired: true`. Nothing renews a decision.
 - No automatic promotion: a lapsed restricted release does not become an
   unrestricted one, and an expired release never regains effect.
 - `validity.indefinite` has no `expiresAt`; only an explicit suspension or
   revocation ends it.
+- A validity the server cannot read as a calendar day, or a recorded time zone
+  the platform does not know, is `unverifiable` (`validity_unreadable`), never an
+  indefinite release.
 - The dossier **completion date** (`completion_due` of the revision) is a
   different fact: it is when the dossier work must be complete, it is not the
   release validity and the state never reads it. The revision's `valid_until` is
@@ -216,6 +234,7 @@ untouched.
 | Only the decision that currently governs the release can be suspended or revoked | `409 RELEASE_DECISION_NOT_CURRENT` |
 | A decision with outcome `not_released` cannot be suspended or revoked | `409 RELEASE_NOT_RELEASED` |
 | A suspension may declare `suspended_until` (an instant, in the future); `null` means open-ended | An ended suspension no longer applies; the recorded outcome resumes unchanged |
+| Overlapping suspensions are one state | Any active open-ended suspension keeps `suspended_until: null` (indefinite); otherwise the latest end among the active suspensions is reported |
 | A suspension never extends the validity and never widens the outcome | The state returns to the recorded outcome, restrictions included |
 | A revocation is immediate and terminal | `409 RELEASE_ALREADY_REVOKED` on a second revocation or on a suspension of a revoked decision |
 | A revocation requires a recent password confirmation (5 minutes) | `401 REAUTHENTICATION_REQUIRED` |
@@ -288,6 +307,10 @@ English copy are part of the handover section.
 - **H10** — a dossier without a decision is `not_released` with `decision: null`,
   an unknown decision is `404`, and a dossier addressed through another site is
   `422 CROSS_SITE_REFERENCE`.
+- The frozen time zone (a decision recorded in `Europe/Rome` keeps its expiry
+  after the site moves to `America/New_York`), the local midnight removed by a
+  daylight-saving change (`Asia/Beirut`, 2026-03-29) and overlapping
+  suspensions (open-ended plus bounded, and two bounded ends).
 - The unverifiable basis (`revision_not_current`, `content_changed`), the
   append-only triggers and the audit event of the state event.
 
@@ -296,10 +319,16 @@ conditional forms and the wording used when the state is not verifiable.
 
 ## 15. Conservative choices recorded for C-09
 
-- The validity of a decision is a calendar day in the site's time zone, and the
-  expiry is the first instant of the next local day. The boundary is computed
-  from the zone offset in force at that moment, so a daylight-saving change does
-  not shorten or lengthen the declared day.
+- The validity of a decision is a calendar day read in the time zone frozen with
+  the decision (`release_decisions.validity_timezone`), and the expiry is the
+  first instant of the next local day. The boundary is computed from the offsets
+  in force around that moment, so a daylight-saving change does not shorten or
+  lengthen the declared day; when the change removes the local midnight, the
+  first existing instant of the day is used.
+- The zone is frozen because a calendar day is only meaningful in one zone: an
+  owner changing the site time zone must not move the expiry of decisions that
+  already existed. The migration backfills the current site zone and then the
+  value is written by every new decision.
 - An expired release is reported as `not_released` with `expired: true` rather
   than as a state of its own, because the state vocabulary is closed. The
   interface names the lapse, so `not_released` never hides a release that simply
@@ -308,6 +337,10 @@ conditional forms and the wording used when the state is not verifiable.
   the recorded outcome, restrictions included. This is not a promotion: an
   explicit outcome is resumed, nothing is widened, and the suspension stays in
   the history.
+- Overlapping suspensions are aggregated, never resolved by the newest event: an
+  active open-ended suspension makes the state indefinite, otherwise the latest
+  end applies. Showing the end of the newest event would announce an earlier
+  resume than the recorded holds allow.
 - Events can be appended only to the decision that currently governs the
   release. Suspending a superseded decision would record a fact with no effect,
   so it is refused.

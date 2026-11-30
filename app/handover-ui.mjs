@@ -277,7 +277,8 @@ export function renderHandoverState({ state = undefined, canWrite = false, t }) 
         ${decision ? `<span class="note">${esc(t('handoverVersion'))} ${Number(decision.revision_number)}
           · ${esc(t(releaseOutcomeKeys[decision.outcome] || 'coreUnknown'))}</span>` : ''}</p>
       ${decision ? `<dl class="detail-grid">
-        <div><dt>${esc(t('releaseValidity'))}</dt><dd>${releaseValidity(decision.validity, t)}</dd></div>
+        <div><dt>${esc(t('releaseValidity'))}</dt><dd>${releaseValidity(decision.validity, t)}
+          ${decision.validity_timezone ? ` · ${esc(decision.validity_timezone)}` : ''}</dd></div>
         <div><dt>${esc(t('stateExpiresAt'))}</dt><dd>${state.expiresAt == null
           ? esc(t('stateExpiryNone')) : instantLabel(state.expiresAt)}</dd></div>
         <div><dt>${esc(t('releaseDecidedAt'))}</dt><dd>${instantLabel(decision.decided_at)}</dd></div>
