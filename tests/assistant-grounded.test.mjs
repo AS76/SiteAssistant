@@ -742,6 +742,56 @@ test('assistant: a requested period stays with the family that names it', async 
   assert.equal(fourth.reply, 'non risulta nei dati di questo cantiere');
 });
 
+test('assistant: a family keeps its period in a follow-up that names none', async t => {
+  const { db, auth, site, close } = await fixture();
+  t.after(close);
+  // The follow-up names neither a family nor a period: the resolved pairs still apply, so
+  // each family is answered over the window named next to it in the earlier question.
+  const messages = (language) => language === 'en' ? [
+    { role: 'user', content: 'Are there deviations today and tasks this week?' },
+    { role: 'assistant', content: 'None today and none this week.' },
+    { role: 'user', content: 'And how many?' },
+  ] : [
+    { role: 'user', content: 'Ci sono deviazioni oggi e attività questa settimana?' },
+    { role: 'assistant', content: 'Nessuna deviazione oggi e nessuna attività questa settimana.' },
+    { role: 'user', content: 'E quante sono?' },
+  ];
+  const paired = provider([
+    { role: 'assistant', content: '', tool_calls: [
+      toolCall('count_records', { family: 'deviations', period: 'today' }),
+      toolCall('count_records', { family: 'tasks', period: 'this_week' }),
+    ] },
+    { role: 'assistant', content: 'None today and none this week.' },
+  ]);
+  const first = await chat(db, { siteId: site.id, user: auth.users.viewer, language: 'en', messages: messages('en') },
+    { fetchImpl: paired.fetchImpl, apiKey: 'test-key', now: NOW });
+  assert.equal(first.reply, 'no such data in this site');
+
+  // The crossed windows are not the pairs the earlier question asked for.
+  const crossed = provider([
+    { role: 'assistant', content: '', tool_calls: [
+      toolCall('count_records', { family: 'deviations', period: 'this_week' }),
+      toolCall('count_records', { family: 'tasks', period: 'today' }),
+    ] },
+    { role: 'assistant', content: 'None today and none this week.' },
+  ]);
+  const second = await chat(db, { siteId: site.id, user: auth.users.viewer, language: 'en', messages: messages('en') },
+    { fetchImpl: crossed.fetchImpl, apiKey: 'test-key', now: NOW });
+  assert.equal(second.reply, 'I could not verify it');
+
+  // The same follow-up in Italian.
+  const italian = provider([
+    { role: 'assistant', content: '', tool_calls: [
+      toolCall('count_records', { family: 'deviations', period: 'today' }),
+      toolCall('count_records', { family: 'tasks', period: 'this_week' }),
+    ] },
+    { role: 'assistant', content: 'Nessuna deviazione oggi e nessuna attività questa settimana.' },
+  ]);
+  const third = await chat(db, { siteId: site.id, user: auth.users.viewer, language: 'it', messages: messages('it') },
+    { fetchImpl: italian.fetchImpl, apiKey: 'test-key', now: NOW });
+  assert.equal(third.reply, 'non risulta nei dati di questo cantiere');
+});
+
 test('assistant: status and period coverage is joint, not separate', async t => {
   const { db, auth, site, close } = await fixture();
   t.after(close);

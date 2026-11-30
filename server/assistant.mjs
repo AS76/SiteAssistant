@@ -374,17 +374,23 @@ function resolveScope(question, prior) {
   // Walk the conversation in order so an intermediate follow-up ("How many closed ones?")
   // updates the scope the next follow-up ("How many today?") inherits. A question that
   // names a family starts a new subject; one that names only a status or a period updates
-  // that part and keeps the rest.
-  let scope = { families: [], associations: [], periods: [] };
+  // that part and keeps the rest. A resolved family keeps the period named next to it, so
+  // "deviations today and tasks this week" keeps its two windows in a follow-up that names
+  // no period: the global union of the periods is not the same answer.
+  let scope = { families: [], associations: [], periods: [], periodsByFamily: [] };
   for (const message of [...prior, question]) {
     const families = requestedFamilies(message);
     const statusWords = mentionedStatuses(message);
     const periods = requestedPeriods(message);
     if (families.length) {
-      scope = { families, associations: statusAssociations(message, families), periods };
+      scope = { families, associations: statusAssociations(message, families), periods,
+        periodsByFamily: periodAssociations(message, families) };
     } else if (statusWords.length || periods.length) {
       if (statusWords.length) scope.associations = statusAssociations(message, scope.families);
-      if (periods.length) scope.periods = periods;
+      if (periods.length) {
+        scope.periods = periods;
+        scope.periodsByFamily = periodAssociations(message, scope.families);
+      }
     }
   }
   return scope;
@@ -402,15 +408,17 @@ function conversationIntent(question, prior) {
 
 export function claimGuard({ reply, lang, intent, question, prior = [], calls, results, lastRound }) {
   if (!intent) return reply;
-  const { families, associations, periods } = resolveScope(question, prior);
+  const { families, associations, periods, periodsByFamily } = resolveScope(question, prior);
   // A data question must name a record family the tools can read, and must not name a subject
   // they cannot read: a successful query on another family establishes neither the absence nor
   // the existence of the requested fact.
   if (!families.length || UNSUPPORTED_SUBJECT.test(question || '')) return UNVERIFIED[lang];
   // Each family keeps the periods named next to it, so two pairs are not turned into a
-  // Cartesian product. A question that names no period at all inherits the resolved window
+  // Cartesian product. The pairs resolved by resolveScope survive a follow-up that names no
+  // period: "And how many?" after "...deviations today and tasks this week" still means one
+  // window per family. A question that names no period at all inherits the resolved window
   // for every family: "How many closed ones?" after "...deviations today?" still means today.
-  const periodPairs = periodAssociations(question, families);
+  const periodPairs = periodsByFamily;
   const periodsFor = family => {
     const named = periodPairs.filter(pair => pair.family === family).map(pair => pair.period);
     return named.length ? named : (periodPairs.length ? [] : periods);
