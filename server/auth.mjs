@@ -215,23 +215,30 @@ export async function reauthenticate(db, user, input, { ip = '', userAgent = '',
     throw new RepositoryError(400, 'A password is required.', 'VALIDATION_ERROR');
   }
   const email = String(user.email || '').toLowerCase();
-  limiter?.check(ip, email);
-  const account = await db.get('SELECT password_hash, password_algo, disabled_at FROM users WHERE id = ?', user.id);
-  const valid = account && account.password_algo === 'scrypt' && !account.disabled_at
-    && await verifyPassword(password, account.password_hash);
-  if (!valid) {
-    limiter?.fail(ip, email, user.id);
-    await recordAuthEvent(db, 'reauthentication.failure', { userId: user.id, ip, userAgent, outcome: 'failure' });
-    throw new RepositoryError(401, 'Password confirmation failed.', 'REAUTHENTICATION_FAILED');
-  }
-  const at = new Date().toISOString();
-  const session = await db.get(`UPDATE sessions SET reauthenticated_at = ?
-    WHERE id = ? AND user_id = ? AND revoked_at IS NULL AND expires_at > ? RETURNING id`,
-  at, user.session_id, user.id, at);
-  if (!session) throw unauthorized();
-  limiter?.succeed(ip, email);
-  await recordAuthEvent(db, 'reauthentication.success', { userId: user.id, at, ip, userAgent });
-  return { reauthenticated_at: at };
+  const attempt = async () => {
+    limiter?.check(ip, email);
+    const account = await db.get('SELECT password_hash, password_algo, disabled_at FROM users WHERE id = ?', user.id);
+    const valid = account && account.password_algo === 'scrypt' && !account.disabled_at
+      && await verifyPassword(password, account.password_hash);
+    if (!valid) {
+      limiter?.fail(ip, email, user.id);
+      await recordAuthEvent(db, 'reauthentication.failure', { userId: user.id, ip, userAgent, outcome: 'failure' });
+      throw new RepositoryError(401, 'Password confirmation failed.', 'REAUTHENTICATION_FAILED');
+    }
+    const at = new Date().toISOString();
+    const session = await db.get(`UPDATE sessions SET reauthenticated_at = ?
+      WHERE id = ? AND user_id = ? AND revoked_at IS NULL AND expires_at > ? RETURNING id`,
+    at, user.session_id, user.id, at);
+    if (!session) throw unauthorized();
+    limiter?.succeed(ip, email);
+    await recordAuthEvent(db, 'reauthentication.success', { userId: user.id, at, ip, userAgent });
+    return { reauthenticated_at: at };
+  };
+  // Serialize the attempt before the limiter check, as password login does:
+  // concurrent failures must accumulate instead of all passing the threshold.
+  if (!limiter) return await attempt();
+  return await withLoginTurn(limiter, `ip:${ip}`, () =>
+    withLoginTurn(limiter, `account:${email}`, attempt));
 }
 
 export async function logout(db, user, { ip, userAgent }) {
