@@ -611,6 +611,37 @@ test('assistant: a follow-up inherits the scope through intermediate questions',
   assert.equal(result.reply, 'no such data in this site');
 });
 
+test('assistant: a status belongs to the family named next to it', async t => {
+  const { db, auth, site, close } = await fixture();
+  t.after(close);
+  // Rejected deviations and closed tasks are both empty. The question never asked about
+  // closed deviations, so their existence does not make the answer unverified.
+  const { fetchImpl } = provider([
+    { role: 'assistant', content: '', tool_calls: [
+      toolCall('count_records', { family: 'deviations', status: 'rejected' }),
+      toolCall('count_records', { family: 'tasks', status: 'closed' }),
+    ] },
+    { role: 'assistant', content: 'No rejected deviations and no closed tasks.' },
+  ]);
+  const result = await ask(db, site, auth.users.viewer, 'Are there rejected deviations and closed tasks?', 'en',
+    { fetchImpl, apiKey: 'test-key', now: NOW });
+  assert.equal(result.reply, 'no such data in this site');
+});
+
+test('assistant: a notification phrase is not also a submitted status', async t => {
+  const { db, auth, site, close } = await fixture();
+  t.after(close);
+  const { fetchImpl } = provider([
+    { role: 'assistant', content: '', tool_calls: [
+      toolCall('count_records', { family: 'cost_impacts', status: 'notification_sent' }),
+    ] },
+    { role: 'assistant', content: 'Nessun impatto con notifica inviata.' },
+  ]);
+  const result = await ask(db, site, auth.users.viewer, 'Quanti impatti con notifica inviata ci sono?', 'it',
+    { fetchImpl, apiKey: 'test-key', now: NOW });
+  assert.equal(result.reply, 'non risulta nei dati di questo cantiere');
+});
+
 test('assistant: a narrowed count cannot prove a site-wide absence', async t => {
   const { db, auth, site, close } = await fixture();
   t.after(close);

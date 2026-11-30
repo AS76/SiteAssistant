@@ -254,8 +254,8 @@ const STATUS_INTENT = {
   to_verify: /\b(da verificare|to verify)\b/i,
   in_progress: /\b(in corso|in progress)\b/i,
   work_completed: /\b(lavori completati|work completed)\b/i,
-  submitted: /\b(inviat[aei]|submitted)\b/i,
-  notification_sent: /\b(notifica inviata|notificat[oaie]|notification sent)\b/i,
+  submitted: /(?<!notifica )(?<!notifiche )\b(inviat[aei]|submitted)\b/i,
+  notification_sent: /\b(notifica inviata|notifiche inviate|notificat[oaie]|notification sent)\b/i,
 };
 const STATUS_VALUES = {
   deviations: ['open', 'approved', 'in_progress', 'work_completed', 'closed', 'rejected'],
@@ -274,15 +274,31 @@ const PERIOD_INTENT = {
 // A multi-part question ("closed tasks and closed deviations", "open and closed deviations")
 // asks for each of these combinations, so a call is checked against the question, not against
 // a single global filter.
-function requestedStatuses(text, families) {
-  if (typeof text !== 'string' || !families.length) return [];
-  const mentioned = mentionedStatuses(text);
-  return mentioned.filter(status => families.some(family => STATUS_VALUES[family]?.includes(status)));
-}
-
 function mentionedStatuses(text) {
   if (typeof text !== 'string') return [];
   return Object.entries(STATUS_INTENT).filter(([, pattern]) => pattern.test(text)).map(([status]) => status);
+}
+
+// The status a question names belongs to the family named next to it: "open deviations and
+// closed tasks" asks for two specific pairs, not for the four combinations of a Cartesian
+// product. A status segment without a family applies to every named family that has it.
+function statusAssociations(text, families) {
+  if (typeof text !== 'string' || !families.length) return [];
+  const pairs = [];
+  for (const segment of text.split(/\b(?:and|or|e|o)\b|,/i)) {
+    const segmentFamilies = requestedFamilies(segment);
+    for (const status of mentionedStatuses(segment)) {
+      for (const family of (segmentFamilies.length ? segmentFamilies : families)) {
+        if (!STATUS_VALUES[family]?.includes(status)) continue;
+        const pair = `${family}:${status}`;
+        if (!pairs.includes(pair)) pairs.push(pair);
+      }
+    }
+  }
+  return pairs.map(pair => {
+    const [family, status] = pair.split(':');
+    return { family, status };
+  });
 }
 
 // Every period the question names. A question can ask for more than one ("today and this
@@ -300,7 +316,7 @@ function requestedPeriods(text) {
 // Coverage matters as much as the subject: an unrestricted question ("are there deviations?")
 // is not answered by a query narrowed to one status or one period, and a status question is not
 // answered by a query counting some other status.
-function isPertinent({ name, args, result }, families, statuses, periods) {
+function isPertinent({ name, args, result }, families, associations, periods) {
   if (periods.length ? !periods.includes(args?.period) : args?.period !== undefined) return false;
   if (name === 'sum_hours') return !families.length || families.includes('time_bookings');
   const family = args?.family;
@@ -310,8 +326,12 @@ function isPertinent({ name, args, result }, families, statuses, periods) {
   // Grouped counts list every status of the family, so they cover a requested status even when
   // its count is zero and it therefore has no row in by_status.
   const grouped = args?.group_by_status === true && Array.isArray(result?.by_status);
-  if (args?.status !== undefined) return statuses.includes(args.status) && STATUS_VALUES[family]?.includes(args.status);
-  return statuses.length ? grouped : true;
+  const familyStatuses = associations.filter(association => association.family === family)
+    .map(association => association.status);
+  if (args?.status !== undefined) {
+    return familyStatuses.includes(args.status) && STATUS_VALUES[family]?.includes(args.status);
+  }
+  return familyStatuses.length ? grouped : true;
 }
 
 // A claim about site data must rest on a successful and pertinent tool result. When it does
@@ -328,19 +348,16 @@ function resolveScope(question, prior) {
   // updates the scope the next follow-up ("How many today?") inherits. A question that
   // names a family starts a new subject; one that names only a status or a period updates
   // that part and keeps the rest.
-  let scope = { families: [], statuses: [], periods: [] };
+  let scope = { families: [], associations: [], periods: [] };
   for (const message of [...prior, question]) {
     const families = requestedFamilies(message);
     const statusWords = mentionedStatuses(message);
     const periods = requestedPeriods(message);
     if (families.length) {
-      scope = { families, statuses: requestedStatuses(message, families), periods };
+      scope = { families, associations: statusAssociations(message, families), periods };
     } else if (statusWords.length || periods.length) {
-      scope = {
-        families: scope.families,
-        statuses: statusWords.length ? requestedStatuses(message, scope.families) : scope.statuses,
-        periods: periods.length ? periods : scope.periods,
-      };
+      if (statusWords.length) scope.associations = statusAssociations(message, scope.families);
+      if (periods.length) scope.periods = periods;
     }
   }
   return scope;
@@ -348,7 +365,7 @@ function resolveScope(question, prior) {
 
 export function claimGuard({ reply, lang, intent, question, prior = [], calls, results, lastRound }) {
   if (!intent) return reply;
-  const { families, statuses, periods } = resolveScope(question, prior);
+  const { families, associations, periods } = resolveScope(question, prior);
   // The question names a data subject the tools cannot read: a successful query on another
   // family must not be presented as an answer about it.
   if (!families.length && UNSUPPORTED_SUBJECT.test(question || '')) return UNVERIFIED[lang];
@@ -358,9 +375,9 @@ export function claimGuard({ reply, lang, intent, question, prior = [], calls, r
   // A failing tool alongside a usable, pertinent result is not a failed verification: the
   // recovery round after the error keeps the answer, and the user keeps its citations.
   const usable = lastRound.some(({ name, args, result }) => !isFailure(result) && !isEmptyResult(name, result) &&
-    isPertinent({ name, args, result }, families, statuses, periods));
+    isPertinent({ name, args, result }, families, associations, periods));
   if (lastRound.some(({ result }) => isFailure(result)) && !usable) return UNVERIFIED[lang];
-  const pertinent = successful.filter(entry => isPertinent(entry, families, statuses, periods));
+  const pertinent = successful.filter(entry => isPertinent(entry, families, associations, periods));
   if (!pertinent.length) return UNVERIFIED[lang];
   const records = pertinent.filter(entry => entry.name !== 'sum_hours');
   // An absence is a statement about the whole question: every family it names must have
@@ -375,14 +392,15 @@ export function claimGuard({ reply, lang, intent, question, prior = [], calls, r
   // has its own successful result: two separate coverage sets would let open/today and
   // rejected/this_week stand for open or rejected today or this week. A grouped count
   // covers every status of its family only when it is not itself filtered by a status.
-  const statusOptions = statuses.length ? statuses : [null];
   const periodOptions = periods.length ? periods : [null];
-  const combinations = families.flatMap(family => statusOptions.flatMap(status => {
-    if (status && !STATUS_VALUES[family]?.includes(status)) return [];
-    return periodOptions.flatMap(period => {
-      if (period && !(family === 'time_bookings' || FAMILIES[family]?.dateColumn)) return [];
-      return [{ family, status, period }];
-    });
+  const associatedFamilies = new Set(associations.map(association => association.family));
+  const statusOptions = [
+    ...associations,
+    ...families.filter(family => !associatedFamilies.has(family)).map(family => ({ family, status: null })),
+  ];
+  const combinations = statusOptions.flatMap(({ family, status }) => periodOptions.flatMap(period => {
+    if (period && !(family === 'time_bookings' || FAMILIES[family]?.dateColumn)) return [];
+    return [{ family, status, period }];
   }));
   const covers = (entry, { family, status, period }) => {
     if (familyOf(entry) !== family) return false;
