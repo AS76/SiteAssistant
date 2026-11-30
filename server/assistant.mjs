@@ -262,16 +262,21 @@ function requestedPeriod(text) {
 // been filtered by that value. A question that names no queryable family keeps the historical
 // cross-family behaviour, unless it names a subject without a read tool: that case is rejected
 // in claimGuard, before any result is considered.
-function isPertinent({ name, args }, families, filter, period) {
-  if (period && args?.period !== period) return false;
+// Coverage matters as much as the subject: an unrestricted question ("are there deviations?")
+// is not answered by a query narrowed to one status or one period, and a status question is not
+// answered by a query counting some other status.
+function isPertinent({ name, args, result }, families, filter, period) {
+  if (period ? args?.period !== period : args?.period !== undefined) return false;
   if (name === 'sum_hours') return !families.length || families.includes('time_bookings');
   const family = args?.family;
   if (!Object.hasOwn(FAMILIES, family)) return false;
   if (families.length && !families.includes(family)) return false;
-  if (filter && family === filter.family && FAMILIES[family].columns.includes('status')) {
-    return args?.status === filter.status;
-  }
-  return true;
+  if (!FAMILIES[family].columns.includes('status')) return true;
+  // Grouped counts list every status of the family, so they cover a requested status even when
+  // its count is zero and it therefore has no row in by_status.
+  const grouped = args?.group_by_status === true && Array.isArray(result?.by_status);
+  if (args?.status !== undefined) return filter ? args.status === filter.status : false;
+  return filter ? grouped : true;
 }
 
 // A claim about site data must rest on a successful and pertinent tool result. When it does
@@ -293,7 +298,7 @@ export function claimGuard({ reply, lang, intent, question, calls, results, last
   // A failing tool alongside a usable, pertinent result is not a failed verification: the
   // recovery round after the error keeps the answer, and the user keeps its citations.
   const usable = lastRound.some(({ name, args, result }) => !isFailure(result) && !isEmptyResult(name, result) &&
-    isPertinent({ name, args }, families, filter, period));
+    isPertinent({ name, args, result }, families, filter, period));
   if (lastRound.some(({ result }) => isFailure(result)) && !usable) return UNVERIFIED[lang];
   const pertinent = successful.filter(entry => isPertinent(entry, families, filter, period));
   if (!pertinent.length) return UNVERIFIED[lang];

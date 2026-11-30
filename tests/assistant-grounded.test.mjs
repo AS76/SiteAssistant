@@ -420,6 +420,62 @@ test('assistant: a status phrase does not add the progress family', async t => {
   assert.equal(second.reply, 'no such data in this site');
 });
 
+test('assistant: a narrowed count cannot prove a site-wide absence', async t => {
+  const { db, auth, site, close } = await fixture();
+  t.after(close);
+  const question = 'Are there deviations?';
+  // Unrestricted question, status-filtered zero: the rejected subset says nothing about all.
+  const filtered = provider([
+    { role: 'assistant', content: '', tool_calls: [toolCall('count_records', { family: 'deviations', status: 'rejected' })] },
+    { role: 'assistant', content: 'There are no deviations.' },
+  ]);
+  const first = await ask(db, site, auth.users.viewer, question, 'en', { fetchImpl: filtered.fetchImpl, apiKey: 'test-key', now: NOW });
+  assert.deepEqual(JSON.parse(filtered.bodies[1].messages.at(-1).content), { family: 'deviations', total: 0 });
+  assert.equal(first.reply, 'I could not verify it');
+
+  // Same for a period the question did not ask for.
+  const narrowedWindow = provider([
+    { role: 'assistant', content: '', tool_calls: [toolCall('find_records', { family: 'deviations', period: 'today' })] },
+    { role: 'assistant', content: 'There are no deviations.' },
+  ]);
+  const second = await ask(db, site, auth.users.viewer, question, 'en',
+    { fetchImpl: narrowedWindow.fetchImpl, apiKey: 'test-key', now: NOW });
+  assert.equal(second.reply, 'I could not verify it');
+
+  // The unrestricted query does answer it.
+  const unrestricted = provider([
+    { role: 'assistant', content: '', tool_calls: [toolCall('count_records', { family: 'deviations' })] },
+    { role: 'assistant', content: 'There are two deviations.' },
+  ]);
+  const third = await ask(db, site, auth.users.viewer, question, 'en',
+    { fetchImpl: unrestricted.fetchImpl, apiKey: 'test-key', now: NOW });
+  assert.equal(third.reply, 'There are two deviations.');
+});
+
+test('assistant: grouped counts establish the requested status', async t => {
+  const { db, auth, site, close } = await fixture();
+  t.after(close);
+  // Grouped counts list every status, so the open count is established without a status filter.
+  const grouped = provider([
+    { role: 'assistant', content: '', tool_calls: [toolCall('count_records', { family: 'deviations', group_by_status: true })] },
+    { role: 'assistant', content: 'One deviation is open.' },
+  ]);
+  const first = await ask(db, site, auth.users.viewer, 'How many open deviations are there?', 'en',
+    { fetchImpl: grouped.fetchImpl, apiKey: 'test-key', now: NOW });
+  const byStatus = JSON.parse(grouped.bodies[1].messages.at(-1).content).by_status;
+  assert.equal(byStatus.find(entry => entry.status === 'open').count, 1);
+  assert.equal(first.reply, 'One deviation is open.');
+
+  // A status with no row at all is also established by grouped counts.
+  const absent = provider([
+    { role: 'assistant', content: '', tool_calls: [toolCall('count_records', { family: 'deviations', group_by_status: true })] },
+    { role: 'assistant', content: 'No rejected deviations.' },
+  ]);
+  const second = await ask(db, site, auth.users.viewer, 'How many rejected deviations are there?', 'en',
+    { fetchImpl: absent.fetchImpl, apiKey: 'test-key', now: NOW });
+  assert.equal(second.reply, 'No rejected deviations.');
+});
+
 test('assistant: a status filter narrows the count instead of counting every row', async t => {
   const { db, auth, site, close } = await fixture();
   t.after(close);
