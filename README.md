@@ -221,6 +221,25 @@ ASSISTANT_PRICES_USD_PER_TOKEN='{"example-model":{"input":0.00000030,"output":0.
 
 Defaults in [`config/assistant-prices.json`](config/assistant-prices.json) use the provider's peak rates and apply the cache-miss input price to all input tokens. Per million input/output tokens they are 0.30/1.20 USD for `deepseek-flash` and 1.32/3.96 USD for `deepseek-v4-pro`. The estimate first looks up the model reported by the provider, then the requested model name to account for aliases. Price changes apply to future calls. [DeepSeek pricing](https://api-docs.deepseek.com/quick_start/pricing/)
 
+### Assistant provider configuration
+
+The assistant is optional and reads its configuration from the server environment. No key is stored in the repository, sent to the browser or written to the database.
+
+| Variable | Purpose |
+| --- | --- |
+| `ASSISTANT_API_KEY` | Provider key used by the server. This is the name to use. |
+| `DEEPSEEK_API_KEY` | Legacy name, read only when `ASSISTANT_API_KEY` is unset, so installations configured before the rename keep working. |
+| `ASSISTANT_BASE_URL` | OpenAI-compatible base URL without a trailing slash. Default: `https://api.deepseek.com`. |
+| `ASSISTANT_MODEL` | Model name sent in each request. Default: `deepseek-flash`. |
+| `ASSISTANT_PRICES_USD_PER_TOKEN` | Optional JSON override of the per-token prices used by the monthly estimate. A call to an unpriced model is recorded as unpriced and does not count toward the limit. |
+| `ASSISTANT_PROVIDER_JSON` | Optional provider-routing object for gateways that support it. |
+
+The demo instance points at the regional EU endpoint: `ASSISTANT_BASE_URL=https://api.eu.mistral.ai/v1` with `ASSISTANT_MODEL=ministral-3b-2512`. The key belongs to that installation only, is set as a service variable and never in the checkout. There is no provider or region fallback: if the configured endpoint rejects the key or cannot be reached, the request fails with the existing `ASSISTANT_AUTH` or `ASSISTANT_UNAVAILABLE` error, and the endpoint and model stay as configured.
+
+Every request adds the site's current calendar date and IANA time zone to the system prompt. Relative periods are resolved on the server: `today` is that date, `this_week` runs Monday to Sunday in the site time zone, and the model does not compute dates. Answers about the existence, absence, count or status of site data must rest on a tool result for that site and those filters. A successful search that returns no rows is answered with `non risulta nei dati di questo cantiere` (`no such data in this site`); a failing tool with `non ho potuto verificarlo` (`I could not verify it`). How-to questions about a screen can still be answered directly. The per-user window, the four tool rounds, the site and module checks and the monthly budget are unchanged.
+
+On Railway, set these variables on the service, redeploy or restart it, then check the assistant from a site that has it enabled. Rotate a leaked key at the provider; a key pasted into an issue, a commit or a chat is compromised by definition.
+
 ### Authentication activity
 
 Run the report from the server environment after the application has applied migration 052.
