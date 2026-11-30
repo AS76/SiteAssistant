@@ -436,5 +436,11 @@
     "file": "079_release_state_events.sql",
     "sqlite": "26fc3f2b76b652110f3cfd388f47ab08550e2c9ca1baa9a0a051c920694a887b",
     "pg": "cbc9224e260cce1fd5d503a3d8e1d85f8aaf902796839d1db42bc38886b3e3ba"
+  },
+  {
+    "version": "080",
+    "file": "080_release_decision_timezone.sql",
+    "sqlite": "9accef5cc27d2d3083345081bb82998ee5c56a18357ae0a9fef14f770aa0cfa8",
+    "pg": "30e8fcca3cd7f062f7043e421a97e1ed80b271cea8de441bb9508bcf8e06e0c2"
   }
 ]

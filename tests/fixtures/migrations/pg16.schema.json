@@ -9381,6 +9381,14 @@
         "default_value": null,
         "identity": "",
         "generated": ""
+      },
+      {
+        "name": "validity_timezone",
+        "type": "text",
+        "required": true,
+        "default_value": "'UTC'::text",
+        "identity": "",
+        "generated": ""
       }
     ]
   },

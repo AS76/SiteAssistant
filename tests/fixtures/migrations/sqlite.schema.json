@@ -13566,7 +13566,7 @@
   },
   "table release_decisions": {
     "relation": "release_decisions",
-    "sql": "CREATE TABLE release_decisions (\n  id TEXT PRIMARY KEY NOT NULL,\n  site_id TEXT NOT NULL REFERENCES sites(id),\n  dossier_id TEXT NOT NULL REFERENCES handover_dossiers(id),\n  revision_id TEXT NOT NULL REFERENCES handover_dossier_revisions(id),\n  revision_number INTEGER NOT NULL,\n  revision_content_hash TEXT NOT NULL,\n  outcome TEXT NOT NULL CHECK (outcome IN ('not_released', 'released_with_restrictions', 'released_for_defined_use')),\n  conditions TEXT,\n  measures TEXT,\n  scope TEXT NOT NULL DEFAULT '[]',\n  users TEXT NOT NULL DEFAULT '[]',\n  validity TEXT,\n  residual_actions TEXT NOT NULL DEFAULT '[]',\n  decided_by_id TEXT NOT NULL REFERENCES users(id),\n  decided_at TEXT NOT NULL,\n  created_at TEXT NOT NULL,\n  -- A restricted release is meaningful only with conditions, measures, a\n  -- perimeter, an audience, a validity and at least one accountable owner.\n  CONSTRAINT release_decisions_restrictions_complete CHECK (outcome <> 'released_with_restrictions' OR (\n    conditions IS NOT NULL AND length(trim(conditions)) > 0\n    AND measures IS NOT NULL AND length(trim(measures)) > 0\n    AND scope <> '[]'\n    AND users <> '[]'\n    AND residual_actions <> '[]'\n    AND validity IS NOT NULL\n    AND (validity = 'indefinite' OR validity GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]')\n  )),\n  CONSTRAINT release_decisions_validity_format CHECK (\n    validity IS NULL OR validity = 'indefinite' OR validity GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]')\n)",
+    "sql": "CREATE TABLE release_decisions (\n  id TEXT PRIMARY KEY NOT NULL,\n  site_id TEXT NOT NULL REFERENCES sites(id),\n  dossier_id TEXT NOT NULL REFERENCES handover_dossiers(id),\n  revision_id TEXT NOT NULL REFERENCES handover_dossier_revisions(id),\n  revision_number INTEGER NOT NULL,\n  revision_content_hash TEXT NOT NULL,\n  outcome TEXT NOT NULL CHECK (outcome IN ('not_released', 'released_with_restrictions', 'released_for_defined_use')),\n  conditions TEXT,\n  measures TEXT,\n  scope TEXT NOT NULL DEFAULT '[]',\n  users TEXT NOT NULL DEFAULT '[]',\n  validity TEXT,\n  residual_actions TEXT NOT NULL DEFAULT '[]',\n  decided_by_id TEXT NOT NULL REFERENCES users(id),\n  decided_at TEXT NOT NULL,\n  created_at TEXT NOT NULL, validity_timezone TEXT NOT NULL DEFAULT 'UTC',\n  -- A restricted release is meaningful only with conditions, measures, a\n  -- perimeter, an audience, a validity and at least one accountable owner.\n  CONSTRAINT release_decisions_restrictions_complete CHECK (outcome <> 'released_with_restrictions' OR (\n    conditions IS NOT NULL AND length(trim(conditions)) > 0\n    AND measures IS NOT NULL AND length(trim(measures)) > 0\n    AND scope <> '[]'\n    AND users <> '[]'\n    AND residual_actions <> '[]'\n    AND validity IS NOT NULL\n    AND (validity = 'indefinite' OR validity GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]')\n  )),\n  CONSTRAINT release_decisions_validity_format CHECK (\n    validity IS NULL OR validity = 'indefinite' OR validity GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]')\n)",
     "columns": [
       {
         "name": "id",
@@ -13693,6 +13693,14 @@
         "type": "TEXT",
         "required": 1,
         "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "validity_timezone",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": "'UTC'",
         "pk": 0,
         "hidden": 0
       }
