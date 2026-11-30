@@ -392,6 +392,34 @@ test('assistant: a subject without a read tool cannot be answered from another f
   }
 });
 
+test('assistant: a data question with no queryable family is never answered from another family', async t => {
+  const { db, auth, site, close } = await fixture();
+  t.after(close);
+  // A subject the assistant cannot read is not the same as an unrestricted request: a zero
+  // count on another family must not become "no such data in this site".
+  for (const [language, question, expected] of [['en', 'Are there non-conformities?', 'I could not verify it'],
+    ['it', 'Ci sono permessi?', 'non ho potuto verificarlo']]) {
+    assert.deepEqual(requestedFamilies(question), [], question);
+    assert.equal(dataIntent(question), true, question);
+    const { fetchImpl } = provider([
+      { role: 'assistant', content: '', tool_calls: [toolCall('count_records', { family: 'tasks' })] },
+      { role: 'assistant', content: 'Yes, there are three.' },
+    ]);
+    const result = await ask(db, site, auth.users.viewer, question, language,
+      { fetchImpl, apiKey: 'test-key', now: NOW });
+    assert.equal(result.reply, expected, question);
+    assert.deepEqual(result.citations, []);
+  }
+  // A supported family next to an unsupported subject does not make the subject readable.
+  const mixed = provider([
+    { role: 'assistant', content: '', tool_calls: [toolCall('count_records', { family: 'deviations' })] },
+    { role: 'assistant', content: 'There are no deviations or inspections.' },
+  ]);
+  const result = await ask(db, site, auth.users.viewer, 'Are there inspections and deviations?', 'en',
+    { fetchImpl: mixed.fetchImpl, apiKey: 'test-key', now: NOW });
+  assert.equal(result.reply, 'I could not verify it');
+});
+
 test('assistant: a status phrase does not add the progress family', async t => {
   // "in progress" is a task status; it must not also name the progress family.
   assert.deepEqual(requestedFamilies('Are there tasks in progress?'), ['tasks']);

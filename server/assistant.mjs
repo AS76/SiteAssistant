@@ -310,9 +310,8 @@ function requestedPeriods(text) {
 
 // A result is pertinent when it covers the requested period and queried a record family the
 // question named; for an unambiguous status question, the family's status column must have
-// been filtered by that value. A question that names no queryable family keeps the historical
-// cross-family behaviour, unless it names a subject without a read tool: that case is rejected
-// in claimGuard, before any result is considered.
+// been filtered by that value. A question that names no queryable family is rejected in
+// claimGuard before any result is considered: no family can be shown to answer it.
 // Coverage matters as much as the subject: an unrestricted question ("are there deviations?")
 // is not answered by a query narrowed to one status or one period, and a status question is not
 // answered by a query counting some other status.
@@ -366,9 +365,10 @@ function resolveScope(question, prior) {
 export function claimGuard({ reply, lang, intent, question, prior = [], calls, results, lastRound }) {
   if (!intent) return reply;
   const { families, associations, periods } = resolveScope(question, prior);
-  // The question names a data subject the tools cannot read: a successful query on another
-  // family must not be presented as an answer about it.
-  if (!families.length && UNSUPPORTED_SUBJECT.test(question || '')) return UNVERIFIED[lang];
+  // A data question must name a record family the tools can read, and must not name a subject
+  // they cannot read: a successful query on another family establishes neither the absence nor
+  // the existence of the requested fact.
+  if (!families.length || UNSUPPORTED_SUBJECT.test(question || '')) return UNVERIFIED[lang];
   const successful = results.map((result, index) => ({ result, name: calls[index].name, args: calls[index].args }))
     .filter(({ result }) => !isFailure(result));
   if (!successful.length) return UNVERIFIED[lang];
