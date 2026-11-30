@@ -535,6 +535,82 @@ test('assistant: separate results answer multiple requested periods', async t =>
   assert.equal(second.reply, 'None today, one this week.');
 });
 
+test('assistant: a grouped count filtered by status covers only that status', async t => {
+  const { db, auth, site, close } = await fixture();
+  t.after(close);
+  // The grouped call is also filtered to todo: its zero says nothing about blocked tasks.
+  const partial = provider([
+    { role: 'assistant', content: '', tool_calls: [
+      toolCall('count_records', { family: 'tasks', status: 'todo', group_by_status: true }),
+    ] },
+    { role: 'assistant', content: 'There are no todo or blocked tasks.' },
+  ]);
+  const first = await ask(db, site, auth.users.viewer, 'Are there todo or blocked tasks?', 'en',
+    { fetchImpl: partial.fetchImpl, apiKey: 'test-key', now: NOW });
+  assert.equal(first.reply, 'I could not verify it');
+
+  const full = provider([
+    { role: 'assistant', content: '', tool_calls: [
+      toolCall('count_records', { family: 'tasks', status: 'todo' }),
+      toolCall('count_records', { family: 'tasks', status: 'blocked' }),
+    ] },
+    { role: 'assistant', content: 'There are no todo or blocked tasks.' },
+  ]);
+  const second = await ask(db, site, auth.users.viewer, 'Are there todo or blocked tasks?', 'en',
+    { fetchImpl: full.fetchImpl, apiKey: 'test-key', now: NOW });
+  assert.equal(second.reply, 'no such data in this site');
+});
+
+test('assistant: status and period coverage is joint, not separate', async t => {
+  const { db, auth, site, close } = await fixture();
+  t.after(close);
+  // Two of the four requested combinations are missing: the absence is not established.
+  const partial = provider([
+    { role: 'assistant', content: '', tool_calls: [
+      toolCall('count_records', { family: 'tasks', status: 'todo', period: 'today' }),
+      toolCall('count_records', { family: 'tasks', status: 'blocked', period: 'this_week' }),
+    ] },
+    { role: 'assistant', content: 'There are no todo or blocked tasks today or this week.' },
+  ]);
+  const first = await ask(db, site, auth.users.viewer, 'Are there todo or blocked tasks today or this week?', 'en',
+    { fetchImpl: partial.fetchImpl, apiKey: 'test-key', now: NOW });
+  assert.equal(first.reply, 'I could not verify it');
+
+  const full = provider([
+    { role: 'assistant', content: '', tool_calls: [
+      toolCall('count_records', { family: 'tasks', status: 'todo', period: 'today' }),
+      toolCall('count_records', { family: 'tasks', status: 'todo', period: 'this_week' }),
+      toolCall('count_records', { family: 'tasks', status: 'blocked', period: 'today' }),
+      toolCall('count_records', { family: 'tasks', status: 'blocked', period: 'this_week' }),
+    ] },
+    { role: 'assistant', content: 'There are no todo or blocked tasks today or this week.' },
+  ]);
+  const second = await ask(db, site, auth.users.viewer, 'Are there todo or blocked tasks today or this week?', 'en',
+    { fetchImpl: full.fetchImpl, apiKey: 'test-key', now: NOW });
+  assert.equal(second.reply, 'no such data in this site');
+});
+
+test('assistant: a follow-up inherits the scope through intermediate questions', async t => {
+  const { db, auth, site, close } = await fixture();
+  t.after(close);
+  // The second turn changes the status; the third changes only the period. The scope of
+  // the last question is closed deviations today, not open deviations today.
+  const { fetchImpl } = provider([
+    { role: 'assistant', content: '', tool_calls: [
+      toolCall('count_records', { family: 'deviations', status: 'closed', period: 'today' }),
+    ] },
+    { role: 'assistant', content: 'None closed today.' },
+  ]);
+  const result = await chat(db, { siteId: site.id, user: auth.users.viewer, language: 'en', messages: [
+    { role: 'user', content: 'How many open deviations are there?' },
+    { role: 'assistant', content: 'One open deviation.' },
+    { role: 'user', content: 'How many closed ones?' },
+    { role: 'assistant', content: 'One closed deviation.' },
+    { role: 'user', content: 'How many today?' },
+  ] }, { fetchImpl, apiKey: 'test-key', now: NOW });
+  assert.equal(result.reply, 'no such data in this site');
+});
+
 test('assistant: a narrowed count cannot prove a site-wide absence', async t => {
   const { db, auth, site, close } = await fixture();
   t.after(close);

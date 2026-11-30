@@ -324,18 +324,26 @@ function isPertinent({ name, args, result }, families, statuses, periods) {
 // way the provider does. A status or period named by the follow-up stays; one it does not name
 // is inherited with the subject.
 function resolveScope(question, prior) {
-  const families = requestedFamilies(question);
-  const statusWords = mentionedStatuses(question);
-  const periods = requestedPeriods(question);
-  if (families.length) return { families, statuses: requestedStatuses(question, families), periods };
-  for (let index = prior.length - 1; index >= 0; index -= 1) {
-    const inherited = requestedFamilies(prior[index]);
-    if (!inherited.length) continue;
-    const statuses = statusWords.length ? requestedStatuses(question, inherited)
-      : requestedStatuses(prior[index], inherited);
-    return { families: inherited, statuses, periods: periods.length ? periods : requestedPeriods(prior[index]) };
+  // Walk the conversation in order so an intermediate follow-up ("How many closed ones?")
+  // updates the scope the next follow-up ("How many today?") inherits. A question that
+  // names a family starts a new subject; one that names only a status or a period updates
+  // that part and keeps the rest.
+  let scope = { families: [], statuses: [], periods: [] };
+  for (const message of [...prior, question]) {
+    const families = requestedFamilies(message);
+    const statusWords = mentionedStatuses(message);
+    const periods = requestedPeriods(message);
+    if (families.length) {
+      scope = { families, statuses: requestedStatuses(message, families), periods };
+    } else if (statusWords.length || periods.length) {
+      scope = {
+        families: scope.families,
+        statuses: statusWords.length ? requestedStatuses(message, scope.families) : scope.statuses,
+        periods: periods.length ? periods : scope.periods,
+      };
+    }
   }
-  return { families: [], statuses: [], periods };
+  return scope;
 }
 
 export function claimGuard({ reply, lang, intent, question, prior = [], calls, results, lastRound }) {
@@ -363,34 +371,31 @@ export function claimGuard({ reply, lang, intent, question, prior = [], calls, r
   const coversFamily = entry => requestedText(entry) === null
     || String(question || '').toLowerCase().includes(requestedText(entry));
   const absenceRecords = records.filter(coversFamily);
-  const covered = new Set(absenceRecords.map(familyOf).filter(Boolean));
-  const missing = families.filter(family => !covered.has(family));
-  // A status question names one pair per family and status: one filtered count answers one
-  // pair, a grouped count answers every status of its family, and an unfiltered count answers
-  // none of them. Absence is claimed only when every requested pair is covered.
-  const statusPairs = families.flatMap(family => statuses
-    .filter(status => STATUS_VALUES[family]?.includes(status)).map(status => `${family}:${status}`));
-  const coveredStatuses = new Set(absenceRecords.flatMap(entry => {
-    const family = familyOf(entry);
-    if (!family || entry.name === 'sum_hours') return [];
-    if (entry.args?.group_by_status === true && Array.isArray(entry.result?.by_status)) {
-      return statuses.filter(status => STATUS_VALUES[family]?.includes(status)).map(status => `${family}:${status}`);
+  // Absence is claimed only when every requested combination of family, status and period
+  // has its own successful result: two separate coverage sets would let open/today and
+  // rejected/this_week stand for open or rejected today or this week. A grouped count
+  // covers every status of its family only when it is not itself filtered by a status.
+  const statusOptions = statuses.length ? statuses : [null];
+  const periodOptions = periods.length ? periods : [null];
+  const combinations = families.flatMap(family => statusOptions.flatMap(status => {
+    if (status && !STATUS_VALUES[family]?.includes(status)) return [];
+    return periodOptions.flatMap(period => {
+      if (period && !(family === 'time_bookings' || FAMILIES[family]?.dateColumn)) return [];
+      return [{ family, status, period }];
+    });
+  }));
+  const covers = (entry, { family, status, period }) => {
+    if (familyOf(entry) !== family) return false;
+    if (status) {
+      const groupedAll = entry.args?.group_by_status === true && entry.args?.status === undefined
+        && Array.isArray(entry.result?.by_status);
+      if (entry.args?.status !== status && !groupedAll) return false;
     }
-    return entry.args?.status === undefined ? [] : [`${family}:${entry.args.status}`];
-  }));
-  const missingStatuses = statusPairs.filter(pair => !coveredStatuses.has(pair));
-  // A question may name more than one period: each family/period pair needs its own
-  // successful result before the answer can speak for all of them.
-  const periodPairs = families
-    .filter(family => family === 'time_bookings' || FAMILIES[family]?.dateColumn)
-    .flatMap(family => periods.map(period => `${family}:${period}`));
-  const coveredPeriods = new Set(absenceRecords.flatMap(entry => {
-    const family = familyOf(entry);
-    return !family || entry.args?.period === undefined ? [] : [`${family}:${entry.args.period}`];
-  }));
-  const missingPeriods = periodPairs.filter(pair => !coveredPeriods.has(pair));
+    return period ? entry.args?.period === period : entry.args?.period === undefined;
+  };
+  const missing = combinations.filter(combination => !absenceRecords.some(entry => covers(entry, combination)));
   if (records.length && records.every(({ name, result }) => isEmptyResult(name, result))) {
-    return missing.length || missingStatuses.length || missingPeriods.length ? UNVERIFIED[lang] : ABSENT[lang];
+    return missing.length ? UNVERIFIED[lang] : ABSENT[lang];
   }
   return reply;
 }
