@@ -462,7 +462,10 @@ export function claimGuard({ reply, lang, intent, question, prior = [], calls, r
     return period ? entry.args?.period === period : entry.args?.period === undefined;
   };
   const missing = combinations.filter(combination => !absenceRecords.some(entry => covers(entry, combination)));
-  if (records.length && records.every(({ name, result }) => isEmptyResult(name, result))) {
+  // The absence rule speaks for the whole question, so it only applies when no requested
+  // family has a positive result. A successful total on one family ("7 booked hours") is
+  // not an empty result: it supports the answer even though another family counted zero.
+  if (pertinent.every(({ name, result }) => isEmptyResult(name, result))) {
     return missing.length ? UNVERIFIED[lang] : ABSENT[lang];
   }
   return reply;

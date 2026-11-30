@@ -559,6 +559,30 @@ test('assistant: every supported status value is recognized in the question', as
   }
 });
 
+test('assistant: a positive result on one family keeps a mixed answer', async t => {
+  const { db, auth, site, close } = await fixture();
+  t.after(close);
+  // No rejected deviation exists, but seven hours are booked. The empty family must not
+  // discard the successful total of the other family named by the same question.
+  for (const [language, question] of [
+    ['en', 'How many rejected deviations and how many booked hours are there?'],
+    ['it', 'Quante deviazioni respinte e quante ore prenotate ci sono?'],
+  ]) {
+    const answer = language === 'en' ? 'No rejected deviations; 7 hours booked.'
+      : 'Nessuna deviazione respinta; 7 ore prenotate.';
+    const { fetchImpl } = provider([
+      { role: 'assistant', content: '', tool_calls: [
+        toolCall('count_records', { family: 'deviations', status: 'rejected' }),
+        toolCall('sum_hours', {}),
+      ] },
+      { role: 'assistant', content: answer },
+    ]);
+    const result = await ask(db, site, auth.users.viewer, question, language,
+      { fetchImpl, apiKey: 'test-key', now: NOW });
+    assert.equal(result.reply, answer, question);
+  }
+});
+
 test('assistant: a factual follow-up inherits the subject from the conversation', async t => {
   const { db, auth, site, close } = await fixture();
   t.after(close);
