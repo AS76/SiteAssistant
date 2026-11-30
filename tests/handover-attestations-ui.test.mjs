@@ -56,6 +56,8 @@ for (const language of ['it', 'en']) {
     assert.match(html, new RegExp(messages[language].attestationNotice.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
     assert.match(html, /Example holder/);
     assert.match(html, /Example Company/);
+    assert.match(html, /data-attestation-text>Delivery attested\./);
+    assert.match(html, new RegExp(messages[language].attestationDeclaration));
     assert.match(html, new RegExp(messages[language].attestationAuthorityVerifier));
     assert.match(html, /b{64}/);
     assert.match(html, new RegExp(messages[language].attestationHashValid));
@@ -65,6 +67,16 @@ for (const language of ['it', 'en']) {
     assert.doesNotMatch(html, /data-handover-action="(?:publish|supersede)"/);
   });
 }
+
+test('the attestation declaration is rendered as escaped text', () => {
+  const t = key => messages.it[key] || key;
+  const html = renderHandoverAttestations({
+    set: { ...attestationSet, attestations: [{ ...attestationSet.attestations[0], text: '<b>Declared</b>' }] },
+    canWrite: false, t,
+  });
+  assert.match(html, /data-attestation-text>&lt;b&gt;Declared&lt;\/b&gt;/);
+  assert.doesNotMatch(html, /<b>Declared<\/b>/);
+});
 
 test('attestation controls follow the requirement, the authority set and the revision status', () => {
   const t = key => messages.it[key] || key;

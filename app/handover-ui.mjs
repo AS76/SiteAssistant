@@ -55,11 +55,13 @@ export function renderHandoverAttestations({ set, canWrite = false, t }) {
         ${set.complete ? `<span class="badge">${esc(t('attestationComplete'))}</span>` : ''}</p>
       ${attestations.length ? `<div class="table-scroll"><table><thead><tr>
         <th scope="col">${esc(t('attestationPerson'))}</th><th scope="col">${esc(t('attestationCompany'))}</th>
+        <th scope="col">${esc(t('attestationDeclaration'))}</th>
         <th scope="col">${esc(t('attestationAuthority'))}</th><th scope="col">${esc(t('attestationAt'))}</th>
         <th scope="col">${esc(t('attestationHash'))}</th></tr></thead><tbody>
         ${attestations.map(row => `<tr data-attestation-id="${esc(row.id)}">
           <td>${esc(row.person?.label || '—')}</td>
           <td>${esc(row.person?.company?.label || '—')}</td>
+          <td class="prewrap" data-attestation-text>${esc(row.text || '—')}</td>
           <td>${authorityLabel(row.authority_role, t)}${row.delegation ? ` · ${esc(t('attestationDelegatedFrom'))} ${esc(row.holder?.label || '')}` : ''}</td>
           <td>${esc(String(row.attested_at || '').replace('T', ' ').slice(0, 19))}</td>
           <td><code>${esc(row.attestation_hash || '—')}</code><br>
