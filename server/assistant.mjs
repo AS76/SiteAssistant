@@ -217,7 +217,7 @@ const FAMILY_INTENT = {
 // "in progress" is a task status, not a mention of the progress family: status phrases are
 // removed before the subject is detected, or one question would name two families. The
 // separator may be a space or a hyphen ("in-progress", "work-in-progress").
-const STATUS_PHRASE = /\b(in[\s-]+progress|in[\s-]+corso|da verificare|to verify|lavori completati|work completed)\b/gi;
+const STATUS_PHRASE = /\b(in[\s-]+progress|in[\s-]+corso|da verificare|to verify|lavor[oi] completat[oi]|work completed)\b/gi;
 // Data the assistant is asked about but has no read tool for. A successful query on some other
 // family cannot answer these: it must not be treated as a pertinent result.
 const UNSUPPORTED_SUBJECT = new RegExp('\\b(' + [
@@ -246,16 +246,16 @@ const isEmptyResult = (name, result) => name === 'find_records' ? result?.count 
 // Status words that name a stored value, per family. Only an unambiguous question (one family,
 // one valid status) makes the filter checkable.
 const STATUS_INTENT = {
-  open: /\b(apert[aei]|aperta|open)\b/i,
-  closed: /\b(chius[aei]|chiusa|closed)\b/i,
-  rejected: /\b(rifiutat[aei]|rifiutata|rejected)\b/i,
-  approved: /\b(approvat[aei]|approvata|approved)\b/i,
-  blocked: /\b(bloccat[aei]|bloccata|blocked)\b/i,
+  open: /\b(apert[aeio]|open)\b/i,
+  closed: /\b(chius[aeio]|closed)\b/i,
+  rejected: /\b(rifiutat[aeio]|respint[aeio]|rejected)\b/i,
+  approved: /\b(approvat[aeio]|approved)\b/i,
+  blocked: /\b(bloccat[aeio]|blocked)\b/i,
   todo: /\b(da fare|da eseguire|to do|to-do|todo)\b/i,
   to_verify: /\b(da verificare|to verify)\b/i,
   in_progress: /\b(in[\s-]+corso|in[\s-]+progress)\b/i,
-  work_completed: /\b(lavori completati|work completed)\b/i,
-  submitted: /(?<!notifica )(?<!notifiche )\b(inviat[aei]|submitted)\b/i,
+  work_completed: /\b(lavor[oi] completat[oi]|work completed)\b/i,
+  submitted: /(?<!notifica )(?<!notifiche )\b(inviat[aei]|presentat[aeio]|submitted)\b/i,
   notification_sent: /\b(notifica inviata|notifiche inviate|notificat[oaie]|notification sent)\b/i,
 };
 const STATUS_VALUES = {

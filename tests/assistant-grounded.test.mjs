@@ -541,6 +541,22 @@ test('assistant: every supported status value is recognized in the question', as
   const second = await ask(db, site, auth.users.viewer, 'How many submitted cost impacts are there?', 'en',
     { fetchImpl: submitted.fetchImpl, apiKey: 'test-key', now: NOW });
   assert.equal(second.reply, 'no such data in this site');
+
+  // The wording the interface uses for the same values is recognized as well: the singular
+  // "lavoro completato", "respinto" and "presentato" name a supported status.
+  for (const [question, family, status] of [
+    ['Quante deviazioni con lavoro completato ci sono?', 'deviations', 'work_completed'],
+    ['Quante deviazioni respinte ci sono?', 'deviations', 'rejected'],
+    ['Quanti impatti presentati ci sono?', 'cost_impacts', 'submitted'],
+  ]) {
+    const wording = provider([
+      { role: 'assistant', content: '', tool_calls: [toolCall('count_records', { family, status })] },
+      { role: 'assistant', content: 'Ce ne sono alcune.' },
+    ]);
+    const result = await ask(db, site, auth.users.viewer, question, 'it',
+      { fetchImpl: wording.fetchImpl, apiKey: 'test-key', now: NOW });
+    assert.equal(result.reply, 'non risulta nei dati di questo cantiere', question);
+  }
 });
 
 test('assistant: a factual follow-up inherits the subject from the conversation', async t => {
