@@ -212,8 +212,26 @@ async function activeLinks(db, siteId, targetKind, targetId, requirement) {
 
 // The prerequisite is met only by a state the server recomputes now. The state
 // is read from C-09, never cached and never inferred from a progress value.
+// A release with a recorded perimeter covers only the areas it names: the link
+// names one area, and the decision must cover that area, not merely the dossier.
+function decisionCovers(decision, link) {
+  const scope = decision?.scope ?? [];
+  // A decision that records no perimeter releases the revision for its declared
+  // use; a restricted release always records one.
+  if (!scope.length) return true;
+  const area = `${link.scope_kind}:${String(link.scope_ref_id).toLowerCase()}`;
+  return scope.some(entry => `${entry.kind}:${String(entry.id).toLowerCase()}` === area);
+}
+
+function refusalDetail(entry) {
+  return entry.covered
+    ? `state: ${entry.state}, basis: ${entry.basis}`
+    : `state: ${entry.state}, the released perimeter does not cover the linked area`;
+}
+
 async function prerequisite(db, link, user) {
   const state = await effectiveReleaseState(db, { siteId: link.site_id, dossierId: link.dossier_id }, user);
+  const covered = decisionCovers(state.decision, link);
   return {
     link_id: link.id,
     dossier_id: link.dossier_id,
@@ -222,7 +240,8 @@ async function prerequisite(db, link, user) {
     basis: state.basis,
     expiresAt: state.expiresAt ?? null,
     expired: state.expired,
-    released: RELEASED_RELEASE_STATES.includes(state.state),
+    covered,
+    released: covered && RELEASED_RELEASE_STATES.includes(state.state),
   };
 }
 
@@ -250,7 +269,7 @@ export async function executionAccess(db, { siteId, targetKind, targetId, requir
   const refused = prerequisites.find(entry => !entry.released);
   if (refused) {
     fail(409, 'release_prerequisite_not_met',
-      `Access requires a valid release of the linked handover dossier (state: ${refused.state}, basis: ${refused.basis}).`);
+      `Access requires a valid release of the linked handover dossier (${refusalDetail(refused)}).`);
   }
   return { site_id: site, target_kind: targetKind, target_id: id, requirement,
     dependent: true, allowed: true, prerequisites };
@@ -267,7 +286,7 @@ export async function requireExecutionRelease(db, { siteId, targetKind, targetId
   if (refused) {
     fail(409, 'release_prerequisite_not_met',
       `The ${requirement} transition requires a valid release of the linked handover dossier ` +
-      `(state: ${refused.state}, basis: ${refused.basis}).`);
+      `(${refusalDetail(refused)}).`);
   }
   return { dependent: true, prerequisites };
 }

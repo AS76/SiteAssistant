@@ -96,15 +96,18 @@ for (const driver of ['sqlite', 'pg']) test(`handover execution links ${driver =
       siteId, title, executor: 'Synthetic execution crew', verifier: 'Synthetic execution reviewer',
     } }), 201);
 
-  const prepare = async title => {
-    const dossier = await handover('handover/dossiers', { title });
+  const prepare = async (title, { refs = [place], cookie = cookies.owner } = {}) => {
+    const dossier = await handover('handover/dossiers', { title }, { cookie });
     const revision = await handover(`handover/dossiers/${dossier.id}/revisions`,
-      { title: 'Synthetic issue', intendedUse: 'Delivery documentation', excludedPlaceIds: [] });
-    await handover(`handover/dossiers/${dossier.id}/revisions/${revision.id}/refs`, { refKind: 'place', refId: place.id });
-    const published = await handover(`handover/dossiers/${dossier.id}/revisions/${revision.id}/publish`, undefined);
-    await reauth(cookies.owner);
+      { title: 'Synthetic issue', intendedUse: 'Delivery documentation', excludedPlaceIds: [] }, { cookie });
+    for (const ref of refs) {
+      await handover(`handover/dossiers/${dossier.id}/revisions/${revision.id}/refs`,
+        { refKind: 'place', refId: ref.id }, { cookie });
+    }
+    const published = await handover(`handover/dossiers/${dossier.id}/revisions/${revision.id}/publish`, undefined, { cookie });
+    await reauth(cookie);
     checked(t, await send(`handover/dossiers/${dossier.id}/revisions/${revision.id}/attestations`, {
-      method: 'POST', key: randomUUID(), body: { authorityRoleId: grant.id, text: 'Synthetic delivery confirmed.',
+      method: 'POST', cookie, key: randomUUID(), body: { authorityRoleId: grant.id, text: 'Synthetic delivery confirmed.',
         revisionContentHash: published.content_hash },
     }), 201);
     return { dossier, revision: published };
@@ -410,5 +413,62 @@ for (const driver of ['sqlite', 'pg']) test(`handover execution links ${driver =
     // in the current published revision.
     checked(t, await addLink(prepared.dossier.id, { revisionId: prepared.revision.id, scopeKind: 'place', scopeRefId: place.id,
       targetKind: 'task', targetId: submitTask.id, requirement: 'verify' }), 409, 'revision_not_current');
+  });
+
+  await t.test('H12: the release perimeter must cover the linked area, not only the dossier', async () => {
+    // The revision records two areas, but the restricted release covers only the
+    // first one. A link that names the second area is not released by a decision
+    // that never covered it, even though the dossier is released.
+    t.mock.timers.setTime(Date.parse('2030-02-03T01:00:00.000Z'));
+    const ownerCookie = await relogin('owner');
+    const areaB = checked(t, await request('/api/places', { method: 'POST', cookie: ownerCookie,
+      body: { siteId: site.id, kind: 'room', name: 'Synthetic area outside the release' } }), 201);
+    const twoAreas = await prepare('Synthetic two-area dossier', { refs: [place, areaB], cookie: ownerCookie });
+    const wbsB = checked(t, await request('/api/wbs', { method: 'POST', cookie: ownerCookie, body: {
+      site_id: site.id, wbs_code: 'S10.3', description: 'Synthetic area outside the release',
+    } }), 201);
+    const wbsA = checked(t, await request('/api/wbs', { method: 'POST', cookie: ownerCookie, body: {
+      site_id: site.id, wbs_code: 'S10.5', description: 'Synthetic area inside the release',
+    } }), 201);
+    const taskB = await newTask('Synthetic area B task', { cookie: ownerCookie });
+    const taskA = await newTask('Synthetic area A task', { cookie: ownerCookie });
+    const linkArea = (scopeRefId, targetKind, targetId, requirement) => addLink(twoAreas.dossier.id, {
+      revisionId: twoAreas.revision.id, scopeKind: 'place', scopeRefId, targetKind, targetId, requirement,
+    }, { cookie: ownerCookie });
+    // The prerequisite is declared before the decision: it states what the
+    // transition will need, it does not record a release.
+    checked(t, await linkArea(areaB.id, 'wbs', wbsB.id, 'access'), 201);
+    checked(t, await linkArea(areaB.id, 'task', taskB.id, 'start'), 201);
+    checked(t, await linkArea(place.id, 'wbs', wbsA.id, 'access'), 201);
+    checked(t, await linkArea(place.id, 'task', taskA.id, 'start'), 201);
+    checked(t, await decide(twoAreas.dossier.id, {
+      outcome: 'released_with_restrictions', revisionId: twoAreas.revision.id,
+      conditions: 'Synthetic conditions', measures: 'Synthetic measures',
+      scope: [{ kind: 'place', id: place.id }], users: [{ role: 'editor' }],
+      validity: { until: '2031-12-01' },
+      residualActions: [{ action: 'Synthetic residual action', responsibleUserId: users.owner.id }],
+    }, { cookie: ownerCookie }), 201);
+    const restricted = checked(t, await send(`handover/dossiers/${twoAreas.dossier.id}/release-state`), 200);
+    t.assert.equal(restricted.state, 'released_with_restrictions');
+    t.assert.deepEqual(restricted.decision.scope, [{ kind: 'place', id: place.id.toLowerCase() }]);
+
+    // Area B is outside the recorded perimeter: the release of the dossier does
+    // not release that area, so the access check and the transition stay refused.
+    const outside = await access('wbs', wbsB.id, 'access');
+    checked(t, outside, 409, 'release_prerequisite_not_met');
+    t.assert.match(outside.body.error, /perimeter does not cover the linked area/);
+    t.assert.match(outside.body.error, /released_with_restrictions/);
+    const refusedTransition = await transition(taskB.id, { to: 'in_progress' }, { cookie: ownerCookie });
+    checked(t, refusedTransition, 409, 'release_prerequisite_not_met');
+    t.assert.match(refusedTransition.body.error, /perimeter does not cover the linked area/);
+    t.assert.equal((await db.get('SELECT status FROM tasks WHERE id = ?', taskB.id)).status, 'todo');
+    t.assert.deepEqual(await taskEvents(taskB.id), ['create']);
+
+    // Area A is inside the perimeter: the same decision releases it.
+    const inside = checked(t, await access('wbs', wbsA.id, 'access'), 200);
+    t.assert.equal(inside.prerequisites[0].covered, true);
+    t.assert.equal(inside.prerequisites[0].released, true);
+    checked(t, await transition(taskA.id, { to: 'in_progress' }, { cookie: ownerCookie }), 200);
+    t.assert.deepEqual(await taskEvents(taskA.id), ['create', 'start']);
   });
 });

@@ -85,6 +85,14 @@ is recorded. A stale link left on an older revision can only **over-restrict** â
 new decision on the current revision still governs the state, and no link can
 ever release anything by itself.
 
+The state of the dossier is necessary but not sufficient: the decision must also
+cover the **area the link names**. A restricted release records its perimeter, and
+an area the perimeter does not contain is not released by it, even when the
+dossier as a whole is released. A decision that records no perimeter covers the
+revision for its declared use. The prerequisite therefore reports `covered` next
+to `released`, and `released` is `true` only when the state is a release **and**
+the area is inside the recorded perimeter.
+
 A task without an active link is not dependent: the transition behaves exactly as
 before (acceptance **H11**).
 
@@ -112,6 +120,7 @@ authorisation system.
 | Revoked link revoked again | `409 EXECUTION_LINK_NOT_ACTIVE` |
 | Unknown link | `404 EXECUTION_LINK_NOT_FOUND` |
 | Dependent access or transition without a valid release | `409 release_prerequisite_not_met` |
+| Dependent access or transition whose linked area is outside the perimeter the decision records | `409 release_prerequisite_not_met` |
 | Reader role creating or revoking a link | `403 FORBIDDEN` |
 
 `invalid_scope` and `revision_not_current` are written in lower case as the
@@ -150,7 +159,9 @@ The access check returns
 `{ site_id, target_kind, target_id, requirement, dependent, allowed, prerequisites }`.
 `dependent` is `false` when no active link exists: the absence of a link never
 blocks anything. Each prerequisite reports the link, the dossier, the revision,
-the effective state, the basis, the expiry and `released`.
+the effective state, the basis, the expiry, `covered` (the linked area is inside
+the perimeter the decision records) and `released` (the state is a release **and**
+the area is covered).
 
 ### Task transitions
 
@@ -189,7 +200,10 @@ status and the task events are unchanged, and nothing is written.
   attestations and decisions are unchanged before and after linking, and a
   later rename of the target leaves the frozen link snapshot intact. The same
   file covers the positive path, the revocation (which stops blocking) and the
-  refusal to link an area of a non-current revision.
+  refusal to link an area of a non-current revision. It also checks that a
+  restricted release whose perimeter records only one of the two areas of the
+  revision releases the link on that area and refuses the link on the other one,
+  for the access check and for the task transition.
 
 ## 10. Conservative choices and out of scope
 
