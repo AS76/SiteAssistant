@@ -105,10 +105,14 @@ Request body:
 
 `validity` accepts `{ "until": "YYYY-MM-DD" }` or `{ "indefinite": true }`.
 
-The interface shows the decisions with outcome and validity and offers the
-conditional form (IT/EN), including the perimeter choices taken from the
-selected revision. It reuses the bilingual handover section and the existing
-error messages.
+The interface shows every recorded decision as history of the dossier, labelled
+with the revision it refers to and marked as the current revision or as a
+historical one; a decision is never presented as the outcome of a different
+revision. Each entry shows the whole recorded package — conditions, measures,
+perimeter, intended users, validity, residual actions with their responsible
+accounts, deciding account and instant — and offers the conditional form
+(IT/EN) only for a published revision to a writer role. It reuses the bilingual
+handover section and the existing error messages.
 
 ## 7. Conservative choices recorded for C-08
 
