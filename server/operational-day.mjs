@@ -27,6 +27,14 @@ export function calendarDateFormatter(timeZone) {
   return instant => localParts(instant, formatter).date;
 }
 
+// Weeks start on Monday, the convention the dashboard already uses.
+export function weekStart(day) {
+  const date = new Date(`${day}T00:00:00Z`);
+  const offset = (date.getUTCDay() + 6) % 7;
+  date.setUTCDate(date.getUTCDate() - offset);
+  return date.toISOString().slice(0, 10);
+}
+
 export function calendarDayAge(eventDay, today) {
   return (Date.parse(today) - Date.parse(eventDay)) / 86_400_000;
 }
