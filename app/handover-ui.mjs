@@ -211,6 +211,9 @@ export function mountHandoverDossiers(root, { api, site, role, language = 'it', 
   const canWrite = handoverRoleCanEdit(role);
   let dossiers = [], dossier = null, revision = null, attestationSet = null,
     references = { place: [], asset: [], document: [], evidence: [] };
+  // A lost response re-renders the form, so the retry key of the pending attempt lives here and not
+  // in the form dataset: the same declaration must retry with the same key and cannot duplicate.
+  let attestationAttempt = null;
   const alive = () => !controller.signal.aborted && root.isConnected && container.isConnected;
   const failure = error => `<p role="alert">${esc(errorMessage(error))}</p>`;
 
@@ -337,14 +340,12 @@ export function mountHandoverDossiers(root, { api, site, role, language = 'it', 
         const body = { authorityRoleId, delegationId: delegated || null, text: formText(form, 'text'),
           revisionContentHash: attestationSet.revision_content_hash };
         const fingerprint = JSON.stringify([body, revision.id]);
-        // The same content keeps one idempotency key, so a retried submission cannot duplicate it.
-        if (form.dataset.attestationBody !== fingerprint) {
-          form.dataset.attestationBody = fingerprint;
-          form.dataset.attestationKey = crypto.randomUUID();
-        }
+        // The same content keeps one idempotency key, so a retried submission cannot duplicate it,
+        // even when the failed response re-rendered the form and discarded its dataset.
+        if (attestationAttempt?.fingerprint !== fingerprint) attestationAttempt = { fingerprint, key: crypto.randomUUID() };
         await api.reauthenticate({ password: form.elements.password?.value || '' });
         attestationSet = await api.attestHandoverRevision(site, dossier.id, revision.id, body,
-          form.dataset.attestationKey);
+          attestationAttempt.key);
         renderDetail();
       }
     } catch (error) {

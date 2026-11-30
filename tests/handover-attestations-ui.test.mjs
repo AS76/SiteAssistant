@@ -164,3 +164,46 @@ test('mounting the dossier re-authenticates before attesting and reuses the idem
   assert.equal(submitted.length, 3);
   assert.notEqual(submitted[2].key, submitted[0].key);
 });
+
+test('a lost attestation response re-renders the form but the retry keeps the same key', async () => {
+  const t = key => messages.it[key] || key;
+  const keys = [];
+  let failNext = true;
+  const api = {
+    listHandoverDossiers: async () => [{ id: dossier.id, title: dossier.title, revision_count: 1,
+      current_revision: { id: revision.id, revision: 1, status: 'published', title: revision.title, content_hash: revision.content_hash } }],
+    getHandoverDossier: async () => dossier,
+    getHandoverRevision: async () => revision,
+    getHandoverAttestations: async () => attestationSet,
+    reauthenticate: async () => ({ reauthenticated_at: '2030-02-01T10:00:00.000Z' }),
+    attestHandoverRevision: async (site, dossierId, revisionId, body, key) => {
+      keys.push(key);
+      // The server records the attestation and the response is lost on the way back.
+      if (failNext) { failNext = false; throw new Error('apiUnavailable'); }
+      return { ...attestationSet, attested_count: 2, complete: true, authorities: [] };
+    },
+    setHandoverAttestationRequirement: async () => attestationSet,
+    listPlaces: async () => [], listAssets: async () => [], listAttachments: async () => [],
+  };
+  const root = handoverRoot();
+  mountHandoverDossiers(root, { api, site: 'site-1', role: 'owner', t });
+  await flush();
+  await root.firstElementChild.onclick({ target: { closest: () => ({ dataset: { handoverAction: 'open', id: dossier.id } }) } });
+  await flush();
+  assert.match(root.innerHTML, /data-handover-form="attest"/);
+  // Every attempt reads its own form object, so no dataset survives the re-render that follows the failure.
+  const submit = () => root.firstElementChild.onsubmit({ preventDefault() {}, target: { closest: () => ({
+    dataset: { handoverForm: 'attest' }, elements: {
+      authority: { value: 'grant-1:' }, text: { value: 'Delivery attested.' },
+      password: { value: 'Synthetic-test-password!' },
+    },
+  }) } });
+  await submit();
+  assert.equal(keys.length, 1);
+  assert.match(root.innerHTML, /role="alert"/);
+  assert.match(root.innerHTML, /data-handover-form="attest"/);
+  await submit();
+  assert.equal(keys.length, 2);
+  assert.equal(keys[1], keys[0]);
+  assert.doesNotMatch(root.innerHTML, /data-handover-form="attest"/);
+});
