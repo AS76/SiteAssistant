@@ -1,0 +1,133 @@
+#!/usr/bin/env bash
+# Gate the Codex pull-request review as a required status check.
+#
+# The Codex bot publishes its verdict only as a PR comment carrying a
+# `codex-review-state:v1 {...}` JSON block. This script turns that comment into
+# a deterministic exit code so GitHub Actions can expose it as a required check
+# and let native auto-merge take over.
+#
+# Modes:
+#   check  Evaluate once and exit 0 (clean) / 1 (findings, failed or missing) / 2 (head moved).
+#   wait   Poll until a clean receipt for HEAD appears or the deadline passes; post a
+#          single `@codex review` request when no receipt exists yet. Exit 0 on clean.
+#
+# Environment for wait mode:
+#   REPO   owner/name            (required)
+#   PR     pull request number   (required)
+#   HEAD   head commit sha       (required; the exact sha the check is bound to)
+#   GATE_TIMEOUT_SECONDS         default 2100 (35 min)
+#   GATE_REQUEST_AFTER_SECONDS   default 60; post `@codex review` if no receipt by then
+#
+# Exit codes: 0 clean, 1 not clean / failed / timeout, 2 head moved.
+set -uo pipefail
+
+MODE="${1:-check}"
+
+json_get() { python3 -c 'import sys,json;print(json.load(sys.stdin).get(sys.argv[1],""))' "$1" 2>/dev/null; }
+
+# Print "<status>|<has_unresolved_findings>|<updated_at>" for the newest receipt bound to HEAD,
+# or "missing||" when none exists.
+receipt_for_head() {
+  local head="$1" comments_json="$2" tmp
+  tmp=$(mktemp)
+  printf '%s' "$comments_json" > "$tmp"
+  python3 - "$head" "$tmp" <<'PY'
+import sys, json
+head, path = sys.argv[1], sys.argv[2]
+try:
+    data = json.load(open(path))
+except Exception:
+    print("missing||"); raise SystemExit
+best = None
+for c in data:
+    if c.get('user', {}).get('login') != 'chatgpt-codex-connector[bot]':
+        continue
+    body = c.get('body') or ''
+    i = body.find('codex-review-state:v1')
+    if i < 0:
+        continue
+    j = body.find('{', i)
+    if j < 0:
+        continue
+    try:
+        obj, _ = json.JSONDecoder().raw_decode(body[j:])
+    except Exception:
+        continue
+    cr = obj.get('code_review', {})
+    if cr.get('commit_sha') != head:
+        continue
+    key = c.get('updated_at') or ''
+    if best is None or key > best[0]:
+        best = (key, cr)
+if best is None:
+    print("missing||")
+else:
+    key, cr = best[0], best[1]
+    print("%s|%s|%s" % (cr.get('status'), cr.get('has_unresolved_findings'), key))
+PY
+  rm -f "$tmp"
+}
+
+fetch_comments() {
+  gh api "repos/$REPO/issues/$PR/comments?per_page=100" 2>/dev/null || echo '[]'
+}
+
+evaluate() { # echoes "clean" | "findings" | "failed" | "pending" | "missing"
+  local rec status unres
+  rec=$(receipt_for_head "$HEAD" "$(fetch_comments)")
+  status=$(printf '%s' "$rec" | cut -d'|' -f1)
+  unres=$(printf '%s' "$rec" | cut -d'|' -f2)
+  case "$status" in
+    completed)
+      if [ "$unres" = "False" ]; then echo clean; else echo findings; fi ;;
+    failed) echo failed ;;
+    missing|'') echo missing ;;
+    *) echo pending ;;
+  esac
+}
+
+# Refuse to act if the remote branch head is no longer HEAD (stale check).
+head_is_current() {
+  local current
+  current=$(gh pr view "$PR" --repo "$REPO" --json headRefOid --jq .headRefOid 2>/dev/null)
+  [ "$current" = "$HEAD" ]
+}
+
+if [ "$MODE" = "check" ]; then
+  v=$(evaluate); echo "verdict=$v head=$HEAD"
+  [ "$v" = "clean" ] && exit 0 || exit 1
+fi
+
+if [ "$MODE" != "wait" ]; then
+  echo "unknown mode: $MODE" >&2; exit 64
+fi
+
+: "${REPO:?REPO required}" "${PR:?PR required}" "${HEAD:?HEAD required}"
+TIMEOUT="${GATE_TIMEOUT_SECONDS:-2100}"
+REQUEST_AFTER="${GATE_REQUEST_AFTER_SECONDS:-60}"
+START=$(date +%s)
+POSTED=0
+
+while :; do
+  if ! head_is_current; then
+    echo "HEAD_MOVED head=$HEAD is no longer the branch head; a newer run will gate it."
+    exit 2
+  fi
+  v=$(evaluate)
+  echo "$(date -u +%FT%TZ) verdict=$v head=$HEAD"
+  case "$v" in
+    clean)    echo "RESULT=clean"; exit 0 ;;
+    findings) echo "RESULT=findings Codex reported unresolved findings."; exit 1 ;;
+    failed)   echo "RESULT=failed Codex review reported a service failure (for example quota)."; exit 1 ;;
+  esac
+  elapsed=$(( $(date +%s) - START ))
+  if [ "$v" = "missing" ] && [ "$POSTED" = "0" ] && [ "$elapsed" -ge "$REQUEST_AFTER" ]; then
+    echo "no receipt for $HEAD after ${elapsed}s; posting '@codex review' once."
+    gh api -X POST "repos/$REPO/issues/$PR/comments" -f body='@codex review' >/dev/null 2>&1 && POSTED=1 || echo "post failed; will retry on next tick."
+  fi
+  if [ "$elapsed" -ge "$TIMEOUT" ]; then
+    echo "RESULT=timeout no clean receipt for $HEAD within ${TIMEOUT}s."
+    exit 1
+  fi
+  sleep 30
+done

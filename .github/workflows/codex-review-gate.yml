@@ -1,0 +1,45 @@
+name: Codex review gate
+
+# Turns the Codex pull-request review into a required status check so that, with
+# native auto-merge enabled, a pull request lands without anyone watching it.
+#
+# The Codex bot reports its verdict only as a PR comment with a
+# `codex-review-state:v1` JSON block bound to a commit. The job below waits for a
+# receipt on the current head, asks for a review once if none exists, and fails
+# unless the receipt is `completed` with no unresolved findings. Add the check
+# name `codex-review` to the required status checks of `main`.
+#
+# Fork pull requests receive a read-only token and cannot post the review
+# request; this gate is intended for same-repository branches.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: codex-gate-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  codex-review:
+    name: codex-review
+    if: github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Wait for a clean Codex review receipt on the head commit
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          GATE_TIMEOUT_SECONDS: '2100'
+          GATE_REQUEST_AFTER_SECONDS: '60'
+        run: bash scripts/codex-review-gate.sh wait
