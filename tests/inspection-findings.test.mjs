@@ -637,4 +637,58 @@ for (const driver of ['sqlite', 'pg']) test(`Inspection findings ${driver === 'p
     t.assert.deepStrictEqual(outcome(await patch(id, { to: 'reopened' })), [400, 'VALIDATION_ERROR']);
     t.assert.deepStrictEqual(await effects(input.siteId), closed);
   });
+
+  await t.test('F-19 link idempotency is atomic and key-scoped', async t => {
+    await t.test('F-19-1 rejects an invalid event link without shadow tasks, events or audit', async t => {
+      const { input } = await fixture();
+      const before = await effects(input.siteId);
+      const response = await post({ ...input, task: taskInput, hseEventId: randomUUID() });
+      t.assert.deepStrictEqual(outcome(response), [404, 'HSE_NOT_FOUND']);
+      t.assert.deepStrictEqual(await effects(input.siteId), before);
+    });
+
+    await t.test('F-19-2 releases a key after link validation fails and accepts its corrected reuse', async t => {
+      const { input } = await fixture();
+      const key = randomUUID();
+      const before = await effects(input.siteId);
+      const failed = await post({ ...input, task: taskInput, hseEventId: randomUUID() }, 'editor', key);
+      t.assert.deepStrictEqual(outcome(failed), [404, 'HSE_NOT_FOUND']);
+      t.assert.deepStrictEqual(await effects(input.siteId), before);
+      t.assert.strictEqual(await db.get('SELECT key FROM idempotency_keys WHERE key = ?', key), undefined);
+
+      const created = await post({ ...input, task: taskInput }, 'editor', key);
+      t.assert.strictEqual(created.status, 201);
+      const written = await effects(input.siteId);
+      t.assert.deepStrictEqual([written.inspection_findings, written.tasks, written.hse_events, written.task_events], [1, 1, 0, 1]);
+      t.assert.deepStrictEqual(written, { ...before, inspection_findings: before.inspection_findings + 1,
+        tasks: before.tasks + 1, task_events: before.task_events + 1, audit_events: before.audit_events + 1 });
+      const audit = await listAuditEvents(db, { siteId: input.siteId, entityType: 'inspection_finding' }, users.owner);
+      t.assert.strictEqual(audit.length, 1);
+      t.assert.deepStrictEqual([audit[0].entity_id, audit[0].action], [created.body.id, 'create']);
+    });
+
+    await t.test('F-19-3 deduplication is scoped to the idempotency key', async t => {
+      const { input } = await fixture();
+      const first = await post(input);
+      const second = await post(input);
+      t.assert.strictEqual(first.status, 201);
+      t.assert.strictEqual(second.status, 201);
+      t.assert.notStrictEqual(first.body.id, second.body.id);
+
+      const key = randomUUID();
+      const original = await post(input, 'editor', key);
+      const replay = await post(input, 'editor', key);
+      t.assert.strictEqual(original.status, 201);
+      t.assert.strictEqual(replay.status, 201);
+      // Compare status and body, not the volatile rate-limit response headers.
+      t.assert.deepStrictEqual(replay.body, original.body);
+      const ids = [first.body.id, second.body.id, original.body.id];
+      t.assert.strictEqual(new Set(ids).size, 3);
+      const written = await effects(input.siteId);
+      t.assert.strictEqual(written.inspection_findings, 3);
+      t.assert.strictEqual(written.hse_events, 0);
+      const audit = await listAuditEvents(db, { siteId: input.siteId, entityType: 'inspection_finding' }, users.owner);
+      t.assert.strictEqual(audit.length, 3);
+    });
+  });
 });
