@@ -1850,15 +1850,17 @@ test('assistant: a window the tools cannot read leaves the verification incomple
     { fetchImpl: positive.fetchImpl, apiKey: 'test-key', now: NOW });
   assert.equal(kept.reply, 'One deviation this week.');
 
-  // A row-level search with no window returns its rows with their own dates, so the diary
-  // question about yesterday keeps its answer.
+  // A row-level search with no window is a page, not the window: its default ten rows cannot
+  // show that the day the tools cannot filter on has been read, so the diary question about
+  // yesterday is no longer answered from the rows that happen to sit on the page.
   const unbounded = provider([
     { role: 'assistant', content: '', tool_calls: [toolCall('find_records', { family: 'diary' })] },
     { role: 'assistant', content: 'Ieri è stato registrato il getto.' },
   ]);
   const diary = await ask(db, site, auth.users.viewer, 'Cosa è stato registrato ieri in diario?', 'it',
     { fetchImpl: unbounded.fetchImpl, apiKey: 'test-key', now: NOW });
-  assert.equal(diary.reply, 'Ieri è stato registrato il getto.');
+  assert.equal(diary.reply, 'non ho potuto verificarlo',
+    'a window-less page must not stand for a day no tool can filter on');
 });
 
 test('assistant: an unbounded positive count cannot answer a day (IT/EN)', async t => {
@@ -2002,17 +2004,22 @@ test('assistant: an unbounded sum of hours answers a day only when it is zero (I
   }
 });
 
-test('assistant: a dated row-level search keeps the answer for a day (IT/EN)', async t => {
+test('assistant: a dated page does not cover a day no tool can filter (IT/EN)', async t => {
   const { db, auth, site, close } = await fixture();
   t.after(close);
-  // The rows carry their own dates, so a search with no window can be read against the window
-  // the question names. Two deviations were recorded yesterday, so the answer stands.
+  // The page carries the dates of its rows, and those rows are from yesterday, yet a page is
+  // not a window: find_records answers ten rows by default and honours limit: 1, and for a
+  // period it cannot filter on it has no window argument, no offset and no cursor. Nothing in
+  // the result proves the page holds every row of yesterday, so a reply that counts them is
+  // cautious now.
   await db.run(`INSERT INTO deviations (id, site_id, deviation_no, title, status, creation_date, created_at)
     VALUES (?, ?, 'DEV-703', 'Synthetic yesterday deviation', 'open', '2026-12-01', ?)`,
   randomUUID(), site.id, '2026-12-01T08:00:00.000Z');
-  for (const [language, first, question, answer] of [
-    ['en', 'How many deviations today?', 'How many deviations yesterday?', 'Two deviations were recorded yesterday.'],
-    ['it', 'Quante deviazioni oggi?', 'Quante deviazioni ieri?', 'Ieri sono state registrate due deviazioni.'],
+  for (const [language, first, question, answer, cautious] of [
+    ['en', 'How many deviations today?', 'How many deviations yesterday?',
+      'Two deviations were recorded yesterday.', 'I could not verify it'],
+    ['it', 'Quante deviazioni oggi?', 'Quante deviazioni ieri?',
+      'Ieri sono state registrate due deviazioni.', 'non ho potuto verificarlo'],
   ]) {
     const { bodies, fetchImpl } = provider([
       { role: 'assistant', content: '', tool_calls: [toolCall('find_records', { family: 'deviations' })] },
@@ -2025,7 +2032,75 @@ test('assistant: a dated row-level search keeps the answer for a day (IT/EN)', a
     ] }, { fetchImpl, apiKey: 'test-key', now: NOW });
     const found = JSON.parse(bodies[1].messages.at(-1).content);
     assert.equal(found.rows.filter(row => row.creation_date === '2026-12-01').length, 2, question);
-    assert.equal(result.reply, answer, question);
+    assert.equal(result.reply, cautious,
+      'a window-less page does not prove the day, even with dated rows on it');
+    assert.deepEqual(result.citations, [], question);
+  }
+
+  // The reviewer's repro: a page whose only row is dated today, and a reply that asserts the
+  // absence for yesterday. A page that stops at its newest row cannot tell an empty yesterday
+  // from a yesterday later in the table, so the absence is refused as well.
+  for (const [language, first, question, answer, cautious] of [
+    ['en', 'How many deviations today?', 'How many deviations yesterday?',
+      'There were no deviations yesterday.', 'I could not verify it'],
+    ['it', 'Quante deviazioni oggi?', 'Quante deviazioni ieri?',
+      'Ieri non c erano deviazioni.', 'non ho potuto verificarlo'],
+  ]) {
+    const calls = [{ name: 'find_records', args: { family: 'deviations' } }];
+    const results = [{ family: 'deviations', count: 1, rows: [
+      { id: 'row-today', deviation_no: 'DEV-900', status: 'open', creation_date: '2026-12-02' }] }];
+    assert.equal(claimGuard({ reply: answer, lang: language, intent: true, question, prior: [first],
+      calls, results, lastRound: [{ name: calls[0].name, args: calls[0].args, result: results[0] }] }),
+    cautious, `${question}: a page dated today says nothing about yesterday`);
+  }
+});
+
+test('assistant: an empty page does not answer a day no tool can filter (IT/EN)', async t => {
+  const { db, auth, site, close } = await fixture();
+  t.after(close);
+  // This site has no task at all, so an unbounded find_records comes back empty. Its result
+  // reports the length of the page, not a total over the family, so the guard cannot tell an
+  // exhausted search from a truncated one: the absence for yesterday stays unverified.
+  for (const [language, first, question, answer, cautious] of [
+    ['en', 'How many tasks today?', 'How many tasks yesterday?', 'No tasks yesterday.',
+      'I could not verify it'],
+    ['it', 'Quante attività oggi?', 'Quante attività ieri?', 'Nessuna attività ieri.',
+      'non ho potuto verificarlo'],
+  ]) {
+    const { bodies, fetchImpl } = provider([
+      { role: 'assistant', content: '', tool_calls: [toolCall('find_records', { family: 'tasks' })] },
+      { role: 'assistant', content: answer },
+    ]);
+    const result = await chat(db, { siteId: site.id, user: auth.users.viewer, language, messages: [
+      { role: 'user', content: first },
+      { role: 'assistant', content: 'No tasks today.' },
+      { role: 'user', content: question },
+    ] }, { fetchImpl, apiKey: 'test-key', now: NOW });
+    assert.equal(JSON.parse(bodies[1].messages.at(-1).content).count, 0, question);
+    assert.equal(result.reply, cautious, 'an empty page is not an absence for the day');
+    assert.deepEqual(result.citations, [], question);
+  }
+});
+
+test('assistant: a row-level search narrowed to the requested window keeps its answer (IT/EN)', async t => {
+  const { db, auth, site, close } = await fixture();
+  t.after(close);
+  // The rule is about the page, not about row-level searches: a search filtered on the asked
+  // window speaks for it, because the filter — not the number of rows — is what makes the
+  // result cover the window. Only today and this week are readable tool arguments, so the rule
+  // is checked on the guard itself, where a call can name the window being asked.
+  for (const [language, first, question, answer] of [
+    ['en', 'How many deviations today?', 'How many deviations yesterday?',
+      'Two deviations were recorded yesterday.'],
+    ['it', 'Quante deviazioni oggi?', 'Quante deviazioni ieri?',
+      'Ieri sono state registrate due deviazioni.'],
+  ]) {
+    const calls = [{ name: 'find_records', args: { family: 'deviations', period: 'yesterday' } }];
+    const results = [{ family: 'deviations', count: 2, period: { from: '2026-12-01', to: '2026-12-01' },
+      rows: [{ id: 'row-a', creation_date: '2026-12-01' }, { id: 'row-b', creation_date: '2026-12-01' }] }];
+    assert.equal(claimGuard({ reply: answer, lang: language, intent: true, question, prior: [first],
+      calls, results, lastRound: [{ name: calls[0].name, args: calls[0].args, result: results[0] }] }),
+    answer, `${question}: a search filtered on the window covers it`);
   }
 });
 

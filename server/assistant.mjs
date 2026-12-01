@@ -554,19 +554,29 @@ function resolveClauses(question, prior) {
 
 const familyOf = entry => entry.name === 'sum_hours' ? 'time_bookings' : entry.args?.family;
 
-// A window no tool can read is not covered by every window-less result: what a result can say
-// about a narrower window depends on the evidence it carries. A zero over the wider scope holds
-// inside every window within it, so an empty result supports the absence inside the requested
-// one. A row-level search returns its rows with their own dates, so the window can be read off
-// them. A positive aggregate has no date breakdown: a site-wide total of 100 deviations says
-// nothing about how many were recorded yesterday, and a sum of booked hours over the whole site
-// is just as silent about that day. A value like that stands for a window only when the query
-// asked for that window.
-const emptyScope = ({ name, result }) => isEmptyResult(name, result)
-  || (name === 'sum_hours' && (Number(result?.total_hours) === 0
-    || (Array.isArray(result?.by_item) && result.by_item.length === 0)));
-const speaksForWindow = entry => emptyScope(entry)
-  || (entry.name === 'find_records' && Boolean(FAMILIES[entry.args?.family]?.dateColumn));
+// A window no tool can read is covered only by a query filtered on that window. Every other
+// result reads a wider or unspecified scope, and what it can say about the narrower window
+// depends on the evidence it carries.
+//
+// A zero over the wider scope does hold inside every window within it: a count that came back
+// zero, and a sum of booked hours that came back zero (or with no item in it), do support the
+// absence inside the requested window. A positive aggregate has no date breakdown: a site-wide
+// total of 100 deviations says nothing about how many were recorded yesterday, and a sum of
+// booked hours over the whole site is just as silent about that day.
+//
+// A row-level search is a page, not a window. find_records caps its answer at ten rows by
+// default, the model may ask for limit: 1, and for the periods the tools cannot filter on it
+// offers no window argument, no offset and no cursor: the only way to prove such a page
+// complete for a window would be a paging contract the tool does not have. The dates on the
+// returned rows therefore establish what those rows say, never that they are all the rows of
+// the requested window: a page whose newest rows are all from today looks the same whether
+// yesterday is empty or merely later in the table. An empty page is refused for the same
+// reason: the result carries the length of the page, not a total over the family, so the guard
+// cannot tell an exhausted search from a truncated one and treats neither as an absence. Only
+// a query that asked for that very window speaks for it.
+const speaksForWindow = ({ name, result }) => name === 'count_records' ? result?.total === 0
+  : name === 'sum_hours' && (Number(result?.total_hours) === 0
+    || (Array.isArray(result?.by_item) && result.by_item.length === 0));
 
 // A result answers a required query when it queried that family, that status and that window.
 // A status-filtered query does not stand for the unrestricted clause, a grouped count stands
