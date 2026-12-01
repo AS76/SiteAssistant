@@ -16,6 +16,7 @@ const registers = {
   companies: {},
   teams: { leadCompanyId: 'lead_company_id' },
 };
+export const COMPANY_ROLE_KINDS = ['contractor', 'subcontractor', 'inspection_body', 'supplier', 'manufacturer', 'warranty_provider'];
 const relations = {
   affiliations: {
     refs: { personId: 'people', companyId: 'companies' },
@@ -46,7 +47,7 @@ const missing = () => fail(404, 'REGISTRY_NOT_FOUND', 'Registry record not found
 const conflict = (code, message) => fail(409, code, message);
 const snake = name => name.replace(/[A-Z]/g, character => '_' + character.toLowerCase());
 const iso = value => value instanceof Date ? value.toISOString() : value;
-const normalizeLabel = value => value.normalize('NFKC').toLowerCase();
+export const normalizeLabel = value => value.normalize('NFKC').toLowerCase();
 
 function publicRecord(row) {
   const { search_name, evidence, ...record } = row;
@@ -208,6 +209,10 @@ export async function createReconciledCompany(ctx, input) {
   return await writeMaster(ctx, 'companies', null, 'create', input);
 }
 
+export async function createReconciledPerson(ctx, input) {
+  return await writeMaster(ctx, 'people', null, 'create', input);
+}
+
 function interval(input, expires, { at, from = at } = {}) {
   const start = input.validFrom === undefined ? from : instant(input.validFrom, 'validFrom');
   const end = input.validTo == null && !expires ? null : instant(input.validTo, 'validTo');
@@ -249,7 +254,7 @@ async function createRelation(ctx, collection, input, { leadChange = false } = {
       break;
     case 'company-roles':
       extra = ['role'];
-      fields.role = choice(input.role, 'role', ['contractor', 'subcontractor', 'inspection_body', 'supplier']);
+      fields.role = choice(input.role, 'role', COMPANY_ROLE_KINDS);
       break;
     case 'team-memberships':
       extra = ['role'];

@@ -56,7 +56,7 @@ async function assertMigrations(t, db, driver) {
   }
   for (const table of ['reconciliation_adoptions', 'reconciliation_batches', 'reconciliation_items', 'tool_company_links',
     'task_assignment_links', 'deviation_registry_links', 'deviation_registry_source_revisions', 'task_locations', 'asset_replacements',
-    'attachment_locations', 'wbs_place_links', 'inspection_findings', 'handover_attestation_requirements', 'handover_attestations', 'release_decisions', 'handover_execution_links']) {
+    'attachment_locations', 'wbs_place_links', 'inspection_findings', 'handover_attestation_requirements', 'handover_attestations', 'release_decisions', 'handover_execution_links', 'hse_inspection_links', 'workforce_person_links']) {
     t.assert.deepStrictEqual(await db.all(`SELECT * FROM ${table}`), []);
   }
   const committed = [];
@@ -195,7 +195,7 @@ for (const [driver, open] of [['sqlite', temporarySqlite], ['pg', temporaryPGlit
     const index = committed.indexOf('059');
     t.assert.ok(index >= 0);
     t.assert.deepStrictEqual(committed.slice(index + 1),
-      ['060', '061', '062', '063', '064', '065', '066', '067', '068', '069', '070', '071', '072', '073', '074', '075', '076', '077', '078', '079', '080', '081']);
+      ['060', '061', '062', '063', '064', '065', '066', '067', '068', '069', '070', '071', '072', '073', '074', '075', '076', '077', '078', '079', '080', '081', '082', '083', '084']);
     t.assert.deepStrictEqual({ ...await db.get('SELECT * FROM tools WHERE id = ?', tool) }, { ...toolBefore });
     t.assert.deepStrictEqual({ ...await db.get('SELECT * FROM tasks WHERE id = ?', task) }, { ...taskBefore });
     t.assert.strictEqual(taskBefore.company, null);
