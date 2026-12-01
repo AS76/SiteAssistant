@@ -1,0 +1,40 @@
+---
+title: Handover dossier
+description: Handover dossiers and revisions, release decisions, area state and execution links.
+---
+
+The **Handover dossier** collects the documentation with which a site hands over places, assets, documents and evidence. It is handover documentation: it is not a release decision nor a contractual acceptance.
+
+## Dossiers and revisions
+
+1. Open **Handover dossier** from the navigation.
+2. Create a dossier with **Create dossier** and give it a title.
+3. Create a revision draft with **Create revision draft**: choose the title, the intended use and the explicit references to places, assets, documents and evidence.
+4. Press **Publish revision** to freeze the revision.
+
+A published revision is immutable. To change it, create a **successor revision**, which must name the revision it replaces. Only the current published revision can be replaced. Each revision is **Draft**, **Published** or **Superseded**.
+
+## Release decisions
+
+A release decision is an explicit act, separate from the dossier status. The possible outcomes are **Not released**, **Released with restrictions** and **Released for defined use**. A release with restrictions requires conditions, measures, perimeter, users, validity and owners.
+
+The effective state of a release is calculated by the server on every read. It can be suspended, revoked or expired, and in those cases it is no longer valid. A suspension or a revocation applies only to the decision that governs the release.
+
+## Area state
+
+The **Area state** view shows, for each area registered in published dossiers, one of four states: **Not released**, **Released with restrictions**, **Suspended or expired** or **Released for defined use**. The state is calculated when the request is made: it is not stored on the device and cannot be verified offline.
+
+Use conditions are visible only to the roles that record decisions and to the audience the decision names.
+
+## Execution links
+
+An execution link declares that an execution transition (on a WBS node, a task or a deviation) requires a valid release of an area in the dossier. The link is a prerequisite: it is not a release, does not create or renew one, and does not replace one. Progress authorises nothing. The result of every active link is calculated on every read against the effective release state.
+
+Declaring a link requires the current published revision of the dossier. The link keeps the area and the target as they were when it was declared. A role with read-only access can view links but cannot declare or revoke them.
+
+:::caution[If something does not add up]
+- **Area state is "Not released":** there is no valid release decision for the dossier, or the current revision no longer contains the area. Check the recorded decision.
+- **State is "Suspended or expired":** the suspension is active or the validity has passed. This is not an interface error.
+- **I cannot declare a link:** the current published revision is missing, or your role cannot read the modules of the targets.
+- **Offline:** the state cannot be verified; the view does not show a saved state.
+:::

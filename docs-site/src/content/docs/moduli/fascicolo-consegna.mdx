@@ -1,0 +1,40 @@
+---
+title: Fascicolo di consegna
+description: Fascicoli e revisioni di consegna, decisioni di rilascio, stato delle aree e collegamenti di esecuzione.
+---
+
+Il **Fascicolo di consegna** raccoglie la documentazione con cui un cantiere consegna luoghi, asset, documenti ed evidenze. È documentazione di consegna: non è una decisione di rilascio né un'accettazione contrattuale.
+
+## Fascicoli e revisioni
+
+1. Apri **Fascicolo di consegna** dalla navigazione.
+2. Crea un fascicolo con **Crea fascicolo** e dagli un titolo.
+3. Crea una bozza di revisione con **Crea bozza di revisione**: scegli il titolo, l'uso previsto e i riferimenti espliciti a luoghi, asset, documenti ed evidenze.
+4. Premi **Pubblica revisione** per congelare la revisione.
+
+Una revisione pubblicata è immutabile. Per modificarla si crea una **revisione successiva**, che deve indicare quella che sostituisce. Solo la revisione pubblicata corrente può essere sostituita. Lo stato di ogni revisione è **Bozza**, **Pubblicata** o **Sostituita**.
+
+## Decisioni di rilascio
+
+Una decisione di rilascio è un atto esplicito, distinto dallo stato del fascicolo. Gli esiti possibili sono **Non rilasciato**, **Rilasciato con restrizioni** e **Rilasciato per l'uso definito**. Un rilascio con restrizioni richiede condizioni, misure, perimetro, utenti, validità e responsabili.
+
+Lo stato efficace del rilascio è calcolato dal server a ogni lettura. Può risultare sospeso, revocato o scaduto, e in quei casi non è più valido. Una sospensione o una revoca si applicano solo alla decisione che governa il rilascio.
+
+## Stato delle aree
+
+La vista **Stato delle aree** mostra, per ogni area registrata nei fascicoli pubblicati, uno dei quattro stati: **Non rilasciata**, **Rilasciata con restrizioni**, **Sospesa o scaduta** o **Rilasciata per uso definito**. Lo stato viene calcolato al momento della richiesta: non è memorizzato sul dispositivo e senza connessione non è verificabile.
+
+Le condizioni di utilizzo sono visibili solo ai ruoli che registrano decisioni e al pubblico che la decisione indica per nome.
+
+## Collegamenti di esecuzione
+
+Un collegamento dichiara che una transizione di esecuzione (su un nodo WBS, un'attività o una deviazione) richiede un rilascio valido di un'area del fascicolo. Il collegamento è un prerequisito: non è un rilascio, non lo crea, non lo rinnova e non lo sostituisce. L'avanzamento non autorizza nulla. L'esito di ogni collegamento attivo è calcolato a ogni lettura sullo stato efficace del rilascio.
+
+Per dichiarare un collegamento serve la revisione pubblicata corrente del fascicolo. Il collegamento conserva l'area e il target come erano al momento della dichiarazione. Chi ha un ruolo di sola consultazione può vedere i collegamenti ma non dichiararli né revocarli.
+
+:::caution[Se qualcosa non torna]
+- **Lo stato dell'area è «Non rilasciata»:** non esiste una decisione di rilascio valida per il fascicolo, oppure la revisione corrente non contiene più l'area. Controlla la decisione registrata.
+- **Lo stato è «Sospesa o scaduta»:** la sospensione è attiva o la validità è passata. Non è un errore dell'interfaccia.
+- **Non posso dichiarare un collegamento:** manca la revisione pubblicata corrente, oppure il tuo ruolo non legge i moduli dei target.
+- **Senza connessione:** lo stato non è verificabile; la vista non mostra uno stato salvato.
+:::
