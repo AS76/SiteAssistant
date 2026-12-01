@@ -43,6 +43,7 @@ This page describes the currently published version. It is deliberately explicit
 - Creating and deleting progress types and their weights.
 - **Cost impacts**: viewing and closing with a result are also available in the interface; creating an impact and updating amounts stay API only.
 - **Site attachments** and **attachment deletion**: uploading to a site and removal stay API only.
+- **Workforce employee → registry person**: linking an employee row of the projection to a registry person is API only, with preview, decision, apply and rollback. It requires the Workforce names and Registry modules. See [API reference](../../riferimento/api/).
 
 ## Not available
 

@@ -89,6 +89,8 @@ npm run invitations -- revoke <id|email>
 
 `list` shows unused, unrevoked and unexpired invitations. `retry` retries a failed delivery with a fresh link for the same invitation. `reissue` revokes the outstanding invitation and creates another with a fresh 72-hour window. Use it when sending was interrupted and the status stays `pending`. `revoke` invalidates the link. Configure the mail service and the HTTPS public URL (`PUBLIC_URL`) before sending through the CLI.
 
+`PUBLIC_URL` must be an HTTPS origin without a path, query or fragment: an invalid value stops the server from starting. If the variable is missing, the server falls back to the installation's default public address and writes a warning to the production logs, because invitation links then point to the wrong place. If someone opens an invitation link from an address other than the configured one, the activation page says that the link was built on a different address and asks for a new invitation.
+
 ## Managing members
 
 Listing and editing **roles** is done via API (`GET`/`POST /api/sites/{id}/members`) and is reserved to **owners**. In this version the interface has **no** dedicated roles screen. An owner cannot remove or demote themselves.

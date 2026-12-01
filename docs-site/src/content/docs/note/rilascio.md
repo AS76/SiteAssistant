@@ -43,6 +43,7 @@ Questa pagina descrive la versione attualmente pubblicata. È deliberatamente es
 - Creazione ed eliminazione dei tipi di avanzamento e dei loro pesi.
 - **Impatti economici**: consultazione e chiusura con esito sono disponibili anche dall'interfaccia; creazione e aggiornamento degli importi restano via API.
 - **Allegati al cantiere** e **eliminazione degli allegati**: il caricamento al cantiere e la rimozione restano via API.
+- **Ponte dipendente → persona del registro**: l'abbinamento tra una riga dipendente della proiezione e una persona del registro si fa solo via API, con anteprima, decisione, applicazione e annullamento. Richiede i moduli Nominativi e Registro. Vedi [Riferimento API](../../riferimento/api/).
 
 ## Non disponibile
 

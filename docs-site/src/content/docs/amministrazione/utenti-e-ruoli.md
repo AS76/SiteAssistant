@@ -89,6 +89,8 @@ npm run invitations -- revoke <id|email>
 
 `list` mostra gli inviti non scaduti e ancora utilizzabili. `retry` riprova un invio fallito con un link nuovo per lo stesso invito. `reissue` revoca l'invito in attesa e ne crea un altro con 72 ore di validità. Usalo anche se l'invio si è interrotto e lo stato resta `pending`. `revoke` invalida il link. Per inviare da CLI, configura l'email e l'URL pubblico HTTPS (`PUBLIC_URL`).
 
+`PUBLIC_URL` deve essere un'origine HTTPS senza percorso, query o frammento: un valore non valido impedisce l'avvio del server. Se la variabile manca, il server ripiega sull'indirizzo pubblico predefinito dell'installazione e in produzione scrive un avviso nei log, perché i link di invito puntano all'indirizzo sbagliato. Se una persona apre un link di invito da un indirizzo diverso da quello configurato, la pagina di attivazione mostra che il link è stato creato su un altro indirizzo e chiede un nuovo invito.
+
 ## Gestire i membri
 
 L'elenco e la modifica dei **ruoli** si fanno via API (`GET`/`POST /api/sites/{id}/members`) e sono riservati agli **owner**. In questa versione l'interfaccia **non** ha una schermata dedicata ai ruoli. Un owner non può rimuovere o declassare se stesso.
