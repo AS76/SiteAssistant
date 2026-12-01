@@ -191,6 +191,12 @@ status and the task events are unchanged, and nothing is written.
 - Creation appends an audit event with `entity_type = 'handover_execution_link'`
   and `action = 'create'`. Revocation appends `action = 'delete'` with the
   revoked row, which carries the author and the reason.
+- The audit listing (`GET /api/audit-events`) applies the module permission of
+  the target, as the link listing does: a member denied `wbs`, `tasks` or
+  `deviations` does not receive the events whose target belongs to the denied
+  module, either with `entity_type=handover_execution_link` or without an
+  `entity_type` filter. The event keeps existing and stays readable by whoever
+  holds the permission.
 - A refused transition is not audited: nothing happened.
 
 ## 9. Acceptance criteria H11 and H12

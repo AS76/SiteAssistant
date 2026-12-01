@@ -475,9 +475,10 @@ for (const driver of ['sqlite', 'pg']) test(`handover execution links ${driver =
   await t.test('H12: a denied target module is enforced on links and on their snapshots', async () => {
     // The module permission of the target is the one the ordinary routes use: the
     // viewer keeps the tasks module denied only, the editor loses the WBS and the
-    // deviations modules and keeps tasks.
+    // deviations modules and keeps tasks, and the verifier loses the WBS module.
     t.mock.timers.setTime(Date.parse('2030-02-03T02:00:00.000Z'));
-    for (const [role, module] of [['viewer', 'tasks'], ['editor', 'wbs'], ['editor', 'deviations']]) {
+    for (const [role, module] of [['viewer', 'tasks'], ['editor', 'wbs'], ['editor', 'deviations'],
+      ['verifier', 'wbs']]) {
       await db.run(`INSERT INTO member_module_access (id, site_id, user_id, module, allowed, created_at, updated_at)
         VALUES (?, ?, ?, ?, FALSE, ?, ?)`, randomUUID(), site.id, users[role].id, module, start, start);
     }
@@ -530,5 +531,55 @@ for (const driver of ['sqlite', 'pg']) test(`handover execution links ${driver =
     checked(t, await revokeLink(twoAreas.dossier.id, moduleLinks.wbs.id, { reason: 'Synthetic module attempt' },
       { cookie: cookies.editor }), 403, 'MODULE_FORBIDDEN');
     checked(t, await revokeLink(twoAreas.dossier.id, moduleLinks.wbs.id, { reason: 'Synthetic owner withdrawal' }), 200);
+
+    // The audit listing applies the same permission on the snapshots of the
+    // execution links: the creation and the revocation of a link freeze the
+    // identifier, the label and the status of the target, so a reader denied the
+    // target module receives neither of them here, with or without entity_type.
+    const auditListing = async (cookie, query) =>
+      checked(t, await request(`/api/audit-events?site_id=${site.id}${query}`, { cookie }), 200);
+    const linkSnapshotOf = (events, linkId) => events.filter(event => event.entity_id === linkId);
+    const countedInAudit = async linkId => Number((await db.get(`SELECT COUNT(*) AS total FROM audit_events
+      WHERE entity_type = 'handover_execution_link' AND entity_id = ?`, linkId)).total);
+
+    // The creation and the revocation of the WBS link stay in the audit log.
+    t.assert.equal(await countedInAudit(moduleLinks.wbs.id), 2);
+    // The listing of the denied target is empty, both with an explicit
+    // entity_type and without one; the labels and the statuses never appear.
+    const verifierFiltered = await auditListing(cookies.verifier, '&entity_type=handover_execution_link');
+    const verifierById = await auditListing(cookies.verifier, `&entity_id=${moduleLinks.wbs.id}`);
+    t.assert.deepEqual(linkSnapshotOf(verifierFiltered, moduleLinks.wbs.id), []);
+    t.assert.deepEqual(verifierById, []);
+    const verifierUnfiltered = await auditListing(cookies.verifier, '&limit=200');
+    t.assert.deepEqual(linkSnapshotOf(verifierUnfiltered, moduleLinks.wbs.id), []);
+    for (const event of [...verifierFiltered, ...verifierUnfiltered]) {
+      t.assert.ok(!event.changes.includes(wbsModule.id));
+      t.assert.ok(!event.changes.includes(moduleLinks.wbs.id));
+      t.assert.ok(!event.changes.includes('S10.4 · Synthetic module target'));
+    }
+    // The links of the modules the verifier keeps stay readable: only the denied
+    // target is withheld.
+    t.assert.equal(linkSnapshotOf(verifierFiltered, moduleLinks.task.id).length, 1);
+    t.assert.equal(linkSnapshotOf(verifierFiltered, moduleLinks.deviation.id).length, 1);
+
+    // Control: the owner keeps the WBS module and reads the whole snapshot, so the
+    // absence above is the permission and not the pagination window.
+    const ownerWbs = linkSnapshotOf(await auditListing(cookies.owner, `&entity_id=${moduleLinks.wbs.id}`),
+      moduleLinks.wbs.id);
+    t.assert.deepEqual(ownerWbs.map(event => event.action).sort(), ['create', 'delete']);
+    const ownerSnapshot = JSON.parse(ownerWbs.find(event => event.action === 'create').changes);
+    t.assert.equal(ownerSnapshot.target_id, wbsModule.id.toLowerCase());
+    t.assert.equal(ownerSnapshot.target_label, 'S10.4 · Synthetic module target');
+    t.assert.equal(ownerSnapshot.target_status, 'active');
+    t.assert.equal(linkSnapshotOf(await auditListing(cookies.owner, '&entity_type=handover_execution_link'),
+      moduleLinks.wbs.id).length, 2);
+    t.assert.equal(linkSnapshotOf(await auditListing(cookies.owner, '&limit=200'), moduleLinks.wbs.id).length, 2);
+
+    // The event is never removed from the audit: granting the module is enough to
+    // read the snapshot that had been withheld.
+    await db.run(`UPDATE member_module_access SET allowed = TRUE
+      WHERE site_id = ? AND user_id = ? AND module = 'wbs'`, site.id, users.verifier.id);
+    t.assert.equal(linkSnapshotOf(await auditListing(cookies.verifier, `&entity_id=${moduleLinks.wbs.id}`),
+      moduleLinks.wbs.id).length, 2);
   });
 });
