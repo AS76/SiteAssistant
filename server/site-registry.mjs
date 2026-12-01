@@ -46,7 +46,7 @@ const missing = () => fail(404, 'REGISTRY_NOT_FOUND', 'Registry record not found
 const conflict = (code, message) => fail(409, code, message);
 const snake = name => name.replace(/[A-Z]/g, character => '_' + character.toLowerCase());
 const iso = value => value instanceof Date ? value.toISOString() : value;
-const normalizeLabel = value => value.normalize('NFKC').toLowerCase();
+export const normalizeLabel = value => value.normalize('NFKC').toLowerCase();
 
 function publicRecord(row) {
   const { search_name, evidence, ...record } = row;
@@ -206,6 +206,10 @@ async function writeMaster(ctx, collection, id, action, input) {
 // Used inside an authorized reconciliation transaction holding the site lock.
 export async function createReconciledCompany(ctx, input) {
   return await writeMaster(ctx, 'companies', null, 'create', input);
+}
+
+export async function createReconciledPerson(ctx, input) {
+  return await writeMaster(ctx, 'people', null, 'create', input);
 }
 
 function interval(input, expires, { at, from = at } = {}) {

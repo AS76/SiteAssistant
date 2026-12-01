@@ -448,5 +448,11 @@
     "file": "081_handover_execution_links.sql",
     "sqlite": "d6cbd9b46b6481c02ae534de4ae8b251509047034e88dcc7ff4b6d906a94623c",
     "pg": "d044e4ec09465a5d9bff0c790d745340995242634e1d67d3c302d66c4d0a97f2"
+  },
+  {
+    "version": "082",
+    "file": "082_hse_inspection_links.sql",
+    "sqlite": "ed9a9ba1c72be9ded770c81bdde80508256591c6ab429f1c08d5f08c6e229ef1",
+    "pg": "bdacdb2fbeede6edae792942c1c1c45a4d036c676463f9555960f6a7cd45d4f9"
   }
 ]
