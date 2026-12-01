@@ -546,6 +546,12 @@ export function readDetailServerValues(root) {
   return values;
 }
 
+// A select fills its dependants from its own change (kind -> target, kind ->
+// requirement), so one pass is not enough for a form whose fields are painted in an
+// order that puts a dependant before its driver. The number of passes is explicit,
+// and a pass that applies nothing ends the restore: the model always terminates.
+const MAX_RESTORE_PASSES = 4;
+
 // Put the captured input back over the freshly painted server values. Only a field
 // the user changed since the previous paint is restored, so a value that arrived
 // from the server is never overwritten by an untouched empty field. When the server
@@ -555,7 +561,7 @@ export function restoreDetailInput(root, captured, painted) {
   const values = readDetailServerValues(root);
   const conflicts = new Map();
   const forms = new Set();
-  const applied = [];
+  const candidates = [];
   let focused = null;
   for (const { form, key: formKey } of detailFormEntries(root)) {
     forms.add(formKey);
@@ -570,25 +576,49 @@ export function restoreDetailInput(root, captured, painted) {
       const previous = painted?.get?.(key);
       // No previous paint means this field is new: the user cannot have touched it.
       if (previous === undefined || before.value === previous) continue;
-      if (!applyFieldValue(field.element, before)) continue;
-      applied.push({ element: field.element, value: before.value });
+      candidates.push({ key, field, before, previous, now });
+    }
+  }
+  // The dependency between selects is part of the model, not a special case of one
+  // field. A dependent select is filled by the change of its driver, so a choice is
+  // put back only when the options painted right now already offer it; applying it
+  // emits that change at once, and the next pass finds the dependants filled. A
+  // captured value the new options no longer offer is never forced and never
+  // invented: the field keeps the value the server painted.
+  const pending = new Map(candidates.map(entry => [entry.key, entry]));
+  const emitted = new Set();
+  for (let pass = 0; pass < MAX_RESTORE_PASSES && pending.size; pass++) {
+    let progressed = false;
+    for (const entry of candidates) {
+      if (!pending.has(entry.key)) continue;
+      const element = entry.field.element;
+      const target = String(entry.before.value);
+      // The choice is already the expected one: no write and no change, because
+      // redrawing a driver that already shows the value would rebuild its
+      // dependants for nothing.
+      if (fieldValue(element) === target) { pending.delete(entry.key); continue; }
+      // The options of a dependent select do not exist yet: the choice waits for
+      // the pass in which its driver has been put back.
+      if (isSelect(element) && !selectHasValue(element, target)) continue;
+      if (!applyFieldValue(element, entry.before)) continue;
+      progressed = true;
       // The user keeps the text; a server value that changed meanwhile is stated.
-      if (previous !== now && before.value !== now) {
-        const known = conflicts.get(before.formKey) || new Set();
-        known.add(`${before.name}#${before.index}`);
-        conflicts.set(before.formKey, known);
+      if (entry.previous !== entry.now && target !== entry.now) {
+        const known = conflicts.get(entry.before.formKey) || new Set();
+        known.add(`${entry.before.name}#${entry.before.index}`);
+        conflicts.set(entry.before.formKey, known);
+      }
+      // One change per select: the dependants are refilled exactly once, so a
+      // repaint started by the restore cannot emit the same change again and the
+      // loading a change may start is the one the flow already performs.
+      if (isSelect(element) && typeof element.onchange === 'function' && !emitted.has(entry.key)) {
+        emitted.add(entry.key);
+        try { element.onchange(); } catch { /* the panel owns the handler */ }
       }
     }
+    // A pass that put nothing back has nothing left to wait for.
+    if (!progressed) break;
   }
-  // A select that drives other choices (kind -> target, kind -> requirement) is
-  // asked to repopulate its dependants, then the restored choices are applied
-  // again: an option list rebuilt by a render never silently drops a choice.
-  for (const field of applied) {
-    if (isSelect(field.element) && typeof field.element.onchange === 'function') {
-      try { field.element.onchange(); } catch { /* the panel owns the handler */ }
-    }
-  }
-  for (const field of applied) applyFieldValue(field.element, { value: field.value });
   // The caret is restored only where the browser can hold one: focus and a
   // selection range on the same control mean the user keeps writing where it was.
   if (focused) {

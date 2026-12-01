@@ -966,6 +966,187 @@ test('C-13 UX03: the input model restores by name and index and never invents a 
   assert.equal(restored.values.get('edit-revision#0|note#0'), 'server note');
 });
 
+// C-13 UX03: the user chooses target kind "task", a task that is not the first, and
+// the requirement "start", exactly the choices the server default never paints.
+function chooseTaskLink(root) {
+  const form = detailForm(root, 'execution-link');
+  const kind = formField(form, 'targetKind');
+  kind.value = 'task';
+  // The browser emits the change when the user chooses the kind; the panel fills
+  // the dependants from it.
+  kind.onchange();
+  formField(form, 'targetId').value = 'task-2';
+  formField(form, 'requirement').value = 'start';
+}
+
+// C-13 UX03: the target kind is the driver of the target and of the requirement.
+// The restore must put the driver back before the choices it fills, otherwise the
+// dependants find the options of the server default and their choice is lost. The
+// repaint is caused here by another form of the panel (the revocation
+// confirmation), so the path is the one of every read.
+for (const language of ['it', 'en']) {
+  test(`C-13 UX03 (${language}): the dependent selects are restored after a redraw of the revoke confirmation`, async () => {
+    let taskReads = 0;
+    const { api, calls } = executionApi({
+      listWbs: async () => [
+        { id: 'wbs-1', wbs_code: '1.1', description: 'Synthetic package' },
+        { id: 'wbs-2', wbs_code: '1.2', description: 'Synthetic package, second' },
+      ],
+      listTasks: async () => {
+        taskReads += 1;
+        return [
+          { id: 'task-1', title: 'Synthetic task', status: 'todo' },
+          { id: 'task-2', title: 'Synthetic task, second', status: 'todo' },
+          { id: 'task-3', title: 'Synthetic task, third', status: 'todo' },
+        ];
+      },
+    });
+    const root = inputRoot();
+    mountHandoverDossiers(root, { api, site: 'site-1', role: 'owner', t: t(language) });
+    await openDossier(root);
+    // The server default is the first kind (wbs) with its own requirement.
+    assert.equal(formField(detailForm(root, 'execution-link'), 'targetKind').value, 'wbs');
+    chooseTaskLink(root);
+    const before = { tasks: taskReads, deviations: calls.deviations.length, links: calls.links.length, access: calls.access.length };
+    // Opening the confirmation of a revocation repaints the whole detail from the
+    // data already read: it is a render like any other, not a read.
+    await root.firstElementChild.onclick({ target: { closest: () => ({ dataset: {
+      handoverAction: 'revoke-execution-link', id: 'link-1' } }) } });
+    assert.match(root.innerHTML, /data-handover-form="revoke-execution-link"/);
+    const form = detailForm(root, 'execution-link');
+    // The three choices are back, and neither the task nor the requirement fell
+    // back to the default of the repainted kind.
+    assert.equal(formField(form, 'targetKind').value, 'task');
+    assert.equal(formField(form, 'targetId').value, 'task-2');
+    assert.notEqual(formField(form, 'targetId').value, 'task-1');
+    assert.equal(formField(form, 'requirement').value, 'start');
+    assert.notEqual(formField(form, 'requirement').value, 'access');
+    // The redraw asked the server for nothing: the loads of the flow are unchanged.
+    assert.deepEqual({ tasks: taskReads, deviations: calls.deviations.length, links: calls.links.length, access: calls.access.length }, before);
+    assert.equal(taskReads, 1);
+  });
+}
+
+// C-13 UX03: a dependant painted before its driver cannot be put back in one
+// pass, because its options do not exist yet. The model applies what is possible,
+// emits the change of the driver, and puts the dependants back in the next pass.
+test('C-13 UX03: the restore follows the dependency of the selects across passes', () => {
+  const documentRef = { activeElement: null, createElement: () => ({ dataset: {} }) };
+  const paint = html => {
+    const container = makeDetailContainer(documentRef);
+    container.innerHTML = html;
+    return container;
+  };
+  // The dependants come first on purpose: a single pass in document order would
+  // meet them before the driver has refilled their options.
+  const form = ({ targets, requirements }) => `<form data-handover-form="execution-link">
+    <select name="requirement">${requirements.map(value => `<option value="${value}">${value}</option>`).join('')}</select>
+    <select name="targetId">${targets.map(value => `<option value="${value}">${value}</option>`).join('')}</select>
+    <select name="targetKind"><option value="wbs">wbs</option><option value="task">task</option></select>
+  </form>`;
+  const lists = {
+    wbs: { targets: ['wbs-1', 'wbs-2'], requirements: ['access'] },
+    task: { targets: ['task-2', 'task-3'], requirements: ['access', 'start', 'submit'] },
+  };
+  const emissions = [];
+  const population = container => {
+    const kind = container.querySelector('select[name="targetKind"]');
+    const target = container.querySelector('select[name="targetId"]');
+    const requirement = container.querySelector('select[name="requirement"]');
+    const update = () => {
+      const lists_ = lists[kind.value];
+      target.innerHTML = lists_.targets.map(value => `<option value="${value}">${value}</option>`).join('');
+      requirement.innerHTML = lists_.requirements.map(value => `<option value="${value}">${value}</option>`).join('');
+    };
+    // The panel's own handler, counted: the dependants are refilled once per
+    // restore and never in a loop.
+    kind.onchange = () => { emissions.push(kind.value); update(); };
+    update();
+  };
+
+  const before = paint(form(lists.wbs));
+  const painted = readDetailServerValues(before);
+  const kindField = before.querySelector('select[name="targetKind"]');
+  kindField.value = 'task';
+  kindField.onchange = () => {
+    const target = before.querySelector('select[name="targetId"]');
+    const requirement = before.querySelector('select[name="requirement"]');
+    target.innerHTML = lists.task.targets.map(value => `<option value="${value}">${value}</option>`).join('');
+    requirement.innerHTML = lists.task.requirements.map(value => `<option value="${value}">${value}</option>`).join('');
+  };
+  kindField.onchange();
+  before.querySelector('select[name="targetId"]').value = 'task-3';
+  before.querySelector('select[name="requirement"]').value = 'start';
+  const captured = captureDetailInput(before);
+
+  const after = paint(form(lists.wbs));
+  population(after);
+  const restored = restoreDetailInput(after, captured, painted);
+  assert.equal(after.querySelector('select[name="targetKind"]').value, 'task');
+  assert.equal(after.querySelector('select[name="targetId"]').value, 'task-3');
+  assert.equal(after.querySelector('select[name="requirement"]').value, 'start');
+  // The driver emitted its change once, and only the driver drives anything.
+  assert.deepEqual(emissions, ['task']);
+  // The model reached a fixed point: a second restore finds nothing to apply and
+  // emits nothing, so a repaint started by the restore cannot loop.
+  emissions.length = 0;
+  restoreDetailInput(after, captured, painted);
+  assert.deepEqual(emissions, []);
+  assert.equal(restored.values.get('execution-link#0|targetKind#0'), 'wbs');
+});
+
+// C-13 UX03: the value the user chose may no longer exist in the data the server
+// painted: the field keeps the server value, no option is added to make the old
+// choice fit, and the restore still ends.
+test('C-13 UX03: a captured value the new options no longer offer is not invented', () => {
+  const documentRef = { activeElement: null, createElement: () => ({ dataset: {} }) };
+  const paint = html => {
+    const container = makeDetailContainer(documentRef);
+    container.innerHTML = html;
+    return container;
+  };
+  const form = ({ targets, requirements }) => `<form data-handover-form="execution-link">
+    <select name="targetKind"><option value="wbs">wbs</option><option value="task">task</option></select>
+    <select name="targetId">${targets.map(value => `<option value="${value}">${value}</option>`).join('')}</select>
+    <select name="requirement">${requirements.map(value => `<option value="${value}">${value}</option>`).join('')}</select>
+  </form>`;
+  const before = paint(form({ targets: ['wbs-1'], requirements: ['access'] }));
+  const painted = readDetailServerValues(before);
+  const kindField = before.querySelector('select[name="targetKind"]');
+  kindField.value = 'task';
+  const target = before.querySelector('select[name="targetId"]');
+  target.innerHTML = '<option value="task-2">task-2</option>';
+  target.value = 'task-2';
+  before.querySelector('select[name="requirement"]').innerHTML =
+    ['access', 'start'].map(value => `<option value="${value}">${value}</option>`).join('');
+  before.querySelector('select[name="requirement"]').value = 'start';
+  const captured = captureDetailInput(before);
+
+  // The server meanwhile dropped the chosen task: the list the panel paints no
+  // longer offers it.
+  const after = paint(form({ targets: ['wbs-1'], requirements: ['access'] }));
+  const afterKind = after.querySelector('select[name="targetKind"]');
+  const afterTarget = after.querySelector('select[name="targetId"]');
+  const afterRequirement = after.querySelector('select[name="requirement"]');
+  const emissions = [];
+  afterKind.onchange = () => {
+    emissions.push(afterKind.value);
+    afterTarget.innerHTML = '<option value="task-3">task-3</option>';
+    afterRequirement.innerHTML = ['access', 'start'].map(value => `<option value="${value}">${value}</option>`).join('');
+  };
+  const restored = restoreDetailInput(after, captured, painted);
+  // The kind and the requirement the options still offer come back...
+  assert.equal(afterKind.value, 'task');
+  assert.equal(afterRequirement.value, 'start');
+  // ...the task the server removed keeps the value the panel painted.
+  assert.equal(afterTarget.value, 'task-3');
+  assert.equal([...afterTarget.querySelectorAll('option')].map(option => option.value).join(','), 'task-3');
+  assert.equal(restored.values.get('execution-link#0|targetId#0'), 'wbs-1');
+  // The restore ends: the driver was asked once, and the value that cannot be put
+  // back is not retried in a loop.
+  assert.deepEqual(emissions, ['task']);
+});
+
 /* ---------- API client contract ---------- */
 
 test('C-13 UX01: the API client uses the documented execution routes', async () => {
