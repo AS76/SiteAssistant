@@ -52,6 +52,7 @@ import { progressCurve } from './progress-curve.mjs';
 import { listViews, createView, updateView, deleteView } from './view-settings.mjs';
 import { listTools, createTool, updateTool, deleteTool, toolCompanyReconciliation } from './tools.mjs';
 import { hseInspectionAttribution } from './hse-inspection-reconciliation.mjs';
+import { workforcePersonReconciliation } from './workforce-reconciliation.mjs';
 import { listCertifications, createCertification, updateCertification, deleteCertification, certificationSummary } from './certifications.mjs';
 import { listHseEvents, createHseEvent, updateHseEvent, deleteHseEvent, hseSummary } from './hse.mjs';
 import { approveTemplate, createTemplate, getTemplate, listTemplatesForSite, retireTemplate } from './hse-templates.mjs';
@@ -102,7 +103,7 @@ async function paginatedJson(response, url, db, list, count, filters, user) {
 const activatePath = '/api/auth/activate';
 const invitationsPath = '/api/admin/invitations';
 const registryPath = /^\/api\/sites\/([^/]+)\/(people|companies|teams|affiliations|company-roles|team-memberships|account-links|authority-roles|authority-delegations|authority-snapshots)(?:\/([^/]+)(?:\/(history|archive|close|revoke|replace-lead))?)?$/;
-const reconciliationPath = /^\/api\/sites\/([^/]+)\/people-reconciliation\/(tools|tasks|deviations|hse_inspections)\/(previews|adoption|batches|candidates)(?:\/([^/]+)(?:\/(apply|rollback))?)?$/;
+const reconciliationPath = /^\/api\/sites\/([^/]+)\/people-reconciliation\/(tools|tasks|deviations|hse_inspections|workforce)\/(previews|adoption|batches|candidates)(?:\/([^/]+)(?:\/(apply|rollback))?)?$/;
 const hseAttributionErrorKeys = {
   HSE_INSPECTION_FORBIDDEN: 'forbidden', HSE_INSPECTION_NOT_FOUND: 'assetSiteNotFound',
   RECONCILIATION_SOURCE_NOT_FOUND: 'hseFindingInspectionNotFound',
@@ -111,11 +112,21 @@ const hseAttributionErrorKeys = {
   HSE_ATTRIBUTION_TARGET_CHANGED: 'deviationRegistryTargetChanged',
   HSE_ATTRIBUTION_AMBIGUOUS: 'hseAttributionAmbiguous', HSE_ATTRIBUTION_SUPERSEDED: 'taskAssignmentSuperseded',
 };
+const workforceErrorKeys = {
+  WORKFORCE_FORBIDDEN: 'forbidden', WORKFORCE_SITE_NOT_FOUND: 'assetSiteNotFound',
+  RECONCILIATION_NOT_FOUND: 'toolBatchNotFound', RECONCILIATION_SOURCE_NOT_FOUND: 'workforceEmployeeNotFound',
+  RECONCILIATION_STALE: 'deviationRegistryStale', RECONCILIATION_DISABLED: 'taskAssignmentDisabled',
+  RECONCILIATION_DECISION_CONFLICT: 'toolBatchDecisionConflict', RECONCILIATION_NOT_APPLIED: 'toolBatchNotApplied',
+  WORKFORCE_PERSON_NOT_FOUND: 'deviationRegistryTargetMissing',
+  WORKFORCE_PERSON_CHANGED: 'deviationRegistryTargetChanged',
+  WORKFORCE_PERSON_AMBIGUOUS: 'hseAttributionAmbiguous', WORKFORCE_PERSON_SUPERSEDED: 'taskAssignmentSuperseded',
+};
 const reconciliations = {
   tools: { batch: toolCompanyReconciliation },
   tasks: { batch: taskAssignmentReconciliation, search: searchTaskAssignmentTargets, errors: taskReconciliationErrorKeys },
   deviations: { batch: deviationRegistryReconciliation, search: searchDeviationRegistryTargets, errors: deviationRegistryErrorKeys },
   hse_inspections: { batch: hseInspectionAttribution, errors: hseAttributionErrorKeys },
+  workforce: { batch: workforcePersonReconciliation, errors: workforceErrorKeys },
 };
 const reconciliationHttpErrorKeys = {
   ...toolReconciliationErrorKeys,

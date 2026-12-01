@@ -460,5 +460,11 @@
     "file": "083_company_operational_roles.sql",
     "sqlite": "0b6ed88b382ec2c01e512eee16f9099dfb4730cb388f5a5445af9226824b43d2",
     "pg": "fca61d30efc4e02e792d2793cf26d8a31377277182d10984ae8860778fba76d5"
+  },
+  {
+    "version": "084",
+    "file": "084_workforce_person_links.sql",
+    "sqlite": "6ea53fa309f66faed9bc4bbdc3203aa1162a7c0f9147f5d260f858ce8e9c244f",
+    "pg": "8e4e000cd7e0aaee1ab2a64652549cb00d5ae6592feac6466bbdd15bd66d8509"
   }
 ]
