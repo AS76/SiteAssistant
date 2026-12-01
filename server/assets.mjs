@@ -458,6 +458,22 @@ export async function archiveAsset(db, id, input, user, key) {
     await closePosition(tx, position, now);
     const after = await tx.get(`UPDATE assets SET archived_at = ?, updated_at = ?, revision = revision + 1
       WHERE id = ? RETURNING ${assetColumns()}`, now, now, before.id);
+    const replacement = await tx.get(`SELECT successor_id FROM asset_replacements
+      WHERE site_id = ? AND predecessor_id = ? AND proposed_at IS NOT NULL`, before.site_id, before.id);
+    if (replacement) {
+      const successor = await tx.get(`SELECT ${assetColumns()} FROM assets WHERE site_id = ? AND id = ?`,
+        before.site_id, replacement.successor_id);
+      if (successor && !successor.archived_at) {
+        if (successor.tag !== before.tag) {
+          const transferred = await writeWithTag(tx, () => tx.get(`UPDATE assets SET tag = ?, updated_at = ?, revision = revision + 1
+            WHERE id = ? RETURNING ${assetColumns()}`, before.tag, now, successor.id));
+          await appendAuditEvent(tx, { entityType: 'asset', action: 'update', before: successor, after: transferred,
+            actor: user.id, at: now });
+        }
+        await tx.run(`UPDATE asset_replacements SET proposed_tag = NULL, proposed_at = NULL
+          WHERE site_id = ? AND predecessor_id = ?`, before.site_id, before.id);
+      }
+    }
     await appendAuditEvent(tx, { entityType: 'asset', action: 'archive', before: { ...before, place_id: position?.place_id ?? null },
       after: { ...after, place_id: null }, actor: user.id, at: now, note: reason });
     return after;
