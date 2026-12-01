@@ -5,6 +5,9 @@ import { messages } from '../app/i18n.mjs';
 import { renderHandoverDetail } from '../app/handover-ui.mjs';
 import { mountHandoverDossiers } from '../app/handover-ui.mjs';
 import {
+  captureDetailInput, readDetailServerValues, restoreDetailInput,
+} from '../app/handover-ui.mjs';
+import {
   EXECUTION_REQUIREMENTS, executionOutcomeFromAccess, executionOutcomeFromError, executionOutcomeKey,
   executionRequirementsFor, renderHandoverExecutionLinks,
 } from '../app/execution-links-ui.mjs';
@@ -652,6 +655,315 @@ test('C-13 UX02 (it): a list that reaches the page cap is stated as partial', as
   // The module is readable: only the pages read so far are offered.
   assert.match(root.innerHTML, /data-handover-form="execution-link"/);
   assert.match(root.selects['select[name="targetId"]'].innerHTML, /D-4000 · Synthetic deviation 4000/);
+});
+
+/* ---------- unsaved input survives every re-render (C-13 UX03) ---------- */
+
+// renderDetail() replaces the markup at the end of every read. This stub keeps a
+// tiny parsed view of the painted detail: forms, their fields, the focused control
+// and a caret, which is all the input model is allowed to depend on.
+const DETAIL_FIELD_SELECTOR = 'input[name], select[name], textarea[name]';
+
+const decodeHtml = value => String(value ?? '')
+  .replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, '<')
+  .replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+
+function htmlAttributes(text) {
+  const attributes = {};
+  for (const match of text.matchAll(/([a-zA-Z_:-]+)="([^"]*)"/g)) attributes[match[1]] = decodeHtml(match[2]);
+  for (const match of text.matchAll(/(?:^|\s)(checked|selected|disabled)(?=[\s/>])/g)) attributes[match[1]] = true;
+  return attributes;
+}
+
+function parseOptionMarkup(html) {
+  return [...html.matchAll(/<option\b([^>]*)>([\s\S]*?)<\/option>/g)].map(match => {
+    const attributes = htmlAttributes(match[1]);
+    return { value: attributes.value ?? decodeHtml(match[2]).trim(), selected: Boolean(attributes.selected) };
+  });
+}
+
+function makeField(spec, documentRef) {
+  const field = {
+    name: spec.name, type: spec.type, tagName: spec.tagName,
+    value: spec.value, checked: Boolean(spec.checked),
+    selectionStart: 0, selectionEnd: 0, onchange: null,
+    ownerDocument: documentRef,
+    focus() { documentRef.activeElement = field; },
+    setSelectionRange(start, end) { field.selectionStart = start; field.selectionEnd = end; },
+    querySelectorAll() { return []; },
+  };
+  return field;
+}
+
+function makeSelectField(spec, documentRef) {
+  const select = makeField({ ...spec, type: 'select-one', tagName: 'SELECT' }, documentRef);
+  select.options = spec.options || [];
+  select.value = select.options.find(option => option.selected)?.value ?? select.options[0]?.value ?? '';
+  select.querySelectorAll = selector => (selector === 'option' ? select.options : []);
+  Object.defineProperty(select, 'innerHTML', {
+    get() { return select.options.map(option => `<option value="${option.value}">${option.value}</option>`).join(''); },
+    set(markup) {
+      select.options = parseOptionMarkup(markup);
+      select.value = select.options.find(option => option.selected)?.value ?? select.options[0]?.value ?? '';
+    },
+  });
+  return select;
+}
+
+function parseFormFields(body, documentRef) {
+  const found = [];
+  for (const match of body.matchAll(/<input\b([^>]*)>/g)) {
+    const attributes = htmlAttributes(match[1]);
+    found.push({ at: match.index, spec: { name: attributes.name, type: attributes.type || 'text',
+      tagName: 'INPUT', value: attributes.value ?? '', checked: Boolean(attributes.checked) } });
+  }
+  for (const match of body.matchAll(/<textarea\b([^>]*)>([\s\S]*?)<\/textarea>/g)) {
+    const attributes = htmlAttributes(match[1]);
+    found.push({ at: match.index, spec: { name: attributes.name, type: 'textarea',
+      tagName: 'TEXTAREA', value: decodeHtml(match[2]), checked: false } });
+  }
+  for (const match of body.matchAll(/<select\b([^>]*)>([\s\S]*?)<\/select>/g)) {
+    const attributes = htmlAttributes(match[1]);
+    found.push({ at: match.index, spec: { name: attributes.name, tagName: 'SELECT',
+      options: parseOptionMarkup(match[2]) } });
+  }
+  found.sort((left, right) => left.at - right.at);
+  return found.map(entry => (entry.spec.tagName === 'SELECT'
+    ? makeSelectField(entry.spec, documentRef) : makeField(entry.spec, documentRef)));
+}
+
+function makeDetailContainer(documentRef) {
+  let parsed = { html: '', forms: [], fields: [] };
+  const parse = html => {
+    const forms = [...html.matchAll(/<form\b([^>]*)>([\s\S]*?)<\/form>/g)].map(match => {
+      const attributes = htmlAttributes(match[1]);
+      const fields = parseFormFields(match[2], documentRef);
+      const elements = Object.create(null);
+      for (const field of fields) if (!(field.name in elements)) elements[field.name] = field;
+      const form = {
+        dataset: { handoverForm: attributes['data-handover-form'] },
+        fields, children: [], elements,
+        appendChild(node) { form.children.push(node); },
+        contains(node) { return fields.includes(node); },
+        querySelectorAll(selector) {
+          if (selector === DETAIL_FIELD_SELECTOR) return fields;
+          const checked = /^\[name="([^"]+)"\]:checked$/.exec(selector);
+          if (checked) return fields.filter(field => field.name === checked[1] && field.checked);
+          return [];
+        },
+      };
+      return form;
+    });
+    parsed = { html, forms, fields: forms.flatMap(form => form.fields) };
+  };
+  const container = {
+    onclick: null, onsubmit: null, ownerDocument: documentRef,
+    get innerHTML() { return parsed.html; },
+    set innerHTML(value) { parse(String(value)); },
+    querySelectorAll(selector) {
+      if (selector === '[data-handover-form]') return parsed.forms;
+      if (selector === DETAIL_FIELD_SELECTOR) return parsed.fields;
+      return [];
+    },
+    querySelector(selector) {
+      const named = /^select\[name="([^"]+)"\]$/.exec(selector);
+      if (!named) return null;
+      return parsed.fields.find(field => field.tagName === 'SELECT' && field.name === named[1]) || null;
+    },
+  };
+  return container;
+}
+
+function inputRoot() {
+  const documentRef = {
+    activeElement: null,
+    createElement(tagName) { return { tagName: String(tagName).toUpperCase(), className: '', dataset: {}, textContent: '' }; },
+  };
+  let current = null;
+  const root = {
+    isConnected: true, document: documentRef,
+    get firstElementChild() { return current; },
+    get innerHTML() { return current?.innerHTML || ''; },
+    set innerHTML(value) {
+      const element = makeDetailContainer(documentRef);
+      element.innerHTML = value;
+      Object.defineProperty(element, 'isConnected', { get: () => root.isConnected && current === element });
+      current = element;
+    },
+  };
+  root.innerHTML = '';
+  return root;
+}
+
+const detailForm = (root, operation) => (root.firstElementChild.querySelectorAll('[data-handover-form]') || [])
+  .find(form => form.dataset.handoverForm === operation) || null;
+const formFields = (form, name) => (form?.fields || []).filter(field => field.name === name);
+const formField = (form, name, index = 0) => formFields(form, name)[index] || null;
+
+// Typing is modelled as the field value and the caret the user is holding; the
+// panel may only read them, never invent them.
+function typeIn(form, name, text, caret = text.length) {
+  const field = formField(form, name);
+  field.value = text;
+  field.focus();
+  field.setSelectionRange(caret, caret);
+  return field;
+}
+
+// C-13 UX03: the detail is editable while the target choices are still loading in
+// the background. The render that completes the load must not discard the draft.
+for (const language of ['it', 'en']) {
+  test(`C-13 UX03 (${language}): the draft written while the targets load survives the re-render`, async () => {
+    let releaseTargets = () => {};
+    const gate = new Promise(resolve => { releaseTargets = resolve; });
+    const { api } = executionApi({
+      listTasks: async () => {
+        await gate;
+        return [{ id: 'task-1', title: 'Synthetic task', status: 'todo' }];
+      },
+    });
+    const root = inputRoot();
+    mountHandoverDossiers(root, { api, site: 'site-1', role: 'owner', t: t(language) });
+    await openDossier(root);
+    // The detail is painted before the targets answer, and the user types in it.
+    typeIn(detailForm(root, 'release-decision'), 'conditions', 'Bozza scritta mentre caricano i target');
+    assert.equal(formField(detailForm(root, 'rename-dossier'), 'title').value, dossier.title);
+    releaseTargets();
+    await flush();
+    await flush();
+    // The text survives the render that completes the load...
+    assert.equal(formField(detailForm(root, 'release-decision'), 'conditions').value,
+      'Bozza scritta mentre caricano i target');
+    // ...and a field the user did not touch keeps the value the server painted.
+    assert.equal(formField(detailForm(root, 'rename-dossier'), 'title').value, dossier.title);
+  });
+}
+
+// C-13 UX03: every asynchronous call that ends in renderDetail() is covered by the
+// same model, not only the target loader: a suspend note being written survives a
+// reload of the execution outcomes caused by another form.
+for (const language of ['it', 'en']) {
+  test(`C-13 UX03 (${language}): the suspend form keeps its values across a reload of the outcomes`, async () => {
+    const { api, calls } = executionApi({
+      getHandoverReleaseState: async () => releasedState(),
+      createHandoverRelease: async () => {},
+    });
+    const root = inputRoot();
+    mountHandoverDossiers(root, { api, site: 'site-1', role: 'owner', t: t(language) });
+    await openDossier(root);
+    typeIn(detailForm(root, 'release-suspend'), 'reason', 'Sospensione in corso di scrittura');
+    const releaseForm = detailForm(root, 'release-decision');
+    formField(releaseForm, 'conditions').value = 'Condizione inviata al server';
+    const before = calls.access.length;
+    await root.firstElementChild.onsubmit({ preventDefault() {}, target: { closest: () => releaseForm } });
+    await flush();
+    // The outcomes were read again by the release decision...
+    assert.equal(calls.access.length, before + 1);
+    // ...and the note of the other form is still there, untouched.
+    assert.equal(formField(detailForm(root, 'release-suspend'), 'reason').value, 'Sospensione in corso di scrittura');
+    // The form whose content was sent is not a draft any more: it is painted empty.
+    assert.equal(formField(detailForm(root, 'release-decision'), 'conditions').value, '');
+  });
+}
+
+// C-13 UX03: when the server changed the same field meanwhile, the user's input
+// wins but the difference is stated in the form, never hidden.
+for (const language of ['it', 'en']) {
+  test(`C-13 UX03 (${language}): a server value changed while typing keeps the input and states the difference`, async () => {
+    let title = 'Synthetic handover';
+    let intendedUse = 'Delivery documentation';
+    const draft = () => ({ ...revision, status: 'draft', title, intended_use: intendedUse });
+    const { api } = executionApi({
+      getHandoverRevision: async () => draft(),
+      getHandoverDossier: async () => ({ ...dossier, current_revision: draft() }),
+    });
+    const root = inputRoot();
+    mountHandoverDossiers(root, { api, site: 'site-1', role: 'owner', t: t(language) });
+    await openDossier(root);
+    typeIn(detailForm(root, 'edit-revision'), 'title', 'Titolo scritto da me');
+    // Meanwhile another caller changes the same revision on the server.
+    title = 'Synthetic handover revised';
+    intendedUse = 'Delivery documentation, second issue';
+    await root.firstElementChild.onclick({ target: { closest: () => ({ dataset: {
+      handoverAction: 'open-revision', id: revision.id } }) } });
+    await flush();
+    const form = detailForm(root, 'edit-revision');
+    // The user's text stays...
+    assert.equal(formField(form, 'title').value, 'Titolo scritto da me');
+    // ...and the difference is stated in the form, without blocking the field.
+    assert.equal(form.dataset.handoverInputConflict, 'true');
+    const notice = form.children.find(node => node.dataset?.handoverInputConflict);
+    assert.ok(notice, 'the form states the server change');
+    assert.equal(notice.textContent, messages[language].handoverInputServerChanged);
+    assert.equal(notice.className, 'note full');
+    // A field the user did not touch follows the server.
+    assert.equal(formField(form, 'intendedUse').value, 'Delivery documentation, second issue');
+  });
+}
+
+// C-13 UX03: focus and caret are part of the same input state.
+for (const language of ['it', 'en']) {
+  test(`C-13 UX03 (${language}): focus and caret stay where the user left them`, async () => {
+    let releaseTargets = () => {};
+    const gate = new Promise(resolve => { releaseTargets = resolve; });
+    const { api } = executionApi({
+      listTasks: async () => { await gate; return [{ id: 'task-1', title: 'Synthetic task', status: 'todo' }]; },
+    });
+    const root = inputRoot();
+    mountHandoverDossiers(root, { api, site: 'site-1', role: 'owner', t: t(language) });
+    await openDossier(root);
+    const typed = 'Condizioni con cursore';
+    typeIn(detailForm(root, 'release-decision'), 'conditions', typed, 10);
+    releaseTargets();
+    await flush();
+    await flush();
+    const field = formField(detailForm(root, 'release-decision'), 'conditions');
+    assert.equal(field.value, typed);
+    assert.equal(root.document.activeElement, field);
+    assert.equal(field.selectionStart, 10);
+    assert.equal(field.selectionEnd, 10);
+  });
+}
+
+// C-13 UX03: the model identifies a field by form, name and index, so a set of
+// checkboxes is restored choice by choice, and a field the user never touched
+// keeps following the server.
+test('C-13 UX03: the input model restores by name and index and never invents a value', () => {
+  const documentRef = { activeElement: null, createElement: () => ({ dataset: {} }) };
+  const paint = html => {
+    const container = makeDetailContainer(documentRef);
+    container.innerHTML = html;
+    return container;
+  };
+  const form = (title, note, checked) => `<div><form data-handover-form="edit-revision" class="form-grid">
+    <label><input type="checkbox" name="scope" value="place:1"${checked ? ' checked' : ''}></label>
+    <label><input type="checkbox" name="scope" value="place:2"></label>
+    <label><input name="title" value="${title}"></label>
+    <label><input name="note" value="${note}"></label>
+  </form></div>`;
+
+  const before = paint(form('server title', 'server note', false));
+  // The server value as the panel painted it, before the user writes anything.
+  const painted = readDetailServerValues(before);
+  const fields = before.querySelectorAll(DETAIL_FIELD_SELECTOR);
+  fields[1].checked = true;
+  fields[3].value = 'typed by the user';
+  const captured = captureDetailInput(before);
+
+  // Another read paints a different server title; the note is unchanged.
+  const after = paint(form('server title, second issue', 'server note', false));
+  const restored = restoreDetailInput(after, captured, painted);
+  const next = after.querySelectorAll(DETAIL_FIELD_SELECTOR);
+  assert.equal(next[0].checked, false);
+  assert.equal(next[1].checked, true);
+  assert.equal(next[2].value, 'server title, second issue');
+  assert.equal(next[3].value, 'typed by the user');
+  // The changed title is untouched, the typed note did not change on the server:
+  // there is no difference to state.
+  assert.equal(restored.conflicts.size, 0);
+  // The painted values are the server ones, not the user's text.
+  assert.equal(restored.values.get('edit-revision#0|title#0'), 'server title, second issue');
+  assert.equal(restored.values.get('edit-revision#0|note#0'), 'server note');
 });
 
 /* ---------- API client contract ---------- */

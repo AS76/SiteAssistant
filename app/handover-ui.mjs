@@ -410,6 +410,198 @@ export function renderHandoverDetail({ dossier, selectedRevision, canWrite = fal
   </section>`;
 }
 
+/* ---------- C-13 UX03: one model for the input the user is writing ---------- */
+
+// Every asynchronous read of the detail ends with renderDetail(), which replaces
+// the markup. The form the user is filling in is the same kind of state as the
+// server data the panel paints, so it is captured before the replacement and put
+// back after it: one model, applied by the single paint path, not one special
+// case per caller.
+const DETAIL_FORM_SELECTOR = '[data-handover-form]';
+const DETAIL_FIELD_SELECTOR = 'input[name], select[name], textarea[name]';
+
+function detailFormEntries(root) {
+  if (!root || typeof root.querySelectorAll !== 'function') return [];
+  const seen = new Map();
+  const entries = [];
+  for (const form of root.querySelectorAll(DETAIL_FORM_SELECTOR)) {
+    // A form is identified by its operation; the index only separates the rare
+    // case of two forms of the same operation on one screen.
+    const operation = String(form?.dataset?.handoverForm || 'form');
+    const index = seen.get(operation) || 0;
+    seen.set(operation, index + 1);
+    entries.push({ form, key: `${operation}#${index}` });
+  }
+  return entries;
+}
+
+function detailFormFields(form) {
+  if (!form || typeof form.querySelectorAll !== 'function') return [];
+  const counts = new Map();
+  const fields = [];
+  for (const element of form.querySelectorAll(DETAIL_FIELD_SELECTOR)) {
+    const name = String(element?.name || '');
+    if (!name) continue;
+    // Checkboxes and radios share a name: the index tells them apart, so a set of
+    // choices is restored as precisely as a text field.
+    const index = counts.get(name) || 0;
+    counts.set(name, index + 1);
+    fields.push({ element, name, index, key: `${name}#${index}` });
+  }
+  return fields;
+}
+
+function fieldType(element) {
+  return String(element?.type || '').toLowerCase();
+}
+
+function fieldValue(element) {
+  const type = fieldType(element);
+  if (type === 'checkbox' || type === 'radio') return String(Boolean(element?.checked));
+  return String(element?.value ?? '');
+}
+
+function caretOf(element) {
+  const start = element?.selectionStart, end = element?.selectionEnd;
+  return {
+    start: typeof start === 'number' ? start : null,
+    end: typeof end === 'number' ? end : null,
+  };
+}
+
+function activeElementOf(root) {
+  const documentRef = root?.ownerDocument
+    || (typeof globalThis.document === 'undefined' ? null : globalThis.document);
+  return documentRef?.activeElement || null;
+}
+
+function isSelect(element) {
+  return String(element?.tagName || '').toUpperCase() === 'SELECT';
+}
+
+function selectHasValue(element, value) {
+  if (typeof element?.querySelectorAll !== 'function') return true;
+  return [...element.querySelectorAll('option')].some(option => String(option.value) === String(value));
+}
+
+function applyFieldValue(element, captured) {
+  const type = fieldType(element);
+  if (type === 'checkbox' || type === 'radio') {
+    element.checked = captured.value === 'true';
+    return true;
+  }
+  // A select whose option has not been painted yet keeps the server default: an
+  // empty value would erase a choice the list will offer a moment later.
+  if (isSelect(element) && !selectHasValue(element, captured.value)) return false;
+  element.value = captured.value;
+  return true;
+}
+
+// The form whose content is being sent is not a draft any more: its fields are
+// dropped from the captured state, so a successful write paints the fresh server
+// values instead of loading the submitted text back into the form.
+function dropSubmittedInput(captured, operation) {
+  if (!captured) return captured;
+  for (const formKey of captured.formKeys) {
+    if (formKey.split('#')[0] !== operation) continue;
+    for (const key of [...captured.fields.keys()]) if (key.startsWith(`${formKey}|`)) captured.fields.delete(key);
+    if (captured.focused?.startsWith(`${formKey}|`)) { captured.focused = null; captured.activeForm = null; }
+  }
+  return captured;
+}
+
+// The input state of the whole detail: every form, every field by name and
+// index, the focused field, the form holding it and the caret.
+export function captureDetailInput(root) {
+  const forms = detailFormEntries(root);
+  if (!forms.length) return null;
+  const active = activeElementOf(root);
+  const fields = new Map();
+  const formKeys = new Set();
+  let focused = null, activeForm = null;
+  for (const { form, key: formKey } of forms) {
+    formKeys.add(formKey);
+    if (active && typeof form.contains === 'function' && form.contains(active)) activeForm = formKey;
+    for (const field of detailFormFields(form)) {
+      const key = `${formKey}|${field.key}`;
+      const caret = caretOf(field.element);
+      fields.set(key, {
+        formKey, name: field.name, index: field.index,
+        value: fieldValue(field.element), start: caret.start, end: caret.end,
+      });
+      if (active && active === field.element) { focused = key; activeForm = formKey; }
+    }
+  }
+  return { fields, focused, activeForm, formKeys };
+}
+
+// The values the panel itself is painting. They are the "server value" of every
+// field, which is what makes "the user changed this" distinguishable from "the
+// server changed this" without comparing against an empty string.
+export function readDetailServerValues(root) {
+  const values = new Map();
+  for (const { form, key: formKey } of detailFormEntries(root)) {
+    for (const field of detailFormFields(form)) values.set(`${formKey}|${field.key}`, fieldValue(field.element));
+  }
+  return values;
+}
+
+// Put the captured input back over the freshly painted server values. Only a field
+// the user changed since the previous paint is restored, so a value that arrived
+// from the server is never overwritten by an untouched empty field. When the server
+// changed the same field meanwhile, the user's text wins and the difference is
+// reported instead of being hidden.
+export function restoreDetailInput(root, captured, painted) {
+  const values = readDetailServerValues(root);
+  const conflicts = new Map();
+  const forms = new Set();
+  const applied = [];
+  let focused = null;
+  for (const { form, key: formKey } of detailFormEntries(root)) {
+    forms.add(formKey);
+    for (const field of detailFormFields(form)) {
+      const key = `${formKey}|${field.key}`;
+      const now = values.get(key);
+      const before = captured?.fields.get(key);
+      if (now === undefined || !before) continue;
+      // The active form recorded with the caret keeps the focus on the control the
+      // user was writing in, not on a field of another form that shares a name.
+      if (key === captured.focused && captured.activeForm === before.formKey) focused = { element: field.element, before };
+      const previous = painted?.get?.(key);
+      // No previous paint means this field is new: the user cannot have touched it.
+      if (previous === undefined || before.value === previous) continue;
+      if (!applyFieldValue(field.element, before)) continue;
+      applied.push({ element: field.element, value: before.value });
+      // The user keeps the text; a server value that changed meanwhile is stated.
+      if (previous !== now && before.value !== now) {
+        const known = conflicts.get(before.formKey) || new Set();
+        known.add(`${before.name}#${before.index}`);
+        conflicts.set(before.formKey, known);
+      }
+    }
+  }
+  // A select that drives other choices (kind -> target, kind -> requirement) is
+  // asked to repopulate its dependants, then the restored choices are applied
+  // again: an option list rebuilt by a render never silently drops a choice.
+  for (const field of applied) {
+    if (isSelect(field.element) && typeof field.element.onchange === 'function') {
+      try { field.element.onchange(); } catch { /* the panel owns the handler */ }
+    }
+  }
+  for (const field of applied) applyFieldValue(field.element, { value: field.value });
+  // The caret is restored only where the browser can hold one: focus and a
+  // selection range on the same control mean the user keeps writing where it was.
+  if (focused) {
+    // preventScroll keeps the page where the user was reading it.
+    if (typeof focused.element.focus === 'function') focused.element.focus({ preventScroll: true });
+    const { start, end } = focused.before;
+    if (start != null && typeof focused.element.setSelectionRange === 'function') {
+      try { focused.element.setSelectionRange(start, end ?? start); } catch { /* not a text control */ }
+    }
+  }
+  return { values, conflicts, forms };
+}
+
 function formText(form, name) {
   return String(form.elements[name]?.value || '').trim();
 }
@@ -483,6 +675,13 @@ export function mountHandoverDossiers(root, { api, site, role, language = 'it', 
   // A lost response re-renders the form, so the retry key of the pending attempt lives here and not
   // in the form dataset: the same declaration must retry with the same key and cannot duplicate.
   let attestationAttempt = null;
+  // C-13 UX03: the input the user is writing is state of this view, exactly like
+  // the server data around it. paintedInput holds the server value of every field
+  // as the panel painted it; inputConflicts remembers, per form, the fields whose
+  // server value changed while the user was typing and whose difference must keep
+  // being stated until the form is submitted. suppressedInput names the form whose
+  // content is being sent: that content is no longer an unsaved draft.
+  let paintedInput = new Map(), inputConflicts = new Map(), suppressedInput = null;
   const alive = () => !controller.signal.aborted && root.isConnected && container.isConnected;
   const failure = error => `<p role="alert">${esc(errorMessage(error))}</p>`;
 
@@ -491,8 +690,13 @@ export function mountHandoverDossiers(root, { api, site, role, language = 'it', 
     container.innerHTML = `${error ? failure(error) : ''}${renderHandoverList({ dossiers, canWrite, t })}`;
   }
 
+  // Every read ends here, so this is the only place that needs to know about the
+  // input the user is holding: it is read from the markup about to be replaced and
+  // written back over the fresh paint.
   function renderDetail(error = null) {
     if (!alive()) return;
+    const captured = captureDetailInput(container);
+    if (captured && suppressedInput) dropSubmittedInput(captured, suppressedInput);
     container.innerHTML = `${error ? failure(error) : ''}${renderHandoverDetail({ dossier, selectedRevision: revision,
       canWrite, attestationSet, releases, releaseState,
       execution: {
@@ -503,6 +707,66 @@ export function mountHandoverDossiers(root, { api, site, role, language = 'it', 
       t })}`;
     populateReferences();
     populateExecutionTargets();
+    const restored = restoreDetailInput(container, captured, paintedInput);
+    paintedInput = restored.values;
+    // A difference is never hidden by a later paint: it is stated until the form
+    // is submitted or the field is no longer on screen.
+    for (const [formKey, fields] of restored.conflicts) {
+      const known = inputConflicts.get(formKey) || new Set();
+      for (const field of fields) known.add(field);
+      inputConflicts.set(formKey, known);
+    }
+    for (const formKey of [...inputConflicts.keys()]) if (!restored.forms.has(formKey)) inputConflicts.delete(formKey);
+    // A difference the user has already resolved by writing the server value is
+    // not stated any more.
+    for (const [formKey, fields] of inputConflicts) {
+      for (const fieldKey of [...fields]) {
+        const now = restored.values.get(`${formKey}|${fieldKey}`);
+        const before = captured?.fields.get(`${formKey}|${fieldKey}`);
+        if (now !== undefined && before && before.value === now) fields.delete(fieldKey);
+      }
+      if (!fields.size) inputConflicts.delete(formKey);
+    }
+    paintInputConflicts();
+  }
+
+  // The notice is discreet and does not block the field: the user's text stays and
+  // the form says the server value is the other one.
+  function paintInputConflicts() {
+    if (!inputConflicts.size) return;
+    const documentRef = container.ownerDocument
+      || (typeof globalThis.document === 'undefined' ? null : globalThis.document);
+    if (typeof documentRef?.createElement !== 'function') return;
+    for (const { form, key } of detailFormEntries(container)) {
+      const fields = inputConflicts.get(key);
+      if (!fields?.size) continue;
+      const notice = documentRef.createElement('p');
+      notice.className = 'note full';
+      notice.dataset.handoverInputConflict = [...fields].join(',');
+      notice.textContent = t('handoverInputServerChanged');
+      if (typeof form.appendChild === 'function') form.appendChild(notice);
+      form.dataset.handoverInputConflict = 'true';
+    }
+  }
+
+  // Submitting is the act that settles a difference: the notice of that form is
+  // withdrawn while the write runs and put back if the write fails.
+  function withdrawInputConflicts(operation) {
+    const withdrawn = [];
+    for (const [formKey, fields] of inputConflicts) {
+      if (formKey.split('#')[0] !== operation) continue;
+      withdrawn.push([formKey, fields]);
+      inputConflicts.delete(formKey);
+    }
+    return withdrawn;
+  }
+
+  function restoreInputConflicts(withdrawn) {
+    for (const [formKey, fields] of withdrawn) {
+      const known = inputConflicts.get(formKey) || new Set();
+      for (const field of fields) known.add(field);
+      inputConflicts.set(formKey, known);
+    }
   }
 
   function populateReferences() {
@@ -663,7 +927,10 @@ export function mountHandoverDossiers(root, { api, site, role, language = 'it', 
       document: attachments.map(row => ({ id: row.id, label: row.filename })),
       evidence: attachments.map(row => ({ id: row.id, label: row.filename })),
     };
-    if (dossier && revision?.status === 'draft' && alive()) populateReferences();
+    // The choices arrive after the detail is already on screen: the paint goes
+    // through renderDetail() like every other read, so a choice the user has
+    // already made in the form is not reset by the new options.
+    if (dossier && revision?.status === 'draft' && alive()) renderDetail();
   }
 
   async function loadAttestations(revisionId) {
@@ -692,7 +959,14 @@ export function mountHandoverDossiers(root, { api, site, role, language = 'it', 
 
   async function openDossier(id, revisionId = null) {
     try {
-      dossier = await api.getHandoverDossier(site, id);
+      const opened = await api.getHandoverDossier(site, id);
+      // The draft of another dossier is not carried over: the input model is
+      // scoped to the detail it was typed in.
+      if (dossier?.id !== opened?.id) {
+        paintedInput = new Map();
+        inputConflicts = new Map();
+      }
+      dossier = opened;
       const selected = revisionId || dossier.current_revision_id || dossier.revisions[0]?.id;
       revision = selected ? await api.getHandoverRevision(site, dossier.id, selected) : null;
       attestationSet = revision && revision.status !== 'draft' ? await loadAttestations(revision.id) : null;
@@ -739,6 +1013,11 @@ export function mountHandoverDossiers(root, { api, site, role, language = 'it', 
     if (!form || !alive()) return;
     event.preventDefault();
     const operation = form.dataset.handoverForm;
+    // The content of this form is what the request carries: from here it is not
+    // an unsaved draft any more, so it is not put back over the fresh paint.
+    // Submitting also settles the difference stated for that form.
+    suppressedInput = operation;
+    const withdrawn = withdrawInputConflicts(operation);
     try {
       if (operation === 'create-dossier') {
         const created = await api.createHandoverDossier(site, { title: formText(form, 'title') });
@@ -816,9 +1095,15 @@ export function mountHandoverDossiers(root, { api, site, role, language = 'it', 
         renderDetail();
       }
     } catch (error) {
+      // A write that failed leaves the draft where it was: the form keeps the
+      // user's text and the stated difference comes back with it.
+      suppressedInput = null;
+      restoreInputConflicts(withdrawn);
       if (!alive()) return;
       if (dossier) renderDetail(error);
       else renderList(error);
+    } finally {
+      suppressedInput = null;
     }
   };
 
