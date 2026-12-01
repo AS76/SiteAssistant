@@ -1,8 +1,8 @@
 import { HSE_READ_ROLES, HSE_WRITE_ROLES } from '../app/hse-permissions.mjs';
 import { inspectionSuggestion } from '../app/domain.mjs';
 import { createHash, randomUUID } from 'node:crypto';
-import { RepositoryError, requireRole, REVIEW_ROLES } from './repository.mjs';
-import { requireModule } from './module-access.mjs';
+import { DEMO_ROLE, RepositoryError, requireRole, REVIEW_ROLES } from './repository.mjs';
+import { moduleAllowed, requireModule } from './module-access.mjs';
 import { appendAuditEvent } from './audit.mjs';
 import { resolveTemplateForInspection } from './hse-templates.mjs';
 import { idempotentResponse } from './idempotency.mjs';
@@ -17,6 +17,11 @@ const CONTEXT_COLUMNS = `place.name AS place_name, place.kind AS place_kind,
   asset.name AS installed_asset_name, asset.status AS installed_asset_status, asset.tag AS installed_asset_tag`;
 const CONTEXT_JOINS = `LEFT JOIN places AS place ON place.id = inspection.place_id AND place.site_id = inspection.site_id
   LEFT JOIN assets AS asset ON asset.id = inspection.installed_asset_id AND asset.site_id = inspection.site_id`;
+const ATTRIBUTION_COLUMNS = `adoption.enabled AS attribution_enabled, link.person_id, link.person_label,
+  link.company_id, link.company_label`;
+const ATTRIBUTION_JOINS = `LEFT JOIN reconciliation_adoptions AS adoption
+    ON adoption.site_id = inspection.site_id AND adoption.module = 'hse_inspections' AND adoption.enabled
+  LEFT JOIN hse_inspection_links AS link ON link.site_id = adoption.site_id AND link.inspection_id = inspection.id`;
 const RESULTS = ['ok', 'not_ok', 'na', 'not_verified'];
 const TRANSITIONS = {
   submitted: { from: [], roles: HSE_READ_ROLES },
@@ -71,8 +76,9 @@ function addMonths(value, months) {
 }
 
 async function inspectionRole(db, siteId, user, roles = HSE_READ_ROLES) {
-  await requireRole(db, siteId, user, roles);
+  const role = await requireRole(db, siteId, user, roles);
   await requireModule(db, siteId, user, 'hse');
+  return role;
 }
 
 async function lockInspectionSite(tx, siteId, user) {
@@ -134,13 +140,18 @@ function snapshotItems(input, template) {
   });
 }
 
-function inspectionView({ place_name, place_kind, installed_asset_name, installed_asset_status, installed_asset_tag, ...row }) {
+function inspectionView({ place_name, place_kind, installed_asset_name, installed_asset_status, installed_asset_tag,
+  attribution_enabled, person_id, person_label, company_id, company_label, ...row }, canReadAttribution) {
   return {
     ...row,
     frequency_verified: Boolean(row.frequency_verified),
     place: place_name == null ? null : { id: row.place_id, name: place_name, kind: place_kind },
     installed_asset: installed_asset_name == null ? null : { id: row.installed_asset_id, name: installed_asset_name,
       status: installed_asset_status, tag: installed_asset_tag },
+    ...(attribution_enabled && canReadAttribution ? {
+      person_attribution: person_id == null ? null : { id: person_id, label: person_label },
+      company_attribution: company_id == null ? null : { id: company_id, label: company_label },
+    } : {}),
   };
 }
 
@@ -251,7 +262,7 @@ export async function createInspectionResponse(db, input, user, key) {
 export async function listInspections(db, { siteId, assetId } = {}, user) {
   requireUser(user);
   const site = validId(siteId, 'siteId');
-  await inspectionRole(db, site, user);
+  const role = await inspectionRole(db, site, user);
   const values = [site];
   let filter = 'inspection.site_id = ?';
   if (assetId != null) {
@@ -260,27 +271,32 @@ export async function listInspections(db, { siteId, assetId } = {}, user) {
     filter += ' AND inspection.asset_id = ?';
     values.push(asset);
   }
-  const rows = await db.all(`SELECT inspection.*, ${CONTEXT_COLUMNS}
+  const rows = await db.all(`SELECT inspection.*, ${CONTEXT_COLUMNS}, ${ATTRIBUTION_COLUMNS}
     FROM (SELECT ${COLUMNS} FROM hse_inspections AS inspection WHERE ${filter}) AS inspection
-    ${CONTEXT_JOINS} ORDER BY inspection.performed_on DESC, inspection.created_at DESC, inspection.id DESC`, ...values);
+    ${CONTEXT_JOINS} ${ATTRIBUTION_JOINS}
+    ORDER BY inspection.performed_on DESC, inspection.created_at DESC, inspection.id DESC`, ...values);
   if (!rows.length) return [];
+  const canReadAttribution = role !== DEMO_ROLE && rows.some(row => row.attribution_enabled)
+    && await moduleAllowed(db, site, user, 'registry');
   const items = new Map(rows.map(row => [row.id, []]));
   for (const item of await readInspectionItems(db, filter, ...values)) {
     items.get(item.inspection_id)?.push(item);
   }
-  return rows.map(row => ({ ...inspectionView(row), items: items.get(row.id) }));
+  return rows.map(row => ({ ...inspectionView(row, canReadAttribution), items: items.get(row.id) }));
 }
 
 export async function getInspection(db, id, user) {
   requireUser(user);
-  const row = await db.get(`SELECT inspection.*, ${CONTEXT_COLUMNS}
-    FROM (SELECT ${COLUMNS} FROM hse_inspections WHERE id = ?) AS inspection ${CONTEXT_JOINS}`, validId(id, 'id'));
+  const row = await db.get(`SELECT inspection.*, ${CONTEXT_COLUMNS}, ${ATTRIBUTION_COLUMNS}
+    FROM (SELECT ${COLUMNS} FROM hse_inspections WHERE id = ?) AS inspection
+    ${CONTEXT_JOINS} ${ATTRIBUTION_JOINS}`, validId(id, 'id'));
   if (!row) fail(404, 'Inspection not found.', 'INSPECTION_NOT_FOUND');
-  await inspectionRole(db, row.site_id, user);
+  const role = await inspectionRole(db, row.site_id, user);
+  const canReadAttribution = role !== DEMO_ROLE && row.attribution_enabled && await moduleAllowed(db, row.site_id, user, 'registry');
   // Historical inspections remain readable after an asset is soft-deleted.
   const asset = await db.get('SELECT id, name, code, template_code FROM hse_assets WHERE id = ?', row.asset_id);
   const items = await readInspectionItems(db, 'inspection.id = ?', row.id);
-  return { ...inspectionView(row), items, asset };
+  return { ...inspectionView(row, canReadAttribution), items, asset };
 }
 
 async function reopenInspection(tx, inspection, user, at, note) {

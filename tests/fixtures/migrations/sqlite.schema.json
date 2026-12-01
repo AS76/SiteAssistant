@@ -8384,6 +8384,187 @@
       }
     ]
   },
+  "table hse_inspection_links": {
+    "relation": "hse_inspection_links",
+    "sql": "CREATE TABLE hse_inspection_links (\n  site_id TEXT NOT NULL REFERENCES sites(id),\n  inspection_id TEXT NOT NULL REFERENCES hse_inspections(id),\n  person_id TEXT,\n  company_id TEXT,\n  person_label TEXT,\n  company_label TEXT,\n  fact_date DATE NOT NULL,\n  person_attributed_at TEXT,\n  person_batch_id TEXT,\n  company_attributed_at TEXT,\n  company_batch_id TEXT,\n  PRIMARY KEY (site_id, inspection_id),\n  FOREIGN KEY (site_id, person_id) REFERENCES registry_people(site_id, id),\n  FOREIGN KEY (site_id, company_id) REFERENCES registry_companies(site_id, id),\n  CONSTRAINT hse_inspection_links_target_check CHECK (person_id IS NOT NULL OR company_id IS NOT NULL)\n)",
+    "columns": [
+      {
+        "name": "site_id",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 1,
+        "hidden": 0
+      },
+      {
+        "name": "inspection_id",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 2,
+        "hidden": 0
+      },
+      {
+        "name": "person_id",
+        "type": "TEXT",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "company_id",
+        "type": "TEXT",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "person_label",
+        "type": "TEXT",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "company_label",
+        "type": "TEXT",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "fact_date",
+        "type": "DATE",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "person_attributed_at",
+        "type": "TEXT",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "person_batch_id",
+        "type": "TEXT",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "company_attributed_at",
+        "type": "TEXT",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "company_batch_id",
+        "type": "TEXT",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      }
+    ],
+    "foreignKeys": [
+      {
+        "id": 0,
+        "seq": 0,
+        "table": "registry_companies",
+        "from": "site_id",
+        "to": "site_id",
+        "on_update": "NO ACTION",
+        "on_delete": "NO ACTION",
+        "match": "NONE"
+      },
+      {
+        "id": 0,
+        "seq": 1,
+        "table": "registry_companies",
+        "from": "company_id",
+        "to": "id",
+        "on_update": "NO ACTION",
+        "on_delete": "NO ACTION",
+        "match": "NONE"
+      },
+      {
+        "id": 1,
+        "seq": 0,
+        "table": "registry_people",
+        "from": "site_id",
+        "to": "site_id",
+        "on_update": "NO ACTION",
+        "on_delete": "NO ACTION",
+        "match": "NONE"
+      },
+      {
+        "id": 1,
+        "seq": 1,
+        "table": "registry_people",
+        "from": "person_id",
+        "to": "id",
+        "on_update": "NO ACTION",
+        "on_delete": "NO ACTION",
+        "match": "NONE"
+      },
+      {
+        "id": 2,
+        "seq": 0,
+        "table": "hse_inspections",
+        "from": "inspection_id",
+        "to": "id",
+        "on_update": "NO ACTION",
+        "on_delete": "NO ACTION",
+        "match": "NONE"
+      },
+      {
+        "id": 3,
+        "seq": 0,
+        "table": "sites",
+        "from": "site_id",
+        "to": "id",
+        "on_update": "NO ACTION",
+        "on_delete": "NO ACTION",
+        "match": "NONE"
+      }
+    ],
+    "implicitIndexes": [
+      {
+        "origin": "pk",
+        "columns": [
+          {
+            "name": "site_id",
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 1
+          },
+          {
+            "name": "inspection_id",
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 1
+          },
+          {
+            "name": null,
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 0
+          }
+        ]
+      }
+    ]
+  },
   "table hse_inspections": {
     "relation": "hse_inspections",
     "sql": "CREATE TABLE hse_inspections (\n  id TEXT PRIMARY KEY NOT NULL,\n  site_id TEXT NOT NULL REFERENCES sites(id),\n  asset_id TEXT NOT NULL REFERENCES hse_assets(id),\n  performed_on DATE NOT NULL,\n  performed_by TEXT NOT NULL,\n  performer_role TEXT,\n  mode TEXT NOT NULL CHECK (mode IN ('internal', 'external')),\n  outcome TEXT NOT NULL CHECK (outcome IN ('pass', 'pass_with_notes', 'fail')),\n  notes TEXT,\n  next_due_on DATE,\n  hse_event_id TEXT,\n  created_at TEXT NOT NULL,\n  updated_at TEXT NOT NULL\n, computed_outcome TEXT, declared_outcome TEXT, outcome_source TEXT, template_status TEXT, template_id TEXT REFERENCES form_templates(id), template_code TEXT, template_version INTEGER, template_content_hash TEXT, frequency_verified BOOLEAN NOT NULL DEFAULT FALSE, place_id UUID REFERENCES places(id), installed_asset_id UUID REFERENCES assets(id), legacy_source TEXT, legacy_id TEXT, status TEXT NOT NULL DEFAULT 'submitted'\n  CHECK (status IN ('submitted', 'reviewed', 'closed', 'reopened')), revision INTEGER NOT NULL DEFAULT 1, supersedes_id TEXT REFERENCES hse_inspections(id), superseded_by_id TEXT REFERENCES hse_inspections(id), submitted_by_id TEXT REFERENCES users(id), submitted_at TEXT, reviewed_by_id TEXT REFERENCES users(id), reviewed_at TEXT, closed_at TEXT)",
@@ -13074,7 +13255,7 @@
   },
   "table registry_company_roles": {
     "relation": "registry_company_roles",
-    "sql": "CREATE TABLE registry_company_roles (\n  id TEXT PRIMARY KEY NOT NULL,\n  site_id TEXT NOT NULL REFERENCES sites(id),\n  company_id TEXT NOT NULL,\n  role TEXT NOT NULL CHECK (role IN ('contractor', 'subcontractor', 'inspection_body', 'supplier')),\n  valid_from TEXT NOT NULL,\n  valid_to TEXT,\n  revoked_at TEXT,\n  revision INTEGER NOT NULL DEFAULT 1,\n  created_at TEXT NOT NULL,\n  created_by TEXT NOT NULL REFERENCES users(id),\n  UNIQUE (site_id, id),\n  FOREIGN KEY (site_id, company_id) REFERENCES registry_companies(site_id, id),\n  CHECK (valid_to > valid_from)\n)",
+    "sql": "CREATE TABLE \"registry_company_roles\" (\n  id TEXT PRIMARY KEY NOT NULL,\n  site_id TEXT NOT NULL REFERENCES sites(id),\n  company_id TEXT NOT NULL,\n  role TEXT NOT NULL CHECK (role IN ('contractor', 'subcontractor', 'inspection_body', 'supplier', 'manufacturer', 'warranty_provider')),\n  valid_from TEXT NOT NULL,\n  valid_to TEXT,\n  revoked_at TEXT,\n  revision INTEGER NOT NULL DEFAULT 1,\n  created_at TEXT NOT NULL,\n  created_by TEXT NOT NULL REFERENCES users(id),\n  UNIQUE (site_id, id),\n  FOREIGN KEY (site_id, company_id) REFERENCES registry_companies(site_id, id),\n  CHECK (valid_to > valid_from)\n)",
     "columns": [
       {
         "name": "id",
