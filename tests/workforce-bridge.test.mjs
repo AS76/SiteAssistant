@@ -94,6 +94,9 @@ for (const driver of ['sqlite', 'pg']) test(`Workforce person bridge (${driver})
     const auditBefore = await db.all('SELECT id FROM audit_events WHERE site_id = ?', f.site.id);
     const { input, applied } = await applyLink(f, person);
     assert.equal(applied.counts.applied, 1);
+    const [currentItem] = (await preview(f)).items;
+    assert.equal(currentItem.status, 'matched');
+    assert.deepEqual(currentItem.source.link, { id: person.id, label: 'Example Operator' });
     const stored = await linkRow(f);
     assert.equal(stored.person_id, person.id);
     assert.equal(stored.person_label, 'Example Operator');

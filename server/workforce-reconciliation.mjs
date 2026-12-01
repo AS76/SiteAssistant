@@ -44,8 +44,9 @@ async function source({ tx, site, module }, { recordId, field }) {
     WHERE e.site_id = ? AND e.id = ?`, module, field, site, recordId);
   if (!row) return null;
   const { link_id, link_label, link_source_identity, ...snapshot } = row;
-  const currentLink = link_id && link_source_identity !== null
-    && link_source_identity === snapshot.source_entity_key_id;
+  // A null identity is a known-unknown, not a different identity; a real replacement always
+  // introduces a concrete key that no longer matches.
+  const currentLink = link_id && link_source_identity === snapshot.source_entity_key_id;
   return { ...snapshot, field, link: currentLink ? { id: link_id, label: link_label } : null };
 }
 
