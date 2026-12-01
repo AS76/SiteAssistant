@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { createSite, updateSiteAssistant } from '../server/repository.mjs';
-import { assistantApiKey, assistantProviderConfig, chat, claimGuard, dataIntent, requestedFamilies } from '../server/assistant.mjs';
+import { assistantApiKey, assistantProviderConfig, chat, claimGuard, dataIntent, requestedFamilies, requestedPeriods } from '../server/assistant.mjs';
 import { authFixture } from './helpers/auth.mjs';
 import { openSqliteTestDb } from './helpers/db.mjs';
 
@@ -1795,5 +1795,370 @@ test('assistant: an instructional request is answered directly, without a tool o
       { fetchImpl, apiKey: 'test-key', now: NOW });
     assert.equal(bodies[0].tool_choice, 'required', question);
     assert.equal(result.reply, absent, question);
+  }
+});
+
+test('assistant: a window the tools cannot read leaves the verification incomplete (IT/EN)', async t => {
+  const { db, auth, site, close } = await fixture();
+  t.after(close);
+  // The question names two windows but only one of them has a tool argument: the count for
+  // today is a genuine zero (DEV-701 was recorded yesterday), and it says nothing about the
+  // week before. The answer stays cautious instead of becoming an absence.
+  for (const [language, question, answer, cautious] of [
+    ['en', 'Are there deviations today or last week?', 'There are no deviations today or last week.',
+      'I could not verify it'],
+    ['it', 'Ci sono deviazioni oggi o la settimana scorsa?', 'Non ci sono deviazioni oggi né la settimana scorsa.',
+      'non ho potuto verificarlo'],
+  ]) {
+    assert.deepEqual(requestedPeriods(question), ['today', 'last_week'], question);
+    const { bodies, fetchImpl } = provider([
+      { role: 'assistant', content: '',
+        tool_calls: [toolCall('count_records', { family: 'deviations', period: 'today' })] },
+      { role: 'assistant', content: answer },
+    ]);
+    const result = await ask(db, site, auth.users.viewer, question, language,
+      { fetchImpl, apiKey: 'test-key', now: NOW });
+    assert.equal(bodies[0].tool_choice, 'required', question);
+    assert.equal(JSON.parse(bodies[1].messages.at(-1).content).total, 0, question);
+    assert.equal(result.reply, cautious, question);
+    assert.deepEqual(result.citations, [], question);
+  }
+
+  // The same zero over a window the tools can read is still an absence.
+  for (const [language, question, absent] of [
+    ['en', 'Are there deviations today?', 'no such data in this site'],
+    ['it', 'Ci sono deviazioni oggi?', 'non risulta nei dati di questo cantiere'],
+  ]) {
+    assert.deepEqual(requestedPeriods(question), ['today'], question);
+    const { fetchImpl } = provider([
+      { role: 'assistant', content: '',
+        tool_calls: [toolCall('count_records', { family: 'deviations', period: 'today' })] },
+      { role: 'assistant', content: 'There are no deviations today.' },
+    ]);
+    const result = await ask(db, site, auth.users.viewer, question, language,
+      { fetchImpl, apiKey: 'test-key', now: NOW });
+    assert.equal(result.reply, absent, question);
+  }
+
+  // A readable window that finds a row keeps its answer.
+  const positive = provider([
+    { role: 'assistant', content: '',
+      tool_calls: [toolCall('count_records', { family: 'deviations', period: 'this_week' })] },
+    { role: 'assistant', content: 'One deviation this week.' },
+  ]);
+  const kept = await ask(db, site, auth.users.viewer, 'Are there deviations this week?', 'en',
+    { fetchImpl: positive.fetchImpl, apiKey: 'test-key', now: NOW });
+  assert.equal(kept.reply, 'One deviation this week.');
+
+  // A row-level search with no window is a page, not the window: its default ten rows cannot
+  // show that the day the tools cannot filter on has been read, so the diary question about
+  // yesterday is no longer answered from the rows that happen to sit on the page.
+  const unbounded = provider([
+    { role: 'assistant', content: '', tool_calls: [toolCall('find_records', { family: 'diary' })] },
+    { role: 'assistant', content: 'Ieri è stato registrato il getto.' },
+  ]);
+  const diary = await ask(db, site, auth.users.viewer, 'Cosa è stato registrato ieri in diario?', 'it',
+    { fetchImpl: unbounded.fetchImpl, apiKey: 'test-key', now: NOW });
+  assert.equal(diary.reply, 'non ho potuto verificarlo',
+    'a window-less page must not stand for a day no tool can filter on');
+});
+
+test('assistant: an unbounded positive count cannot answer a day (IT/EN)', async t => {
+  const { db, auth, site, close } = await fixture();
+  t.after(close);
+  // "How many deviations yesterday?" follows a count over today. The window cannot be read by
+  // the tools, so the model has to answer it with an unbounded count: a site-wide total of 100
+  // deviations says nothing about how many were recorded yesterday, and it cannot keep a reply
+  // that states the daily number.
+  const createdAt = '2026-12-01T08:00:00.000Z';
+  for (let index = 0; index < 98; index++) {
+    await db.run(`INSERT INTO deviations (id, site_id, deviation_no, title, status, creation_date, created_at)
+      VALUES (?, ?, ?, 'Synthetic site-wide deviation', 'open', '2026-12-01', ?)`,
+    randomUUID(), site.id, `DEV-8${String(index).padStart(2, '0')}`, createdAt);
+  }
+  for (const [language, first, question, answer, cautious] of [
+    ['en', 'How many deviations today?', 'How many deviations yesterday?', 'There are 100 deviations.',
+      'I could not verify it'],
+    ['it', 'Quante deviazioni oggi?', 'Quante deviazioni ieri?', 'Ci sono 100 deviazioni.',
+      'non ho potuto verificarlo'],
+  ]) {
+    const { bodies, fetchImpl } = provider([
+      { role: 'assistant', content: '', tool_calls: [toolCall('count_records', { family: 'deviations' })] },
+      { role: 'assistant', content: answer },
+    ]);
+    const result = await chat(db, { siteId: site.id, user: auth.users.viewer, language, messages: [
+      { role: 'user', content: first },
+      { role: 'assistant', content: 'Seven deviations today.' },
+      { role: 'user', content: question },
+    ] }, { fetchImpl, apiKey: 'test-key', now: NOW });
+    assert.equal(bodies[0].tool_choice, 'required', question);
+    assert.equal(JSON.parse(bodies[1].messages.at(-1).content).total, 100, question);
+    assert.equal(result.reply, cautious, question);
+    assert.ok(!result.reply.includes('100'), question);
+    assert.deepEqual(result.citations, [], question);
+  }
+});
+
+test('assistant: a count narrowed to the requested window keeps its answer (IT/EN)', async t => {
+  const { db, auth, site, close } = await fixture();
+  t.after(close);
+  // The same follow-up, answered by a query that asked for that very window: it speaks for
+  // yesterday, so the answer stands. Only today and this week are readable tool arguments, so
+  // the rule is checked on the guard itself, where a call can name the window being asked.
+  for (const [language, first, question, answer] of [
+    ['en', 'How many deviations today?', 'How many deviations yesterday?', 'There are two deviations yesterday.'],
+    ['it', 'Quante deviazioni oggi?', 'Quante deviazioni ieri?', 'Ieri ci sono due deviazioni.'],
+  ]) {
+    const calls = [{ name: 'count_records', args: { family: 'deviations', period: 'yesterday' } }];
+    const results = [{ family: 'deviations', total: 2, period: { from: '2026-12-01', to: '2026-12-01' } }];
+    assert.equal(claimGuard({ reply: answer, lang: language, intent: true, question, prior: [first],
+      calls, results, lastRound: [{ name: calls[0].name, args: calls[0].args, result: results[0] }] }),
+    answer, question);
+  }
+  // The tool surface refuses that argument, so the same conversation through the endpoint stays
+  // cautious instead of turning the rejection into a daily number.
+  const { fetchImpl } = provider([
+    { role: 'assistant', content: '',
+      tool_calls: [toolCall('count_records', { family: 'deviations', period: 'yesterday' })] },
+    { role: 'assistant', content: 'There are two deviations yesterday.' },
+  ]);
+  const rejected = await chat(db, { siteId: site.id, user: auth.users.viewer, language: 'en', messages: [
+    { role: 'user', content: 'How many deviations today?' },
+    { role: 'assistant', content: 'Seven deviations today.' },
+    { role: 'user', content: 'How many deviations yesterday?' },
+  ] }, { fetchImpl, apiKey: 'test-key', now: NOW });
+  assert.equal(rejected.reply, 'I could not verify it');
+  assert.deepEqual(rejected.citations, []);
+});
+
+test('assistant: an unbounded zero count still supports the absence (IT/EN)', async t => {
+  const { db, auth, site, close } = await fixture();
+  t.after(close);
+  // This site has no tasks at all. A zero over the whole site holds inside every window within
+  // it, so it does support the absence inside the day the tools cannot filter on.
+  for (const [language, first, question, answer, absent] of [
+    ['en', 'How many tasks today?', 'How many tasks yesterday?', 'No tasks yesterday.',
+      'no such data in this site'],
+    ['it', 'Quante attività oggi?', 'Quante attività ieri?', 'Nessuna attività ieri.',
+      'non risulta nei dati di questo cantiere'],
+  ]) {
+    const { bodies, fetchImpl } = provider([
+      { role: 'assistant', content: '', tool_calls: [toolCall('count_records', { family: 'tasks' })] },
+      { role: 'assistant', content: answer },
+    ]);
+    const result = await chat(db, { siteId: site.id, user: auth.users.viewer, language, messages: [
+      { role: 'user', content: first },
+      { role: 'assistant', content: 'No tasks today.' },
+      { role: 'user', content: question },
+    ] }, { fetchImpl, apiKey: 'test-key', now: NOW });
+    assert.equal(JSON.parse(bodies[1].messages.at(-1).content).total, 0, question);
+    assert.equal(result.reply, absent, question);
+  }
+});
+
+test('assistant: an unbounded sum of hours answers a day only when it is zero (IT/EN)', async t => {
+  const { db, auth, site, close } = await fixture();
+  t.after(close);
+  // Seven hours are booked, one row of them on another day. The total has no date breakdown, so
+  // it cannot carry "seven hours yesterday".
+  for (const [language, first, question, answer, cautious] of [
+    ['en', 'How many hours were booked today?', 'How many hours were booked yesterday?',
+      'Seven hours were booked yesterday.', 'I could not verify it'],
+    ['it', 'Quante ore sono state prenotate oggi?', 'Quante ore sono state prenotate ieri?',
+      'Ieri sono state prenotate sette ore.', 'non ho potuto verificarlo'],
+  ]) {
+    const { bodies, fetchImpl } = provider([
+      { role: 'assistant', content: '', tool_calls: [toolCall('sum_hours', {})] },
+      { role: 'assistant', content: answer },
+    ]);
+    const result = await chat(db, { siteId: site.id, user: auth.users.viewer, language, messages: [
+      { role: 'user', content: first },
+      { role: 'assistant', content: 'Seven hours were booked today.' },
+      { role: 'user', content: question },
+    ] }, { fetchImpl, apiKey: 'test-key', now: NOW });
+    assert.equal(JSON.parse(bodies[1].messages.at(-1).content).total_hours, 7, question);
+    assert.equal(result.reply, cautious, question);
+    assert.deepEqual(result.citations, [], question);
+  }
+
+  // A zero over the whole site holds inside every window within it: with no booking at all the
+  // same follow-up supports the absence.
+  await db.run('DELETE FROM time_bookings');
+  for (const [language, first, question, answer] of [
+    ['en', 'How many hours were booked today?', 'How many hours were booked yesterday?',
+      'No hours were booked yesterday.'],
+    ['it', 'Quante ore sono state prenotate oggi?', 'Quante ore sono state prenotate ieri?',
+      'Ieri non è stata prenotata nessuna ora.'],
+  ]) {
+    const { bodies, fetchImpl } = provider([
+      { role: 'assistant', content: '', tool_calls: [toolCall('sum_hours', {})] },
+      { role: 'assistant', content: answer },
+    ]);
+    const result = await chat(db, { siteId: site.id, user: auth.users.viewer, language, messages: [
+      { role: 'user', content: first },
+      { role: 'assistant', content: 'Seven hours were booked today.' },
+      { role: 'user', content: question },
+    ] }, { fetchImpl, apiKey: 'test-key', now: NOW });
+    assert.equal(JSON.parse(bodies[1].messages.at(-1).content).total_hours, 0, question);
+    assert.equal(result.reply, answer, question);
+  }
+});
+
+test('assistant: a dated page does not cover a day no tool can filter (IT/EN)', async t => {
+  const { db, auth, site, close } = await fixture();
+  t.after(close);
+  // The page carries the dates of its rows, and those rows are from yesterday, yet a page is
+  // not a window: find_records answers ten rows by default and honours limit: 1, and for a
+  // period it cannot filter on it has no window argument, no offset and no cursor. Nothing in
+  // the result proves the page holds every row of yesterday, so a reply that counts them is
+  // cautious now.
+  await db.run(`INSERT INTO deviations (id, site_id, deviation_no, title, status, creation_date, created_at)
+    VALUES (?, ?, 'DEV-703', 'Synthetic yesterday deviation', 'open', '2026-12-01', ?)`,
+  randomUUID(), site.id, '2026-12-01T08:00:00.000Z');
+  for (const [language, first, question, answer, cautious] of [
+    ['en', 'How many deviations today?', 'How many deviations yesterday?',
+      'Two deviations were recorded yesterday.', 'I could not verify it'],
+    ['it', 'Quante deviazioni oggi?', 'Quante deviazioni ieri?',
+      'Ieri sono state registrate due deviazioni.', 'non ho potuto verificarlo'],
+  ]) {
+    const { bodies, fetchImpl } = provider([
+      { role: 'assistant', content: '', tool_calls: [toolCall('find_records', { family: 'deviations' })] },
+      { role: 'assistant', content: answer },
+    ]);
+    const result = await chat(db, { siteId: site.id, user: auth.users.viewer, language, messages: [
+      { role: 'user', content: first },
+      { role: 'assistant', content: 'Seven deviations today.' },
+      { role: 'user', content: question },
+    ] }, { fetchImpl, apiKey: 'test-key', now: NOW });
+    const found = JSON.parse(bodies[1].messages.at(-1).content);
+    assert.equal(found.rows.filter(row => row.creation_date === '2026-12-01').length, 2, question);
+    assert.equal(result.reply, cautious,
+      'a window-less page does not prove the day, even with dated rows on it');
+    assert.deepEqual(result.citations, [], question);
+  }
+
+  // The reviewer's repro: a page whose only row is dated today, and a reply that asserts the
+  // absence for yesterday. A page that stops at its newest row cannot tell an empty yesterday
+  // from a yesterday later in the table, so the absence is refused as well.
+  for (const [language, first, question, answer, cautious] of [
+    ['en', 'How many deviations today?', 'How many deviations yesterday?',
+      'There were no deviations yesterday.', 'I could not verify it'],
+    ['it', 'Quante deviazioni oggi?', 'Quante deviazioni ieri?',
+      'Ieri non c erano deviazioni.', 'non ho potuto verificarlo'],
+  ]) {
+    const calls = [{ name: 'find_records', args: { family: 'deviations' } }];
+    const results = [{ family: 'deviations', count: 1, rows: [
+      { id: 'row-today', deviation_no: 'DEV-900', status: 'open', creation_date: '2026-12-02' }] }];
+    assert.equal(claimGuard({ reply: answer, lang: language, intent: true, question, prior: [first],
+      calls, results, lastRound: [{ name: calls[0].name, args: calls[0].args, result: results[0] }] }),
+    cautious, `${question}: a page dated today says nothing about yesterday`);
+  }
+});
+
+test('assistant: an empty page does not answer a day no tool can filter (IT/EN)', async t => {
+  const { db, auth, site, close } = await fixture();
+  t.after(close);
+  // This site has no task at all, so an unbounded find_records comes back empty. Its result
+  // reports the length of the page, not a total over the family, so the guard cannot tell an
+  // exhausted search from a truncated one: the absence for yesterday stays unverified.
+  for (const [language, first, question, answer, cautious] of [
+    ['en', 'How many tasks today?', 'How many tasks yesterday?', 'No tasks yesterday.',
+      'I could not verify it'],
+    ['it', 'Quante attività oggi?', 'Quante attività ieri?', 'Nessuna attività ieri.',
+      'non ho potuto verificarlo'],
+  ]) {
+    const { bodies, fetchImpl } = provider([
+      { role: 'assistant', content: '', tool_calls: [toolCall('find_records', { family: 'tasks' })] },
+      { role: 'assistant', content: answer },
+    ]);
+    const result = await chat(db, { siteId: site.id, user: auth.users.viewer, language, messages: [
+      { role: 'user', content: first },
+      { role: 'assistant', content: 'No tasks today.' },
+      { role: 'user', content: question },
+    ] }, { fetchImpl, apiKey: 'test-key', now: NOW });
+    assert.equal(JSON.parse(bodies[1].messages.at(-1).content).count, 0, question);
+    assert.equal(result.reply, cautious, 'an empty page is not an absence for the day');
+    assert.deepEqual(result.citations, [], question);
+  }
+});
+
+test('assistant: a row-level search narrowed to the requested window keeps its answer (IT/EN)', async t => {
+  const { db, auth, site, close } = await fixture();
+  t.after(close);
+  // The rule is about the page, not about row-level searches: a search filtered on the asked
+  // window speaks for it, because the filter — not the number of rows — is what makes the
+  // result cover the window. Only today and this week are readable tool arguments, so the rule
+  // is checked on the guard itself, where a call can name the window being asked.
+  for (const [language, first, question, answer] of [
+    ['en', 'How many deviations today?', 'How many deviations yesterday?',
+      'Two deviations were recorded yesterday.'],
+    ['it', 'Quante deviazioni oggi?', 'Quante deviazioni ieri?',
+      'Ieri sono state registrate due deviazioni.'],
+  ]) {
+    const calls = [{ name: 'find_records', args: { family: 'deviations', period: 'yesterday' } }];
+    const results = [{ family: 'deviations', count: 2, period: { from: '2026-12-01', to: '2026-12-01' },
+      rows: [{ id: 'row-a', creation_date: '2026-12-01' }, { id: 'row-b', creation_date: '2026-12-01' }] }];
+    assert.equal(claimGuard({ reply: answer, lang: language, intent: true, question, prior: [first],
+      calls, results, lastRound: [{ name: calls[0].name, args: calls[0].args, result: results[0] }] }),
+    answer, `${question}: a search filtered on the window covers it`);
+  }
+});
+
+test('assistant: a greeting after a data answer inherits no intent (IT/EN)', async t => {
+  const { db, auth, site, close } = await fixture();
+  t.after(close);
+  const conversation = (ask, greeting) => [
+    { role: 'user', content: ask },
+    { role: 'assistant', content: 'One open deviation.' },
+    { role: 'user', content: greeting },
+  ];
+  // "Thanks!" names no subject, no status and no window: it forces no tool round and its direct
+  // answer is kept, where the inherited intent used to replace it with the cautious sentence.
+  for (const [language, ask_, greeting, answer] of [
+    ['en', 'How many open deviations are there?', 'Thanks!', 'You are welcome!'],
+    ['it', 'Quante deviazioni aperte ci sono?', 'Grazie!', 'Prego!'],
+    ['it', 'Quante deviazioni aperte ci sono?', 'Grazie mille!', 'Di niente!'],
+    ['en', 'How many open deviations are there?', 'Good morning, thank you!', 'Good morning!'],
+  ]) {
+    const { bodies, fetchImpl } = provider([{ role: 'assistant', content: answer }]);
+    const result = await chat(db, { siteId: site.id, user: auth.users.viewer, language,
+      messages: conversation(ask_, greeting) }, { fetchImpl, apiKey: 'test-key', now: NOW });
+    assert.equal(bodies.length, 1, greeting);
+    assert.equal(bodies[0].tool_choice, 'auto', greeting);
+    assert.equal(result.reply, answer, greeting);
+    assert.deepEqual(result.citations, [], greeting);
+  }
+
+  // A factual continuation is not a greeting: it still inherits the resolved scope and is
+  // still verified by a tool result. "And the closed ones?" carries no data marker at all and
+  // borrows the family from the conversation.
+  assert.equal(dataIntent('And the closed ones?'), false);
+  for (const followUp of ['And how many closed ones?', 'And the closed ones?']) {
+    const factual = provider([
+      { role: 'assistant', content: '',
+        tool_calls: [toolCall('count_records', { family: 'deviations', status: 'closed' })] },
+      { role: 'assistant', content: 'One closed deviation.' },
+    ]);
+    const inherited = await chat(db, { siteId: site.id, user: auth.users.viewer, language: 'en',
+      messages: conversation('How many open deviations are there?', followUp) },
+    { fetchImpl: factual.fetchImpl, apiKey: 'test-key', now: NOW });
+    assert.equal(factual.bodies[0].tool_choice, 'required', followUp);
+    assert.equal(inherited.reply, 'One closed deviation.', followUp);
+  }
+
+  // A pleasantry attached to a real question does not weaken the guard.
+  for (const [language, question, answer] of [
+    ['en', 'Thanks! How many closed deviations are there?', 'One closed deviation.'],
+    ['it', 'Grazie! Quante deviazioni chiuse ci sono?', 'Una deviazione chiusa.'],
+  ]) {
+    const { bodies, fetchImpl } = provider([
+      { role: 'assistant', content: '',
+        tool_calls: [toolCall('count_records', { family: 'deviations', status: 'closed' })] },
+      { role: 'assistant', content: answer },
+    ]);
+    const result = await ask(db, site, auth.users.viewer, question, language,
+      { fetchImpl, apiKey: 'test-key', now: NOW });
+    assert.equal(bodies[0].tool_choice, 'required', question);
+    assert.equal(result.reply, answer, question);
   }
 });

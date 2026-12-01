@@ -86,8 +86,20 @@ const FAMILIES = {
 };
 
 // Relative periods are resolved on the server from the site's current calendar date, so the
-// model never has to do date arithmetic and the tool arguments stay verifiable.
-const PERIODS = ['today', 'this_week'];
+// model never has to do date arithmetic and the tool arguments stay verifiable. Only the
+// windows marked readable have a tool argument of their own; a question can still name the
+// others ("yesterday", "last week"), and the clause model keeps them as windows all the same,
+// so the guard knows that no narrowed result speaks for them.
+const PERIOD_INTENT = {
+  today: { pattern: /\b(oggi|today)\b/i, readable: true },
+  this_week: { pattern: /\b(questa settimana|settimana corrente|this week)\b/i, readable: true },
+  yesterday: { pattern: /\b(ieri|yesterday)\b/i, readable: false },
+  last_week: { pattern: /\b(settimana scorsa|scorsa settimana|last week)\b/i, readable: false },
+  last_month: { pattern: /\b(mese scorso|scorso mese|last month)\b/i, readable: false },
+  this_month: { pattern: /\b(questo mese|this month)\b/i, readable: false },
+};
+const PERIODS = Object.entries(PERIOD_INTENT).filter(([, intent]) => intent.readable)
+  .map(([period]) => period);
 function periodRange(period, today) {
   if (period === 'today') return { from: today, to: today };
   const monday = weekStart(today), sunday = new Date(`${monday}T00:00:00Z`);
@@ -234,6 +246,22 @@ const UNSUPPORTED_SUBJECT = new RegExp('\\b(' + [
   'spedizion\\w*', 'shipment\\w*', 'asset\\w*',
 ].join('|') + ')\\b', 'i');
 
+// Words a message can be made of when it closes the exchange instead of continuing it. The set
+// is deliberately small and every word of the message must belong to it: an unknown word keeps
+// the continuation path, which is the strict side, because a polite message that is not
+// recognised costs a needless tool round while a wrongly recognised one would let an unchecked
+// claim through.
+const SOCIAL_WORDS = new Set([
+  'thanks', 'thank', 'you', 'thx', 'ty', 'cheers', 'ok', 'okay', 'great', 'perfect', 'cool',
+  'nice', 'awesome', 'amazing', 'excellent', 'sure', 'fine', 'alright', 'got', 'it', 'so', 'very',
+  'much', 'a', 'lot', 'good', 'morning', 'afternoon', 'evening', 'night', 'bye', 'goodbye',
+  'hello', 'hi', 'hey', 'please',
+  'grazie', 'mille', 'infinite', 'molto', 'molte', 'gentile', 'gentilissimo', 'gentilissima',
+  'perfetto', 'ottimo', 'bene', 'va', 'accordo', 'certo', 'esatto', 'ricevuto', 'capito', 'ciao',
+  'saluti', 'arrivederci', 'buongiorno', 'buonasera', 'buonanotte', 'presto', 'ancora',
+  'risentiamo', 'colgo', 'occasione', 'cordiali',
+]);
+
 export function requestedFamilies(text) {
   if (typeof text !== 'string') return [];
   const subject = text.replace(STATUS_PHRASE, ' ');
@@ -275,13 +303,6 @@ const STATUS_VALUES = {
   cost_impacts: ['open', 'notification_sent', 'submitted', 'closed'],
 };
 
-// Relative periods the tools accept, keyed by the value the model must pass. A question that
-// names exactly one of them commits the answer to that window.
-const PERIOD_INTENT = {
-  today: /\b(oggi|today)\b/i,
-  this_week: /\b(questa settimana|settimana corrente|this week)\b/i,
-};
-
 // Every status the question names and that is meaningful for at least one of its families.
 // A multi-part question ("closed tasks and closed deviations", "open and closed deviations")
 // asks for each of these combinations, so a call is checked against the question, not against
@@ -291,12 +312,21 @@ function mentionedStatuses(text) {
   return Object.entries(STATUS_INTENT).filter(([, pattern]) => pattern.test(text)).map(([status]) => status);
 }
 
-// Every period the question names. A question can ask for more than one ("today and this
-// week"); each answer is validated against the window it actually queried.
-function requestedPeriods(text) {
+// Every period the question names, readable by a tool or not. A question can ask for more
+// than one ("today and last week"); each window stays its own requirement, so the answer is
+// validated against the window it actually covers.
+export function requestedPeriods(text) {
   if (typeof text !== 'string') return [];
-  return Object.keys(PERIOD_INTENT).filter(period => PERIOD_INTENT[period].test(text));
+  return Object.entries(PERIOD_INTENT).filter(([, intent]) => intent.pattern.test(text))
+    .map(([period]) => period);
 }
+
+// A clause that names a window no tool can read is not a window-less clause: the tool cannot
+// narrow the query to it, so the only evidence that speaks for it is a query with no window of
+// its own. A site-wide result covers every window inside it, while a result narrowed to
+// another window ("today") covers nothing of it. That is what keeps "deviations today or last
+// week" from reading a zero for today as an absence for the week before.
+const readablePeriod = period => PERIODS.includes(period);
 
 // A question is a list of clauses. Each clause names the family it asks about, the status it
 // names (if any) and the window it names (if any), and the three are resolved together, so
@@ -524,11 +554,37 @@ function resolveClauses(question, prior) {
 
 const familyOf = entry => entry.name === 'sum_hours' ? 'time_bookings' : entry.args?.family;
 
+// A window no tool can read is covered only by a query filtered on that window. Every other
+// result reads a wider or unspecified scope, and what it can say about the narrower window
+// depends on the evidence it carries.
+//
+// A zero over the wider scope does hold inside every window within it: a count that came back
+// zero, and a sum of booked hours that came back zero (or with no item in it), do support the
+// absence inside the requested window. A positive aggregate has no date breakdown: a site-wide
+// total of 100 deviations says nothing about how many were recorded yesterday, and a sum of
+// booked hours over the whole site is just as silent about that day.
+//
+// A row-level search is a page, not a window. find_records caps its answer at ten rows by
+// default, the model may ask for limit: 1, and for the periods the tools cannot filter on it
+// offers no window argument, no offset and no cursor: the only way to prove such a page
+// complete for a window would be a paging contract the tool does not have. The dates on the
+// returned rows therefore establish what those rows say, never that they are all the rows of
+// the requested window: a page whose newest rows are all from today looks the same whether
+// yesterday is empty or merely later in the table. An empty page is refused for the same
+// reason: the result carries the length of the page, not a total over the family, so the guard
+// cannot tell an exhausted search from a truncated one and treats neither as an absence. Only
+// a query that asked for that very window speaks for it.
+const speaksForWindow = ({ name, result }) => name === 'count_records' ? result?.total === 0
+  : name === 'sum_hours' && (Number(result?.total_hours) === 0
+    || (Array.isArray(result?.by_item) && result.by_item.length === 0));
+
 // A result answers a required query when it queried that family, that status and that window.
 // A status-filtered query does not stand for the unrestricted clause, a grouped count stands
 // for any single status of its family, and a window-less query does not stand for a named
-// window (nor the other way round). A result that answers no required query supports nothing,
-// whether it is positive or negative.
+// window (nor the other way round). A window no tool can read is covered by a query that asked
+// for that very window, and by a window-less query only as far as that query speaks for it
+// (the rule above); a query narrowed to another window spans only that other one. A result
+// that answers no required query supports nothing, whether it is positive or negative.
 function matchesRequirement(entry, { family, status, period }) {
   if (familyOf(entry) !== family) return false;
   if (entry.name !== 'sum_hours') {
@@ -538,16 +594,29 @@ function matchesRequirement(entry, { family, status, period }) {
       if (entry.args?.status !== status && !grouped) return false;
     } else if (entry.args?.status !== undefined) return false;
   }
+  if (period && !readablePeriod(period)) {
+    return entry.args?.period === period
+      || (entry.args?.period === undefined && speaksForWindow(entry));
+  }
   return period ? entry.args?.period === period : entry.args?.period === undefined;
+}
+
+// A message made only of social words closes the exchange ("Thanks!", "Grazie mille!").
+function socialOnly(text) {
+  if (typeof text !== 'string') return false;
+  const words = text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  return words.length > 0 && words.every(word => SOCIAL_WORDS.has(word));
 }
 
 // A follow-up that names only a status or a period ("And the closed ones?") carries no data
 // marker of its own. The conversation already named the family, so the answer is as factual as
 // the question it follows: without this the guard would treat it as ordinary conversation and
-// let an ungrounded reply through. A how-to follow-up stays a direct answer.
+// let an ungrounded reply through. A how-to follow-up stays a direct answer, and so does a
+// social message: "Thanks!" after a count inherits no subject, so it forces no tool round and
+// its direct answer is kept as written.
 function conversationIntent(question, prior) {
   if (dataIntent(question)) return true;
-  if (typeof question !== 'string' || NAVIGATION.test(question)) return false;
+  if (typeof question !== 'string' || NAVIGATION.test(question) || socialOnly(question)) return false;
   return requestedFamilies(question).length === 0 && resolveClauses(question, prior).families.length > 0;
 }
 
