@@ -1,91 +1,91 @@
-# Handoff Pixel → Codex — <titolo>
+# Handoff Pixel → Codex — <title>
 
-- **Data:** YYYY-MM-DD
-- **Autore:** Pixel
-- **Revisore:** Cleo
-- **Stato:** bozza | pronto per implementazione | bloccato
-- **Riferimento:** increment / issue / schermata
+- **Date:** YYYY-MM-DD
+- **Author:** Pixel
+- **Reviewer:** Cleo
+- **Status:** draft | ready for implementation | blocked
+- **Reference:** increment / issue / screen
 - **Design system:** `docs/design-system.md` + `docs/design-system.tokens.json`
 
-## 1. Obiettivo e risultato utente
+## 1. Goal and user outcome
 
-Cosa deve ottenere la persona che usa la schermata, in una frase verificabile.
-Non descrivere la soluzione: descrivi l'esito.
+What the person using the screen must achieve, in one verifiable sentence.
+Do not describe the solution: describe the outcome.
 
-## 2. Perimetro
+## 2. Scope
 
-- **Dentro:** …
-- **Fuori:** …
+- **In:** …
+- **Out:** …
 
-## 3. Schermate e flusso
+## 3. Screens and flow
 
-| # | Schermata | Azione primaria | Note |
+| # | Screen | Primary action | Notes |
 |---|---|---|---|
 | 1 | | | |
 
-## 4. Stati obbligatori
+## 4. Mandatory states
 
-Per ogni schermata o componente:
+For each screen or component:
 
 - **Default:**
-- **Caricamento:** skeleton / spinner, cosa resta visibile
-- **Vuoto:** testo, azione, distinzione da errore
-- **Errore:** messaggio, retry, dati conservati
-- **Offline / sync:** badge, coda, conflitto
-- **Disabilitato:** motivo visibile
+- **Loading:** skeleton / spinner, what stays visible
+- **Empty:** text, action, distinction from error
+- **Error:** message, retry, data preserved
+- **Offline / sync:** badge, queue, conflict
+- **Disabled:** visible reason
 
-## 5. Componenti e token
+## 5. Components and tokens
 
-| Componente | Variante | Token usati | Note |
+| Component | Variant | Tokens used | Notes |
 |---|---|---|---|
 | Button | primary / secondary | `--green`, `--line`, `--ink` | |
-| Badge | stato | varianti esistenti | testo + colore |
-| Panel | | `--line`, `--shadow`, raggio 12px | |
+| Badge | state | existing variants | text + colour |
+| Panel | | `--line`, `--shadow`, 12px radius | |
 
-**Nessun token nuovo.** Se serve un'eccezione, elencarla qui con motivo e chiedere approvazione.
+**No new tokens.** If an exception is needed, list it here with the reason and ask for approval.
 
 ## 6. Responsive
 
 - **390px:** …
 - **768px:** …
 - **Desktop (>1150px):** …
-- **Non deve mai sparire:** stato, azione primaria, identificativo, motivo di blocco.
+- **Must never disappear:** state, primary action, identifier, blocking reason.
 
-## 7. Accessibilità
+## 7. Accessibility
 
-- Contrasto: …
-- Touch target: min 44×44 su coarse
-- Focus: ring `#d89a44`, ordine di tabulazione
-- Testi alternativi foto: …
-- Annunci: errore `role="alert"`, loading `aria-busy`
-- Verifiche manuali: tastiera, zoom 200%, 360px
+- Contrast: …
+- Touch target: min 44×44 on coarse
+- Focus: ring `#d89a44`, tab order
+- Photo alternatives: …
+- Announcements: error `role="alert"`, loading `aria-busy`
+- Manual checks: keyboard, 200% zoom, 360px
 
-## 8. Permessi e validazioni
+## 8. Permissions and validations
 
-| Azione | Ruolo | Vincolo | Errore atteso |
+| Action | Role | Constraint | Expected error |
 |---|---|---|---|
 | | | | |
 
-Regole server-side obbligatorie (non solo UI): …
+Mandatory server-side rules (not UI only): …
 
-## 9. Dati e API attese
+## 9. Data and expected APIs
 
-- Entità e campi:
-- Endpoint e metodi:
-- Errori: 403 / 409 / 422
-- Idempotenza e coda offline:
+- Entities and fields:
+- Endpoints and methods:
+- Errors: 403 / 409 / 422
+- Idempotency and offline queue:
 
-## 10. Criteri di accettazione
+## 10. Acceptance criteria
 
 1. …
 2. …
 
-Devono essere verificabili senza interpretazione.
+They must be verifiable without interpretation.
 
-## 11. Domande aperte e decisioni
+## 11. Open questions and decisions
 
 - [ ] …
 
-## 12. Cosa non è incluso
+## 12. What is not included
 
 …
