@@ -458,15 +458,18 @@ export async function archiveAsset(db, id, input, user, key) {
     await closePosition(tx, position, now);
     const after = await tx.get(`UPDATE assets SET archived_at = ?, updated_at = ?, revision = revision + 1
       WHERE id = ? RETURNING ${assetColumns()}`, now, now, before.id);
-    const replacement = await tx.get(`SELECT successor_id FROM asset_replacements
+    const replacement = await tx.get(`SELECT successor_id, proposed_tag FROM asset_replacements
       WHERE site_id = ? AND predecessor_id = ? AND proposed_at IS NOT NULL`, before.site_id, before.id);
     if (replacement) {
       const successor = await tx.get(`SELECT ${assetColumns()} FROM assets WHERE site_id = ? AND id = ?`,
         before.site_id, replacement.successor_id);
       if (successor && !successor.archived_at) {
-        if (successor.tag !== before.tag) {
+        // Apply the tag captured in the proposal, not the predecessor's current tag: a later edit must
+        // not silently transfer a value nobody approved.
+        const proposedTag = replacement.proposed_tag;
+        if (proposedTag != null && successor.tag !== proposedTag) {
           const transferred = await writeWithTag(tx, () => tx.get(`UPDATE assets SET tag = ?, updated_at = ?, revision = revision + 1
-            WHERE id = ? RETURNING ${assetColumns()}`, before.tag, now, successor.id));
+            WHERE id = ? RETURNING ${assetColumns()}`, proposedTag, now, successor.id));
           await appendAuditEvent(tx, { entityType: 'asset', action: 'update', before: successor, after: transferred,
             actor: user.id, at: now });
         }

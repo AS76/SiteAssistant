@@ -130,6 +130,24 @@ async function checkReplacement(t, { db, close }) {
     assert.deepEqual(await positions(outgoing.id), history);
   });
 
+  await t.test('applies the proposed tag recorded at proposal time, not a later edit, and consumes the stale proposal', async () => {
+    const outgoing = await installed('SYN-STALE-A');
+    const incoming = await asset('SYN-STALE-IN');
+    assert.equal((await replace(outgoing.id, { successorId: incoming.id, effectiveAt, reason })).status, 200);
+    assert.equal((await propose(outgoing.id)).status, 200);
+    // Edit the predecessor tag after the proposal was recorded.
+    const edited = await api(`/${outgoing.id}`, { method: 'PATCH', key: randomUUID(),
+      body: { revision: (await detail(outgoing.id)).revision, tag: 'SYN-STALE-B' } });
+    assert.equal(edited.status, 200);
+    assert.equal(edited.body.tag, 'SYN-STALE-B');
+
+    assert.equal((await archive(outgoing.id)).status, 200);
+    const successor = await detail(incoming.id);
+    // The tag captured in the proposal was SYN-STALE-A; the later SYN-STALE-B edit must not transfer.
+    assert.equal(successor.tag, 'SYN-STALE-A');
+    assert.equal(successor.predecessor.tagTransferProposal, null);
+  });
+
   await t.test('does not transfer a tag or add successor events without a proposal', async () => {
     const outgoing = await installed('SYN-NO-PROPOSAL-OUT');
     const incoming = await asset('SYN-NO-PROPOSAL-IN');
