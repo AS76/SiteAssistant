@@ -121,9 +121,13 @@ while :; do
     failed)   echo "RESULT=failed Codex review reported a service failure (for example quota)."; exit 1 ;;
   esac
   elapsed=$(( $(date +%s) - START ))
+  # The Codex bot ignores review requests posted by the GitHub Actions identity
+  # ("create an environment for this repo"), so this gate must never ask for a
+  # review itself: it only reads verdicts requested by a user identity. It warns
+  # once when no receipt exists yet, then keeps waiting until the deadline.
   if [ "$v" = "missing" ] && [ "$POSTED" = "0" ] && [ "$elapsed" -ge "$REQUEST_AFTER" ]; then
-    echo "no receipt for $HEAD after ${elapsed}s; posting '@codex review' once."
-    gh api -X POST "repos/$REPO/issues/$PR/comments" -f body='@codex review' >/dev/null 2>&1 && POSTED=1 || echo "post failed; will retry on next tick."
+    echo "no receipt for $HEAD after ${elapsed}s: the review must be requested by a user identity ('@codex review' from a human or agent account), not by this workflow. Waiting until the deadline."
+    POSTED=1
   fi
   if [ "$elapsed" -ge "$TIMEOUT" ]; then
     echo "RESULT=timeout no clean receipt for $HEAD within ${TIMEOUT}s."
