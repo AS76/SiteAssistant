@@ -34,10 +34,25 @@ receipt_for_head() {
   python3 - "$head" "$tmp" <<'PY'
 import sys, json
 head, path = sys.argv[1], sys.argv[2]
-try:
-    data = json.load(open(path))
-except Exception:
-    print("missing||"); raise SystemExit
+raw = open(path).read()
+# `gh api --paginate` concatenates one JSON array per page; decode each in turn.
+data = []
+dec = json.JSONDecoder()
+idx = 0
+while idx < len(raw):
+    while idx < len(raw) and raw[idx] in ' \n\r\t':
+        idx += 1
+    if idx >= len(raw):
+        break
+    try:
+        val, end = dec.raw_decode(raw, idx)
+    except Exception:
+        break
+    if isinstance(val, list):
+        data.extend(val)
+    elif isinstance(val, dict):
+        data.append(val)
+    idx = end
 best = None
 for c in data:
     if c.get('user', {}).get('login') != 'chatgpt-codex-connector[bot]':
@@ -69,7 +84,8 @@ PY
 }
 
 fetch_comments() {
-  gh api "repos/$REPO/issues/$PR/comments?per_page=100" 2>/dev/null || echo '[]'
+  # --paginate walks every page; without it a clean receipt past page 1 is invisible.
+  gh api --paginate "repos/$REPO/issues/$PR/comments?per_page=100" 2>/dev/null || echo '[]'
 }
 
 evaluate() { # echoes "clean" | "findings" | "failed" | "pending" | "missing"
