@@ -69,11 +69,21 @@ export function executionOutcomeKey(targetKind, targetId, requirement) {
 }
 
 // A satisfied prerequisite: the server says which area the decision covers and
-// from which state, and both facts are shown instead of a bare permission.
+// from which state, and both facts are shown instead of a bare permission. The
+// answer lists every active prerequisite of the target, ordered by creation and
+// possibly declared by other dossiers: the aggregate keeps the first entry for
+// the check itself, and `byLink` keeps the entry of each link, because the
+// coverage and the state describe that link's own dossier and not its neighbour.
 export function executionOutcomeFromAccess(payload) {
   if (payload?.dependent === false) return { outcome: 'independent' };
-  const prerequisite = Array.isArray(payload?.prerequisites) ? payload.prerequisites[0] || {} : {};
-  return { outcome: 'allowed', coverage: prerequisite.coverage ?? null, state: prerequisite.state ?? null };
+  const prerequisites = Array.isArray(payload?.prerequisites) ? payload.prerequisites : [];
+  const aggregate = prerequisites[0] || {};
+  const byLink = {};
+  for (const entry of prerequisites) {
+    if (!entry?.link_id) continue;
+    byLink[entry.link_id] = { coverage: entry.coverage ?? null, state: entry.state ?? null };
+  }
+  return { outcome: 'allowed', coverage: aggregate.coverage ?? null, state: aggregate.state ?? null, byLink };
 }
 
 // A refusal is displayed, never reinterpreted. The execution guard names the two
@@ -103,11 +113,15 @@ function outcomeCell(link, outcomes, t) {
     return `<span class="badge" data-execution-outcome="loading">${esc(t('executionLinkOutcomeLoading'))}</span>`;
   }
   if (outcome.outcome === 'allowed') {
-    const coverageKey = outcome.coverage === 'perimeter' ? 'executionLinkCoveredPerimeter'
-      : outcome.coverage === 'declared_use' ? 'executionLinkCoveredDeclaredUse' : 'executionLinkCoveredOther';
+    // Each row reads the entry of its own link: a link covered by the declared
+    // use of its dossier never borrows the narrow perimeter of a link declared
+    // by another one. Without an entry for this link the aggregate is shown.
+    const detail = outcome.byLink?.[link.id] || outcome;
+    const coverageKey = detail.coverage === 'perimeter' ? 'executionLinkCoveredPerimeter'
+      : detail.coverage === 'declared_use' ? 'executionLinkCoveredDeclaredUse' : 'executionLinkCoveredOther';
     return `<span class="badge" data-execution-outcome="allowed">${esc(t('executionLinkOutcomeAllowed'))}</span>
-      <p class="note" data-execution-coverage="${esc(outcome.coverage || '')}">${esc(t(coverageKey))}</p>
-      ${outcome.state ? `<p class="note">${esc(t(stateKeys[outcome.state] || 'coreUnknown'))}</p>` : ''}`;
+      <p class="note" data-execution-coverage="${esc(detail.coverage || '')}">${esc(t(coverageKey))}</p>
+      ${detail.state ? `<p class="note">${esc(t(stateKeys[detail.state] || 'coreUnknown'))}</p>` : ''}`;
   }
   if (outcome.outcome === 'independent') {
     return `<span class="badge" data-execution-outcome="independent">${esc(t('executionLinkIndependent'))}</span>`;
@@ -136,11 +150,15 @@ function creationForm({ targets, targetStates, currentRevision, t }) {
   if (EXECUTION_TARGET_KINDS.every(kind => targetStates[kind] === undefined)) {
     return `<p class="note" data-execution-links-targets-loading>${esc(t('executionLinksTargetsLoading'))}</p>`;
   }
-  const availableKinds = EXECUTION_TARGET_KINDS.filter(kind => (targets[kind] || []).length && targetStates[kind] === 'ready');
-  const notes = EXECUTION_TARGET_KINDS.filter(kind => targetStates[kind] === 'denied' || targetStates[kind] === 'unavailable')
+  const availableKinds = EXECUTION_TARGET_KINDS.filter(kind => (targets[kind] || []).length
+    && ['ready', 'partial'].includes(targetStates[kind]));
+  // A module the caller cannot read, a read that failed and a list the loader
+  // could only read in part are three different answers: each is stated, and the
+  // last one never passes for a complete list of targets.
+  const notes = EXECUTION_TARGET_KINDS.filter(kind => ['denied', 'unavailable', 'partial'].includes(targetStates[kind]))
     .map(kind => `<p class="note" data-execution-target-kind-${esc(targetStates[kind])}="${esc(kind)}">
-      ${esc(t(targetKindKeys[kind]))}: ${esc(t(targetStates[kind] === 'denied'
-        ? 'executionLinksModuleDenied' : 'executionLinksTargetsUnavailable'))}</p>`).join('');
+      ${esc(t(targetKindKeys[kind]))}: ${esc(t(targetStates[kind] === 'denied' ? 'executionLinksModuleDenied'
+        : targetStates[kind] === 'partial' ? 'executionLinksTargetsPartial' : 'executionLinksTargetsUnavailable'))}</p>`).join('');
   const refs = Array.isArray(currentRevision.refs) ? currentRevision.refs : [];
   if (!availableKinds.length) {
     return `${notes}<p class="note" data-execution-links-no-target>${esc(t('executionLinksNoTarget'))}</p>`;

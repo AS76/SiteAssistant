@@ -200,8 +200,9 @@ test('C-13 UX01 (it): while the targets are being read the form declares nothing
 // mapped to the two coverage sentences the execution guard already reports.
 test('C-13 R01: refusals and unreadable targets are mapped to the server answer', () => {
   assert.deepEqual(executionOutcomeFromAccess({ dependent: true, allowed: true,
-    prerequisites: [{ coverage: 'declared_use', state: 'released_for_defined_use', released: true }] }),
-  { outcome: 'allowed', coverage: 'declared_use', state: 'released_for_defined_use' });
+    prerequisites: [{ link_id: 'link-1', coverage: 'declared_use', state: 'released_for_defined_use', released: true }] }),
+  { outcome: 'allowed', coverage: 'declared_use', state: 'released_for_defined_use',
+    byLink: { 'link-1': { coverage: 'declared_use', state: 'released_for_defined_use' } } });
   assert.deepEqual(executionOutcomeFromAccess({ dependent: false, allowed: true, prerequisites: [] }),
     { outcome: 'independent' });
   assert.deepEqual(executionOutcomeFromError({ code: 'release_prerequisite_not_met',
@@ -239,14 +240,25 @@ test('C-13 UX01 (en): the link panel is part of the dossier detail', () => {
 
 /* ---------- mount: list, create, revoke, denied module ---------- */
 
-function handoverRoot() {
+// The mount fills the target selects from the script, not from the markup: a
+// stub that answers querySelector for the named selects lets a test read what the
+// form actually offers. Without selectValues the panel is markup only.
+function handoverRoot(selectValues = null) {
   let current = null;
+  const selects = {};
+  for (const name of ['refKind', 'refId', 'targetKind', 'targetId', 'requirement']) {
+    if (selectValues && Object.hasOwn(selectValues, name)) {
+      selects[`select[name="${name}"]`] = { name, value: selectValues[name], innerHTML: '', onchange: null };
+    }
+  }
   const root = {
     isConnected: true,
+    selects,
     get firstElementChild() { return current; },
     get innerHTML() { return current?.innerHTML || ''; },
     set innerHTML(value) {
-      const element = { innerHTML: value, onclick: null, onsubmit: null, querySelector: () => null };
+      const element = { innerHTML: value, onclick: null, onsubmit: null,
+        querySelector: selector => selects[selector] || null };
       Object.defineProperty(element, 'isConnected', { get: () => root.isConnected && current === element });
       current = element;
     },
@@ -259,7 +271,7 @@ const flush = () => new Promise(resolve => setImmediate(resolve));
 const apiError = (code, message = 'Synthetic refusal.') => Object.assign(new Error(message), { code });
 
 function executionApi(overrides = {}) {
-  const calls = { links: [], access: [], created: [], revoked: [], tasks: 0 };
+  const calls = { links: [], access: [], created: [], revoked: [], tasks: 0, deviations: [], states: [], releases: [] };
   let links = [link()];
   const api = {
     listHandoverDossiers: async () => [dossier],
@@ -268,19 +280,24 @@ function executionApi(overrides = {}) {
     getHandoverAttestations: async () => null,
     listHandoverReleases: async () => ({ decisions: [] }),
     getHandoverReleaseState: async () => null,
+    reauthenticate: async () => ({}),
+    recordHandoverReleaseState: async (site, dossierId, input) => {
+      calls.states.push([site, dossierId, input]);
+      return null;
+    },
     listPlaces: async () => [], listAssets: async () => [], listAttachments: async () => [],
     listWbs: async () => [{ id: 'wbs-1', wbs_code: '1.2', description: 'Synthetic package' }],
     listTasks: async () => { calls.tasks += 1; return [{ id: 'task-1', title: 'Synthetic task', status: 'todo' }]; },
-    listDeviations: async () => [{ id: 'deviation-1', deviationNo: 'D-1', title: 'Synthetic deviation' }],
+    listDeviations: async filters => {
+      calls.deviations.push(filters);
+      return [{ id: 'deviation-1', deviationNo: 'D-1', title: 'Synthetic deviation' }];
+    },
     listHandoverExecutionLinks: async (site, dossierId) => {
       calls.links.push([site, dossierId]);
       return { dossier_id: dossierId, links };
     },
-    handoverExecutionAccess: async (site, options) => {
-      calls.access.push([site, options.targetKind, options.targetId, options.requirement]);
-      return { dependent: true, allowed: true, prerequisites: [{ coverage: 'perimeter',
-        state: 'released_with_restrictions', released: true }] };
-    },
+    handoverExecutionAccess: async () => ({ dependent: true, allowed: true, prerequisites: [{ link_id: 'link-1',
+      coverage: 'perimeter', state: 'released_with_restrictions', released: true }] }),
     createHandoverExecutionLink: async (site, dossierId, input) => {
       calls.created.push([site, dossierId, input]);
       links = [link({ id: 'link-3' }), ...links];
@@ -293,6 +310,13 @@ function executionApi(overrides = {}) {
       return links.find(row => row.id === linkId);
     },
     ...overrides,
+  };
+  // Every read of the access check is counted, whether the test overrides the
+  // answer or not: the number of checks is part of what the panel must do.
+  const accessCheck = api.handoverExecutionAccess;
+  api.handoverExecutionAccess = async (siteId, options) => {
+    calls.access.push([siteId, options.targetKind, options.targetId, options.requirement]);
+    return await accessCheck(siteId, options);
   };
   return { api, calls, links: () => links };
 }
@@ -425,6 +449,209 @@ test('C-13 R01 (it): a target outside the perimeter is shown as refused', async 
   assert.ok(root.innerHTML.includes(messages.it.executionLinkOutsidePerimeter));
   // A reader sees the outcome and cannot revoke anything.
   assert.doesNotMatch(root.innerHTML, /data-handover-form="revoke-execution-link"/);
+});
+
+/* ---------- per-link outcome, release mutations, paginated targets ---------- */
+
+const rowOf = (html, id) => {
+  const start = html.indexOf(`<tr data-execution-link-id="${id}"`);
+  return start < 0 ? '' : html.slice(start, html.indexOf('</tr>', start));
+};
+
+function releasedState(overrides = {}) {
+  return {
+    state: 'released_with_restrictions', basis: null, expiresAt: null, expired: false,
+    decision: { id: 'decision-1', revision_number: 1, outcome: 'released_with_restrictions',
+      validity: { indefinite: true }, validity_timezone: 'Europe/Rome',
+      decided_at: '2030-02-01T09:00:00.000Z', decided_by_id: 'user-owner' },
+    events: [],
+    ...overrides,
+  };
+}
+
+function deviationPage(from, count) {
+  return Array.from({ length: count }, (_, index) => {
+    const number = from + index + 1;
+    return { id: `deviation-${number}`, deviationNo: `D-${number}`, title: `Synthetic deviation ${number}` };
+  });
+}
+
+// C-13 UX02: the access check answers for the whole target, but the coverage and
+// the state describe the dossier of one link. A link declared by another dossier
+// is returned first here, exactly as the server orders by creation: its narrow
+// perimeter must not be shown on the row of the link covered by declared use.
+for (const language of ['it', 'en']) {
+  test(`C-13 UX02 (${language}): each row shows the coverage of its own link`, () => {
+    const payload = { dependent: true, allowed: true, prerequisites: [
+      { link_id: 'link-2', dossier_id: 'dossier-2', coverage: 'perimeter', state: 'released_with_restrictions', released: true },
+      { link_id: 'link-1', dossier_id: 'dossier-1', coverage: 'declared_use', state: 'released_for_defined_use', released: true },
+    ] };
+    // The aggregate is kept for the check itself...
+    assert.deepEqual(executionOutcomeFromAccess(payload), {
+      outcome: 'allowed', coverage: 'perimeter', state: 'released_with_restrictions',
+      byLink: {
+        'link-2': { coverage: 'perimeter', state: 'released_with_restrictions' },
+        'link-1': { coverage: 'declared_use', state: 'released_for_defined_use' },
+      },
+    });
+    const other = link({ id: 'link-2', dossier_id: 'dossier-2',
+      scope: { kind: 'place', ref_id: 'place-9', label: 'Synthetic yard', status: 'active' } });
+    const html = renderHandoverExecutionLinks({
+      links: [link(), other],
+      outcomes: { [executionOutcomeKey('task', 'task-1', 'start')]: executionOutcomeFromAccess(payload) },
+      currentRevision: revision, t: t(language),
+    });
+    // ...and every row reads the entry that names its own link.
+    assert.match(rowOf(html, 'link-1'), /data-execution-coverage="declared_use"/);
+    assert.ok(rowOf(html, 'link-1').includes(messages[language].executionLinkCoveredDeclaredUse));
+    assert.ok(rowOf(html, 'link-1').includes(messages[language].releaseOutcomeDefinedUse));
+    assert.match(rowOf(html, 'link-2'), /data-execution-coverage="perimeter"/);
+    assert.ok(rowOf(html, 'link-2').includes(messages[language].executionLinkCoveredPerimeter));
+    assert.ok(rowOf(html, 'link-2').includes(messages[language].releaseOutcomeRestricted));
+    assert.ok(!rowOf(html, 'link-1').includes(messages[language].executionLinkCoveredPerimeter));
+  });
+}
+
+test('C-13 UX02 (it): a link of another dossier does not lend its coverage to the row', async () => {
+  const other = link({ id: 'link-2', dossier_id: 'dossier-2',
+    scope: { kind: 'place', ref_id: 'place-9', label: 'Synthetic yard', status: 'active' } });
+  const { api, calls } = executionApi({
+    listHandoverExecutionLinks: async (site, dossierId) => ({ dossier_id: dossierId, links: [link(), other] }),
+    handoverExecutionAccess: async () => ({ dependent: true, allowed: true, prerequisites: [
+      { link_id: 'link-2', dossier_id: 'dossier-2', coverage: 'perimeter', state: 'released_with_restrictions', released: true },
+      { link_id: 'link-1', dossier_id: 'dossier-1', coverage: 'declared_use', state: 'released_for_defined_use', released: true },
+    ] }),
+  });
+  const root = handoverRoot();
+  mountHandoverDossiers(root, { api, site: 'site-1', role: 'owner', t: t('it') });
+  await openDossier(root);
+  // One check per target and requirement: the rows share the answer, not the detail.
+  assert.equal(calls.access.length, 1);
+  assert.match(rowOf(root.innerHTML, 'link-1'), /data-execution-coverage="declared_use"/);
+  assert.match(rowOf(root.innerHTML, 'link-2'), /data-execution-coverage="perimeter"/);
+  assert.ok(root.innerHTML.includes(messages.it.executionLinkCoveredDeclaredUse));
+});
+
+// C-13 UX02: a suspension and a revocation change what the access check answers,
+// so the outcomes are asked again before the panel is painted: the previous
+// "prerequisite met" cannot survive a release the server already refuses.
+for (const operation of ['release-suspend', 'release-revoke']) {
+  test(`C-13 UX02 (it): ${operation} refreshes the execution outcomes before painting`, async () => {
+    let refused = false;
+    const nextState = operation === 'release-suspend' ? 'suspended' : 'revoked';
+    const { api, calls } = executionApi({
+      getHandoverReleaseState: async () => releasedState({ state: refused ? nextState : 'released_with_restrictions' }),
+      recordHandoverReleaseState: async (site, dossierId, input) => {
+        calls.states.push([site, dossierId, input]);
+        refused = true;
+        return releasedState({ state: nextState });
+      },
+      handoverExecutionAccess: async () => {
+        if (refused) {
+          throw apiError('release_prerequisite_not_met',
+            'Access requires a valid release of the linked handover dossier (state: suspended, basis: suspended).');
+        }
+        return { dependent: true, allowed: true, prerequisites: [
+          { link_id: 'link-1', dossier_id: 'dossier-1', coverage: 'perimeter', state: 'released_with_restrictions', released: true },
+        ] };
+      },
+    });
+    const root = handoverRoot();
+    mountHandoverDossiers(root, { api, site: 'site-1', role: 'owner', t: t('it') });
+    await openDossier(root);
+    assert.match(root.innerHTML, /data-execution-outcome="allowed"/);
+    assert.equal(calls.access.length, 1);
+    const form = formStub(operation, {
+      reason: { value: 'Synthetic safety hold.' }, password: { value: 'synthetic-password' }, suspendedUntil: { value: '' },
+    });
+    await root.firstElementChild.onsubmit({ preventDefault() {}, target: { closest: () => form } });
+    await flush();
+    assert.equal(calls.states.length, 1);
+    // The outcome was read again, and the panel no longer claims the prerequisite.
+    assert.equal(calls.access.length, 2);
+    assert.match(root.innerHTML, /data-execution-outcome="refused"/);
+    assert.ok(root.innerHTML.includes(messages.it.executionLinkOutcomeRefused));
+    assert.doesNotMatch(root.innerHTML, /data-execution-outcome="allowed"/);
+    // The effective state is the one the server just recorded.
+    assert.match(root.innerHTML, new RegExp(`data-release-state="${nextState}"`));
+  });
+}
+
+// C-13 UX02: a release decision is what a refused prerequisite is waiting for:
+// the outcomes already read are asked again before the panel is painted, so the
+// refusal does not outlive the decision that lifts it.
+test('C-13 UX02 (it): release-decision refreshes the execution outcomes before painting', async () => {
+  let released = false;
+  const { api, calls } = executionApi({
+    getHandoverReleaseState: async () => (released ? releasedState() : releasedState({ decision: null, state: 'not_released' })),
+    handoverExecutionAccess: async () => {
+      if (!released) {
+        throw apiError('release_prerequisite_not_met',
+          'Access requires a valid release (state: not_released, basis: no_decision).');
+      }
+      return { dependent: true, allowed: true, prerequisites: [
+        { link_id: 'link-1', dossier_id: 'dossier-1', coverage: 'perimeter', state: 'released_with_restrictions', released: true },
+      ] };
+    },
+  });
+  api.createHandoverRelease = async (site, dossierId, input) => { calls.releases.push([site, dossierId, input]); released = true; };
+  const root = handoverRoot();
+  mountHandoverDossiers(root, { api, site: 'site-1', role: 'owner', t: t('it') });
+  await openDossier(root);
+  assert.match(root.innerHTML, /data-execution-outcome="refused"/);
+  assert.equal(calls.access.length, 1);
+  const form = formStub('release-decision', {
+    outcome: { value: 'released_with_restrictions' }, validityKind: { value: 'indefinite' }, validityUntil: { value: '' },
+    conditions: { value: '' }, measures: { value: '' }, scope: [{ value: 'place:place-1', checked: true }],
+    userRole: [{ value: 'owner', checked: true }], userIds: { value: '' }, residualActions: { value: '' },
+  });
+  await root.firstElementChild.onsubmit({ preventDefault() {}, target: { closest: () => form } });
+  await flush();
+  assert.equal(calls.releases.length, 1);
+  assert.equal(calls.access.length, 2);
+  assert.match(root.innerHTML, /data-execution-outcome="allowed"/);
+  assert.ok(root.innerHTML.includes(messages.it.executionLinkOutcomeAllowed));
+  assert.doesNotMatch(root.innerHTML, /data-execution-outcome="refused"/);
+});
+
+// C-13 UX02: the server applies LIMIT and OFFSET to the deviations, so the loader
+// follows the pages instead of offering the first answer as the whole site.
+test('C-13 UX02 (it): the deviation selector follows the pages of the server', async () => {
+  const { api, calls } = executionApi({
+    listDeviations: async filters => {
+      calls.deviations.push(filters);
+      return filters.offset === 0 ? deviationPage(0, 200) : deviationPage(200, 1);
+    },
+  });
+  const root = handoverRoot({ targetKind: 'deviation', targetId: '' });
+  mountHandoverDossiers(root, { api, site: 'site-1', role: 'owner', t: t('it') });
+  await openDossier(root);
+  assert.deepEqual(calls.deviations.map(filters => [filters.site_id, filters.limit, filters.offset]),
+    [['site-1', 200, 0], ['site-1', 200, 200]]);
+  // The deviation after the first page is reachable from the form.
+  const options = root.selects['select[name="targetId"]'].innerHTML;
+  assert.match(options, /D-201 · Synthetic deviation 201/);
+  assert.match(options, /D-1 · Synthetic deviation 1<\/option>/);
+  assert.doesNotMatch(root.innerHTML, /data-execution-target-kind-partial/);
+});
+
+test('C-13 UX02 (it): a list that reaches the page cap is stated as partial', async () => {
+  const { api, calls } = executionApi({
+    listDeviations: async filters => {
+      calls.deviations.push(filters);
+      return deviationPage(filters.offset, 200);
+    },
+  });
+  const root = handoverRoot({ targetKind: 'deviation', targetId: '' });
+  mountHandoverDossiers(root, { api, site: 'site-1', role: 'owner', t: t('it') });
+  await openDossier(root);
+  assert.equal(calls.deviations.length, 20);
+  // A partial answer is never displayed as the complete list of the site.
+  assert.match(root.innerHTML, /data-execution-target-kind-partial="deviation"/);
+  assert.ok(root.innerHTML.includes(messages.it.executionLinksTargetsPartial));
+  // The module is readable: only the pages read so far are offered.
+  assert.match(root.innerHTML, /data-handover-form="execution-link"/);
+  assert.match(root.selects['select[name="targetId"]'].innerHTML, /D-4000 · Synthetic deviation 4000/);
 });
 
 /* ---------- API client contract ---------- */

@@ -546,24 +546,44 @@ export function mountHandoverDossiers(root, { api, site, role, language = 'it', 
     update();
   }
 
+  // A site can hold more deviations than one page, and the server always applies
+  // LIMIT and OFFSET: the loader follows the pages instead of treating the first
+  // answer as the whole list. The page cap is stated in the form, never silent.
+  const DEVIATION_PAGE_SIZE = 200;
+  const DEVIATION_MAX_PAGES = 20;
+  async function listAllDeviations() {
+    const rows = [];
+    for (let page = 0; page < DEVIATION_MAX_PAGES; page++) {
+      const batch = await api.listDeviations({ site_id: site, limit: DEVIATION_PAGE_SIZE, offset: rows.length });
+      const entries = Array.isArray(batch) ? batch : [];
+      rows.push(...entries);
+      if (entries.length < DEVIATION_PAGE_SIZE) return { rows, partial: false };
+    }
+    return { rows, partial: true };
+  }
+
   async function loadExecutionTargets() {
     if (!canWrite || !dossier) return;
     const loaders = {
-      wbs: async () => (await api.listWbs(site, true)).map(node => ({
+      wbs: async () => ({ rows: (await api.listWbs(site, true)).map(node => ({
         id: node.id, label: `${node.wbs_code}${node.description ? ` · ${node.description}` : ''}`,
-      })),
-      task: async () => (await api.listTasks({ site_id: site })).map(task => ({
+      })) }),
+      task: async () => ({ rows: (await api.listTasks({ site_id: site })).map(task => ({
         id: task.id, label: `${task.title || task.id}${task.status ? ` · ${task.status}` : ''}`,
-      })),
-      deviation: async () => (await api.listDeviations({ site_id: site })).map(row => ({
-        id: row.id, label: `${row.deviationNo ?? row.deviation_no ?? '—'} · ${row.title ?? '—'}`,
-      })),
+      })) }),
+      deviation: async () => {
+        const { rows, partial } = await listAllDeviations();
+        return { rows: rows.map(row => ({
+          id: row.id, label: `${row.deviationNo ?? row.deviation_no ?? '—'} · ${row.title ?? '—'}`,
+        })), state: partial ? 'partial' : 'ready' };
+      },
     };
     const targets = {}, states = {};
     for (const kind of Object.keys(loaders)) {
       try {
-        targets[kind] = await loaders[kind]();
-        states[kind] = 'ready';
+        const loaded = await loaders[kind]();
+        targets[kind] = loaded.rows;
+        states[kind] = loaded.state || 'ready';
       } catch (error) {
         // The module permission belongs to the server: a refusal is shown as a
         // refusal and no target of that kind is offered.
@@ -612,6 +632,15 @@ export function mountHandoverDossiers(root, { api, site, role, language = 'it', 
       // why: the interface never falls back to a stored copy of the links.
       executionError = errorMessage(error);
     }
+  }
+
+  // A new decision, a suspension and a revocation all change the answer of the
+  // access check: the outcomes are asked again before the panel is painted, so a
+  // suspended or revoked release never keeps showing "prerequisite met" while
+  // the server already refuses the transition.
+  async function reloadExecutionOutcomes() {
+    if (!executionLinks.length && !executionError) return;
+    await loadExecutionLinks();
   }
 
   async function loadExecutionCurrentRevision() {
@@ -750,6 +779,8 @@ export function mountHandoverDossiers(root, { api, site, role, language = 'it', 
         await api.createHandoverRelease(site, dossier.id, releaseInput(form, revision));
         releases = await loadReleases();
         releaseState = await loadReleaseState();
+        // A new decision is the state a refused prerequisite is waiting for.
+        await reloadExecutionOutcomes();
         renderDetail();
       } else if (operation === 'release-suspend') {
         const until = formText(form, 'suspendedUntil');
@@ -757,12 +788,14 @@ export function mountHandoverDossiers(root, { api, site, role, language = 'it', 
           kind: 'suspension', decisionId: releaseState?.decision?.id, reason: formText(form, 'reason'),
           suspendedUntil: until && Number.isFinite(Date.parse(until)) ? new Date(until).toISOString() : null,
         });
+        await reloadExecutionOutcomes();
         renderDetail();
       } else if (operation === 'release-revoke') {
         await api.reauthenticate({ password: form.elements.password?.value || '' });
         releaseState = await api.recordHandoverReleaseState(site, dossier.id, {
           kind: 'revocation', decisionId: releaseState?.decision?.id, reason: formText(form, 'reason'),
         });
+        await reloadExecutionOutcomes();
         renderDetail();
       } else if (operation === 'execution-link') {
         // The link names the current published revision, as the API requires: the
