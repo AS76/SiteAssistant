@@ -246,6 +246,22 @@ const UNSUPPORTED_SUBJECT = new RegExp('\\b(' + [
   'spedizion\\w*', 'shipment\\w*', 'asset\\w*',
 ].join('|') + ')\\b', 'i');
 
+// Words a message can be made of when it closes the exchange instead of continuing it. The set
+// is deliberately small and every word of the message must belong to it: an unknown word keeps
+// the continuation path, which is the strict side, because a polite message that is not
+// recognised costs a needless tool round while a wrongly recognised one would let an unchecked
+// claim through.
+const SOCIAL_WORDS = new Set([
+  'thanks', 'thank', 'you', 'thx', 'ty', 'cheers', 'ok', 'okay', 'great', 'perfect', 'cool',
+  'nice', 'awesome', 'amazing', 'excellent', 'sure', 'fine', 'alright', 'got', 'it', 'so', 'very',
+  'much', 'a', 'lot', 'good', 'morning', 'afternoon', 'evening', 'night', 'bye', 'goodbye',
+  'hello', 'hi', 'hey', 'please',
+  'grazie', 'mille', 'infinite', 'molto', 'molte', 'gentile', 'gentilissimo', 'gentilissima',
+  'perfetto', 'ottimo', 'bene', 'va', 'accordo', 'certo', 'esatto', 'ricevuto', 'capito', 'ciao',
+  'saluti', 'arrivederci', 'buongiorno', 'buonasera', 'buonanotte', 'presto', 'ancora',
+  'risentiamo', 'colgo', 'occasione', 'cordiali',
+]);
+
 export function requestedFamilies(text) {
   if (typeof text !== 'string') return [];
   const subject = text.replace(STATUS_PHRASE, ' ');
@@ -557,13 +573,22 @@ function matchesRequirement(entry, { family, status, period }) {
   return period ? entry.args?.period === period : entry.args?.period === undefined;
 }
 
+// A message made only of social words closes the exchange ("Thanks!", "Grazie mille!").
+function socialOnly(text) {
+  if (typeof text !== 'string') return false;
+  const words = text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  return words.length > 0 && words.every(word => SOCIAL_WORDS.has(word));
+}
+
 // A follow-up that names only a status or a period ("And the closed ones?") carries no data
 // marker of its own. The conversation already named the family, so the answer is as factual as
 // the question it follows: without this the guard would treat it as ordinary conversation and
-// let an ungrounded reply through. A how-to follow-up stays a direct answer.
+// let an ungrounded reply through. A how-to follow-up stays a direct answer, and so does a
+// social message: "Thanks!" after a count inherits no subject, so it forces no tool round and
+// its direct answer is kept as written.
 function conversationIntent(question, prior) {
   if (dataIntent(question)) return true;
-  if (typeof question !== 'string' || NAVIGATION.test(question)) return false;
+  if (typeof question !== 'string' || NAVIGATION.test(question) || socialOnly(question)) return false;
   return requestedFamilies(question).length === 0 && resolveClauses(question, prior).families.length > 0;
 }
 

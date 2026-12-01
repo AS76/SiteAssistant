@@ -1861,3 +1861,61 @@ test('assistant: a window the tools cannot read leaves the verification incomple
   assert.equal(diary.reply, 'Ieri è stato registrato il getto.');
 });
 
+test('assistant: a greeting after a data answer inherits no intent (IT/EN)', async t => {
+  const { db, auth, site, close } = await fixture();
+  t.after(close);
+  const conversation = (ask, greeting) => [
+    { role: 'user', content: ask },
+    { role: 'assistant', content: 'One open deviation.' },
+    { role: 'user', content: greeting },
+  ];
+  // "Thanks!" names no subject, no status and no window: it forces no tool round and its direct
+  // answer is kept, where the inherited intent used to replace it with the cautious sentence.
+  for (const [language, ask_, greeting, answer] of [
+    ['en', 'How many open deviations are there?', 'Thanks!', 'You are welcome!'],
+    ['it', 'Quante deviazioni aperte ci sono?', 'Grazie!', 'Prego!'],
+    ['it', 'Quante deviazioni aperte ci sono?', 'Grazie mille!', 'Di niente!'],
+    ['en', 'How many open deviations are there?', 'Good morning, thank you!', 'Good morning!'],
+  ]) {
+    const { bodies, fetchImpl } = provider([{ role: 'assistant', content: answer }]);
+    const result = await chat(db, { siteId: site.id, user: auth.users.viewer, language,
+      messages: conversation(ask_, greeting) }, { fetchImpl, apiKey: 'test-key', now: NOW });
+    assert.equal(bodies.length, 1, greeting);
+    assert.equal(bodies[0].tool_choice, 'auto', greeting);
+    assert.equal(result.reply, answer, greeting);
+    assert.deepEqual(result.citations, [], greeting);
+  }
+
+  // A factual continuation is not a greeting: it still inherits the resolved scope and is
+  // still verified by a tool result. "And the closed ones?" carries no data marker at all and
+  // borrows the family from the conversation.
+  assert.equal(dataIntent('And the closed ones?'), false);
+  for (const followUp of ['And how many closed ones?', 'And the closed ones?']) {
+    const factual = provider([
+      { role: 'assistant', content: '',
+        tool_calls: [toolCall('count_records', { family: 'deviations', status: 'closed' })] },
+      { role: 'assistant', content: 'One closed deviation.' },
+    ]);
+    const inherited = await chat(db, { siteId: site.id, user: auth.users.viewer, language: 'en',
+      messages: conversation('How many open deviations are there?', followUp) },
+    { fetchImpl: factual.fetchImpl, apiKey: 'test-key', now: NOW });
+    assert.equal(factual.bodies[0].tool_choice, 'required', followUp);
+    assert.equal(inherited.reply, 'One closed deviation.', followUp);
+  }
+
+  // A pleasantry attached to a real question does not weaken the guard.
+  for (const [language, question, answer] of [
+    ['en', 'Thanks! How many closed deviations are there?', 'One closed deviation.'],
+    ['it', 'Grazie! Quante deviazioni chiuse ci sono?', 'Una deviazione chiusa.'],
+  ]) {
+    const { bodies, fetchImpl } = provider([
+      { role: 'assistant', content: '',
+        tool_calls: [toolCall('count_records', { family: 'deviations', status: 'closed' })] },
+      { role: 'assistant', content: answer },
+    ]);
+    const result = await ask(db, site, auth.users.viewer, question, language,
+      { fetchImpl, apiKey: 'test-key', now: NOW });
+    assert.equal(bodies[0].tool_choice, 'required', question);
+    assert.equal(result.reply, answer, question);
+  }
+});
