@@ -1,65 +1,65 @@
-# Audit — Modern Web Guidance applicata al frontend SiteAssistant
+# Audit — Modern Web Guidance applied to the SiteAssistant frontend
 
-Data: 2026-11-15 · Autore: Cleo · Ambito: `app/` (vanilla JS, unica dipendenza `pg` lato server)
-Fonte delle raccomandazioni: Modern Web Guidance, team Chrome — guide `dialog`, `html`, `accessibility` (consultate via CLI, nessuna skill installata).
+Date: 2026-11-15 · Author: Cleo · Scope: `app/` (vanilla JS, single dependency `pg` on the server side)
+Source of the recommendations: Modern Web Guidance, Chrome team — guides `dialog`, `html`, `accessibility` (consulted via CLI, no skill installed).
 
-## Metodo
+## Method
 
-1. `legacy-scan app` → **0 findings** su 33 guide (nessun pattern legacy rilevato).
-2. Lettura delle guide `dialog` e `accessibility` e confronto con l'implementazione reale (`app/app.mjs`, `app/index.html`, `app/styles.css`).
-3. Classificazione della gravità con Jev (`decision_evaluate`), registrata in `vps-ops/state/jev-verdicts.jsonl`.
+1. `legacy-scan app` → **0 findings** across 33 guides (no legacy pattern detected).
+2. Reading the `dialog` and `accessibility` guides and comparing them with the real implementation (`app/app.mjs`, `app/index.html`, `app/styles.css`).
+3. Severity classification with Jev (`decision_evaluate`), recorded in `vps-ops/state/jev-verdicts.jsonl`.
 
-Base già corretta, da riconoscere: `<dialog id="modal" aria-labelledby="modal-title">` senza `role="dialog"` né `aria-modal`, apertura con `showModal()`, pulsante di chiusura con `aria-label`, ritorno del focus gestito dal browser. Il grosso è a posto.
+A correct base worth acknowledging: `<dialog id="modal" aria-labelledby="modal-title">` without `role="dialog"` or `aria-modal`, opened with `showModal()`, a close button with `aria-label`, and focus return handled by the browser. Most of it is in order.
 
-## Rilievi
+## Findings
 
-### R1 — Scrolling "a catena" dietro la finestra modale (miglioramento, basso costo)
+### R1 — Chained scrolling behind the modal (improvement, low cost)
 
-La guida marca come **obbligatorie** due regole CSS assenti in `styles.css`:
+The guide marks two CSS rules as **mandatory**, and both are missing from `styles.css`:
 
 ```css
 dialog:modal { overscroll-behavior: contain; }
 dialog::backdrop { overflow: hidden; overscroll-behavior: contain; }
 ```
 
-Senza, un gesto di scroll sopra il backdrop o dentro la finestra fa scorrere la pagina sottostante. Si nota soprattutto su mobile e con contenuti lunghi.
+Without them, a scroll gesture over the backdrop or inside the dialog scrolls the page underneath. It shows mostly on mobile and with long content.
 
-**Impatto**: fastidio, nessun blocco. **Costo**: 4 righe di CSS. **Riferimento**: guida `dialog`, sezione "Prevent page scroll under modal".
+**Impact**: annoyance, no blocker. **Cost**: 4 lines of CSS. **Reference**: `dialog` guide, section "Prevent page scroll under modal".
 
-### R2 — Esc scarta i dati digitati senza avviso (alta priorità)
+### R2 — Esc discards typed data without warning (high priority)
 
-`app/app.mjs:2865` intercetta `cancel` solo per incrementare `modalVersion`; non blocca la chiusura e non avvisa. Un utente che compila un form lungo (evento HSE, certificazione) e preme Esc **perde quanto scritto** senza conferma.
+`app/app.mjs:2865` intercepts `cancel` only to increment `modalVersion`; it does not block the close and does not warn. A user filling a long form (HSE event, certification) who presses Esc **loses what was typed** with no confirmation.
 
-La guida indica la soluzione: `closedby="none"` più un percorso di conferma, oppure `requestClose()` con controllo "form sporco".
+The guide indicates the solution: `closedby="none"` plus a confirmation path, or `requestClose()` with a "dirty form" check.
 
-**Impatto**: perdita di lavoro dell'utente; recuperabile riscrivendo, quindi non blocca il flusso, ma è il rilievo più serio dei tre.
-**Nota di metodo**: Jev ha dato `bloccante` 0,69 con confidenza 0,53. Ho classificato **non bloccante, alta priorità**: il danno è reale ma non impedisce il completamento dell'attività. Verdetto divergente registrato (`changed_decision: true`), vince l'evidenza.
+**Impact**: loss of the user's work; recoverable by retyping, so it does not block the flow, but it is the most serious of the three findings.
+**Method note**: Jev returned `blocking` 0.69 with 0.53 confidence. I classified it as **non-blocking, high priority**: the damage is real but does not prevent completing the task. Divergent verdict recorded (`changed_decision: true`), evidence prevails.
 
-### R3 — Focus iniziale non garantito nelle finestre senza campi (media priorità)
+### R3 — Initial focus not guaranteed in dialogs without fields (medium priority)
 
-`showModal()` (`app/app.mjs:2393-2401`) mette il focus sul primo campo, se esiste. Nelle finestre **senza campi** — conferme di eliminazione, stati di caricamento — il focus resta dov'era, e nelle conferme distruttive non va sull'azione sicura (Annulla) come raccomanda la guida.
+`showModal()` (`app/app.mjs:2393-2401`) moves focus to the first field, when one exists. In dialogs **without fields** — delete confirmations, loading states — focus stays where it was, and in destructive confirmations it does not land on the safe action (Cancel) as the guide recommends.
 
-**Impatto**: chi naviga da tastiera o con screen reader non ha un punto di partenza chiaro. **Costo**: poche righe (`autofocus` sul pulsante Annulla, focus sul contenitore per gli stati di caricamento).
+**Impact**: keyboard and screen-reader users have no clear starting point. **Cost**: a few lines (`autofocus` on the Cancel button, focus on the container for loading states).
 
-## Cosa NON è un problema
+## What is not a problem
 
-- `role="dialog"` e `aria-modal`: correttamente assenti (il `<dialog>` modale li fornisce).
-- Apertura con `showModal()`: corretta.
-- Etichette dei campi, `required`, `autocomplete`, `aria-describedby` sugli hint: presenti.
-- `legacy-scan`: zero pattern obsoleti.
+- `role="dialog"` and `aria-modal`: correctly absent (the modal `<dialog>` provides them).
+- Opening with `showModal()`: correct.
+- Field labels, `required`, `autocomplete`, `aria-describedby` on hints: present.
+- `legacy-scan`: zero obsolete patterns.
 
-## Proposta di intervento (non applicata)
+## Proposed intervention (not applied)
 
-| Rilievo | Chi | Costo | Rischio |
+| Finding | Owner | Cost | Risk |
 |---|---|---|---|
-| R1 overscroll | Codex, patch CSS | 4 righe | nullo |
-| R2 Esc + form sporco | Codex, con test dedicato | ~40 righe + 2 test | medio: tocca il ciclo di chiusura di tutte le modali |
-| R3 focus | Codex | ~15 righe | basso |
+| R1 overscroll | Codex, CSS patch | 4 lines | none |
+| R2 Esc + dirty form | Codex, with a dedicated test | ~40 lines + 2 tests | medium: touches the close cycle of every dialog |
+| R3 focus | Codex | ~15 lines | low |
 
-R2 va fatto con un test che apra un form, digiti un valore, prema Esc e verifichi che il contenuto resti. Senza quel test è una modifica che sembra innocua e rompe l'uso quotidiano.
+R2 must ship with a test that opens a form, types a value, presses Esc and verifies the content survives. Without that test it is a change that looks harmless and breaks daily use.
 
-## Fonti consultate
+## Sources consulted
 
 - `npx modern-web-guidance@latest legacy-scan app` → 0 findings
-- Guida `dialog` (regole 1-3, chiusura, focus, overscroll)
-- Guida `accessibility` (controllo nominato via `search`)
+- `dialog` guide (rules 1-3, close, focus, overscroll)
+- `accessibility` guide (named control via `search`)
