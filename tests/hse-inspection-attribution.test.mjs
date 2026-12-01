@@ -101,7 +101,7 @@ test('HSE inspection attribution (PGlite)', async t => {
     assert.equal(links.length, 1);
     assert.equal(links[0].person_id, applied.items[0].target.id);
     assert.equal(links[0].person_label, 'Example Inspector');
-    assert.equal(links[0].batch_id, input.batchId);
+    assert.equal(links[0].person_batch_id, input.batchId);
     const after = await db.get('SELECT performed_by FROM hse_inspections WHERE id = ?', f.inspection.id);
     assert.deepEqual(Buffer.from(after.performed_by), Buffer.from(before.performed_by));
     const priorAudits = new Set(auditBefore.map(row => row.id));
@@ -290,8 +290,49 @@ test('HSE inspection attribution (PGlite)', async t => {
       { reason: 'Synthetic superseded compensation' }, auth.users.owner);
     assert.deepEqual({ status: result.items[0].status, code: result.items[0].code },
       { status: 'conflicting', code: 'HSE_ATTRIBUTION_SUPERSEDED' });
-    const current = await db.get('SELECT person_id, batch_id FROM hse_inspection_links WHERE inspection_id = ?', f.inspection.id);
+    const current = await db.get('SELECT person_id, person_batch_id FROM hse_inspection_links WHERE inspection_id = ?', f.inspection.id);
     assert.equal(current.person_id, replacement.id);
-    assert.equal(current.batch_id, second.batchId);
+    assert.equal(current.person_batch_id, second.batchId);
+  });
+
+  await t.test('Slot provenance survives a later batch on the other slot', async () => {
+    const f = await fixture();
+    const person = await f.person('Example Inspector');
+    const company = await f.company('ACME Example Ltd');
+    await batches.activate(db, f.site.id, auth.users.owner);
+
+    const [personItem] = (await batches.preview(db, f.site.id, {
+      occurrences: [occurrence(f.inspection.id)],
+    }, auth.users.editor)).items;
+    const batchA = request(decisionItem(personItem, link(person)));
+    await batches.decide(db, f.site.id, batchA, auth.users.editor);
+    await batches.apply(db, f.site.id, batchA.batchId, auth.users.editor);
+    const afterPerson = await db.get('SELECT person_attributed_at FROM hse_inspection_links WHERE inspection_id = ?', f.inspection.id);
+    const personAttributedAt = afterPerson.person_attributed_at;
+
+    const [companyItem] = (await batches.preview(db, f.site.id, {
+      occurrences: [occurrence(f.inspection.id, 'performer_company')],
+    }, auth.users.editor)).items;
+    const batchB = request(decisionItem(companyItem, link(company)));
+    await batches.decide(db, f.site.id, batchB, auth.users.editor);
+    await batches.apply(db, f.site.id, batchB.batchId, auth.users.editor);
+
+    const afterCompany = await db.get('SELECT * FROM hse_inspection_links WHERE inspection_id = ?', f.inspection.id);
+    assert.equal(afterCompany.person_id, person.id);
+    assert.equal(afterCompany.person_label, person.name);
+    assert.equal(afterCompany.person_batch_id, batchA.batchId);
+    assert.deepEqual(afterCompany.person_attributed_at, personAttributedAt);
+    assert.equal(afterCompany.company_batch_id, batchB.batchId);
+
+    const rolledBack = await batches.rollback(db, f.site.id, batchA.batchId,
+      { reason: 'Synthetic slot compensation' }, auth.users.owner);
+    assert.equal(rolledBack.items[0].status, 'compensated');
+    const remaining = await db.get('SELECT * FROM hse_inspection_links WHERE inspection_id = ?', f.inspection.id);
+    assert.ok(remaining);
+    assert.equal(remaining.person_id, null);
+    assert.equal(remaining.person_label, null);
+    assert.equal(remaining.person_attributed_at, null);
+    assert.equal(remaining.person_batch_id, null);
+    assert.equal(remaining.company_id, company.id);
   });
 });

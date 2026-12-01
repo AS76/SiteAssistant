@@ -119,11 +119,12 @@ async function apply(ctx, { recordId, field }, batchId, snapshot, decision, targ
   if (snapshot.link?.id === id && snapshot.link.label === name) return { status: 'matched' };
   const { kind } = slot;
   await tx.run(`INSERT INTO hse_inspection_links
-    (site_id, inspection_id, ${kind}_id, ${kind}_label, fact_date, attributed_at, batch_id)
+    (site_id, inspection_id, ${kind}_id, ${kind}_label, ${kind}_attributed_at, ${kind}_batch_id, fact_date)
     VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (site_id, inspection_id) DO UPDATE SET
       ${kind}_id = excluded.${kind}_id, ${kind}_label = excluded.${kind}_label,
-      fact_date = excluded.fact_date, attributed_at = excluded.attributed_at, batch_id = excluded.batch_id`,
-  site, recordId, id, name, snapshot.performed_on, at, batchId);
+      ${kind}_attributed_at = excluded.${kind}_attributed_at, ${kind}_batch_id = excluded.${kind}_batch_id,
+      fact_date = excluded.fact_date`,
+  site, recordId, id, name, at, batchId, snapshot.performed_on);
   const inspection = { id: recordId, site_id: site };
   await appendAuditEvent(tx, { entityType: 'hse_inspection', action: 'update',
     before: inspection, after: inspection, actor: user.id, at, note: { action: 'attribution_applied', batchId, slot: field } });
@@ -132,15 +133,16 @@ async function apply(ctx, { recordId, field }, batchId, snapshot, decision, targ
 
 async function compensate({ tx, site }, { recordId, field }, batchId) {
   const { kind } = slotFor(field);
-  const link = await tx.get('SELECT person_id, company_id, batch_id FROM hse_inspection_links WHERE site_id = ? AND inspection_id = ?',
-    site, recordId);
-  if (link?.batch_id !== batchId || !link[`${kind}_id`]) {
+  const link = await tx.get(`SELECT person_id, company_id, person_batch_id, company_batch_id
+    FROM hse_inspection_links WHERE site_id = ? AND inspection_id = ?`, site, recordId);
+  if (link?.[`${kind}_batch_id`] !== batchId || !link[`${kind}_id`]) {
     return { status: 'conflicting', code: 'HSE_ATTRIBUTION_SUPERSEDED' };
   }
   const other = kind === 'person' ? 'company_id' : 'person_id';
   if (link[other]) {
-    await tx.run(`UPDATE hse_inspection_links SET ${kind}_id = NULL, ${kind}_label = NULL WHERE site_id = ? AND inspection_id = ?`,
-      site, recordId);
+    await tx.run(`UPDATE hse_inspection_links SET ${kind}_id = NULL, ${kind}_label = NULL,
+      ${kind}_attributed_at = NULL, ${kind}_batch_id = NULL WHERE site_id = ? AND inspection_id = ?`,
+    site, recordId);
   } else {
     await tx.run('DELETE FROM hse_inspection_links WHERE site_id = ? AND inspection_id = ?', site, recordId);
   }

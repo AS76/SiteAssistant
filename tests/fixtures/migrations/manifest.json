@@ -452,7 +452,7 @@
   {
     "version": "082",
     "file": "082_hse_inspection_links.sql",
-    "sqlite": "ed9a9ba1c72be9ded770c81bdde80508256591c6ab429f1c08d5f08c6e229ef1",
-    "pg": "bdacdb2fbeede6edae792942c1c1c45a4d036c676463f9555960f6a7cd45d4f9"
+    "sqlite": "dcdd870d31c759d65c24adc47cdb1c6ee43a349e949ac933badcd32dd400d299",
+    "pg": "b550a9e57727d133ec2d6ac005625d8b0a159d317db5bf22db22154b67b87a50"
   }
 ]
