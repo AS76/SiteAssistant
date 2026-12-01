@@ -177,6 +177,27 @@ for (const driver of ['sqlite', 'pg']) test(`Workforce person bridge (${driver})
     assert.equal(await linkRow(f), undefined);
   });
 
+  await t.test('A source identity change refuses the decided batch and allows a fresh decision', async () => {
+    const f = await fixture();
+    const person = await f.person('Example Operator');
+    await batches.activate(db, f.site.id, auth.users.owner);
+    const [item] = (await preview(f)).items;
+    const input = request(decisionItem(item, link(person)));
+    await batches.decide(db, f.site.id, input, auth.users.editor);
+    await db.run('UPDATE employees SET source_entity_key_id = ? WHERE site_id = ? AND id = ?',
+      randomUUID(), f.site.id, f.employeeId);
+    await assert.rejects(() => batches.apply(db, f.site.id, input.batchId, auth.users.editor),
+      { status: 409, code: 'RECONCILIATION_STALE' });
+    assert.equal(await linkRow(f), undefined);
+
+    const [freshItem] = (await preview(f)).items;
+    const freshInput = request(decisionItem(freshItem, link(person)));
+    await batches.decide(db, f.site.id, freshInput, auth.users.editor);
+    const applied = await batches.apply(db, f.site.id, freshInput.batchId, auth.users.editor);
+    assert.equal(applied.counts.applied, 1);
+    assert.equal((await linkRow(f)).person_id, person.id);
+  });
+
   await t.test('Homonyms are both offered and neither is selected automatically', async () => {
     const f = await fixture();
     const first = await f.person('Example Operator');

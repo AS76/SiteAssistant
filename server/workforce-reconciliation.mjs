@@ -34,7 +34,7 @@ async function source({ tx, site, module }, { recordId, field }) {
   slotFor(field);
   // Applied receipts keep the source revision distinct after compensation removes its link.
   const row = await tx.get(`SELECT e.employee_no, e.first_name, e.last_name, e.company, e.team, e.supervisor,
-      l.person_id AS link_id, l.person_label AS link_label,
+      e.source_entity_key_id, l.person_id AS link_id, l.person_label AS link_label,
       (SELECT CAST(count(*) AS INTEGER) FROM reconciliation_items r
        WHERE r.site_id = e.site_id AND r.module = ? AND r.record_id = e.id AND r.field = ?
          AND r.applied_at IS NOT NULL) AS attribution_revision
