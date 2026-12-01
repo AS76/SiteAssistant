@@ -220,6 +220,37 @@ function serveActivationPage(response, status, page) {
   response.end(activationPage(page));
 }
 
+const defaultPublicUrl = 'https://api.siteassistant.asassi.cloud';
+
+export function resolvePublicUrl(value) {
+  if (value === undefined || value === null || (typeof value === 'string' && !value.trim())) {
+    return { url: defaultPublicUrl, state: 'missing' };
+  }
+  if (typeof value !== 'string') return { url: null, state: 'invalid' };
+  const url = value.trim();
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== 'https:' || parsed.pathname !== '/' || parsed.search || parsed.hash) {
+      return { url: null, state: 'invalid' };
+    }
+  } catch {
+    return { url: null, state: 'invalid' };
+  }
+  return { url, state: 'configured' };
+}
+
+function isPublicOrigin(request, publicOrigin, production) {
+  const host = request.headers.host;
+  // A missing Host header cannot establish a mismatch (notably for HTTP/1.0 and listener fixtures).
+  if (typeof host !== 'string' || !host.trim()) return true;
+  try {
+    const protocol = isSecureRequest(request, { production }) ? 'https:' : 'http:';
+    return new URL(`${protocol}//${host}`).origin === publicOrigin;
+  } catch {
+    return false;
+  }
+}
+
 // The caller owns the connection and closes it after the HTTP server stops.
 // The task and diary lists historically read `siteId`; every other list reads
 // `site_id`. Accept both and refuse unknown parameters, so a mistyped filter is
@@ -255,7 +286,7 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
   privacyConfig = loadPrivacyConfig(),
   trustedProxyIps = process.env.TRUSTED_PROXY_IPS || '',
   mailer = sendMail, ownerEmail = process.env.OWNER_EMAIL,
-  publicUrl = process.env.PUBLIC_URL || 'https://api.siteassistant.asassi.cloud',
+  publicUrl = process.env.PUBLIC_URL,
   requestLimiter = createAuthRequestLimiter(), forgotLimiter = createAuthRequestLimiter(), passwordLimiter = createAuthRequestLimiter(),
   userLimiter = createRateLimiter({ max: Number(process.env.RATE_LIMIT_USER_PER_MIN ?? 600) }),
   anonLimiter = createRateLimiter({ max: Number(process.env.RATE_LIMIT_ANON_PER_MIN ?? 60) }),
@@ -268,6 +299,15 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
   // Development only: serve the browser client from the same origin as the API.
   staticDir = process.env.SERVE_APP === '1' ? new URL('../app/', import.meta.url).pathname : null,
 } = {}) {
+  const resolvedPublicUrl = resolvePublicUrl(publicUrl);
+  if (resolvedPublicUrl.state === 'invalid') {
+    throw new TypeError('PUBLIC_URL must be an HTTPS origin without a path, query or fragment.');
+  }
+  if (resolvedPublicUrl.state === 'missing' && process.env.NODE_ENV === 'production') {
+    console.error(`PUBLIC_URL is not configured; using legacy fallback host ${defaultPublicUrl}. Invitation links will point to the wrong place.`);
+  }
+  publicUrl = resolvedPublicUrl.url;
+  const publicOrigin = new URL(publicUrl).origin;
   assertAuthBypassAllowed(authBypassUser, production);
   const clientIp = createClientIpResolver(trustedProxyIps);
   const passkeys = createWebAuthn(db, webauthn);
@@ -337,7 +377,9 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
         } catch (error) {
           if (!['INVITATION_UNAVAILABLE', 'RATE_LIMITED'].includes(error.code)) throw error;
           if (error.retryAfter) response.setHeader('Retry-After', String(error.retryAfter));
-          return serveActivationPage(response, error.status, { locale: error.locale ?? locale, code: error.code });
+          const code = token && error.code === 'INVITATION_UNAVAILABLE' && !isPublicOrigin(request, publicOrigin, production)
+            ? 'PUBLIC_URL_MISMATCH' : error.code;
+          return serveActivationPage(response, error.status, { locale: error.locale ?? locale, code });
         }
       }
       if (serveStatic && !path.startsWith('/api/')) {
