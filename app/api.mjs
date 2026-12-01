@@ -125,6 +125,10 @@ export function createApi({ baseUrl = DEFAULT_BASE_URL, fetchImpl = globalThis.f
   const handoverPath = (siteId, dossierId, revisionId, action) =>
     '/api/sites/' + [siteId, 'handover', 'dossiers', dossierId, revisionId == null ? null : 'revisions', revisionId, action]
       .filter(value => value != null).map(encodeURIComponent).join('/');
+  // C-13: the execution links hang off the dossier, not off a revision.
+  const executionLinksPath = (siteId, dossierId, linkId, action) =>
+    '/api/sites/' + [siteId, 'handover', 'dossiers', dossierId, 'execution-links', linkId, action]
+      .filter(value => value != null).map(encodeURIComponent).join('/');
   const reconciliationPath = (siteId, module, ...segments) =>
     '/api/sites/' + [siteId, 'people-reconciliation', module, ...segments].map(encodeURIComponent).join('/');
   const toolReconciliationPath = (siteId, ...segments) => reconciliationPath(siteId, 'tools', ...segments);
@@ -314,6 +318,15 @@ export function createApi({ baseUrl = DEFAULT_BASE_URL, fetchImpl = globalThis.f
     listHandoverAreas: siteId => request(`/api/sites/${encodeURIComponent(siteId)}/handover/areas`, undefined),
     recordHandoverReleaseState: (siteId, dossierId, input) =>
       request(`${handoverPath(siteId, dossierId, null, 'release-state')}/events`, input),
+    listHandoverExecutionLinks: (siteId, dossierId, filters = {}) =>
+      request(executionLinksPath(siteId, dossierId) + query(wireFilters(filters))),
+    createHandoverExecutionLink: (siteId, dossierId, input) =>
+      request(executionLinksPath(siteId, dossierId), input),
+    revokeHandoverExecutionLink: (siteId, dossierId, linkId, input) =>
+      request(executionLinksPath(siteId, dossierId, linkId, 'revoke'), input),
+    handoverExecutionAccess: (siteId, { targetKind, targetId, requirement = 'access' } = {}) =>
+      request(`/api/sites/${encodeURIComponent(siteId)}/handover/execution-access` +
+        query(wireFilters({ targetKind, targetId, requirement }))),
     acceptTask: async (id, input) => taskFromApi(await request(`/api/tasks/${encodeURIComponent(id)}/acceptance`, input, { method: 'PATCH' })),
     getTask: async (id, { assignmentHistory = false } = {}) => taskFromApi(await request(
       `/api/tasks/${encodeURIComponent(id)}${assignmentHistory ? '?include=assignment_history' : ''}`)),

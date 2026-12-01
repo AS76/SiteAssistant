@@ -272,6 +272,41 @@ status and the task events are unchanged, and nothing is written.
   the same choice already applies to the dossier references.
 - Out of scope: automatic release, promotion or renewal; turning progress,
   acceptance or task closure into a release; write-back to the planning system;
-  unifying the release perimeter with the WBS; and an interface for C-10. The API
-  is consumed by the execution modules, and the bilingual copy of the existing
-  handover pages is unchanged because this increment adds no user-facing text.
+  and unifying the release perimeter with the WBS. The interface C-10 left out of
+  scope is delivered by C-13 (section 11).
+
+## 11. Interface (C-13)
+
+`app/execution-links-ui.mjs` renders the execution links of one dossier as a
+panel of the existing handover detail page; `app/handover-ui.mjs` loads it and
+`app/api.mjs` exposes the four documented routes. The panel adds no
+authorisation and no second resolver.
+
+- **List.** One row per link with the target kind, the frozen target label and
+  status, the linked area, the requirement, the link state (active or revoked),
+  the declaring account and instant. A revoked row keeps its author, its reason
+  and the instant, and states that it no longer binds a transition.
+- **Creation.** The form offers only the targets of the modules the server let
+  the caller read, groups the requirement choices by target kind (a WBS node and
+  a deviation only carry `access`), names an area of the current published
+  revision, and is omitted when that revision does not exist. A module the
+  caller has been denied is named instead of being shown as an empty list.
+- **Revocation.** The first control opens a confirmation with the mandatory
+  reason; the request is sent only on the explicit confirmation.
+- **Outcome.** Every active link is asked for the outcome through
+  `GET /api/sites/:site/handover/execution-access` at every read: the panel
+  shows `allowed` with the coverage (`perimeter` or `declared_use`) and the
+  effective state, or `refused`. The two coverage refusals the guard reports —
+  the target outside the recorded perimeter and the linked area no longer
+  recorded by the released revision — have their own sentence, because the card
+  asks for them explicitly. An outcome the server could not verify is shown as
+  unverifiable with the code it returned; nothing is inferred from the frozen
+  target status, from a decision or from a percentage.
+- **Errors.** `MODULE_FORBIDDEN`, `release_prerequisite_not_met`,
+  `EXECUTION_LINK_EXISTS`, `EXECUTION_LINK_NOT_ACTIVE`,
+  `EXECUTION_LINK_NOT_FOUND`, `invalid_scope` and `revision_not_current` are
+  translated IT/EN; a failure leaves no stored list on screen.
+- **Tests.** `tests/c13-execution-links-ui.test.mjs` covers the list, the
+  creation, the revocation, the denied module, the target outside the perimeter
+  (and the area lost by the revision), the empty state, the loading and failure
+  states in both languages, and the four client routes.

@@ -1,3 +1,8 @@
+import {
+  EXECUTION_REQUIREMENT_KEYS, executionOutcomeFromAccess, executionOutcomeFromError, executionOutcomeKey,
+  executionRequirementsFor, renderHandoverExecutionLinks,
+} from './execution-links-ui.mjs';
+
 const mounted = new WeakMap();
 const editRoles = new Set(['owner', 'editor', 'demo_user']);
 const kindKeys = { place: 'handoverRefPlace', asset: 'handoverRefAsset', document: 'handoverRefDocument', evidence: 'handoverRefEvidence' };
@@ -373,7 +378,7 @@ export function renderHandoverRevision({ revision, canWrite = false, isCurrent =
 }
 
 export function renderHandoverDetail({ dossier, selectedRevision, canWrite = false, attestationSet = null, releases = null,
-  releaseState = undefined, t }) {
+  releaseState = undefined, execution = null, t }) {
   const currentId = dossier.current_revision_id;
   return `<section class="handover-view" data-handover-view="detail">
     <div class="panel"><div class="panel-header"><div><button type="button" class="text-button" data-handover-action="back">← ${esc(t('handoverDossiers'))}</button>
@@ -401,6 +406,7 @@ export function renderHandoverDetail({ dossier, selectedRevision, canWrite = fal
     ${renderHandoverState({ state: releaseState, canWrite, t })}
     ${renderHandoverReleases({ releases, canWrite, revision: selectedRevision,
       currentRevisionId: dossier.current_revision_id, t })}
+    ${execution ? renderHandoverExecutionLinks({ ...execution, canWrite, t }) : ''}
   </section>`;
 }
 
@@ -470,6 +476,10 @@ export function mountHandoverDossiers(root, { api, site, role, language = 'it', 
   const canWrite = handoverRoleCanEdit(role);
   let dossiers = [], dossier = null, revision = null, attestationSet = null, releases = null, releaseState,
     references = { place: [], asset: [], document: [], evidence: [] };
+  // C-13. The outcome of a link is never stored: it is the answer of the explicit
+  // access check at the moment the dossier is opened.
+  let executionLinks = [], executionOutcomes = {}, executionError = null, executionRevokeId = null,
+    executionCurrentRevision = null, executionTargets = {}, executionTargetStates = {};
   // A lost response re-renders the form, so the retry key of the pending attempt lives here and not
   // in the form dataset: the same declaration must retry with the same key and cannot duplicate.
   let attestationAttempt = null;
@@ -484,8 +494,15 @@ export function mountHandoverDossiers(root, { api, site, role, language = 'it', 
   function renderDetail(error = null) {
     if (!alive()) return;
     container.innerHTML = `${error ? failure(error) : ''}${renderHandoverDetail({ dossier, selectedRevision: revision,
-      canWrite, attestationSet, releases, releaseState, t })}`;
+      canWrite, attestationSet, releases, releaseState,
+      execution: {
+        links: executionLinks, outcomes: executionOutcomes, targets: executionTargets,
+        targetStates: executionTargetStates, currentRevision: executionCurrentRevision,
+        revokeLinkId: executionRevokeId, error: executionError,
+      },
+      t })}`;
     populateReferences();
+    populateExecutionTargets();
   }
 
   function populateReferences() {
@@ -504,6 +521,105 @@ export function mountHandoverDossiers(root, { api, site, role, language = 'it', 
       dossiers = await api.listHandoverDossiers(site);
       if (alive()) renderList();
     } catch (error) { if (alive()) renderList(error); }
+  }
+
+  // C-13: the choices of the link form are the records the server lets this
+  // caller read. A module the server denies is stated as denied instead of
+  // leaving an empty list that would look like "no records".
+  function populateExecutionTargets() {
+    const kindField = container.querySelector('select[name="targetKind"]');
+    const targetField = container.querySelector('select[name="targetId"]');
+    if (!kindField || !targetField) return;
+    const update = () => {
+      const kind = kindField.value;
+      targetField.innerHTML = (executionTargets[kind] || [])
+        .map(target => `<option value="${esc(target.id)}">${esc(target.label)}</option>`).join('');
+      const requirementField = container.querySelector('select[name="requirement"]');
+      // The requirement follows the target kind: only a task has transitions of
+      // its own, exactly as the API refuses any other combination.
+      if (requirementField) {
+        requirementField.innerHTML = executionRequirementsFor(kind)
+          .map(requirement => `<option value="${esc(requirement)}">${esc(t(EXECUTION_REQUIREMENT_KEYS[requirement]))}</option>`).join('');
+      }
+    };
+    kindField.onchange = update;
+    update();
+  }
+
+  async function loadExecutionTargets() {
+    if (!canWrite || !dossier) return;
+    const loaders = {
+      wbs: async () => (await api.listWbs(site, true)).map(node => ({
+        id: node.id, label: `${node.wbs_code}${node.description ? ` · ${node.description}` : ''}`,
+      })),
+      task: async () => (await api.listTasks({ site_id: site })).map(task => ({
+        id: task.id, label: `${task.title || task.id}${task.status ? ` · ${task.status}` : ''}`,
+      })),
+      deviation: async () => (await api.listDeviations({ site_id: site })).map(row => ({
+        id: row.id, label: `${row.deviationNo ?? row.deviation_no ?? '—'} · ${row.title ?? '—'}`,
+      })),
+    };
+    const targets = {}, states = {};
+    for (const kind of Object.keys(loaders)) {
+      try {
+        targets[kind] = await loaders[kind]();
+        states[kind] = 'ready';
+      } catch (error) {
+        // The module permission belongs to the server: a refusal is shown as a
+        // refusal and no target of that kind is offered.
+        states[kind] = ['MODULE_FORBIDDEN', 'FORBIDDEN'].includes(error?.code) ? 'denied' : 'unavailable';
+        targets[kind] = [];
+      }
+    }
+    if (!alive()) return;
+    executionTargets = targets;
+    executionTargetStates = states;
+    renderDetail();
+  }
+
+  // One read per target and requirement: two areas of the same target share the
+  // same check, and every active prerequisite must hold for the outcome to say
+  // the transition is allowed.
+  async function loadExecutionOutcomes(links) {
+    const outcomes = {};
+    for (const link of links) {
+      if (!link.active) continue;
+      const key = executionOutcomeKey(link.target?.kind, link.target?.id, link.requirement);
+      if (Object.hasOwn(outcomes, key)) continue;
+      try {
+        outcomes[key] = executionOutcomeFromAccess(await api.handoverExecutionAccess(site, {
+          targetKind: link.target?.kind, targetId: link.target?.id, requirement: link.requirement,
+        }));
+      } catch (error) {
+        // A refusal is displayed as the server reported it; nothing is inferred
+        // from the frozen target status of the link.
+        outcomes[key] = executionOutcomeFromError(error);
+      }
+    }
+    return outcomes;
+  }
+
+  async function loadExecutionLinks() {
+    executionLinks = [];
+    executionOutcomes = {};
+    executionError = null;
+    try {
+      const result = await api.listHandoverExecutionLinks(site, dossier.id);
+      executionLinks = Array.isArray(result?.links) ? result.links : [];
+      executionOutcomes = await loadExecutionOutcomes(executionLinks);
+    } catch (error) {
+      // A denied module and a failed read both leave the list empty and state
+      // why: the interface never falls back to a stored copy of the links.
+      executionError = errorMessage(error);
+    }
+  }
+
+  async function loadExecutionCurrentRevision() {
+    const meta = (dossier.revisions || []).find(row => row.id === dossier.current_revision_id) || null;
+    if (!meta || meta.status !== 'published') return null;
+    if (revision?.id === meta.id) return revision;
+    try { return await api.getHandoverRevision(site, dossier.id, meta.id); }
+    catch { return null; }
   }
 
   async function loadReferenceChoices() {
@@ -553,9 +669,13 @@ export function mountHandoverDossiers(root, { api, site, role, language = 'it', 
       attestationSet = revision && revision.status !== 'draft' ? await loadAttestations(revision.id) : null;
       releases = await loadReleases();
       releaseState = await loadReleaseState();
+      executionCurrentRevision = await loadExecutionCurrentRevision();
+      executionRevokeId = null;
+      await loadExecutionLinks();
       if (!alive()) return;
       renderDetail();
       void loadReferenceChoices().catch(error => { if (alive()) renderDetail(error); });
+      void loadExecutionTargets().catch(error => { if (alive()) renderDetail(error); });
     } catch (error) { if (alive()) renderList(error); }
   }
 
@@ -566,7 +686,12 @@ export function mountHandoverDossiers(root, { api, site, role, language = 'it', 
     try {
       if (action === 'open') await openDossier(control.dataset.id);
       else if (action === 'open-revision') await loadRevision(control.dataset.id);
-      else if (action === 'back') { dossier = null; revision = null; attestationSet = null; releases = null; releaseState = undefined; await loadList(); }
+      else if (action === 'back') { dossier = null; revision = null; attestationSet = null; releases = null; releaseState = undefined;
+        executionLinks = []; executionOutcomes = {}; executionError = null; executionRevokeId = null;
+        executionCurrentRevision = null; executionTargets = {}; executionTargetStates = {};
+        await loadList(); }
+      else if (action === 'revoke-execution-link') { executionRevokeId = control.dataset.id; renderDetail(); }
+      else if (action === 'cancel-execution-link-revoke') { executionRevokeId = null; renderDetail(); }
       else if (action === 'remove-ref') {
         revision = await api.removeHandoverRef(site, dossier.id, revision.id, control.dataset.id);
         await openDossier(dossier.id, revision.id);
@@ -638,6 +763,23 @@ export function mountHandoverDossiers(root, { api, site, role, language = 'it', 
         releaseState = await api.recordHandoverReleaseState(site, dossier.id, {
           kind: 'revocation', decisionId: releaseState?.decision?.id, reason: formText(form, 'reason'),
         });
+        renderDetail();
+      } else if (operation === 'execution-link') {
+        // The link names the current published revision, as the API requires: the
+        // area is the one recorded by that revision and not by the browsed one.
+        const [scopeKind, scopeRefId] = formText(form, 'scope').split(':');
+        await api.createHandoverExecutionLink(site, dossier.id, {
+          revisionId: executionCurrentRevision.id, scopeKind, scopeRefId,
+          targetKind: formText(form, 'targetKind'), targetId: formText(form, 'targetId'),
+          requirement: formText(form, 'requirement'),
+        });
+        await loadExecutionLinks();
+        renderDetail();
+      } else if (operation === 'revoke-execution-link') {
+        await api.revokeHandoverExecutionLink(site, dossier.id, form.dataset.executionLinkId,
+          { reason: formText(form, 'reason') });
+        executionRevokeId = null;
+        await loadExecutionLinks();
         renderDetail();
       }
     } catch (error) {
