@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { PGlite } from '@electric-sql/pglite';
+import { countAuditEvents, listAuditEvents } from '../server/audit.mjs';
 import { migrate } from '../server/migrations/index.mjs';
 import { saveModuleAccess } from '../server/module-access.mjs';
 import { createSite } from '../server/repository.mjs';
@@ -112,6 +113,31 @@ for (const driver of ['sqlite', 'pg']) test(`Workforce person bridge (${driver})
       { action: 'attribution_applied', batchId: input.batchId, slot: 'person' });
   });
 
+  await t.test('Workforce audit events require manager roles and both attribution modules', async () => {
+    const f = await fixture();
+    const person = await f.person('Example Operator');
+    const verifierCountBefore = await countAuditEvents(db, { siteId: f.site.id }, auth.users.verifier);
+    await applyLink(f, person);
+
+    await assert.rejects(() => listAuditEvents(db, {
+      siteId: f.site.id, entityType: 'workforce_person_link',
+    }, auth.users.verifier), { status: 403 });
+    const verifierEvents = await listAuditEvents(db, { siteId: f.site.id }, auth.users.verifier);
+    assert.ok(verifierEvents.every(event => event.entity_type !== 'workforce_person_link'));
+    assert.equal(await countAuditEvents(db, { siteId: f.site.id }, auth.users.verifier), verifierCountBefore);
+
+    const ownerFiltered = await listAuditEvents(db, {
+      siteId: f.site.id, entityType: 'workforce_person_link',
+    }, auth.users.owner);
+    assert.equal(ownerFiltered.length, 1);
+    assert.equal(ownerFiltered[0].entity_id, f.employeeId);
+    const ownerEvents = await listAuditEvents(db, { siteId: f.site.id }, auth.users.owner);
+    assert.ok(ownerEvents.some(event => event.entity_type === 'workforce_person_link'));
+    assert.equal(await countAuditEvents(db, {
+      siteId: f.site.id, entityType: 'workforce_person_link',
+    }, auth.users.owner), 1);
+  });
+
   await t.test('Create creates a registry person and links the employee to it', async () => {
     const f = await fixture();
     await batches.activate(db, f.site.id, auth.users.owner);
@@ -161,6 +187,27 @@ for (const driver of ['sqlite', 'pg']) test(`Workforce person bridge (${driver})
     assert.equal(item.candidates.total, 2);
     assert.deepEqual(new Set(item.candidates.records.map(row => row.id)), new Set([first.id, second.id]));
     assert.equal(await linkRow(f), undefined);
+  });
+
+  await t.test('Adoption and rollback require an owner with both attribution modules', async () => {
+    const f = await fixture();
+    await saveModuleAccess(db, { siteId: f.site.id, memberId: auth.users.editor.id,
+      module: 'registry', allowed: true }, auth.users.owner);
+    await assert.rejects(() => batches.activate(db, f.site.id, auth.users.editor),
+      { status: 403, code: 'WORKFORCE_FORBIDDEN' });
+
+    const person = await f.person('Example Operator');
+    assert.equal((await batches.activate(db, f.site.id, auth.users.owner)).enabled, true);
+    const [item] = (await preview(f)).items;
+    const input = request(decisionItem(item, link(person)));
+    await batches.decide(db, f.site.id, input, auth.users.editor);
+    await batches.apply(db, f.site.id, input.batchId, auth.users.editor);
+    await assert.rejects(() => batches.rollback(db, f.site.id, input.batchId,
+      { reason: 'Synthetic forbidden workforce compensation' }, auth.users.editor),
+      { status: 403, code: 'WORKFORCE_FORBIDDEN' });
+    const compensated = await batches.rollback(db, f.site.id, input.batchId,
+      { reason: 'Synthetic owner workforce compensation' }, auth.users.owner);
+    assert.equal(compensated.items[0].status, 'compensated');
   });
 
   await t.test('Rollback compensates its own batch and preserves a later replacement batch', async () => {

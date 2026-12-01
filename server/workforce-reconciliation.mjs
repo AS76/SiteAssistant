@@ -12,10 +12,13 @@ function slotFor(field) {
   if (field !== fieldName) invalid('Unknown workforce attribution field.');
 }
 
-async function authorize(db, site, user) {
+async function authorize(db, site, user, roles) {
   try {
+    // Operation-specific requirements can narrow, but never widen, manager access.
+    const intersection = roles.filter(role => managers.includes(role));
+    if (!intersection.length) fail(403, 'WORKFORCE_FORBIDDEN', 'Insufficient access for workforce attribution.');
     // Named workforce rows and registry attribution are restricted to managers.
-    await requireRole(db, site, user, managers);
+    await requireRole(db, site, user, intersection);
     await requireModule(db, site, user, 'workforce_names');
     await requireModule(db, site, user, 'registry');
   } catch (error) {
