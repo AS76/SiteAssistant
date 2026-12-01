@@ -62,6 +62,7 @@ export default defineConfig({
             { label: 'Idoneità', translations: { en: 'Fitness' }, slug: 'moduli/idoneita' },
             { label: 'HSE', translations: { en: 'HSE' }, slug: 'moduli/hse' },
             { label: 'Logistica', translations: { en: 'Procurement' }, slug: 'moduli/logistica' },
+            { label: 'Fascicolo di consegna', translations: { en: 'Handover dossier' }, slug: 'moduli/fascicolo-consegna' },
             { label: 'Diario di cantiere', translations: { en: 'Site diary' }, slug: 'moduli/diario' },
           ],
         },
