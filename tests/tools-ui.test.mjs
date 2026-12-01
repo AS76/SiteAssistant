@@ -9,8 +9,9 @@ import { messages } from '../app/i18n.mjs';
 test('desktop navigation groups keep every route in the requested sections', () => {
   assert.deepEqual(navGroups(), [
     { label: 'navOperations', items: ['overview', 'tasks', 'deviations', 'diary'] },
-    // Places and Assets are core site destinations, alongside the optional site modules.
-    { label: 'navSite', items: ['progress', 'bookings', 'wbs', 'places', 'assets', 'handover', 'impacts'] },
+    // Places, Assets, Handover and the field view of the areas are core site
+    // destinations, alongside the optional site modules.
+    { label: 'navSite', items: ['progress', 'bookings', 'wbs', 'places', 'assets', 'handover', 'areas', 'impacts'] },
     { label: 'navManagement', items: ['sites', 'tools', 'certifications', 'hse', 'reporting'] },
   ]);
   const groups = navGroups();

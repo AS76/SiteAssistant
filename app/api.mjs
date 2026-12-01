@@ -311,6 +311,7 @@ export function createApi({ baseUrl = DEFAULT_BASE_URL, fetchImpl = globalThis.f
       request(handoverPath(siteId, dossierId, null, 'releases'), input),
     getHandoverReleaseState: (siteId, dossierId) =>
       request(handoverPath(siteId, dossierId, null, 'release-state'), undefined),
+    listHandoverAreas: siteId => request(`/api/sites/${encodeURIComponent(siteId)}/handover/areas`, undefined),
     recordHandoverReleaseState: (siteId, dossierId, input) =>
       request(`${handoverPath(siteId, dossierId, null, 'release-state')}/events`, input),
     acceptTask: async (id, input) => taskFromApi(await request(`/api/tasks/${encodeURIComponent(id)}/acceptance`, input, { method: 'PATCH' })),

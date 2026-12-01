@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { appendAuditEvent } from './audit.mjs';
 import {
-  effectiveReleaseState, RELEASED_RELEASE_STATES, RELEASE_SCOPE_KINDS, scopedDossier, scopedRevision,
+  effectiveReleaseState, RELEASED_RELEASE_STATES, releaseDecisionCoverage, RELEASE_SCOPE_KINDS, scopedDossier, scopedRevision,
 } from './handover-releases.mjs';
 import { moduleAllowed, requireModule } from './module-access.mjs';
 import { fail, invalid, lockSite, requireUser, scopedReference, text, uuid, validateInput } from './place-asset-scope.mjs';
@@ -243,26 +243,6 @@ async function activeLinks(db, siteId, targetKind, targetId, requirement) {
     ORDER BY created_at, id`, siteId, targetKind, targetId, requirement);
 }
 
-// The prerequisite is met only by a state the server recomputes now. The state
-// is read from C-09, never cached and never inferred from a progress value.
-// A link names one area of one exact revision, and the decision names the
-// revision it released: the area is looked up in *that* revision, because an
-// empty perimeter releases the areas of its own revision, never the areas an
-// earlier revision recorded and a later one dropped. A recorded perimeter is
-// already validated against its own revision when the decision is created.
-async function decisionCoverage(db, decision, link) {
-  if (!decision) return 'no_decision';
-  const area = `${link.scope_kind}:${String(link.scope_ref_id).toLowerCase()}`;
-  const scope = decision.scope ?? [];
-  if (scope.length) {
-    return scope.some(entry => `${entry.kind}:${String(entry.id).toLowerCase()}` === area)
-      ? 'perimeter' : 'outside_perimeter';
-  }
-  const recorded = await db.get(`SELECT 1 AS present FROM handover_revision_refs
-    WHERE revision_id = ? AND ref_kind = ? AND ref_id = ?`, decision.revision_id, link.scope_kind, link.scope_ref_id);
-  return recorded ? 'declared_use' : 'revision_without_area';
-}
-
 function refusalDetail(entry) {
   if (entry.coverage === 'outside_perimeter') {
     return `state: ${entry.state}, the released perimeter does not cover the linked area`;
@@ -273,9 +253,15 @@ function refusalDetail(entry) {
   return `state: ${entry.state}, basis: ${entry.basis}`;
 }
 
+// The prerequisite is met only by a state the server recomputes now. The state
+// is read from C-09, never cached and never inferred from a progress value.
+// A link names one area of one exact revision, and the decision names the
+// revision it released: the coverage is read from the shared resolver, the same
+// one the field view of the areas uses.
 async function prerequisite(db, link, user) {
   const state = await effectiveReleaseState(db, { siteId: link.site_id, dossierId: link.dossier_id }, user);
-  const coverage = await decisionCoverage(db, state.decision, link);
+  const coverage = await releaseDecisionCoverage(db, state.decision,
+    { kind: link.scope_kind, id: link.scope_ref_id });
   // Only a recorded perimeter entry, or an area the released revision itself
   // records, is covered: a stale link is over-restrictive, never permissive.
   const covered = coverage === 'perimeter' || coverage === 'declared_use';

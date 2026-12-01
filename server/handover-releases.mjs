@@ -480,6 +480,25 @@ export async function effectiveReleaseState(db, { siteId, dossierId } = {}, user
   };
 }
 
+// Does the release decision cover one area? A recorded perimeter covers only the
+// areas it names; a decision that records no perimeter covers the areas of *the
+// revision the decision released*, never the areas an earlier revision recorded
+// and a later one dropped. The answer is a reason, not a state: the caller keeps
+// reading the effective state from `effectiveReleaseState` and never derives a
+// release from this function alone.
+export async function releaseDecisionCoverage(db, decision, { kind, id }) {
+  if (!decision) return 'no_decision';
+  const area = `${kind}:${String(id).toLowerCase()}`;
+  const scope = decision.scope ?? [];
+  if (scope.length) {
+    return scope.some(entry => `${entry.kind}:${String(entry.id).toLowerCase()}` === area)
+      ? 'perimeter' : 'outside_perimeter';
+  }
+  const recorded = await db.get(`SELECT 1 AS present FROM handover_revision_refs
+    WHERE revision_id = ? AND ref_kind = ? AND ref_id = ?`, decision.revision_id, kind, id);
+  return recorded ? 'declared_use' : 'revision_without_area';
+}
+
 async function requireRecentReauthentication(db, user, now) {
   const session = await db.get(`SELECT reauthenticated_at FROM sessions WHERE id = ? AND user_id = ?
     AND revoked_at IS NULL AND expires_at > ?`, user.session_id, user.id, now);

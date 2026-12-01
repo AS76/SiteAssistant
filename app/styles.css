@@ -1147,3 +1147,22 @@ footer{font-size:11px}
   .wbs-place-links .detail-grid { grid-template-columns: minmax(0, 1fr); }
   .wbs-place-filter .field { flex-basis: 100%; }
 }
+
+/* C-11: the state of the areas and the conditions of use, readable on a phone
+   and at a desk. No traffic light: the state is a textual badge and the reason
+   is written next to it, so colour is never the only carrier of meaning. */
+.handover-areas .area-counts { grid-template-columns: repeat(5, minmax(0, 1fr)); margin-block: 1rem 1.35rem; }
+.handover-areas .area-list { list-style: none; margin: 0; padding: 0; display: grid; gap: .75rem; }
+.handover-areas .area-card { border: 1px solid var(--line); border-radius: var(--radius); padding: 1rem 1.15rem; background: var(--surface); }
+.handover-areas .area-head { display: flex; align-items: start; justify-content: space-between; gap: .65rem; flex-wrap: wrap; }
+.handover-areas .area-head h2 { font-size: .95rem; margin: 0; overflow-wrap: anywhere; }
+.handover-areas .area-restrictions { margin-block-start: .75rem; padding-block-start: .75rem; border-block-start: 1px solid var(--line); }
+.handover-areas .area-restrictions h3 { font-size: .85rem; margin: 0 0 .65rem; }
+.handover-areas .area-restrictions .detail-grid { gap: .75rem; }
+@media (max-width: 800px) {
+  .handover-areas .area-counts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 520px) {
+  .handover-areas .area-card { padding: .85rem; }
+  .handover-areas .area-restrictions .detail-grid { grid-template-columns: minmax(0, 1fr); }
+}

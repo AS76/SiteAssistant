@@ -1,10 +1,10 @@
 # Handover release decisions
 
 Status: **implemented in the repository** (C-08, migration 078; C-09 effective
-state, migrations 079 and 080; C-10 execution links, migration 081). The presence
-of the migration in the repository does not attest that it has been applied in
-any environment; the truth about an environment is
-`select max(version) from app.schema_migrations`.
+state, migrations 079 and 080; C-10 execution links, migration 081; C-11 field
+view of the areas, no migration). The presence of the migration in the
+repository does not attest that it has been applied in any environment; the
+truth about an environment is `select max(version) from app.schema_migrations`.
 
 A release decision states explicitly whether an area of a handover dossier may be
 used, and under which conditions. It is a separate act from the dossier state:
@@ -362,3 +362,17 @@ transition needs a valid release; it is a prerequisite, not an authorisation. Th
 dependent check reads the effective state of section 10 at every call, never a
 cache, and a progress value never records, renews or satisfies a release. See
 [handover-execution.md](handover-execution.md).
+
+## 17. Areas on the field (C-11)
+
+The field view of the areas answers, for every area of the latest issued revision
+of each dossier, whether it may be used now and under which conditions. It adds no
+resolver: it reads the effective state of section 10 and the coverage shared with
+C-10, groups the result into four display states (`not_released`,
+`released_with_restrictions`, `suspended_or_expired`,
+`released_for_defined_use`) and always shows the reason next to the state. A
+revocation, a lapse and an unverifiable basis change the shown state at the next
+read; the conditions and the reasons of an event are reserved to the roles that
+record a decision. The counts are computed on the rows the caller may read, and a
+dossier whose released revision was superseded stays listed as `unverifiable`
+rather than disappearing. See [handover-areas.md](handover-areas.md).

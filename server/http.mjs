@@ -69,6 +69,7 @@ import { addRevisionRef, createDossier, createRevision, getDossier, getRevision,
 import { createAttestation, getAttestationSet, setAttestationRequirement } from './handover-attestations.mjs';
 import { createReleaseDecision, effectiveReleaseState, getLatestReleaseDecision, listReleaseDecisions, recordReleaseStateEvent } from './handover-releases.mjs';
 import { createExecutionLink, executionAccess, listExecutionLinks, revokeExecutionLink } from './handover-execution.mjs';
+import { listHandoverAreas } from './handover-areas.mjs';
 import { createFindingResponse, listFindings, getFinding, getFindingHistory, transitionFinding } from './inspection-findings.mjs';
 import { importRequest, MAX_IMPORT_BYTES, importDeviationWorkbook, listImportMappings, saveImportMapping, deleteImportMapping } from './planning-import.mjs';
 import { importTemplate } from './import-template.mjs';
@@ -1314,6 +1315,10 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
       if (handoverReleaseStateEvents && method === 'POST') {
         return json(response, 201, await recordReleaseStateEvent(db, handoverReleaseStateEvents[2],
           await readJson(request), user, { siteId: handoverReleaseStateEvents[1] }));
+      }
+      const handoverAreas = /^\/api\/sites\/([^/]+)\/handover\/areas$/.exec(path);
+      if (handoverAreas && method === 'GET') {
+        return json(response, 200, await listHandoverAreas(db, { siteId: handoverAreas[1] }, user));
       }
       const handoverExecutionAccess = /^\/api\/sites\/([^/]+)\/handover\/execution-access$/.exec(path);
       if (handoverExecutionAccess && method === 'GET') {
