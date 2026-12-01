@@ -21,6 +21,10 @@ export const RELEASE_STATE_EVENT_KINDS = ['suspension', 'revocation'];
 export const EFFECTIVE_RELEASE_STATES = [
   'not_released', 'released_with_restrictions', 'released_for_defined_use', 'suspended', 'revoked', 'unverifiable',
 ];
+// The only states that authorise use. A suspension, a revocation, a lapse and
+// an unverifiable basis are all reported by their own name and never as a
+// release, so C-10 reuses this vocabulary instead of matching state strings.
+export const RELEASED_RELEASE_STATES = ['released_with_restrictions', 'released_for_defined_use'];
 const MAX_TEXT = 10000;
 const MAX_ACTION_TEXT = 2000;
 const calendarDatePattern = /^\d{4}-\d{2}-\d{2}$/;
@@ -154,7 +158,7 @@ async function revisionRecord(db, id) {
     WHERE revision.id = ?`, id);
 }
 
-async function scopedRevision(db, revisionId, siteId, dossierId, user) {
+export async function scopedRevision(db, revisionId, siteId, dossierId, user) {
   const row = await revisionRecord(db, revisionId);
   if (!row) fail(404, 'HANDOVER_REVISION_NOT_FOUND', 'Handover revision not found.');
   if (row.site_id !== siteId) {
@@ -167,7 +171,7 @@ async function scopedRevision(db, revisionId, siteId, dossierId, user) {
   return row;
 }
 
-async function scopedDossier(db, dossierId, siteId, user) {
+export async function scopedDossier(db, dossierId, siteId, user) {
   const row = await dossierRecord(db, dossierId);
   if (!row) fail(404, 'HANDOVER_DOSSIER_NOT_FOUND', 'Handover dossier not found.');
   if (row.site_id !== siteId) {

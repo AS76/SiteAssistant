@@ -442,5 +442,11 @@
     "file": "080_release_decision_timezone.sql",
     "sqlite": "9accef5cc27d2d3083345081bb82998ee5c56a18357ae0a9fef14f770aa0cfa8",
     "pg": "30e8fcca3cd7f062f7043e421a97e1ed80b271cea8de441bb9508bcf8e06e0c2"
+  },
+  {
+    "version": "081",
+    "file": "081_handover_execution_links.sql",
+    "sqlite": "d6cbd9b46b6481c02ae534de4ae8b251509047034e88dcc7ff4b6d906a94623c",
+    "pg": "d044e4ec09465a5d9bff0c790d745340995242634e1d67d3c302d66c4d0a97f2"
   }
 ]

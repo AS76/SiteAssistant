@@ -2,8 +2,13 @@ import { createHash, randomUUID } from 'node:crypto';
 import { moduleAllowed, requireModule } from './module-access.mjs';
 import { REVIEW_ROLES, RepositoryError, requireRole } from './repository.mjs';
 
-const entityTypes = ['hse_event', 'certification', 'tool', 'site', 'hse_asset', 'hse_inspection', 'hse_inspection_template', 'inspection_finding', 'purchase_order', 'purchase_order_item', 'package', 'package_item', 'shipment', 'shipment_receipt', 'deviation', 'task', 'place', 'asset', 'wbs_place_link', 'handover_dossier', 'handover_revision', 'handover_attestation', 'handover_release', 'handover_release_state'];
+const entityTypes = ['hse_event', 'certification', 'tool', 'site', 'hse_asset', 'hse_inspection', 'hse_inspection_template', 'inspection_finding', 'purchase_order', 'purchase_order_item', 'package', 'package_item', 'shipment', 'shipment_receipt', 'deviation', 'task', 'place', 'asset', 'wbs_place_link', 'handover_dossier', 'handover_revision', 'handover_attestation', 'handover_release', 'handover_release_state', 'handover_execution_link'];
 const hseEntityTypes = ['hse_inspection_template', 'inspection_finding'];
+// An execution link freezes the identifier, the label and the status of its
+// target, and those are the data of the module that owns the target: the audit
+// listing applies the same permission as the link listing itself. Keep the map
+// aligned with TARGET_KIND_MODULES in handover-execution.mjs.
+const executionTargetModules = { wbs: 'wbs', task: 'tasks', deviation: 'deviations' };
 const actions = ['create', 'update', 'delete', 'move', 'archive'];
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const seededTemplateId = /^tpl_[a-z][a-z0-9_]{1,63}_v1$/;
@@ -55,6 +60,17 @@ export async function appendAttachmentRead(db, attachment, user) {
   JSON.stringify({ attachment: { id: attachment.id, filename: attachment.filename } }));
 }
 
+// The target kinds whose module the reader is denied. Their snapshots stay in
+// the audit log and stay readable by whoever keeps the permission; they are
+// withheld only from the reader who cannot read the module the target belongs to.
+async function deniedExecutionTargets(db, siteId, user) {
+  const denied = [];
+  for (const [kind, module] of Object.entries(executionTargetModules)) {
+    if (!await moduleAllowed(db, siteId, user, module)) denied.push(kind);
+  }
+  return denied;
+}
+
 async function filters(db, { siteId, entityType, entityId }, user) {
   if (!user?.id) throw new RepositoryError(401, 'Authentication required.', 'UNAUTHENTICATED');
   const site = validId(siteId, 'site_id');
@@ -69,6 +85,15 @@ async function filters(db, { siteId, entityType, entityId }, user) {
     if (!await moduleAllowed(db, site, user, 'wbs')) clauses.push("entity_type <> 'wbs_place_link'");
     if (!await moduleAllowed(db, site, user, 'hse')) {
       clauses.push('entity_type NOT IN (?, ?)'); values.push(...hseEntityTypes);
+    }
+  }
+  if (entityType == null || entityType === '' || entityType === 'handover_execution_link') {
+    const denied = await deniedExecutionTargets(db, site, user);
+    if (denied.length) {
+      clauses.push(`(entity_type <> 'handover_execution_link' OR NOT EXISTS (
+        SELECT 1 FROM handover_execution_links link WHERE link.id = entity_id
+        AND link.target_kind IN (${denied.map(() => '?').join(', ')})))`);
+      values.push(...denied);
     }
   }
   if (entityId != null && entityId !== '') {

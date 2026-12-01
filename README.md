@@ -339,7 +339,7 @@ Repository and technical documentation are written in **English**. The published
 
 The user manual lives in `docs-site/`. Its content is reviewed through the repository workflow; GitHub Actions builds and publishes the documentation when relevant changes reach `main`.
 
-Handover delivery documentation, its attestations and the explicit release decision (three outcomes, conditions, perimeter, users, validity and residual actions) are described in [`docs/handover-attestations.md`](docs/handover-attestations.md) and [`docs/handover-releases.md`](docs/handover-releases.md).
+Handover delivery documentation, its attestations and the explicit release decision (three outcomes, conditions, perimeter, users, validity and residual actions) are described in [`docs/handover-attestations.md`](docs/handover-attestations.md) and [`docs/handover-releases.md`](docs/handover-releases.md). The typed links between the released scope and WBS, tasks and deviations are described in [`docs/handover-execution.md`](docs/handover-execution.md).
 
 ## Contributing
 

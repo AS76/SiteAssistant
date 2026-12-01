@@ -162,3 +162,4 @@ import './handover-releases.test.mjs';
 import './handover-releases-ui.test.mjs';
 import './handover-state.test.mjs';
 import './handover-state-ui.test.mjs';
+import './c10-handover-execution.test.mjs';

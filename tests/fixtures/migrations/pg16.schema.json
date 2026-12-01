@@ -164,7 +164,7 @@
     "validated": true
   },
   "constraint audit_events.audit_events_entity_type_check": {
-    "definition": "CHECK ((entity_type = ANY (ARRAY['hse_event'::text, 'certification'::text, 'tool'::text, 'site'::text, 'hse_asset'::text, 'hse_inspection'::text, 'hse_inspection_template'::text, 'inspection_finding'::text, 'purchase_order'::text, 'purchase_order_item'::text, 'package'::text, 'package_item'::text, 'shipment'::text, 'shipment_receipt'::text, 'deviation'::text, 'task'::text, 'place'::text, 'asset'::text, 'wbs_place_link'::text, 'handover_dossier'::text, 'handover_revision'::text, 'handover_attestation'::text, 'handover_release'::text, 'handover_release_state'::text])))",
+    "definition": "CHECK ((entity_type = ANY (ARRAY['hse_event'::text, 'certification'::text, 'tool'::text, 'site'::text, 'hse_asset'::text, 'hse_inspection'::text, 'hse_inspection_template'::text, 'inspection_finding'::text, 'purchase_order'::text, 'purchase_order_item'::text, 'package'::text, 'package_item'::text, 'shipment'::text, 'shipment_receipt'::text, 'deviation'::text, 'task'::text, 'place'::text, 'asset'::text, 'wbs_place_link'::text, 'handover_dossier'::text, 'handover_revision'::text, 'handover_attestation'::text, 'handover_release'::text, 'handover_release_state'::text, 'handover_execution_link'::text])))",
     "validated": true
   },
   "constraint audit_events.audit_events_pkey": {
@@ -613,6 +613,50 @@
   },
   "constraint handover_dossiers.handover_dossiers_site_id_fkey": {
     "definition": "FOREIGN KEY (site_id) REFERENCES sites(id)",
+    "validated": true
+  },
+  "constraint handover_execution_links.handover_execution_links_created_by_id_fkey": {
+    "definition": "FOREIGN KEY (created_by_id) REFERENCES users(id)",
+    "validated": true
+  },
+  "constraint handover_execution_links.handover_execution_links_dossier_id_fkey": {
+    "definition": "FOREIGN KEY (dossier_id) REFERENCES handover_dossiers(id)",
+    "validated": true
+  },
+  "constraint handover_execution_links.handover_execution_links_kind_requirement_check": {
+    "definition": "CHECK (((target_kind = 'task'::text) OR (requirement = 'access'::text)))",
+    "validated": true
+  },
+  "constraint handover_execution_links.handover_execution_links_pkey": {
+    "definition": "PRIMARY KEY (id)",
+    "validated": true
+  },
+  "constraint handover_execution_links.handover_execution_links_requirement_check": {
+    "definition": "CHECK ((requirement = ANY (ARRAY['access'::text, 'start'::text, 'submit'::text, 'verify'::text, 'reopen'::text])))",
+    "validated": true
+  },
+  "constraint handover_execution_links.handover_execution_links_revision_id_fkey": {
+    "definition": "FOREIGN KEY (revision_id) REFERENCES handover_dossier_revisions(id)",
+    "validated": true
+  },
+  "constraint handover_execution_links.handover_execution_links_revocation_check": {
+    "definition": "CHECK ((((revoked_at IS NULL) AND (revoked_by_id IS NULL) AND (revoke_reason IS NULL)) OR ((revoked_at IS NOT NULL) AND (revoked_by_id IS NOT NULL) AND (revoke_reason IS NOT NULL))))",
+    "validated": true
+  },
+  "constraint handover_execution_links.handover_execution_links_revoked_by_id_fkey": {
+    "definition": "FOREIGN KEY (revoked_by_id) REFERENCES users(id)",
+    "validated": true
+  },
+  "constraint handover_execution_links.handover_execution_links_scope_kind_check": {
+    "definition": "CHECK ((scope_kind = ANY (ARRAY['place'::text, 'asset'::text, 'document'::text, 'evidence'::text])))",
+    "validated": true
+  },
+  "constraint handover_execution_links.handover_execution_links_site_id_fkey": {
+    "definition": "FOREIGN KEY (site_id) REFERENCES sites(id)",
+    "validated": true
+  },
+  "constraint handover_execution_links.handover_execution_links_target_kind_check": {
+    "definition": "CHECK ((target_kind = ANY (ARRAY['wbs'::text, 'task'::text, 'deviation'::text])))",
     "validated": true
   },
   "constraint handover_revision_refs.handover_revision_refs_pkey": {
@@ -2383,6 +2427,22 @@
   },
   "index handover_dossiers_site": {
     "definition": "CREATE INDEX handover_dossiers_site ON handover_dossiers USING btree (site_id)",
+    "valid": true
+  },
+  "index handover_execution_links_active": {
+    "definition": "CREATE UNIQUE INDEX handover_execution_links_active ON handover_execution_links USING btree (site_id, dossier_id, scope_kind, scope_ref_id, target_kind, target_id, requirement) WHERE (revoked_at IS NULL)",
+    "valid": true
+  },
+  "index handover_execution_links_dossier": {
+    "definition": "CREATE INDEX handover_execution_links_dossier ON handover_execution_links USING btree (site_id, dossier_id, created_at)",
+    "valid": true
+  },
+  "index handover_execution_links_pkey": {
+    "definition": "CREATE UNIQUE INDEX handover_execution_links_pkey ON handover_execution_links USING btree (id)",
+    "valid": true
+  },
+  "index handover_execution_links_target": {
+    "definition": "CREATE INDEX handover_execution_links_target ON handover_execution_links USING btree (site_id, target_kind, target_id, requirement) WHERE (revoked_at IS NULL)",
     "valid": true
   },
   "index handover_revision_refs_pkey": {
@@ -5807,6 +5867,155 @@
         "name": "updated_at",
         "type": "timestamp with time zone",
         "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      }
+    ]
+  },
+  "table handover_execution_links": {
+    "definition": null,
+    "columns": [
+      {
+        "name": "id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "site_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "dossier_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "revision_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "scope_kind",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "scope_ref_id",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "scope_label",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "scope_status",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "target_kind",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "target_id",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "target_label",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "target_status",
+        "type": "text",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "requirement",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "created_by_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "created_at",
+        "type": "timestamp with time zone",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "revoked_at",
+        "type": "timestamp with time zone",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "revoked_by_id",
+        "type": "uuid",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "revoke_reason",
+        "type": "text",
+        "required": false,
         "default_value": null,
         "identity": "",
         "generated": ""
