@@ -741,7 +741,7 @@ function makeDetailContainer(documentRef) {
       const elements = Object.create(null);
       for (const field of fields) if (!(field.name in elements)) elements[field.name] = field;
       const form = {
-        dataset: { handoverForm: attributes['data-handover-form'] },
+        dataset: { handoverForm: attributes['data-handover-form'], handoverEntity: attributes['data-handover-entity'] },
         fields, children: [], elements,
         appendChild(node) { form.children.push(node); },
         contains(node) { return fields.includes(node); },
@@ -866,6 +866,110 @@ for (const language of ['it', 'en']) {
   });
 }
 
+// C-13 UX03: identity belongs to the revision, not to the form's position. An
+// unsaved edit therefore stays with draft A while draft B is selected and comes
+// back only when A is selected again.
+test('C-13 UX03: two draft revisions never exchange their unsaved input', async () => {
+  const draftA = { ...revision, id: 'draft-a', revision: 2, status: 'draft',
+    title: 'Draft A', intended_use: 'Server text A' };
+  const draftB = { ...revision, id: 'draft-b', revision: 3, status: 'draft',
+    title: 'Draft B', intended_use: 'Server text B' };
+  const drafts = { [draftA.id]: draftA, [draftB.id]: draftB };
+  const draftDossier = { ...dossier, current_revision_id: draftA.id, revisions: [draftB, draftA] };
+  const { api } = executionApi({
+    getHandoverDossier: async () => draftDossier,
+    getHandoverRevision: async (site, dossierId, id) => drafts[id],
+  });
+  const root = inputRoot();
+  mountHandoverDossiers(root, { api, site: 'site-1', role: 'owner', t: t('it') });
+  await openDossier(root);
+  assert.equal(detailForm(root, 'edit-revision').dataset.handoverEntity, 'revision:draft-a');
+  typeIn(detailForm(root, 'edit-revision'), 'intendedUse', 'Unsaved text belonging to A');
+
+  await root.firstElementChild.onclick({ target: { closest: () => ({ dataset: {
+    handoverAction: 'open-revision', id: draftB.id } }) } });
+  await flush();
+  assert.equal(detailForm(root, 'edit-revision').dataset.handoverEntity, 'revision:draft-b');
+  assert.equal(formField(detailForm(root, 'edit-revision'), 'title').value, 'Draft B');
+  assert.equal(formField(detailForm(root, 'edit-revision'), 'intendedUse').value, 'Server text B');
+
+  await root.firstElementChild.onclick({ target: { closest: () => ({ dataset: {
+    handoverAction: 'open-revision', id: draftA.id } }) } });
+  await flush();
+  assert.equal(detailForm(root, 'edit-revision').dataset.handoverEntity, 'revision:draft-a');
+  assert.equal(formField(detailForm(root, 'edit-revision'), 'intendedUse').value,
+    'Unsaved text belonging to A');
+});
+
+// C-13 UX03: the loader can repaint after submission and before the write fails.
+// The submitted snapshot outlives that paint and is restored in full with the
+// error instead of being mistaken for a draft already discarded.
+test('C-13 UX03: a release refused after the targets repaint retains all submitted fields', async () => {
+  let releaseTargets = () => {};
+  let rejectRelease = () => {};
+  const targetGate = new Promise(resolve => { releaseTargets = resolve; });
+  const writeGate = new Promise((resolve, reject) => { rejectRelease = reject; });
+  const { api } = executionApi({
+    listTasks: async () => {
+      await targetGate;
+      return [{ id: 'task-1', title: 'Synthetic task', status: 'todo' }];
+    },
+    createHandoverRelease: async () => writeGate,
+  });
+  const root = inputRoot();
+  mountHandoverDossiers(root, { api, site: 'site-1', role: 'owner', t: t('it') });
+  await openDossier(root);
+  const form = detailForm(root, 'release-decision');
+  formField(form, 'outcome').value = 'released_for_defined_use';
+  formField(form, 'conditions').value = 'Submitted conditions';
+  formField(form, 'measures').value = 'Submitted measures';
+  formField(form, 'userIds').value = 'synthetic-user-1';
+  const submission = root.firstElementChild.onsubmit({ preventDefault() {}, target: { closest: () => form } });
+
+  releaseTargets();
+  await flush();
+  await flush();
+  await flush();
+  // The intermediate render really happened: the execution form is now offered.
+  assert.ok(detailForm(root, 'execution-link'));
+  rejectRelease(apiError('SYNTHETIC_WRITE_REFUSED', 'Synthetic release write refused.'));
+  await submission;
+  await flush();
+
+  const restored = detailForm(root, 'release-decision');
+  assert.equal(formField(restored, 'outcome').value, 'released_for_defined_use');
+  assert.equal(formField(restored, 'conditions').value, 'Submitted conditions');
+  assert.equal(formField(restored, 'measures').value, 'Submitted measures');
+  assert.equal(formField(restored, 'userIds').value, 'synthetic-user-1');
+  assert.match(root.innerHTML, /role="alert"/);
+  assert.ok(root.innerHTML.includes('Synthetic release write refused.'));
+});
+
+// C-13 UX03: success is the other terminal outcome. The snapshot is discarded,
+// the clean server paint wins, and an unrelated later render cannot resurrect it.
+test('C-13 UX03: a successful release discards its snapshot across later renders', async () => {
+  const { api, calls } = executionApi({
+    createHandoverRelease: async (site, dossierId, input) => { calls.releases.push([site, dossierId, input]); },
+  });
+  const root = inputRoot();
+  mountHandoverDossiers(root, { api, site: 'site-1', role: 'owner', t: t('it') });
+  await openDossier(root);
+  const form = detailForm(root, 'release-decision');
+  formField(form, 'conditions').value = 'Conditions already accepted';
+  formField(form, 'measures').value = 'Measures already accepted';
+  await root.firstElementChild.onsubmit({ preventDefault() {}, target: { closest: () => form } });
+  await flush();
+  assert.equal(calls.releases.length, 1);
+  assert.equal(formField(detailForm(root, 'release-decision'), 'conditions').value, '');
+  assert.equal(formField(detailForm(root, 'release-decision'), 'measures').value, '');
+
+  await root.firstElementChild.onclick({ target: { closest: () => ({ dataset: {
+    handoverAction: 'revoke-execution-link', id: 'link-1' } }) } });
+  assert.match(root.innerHTML, /data-handover-form="revoke-execution-link"/);
+  assert.equal(formField(detailForm(root, 'release-decision'), 'conditions').value, '');
+  assert.equal(formField(detailForm(root, 'release-decision'), 'measures').value, '');
+});
+
 // C-13 UX03: when the server changed the same field meanwhile, the user's input
 // wins but the difference is stated in the form, never hidden.
 for (const language of ['it', 'en']) {
@@ -925,9 +1029,9 @@ for (const language of ['it', 'en']) {
   });
 }
 
-// C-13 UX03: the model identifies a field by form, name and index, so a set of
-// checkboxes is restored choice by choice, and a field the user never touched
-// keeps following the server.
+// C-13 UX03: the model identifies a field by logical form entity, name and index,
+// so a set of checkboxes is restored choice by choice, and a field the user never
+// touched keeps following the server.
 test('C-13 UX03: the input model restores by name and index and never invents a value', () => {
   const documentRef = { activeElement: null, createElement: () => ({ dataset: {} }) };
   const paint = html => {
@@ -935,7 +1039,7 @@ test('C-13 UX03: the input model restores by name and index and never invents a 
     container.innerHTML = html;
     return container;
   };
-  const form = (title, note, checked) => `<div><form data-handover-form="edit-revision" class="form-grid">
+  const form = (title, note, checked) => `<div><form data-handover-form="edit-revision" data-handover-entity="revision:revision-test" class="form-grid">
     <label><input type="checkbox" name="scope" value="place:1"${checked ? ' checked' : ''}></label>
     <label><input type="checkbox" name="scope" value="place:2"></label>
     <label><input name="title" value="${title}"></label>
@@ -962,8 +1066,8 @@ test('C-13 UX03: the input model restores by name and index and never invents a 
   // there is no difference to state.
   assert.equal(restored.conflicts.size, 0);
   // The painted values are the server ones, not the user's text.
-  assert.equal(restored.values.get('edit-revision#0|title#0'), 'server title, second issue');
-  assert.equal(restored.values.get('edit-revision#0|note#0'), 'server note');
+  assert.equal(restored.values.get('edit-revision@revision:revision-test|title#0'), 'server title, second issue');
+  assert.equal(restored.values.get('edit-revision@revision:revision-test|note#0'), 'server note');
 });
 
 // C-13 UX03: the user chooses target kind "task", a task that is not the first, and
@@ -1092,7 +1196,7 @@ test('C-13 UX03: the restore follows the dependency of the selects across passes
   emissions.length = 0;
   restoreDetailInput(after, captured, painted);
   assert.deepEqual(emissions, []);
-  assert.equal(restored.values.get('execution-link#0|targetKind#0'), 'wbs');
+  assert.equal(restored.values.get('execution-link@detail|targetKind#0'), 'wbs');
 });
 
 // C-13 UX03: the value the user chose may no longer exist in the data the server
@@ -1141,7 +1245,7 @@ test('C-13 UX03: a captured value the new options no longer offer is not invente
   // ...the task the server removed keeps the value the panel painted.
   assert.equal(afterTarget.value, 'task-3');
   assert.equal([...afterTarget.querySelectorAll('option')].map(option => option.value).join(','), 'task-3');
-  assert.equal(restored.values.get('execution-link#0|targetId#0'), 'wbs-1');
+  assert.equal(restored.values.get('execution-link@detail|targetId#0'), 'wbs-1');
   // The restore ends: the driver was asked once, and the value that cannot be put
   // back is not retried in a loop.
   assert.deepEqual(emissions, ['task']);

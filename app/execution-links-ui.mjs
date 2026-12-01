@@ -143,7 +143,7 @@ function scopeOption(ref) {
 // The form declares one link on the current published revision, because the API
 // refuses a link on any other revision. The target choices are the records the
 // server let this caller read: a denied module is named, never silently empty.
-function creationForm({ targets, targetStates, currentRevision, t }) {
+function creationForm({ targets, targetStates, currentRevision, inputTarget = null, t }) {
   if (!currentRevision) return `<p class="note" data-execution-links-no-revision>${esc(t('executionLinksNoPublishedRevision'))}</p>`;
   // Until the server has answered about the readable modules the form states that
   // it is still reading: it must not claim there is nothing to choose.
@@ -164,8 +164,11 @@ function creationForm({ targets, targetStates, currentRevision, t }) {
     return `${notes}<p class="note" data-execution-links-no-target>${esc(t('executionLinksNoTarget'))}</p>`;
   }
   const kind = availableKinds[0];
+  const identity = inputTarget && availableKinds.includes(inputTarget.kind)
+    && (targets[inputTarget.kind] || []).some(target => String(target.id) === String(inputTarget.id))
+    ? inputTarget : { kind, id: targets[kind][0].id };
   const scopeOptions = refs.map(scopeOption);
-  return `<form data-handover-form="execution-link" class="form-grid">
+  return `<form data-handover-form="execution-link" data-handover-entity="target:${esc(identity.kind)}:${esc(identity.id)}" class="form-grid">
     <label class="field"><span>${esc(t('executionLinksTargetKind'))}</span>
       <select name="targetKind" required>${availableKinds.map(option => `<option value="${esc(option)}">${esc(t(targetKindKeys[option]))}</option>`).join('')}</select></label>
     <label class="field"><span>${esc(t('executionLinksTarget'))}</span>
@@ -183,7 +186,7 @@ function creationForm({ targets, targetStates, currentRevision, t }) {
 }
 
 function revokeForm(link, t) {
-  return `<form data-handover-form="revoke-execution-link" data-execution-link-id="${esc(link.id)}" class="form-grid">
+  return `<form data-handover-form="revoke-execution-link" data-handover-entity="link:${esc(link.id)}" data-execution-link-id="${esc(link.id)}" class="form-grid">
     <label class="field full"><span>${esc(t('executionLinkRevokeReason'))}</span>
       <textarea name="reason" required maxlength="2000" rows="2"></textarea></label>
     <p class="note full">${esc(t('executionLinkRevokeConfirm'))}</p>
@@ -217,7 +220,7 @@ function linkRow(link, { outcomes, canWrite, revokeLinkId, t }) {
 // denied never reaches this list because the API already omitted it.
 export function renderHandoverExecutionLinks({
   links = [], outcomes = {}, targets = {}, targetStates = {}, currentRevision = null,
-  revokeLinkId = null, error = null, canWrite = false, t,
+  revokeLinkId = null, inputTarget = null, error = null, canWrite = false, t,
 } = {}) {
   const rows = Array.isArray(links) ? links : [];
   const active = rows.filter(link => link.active).length;
@@ -241,7 +244,7 @@ export function renderHandoverExecutionLinks({
         <th scope="col">${esc(t('handoverActions'))}</th>
       </tr></thead><tbody>${rows.map(link => linkRow(link, { outcomes, canWrite, revokeLinkId, t })).join('')}
       </tbody></table></div>` : `<p class="note" data-execution-links-empty>${esc(t('executionLinksEmpty'))}</p>`}
-      ${canWrite ? creationForm({ targets, targetStates, currentRevision, t })
+      ${canWrite ? creationForm({ targets, targetStates, currentRevision, inputTarget, t })
         : `<p class="note" data-execution-links-read-only>${esc(t('executionLinksReadOnly'))}</p>`}
     </div>
   </section>`;
