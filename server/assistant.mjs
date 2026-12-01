@@ -86,8 +86,20 @@ const FAMILIES = {
 };
 
 // Relative periods are resolved on the server from the site's current calendar date, so the
-// model never has to do date arithmetic and the tool arguments stay verifiable.
-const PERIODS = ['today', 'this_week'];
+// model never has to do date arithmetic and the tool arguments stay verifiable. Only the
+// windows marked readable have a tool argument of their own; a question can still name the
+// others ("yesterday", "last week"), and the clause model keeps them as windows all the same,
+// so the guard knows that no narrowed result speaks for them.
+const PERIOD_INTENT = {
+  today: { pattern: /\b(oggi|today)\b/i, readable: true },
+  this_week: { pattern: /\b(questa settimana|settimana corrente|this week)\b/i, readable: true },
+  yesterday: { pattern: /\b(ieri|yesterday)\b/i, readable: false },
+  last_week: { pattern: /\b(settimana scorsa|scorsa settimana|last week)\b/i, readable: false },
+  last_month: { pattern: /\b(mese scorso|scorso mese|last month)\b/i, readable: false },
+  this_month: { pattern: /\b(questo mese|this month)\b/i, readable: false },
+};
+const PERIODS = Object.entries(PERIOD_INTENT).filter(([, intent]) => intent.readable)
+  .map(([period]) => period);
 function periodRange(period, today) {
   if (period === 'today') return { from: today, to: today };
   const monday = weekStart(today), sunday = new Date(`${monday}T00:00:00Z`);
@@ -275,13 +287,6 @@ const STATUS_VALUES = {
   cost_impacts: ['open', 'notification_sent', 'submitted', 'closed'],
 };
 
-// Relative periods the tools accept, keyed by the value the model must pass. A question that
-// names exactly one of them commits the answer to that window.
-const PERIOD_INTENT = {
-  today: /\b(oggi|today)\b/i,
-  this_week: /\b(questa settimana|settimana corrente|this week)\b/i,
-};
-
 // Every status the question names and that is meaningful for at least one of its families.
 // A multi-part question ("closed tasks and closed deviations", "open and closed deviations")
 // asks for each of these combinations, so a call is checked against the question, not against
@@ -291,12 +296,21 @@ function mentionedStatuses(text) {
   return Object.entries(STATUS_INTENT).filter(([, pattern]) => pattern.test(text)).map(([status]) => status);
 }
 
-// Every period the question names. A question can ask for more than one ("today and this
-// week"); each answer is validated against the window it actually queried.
-function requestedPeriods(text) {
+// Every period the question names, readable by a tool or not. A question can ask for more
+// than one ("today and last week"); each window stays its own requirement, so the answer is
+// validated against the window it actually covers.
+export function requestedPeriods(text) {
   if (typeof text !== 'string') return [];
-  return Object.keys(PERIOD_INTENT).filter(period => PERIOD_INTENT[period].test(text));
+  return Object.entries(PERIOD_INTENT).filter(([, intent]) => intent.pattern.test(text))
+    .map(([period]) => period);
 }
+
+// A clause that names a window no tool can read is not a window-less clause: the tool cannot
+// narrow the query to it, so the only evidence that speaks for it is a query with no window of
+// its own. A site-wide result covers every window inside it, while a result narrowed to
+// another window ("today") covers nothing of it. That is what keeps "deviations today or last
+// week" from reading a zero for today as an absence for the week before.
+const readablePeriod = period => PERIODS.includes(period);
 
 // A question is a list of clauses. Each clause names the family it asks about, the status it
 // names (if any) and the window it names (if any), and the three are resolved together, so
@@ -527,8 +541,9 @@ const familyOf = entry => entry.name === 'sum_hours' ? 'time_bookings' : entry.a
 // A result answers a required query when it queried that family, that status and that window.
 // A status-filtered query does not stand for the unrestricted clause, a grouped count stands
 // for any single status of its family, and a window-less query does not stand for a named
-// window (nor the other way round). A result that answers no required query supports nothing,
-// whether it is positive or negative.
+// window (nor the other way round). A window no tool can read is covered by a window-less
+// query alone: that one spans every window, a narrowed query spans only a different one.
+// A result that answers no required query supports nothing, whether it is positive or negative.
 function matchesRequirement(entry, { family, status, period }) {
   if (familyOf(entry) !== family) return false;
   if (entry.name !== 'sum_hours') {
@@ -538,6 +553,7 @@ function matchesRequirement(entry, { family, status, period }) {
       if (entry.args?.status !== status && !grouped) return false;
     } else if (entry.args?.status !== undefined) return false;
   }
+  if (period && !readablePeriod(period)) return entry.args?.period === undefined;
   return period ? entry.args?.period === period : entry.args?.period === undefined;
 }
 

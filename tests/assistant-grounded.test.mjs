@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { createSite, updateSiteAssistant } from '../server/repository.mjs';
-import { assistantApiKey, assistantProviderConfig, chat, claimGuard, dataIntent, requestedFamilies } from '../server/assistant.mjs';
+import { assistantApiKey, assistantProviderConfig, chat, claimGuard, dataIntent, requestedFamilies, requestedPeriods } from '../server/assistant.mjs';
 import { authFixture } from './helpers/auth.mjs';
 import { openSqliteTestDb } from './helpers/db.mjs';
 
@@ -1797,3 +1797,67 @@ test('assistant: an instructional request is answered directly, without a tool o
     assert.equal(result.reply, absent, question);
   }
 });
+
+test('assistant: a window the tools cannot read leaves the verification incomplete (IT/EN)', async t => {
+  const { db, auth, site, close } = await fixture();
+  t.after(close);
+  // The question names two windows but only one of them has a tool argument: the count for
+  // today is a genuine zero (DEV-701 was recorded yesterday), and it says nothing about the
+  // week before. The answer stays cautious instead of becoming an absence.
+  for (const [language, question, answer, cautious] of [
+    ['en', 'Are there deviations today or last week?', 'There are no deviations today or last week.',
+      'I could not verify it'],
+    ['it', 'Ci sono deviazioni oggi o la settimana scorsa?', 'Non ci sono deviazioni oggi né la settimana scorsa.',
+      'non ho potuto verificarlo'],
+  ]) {
+    assert.deepEqual(requestedPeriods(question), ['today', 'last_week'], question);
+    const { bodies, fetchImpl } = provider([
+      { role: 'assistant', content: '',
+        tool_calls: [toolCall('count_records', { family: 'deviations', period: 'today' })] },
+      { role: 'assistant', content: answer },
+    ]);
+    const result = await ask(db, site, auth.users.viewer, question, language,
+      { fetchImpl, apiKey: 'test-key', now: NOW });
+    assert.equal(bodies[0].tool_choice, 'required', question);
+    assert.equal(JSON.parse(bodies[1].messages.at(-1).content).total, 0, question);
+    assert.equal(result.reply, cautious, question);
+    assert.deepEqual(result.citations, [], question);
+  }
+
+  // The same zero over a window the tools can read is still an absence.
+  for (const [language, question, absent] of [
+    ['en', 'Are there deviations today?', 'no such data in this site'],
+    ['it', 'Ci sono deviazioni oggi?', 'non risulta nei dati di questo cantiere'],
+  ]) {
+    assert.deepEqual(requestedPeriods(question), ['today'], question);
+    const { fetchImpl } = provider([
+      { role: 'assistant', content: '',
+        tool_calls: [toolCall('count_records', { family: 'deviations', period: 'today' })] },
+      { role: 'assistant', content: 'There are no deviations today.' },
+    ]);
+    const result = await ask(db, site, auth.users.viewer, question, language,
+      { fetchImpl, apiKey: 'test-key', now: NOW });
+    assert.equal(result.reply, absent, question);
+  }
+
+  // A readable window that finds a row keeps its answer.
+  const positive = provider([
+    { role: 'assistant', content: '',
+      tool_calls: [toolCall('count_records', { family: 'deviations', period: 'this_week' })] },
+    { role: 'assistant', content: 'One deviation this week.' },
+  ]);
+  const kept = await ask(db, site, auth.users.viewer, 'Are there deviations this week?', 'en',
+    { fetchImpl: positive.fetchImpl, apiKey: 'test-key', now: NOW });
+  assert.equal(kept.reply, 'One deviation this week.');
+
+  // A window no tool can read on its own is covered by a query with no window: the site-wide
+  // result spans it, so the diary question about yesterday keeps its answer.
+  const unbounded = provider([
+    { role: 'assistant', content: '', tool_calls: [toolCall('find_records', { family: 'diary' })] },
+    { role: 'assistant', content: 'Ieri è stato registrato il getto.' },
+  ]);
+  const diary = await ask(db, site, auth.users.viewer, 'Cosa è stato registrato ieri in diario?', 'it',
+    { fetchImpl: unbounded.fetchImpl, apiKey: 'test-key', now: NOW });
+  assert.equal(diary.reply, 'Ieri è stato registrato il getto.');
+});
+
