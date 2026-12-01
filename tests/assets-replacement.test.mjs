@@ -36,6 +36,8 @@ async function checkReplacement(t, { db, close }) {
   const replace = (id, body, { key = randomUUID(), ...options } = {}) =>
     api(`/${id}/replace`, { ...options, method: 'POST', body, key });
   const propose = (id, role) => api(`/${id}/tag-transfer-proposal`, { role, method: 'POST', body: {} });
+  const archive = (id, body = {}, { key, ...options } = {}) =>
+    api(`/${id}/archive`, { ...options, method: 'POST', body, key });
   const read = async (path, role) => {
     const result = await api(path, { role });
     assert.equal(result.status, 200);
@@ -99,10 +101,140 @@ async function checkReplacement(t, { db, close }) {
     assert.equal(proposedSuccessor.tag, incoming.tag);
     assert.equal((await audit(outgoing.id)).length, 3);
     await archiveAsset(db, outgoing.id, {}, owner);
-    assert.deepEqual((await detail(outgoing.id, 'viewer')).successor, beforeArchive.successor);
-    assert.deepEqual((await detail(incoming.id, 'viewer')).predecessor, proposedSuccessor.predecessor);
+    assert.deepEqual((await detail(outgoing.id, 'viewer')).successor,
+      { ...beforeArchive.successor, tag: outgoing.tag, tagTransferProposal: null });
+    assert.deepEqual((await detail(incoming.id, 'viewer')).predecessor,
+      { ...proposedSuccessor.predecessor, tagTransferProposal: null });
+    assert.equal((await detail(incoming.id, 'viewer')).tag, outgoing.tag);
     assert.deepEqual(await positions(outgoing.id), history);
     assert.deepEqual(await replace(outgoing.id, input, { key }), saved);
+  });
+
+  await t.test('transfers the proposed tag on archival and consumes the proposal with successor audit', async () => {
+    const outgoing = await installed('SYN-TAG-OUT');
+    const incoming = await asset('SYN-TAG-IN');
+    assert.equal((await replace(outgoing.id, { successorId: incoming.id, effectiveAt, reason })).status, 200);
+    assert.equal((await propose(outgoing.id)).status, 200);
+    const history = await positions(outgoing.id);
+
+    assert.equal((await archive(outgoing.id)).status, 200);
+    const transferred = await detail(incoming.id);
+    assert.equal(transferred.tag, outgoing.tag);
+    assert.equal(transferred.predecessor.tagTransferProposal, null);
+    assert.equal((await detail(outgoing.id)).successor.tagTransferProposal, null);
+    assert.equal((await detail(outgoing.id)).tag, outgoing.tag);
+    const tagEvents = (await audit(incoming.id)).filter(event => event.action === 'update' && JSON.parse(event.changes).tag);
+    assert.equal(tagEvents.length, 1);
+    const transfer = JSON.parse(tagEvents[0].changes);
+    assert.deepEqual(transfer.tag, { from: incoming.tag, to: outgoing.tag });
+    assert.deepEqual(await positions(outgoing.id), history);
+  });
+
+  await t.test('applies the proposed tag recorded at proposal time, not a later edit, and consumes the stale proposal', async () => {
+    const outgoing = await installed('SYN-STALE-A');
+    const incoming = await asset('SYN-STALE-IN');
+    assert.equal((await replace(outgoing.id, { successorId: incoming.id, effectiveAt, reason })).status, 200);
+    assert.equal((await propose(outgoing.id)).status, 200);
+    // Edit the predecessor tag after the proposal was recorded.
+    const edited = await api(`/${outgoing.id}`, { method: 'PATCH', key: randomUUID(),
+      body: { revision: (await detail(outgoing.id)).revision, tag: 'SYN-STALE-B' } });
+    assert.equal(edited.status, 200);
+    assert.equal(edited.body.tag, 'SYN-STALE-B');
+
+    assert.equal((await archive(outgoing.id)).status, 200);
+    const successor = await detail(incoming.id);
+    // The tag captured in the proposal was SYN-STALE-A; the later SYN-STALE-B edit must not transfer.
+    assert.equal(successor.tag, 'SYN-STALE-A');
+    assert.equal(successor.predecessor.tagTransferProposal, null);
+  });
+
+  await t.test('does not transfer a tag or add successor events without a proposal', async () => {
+    const outgoing = await installed('SYN-NO-PROPOSAL-OUT');
+    const incoming = await asset('SYN-NO-PROPOSAL-IN');
+    assert.equal((await replace(outgoing.id, { successorId: incoming.id, effectiveAt, reason })).status, 200);
+    const before = await detail(incoming.id);
+    const events = await audit(incoming.id);
+
+    assert.equal((await archive(outgoing.id)).status, 200);
+    assert.deepEqual(await detail(incoming.id), before);
+    assert.deepEqual(await audit(incoming.id), events);
+  });
+
+  await t.test('rolls back archival and the proposal when another active asset takes the tag', async () => {
+    const outgoing = await installed('SYN-CONFLICT-OUT');
+    const incoming = await asset('SYN-CONFLICT-IN');
+    const occupant = await asset('SYN-CONFLICT-THIRD');
+    assert.equal((await replace(outgoing.id, { successorId: incoming.id, effectiveAt, reason })).status, 200);
+    assert.equal((await propose(outgoing.id)).status, 200);
+    const before = await detail(outgoing.id);
+    const beforeSuccessor = await detail(incoming.id);
+    const beforeOccupant = await detail(occupant.id);
+    const history = await positions(outgoing.id);
+    const predecessorEvents = await audit(outgoing.id);
+    const successorEvents = await audit(incoming.id);
+    let injected = false;
+    const conflictingDb = {
+      get: db.get.bind(db),
+      isUniqueViolation: db.isUniqueViolation.bind(db),
+      transaction: write => db.transaction(tx => write({ ...tx, get: async (sql, ...params) => {
+        const row = await tx.get(sql, ...params);
+        if (!injected && sql.startsWith('UPDATE assets SET archived_at')) {
+          injected = true;
+          await tx.run('UPDATE assets SET tag = ? WHERE id = ?', outgoing.tag, occupant.id);
+        }
+        return row;
+      } })),
+    };
+    const key = randomUUID();
+    await assert.rejects(archiveAsset(conflictingDb, outgoing.id, {}, owner, key), error => {
+      assert.equal(error.status, 409);
+      assert.equal(error.code, 'DUPLICATE_ASSET_TAG');
+      return true;
+    });
+
+    assert.deepEqual(await detail(outgoing.id), before);
+    assert.deepEqual(await detail(incoming.id), beforeSuccessor);
+    assert.deepEqual(await detail(occupant.id), beforeOccupant);
+    assert.deepEqual(await positions(outgoing.id), history);
+    assert.deepEqual(await audit(outgoing.id), predecessorEvents);
+    assert.deepEqual(await audit(incoming.id), successorEvents);
+    assert.equal(await db.get('SELECT key FROM idempotency_keys WHERE key = ?', key), undefined);
+  });
+
+  await t.test('replays archival without a second tag transfer or successor audit', async () => {
+    const outgoing = await installed('SYN-REPLAY-OUT');
+    const incoming = await asset('SYN-REPLAY-IN');
+    assert.equal((await replace(outgoing.id, { successorId: incoming.id, effectiveAt, reason })).status, 200);
+    assert.equal((await propose(outgoing.id)).status, 200);
+    const key = randomUUID();
+    const saved = await archive(outgoing.id, {}, { key });
+    assert.equal(saved.status, 200);
+    const transferred = await detail(incoming.id);
+    const events = await audit(incoming.id);
+    assert.equal(transferred.tag, outgoing.tag);
+    assert.equal(events.filter(event => event.action === 'update' && JSON.parse(event.changes).tag).length, 1);
+
+    assert.deepEqual(await archive(outgoing.id, {}, { key }), saved);
+    assert.deepEqual(await detail(incoming.id), transferred);
+    assert.deepEqual(await audit(incoming.id), events);
+  });
+
+  await t.test('leaves the proposal intact when the successor is already archived', async () => {
+    const outgoing = await installed('SYN-ARCHIVED-OUT');
+    const incoming = await asset('SYN-ARCHIVED-IN');
+    assert.equal((await replace(outgoing.id, { successorId: incoming.id, effectiveAt, reason })).status, 200);
+    const proposal = await propose(outgoing.id);
+    assert.equal(proposal.status, 200);
+    assert.equal((await archive(incoming.id)).status, 200);
+    const beforeSuccessor = await detail(incoming.id);
+    const successorEvents = await audit(incoming.id);
+
+    assert.equal((await archive(outgoing.id)).status, 200);
+    const successor = await detail(incoming.id);
+    assert.equal(successor.tag, incoming.tag);
+    assert.deepEqual(successor.predecessor.tagTransferProposal, proposal.body);
+    assert.deepEqual(successor, beforeSuccessor);
+    assert.deepEqual(await audit(incoming.id), successorEvents);
   });
 
   await t.test('rejects invalid successors and event times with no mutation', async () => {

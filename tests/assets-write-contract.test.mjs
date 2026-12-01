@@ -118,7 +118,7 @@ async function checkWriteContract(t, { db, close }) {
     assert.equal(archived.body.revision, 6);
     assert.equal(archived.body.status, 'replaced');
     assert.equal(archived.body.tag, outgoing.tag);
-    assert.equal((await detail(successor.id)).tag, successor.tag);
+    assert.equal((await detail(successor.id)).tag, outgoing.tag);
     assert.deepEqual(await positions(successor.id), []);
     for (const [action, body, key, saved] of [
       ['install', installInput, installKey, installed], ['move', move, moveKey, moved],
@@ -129,7 +129,7 @@ async function checkWriteContract(t, { db, close }) {
       assert.deepEqual(await command(outgoing.id, action, body, key), saved);
     }
     assert.equal((await detail(outgoing.id)).revision, 6);
-    assert.equal((await detail(successor.id)).revision, 3);
+    assert.equal((await detail(successor.id)).revision, 4);
     assert.deepEqual((await positions(outgoing.id)).map(row => [row.place_id, row.valid_from, row.valid_to]),
       [[origin.id, start, transfer], [destination.id, transfer, replacement]]);
     const events = await audit(outgoing.id);
