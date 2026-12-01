@@ -739,6 +739,30 @@
     "definition": "CHECK ((result = ANY (ARRAY['ok'::text, 'not_ok'::text, 'na'::text, 'not_verified'::text])))",
     "validated": true
   },
+  "constraint hse_inspection_links.hse_inspection_links_inspection_id_fkey": {
+    "definition": "FOREIGN KEY (inspection_id) REFERENCES hse_inspections(id)",
+    "validated": true
+  },
+  "constraint hse_inspection_links.hse_inspection_links_pkey": {
+    "definition": "PRIMARY KEY (site_id, inspection_id)",
+    "validated": true
+  },
+  "constraint hse_inspection_links.hse_inspection_links_site_id_company_id_fkey": {
+    "definition": "FOREIGN KEY (site_id, company_id) REFERENCES registry_companies(site_id, id)",
+    "validated": true
+  },
+  "constraint hse_inspection_links.hse_inspection_links_site_id_fkey": {
+    "definition": "FOREIGN KEY (site_id) REFERENCES sites(id)",
+    "validated": true
+  },
+  "constraint hse_inspection_links.hse_inspection_links_site_id_person_id_fkey": {
+    "definition": "FOREIGN KEY (site_id, person_id) REFERENCES registry_people(site_id, id)",
+    "validated": true
+  },
+  "constraint hse_inspection_links.hse_inspection_links_target_check": {
+    "definition": "CHECK (((person_id IS NOT NULL) OR (company_id IS NOT NULL)))",
+    "validated": true
+  },
   "constraint hse_inspections.hse_inspections_asset_id_fkey": {
     "definition": "FOREIGN KEY (asset_id) REFERENCES hse_assets(id)",
     "validated": true
@@ -2495,6 +2519,10 @@
   },
   "index hse_inspection_items_pkey": {
     "definition": "CREATE UNIQUE INDEX hse_inspection_items_pkey ON hse_inspection_items USING btree (id)",
+    "valid": true
+  },
+  "index hse_inspection_links_pkey": {
+    "definition": "CREATE UNIQUE INDEX hse_inspection_links_pkey ON hse_inspection_links USING btree (site_id, inspection_id)",
     "valid": true
   },
   "index hse_inspections_pkey": {
@@ -6455,6 +6483,99 @@
       },
       {
         "name": "evidence_attachment_id",
+        "type": "uuid",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      }
+    ]
+  },
+  "table hse_inspection_links": {
+    "definition": null,
+    "columns": [
+      {
+        "name": "site_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "inspection_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "person_id",
+        "type": "uuid",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "company_id",
+        "type": "uuid",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "person_label",
+        "type": "text",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "company_label",
+        "type": "text",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "fact_date",
+        "type": "date",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "person_attributed_at",
+        "type": "timestamp with time zone",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "person_batch_id",
+        "type": "uuid",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "company_attributed_at",
+        "type": "timestamp with time zone",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "company_batch_id",
         "type": "uuid",
         "required": false,
         "default_value": null,
