@@ -154,7 +154,7 @@ async function session(env, viewport, { mobile = false, loseInspectionResponse =
     // Explicit local shell allowlist, including self-hosted fonts; all else is aborted.
     const shell = ['index.html', 'app.mjs', 'api.mjs', 'webauthn-client.mjs', 'domain.mjs', 'hse-permissions.mjs',
       'dashboard-layout.mjs', 'offline.mjs', 'i18n.mjs', 'language.mjs', 'places-ui.mjs', 'place-selector.mjs', 'task-locations-ui.mjs', 'attachment-evidence-ui.mjs',
-      'assets-ui.mjs', 'registry-ui.mjs',
+      'assets-ui.mjs', 'registry-ui.mjs', 'areas-ui.mjs',
       'styles.css', 'fonts.css', 'manifest.webmanifest', 'assets/logo.svg'];
     if (!shell.includes(file) && !/^assets\/fonts\/[a-z0-9-]+\.woff2$/.test(file)) return route.abort('blockedbyclient');
     const contentType = ({ '.html': 'text/html', '.css': 'text/css', '.mjs': 'text/javascript',
@@ -1080,13 +1080,190 @@ async function offline(env) {
   } finally { await s.context.close(); }
 }
 
+// --- C-11: visual evidence of the areas view -------------------------------
+// This case is evidence, not a regression: it renders the field view of the
+// handover areas at the two supported viewports and writes the two PNGs the
+// C-11 card still lists as pending. It reuses the same impianto as the online
+// case — in-memory SQLite, loopback server, intercepted shell — so it needs no
+// server started by hand and no environment beyond the one the other browser
+// flows already need (Playwright and Chromium, see README). C11_EVIDENCE_DIR
+// overrides the output folder; the default is the evidence path the card names.
+// The demo fixture records no handover dossier, so this case creates synthetic
+// dossiers and release decisions through the loopback HTTP API, with a
+// password-confirmed owner session: the areas view is then exercised end to end,
+// not rendered from a stub. Screenshots are written outside the checkout, in the
+// evidence folder the card names, and cover the whole rendered page so no area
+// card is cut at the fold.
+const AREAS_EVIDENCE_DIR = process.env.C11_EVIDENCE_DIR || '/root/vps-ops/evidence/c11';
+const AREAS_MOBILE_SHOT = path.join(AREAS_EVIDENCE_DIR, 'areas-mobile-390.png');
+const AREAS_DESKTOP_SHOT = path.join(AREAS_EVIDENCE_DIR, 'areas-desktop-1440.png');
+const AREAS_PASSWORD = 'Local-owner-5b!';
+const AREAS_CONDITIONS = 'Synthetic supervision by the area manager.';
+const AREAS_MEASURES = 'Synthetic daily check of the residual punch list.';
+
+async function apiCall(url, { method = 'GET', body, cookie } = {}) {
+  const response = await fetch(url, { method,
+    headers: { ...(cookie ? { cookie } : {}), ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
+    body: body === undefined ? undefined : JSON.stringify(body) });
+  const text = await response.text();
+  assert.ok(response.status >= 200 && response.status < 300, `${method} ${url} answered ${response.status}: ${text}`);
+  return text ? JSON.parse(text) : null;
+}
+
+// Synthetic fixture: one dossier releases a room with restrictions, a second
+// room of the same dossier stays outside the recorded perimeter, and a second
+// dossier releases a room for its declared use. That gives the view three areas
+// in three different effective states without inventing a state: each one is
+// the C-09 effective state the server recomputes at the read.
+async function areasFixture(env) {
+  const { login, createLoginLimiter } = await import('../server/auth.mjs');
+  const { token } = await login(env.db, { email: 'owner@example.invalid', password: AREAS_PASSWORD },
+    { limiter: createLoginLimiter() });
+  const cookie = `sa_session=${token}`;
+  const base = `${env.apiUrl}/api/sites/${env.site.id}`;
+  const post = (route, body) => apiCall(`${base}/${route}`, { method: 'POST', body, cookie });
+  const owner = await env.db.get('SELECT id, name FROM users WHERE email = ?', 'owner@example.invalid');
+  const place = name => apiCall(`${env.apiUrl}/api/places`, { method: 'POST', cookie,
+    body: { siteId: env.site.id, kind: 'room', name } });
+  const released = await place('Synthetic released room');
+  const outside = await place('Synthetic room outside the perimeter');
+  const definedUse = await place('Synthetic defined-use room');
+  const person = await post('people', { reason: 'Synthetic areas fixture', name: 'Synthetic areas authority' });
+  await post('account-links', { reason: 'Synthetic areas fixture', personId: person.id, accountId: owner.id });
+  const grant = await post('authority-roles', { reason: 'Synthetic areas fixture', personId: person.id,
+    role: 'verifier', validFrom: '2026-01-01T00:00:00.000Z', validTo: '2031-12-31T00:00:00.000Z' });
+  const prepare = async (title, placeIds) => {
+    const dossier = await post('handover/dossiers', { title });
+    const revision = await post(`handover/dossiers/${dossier.id}/revisions`,
+      { title: 'Synthetic issue', intendedUse: 'Synthetic delivery documentation', excludedPlaceIds: [] });
+    for (const placeId of placeIds) {
+      await post(`handover/dossiers/${dossier.id}/revisions/${revision.id}/refs`, { refKind: 'place', refId: placeId });
+    }
+    const published = await post(`handover/dossiers/${dossier.id}/revisions/${revision.id}/publish`);
+    // An attestation requires a password confirmation inside the five-minute
+    // window the server enforces, exactly as a real release decision does.
+    await apiCall(`${env.apiUrl}/api/auth/reauthenticate`, { method: 'POST', cookie,
+      body: { password: AREAS_PASSWORD } });
+    await post(`handover/dossiers/${dossier.id}/revisions/${revision.id}/attestations`,
+      { authorityRoleId: grant.id, text: 'Synthetic delivery confirmed.', revisionContentHash: published.content_hash });
+    return { dossier, revision: published };
+  };
+  const release = (dossier, body) => post(`handover/dossiers/${dossier.id}/releases`, body);
+  const restricted = await prepare('Synthetic restricted dossier', [released.id, outside.id]);
+  await release(restricted.dossier, {
+    outcome: 'released_with_restrictions', revisionId: restricted.revision.id,
+    conditions: AREAS_CONDITIONS, measures: AREAS_MEASURES,
+    scope: [{ kind: 'place', id: released.id }], users: [{ role: 'verifier' }],
+    validity: { until: '2030-12-31' },
+    residualActions: [{ action: 'Synthetic residual action', responsibleUserId: owner.id }],
+  });
+  const defined = await prepare('Synthetic defined-use dossier', [definedUse.id]);
+  await release(defined.dossier, { outcome: 'released_for_defined_use', revisionId: defined.revision.id });
+  return { released, outside, definedUse };
+}
+
+// The PNG header carries the real capture size.
+function pngSize(buffer) {
+  assert.equal(buffer.subarray(1, 4).toString('ascii'), 'PNG', 'Evidence file is not a PNG');
+  return { width: buffer.readUInt32BE(16), height: buffer.readUInt32BE(20) };
+}
+
+// A Playwright full-page capture paints a fixed bar at the bottom of the
+// viewport, in the middle of the image: on the phone the bottom navigation
+// would sit over the state counts and cut them. Growing the viewport to the
+// rendered height instead keeps the page in its normal flow — the fixed bar
+// stays at the foot of the capture — and leaves the width untouched.
+async function captureWholePage(page, file) {
+  const width = page.viewportSize().width;
+  const measure = () => page.evaluate(() => Math.ceil(document.documentElement.scrollHeight));
+  let height = await measure();
+  await page.setViewportSize({ width, height });
+  const grown = await measure();
+  if (grown > height) {
+    height = grown;
+    await page.setViewportSize({ width, height });
+  }
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  await noOverflow(page);
+  await page.screenshot({ path: file });
+  return { width, height };
+}
+
+async function areasShots(env) {
+  const { messages } = await import('../app/i18n.mjs');
+  const viewSource = await fs.readFile(path.join(appRoot, 'areas-ui.mjs'), 'utf8');
+  // The view names, in code and on screen, that a release it cannot verify is
+  // not a release. The wording is part of the evidence, not decoration.
+  assert.match(viewSource, /unverifiable:\s*'areaReasonUnverifiable'/);
+  assert.match(messages.it.areaReasonUnverifiable, /non può stabilire/);
+  assert.match(messages.en.areaReasonUnverifiable, /cannot state/);
+  assert.match(messages.it.areasServerNotice, /non è verificabile/);
+  assert.match(messages.en.areasServerNotice, /cannot be verified/);
+  await areasFixture(env);
+  await fs.mkdir(AREAS_EVIDENCE_DIR, { recursive: true });
+  const shots = [];
+  for (const shot of [
+    { viewport: { width: 390, height: 844 }, mobile: true, file: AREAS_MOBILE_SHOT },
+    { viewport: { width: 1440, height: 900 }, mobile: false, file: AREAS_DESKTOP_SHOT },
+  ]) {
+    const s = await session(env, shot.viewport, { mobile: shot.mobile });
+    try {
+      const { page } = s;
+      await signIn(page, 'owner', env.site);
+      await go(page, 'areas');
+      const view = page.locator('[data-handover-areas]');
+      await view.waitFor({ state: 'visible' });
+      assert.equal(await view.getAttribute('data-areas-state'), 'ready', 'The areas view is not showing a server state');
+      const lang = await page.evaluate(() => document.documentElement.lang?.startsWith('en') ? 'en' : 'it');
+      // The server notice states that the effective state cannot be verified
+      // without a connection: the view never falls back to a stored state.
+      await hasText(page.locator('[data-area-server-notice]'), messages[lang].areasServerNotice);
+      const cards = page.locator('.area-card');
+      const states = await cards.evaluateAll(rows => rows.map(row => row.dataset.areaState));
+      assert.equal(states.length, 3, `Unexpected area cards: ${states.join(', ')}`);
+      assert.ok(new Set(states).size >= 2, `The areas do not show different states: ${states.join(', ')}`);
+      for (const [state, key] of [['released_with_restrictions', 'areaStateRestricted'],
+        ['not_released', 'areaStateNotReleased'], ['released_for_defined_use', 'areaStateDefinedUse']]) {
+        assert.ok(states.includes(state), `Missing the ${state} area: ${states.join(', ')}`);
+        const text = await cards.filter({ has: page.locator(`[data-area-state="${state}"]`) }).first().textContent();
+        assert.ok(text.includes(messages[lang][key]),
+          `Area ${state} does not name its state: ${text.slice(0, 200)}`);
+      }
+      // The recorded restrictions are visible to the role that decided them.
+      await hasText(page.locator('[data-area-restrictions]'), AREAS_CONDITIONS);
+      const overflowing = await page.evaluate(() => [...document.querySelectorAll('.area-card')].flatMap(card => {
+        const box = card.getBoundingClientRect();
+        return [...card.querySelectorAll('dd, code')].filter(node => {
+          const rect = node.getBoundingClientRect();
+          return rect.width > 0 && rect.right > box.right + 0.5;
+        }).map(node => `${node.tagName}:${Math.round(node.getBoundingClientRect().right - box.right)}px:${node.textContent.slice(0, 40)}`);
+      }));
+      if (overflowing.length) console.log(`WARN areas layout at ${shot.viewport.width}px: content past card edge`, overflowing);
+      await noOverflow(page);
+      const capture = await captureWholePage(page, shot.file);
+      const png = await fs.readFile(shot.file);
+      const size = pngSize(png);
+      assert.ok(png.length > 0, 'The screenshot is empty');
+      assert.equal(size.width, capture.width, `The capture is not ${capture.width}px wide`);
+      s.check();
+      shots.push({ ...shot, bytes: png.length, ...size });
+    } finally { await s.context.close(); }
+  }
+  for (const shot of shots) {
+    console.log(`C-11 areas evidence: ${shot.file} — ${shot.width}x${shot.height}px, ${shot.bytes} bytes ` +
+      `(viewport ${shot.viewport.width}x${shot.viewport.height}${shot.mobile ? ', mobile' : ', desktop'})`);
+  }
+  console.log('PASS areas-shots: effective state for three areas in different states, restrictions, ' +
+    'unverifiable notice, no horizontal overflow');
+}
+
 async function run() {
   const args = process.argv.slice(2);
-  assert.ok(args.length <= 1 && (!args.length || ['--case=online', '--case=offline'].includes(args[0])),
-    'Usage: node tests/browser-c03.cjs [--case=online|--case=offline]');
+  assert.ok(args.length <= 1 && (!args[0] || ['--case=online', '--case=offline', '--case=areas-shots'].includes(args[0])),
+    'Usage: node tests/browser-c03.cjs [--case=online|--case=offline|--case=areas-shots]');
   const selected = args[0]?.slice('--case='.length) || 'online';
   const env = await setup();
-  try { await ({ online, offline })[selected](env); }
+  try { await ({ online, offline, 'areas-shots': areasShots })[selected](env); }
   finally {
     await env.browser.close();
     await new Promise(resolve => env.server.close(resolve));
