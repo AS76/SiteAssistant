@@ -472,6 +472,114 @@ for (const driver of ['sqlite', 'pg']) test(`handover execution links ${driver =
     t.assert.deepEqual(await taskEvents(taskA.id), ['create', 'start']);
   });
 
+  await t.test('H12: a decision covers the linked area only in the revision it released', async () => {
+    // A link names an area of one exact revision; the decision names the revision
+    // it released. A later revision has its own set of references, so an empty
+    // perimeter releases the areas of that revision, not the areas the previous
+    // one recorded and the new one dropped.
+    t.mock.timers.setTime(Date.parse('2030-02-03T01:30:00.000Z'));
+    const ownerCookie = await relogin('owner');
+    const keptArea = checked(t, await request('/api/places', { method: 'POST', cookie: ownerCookie,
+      body: { siteId: site.id, kind: 'room', name: 'Synthetic area retained by revision two' } }), 201);
+    const laterRevision = async (dossierId, supersedesId, refs) => {
+      const draft = await handover(`handover/dossiers/${dossierId}/revisions`, {
+        supersedesId, title: 'Synthetic later issue', intendedUse: 'Delivery documentation', excludedPlaceIds: [],
+      }, { cookie: ownerCookie });
+      for (const ref of refs) {
+        await handover(`handover/dossiers/${dossierId}/revisions/${draft.id}/refs`,
+          { refKind: 'place', refId: ref.id }, { cookie: ownerCookie });
+      }
+      const published = await handover(`handover/dossiers/${dossierId}/revisions/${draft.id}/publish`,
+        undefined, { cookie: ownerCookie });
+      await reauth(ownerCookie);
+      checked(t, await send(`handover/dossiers/${dossierId}/revisions/${draft.id}/attestations`, {
+        method: 'POST', cookie: ownerCookie, key: randomUUID(),
+        body: { authorityRoleId: grant.id, text: 'Synthetic later delivery confirmed.',
+          revisionContentHash: published.content_hash },
+      }), 201);
+      return published;
+    };
+
+    const dropped = await prepare('Synthetic dropped-area dossier', { cookie: ownerCookie });
+    const droppedWbs = checked(t, await request('/api/wbs', { method: 'POST', cookie: ownerCookie, body: {
+      site_id: site.id, wbs_code: 'S11.1', description: 'Synthetic dropped area scope',
+    } }), 201);
+    const droppedTask = await newTask('Synthetic dropped area task', { cookie: ownerCookie });
+    const controlTask = await newTask('Synthetic first-revision control task', { cookie: ownerCookie });
+    const linkDropped = (targetKind, targetId, requirement) => addLink(dropped.dossier.id, {
+      revisionId: dropped.revision.id, scopeKind: 'place', scopeRefId: place.id, targetKind, targetId, requirement,
+    }, { cookie: ownerCookie });
+    checked(t, await linkDropped('wbs', droppedWbs.id, 'access'), 201);
+    checked(t, await linkDropped('task', droppedTask.id, 'start'), 201);
+    checked(t, await linkDropped('task', controlTask.id, 'start'), 201);
+    // Control: while the decision names the revision the links were created on,
+    // the linked area is released and the transition passes.
+    checked(t, await decide(dropped.dossier.id, { outcome: 'released_for_defined_use', revisionId: dropped.revision.id },
+      { cookie: ownerCookie }), 201);
+    checked(t, await access('wbs', droppedWbs.id, 'access'), 200);
+    checked(t, await transition(controlTask.id, { to: 'in_progress' }, { cookie: ownerCookie }), 200);
+    t.assert.deepEqual(await taskEvents(controlTask.id), ['create', 'start']);
+
+    // Revision two records only another area: it no longer carries the area the
+    // stale links name, and the new decision records no perimeter.
+    const droppedNext = await laterRevision(dropped.dossier.id, dropped.revision.id, [keptArea]);
+    t.mock.timers.setTime(Date.parse('2030-02-03T01:35:00.000Z'));
+    checked(t, await decide(dropped.dossier.id, { outcome: 'released_for_defined_use', revisionId: droppedNext.id },
+      { cookie: ownerCookie }), 201);
+    const droppedState = checked(t, await send(`handover/dossiers/${dropped.dossier.id}/release-state`), 200);
+    t.assert.equal(droppedState.state, 'released_for_defined_use');
+    t.assert.equal(droppedState.basis, 'verified');
+    t.assert.equal(droppedState.decision.revision_id, droppedNext.id.toLowerCase());
+    // The dossier is released and the perimeter is empty, but the released
+    // revision does not record the linked area: the stale link stays refused.
+    const refusedAccess = await access('wbs', droppedWbs.id, 'access');
+    checked(t, refusedAccess, 409, 'release_prerequisite_not_met');
+    t.assert.match(refusedAccess.body.error, /released revision does not record the linked area/);
+    t.assert.match(refusedAccess.body.error, /released_for_defined_use/);
+    const refusedTransition = await transition(droppedTask.id, { to: 'in_progress' }, { cookie: ownerCookie });
+    checked(t, refusedTransition, 409, 'release_prerequisite_not_met');
+    t.assert.match(refusedTransition.body.error, /released revision does not record the linked area/);
+    t.assert.equal((await db.get('SELECT status FROM tasks WHERE id = ?', droppedTask.id)).status, 'todo');
+    t.assert.deepEqual(await taskEvents(droppedTask.id), ['create']);
+
+    // Revision two that keeps the same area changes nothing: the stale link names
+    // an area the released revision still records, so it is covered.
+    t.mock.timers.setTime(Date.parse('2030-02-03T01:40:00.000Z'));
+    const kept = await prepare('Synthetic retained-area dossier', { cookie: ownerCookie });
+    const keptWbs = checked(t, await request('/api/wbs', { method: 'POST', cookie: ownerCookie, body: {
+      site_id: site.id, wbs_code: 'S11.2', description: 'Synthetic retained area scope',
+    } }), 201);
+    const keptTask = await newTask('Synthetic retained area task', { cookie: ownerCookie });
+    const keptLinks = (targetKind, targetId, requirement) => addLink(kept.dossier.id, {
+      revisionId: kept.revision.id, scopeKind: 'place', scopeRefId: place.id, targetKind, targetId, requirement,
+    }, { cookie: ownerCookie });
+    checked(t, await keptLinks('wbs', keptWbs.id, 'access'), 201);
+    checked(t, await keptLinks('task', keptTask.id, 'start'), 201);
+    const keptNext = await laterRevision(kept.dossier.id, kept.revision.id, [place, keptArea]);
+    checked(t, await decide(kept.dossier.id, { outcome: 'released_for_defined_use', revisionId: keptNext.id },
+      { cookie: ownerCookie }), 201);
+    const keptAccess = checked(t, await access('wbs', keptWbs.id, 'access'), 200);
+    t.assert.equal(keptAccess.prerequisites[0].covered, true);
+    t.assert.equal(keptAccess.prerequisites[0].coverage, 'declared_use');
+    t.assert.equal(keptAccess.prerequisites[0].released, true);
+    // The prerequisite still reports the revision the link names, not the one the
+    // decision released.
+    t.assert.equal(keptAccess.prerequisites[0].revision_id, kept.revision.id.toLowerCase());
+    checked(t, await transition(keptTask.id, { to: 'in_progress' }, { cookie: ownerCookie }), 200);
+    t.assert.deepEqual(await taskEvents(keptTask.id), ['create', 'start']);
+
+    // Counter-proof on the valid path: a link created on the released revision is
+    // covered the same way and keeps gating the transition.
+    const currentTask = await newTask('Synthetic current revision task', { cookie: ownerCookie });
+    checked(t, await addLink(kept.dossier.id, { revisionId: keptNext.id, scopeKind: 'place', scopeRefId: place.id,
+      targetKind: 'task', targetId: currentTask.id, requirement: 'start' }, { cookie: ownerCookie }), 201);
+    const currentAccess = checked(t, await access('task', currentTask.id, 'start'), 200);
+    t.assert.equal(currentAccess.prerequisites[0].coverage, 'declared_use');
+    t.assert.equal(currentAccess.prerequisites[0].released, true);
+    checked(t, await transition(currentTask.id, { to: 'in_progress' }, { cookie: ownerCookie }), 200);
+    t.assert.deepEqual(await taskEvents(currentTask.id), ['create', 'start']);
+  });
+
   await t.test('H12: a denied target module is enforced on links and on their snapshots', async () => {
     // The module permission of the target is the one the ordinary routes use: the
     // viewer keeps the tasks module denied only, the editor loses the WBS and the

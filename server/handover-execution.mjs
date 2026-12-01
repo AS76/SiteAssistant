@@ -245,26 +245,40 @@ async function activeLinks(db, siteId, targetKind, targetId, requirement) {
 
 // The prerequisite is met only by a state the server recomputes now. The state
 // is read from C-09, never cached and never inferred from a progress value.
-// A release with a recorded perimeter covers only the areas it names: the link
-// names one area, and the decision must cover that area, not merely the dossier.
-function decisionCovers(decision, link) {
-  const scope = decision?.scope ?? [];
-  // A decision that records no perimeter releases the revision for its declared
-  // use; a restricted release always records one.
-  if (!scope.length) return true;
+// A link names one area of one exact revision, and the decision names the
+// revision it released: the area is looked up in *that* revision, because an
+// empty perimeter releases the areas of its own revision, never the areas an
+// earlier revision recorded and a later one dropped. A recorded perimeter is
+// already validated against its own revision when the decision is created.
+async function decisionCoverage(db, decision, link) {
+  if (!decision) return 'no_decision';
   const area = `${link.scope_kind}:${String(link.scope_ref_id).toLowerCase()}`;
-  return scope.some(entry => `${entry.kind}:${String(entry.id).toLowerCase()}` === area);
+  const scope = decision.scope ?? [];
+  if (scope.length) {
+    return scope.some(entry => `${entry.kind}:${String(entry.id).toLowerCase()}` === area)
+      ? 'perimeter' : 'outside_perimeter';
+  }
+  const recorded = await db.get(`SELECT 1 AS present FROM handover_revision_refs
+    WHERE revision_id = ? AND ref_kind = ? AND ref_id = ?`, decision.revision_id, link.scope_kind, link.scope_ref_id);
+  return recorded ? 'declared_use' : 'revision_without_area';
 }
 
 function refusalDetail(entry) {
-  return entry.covered
-    ? `state: ${entry.state}, basis: ${entry.basis}`
-    : `state: ${entry.state}, the released perimeter does not cover the linked area`;
+  if (entry.coverage === 'outside_perimeter') {
+    return `state: ${entry.state}, the released perimeter does not cover the linked area`;
+  }
+  if (entry.coverage === 'revision_without_area') {
+    return `state: ${entry.state}, the released revision does not record the linked area`;
+  }
+  return `state: ${entry.state}, basis: ${entry.basis}`;
 }
 
 async function prerequisite(db, link, user) {
   const state = await effectiveReleaseState(db, { siteId: link.site_id, dossierId: link.dossier_id }, user);
-  const covered = decisionCovers(state.decision, link);
+  const coverage = await decisionCoverage(db, state.decision, link);
+  // Only a recorded perimeter entry, or an area the released revision itself
+  // records, is covered: a stale link is over-restrictive, never permissive.
+  const covered = coverage === 'perimeter' || coverage === 'declared_use';
   return {
     link_id: link.id,
     dossier_id: link.dossier_id,
@@ -274,6 +288,7 @@ async function prerequisite(db, link, user) {
     expiresAt: state.expiresAt ?? null,
     expired: state.expired,
     covered,
+    coverage,
     released: covered && RELEASED_RELEASE_STATES.includes(state.state),
   };
 }

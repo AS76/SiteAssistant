@@ -88,10 +88,27 @@ ever release anything by itself.
 The state of the dossier is necessary but not sufficient: the decision must also
 cover the **area the link names**. A restricted release records its perimeter, and
 an area the perimeter does not contain is not released by it, even when the
-dossier as a whole is released. A decision that records no perimeter covers the
-revision for its declared use. The prerequisite therefore reports `covered` next
-to `released`, and `released` is `true` only when the state is a release **and**
-the area is inside the recorded perimeter.
+dossier as a whole is released.
+
+A decision that records no perimeter covers the areas of **the revision the
+decision released** for its declared use, and only those. The link keeps the
+revision it was created on, while `createRevision` gives a later revision its own
+set of references: a revision can drop an area the previous one recorded. The
+check therefore looks the linked area up in `handover_revision_refs` of the
+decision's revision before treating an empty perimeter as coverage. An area the
+released revision no longer records is not covered — the refusal is conservative,
+because a revision that dropped an area released nothing about it, and the link
+cannot outlive the record it named. The same check answers the superseded-link
+case: a link left on an older revision stays usable exactly while the released
+revision still carries its area, and is over-restrictive otherwise.
+
+The prerequisite therefore reports `covered` and `coverage` next to `released`,
+and `released` is `true` only when the state is a release **and** the area is
+covered. `coverage` names the reason: `perimeter` (the area is listed in the
+recorded perimeter), `declared_use` (no perimeter is recorded and the released
+revision records the area), `outside_perimeter` (the recorded perimeter does not
+name it), `revision_without_area` (the released revision no longer records it) or
+`no_decision`.
 
 A task without an active link is not dependent: the transition behaves exactly as
 before (acceptance **H11**).
@@ -132,6 +149,7 @@ tasks and deviations call `requireModule`). The link is not a way around it:
 | Unknown link | `404 EXECUTION_LINK_NOT_FOUND` |
 | Dependent access or transition without a valid release | `409 release_prerequisite_not_met` |
 | Dependent access or transition whose linked area is outside the perimeter the decision records | `409 release_prerequisite_not_met` |
+| Dependent access or transition whose linked area is no longer recorded in the released revision | `409 release_prerequisite_not_met` |
 | Target module (`wbs`, `tasks`, `deviations`) denied to the caller, when resolving the target, in the listing, with an explicit filter or on revocation | `403 MODULE_FORBIDDEN` |
 | Reader role creating or revoking a link | `403 FORBIDDEN` |
 
@@ -170,10 +188,12 @@ where `scope` is `{ kind, ref_id, label, status }` and `target` is
 The access check returns
 `{ site_id, target_kind, target_id, requirement, dependent, allowed, prerequisites }`.
 `dependent` is `false` when no active link exists: the absence of a link never
-blocks anything. Each prerequisite reports the link, the dossier, the revision,
-the effective state, the basis, the expiry, `covered` (the linked area is inside
-the perimeter the decision records) and `released` (the state is a release **and**
-the area is covered).
+blocks anything. Each prerequisite reports the link, the dossier, the revision
+the link names, the effective state, the basis, the expiry, `coverage` (why the
+decision covers the area, or does not), `covered` (the linked area is covered by
+the decision: a recorded perimeter entry, or an area the released revision
+records when the decision records no perimeter) and `released` (the state is a
+release **and** the area is covered).
 
 ### Task transitions
 
@@ -225,7 +245,11 @@ status and the task events are unchanged, and nothing is written.
   at creation and at the explicit access check. It also verifies that the listing
   never returns the snapshot of a denied module, that an explicit `target_kind`
   naming it is refused, and that an authorised role keeps creating and reading
-  the same links.
+  the same links. It also covers the link and the decision naming different
+  revisions: a later revision that drops the linked area refuses the stale link
+  (access and transition) even when the new decision records no perimeter, a
+  later revision that keeps the area leaves the same stale link released, and a
+  link created on the new revision is released as a control.
 
 ## 10. Conservative choices and out of scope
 
@@ -234,6 +258,12 @@ status and the task events are unchanged, and nothing is written.
   blocking **only** the transitions that explicitly require a release.
 - A link names the current published revision, as a decision does. A superseded
   revision keeps its history but cannot receive new links.
+- An empty perimeter is read as "the areas of the revision the decision
+  released", never as "every area a link ever named": the linked area is checked
+  against the references of the decision's revision. The alternative — refusing
+  every link whose revision is not the decision's revision — was rejected because
+  it would also refuse a link whose area the new revision still records, where
+  nothing has changed and the release does cover it.
 - Every active prerequisite must hold; the check is not a vote.
 - A revoked link is kept with its author and reason instead of being deleted,
   because it explains why a transition was blocked in the past.
