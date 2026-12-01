@@ -35,6 +35,7 @@ async function source({ tx, site, module }, { recordId, field }) {
   // Applied receipts keep the source revision distinct after compensation removes its link.
   const row = await tx.get(`SELECT e.employee_no, e.first_name, e.last_name, e.company, e.team, e.supervisor,
       e.source_entity_key_id, l.person_id AS link_id, l.person_label AS link_label,
+      l.source_entity_key_id AS link_source_identity,
       (SELECT CAST(count(*) AS INTEGER) FROM reconciliation_items r
        WHERE r.site_id = e.site_id AND r.module = ? AND r.record_id = e.id AND r.field = ?
          AND r.applied_at IS NOT NULL) AS attribution_revision
@@ -42,8 +43,10 @@ async function source({ tx, site, module }, { recordId, field }) {
     LEFT JOIN workforce_person_links l ON l.site_id = e.site_id AND l.employee_id = e.id
     WHERE e.site_id = ? AND e.id = ?`, module, field, site, recordId);
   if (!row) return null;
-  const { link_id, link_label, ...snapshot } = row;
-  return { ...snapshot, field, link: link_id ? { id: link_id, label: link_label } : null };
+  const { link_id, link_label, link_source_identity, ...snapshot } = row;
+  const currentLink = link_id && link_source_identity !== null
+    && link_source_identity === snapshot.source_entity_key_id;
+  return { ...snapshot, field, link: currentLink ? { id: link_id, label: link_label } : null };
 }
 
 async function candidates({ tx, site }, { first_name, last_name }) {
@@ -119,13 +122,15 @@ async function apply(ctx, { recordId, field }, batchId, snapshot, decision, targ
   const { id, name, revision } = record;
   if (snapshot.link?.id === id && snapshot.link.label === name) return { status: 'matched' };
   await tx.run(`INSERT INTO workforce_person_links
-    (site_id, employee_id, source_namespace, source_employee_no, person_id, person_label,
+    (site_id, employee_id, source_namespace, source_employee_no, source_entity_key_id, person_id, person_label,
       fact_date, person_attributed_at, person_batch_id)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (site_id, employee_id) DO UPDATE SET
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (site_id, employee_id) DO UPDATE SET
       source_namespace = excluded.source_namespace, source_employee_no = excluded.source_employee_no,
+      source_entity_key_id = excluded.source_entity_key_id,
       person_id = excluded.person_id, person_label = excluded.person_label, fact_date = excluded.fact_date,
       person_attributed_at = excluded.person_attributed_at, person_batch_id = excluded.person_batch_id`,
-  site, recordId, 'planning-workbook', snapshot.employee_no, id, name, at.slice(0, 10), at, batchId);
+  site, recordId, 'planning-workbook', snapshot.employee_no, snapshot.source_entity_key_id,
+  id, name, at.slice(0, 10), at, batchId);
   const before = { id: recordId, site_id: site, person_id: snapshot.link?.id ?? null,
     person_label: snapshot.link?.label ?? null };
   const after = { ...before, person_id: id, person_label: name };

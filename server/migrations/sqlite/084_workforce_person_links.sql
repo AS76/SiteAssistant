@@ -7,6 +7,7 @@ CREATE TABLE workforce_person_links (
   employee_id TEXT NOT NULL,
   source_namespace TEXT NOT NULL,
   source_employee_no TEXT NOT NULL,
+  source_entity_key_id TEXT,
   person_id TEXT,
   person_label TEXT,
   fact_date DATE NOT NULL,

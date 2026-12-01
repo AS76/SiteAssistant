@@ -186,8 +186,9 @@ for (const driver of ['sqlite', 'pg']) test(`Workforce person bridge (${driver})
     await batches.decide(db, f.site.id, input, auth.users.editor);
     await db.run('UPDATE employees SET source_entity_key_id = ? WHERE site_id = ? AND id = ?',
       randomUUID(), f.site.id, f.employeeId);
-    await assert.rejects(() => batches.apply(db, f.site.id, input.batchId, auth.users.editor),
-      { status: 409, code: 'RECONCILIATION_STALE' });
+    const stale = await batches.apply(db, f.site.id, input.batchId, auth.users.editor);
+    assert.equal(stale.counts.stale, 1);
+    assert.equal(stale.counts.applied, 0);
     assert.equal(await linkRow(f), undefined);
 
     const [freshItem] = (await preview(f)).items;
@@ -196,6 +197,41 @@ for (const driver of ['sqlite', 'pg']) test(`Workforce person bridge (${driver})
     const applied = await batches.apply(db, f.site.id, freshInput.batchId, auth.users.editor);
     assert.equal(applied.counts.applied, 1);
     assert.equal((await linkRow(f)).person_id, person.id);
+  });
+
+  await t.test('An applied link is reopened and rebound when the source identity changes', async () => {
+    const f = await fixture();
+    const originalIdentity = randomUUID();
+    const replacementIdentity = randomUUID();
+    await db.run('UPDATE employees SET source_entity_key_id = ? WHERE site_id = ? AND id = ?',
+      originalIdentity, f.site.id, f.employeeId);
+    const originalPerson = await f.person('Example Operator');
+    const replacementPerson = await f.person('Example Operator Reserve');
+    const { applied } = await applyLink(f, originalPerson);
+    assert.equal(applied.counts.applied, 1);
+    assert.equal((await linkRow(f)).source_entity_key_id, originalIdentity);
+
+    await db.run('UPDATE employees SET source_entity_key_id = ? WHERE site_id = ? AND id = ?',
+      replacementIdentity, f.site.id, f.employeeId);
+    const [freshItem] = (await preview(f)).items;
+    assert.equal(freshItem.status, 'unresolved');
+    assert.equal(freshItem.source.link, null);
+    assert.equal(freshItem.source.person_id, undefined);
+    assert.equal(freshItem.candidates.total, 2);
+    assert.deepEqual(new Set(freshItem.candidates.records.map(row => row.id)),
+      new Set([originalPerson.id, replacementPerson.id]));
+
+    const freshInput = request(decisionItem(freshItem, link(replacementPerson)));
+    await batches.decide(db, f.site.id, freshInput, auth.users.editor);
+    const rebound = await batches.apply(db, f.site.id, freshInput.batchId, auth.users.editor);
+    assert.equal(rebound.counts.applied, 1);
+    const stored = await linkRow(f);
+    assert.equal(stored.person_id, replacementPerson.id);
+    assert.equal(stored.source_entity_key_id, replacementIdentity);
+    const [currentItem] = (await preview(f)).items;
+    assert.equal(currentItem.status, 'matched');
+    assert.deepEqual(currentItem.source.link,
+      { id: replacementPerson.id, label: 'Example Operator Reserve' });
   });
 
   await t.test('Homonyms are both offered and neither is selected automatically', async () => {

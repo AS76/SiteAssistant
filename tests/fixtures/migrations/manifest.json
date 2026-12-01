@@ -464,7 +464,7 @@
   {
     "version": "084",
     "file": "084_workforce_person_links.sql",
-    "sqlite": "6ea53fa309f66faed9bc4bbdc3203aa1162a7c0f9147f5d260f858ce8e9c244f",
-    "pg": "8e4e000cd7e0aaee1ab2a64652549cb00d5ae6592feac6466bbdd15bd66d8509"
+    "sqlite": "3cfc12a412152be6670db9b13ebebd9c5ce7a6fd6482766f20c5edc209c530f8",
+    "pg": "4373b6f5f8efd021a4b8fcd05ef857e06a971f6df82bb8d27bc97c78dbb01945"
   }
 ]
