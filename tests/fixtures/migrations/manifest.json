@@ -454,5 +454,11 @@
     "file": "082_hse_inspection_links.sql",
     "sqlite": "dcdd870d31c759d65c24adc47cdb1c6ee43a349e949ac933badcd32dd400d299",
     "pg": "b550a9e57727d133ec2d6ac005625d8b0a159d317db5bf22db22154b67b87a50"
+  },
+  {
+    "version": "083",
+    "file": "083_company_operational_roles.sql",
+    "sqlite": "0b6ed88b382ec2c01e512eee16f9099dfb4730cb388f5a5445af9226824b43d2",
+    "pg": "fca61d30efc4e02e792d2793cf26d8a31377277182d10984ae8860778fba76d5"
   }
 ]

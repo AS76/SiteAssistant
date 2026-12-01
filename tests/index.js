@@ -102,6 +102,7 @@ import './increment-41-ui.test.mjs';
 import './site-jurisdiction.test.mjs';
 import './site-registry.test.mjs';
 import './site-registry-pg.test.mjs';
+import './registry-company-roles.test.mjs';
 import './tool-reconciliation.test.mjs';
 import './task-reconciliation.test.mjs';
 import './task-reconciliation.pg.test.mjs';
