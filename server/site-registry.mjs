@@ -16,6 +16,7 @@ const registers = {
   companies: {},
   teams: { leadCompanyId: 'lead_company_id' },
 };
+export const COMPANY_ROLE_KINDS = ['contractor', 'subcontractor', 'inspection_body', 'supplier', 'manufacturer', 'warranty_provider'];
 const relations = {
   affiliations: {
     refs: { personId: 'people', companyId: 'companies' },
@@ -253,7 +254,7 @@ async function createRelation(ctx, collection, input, { leadChange = false } = {
       break;
     case 'company-roles':
       extra = ['role'];
-      fields.role = choice(input.role, 'role', ['contractor', 'subcontractor', 'inspection_body', 'supplier']);
+      fields.role = choice(input.role, 'role', COMPANY_ROLE_KINDS);
       break;
     case 'team-memberships':
       extra = ['role'];

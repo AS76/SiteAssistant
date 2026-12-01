@@ -195,7 +195,7 @@ for (const [driver, open] of [['sqlite', temporarySqlite], ['pg', temporaryPGlit
     const index = committed.indexOf('059');
     t.assert.ok(index >= 0);
     t.assert.deepStrictEqual(committed.slice(index + 1),
-      ['060', '061', '062', '063', '064', '065', '066', '067', '068', '069', '070', '071', '072', '073', '074', '075', '076', '077', '078', '079', '080', '081', '082']);
+      ['060', '061', '062', '063', '064', '065', '066', '067', '068', '069', '070', '071', '072', '073', '074', '075', '076', '077', '078', '079', '080', '081', '082', '083']);
     t.assert.deepStrictEqual({ ...await db.get('SELECT * FROM tools WHERE id = ?', tool) }, { ...toolBefore });
     t.assert.deepStrictEqual({ ...await db.get('SELECT * FROM tasks WHERE id = ?', task) }, { ...taskBefore });
     t.assert.strictEqual(taskBefore.company, null);
