@@ -12211,6 +12211,14 @@
         "generated": ""
       },
       {
+        "name": "source_entity_key_id",
+        "type": "uuid",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
         "name": "person_id",
         "type": "uuid",
         "required": false,
