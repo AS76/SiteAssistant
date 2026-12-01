@@ -7,7 +7,6 @@ import { assistantPrices, assertAssistantBudget, beginAssistantUsage, finishAssi
 import { calendarDateFormatter, calendarDayStart, weekStart } from './operational-day.mjs';
 
 const fail = (code, message, status = 400) => { throw new RepositoryError(status, message, code); };
-// The provider-specific default belongs to the legacy DeepSeek credential only.
 const LEGACY_BASE = 'https://api.deepseek.com';
 const DEFAULT_MODEL = process.env.ASSISTANT_MODEL || 'deepseek-flash';
 const MAX_TOOL_ROUNDS = 4;
@@ -15,20 +14,27 @@ const MAX_ROWS = 20;
 
 const trimmed = value => typeof value === 'string' ? value.trim() : '';
 
-// One credential, two names. ASSISTANT_API_KEY is the current variable; DEEPSEEK_API_KEY is
-// read only as a fallback, for installations configured before the rename. The source decides
-// the destination: a generic key must name its base URL, so the key is never sent to a default
-// endpoint that belongs to another provider.
+function isDeepSeekBaseUrl(baseUrl) {
+  try {
+    const url = new URL(baseUrl);
+    return url.protocol === 'https:' && url.hostname.toLowerCase() === 'api.deepseek.com';
+  } catch {
+    return false;
+  }
+}
+
 export function assistantProviderConfig({ apiKey, baseUrl, env = process.env } = {}) {
-  const source = apiKey !== undefined ? 'option' : trimmed(env.ASSISTANT_API_KEY) ? 'env' : 'legacy';
-  const key = apiKey !== undefined ? trimmed(apiKey)
-    : source === 'env' ? trimmed(env.ASSISTANT_API_KEY) : trimmed(env.DEEPSEEK_API_KEY);
-  const configured = baseUrl !== undefined ? trimmed(baseUrl) : trimmed(env.ASSISTANT_BASE_URL);
-  if (!key) return { key: '', baseUrl: configured || null, source };
-  if (configured) return { key, baseUrl: configured, source };
-  // Only a key passed programmatically or the legacy DeepSeek variable keep the old default.
-  if (source === 'env') return { key, baseUrl: null, source };
-  return { key, baseUrl: LEGACY_BASE, source };
+  const envKey = trimmed(env.ASSISTANT_API_KEY);
+  const source = apiKey !== undefined ? 'option' : envKey ? 'env' : 'legacy';
+  const key = source === 'option' ? trimmed(apiKey) : envKey || trimmed(env.DEEPSEEK_API_KEY);
+  // Unchanged precedence: an explicit argument wins, otherwise the environment decides.
+  const rawBaseUrl = baseUrl !== undefined ? baseUrl : env.ASSISTANT_BASE_URL;
+  const configured = trimmed(rawBaseUrl);
+  if (!key || source === 'env') return { key, baseUrl: configured || null, source, mismatch: false };
+  if (source === 'legacy' && rawBaseUrl !== undefined && !isDeepSeekBaseUrl(configured)) {
+    return { key: '', baseUrl: null, source, mismatch: true };
+  }
+  return { key, baseUrl: configured || LEGACY_BASE, source, mismatch: false };
 }
 
 export function assistantApiKey(env = process.env) {
@@ -777,6 +783,9 @@ export async function chat(db, { siteId, user, messages, view, language = 'it' }
   if (!site.assistant_enabled) fail('ASSISTANT_DISABLED', 'Assistente disattivato per questo cantiere.', 409);
   await assertAssistantBudget(db, siteId);
   const destination = assistantProviderConfig({ apiKey, baseUrl });
+  if (destination.mismatch) {
+    fail('ASSISTANT_CREDENTIAL_MISMATCH', 'La chiave DeepSeek legacy si può usare solo con api.deepseek.com. Per un altro provider configura ASSISTANT_API_KEY.', 503);
+  }
   if (!destination.key) fail('ASSISTANT_NOT_CONFIGURED', 'Assistente non configurato.', 503);
   // A generic key without its own endpoint is a configuration error, not a guess: the request
   // stops here, before any outbound call.

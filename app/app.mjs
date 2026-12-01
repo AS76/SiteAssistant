@@ -3884,6 +3884,7 @@ const assistantErrorKeys = {
   ASSISTANT_AUTH: 'aiErrorAuth', ASSISTANT_RATE_LIMITED: 'aiErrorRate',
   ASSISTANT_BUDGET_EXCEEDED: 'aiErrorBudget',
   ASSISTANT_UNAVAILABLE: 'aiErrorUnavailable', ASSISTANT_NOT_CONFIGURED: 'aiErrorUnavailable', NETWORK_ERROR: 'aiErrorUnavailable',
+  ASSISTANT_CREDENTIAL_MISMATCH: 'assistantErrorCredentialMismatch',
 };
 function renderAssistant() {
   const panel = $('#ai-panel');
