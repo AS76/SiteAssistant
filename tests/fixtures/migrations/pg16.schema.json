@@ -1400,7 +1400,7 @@
     "validated": true
   },
   "constraint registry_company_roles.registry_company_roles_role_check": {
-    "definition": "CHECK ((role = ANY (ARRAY['contractor'::text, 'subcontractor'::text, 'inspection_body'::text, 'supplier'::text])))",
+    "definition": "CHECK ((role = ANY (ARRAY['contractor'::text, 'subcontractor'::text, 'inspection_body'::text, 'supplier'::text, 'manufacturer'::text, 'warranty_provider'::text])))",
     "validated": true
   },
   "constraint registry_company_roles.registry_company_roles_site_id_company_id_fkey": {
