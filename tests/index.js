@@ -93,6 +93,7 @@ import './dashboard-layouts.test.mjs';
 import './dashboard-coverage.test.mjs';
 import './module-access.test.mjs';
 import './workforce-permissions.test.mjs';
+import './workforce-bridge.test.mjs';
 import './date-fields-ui.test.mjs';
 import './desktop-navigation.test.mjs';
 import './increment-40-ui.test.mjs';
