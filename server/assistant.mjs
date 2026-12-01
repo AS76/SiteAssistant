@@ -554,12 +554,27 @@ function resolveClauses(question, prior) {
 
 const familyOf = entry => entry.name === 'sum_hours' ? 'time_bookings' : entry.args?.family;
 
+// A window no tool can read is not covered by every window-less result: what a result can say
+// about a narrower window depends on the evidence it carries. A zero over the wider scope holds
+// inside every window within it, so an empty result supports the absence inside the requested
+// one. A row-level search returns its rows with their own dates, so the window can be read off
+// them. A positive aggregate has no date breakdown: a site-wide total of 100 deviations says
+// nothing about how many were recorded yesterday, and a sum of booked hours over the whole site
+// is just as silent about that day. A value like that stands for a window only when the query
+// asked for that window.
+const emptyScope = ({ name, result }) => isEmptyResult(name, result)
+  || (name === 'sum_hours' && (Number(result?.total_hours) === 0
+    || (Array.isArray(result?.by_item) && result.by_item.length === 0)));
+const speaksForWindow = entry => emptyScope(entry)
+  || (entry.name === 'find_records' && Boolean(FAMILIES[entry.args?.family]?.dateColumn));
+
 // A result answers a required query when it queried that family, that status and that window.
 // A status-filtered query does not stand for the unrestricted clause, a grouped count stands
 // for any single status of its family, and a window-less query does not stand for a named
-// window (nor the other way round). A window no tool can read is covered by a window-less
-// query alone: that one spans every window, a narrowed query spans only a different one.
-// A result that answers no required query supports nothing, whether it is positive or negative.
+// window (nor the other way round). A window no tool can read is covered by a query that asked
+// for that very window, and by a window-less query only as far as that query speaks for it
+// (the rule above); a query narrowed to another window spans only that other one. A result
+// that answers no required query supports nothing, whether it is positive or negative.
 function matchesRequirement(entry, { family, status, period }) {
   if (familyOf(entry) !== family) return false;
   if (entry.name !== 'sum_hours') {
@@ -569,7 +584,10 @@ function matchesRequirement(entry, { family, status, period }) {
       if (entry.args?.status !== status && !grouped) return false;
     } else if (entry.args?.status !== undefined) return false;
   }
-  if (period && !readablePeriod(period)) return entry.args?.period === undefined;
+  if (period && !readablePeriod(period)) {
+    return entry.args?.period === period
+      || (entry.args?.period === undefined && speaksForWindow(entry));
+  }
   return period ? entry.args?.period === period : entry.args?.period === undefined;
 }
 
