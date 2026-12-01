@@ -202,11 +202,18 @@ test('UX01 (en): an offline mount states the limitation without calling the serv
   const calls = [];
   const api = { listHandoverAreas: async site => { calls.push(site); return { areas: [] }; } };
   const root = areasRoot();
-  mountHandoverAreas(root, { api, site: 'site-1', offline: true, t: t('en') });
+  const connectivity = connectivityTarget();
+  mountHandoverAreas(root, { api, site: 'site-1', offline: true, t: t('en'), connectivity });
   await flush();
   assert.deepEqual(calls, []);
   assert.match(root.innerHTML, /data-areas-state="unavailable"/);
   assert.ok(root.innerHTML.includes(messages.en.areasOffline));
+
+  // Coming back online reads the state again: the limitation is not sticky.
+  connectivity.dispatch('online');
+  await flush();
+  assert.deepEqual(calls, ['site-1']);
+  assert.match(root.innerHTML, /data-areas-state="ready"/);
 });
 
 test('R01 (it): a failed read shows no last-known state', async () => {
@@ -218,4 +225,138 @@ test('R01 (it): a failed read shows no last-known state', async () => {
   assert.match(root.innerHTML, /data-area-error/);
   assert.ok(root.innerHTML.includes(messages.it.areasUnavailable));
   assert.doesNotMatch(root.innerHTML, /data-area-state=/);
+});
+
+function deferred() {
+  let settle;
+  const promise = new Promise((resolve, reject) => { settle = { resolve, reject }; });
+  return { promise, resolve: settle.resolve, reject: settle.reject };
+}
+
+function connectivityTarget() {
+  const handlers = { offline: new Set(), online: new Set() };
+  return {
+    addEventListener: (type, handler) => handlers[type]?.add(handler),
+    removeEventListener: (type, handler) => handlers[type]?.delete(handler),
+    dispatch: type => { for (const handler of [...(handlers[type] || [])]) handler(); },
+    count: type => handlers[type]?.size ?? 0,
+  };
+}
+
+const releasedPayload = () => ({ areas: [area()], counts: counts({ not_released: 0, total: 1 }),
+  computed_at: '2030-02-01T11:00:00.000Z' });
+const revokedPayload = () => ({ areas: [area({ state: 'not_released', reason: 'revoked', effective_state: 'revoked',
+  revoked_at: '2030-02-01T13:00:00.000Z', restrictions: null })],
+counts: counts({ not_released: 1, released_with_restrictions: 0, total: 1 }) });
+
+// R01: the effective state exists only on the server, so losing the connection
+// after the mount must make it explicitly unverifiable instead of leaving the
+// last release on screen.
+test('R01 (it): losing connectivity after the mount makes the state unverifiable', async () => {
+  const calls = [];
+  let payload = releasedPayload();
+  const api = { listHandoverAreas: async site => { calls.push(site); return payload; } };
+  const root = areasRoot();
+  const connectivity = connectivityTarget();
+  const mount = mountHandoverAreas(root, { api, site: 'site-1', t: t('it'), connectivity });
+  await flush();
+  assert.match(root.innerHTML, /data-area-state="released_with_restrictions"/);
+
+  // The connection is lost while the view is open: no last-known state stays.
+  connectivity.dispatch('offline');
+  assert.match(root.innerHTML, /data-areas-state="unavailable"/);
+  assert.match(root.innerHTML, /data-area-unavailable="offline"/);
+  assert.ok(root.innerHTML.includes(messages.it.areasOffline));
+  assert.doesNotMatch(root.innerHTML, /data-area-state=/);
+  assert.doesNotMatch(root.innerHTML, /Synthetic supervision condition\./);
+
+  // A reload while disconnected asks nobody and keeps stating the limitation.
+  await mount.reload();
+  assert.deepEqual(calls, ['site-1']);
+  assert.match(root.innerHTML, /data-area-unavailable="offline"/);
+
+  // Back online the view reads the state again, and a revocation recorded in the
+  // meantime is what is shown.
+  payload = revokedPayload();
+  connectivity.dispatch('online');
+  await flush();
+  assert.deepEqual(calls, ['site-1', 'site-1']);
+  assert.match(root.innerHTML, /data-area-reason="revoked"/);
+  assert.doesNotMatch(root.innerHTML, /Synthetic supervision condition\./);
+  mount.destroy();
+  assert.equal(connectivity.count('offline'), 0);
+  assert.equal(connectivity.count('online'), 0);
+});
+
+test('R01 (it): a read still in flight when the connection is lost never repaints a release', async () => {
+  const pending = deferred();
+  let call = 0;
+  const api = { listHandoverAreas: () => { call += 1; return call === 1 ? Promise.resolve(releasedPayload()) : pending.promise; } };
+  const root = areasRoot();
+  const connectivity = connectivityTarget();
+  const mount = mountHandoverAreas(root, { api, site: 'site-1', t: t('it'), connectivity });
+  await flush();
+  assert.match(root.innerHTML, /data-area-state="released_with_restrictions"/);
+
+  const reloading = mount.reload();
+  connectivity.dispatch('offline');
+  assert.match(root.innerHTML, /data-area-unavailable="offline"/);
+  // The response arrives after the loss: it is stale and cannot be displayed.
+  pending.resolve(releasedPayload());
+  await reloading;
+  await flush();
+  assert.match(root.innerHTML, /data-areas-state="unavailable"/);
+  assert.doesNotMatch(root.innerHTML, /data-area-state=/);
+  mount.destroy();
+});
+
+// R01: overlapping reloads must not let a superseded answer win, in either
+// direction: an older release never hides a newer revocation, and an older
+// failure never hides a newer success.
+test('R01 (it): only the most recent reload paints the state', async () => {
+  const pending = [];
+  const api = { listHandoverAreas: () => { const request = deferred(); pending.push(request); return request.promise; } };
+  const root = areasRoot();
+  const mount = mountHandoverAreas(root, { api, site: 'site-1', t: t('it') });
+  pending[0].resolve(releasedPayload());
+  await flush();
+  assert.match(root.innerHTML, /data-area-state="released_with_restrictions"/);
+
+  // Two overlapping reloads: the newest answers first with the revocation, then
+  // the older one answers with the release it read before it.
+  const older = mount.reload();
+  const newer = mount.reload();
+  pending[2].resolve(revokedPayload());
+  await newer;
+  assert.match(root.innerHTML, /data-area-reason="revoked"/);
+  pending[1].resolve(releasedPayload());
+  await older;
+  await flush();
+  assert.match(root.innerHTML, /data-area-reason="revoked"/);
+  assert.doesNotMatch(root.innerHTML, /data-area-state="released_with_restrictions"/);
+
+  // The same rule covers the error state: a superseded failure cannot replace a
+  // newer state, and a superseded state cannot hide a newer failure.
+  const staleFailure = mount.reload();
+  const freshSuccess = mount.reload();
+  pending[4].resolve(releasedPayload());
+  await freshSuccess;
+  assert.match(root.innerHTML, /data-area-state="released_with_restrictions"/);
+  pending[3].reject(new Error('apiSuperseded'));
+  await staleFailure;
+  await flush();
+  assert.match(root.innerHTML, /data-area-state="released_with_restrictions"/);
+  assert.doesNotMatch(root.innerHTML, /data-areas-state="unavailable"/);
+
+  const staleSuccess = mount.reload();
+  const freshFailure = mount.reload();
+  pending[6].reject(new Error('apiUnavailable'));
+  await freshFailure;
+  assert.match(root.innerHTML, /data-area-unavailable="failed"/);
+  pending[5].resolve(releasedPayload());
+  await staleSuccess;
+  await flush();
+  assert.match(root.innerHTML, /data-areas-state="unavailable"/);
+  assert.doesNotMatch(root.innerHTML, /data-area-state=/);
+  mount.destroy();
 });

@@ -1,7 +1,6 @@
 import { effectiveReleaseState, RELEASED_RELEASE_STATES, releaseDecisionCoverage } from './handover-releases.mjs';
-import { moduleAllowed } from './module-access.mjs';
 import { requireUser, uuid } from './place-asset-scope.mjs';
-import { attachmentModules, DEMO_ROLE, requireRole, ROLES } from './repository.mjs';
+import { attachmentRecord, DEMO_ROLE, RepositoryError, requireRole, ROLES } from './repository.mjs';
 
 // C-11 answers, for every area a handover dossier records, the only question
 // that matters on site: may this area be used now, and under which conditions.
@@ -60,15 +59,26 @@ function areaDisplay(state, coverage) {
 // The frozen label of a place or an asset is read through the site role, as the
 // ordinary routes read it: neither has a module of its own, and the gap is
 // declared rather than papered over. A document or an evidence reference is an
-// attachment, so the module that owns it decides; an attachment that cannot be
-// resolved is omitted instead of handing its name to a caller who may not read
-// it.
+// attachment, so the attachment authorization itself decides — the same
+// `attachmentRecord` the dossier revision and the attachments endpoints use,
+// HSE event and inspection evidence included. Module access alone is not enough:
+// an HSE reference is also reserved to the HSE read roles. An attachment the
+// caller cannot read is omitted instead of handing its name and its counts to a
+// caller who may not see it.
 async function areaReadable(db, siteId, user, ref) {
   if (ref.ref_kind === 'place' || ref.ref_kind === 'asset') return true;
-  const attachment = await db.get('SELECT entity_type FROM attachments WHERE id = ? AND site_id = ?',
+  const attachment = await db.get('SELECT id FROM attachments WHERE id = ? AND site_id = ?',
     ref.ref_id, siteId);
-  const module = attachment ? attachmentModules[attachment.entity_type] : null;
-  return Boolean(module) && await moduleAllowed(db, siteId, user, module);
+  if (!attachment) return false;
+  try {
+    await attachmentRecord(db, attachment.id, user);
+  } catch (error) {
+    // The same two answers the dossier revision already treats as "not shown":
+    // a role or module denial and an attachment whose entity is gone.
+    if (error instanceof RepositoryError && [403, 404].includes(error.status)) return false;
+    throw error;
+  }
+  return true;
 }
 
 function decisionRestrictions(state) {

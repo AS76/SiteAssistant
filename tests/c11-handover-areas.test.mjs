@@ -3,12 +3,13 @@ import { randomUUID } from 'node:crypto';
 import { PGlite } from '@electric-sql/pglite';
 import { createServer } from '../server/http.mjs';
 import { createLoginLimiter, login } from '../server/auth.mjs';
+import { createHseEvent } from '../server/hse.mjs';
 import { migrate } from '../server/migrations/index.mjs';
-import { createSite } from '../server/repository.mjs';
+import { createAttachment, createSite } from '../server/repository.mjs';
 import { translatePlaceholders } from '../server/storage/pg.mjs';
 import { authFixture, requestListener } from './helpers/auth.mjs';
 import { isPg, openSqliteTestDb, openTestDb } from './helpers/db.mjs';
-import { attachTaskEvidence } from './helpers/object-storage.mjs';
+import { attachTaskEvidence, MemoryObjectStorage } from './helpers/object-storage.mjs';
 
 const PASSWORD = 'Synthetic-test-password!';
 const start = '2030-02-01T09:00:00.000Z';
@@ -104,6 +105,27 @@ for (const driver of ['sqlite', 'pg']) test(`handover areas ${driver === 'pg' &&
   } }), 201);
   const document = await attachTaskEvidence(db, task.id, users.owner);
 
+  // HSE event and inspection evidence: two references the attachment endpoints
+  // reserve to the HSE read roles, whatever module access a viewer may have.
+  const hseEvent = await createHseEvent(db, {
+    siteId: site.id, type: 'observation', severity: 'low', occurredOn: '2026-11-01',
+  }, users.owner);
+  const eventEvidence = await createAttachment(db, {
+    entity_type: 'hse_event', entity_id: hseEvent.id, filename: 'synthetic-hse-event-evidence.pdf',
+    content_type: 'application/pdf', data_base64: Buffer.from('%PDF synthetic hse event evidence').toString('base64'),
+  }, users.owner, new MemoryObjectStorage());
+  const hseAssetId = randomUUID(), inspectionId = randomUUID();
+  await db.run(`INSERT INTO hse_assets (id, site_id, kind, category, name, template_code, created_at, updated_at)
+    VALUES (?, ?, 'tool', 'lifting', 'Synthetic inspection subject', 'it_lifting', ?, ?)`,
+  hseAssetId, site.id, start, start);
+  await db.run(`INSERT INTO hse_inspections (id, site_id, asset_id, performed_on, performed_by, mode, outcome,
+    created_at, updated_at) VALUES (?, ?, ?, '2026-11-15', 'Synthetic inspector', 'internal', 'pass', ?, ?)`,
+  inspectionId, site.id, hseAssetId, start, start);
+  const inspectionEvidence = await createAttachment(db, {
+    entity_type: 'hse_inspection', entity_id: inspectionId, filename: 'synthetic-hse-inspection-evidence.pdf',
+    content_type: 'application/pdf', data_base64: Buffer.from('%PDF synthetic hse inspection evidence').toString('base64'),
+  }, users.owner, new MemoryObjectStorage());
+
   const person = await create('people', { name: 'Example areas maker' });
   await create('account-links', { personId: person.id, accountId: users.owner.id });
   const grant = await create('authority-roles', { personId: person.id, role: 'verifier', validFrom: start, validTo: end });
@@ -156,6 +178,10 @@ for (const driver of ['sqlite', 'pg']) test(`handover areas ${driver === 'pg' &&
   const superseded = await prepare('Synthetic superseded dossier', [{ refKind: 'place', refId: placeSuperseded.id }]);
   checked(t, await decide(superseded.dossier.id,
     { outcome: 'released_for_defined_use', revisionId: superseded.revision.id }), 201);
+  // A dossier that records HSE event and inspection evidence: the attachment
+  // authorization, not module access alone, decides who may read those refs.
+  await prepare('Synthetic HSE evidence dossier',
+    [{ refKind: 'evidence', refId: eventEvidence.id }, { refKind: 'evidence', refId: inspectionEvidence.id }]);
   // A dossier that only carries a draft: a draft is not a perimeter.
   const draftDossier = await handover('handover/dossiers', { title: 'Synthetic draft dossier' });
   const draftRevision = await handover(`handover/dossiers/${draftDossier.id}/revisions`,
@@ -166,7 +192,7 @@ for (const driver of ['sqlite', 'pg']) test(`handover areas ${driver === 'pg' &&
   await t.test('UX01: the view shows the effective state, the restrictions and the conditions', async () => {
     const payload = await areas();
     t.assert.equal(payload.site_id, site.id);
-    t.assert.equal(payload.counts.total, 8);
+    t.assert.equal(payload.counts.total, 10);
     t.assert.match(payload.computed_at, /^\d{4}-\d{2}-\d{2}T/);
 
     const [inside] = byRef(payload, placeInside.id);
@@ -213,7 +239,7 @@ for (const driver of ['sqlite', 'pg']) test(`handover areas ${driver === 'pg' &&
     t.assert.deepEqual(byRef(payload, placeDraft.id), []);
 
     t.assert.deepEqual(payload.counts, {
-      total: 8, not_released: 4, released_with_restrictions: 2, suspended_or_expired: 0, released_for_defined_use: 2,
+      total: 10, not_released: 6, released_with_restrictions: 2, suspended_or_expired: 0, released_for_defined_use: 2,
     });
   });
 
@@ -338,6 +364,9 @@ for (const driver of ['sqlite', 'pg']) test(`handover areas ${driver === 'pg' &&
     const denied = checked(t, await send('handover/areas', { cookie: cookies.viewer }), 200);
     t.assert.deepEqual(byRef(denied, document.id), []);
     t.assert.doesNotMatch(JSON.stringify(denied), /synthetic-evidence\.pdf/);
+    // The viewer keeps the HSE module by default: the references it loses here
+    // are the task document (denied module) and the two HSE evidence files
+    // (reserved to the HSE read roles, checked in the next subtest).
     t.assert.equal(denied.counts.total, 7);
     t.assert.equal(fourStates.reduce((sum, state) => sum + denied.counts[state], 0), denied.counts.total);
     // The other areas are untouched for the same caller.
@@ -345,7 +374,44 @@ for (const driver of ['sqlite', 'pg']) test(`handover areas ${driver === 'pg' &&
     // A caller who may read the module keeps the row and the label.
     const allowed = checked(t, await send('handover/areas', { cookie: cookies.verifier }), 200);
     t.assert.equal(byRef(allowed, document.id)[0].label, 'synthetic-evidence.pdf');
-    t.assert.equal(allowed.counts.total, 8);
+    t.assert.equal(allowed.counts.total, 10);
+  });
+
+  // R01: module access alone does not authorise an HSE reference. The area is
+  // omitted exactly as the dossier revision and the attachment endpoints omit it.
+  await t.test('R01: HSE evidence is omitted for a viewer the attachments also exclude', async () => {
+    const hseRow = async cookie => checked(t, await send('handover/areas', { cookie }), 200);
+    const viewerPayload = await hseRow(cookies.viewer);
+    for (const evidence of [eventEvidence, inspectionEvidence]) {
+      t.assert.deepEqual(byRef(viewerPayload, evidence.id), []);
+    }
+    const wire = JSON.stringify(viewerPayload);
+    t.assert.doesNotMatch(wire, /synthetic-hse-event-evidence\.pdf/);
+    t.assert.doesNotMatch(wire, /synthetic-hse-inspection-evidence\.pdf/);
+    // The viewer has the HSE module, so the omission is the attachment role and
+    // not a module denial: the same area is listed for an HSE reader.
+    for (const role of ['owner', 'verifier']) {
+      const payload = await hseRow(cookies[role]);
+      t.assert.equal(byRef(payload, eventEvidence.id)[0].label, 'synthetic-hse-event-evidence.pdf');
+      t.assert.equal(byRef(payload, eventEvidence.id)[0].kind, 'evidence');
+      t.assert.equal(byRef(payload, inspectionEvidence.id)[0].label, 'synthetic-hse-inspection-evidence.pdf');
+      t.assert.equal(byRef(payload, inspectionEvidence.id)[0].kind, 'evidence');
+      t.assert.equal(payload.counts.total, 10);
+      t.assert.equal(fourStates.reduce((sum, state) => sum + payload.counts[state], 0), payload.counts.total);
+    }
+    // A denied module still hides an HSE reference an HSE reader would keep.
+    await db.run(`INSERT INTO member_module_access (id, site_id, user_id, module, allowed, created_at, updated_at)
+      VALUES (?, ?, ?, 'hse', FALSE, ?, ?)`, randomUUID(), site.id, users.verifier.id, start, start);
+    await refreshSessions();
+    const denied = checked(t, await send('handover/areas', { cookie: cookies.verifier }), 200);
+    t.assert.deepEqual(byRef(denied, eventEvidence.id), []);
+    t.assert.deepEqual(byRef(denied, inspectionEvidence.id), []);
+    t.assert.doesNotMatch(JSON.stringify(denied), /synthetic-hse-(event|inspection)-evidence\.pdf/);
+    // The verifier keeps the task document: only the two HSE refs are gone.
+    t.assert.equal(denied.counts.total, 8);
+    await db.run('DELETE FROM member_module_access WHERE site_id = ? AND user_id = ? AND module = ?',
+      site.id, users.verifier.id, 'hse');
+    await refreshSessions();
   });
 
   await t.test('UX01: areas and states stay inside the site', async () => {
@@ -359,7 +425,7 @@ for (const driver of ['sqlite', 'pg']) test(`handover areas ${driver === 'pg' &&
 
     const own = await areas();
     t.assert.doesNotMatch(JSON.stringify(own), /Other site room/);
-    t.assert.equal(own.counts.total, 8);
+    t.assert.equal(own.counts.total, 10);
     const foreign = checked(t, await send('handover/areas', { siteId: other.id }), 200);
     t.assert.equal(foreign.site_id, other.id);
     t.assert.equal(foreign.counts.total, 1);

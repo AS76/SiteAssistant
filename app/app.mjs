@@ -4861,7 +4861,7 @@ function render() {
     const canMount = () => view === 'areas' && root.areasMount === mount && session?.user.id === userId;
     root.innerHTML = `<p role="status">${esc(t('loading'))}</p>`;
     import('./areas-ui.mjs').then(({ mountHandoverAreas }) => {
-      if (canMount()) mountHandoverAreas(root, { api: freshApi, site: siteId, offline, t, errorMessage });
+      if (canMount()) mountHandoverAreas(root, { api: freshApi, site: siteId, offline, t, errorMessage, connectivity: window });
     }).catch(error => {
       if (canMount()) root.innerHTML = `<p role="alert">${esc(errorMessage(error))}</p>`;
     });

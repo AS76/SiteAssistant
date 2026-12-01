@@ -171,14 +171,26 @@ export function renderAreasUnavailable({ offline = false, message = null, t }) {
   </section>`;
 }
 
-export function mountHandoverAreas(root, { api, site, offline = false, t, errorMessage = error => error?.message || 'error' }) {
+export function mountHandoverAreas(root, { api, site, offline = false, t,
+  errorMessage = error => error?.message || 'error', connectivity = null }) {
   const previous = mounted.get(root);
   previous?.abort?.();
   const controller = new AbortController();
-  mounted.set(root, { abort: () => controller.abort() });
+  const listeners = [];
+  const release = () => {
+    controller.abort();
+    for (const detach of listeners.splice(0)) detach();
+  };
+  mounted.set(root, { abort: release });
   root.innerHTML = '<div data-areas-mount></div>';
   const container = root.firstElementChild;
   const alive = () => !controller.signal.aborted && root.isConnected && container.isConnected;
+  // Overlapping reloads are allowed but only the most recent read may paint: a
+  // superseded response never overwrites a newer state, and the connection is
+  // part of the read, so a read made before it was lost is stale even when its
+  // response arrives after it.
+  let generation = 0;
+  let disconnected = Boolean(offline);
 
   function renderUnavailable(options) {
     if (!alive()) return;
@@ -187,16 +199,44 @@ export function mountHandoverAreas(root, { api, site, offline = false, t, errorM
 
   async function load() {
     if (!alive()) return;
+    if (disconnected) {
+      generation += 1;
+      renderUnavailable({ offline: true });
+      return;
+    }
+    const ticket = ++generation;
     try {
       const result = await api.listHandoverAreas(site);
-      if (!alive()) return;
+      if (!alive() || disconnected || ticket !== generation) return;
       container.innerHTML = renderHandoverAreas({ areas: result?.areas, counts: result?.counts,
         computedAt: result?.computed_at, t });
     } catch (error) {
       // A lost response leaves no state on screen: the view states that it
       // cannot verify it, and never retries from a cached copy.
-      renderUnavailable({ offline: false, message: errorMessage(error) });
+      if (!alive() || ticket !== generation) return;
+      renderUnavailable({ offline: disconnected, message: errorMessage(error) });
     }
+  }
+
+  // The connection is subscribed here, so the view stops claiming a state as
+  // soon as the device loses it: the last release is explicitly unverifiable,
+  // and a read still in flight can no longer repaint it.
+  if (connectivity && typeof connectivity.addEventListener === 'function') {
+    const lost = () => {
+      if (!alive()) return;
+      disconnected = true;
+      generation += 1;
+      renderUnavailable({ offline: true });
+    };
+    const restored = () => {
+      if (!alive()) return;
+      disconnected = false;
+      void load();
+    };
+    connectivity.addEventListener('offline', lost);
+    connectivity.addEventListener('online', restored);
+    listeners.push(() => connectivity.removeEventListener('offline', lost),
+      () => connectivity.removeEventListener('online', restored));
   }
 
   container.innerHTML = `<p role="status">${esc(t('loading'))}</p>`;
@@ -207,10 +247,10 @@ export function mountHandoverAreas(root, { api, site, offline = false, t, errorM
     if (!control || control.dataset.areasAction !== 'reload' || !alive()) return;
     void load();
   };
-  if (offline) {
+  if (disconnected) {
     renderUnavailable({ offline: true });
-    return { reload: load, destroy: () => controller.abort() };
+    return { reload: load, destroy: release };
   }
   void load();
-  return { reload: load, destroy: () => controller.abort() };
+  return { reload: load, destroy: release };
 }

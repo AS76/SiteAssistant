@@ -73,7 +73,7 @@ the explanation is a sentence.
 | Site | The areas of one site; a site the caller is not a member of is `403 FORBIDDEN`, and an area of another site is indistinguishable from a non-existent one. |
 | Role | The handover reader roles (`owner`, `editor`, `verifier`, `viewer`). The view adds no authorisation of its own. |
 | Places and assets | The frozen label is read through the site role, as the ordinary routes read it: neither register has a module of its own today, and the gap is declared rather than papered over. |
-| Documents and evidence | A reference is an attachment: the module of the attachment owner (`tasks`, `diary`, `hse`, `deviations`, `sites`) decides. When the module is denied the area is **omitted**, never shown with an empty label. |
+| Documents and evidence | A reference is an attachment, and the **attachment authorization itself** decides: the same `attachmentRecord` the dossier revision and the attachment endpoints use, so the module of the owner (`tasks`, `diary`, `hse`, `deviations`, `sites`) **and** the role the attachment requires. An HSE event or inspection evidence is reserved to the HSE read roles (`owner`, `editor`, `verifier`, `demo_user`) even when the caller has the `hse` module: module access alone never exposes it. When either check fails the area is **omitted**, never shown with an empty label, and it is not counted. |
 | Reserved text | Conditions, measures, intended users, residual actions and the reasons of a suspension or a revocation are returned only to the roles that can record a decision (`owner`, `editor`, the demo role) **and** to the audience the decision itself names (`users`, by site role or by account): whoever the release is addressed to has to know the conditions it must apply. Nothing new is invented — the audience is already recorded by C-08. The state, the expiry, the instant of a revocation and the suspension end are never reserved: a field user must know that the area must not be used. |
 | Aggregates | The counts by state are computed on the rows the caller receives. There is no total of hidden areas, so an aggregate cannot reveal an area, a condition or a decision the caller may not read. |
 | No cache | Every read recomputes the state. The response reports `computed_at`, and the interface states that the state is not stored on the device and cannot be verified offline. |
@@ -160,6 +160,17 @@ no new dependency.
   that statement instead of the last known state: no stored copy is displayed.
   An explicit *refresh the state* control asks the server again; there is no
   polling and no optimistic update.
+- **Losing the connection invalidates the open view.** The mount subscribes to the
+  connectivity events of the browser: as soon as the device goes offline the
+  displayed state is replaced by the "cannot be verified offline" statement, even
+  when the view was opened online and no navigation happens, and a read still in
+  flight can no longer repaint the state it read. When the connection comes back
+  the view reads the state again.
+- **Overlapping reloads cannot resurrect an older answer.** Reloads are not
+  blocked; each read carries a generation, and only the most recent one may paint
+  the success state or the error state. A response that reports a release cannot
+  overwrite a newer response that reports a revocation, and a superseded failure
+  cannot replace a newer state.
 - Layout works on a phone and at a desk: the list is a grid of cards, the counts
   collapse to two columns and the condition grid to one column on small screens.
 - Italian and English copy are part of the bilingual catalogue.
@@ -203,9 +214,16 @@ page ready for that entry point and nothing more.
   ends; a released revision superseded by a draft is `unverifiable`
   (`revision_not_current`) and the area stays listed. A caller denied the module
   of a document attachment neither receives the area nor counts it, while a caller
-  who may read it keeps the same row and label. Cross-site reads are refused, the
-  counts of one site never include another site's areas, and the sum of the
-  per-state counts always equals the returned total.
+  who may read it keeps the same row and label; an HSE event or inspection
+  evidence is omitted for a caller the attachments already exclude even when that
+  caller has the `hse` module, and is listed with its frozen filename for an HSE
+  reader and for an HSE reader who then loses the module. Cross-site reads are
+  refused, the counts of one site never include another site's areas, and the sum
+  of the per-state counts always equals the returned total. On the interface,
+  losing the connection after the mount — including with a read in flight — leaves
+  the state unverifiable instead of showing the last release, and of two
+  overlapping reloads only the most recent one paints, in both directions
+  (release after revocation, failure after success).
 
 ## 9. Conservative choices and out of scope
 
