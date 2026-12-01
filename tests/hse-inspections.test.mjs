@@ -1247,6 +1247,84 @@ for (const driver of ['sqlite', 'pg']) test(`HSE inspections ${driver === 'pg' &
       t.assert.deepStrictEqual([denied.status, denied.body.code], [403, 'MODULE_FORBIDDEN']);
     });
 
+    await t.test('S5 evidence links are atomic and idempotent under failure and concurrency', async t => {
+      const site = await fixture();
+      const templateInput = { siteId: site.site.id, code: 'synthetic_evidence_atomicity', kind: 'tool', category: 'lifting',
+        title: 'Synthetic evidence atomicity checklist', reference: 'Synthetic reference', source: 'Synthetic source', intervalMonths: 12,
+        items: [
+          { code: 'structure', label: 'Structure check', critical: true, evidenceRequiredOn: 'not_ok, not_verified' },
+          { code: 'label', label: 'Label check', critical: false, evidenceRequiredOn: 'not_ok' },
+          { code: 'cover', label: 'Cover check', critical: false, evidenceRequiredOn: 'not_ok' },
+        ] };
+      const template = await createTemplate(db, templateInput, users.owner);
+      await updateHseAsset(db, site.asset.id, { templateCode: template.code }, users.owner);
+      const body = { ...site.input, templateId: template.id, outcome: 'fail',
+        items: [{ code: 'structure', result: 'not_verified' }, { code: 'label', result: 'not_ok' }, { code: 'cover', result: 'ok' }] };
+      const created = await api(path, { method: 'POST', body });
+      t.assert.strictEqual(created.status, 201);
+      const inspectionId = created.body.id;
+      const attach = async (siteId, entityType, entityId) => {
+        const attachmentId = randomUUID();
+        await db.run(`INSERT INTO attachments
+          (id, site_id, entity_type, entity_id, filename, mime, size, content_sha256, storage_locator, created_at)
+          VALUES (?, ?, ?, ?, 'synthetic.png', 'image/png', 1, ?, 'synthetic-storage-locator', ?)`,
+        attachmentId, siteId, entityType, entityId, '0'.repeat(64), '2026-01-31T12:00:00Z');
+        return attachmentId;
+      };
+      const attachmentA = await attach(site.site.id, 'hse_inspection', inspectionId);
+      const attachmentB = await attach(site.site.id, 'hse_inspection', inspectionId);
+      const foreign = await fixture();
+      const foreignInspection = await foreign.create();
+      const wrongSite = await attach(foreign.site.id, 'hse_inspection', foreignInspection.id);
+      const detail = `${path}/${inspectionId}`, evidence = `${detail}/evidence`;
+      const link = { code: 'structure', attachmentId: attachmentA };
+      const patch = items => api(evidence, { method: 'PATCH', body: { items }, role: 'editor' });
+      const evidenceFields = row => row.items.map(item => [item.item_code, item.evidence_attachment_id]);
+      const empty = [['structure', null], ['label', null], ['cover', null]];
+      const updates = async () => (await listAuditEvents(db, { siteId: site.site.id,
+        entityType: 'hse_inspection', entityId: inspectionId }, users.owner)).filter(event => event.action === 'update');
+      const storedEvidence = async () => (await db.all(`SELECT item_code, evidence_attachment_id FROM hse_inspection_items
+        WHERE inspection_id = ? ORDER BY position`, inspectionId)).map(row => [row.item_code, row.evidence_attachment_id]);
+      t.assert.deepStrictEqual(evidenceFields(created.body), empty);
+
+      for (const [caseId, items, status, code] of [
+        ['S5-1', [link, { code: 'bogus', attachmentId: attachmentB }], 400, 'INSPECTION_ITEMS_UNKNOWN'],
+        ['S5-2', [link, { code: 'label', attachmentId: randomUUID() }], 404, 'ATTACHMENT_NOT_FOUND'],
+        ['S5-3', [link, { code: 'label', attachmentId: wrongSite }], 403, 'ATTACHMENT_SITE_MISMATCH'],
+      ]) {
+        const response = await patch(items);
+        t.assert.deepStrictEqual([response.status, response.body.code], [status, code], caseId);
+        t.assert.deepStrictEqual(await storedEvidence(), empty, caseId);
+        t.assert.deepStrictEqual(await updates(), [], caseId);
+      }
+
+      // S5-4: both requests commit the same effect and only one writes audit.
+      const [r1, r2] = await Promise.all([patch([link]), patch([link])]);
+      t.assert.strictEqual(r1.status, 200);
+      t.assert.strictEqual(r2.status, 200);
+      t.assert.deepStrictEqual(r1.body, r2.body);
+      const linked = [['structure', attachmentA], ['label', null], ['cover', null]];
+      t.assert.deepStrictEqual(await storedEvidence(), linked);
+      t.assert.strictEqual((await storedEvidence()).filter(([, attachmentId]) => attachmentId === attachmentA).length, 1);
+      const audit = await updates();
+      t.assert.strictEqual(audit.length, 1);
+      t.assert.deepStrictEqual(JSON.parse(audit[0].changes), { item_evidence: {
+        from: [{ code: 'structure', evidence_attachment_id: null }],
+        to: [{ code: 'structure', evidence_attachment_id: attachmentA }],
+      } });
+
+      // S5-5: a retry is harmless, and losing module access cannot mutate links or audit.
+      const retry = await patch([link]);
+      t.assert.strictEqual(retry.status, 200);
+      t.assert.deepStrictEqual(retry.body, r1.body);
+      t.assert.strictEqual((await updates()).length, 1);
+      await saveModuleAccess(db, { siteId: site.site.id, memberId: users.editor.id, module: 'hse', allowed: false }, users.owner);
+      const denied = await patch([{ code: 'label', attachmentId: attachmentB }]);
+      t.assert.deepStrictEqual([denied.status, denied.body.code], [403, 'MODULE_FORBIDDEN']);
+      t.assert.deepStrictEqual(await storedEvidence(), linked);
+      t.assert.strictEqual((await updates()).length, 1);
+    });
+
     await t.test('HTTP demo inspections require an accessible sandbox membership', async t => {
       const sandbox = await createSite(db, { code: randomUUID(), name: 'Synthetic sandbox', jurisdiction: f.site.jurisdiction },
         { demoSandbox: true });

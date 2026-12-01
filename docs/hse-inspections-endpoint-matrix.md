@@ -249,9 +249,34 @@ Reopening writes both revision links and copies the inspection snapshot and all 
 
 R-01 through R-07 are exercised on SQLite and PGlite. [Inspection tests](../tests/hse-inspections.test.mjs), [Migration tests](../tests/migrations.test.mjs).
 
+## Link idempotency and rollback (F0-10B)
+
+These cases prove the inspection evidence links and finding links introduced by C-04 are atomic and retry-safe. No production behaviour changed in this increment: the handler already wraps each write in one transaction and the finding POST already replays through `idempotency_keys`.
+
+| Case | Condition | Expected result |
+| --- | --- | --- |
+| S5-1 | `PATCH …/evidence` links one valid item, then a second entry names an unknown item code, in one request | `400 INSPECTION_ITEMS_UNKNOWN`. The valid item is not linked either: no item changes and no audit row is written. |
+| S5-2 | The second entry names an attachment UUID that does not exist | `404 ATTACHMENT_NOT_FOUND`. No item changes and no audit row is written. |
+| S5-3 | The second entry names an attachment from another site | `403 ATTACHMENT_SITE_MISMATCH`. No item changes and no audit row is written. |
+| S5-4 | Two concurrent `PATCH …/evidence` requests carry the same single link | Both `200` with the same body, the item is linked to that attachment exactly once and exactly one `update` audit row is written. |
+| S5-5 | Retry the same link, then retry a new link after the HSE module is denied | The retry returns `200` with no new audit. The denied retry returns `403 MODULE_FORBIDDEN` and leaves the stored links and audit unchanged. |
+| F-19-1 | POST `/api/hse/findings` with a corrective task and an unknown `hseEventId` | `404 HSE_NOT_FOUND`. No finding, task, task history, event or audit row is created, because validation precedes task creation. |
+| F-19-2 | A failed link validation under an `Idempotency-Key`, then a corrected request reusing the same key | The failure reserves no key; the corrected request succeeds with `201` and writes one finding, one task and one audit row. |
+| F-19-3 | Two identical POSTs with no key, then two identical POSTs with the same key | Without a key the two creates are distinct findings; with the same key the second POST replays the first response and no extra finding is written. |
+
+The contract these cases fix:
+
+- Inspection evidence links are transactional. A failure partway through a batch leaves no item linked, no `update` audit row and no partial state, whatever the failing entry is (unknown code, missing attachment, foreign site).
+- The evidence PATCH is effect-idempotent: repeating an identical request returns the same view without a second audit row, including two requests that run concurrently.
+- Finding creation with `Idempotency-Key` replays the original response for the same user and normalized payload. A request rejected during link validation does not reserve the key, so a corrected request can reuse it.
+- Finding deduplication is key-scoped: identical payloads without a key create distinct findings, and identical payloads under one key create one.
+- A finding never creates an HSE event on its own. An event exists only when the request supplies `hseEvent` (created) or `hseEventId` (linked).
+
+Residual (not implemented): the standalone `POST /api/hse-events` entity creation does not accept an `Idempotency-Key`. That route is outside this increment; the finding POST, which is in scope, does not depend on it for deduplication. This document does not claim idempotency coverage for that endpoint.
+
 ## Verification
 
-The F0-10A baseline reviewer ran `env -u DATABASE_URL node --test tests/hse-inspections.test.mjs tests/checklists.test.mjs` on SQLite and PGlite and recorded **69/69 pass**. The C-03a focused run covered the inspection, shared outcome, migration, asset, catalogue and jurisdiction suites: **186 pass / 0 fail / 2 skip** on SQLite and PGlite. The CI matrix is the release gate.
+The F0-10A baseline reviewer ran `env -u DATABASE_URL node --test tests/hse-inspections.test.mjs tests/checklists.test.mjs` on SQLite and PGlite and recorded **69/69 pass**. The C-03a focused run covered the inspection, shared outcome, migration, asset, catalogue and jurisdiction suites: **186 pass / 0 fail / 2 skip** on SQLite and PGlite. The F0-10B run executed `env -u DATABASE_URL -u DATABASE_URL_TEST node --test tests/inspection-findings.test.mjs tests/hse-inspections.test.mjs` on SQLite and PGlite and recorded **138/138 pass**, including S5-1 through S5-5 and F-19-1 through F-19-3. The CI matrix is the release gate.
 
 ## Template status
 
