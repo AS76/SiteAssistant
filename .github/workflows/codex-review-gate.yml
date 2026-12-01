@@ -41,5 +41,5 @@ jobs:
           PR: ${{ github.event.pull_request.number }}
           HEAD: ${{ github.event.pull_request.head.sha }}
           GATE_TIMEOUT_SECONDS: '2100'
-          GATE_REQUEST_AFTER_SECONDS: '60'
+          GATE_WARN_AFTER_SECONDS: '60'
         run: bash scripts/codex-review-gate.sh wait

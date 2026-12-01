@@ -8,15 +8,17 @@
 #
 # Modes:
 #   check  Evaluate once and exit 0 (clean) / 1 (findings, failed or missing) / 2 (head moved).
-#   wait   Poll until a clean receipt for HEAD appears or the deadline passes; post a
-#          single `@codex review` request when no receipt exists yet. Exit 0 on clean.
+#   wait   Poll read-only until a clean receipt for HEAD appears or the deadline passes.
+#          This gate never asks for a review: the Codex bot ignores `@codex review` posted by
+#          the GitHub Actions identity, so the request must come from a user/agent account.
+#          When no receipt exists yet it warns once and keeps waiting. Exit 0 on clean.
 #
 # Environment for wait mode:
 #   REPO   owner/name            (required)
 #   PR     pull request number   (required)
 #   HEAD   head commit sha       (required; the exact sha the check is bound to)
 #   GATE_TIMEOUT_SECONDS         default 2100 (35 min)
-#   GATE_REQUEST_AFTER_SECONDS   default 60; post `@codex review` if no receipt by then
+#   GATE_WARN_AFTER_SECONDS      default 60; warn once if no receipt exists by then
 #
 # Exit codes: 0 clean, 1 not clean / failed / timeout, 2 head moved.
 set -uo pipefail
@@ -120,9 +122,9 @@ fi
 
 : "${REPO:?REPO required}" "${PR:?PR required}" "${HEAD:?HEAD required}"
 TIMEOUT="${GATE_TIMEOUT_SECONDS:-2100}"
-REQUEST_AFTER="${GATE_REQUEST_AFTER_SECONDS:-60}"
+WARN_AFTER="${GATE_WARN_AFTER_SECONDS:-60}"
 START=$(date +%s)
-POSTED=0
+WARNED=0
 
 while :; do
   if ! head_is_current; then
@@ -141,9 +143,9 @@ while :; do
   # ("create an environment for this repo"), so this gate must never ask for a
   # review itself: it only reads verdicts requested by a user identity. It warns
   # once when no receipt exists yet, then keeps waiting until the deadline.
-  if [ "$v" = "missing" ] && [ "$POSTED" = "0" ] && [ "$elapsed" -ge "$REQUEST_AFTER" ]; then
-    echo "no receipt for $HEAD after ${elapsed}s: the review must be requested by a user identity ('@codex review' from a human or agent account), not by this workflow. Waiting until the deadline."
-    POSTED=1
+  if [ "$v" = "missing" ] && [ "$WARNED" = "0" ] && [ "$elapsed" -ge "$WARN_AFTER" ]; then
+    echo "no receipt for $HEAD after ${elapsed}s: the review must be requested by a user/agent identity ('@codex review'), not by this workflow. Waiting until the deadline."
+    WARNED=1
   fi
   if [ "$elapsed" -ge "$TIMEOUT" ]; then
     echo "RESULT=timeout no clean receipt for $HEAD within ${TIMEOUT}s."
