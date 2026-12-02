@@ -150,6 +150,27 @@ test('mail relay does not claim acceptance when the response body contradicts th
   await t.assert.rejects(() => send(message), error => error.code === 'MAIL_OUTCOME_UNKNOWN');
 });
 
+test('mail relay classifies a lost response as unknown unless transmission never started', async t => {
+  const failure = code => Object.assign(new TypeError('fetch failed'), { cause: { code } });
+  for (const code of ['ENOTFOUND', 'ECONNREFUSED', 'UND_ERR_CONNECT_TIMEOUT', 'CERT_HAS_EXPIRED']) {
+    const send = createHttpMailer({ env, fetchImpl: async () => { throw failure(code); } });
+    await t.assert.rejects(() => send(message), error => error.code === 'MAIL_UNAVAILABLE', code);
+  }
+  // The relay may already have accepted the message before the connection died.
+  for (const code of ['ECONNRESET', 'UND_ERR_SOCKET', 'UND_ERR_HEADERS_TIMEOUT']) {
+    const send = createHttpMailer({ env, fetchImpl: async () => { throw failure(code); } });
+    await t.assert.rejects(() => send(message), error => error.code === 'MAIL_OUTCOME_UNKNOWN', code);
+  }
+  const aborted = createHttpMailer({
+    env,
+    timeoutMs: 10,
+    fetchImpl: (url, options) => new Promise((resolve, reject) => {
+      options.signal.addEventListener('abort', () => reject(new Error('aborted')));
+    }),
+  });
+  await t.assert.rejects(() => aborted(message), error => error.code === 'MAIL_OUTCOME_UNKNOWN');
+});
+
 test('mail relay classifies transient, definitive and ambiguous outcomes', async t => {
   const forStatus = async status => {
     const send = createHttpMailer({ env, fetchImpl: async () => new Response('{"error":"synthetic"}', { status }) });

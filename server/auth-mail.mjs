@@ -189,6 +189,14 @@ export function createSmtpMailer({ env = process.env, connect = netConnect, conn
   return send;
 }
 const receiptBodyLimit = 8192;
+// Errors raised before the request can leave the process: DNS, connection and
+// TLS setup. Anything else may have reached the relay and been accepted.
+const preTransmissionCodes = new Set([
+  'ENOTFOUND', 'EAI_AGAIN', 'ECONNREFUSED', 'EHOSTUNREACH', 'ENETUNREACH', 'EADDRNOTAVAIL',
+  'CERT_HAS_EXPIRED', 'DEPTH_ZERO_SELF_SIGNED_CERT', 'ERR_TLS_CERT_ALTNAME_INVALID',
+  'UNABLE_TO_VERIFY_LEAF_SIGNATURE', 'ERR_INVALID_URL', 'UND_ERR_CONNECT_TIMEOUT',
+]);
+const transportCode = error => error?.cause?.code ?? error?.code ?? null;
 // Read at most a small JSON receipt. A body that is absent, malformed,
 // oversized or unreadable never changes the acceptance documented by a 202.
 async function receiptBody(response, signal) {
@@ -258,7 +266,10 @@ export function createHttpMailer({ env = process.env, fetchImpl = fetch, timeout
       throw new MailOutcomeUnknownError();
     } catch (error) {
       if (error instanceof MailNotConfiguredError || error instanceof MailDeliveryError) throw error;
-      throw new MailDeliveryError();
+      // A rejection after the request was written may hide an accepted message:
+      // only a failure that provably happened before transmission is retryable.
+      if (preTransmissionCodes.has(transportCode(error))) throw new MailDeliveryError();
+      throw new MailOutcomeUnknownError();
     } finally {
       clearTimeout(timer);
     }
