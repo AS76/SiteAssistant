@@ -4,6 +4,28 @@ Status: **product direction confirmed by the owner on 27/11/2026**.
 Reference card: `d57ae22c`.
 Nature of the document: architectural guidance. **It is not** a mandate for refactoring, for reorganising the interface, or for changing current priorities.
 
+## Scope boundary — what SiteAssistant is not (owner directive, 1/12/2026)
+
+SiteAssistant is a site-management tool for industrial construction, installation, automation and intralogistics. It is **not** an ERP, an HRMS or a company administration system.
+
+People and team management stays within the operational needs of the site:
+
+- attendance and operational availability;
+- team composition and responsibilities;
+- hours worked, activities and progress;
+- qualifications, authorisations and fitness required to carry out the activities;
+- assignment and traceability of responsibilities.
+
+External HR systems are **information sources, not systems to replace**.
+
+Out of scope: salaries, employment contracts, personnel files, administrative absence management, individual appraisals and clinical information. None of these is introduced, even as a preview or a convenience.
+
+Interface terminology should move towards *Risorse e squadre* (IT) and *Workforce & Crews* (EN) where the current wording is HR-derived. This is a direction, not an automatic change: no refactoring, no API rename, no removal of existing functionality and no purely terminological migration without a prior assessment.
+
+Every new requirement is tested against this boundary with one question: **which operational problem does it solve for the Site Manager?** A proposal that cannot answer it does not enter the product.
+
+Consequence already recorded: cards C-15B-6 (workforce bridge and import paths) and C-15B-7 (fitness issuer role) must be reviewed against this boundary, looking for simplifications in architecture, data model, retention and permissions before any implementation.
+
 ## 1. Why three pillars
 
 SiteAssistant grows through increments chosen from a real operational need. That is the right way to build, but it produces a predictable drift: modules that resemble each other without knowing it, parallel registers of the same object, functions duplicated across domains.
