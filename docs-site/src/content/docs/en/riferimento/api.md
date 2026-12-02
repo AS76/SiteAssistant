@@ -224,7 +224,6 @@ Routes start at `/api/sites/{siteId}/people-reconciliation/workforce`. The resou
 
 | Method and path | Access | Data |
 | :-- | :-- | :-- |
-| `GET /review` | owner/editor | Site rows with the link outcome, up to 500 |
 | `POST /previews` | owner/editor | `{ occurrences: [{ recordId, field: "person" }] }`, 1 to 50 |
 | `POST /adoption` | owner | Enables the links for the site |
 | `POST /batches` | owner/editor | `{ batchId, decisions: [{ recordId, field: "person", revision, decision }] }` |
@@ -236,7 +235,7 @@ The only reconcilable field is `person`. The preview returns the `revision` dige
 
 Each decision is `unresolved` with `reason`, `create` with `name` and `reason`, or `link` with `id` and `revision`; `link` requires no reason. `create` answers `409 WORKFORCE_PERSON_AMBIGUOUS` when an active person with the same normalised name already exists. Reusing the same `batchId` with the same content returns the previous receipt; an occurrence that changed after the decision needs a new preview.
 
-The link keeps the employee number and identifier as provenance. If a later import deletes the row, the link stays and the occurrence is reported as disappeared instead of vanishing from the list. If the row's source identity changes, the link is no longer current, the occurrence reopens with its suggested candidates and the previous row stays in the history. The link does not change the workforce row: name, company and hours stay those of the import.
+The link keeps the employee number and identifier as provenance. If a later import deletes the employee row, the link is kept with its provenance, the registry person is untouched and a new preview for that occurrence answers `404 RECONCILIATION_SOURCE_NOT_FOUND`. If the row's source identity changes, the link is no longer current, the occurrence reopens with its suggested candidates and the previous row stays in the history. The link does not change the workforce row: name, company and hours stay those of the import.
 
 ## Site progress
 
@@ -495,7 +494,7 @@ Every creation, edit and deletion of an HSE event, a certificate, a tool from th
 
 `site_id` is required; `entity_type` is `hse_event`, `certification`, `tool`, `hse_asset`, `hse_inspection`, `purchase_order`, `purchase_order_item`, `package`, `package_item`, `shipment`, `shipment_receipt` or `site`, and `entity_id` is the identifier of the row to trace. For `site` the row concerns the site itself: `entity_id` is its identifier and `site_id` coincides with it, and the only change traced today is the jurisdiction change. For `purchase_order_item` the `entity_id` is the line's own and `site_id` is the order's site, because the line has none of its own. Access follows the site role: owners and verifiers read, editors and viewers do not, even when they are the ones writing the traced rows. There are no write routes: the register is append-only and cannot be edited or deleted through the API. An HSE inspection produces two `create` rows: one with `entity_type` `hse_inspection` and one with `entity_type` `hse_event`, for the register row born with the inspection. No route edits or deletes an inspection, so no `update` or `delete` rows appear with `entity_type` `hse_inspection`. Purchase orders, lines, packages, shipments and receipts are not deleted either: no `delete` rows appear for those `entity_type` values.
 
-`workforce_person_link` rows are restricted like the link that writes them: owners and editors with both modules, **Named individuals and individual hours** and **Registry**. An explicit request for that type from another role or without the modules answers `403`, and unfiltered lists do not include it.
+Among audit rows, `workforce_person_link` rows tighten reading further: even between owners and verifiers, only a site owner holding both modules, **Named individuals and individual hours** and **Registry**, reads them. An explicit request from a verifier, or from an owner without the two modules, answers `403`; in unfiltered lists the rows stay excluded for anyone without that role and those modules.
 
 Each row carries `entity_type`, `entity_id`, `action` (`create`, `update`, `delete`, `read`), `at`, `actor` — the identifier of the user who wrote —, `actor_name` — the user's name, taken from the users table and `null` when the user is no longer present — and `changes`, a JSON object. On `create` it holds the filled fields of the created row; on `delete` the whole row as it was before; on `update` only the fields that changed, as `{ "field": { "from": …, "to": … } }`, without `id`, `site_id`, `created_at`, `updated_at` and `deleted_at`. On `read` it holds `{ "attachment": { "id": …, "filename": … } }`, with `entity_type` `hse_event` or `hse_inspection` and the `entity_id` of the event or inspection: it describes only the object opened, with no copy of the row and no data about people. The metadata list (`GET /api/attachments`) does not write a read. An edit that changes no field is still recorded, with empty `changes`. Purchase order transitions also write the `note` sent into `changes`, when there is one.
 
