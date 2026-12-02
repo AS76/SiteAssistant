@@ -109,7 +109,12 @@ async function verifyRoundTrip(t, f) {
   t.assert.strictEqual(row.locale, 'it');
   t.assert.strictEqual(row.delivery_status, 'sent');
   t.assert.strictEqual(row.delivery_attempts, 1);
-  t.assert.ok(row.delivered_at);
+  t.assert.strictEqual(row.acceptance_state, 'accepted');
+  t.assert.strictEqual(row.acceptance_phase, 'acceptance');
+  t.assert.ok(row.acceptance_at);
+  t.assert.strictEqual(row.acceptance_message_id, null);
+  // Acceptance is not delivery: no verified-delivery flow ran.
+  t.assert.strictEqual(row.delivered_at, null);
   t.assert.strictEqual(Date.parse(row.expires_at) - Date.parse(row.created_at), 72 * 3600 * 1000);
   t.assert.ok(row.token_hash === tokenHash(token) && !JSON.stringify([row, response.body]).includes(token));
   t.assert.deepStrictEqual(await f.users(), []);
@@ -128,8 +133,8 @@ async function verifyRoundTrip(t, f) {
   t.assert.strictEqual((await f.users()).length, 1);
   const events = await f.db.all("SELECT user_id, event, detail_json FROM auth_events WHERE event LIKE 'invitation!_%' ESCAPE '!' ORDER BY event");
   t.assert.deepStrictEqual(events.map(e => [e.event, e.user_id, JSON.parse(e.detail_json)]), [
+    ['invitation_accepted', f.admin.id, { invitation_id: id, attempt: 1 }],
     ['invitation_created', f.admin.id, { invitation_id: id }],
-    ['invitation_delivered', f.admin.id, { invitation_id: id, attempt: 1 }],
     ['invitation_used', result.body.user.id, { invitation_id: id }],
   ]);
   const activity = await f.db.all(`SELECT * FROM auth_events

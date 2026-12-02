@@ -1,7 +1,7 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { createSession, hashPassword, tokenHash } from './auth.mjs';
 import { recordAuthEvent } from './auth-events.mjs';
-import { deliver, invitationEmail, MailNotConfiguredError } from './auth-mail.mjs';
+import { deliver, invitationEmail, MailNotConfiguredError, MailOutcomeUnknownError, MailRejectedError } from './auth-mail.mjs';
 import { canManageInvitations, INVITATION_PERMISSION } from './admin.mjs';
 import { DEMO_ROLE, RepositoryError, ROLES } from './repository.mjs';
 import { normalizeEmail } from './signup.mjs';
@@ -10,7 +10,9 @@ export const ACTIVATION_PATH = '/attiva';
 const invitationTtl = 72 * 60 * 60 * 1000;
 const tokenPattern = /^[A-Za-z0-9_-]{43}$/;
 const idPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
-const metadata = 'id, email, created_at, expires_at, locale, delivery_status, delivery_attempts, delivered_at, last_delivery_error';
+// acceptance_* records the transport accepting the message; delivered_at is
+// legacy and is never written here, because delivery needs a bounce flow.
+const metadata = 'id, email, created_at, expires_at, locale, delivery_status, delivery_attempts, delivered_at, last_delivery_error, acceptance_state, acceptance_phase, acceptance_message_id, acceptance_at';
 const pending = 'used_at IS NULL AND revoked_at IS NULL';
 const notFound = () => new RepositoryError(404, 'Pending invitation not found.', 'INVITATION_NOT_FOUND');
 const forbidden = () => new RepositoryError(403, 'Invitation management permission is required.', 'FORBIDDEN');
@@ -92,7 +94,8 @@ async function sendInvitation(db, id, token, url, mailer, actor, { retryFrom, co
   const claimed = await db.transaction(async tx => {
     const at = new Date().toISOString();
     const row = await tx.get(`UPDATE invitations SET delivery_status = 'pending', delivery_attempts = delivery_attempts + 1,
-      token_hash = ?, last_delivery_error = NULL
+      token_hash = ?, last_delivery_error = NULL, acceptance_state = 'pending', acceptance_phase = NULL,
+      acceptance_message_id = NULL, acceptance_at = NULL
       WHERE id = ? AND ${pending} AND expires_at > ? AND ${retryFrom !== undefined
         ? "delivery_status = 'failed' AND delivery_attempts = ?"
         : "delivery_status = 'pending' AND delivery_attempts = 0 AND token_hash = ?"}
@@ -103,22 +106,42 @@ async function sendInvitation(db, id, token, url, mailer, actor, { retryFrom, co
   });
 
   url.searchParams.set('token', token);
-  let errorCode = null;
+  let deliveryReceipt = null, failure = null;
   try {
-    await deliver(mailer, { to: claimed.email, ...invitationEmail({ activationUrl: url.href, locale: claimed.locale }) });
+    deliveryReceipt = await deliver(mailer, { to: claimed.email, ...invitationEmail({ activationUrl: url.href, locale: claimed.locale }) });
   } catch (error) {
-    errorCode = error instanceof MailNotConfiguredError ? 'MAIL_NOT_CONFIGURED' : 'MAIL_UNAVAILABLE';
+    failure = error;
   }
+  // accepted: the transport took responsibility. rejected: nothing was
+  // accepted. unknown: acceptance could not be proven and must not be claimed.
+  const acceptance = !failure ? 'accepted'
+    : failure instanceof MailOutcomeUnknownError ? 'unknown'
+      : 'rejected';
+  const errorCode = !failure ? null
+    : failure instanceof MailNotConfiguredError ? 'MAIL_NOT_CONFIGURED'
+      : failure instanceof MailRejectedError ? 'MAIL_REJECTED'
+        : failure instanceof MailOutcomeUnknownError ? 'MAIL_OUTCOME_UNKNOWN'
+          : 'MAIL_UNAVAILABLE';
+  const legacyStatus = acceptance === 'accepted' ? 'sent' : acceptance === 'rejected' ? 'failed' : 'pending';
   return db.transaction(async tx => {
     const at = new Date().toISOString();
-    const row = await tx.get(`UPDATE invitations SET delivery_status = ?, delivered_at = ?, last_delivery_error = ?
+    const row = await tx.get(`UPDATE invitations SET delivery_status = ?, delivered_at = NULL, last_delivery_error = ?,
+      acceptance_state = ?, acceptance_phase = ?, acceptance_message_id = ?, acceptance_at = ?
       WHERE id = ? AND token_hash = ? AND delivery_status = 'pending' AND delivery_attempts = ?
-      RETURNING ${metadata}, revoked_at`, errorCode ? 'failed' : 'sent', errorCode ? null : at,
-    errorCode, id, hash, claimed.delivery_attempts);
+      RETURNING ${metadata}, revoked_at`,
+    legacyStatus, errorCode, acceptance,
+    acceptance === 'rejected' ? 'pre_acceptance' : 'acceptance',
+    acceptance === 'accepted' ? deliveryReceipt.messageId : null,
+    acceptance === 'accepted' ? at : null,
+    id, hash, claimed.delivery_attempts);
     if (!row) throw new Error('Invitation delivery outcome could not be recorded.');
-    await auditInvitation(tx, actor, errorCode ? 'invitation_delivery_failed' : 'invitation_delivered', id, at,
-      { outcome: errorCode ? 'failure' : 'success', attempt: claimed.delivery_attempts, ...(errorCode ? { code: errorCode } : {}) });
-    if (!errorCode) await recordAuthEvent(tx, 'invitation.sent', {
+    await auditInvitation(tx, actor,
+      acceptance === 'accepted' ? 'invitation_accepted' : acceptance === 'unknown' ? 'invitation_delivery_unknown' : 'invitation_delivery_failed',
+      id, at, {
+        outcome: acceptance === 'accepted' ? 'success' : acceptance === 'unknown' ? 'unknown' : 'failure',
+        attempt: claimed.delivery_attempts, ...(errorCode ? { code: errorCode } : {}),
+      });
+    if (acceptance === 'accepted') await recordAuthEvent(tx, 'invitation.sent', {
       ...context, userId: actor, at, detail: { invitation_id: id, attempt: claimed.delivery_attempts, ...(actor === null ? { source: 'cli' } : {}) },
     });
     return row;

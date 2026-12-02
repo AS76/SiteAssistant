@@ -25,6 +25,9 @@ Per sapere chi entra nella demo, quando e quanto spesso, e per distinguere un us
 - `session.expired` — sessione scaduta.
 - `activation.used` — attivazione di un invito completata.
 - `invitation.sent` — invito inviato.
+- `invitation_accepted` — il servizio email ha accettato il messaggio; non è la consegna al destinatario.
+- `invitation_delivery_failed` — invio rifiutato o fallito prima dell'accettazione.
+- `invitation_delivery_unknown` — accettazione non verificabile; il messaggio potrebbe essere stato accettato.
 - `invitation.used` — invito utilizzato.
 
 Per ogni evento il registro conserva l'utente quando esiste, la data e l'ora, l'indirizzo IP troncato, lo user-agent (fino a 1000 caratteri) e un campo tecnico di dettaglio con il metodo di accesso o la classe di motivo. **Nessuna password, nessun token di invito e nessun segreto viene scritto nel registro.**

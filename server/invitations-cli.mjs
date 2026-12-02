@@ -20,7 +20,7 @@ try {
   db = await openDb();
   const result = await actions[action](db, target, { mailer: sendMail, publicUrl: process.env.PUBLIC_URL });
   console.log(JSON.stringify(result));
-  if (result.delivery_status === 'failed' || (action !== 'revoke' && result.revoked_at)) process.exitCode = 1;
+  if (result.delivery_status === 'failed' || result.acceptance_state === 'unknown' || (action !== 'revoke' && result.revoked_at)) process.exitCode = 1;
 } catch (error) {
   if (error instanceof RepositoryError || error instanceof MailNotConfiguredError) {
     if (db) {

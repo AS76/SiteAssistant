@@ -275,7 +275,9 @@ for (const driver of ['sqlite', 'pg']) {
     t.assert.deepStrictEqual((await memberships(db, shared.id)).map(row => ({ ...row })), [{ site_id: site.id, role: 'demo_user' }]);
     t.assert.deepStrictEqual((await memberships(db, admin.id)).map(row => ({ ...row })), [{ site_id: site.id, role: 'owner' }]);
     const after = await db.get('SELECT * FROM invitations WHERE id = ?', invitation);
-    t.assert.deepStrictEqual(after, before);
+    // Later additive migrations may add columns and backfill receipts; the
+    // columns that existed before 051 must be preserved unchanged.
+    t.assert.deepStrictEqual(Object.fromEntries(Object.keys(before).map(key => [key, after[key]])), { ...before });
     const ledger = await db.all('SELECT * FROM schema_migrations ORDER BY version');
     t.assert.strictEqual(await migrate(db, { driver, demoSandbox: true }), 0);
     await db.transaction(migrateDemoSandbox);
