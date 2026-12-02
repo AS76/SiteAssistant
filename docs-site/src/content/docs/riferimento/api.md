@@ -218,6 +218,26 @@ Il riepilogo restituisce un array con `group_key`, `work_time`, `open_hours` e `
 
 Le presenze richiedono `date` e restituiscono `first_name`, `last_name`, `company`, `shift`, `start_time` e `finish_time` per le giornate associate a un dipendente. La risposta omette gli identificativi dei dipendenti e i totali delle ore lavorate.
 
+### Collegamento dei dipendenti al registro
+
+Prefisso delle rotte `/api/sites/{siteId}/people-reconciliation/workforce`. Collega una riga dipendente alla persona del registro del cantiere, con lo stesso schema degli altri collegamenti al registro: il collegamento non crea un rapporto di lavoro e non tocca ore, presenze o certificazioni. L’accesso richiede entrambi i moduli, **Nominativi e ore individuali** e **Registro**, e un ruolo owner o editor: verificatori e viewer ricevono `403 WORKFORCE_FORBIDDEN`, anche sugli elenchi. Attivazione e annullamento restano riservati all’owner. Questa parte è **solo via API**: l’interfaccia non espone ancora i comandi.
+
+| Metodo e percorso | Accesso | Dati |
+| :-- | :-- | :-- |
+| `GET /review` | owner/editor | Righe del cantiere con l’esito del collegamento, fino a 500 |
+| `POST /previews` | owner/editor | `{ occurrences: [{ recordId, field: "person" }] }`, da 1 a 50 |
+| `POST /adoption` | owner | Attiva i collegamenti per il cantiere |
+| `POST /batches` | owner/editor | `{ batchId, decisions: [{ recordId, field: "person", revision, decision }] }` |
+| `GET /batches?recordId=…`, `GET /batches/{batchId}` | owner/editor | Storico recente e dettaglio con snapshot |
+| `POST /batches/{batchId}/apply` | owner/editor | Applica le decisioni registrate e restituisce gli esiti |
+| `POST /batches/{batchId}/rollback` | owner | `{ reason }`, compensazione e disattivazione per cantiere |
+
+L’unico campo riconciliabile è `person`. L’anteprima restituisce il digest `revision`, il numero del dipendente, nome, impresa, squadra, capo, la provenienza della riga — importazione da workbook o promozione tipizzata — e il collegamento corrente. Le date di assunzione e cessazione della sorgente restano fuori dal collegamento e non compaiono nella risposta.
+
+Ogni decisione è `unresolved` con `reason`, `create` con `name` e `reason`, oppure `link` con `id` e `revision`; `link` non chiede una motivazione. `create` risponde `409 WORKFORCE_PERSON_AMBIGUOUS` se esiste già una persona attiva con lo stesso nome normalizzato. Ripetere lo stesso `batchId` con lo stesso contenuto restituisce la ricevuta precedente; un’occorrenza cambiata dopo la decisione richiede una nuova anteprima.
+
+Il collegamento conserva numero e identificativo del dipendente come provenienza. Se un’importazione successiva elimina la riga, il collegamento resta e l’occorrenza risulta scomparsa invece di sparire dall’elenco. Se cambia l’identità di origine della riga, il collegamento non è più corrente, l’occorrenza torna da risolvere con i candidati proposti e la riga precedente resta nello storico. Il collegamento non modifica la riga dipendente: nome, impresa e ore restano quelli dell’importazione.
+
 ## Avanzamento di cantiere
 
 Le voci di avanzamento importate dal sistema di cantiere sono visibili nella vista **Avanzamento**. I campi importati restano in sola lettura; il completamento degli step si registra dall'applicazione o via API.
@@ -474,6 +494,8 @@ Ogni inserimento, modifica ed eliminazione di un evento HSE, di una certificazio
 | GET | `/api/audit-events?site_id=&entity_type=&entity_id=` | owner/verifier | Righe dalla più recente, a pagine con `limit` e `offset` |
 
 `site_id` è obbligatorio; `entity_type` vale `hse_event`, `certification`, `tool`, `hse_asset`, `hse_inspection`, `purchase_order`, `purchase_order_item`, `package`, `package_item`, `shipment`, `shipment_receipt` o `site` e `entity_id` è l'identificativo della riga da tracciare. Per `site` la riga riguarda il cantiere stesso: `entity_id` è il suo identificativo e `site_id` coincide con esso, e l'unica modifica tracciata è oggi il cambio di giurisdizione. Per `purchase_order_item` l'`entity_id` è quello della riga e `site_id` è il cantiere dell'ordine, perché la riga non ne ha uno proprio. L'accesso è per ruolo sul cantiere: leggono owner e verificatori, non editor e non viewer, anche quando sono loro a scrivere le righe tracciate. Non esistono rotte di scrittura: il registro è in sola aggiunta e non si modifica né si elimina dall'API. Un'ispezione HSE produce due righe `create`: una con `entity_type` `hse_inspection` e una con `entity_type` `hse_event`, per la riga di registro che nasce con l'ispezione. Non esistono rotte che modifichino o eliminino un'ispezione, quindi non compaiono righe `update` o `delete` con `entity_type` `hse_inspection`. Anche ordini di acquisto, righe, colli, spedizioni e ricezioni non si eliminano: per quei `entity_type` non compaiono righe `delete`.
+
+Le righe `workforce_person_link` sono riservate come il collegamento che le scrive: owner ed editor con entrambi i moduli, **Nominativi e ore individuali** e **Registro**. Una richiesta esplicita per quel tipo da un altro ruolo o senza i moduli risponde `403`, e gli elenchi senza filtro non lo includono.
 
 Ogni riga riporta `entity_type`, `entity_id`, `action` (`create`, `update`, `delete`, `read`), `at`, `actor` — l'identificativo dell'utente che ha scritto —, `actor_name` — il nome dell'utente, ricavato dalla tabella utenti e `null` quando l'utente non è più presente — e `changes`, un oggetto JSON. In `create` contiene i campi valorizzati della riga creata; in `delete` l'intera riga com'era prima; in `update` solo i campi cambiati, nella forma `{ "campo": { "from": …, "to": … } }`, senza `id`, `site_id`, `created_at`, `updated_at` e `deleted_at`. In `read` contiene `{ "attachment": { "id": …, "filename": … } }`, con `entity_type` `hse_event` o `hse_inspection` e l'`entity_id` dell'evento o dell'ispezione: descrive solo l'oggetto aperto, senza copia della riga né dati delle persone. La lista dei metadati (`GET /api/attachments`) non scrive una lettura. Una modifica che non cambia alcun campo resta registrata con `changes` vuoto. Le transizioni di un ordine di acquisto scrivono in `changes` anche la `note` inviata, quando c'è.
 

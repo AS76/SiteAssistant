@@ -5,6 +5,10 @@ description: Le modifiche a SiteAssistant che cambiano il prodotto o il modo di 
 
 Questa pagina raccoglie le modifiche visibili a chi usa l'applicazione. Non è un changelog tecnico: per quello vale la cronologia dei commit nel repository.
 
+## 2 dicembre 2026
+
+- **Un invito aperto sull'indirizzo sbagliato lo dice.** Se l'indirizzo pubblico configurato sul server non è quello da cui hai aperto il link, la pagina di attivazione distingue il caso da un invito scaduto o revocato e chiede un nuovo invito. Vedi [Accesso e account](../../guida/accesso/#se-ti-hanno-invitato).
+
 ## 22 novembre 2026
 
 - **Assistente dati attivabile per cantiere.** L’assistente parte disattivato. Il proprietario può attivarlo per il cantiere selezionato e impostare il tempo massimo di risposta. Il pulsante **AI** compare solo nei cantieri in cui l’assistente è attivo. Cambiando cantiere la conversazione si azzera. Vedi [Assistente nelle Impostazioni](../../guida/impostazioni/#assistente).

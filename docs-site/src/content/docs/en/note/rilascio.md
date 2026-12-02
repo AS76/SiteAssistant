@@ -43,6 +43,7 @@ This page describes the currently published version. It is deliberately explicit
 - Creating and deleting progress types and their weights.
 - **Cost impacts**: viewing and closing with a result are also available in the interface; creating an impact and updating amounts stay API only.
 - **Site attachments** and **attachment deletion**: uploading to a site and removal stay API only.
+- **Linking employees to the registry**: workforce rows link to registry people through the API, with preview, decisions, apply and rollback; the interface does not expose the commands yet. Available to owners and editors holding both modules.
 
 ## Not available
 
