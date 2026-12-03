@@ -13,10 +13,13 @@ After you sign in, the **AI** button appears only if the assistant is on for the
 
 The assistant is off by default, including on existing sites. All site members can see whether it is on in **Settings**, and the site **Owner** can change the setting. See [Assistant settings](../impostazioni/#assistant).
 
+## The panel
+
 The panel contains:
 
 - the conversation;
 - suggestions for the current view;
+- a short data-sharing notice, above the input field;
 - the **Ask about this site's data** field and the **Send** button.
 
 On the sign-in screen the buttons are not there.
@@ -74,6 +77,8 @@ Record codes stay the same.
 - Records from deviations, site progress, cost impacts, tasks, diary and project structure.
 - **Time bookings** access allows totals for app bookings. Individual booking records also require **Worker names and individual hours**.
 
+The server sends the model only part of the fields of these records: codes, statuses, amounts, dates and structured data. It does not send the names of the people linked to the records (task executor and reviewer, deviation assignee) nor the free text of the diary (plan, actual, impediments, next step): the filter is applied on the server, and asking for those fields directly does not change the result.
+
 It does not see other sites and does not read the content of photos and PDFs.
 
 ## What it does not do
@@ -95,6 +100,6 @@ It does not see other sites and does not read the content of photos and PDFs.
 - A connection is required: questions go through the server.
 - The conversation stays in memory for the selected site. Switching sites or reloading the page starts it afresh.
 - In the demo, the first time you open a site where the assistant is on, a message says that the data is synthetic.
-- Questions and the returned records are sent to the model provider configured on the server. Do not enter confidential information.
+- Questions and the returned records are sent to the model provider configured on the server. Do not enter confidential information: the notice in the panel states what is sent and what must not be typed.
 
 For the endpoint list see [REST API](../../riferimento/api/).

@@ -5,6 +5,12 @@ description: Le modifiche a SiteAssistant che cambiano il prodotto o il modo di 
 
 Questa pagina raccoglie le modifiche visibili a chi usa l'applicazione. Non è un changelog tecnico: per quello vale la cronologia dei commit nel repository.
 
+## 3 dicembre 2026
+
+- **L'assistente dice cosa invia.** Nel pannello dell'assistente dati, sopra il campo di domanda, una breve informativa ricorda cosa viene inviato (i dati del cantiere necessari a rispondere, già filtrati dal server), a chi (il provider AI configurato per l'installazione) e cosa non va scritto (nomi di persone, dati sanitari o di idoneità, documenti personali, credenziali). Vedi [Assistente dati](../../guida/assistente-ai/#il-pannello).
+
+- **Meno dati personali al modello.** Le domande dell'assistente dati arrivano al modello con una parte ridotta dei campi: senza i nomi di esecutore, verificatore e assegnatario e senza i testi liberi del diario. Il filtro è applicato sul server e non si aggira chiedendolo nella domanda. Vedi [Cosa vede](../../guida/assistente-ai/#cosa-vede).
+
 ## 2 dicembre 2026
 
 - **Un invito aperto sull'indirizzo sbagliato lo dice.** Se l'indirizzo pubblico configurato sul server non è quello da cui hai aperto il link, la pagina di attivazione distingue il caso da un invito scaduto o revocato e chiede un nuovo invito. Vedi [Accesso e account](../../guida/accesso/#se-ti-hanno-invitato).
