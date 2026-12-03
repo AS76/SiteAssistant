@@ -68,10 +68,16 @@ export function providerPolicy(value = process.env.ASSISTANT_PROVIDER_JSON) {
 }
 const DEFAULT_PROVIDER = providerPolicy();
 
+// Server-side privacy boundary (data matrix). These column lists decide what the model can
+// ever see: aggregate and structured data (progress, WBS, KPI, cost, booked hours) is allowed,
+// diary and deviations are filtered, and names or personal identifiers, free-text personal
+// data, health/eligibility records and personal documents are not exposed by default.
+// Credentials are never in scope. Filtering the SELECT here is the boundary itself, so the
+// model cannot obtain a withheld field by asking for it.
 const FAMILIES = {
   deviations: { table: 'deviations', label: 'deviation_no',
-    columns: 'id, deviation_no, title, status, priority, assigned_to, creation_date, closed_date',
-    search: ['deviation_no', 'title', 'problem_description'], order: 'creation_date DESC',
+    columns: 'id, deviation_no, title, status, priority, creation_date, closed_date',
+    search: ['deviation_no', 'title'], order: 'creation_date DESC',
     dateColumn: 'creation_date', dateKind: 'timestamp' },
   site_progress_items: { table: 'site_progress_items', label: 'description',
     columns: 'id, description, section, plc_area, progress_pct, planned_progress_pct, progress_type_id',
@@ -81,10 +87,10 @@ const FAMILIES = {
   time_bookings: { table: 'time_bookings', label: 'hours',
     columns: 'id, work_day_id, site_progress_item_id, hours, created_at', search: [], order: 'created_at DESC' },
   tasks: { table: 'tasks', label: 'title',
-    columns: 'id, title, status, priority, executor, verifier, due_date', search: ['title', 'area'], order: 'created_at DESC',
+    columns: 'id, title, status, priority, due_date', search: ['title', 'area'], order: 'created_at DESC',
     dateColumn: 'due_date' },
   diary: { table: 'diary', label: 'operational_date',
-    columns: 'id, operational_date, shift, plan, actual, impediments, next_step', search: ['actual', 'plan'], order: 'operational_date DESC',
+    columns: 'id, operational_date, shift', search: [], order: 'operational_date DESC',
     dateColumn: 'operational_date' },
   wbs: { table: 'project_structure', label: 'wbs_code',
     columns: 'id, wbs_code, description, level, progress_pct, planned_start, planned_finish',

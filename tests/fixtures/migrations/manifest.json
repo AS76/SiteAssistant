@@ -466,5 +466,11 @@
     "file": "084_workforce_person_links.sql",
     "sqlite": "3cfc12a412152be6670db9b13ebebd9c5ce7a6fd6482766f20c5edc209c530f8",
     "pg": "4373b6f5f8efd021a4b8fcd05ef857e06a971f6df82bb8d27bc97c78dbb01945"
+  },
+  {
+    "version": "085",
+    "file": "085_invitation_acceptance_receipt.sql",
+    "sqlite": "7baf06ef8e2991089bf1372736139205ed8aa745d02e1d185c8a1d1c01c05a12",
+    "pg": "af1a8583c4d9cd41717f2e73cb14975fb8c6f9b55f75e9beb2de858b9d78df30"
   }
 ]

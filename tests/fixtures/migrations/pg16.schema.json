@@ -887,6 +887,14 @@
     "definition": "FOREIGN KEY (verified_by_id) REFERENCES users(id)",
     "validated": true
   },
+  "constraint invitations.invitations_acceptance_phase_check": {
+    "definition": "CHECK ((acceptance_phase = ANY (ARRAY['pre_acceptance'::text, 'acceptance'::text])))",
+    "validated": true
+  },
+  "constraint invitations.invitations_acceptance_state_check": {
+    "definition": "CHECK ((acceptance_state = ANY (ARRAY['pending'::text, 'accepted'::text, 'rejected'::text, 'unknown'::text])))",
+    "validated": true
+  },
   "constraint invitations.invitations_created_by_fkey": {
     "definition": "FOREIGN KEY (created_by) REFERENCES users(id)",
     "validated": true
@@ -7318,6 +7326,38 @@
       {
         "name": "last_delivery_error",
         "type": "text",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "acceptance_state",
+        "type": "text",
+        "required": true,
+        "default_value": "'pending'::text",
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "acceptance_phase",
+        "type": "text",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "acceptance_message_id",
+        "type": "text",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "acceptance_at",
+        "type": "timestamp with time zone",
         "required": false,
         "default_value": null,
         "identity": "",

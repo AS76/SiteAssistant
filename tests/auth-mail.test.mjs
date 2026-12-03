@@ -5,23 +5,23 @@ import { createSmtpMailer, createHttpMailer, MailNotConfiguredError, MailDeliver
 const env = { SMTP_HOST: 'smtp.example.invalid', SMTP_PORT: '587', EMAIL: 'sender@example.invalid', EMAIL_PASSWORD: 'Synthetic-smtp-password' };
 const message = { to: 'recipient@example.invalid', ...welcomeEmail({ password: 'Synthetic-password!' }) };
 // Scripted sockets exercise the SMTP protocol without opening ports or sending mail.
-function transport({ port = 587, auth = 'PLAIN', starttls = true, rejectRecipient = false, stall = false, quitFailure = false, authChallenge = false } = {}) {
+function transport({ port = 587, auth = 'PLAIN', starttls = true, rejectRecipient = false, recipientReply, dataReply = '250 Message accepted', stall = false, stallAfterData = false, quitFailure = false, authChallenge = false } = {}) {
   const commands = [], sockets = [];
   let encrypted = port === 465, loginStep = 0, data = false;
   class Socket extends EventEmitter {
     destroyed = false;
     write(chunk) {
       commands.push({ encrypted, text: chunk });
-      if (stall) return;
+      if (stall || (stallAfterData && data)) return;
       let response;
-      if (data) { data = false; response = '250 Message accepted'; }
+      if (data) { data = false; response = dataReply; }
       else if (chunk.startsWith('EHLO')) response = `250-example.invalid\r\n${!encrypted && starttls ? '250-STARTTLS\r\n' : ''}250 AUTH ${auth}`;
       else if (chunk.startsWith('STARTTLS')) response = '220 Upgrade ready';
       else if (chunk.startsWith('AUTH PLAIN')) { response = authChallenge ? '334 Continue' : '235 Authenticated'; if (authChallenge) loginStep = 2; }
       else if (chunk.startsWith('AUTH LOGIN')) { response = '334 Username'; loginStep = 1; }
       else if (loginStep) { response = loginStep++ === 1 ? '334 Password' : '235 Authenticated'; if (loginStep > 2) loginStep = 0; }
       else if (chunk.startsWith('MAIL FROM')) response = '250 Sender accepted';
-      else if (chunk.startsWith('RCPT TO')) response = rejectRecipient ? '550 Recipient rejected' : '250 Recipient accepted';
+      else if (chunk.startsWith('RCPT TO')) response = recipientReply ?? (rejectRecipient ? '550 Recipient rejected' : '250 Recipient accepted');
       else if (chunk.startsWith('DATA')) { response = '354 Send message'; data = true; }
       else if (chunk.startsWith('QUIT')) { if (quitFailure) { this.destroy(); return; } response = '221 Goodbye'; }
       else throw new Error('Unexpected SMTP command');
@@ -99,6 +99,30 @@ test('SMTP accepts acknowledged DATA even if QUIT fails; configuration and heade
     await t.assert.rejects(() => createSmtpMailer({ env: config, connect: noConnect })(message), MailNotConfiguredError);
   }
   await t.assert.rejects(() => createSmtpMailer({ env, connect: noConnect })({ ...message, to: 'victim@example.invalid\r\nBcc: another@example.invalid' }), MailDeliveryError);
+});
+
+test('SMTP returns the Message-ID of an accepted message and keeps a post-DATA loss ambiguous', async t => {
+  const fake = transport();
+  const receipt = await createSmtpMailer({ env, ...fake })(message);
+  const payload = fake.commands.find(c => c.text.startsWith('From:')).text;
+  t.assert.match(receipt.messageId, /^<[0-9a-f-]{36}@example\.invalid>$/);
+  t.assert.ok(payload.includes(`Message-ID: ${receipt.messageId}`));
+  t.assert.strictEqual(receipt.transport, 'smtp');
+
+  // Losing the server after DATA means the message may already be accepted.
+  const lost = transport({ stallAfterData: true });
+  const error = await createSmtpMailer({ env, ...lost, timeoutMs: 20 })(message).catch(value => value);
+  t.assert.strictEqual(error.code, 'MAIL_OUTCOME_UNKNOWN');
+});
+
+test('SMTP separates a definitive refusal from a transient one', async t => {
+  const rejected = await createSmtpMailer({ env, ...transport({ recipientReply: '550 Recipient rejected' }) })(message).catch(error => error);
+  t.assert.strictEqual(rejected.code, 'MAIL_REJECTED');
+  // Older callers only know MailDeliveryError; the specialised errors stay compatible.
+  t.assert.ok(rejected instanceof MailDeliveryError);
+  const transient = await createSmtpMailer({ env, ...transport({ recipientReply: '451 Recipient temporarily unavailable' }) })(message).catch(error => error);
+  t.assert.strictEqual(transient.code, 'MAIL_UNAVAILABLE');
+  t.assert.ok(transient instanceof MailDeliveryError);
 });
 
 test('HTTP mailer posts the message to the authenticated relay', async t => {
