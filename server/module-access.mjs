@@ -20,7 +20,7 @@ export async function moduleAllowed(db, siteId, user, module) {
     WHERE m.site_id = ? AND m.user_id = ?`, module, siteId.toLowerCase(), user.id);
   const legacyAllowed = Boolean(row && (allModules(row.role) || alwaysAllowed.has(module) || moduleGranted(module, row.allowed)));
   await compareModuleShadowDecision(db, siteId.toLowerCase(), user, module, row?.role, legacyAllowed,
-    shadowRoles => shadowRoles.some(allModules) || alwaysAllowed.has(module) || moduleGranted(module, row?.allowed));
+    shadowRoles => shadowRoles.length > 0 && (shadowRoles.some(allModules) || alwaysAllowed.has(module) || moduleGranted(module, row?.allowed)));
   return legacyAllowed;
 }
 
