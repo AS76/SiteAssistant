@@ -127,6 +127,22 @@ export async function effectiveSiteRoles(db, siteId, userId, asOf = new Date().t
 const shadowDivergences = new Map();
 const SHADOW_ACTOR = '00000000-0000-0000-0000-000000000000';
 
+async function applyShadowOverrides(db, siteId, userId, module, action, base) {
+  const at = new Date().toISOString();
+  const rows = await db.all(`SELECT o.permission, o.effect FROM site_permission_overrides o
+    WHERE o.site_id = ? AND o.user_id = ? AND o.revoked_at IS NULL
+      AND o.valid_from <= ? AND (o.valid_to IS NULL OR o.valid_to >= ?)
+      AND o.permission IN (?, ?)
+      AND NOT EXISTS (SELECT 1 FROM site_permission_overrides newer WHERE newer.supersedes_id = o.id)
+    ORDER BY o.effect`, siteId, userId, at, at, module, action);
+  let decision = base;
+  for (const row of rows) {
+    if (row.effect === 'deny') decision = false;
+    else if (row.effect === 'allow' && !decision) decision = true;
+  }
+  return decision;
+}
+
 async function compareShadowDecision(db, siteId, userId, {
   module, action, legacyRoles, legacyAllowed, shadowAllowed,
 }) {
@@ -134,7 +150,7 @@ async function compareShadowDecision(db, siteId, userId, {
     // Restricted read-through adapters and pre-086 schemas have no shadow projection.
     if (typeof db.isUniqueViolation !== 'function' || !await siteRoleAssignmentsAvailable(db)) return;
     const shadowRoles = await effectiveSiteRoles(db, siteId, userId);
-    const shadowDecision = shadowAllowed(shadowRoles);
+    const shadowDecision = await applyShadowOverrides(db, siteId, userId, module, action, shadowAllowed(shadowRoles));
     if (legacyAllowed === shadowDecision) return;
     const now = Date.now();
     for (const [key, at] of shadowDivergences) {
