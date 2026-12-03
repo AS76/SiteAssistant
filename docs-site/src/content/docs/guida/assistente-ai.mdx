@@ -13,10 +13,13 @@ Dopo l'accesso, il pulsante **AI** compare solo se l'assistente è attivo nel ca
 
 L'assistente è disattivato per impostazione predefinita, anche nei cantieri già esistenti. Nelle **Impostazioni**, tutti i membri possono vedere se è attivo e il **Proprietario** può cambiare l'impostazione. Vedi [Assistente nelle Impostazioni](../impostazioni/#assistente).
 
+## Il pannello
+
 Il pannello contiene:
 
 - la conversazione;
 - i suggerimenti per la vista corrente;
+- una breve informativa sull'invio dei dati, sopra il campo di input;
 - il campo **Chiedi sui dati del cantiere** e il pulsante **Invia**.
 
 Sulla schermata di accesso i pulsanti non ci sono.
@@ -74,6 +77,8 @@ I codici dei record restano gli stessi.
 - I record di deviazioni, avanzamento, impatti economici, attività, diario e struttura progetto.
 - L'accesso a **Prenotazioni ore** permette di consultare i totali delle prenotazioni in app. I record delle singole prenotazioni richiedono anche **Nominativi e ore individuali**.
 
+Il server invia al modello solo una parte dei campi di questi record: i codici, gli stati, gli importi, le date e i dati strutturati. Non invia i nomi delle persone collegate ai record (esecutore e verificatore delle attività, assegnatario delle deviazioni) né i testi liberi del diario (piano, consuntivo, impedimenti, prossimo passo): il filtro è applicato sul server e chiederlo esplicitamente non cambia il risultato.
+
 Non vede altri cantieri e non legge il contenuto di foto e PDF.
 
 ## Cosa non fa
@@ -95,6 +100,6 @@ Non vede altri cantieri e non legge il contenuto di foto e PDF.
 - Serve la connessione: le domande passano dal server.
 - La conversazione resta in memoria per il cantiere selezionato. Cambiando cantiere o ricaricando la pagina si riparte da zero.
 - Nel demo, alla prima apertura di un cantiere con l'assistente attivo, un avviso ricorda che i dati sono sintetici.
-- Le domande e i record restituiti vengono inviati al provider del modello configurato sul server. Non inserire dati riservati.
+- Le domande e i record restituiti vengono inviati al provider del modello configurato sul server. Non inserire dati riservati: l'informativa nel pannello ricorda cosa viene inviato e cosa non va scritto.
 
 Per l'elenco degli endpoint vedi [API REST](../../riferimento/api/).
