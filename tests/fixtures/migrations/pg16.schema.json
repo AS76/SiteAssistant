@@ -399,22 +399,6 @@
     "definition": "CHECK ((status = ANY (ARRAY['open'::text, 'approved'::text, 'in_progress'::text, 'work_completed'::text, 'closed'::text, 'rejected'::text])))",
     "validated": true
   },
-  "constraint diary_entry_versions.diary_entry_versions_author_id_fkey": {
-    "definition": "FOREIGN KEY (author_id) REFERENCES users(id)",
-    "validated": true
-  },
-  "constraint diary_entry_versions.diary_entry_versions_diary_id_fkey": {
-    "definition": "FOREIGN KEY (diary_id) REFERENCES diary(id) ON DELETE RESTRICT",
-    "validated": true
-  },
-  "constraint diary_entry_versions.diary_entry_versions_diary_id_version_key": {
-    "definition": "UNIQUE (diary_id, version)",
-    "validated": true
-  },
-  "constraint diary_entry_versions.diary_entry_versions_pkey": {
-    "definition": "PRIMARY KEY (id)",
-    "validated": true
-  },
   "constraint diary.diary_author_id_fkey": {
     "definition": "FOREIGN KEY (author_id) REFERENCES users(id)",
     "validated": true
@@ -437,6 +421,22 @@
   },
   "constraint diary.diary_updated_by_fkey": {
     "definition": "FOREIGN KEY (updated_by) REFERENCES users(id)",
+    "validated": true
+  },
+  "constraint diary_entry_versions.diary_entry_versions_author_id_fkey": {
+    "definition": "FOREIGN KEY (author_id) REFERENCES users(id)",
+    "validated": true
+  },
+  "constraint diary_entry_versions.diary_entry_versions_diary_id_fkey": {
+    "definition": "FOREIGN KEY (diary_id) REFERENCES diary(id) ON DELETE RESTRICT",
+    "validated": true
+  },
+  "constraint diary_entry_versions.diary_entry_versions_diary_id_version_key": {
+    "definition": "UNIQUE (diary_id, version)",
+    "validated": true
+  },
+  "constraint diary_entry_versions.diary_entry_versions_pkey": {
+    "definition": "PRIMARY KEY (id)",
     "validated": true
   },
   "constraint employee_certifications.employee_certifications_employee_id_fkey": {
@@ -3007,6 +3007,10 @@
   },
   "index release_state_events_pkey": {
     "definition": "CREATE UNIQUE INDEX release_state_events_pkey ON release_state_events USING btree (id)",
+    "valid": true
+  },
+  "index role_templates_pkey": {
+    "definition": "CREATE UNIQUE INDEX role_templates_pkey ON role_templates USING btree (role_key, module, action, perimeter)",
     "valid": true
   },
   "index schema_migrations_pkey": {
