@@ -56,10 +56,11 @@ for (const driver of ['sqlite', 'pg']) test(`packages ${driver === 'pg' ? 'PGlit
     await closePackage(db, (await pack('0.100')).id, users.owner);
     await pack('0.200');
     await pack('9.825');
-    const before = await db.all('SELECT * FROM audit_events WHERE site_id = ? ORDER BY id', f.site.id);
+    const domainAudit = "SELECT * FROM audit_events WHERE site_id = ? AND actor <> '00000000-0000-0000-0000-000000000000' ORDER BY id";
+    const before = await db.all(domainAudit, f.site.id);
     await t.assert.rejects(() => pack('0.001'), error(400, 'PACKAGE_QUANTITY_EXCEEDED'));
     t.assert.strictEqual((await listPackages(db, { siteId: f.site.id }, users.owner)).length, 3);
-    t.assert.deepStrictEqual(await db.all('SELECT * FROM audit_events WHERE site_id = ? ORDER BY id', f.site.id), before);
+    t.assert.deepStrictEqual(await db.all(domainAudit, f.site.id), before);
   });
 
   await t.test('foreign or nonexistent items return 404 and roll back all package lines and execution', async t => {
@@ -141,11 +142,12 @@ for (const driver of ['sqlite', 'pg']) test(`packages ${driver === 'pg' ? 'PGlit
     t.assert.strictEqual(JSON.parse(lineEvents[0].changes).purchase_order_item_id, f.item.id);
     for (const type of ['package', 'package_item', 'purchase_order_item', 'purchase_order']) {
       const fresh = await fixture();
-      const before = await db.all('SELECT * FROM audit_events WHERE site_id = ? ORDER BY id', fresh.site.id);
+      const domainAudit = "SELECT * FROM audit_events WHERE site_id = ? AND actor <> '00000000-0000-0000-0000-000000000000' ORDER BY id";
+      const before = await db.all(domainAudit, fresh.site.id);
       await t.assert.rejects(() => createPackage(failAudit(db, type), fresh.packageInput, users.owner), /Synthetic audit failure/);
       t.assert.deepStrictEqual(await listPackages(db, { siteId: fresh.site.id }, users.owner), []);
       t.assert.strictEqual((await getPurchaseOrder(db, fresh.order.id, users.owner)).items[0].status, 'open');
-      t.assert.deepStrictEqual(await db.all('SELECT * FROM audit_events WHERE site_id = ? ORDER BY id', fresh.site.id), before);
+      t.assert.deepStrictEqual(await db.all(domainAudit, fresh.site.id), before);
     }
     const open = await createPackage(db, f.packageInput, users.owner);
     await t.assert.rejects(() => closePackage(failAudit(db, 'package'), open.id, users.owner), /Synthetic audit failure/);

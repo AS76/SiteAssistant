@@ -74,23 +74,12 @@ test('API client round-trip: sites, tasks, transitions/events and diary against 
   await assert.rejects(api.createSite({ code: site.code, name: 'Duplicate' }), error => error instanceof ApiError && error.code === 'DUPLICATE_SITE_CODE');
 });
 
-test('site creation writes the initial owner membership and assignment together', async t => {
+test('site creation writes only the initial legacy owner membership', async t => {
   const { api, db, users } = await fixture(t);
-  const before = Date.now();
   const site = await api.createSite({ code: 'OWNER-BOOTSTRAP', name: 'Synthetic owner bootstrap' });
-  const after = Date.now();
-
   const membership = await db.get('SELECT role FROM site_members WHERE site_id = ? AND user_id = ?', site.id, users.owner.id);
   assert.equal(membership.role, 'owner');
-  const assignment = await db.get(`SELECT role, valid_from, valid_to, revoked_at, reason, created_by, updated_by
-    FROM site_role_assignments WHERE site_id = ? AND user_id = ?`, site.id, users.owner.id);
-  assert.equal(assignment.role, 'owner');
-  assert.ok(Date.parse(assignment.valid_from) >= before && Date.parse(assignment.valid_from) <= after);
-  assert.equal(assignment.valid_to, null);
-  assert.equal(assignment.revoked_at, null);
-  assert.equal(assignment.reason, 'site owner bootstrap');
-  assert.equal(assignment.created_by, users.owner.id);
-  assert.equal(assignment.updated_by, users.owner.id);
+  assert.equal(await db.get('SELECT id FROM site_role_assignments WHERE site_id = ?', site.id), undefined);
   assert.equal(await requireRole(db, site.id, users.owner, ['owner']), 'owner');
 });
 

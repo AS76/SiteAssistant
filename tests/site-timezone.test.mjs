@@ -107,7 +107,11 @@ for (const driver of ['sqlite', 'pg']) {
       const response = await update({ time_zone: 'Europe/Rome', day_cutoff_time: '07:45' });
       assert.equal(response.status, 200);
       const events = await listAuditEvents(db, { siteId: created.id }, users.owner);
-      const changes = typeof events[0].changes === 'string' ? JSON.parse(events[0].changes) : events[0].changes;
+      const settingsEvent = events.find(event => {
+        const changes = typeof event.changes === 'string' ? JSON.parse(event.changes) : event.changes;
+        return changes.time_zone;
+      });
+      const changes = typeof settingsEvent.changes === 'string' ? JSON.parse(settingsEvent.changes) : settingsEvent.changes;
       assert.deepEqual(changes, {
         time_zone: { from: 'Europe/London', to: 'Europe/Rome' },
         day_cutoff_time: { from: '06:00', to: '07:45' },

@@ -80,7 +80,8 @@ for (const driver of ['sqlite', 'pg']) test(`Inspection findings ${driver === 'p
   const effects = async siteId => {
     const result = {};
     for (const table of ['inspection_findings', 'tasks', 'deviations', 'hse_events', 'audit_events']) {
-      const { total } = await db.get(`SELECT COUNT(*) AS total FROM ${table} WHERE site_id = ?`, siteId);
+      const { total } = await db.get(`SELECT COUNT(*) AS total FROM ${table} WHERE site_id = ?${table === 'audit_events'
+        ? " AND actor <> '00000000-0000-0000-0000-000000000000'" : ''}`, siteId);
       result[table] = Number(total);
     }
     const { total } = await db.get(`SELECT COUNT(*) AS total FROM task_events WHERE task_id IN

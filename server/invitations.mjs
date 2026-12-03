@@ -3,7 +3,7 @@ import { createSession, hashPassword, tokenHash } from './auth.mjs';
 import { recordAuthEvent } from './auth-events.mjs';
 import { deliver, invitationEmail, MailNotConfiguredError, MailOutcomeUnknownError, MailRejectedError } from './auth-mail.mjs';
 import { canManageInvitations, INVITATION_PERMISSION } from './admin.mjs';
-import { DEMO_ROLE, MEMBER_ROLES, RepositoryError, effectiveSiteRoles } from './repository.mjs';
+import { DEMO_ROLE, MEMBER_ROLES, RepositoryError } from './repository.mjs';
 import { normalizeEmail } from './signup.mjs';
 
 export const ACTIVATION_PATH = '/attiva';
@@ -213,20 +213,12 @@ export async function activateInvitation(db, invitation, password, confirmation,
     if (row.site_id) {
       // Membership edits also lock this site row. Recheck the original inviter's authority.
       await tx.run('UPDATE sites SET id = id WHERE id = ?', row.site_id);
-      const owner = (await effectiveSiteRoles(tx, row.site_id, row.created_by, timestamp)).includes('owner');
-      const membership = owner ? await tx.get(`INSERT INTO site_members (site_id, user_id, role)
-        SELECT s.id, ?, ? FROM sites s JOIN users u ON u.id = ?
+      await tx.run(`INSERT INTO site_members (site_id, user_id, role)
+        SELECT m.site_id, ?, ? FROM accessible_site_members m JOIN users u ON u.id = m.user_id
         JOIN user_permissions p ON p.user_id = u.id AND p.permission = ? AND p.revoked_at IS NULL
-        WHERE s.id = ? AND u.disabled_at IS NULL AND (NOT ? OR s.demo_sandbox)
-        RETURNING site_id, user_id, role`,
-      user.id, row.site_role, row.created_by, INVITATION_PERMISSION, row.site_id, row.site_role === DEMO_ROLE) : null;
-      if (membership) {
-        await tx.run(`INSERT INTO site_role_assignments
-          (id, site_id, user_id, role, valid_from, valid_to, reason, created_at, created_by, updated_at, updated_by)
-          VALUES (?, ?, ?, ?, ?, NULL, 'Synchronized from site_members', ?, ?, ?, ?)`,
-        randomUUID(), membership.site_id, membership.user_id, membership.role,
-        timestamp, timestamp, user.id, timestamp, user.id);
-      }
+        WHERE m.site_id = ? AND m.user_id = ? AND m.role = 'owner' AND u.disabled_at IS NULL
+          AND (NOT ? OR EXISTS (SELECT 1 FROM sites s WHERE s.id = m.site_id AND s.demo_sandbox))`,
+      user.id, row.site_role, INVITATION_PERMISSION, row.site_id, row.created_by, row.site_role === DEMO_ROLE);
     }
     await auditInvitation(tx, user.id, 'invitation_used', row.id, timestamp);
     const activity = { userId: user.id, at: timestamp, ip, userAgent, detail: { invitation_id: row.id } };

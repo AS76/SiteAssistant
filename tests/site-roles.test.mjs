@@ -12,6 +12,14 @@ import {
   setOverride,
 } from '../server/repository.mjs';
 
+async function seedSpecialistAssignment(db, siteId, userId, role, validFrom, validTo = null) {
+  const id = randomUUID(), at = new Date().toISOString();
+  await db.run(`INSERT INTO site_role_assignments
+    (id, site_id, user_id, role, valid_from, valid_to, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, id, siteId, userId, role, validFrom, validTo, at, at);
+  return { id };
+}
+
 test('legacy membership roles and site assignment role keys stay separate', () => {
   assert.deepEqual(ROLES, ['owner', 'editor', 'demo_user', 'verifier', 'viewer']);
   assert.deepEqual(SITE_ROLE_KEYS, [
@@ -36,8 +44,8 @@ test('site role assignments and permission overrides', async t => {
       VALUES (?, ?, ?, ?, 'scrypt', ?)`, user.id, `roles-${index}@example.invalid`, `Role user ${index}`, 'synthetic', at);
   }
 
-  // Migration 086 normally creates these owner rows from legacy memberships.
   for (const siteId of [siteA, siteB]) {
+    await db.run("INSERT INTO site_members (site_id, user_id, role) VALUES (?, ?, 'owner')", siteId, owner.id);
     await db.run(`INSERT INTO site_role_assignments
       (id, site_id, user_id, role, valid_from, created_at, updated_at)
       VALUES (?, ?, ?, 'owner', '2020-01-01', ?, ?)`, randomUUID(), siteId, owner.id, at, at);
@@ -48,8 +56,8 @@ test('site role assignments and permission overrides', async t => {
     const viewer = await assignRole(db, siteA, { user_id: subject.id, role: 'viewer', valid_from: '2020-01-01' }, ownerActor);
     assert.deepEqual(await effectivePermissions(db, siteA, subject.id), ['read']);
     await revokeRole(db, siteA, viewer.id, { reason: 'union setup' }, ownerActor);
-    await assignRole(db, siteA, { user_id: subject.id, role: 'worker', valid_from: '2020-01-01' }, ownerActor);
-    await assignRole(db, siteA, { user_id: subject.id, role: 'quality', valid_from: '2020-01-01' }, ownerActor);
+    await seedSpecialistAssignment(db, siteA, subject.id, 'worker', '2020-01-01');
+    await seedSpecialistAssignment(db, siteA, subject.id, 'quality', '2020-01-01');
     assert.deepEqual(await effectivePermissions(db, siteA, subject.id), ['read', 'verify', 'workforce_names', 'write']);
   });
 
@@ -60,7 +68,7 @@ test('site role assignments and permission overrides', async t => {
     await assignRole(db, siteA, {
       user_id: datedUser, role: 'viewer', valid_from: '2020-01-01', valid_to: '2020-12-31',
     }, ownerActor);
-    await assignRole(db, siteA, { user_id: datedUser, role: 'quality', valid_from: '2999-01-01' }, ownerActor);
+    await seedSpecialistAssignment(db, siteA, datedUser, 'quality', '2999-01-01');
     assert.deepEqual(await effectivePermissions(db, siteA, datedUser, '2020-12-31'), ['read']);
     assert.deepEqual(await effectivePermissions(db, siteA, datedUser, '2021-01-01'), []);
     assert.deepEqual(await effectivePermissions(db, siteA, datedUser, '2999-01-01'), ['read', 'verify', 'workforce_names', 'write']);
@@ -96,7 +104,7 @@ test('site role assignments and permission overrides', async t => {
   });
 
   await t.test('a retroactive correction supersedes without changing the original', async () => {
-    const original = await assignRole(db, siteA, { user_id: editor.id, role: 'site_manager', valid_from: '2020-01-01' }, ownerActor);
+    const original = await seedSpecialistAssignment(db, siteA, editor.id, 'site_manager', '2020-01-01');
     const before = await db.get('SELECT * FROM site_role_assignments WHERE id = ?', original.id);
     const correction = await correctAssignment(db, siteA, original.id, {
       role: 'viewer', valid_from: '2020-01-01', reason: 'retroactive correction',
@@ -123,8 +131,12 @@ test('site role assignments and permission overrides', async t => {
   });
 
   await t.test('every successful mutation appends an audit event', async () => {
-    const events = await db.all('SELECT * FROM audit_events ORDER BY at, id');
-    assert.equal(events.length, 17);
+    const events = (await db.all('SELECT * FROM audit_events ORDER BY at, id'))
+      .filter(event => {
+        const authorization = JSON.parse(event.changes).authorization;
+        return authorization?.after || authorization?.before;
+      });
+    assert.equal(events.length, 13);
     assert.ok(events.every(event => event.entity_type === 'site' && event.actor === owner.id));
     assert.ok(events.some(event => event.action === 'update'));
     assert.ok(events.every(event => JSON.parse(event.changes).authorization));
@@ -141,6 +153,7 @@ test('approved role templates enforce S1 assignment and permission boundaries', 
   await db.run('INSERT INTO sites (id, code, name, created_at) VALUES (?, ?, ?, ?)', siteId, 'S1-ROLES', 'S1 roles', at);
   await db.run(`INSERT INTO users (id, email, name, password_hash, password_algo, created_at)
     VALUES (?, 's1-owner@example.invalid', 'S1 owner', 'synthetic', 'scrypt', ?)`, owner.id, at);
+  await db.run("INSERT INTO site_members (site_id, user_id, role) VALUES (?, ?, 'owner')", siteId, owner.id);
   await db.run(`INSERT INTO site_role_assignments
     (id, site_id, user_id, role, valid_from, created_at, updated_at)
     VALUES (?, ?, ?, 'owner', ?, ?, ?)`, randomUUID(), siteId, owner.id, at, at, at);
@@ -152,33 +165,33 @@ test('approved role templates enforce S1 assignment and permission boundaries', 
     return { id };
   }
 
-  await t.test('site_manager and quality assignments persist their approved role keys', async () => {
+  await t.test('site_manager and quality assignments are rejected while specialist roles are disabled', async () => {
     const user = await target('s1-keys@example.invalid');
-    await assignRole(db, siteId, { user_id: user.id, role: 'site_manager', valid_from: at }, owner);
-    await assignRole(db, siteId, { user_id: user.id, role: 'quality', valid_from: at }, owner);
-    const rows = await db.all(`SELECT role FROM site_role_assignments
-      WHERE site_id = ? AND user_id = ? ORDER BY role`, siteId, user.id);
-    assert.deepEqual(rows.map(row => row.role), ['quality', 'site_manager']);
+    for (const role of ['site_manager', 'quality']) {
+      await assert.rejects(assignRole(db, siteId, { user_id: user.id, role, valid_from: at }, owner),
+        error => error.status === 409 && error.code === 'ROLE_NOT_ENABLED');
+    }
+    assert.equal(await db.get('SELECT id FROM site_role_assignments WHERE site_id = ? AND user_id = ?', siteId, user.id), undefined);
   });
 
   await t.test('revoking mid-day denies the very next permission request', async () => {
     const user = await target('s1-revoked@example.invalid');
-    const assignment = await assignRole(db, siteId, {
-      user_id: user.id, role: 'worker', valid_from: '2026-06-15T08:00:00.000Z',
-    }, owner);
+    const assignment = await seedSpecialistAssignment(db, siteId, user.id, 'worker', '2026-06-15T08:00:00.000Z');
     assert.deepEqual(await effectivePermissions(db, siteId, user.id, '2026-06-15T12:30:00.000Z'), ['read', 'write']);
     await revokeRole(db, siteId, assignment.id, { reason: 'mid-day revocation' }, owner);
     assert.deepEqual(await effectivePermissions(db, siteId, user.id), []);
   });
 
-  await t.test('pm needs an explicit override for workforce_names', async () => {
+  await t.test('a pm override can be stored without enabling the specialist assignment', async () => {
     const user = await target('s1-pm@example.invalid');
-    await assignRole(db, siteId, { user_id: user.id, role: 'pm', valid_from: at }, owner);
-    assert.ok(!(await effectivePermissions(db, siteId, user.id)).includes('workforce_names'));
+    await assert.rejects(assignRole(db, siteId, { user_id: user.id, role: 'pm', valid_from: at }, owner),
+      error => error.status === 409 && error.code === 'ROLE_NOT_ENABLED');
+    assert.deepEqual(await effectivePermissions(db, siteId, user.id), []);
     await setOverride(db, siteId, {
       user_id: user.id, permission: 'workforce_names', effect: 'allow', valid_from: at,
     }, owner);
     assert.ok((await effectivePermissions(db, siteId, user.id)).includes('workforce_names'));
+    assert.equal(await db.get("SELECT id FROM site_role_assignments WHERE site_id = ? AND role = 'pm'", siteId), undefined);
   });
 
   await t.test('legacy editor and verifier assignments retain their capabilities', async () => {

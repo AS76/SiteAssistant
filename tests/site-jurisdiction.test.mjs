@@ -191,7 +191,8 @@ for (const driver of ['sqlite', 'pg']) test(`Site jurisdiction ${driver === 'pg'
     assert.equal((await db.get('SELECT jurisdiction FROM sites WHERE id = ?', created.id)).jurisdiction, 'IT');
 
     const events = await listAuditEvents(db, { siteId: created.id }, users.owner);
-    const update = events.filter(row => row.entity_type === 'site' && row.action === 'update');
+    const update = events.filter(row => row.entity_type === 'site' && row.action === 'update'
+      && row.actor !== '00000000-0000-0000-0000-000000000000');
     assert.equal(update.length, 1);
     const changes = typeof update[0].changes === 'string' ? JSON.parse(update[0].changes) : update[0].changes;
     assert.equal(changes.jurisdiction.from, 'IT');

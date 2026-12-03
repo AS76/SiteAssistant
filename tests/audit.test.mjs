@@ -189,7 +189,7 @@ for (const driver of ['sqlite', 'pg']) test(`Audit trail ${driver === 'pg' ? 'PG
     t.assert.strictEqual(result.length, 1);
     t.assert.strictEqual(result[0].actor, actor.id);
     t.assert.strictEqual(result[0].actor_name, null);
-    t.assert.strictEqual(await countAuditEvents(db, { siteId: f.site.id }, users.owner), 1);
+    t.assert.strictEqual(await countAuditEvents(db, { siteId: f.site.id }, users.owner), 4);
     const response = await api(`/api/audit-events?site_id=${f.site.id}&entity_type=tool`, { cookie: cookies.verifier });
     t.assert.strictEqual(response.status, 200);
     t.assert.strictEqual(response.body[0].actor_name, null);
@@ -210,12 +210,14 @@ for (const driver of ['sqlite', 'pg']) test(`Audit trail ${driver === 'pg' ? 'PG
     const path = `/api/audit-events?site_id=${f.site.id}`;
     const all = await api(path, { cookie: cookies.verifier });
     t.assert.strictEqual(all.status, 200);
-    t.assert.strictEqual(all.headers['x-total-count'], '6');
+    t.assert.strictEqual(all.headers['x-total-count'], '10');
     t.assert.strictEqual(all.headers['x-limit'], '50');
     t.assert.strictEqual(all.headers['x-offset'], '0');
-    t.assert.strictEqual(all.body.length, 6);
+    t.assert.strictEqual(all.body.length, 10);
     t.assert.ok(all.body.every(event => event.site_id === f.site.id && typeof event.changes === 'string'));
-    t.assert.ok(all.body.every(event => event.actor_name === Object.values(users).find(user => user.id === event.actor).name));
+    t.assert.ok(all.body.every(event => event.actor === '00000000-0000-0000-0000-000000000000'
+      ? event.actor_name === null
+      : event.actor_name === Object.values(users).find(user => user.id === event.actor).name));
     const compare = (a, b) => a.at === b.at ? (a.id < b.id ? 1 : a.id > b.id ? -1 : 0) : a.at < b.at ? 1 : -1;
     t.assert.deepStrictEqual(all.body, [...all.body].sort(compare));
     for (let index = 0; index < modules.length; index++) {
@@ -228,14 +230,15 @@ for (const driver of ['sqlite', 'pg']) test(`Audit trail ${driver === 'pg' ? 'PG
       t.assert.deepStrictEqual(typeOnly.body, filtered.body);
       t.assert.deepStrictEqual(idOnly.body, filtered.body);
     }
+    const currentAll = await api(path, { cookie: cookies.owner });
     const page = await api(`${path}&limit=2&offset=1`, { cookie: cookies.owner });
-    t.assert.strictEqual(page.headers['x-total-count'], '6');
+    t.assert.strictEqual(page.headers['x-total-count'], '11');
     t.assert.strictEqual(page.headers['x-limit'], '2');
     t.assert.strictEqual(page.headers['x-offset'], '1');
-    t.assert.deepStrictEqual(page.body, all.body.slice(1, 3));
+    t.assert.deepStrictEqual(page.body, currentAll.body.slice(1, 3));
     const empty = await api(`${path}&offset=100`, { cookie: cookies.owner });
     t.assert.deepStrictEqual(empty.body, []);
-    t.assert.strictEqual(empty.headers['x-total-count'], '6');
+    t.assert.strictEqual(empty.headers['x-total-count'], '11');
     const foreignId = await api(`${path}&entity_id=${foreign.id}`, { cookie: cookies.owner });
     t.assert.deepStrictEqual(foreignId.body, []);
     t.assert.strictEqual(foreignId.headers['x-total-count'], '0');
@@ -256,7 +259,7 @@ for (const driver of ['sqlite', 'pg']) test(`Audit trail ${driver === 'pg' ? 'PG
         t.assert.strictEqual((await api(url, { method, cookie: cookies.owner, body: {} })).status, 404);
       }
     }
-    t.assert.strictEqual(await countAuditEvents(db, { siteId: f.site.id }, users.owner), 6);
+    t.assert.strictEqual(await countAuditEvents(db, { siteId: f.site.id }, users.owner), 11);
   });
 
   await t.test('concurrent writers preserve a continuous diff chain and deleted rows cannot be resurrected', async t => {
@@ -315,7 +318,7 @@ for (const driver of ['sqlite', 'pg']) test(`Audit migration upgrades populated 
     t.assert.strictEqual((await listAuditEvents(db, { siteId: site.id, entityId: ids[index] }, users.owner))[0].action, 'delete');
   }
   t.assert.strictEqual(await migrate(db, { driver }), 0);
-  t.assert.strictEqual(await countAuditEvents(db, { siteId: site.id }, users.owner), 3);
+  t.assert.strictEqual(await countAuditEvents(db, { siteId: site.id }, users.owner), 7);
 });
 
 for (const driver of ['sqlite', 'pg']) test(`026 changes only the audit action constraint and preserves populated history: ${driver}`, async t => {

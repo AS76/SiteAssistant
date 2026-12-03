@@ -97,23 +97,14 @@ export const SITE_ROLE_KEYS = [
   'owner', 'site_manager', 'supervisor', 'hse', 'quality', 'pm',
   'contractor_admin', 'worker', 'viewer', DEMO_ROLE, 'editor', 'verifier',
 ];
-export const EDIT_ROLES = [
-  'owner', 'site_manager', 'supervisor', 'hse', 'quality', 'pm',
-  'contractor_admin', 'worker', 'editor', DEMO_ROLE,
-];
-// Deleting destroys evidence, so only roles with the S1 delete grant are included.
-export const DELETE_ROLES = ['owner', 'site_manager', 'pm', 'editor'];
-export const REVIEW_ROLES = ['owner', 'site_manager', 'supervisor', 'hse', 'quality', 'pm', 'verifier', DEMO_ROLE];
+export const EDIT_ROLES = ['owner', 'editor', DEMO_ROLE];
+// Deleting destroys evidence, so the demo role is excluded.
+export const DELETE_ROLES = ['owner', 'editor'];
+export const REVIEW_ROLES = ['owner', 'verifier', DEMO_ROLE];
 export const WRITE_ROLES = [...EDIT_ROLES, 'verifier'];
-// Legacy membership APIs accept only their original role keys.
-export const ROLES = ['owner', 'editor', DEMO_ROLE, 'verifier', 'viewer'];
+export const ROLES = [...WRITE_ROLES, 'viewer'];
 export const MEMBER_ROLES = ROLES;
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-async function legacySiteRoles(db, siteId, userId) {
-  const member = await db.get('SELECT role FROM accessible_site_members WHERE site_id = ? AND user_id = ?', siteId, userId);
-  return member ? [member.role] : [];
-}
 
 async function siteRoleAssignmentsAvailable(db) {
   const sqlite = db.isUniqueViolation({ errcode: 2067 });
@@ -123,15 +114,8 @@ async function siteRoleAssignmentsAvailable(db) {
       WHERE table_schema = current_schema() AND table_name = 'site_role_assignments'`));
 }
 
+// Observational role projection only. Operational authorization always uses legacy membership.
 export async function effectiveSiteRoles(db, siteId, userId, asOf = new Date().toISOString()) {
-  // Restricted read-through adapters expose only the legacy membership operations.
-  let hasSqlCapabilities = false;
-  try { hasSqlCapabilities = typeof db.isUniqueViolation === 'function'; } catch { hasSqlCapabilities = false; }
-  if (!hasSqlCapabilities) return legacySiteRoles(db, siteId, userId);
-  // Probe the catalogue rather than a missing relation: a relation error would abort a PostgreSQL transaction.
-  if (!await siteRoleAssignmentsAvailable(db)) return legacySiteRoles(db, siteId, userId);
-  const assignmentSource = await db.get('SELECT 1 AS present FROM site_role_assignments WHERE site_id = ? LIMIT 1', siteId);
-  if (!assignmentSource) return legacySiteRoles(db, siteId, userId);
   const assignments = await db.all(`SELECT a.role FROM site_role_assignments a
     WHERE a.site_id = ? AND a.user_id = ? AND a.revoked_at IS NULL
       AND a.valid_from <= ? AND (a.valid_to IS NULL OR a.valid_to > ?)
@@ -140,12 +124,70 @@ export async function effectiveSiteRoles(db, siteId, userId, asOf = new Date().t
   return assignments.map(({ role }) => role);
 }
 
-export async function requireRole(db, siteId, user, roles = SITE_ROLE_KEYS) {
+const shadowDivergences = new Map();
+const SHADOW_ACTOR = '00000000-0000-0000-0000-000000000000';
+
+async function compareShadowDecision(db, siteId, userId, {
+  module, action, legacyRoles, legacyAllowed, shadowAllowed,
+}) {
+  try {
+    // Restricted read-through adapters and pre-086 schemas have no shadow projection.
+    if (typeof db.isUniqueViolation !== 'function' || !await siteRoleAssignmentsAvailable(db)) return;
+    const shadowRoles = await effectiveSiteRoles(db, siteId, userId);
+    const shadowDecision = shadowAllowed(shadowRoles);
+    if (legacyAllowed === shadowDecision) return;
+    const now = Date.now();
+    for (const [key, at] of shadowDivergences) {
+      if (now - at >= 60_000) shadowDivergences.delete(key);
+    }
+    const decision = `${action}:${legacyAllowed}:${shadowDecision}`;
+    const key = `${siteId}:${module}:${decision}`;
+    if (now - (shadowDivergences.get(key) ?? -60_000) < 60_000) return;
+    shadowDivergences.set(key, now);
+    const authorization = {
+      event: 'authorization.shadow_divergence', site_id: siteId, module, action,
+      legacy_allowed: legacyAllowed, shadow_allowed: shadowDecision,
+      legacy_roles_count: legacyRoles.length, shadow_roles_count: shadowRoles.length,
+      reason_code: legacyAllowed ? 'LEGACY_ALLOWED_SHADOW_DENIED' : 'LEGACY_DENIED_SHADOW_ALLOWED',
+    };
+    try {
+      await db.run(`INSERT INTO audit_events (id, site_id, entity_type, entity_id, action, at, actor, changes)
+        VALUES (?, ?, 'site', ?, 'update', ?, ?, ?)`, randomUUID(), siteId, siteId,
+      new Date(now).toISOString(), SHADOW_ACTOR, JSON.stringify({ authorization }));
+    } catch (error) {
+      shadowDivergences.delete(key);
+      throw error;
+    }
+  } catch {
+    // Shadow persistence is strictly observational and must never change the legacy outcome.
+    console.error('Authorization shadow comparison failed.');
+  }
+}
+
+function roleDecisionAction(roles) {
+  if (roles.length === 1 && roles[0] === 'owner') return 'manage';
+  if (roles === EDIT_ROLES || roles === WRITE_ROLES) return 'write';
+  if (roles === REVIEW_ROLES) return 'verify';
+  if (roles === DELETE_ROLES) return 'delete';
+  return 'read';
+}
+
+export async function compareModuleShadowDecision(db, siteId, user, module, legacyRole, legacyAllowed, shadowAllowed) {
+  await compareShadowDecision(db, siteId, user.id, {
+    module, action: 'read', legacyRoles: legacyRole ? [legacyRole] : [], legacyAllowed, shadowAllowed,
+  });
+}
+
+export async function requireRole(db, siteId, user, roles = ROLES) {
   await getSite(db, siteId);
-  const memberRoles = await effectiveSiteRoles(db, siteId, user.id);
-  const role = roles.find(role => memberRoles.includes(role));
-  if (!role) fail(403, 'Insufficient site role.', 'FORBIDDEN');
-  return role;
+  const member = await db.get('SELECT role FROM accessible_site_members WHERE site_id = ? AND user_id = ?', siteId, user.id);
+  const legacyAllowed = Boolean(member && roles.includes(member.role));
+  await compareShadowDecision(db, siteId, user.id, {
+    module: 'site', action: roleDecisionAction(roles), legacyRoles: member ? [member.role] : [],
+    legacyAllowed, shadowAllowed: shadowRoles => shadowRoles.some(role => roles.includes(role)),
+  });
+  if (!legacyAllowed) fail(403, 'Insufficient site role.', 'FORBIDDEN');
+  return member.role;
 }
 
 export async function listMembers(db, siteId, user) {
@@ -183,29 +225,9 @@ export async function setMember(db, siteId, input, user) {
     }
     // Prevent accidental self-removal by an administrator.
     if (userId === user.id && input.role !== 'owner') fail(400, 'An owner cannot downgrade themselves.', 'VALIDATION_ERROR');
-    const at = new Date().toISOString();
-    // Adding the first assignment switches authorization away from legacy fallback.
-    // Preserve every other existing member before making that switch.
-    const legacyMembers = await tx.all(`SELECT m.user_id, m.role FROM site_members m
-      WHERE m.site_id = ? AND NOT EXISTS (SELECT 1 FROM site_role_assignments a
-        WHERE a.site_id = m.site_id AND a.user_id = m.user_id)`, siteId);
-    for (const legacy of legacyMembers) {
-      await tx.run(`INSERT INTO site_role_assignments
-        (id, site_id, user_id, role, valid_from, reason, created_at, created_by, updated_at, updated_by)
-        VALUES (?, ?, ?, ?, '1970-01-01T00:00:00.000Z', ?, ?, ?, ?, ?)`,
-      randomUUID(), siteId, legacy.user_id, legacy.role, 'Backfilled from site_members', at, user.id, at, user.id);
-    }
-    await tx.run(`UPDATE site_role_assignments SET revoked_at = ?, revoked_by = ?, updated_at = ?, updated_by = ?
-      WHERE site_id = ? AND user_id = ? AND revoked_at IS NULL`, at, user.id, at, user.id, siteId, userId);
     if (input.role === null) await tx.run('DELETE FROM site_members WHERE site_id = ? AND user_id = ?', siteId, userId);
-    else {
-      await tx.run(`INSERT INTO site_members (site_id, user_id, role) VALUES (?, ?, ?)
-        ON CONFLICT (site_id, user_id) DO UPDATE SET role = excluded.role`, siteId, userId, input.role);
-      await tx.run(`INSERT INTO site_role_assignments
-        (id, site_id, user_id, role, valid_from, reason, created_at, created_by, updated_at, updated_by)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      randomUUID(), siteId, userId, input.role, at, 'Synchronized from site_members', at, user.id, at, user.id);
-    }
+    else await tx.run(`INSERT INTO site_members (site_id, user_id, role) VALUES (?, ?, ?)
+      ON CONFLICT (site_id, user_id) DO UPDATE SET role = excluded.role`, siteId, userId, input.role);
     return { site_id: siteId, user_id: userId, role: input.role };
   });
 }
@@ -240,17 +262,15 @@ function validity(input, fallback = {}) {
   return { validFrom, validTo };
 }
 
-async function requirePermission(db, siteId, user, permission) {
-  if (!user?.id) fail(401, 'Authentication required.', 'UNAUTHENTICATED');
-  const permissions = await effectivePermissions(db, siteId, user.id);
-  if (!permissions.includes(permission)) fail(403, 'Insufficient site permission.', 'FORBIDDEN');
+async function roleMutationContext(tx, siteId, user) {
+  await requireRole(tx, siteId, user, ['owner']);
+  await tx.run('UPDATE sites SET id = id WHERE id = ?', siteId);
+  await requireRole(tx, siteId, user, ['owner']);
 }
 
-async function roleMutationContext(tx, siteId, user) {
-  await getSite(tx, siteId);
-  await requirePermission(tx, siteId, user, 'manage');
-  await tx.run('UPDATE sites SET id = id WHERE id = ?', siteId);
-  await requirePermission(tx, siteId, user, 'manage');
+function validateAssignmentRole(role) {
+  if (!SITE_ROLE_KEYS.includes(role)) fail(400, 'A valid role is required.', 'VALIDATION_ERROR');
+  if (!ROLES.includes(role)) fail(409, 'Specialist roles are not enabled.', 'ROLE_NOT_ENABLED');
 }
 
 async function validateRoleTarget(tx, siteId, targetId, role) {
@@ -268,7 +288,7 @@ export async function assignRole(db, siteId, input, user) {
   object(input);
   return await db.transaction(async tx => {
     await roleMutationContext(tx, siteId, user);
-    if (!SITE_ROLE_KEYS.includes(input.role)) fail(400, 'A valid role is required.', 'VALIDATION_ERROR');
+    validateAssignmentRole(input.role);
     const targetId = userId(input.user_id);
     await validateRoleTarget(tx, siteId, targetId, input.role);
     const { validFrom, validTo } = validity(input);
@@ -336,7 +356,7 @@ export async function correctAssignment(db, siteId, assignmentId, input, user) {
       fail(409, 'Only an original, unsuperseded role assignment can be corrected.', 'ROLE_ASSIGNMENT_CORRECTION_CONFLICT');
     }
     const role = input.role ?? original.role;
-    if (!SITE_ROLE_KEYS.includes(role)) fail(400, 'A valid role is required.', 'VALIDATION_ERROR');
+    validateAssignmentRole(role);
     await validateRoleTarget(tx, siteId, original.user_id, role);
     const { validFrom, validTo } = validity(input, original);
     const correctionId = randomUUID(), at = new Date().toISOString();
@@ -490,14 +510,7 @@ export async function createSiteForUser(db, input, user, { demoSandbox }) {
       : (await tx.get("SELECT role FROM accessible_site_members WHERE user_id = ? AND role = 'owner' LIMIT 1", user.id))?.role;
     if (!role) fail(403, 'A site owner or demo account is required to create sites.', 'FORBIDDEN');
     const site = await createSite(tx, input, { demoSandbox: demoSandbox || role === DEMO_ROLE });
-    const at = new Date().toISOString();
     await tx.run('INSERT INTO site_members (site_id, user_id, role) VALUES (?, ?, ?)', site.id, user.id, role);
-    if (await siteRoleAssignmentsAvailable(tx)) {
-      await tx.run(`INSERT INTO site_role_assignments
-        (id, site_id, user_id, role, valid_from, valid_to, reason, created_at, created_by, updated_at, updated_by)
-        VALUES (?, ?, ?, ?, ?, NULL, 'site owner bootstrap', ?, ?, ?, ?)`,
-      randomUUID(), site.id, user.id, role, at, at, user.id, at, user.id);
-    }
     return site;
   });
 }
@@ -594,31 +607,7 @@ const lastBlockNote = `(SELECT NULLIF(TRIM(COALESCE(NULLIF(TRIM(note), ''), '')
   FROM task_events WHERE task_id = tasks.id AND action = 'block'
   ORDER BY at DESC, id DESC LIMIT 1) AS last_block_note`;
 
-async function unscopedUserSites(db, user, module) {
-  const candidates = new Set((await db.all(
-    'SELECT site_id FROM accessible_site_members WHERE user_id = ?', user.id,
-  )).map(({ site_id: siteId }) => siteId));
-  if (await siteRoleAssignmentsAvailable(db)) {
-    const assignments = await db.all('SELECT DISTINCT site_id FROM site_role_assignments WHERE user_id = ?', user.id);
-    for (const { site_id: siteId } of assignments) candidates.add(siteId);
-  }
-  const allowed = [];
-  for (const siteId of [...candidates].sort()) {
-    if ((await effectiveSiteRoles(db, siteId, user.id)).length && await moduleAllowed(db, siteId, user, module)) {
-      allowed.push(siteId);
-    }
-  }
-  return allowed;
-}
-
-function unscopedSiteClause(siteIds) {
-  return {
-    clause: siteIds.length ? `site_id IN (${siteIds.map(() => '?').join(', ')})` : 'FALSE',
-    values: siteIds,
-  };
-}
-
-async function taskFilters(db, { siteId, status, kind, closedWithWaiver }, user) {
+function taskFilters({ siteId, status, kind, closedWithWaiver }, user) {
   const site = text(siteId, 'siteId');
   const state = text(status, 'status');
   const type = text(kind, 'kind');
@@ -631,26 +620,22 @@ async function taskFilters(db, { siteId, status, kind, closedWithWaiver }, user)
   if (type) { clauses.push("COALESCE(kind, 'ordinary') = ?"); values.push(type); }
   if (closedWithWaiver) clauses.push(`status = 'closed' AND ${currentWaiver} = TRUE`);
   if (user) {
-    if (site) {
-      await requireRole(db, site, user);
-      await requireModule(db, site, user, 'tasks');
-    } else {
-      const scoped = unscopedSiteClause(await unscopedUserSites(db, user, 'tasks'));
-      clauses.push(scoped.clause);
-      values.push(...scoped.values);
-    }
+    clauses.push(`site_id IN (SELECT m.site_id FROM accessible_site_members m WHERE m.user_id = ?
+      AND (m.role IN ('owner', 'demo_user') OR NOT EXISTS (SELECT 1 FROM member_module_access a
+        WHERE a.site_id = m.site_id AND a.user_id = m.user_id AND a.module = 'tasks' AND a.allowed = FALSE)))`);
+    values.push(user.id);
   }
   return { where: clauses.length ? `WHERE ${clauses.join(' AND ')}` : '', values };
 }
 
 export async function listTasks(db, { limit = 50, offset = 0, ...filters } = {}, user) {
-  const { where, values } = await taskFilters(db, filters, user);
+  const { where, values } = taskFilters(filters, user);
   return Promise.all((await idLookup(() => db.all(`SELECT tasks.*, ${taskHistoryProjection}, ${lastBlockNote} FROM tasks ${where}
     ORDER BY created_at, id LIMIT ? OFFSET ?`, ...values, limit, offset), [])).map(task => taskWithWbs(db, { ...task, reopen_count: Number(task.reopen_count), closed_with_waiver: Boolean(task.closed_with_waiver) })));
 }
 
 export async function countTasks(db, filters = {}, user) {
-  const { where, values } = await taskFilters(db, filters, user);
+  const { where, values } = taskFilters(filters, user);
   const row = await idLookup(() => db.get(`SELECT COUNT(*) AS total FROM tasks ${where}`, ...values), { total: 0 });
   return Number(row.total);
 }
@@ -867,19 +852,15 @@ export async function acceptTask(db, id, input, user) {
   });
 }
 
-async function diaryFilters(db, { siteId }, user) {
+function diaryFilters({ siteId }, user) {
   const site = text(siteId, 'siteId');
   const clauses = [], values = [];
   if (site) { clauses.push('site_id = ?'); values.push(site); }
   if (user) {
-    if (site) {
-      await requireRole(db, site, user);
-      await requireModule(db, site, user, 'diary');
-    } else {
-      const scoped = unscopedSiteClause(await unscopedUserSites(db, user, 'diary'));
-      clauses.push(scoped.clause);
-      values.push(...scoped.values);
-    }
+    clauses.push(`site_id IN (SELECT m.site_id FROM accessible_site_members m WHERE m.user_id = ?
+      AND (m.role IN ('owner', 'demo_user') OR NOT EXISTS (SELECT 1 FROM member_module_access a
+        WHERE a.site_id = m.site_id AND a.user_id = m.user_id AND a.module = 'diary' AND a.allowed = FALSE)))`);
+    values.push(user.id);
   }
   return { where: clauses.length ? `WHERE ${clauses.join(' AND ')}` : '', values };
 }
@@ -898,7 +879,7 @@ function diaryMotivation(input, required) {
 }
 
 export async function listDiary(db, { limit = 50, offset = 0, ...filters } = {}, user) {
-  const { where, values } = await diaryFilters(db, filters, user);
+  const { where, values } = diaryFilters(filters, user);
   const rows = await idLookup(() => db.all(`SELECT diary.*, CAST(operational_date AS TEXT) AS event_day,
     (SELECT name FROM users WHERE id = diary.updated_by) AS updated_by_name FROM diary ${where}
     ORDER BY operational_date, shift, created_at, id LIMIT ? OFFSET ?`, ...values, limit, offset), []);
@@ -906,7 +887,7 @@ export async function listDiary(db, { limit = 50, offset = 0, ...filters } = {},
 }
 
 export async function countDiary(db, filters = {}, user) {
-  const { where, values } = await diaryFilters(db, filters, user);
+  const { where, values } = diaryFilters(filters, user);
   const row = await idLookup(() => db.get(`SELECT COUNT(*) AS total FROM diary ${where}`, ...values), { total: 0 });
   return Number(row.total);
 }

@@ -107,7 +107,7 @@ for (const driver of ['sqlite', 'pg']) test(`Workforce person bridge (${driver})
     assert.ok(stored.person_attributed_at);
     const priorAudits = new Set(auditBefore.map(row => row.id));
     const appended = (await db.all(`SELECT id, entity_type, entity_id, action, changes FROM audit_events
-      WHERE site_id = ?`, f.site.id)).filter(row => !priorAudits.has(row.id));
+      WHERE site_id = ? AND entity_type = 'workforce_person_link'`, f.site.id)).filter(row => !priorAudits.has(row.id));
     assert.equal(appended.length, 1);
     assert.equal(appended[0].entity_type, 'workforce_person_link');
     assert.equal(appended[0].entity_id, f.employeeId);
@@ -127,7 +127,8 @@ for (const driver of ['sqlite', 'pg']) test(`Workforce person bridge (${driver})
     }, auth.users.verifier), { status: 403 });
     const verifierEvents = await listAuditEvents(db, { siteId: f.site.id }, auth.users.verifier);
     assert.ok(verifierEvents.every(event => event.entity_type !== 'workforce_person_link'));
-    assert.equal(await countAuditEvents(db, { siteId: f.site.id }, auth.users.verifier), verifierCountBefore);
+    // The workforce event stays hidden; the verifier's own site-level shadow comparison remains visible.
+    assert.equal(await countAuditEvents(db, { siteId: f.site.id }, auth.users.verifier), verifierCountBefore + 1);
 
     const ownerFiltered = await listAuditEvents(db, {
       siteId: f.site.id, entityType: 'workforce_person_link',

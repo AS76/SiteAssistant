@@ -78,7 +78,7 @@ import { importTemplate } from './import-template.mjs';
 import {
   RepositoryError, UnsupportedJurisdictionError, listSites, listJurisdictions, createSiteForUser, getSite, updateSite, updateSiteAssistant, updateTaskWbs, listTasks, countTasks, getTask,
   transitionTask, acceptTask, listDiary, countDiary, createDiary, updateDiary, listDiaryVersions, requireRole, EDIT_ROLES, WRITE_ROLES, listMembers, setMember, listAssignable,
-  assignRole, revokeRole, correctAssignment, setOverride, effectivePermissions, SITE_ROLE_KEYS,
+  assignRole, revokeRole, correctAssignment, setOverride, SITE_ROLE_KEYS,
   createAttachment, listAttachments, getAttachment, deleteAttachment, MAX_ATTACHMENT_BYTES,
 } from './repository.mjs';
 
@@ -101,13 +101,8 @@ async function paginatedJson(response, url, db, list, count, filters, user) {
   return json(response, 200, rows);
 }
 
-async function requireSiteRoleApi(db, siteId, user, roles, permission) {
-  await getSite(db, siteId);
-  const assignments = await db.all('SELECT role FROM effective_site_members WHERE site_id = ? AND user_id = ?', siteId, user.id);
-  const permissions = await effectivePermissions(db, siteId, user);
-  if (!assignments.some(({ role }) => roles.includes(role)) || !permissions.includes(permission)) {
-    throw new RepositoryError(403, 'Insufficient site role.', 'FORBIDDEN');
-  }
+async function requireSiteRoleApi(db, siteId, user, roles) {
+  await requireRole(db, siteId, user, roles);
 }
 
 const publicRoleAssignment = ({ role, ...assignment }) => ({ ...assignment, role_key: role });
@@ -1463,7 +1458,7 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
       const siteRoles = /^\/api\/sites\/([^/]+)\/roles$/.exec(path);
       if (siteRoles && method === 'GET') {
         const siteId = siteRoles[1];
-        await requireSiteRoleApi(db, siteId, user, ['owner', 'site_manager'], 'read');
+        await requireSiteRoleApi(db, siteId, user, ['owner', 'editor']);
         const [history, active, roleTemplates] = await Promise.all([
           db.all('SELECT * FROM site_role_assignments WHERE site_id = ? ORDER BY created_at, id', siteId),
           db.all('SELECT assignment_id FROM effective_site_members WHERE site_id = ?', siteId),
@@ -1477,7 +1472,7 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
         });
       }
       if (siteRoles && method === 'POST') {
-        await requireSiteRoleApi(db, siteRoles[1], user, ['owner'], 'manage');
+        await requireSiteRoleApi(db, siteRoles[1], user, ['owner']);
         const input = await readJson(request);
         const assignment = await assignRole(db, siteRoles[1], { ...input, role: input.role_key }, user);
         return json(response, 201, publicRoleAssignment(assignment));
@@ -1485,7 +1480,7 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
       const siteRoleAction = /^\/api\/sites\/([^/]+)\/roles\/([^/]+)\/(revoke|correct)$/.exec(path);
       if (siteRoleAction && method === 'POST') {
         const [, siteId, assignmentId, action] = siteRoleAction;
-        await requireSiteRoleApi(db, siteId, user, ['owner'], 'manage');
+        await requireSiteRoleApi(db, siteId, user, ['owner']);
         const input = await readJson(request);
         let correction = input;
         if (action === 'correct') {
@@ -1502,7 +1497,7 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
       }
       const siteOverrides = /^\/api\/sites\/([^/]+)\/overrides$/.exec(path);
       if (siteOverrides && method === 'POST') {
-        await requireSiteRoleApi(db, siteOverrides[1], user, ['owner'], 'manage');
+        await requireSiteRoleApi(db, siteOverrides[1], user, ['owner']);
         const { input, module, action } = overrideInput(await readJson(request));
         const override = await setOverride(db, siteOverrides[1], input, user);
         return json(response, 201, publicOverride(override, module, action));

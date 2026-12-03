@@ -18,7 +18,7 @@ const assignment = {
   valid_from: '2026-01-01T08:09:10.123Z', valid_to: '2027-01-01T17:18:19.456Z', revoked_at: null,
 };
 const rolesData = { assignments: [assignment], history: [assignment], role_templates: [] };
-const approvedRoles = ['owner', 'site_manager', 'supervisor', 'hse', 'quality', 'pm', 'contractor_admin', 'worker', 'viewer'];
+const approvedRoles = ['owner', 'editor', 'verifier', 'viewer', 'demo_user'];
 
 function makeForm(id, values, { recordId, allowed } = {}) {
   const elements = Object.fromEntries(Object.entries(values).map(([name, value]) => [name, { name, value }]));
@@ -82,23 +82,23 @@ function ui(language = 'it') {
 }
 
 for (const language of ['it', 'en']) {
-  test(`${language}: active roles render escaped members, role_key, validity, status and actions`, () => {
+  test(`${language}: specialist roles render escaped read-only rows with a not-yet-active label`, () => {
     const screen = ui(language), labels = messages[language], html = screen.html();
     assert.ok(html.includes(labels.siteRolesTitle));
     assert.ok(html.includes('Synthetic &lt;Member&gt; · member&amp;2@example.invalid'));
     assert.ok(!html.includes('Synthetic <Member>'));
     assert.match(html, /<code>supervisor<\/code>/);
-    assert.ok(html.includes(labels.siteRoleActive));
+    assert.ok(html.includes(labels.siteRoleNotActive));
     assert.ok(html.includes(labels.siteRoleValidity));
-    for (const command of ['site-role-correct', 'site-role-revoke', 'site-role-override']) assert.ok(html.includes(`data-command="${command}"`));
-    assert.ok(html.includes('data-id="assignment-1"'));
+    for (const command of ['site-role-correct', 'site-role-revoke', 'site-role-override']) assert.ok(!html.includes(`data-command="${command}"`));
+    assert.ok(!html.includes('data-id="assignment-1"'));
     screen.run("fixture.assignments[0].valid_to = null");
     assert.ok(screen.html().includes(labels.siteRoleNoExpiry));
     assert.deepEqual(screen.missingKeys, []);
   });
 }
 
-test('role forms expose exactly the nine approved keys and accessible field order', () => {
+test('role forms expose exactly the five legacy keys and accessible field order', () => {
   const screen = ui();
   screen.run('showSiteRoleForm()');
   const html = screen.dialogs.at(-1).html;
@@ -112,11 +112,12 @@ test('role forms expose exactly the nine approved keys and accessible field orde
   assert.ok(html.indexOf('name="role_key"') < html.indexOf('name="valid_from"'));
   assert.ok(html.indexOf('name="valid_from"') < html.indexOf('name="valid_to"'));
   assert.ok(html.indexOf('name="valid_to"') < html.indexOf('name="reason"'));
-  assert.doesNotMatch(roleSelect, /demo_user|editor|verifier/);
+  assert.doesNotMatch(roleSelect, /site_manager|supervisor|quality|worker/);
 
+  screen.run('fixture.assignments[0].role_key = "viewer"');
   screen.run('showSiteRoleCorrection("assignment-1")');
   const correction = screen.dialogs.at(-1).html;
-  assert.match(correction, /<option value="supervisor" selected>/);
+  assert.match(correction, /<option value="viewer" selected>/);
   assert.ok(correction.includes(`name="valid_from" id="field-valid_from" required type="text" value="${assignment.valid_from}"`));
   assert.match(correction, new RegExp(`name="valid_to" id="field-valid_to"\\s+type="text" value="${assignment.valid_to}"`));
   assert.ok(!correction.includes(`value="${assignment.valid_from.slice(0, 10)}"`));
@@ -140,7 +141,7 @@ test('correction forms retain and accept legacy assignment roles', async () => {
     screen.run('showSiteRoleCorrection("assignment-1")');
     const html = screen.dialogs.at(-1).html;
     const roleSelect = html.match(/<select name="role_key"[^>]*>([\s\S]*?)<\/select>/)[1];
-    assert.deepEqual([...roleSelect.matchAll(/<option value="([^"]+)"/g)].map(match => match[1]), [...approvedRoles, legacyRole]);
+    assert.deepEqual([...roleSelect.matchAll(/<option value="([^"]+)"/g)].map(match => match[1]), approvedRoles);
     assert.match(roleSelect, new RegExp(`<option value="${legacyRole}" selected>`));
     const form = makeForm('site-role-correct-form', {
       role_key: legacyRole, valid_from: assignment.valid_from, valid_to: assignment.valid_to, reason: 'Legacy correction',
@@ -156,16 +157,16 @@ test('assign, correct, revoke and module override use the slice 2 contracts and 
   const cases = [
     {
       open: 'showSiteRoleForm()', id: 'site-role-form',
-      values: { user_id: 'user-2', role_key: 'quality', valid_from: '2026-02-01', valid_to: '2026-12-31', reason: ' Synthetic assignment ' },
+      values: { user_id: 'user-2', role_key: 'viewer', valid_from: '2026-02-01', valid_to: '2026-12-31', reason: ' Synthetic assignment ' },
       path: '/api/sites/site-1/roles',
-      body: { user_id: 'user-2', role_key: 'quality', valid_from: '2026-02-01', valid_to: '2026-12-31', reason: 'Synthetic assignment' },
+      body: { user_id: 'user-2', role_key: 'viewer', valid_from: '2026-02-01', valid_to: '2026-12-31', reason: 'Synthetic assignment' },
       message: 'siteRoleAssigned',
     },
     {
       open: 'showSiteRoleCorrection("assignment-1")', id: 'site-role-correct-form', recordId: 'assignment-1',
-      values: { role_key: 'quality', valid_from: assignment.valid_from, valid_to: assignment.valid_to, reason: ' Synthetic correction ' },
+      values: { role_key: 'editor', valid_from: assignment.valid_from, valid_to: assignment.valid_to, reason: ' Synthetic correction ' },
       path: '/api/sites/site-1/roles/assignment-1/correct',
-      body: { role: 'quality', valid_from: assignment.valid_from, valid_to: assignment.valid_to, reason: 'Synthetic correction' },
+      body: { role: 'editor', valid_from: assignment.valid_from, valid_to: assignment.valid_to, reason: 'Synthetic correction' },
       message: 'siteRoleCorrected',
     },
     {
@@ -183,6 +184,7 @@ test('assign, correct, revoke and module override use the slice 2 contracts and 
   ];
   for (const item of cases) {
     const screen = ui();
+    screen.run('fixture.assignments[0].role_key = "viewer"');
     screen.run(item.open);
     const form = makeForm(item.id, item.values, item);
     await screen.submit(form);
@@ -202,6 +204,7 @@ test('assign, correct, revoke and module override use the slice 2 contracts and 
 
 test('a missing reason is localized inline without an API write', async () => {
   const screen = ui();
+  screen.run('fixture.assignments[0].role_key = "viewer"');
   screen.run('showSiteRoleRevoke("assignment-1")');
   const form = makeForm('site-role-revoke-form', { reason: '   ' }, { recordId: 'assignment-1' });
   await screen.submit(form);
