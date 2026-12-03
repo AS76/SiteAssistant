@@ -78,6 +78,7 @@ import { importTemplate } from './import-template.mjs';
 import {
   RepositoryError, UnsupportedJurisdictionError, listSites, listJurisdictions, createSiteForUser, getSite, updateSite, updateSiteAssistant, updateTaskWbs, listTasks, countTasks, getTask,
   transitionTask, acceptTask, listDiary, countDiary, createDiary, updateDiary, listDiaryVersions, requireRole, EDIT_ROLES, WRITE_ROLES, listMembers, setMember, listAssignable,
+  assignRole, revokeRole, correctAssignment, setOverride, effectivePermissions,
   createAttachment, listAttachments, getAttachment, deleteAttachment, MAX_ATTACHMENT_BYTES,
 } from './repository.mjs';
 
@@ -99,6 +100,33 @@ async function paginatedJson(response, url, db, list, count, filters, user) {
   response.setHeader('X-Offset', String(offset));
   return json(response, 200, rows);
 }
+
+async function requireSiteRoleApi(db, siteId, user, roles, permission) {
+  await getSite(db, siteId);
+  const assignments = await db.all('SELECT role FROM effective_site_members WHERE site_id = ? AND user_id = ?', siteId, user.id);
+  const permissions = await effectivePermissions(db, siteId, user);
+  if (!assignments.some(({ role }) => roles.includes(role)) || !permissions.includes(permission)) {
+    throw new RepositoryError(403, 'Insufficient site role.', 'FORBIDDEN');
+  }
+}
+
+const publicRoleAssignment = ({ role, ...assignment }) => ({ ...assignment, role_key: role });
+
+function overrideInput(input) {
+  if (typeof input.module !== 'string' || !input.module.trim() ||
+      typeof input.action !== 'string' || !input.action.trim() || typeof input.allowed !== 'boolean') {
+    throw new RepositoryError(400, 'module, action and a boolean allowed are required.', 'VALIDATION_ERROR');
+  }
+  const module = input.module.trim(), action = input.action.trim();
+  return {
+    input: { ...input, permission: module === '*' ? action : module, effect: input.allowed ? 'allow' : 'deny' },
+    module, action,
+  };
+}
+
+const publicOverride = ({ permission, effect, ...override }, module, action) => ({
+  ...override, module, action, allowed: effect === 'allow',
+});
 
 const activatePath = '/api/auth/activate';
 const invitationsPath = '/api/admin/invitations';
@@ -1432,6 +1460,45 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
         return json(response, 200, await getSite(db, site[1]));
       }
       if (site && method === 'PATCH') return json(response, 200, await updateSite(db, site[1], await readJson(request), user));
+      const siteRoles = /^\/api\/sites\/([^/]+)\/roles$/.exec(path);
+      if (siteRoles && method === 'GET') {
+        const siteId = siteRoles[1];
+        await requireSiteRoleApi(db, siteId, user, ['owner', 'site_manager'], 'read');
+        const [history, active, roleTemplates] = await Promise.all([
+          db.all('SELECT * FROM site_role_assignments WHERE site_id = ? ORDER BY created_at, id', siteId),
+          db.all('SELECT assignment_id FROM effective_site_members WHERE site_id = ?', siteId),
+          db.all('SELECT * FROM role_templates ORDER BY role_key, module, action, perimeter'),
+        ]);
+        const activeIds = new Set(active.map(({ assignment_id: id }) => id));
+        return json(response, 200, {
+          assignments: history.filter(({ id }) => activeIds.has(id)).map(publicRoleAssignment),
+          history: history.map(publicRoleAssignment),
+          role_templates: roleTemplates.map(template => ({ ...template, allowed: template.allowed === true || template.allowed === 1 })),
+        });
+      }
+      if (siteRoles && method === 'POST') {
+        await requireSiteRoleApi(db, siteRoles[1], user, ['owner'], 'manage');
+        const input = await readJson(request);
+        const assignment = await assignRole(db, siteRoles[1], { ...input, role: input.role_key }, user);
+        return json(response, 201, publicRoleAssignment(assignment));
+      }
+      const siteRoleAction = /^\/api\/sites\/([^/]+)\/roles\/([^/]+)\/(revoke|correct)$/.exec(path);
+      if (siteRoleAction && method === 'POST') {
+        const [, siteId, assignmentId, action] = siteRoleAction;
+        await requireSiteRoleApi(db, siteId, user, ['owner'], 'manage');
+        const input = await readJson(request);
+        const assignment = action === 'revoke'
+          ? await revokeRole(db, siteId, assignmentId, input, user)
+          : await correctAssignment(db, siteId, assignmentId, input, user);
+        return json(response, action === 'revoke' ? 200 : 201, publicRoleAssignment(assignment));
+      }
+      const siteOverrides = /^\/api\/sites\/([^/]+)\/overrides$/.exec(path);
+      if (siteOverrides && method === 'POST') {
+        await requireSiteRoleApi(db, siteOverrides[1], user, ['owner'], 'manage');
+        const { input, module, action } = overrideInput(await readJson(request));
+        const override = await setOverride(db, siteOverrides[1], input, user);
+        return json(response, 201, publicOverride(override, module, action));
+      }
       const siteAssistant = /^\/api\/sites\/([^/]+)\/assistant$/.exec(path);
       if (siteAssistant && method === 'PATCH') {
         return json(response, 200, await updateSiteAssistant(db, siteAssistant[1].toLowerCase(), await readJson(request), user));
