@@ -91,6 +91,8 @@ npm run invitations -- revoke <id|email>
 
 Acceptance is not delivery: `accepted` means the mail service took responsibility for the message. A later bounce needs a separate flow and is never classified as delivered.
 
+`PUBLIC_URL` must be a single HTTPS origin — scheme, host and optional port — with no path, query or fragment: any other value prevents the server from starting. When the variable is missing, the server starts on a legacy address and, in production, logs the error: invitation links would point to the wrong place. If someone opens an invitation link from an address other than the configured one, the activation page says that the link was built on a different address and asks for a new invitation.
+
 ## Managing members
 
 Listing and editing **roles** is done via API (`GET`/`POST /api/sites/{id}/members`) and is reserved to **owners**. In this version the interface has **no** dedicated roles screen. An owner cannot remove or demote themselves.

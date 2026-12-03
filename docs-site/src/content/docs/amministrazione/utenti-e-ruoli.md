@@ -91,6 +91,8 @@ npm run invitations -- revoke <id|email>
 
 L'accettazione non è la consegna: `accepted` significa che il servizio email ha preso in carico il messaggio. Un rimbalzo successivo richiede un flusso separato e non viene classificato come consegnato.
 
+`PUBLIC_URL` deve essere una sola origine HTTPS — schema, host e porta facoltativa — senza percorso, parametri né frammento: un valore diverso impedisce l'avvio del server. Se la variabile manca, il server parte con un indirizzo storico e, in produzione, scrive l'errore nei log: i link degli inviti punterebbero all'indirizzo sbagliato. Se una persona apre un link di invito da un indirizzo diverso da quello configurato, la pagina di attivazione dice che il link è stato creato su un altro indirizzo e chiede un nuovo invito.
+
 ## Gestire i membri
 
 L'elenco e la modifica dei **ruoli** si fanno via API (`GET`/`POST /api/sites/{id}/members`) e sono riservati agli **owner**. In questa versione l'interfaccia **non** ha una schermata dedicata ai ruoli. Un owner non può rimuovere o declassare se stesso.

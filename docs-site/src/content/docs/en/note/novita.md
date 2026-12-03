@@ -5,6 +5,10 @@ description: Changes to SiteAssistant that change the product or how you use it.
 
 This page collects the changes visible to those who use the application. It is not a technical changelog: for that, see the commit history in the repository.
 
+## 2 December 2026
+
+- **An invitation opened on the wrong address says so.** When the public address configured on the server is not the one you opened the link from, the activation page tells this case apart from an expired or revoked invitation and asks for a new invitation. See [Access and account](../../guida/accesso/#if-you-received-an-invitation).
+
 ## 22 November 2026
 
 - **Data assistant can be enabled per site.** The assistant is off by default. The owner can turn it on for the selected site and set its response timeout. The **AI** button appears only on sites where the assistant is on. Switching sites clears the conversation. See [Assistant settings](../../guida/impostazioni/#assistant).
