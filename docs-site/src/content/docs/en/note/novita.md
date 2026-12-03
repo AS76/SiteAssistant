@@ -9,6 +9,10 @@ This page collects the changes visible to those who use the application. It is n
 
 - **Dated roles and per-site overrides.** In the **Sites** view, the **Site roles** panel lets an owner assign the nine roles with validity dates, correct them while preserving history and revoke them immediately with a reason. Per-user overrides follow the “deny wins” rule; Project Managers require explicit authorisation for worker names, while aggregate access remains the default. See [Users and roles](../../amministrazione/utenti-e-ruoli/).
 
+- **The assistant states what it sends.** In the data assistant panel, above the question field, a short notice states what is sent (the site data needed to answer, already filtered by the server), who receives it (the AI provider configured for the installation) and what must not be typed (people's names, health or fitness-for-work data, personal documents, credentials). See [Data assistant](../../guida/assistente-ai/#the-panel).
+
+- **Fewer personal data reach the model.** Data assistant questions reach the model with a reduced set of fields: without the names of the task executor and reviewer and the deviation assignee, and without the free text of the diary. The filter is applied on the server and cannot be bypassed by asking in the question. See [What it sees](../../guida/assistente-ai/#what-it-sees).
+
 ## 2 December 2026
 
 - **An invitation opened on the wrong address says so.** When the public address configured on the server is not the one you opened the link from, the activation page tells this case apart from an expired or revoked invitation and asks for a new invitation. See [Access and account](../../guida/accesso/#if-you-received-an-invitation).
