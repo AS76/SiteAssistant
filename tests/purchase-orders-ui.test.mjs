@@ -109,7 +109,8 @@ test('owner access panel exposes logistics grants with an unchecked default for 
   ui.context.heading = () => ''; ui.context.canCreateSite = () => false; ui.context.navGroups = navGroups;
   ui.context.state.sites = []; ui.context.state.tasks = [];
   ui.context.state.memberAccess['site-1'].members = [{ user_id: 'member-2', name: 'Synthetic member', email: 'member@example.invalid', role: 'viewer', modules: {} }];
-  runInContext(fragment('function renderSites()', 'function filteredTasks()'), ui.context);
+  ui.context.view = 'sites';
+  runInContext(fragment('const SITE_ROLE_KEYS', 'function filteredTasks()'), ui.context);
   ui.run('renderSites()');
   assert.match(main.innerHTML, /data-module="logistics"/);
   assert.doesNotMatch(main.innerHTML.match(/<input[^>]*data-module="logistics"[^>]*>/)[0], /checked/);
