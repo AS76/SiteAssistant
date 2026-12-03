@@ -116,6 +116,33 @@ test('revoking a site manager denies the very next roles request and corrections
   }
 });
 
+test('correction API accepts role_key and legacy role for role changes', async t => {
+  const { db, auth, api, siteId } = await fixture(t);
+  const original = await api(`/api/sites/${siteId}/roles`, {
+    method: 'POST', body: roleInput(auth.users.viewer.id, 'viewer'), cookie: auth.cookies.owner,
+  });
+  const corrected = await api(`/api/sites/${siteId}/roles/${original.body.id}/correct`, {
+    method: 'POST', body: { role_key: 'quality', reason: 'role_key correction' }, cookie: auth.cookies.owner,
+  });
+  assert.equal(corrected.status, 201);
+  assert.equal(corrected.body.role_key, 'quality');
+  assert.equal(corrected.body.supersedes_id, original.body.id);
+  assert.equal((await db.get('SELECT role FROM site_role_assignments WHERE id = ?', corrected.body.id)).role, 'quality');
+
+  const legacyOriginal = await api(`/api/sites/${siteId}/roles`, {
+    method: 'POST', body: roleInput(auth.users.editor.id, 'viewer'), cookie: auth.cookies.owner,
+  });
+  const legacyCorrected = await api(`/api/sites/${siteId}/roles/${legacyOriginal.body.id}/correct`, {
+    method: 'POST', body: { role: 'editor', reason: 'legacy role correction' }, cookie: auth.cookies.owner,
+  });
+  assert.equal(legacyCorrected.status, 201);
+  assert.equal(legacyCorrected.body.role_key, 'editor');
+
+  assertError(await api(`/api/sites/${siteId}/roles/${legacyOriginal.body.id}/correct`, {
+    method: 'POST', body: { role_key: 'not-a-role' }, cookie: auth.cookies.owner,
+  }), 400, 'VALIDATION_ERROR');
+});
+
 test('a deny override blocks a module granted by an active role', async t => {
   const { db, auth, api, siteId } = await fixture(t);
   await api(`/api/sites/${siteId}/roles`, {

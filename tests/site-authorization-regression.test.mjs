@@ -136,6 +136,19 @@ test('setMember synchronizes assignments when changing and removing legacy membe
     WHERE site_id = ? AND user_id = ? AND revoked_at IS NULL`, siteId, subject.id), undefined);
 });
 
+test('a superseded owner row is not treated as currently effective', async t => {
+  const { db, siteId, addUser, addAssignment } = await fixture(t);
+  const owner = await addUser(), otherOwner = await addUser(), manager = await addUser();
+  const original = await addAssignment(owner, 'owner');
+  const surviving = await addAssignment(otherOwner, 'owner');
+  await addAssignment(manager, 'site_manager');
+  await correctAssignment(db, siteId, original.id, { role: 'viewer', reason: 'historical correction' }, owner);
+  await db.run('UPDATE site_role_assignments SET valid_to = ? WHERE id = ?', '2020-01-02T00:00:00.000Z', surviving.id);
+
+  const revoked = await revokeRole(db, siteId, original.id, { reason: 'close superseded history' }, manager);
+  assert.ok(revoked.revoked_at);
+});
+
 test('simultaneous revocations of different owners leave exactly one effective owner', async t => {
   const { db, siteId, addUser, addAssignment } = await fixture(t);
   const manager = await addUser(), firstOwner = await addUser(), secondOwner = await addUser();

@@ -1,5 +1,5 @@
 import { authFixture } from './helpers/auth.mjs';
-import { createSite } from '../server/repository.mjs';
+import { createSite, setMember } from '../server/repository.mjs';
 import test from 'node:test';
 import { randomUUID } from 'node:crypto';
 import { closeDb } from '../server/db.mjs';
@@ -54,7 +54,7 @@ async function fixture(t) {
     const result = await request('/api/sites', {
       code: `FITT-${randomUUID()}`, name: 'Cantiere fittizio di Nuvolario', ...overrides,
     }, 201);
-    for (const member of ['editor', 'verifier', 'viewer']) await db.run('INSERT INTO site_members (site_id, user_id, role) VALUES (?, ?, ?)', result.id, users[member].id, member);
+    for (const member of ['editor', 'verifier', 'viewer']) await setMember(db, result.id, { user_id: users[member].id, role: member }, users.owner);
     return result;
   }
   async function task(siteId, overrides = {}) {

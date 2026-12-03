@@ -78,7 +78,7 @@ import { importTemplate } from './import-template.mjs';
 import {
   RepositoryError, UnsupportedJurisdictionError, listSites, listJurisdictions, createSiteForUser, getSite, updateSite, updateSiteAssistant, updateTaskWbs, listTasks, countTasks, getTask,
   transitionTask, acceptTask, listDiary, countDiary, createDiary, updateDiary, listDiaryVersions, requireRole, EDIT_ROLES, WRITE_ROLES, listMembers, setMember, listAssignable,
-  assignRole, revokeRole, correctAssignment, setOverride, effectivePermissions,
+  assignRole, revokeRole, correctAssignment, setOverride, effectivePermissions, SITE_ROLE_KEYS,
   createAttachment, listAttachments, getAttachment, deleteAttachment, MAX_ATTACHMENT_BYTES,
 } from './repository.mjs';
 
@@ -1487,9 +1487,17 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
         const [, siteId, assignmentId, action] = siteRoleAction;
         await requireSiteRoleApi(db, siteId, user, ['owner'], 'manage');
         const input = await readJson(request);
+        let correction = input;
+        if (action === 'correct') {
+          const role = input.role_key !== undefined ? input.role_key : input.role;
+          if (role !== undefined && !SITE_ROLE_KEYS.includes(role)) {
+            throw new RepositoryError(400, 'A valid role is required.', 'VALIDATION_ERROR');
+          }
+          correction = { ...input, role };
+        }
         const assignment = action === 'revoke'
           ? await revokeRole(db, siteId, assignmentId, input, user)
-          : await correctAssignment(db, siteId, assignmentId, input, user);
+          : await correctAssignment(db, siteId, assignmentId, correction, user);
         return json(response, action === 'revoke' ? 200 : 201, publicRoleAssignment(assignment));
       }
       const siteOverrides = /^\/api\/sites\/([^/]+)\/overrides$/.exec(path);

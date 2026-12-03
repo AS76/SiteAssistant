@@ -111,18 +111,21 @@ async function legacySiteRoles(db, siteId, userId) {
   return member ? [member.role] : [];
 }
 
+async function siteRoleAssignmentsAvailable(db) {
+  const sqlite = db.isUniqueViolation({ errcode: 2067 });
+  return Boolean(sqlite
+    ? await db.get("SELECT 1 AS present FROM main.sqlite_schema WHERE type = 'table' AND name = 'site_role_assignments'")
+    : await db.get(`SELECT 1 AS present FROM information_schema.tables
+      WHERE table_schema = current_schema() AND table_name = 'site_role_assignments'`));
+}
+
 export async function effectiveSiteRoles(db, siteId, userId, asOf = new Date().toISOString()) {
   // Restricted read-through adapters expose only the legacy membership operations.
   let hasSqlCapabilities = false;
   try { hasSqlCapabilities = typeof db.isUniqueViolation === 'function'; } catch { hasSqlCapabilities = false; }
   if (!hasSqlCapabilities) return legacySiteRoles(db, siteId, userId);
   // Probe the catalogue rather than a missing relation: a relation error would abort a PostgreSQL transaction.
-  const sqlite = db.isUniqueViolation({ errcode: 2067 });
-  const assignmentsAvailable = sqlite
-    ? await db.get("SELECT 1 AS present FROM main.sqlite_schema WHERE type = 'table' AND name = 'site_role_assignments'")
-    : await db.get(`SELECT 1 AS present FROM information_schema.tables
-      WHERE table_schema = current_schema() AND table_name = 'site_role_assignments'`);
-  if (!assignmentsAvailable) return legacySiteRoles(db, siteId, userId);
+  if (!await siteRoleAssignmentsAvailable(db)) return legacySiteRoles(db, siteId, userId);
   const assignmentSource = await db.get('SELECT 1 AS present FROM site_role_assignments WHERE site_id = ? LIMIT 1', siteId);
   if (!assignmentSource) return legacySiteRoles(db, siteId, userId);
   const assignments = await db.all(`SELECT a.role FROM site_role_assignments a
@@ -483,7 +486,14 @@ export async function createSiteForUser(db, input, user, { demoSandbox }) {
       : (await tx.get("SELECT role FROM accessible_site_members WHERE user_id = ? AND role = 'owner' LIMIT 1", user.id))?.role;
     if (!role) fail(403, 'A site owner or demo account is required to create sites.', 'FORBIDDEN');
     const site = await createSite(tx, input, { demoSandbox: demoSandbox || role === DEMO_ROLE });
+    const at = new Date().toISOString();
     await tx.run('INSERT INTO site_members (site_id, user_id, role) VALUES (?, ?, ?)', site.id, user.id, role);
+    if (await siteRoleAssignmentsAvailable(tx)) {
+      await tx.run(`INSERT INTO site_role_assignments
+        (id, site_id, user_id, role, valid_from, valid_to, reason, created_at, created_by, updated_at, updated_by)
+        VALUES (?, ?, ?, ?, ?, NULL, 'site owner bootstrap', ?, ?, ?, ?)`,
+      randomUUID(), site.id, user.id, role, at, at, user.id, at, user.id);
+    }
     return site;
   });
 }

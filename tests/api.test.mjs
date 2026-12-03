@@ -1,5 +1,5 @@
 import { authFixture } from './helpers/auth.mjs';
-import { createSite } from '../server/repository.mjs';
+import { createSite, requireRole, setMember } from '../server/repository.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
@@ -30,8 +30,8 @@ test('API client round-trip: sites, tasks, transitions/events and diary against 
   const { api, bootstrap, users, db } = await fixture(t);
   assert.deepEqual((await api.listSites()).map(site => site.id), [bootstrap.id]);
   const site = await api.createSite({ code: 'API-01', name: 'Example site', start: '2026-01-01' });
-  await db.run("INSERT INTO site_members (site_id, user_id, role) VALUES (?, ?, 'verifier')", site.id, users.verifier.id);
-  await db.run("INSERT INTO site_members (site_id, user_id, role) VALUES (?, ?, 'editor')", site.id, users.editor.id);
+  await setMember(db, site.id, { user_id: users.verifier.id, role: 'verifier' }, users.owner);
+  await setMember(db, site.id, { user_id: users.editor.id, role: 'editor' }, users.owner);
   assert.equal(site.start, '2026-01-01');
   assert.equal(site.end, null);
   const assignable = await api.listAssignable(site.id);
@@ -72,6 +72,26 @@ test('API client round-trip: sites, tasks, transitions/events and diary against 
   await assert.rejects(api.createDiary({ siteId: site.id, date: diary.date, shift: diary.shift }), error => error.status === 409 && error.code === 'DUPLICATE_DIARY');
   await api.login({ email: users.owner.email, password: 'Synthetic-test-password!' });
   await assert.rejects(api.createSite({ code: site.code, name: 'Duplicate' }), error => error instanceof ApiError && error.code === 'DUPLICATE_SITE_CODE');
+});
+
+test('site creation writes the initial owner membership and assignment together', async t => {
+  const { api, db, users } = await fixture(t);
+  const before = Date.now();
+  const site = await api.createSite({ code: 'OWNER-BOOTSTRAP', name: 'Synthetic owner bootstrap' });
+  const after = Date.now();
+
+  const membership = await db.get('SELECT role FROM site_members WHERE site_id = ? AND user_id = ?', site.id, users.owner.id);
+  assert.equal(membership.role, 'owner');
+  const assignment = await db.get(`SELECT role, valid_from, valid_to, revoked_at, reason, created_by, updated_by
+    FROM site_role_assignments WHERE site_id = ? AND user_id = ?`, site.id, users.owner.id);
+  assert.equal(assignment.role, 'owner');
+  assert.ok(Date.parse(assignment.valid_from) >= before && Date.parse(assignment.valid_from) <= after);
+  assert.equal(assignment.valid_to, null);
+  assert.equal(assignment.revoked_at, null);
+  assert.equal(assignment.reason, 'site owner bootstrap');
+  assert.equal(assignment.created_by, users.owner.id);
+  assert.equal(assignment.updated_by, users.owner.id);
+  assert.equal(await requireRole(db, site.id, users.owner, ['owner']), 'owner');
 });
 
 test('CORS permits the frontend origin on preflight, reads, writes and errors only', async t => {
