@@ -93,17 +93,21 @@ export async function listSites(db, user) {
 }
 
 export const DEMO_ROLE = 'demo_user';
-export const EDIT_ROLES = ['owner', 'editor', DEMO_ROLE];
-// Deleting destroys evidence, so the demo role is excluded.
-export const DELETE_ROLES = ['owner', 'editor'];
-export const REVIEW_ROLES = ['owner', 'verifier', DEMO_ROLE];
-export const WRITE_ROLES = [...EDIT_ROLES, 'verifier'];
-export const ROLES = [...WRITE_ROLES, 'viewer'];
-export const MEMBER_ROLES = ROLES;
 export const SITE_ROLE_KEYS = [
   'owner', 'site_manager', 'supervisor', 'hse', 'quality', 'pm',
   'contractor_admin', 'worker', 'viewer', DEMO_ROLE, 'editor', 'verifier',
 ];
+export const EDIT_ROLES = [
+  'owner', 'site_manager', 'supervisor', 'hse', 'quality', 'pm',
+  'contractor_admin', 'worker', 'editor', DEMO_ROLE,
+];
+// Deleting destroys evidence, so only roles with the S1 delete grant are included.
+export const DELETE_ROLES = ['owner', 'site_manager', 'pm', 'editor'];
+export const REVIEW_ROLES = ['owner', 'site_manager', 'supervisor', 'hse', 'quality', 'pm', 'verifier', DEMO_ROLE];
+export const WRITE_ROLES = [...EDIT_ROLES, 'verifier'];
+// Legacy membership APIs accept only their original role keys.
+export const ROLES = ['owner', 'editor', DEMO_ROLE, 'verifier', 'viewer'];
+export const MEMBER_ROLES = ROLES;
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 async function legacySiteRoles(db, siteId, userId) {
@@ -136,7 +140,7 @@ export async function effectiveSiteRoles(db, siteId, userId, asOf = new Date().t
   return assignments.map(({ role }) => role);
 }
 
-export async function requireRole(db, siteId, user, roles = MEMBER_ROLES) {
+export async function requireRole(db, siteId, user, roles = SITE_ROLE_KEYS) {
   await getSite(db, siteId);
   const memberRoles = await effectiveSiteRoles(db, siteId, user.id);
   const role = roles.find(role => memberRoles.includes(role));
@@ -590,7 +594,31 @@ const lastBlockNote = `(SELECT NULLIF(TRIM(COALESCE(NULLIF(TRIM(note), ''), '')
   FROM task_events WHERE task_id = tasks.id AND action = 'block'
   ORDER BY at DESC, id DESC LIMIT 1) AS last_block_note`;
 
-function taskFilters({ siteId, status, kind, closedWithWaiver }, user) {
+async function unscopedUserSites(db, user, module) {
+  const candidates = new Set((await db.all(
+    'SELECT site_id FROM accessible_site_members WHERE user_id = ?', user.id,
+  )).map(({ site_id: siteId }) => siteId));
+  if (await siteRoleAssignmentsAvailable(db)) {
+    const assignments = await db.all('SELECT DISTINCT site_id FROM site_role_assignments WHERE user_id = ?', user.id);
+    for (const { site_id: siteId } of assignments) candidates.add(siteId);
+  }
+  const allowed = [];
+  for (const siteId of [...candidates].sort()) {
+    if ((await effectiveSiteRoles(db, siteId, user.id)).length && await moduleAllowed(db, siteId, user, module)) {
+      allowed.push(siteId);
+    }
+  }
+  return allowed;
+}
+
+function unscopedSiteClause(siteIds) {
+  return {
+    clause: siteIds.length ? `site_id IN (${siteIds.map(() => '?').join(', ')})` : 'FALSE',
+    values: siteIds,
+  };
+}
+
+async function taskFilters(db, { siteId, status, kind, closedWithWaiver }, user) {
   const site = text(siteId, 'siteId');
   const state = text(status, 'status');
   const type = text(kind, 'kind');
@@ -603,22 +631,28 @@ function taskFilters({ siteId, status, kind, closedWithWaiver }, user) {
   if (type) { clauses.push("COALESCE(kind, 'ordinary') = ?"); values.push(type); }
   if (closedWithWaiver) clauses.push(`status = 'closed' AND ${currentWaiver} = TRUE`);
   if (user) {
-    clauses.push(`site_id IN (SELECT m.site_id FROM accessible_site_members m WHERE m.user_id = ?
-      AND (m.role IN ('owner', 'demo_user') OR NOT EXISTS (SELECT 1 FROM member_module_access a
-        WHERE a.site_id = m.site_id AND a.user_id = m.user_id AND a.module = 'tasks' AND a.allowed = FALSE)))`);
-    values.push(user.id);
+    if (site) {
+      clauses.push(`site_id IN (SELECT m.site_id FROM accessible_site_members m WHERE m.user_id = ?
+        AND (m.role IN ('owner', 'demo_user') OR NOT EXISTS (SELECT 1 FROM member_module_access a
+          WHERE a.site_id = m.site_id AND a.user_id = m.user_id AND a.module = 'tasks' AND a.allowed = FALSE)))`);
+      values.push(user.id);
+    } else {
+      const scoped = unscopedSiteClause(await unscopedUserSites(db, user, 'tasks'));
+      clauses.push(scoped.clause);
+      values.push(...scoped.values);
+    }
   }
   return { where: clauses.length ? `WHERE ${clauses.join(' AND ')}` : '', values };
 }
 
 export async function listTasks(db, { limit = 50, offset = 0, ...filters } = {}, user) {
-  const { where, values } = taskFilters(filters, user);
+  const { where, values } = await taskFilters(db, filters, user);
   return Promise.all((await idLookup(() => db.all(`SELECT tasks.*, ${taskHistoryProjection}, ${lastBlockNote} FROM tasks ${where}
     ORDER BY created_at, id LIMIT ? OFFSET ?`, ...values, limit, offset), [])).map(task => taskWithWbs(db, { ...task, reopen_count: Number(task.reopen_count), closed_with_waiver: Boolean(task.closed_with_waiver) })));
 }
 
 export async function countTasks(db, filters = {}, user) {
-  const { where, values } = taskFilters(filters, user);
+  const { where, values } = await taskFilters(db, filters, user);
   const row = await idLookup(() => db.get(`SELECT COUNT(*) AS total FROM tasks ${where}`, ...values), { total: 0 });
   return Number(row.total);
 }
@@ -835,15 +869,21 @@ export async function acceptTask(db, id, input, user) {
   });
 }
 
-function diaryFilters({ siteId }, user) {
+async function diaryFilters(db, { siteId }, user) {
   const site = text(siteId, 'siteId');
   const clauses = [], values = [];
   if (site) { clauses.push('site_id = ?'); values.push(site); }
   if (user) {
-    clauses.push(`site_id IN (SELECT m.site_id FROM accessible_site_members m WHERE m.user_id = ?
-      AND (m.role IN ('owner', 'demo_user') OR NOT EXISTS (SELECT 1 FROM member_module_access a
-        WHERE a.site_id = m.site_id AND a.user_id = m.user_id AND a.module = 'diary' AND a.allowed = FALSE)))`);
-    values.push(user.id);
+    if (site) {
+      clauses.push(`site_id IN (SELECT m.site_id FROM accessible_site_members m WHERE m.user_id = ?
+        AND (m.role IN ('owner', 'demo_user') OR NOT EXISTS (SELECT 1 FROM member_module_access a
+          WHERE a.site_id = m.site_id AND a.user_id = m.user_id AND a.module = 'diary' AND a.allowed = FALSE)))`);
+      values.push(user.id);
+    } else {
+      const scoped = unscopedSiteClause(await unscopedUserSites(db, user, 'diary'));
+      clauses.push(scoped.clause);
+      values.push(...scoped.values);
+    }
   }
   return { where: clauses.length ? `WHERE ${clauses.join(' AND ')}` : '', values };
 }
@@ -862,7 +902,7 @@ function diaryMotivation(input, required) {
 }
 
 export async function listDiary(db, { limit = 50, offset = 0, ...filters } = {}, user) {
-  const { where, values } = diaryFilters(filters, user);
+  const { where, values } = await diaryFilters(db, filters, user);
   const rows = await idLookup(() => db.all(`SELECT diary.*, CAST(operational_date AS TEXT) AS event_day,
     (SELECT name FROM users WHERE id = diary.updated_by) AS updated_by_name FROM diary ${where}
     ORDER BY operational_date, shift, created_at, id LIMIT ? OFFSET ?`, ...values, limit, offset), []);
@@ -870,7 +910,7 @@ export async function listDiary(db, { limit = 50, offset = 0, ...filters } = {},
 }
 
 export async function countDiary(db, filters = {}, user) {
-  const { where, values } = diaryFilters(filters, user);
+  const { where, values } = await diaryFilters(db, filters, user);
   const row = await idLookup(() => db.get(`SELECT COUNT(*) AS total FROM diary ${where}`, ...values), { total: 0 });
   return Number(row.total);
 }

@@ -4,6 +4,9 @@ import { randomUUID } from 'node:crypto';
 import { openTestDb } from './helpers/db.mjs';
 import {
   correctAssignment,
+  countDiary,
+  createDiary,
+  listDiary,
   requireRole,
   revokeRole,
   setMember,
@@ -73,6 +76,26 @@ test('assignment revocation denies the very next role and module checks despite 
     error => error.status === 403 && error.code === 'FORBIDDEN',
   );
   assert.equal(await moduleAllowed(db, siteId, subject, 'overview'), false);
+});
+
+test('unscoped diary lists exclude revoked backfilled members but retain assigned readers', async t => {
+  const { db, siteId, addUser, addAssignment, addLegacyMember } = await fixture(t);
+  const owner = await addUser(), revokedUser = await addUser(), assignedUser = await addUser();
+  await addAssignment(owner, 'owner');
+  const revokedAssignment = await addAssignment(revokedUser, 'viewer');
+  await addAssignment(assignedUser, 'viewer');
+  await addLegacyMember(revokedUser, 'viewer');
+  await addLegacyMember(assignedUser, 'viewer');
+  const entry = await createDiary(db, {
+    siteId, operational_date: '2026-01-15', shift: 'day', plan: 'Synthetic authorization regression',
+  });
+
+  await revokeRole(db, siteId, revokedAssignment.id, { reason: 'assignment ended' }, owner);
+
+  assert.deepEqual(await listDiary(db, {}, revokedUser), []);
+  assert.equal(await countDiary(db, {}, revokedUser), 0);
+  assert.deepEqual((await listDiary(db, {}, assignedUser)).map(({ id }) => id), [entry.id]);
+  assert.equal(await countDiary(db, {}, assignedUser), 1);
 });
 
 test('an owner assignment whose validity already ended is not an effective owner', async t => {

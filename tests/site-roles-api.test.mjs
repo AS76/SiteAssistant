@@ -143,6 +143,27 @@ test('correction API accepts role_key and legacy role for role changes', async t
   }), 400, 'VALIDATION_ERROR');
 });
 
+test('correcting a sole viewer assignment to quality preserves site, WBS and progress reads', async t => {
+  const { auth, api, siteId } = await fixture(t);
+  const original = await api(`/api/sites/${siteId}/roles`, {
+    method: 'POST', body: roleInput(auth.users.viewer.id, 'viewer'), cookie: auth.cookies.owner,
+  });
+  assert.equal(original.status, 201);
+  const corrected = await api(`/api/sites/${siteId}/roles/${original.body.id}/correct`, {
+    method: 'POST', body: { role_key: 'quality', reason: 'correct operational role' }, cookie: auth.cookies.owner,
+  });
+  assert.equal(corrected.status, 201);
+
+  for (const path of [
+    `/api/sites/${siteId}`,
+    `/api/wbs?site_id=${siteId}`,
+    `/api/site-progress?site_id=${siteId}`,
+  ]) {
+    const response = await api(path, { cookie: auth.cookies.viewer });
+    assert.equal(response.status, 200, path);
+  }
+});
+
 test('a deny override blocks a module granted by an active role', async t => {
   const { db, auth, api, siteId } = await fixture(t);
   await api(`/api/sites/${siteId}/roles`, {
