@@ -54,6 +54,16 @@ export async function appendAuditEvent(tx, { entityType, action, before, after, 
   at, actor, JSON.stringify(changes));
 }
 
+// Authorization history uses the site's existing audit category so older audit
+// consumers can read it without relaxing their entity-type constraints.
+export async function appendAuthorizationAuditEvent(tx, { action, before, after, actor, at = new Date().toISOString() }) {
+  const row = action === 'update' ? before : after;
+  if (!['create', 'update'].includes(action) || !row?.id || !row?.site_id) invalid('Invalid authorization audit event.');
+  await tx.run(`INSERT INTO audit_events (id, site_id, entity_type, entity_id, action, at, actor, changes)
+    VALUES (?, ?, 'site', ?, ?, ?, ?, ?)`, randomUUID(), after.site_id, row.id, action, at, actor,
+    JSON.stringify({ authorization: action === 'create' ? { after } : { before, after } }));
+}
+
 // Reads describe only the object accessed; no entity or personnel snapshot is needed.
 export async function appendAttachmentRead(db, attachment, user) {
   await db.run(`INSERT INTO audit_events (id, site_id, entity_type, entity_id, action, at, actor, changes)

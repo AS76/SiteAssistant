@@ -1,0 +1,118 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { openTestDb } from './helpers/db.mjs';
+import {
+  assignRole,
+  correctAssignment,
+  effectivePermissions,
+  revokeRole,
+  setOverride,
+} from '../server/repository.mjs';
+
+test('site role assignments and permission overrides', async t => {
+  const database = await openTestDb();
+  t.after(database.close);
+  const { db } = database;
+  const siteA = randomUUID(), siteB = randomUUID();
+  const owner = { id: randomUUID() }, subject = { id: randomUUID() }, editor = { id: randomUUID() };
+  const at = '2026-01-01T00:00:00.000Z';
+
+  for (const [id, code] of [[siteA, 'ROLES-A'], [siteB, 'ROLES-B']]) {
+    await db.run('INSERT INTO sites (id, code, name, created_at) VALUES (?, ?, ?, ?)', id, code, code, at);
+  }
+  for (const [index, user] of [owner, subject, editor].entries()) {
+    await db.run(`INSERT INTO users (id, email, name, password_hash, password_algo, created_at)
+      VALUES (?, ?, ?, ?, 'scrypt', ?)`, user.id, `roles-${index}@example.invalid`, `Role user ${index}`, 'synthetic', at);
+  }
+
+  // Migration 086 normally creates these owner rows from legacy memberships.
+  for (const siteId of [siteA, siteB]) {
+    await db.run(`INSERT INTO site_role_assignments
+      (id, site_id, user_id, role, valid_from, created_at, updated_at)
+      VALUES (?, ?, ?, 'owner', '2020-01-01', ?, ?)`, randomUUID(), siteId, owner.id, at, at);
+  }
+
+  const ownerActor = owner;
+  await t.test('active assignments union their per-role perimeters', async () => {
+    const viewer = await assignRole(db, siteA, { user_id: subject.id, role: 'viewer', valid_from: '2020-01-01' }, ownerActor);
+    assert.deepEqual(await effectivePermissions(db, siteA, subject.id), ['read']);
+    await revokeRole(db, siteA, viewer.id, { reason: 'union setup' }, ownerActor);
+    await assignRole(db, siteA, { user_id: subject.id, role: 'editor', valid_from: '2020-01-01' }, ownerActor);
+    await assignRole(db, siteA, { user_id: subject.id, role: 'verifier', valid_from: '2020-01-01' }, ownerActor);
+    assert.deepEqual(await effectivePermissions(db, siteA, subject.id), ['delete', 'read', 'verify', 'write']);
+  });
+
+  await t.test('dated validity includes both boundary dates and excludes future or expired roles', async () => {
+    const datedUser = randomUUID();
+    await db.run(`INSERT INTO users (id, email, name, password_hash, password_algo, created_at)
+      VALUES (?, 'dated@example.invalid', 'Dated user', 'synthetic', 'scrypt', ?)`, datedUser, at);
+    await assignRole(db, siteA, {
+      user_id: datedUser, role: 'viewer', valid_from: '2020-01-01', valid_to: '2020-12-31',
+    }, ownerActor);
+    await assignRole(db, siteA, { user_id: datedUser, role: 'verifier', valid_from: '2999-01-01' }, ownerActor);
+    assert.deepEqual(await effectivePermissions(db, siteA, datedUser, '2020-12-31'), ['read']);
+    assert.deepEqual(await effectivePermissions(db, siteA, datedUser, '2021-01-01'), []);
+    assert.deepEqual(await effectivePermissions(db, siteA, datedUser, '2999-01-01'), ['read', 'verify', 'write']);
+  });
+
+  await t.test('revocation is immediate and never deletes the assignment', async () => {
+    const assignment = await assignRole(db, siteA, { user_id: subject.id, role: 'viewer', valid_from: '2020-01-01' }, ownerActor);
+    const revoked = await revokeRole(db, siteA, assignment.id, { reason: 'access ended' }, ownerActor);
+    assert.ok(revoked.revoked_at);
+    assert.equal(revoked.revoked_by, owner.id);
+    assert.ok(await db.get('SELECT id FROM site_role_assignments WHERE id = ?', assignment.id));
+    assert.ok(!(await effectivePermissions(db, siteA, subject.id)).includes('manage'));
+    const onlyRevokedUser = randomUUID();
+    await db.run(`INSERT INTO users (id, email, name, password_hash, password_algo, created_at)
+      VALUES (?, ?, 'Revoked user', 'synthetic', 'scrypt', ?)`, onlyRevokedUser, 'revoked@example.invalid', at);
+    const only = await assignRole(db, siteA, { user_id: onlyRevokedUser, role: 'viewer', valid_from: '2020-01-01' }, ownerActor);
+    await revokeRole(db, siteA, only.id, { reason: 'immediate' }, ownerActor);
+    assert.deepEqual(await effectivePermissions(db, siteA, onlyRevokedUser), []);
+  });
+
+  await t.test('an override on another site cannot deny access here', async () => {
+    await assignRole(db, siteA, { user_id: subject.id, role: 'viewer', valid_from: '2020-01-01' }, ownerActor);
+    await setOverride(db, siteB, { user_id: subject.id, permission: 'read', effect: 'deny', valid_from: '2020-01-01' }, ownerActor);
+    assert.ok((await effectivePermissions(db, siteA, subject.id)).includes('read'));
+  });
+
+  await t.test('deny wins even when an allow override is also active', async () => {
+    await setOverride(db, siteA, { user_id: subject.id, permission: 'verify', effect: 'allow', valid_from: '2020-01-01' }, ownerActor);
+    await setOverride(db, siteB, { user_id: subject.id, permission: 'verify', effect: 'deny', valid_from: '2020-01-01' }, ownerActor);
+    await setOverride(db, siteA, { user_id: subject.id, permission: 'verify', effect: 'deny', valid_from: '2020-01-01' }, ownerActor);
+    assert.ok(!(await effectivePermissions(db, siteA, subject.id)).includes('verify'));
+    assert.ok((await effectivePermissions(db, siteB, subject.id)).includes('read') === false);
+  });
+
+  await t.test('a retroactive correction supersedes without changing the original', async () => {
+    const original = await assignRole(db, siteA, { user_id: editor.id, role: 'editor', valid_from: '2020-01-01' }, ownerActor);
+    const before = await db.get('SELECT * FROM site_role_assignments WHERE id = ?', original.id);
+    const correction = await correctAssignment(db, siteA, original.id, {
+      role: 'viewer', valid_from: '2020-01-01', reason: 'retroactive correction',
+    }, ownerActor);
+    assert.equal(correction.supersedes_id, original.id);
+    assert.deepEqual({ ...await db.get('SELECT * FROM site_role_assignments WHERE id = ?', original.id) }, { ...before });
+    assert.deepEqual(await effectivePermissions(db, siteA, editor.id, '2020-06-01'), ['read']);
+  });
+
+  await t.test('a non-manager cannot escalate their own or another users privileges', async () => {
+    await assert.rejects(
+      assignRole(db, siteA, { user_id: editor.id, role: 'owner', valid_from: '2020-01-01' }, editor),
+      error => error.status === 403,
+    );
+    await assert.rejects(
+      setOverride(db, siteA, { user_id: editor.id, permission: 'manage', effect: 'allow' }, editor),
+      error => error.status === 403,
+    );
+    assert.ok(!(await effectivePermissions(db, siteA, editor.id)).includes('manage'));
+  });
+
+  await t.test('every successful mutation appends an audit event', async () => {
+    const events = await db.all('SELECT * FROM audit_events ORDER BY at, id');
+    assert.equal(events.length, 17);
+    assert.ok(events.every(event => event.entity_type === 'site' && event.actor === owner.id));
+    assert.ok(events.some(event => event.action === 'update'));
+    assert.ok(events.every(event => JSON.parse(event.changes).authorization));
+  });
+});

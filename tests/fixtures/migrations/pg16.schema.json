@@ -399,6 +399,22 @@
     "definition": "CHECK ((status = ANY (ARRAY['open'::text, 'approved'::text, 'in_progress'::text, 'work_completed'::text, 'closed'::text, 'rejected'::text])))",
     "validated": true
   },
+  "constraint diary_entry_versions.diary_entry_versions_author_id_fkey": {
+    "definition": "FOREIGN KEY (author_id) REFERENCES users(id)",
+    "validated": true
+  },
+  "constraint diary_entry_versions.diary_entry_versions_diary_id_fkey": {
+    "definition": "FOREIGN KEY (diary_id) REFERENCES diary(id) ON DELETE RESTRICT",
+    "validated": true
+  },
+  "constraint diary_entry_versions.diary_entry_versions_diary_id_version_key": {
+    "definition": "UNIQUE (diary_id, version)",
+    "validated": true
+  },
+  "constraint diary_entry_versions.diary_entry_versions_pkey": {
+    "definition": "PRIMARY KEY (id)",
+    "validated": true
+  },
   "constraint diary.diary_author_id_fkey": {
     "definition": "FOREIGN KEY (author_id) REFERENCES users(id)",
     "validated": true
@@ -421,22 +437,6 @@
   },
   "constraint diary.diary_updated_by_fkey": {
     "definition": "FOREIGN KEY (updated_by) REFERENCES users(id)",
-    "validated": true
-  },
-  "constraint diary_entry_versions.diary_entry_versions_author_id_fkey": {
-    "definition": "FOREIGN KEY (author_id) REFERENCES users(id)",
-    "validated": true
-  },
-  "constraint diary_entry_versions.diary_entry_versions_diary_id_fkey": {
-    "definition": "FOREIGN KEY (diary_id) REFERENCES diary(id) ON DELETE RESTRICT",
-    "validated": true
-  },
-  "constraint diary_entry_versions.diary_entry_versions_diary_id_version_key": {
-    "definition": "UNIQUE (diary_id, version)",
-    "validated": true
-  },
-  "constraint diary_entry_versions.diary_entry_versions_pkey": {
-    "definition": "PRIMARY KEY (id)",
     "validated": true
   },
   "constraint employee_certifications.employee_certifications_employee_id_fkey": {
@@ -1667,6 +1667,42 @@
     "definition": "FOREIGN KEY (user_id) REFERENCES users(id)",
     "validated": true
   },
+  "constraint site_permission_overrides.site_permission_overrides_check": {
+    "definition": "CHECK (((valid_to IS NULL) OR (valid_to >= valid_from)))",
+    "validated": true
+  },
+  "constraint site_permission_overrides.site_permission_overrides_created_by_fkey": {
+    "definition": "FOREIGN KEY (created_by) REFERENCES users(id)",
+    "validated": true
+  },
+  "constraint site_permission_overrides.site_permission_overrides_effect_check": {
+    "definition": "CHECK ((effect = ANY (ARRAY['allow'::text, 'deny'::text])))",
+    "validated": true
+  },
+  "constraint site_permission_overrides.site_permission_overrides_pkey": {
+    "definition": "PRIMARY KEY (id)",
+    "validated": true
+  },
+  "constraint site_permission_overrides.site_permission_overrides_revoked_by_fkey": {
+    "definition": "FOREIGN KEY (revoked_by) REFERENCES users(id)",
+    "validated": true
+  },
+  "constraint site_permission_overrides.site_permission_overrides_site_id_fkey": {
+    "definition": "FOREIGN KEY (site_id) REFERENCES sites(id)",
+    "validated": true
+  },
+  "constraint site_permission_overrides.site_permission_overrides_supersedes_id_fkey": {
+    "definition": "FOREIGN KEY (supersedes_id) REFERENCES site_permission_overrides(id)",
+    "validated": true
+  },
+  "constraint site_permission_overrides.site_permission_overrides_updated_by_fkey": {
+    "definition": "FOREIGN KEY (updated_by) REFERENCES users(id)",
+    "validated": true
+  },
+  "constraint site_permission_overrides.site_permission_overrides_user_id_fkey": {
+    "definition": "FOREIGN KEY (user_id) REFERENCES users(id)",
+    "validated": true
+  },
   "constraint site_progress_import_sources.site_progress_import_sources_pkey": {
     "definition": "PRIMARY KEY (site_id)",
     "validated": true
@@ -1725,6 +1761,42 @@
   },
   "constraint site_progress_items.site_progress_items_wbs_id_site_fk": {
     "definition": "FOREIGN KEY (wbs_id, site_id) REFERENCES project_structure(id, site_id)",
+    "validated": true
+  },
+  "constraint site_role_assignments.site_role_assignments_check": {
+    "definition": "CHECK (((valid_to IS NULL) OR (valid_to >= valid_from)))",
+    "validated": true
+  },
+  "constraint site_role_assignments.site_role_assignments_created_by_fkey": {
+    "definition": "FOREIGN KEY (created_by) REFERENCES users(id)",
+    "validated": true
+  },
+  "constraint site_role_assignments.site_role_assignments_pkey": {
+    "definition": "PRIMARY KEY (id)",
+    "validated": true
+  },
+  "constraint site_role_assignments.site_role_assignments_revoked_by_fkey": {
+    "definition": "FOREIGN KEY (revoked_by) REFERENCES users(id)",
+    "validated": true
+  },
+  "constraint site_role_assignments.site_role_assignments_role_check": {
+    "definition": "CHECK ((role = ANY (ARRAY['owner'::text, 'editor'::text, 'verifier'::text, 'viewer'::text, 'demo_user'::text])))",
+    "validated": true
+  },
+  "constraint site_role_assignments.site_role_assignments_site_id_fkey": {
+    "definition": "FOREIGN KEY (site_id) REFERENCES sites(id)",
+    "validated": true
+  },
+  "constraint site_role_assignments.site_role_assignments_supersedes_id_fkey": {
+    "definition": "FOREIGN KEY (supersedes_id) REFERENCES site_role_assignments(id)",
+    "validated": true
+  },
+  "constraint site_role_assignments.site_role_assignments_updated_by_fkey": {
+    "definition": "FOREIGN KEY (updated_by) REFERENCES users(id)",
+    "validated": true
+  },
+  "constraint site_role_assignments.site_role_assignments_user_id_fkey": {
+    "definition": "FOREIGN KEY (user_id) REFERENCES users(id)",
     "validated": true
   },
   "constraint sites.sites_assistant_timeout_ms_check": {
@@ -2993,6 +3065,18 @@
     "definition": "CREATE INDEX site_members_user ON site_members USING btree (user_id)",
     "valid": true
   },
+  "index site_permission_overrides_pkey": {
+    "definition": "CREATE UNIQUE INDEX site_permission_overrides_pkey ON site_permission_overrides USING btree (id)",
+    "valid": true
+  },
+  "index site_permission_overrides_supersedes": {
+    "definition": "CREATE INDEX site_permission_overrides_supersedes ON site_permission_overrides USING btree (supersedes_id)",
+    "valid": true
+  },
+  "index site_permission_overrides_user_active": {
+    "definition": "CREATE INDEX site_permission_overrides_user_active ON site_permission_overrides USING btree (site_id, user_id, valid_from, valid_to) WHERE (revoked_at IS NULL)",
+    "valid": true
+  },
   "index site_progress_import_sources_pkey": {
     "definition": "CREATE UNIQUE INDEX site_progress_import_sources_pkey ON site_progress_import_sources USING btree (site_id)",
     "valid": true
@@ -3023,6 +3107,18 @@
   },
   "index site_progress_items_type": {
     "definition": "CREATE INDEX site_progress_items_type ON site_progress_items USING btree (progress_type_id)",
+    "valid": true
+  },
+  "index site_role_assignments_pkey": {
+    "definition": "CREATE UNIQUE INDEX site_role_assignments_pkey ON site_role_assignments USING btree (id)",
+    "valid": true
+  },
+  "index site_role_assignments_supersedes": {
+    "definition": "CREATE INDEX site_role_assignments_supersedes ON site_role_assignments USING btree (supersedes_id)",
+    "valid": true
+  },
+  "index site_role_assignments_user_active": {
+    "definition": "CREATE INDEX site_role_assignments_user_active ON site_role_assignments USING btree (site_id, user_id, valid_from, valid_to) WHERE (revoked_at IS NULL)",
     "valid": true
   },
   "index sites_code_key": {
@@ -10262,6 +10358,131 @@
       }
     ]
   },
+  "table site_permission_overrides": {
+    "definition": null,
+    "columns": [
+      {
+        "name": "id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "site_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "user_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "permission",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "effect",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "valid_from",
+        "type": "date",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "valid_to",
+        "type": "date",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "revoked_at",
+        "type": "timestamp with time zone",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "revoked_by",
+        "type": "uuid",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "supersedes_id",
+        "type": "uuid",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "reason",
+        "type": "text",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "created_at",
+        "type": "timestamp with time zone",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "created_by",
+        "type": "uuid",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "updated_at",
+        "type": "timestamp with time zone",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "updated_by",
+        "type": "uuid",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      }
+    ]
+  },
   "table site_progress_import_sources": {
     "definition": null,
     "columns": [
@@ -10550,6 +10771,123 @@
       {
         "name": "planned_hours",
         "type": "numeric",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      }
+    ]
+  },
+  "table site_role_assignments": {
+    "definition": null,
+    "columns": [
+      {
+        "name": "id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "site_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "user_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "role",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "valid_from",
+        "type": "date",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "valid_to",
+        "type": "date",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "revoked_at",
+        "type": "timestamp with time zone",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "revoked_by",
+        "type": "uuid",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "supersedes_id",
+        "type": "uuid",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "reason",
+        "type": "text",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "created_at",
+        "type": "timestamp with time zone",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "created_by",
+        "type": "uuid",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "updated_at",
+        "type": "timestamp with time zone",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "updated_by",
+        "type": "uuid",
         "required": false,
         "default_value": null,
         "identity": "",
@@ -12362,6 +12700,59 @@
       {
         "name": "role",
         "type": "text",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      }
+    ]
+  },
+  "view effective_site_members": {
+    "definition": " SELECT id AS assignment_id,\n    site_id,\n    user_id,\n    role,\n    valid_from,\n    valid_to\n   FROM site_role_assignments a\n  WHERE ((revoked_at IS NULL) AND (valid_from <= CURRENT_DATE) AND ((valid_to IS NULL) OR (valid_to >= CURRENT_DATE)) AND (NOT (EXISTS ( SELECT 1\n           FROM site_role_assignments newer\n          WHERE (newer.supersedes_id = a.id)))));",
+    "columns": [
+      {
+        "name": "assignment_id",
+        "type": "uuid",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "site_id",
+        "type": "uuid",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "user_id",
+        "type": "uuid",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "role",
+        "type": "text",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "valid_from",
+        "type": "date",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "valid_to",
+        "type": "date",
         "required": false,
         "default_value": null,
         "identity": "",

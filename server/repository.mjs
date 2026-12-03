@@ -3,7 +3,7 @@ import { moduleAllowed, requireModule } from './module-access.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 import { calendarDateFormatter, calendarDayAge, operationalDate, shiftOf } from './operational-day.mjs';
 import { ObjectStorageError, S3Storage } from './s3.mjs';
-import { appendAuditEvent } from './audit.mjs';
+import { appendAuditEvent, appendAuthorizationAuditEvent } from './audit.mjs';
 
 export class RepositoryError extends Error {
   constructor(status, message, code) {
@@ -148,6 +148,169 @@ export async function setMember(db, siteId, input, user) {
       ON CONFLICT (site_id, user_id) DO UPDATE SET role = excluded.role`, siteId, userId, input.role);
     return { site_id: siteId, user_id: userId, role: input.role };
   });
+}
+
+export const ROLE_PERMISSIONS = Object.freeze({
+  owner: Object.freeze(['read', 'write', 'verify', 'delete', 'manage']),
+  editor: Object.freeze(['read', 'write', 'delete']),
+  verifier: Object.freeze(['read', 'write', 'verify']),
+  viewer: Object.freeze(['read']),
+  [DEMO_ROLE]: Object.freeze(['read', 'write', 'verify']),
+});
+
+function userId(value, field = 'user_id') {
+  if (typeof value !== 'string' || !uuid.test(value)) fail(400, `${field} must be a UUID.`, 'VALIDATION_ERROR');
+  return value.toLowerCase();
+}
+
+function validity(input, fallback = {}) {
+  const today = new Date().toISOString().slice(0, 10);
+  const validFrom = input.valid_from == null ? (fallback.valid_from ?? today) : date(input.valid_from, 'valid_from', true);
+  const validTo = input.valid_to == null ? (fallback.valid_to ?? null) : date(input.valid_to, 'valid_to', true);
+  if (validTo && validTo < validFrom) fail(400, 'valid_to must not precede valid_from.', 'VALIDATION_ERROR');
+  return { validFrom, validTo };
+}
+
+async function requirePermission(db, siteId, user, permission) {
+  if (!user?.id) fail(401, 'Authentication required.', 'UNAUTHENTICATED');
+  const permissions = await effectivePermissions(db, siteId, user.id);
+  if (!permissions.includes(permission)) fail(403, 'Insufficient site permission.', 'FORBIDDEN');
+}
+
+async function roleMutationContext(tx, siteId, user) {
+  await getSite(tx, siteId);
+  await requirePermission(tx, siteId, user, 'manage');
+  await tx.run('UPDATE sites SET id = id WHERE id = ?', siteId);
+  await requirePermission(tx, siteId, user, 'manage');
+}
+
+async function validateRoleTarget(tx, siteId, targetId, role) {
+  const target = await tx.get('SELECT demo_sandbox FROM users WHERE id = ?', targetId);
+  if (!target) fail(404, 'User not found.', 'USER_NOT_FOUND');
+  if (target.demo_sandbox || role === DEMO_ROLE) {
+    const site = await tx.get('SELECT demo_sandbox FROM sites WHERE id = ?', siteId);
+    if (!target.demo_sandbox || !site.demo_sandbox || role === 'owner') {
+      fail(400, 'This role cannot be assigned to the account on this site.', 'DEMO_SCOPE_INVALID');
+    }
+  }
+}
+
+export async function assignRole(db, siteId, input, user) {
+  object(input);
+  return await db.transaction(async tx => {
+    await roleMutationContext(tx, siteId, user);
+    if (!ROLES.includes(input.role)) fail(400, 'A valid role is required.', 'VALIDATION_ERROR');
+    const targetId = userId(input.user_id);
+    await validateRoleTarget(tx, siteId, targetId, input.role);
+    const { validFrom, validTo } = validity(input);
+    const id = randomUUID(), at = new Date().toISOString();
+    const row = {
+      id, site_id: siteId, user_id: targetId, role: input.role, valid_from: validFrom, valid_to: validTo,
+      revoked_at: null, revoked_by: null, supersedes_id: null, reason: text(input.reason, 'reason') || null,
+      created_at: at, created_by: user.id, updated_at: at, updated_by: user.id,
+    };
+    await tx.run(`INSERT INTO site_role_assignments
+      (id, site_id, user_id, role, valid_from, valid_to, revoked_at, revoked_by, supersedes_id, reason,
+       created_at, created_by, updated_at, updated_by)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ...Object.values(row));
+    await appendAuthorizationAuditEvent(tx, { action: 'create', after: row, actor: user.id });
+    return row;
+  });
+}
+
+export async function revokeRole(db, siteId, assignmentId, input = {}, user) {
+  object(input);
+  return await db.transaction(async tx => {
+    await roleMutationContext(tx, siteId, user);
+    const id = userId(assignmentId, 'assignment_id');
+    const before = await tx.get('SELECT * FROM site_role_assignments WHERE id = ? AND site_id = ?', id, siteId);
+    if (!before) fail(404, 'Role assignment not found.', 'ROLE_ASSIGNMENT_NOT_FOUND');
+    if (before.revoked_at) fail(409, 'Role assignment is already revoked.', 'ROLE_ASSIGNMENT_REVOKED');
+    const at = new Date().toISOString();
+    await tx.run(`UPDATE site_role_assignments SET revoked_at = ?, revoked_by = ?, reason = ?,
+      updated_at = ?, updated_by = ? WHERE id = ?`,
+      at, user.id, text(input.reason, 'reason') || before.reason, at, user.id, id);
+    const after = await tx.get('SELECT * FROM site_role_assignments WHERE id = ?', id);
+    await appendAuthorizationAuditEvent(tx, { action: 'update', before, after, actor: user.id });
+    return after;
+  });
+}
+
+export async function correctAssignment(db, siteId, assignmentId, input, user) {
+  object(input);
+  return await db.transaction(async tx => {
+    await roleMutationContext(tx, siteId, user);
+    const id = userId(assignmentId, 'assignment_id');
+    const original = await tx.get('SELECT * FROM site_role_assignments WHERE id = ? AND site_id = ?', id, siteId);
+    if (!original) fail(404, 'Role assignment not found.', 'ROLE_ASSIGNMENT_NOT_FOUND');
+    const role = input.role ?? original.role;
+    if (!ROLES.includes(role)) fail(400, 'A valid role is required.', 'VALIDATION_ERROR');
+    await validateRoleTarget(tx, siteId, original.user_id, role);
+    const { validFrom, validTo } = validity(input, original);
+    const correctionId = randomUUID(), at = new Date().toISOString();
+    const row = {
+      id: correctionId, site_id: siteId, user_id: original.user_id, role,
+      valid_from: validFrom, valid_to: validTo, revoked_at: null, revoked_by: null, supersedes_id: id,
+      reason: text(input.reason, 'reason') || null, created_at: at, created_by: user.id,
+      updated_at: at, updated_by: user.id,
+    };
+    await tx.run(`INSERT INTO site_role_assignments
+      (id, site_id, user_id, role, valid_from, valid_to, revoked_at, revoked_by, supersedes_id, reason,
+       created_at, created_by, updated_at, updated_by)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ...Object.values(row));
+    await appendAuthorizationAuditEvent(tx, { action: 'create', after: row, actor: user.id });
+    return row;
+  });
+}
+
+export async function setOverride(db, siteId, input, user) {
+  object(input);
+  return await db.transaction(async tx => {
+    await roleMutationContext(tx, siteId, user);
+    const targetId = userId(input.user_id);
+    if (!await tx.get('SELECT id FROM users WHERE id = ?', targetId)) fail(404, 'User not found.', 'USER_NOT_FOUND');
+    const permission = text(input.permission, 'permission', true);
+    if (!['allow', 'deny'].includes(input.effect)) fail(400, "effect must be 'allow' or 'deny'.", 'VALIDATION_ERROR');
+    const { validFrom, validTo } = validity(input);
+    const id = randomUUID(), at = new Date().toISOString();
+    const row = {
+      id, site_id: siteId, user_id: targetId, permission, effect: input.effect,
+      valid_from: validFrom, valid_to: validTo, revoked_at: null, revoked_by: null, supersedes_id: null,
+      reason: text(input.reason, 'reason') || null, created_at: at, created_by: user.id,
+      updated_at: at, updated_by: user.id,
+    };
+    await tx.run(`INSERT INTO site_permission_overrides
+      (id, site_id, user_id, permission, effect, valid_from, valid_to, revoked_at, revoked_by,
+       supersedes_id, reason, created_at, created_by, updated_at, updated_by)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ...Object.values(row));
+    await appendAuthorizationAuditEvent(tx, { action: 'create', after: row, actor: user.id });
+    return row;
+  });
+}
+
+export async function effectivePermissions(db, siteId, user, asOf = new Date().toISOString().slice(0, 10)) {
+  const targetId = userId(typeof user === 'string' ? user : user?.id);
+  const day = typeof asOf === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(asOf)
+    ? asOf : new Date(asOf).toISOString().slice(0, 10);
+  const assignments = await db.all(`SELECT a.role FROM site_role_assignments a
+    WHERE a.site_id = ? AND a.user_id = ? AND a.revoked_at IS NULL
+      AND a.valid_from <= ? AND (a.valid_to IS NULL OR a.valid_to >= ?)
+      AND NOT EXISTS (SELECT 1 FROM site_role_assignments newer WHERE newer.supersedes_id = a.id)`,
+    siteId, targetId, day, day);
+  const permissions = new Set(assignments.flatMap(({ role }) => ROLE_PERMISSIONS[role] ?? []));
+  const overrides = await db.all(`SELECT o.permission, o.effect FROM site_permission_overrides o
+    WHERE o.site_id = ? AND o.user_id = ? AND o.revoked_at IS NULL
+      AND o.valid_from <= ? AND (o.valid_to IS NULL OR o.valid_to >= ?)
+      AND NOT EXISTS (SELECT 1 FROM site_permission_overrides newer WHERE newer.supersedes_id = o.id)
+    ORDER BY o.effect`, siteId, targetId, day, day);
+  for (const override of overrides) {
+    if (override.effect === 'deny') permissions.delete(override.permission);
+    else permissions.add(override.permission);
+  }
+  return [...permissions].sort();
 }
 
 export async function getSite(db, id) {

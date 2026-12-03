@@ -472,5 +472,11 @@
     "file": "085_invitation_acceptance_receipt.sql",
     "sqlite": "7baf06ef8e2991089bf1372736139205ed8aa745d02e1d185c8a1d1c01c05a12",
     "pg": "af1a8583c4d9cd41717f2e73cb14975fb8c6f9b55f75e9beb2de858b9d78df30"
+  },
+  {
+    "version": "086",
+    "file": "086_site_roles_permissions.sql",
+    "sqlite": "c2a51e45d3c9e79841d738fe8942a21927c6fc5261f9616a5905e43c4fb7ecea",
+    "pg": "cf8053d09e3527ce62f610688010e0cd151b3473effc977274475bc09c41cdfc"
   }
 ]

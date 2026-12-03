@@ -1,0 +1,57 @@
+CREATE TABLE site_role_assignments (
+  id UUID PRIMARY KEY NOT NULL,
+  site_id UUID NOT NULL REFERENCES sites(id),
+  user_id UUID NOT NULL REFERENCES users(id),
+  role TEXT NOT NULL CHECK (role IN ('owner', 'editor', 'verifier', 'viewer', 'demo_user')),
+  valid_from DATE NOT NULL,
+  valid_to DATE,
+  revoked_at TIMESTAMPTZ,
+  revoked_by UUID REFERENCES users(id),
+  supersedes_id UUID REFERENCES site_role_assignments(id),
+  reason TEXT,
+  created_at TIMESTAMPTZ NOT NULL,
+  created_by UUID REFERENCES users(id),
+  updated_at TIMESTAMPTZ NOT NULL,
+  updated_by UUID REFERENCES users(id),
+  CHECK (valid_to IS NULL OR valid_to >= valid_from)
+);
+CREATE INDEX site_role_assignments_user_active
+  ON site_role_assignments (site_id, user_id, valid_from, valid_to) WHERE revoked_at IS NULL;
+CREATE INDEX site_role_assignments_supersedes ON site_role_assignments (supersedes_id);
+
+CREATE TABLE site_permission_overrides (
+  id UUID PRIMARY KEY NOT NULL,
+  site_id UUID NOT NULL REFERENCES sites(id),
+  user_id UUID NOT NULL REFERENCES users(id),
+  permission TEXT NOT NULL,
+  effect TEXT NOT NULL CHECK (effect IN ('allow', 'deny')),
+  valid_from DATE NOT NULL,
+  valid_to DATE,
+  revoked_at TIMESTAMPTZ,
+  revoked_by UUID REFERENCES users(id),
+  supersedes_id UUID REFERENCES site_permission_overrides(id),
+  reason TEXT,
+  created_at TIMESTAMPTZ NOT NULL,
+  created_by UUID REFERENCES users(id),
+  updated_at TIMESTAMPTZ NOT NULL,
+  updated_by UUID REFERENCES users(id),
+  CHECK (valid_to IS NULL OR valid_to >= valid_from)
+);
+CREATE INDEX site_permission_overrides_user_active
+  ON site_permission_overrides (site_id, user_id, valid_from, valid_to) WHERE revoked_at IS NULL;
+CREATE INDEX site_permission_overrides_supersedes ON site_permission_overrides (supersedes_id);
+
+INSERT INTO site_role_assignments (
+  id, site_id, user_id, role, valid_from, reason, created_at, updated_at
+)
+SELECT gen_random_uuid(), site_id, user_id, role, DATE '1970-01-01',
+  'Backfilled from site_members', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+FROM site_members;
+
+CREATE VIEW effective_site_members AS
+SELECT a.id AS assignment_id, a.site_id, a.user_id, a.role, a.valid_from, a.valid_to
+FROM site_role_assignments a
+WHERE a.revoked_at IS NULL
+  AND a.valid_from <= CURRENT_DATE
+  AND (a.valid_to IS NULL OR a.valid_to >= CURRENT_DATE)
+  AND NOT EXISTS (SELECT 1 FROM site_role_assignments newer WHERE newer.supersedes_id = a.id);
