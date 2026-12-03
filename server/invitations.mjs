@@ -3,7 +3,7 @@ import { createSession, hashPassword, tokenHash } from './auth.mjs';
 import { recordAuthEvent } from './auth-events.mjs';
 import { deliver, invitationEmail, MailNotConfiguredError, MailOutcomeUnknownError, MailRejectedError } from './auth-mail.mjs';
 import { canManageInvitations, INVITATION_PERMISSION } from './admin.mjs';
-import { DEMO_ROLE, RepositoryError, ROLES } from './repository.mjs';
+import { DEMO_ROLE, MEMBER_ROLES, RepositoryError } from './repository.mjs';
 import { normalizeEmail } from './signup.mjs';
 
 export const ACTIVATION_PATH = '/attiva';
@@ -154,7 +154,7 @@ export async function createInvitation(db, email, actor, {
   const url = deliveryUrl(mailer, publicUrl);
   locale = normalizeLocale(locale);
   const invalidSite = () => new RepositoryError(400, 'Supply a site UUID and a valid role together.', 'INVITATION_SITE_INVALID');
-  if ((role !== undefined && !ROLES.includes(role)) ||
+  if ((role !== undefined && !MEMBER_ROLES.includes(role)) ||
       (cantiere_id !== undefined && (typeof cantiere_id !== 'string' || !idPattern.test(cantiere_id)))) {
     throw invalidSite();
   }

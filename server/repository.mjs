@@ -102,7 +102,7 @@ export const ROLES = [
   'owner', 'site_manager', 'supervisor', 'hse', 'quality', 'pm',
   'contractor_admin', 'worker', 'viewer', DEMO_ROLE,
 ];
-const MEMBER_ROLES = [...WRITE_ROLES, 'viewer'];
+export const MEMBER_ROLES = [...WRITE_ROLES, 'viewer'];
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export async function requireRole(db, siteId, user, roles = MEMBER_ROLES) {
