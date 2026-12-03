@@ -632,10 +632,8 @@ async function taskFilters(db, { siteId, status, kind, closedWithWaiver }, user)
   if (closedWithWaiver) clauses.push(`status = 'closed' AND ${currentWaiver} = TRUE`);
   if (user) {
     if (site) {
-      clauses.push(`site_id IN (SELECT m.site_id FROM accessible_site_members m WHERE m.user_id = ?
-        AND (m.role IN ('owner', 'demo_user') OR NOT EXISTS (SELECT 1 FROM member_module_access a
-          WHERE a.site_id = m.site_id AND a.user_id = m.user_id AND a.module = 'tasks' AND a.allowed = FALSE)))`);
-      values.push(user.id);
+      await requireRole(db, site, user);
+      await requireModule(db, site, user, 'tasks');
     } else {
       const scoped = unscopedSiteClause(await unscopedUserSites(db, user, 'tasks'));
       clauses.push(scoped.clause);
@@ -875,10 +873,8 @@ async function diaryFilters(db, { siteId }, user) {
   if (site) { clauses.push('site_id = ?'); values.push(site); }
   if (user) {
     if (site) {
-      clauses.push(`site_id IN (SELECT m.site_id FROM accessible_site_members m WHERE m.user_id = ?
-        AND (m.role IN ('owner', 'demo_user') OR NOT EXISTS (SELECT 1 FROM member_module_access a
-          WHERE a.site_id = m.site_id AND a.user_id = m.user_id AND a.module = 'diary' AND a.allowed = FALSE)))`);
-      values.push(user.id);
+      await requireRole(db, site, user);
+      await requireModule(db, site, user, 'diary');
     } else {
       const scoped = unscopedSiteClause(await unscopedUserSites(db, user, 'diary'));
       clauses.push(scoped.clause);

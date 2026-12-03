@@ -2,11 +2,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { openTestDb } from './helpers/db.mjs';
+import { requestListener } from './helpers/auth.mjs';
+import { createServer } from '../server/http.mjs';
 import {
   correctAssignment,
   countDiary,
   createDiary,
   listDiary,
+  listTasks,
   requireRole,
   revokeRole,
   setMember,
@@ -23,10 +26,11 @@ async function fixture(t) {
     siteId, `AUTH-${siteId}`, 'Synthetic authorization regression', at);
 
   async function addUser() {
-    const user = { id: randomUUID() };
+    const id = randomUUID();
+    const user = { id, email: `${id}@example.invalid` };
     await db.run(`INSERT INTO users (id, email, name, password_hash, password_algo, created_at)
       VALUES (?, ?, 'Synthetic authorization user', 'synthetic', 'scrypt', ?)`,
-    user.id, `${user.id}@example.invalid`, at);
+    user.id, user.email, at);
     return user;
   }
 
@@ -96,6 +100,32 @@ test('unscoped diary lists exclude revoked backfilled members but retain assigne
   assert.equal(await countDiary(db, {}, revokedUser), 0);
   assert.deepEqual((await listDiary(db, {}, assignedUser)).map(({ id }) => id), [entry.id]);
   assert.equal(await countDiary(db, {}, assignedUser), 1);
+});
+
+test('site-filtered task and diary reads reject revoked assignments despite stale membership', async t => {
+  const { db, siteId, addUser, addAssignment, addLegacyMember } = await fixture(t);
+  const owner = await addUser(), revokedUser = await addUser(), assignedUser = await addUser();
+  await addAssignment(owner, 'owner');
+  const revokedAssignment = await addAssignment(revokedUser, 'viewer');
+  await addAssignment(assignedUser, 'viewer');
+  await addLegacyMember(revokedUser, 'viewer');
+  await addLegacyMember(assignedUser, 'viewer');
+
+  await revokeRole(db, siteId, revokedAssignment.id, { reason: 'assignment ended' }, owner);
+
+  for (const list of [listTasks, listDiary]) {
+    await assert.rejects(
+      list(db, { siteId }, revokedUser),
+      error => error.status === 403 && error.code === 'FORBIDDEN',
+    );
+  }
+  for (const [user, status] of [[revokedUser, 403], [assignedUser, 200]]) {
+    const request = requestListener(createServer(db, { authBypassUser: user.email }));
+    for (const collection of ['tasks', 'diary']) {
+      const response = await request(`/api/${collection}?site_id=${siteId}`);
+      assert.equal(response.status, status, `${collection} (${status}): ${JSON.stringify(response.body)}`);
+    }
+  }
 });
 
 test('an owner assignment whose validity already ended is not an effective owner', async t => {

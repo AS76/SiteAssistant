@@ -439,6 +439,27 @@ test('activation synchronizes membership and role assignments on a backfilled si
   t.assert.strictEqual((await f.request(`/api/sites/${site.id}`, { cookie })).status, 200);
 });
 
+test('activation refuses a site assignment when only stale owner membership remains', async t => {
+  const f = await fixture(t);
+  const site = await createSite(f.db, { code: 'INVITE-REVOKED', name: 'Synthetic revoked-owner invitation site' });
+  const at = new Date().toISOString();
+  await f.db.run("INSERT INTO site_members (site_id, user_id, role) VALUES (?, ?, 'owner')", site.id, f.admin.id);
+  const assignment = randomUUID();
+  await f.db.run(`INSERT INTO site_role_assignments
+    (id, site_id, user_id, role, valid_from, reason, created_at, updated_at)
+    VALUES (?, ?, ?, 'owner', '1970-01-01T00:00:00.000Z', 'Backfilled from site_members', ?, ?)`,
+  assignment, site.id, f.admin.id, at, at);
+  const { token } = await issued(t, f, { cantiere_id: site.id, role: 'verifier' });
+
+  await f.db.run('UPDATE site_role_assignments SET revoked_at = ?, updated_at = ? WHERE id = ?', at, at, assignment);
+  const result = await f.activate(token);
+  t.assert.strictEqual(result.status, 200);
+  t.assert.deepStrictEqual(await f.db.all('SELECT site_id FROM site_members WHERE user_id = ?', result.body.user.id), []);
+  t.assert.deepStrictEqual(await f.db.all('SELECT site_id FROM site_role_assignments WHERE user_id = ?', result.body.user.id), []);
+  const cookie = result.headers['set-cookie'].split(';')[0];
+  t.assert.strictEqual((await f.request(`/api/sites/${site.id}`, { cookie })).status, 403);
+});
+
 test('Italian form validation and revoked links retain the invitation locale', async t => {
   const f = await fixture(t);
   const { token, url, id } = await issued(t, f, { locale: 'it' });
