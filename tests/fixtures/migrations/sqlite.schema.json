@@ -14612,6 +14612,90 @@
       }
     ]
   },
+  "table role_templates": {
+    "relation": "role_templates",
+    "sql": "CREATE TABLE role_templates (\n  role_key TEXT NOT NULL CHECK (role_key IN ('owner', 'site_manager', 'supervisor', 'hse', 'quality', 'pm', 'contractor_admin', 'worker', 'viewer', 'demo_user', 'editor', 'verifier')),\n  module TEXT NOT NULL,\n  action TEXT NOT NULL,\n  perimeter TEXT NOT NULL,\n  allowed INTEGER NOT NULL CHECK (allowed IN (0, 1)),\n  PRIMARY KEY (role_key, module, action, perimeter)\n)",
+    "columns": [
+      {
+        "name": "role_key",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 1,
+        "hidden": 0
+      },
+      {
+        "name": "module",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 2,
+        "hidden": 0
+      },
+      {
+        "name": "action",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 3,
+        "hidden": 0
+      },
+      {
+        "name": "perimeter",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 4,
+        "hidden": 0
+      },
+      {
+        "name": "allowed",
+        "type": "INTEGER",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      }
+    ],
+    "foreignKeys": [],
+    "implicitIndexes": [
+      {
+        "origin": "pk",
+        "columns": [
+          {
+            "name": "role_key",
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 1
+          },
+          {
+            "name": "module",
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 1
+          },
+          {
+            "name": "action",
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 1
+          },
+          {
+            "name": "perimeter",
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 1
+          },
+          {
+            "name": null,
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 0
+          }
+        ]
+      }
+    ]
+  },
   "table schema_migrations": {
     "relation": "schema_migrations",
     "sql": "CREATE TABLE schema_migrations (\n    version TEXT PRIMARY KEY,\n    applied_at TEXT NOT NULL\n  )",
@@ -16072,7 +16156,7 @@
   },
   "table site_role_assignments": {
     "relation": "site_role_assignments",
-    "sql": "CREATE TABLE site_role_assignments (\n  id TEXT PRIMARY KEY NOT NULL,\n  site_id TEXT NOT NULL REFERENCES sites(id),\n  user_id TEXT NOT NULL REFERENCES users(id),\n  role TEXT NOT NULL CHECK (role IN ('owner', 'editor', 'verifier', 'viewer', 'demo_user')),\n  valid_from TEXT NOT NULL,\n  valid_to TEXT,\n  revoked_at TEXT,\n  revoked_by TEXT REFERENCES users(id),\n  supersedes_id TEXT REFERENCES site_role_assignments(id),\n  reason TEXT,\n  created_at TEXT NOT NULL,\n  created_by TEXT REFERENCES users(id),\n  updated_at TEXT NOT NULL,\n  updated_by TEXT REFERENCES users(id),\n  CHECK (valid_to IS NULL OR valid_to >= valid_from)\n)",
+    "sql": "CREATE TABLE site_role_assignments (\n  id TEXT PRIMARY KEY NOT NULL,\n  site_id TEXT NOT NULL REFERENCES sites(id),\n  user_id TEXT NOT NULL REFERENCES users(id),\n  role TEXT NOT NULL CHECK (role IN ('owner', 'site_manager', 'supervisor', 'hse', 'quality', 'pm', 'contractor_admin', 'worker', 'viewer', 'demo_user', 'editor', 'verifier')),\n  valid_from TEXT NOT NULL,\n  valid_to TEXT,\n  revoked_at TEXT,\n  revoked_by TEXT REFERENCES users(id),\n  supersedes_id TEXT REFERENCES site_role_assignments(id),\n  reason TEXT,\n  created_at TEXT NOT NULL,\n  created_by TEXT REFERENCES users(id),\n  updated_at TEXT NOT NULL,\n  updated_by TEXT REFERENCES users(id),\n  CHECK (valid_to IS NULL OR valid_to >= valid_from)\n)",
     "columns": [
       {
         "name": "id",
@@ -19361,7 +19445,7 @@
   },
   "view effective_site_members": {
     "relation": "effective_site_members",
-    "sql": "CREATE VIEW effective_site_members AS\nSELECT a.id AS assignment_id, a.site_id, a.user_id, a.role, a.valid_from, a.valid_to\nFROM site_role_assignments a\nWHERE a.revoked_at IS NULL\n  AND a.valid_from <= date('now')\n  AND (a.valid_to IS NULL OR a.valid_to >= date('now'))\n  AND NOT EXISTS (SELECT 1 FROM site_role_assignments newer WHERE newer.supersedes_id = a.id)",
+    "sql": "CREATE VIEW effective_site_members AS\nSELECT a.id AS assignment_id, a.site_id, a.user_id, a.role, a.valid_from, a.valid_to\nFROM site_role_assignments a\nWHERE a.revoked_at IS NULL\n  AND a.valid_from <= strftime('%Y-%m-%dT%H:%M:%fZ', 'now')\n  AND (a.valid_to IS NULL OR a.valid_to >= strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))\n  AND NOT EXISTS (SELECT 1 FROM site_role_assignments newer WHERE newer.supersedes_id = a.id)",
     "columns": [
       {
         "name": "assignment_id",

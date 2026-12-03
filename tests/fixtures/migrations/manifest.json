@@ -476,7 +476,7 @@
   {
     "version": "086",
     "file": "086_site_roles_permissions.sql",
-    "sqlite": "c2a51e45d3c9e79841d738fe8942a21927c6fc5261f9616a5905e43c4fb7ecea",
-    "pg": "cf8053d09e3527ce62f610688010e0cd151b3473effc977274475bc09c41cdfc"
+    "sqlite": "30e64350786573b35405f55e2a1baa6e9969dfeeb2c27b6fbbb5f07ba058f0b4",
+    "pg": "3ae970b4bf77faf7e80a7adc506374628e21fe8029b8681ba1f41963539c5fac"
   }
 ]

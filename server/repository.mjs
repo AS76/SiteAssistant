@@ -98,10 +98,14 @@ export const EDIT_ROLES = ['owner', 'editor', DEMO_ROLE];
 export const DELETE_ROLES = ['owner', 'editor'];
 export const REVIEW_ROLES = ['owner', 'verifier', DEMO_ROLE];
 export const WRITE_ROLES = [...EDIT_ROLES, 'verifier'];
-export const ROLES = [...WRITE_ROLES, 'viewer'];
+export const ROLES = [
+  'owner', 'site_manager', 'supervisor', 'hse', 'quality', 'pm',
+  'contractor_admin', 'worker', 'viewer', DEMO_ROLE,
+];
+const MEMBER_ROLES = [...WRITE_ROLES, 'viewer'];
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-export async function requireRole(db, siteId, user, roles = ROLES) {
+export async function requireRole(db, siteId, user, roles = MEMBER_ROLES) {
   await getSite(db, siteId);
   const member = await db.get('SELECT role FROM accessible_site_members WHERE site_id = ? AND user_id = ?', siteId, user.id);
   if (!member || !roles.includes(member.role)) fail(403, 'Insufficient site role.', 'FORBIDDEN');
@@ -129,7 +133,7 @@ export async function setMember(db, siteId, input, user) {
     await requireRole(tx, siteId, user, ['owner']);
     await tx.run('UPDATE sites SET id = id WHERE id = ?', siteId);
     await requireRole(tx, siteId, user, ['owner']);
-    if (typeof input.user_id !== 'string' || !uuid.test(input.user_id) || (input.role !== null && !ROLES.includes(input.role))) {
+    if (typeof input.user_id !== 'string' || !uuid.test(input.user_id) || (input.role !== null && !MEMBER_ROLES.includes(input.role))) {
       fail(400, 'A user UUID and valid role (or null for removal) are required.', 'VALIDATION_ERROR');
     }
     const userId = input.user_id.toLowerCase();
@@ -150,23 +154,32 @@ export async function setMember(db, siteId, input, user) {
   });
 }
 
-export const ROLE_PERMISSIONS = Object.freeze({
-  owner: Object.freeze(['read', 'write', 'verify', 'delete', 'manage']),
-  editor: Object.freeze(['read', 'write', 'delete']),
-  verifier: Object.freeze(['read', 'write', 'verify']),
-  viewer: Object.freeze(['read']),
-  [DEMO_ROLE]: Object.freeze(['read', 'write', 'verify']),
-});
-
 function userId(value, field = 'user_id') {
   if (typeof value !== 'string' || !uuid.test(value)) fail(400, `${field} must be a UUID.`, 'VALIDATION_ERROR');
   return value.toLowerCase();
 }
 
+function timestamp(value, field, required = false) {
+  if (value instanceof Date) {
+    if (!Number.isFinite(value.getTime())) fail(400, `${field} must be a valid timestamp.`, 'VALIDATION_ERROR');
+    return value.toISOString();
+  }
+  const result = text(value, field, required);
+  if (!result) return null;
+  const dateOnly = /^\d{4}-\d{2}-\d{2}$/.test(result);
+  const dateTime = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(result);
+  if (!dateOnly && !dateTime) fail(400, `${field} must be a valid ISO timestamp.`, 'VALIDATION_ERROR');
+  date(result.slice(0, 10), field, true);
+  const normalized = dateOnly ? `${result}T00:00:00.000Z` : result;
+  const parsed = new Date(normalized);
+  if (!Number.isFinite(parsed.getTime())) fail(400, `${field} must be a valid ISO timestamp.`, 'VALIDATION_ERROR');
+  return parsed.toISOString();
+}
+
 function validity(input, fallback = {}) {
-  const today = new Date().toISOString().slice(0, 10);
-  const validFrom = input.valid_from == null ? (fallback.valid_from ?? today) : date(input.valid_from, 'valid_from', true);
-  const validTo = input.valid_to == null ? (fallback.valid_to ?? null) : date(input.valid_to, 'valid_to', true);
+  const now = new Date().toISOString();
+  const validFrom = timestamp(input.valid_from == null ? (fallback.valid_from ?? now) : input.valid_from, 'valid_from', true);
+  const validTo = timestamp(input.valid_to == null ? (fallback.valid_to ?? null) : input.valid_to, 'valid_to');
   if (validTo && validTo < validFrom) fail(400, 'valid_to must not precede valid_from.', 'VALIDATION_ERROR');
   return { validFrom, validTo };
 }
@@ -291,21 +304,21 @@ export async function setOverride(db, siteId, input, user) {
   });
 }
 
-export async function effectivePermissions(db, siteId, user, asOf = new Date().toISOString().slice(0, 10)) {
+export async function effectivePermissions(db, siteId, user, asOf = new Date().toISOString()) {
   const targetId = userId(typeof user === 'string' ? user : user?.id);
-  const day = typeof asOf === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(asOf)
-    ? asOf : new Date(asOf).toISOString().slice(0, 10);
-  const assignments = await db.all(`SELECT a.role FROM site_role_assignments a
+  const at = timestamp(asOf, 'as_of', true);
+  const templates = await db.all(`SELECT t.module, t.action FROM site_role_assignments a
+    JOIN role_templates t ON t.role_key = a.role AND t.allowed
     WHERE a.site_id = ? AND a.user_id = ? AND a.revoked_at IS NULL
       AND a.valid_from <= ? AND (a.valid_to IS NULL OR a.valid_to >= ?)
       AND NOT EXISTS (SELECT 1 FROM site_role_assignments newer WHERE newer.supersedes_id = a.id)`,
-    siteId, targetId, day, day);
-  const permissions = new Set(assignments.flatMap(({ role }) => ROLE_PERMISSIONS[role] ?? []));
+    siteId, targetId, at, at);
+  const permissions = new Set(templates.map(({ module, action }) => module === '*' ? action : module));
   const overrides = await db.all(`SELECT o.permission, o.effect FROM site_permission_overrides o
     WHERE o.site_id = ? AND o.user_id = ? AND o.revoked_at IS NULL
       AND o.valid_from <= ? AND (o.valid_to IS NULL OR o.valid_to >= ?)
       AND NOT EXISTS (SELECT 1 FROM site_permission_overrides newer WHERE newer.supersedes_id = o.id)
-    ORDER BY o.effect`, siteId, targetId, day, day);
+    ORDER BY o.effect`, siteId, targetId, at, at);
   for (const override of overrides) {
     if (override.effect === 'deny') permissions.delete(override.permission);
     else permissions.add(override.permission);

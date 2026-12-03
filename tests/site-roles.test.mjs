@@ -38,9 +38,9 @@ test('site role assignments and permission overrides', async t => {
     const viewer = await assignRole(db, siteA, { user_id: subject.id, role: 'viewer', valid_from: '2020-01-01' }, ownerActor);
     assert.deepEqual(await effectivePermissions(db, siteA, subject.id), ['read']);
     await revokeRole(db, siteA, viewer.id, { reason: 'union setup' }, ownerActor);
-    await assignRole(db, siteA, { user_id: subject.id, role: 'editor', valid_from: '2020-01-01' }, ownerActor);
-    await assignRole(db, siteA, { user_id: subject.id, role: 'verifier', valid_from: '2020-01-01' }, ownerActor);
-    assert.deepEqual(await effectivePermissions(db, siteA, subject.id), ['delete', 'read', 'verify', 'write']);
+    await assignRole(db, siteA, { user_id: subject.id, role: 'worker', valid_from: '2020-01-01' }, ownerActor);
+    await assignRole(db, siteA, { user_id: subject.id, role: 'quality', valid_from: '2020-01-01' }, ownerActor);
+    assert.deepEqual(await effectivePermissions(db, siteA, subject.id), ['read', 'verify', 'workforce_names', 'write']);
   });
 
   await t.test('dated validity includes both boundary dates and excludes future or expired roles', async () => {
@@ -50,10 +50,10 @@ test('site role assignments and permission overrides', async t => {
     await assignRole(db, siteA, {
       user_id: datedUser, role: 'viewer', valid_from: '2020-01-01', valid_to: '2020-12-31',
     }, ownerActor);
-    await assignRole(db, siteA, { user_id: datedUser, role: 'verifier', valid_from: '2999-01-01' }, ownerActor);
+    await assignRole(db, siteA, { user_id: datedUser, role: 'quality', valid_from: '2999-01-01' }, ownerActor);
     assert.deepEqual(await effectivePermissions(db, siteA, datedUser, '2020-12-31'), ['read']);
     assert.deepEqual(await effectivePermissions(db, siteA, datedUser, '2021-01-01'), []);
-    assert.deepEqual(await effectivePermissions(db, siteA, datedUser, '2999-01-01'), ['read', 'verify', 'write']);
+    assert.deepEqual(await effectivePermissions(db, siteA, datedUser, '2999-01-01'), ['read', 'verify', 'workforce_names', 'write']);
   });
 
   await t.test('revocation is immediate and never deletes the assignment', async () => {
@@ -86,7 +86,7 @@ test('site role assignments and permission overrides', async t => {
   });
 
   await t.test('a retroactive correction supersedes without changing the original', async () => {
-    const original = await assignRole(db, siteA, { user_id: editor.id, role: 'editor', valid_from: '2020-01-01' }, ownerActor);
+    const original = await assignRole(db, siteA, { user_id: editor.id, role: 'site_manager', valid_from: '2020-01-01' }, ownerActor);
     const before = await db.get('SELECT * FROM site_role_assignments WHERE id = ?', original.id);
     const correction = await correctAssignment(db, siteA, original.id, {
       role: 'viewer', valid_from: '2020-01-01', reason: 'retroactive correction',
@@ -114,5 +114,68 @@ test('site role assignments and permission overrides', async t => {
     assert.ok(events.every(event => event.entity_type === 'site' && event.actor === owner.id));
     assert.ok(events.some(event => event.action === 'update'));
     assert.ok(events.every(event => JSON.parse(event.changes).authorization));
+  });
+});
+
+test('approved role templates enforce S1 assignment and permission boundaries', async t => {
+  const database = await openTestDb();
+  t.after(database.close);
+  const { db } = database;
+  const siteId = randomUUID();
+  const owner = { id: randomUUID() };
+  const at = '2026-01-01T00:00:00.000Z';
+  await db.run('INSERT INTO sites (id, code, name, created_at) VALUES (?, ?, ?, ?)', siteId, 'S1-ROLES', 'S1 roles', at);
+  await db.run(`INSERT INTO users (id, email, name, password_hash, password_algo, created_at)
+    VALUES (?, 's1-owner@example.invalid', 'S1 owner', 'synthetic', 'scrypt', ?)`, owner.id, at);
+  await db.run(`INSERT INTO site_role_assignments
+    (id, site_id, user_id, role, valid_from, created_at, updated_at)
+    VALUES (?, ?, ?, 'owner', ?, ?, ?)`, randomUUID(), siteId, owner.id, at, at, at);
+
+  async function target(email) {
+    const id = randomUUID();
+    await db.run(`INSERT INTO users (id, email, name, password_hash, password_algo, created_at)
+      VALUES (?, ?, 'S1 subject', 'synthetic', 'scrypt', ?)`, id, email, at);
+    return { id };
+  }
+
+  await t.test('site_manager and quality assignments persist their approved role keys', async () => {
+    const user = await target('s1-keys@example.invalid');
+    await assignRole(db, siteId, { user_id: user.id, role: 'site_manager', valid_from: at }, owner);
+    await assignRole(db, siteId, { user_id: user.id, role: 'quality', valid_from: at }, owner);
+    const rows = await db.all(`SELECT role FROM site_role_assignments
+      WHERE site_id = ? AND user_id = ? ORDER BY role`, siteId, user.id);
+    assert.deepEqual(rows.map(row => row.role), ['quality', 'site_manager']);
+  });
+
+  await t.test('revoking mid-day denies the very next permission request', async () => {
+    const user = await target('s1-revoked@example.invalid');
+    const assignment = await assignRole(db, siteId, {
+      user_id: user.id, role: 'worker', valid_from: '2026-06-15T08:00:00.000Z',
+    }, owner);
+    assert.deepEqual(await effectivePermissions(db, siteId, user.id, '2026-06-15T12:30:00.000Z'), ['read', 'write']);
+    await revokeRole(db, siteId, assignment.id, { reason: 'mid-day revocation' }, owner);
+    assert.deepEqual(await effectivePermissions(db, siteId, user.id), []);
+  });
+
+  await t.test('pm needs an explicit override for workforce_names', async () => {
+    const user = await target('s1-pm@example.invalid');
+    await assignRole(db, siteId, { user_id: user.id, role: 'pm', valid_from: at }, owner);
+    assert.ok(!(await effectivePermissions(db, siteId, user.id)).includes('workforce_names'));
+    await setOverride(db, siteId, {
+      user_id: user.id, permission: 'workforce_names', effect: 'allow', valid_from: at,
+    }, owner);
+    assert.ok((await effectivePermissions(db, siteId, user.id)).includes('workforce_names'));
+  });
+
+  await t.test('viewer is read-only and permissions come from role_templates', async () => {
+    const user = await target('s1-viewer@example.invalid');
+    await assignRole(db, siteId, { user_id: user.id, role: 'viewer', valid_from: at }, owner);
+    assert.deepEqual(await effectivePermissions(db, siteId, user.id), ['read']);
+    await assert.rejects(
+      setOverride(db, siteId, { user_id: user.id, permission: 'write', effect: 'allow' }, user),
+      error => error.status === 403,
+    );
+    await db.run("UPDATE role_templates SET allowed = FALSE WHERE role_key = 'viewer' AND action = 'read'");
+    assert.deepEqual(await effectivePermissions(db, siteId, user.id), []);
   });
 });

@@ -1571,6 +1571,14 @@
     "definition": "CHECK (((kind = 'suspension'::text) OR (suspended_until IS NULL)))",
     "validated": true
   },
+  "constraint role_templates.role_templates_pkey": {
+    "definition": "PRIMARY KEY (role_key, module, action, perimeter)",
+    "validated": true
+  },
+  "constraint role_templates.role_templates_role_key_check": {
+    "definition": "CHECK ((role_key = ANY (ARRAY['owner'::text, 'site_manager'::text, 'supervisor'::text, 'hse'::text, 'quality'::text, 'pm'::text, 'contractor_admin'::text, 'worker'::text, 'viewer'::text, 'demo_user'::text, 'editor'::text, 'verifier'::text])))",
+    "validated": true
+  },
   "constraint schema_migrations.schema_migrations_pkey": {
     "definition": "PRIMARY KEY (version)",
     "validated": true
@@ -1780,7 +1788,7 @@
     "validated": true
   },
   "constraint site_role_assignments.site_role_assignments_role_check": {
-    "definition": "CHECK ((role = ANY (ARRAY['owner'::text, 'editor'::text, 'verifier'::text, 'viewer'::text, 'demo_user'::text])))",
+    "definition": "CHECK ((role = ANY (ARRAY['owner'::text, 'site_manager'::text, 'supervisor'::text, 'hse'::text, 'quality'::text, 'pm'::text, 'contractor_admin'::text, 'worker'::text, 'viewer'::text, 'demo_user'::text, 'editor'::text, 'verifier'::text])))",
     "validated": true
   },
   "constraint site_role_assignments.site_role_assignments_site_id_fkey": {
@@ -9955,6 +9963,51 @@
       }
     ]
   },
+  "table role_templates": {
+    "definition": null,
+    "columns": [
+      {
+        "name": "role_key",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "module",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "action",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "perimeter",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "allowed",
+        "type": "boolean",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      }
+    ]
+  },
   "table schema_migrations": {
     "definition": null,
     "columns": [
@@ -10403,7 +10456,7 @@
       },
       {
         "name": "valid_from",
-        "type": "date",
+        "type": "timestamp with time zone",
         "required": true,
         "default_value": null,
         "identity": "",
@@ -10411,7 +10464,7 @@
       },
       {
         "name": "valid_to",
-        "type": "date",
+        "type": "timestamp with time zone",
         "required": false,
         "default_value": null,
         "identity": "",
@@ -10815,7 +10868,7 @@
       },
       {
         "name": "valid_from",
-        "type": "date",
+        "type": "timestamp with time zone",
         "required": true,
         "default_value": null,
         "identity": "",
@@ -10823,7 +10876,7 @@
       },
       {
         "name": "valid_to",
-        "type": "date",
+        "type": "timestamp with time zone",
         "required": false,
         "default_value": null,
         "identity": "",
@@ -12708,7 +12761,7 @@
     ]
   },
   "view effective_site_members": {
-    "definition": " SELECT id AS assignment_id,\n    site_id,\n    user_id,\n    role,\n    valid_from,\n    valid_to\n   FROM site_role_assignments a\n  WHERE ((revoked_at IS NULL) AND (valid_from <= CURRENT_DATE) AND ((valid_to IS NULL) OR (valid_to >= CURRENT_DATE)) AND (NOT (EXISTS ( SELECT 1\n           FROM site_role_assignments newer\n          WHERE (newer.supersedes_id = a.id)))));",
+    "definition": " SELECT id AS assignment_id,\n    site_id,\n    user_id,\n    role,\n    valid_from,\n    valid_to\n   FROM site_role_assignments a\n  WHERE ((revoked_at IS NULL) AND (valid_from <= CURRENT_TIMESTAMP) AND ((valid_to IS NULL) OR (valid_to >= CURRENT_TIMESTAMP)) AND (NOT (EXISTS ( SELECT 1\n           FROM site_role_assignments newer\n          WHERE (newer.supersedes_id = a.id)))));",
     "columns": [
       {
         "name": "assignment_id",
@@ -12744,7 +12797,7 @@
       },
       {
         "name": "valid_from",
-        "type": "date",
+        "type": "timestamp with time zone",
         "required": false,
         "default_value": null,
         "identity": "",
@@ -12752,7 +12805,7 @@
       },
       {
         "name": "valid_to",
-        "type": "date",
+        "type": "timestamp with time zone",
         "required": false,
         "default_value": null,
         "identity": "",

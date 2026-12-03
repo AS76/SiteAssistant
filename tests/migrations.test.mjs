@@ -232,7 +232,7 @@ for (const [driver, open] of [['sqlite', temporarySqlite], ['pg', temporaryPGlit
     t.assert.strictEqual(assignments.length, 1);
     t.assert.strictEqual(assignments[0].role, 'editor');
     const validFrom = assignments[0].valid_from;
-    t.assert.strictEqual(validFrom instanceof Date ? validFrom.toISOString().slice(0, 10) : validFrom, '1970-01-01');
+    t.assert.strictEqual(validFrom instanceof Date ? validFrom.toISOString() : validFrom, '1970-01-01T00:00:00.000Z');
     t.assert.strictEqual(assignments[0].revoked_at, null);
     t.assert.strictEqual((await db.get('SELECT role FROM effective_site_members WHERE site_id = ? AND user_id = ?', site, user)).role, 'editor');
     await db.run('UPDATE site_role_assignments SET revoked_at = ? WHERE id = ?', at, assignments[0].id);
