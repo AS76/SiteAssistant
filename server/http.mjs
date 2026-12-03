@@ -564,6 +564,9 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
           mailer, publicUrl, locale, cantiere_id, role, demoSandbox, context: authContext,
         });
         if (revoked_at) return json(response, 409, { ...invitation, code: 'INVITATION_REVOKED', error: 'Invitation was revoked during delivery.' });
+        if (invitation.acceptance_state === 'unknown') {
+          return json(response, 502, { ...invitation, code: invitation.last_delivery_error, error: 'Invitation email acceptance could not be verified.' });
+        }
         if (invitation.delivery_status === 'failed') {
           return json(response, 503, { ...invitation, code: invitation.last_delivery_error, error: 'Invitation email delivery failed.' });
         }

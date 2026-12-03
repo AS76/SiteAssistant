@@ -25,6 +25,9 @@ To know who enters the demo, when and how often, and to tell normal use apart fr
 - `session.expired` — expired session.
 - `activation.used` — completed invitation activation.
 - `invitation.sent` — invitation sent.
+- `invitation_accepted` — the mail service accepted the message; this is not delivery to the recipient.
+- `invitation_delivery_failed` — refused or failed before acceptance.
+- `invitation_delivery_unknown` — acceptance could not be verified; the message may have been accepted.
 - `invitation.used` — invitation used.
 
 For each event the log keeps the user where one exists, the date and time, the truncated IP address, the user agent (up to 1000 characters) and a technical detail field with the sign-in method or the reason class. **No password, no invitation token and no secret is ever written to the log.**

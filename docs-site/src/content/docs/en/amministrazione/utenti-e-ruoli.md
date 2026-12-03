@@ -87,7 +87,9 @@ npm run invitations -- reissue <id|email>
 npm run invitations -- revoke <id|email>
 ```
 
-`list` shows unused, unrevoked and unexpired invitations. `retry` retries a failed delivery with a fresh link for the same invitation. `reissue` revokes the outstanding invitation and creates another with a fresh 72-hour window. Use it when sending was interrupted and the status stays `pending`. `revoke` invalidates the link. Configure the mail service and the HTTPS public URL (`PUBLIC_URL`) before sending through the CLI.
+`list` shows unused, unrevoked and unexpired invitations with the acceptance state (`acceptance_state`), the Message-ID and the acceptance time. `retry` retries a failed delivery with a fresh link for the same invitation. `reissue` revokes the outstanding invitation and creates another with a fresh 72-hour window. Use it when sending was interrupted and the status stays `pending`, or when `acceptance_state` is `unknown`: the mail service may have accepted that message, so it is not resent automatically. `revoke` invalidates the link. Configure the mail service and the HTTPS public URL (`PUBLIC_URL`) before sending through the CLI.
+
+Acceptance is not delivery: `accepted` means the mail service took responsibility for the message. A later bounce needs a separate flow and is never classified as delivered.
 
 ## Managing members
 

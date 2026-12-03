@@ -9497,7 +9497,7 @@
   },
   "table invitations": {
     "relation": "invitations",
-    "sql": "CREATE TABLE invitations (\n  id TEXT PRIMARY KEY NOT NULL,\n  email TEXT NOT NULL,\n  token_hash TEXT NOT NULL UNIQUE,\n  created_by TEXT NOT NULL REFERENCES users(id),\n  created_at TEXT NOT NULL,\n  expires_at TEXT NOT NULL,\n  used_at TEXT,\n  revoked_at TEXT,\n  locale TEXT NOT NULL DEFAULT 'en' CHECK (locale IN ('it', 'en')),\n  site_id TEXT REFERENCES sites(id) ON DELETE SET NULL,\n  site_role TEXT CHECK (site_role IN ('owner', 'editor', 'verifier', 'viewer', 'demo_user')),\n  delivery_status TEXT NOT NULL DEFAULT 'pending' CHECK (delivery_status IN ('pending', 'sent', 'failed')),\n  delivery_attempts INTEGER NOT NULL DEFAULT 0 CHECK (delivery_attempts >= 0),\n  delivered_at TEXT,\n  last_delivery_error TEXT\n)",
+    "sql": "CREATE TABLE invitations (\n  id TEXT PRIMARY KEY NOT NULL,\n  email TEXT NOT NULL,\n  token_hash TEXT NOT NULL UNIQUE,\n  created_by TEXT NOT NULL REFERENCES users(id),\n  created_at TEXT NOT NULL,\n  expires_at TEXT NOT NULL,\n  used_at TEXT,\n  revoked_at TEXT,\n  locale TEXT NOT NULL DEFAULT 'en' CHECK (locale IN ('it', 'en')),\n  site_id TEXT REFERENCES sites(id) ON DELETE SET NULL,\n  site_role TEXT CHECK (site_role IN ('owner', 'editor', 'verifier', 'viewer', 'demo_user')),\n  delivery_status TEXT NOT NULL DEFAULT 'pending' CHECK (delivery_status IN ('pending', 'sent', 'failed')),\n  delivery_attempts INTEGER NOT NULL DEFAULT 0 CHECK (delivery_attempts >= 0),\n  delivered_at TEXT,\n  last_delivery_error TEXT\n, acceptance_state TEXT NOT NULL DEFAULT 'pending'\n  CHECK (acceptance_state IN ('pending', 'accepted', 'rejected', 'unknown')), acceptance_phase TEXT\n  CHECK (acceptance_phase IN ('pre_acceptance', 'acceptance')), acceptance_message_id TEXT, acceptance_at TEXT)",
     "columns": [
       {
         "name": "id",
@@ -9613,6 +9613,38 @@
       },
       {
         "name": "last_delivery_error",
+        "type": "TEXT",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "acceptance_state",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": "'pending'",
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "acceptance_phase",
+        "type": "TEXT",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "acceptance_message_id",
+        "type": "TEXT",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "acceptance_at",
         "type": "TEXT",
         "required": 0,
         "default_value": null,

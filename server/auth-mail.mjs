@@ -6,14 +6,34 @@ import { randomUUID } from 'node:crypto';
 export class MailNotConfiguredError extends Error {
   constructor() { super('Transactional email is not configured.'); this.code = 'MAIL_NOT_CONFIGURED'; }
 }
+// Transient: no acceptance was observed before the transport stopped trying.
 export class MailDeliveryError extends Error {
   constructor() { super('Transactional email is temporarily unavailable.'); this.code = 'MAIL_UNAVAILABLE'; }
 }
+// Definitive: the mail service refused the message before accepting it.
+export class MailRejectedError extends MailDeliveryError {
+  constructor() { super('The mail service rejected the message.'); this.code = 'MAIL_REJECTED'; }
+}
+// Ambiguous: the message may have been accepted, but acceptance cannot be proven.
+export class MailOutcomeUnknownError extends MailDeliveryError {
+  constructor() {
+    super('The mail service may have accepted the message, but acceptance could not be verified.');
+    this.code = 'MAIL_OUTCOME_UNKNOWN';
+  }
+}
+
+// SMTP/relay acceptance is not final delivery: a later bounce is a separate flow.
+export const messageIdPattern = /^<[^<>@\s]{1,900}@[^<>\s]{1,200}>$/;
+export const receiptMessageId = value => typeof value === 'string' && messageIdPattern.test(value) ? value : null;
+const receipt = value => ({
+  messageId: receiptMessageId(value?.messageId),
+  transport: typeof value?.transport === 'string' ? value.transport : null,
+});
 
 export async function deliver(mailer, message) {
-  try { await mailer(message); }
+  try { return receipt(await mailer(message)); }
   catch (error) {
-    if (error instanceof MailNotConfiguredError) throw error;
+    if (error instanceof MailNotConfiguredError || error instanceof MailDeliveryError) throw error;
     throw new MailDeliveryError();
   }
 }
@@ -99,22 +119,26 @@ const base64Lines = text => Buffer.from(text, 'utf8').toString('base64').match(/
 function mime({ to, subject, text, html }, from) {
   if (!mailbox(to) || typeof subject !== 'string' || /[\r\n]/.test(subject) || typeof text !== 'string' || !text || typeof html !== 'string' || !html) throw new MailDeliveryError();
   const boundary = `sa-${randomUUID()}`;
-  return [`From: ${from}`, `To: ${to}`, `Subject: =?UTF-8?B?${Buffer.from(subject).toString('base64')}?=`, `Date: ${new Date().toUTCString()}`, `Message-ID: <${randomUUID()}@${from.split('@')[1]}>`, 'MIME-Version: 1.0', `Content-Type: multipart/alternative; boundary="${boundary}"`, '',
+  const messageId = `<${randomUUID()}@${from.split('@')[1]}>`;
+  const body = [`From: ${from}`, `To: ${to}`, `Subject: =?UTF-8?B?${Buffer.from(subject).toString('base64')}?=`, `Date: ${new Date().toUTCString()}`, `Message-ID: ${messageId}`, 'MIME-Version: 1.0', `Content-Type: multipart/alternative; boundary="${boundary}"`, '',
     ...['plain', 'html'].flatMap(type => [`--${boundary}`, `Content-Type: text/${type}; charset=utf-8`, 'Content-Transfer-Encoding: base64', '', base64Lines(type === 'plain' ? text : html)]), `--${boundary}--`, ''].join('\r\n');
+  return { body, messageId };
 }
 
 export function createSmtpMailer({ env = process.env, connect = netConnect, connectTls = tlsConnect, timeoutMs = 15000 } = {}) {
   const send = async message => {
     const config = configuration(env);
-    const body = mime(message, config.from);
-    let socket, reader, timer;
+    const { body, messageId } = mime(message, config.from);
+    let socket, reader, timer, awaitingAcceptance = false;
     try {
       socket = config.port === 465 ? connectTls({ host: config.host, port: config.port, servername: config.host, rejectUnauthorized: true }) : connect({ host: config.host, port: config.port });
       // An absolute deadline bounds connection, TLS negotiation and SMTP replies.
       timer = setTimeout(() => socket.destroy(new MailDeliveryError()), timeoutMs);
       reader = replies(socket);
       await opened(socket, config.port === 465 ? 'secureConnect' : 'connect');
-      const expect = async codes => { const reply = await reader.next(); if (!codes.includes(reply.code)) throw new MailDeliveryError(); return reply; };
+      // 4xx replies are transient, 5xx replies are a definitive refusal.
+      const refuse = reply => reply.code >= 500 ? new MailRejectedError() : new MailDeliveryError();
+      const expect = async codes => { const reply = await reader.next(); if (!codes.includes(reply.code)) throw refuse(reply); return reply; };
       const command = async (line, codes) => { socket.write(`${line}\r\n`); return await expect(codes); };
       await expect([220]);
       let capabilities = await command('EHLO siteassistant', [250]);
@@ -141,11 +165,20 @@ export function createSmtpMailer({ env = process.env, connect = netConnect, conn
       await command(`RCPT TO:<${message.to}>`, [250, 251]);
       await command('DATA', [354]);
       // MIME parts use base64; dot-stuff the envelope too for completeness.
-      await command(`${body.replace(/^\./gm, '..')}\r\n.`, [250]);
+      socket.write(`${body.replace(/^\./gm, '..')}\r\n.\r\n`);
+      // A failure while the final reply is outstanding is ambiguous: the
+      // server may already have accepted the message. Never retry it as failed.
+      awaitingAcceptance = true;
+      const acknowledgement = await reader.next();
+      awaitingAcceptance = false;
+      if (acknowledgement.code !== 250) throw refuse(acknowledgement);
       // Once DATA is acknowledged, QUIT failure must not undo accepted mail.
       try { await command('QUIT', [221]); } catch { /* Delivery was acknowledged. */ }
       socket.end();
-    } catch {
+      return { messageId, transport: 'smtp' };
+    } catch (error) {
+      if (awaitingAcceptance) throw new MailOutcomeUnknownError();
+      if (error instanceof MailNotConfiguredError || error instanceof MailDeliveryError) throw error;
       throw new MailDeliveryError();
     } finally {
       clearTimeout(timer);
@@ -155,6 +188,47 @@ export function createSmtpMailer({ env = process.env, connect = netConnect, conn
   send.assertConfigured = () => { configuration(env); };
   return send;
 }
+const receiptBodyLimit = 8192;
+// Errors raised before the request can leave the process: DNS, connection and
+// TLS setup. Anything else may have reached the relay and been accepted.
+const preTransmissionCodes = new Set([
+  'ENOTFOUND', 'EAI_AGAIN', 'ECONNREFUSED', 'EHOSTUNREACH', 'ENETUNREACH', 'EADDRNOTAVAIL',
+  'CERT_HAS_EXPIRED', 'DEPTH_ZERO_SELF_SIGNED_CERT', 'ERR_TLS_CERT_ALTNAME_INVALID',
+  'UNABLE_TO_VERIFY_LEAF_SIGNATURE', 'ERR_INVALID_URL', 'UND_ERR_CONNECT_TIMEOUT',
+]);
+const transportCode = error => error?.cause?.code ?? error?.code ?? null;
+// Read at most a small JSON receipt. A body that is absent, malformed,
+// oversized or unreadable never changes the acceptance documented by a 202.
+async function receiptBody(response, signal) {
+  if (!response.body) return null;
+  const json = /^application\/json\b/i.test(response.headers?.get?.('content-type') ?? '');
+  const reader = response.body.getReader();
+  let abort;
+  const aborted = new Promise((_, reject) => {
+    abort = () => { reader.cancel().catch(() => {}); reject(new Error('aborted')); };
+    if (signal.aborted) abort();
+    else signal.addEventListener('abort', abort, { once: true });
+  });
+  aborted.catch(() => {});
+  try {
+    const chunks = [];
+    let size = 0;
+    for (;;) {
+      const { value, done } = await Promise.race([reader.read(), aborted]);
+      if (done) break;
+      size += value.byteLength;
+      if (size > receiptBodyLimit) { reader.cancel().catch(() => {}); return null; }
+      chunks.push(value);
+    }
+    if (!json) return null;
+    let value;
+    try { value = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { return null; }
+    return value && typeof value === 'object' && !Array.isArray(value) ? value : null;
+  } finally {
+    signal.removeEventListener('abort', abort);
+  }
+}
+
 export function createHttpMailer({ env = process.env, fetchImpl = fetch, timeoutMs = 20000 } = {}) {
   const configured = () => {
     const { MAIL_API_URL: url, MAIL_API_TOKEN: token } = env;
@@ -173,11 +247,29 @@ export function createHttpMailer({ env = process.env, fetchImpl = fetch, timeout
         body: JSON.stringify({ to: message.to, subject: message.subject, text: message.text, html: message.html }),
         signal: controller.signal,
       });
-      // Discard the response body without buffering it and keep it within the request deadline.
-      await response.body?.pipeTo(new WritableStream(), { signal: controller.signal });
-      if (!response.ok) throw new MailDeliveryError();
-    } catch {
-      throw new MailDeliveryError();
+      if (response.status === 202) {
+        // The relay documents acceptance with 202. The body only identifies the
+        // accepted message, so a body failure must not turn acceptance into a
+        // failure: the Message-ID is then recorded as absent, never invented.
+        let body = null;
+        try { body = await receiptBody(response, controller.signal); } catch { body = null; }
+        if (body && typeof body.status === 'string' && body.status !== 'accepted') throw new MailOutcomeUnknownError();
+        return { messageId: receiptMessageId(body?.message_id), transport: 'relay' };
+      }
+      // Drain a bounded error body without using its text for classification.
+      await receiptBody(response, controller.signal).catch(() => null);
+      // Temporary unavailability: nothing was accepted, a later attempt is safe.
+      if ([408, 425, 429, 503].includes(response.status)) throw new MailDeliveryError();
+      // Definitive refusal before acceptance.
+      if (response.status >= 400 && response.status < 500) throw new MailRejectedError();
+      // 502 and other server errors do not prove that nothing was accepted.
+      throw new MailOutcomeUnknownError();
+    } catch (error) {
+      if (error instanceof MailNotConfiguredError || error instanceof MailDeliveryError) throw error;
+      // A rejection after the request was written may hide an accepted message:
+      // only a failure that provably happened before transmission is retryable.
+      if (preTransmissionCodes.has(transportCode(error))) throw new MailDeliveryError();
+      throw new MailOutcomeUnknownError();
     } finally {
       clearTimeout(timer);
     }

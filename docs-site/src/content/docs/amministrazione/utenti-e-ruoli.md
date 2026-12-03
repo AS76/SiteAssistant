@@ -87,7 +87,9 @@ npm run invitations -- reissue <id|email>
 npm run invitations -- revoke <id|email>
 ```
 
-`list` mostra gli inviti non scaduti e ancora utilizzabili. `retry` riprova un invio fallito con un link nuovo per lo stesso invito. `reissue` revoca l'invito in attesa e ne crea un altro con 72 ore di validità. Usalo anche se l'invio si è interrotto e lo stato resta `pending`. `revoke` invalida il link. Per inviare da CLI, configura l'email e l'URL pubblico HTTPS (`PUBLIC_URL`).
+`list` mostra gli inviti non scaduti e ancora utilizzabili, con lo stato dell'accettazione (`acceptance_state`), il Message-ID e l'ora dell'accettazione. `retry` riprova un invio fallito con un link nuovo per lo stesso invito. `reissue` revoca l'invito in attesa e ne crea un altro con 72 ore di validità. Usalo anche se l'invio si è interrotto e lo stato resta `pending`, o se `acceptance_state` è `unknown`: in quel caso il servizio email potrebbe aver accettato il messaggio, che quindi non viene rinviato automaticamente. `revoke` invalida il link. Per inviare da CLI, configura l'email e l'URL pubblico HTTPS (`PUBLIC_URL`).
+
+L'accettazione non è la consegna: `accepted` significa che il servizio email ha preso in carico il messaggio. Un rimbalzo successivo richiede un flusso separato e non viene classificato come consegnato.
 
 ## Gestire i membri
 
