@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { DEMO_ROLE, RepositoryError, requireRole } from './repository.mjs';
+import { DEMO_ROLE, RepositoryError, effectiveSiteRoles, requireRole } from './repository.mjs';
 
 export const MODULES = Object.freeze([
   'overview', 'tasks', 'deviations', 'diary', 'progress', 'bookings', 'wbs', 'impacts',
@@ -15,10 +15,12 @@ const moduleGranted = (module, value) => strictModules.has(module) ? value === t
 
 export async function moduleAllowed(db, siteId, user, module) {
   if (!user?.id || !MODULES.includes(module)) return false;
-  const row = await db.get(`SELECT m.role, a.allowed FROM accessible_site_members m
-    LEFT JOIN member_module_access a ON a.site_id = m.site_id AND a.user_id = m.user_id AND a.module = ?
-    WHERE m.site_id = ? AND m.user_id = ?`, module, siteId.toLowerCase(), user.id);
-  return Boolean(row && (allModules(row.role) || alwaysAllowed.has(module) || moduleGranted(module, row.allowed)));
+  const site = siteId.toLowerCase();
+  const roles = await effectiveSiteRoles(db, site, user.id);
+  if (!roles.length) return false;
+  const access = await db.get(`SELECT allowed FROM member_module_access
+    WHERE site_id = ? AND user_id = ? AND module = ?`, site, user.id, module);
+  return Boolean(roles.some(allModules) || alwaysAllowed.has(module) || moduleGranted(module, access?.allowed));
 }
 
 export async function requireModule(db, siteId, user, module) {

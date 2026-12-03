@@ -106,11 +106,39 @@ export const SITE_ROLE_KEYS = [
 ];
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+async function legacySiteRoles(db, siteId, userId) {
+  const member = await db.get('SELECT role FROM accessible_site_members WHERE site_id = ? AND user_id = ?', siteId, userId);
+  return member ? [member.role] : [];
+}
+
+export async function effectiveSiteRoles(db, siteId, userId, asOf = new Date().toISOString()) {
+  // Restricted read-through adapters expose only the legacy membership operations.
+  let hasSqlCapabilities = false;
+  try { hasSqlCapabilities = typeof db.isUniqueViolation === 'function'; } catch { hasSqlCapabilities = false; }
+  if (!hasSqlCapabilities) return legacySiteRoles(db, siteId, userId);
+  // Probe the catalogue rather than a missing relation: a relation error would abort a PostgreSQL transaction.
+  const sqlite = db.isUniqueViolation({ errcode: 2067 });
+  const assignmentsAvailable = sqlite
+    ? await db.get("SELECT 1 AS present FROM main.sqlite_schema WHERE type = 'table' AND name = 'site_role_assignments'")
+    : await db.get(`SELECT 1 AS present FROM information_schema.tables
+      WHERE table_schema = current_schema() AND table_name = 'site_role_assignments'`);
+  if (!assignmentsAvailable) return legacySiteRoles(db, siteId, userId);
+  const assignmentSource = await db.get('SELECT 1 AS present FROM site_role_assignments WHERE site_id = ? LIMIT 1', siteId);
+  if (!assignmentSource) return legacySiteRoles(db, siteId, userId);
+  const assignments = await db.all(`SELECT a.role FROM site_role_assignments a
+    WHERE a.site_id = ? AND a.user_id = ? AND a.revoked_at IS NULL
+      AND a.valid_from <= ? AND (a.valid_to IS NULL OR a.valid_to > ?)
+      AND NOT EXISTS (SELECT 1 FROM site_role_assignments newer WHERE newer.supersedes_id = a.id)`,
+  siteId, userId, asOf, asOf);
+  return assignments.map(({ role }) => role);
+}
+
 export async function requireRole(db, siteId, user, roles = MEMBER_ROLES) {
   await getSite(db, siteId);
-  const member = await db.get('SELECT role FROM accessible_site_members WHERE site_id = ? AND user_id = ?', siteId, user.id);
-  if (!member || !roles.includes(member.role)) fail(403, 'Insufficient site role.', 'FORBIDDEN');
-  return member.role;
+  const memberRoles = await effectiveSiteRoles(db, siteId, user.id);
+  const role = roles.find(role => memberRoles.includes(role));
+  if (!role) fail(403, 'Insufficient site role.', 'FORBIDDEN');
+  return role;
 }
 
 export async function listMembers(db, siteId, user) {
@@ -148,9 +176,29 @@ export async function setMember(db, siteId, input, user) {
     }
     // Prevent accidental self-removal by an administrator.
     if (userId === user.id && input.role !== 'owner') fail(400, 'An owner cannot downgrade themselves.', 'VALIDATION_ERROR');
+    const at = new Date().toISOString();
+    // Adding the first assignment switches authorization away from legacy fallback.
+    // Preserve every other existing member before making that switch.
+    const legacyMembers = await tx.all(`SELECT m.user_id, m.role FROM site_members m
+      WHERE m.site_id = ? AND NOT EXISTS (SELECT 1 FROM site_role_assignments a
+        WHERE a.site_id = m.site_id AND a.user_id = m.user_id)`, siteId);
+    for (const legacy of legacyMembers) {
+      await tx.run(`INSERT INTO site_role_assignments
+        (id, site_id, user_id, role, valid_from, reason, created_at, created_by, updated_at, updated_by)
+        VALUES (?, ?, ?, ?, '1970-01-01T00:00:00.000Z', ?, ?, ?, ?, ?)`,
+      randomUUID(), siteId, legacy.user_id, legacy.role, 'Backfilled from site_members', at, user.id, at, user.id);
+    }
+    await tx.run(`UPDATE site_role_assignments SET revoked_at = ?, revoked_by = ?, updated_at = ?, updated_by = ?
+      WHERE site_id = ? AND user_id = ? AND revoked_at IS NULL`, at, user.id, at, user.id, siteId, userId);
     if (input.role === null) await tx.run('DELETE FROM site_members WHERE site_id = ? AND user_id = ?', siteId, userId);
-    else await tx.run(`INSERT INTO site_members (site_id, user_id, role) VALUES (?, ?, ?)
-      ON CONFLICT (site_id, user_id) DO UPDATE SET role = excluded.role`, siteId, userId, input.role);
+    else {
+      await tx.run(`INSERT INTO site_members (site_id, user_id, role) VALUES (?, ?, ?)
+        ON CONFLICT (site_id, user_id) DO UPDATE SET role = excluded.role`, siteId, userId, input.role);
+      await tx.run(`INSERT INTO site_role_assignments
+        (id, site_id, user_id, role, valid_from, reason, created_at, created_by, updated_at, updated_by)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      randomUUID(), siteId, userId, input.role, at, 'Synchronized from site_members', at, user.id, at, user.id);
+    }
     return { site_id: siteId, user_id: userId, role: input.role };
   });
 }
@@ -233,6 +281,20 @@ export async function assignRole(db, siteId, input, user) {
   });
 }
 
+function effectiveAssignment(assignment, at) {
+  return !assignment.revoked_at && assignment.valid_from <= at &&
+    (!assignment.valid_to || assignment.valid_to > at);
+}
+
+async function requireAnotherEffectiveOwner(tx, siteId, excludedAssignmentId, at) {
+  const owner = await tx.get(`SELECT a.id FROM site_role_assignments a
+    WHERE a.site_id = ? AND a.id <> ? AND a.role = 'owner' AND a.revoked_at IS NULL
+      AND a.valid_from <= ? AND (a.valid_to IS NULL OR a.valid_to > ?)
+      AND NOT EXISTS (SELECT 1 FROM site_role_assignments newer WHERE newer.supersedes_id = a.id)
+    LIMIT 1`, siteId, excludedAssignmentId, at, at);
+  if (!owner) fail(409, 'At least one effective site owner is required.', 'LAST_OWNER_REQUIRED');
+}
+
 export async function revokeRole(db, siteId, assignmentId, input = {}, user) {
   object(input);
   return await db.transaction(async tx => {
@@ -242,6 +304,11 @@ export async function revokeRole(db, siteId, assignmentId, input = {}, user) {
     if (!before) fail(404, 'Role assignment not found.', 'ROLE_ASSIGNMENT_NOT_FOUND');
     if (before.revoked_at) fail(409, 'Role assignment is already revoked.', 'ROLE_ASSIGNMENT_REVOKED');
     const at = new Date().toISOString();
+    const superseded = before.role === 'owner' &&
+      await tx.get('SELECT id FROM site_role_assignments WHERE supersedes_id = ?', id);
+    if (before.role === 'owner' && !superseded && effectiveAssignment(before, at)) {
+      await requireAnotherEffectiveOwner(tx, siteId, id, at);
+    }
     await tx.run(`UPDATE site_role_assignments SET revoked_at = ?, revoked_by = ?, reason = ?,
       updated_at = ?, updated_by = ? WHERE id = ?`,
       at, user.id, text(input.reason, 'reason') || before.reason, at, user.id, id);
@@ -266,6 +333,10 @@ export async function correctAssignment(db, siteId, assignmentId, input, user) {
     await validateRoleTarget(tx, siteId, original.user_id, role);
     const { validFrom, validTo } = validity(input, original);
     const correctionId = randomUUID(), at = new Date().toISOString();
+    const correctionIsEffectiveOwner = role === 'owner' && validFrom <= at && (!validTo || validTo > at);
+    if (original.role === 'owner' && effectiveAssignment(original, at) && !correctionIsEffectiveOwner) {
+      await requireAnotherEffectiveOwner(tx, siteId, id, at);
+    }
     const row = {
       id: correctionId, site_id: siteId, user_id: original.user_id, role,
       valid_from: validFrom, valid_to: validTo, revoked_at: null, revoked_by: null, supersedes_id: id,
