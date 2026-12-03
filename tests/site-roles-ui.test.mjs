@@ -15,7 +15,7 @@ function fragment(start, end) {
 
 const assignment = {
   id: 'assignment-1', site_id: 'site-1', user_id: 'user-2', role_key: 'supervisor',
-  valid_from: '2026-01-01T00:00:00.000Z', valid_to: '2027-01-01T00:00:00.000Z', revoked_at: null,
+  valid_from: '2026-01-01T08:09:10.123Z', valid_to: '2027-01-01T17:18:19.456Z', revoked_at: null,
 };
 const rolesData = { assignments: [assignment], history: [assignment], role_templates: [] };
 const approvedRoles = ['owner', 'site_manager', 'supervisor', 'hse', 'quality', 'pm', 'contractor_admin', 'worker', 'viewer'];
@@ -117,6 +117,9 @@ test('role forms expose exactly the nine approved keys and accessible field orde
   screen.run('showSiteRoleCorrection("assignment-1")');
   const correction = screen.dialogs.at(-1).html;
   assert.match(correction, /<option value="supervisor" selected>/);
+  assert.ok(correction.includes(`name="valid_from" id="field-valid_from" required type="text" value="${assignment.valid_from}"`));
+  assert.match(correction, new RegExp(`name="valid_to" id="field-valid_to"\\s+type="text" value="${assignment.valid_to}"`));
+  assert.ok(!correction.includes(`value="${assignment.valid_from.slice(0, 10)}"`));
   assert.match(correction, /name="reason" id="field-reason" required/);
   screen.run('showSiteRoleRevoke("assignment-1")');
   assert.match(screen.dialogs.at(-1).html, /name="reason" id="field-reason" required/);
@@ -130,6 +133,25 @@ test('role forms expose exactly the nine approved keys and accessible field orde
   assert.deepEqual(screen.missingKeys, []);
 });
 
+test('correction forms retain and accept legacy assignment roles', async () => {
+  for (const legacyRole of ['editor', 'verifier', 'demo_user']) {
+    const screen = ui();
+    screen.run(`fixture.assignments[0].role_key = ${JSON.stringify(legacyRole)}`);
+    screen.run('showSiteRoleCorrection("assignment-1")');
+    const html = screen.dialogs.at(-1).html;
+    const roleSelect = html.match(/<select name="role_key"[^>]*>([\s\S]*?)<\/select>/)[1];
+    assert.deepEqual([...roleSelect.matchAll(/<option value="([^"]+)"/g)].map(match => match[1]), [...approvedRoles, legacyRole]);
+    assert.match(roleSelect, new RegExp(`<option value="${legacyRole}" selected>`));
+    const form = makeForm('site-role-correct-form', {
+      role_key: legacyRole, valid_from: assignment.valid_from, valid_to: assignment.valid_to, reason: 'Legacy correction',
+    }, { recordId: 'assignment-1' });
+    await screen.submit(form);
+    assert.deepEqual(JSON.parse(screen.requests[0].options.body), {
+      role: legacyRole, valid_from: assignment.valid_from, valid_to: assignment.valid_to, reason: 'Legacy correction',
+    });
+  }
+});
+
 test('assign, correct, revoke and module override use the slice 2 contracts and reload active roles', async () => {
   const cases = [
     {
@@ -141,9 +163,9 @@ test('assign, correct, revoke and module override use the slice 2 contracts and 
     },
     {
       open: 'showSiteRoleCorrection("assignment-1")', id: 'site-role-correct-form', recordId: 'assignment-1',
-      values: { role_key: 'quality', valid_from: '2026-02-01', valid_to: '', reason: ' Synthetic correction ' },
+      values: { role_key: 'quality', valid_from: assignment.valid_from, valid_to: assignment.valid_to, reason: ' Synthetic correction ' },
       path: '/api/sites/site-1/roles/assignment-1/correct',
-      body: { role: 'quality', valid_from: '2026-02-01', valid_to: '', reason: 'Synthetic correction' },
+      body: { role: 'quality', valid_from: assignment.valid_from, valid_to: assignment.valid_to, reason: 'Synthetic correction' },
       message: 'siteRoleCorrected',
     },
     {

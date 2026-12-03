@@ -98,11 +98,12 @@ export const EDIT_ROLES = ['owner', 'editor', DEMO_ROLE];
 export const DELETE_ROLES = ['owner', 'editor'];
 export const REVIEW_ROLES = ['owner', 'verifier', DEMO_ROLE];
 export const WRITE_ROLES = [...EDIT_ROLES, 'verifier'];
-export const ROLES = [
+export const ROLES = [...WRITE_ROLES, 'viewer'];
+export const MEMBER_ROLES = ROLES;
+export const SITE_ROLE_KEYS = [
   'owner', 'site_manager', 'supervisor', 'hse', 'quality', 'pm',
-  'contractor_admin', 'worker', 'viewer', DEMO_ROLE,
+  'contractor_admin', 'worker', 'viewer', DEMO_ROLE, 'editor', 'verifier',
 ];
-export const MEMBER_ROLES = [...WRITE_ROLES, 'viewer'];
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export async function requireRole(db, siteId, user, roles = MEMBER_ROLES) {
@@ -212,7 +213,7 @@ export async function assignRole(db, siteId, input, user) {
   object(input);
   return await db.transaction(async tx => {
     await roleMutationContext(tx, siteId, user);
-    if (!ROLES.includes(input.role)) fail(400, 'A valid role is required.', 'VALIDATION_ERROR');
+    if (!SITE_ROLE_KEYS.includes(input.role)) fail(400, 'A valid role is required.', 'VALIDATION_ERROR');
     const targetId = userId(input.user_id);
     await validateRoleTarget(tx, siteId, targetId, input.role);
     const { validFrom, validTo } = validity(input);
@@ -257,8 +258,11 @@ export async function correctAssignment(db, siteId, assignmentId, input, user) {
     const id = userId(assignmentId, 'assignment_id');
     const original = await tx.get('SELECT * FROM site_role_assignments WHERE id = ? AND site_id = ?', id, siteId);
     if (!original) fail(404, 'Role assignment not found.', 'ROLE_ASSIGNMENT_NOT_FOUND');
+    if (original.supersedes_id || await tx.get('SELECT id FROM site_role_assignments WHERE supersedes_id = ?', id)) {
+      fail(409, 'Only an original, unsuperseded role assignment can be corrected.', 'ROLE_ASSIGNMENT_CORRECTION_CONFLICT');
+    }
     const role = input.role ?? original.role;
-    if (!ROLES.includes(role)) fail(400, 'A valid role is required.', 'VALIDATION_ERROR');
+    if (!SITE_ROLE_KEYS.includes(role)) fail(400, 'A valid role is required.', 'VALIDATION_ERROR');
     await validateRoleTarget(tx, siteId, original.user_id, role);
     const { validFrom, validTo } = validity(input, original);
     const correctionId = randomUUID(), at = new Date().toISOString();

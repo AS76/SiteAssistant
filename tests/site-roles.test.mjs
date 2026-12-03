@@ -7,8 +7,18 @@ import {
   correctAssignment,
   effectivePermissions,
   revokeRole,
+  ROLES,
+  SITE_ROLE_KEYS,
   setOverride,
 } from '../server/repository.mjs';
+
+test('legacy membership roles and site assignment role keys stay separate', () => {
+  assert.deepEqual(ROLES, ['owner', 'editor', 'demo_user', 'verifier', 'viewer']);
+  assert.deepEqual(SITE_ROLE_KEYS, [
+    'owner', 'site_manager', 'supervisor', 'hse', 'quality', 'pm',
+    'contractor_admin', 'worker', 'viewer', 'demo_user', 'editor', 'verifier',
+  ]);
+});
 
 test('site role assignments and permission overrides', async t => {
   const database = await openTestDb();
@@ -94,6 +104,10 @@ test('site role assignments and permission overrides', async t => {
     assert.equal(correction.supersedes_id, original.id);
     assert.deepEqual({ ...await db.get('SELECT * FROM site_role_assignments WHERE id = ?', original.id) }, { ...before });
     assert.deepEqual(await effectivePermissions(db, siteA, editor.id, '2020-06-01'), ['read']);
+    for (const id of [original.id, correction.id]) {
+      await assert.rejects(correctAssignment(db, siteA, id, { role: 'viewer', reason: 'invalid second correction' }, ownerActor),
+        error => error.status === 409 && error.code === 'ROLE_ASSIGNMENT_CORRECTION_CONFLICT');
+    }
   });
 
   await t.test('a non-manager cannot escalate their own or another users privileges', async () => {
@@ -165,6 +179,15 @@ test('approved role templates enforce S1 assignment and permission boundaries', 
       user_id: user.id, permission: 'workforce_names', effect: 'allow', valid_from: at,
     }, owner);
     assert.ok((await effectivePermissions(db, siteId, user.id)).includes('workforce_names'));
+  });
+
+  await t.test('legacy editor and verifier assignments retain their capabilities', async () => {
+    const editor = await target('s1-editor@example.invalid');
+    const verifier = await target('s1-verifier@example.invalid');
+    await assignRole(db, siteId, { user_id: editor.id, role: 'editor', valid_from: at }, owner);
+    await assignRole(db, siteId, { user_id: verifier.id, role: 'verifier', valid_from: at }, owner);
+    assert.deepEqual(await effectivePermissions(db, siteId, editor.id), ['delete', 'read', 'write']);
+    assert.deepEqual(await effectivePermissions(db, siteId, verifier.id), ['read', 'verify', 'write']);
   });
 
   await t.test('viewer is read-only and permissions come from role_templates', async () => {

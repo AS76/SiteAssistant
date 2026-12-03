@@ -107,6 +107,13 @@ test('revoking a site manager denies the very next roles request and corrections
   const viewerActive = listed.body.assignments.filter(({ user_id }) => user_id === auth.users.viewer.id);
   assert.deepEqual(viewerActive.map(({ id }) => id), [corrected.body.id]);
   assert.equal(listed.body.history.filter(({ user_id }) => user_id === auth.users.viewer.id).length, 2);
+  for (const id of [original.body.id, corrected.body.id]) {
+    const conflict = await api(`/api/sites/${siteId}/roles/${id}/correct`, {
+      method: 'POST', body: { reason: 'invalid correction chain' }, cookie: auth.cookies.owner,
+    });
+    assertError(conflict, 409, 'ROLE_ASSIGNMENT_CORRECTION_CONFLICT');
+    assert.equal(conflict.body.error, 'Only an original, unsuperseded role assignment can be corrected.');
+  }
 });
 
 test('a deny override blocks a module granted by an active role', async t => {

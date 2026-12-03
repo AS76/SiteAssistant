@@ -1290,6 +1290,7 @@ async function submitDashboardLayout(form, reset = false) {
   }
 }
 const SITE_ROLE_KEYS = Object.freeze(['owner', 'site_manager', 'supervisor', 'hse', 'quality', 'pm', 'contractor_admin', 'worker', 'viewer']);
+const LEGACY_SITE_ROLE_KEYS = Object.freeze(['editor', 'verifier', 'demo_user']);
 const siteRolesCache = new Map();
 const siteRoleMembers = selected => state.memberAccess?.[selected]?.members || [];
 const siteRoleMemberLabel = (selected, userId) => {
@@ -1300,7 +1301,8 @@ function siteRoleModules() {
   return [...navGroups(ownerModules).flatMap(group => group.items).filter(module => !['places', 'assets', 'handover', 'areas'].includes(module)), 'workforce_names', 'assets_write'];
 }
 function siteRoleOptions(selected = '') {
-  return SITE_ROLE_KEYS.map(key => `<option value="${key}"${key === selected ? ' selected' : ''}>${esc(t(`responsibleRole_${key}`))} (${key})</option>`).join('');
+  const keys = LEGACY_SITE_ROLE_KEYS.includes(selected) ? [...SITE_ROLE_KEYS, selected] : SITE_ROLE_KEYS;
+  return keys.map(key => `<option value="${key}"${key === selected ? ' selected' : ''}>${esc(t(`responsibleRole_${key}`))} (${key})</option>`).join('');
 }
 function siteRoleUserOptions(selected = '') {
   const members = siteRoleMembers(siteId);
@@ -1349,7 +1351,7 @@ function siteRoleAssignment(id) {
 function showSiteRoleCorrection(id) {
   const assignment = siteRoleAssignment(id);
   if (role() !== 'owner' || offline || !assignment) return toast(t('forbidden'));
-  showModal(t('siteRoleCorrect'), `<form id="site-role-correct-form" data-site="${esc(siteId)}" data-id="${esc(id)}"><div class="form-error" role="alert" tabindex="-1" hidden></div><p>${esc(siteRoleMemberLabel(siteId, assignment.user_id))}</p><div class="form-grid">${field('siteRoleKey', 'role_key', assignment.role_key, { options: siteRoleOptions(assignment.role_key), required: true })}${field('siteRoleValidFrom', 'valid_from', String(assignment.valid_from).slice(0, 10), { type: 'date', required: true })}${field('siteRoleValidTo', 'valid_to', assignment.valid_to ? String(assignment.valid_to).slice(0, 10) : '', { type: 'date' })}${field('reason', 'reason', '', { type: 'textarea', required: true, full: true, max: 2000 })}</div>${formActions('siteRoleCorrect')}</form>`);
+  showModal(t('siteRoleCorrect'), `<form id="site-role-correct-form" data-site="${esc(siteId)}" data-id="${esc(id)}"><div class="form-error" role="alert" tabindex="-1" hidden></div><p>${esc(siteRoleMemberLabel(siteId, assignment.user_id))}</p><div class="form-grid">${field('siteRoleKey', 'role_key', assignment.role_key, { options: siteRoleOptions(assignment.role_key), required: true })}${field('siteRoleValidFrom', 'valid_from', String(assignment.valid_from), { required: true })}${field('siteRoleValidTo', 'valid_to', assignment.valid_to ? String(assignment.valid_to) : '')}${field('reason', 'reason', '', { type: 'textarea', required: true, full: true, max: 2000 })}</div>${formActions('siteRoleCorrect')}</form>`);
 }
 function showSiteRoleRevoke(id) {
   const assignment = siteRoleAssignment(id);
@@ -1369,7 +1371,9 @@ async function submitSiteRole(form) {
   if (!data) return;
   data.reason = String(data.reason || '').trim();
   if (!data.reason) throw new Error('reasonRequired');
-  if (['site-role-form', 'site-role-correct-form'].includes(form.id) && !SITE_ROLE_KEYS.includes(data.role_key)) throw new Error('invalidData');
+  const validRoleKey = SITE_ROLE_KEYS.includes(data.role_key) ||
+    (form.id === 'site-role-correct-form' && LEGACY_SITE_ROLE_KEYS.includes(data.role_key));
+  if (['site-role-form', 'site-role-correct-form'].includes(form.id) && !validRoleKey) throw new Error('invalidData');
   if (form.id === 'site-role-override-form' && !siteRoleModules().includes(data.module)) throw new Error('invalidData');
   form.dataset.saving = 'true';
   const submit = form.querySelector('[type=submit]');
