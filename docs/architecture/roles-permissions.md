@@ -83,14 +83,19 @@ For a named module, `action` is retained in the HTTP response but does not chang
 
 ## Administrative and operational authority
 
-The role template and HTTP authority are deliberately different:
+Assignment records are **shadow-only** in the current increment. They are stored, audited and compared, but they do not grant or remove access: every route still authorizes through the legacy site membership (`site_members`, exposed as `accessible_site_members`).
 
-- `GET /api/sites/{id}/roles` requires an active `owner` **or** `site_manager` assignment and effective `read`;
-- assignment creation, revocation and correction, and override creation require an active **`owner`** assignment and effective `manage`.
+Consequences an administrator must know:
 
-The owner therefore holds administrative authority over authorization records. The Site Manager holds operational authority through the template and may inspect assignments, but cannot administer them through these routes even though its template includes `manage`. A deny override on `read` or `manage` also affects owners; there is no owner bypass in the new API guard. The browser panel is shown only to a user whose legacy application role is `owner` and requires an online connection.
+- role assignment, revocation, correction and override creation are authorized by the **legacy owner role**, not by an active assignment and not by `effectivePermissions()`;
+- revoking a dated assignment does **not** remove administrative access until the authorization engine card replaces the legacy check;
+- a deny override on `read` or `manage` has no operational effect yet; it is recorded and visible in the shadow comparison only;
+- `GET /api/sites/{id}/roles` accepts the roles listed in the route guard, but because the guard resolves legacy membership, in practice only a legacy `owner` passes today: the specialist `site_manager` key is not a legacy role;
+- the browser panel is shown only to a user whose legacy application role is `owner`, and requires an online connection.
 
-Every successful assignment, correction, revocation or override mutation appends a `site` audit event in the same transaction. The `changes.authorization` object carries the new state and, for revocation, before/after state. Mutation code locks the site row and rechecks effective `manage` before writing.
+Every successful assignment, correction, revocation or override mutation appends a `site` audit event in the same transaction. The `changes.authorization` object carries the new state and, for revocation, before/after state. Each authorization decision also computes the assignment-based decision and records an aggregated shadow divergence event (`authorization.shadow_divergence`) with site, module, action, legacy and shadow outcomes and role counts — no names, no payloads.
+
+Enforcement of assignments, perimeters and deny overrides is delivered by the dependent cards of the authorization engine, module by module. Until then, legacy membership is the only authority.
 
 ## Verification kinds and role evidence
 
