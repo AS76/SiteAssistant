@@ -9,7 +9,8 @@ This page describes the currently published version. It is deliberately explicit
 
 - Sign-in with email and password, sessions lasting 7 days.
 - Self-service access request and password reset, with approval by an owner.
-- Per-site roles: `owner`, `editor`, `verifier`, `viewer`.
+- Per-site application memberships with `owner`, `editor`, `verifier` and `viewer` roles.
+- **Dated site roles and per-user overrides.** The panel in the **Sites** view manages the nine roles `owner`, `site_manager`, `supervisor`, `hse`, `quality`, `pm`, `contractor_admin`, `worker` and `viewer`, with cumulative assignments, tracked corrections, immediate reasoned revocation and deny-wins overrides; PMs require explicit authorisation for worker names, separately from default aggregate access. See [Users and roles](../../amministrazione/utenti-e-ruoli/).
 - Site creation reserved to owners; unique code.
 - Tasks with separate executor and reviewer, priority, due date, area, company and ordinary or corrective type; the **Light tasks** view closes and reopens ordinary ones with a single command.
 - Status transitions with notes, reasons and history. From the task details you can verify, reject or resume work when the button is available.
@@ -38,7 +39,7 @@ This page describes the currently published version. It is deliberately explicit
 
 ## Available only via API (not in the interface)
 
-- Managing site members.
+- Managing legacy application memberships for site members; dated assignments of the nine roles and overrides are also available in the **Site roles** panel.
 - Importing snapshots through dedicated endpoints (in addition to the planning import in the interface): WBS, attendance, progress and deviations.
 - Creating and deleting progress types and their weights.
 - **Cost impacts**: viewing and closing with a result are also available in the interface; creating an impact and updating amounts stay API only.

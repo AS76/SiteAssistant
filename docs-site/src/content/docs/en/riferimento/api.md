@@ -30,7 +30,7 @@ The API is an HTTP service that the frontend calls directly. There are no API to
 
 `POST /api/auth/request` and `POST /api/auth/forgot` always answer `202 accepted`, even when the email does not match an account: the response never reveals whether the address exists. The review link emailed to the owner expires after **72 hours** and can be used once. Access requests, resets and password changes are rate-limited per network address and email address. If the email service is not configured, the response is `503` with code `MAIL_NOT_CONFIGURED`.
 
-An invitation expires after **72 hours** and works once. `locale` accepts `it` or `en` after trimming whitespace and converting to lowercase. It defaults to `en` when omitted or blank. Accounts start with zero sites. To assign one, supply both the site UUID as `cantiere_id` and a site role as `role`. The inviter must own that site. SiteAssistant checks the inviter's authority again at activation and creates the account without membership if that authority has been lost.
+An invitation expires after **72 hours** and works once. `locale` accepts `it` or `en` after trimming whitespace and converting to lowercase. It defaults to `en` when omitted or blank. Accounts start with zero sites. To assign one, supply both the site UUID as `cantiere_id` and one of the four legacy application membership roles as `role`. The inviter must own that site. SiteAssistant checks the inviter's authority again at activation and creates the account without membership if that authority has been lost.
 
 The administration routes return `403` for authenticated users without the permission. Creation returns `409` when the account or an unexpired invitation already exists. Missing mail configuration returns `503 MAIL_NOT_CONFIGURED` and leaves no new invitation. A refusal or a failure before acceptance returns `503` with an error code and invitation metadata; an acceptance that cannot be verified returns `502 MAIL_OUTCOME_UNKNOWN`. Metadata includes `id`, `email`, `created_at`, `expires_at`, `locale`, `delivery_status`, `delivery_attempts`, `delivered_at`, `last_delivery_error`, `acceptance_state`, `acceptance_phase`, `acceptance_message_id` and `acceptance_at`. `delivery_status` stays for existing consumers: `sent` means the mail service accepted the message, not that it reached the recipient. `acceptance_*` describes acceptance and not final delivery; `delivered_at` is no longer written and stays empty until a separate flow ingests bounces. Use the CLI to retry a failed invitation or reissue one.
 
@@ -65,11 +65,26 @@ Registration and sign-in options return the browser options plus a server-genera
 | GET | `/api/sites/{id}` | member | Site detail |
 | PATCH | `/api/sites/{id}` | owner | Updates one or more of `jurisdiction`, `time_zone` and `day_cutoff_time` |
 | PATCH | `/api/sites/{id}/assistant` | owner | Updates the assistant status and response timeout |
+| GET | `/api/sites/{id}/roles` | active owner/site manager with `read` | Active assignments, full history and role templates |
+| POST | `/api/sites/{id}/roles` | active owner with `manage` | `{ user_id, role_key, valid_from?, valid_to?, reason? }` → `201` with the new assignment |
+| POST | `/api/sites/{id}/roles/{assignmentId}/revoke` | active owner with `manage` | `{ reason? }` → `200`; immediate revocation, preserving the row |
+| POST | `/api/sites/{id}/roles/{assignmentId}/correct` | active owner with `manage` | `{ role?, valid_from?, valid_to?, reason? }` → `201`; creates a correction superseding the original |
+| POST | `/api/sites/{id}/overrides` | active owner with `manage` | `{ user_id, module, action, allowed, valid_from?, valid_to?, reason? }` → `201` with the override |
 | GET | `/api/sites/{id}/members` | owner | Members and roles, with emails |
 | POST | `/api/sites/{id}/members` | owner | `{ user_id, role }`; `role: null` removes |
 | GET | `/api/sites/{id}/assignable` | owner/editor/verifier | Active members with `user_id`, `name` and `role`, without emails |
 | GET | `/api/member-access?site_id=` | member | Effective module access matrix, per member |
 | PUT | `/api/member-access` | owner | `{ site_id, member_id, module, allowed }`; updates one access row |
+
+`GET /api/sites/{id}/roles` returns `assignments` with the assignments effective at read time, `history` with every row — including future, expired, revoked or superseded rows — and `role_templates`. Assignments expose the role as `role_key`; every template contains `role_key`, `module`, `action`, `perimeter` and the boolean `allowed`.
+
+The nine standard `role_key` values are `owner`, `site_manager`, `supervisor`, `hse`, `quality`, `pm`, `contractor_admin`, `worker` and `viewer`; `demo_user` is allowed only for compatible sandbox accounts and sites. On creation, an omitted `valid_from` means the current time and an omitted or empty `valid_to` means no expiry. Full ISO timestamps with a time zone are accepted; a date-only value becomes midnight UTC. Both boundaries are inclusive and `valid_to` cannot precede `valid_from`. The panel always requires a reason, while `reason` is optional in API requests.
+
+Correction uses the **`role`** field, not `role_key`. Omitted fields inherit the original values; `valid_to: ""` clears the expiry. The original remains unchanged and the new row has `supersedes_id` set to its identifier. Revocation preserves the author, time and reason and takes effect from the next request; a second revocation returns `409 ROLE_ASSIGNMENT_REVOKED`. A missing assignment or one belonging to another site returns `404 ROLE_ASSIGNMENT_NOT_FOUND`.
+
+For overrides, `allowed` must be a boolean. With `module: "*"` the resolved permission is the value of `action`; with a named module it is the module name. The resolver unions the permissions of active roles and then applies overrides: an active `deny` always wins over an `allow` and template permissions. In the `pm` template, `workforce_names` has `allowed: false`: the PM therefore retains the default aggregate level and requires an explicit `allow`, scoped to user and site, for worker names and individual hours.
+
+The `roles` and `overrides` routes use the new resolver; the `members`, `assignable` and `member-access` routes continue to use legacy application memberships. Writes to these two models are not synchronised automatically.
 
 Every site declares a **jurisdiction**, `IT` or `UK`: it is the law that applies to the site and does not depend on the interface language. If `POST /api/sites` omits it the value is `IT`, which is also the value of rows created before the field existed. `GET /api/sites` and `GET /api/sites/{id}` return `jurisdiction`, `time_zone` and `day_cutoff_time`. Both are optional on creation. The default time zone is `Europe/Rome` for `IT` and `Europe/London` for `UK`. The default cutoff is `06:00`.
 

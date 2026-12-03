@@ -5,6 +5,10 @@ description: Changes to SiteAssistant that change the product or how you use it.
 
 This page collects the changes visible to those who use the application. It is not a technical changelog: for that, see the commit history in the repository.
 
+## 3 December 2026
+
+- **Dated roles and per-site overrides.** In the **Sites** view, the **Site roles** panel lets an owner assign the nine roles with validity dates, correct them while preserving history and revoke them immediately with a reason. Per-user overrides follow the “deny wins” rule; Project Managers require explicit authorisation for worker names, while aggregate access remains the default. See [Users and roles](../../amministrazione/utenti-e-ruoli/).
+
 ## 2 December 2026
 
 - **An invitation opened on the wrong address says so.** When the public address configured on the server is not the one you opened the link from, the activation page tells this case apart from an expired or revoked invitation and asks for a new invitation. See [Access and account](../../guida/accesso/#if-you-received-an-invitation).

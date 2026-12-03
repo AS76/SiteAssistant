@@ -3,9 +3,53 @@ title: Utenti e ruoli
 description: I ruoli per cantiere, come si creano gli account e come si gestiscono le appartenenze.
 ---
 
-I permessi di cantiere dipendono dall'appartenenza. La stessa persona può essere `owner` su un cantiere e `viewer` su un altro. Senza appartenenza, il cantiere non esiste per quell'utente.
+I permessi sono sempre **per cantiere**, mai globali: la stessa persona può avere ruoli diversi su cantieri diversi. Senza un'appartenenza applicativa, il cantiere non esiste per quell'utente. Le appartenenze esistenti e le nuove assegnazioni datate di ruolo sono due livelli distinti: il pannello **Ruoli di cantiere** gestisce il secondo, mentre ogni modulo continua ad applicare le proprie regole di appartenenza e accesso.
 
-## I ruoli
+## I nove ruoli di cantiere
+
+Ogni assegnazione collega un utente, un cantiere e un ruolo. Le assegnazioni attive sono **cumulative**: i permessi dei rispettivi template si uniscono, senza scegliere un solo ruolo prevalente. I template indicano le azioni predefinite e il loro perimetro: tutto il cantiere (`site`), gli elementi assegnati (`assigned`), la propria organizzazione (`organization`) o il proprio lavoro (`own`).
+
+| Ruolo | Autorità e perimetro predefinito |
+| :-- | :-- |
+| `owner` — Owner | Autorità amministrativa sulle assegnazioni e sugli override, oltre a lettura, scrittura, verifica, eliminazione e gestione su tutto il cantiere. Include i nominativi e le ore individuali del cantiere. |
+| `site_manager` — Site Manager | Autorità **operativa** su tutto il cantiere, con lo stesso template operativo dell'owner e accesso ai nominativi. Non può assegnare, correggere o revocare ruoli né creare override. |
+| `supervisor` — Supervisor | Legge tutto il cantiere; scrive e verifica sugli elementi assegnati. I nominativi e le ore individuali sono limitati al perimetro assegnato. |
+| `hse` — HSE | Ruolo di responsabilità HSE con lettura, scrittura e verifica su tutto il cantiere, oltre all'accesso ai nominativi del cantiere. |
+| `quality` — Quality | Ruolo di responsabilità Quality con lettura, scrittura e verifica su tutto il cantiere, oltre all'accesso ai nominativi del cantiere. |
+| `pm` — Project Manager | Ampia autorità operativa sul cantiere. Per impostazione predefinita l'accesso ai dati del personale è **aggregato**: i nominativi e le ore individuali richiedono un'autorizzazione esplicita e limitata al cantiere. |
+| `contractor_admin` — Contractor administrator | Legge il cantiere; scrive e accede ai nominativi soltanto nel perimetro della propria organizzazione. |
+| `worker` — Worker | Legge gli elementi assegnati e scrive sul proprio lavoro. |
+| `viewer` — Viewer | Sola lettura su tutto il cantiere. |
+
+Questi template appartengono al nuovo resolver dei ruoli. Le chiavi `editor`, `verifier` e `demo_user` restano per compatibilità ma non sono tra i nove ruoli standard assegnabili dal pannello.
+
+### Autorità amministrativa e operativa
+
+L'**owner** è l'autorità amministrativa: solo un owner attivo con il permesso `manage` può cambiare le assegnazioni e registrare gli override tramite API e pannello. Il **Site Manager** è l'autorità operativa: il suo template gli consente di operare sul cantiere e di consultare le assegnazioni tramite API se ha `read`, ma non di amministrare ruoli o override. Anche gli altri permessi `manage` presenti nei template non sostituiscono questo controllo riservato all'owner.
+
+### Validità, correzione e revoca
+
+Un'assegnazione ha `valid_from` obbligatorio e `valid_to` facoltativo; senza fine resta valida finché non viene revocata o sostituita da una correzione. I limiti sono inclusi. Una sola data viene normalizzata a mezzanotte UTC: non rappresenta automaticamente la fine dell'intera giornata locale. Le assegnazioni future e quelle scadute non concedono permessi.
+
+La **correzione** conserva l'originale e crea una nuova assegnazione che lo sostituisce. La **revoca** richiede una motivazione nel pannello, conserva la riga nella cronologia ed è **immediata**: dalla richiesta successiva quel ruolo non contribuisce più ai permessi effettivi, anche se il suo intervallo di validità non è terminato.
+
+### Override individuali
+
+Un override riguarda una persona, un cantiere e un permesso, con la propria validità e motivazione. `allow` aggiunge il permesso; `deny` lo toglie. Se più regole sono attive, **il diniego vince** sia sui permessi ereditati dai ruoli sia su un `allow` concorrente. Gli override non si ereditano da altri cantieri e sono distinti dalle caselle **Accessi per modulo** delle appartenenze esistenti.
+
+Per un `pm`, l'override `allow` su `workforce_names` è l'autorizzazione esplicita che abilita i nominativi e le ore individuali nel perimetro del cantiere; senza quell'autorizzazione il template mantiene il livello aggregato. Un eventuale `deny` sullo stesso permesso prevale sempre.
+
+### I tre tipi di verifica
+
+Il tipo di verifica è una regola del processo, non una conseguenza automatica del nome del ruolo:
+
+- **Verifica di sé (`self`)**: la stessa persona controlla la propria dichiarazione, solo dove il processo lo consente. Non è una verifica indipendente.
+- **Verifica da persona diversa**: chi verifica è un account diverso da chi ha eseguito o presentato il lavoro. È la separazione minima delle persone, ma non dimostra ulteriori indipendenze organizzative. È la regola usata dalle verifiche delle attività esistenti.
+- **Verifica formalmente indipendente**: oltre a essere una persona diversa, chi verifica deve soddisfare i requisiti di indipendenza previsti dalla regola o dalla procedura applicabile. L'assegnazione di `hse`, `quality`, `site_manager` o un altro ruolo non dimostra da sola questa indipendenza formale; servono il requisito e l'evidenza propri del processo.
+
+## Capacità dei ruoli applicativi esistenti
+
+La tabella seguente descrive i flussi che continuano a usare l'appartenenza applicativa con `owner`, `editor`, `verifier` e `viewer`; non è la matrice dei nove template precedenti.
 
 | Capacità | owner | editor | verifier | viewer |
 | :-- | :-: | :-: | :-: | :-: |
@@ -63,7 +107,7 @@ Regole principali:
 - minimo **12 caratteri**;
 - l'email viene normalizzata in minuscolo;
 - `--site` e `--role` vanno indicati insieme; il codice cantiere deve esistere;
-- i ruoli ammessi sono `owner`, `editor`, `verifier`, `viewer`.
+- per l'appartenenza applicativa legacy i ruoli ammessi sono `owner`, `editor`, `verifier`, `viewer`; questo comando non crea un'assegnazione nel nuovo modello a nove ruoli.
 
 Le capacità marcate **solo API** si usano chiamando gli endpoint descritti in [API REST](../../riferimento/api/).
 
@@ -93,11 +137,11 @@ L'accettazione non è la consegna: `accepted` significa che il servizio email ha
 
 `PUBLIC_URL` deve essere una sola origine HTTPS — schema, host e porta facoltativa — senza percorso, parametri né frammento: un valore diverso impedisce l'avvio del server. Se la variabile manca, il server parte con un indirizzo storico e, in produzione, scrive l'errore nei log: i link degli inviti punterebbero all'indirizzo sbagliato. Se una persona apre un link di invito da un indirizzo diverso da quello configurato, la pagina di attivazione dice che il link è stato creato su un altro indirizzo e chiede un nuovo invito.
 
-## Gestire i membri
+## Gestire membri e assegnazioni
 
-L'elenco e la modifica dei **ruoli** si fanno via API (`GET`/`POST /api/sites/{id}/members`) e sono riservati agli **owner**. In questa versione l'interfaccia **non** ha una schermata dedicata ai ruoli. Un owner non può rimuovere o declassare se stesso.
+Le **appartenenze applicative legacy** si elencano e si modificano via API (`GET`/`POST /api/sites/{id}/members`) e sono riservate agli **owner**. Un owner non può rimuovere o declassare se stesso in questo flusso.
 
-Gli **accessi per modulo**, invece, si gestiscono dall'interfaccia: vedi la sezione seguente.
+Le **assegnazioni datate dei nove ruoli** si gestiscono invece nella vista **Cantieri**: sotto **Accessi per modulo**, un owner trova il pannello **Ruoli di cantiere** per il cantiere selezionato. Il pannello mostra le assegnazioni attive e offre **Assegna ruolo**, **Correggi**, **Revoca** e **Override modulo**. Ogni operazione richiede una motivazione e la connessione. Gli stessi contratti sono disponibili tramite gli endpoint `roles` e `overrides` descritti in [API REST](../../riferimento/api/#cantieri); la cronologia completa e i template si leggono con `GET /api/sites/{id}/roles`.
 
 ## Collegare le attività esistenti alle persone
 

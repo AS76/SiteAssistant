@@ -30,7 +30,7 @@ L'API è un servizio HTTP che il frontend chiama direttamente. Non esistono toke
 
 `POST /api/auth/request` e `POST /api/auth/forgot` rispondono sempre `202 accepted`, anche quando l'email non corrisponde a un account: la risposta non rivela mai se l'indirizzo esiste. Il link di revisione inviato all'owner scade dopo **72 ore** e vale una sola volta. Richieste di accesso, reset e cambio password sono limitati per indirizzo di rete e indirizzo email. Se il servizio email non è configurato, la risposta è `503` con codice `MAIL_NOT_CONFIGURED`.
 
-Un invito vale **72 ore** e si usa una volta sola. `locale` accetta `it` o `en` ignorando maiuscole e spazi ai bordi. Se omessa o vuota vale `en`. L'account nasce senza cantieri. Per assegnarne uno, invia insieme l'UUID `cantiere_id` e uno dei quattro ruoli di cantiere in `role`. L'invitante deve essere owner del cantiere. SiteAssistant verifica di nuovo l'autorità all'attivazione e crea l'account senza appartenenza se nel frattempo è venuta meno.
+Un invito vale **72 ore** e si usa una volta sola. `locale` accetta `it` o `en` ignorando maiuscole e spazi ai bordi. Se omessa o vuota vale `en`. L'account nasce senza cantieri. Per assegnarne uno, invia insieme l'UUID `cantiere_id` e uno dei quattro ruoli dell'appartenenza applicativa legacy in `role`. L'invitante deve essere owner del cantiere. SiteAssistant verifica di nuovo l'autorità all'attivazione e crea l'account senza appartenenza se nel frattempo è venuta meno.
 
 Le rotte amministrative restituiscono `403` a chi è autenticato senza il permesso. La creazione restituisce `409` se esiste già l'account o un invito ancora valido. Se il servizio email manca, `503 MAIL_NOT_CONFIGURED` e nessun nuovo invito. Un rifiuto o un errore prima dell'accettazione restituisce `503` con codice di errore e metadati dell'invito; un'accettazione non verificabile restituisce `502 MAIL_OUTCOME_UNKNOWN`. I metadati comprendono `id`, `email`, `created_at`, `expires_at`, `locale`, `delivery_status`, `delivery_attempts`, `delivered_at`, `last_delivery_error`, `acceptance_state`, `acceptance_phase`, `acceptance_message_id` e `acceptance_at`. `delivery_status` resta per compatibilità con chi lo legge già: `sent` significa che il servizio email ha accettato il messaggio, non che sia arrivato al destinatario. `acceptance_*` descrive l'accettazione e non la consegna finale; `delivered_at` non viene più scritto e resta vuoto finché non esisterà un flusso separato che raccolga i rimbalzi. Usa la CLI per riprovare un invito fallito o riemettere un invito.
 
@@ -65,11 +65,26 @@ Le opzioni di registrazione e di accesso restituiscono le opzioni per il browser
 | GET | `/api/sites/{id}` | membro | Dettaglio cantiere |
 | PATCH | `/api/sites/{id}` | owner | Aggiorna uno o più campi tra `jurisdiction`, `time_zone` e `day_cutoff_time` |
 | PATCH | `/api/sites/{id}/assistant` | owner | Aggiorna lo stato e il tempo massimo di risposta dell’assistente |
+| GET | `/api/sites/{id}/roles` | owner/site manager attivo con `read` | Assegnazioni attive, cronologia completa e template dei ruoli |
+| POST | `/api/sites/{id}/roles` | owner attivo con `manage` | `{ user_id, role_key, valid_from?, valid_to?, reason? }` → `201` con la nuova assegnazione |
+| POST | `/api/sites/{id}/roles/{assignmentId}/revoke` | owner attivo con `manage` | `{ reason? }` → `200`; revoca immediata, conserva la riga |
+| POST | `/api/sites/{id}/roles/{assignmentId}/correct` | owner attivo con `manage` | `{ role?, valid_from?, valid_to?, reason? }` → `201`; crea una correzione che sostituisce l'originale |
+| POST | `/api/sites/{id}/overrides` | owner attivo con `manage` | `{ user_id, module, action, allowed, valid_from?, valid_to?, reason? }` → `201` con l'override |
 | GET | `/api/sites/{id}/members` | owner | Elenco membri e ruoli, con le email |
 | POST | `/api/sites/{id}/members` | owner | `{ user_id, role }`; `role: null` rimuove |
 | GET | `/api/sites/{id}/assignable` | owner/editor/verifier | Membri attivi con `user_id`, `name` e `role`, senza email |
 | GET | `/api/member-access?site_id=` | membro | Matrice effettiva degli accessi per modulo, per membro |
 | PUT | `/api/member-access` | owner | `{ site_id, member_id, module, allowed }`; aggiorna un accesso |
+
+`GET /api/sites/{id}/roles` restituisce `assignments` con le assegnazioni effettive al momento della lettura, `history` con tutte le righe — comprese quelle future, scadute, revocate o sostituite — e `role_templates`. Nelle assegnazioni il ruolo è esposto come `role_key`; ogni template contiene `role_key`, `module`, `action`, `perimeter` e il booleano `allowed`.
+
+I nove valori standard di `role_key` sono `owner`, `site_manager`, `supervisor`, `hse`, `quality`, `pm`, `contractor_admin`, `worker` e `viewer`; `demo_user` è ammesso solo per gli account e i cantieri sandbox compatibili. In creazione `valid_from` omesso vale l'istante corrente e `valid_to` omesso o vuoto significa senza scadenza. Le date complete possono essere ISO con fuso; una sola data diventa mezzanotte UTC. Entrambi i limiti sono inclusi e `valid_to` non può precedere `valid_from`. Il pannello richiede sempre la motivazione, mentre nelle richieste API `reason` è facoltativa.
+
+La correzione usa il campo **`role`**, non `role_key`. I campi omessi ereditano i valori originali; `valid_to: ""` elimina la scadenza. L'originale resta immutato e la nuova riga ha `supersedes_id` valorizzato con il suo identificativo. La revoca conserva autore, data e motivo ed è efficace dalla richiesta successiva; una seconda revoca risponde `409 ROLE_ASSIGNMENT_REVOKED`. Un'assegnazione assente o di un altro cantiere risponde `404 ROLE_ASSIGNMENT_NOT_FOUND`.
+
+Per gli override `allowed` deve essere booleano. Con `module: "*"` il permesso risolto è il valore di `action`; con un modulo specifico è il nome del modulo. Il resolver unisce i permessi dei ruoli attivi e poi applica gli override: un `deny` attivo prevale sempre su un `allow` e sui permessi dei template. Nel template `pm`, `workforce_names` ha `allowed: false`: il PM resta quindi sul livello aggregato predefinito e richiede un `allow` esplicito, limitato a utente e cantiere, per i nominativi e le ore individuali.
+
+Le rotte `roles` e `overrides` usano il nuovo resolver; le rotte `members`, `assignable` e `member-access` continuano a usare le appartenenze applicative legacy. Le due scritture non si sincronizzano automaticamente.
 
 Ogni cantiere dichiara una **giurisdizione**, `IT` o `UK`: è il diritto che si applica al cantiere e non dipende dalla lingua dell'interfaccia. Se `POST /api/sites` non la indica vale `IT`, che è anche il valore delle righe create prima dell'introduzione del campo. `GET /api/sites` e `GET /api/sites/{id}` restituiscono `jurisdiction`, `time_zone` e `day_cutoff_time`. In creazione questi campi sono facoltativi. Il fuso predefinito è `Europe/Rome` per `IT` e `Europe/London` per `UK`. L'ora di taglio predefinita è `06:00`.
 

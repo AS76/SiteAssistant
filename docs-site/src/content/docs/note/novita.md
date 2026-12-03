@@ -5,6 +5,10 @@ description: Le modifiche a SiteAssistant che cambiano il prodotto o il modo di 
 
 Questa pagina raccoglie le modifiche visibili a chi usa l'applicazione. Non è un changelog tecnico: per quello vale la cronologia dei commit nel repository.
 
+## 3 dicembre 2026
+
+- **Ruoli datati e override per cantiere.** Nella vista **Cantieri**, il pannello **Ruoli di cantiere** consente all'owner di assegnare i nove ruoli con validità, correggerli conservando la cronologia e revocarli subito con motivazione. Gli override individuali seguono la regola «il diniego vince»; per il Project Manager i nominativi richiedono un'autorizzazione esplicita, mentre resta predefinito il livello aggregato. Vedi [Utenti e ruoli](../../amministrazione/utenti-e-ruoli/).
+
 ## 2 dicembre 2026
 
 - **Un invito aperto sull'indirizzo sbagliato lo dice.** Se l'indirizzo pubblico configurato sul server non è quello da cui hai aperto il link, la pagina di attivazione distingue il caso da un invito scaduto o revocato e chiede un nuovo invito. Vedi [Accesso e account](../../guida/accesso/#se-ti-hanno-invitato).

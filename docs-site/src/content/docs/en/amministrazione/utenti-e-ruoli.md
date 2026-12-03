@@ -3,9 +3,53 @@ title: Users and roles
 description: The per-site roles, how accounts are created and how memberships are managed.
 ---
 
-Permissions in SiteAssistant are **per site**, not global: the same person can be `owner` on one site and `viewer` on another. Without membership, the site does not exist for that user.
+Permissions are always **per site**, never global: the same person can hold different roles on different sites. Without application membership, the site does not exist for that user. Existing memberships and the new dated role assignments are two distinct layers: the **Site roles** panel manages the latter, while each module continues to apply its own membership and access rules.
 
-## The roles
+## The nine site roles
+
+Each assignment links one user, one site and one role. Active assignments are **cumulative**: permissions from their respective templates are unioned, without selecting one prevailing role. The templates state the default actions and their perimeter: the whole site (`site`), assigned items (`assigned`), the user's organisation (`organization`) or the user's own work (`own`).
+
+| Role | Default authority and perimeter |
+| :-- | :-- |
+| `owner` — Owner | Administrative authority over assignments and overrides, as well as site-wide read, write, verify, delete and manage actions. Includes worker names and individual hours for the site. |
+| `site_manager` — Site Manager | **Operational** authority across the site, with the same operational template as the owner and access to worker names. Cannot assign, correct or revoke roles or create overrides. |
+| `supervisor` — Supervisor | Reads across the site; writes and verifies on assigned items. Worker names and individual hours are limited to the assigned perimeter. |
+| `hse` — HSE | HSE responsibility role with site-wide read, write and verify actions, as well as access to worker names for the site. |
+| `quality` — Quality | Quality responsibility role with site-wide read, write and verify actions, as well as access to worker names for the site. |
+| `pm` — Project Manager | Broad operational authority over the site. By default, personnel data access is **aggregate**: worker names and individual hours require explicit authorisation scoped to the site. |
+| `contractor_admin` — Contractor administrator | Reads the site; writes and accesses worker names only within their organisation's perimeter. |
+| `worker` — Worker | Reads assigned items and writes on their own work. |
+| `viewer` — Viewer | Read-only access across the site. |
+
+These templates belong to the new role resolver. The `editor`, `verifier` and `demo_user` keys remain for compatibility but are not among the nine standard roles assignable from the panel.
+
+### Administrative and operational authority
+
+The **owner** is the administrative authority: only an active owner with the `manage` permission can change assignments and record overrides through the API and panel. The **Site Manager** is the operational authority: their template allows them to operate across the site and read assignments through the API when they have `read`, but not to administer roles or overrides. Other `manage` permissions in the templates do not bypass this owner-only check.
+
+### Validity, correction and revocation
+
+An assignment has a required `valid_from` and an optional `valid_to`; without an end it remains valid until revoked or superseded by a correction. Both boundaries are inclusive. A date-only value is normalised to midnight UTC: it does not automatically mean the end of the entire local day. Future and expired assignments grant no permissions.
+
+A **correction** preserves the original and creates a new assignment that supersedes it. **Revocation** requires a reason in the panel, preserves the row in history and is **immediate**: from the next request that role no longer contributes to effective permissions, even if its validity interval has not ended.
+
+### Per-user overrides
+
+An override concerns one person, one site and one permission, with its own validity and reason. `allow` adds the permission; `deny` removes it. When several rules are active, **deny wins** over both role-derived permissions and a competing `allow`. Overrides are not inherited from other sites and are distinct from the **Module access** checkboxes of existing memberships.
+
+For a `pm`, an `allow` override on `workforce_names` is the explicit authorisation that enables worker names and individual hours within the site's perimeter; without that authorisation the template retains aggregate-level access. A `deny` on the same permission always takes precedence.
+
+### The three verification kinds
+
+The verification kind is a rule of the process, not an automatic consequence of a role name:
+
+- **Self-verification (`self`)**: the same person checks their own declaration, only where the process allows it. This is not independent verification.
+- **Verification by a different person**: the reviewer is a different account from the person who performed or submitted the work. This is the minimum separation of people, but does not prove any further organisational independence. It is the rule used by the existing task reviews.
+- **Formally independent verification**: besides being a different person, the reviewer must meet the independence requirements of the applicable rule or procedure. Assigning `hse`, `quality`, `site_manager` or another role does not by itself prove this formal independence; the process-specific requirement and evidence are needed.
+
+## Capabilities of the existing application roles
+
+The following table describes the flows that continue to use application membership with `owner`, `editor`, `verifier` and `viewer`; it is not the matrix of the nine templates above.
 
 | Capability | owner | editor | verifier | viewer |
 | :-- | :-: | :-: | :-: | :-: |
@@ -63,7 +107,7 @@ Main rules:
 - at least **12 characters**;
 - the email is normalised to lowercase;
 - `--site` and `--role` must be given together; the site code must exist;
-- the allowed roles are `owner`, `editor`, `verifier`, `viewer`.
+- the allowed roles for legacy application membership are `owner`, `editor`, `verifier`, `viewer`; this command does not create an assignment in the new nine-role model.
 
 Capabilities marked **API only** are used by calling the endpoints described in [REST API](../../riferimento/api/).
 
@@ -93,11 +137,11 @@ Acceptance is not delivery: `accepted` means the mail service took responsibilit
 
 `PUBLIC_URL` must be a single HTTPS origin — scheme, host and optional port — with no path, query or fragment: any other value prevents the server from starting. When the variable is missing, the server starts on a legacy address and, in production, logs the error: invitation links would point to the wrong place. If someone opens an invitation link from an address other than the configured one, the activation page says that the link was built on a different address and asks for a new invitation.
 
-## Managing members
+## Managing members and assignments
 
-Listing and editing **roles** is done via API (`GET`/`POST /api/sites/{id}/members`) and is reserved to **owners**. In this version the interface has **no** dedicated roles screen. An owner cannot remove or demote themselves.
+**Legacy application memberships** are listed and edited through the API (`GET`/`POST /api/sites/{id}/members`) and are reserved to **owners**. An owner cannot remove or demote themselves in this flow.
 
-**Module access**, on the other hand, is managed from the interface: see the next section.
+**Dated assignments of the nine roles** are managed in the **Sites** view instead: below **Module access**, an owner finds the **Site roles** panel for the selected site. The panel shows active assignments and offers **Assign role**, **Correct**, **Revoke** and **Module override**. Every operation requires a reason and a connection. The same contracts are available through the `roles` and `overrides` endpoints described in the [REST API](../../riferimento/api/#sites); full history and templates are returned by `GET /api/sites/{id}/roles`.
 
 ## Linking existing tasks to people
 

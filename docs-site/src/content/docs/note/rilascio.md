@@ -9,7 +9,8 @@ Questa pagina descrive la versione attualmente pubblicata. È deliberatamente es
 
 - Accesso con email e password, sessioni che durano 7 giorni.
 - Richiesta autonoma di accesso e reset password, con approvazione da parte di un owner.
-- Ruoli per cantiere: `owner`, `editor`, `verifier`, `viewer`.
+- Appartenenze applicative per cantiere con ruoli `owner`, `editor`, `verifier`, `viewer`.
+- **Ruoli di cantiere datati e override individuali.** Il pannello nella vista **Cantieri** gestisce i nove ruoli `owner`, `site_manager`, `supervisor`, `hse`, `quality`, `pm`, `contractor_admin`, `worker` e `viewer`, con assegnazioni cumulative, correzioni tracciate, revoca immediata motivata e override per cui il diniego prevale; per il PM i nominativi richiedono un'autorizzazione esplicita, distinta dall'accesso aggregato predefinito. Vedi [Utenti e ruoli](../../amministrazione/utenti-e-ruoli/).
 - Creazione di cantieri riservata agli owner; codice univoco.
 - Attività con esecutore e verificatore separati, priorità, scadenza, area, impresa e tipo ordinaria o correttiva; la vista **Attività leggere** chiude e riapre le ordinarie con un solo comando.
 - Transizioni di stato con note, motivazioni e cronologia. Dal dettaglio dell’attività puoi verificare, respingere o riprendere il lavoro quando il comando è disponibile.
@@ -38,7 +39,7 @@ Questa pagina descrive la versione attualmente pubblicata. È deliberatamente es
 
 ## Disponibile solo via API (non nell'interfaccia)
 
-- Gestione dei membri del cantiere.
+- Gestione delle appartenenze applicative legacy dei membri; le assegnazioni datate dei nove ruoli e gli override sono invece disponibili anche nel pannello **Ruoli di cantiere**.
 - Import degli snapshot tramite endpoint dedicati (oltre all'import di pianificazione dall'interfaccia): WBS, presenze, avanzamento e deviazioni.
 - Creazione ed eliminazione dei tipi di avanzamento e dei loro pesi.
 - **Impatti economici**: consultazione e chiusura con esito sono disponibili anche dall'interfaccia; creazione e aggiornamento degli importi restano via API.
