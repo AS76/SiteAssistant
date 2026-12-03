@@ -63,6 +63,7 @@ import './assistant-suggestions.test.mjs';
 import './assistant-usage.test.mjs';
 import './assistant-grounded.test.mjs';
 import './assistant-privacy.test.mjs';
+import './assistant-notice-ui.test.mjs';
 import './language.test.mjs';
 import './planning-import.test.mjs';
 import './planning-import-retention.test.mjs';

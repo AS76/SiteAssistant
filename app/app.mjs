@@ -3879,6 +3879,22 @@ const AI_SUGGESTIONS = {
   diary: ['aiSuggestDiary', 'aiSuggestDiaryBlockers', 'aiSuggestDiaryWeek'],
 };
 const AI_MODULES = { deviations: 'deviations', site_progress_items: 'progress', cost_impacts: 'impacts' };
+// P1.6: short in-context notice next to the input — what leaves the browser, to whom, and what
+// must not be typed. It mirrors the server-side field filtering and promises no anonymisation.
+const AI_NOTICE_KEYS = ['aiNoticeSent', 'aiNoticeRecipient', 'aiNoticeAvoid'];
+function renderAssistantNotice() {
+  const form = $('#ai-form');
+  if (!form) return;
+  let notice = $('#ai-notice');
+  if (!notice) {
+    notice = document.createElement('section');
+    notice.id = 'ai-notice';
+    notice.className = 'ai-notice';
+    form.before(notice);
+  }
+  notice.setAttribute('aria-label', t('aiNoticeLabel'));
+  notice.innerHTML = AI_NOTICE_KEYS.map(key => `<p>${esc(t(key))}</p>`).join('');
+}
 const assistantErrorKeys = {
   ASSISTANT_DISABLED: 'aiErrorDisabled', ASSISTANT_TIMEOUT: 'aiErrorTimeout',
   ASSISTANT_AUTH: 'aiErrorAuth', ASSISTANT_RATE_LIMITED: 'aiErrorRate',
@@ -3890,6 +3906,7 @@ function renderAssistant() {
   const panel = $('#ai-panel');
   panel.setAttribute('aria-label', t('aiTitle'));
   $('#ai-title').textContent = t('aiTitle');
+  renderAssistantNotice();
   $('[data-command="ai-close"]').setAttribute('aria-label', t('close'));
   $('#ai-form [name=message]').placeholder = t('aiPlaceholder');
   const send = $('#ai-form button');
