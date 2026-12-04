@@ -336,10 +336,13 @@ export async function revokeRole(db, siteId, assignmentId, input = {}, user) {
     if (before.role === 'owner' && !superseded && effectiveAssignment(before, at)) {
       await requireAnotherEffectiveOwner(tx, siteId, id, at);
     }
-    await tx.run(`UPDATE site_role_assignments SET revoked_at = ?, revoked_by = ?, reason = ?,
+    await tx.run(`UPDATE site_role_assignments SET revoked_at = ?, revoked_by = ?,
       updated_at = ?, updated_by = ? WHERE id = ?`,
-      at, user.id, text(input.reason, 'reason') || before.reason, at, user.id, id);
-    return await tx.get('SELECT * FROM site_role_assignments WHERE id = ?', id);
+      at, user.id, at, user.id, id);
+    const after = await tx.get('SELECT * FROM site_role_assignments WHERE id = ?', id);
+    await appendAuditEvent(tx, { entityType: 'site_role_assignment', action: 'revoke', before, after,
+      actor: user.id, at, note: text(input.reason, 'reason') });
+    return after;
   });
 }
 

@@ -130,9 +130,64 @@ test('site role assignments and permission overrides', async t => {
     assert.ok(!(await effectivePermissions(db, siteA, editor.id)).includes('manage'));
   });
 
-  await t.test('role mutations never write operational audit or shadow rows', async () => {
-    assert.deepEqual(await db.all('SELECT * FROM audit_events'), []);
+  await t.test('role mutations write only revocation audit and never shadow rows', async () => {
+    const events = await db.all('SELECT * FROM audit_events');
+    assert.equal(events.length, 3);
+    assert.ok(events.every(event => event.entity_type === 'site_role_assignment' && event.action === 'revoke'));
     assert.deepEqual(await db.all('SELECT * FROM authorization_shadow_events'), []);
+  });
+});
+
+test('revocation keeps the grant motivation and records the revocation note in audit', async t => {
+  const database = await openTestDb();
+  t.after(database.close);
+  const { db } = database;
+  const siteId = randomUUID();
+  const owner = { id: randomUUID() }, subject = { id: randomUUID() };
+  const at = '2026-01-01T00:00:00.000Z';
+  await db.run('INSERT INTO sites (id, code, name, created_at) VALUES (?, ?, ?, ?)', siteId, 'REVOKE-AUDIT', 'Revoke audit', at);
+  for (const [index, user] of [owner, subject].entries()) {
+    await db.run(`INSERT INTO users (id, email, name, password_hash, password_algo, created_at)
+      VALUES (?, ?, ?, 'synthetic', 'scrypt', ?)`, user.id, `revoke-audit-${index}@example.invalid`, `Revoke user ${index}`, at);
+  }
+  await db.run("INSERT INTO site_members (site_id, user_id, role) VALUES (?, ?, 'owner')", siteId, owner.id);
+  await db.run(`INSERT INTO site_role_assignments
+    (id, site_id, user_id, role, valid_from, created_at, updated_at)
+    VALUES (?, ?, ?, 'owner', ?, ?, ?)`, randomUUID(), siteId, owner.id, at, at, at);
+
+  const revokeEvents = id => db.all(`SELECT * FROM audit_events
+    WHERE entity_type = 'site_role_assignment' AND action = 'revoke' AND entity_id = ?`, id);
+
+  await t.test('a stated revocation reason is audited instead of overwriting the grant reason', async () => {
+    const assignment = await assignRole(db, siteId,
+      { user_id: subject.id, role: 'viewer', valid_from: '2020-01-01', reason: 'Original grant motivation' }, owner);
+    const revoked = await revokeRole(db, siteId, assignment.id, { reason: 'Access X' }, owner);
+    assert.equal(revoked.reason, 'Original grant motivation');
+    assert.equal((await db.get('SELECT reason FROM site_role_assignments WHERE id = ?', assignment.id)).reason,
+      'Original grant motivation');
+    assert.ok(revoked.revoked_at);
+    const events = await revokeEvents(assignment.id);
+    assert.equal(events.length, 1);
+    assert.equal(events[0].site_id, siteId);
+    assert.equal(events[0].actor, owner.id);
+    const changes = JSON.parse(events[0].changes);
+    assert.equal(changes.note, 'Access X');
+    assert.equal(changes.reason, undefined);
+    assert.deepEqual(changes.revoked_by, { from: null, to: owner.id });
+    assert.deepEqual(changes.revoked_at, { from: null, to: revoked.revoked_at });
+  });
+
+  await t.test('a revocation without a reason keeps the grant reason intact', async () => {
+    const assignment = await assignRole(db, siteId,
+      { user_id: subject.id, role: 'viewer', valid_from: '2021-01-01', reason: 'Second grant motivation' }, owner);
+    const revoked = await revokeRole(db, siteId, assignment.id, {}, owner);
+    assert.equal(revoked.reason, 'Second grant motivation');
+    assert.equal((await db.get('SELECT reason FROM site_role_assignments WHERE id = ?', assignment.id)).reason,
+      'Second grant motivation');
+    const events = await revokeEvents(assignment.id);
+    assert.equal(events.length, 1);
+    const changes = JSON.parse(events[0].changes);
+    assert.equal(changes.note, '');
   });
 });
 

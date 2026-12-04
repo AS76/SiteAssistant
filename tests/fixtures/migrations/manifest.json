@@ -496,5 +496,11 @@
     "file": "089_authorization_shadow_events.sql",
     "sqlite": "abd4f104496020df148090099255663cdc572b8b208d9e3e440e6f2a6864e9f2",
     "pg": "3b6e48147ef849ffb2752bbb13d05eb09ee98a0e689dfb06be6b960af6f66f59"
+  },
+  {
+    "version": "090",
+    "file": "090_site_role_audit.sql",
+    "sqlite": "59c3f460ea8370d7abbdc19c555c699e6dff1851f2234002c6412c2b2df041a2",
+    "pg": "7d19e2ebb3e8eb2653dd2972e7b04a94ac39e3672dcfc3512d7da5f13e8691be"
   }
 ]

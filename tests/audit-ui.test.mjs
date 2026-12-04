@@ -79,8 +79,8 @@ test('audit client encodes read filters, keeps wire snapshots intact and uses th
 });
 
 test('audit vocabulary and field labels render in both languages', () => {
-  const keys = ['auditTitle', 'auditCreated', 'auditUpdated', 'auditDeleted', 'auditUnknownUser', 'auditRecentOnly',
-    'auditMore', 'auditLoading', 'auditError', 'auditEmpty'];
+  const keys = ['auditTitle', 'auditCreated', 'auditUpdated', 'auditDeleted', 'auditRead', 'auditRevoked',
+    'auditUnknownUser', 'auditRecentOnly', 'auditMore', 'auditLoading', 'auditError', 'auditEmpty'];
   for (const language of ['it', 'en']) {
     for (const key of keys) assert.equal(typeof messages[language][key], 'string', `${language}.${key}`);
     const ui = auditUi(); ui.context.language = language;
@@ -88,6 +88,17 @@ test('audit vocabulary and field labels render in both languages', () => {
     assert.ok(html.includes(messages[language].auditUpdated));
     assert.ok(html.includes(messages[language].auditUnknownUser));
     assert.ok(html.includes(messages[language].hseSeverity));
+  }
+});
+
+test('audit revoke actions display the translated label', () => {
+  for (const language of ['it', 'en']) {
+    const ui = auditUi(); ui.context.language = language;
+    const html = ui.renderEvents([event('revoke', {
+      revoked_at: { from: null, to: '2026-11-10T10:15:00.000Z' }, note: 'Synthetic revocation',
+    }, { entity_type: 'site_role_assignment' })]);
+    assert.ok(html.includes(`<strong>${messages[language].auditRevoked}</strong>`));
+    assert.match(html, /class="audit-record">12345678<\/p>/);
   }
 });
 

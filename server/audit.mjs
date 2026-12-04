@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { moduleAllowed, requireModule } from './module-access.mjs';
 import { REVIEW_ROLES, RepositoryError, requireRole } from './repository.mjs';
 
-const entityTypes = ['hse_event', 'certification', 'tool', 'site', 'hse_asset', 'hse_inspection', 'hse_inspection_template', 'inspection_finding', 'purchase_order', 'purchase_order_item', 'package', 'package_item', 'shipment', 'shipment_receipt', 'deviation', 'task', 'place', 'asset', 'wbs_place_link', 'handover_dossier', 'handover_revision', 'handover_attestation', 'handover_release', 'handover_release_state', 'handover_execution_link', 'workforce_person_link'];
+const entityTypes = ['hse_event', 'certification', 'tool', 'site', 'hse_asset', 'hse_inspection', 'hse_inspection_template', 'inspection_finding', 'purchase_order', 'purchase_order_item', 'package', 'package_item', 'shipment', 'shipment_receipt', 'deviation', 'task', 'place', 'asset', 'wbs_place_link', 'handover_dossier', 'handover_revision', 'handover_attestation', 'handover_release', 'handover_release_state', 'handover_execution_link', 'workforce_person_link', 'site_role_assignment'];
 const hseEntityTypes = ['hse_inspection_template', 'inspection_finding'];
 const workforceEntityType = 'workforce_person_link';
 const workforceManagers = ['owner', 'editor'];
@@ -11,7 +11,7 @@ const workforceManagers = ['owner', 'editor'];
 // listing applies the same permission as the link listing itself. Keep the map
 // aligned with TARGET_KIND_MODULES in handover-execution.mjs.
 const executionTargetModules = { wbs: 'wbs', task: 'tasks', deviation: 'deviations' };
-const actions = ['create', 'update', 'delete', 'move', 'archive'];
+const actions = ['create', 'update', 'delete', 'move', 'archive', 'revoke'];
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const seededTemplateId = /^tpl_[a-z][a-z0-9_]{1,63}_v1$/;
 const metadata = new Set(['id', 'site_id', 'created_at', 'updated_at', 'deleted_at']);
@@ -35,7 +35,7 @@ export async function appendAuditEvent(tx, { entityType, action, before, after, 
   const snapshot = row => JSON.parse(JSON.stringify({ ...row, deleted_at: row.deleted_at ?? null }));
   const row = snapshot(action === 'delete' ? before : after);
   let changes;
-  if (['update', 'move', 'archive'].includes(action)) {
+  if (['update', 'move', 'archive', 'revoke'].includes(action)) {
     const previous = snapshot(before);
     changes = Object.fromEntries(Object.entries(row)
       .filter(([key, value]) => !metadata.has(key) && value !== previous[key])
