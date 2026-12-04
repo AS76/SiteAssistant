@@ -2,3 +2,52 @@
 title: Presenze in cantiere
 description: La vista Presenze in cantiere — nominativi, impresa, turno e orari previsti per il giorno operativo corrente. Visibile solo se il modulo è concesso.
 ---
+
+## Scopo del modulo
+
+La vista mostra le persone previste in cantiere per il giorno operativo corrente del cantiere selezionato, con impresa, turno e orari di inizio e fine previsti. Serve a chi coordina la giornata per sapere chi era atteso, senza aprire l'import o le ore.
+
+## Destinatari
+
+Tutti i membri del cantiere che hanno l'accesso al modulo **Presenze in cantiere**. È una vista di consultazione: chi la legge non la modifica.
+
+## Permessi richiesti
+
+L'accesso per modulo **Presenze in cantiere** (`workforce_presence`). È indipendente da **Prenotazioni ore** e da **Nominativi e ore individuali**, e si concede membro per membro dalla tabella [Accessi per modulo](../../concetti/utenti-ruoli/#accessi-per-modulo). Un membro senza il modulo non vede la voce nella navigazione e un collegamento diretto mostra **Modulo non disponibile**.
+
+## Prerequisiti
+
+- Presenze importate nell'ultimo [export di pianificazione](../../amministrazione/import-pianificazione/): la vista non ha inserimento, le righe arrivano solo dall'import.
+- Fuso orario e ora di taglio del cantiere impostati: sono loro a determinare quale giorno è il giorno operativo corrente. Vedi [Configurare un cantiere](../../amministrazione/configurare-cantiere/#il-giorno-operativo).
+- La connessione: la vista non è consultabile offline.
+
+## Flusso operativo
+
+A cosa serve: controllare in un colpo d'occhio chi era previsto per oggi.
+
+1. Apri **Presenze in cantiere** dal gruppo **Cantiere**, oppure da **Altro** su telefono.
+2. Leggi la data nell'intestazione: è il giorno operativo corrente del cantiere, calcolato con il suo fuso e la sua ora di taglio.
+3. Leggi la tabella: **Dipendente**, **Impresa**, **Turno**, **Inizio** e **Fine** previsti. Le righe sono ordinate per cognome e nome, poi per ora di inizio.
+4. Se il cantiere non ha presenze importate per il giorno, la tabella mostra **Nessun risultato**: non è un problema di filtri, la vista non ne ha.
+
+La tabella è in sola lettura e contiene solo i dati di turno e di orario previsto, oltre ai nominativi e alle imprese.
+
+## Schermate desktop e mobile
+
+La vista è un'unica schermata: l'intestazione con la data del giorno operativo e la tabella delle presenze previste. Su telefono la voce apre la stessa tabella, raggiungibile da **Altro**. Lo screenshot della vista non è ancora disponibile nel manuale: la pagina lo aggiunge quando la demo lo fornisce, senza segnaposto.
+
+## Limitazioni e comportamenti noti
+
+- **Solo il giorno corrente.** La vista non ha filtri di data: mostra il giorno operativo corrente e basta. Le giornate passate si consultano da [Prenotazioni ore](../prenotazioni-ore/).
+- **Solo orari previsti.** La tabella mostra inizio e fine previsti, non le ore lavorate: le ore si leggono in Prenotazioni ore.
+- **Dati in sola lettura.** Presenze e dipendenti arrivano dall'import di pianificazione e non si modificano né si eliminano dall'interfaccia.
+- **Turno non indicato.** Se il turno non è indicato nella presenza importata, la cella mostra **Non disponibile**.
+- **Impresa mancante.** L'impresa proviene dalla scheda della persona associata alla presenza; se manca, la cella mostra **Non disponibile**.
+- **La data resta quella dell'import.** Ogni presenza conserva la data operativa registrata all'import: cambiare in seguito fuso o ora di taglio del cantiere non sposta le righe, ma cambia quale giorno la vista considera corrente.
+
+## Collegamenti correlati
+
+- [Prenotazioni ore](../prenotazioni-ore/): le ore lavorate e prenotate sulle stesse presenze.
+- [Importare un export di pianificazione](../../amministrazione/import-pianificazione/): da dove arrivano le presenze.
+- [Configurare un cantiere](../../amministrazione/configurare-cantiere/): fuso e ora di taglio del giorno operativo.
+- [Utenti, ruoli e accessi per modulo](../../concetti/utenti-ruoli/): chi concede l'accesso al modulo.

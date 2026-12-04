@@ -2,3 +2,52 @@
 title: Site attendance
 description: The Site attendance view — names, company, shift and scheduled times for the current operational day. Visible only when the module is granted.
 ---
+
+## Purpose of the module
+
+The view shows the workers scheduled on the selected site for the current operational day, with company, shift and scheduled start and finish times. It is there for whoever coordinates the day to know who was expected, without opening the import or the hours.
+
+## Audience
+
+Every site member granted the **Site attendance** module. It is a read-only view: whoever reads it does not edit it.
+
+## Required permissions
+
+The **Site attendance** (`workforce_presence`) module access. It is independent of **Time bookings** and **Worker names and individual hours**, and it is granted member by member from the [Module access](../../concetti/utenti-ruoli/#module-access) table. A member without the module does not see the entry in the navigation, and a direct link shows **Module unavailable**.
+
+## Prerequisites
+
+- Attendance imported in the latest [planning export](../../amministrazione/import-pianificazione/): the view has no entry form, its rows come from the import only.
+- Site time zone and cutoff set: they determine which day is the current operational day. See [Configure a site](../../amministrazione/configurare-cantiere/#the-operational-day).
+- A connection: the view cannot be read offline.
+
+## Operational flow
+
+What it is for: checking at a glance who was expected today.
+
+1. Open **Site attendance** from the **Site** group, or from **More** on a phone.
+2. Read the date in the heading: it is the site's current operational day, computed with its time zone and cutoff.
+3. Read the table: **Employee**, **Company**, **Shift**, scheduled **Start** and **Finish**. Rows are ordered by last and first name, then by start time.
+4. If the site has no imported attendance for the day, the table shows **No results**: it is not a filter problem, the view has none.
+
+The table is read-only and shows scheduled times without worked hours, alongside the names and companies.
+
+## Desktop and mobile screens
+
+The view is a single screen: the heading with the operational day date and the table of scheduled attendance. On a phone the entry opens the same table, reached from **More**. The screenshot of this view is not yet available in the manual: the page adds it when the demo provides one, without placeholders.
+
+## Limitations and known behaviour
+
+- **Current day only.** The view has no date filter: it shows the current operational day and nothing else. Past days are read in [Time bookings](../prenotazioni-ore/).
+- **Scheduled times only.** The table shows the scheduled start and finish, not the hours worked: hours are read in Time bookings.
+- **Read-only data.** Attendance and employees come from the planning import and are not edited or deleted from the interface.
+- **Unlabelled shift.** When the imported attendance has no shift, the cell shows **Not available**.
+- **Missing company.** The company comes from the record of the person linked to the attendance; when it is missing, the cell shows **Not available**.
+- **The date stays the imported one.** Each attendance keeps the operational date recorded at import: changing the site's time zone or cutoff later does not move the rows, but it changes which day the view treats as current.
+
+## Related links
+
+- [Time bookings](../prenotazioni-ore/): the hours worked and booked on the same attendance.
+- [Import a planning export](../../amministrazione/import-pianificazione/): where attendance comes from.
+- [Configure a site](../../amministrazione/configurare-cantiere/): the site's time zone and operational day cutoff.
+- [Users, roles and module access](../../concetti/utenti-ruoli/): who grants the module access.

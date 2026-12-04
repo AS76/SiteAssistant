@@ -44,9 +44,11 @@ export default defineConfig({
         baseUrl: 'https://github.com/AS76/SiteAssistant/edit/main/docs-site/',
       },
       customCss: ['./src/styles/brand.css'],
-      // The nine new pages of the v2 information architecture exist as
-      // skeletons but are intentionally not listed here yet: they enter the
-      // navigation when their content is written (next slices).
+      // The remaining skeleton pages of the v2 information architecture
+      // (moduli/luoghi, moduli/asset, moduli/aree, moduli/anagrafica,
+      // concetti/cantiere, concetti/offline, guida/percorso-pianificazione)
+      // are intentionally not listed here yet: they enter the navigation
+      // when their content is written (next slices).
       sidebar: [
         { label: 'Benvenuto', translations: { en: 'Welcome' }, link: '/' },
         { label: 'Supporto', translations: { en: 'Support' }, slug: 'supporto' },
@@ -73,6 +75,7 @@ export default defineConfig({
           label: 'Operazioni',
           translations: { en: 'Operations' },
           items: [
+            { label: 'Panoramica', translations: { en: 'Overview' }, slug: 'moduli/panoramica' },
             { label: 'Attività e verifiche', translations: { en: 'Tasks and verification' }, slug: 'moduli/attivita' },
             { label: 'Deviazioni', translations: { en: 'Deviations' }, slug: 'moduli/deviazioni' },
             { label: 'Diario di cantiere', translations: { en: 'Site diary' }, slug: 'moduli/diario' },
@@ -84,6 +87,7 @@ export default defineConfig({
           items: [
             { label: 'Avanzamento di cantiere', translations: { en: 'Site progress' }, slug: 'moduli/avanzamento' },
             { label: 'Prenotazioni ore', translations: { en: 'Time bookings' }, slug: 'moduli/prenotazioni-ore' },
+            { label: 'Presenze in cantiere', translations: { en: 'Site attendance' }, slug: 'moduli/presenze' },
             { label: 'Struttura progetto (WBS)', translations: { en: 'Project structure (WBS)' }, slug: 'moduli/wbs' },
             { label: 'Fascicolo di consegna', translations: { en: 'Handover dossier' }, slug: 'moduli/fascicolo-consegna' },
             { label: 'Impatti economici', translations: { en: 'Cost impacts' }, slug: 'moduli/impatti-economici' },

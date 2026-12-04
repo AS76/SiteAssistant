@@ -1,4 +1,82 @@
 ---
 title: Panoramica
-description: La vista Panoramica del cantiere selezionato — indicatori, contatori, grafici e pannelli.
+description: La vista Panoramica del cantiere selezionato — indicatori, contatori, grafici e pannelli, ordinati per dire subito cosa è fermo.
 ---
+
+import Shot from '../../../components/Shot.astro';
+
+## Scopo del modulo
+
+La Panoramica riassume lo stato del cantiere selezionato: indicatori economici e operativi, contatori delle attività, grafici e riepiloghi in una sola schermata. Serve a capire in pochi secondi cosa è fermo, cosa aspetta una verifica e cosa è scaduto.
+
+## Destinatari
+
+Tutti i membri del cantiere: la vista non ha un accesso dedicato e chi ha un ruolo nel cantiere la vede. Owner ed editor trovano in più il collegamento **Importa export di pianificazione**.
+
+## Permessi richiesti
+
+Nessun accesso per modulo: la Panoramica è sempre presente nella navigazione, nel gruppo **Operazioni**. Le azioni di import restano riservate a owner ed editor.
+
+## Prerequisiti
+
+- Un cantiere selezionato: ogni blocco mostra solo i dati del cantiere scelto nel selettore in alto.
+- La connessione: la Panoramica non è tra le viste consultabili offline, dove restano disponibili solo attività e diario.
+
+## Flusso operativo
+
+A cosa serve: leggere la giornata del cantiere dall'alto verso il basso.
+
+1. Scegli il cantiere dal **selettore in alto**.
+2. Se vuoi vedere solo alcuni blocchi, premi **Personalizza** e scegli quali mostrare e in che ordine: la scelta è personale e vale per il cantiere selezionato.
+3. Leggi i quattro indicatori economici e operativi: **Deviazioni aperte**, **Ore prenotate in app**, **Claim aperti**, **Liquidato**.
+4. Leggi i quattro contatori delle attività: **Da eseguire**, **Da verificare**, **Chiuse**, **Scadute**.
+5. Scorri i tre grafici: **Deviazioni per stato**, **Avanzamento per sezione**, **Ore per settimana**, e il pannello **Lavoro prodotto**.
+6. Chiudi con **Da tenere d'occhio** e **Il punto del cantiere**: sono le attività ordinate per urgenza e il riepilogo delle chiusure verificate.
+
+Su telefono la Panoramica si apre da **Altro**.
+
+<Shot
+  src="/images/2026-11/overview-desktop.png"
+  alt="Panoramica del cantiere FITT-01 con gli indicatori economici, l'indicatore Ore prenotate in app con il dettaglio di copertura ore, i grafici Deviazioni per stato, Avanzamento per sezione e Ore per settimana, e il pannello Lavoro prodotto"
+  caption="La Panoramica del cantiere FITT-01: indicatori economici con copertura ore, deviazioni per stato, avanzamento per sezione, ore per settimana e, in basso, Lavoro prodotto. L'account è owner: vede anche Importa export di pianificazione." width="1440" height="1400" />
+
+## Gli indicatori
+
+I quattro indicatori contano:
+
+- **Deviazioni aperte**: deviazioni non chiuse e non respinte;
+- **Ore prenotate in app**: somma delle ore prenotate dall'applicazione nelle **ultime sei settimane**, con il suffisso **h**; sotto il valore, il dettaglio di **copertura ore** dice quali settimane sono mostrate, quante ore coprono il periodo completo e quante cadono fuori dalla finestra di sei settimane, e dichiara la copertura della fonte su giornate e ore. Quando la sorgente non registra le ore lavorate, l'indicatore avvisa che la copertura delle prenotazioni non è verificabile. Le ore lavorate e le ore prenotate della sorgente restano misure separate, nel grafico settimanale;
+- **Claim aperti**: importo reclamato dei reclami non chiusi;
+- **Liquidato**: somma degli importi liquidati registrati sui reclami.
+
+Gli indicatori restano quattro, ma la griglia si adatta alla larghezza: tra **521 e 1100 px** si dispongono su due righe da due, come già accade sotto i 520 px, mentre da **1101 px** in su tornano su una riga sola.
+
+Il pannello **Ore per settimana** copre le ultime sei settimane e accosta, per ognuna, le ore prenotate in app alle ore lavorate della sorgente. Le due misure non si sommano: la prima è modificabile dall'applicazione, la seconda è quella dell'export. Vedi [Prenotazioni ore](../prenotazioni-ore/).
+
+Sotto i grafici, il pannello **Lavoro prodotto** confronta le ore pianificate a oggi, le ore prodotte e le ore prenotate. Mostra anche **Efficienza** e **Rispetto dei tempi**, con una spiegazione semplice di come si leggono e una nota sulla copertura: l'efficienza usa le prenotazioni app del periodo completo, mentre le ore della sorgente coprono tutte le giornate disponibili e non dimostrano che tutte le ore siano state prenotate. Se il cantiere non ha ore pianificate, il pannello lo segnala invece di mostrare numeri; se le ore prenotate sono meno di quelle prodotte, avvisa che l'efficienza è parziale. Vedi [Avanzamento di cantiere](../avanzamento/#ore-pianificate).
+
+## Personalizzare i blocchi
+
+**Personalizza** apre l'elenco degli undici blocchi disponibili: i quattro indicatori e sette pannelli (Deviazioni per stato, Avanzamento per sezione, Ore per settimana, Lavoro prodotto, Da tenere d’occhio, Il punto del cantiere, Il diario di oggi). Metti o togli la spunta, sposta i blocchi con le frecce e salva. I quattro indicatori restano in cima; i pannelli seguono l'ordine scelto. **Ripristina default** rimette tutti i blocchi nell'ordine originale. Un blocco senza dati mantiene il suo stato vuoto invece di sparire, e se il layout non si carica la pagina mostra i default.
+
+## Limitazioni e comportamenti noti
+
+- Nei pannelli **Il punto del cantiere** e **Il diario di oggi** anche lo stato vuoto dice qualcosa. Quando non ci sono blocchi né attività in attesa di verifica, al posto dei due riepiloghi compare una riga sola che lo dichiara, e la regola «Eseguito non significa verificato» resta visibile solo finché c'è almeno una verifica aperta. Se il diario del giorno è ancora vuoto, il pannello mostra **Bozza** e apre il **Diario** sul giorno operativo corrente del cantiere; il collegamento **Apri il diario** compare quando un contributo c'è.
+- La scelta dei blocchi è personale e vale per il cantiere selezionato: non si condivide fra utenti.
+- Owner ed editor trovano in questa pagina anche **Importa export di pianificazione**: il caricamento è descritto in [Importare un export di pianificazione](../../amministrazione/import-pianificazione/).
+- Il report e la sua stampa partono dalla Panoramica o da Avanzamento con il pulsante **Stampa PDF**: il PDF lo produce il browser. Vedi [Avanzamento di cantiere](../avanzamento/#report-del-cantiere).
+
+:::caution[Se la Panoramica non si carica]
+- Se al posto degli indicatori compare **«Richiesta API non riuscita»**, il server non ha risposto: controlla la connessione e ricarica la pagina.
+- Se i contatori restano a zero, verifica di aver scelto il cantiere giusto: ogni vista mostra solo il cantiere selezionato.
+- I grafici compaiono solo quando i dati del cantiere contengono deviazioni, sezioni e settimane sufficienti; una sezione senza dati mostra un messaggio, non un grafico vuoto.
+:::
+
+## Collegamenti correlati
+
+- [Attività e verifiche](../attivita/): i contatori e le attività di **Da tenere d'occhio**.
+- [Prenotazioni ore](../prenotazioni-ore/): la fonte delle ore prenotate in app.
+- [Avanzamento di cantiere](../avanzamento/): avanzamento per sezione e lavoro prodotto.
+- [Diario di cantiere](../diario/): il pannello **Il diario di oggi**.
+- [Deviazioni](../deviazioni/): l'indicatore e il grafico delle deviazioni.
+- [Funzioni comuni](../../guida/funzioni-comuni/): navigazione, selettore del cantiere, esportazioni.

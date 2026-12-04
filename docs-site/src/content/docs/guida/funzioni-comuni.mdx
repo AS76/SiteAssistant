@@ -19,7 +19,7 @@ SiteAssistant è organizzato in **viste** che condividono lo stesso contesto: il
 L'intestazione contiene, da sinistra a destra:
 
 - il **selettore del cantiere**, che elenca solo i cantieri in cui hai un ruolo;
-- la **navigazione** tra le viste: su desktop la voce **Oggi** in cima e poi tre gruppi richiudibili, **Operazioni** ([Panoramica](../../moduli/panoramica/), [Attività](../../moduli/attivita/), [Deviazioni](../../moduli/deviazioni/), [Diario](../../moduli/diario/)), **Cantiere** ([Avanzamento](../../moduli/avanzamento/), [Prenotazioni ore](../../moduli/prenotazioni-ore/), [Presenze in cantiere](../../moduli/prenotazioni-ore/#presenze-in-cantiere), [Struttura progetto](../../moduli/wbs/), [Luoghi](../../moduli/luoghi/), [Asset](../../moduli/asset/), [Fascicolo di consegna](../../moduli/fascicolo-consegna/), [Aree](../../moduli/aree/), [Anagrafica](../../moduli/anagrafica/), [Impatti economici](../../moduli/impatti-economici/)) e **Gestione** ([Cantieri](../../moduli/cantieri/), [Attrezzature](../../moduli/attrezzature/), [Idoneità](../../moduli/idoneita/), [HSE](../../moduli/hse/), [Logistica](../../moduli/logistica/), [Stato importazioni](../../moduli/reporting/)). Le voci Panoramica, Cantieri, Luoghi, Asset, Fascicolo di consegna e Aree sono sempre presenti; **Presenze in cantiere**, **Anagrafica** e **Logistica** compaiono solo se l'owner concede il relativo modulo; ogni altra voce può essere esclusa dall'owner.
+- la **navigazione** tra le viste: su desktop la voce **Oggi** in cima e poi tre gruppi richiudibili, **Operazioni** ([Panoramica](../../moduli/panoramica/), [Attività](../../moduli/attivita/), [Deviazioni](../../moduli/deviazioni/), [Diario](../../moduli/diario/)), **Cantiere** ([Avanzamento](../../moduli/avanzamento/), [Prenotazioni ore](../../moduli/prenotazioni-ore/), [Presenze in cantiere](../../moduli/presenze/), [Struttura progetto](../../moduli/wbs/), [Luoghi](../../moduli/luoghi/), [Asset](../../moduli/asset/), [Fascicolo di consegna](../../moduli/fascicolo-consegna/), [Aree](../../moduli/aree/), [Anagrafica](../../moduli/anagrafica/), [Impatti economici](../../moduli/impatti-economici/)) e **Gestione** ([Cantieri](../../moduli/cantieri/), [Attrezzature](../../moduli/attrezzature/), [Idoneità](../../moduli/idoneita/), [HSE](../../moduli/hse/), [Logistica](../../moduli/logistica/), [Stato importazioni](../../moduli/reporting/)). Le voci Panoramica, Cantieri, Luoghi, Asset, Fascicolo di consegna e Aree sono sempre presenti; **Presenze in cantiere**, **Anagrafica** e **Logistica** compaiono solo se l'owner concede il relativo modulo; ogni altra voce può essere esclusa dall'owner.
 - il pulsante **AI**, visibile solo se l’assistente è attivo nel cantiere selezionato. Sotto i **1180 px** è nell’intestazione, da **1180 px** in su è in basso a destra. Vedi [Assistente dati](../assistente-ai/).
 - l'ingranaggio delle [Impostazioni](../impostazioni/) (account, password, valuta e separatori);
 - il collegamento al manuale;
@@ -38,44 +38,9 @@ Se un owner ha escluso un modulo dal tuo accesso, la voce non compare nella navi
 
 ## Leggere la Panoramica
 
-A cosa serve: capire in pochi secondi cosa è fermo, cosa aspetta una verifica e cosa è scaduto nel cantiere selezionato. Su telefono la Panoramica si apre da **Altro**.
+La Panoramica riassume il cantiere selezionato: indicatori economici e operativi, contatori delle attività e grafici in una sola schermata, per capire in pochi secondi cosa è fermo, cosa aspetta una verifica e cosa è scaduto. Su telefono si apre da **Altro**.
 
-1. Scegli il cantiere dal **selettore in alto**.
-2. Se vuoi vedere solo alcuni blocchi, premi **Personalizza** e scegli quali mostrare e in che ordine: la scelta è personale e vale per il cantiere selezionato.
-3. Guarda i quattro indicatori economici e operativi: **Deviazioni aperte**, **Ore prenotate in app**, **Claim aperti**, **Liquidato**.
-4. Leggi i quattro contatori delle attività: **Da eseguire**, **Da verificare**, **Chiuse**, **Scadute**.
-5. Scorri i tre grafici: **Deviazioni per stato**, **Avanzamento per sezione**, **Ore per settimana**, e il pannello **Lavoro prodotto**.
-6. Chiudi con **Da tenere d'occhio** e **Il punto del cantiere**: sono le attività ordinate per urgenza e il riepilogo delle chiusure verificate.
-
-Nei pannelli **Il punto del cantiere** e **Il diario di oggi** anche lo stato vuoto dice qualcosa. Quando non ci sono blocchi né attività in attesa di verifica, al posto dei due riepiloghi compare una riga sola che lo dichiara, e la regola «Eseguito non significa verificato» resta visibile solo finché c'è almeno una verifica aperta. Se il diario del giorno è ancora vuoto, il pannello mostra **Bozza** e apre il **Diario** sul giorno operativo corrente del cantiere; il collegamento **Apri il diario** compare quando un contributo c'è.
-
-<Shot
-  src="/images/2026-11/overview-desktop.png"
-  alt="Panoramica del cantiere FITT-01 con gli indicatori economici, l'indicatore Ore prenotate in app con il dettaglio di copertura ore, i grafici Deviazioni per stato, Avanzamento per sezione e Ore per settimana, e il pannello Lavoro prodotto"
-  caption="La Panoramica del cantiere FITT-01: indicatori economici con copertura ore, deviazioni per stato, avanzamento per sezione, ore per settimana e, in basso, Lavoro prodotto. L'account è owner: vede anche Importa export di pianificazione." width="1440" height="1400" />
-
-I quattro indicatori contano:
-
-- **Deviazioni aperte**: deviazioni non chiuse e non respinte;
-- **Ore prenotate in app**: somma delle ore prenotate dall'applicazione nelle **ultime sei settimane**, con il suffisso **h**; sotto il valore, il dettaglio di **copertura ore** dice quali settimane sono mostrate, quante ore coprono il periodo completo e quante cadono fuori dalla finestra di sei settimane, e dichiara la copertura della fonte su giornate e ore. Quando la sorgente non registra le ore lavorate, l'indicatore avvisa che la copertura delle prenotazioni non è verificabile. Le ore lavorate e le ore prenotate della sorgente restano misure separate, nel grafico settimanale;
-- **Claim aperti**: importo reclamato dei reclami non chiusi;
-- **Liquidato**: somma degli importi liquidati registrati sui reclami.
-
-Gli indicatori restano quattro, ma la griglia si adatta alla larghezza: tra **521 e 1100 px** si dispongono su due righe da due, come già accade sotto i 520 px, mentre da **1101 px** in su tornano su una riga sola.
-
-Il pannello **Ore per settimana** copre le ultime sei settimane e accosta, per ognuna, le ore prenotate in app alle ore lavorate della sorgente. Le due misure non si sommano: la prima è modificabile dall'applicazione, la seconda è quella dell'export.
-
-Sotto i grafici, il pannello **Lavoro prodotto** confronta le ore pianificate a oggi, le ore prodotte e le ore prenotate. Mostra anche **Efficienza** e **Rispetto dei tempi**, con una spiegazione semplice di come si leggono e una nota sulla copertura: l'efficienza usa le prenotazioni app del periodo completo, mentre le ore della sorgente coprono tutte le giornate disponibili e non dimostrano che tutte le ore siano state prenotate. Se il cantiere non ha ore pianificate, il pannello lo segnala invece di mostrare numeri; se le ore prenotate sono meno di quelle prodotte, avvisa che l'efficienza è parziale. Vedi [Avanzamento di cantiere](../../moduli/avanzamento/#ore-pianificate).
-
-**Personalizza** apre l'elenco degli undici blocchi disponibili: i quattro indicatori e sette pannelli (Deviazioni per stato, Avanzamento per sezione, Ore per settimana, Lavoro prodotto, Da tenere d’occhio, Il punto del cantiere, Il diario di oggi). Metti o togli la spunta, sposta i blocchi con le frecce e salva. I quattro indicatori restano in cima; i pannelli seguono l'ordine scelto. **Ripristina default** rimette tutti i blocchi nell'ordine originale. Un blocco senza dati mantiene il suo stato vuoto invece di sparire, e se il layout non si carica la pagina mostra i default.
-
-Owner ed editor trovano in questa pagina anche **Importa export di pianificazione**: il caricamento è descritto in [Importare un export di pianificazione](../../amministrazione/import-pianificazione/).
-
-:::caution[Se la Panoramica non si carica]
-- Se al posto degli indicatori compare **«Richiesta API non riuscita»**, il server non ha risposto: controlla la connessione e ricarica la pagina.
-- Se i contatori restano a zero, verifica di aver scelto il cantiere giusto: ogni vista mostra solo il cantiere selezionato.
-- I grafici compaiono solo quando i dati del cantiere contengono deviazioni, sezioni e settimane sufficienti; una sezione senza dati mostra un messaggio, non un grafico vuoto.
-:::
+Indicatori, blocchi personalizzabili, stati vuoti e limiti sono descritti in [Panoramica](../../moduli/panoramica/).
 
 ## Attività: bacheca ed elenco
 
