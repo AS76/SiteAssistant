@@ -13,12 +13,34 @@ const isAllowed = value => value !== false && value !== 0;
 const allModules = role => role === 'owner' || role === DEMO_ROLE;
 const moduleGranted = (module, value) => strictModules.has(module) ? value === true || value === 1 : isAllowed(value);
 
+// Presets supply the defaults of members that have no explicit decision, so
+// applying a preset never rewrites a member_module_access row. Standard is the
+// pre-preset default: every module except the strict ones.
+const presetModules = Object.freeze({
+  minimal: Object.freeze(['overview', 'sites', 'tasks', 'diary']),
+  standard: Object.freeze(MODULES.filter(module => !strictModules.has(module))),
+  full: MODULES,
+});
+export const MODULE_PRESETS = Object.freeze(Object.keys(presetModules));
+export const DEFAULT_MODULE_PRESET = 'standard';
+
+export function presetAllows(preset, module) {
+  return (presetModules[preset] ?? presetModules[DEFAULT_MODULE_PRESET]).includes(module);
+}
+
+// Effective grant of a stored row; a missing row falls back to the site preset.
+const rowGranted = (row, module) => row?.allowed === null || row?.allowed === undefined
+  ? presetAllows(row?.module_preset, module)
+  : moduleGranted(module, row.allowed);
+
 export async function moduleAllowed(db, siteId, user, module) {
   if (!user?.id || !MODULES.includes(module)) return false;
-  const row = await db.get(`SELECT m.role, a.allowed FROM accessible_site_members m
+  // s.* keeps a schema that predates 086 readable while the migration rolls out.
+  const row = await db.get(`SELECT m.role, a.allowed, s.* FROM accessible_site_members m
+    JOIN sites s ON s.id = m.site_id
     LEFT JOIN member_module_access a ON a.site_id = m.site_id AND a.user_id = m.user_id AND a.module = ?
     WHERE m.site_id = ? AND m.user_id = ?`, module, siteId.toLowerCase(), user.id);
-  return Boolean(row && (allModules(row.role) || alwaysAllowed.has(module) || moduleGranted(module, row.allowed)));
+  return Boolean(row && (allModules(row.role) || alwaysAllowed.has(module) || rowGranted(row, module)));
 }
 
 export async function requireModule(db, siteId, user, module) {
@@ -31,6 +53,8 @@ export async function listModuleAccess(db, { siteId }, user) {
   if (typeof siteId !== 'string' || !uuid.test(siteId)) invalid();
   const site = siteId.toLowerCase();
   await requireRole(db, site, user);
+  const siteRow = await db.get('SELECT * FROM sites WHERE id = ?', site);
+  const preset = siteRow?.module_preset ?? DEFAULT_MODULE_PRESET;
   const members = await db.all(`SELECT u.id AS user_id, u.email, u.name, m.role FROM accessible_site_members m
     JOIN users u ON u.id = m.user_id JOIN users requester ON requester.id = ?
     WHERE m.site_id = ? AND (NOT requester.demo_sandbox OR u.id = requester.id) ORDER BY u.id`, user.id, site);
@@ -39,7 +63,8 @@ export async function listModuleAccess(db, { siteId }, user) {
     WHERE a.site_id = ? AND (NOT requester.demo_sandbox OR a.user_id = requester.id)`, user.id, site);
   return { members: members.map(member => ({ ...member, modules: Object.fromEntries(MODULES.map(module => {
     const row = rows.find(row => row.user_id === member.user_id && row.module === module);
-    return [module, allModules(member.role) || alwaysAllowed.has(module) || moduleGranted(module, row?.allowed)];
+    return [module, allModules(member.role) || alwaysAllowed.has(module) ||
+      (row ? moduleGranted(module, row.allowed) : presetAllows(preset, module))];
   })) })) };
 }
 

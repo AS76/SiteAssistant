@@ -15757,7 +15757,7 @@
   },
   "table sites": {
     "relation": "sites",
-    "sql": "CREATE TABLE sites (\n  id TEXT PRIMARY KEY NOT NULL,\n  code TEXT UNIQUE NOT NULL,\n  name TEXT NOT NULL,\n  location TEXT,\n  start_date TEXT,\n  end_date TEXT,\n  created_at TEXT NOT NULL\n, jurisdiction TEXT NOT NULL DEFAULT 'IT' CHECK (jurisdiction IN ('IT', 'UK')), time_zone TEXT NOT NULL DEFAULT 'Europe/Rome'\n  CHECK (time_zone GLOB '[A-Za-z]*' AND time_zone NOT GLOB '*[^A-Za-z0-9_+/-]*'\n    AND time_zone NOT LIKE '%//%' AND time_zone NOT LIKE '%/'), day_cutoff_time TEXT NOT NULL DEFAULT '06:00'\n  CHECK (day_cutoff_time GLOB '[0-2][0-9]:[0-5][0-9]' AND day_cutoff_time < '24:00'), assistant_enabled BOOLEAN NOT NULL DEFAULT FALSE\n  CHECK (assistant_enabled IN (FALSE, TRUE)), assistant_timeout_ms INTEGER NOT NULL DEFAULT 20000\n  CHECK (typeof(assistant_timeout_ms) = 'integer' AND assistant_timeout_ms BETWEEN 5000 AND 60000), demo_sandbox BOOLEAN NOT NULL DEFAULT FALSE CHECK (demo_sandbox IN (0, 1)), jurisdiction_code TEXT REFERENCES jurisdictions(code), content_language TEXT CHECK (content_language IN ('it', 'en')))",
+    "sql": "CREATE TABLE sites (\n  id TEXT PRIMARY KEY NOT NULL,\n  code TEXT UNIQUE NOT NULL,\n  name TEXT NOT NULL,\n  location TEXT,\n  start_date TEXT,\n  end_date TEXT,\n  created_at TEXT NOT NULL\n, jurisdiction TEXT NOT NULL DEFAULT 'IT' CHECK (jurisdiction IN ('IT', 'UK')), time_zone TEXT NOT NULL DEFAULT 'Europe/Rome'\n  CHECK (time_zone GLOB '[A-Za-z]*' AND time_zone NOT GLOB '*[^A-Za-z0-9_+/-]*'\n    AND time_zone NOT LIKE '%//%' AND time_zone NOT LIKE '%/'), day_cutoff_time TEXT NOT NULL DEFAULT '06:00'\n  CHECK (day_cutoff_time GLOB '[0-2][0-9]:[0-5][0-9]' AND day_cutoff_time < '24:00'), assistant_enabled BOOLEAN NOT NULL DEFAULT FALSE\n  CHECK (assistant_enabled IN (FALSE, TRUE)), assistant_timeout_ms INTEGER NOT NULL DEFAULT 20000\n  CHECK (typeof(assistant_timeout_ms) = 'integer' AND assistant_timeout_ms BETWEEN 5000 AND 60000), demo_sandbox BOOLEAN NOT NULL DEFAULT FALSE CHECK (demo_sandbox IN (0, 1)), jurisdiction_code TEXT REFERENCES jurisdictions(code), content_language TEXT CHECK (content_language IN ('it', 'en')), module_preset TEXT\n  CHECK (module_preset IN ('minimal', 'standard', 'full')))",
     "columns": [
       {
         "name": "id",
@@ -15873,6 +15873,14 @@
       },
       {
         "name": "content_language",
+        "type": "TEXT",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "module_preset",
         "type": "TEXT",
         "required": 0,
         "default_value": null,
