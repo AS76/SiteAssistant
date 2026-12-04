@@ -478,5 +478,17 @@
     "file": "086_site_module_preset.sql",
     "sqlite": "fd9d18960bad47c2835f6cca8ef4dbaf5f0d1a15e10f6bb8a8c6df491617ad2d",
     "pg": "791eee2b93e05600f2dad527e5518d7a3143432fa3a04375f8e5d2c1d5915d91"
+  },
+  {
+    "version": "087",
+    "file": "087_site_roles_permissions.sql",
+    "sqlite": "cafe5a4764dd83a4e7bf0206b3cb722b44c77716fa1edc7369637ee9f5241d75",
+    "pg": "17b07177183376c5453fb3f007ef35e03c53ab805279a10ad5d3392d19b30092"
+  },
+  {
+    "version": "088",
+    "file": "088_authorization_shadow_events.sql",
+    "sqlite": "abd4f104496020df148090099255663cdc572b8b208d9e3e440e6f2a6864e9f2",
+    "pg": "3b6e48147ef849ffb2752bbb13d05eb09ee98a0e689dfb06be6b960af6f66f59"
   }
 ]
