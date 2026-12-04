@@ -67,7 +67,7 @@ Regole principali:
 
 Le capacità marcate **solo API** si usano chiamando gli endpoint descritti in [API REST](../../riferimento/api/).
 
-L'import dall'interfaccia è descritto in [Importare un export di pianificazione](../import-pianificazione/). I passaggi di stato degli impatti economici e la chiusura con esito sono disponibili anche nel dettaglio dell'impatto.
+L'import dall'interfaccia è descritto in [Importare un export di pianificazione](../../amministrazione/import-pianificazione/). I passaggi di stato degli impatti economici e la chiusura con esito sono disponibili anche nel dettaglio dell'impatto.
 
 ## Inviare e revocare un invito
 

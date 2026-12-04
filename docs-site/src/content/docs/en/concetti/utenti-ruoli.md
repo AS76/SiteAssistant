@@ -67,7 +67,7 @@ Main rules:
 
 Capabilities marked **API only** are used by calling the endpoints described in [REST API](../../riferimento/api/).
 
-The import from the interface is described in [Import a planning export](../import-pianificazione/). Cost impact transitions and closure with a result are also available in the impact detail.
+The import from the interface is described in [Import a planning export](../../amministrazione/import-pianificazione/). Cost impact transitions and closure with a result are also available in the impact detail.
 
 ## Sending and revoking invitations
 
