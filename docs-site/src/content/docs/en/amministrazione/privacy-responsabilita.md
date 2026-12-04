@@ -71,6 +71,8 @@ Per-site roles and per-module access are useful technical controls. They do **no
 
 Deleting a visible record does not necessarily remove the same information from histories, audit logs, exports, backups or devices. **There is not currently a comprehensive automatic retention, personal-data erasure or person-specific export facility.** Where such capabilities are needed, the organisation must implement and test appropriate procedures or technical changes, or limit the data it processes until the requirements are met.
 
+Retention cleanup is a manual, on-demand procedure, not a scheduled process: it covers expired sessions (30 days), signup requests already decided (30 days), expired invitations that were never used, accepted or revoked (7 days) and signup requests still pending (7 days). The periods can be changed with `RETENTION_EXPIRED_SESSIONS_DAYS`, `RETENTION_SIGNUP_REQUESTS_DAYS`, `RETENTION_EXPIRED_INVITATIONS_DAYS` and `RETENTION_PENDING_SIGNUP_REQUESTS_DAYS`; authentication events remain excluded because an append-only register protects them. Without the confirmation option the procedure is only a preview and deletes nothing.
+
 Use the [deployment checklist](../privacy-checklist/) to distinguish existing controls from decisions and outstanding work.
 
 ## Jurisdiction references
