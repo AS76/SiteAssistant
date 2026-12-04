@@ -26,6 +26,7 @@ import './create-user.test.mjs';
 import './secure-cookie.test.mjs';
 
 import './signup.test.mjs';
+import './signup-request.test.mjs';
 import './signup-schema.test.mjs';
 import './signup-decision.test.mjs';
 import './invitations.test.mjs';

@@ -65,6 +65,8 @@ La configurazione dichiara uno stato, e lo stato decide che cosa il sito può mo
 
 Una configurazione che si dichiara approvata senza quei tre riferimenti viene trattata come in revisione: il sistema non può attribuirsi un'approvazione che nessuno ha dato. Lo stato non si modifica dall'interfaccia né con un parametro della richiesta.
 
+Quando l'informativa non è pubblicabile, anche le richieste di accesso self-service sono sospese: l'interfaccia mostra una nota invece del modulo email e `POST /api/auth/request` risponde `503` prima di creare una richiesta o inviare email. Negli stati `pending-legal-review` e `approved` il flusso di richiesta torna a essere disponibile senza una configurazione aggiuntiva. Login, inviti, recupero password e decisioni sulle richieste già ricevute non dipendono da questo blocco.
+
 ## Capacità del prodotto e obblighi dell'organizzazione
 
 I ruoli per cantiere e i permessi per modulo sono strumenti utili, ma **non sostituiscono** la verifica delle autorizzazioni per finalità e categoria di dato. Il ruolo `owner` può accedere a **tutti i moduli del proprio cantiere**, indipendentemente dagli interruttori di accesso ai moduli; questi ultimi non restringono l'owner. Nella versione esaminata non esistono permessi a livello di singolo campo né un sistema completo di workflow per le richieste privacy degli interessati.
