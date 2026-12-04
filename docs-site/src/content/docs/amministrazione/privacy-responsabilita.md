@@ -71,6 +71,8 @@ I ruoli per cantiere e i permessi per modulo sono strumenti utili, ma **non sost
 
 Le cancellazioni visibili in alcune schermate non implicano necessariamente la rimozione dei dati da cronologie, audit, esportazioni, backup o dispositivi. **Non è attualmente disponibile una gestione completa e automatica della retention, della cancellazione dei dati personali o dell'esportazione riferita a una persona.** Un'organizzazione che necessiti di tali capacità deve predisporre procedure e interventi tecnici verificati o restringere i dati trattati finché non sono disponibili.
 
+La pulizia della conservazione è una procedura manuale e su richiesta, non un processo pianificato: copre sessioni scadute (30 giorni), richieste di iscrizione già decise (30 giorni), inviti scaduti e non utilizzati, non accettati e non revocati (7 giorni) e richieste di iscrizione ancora in attesa (7 giorni). I periodi si modificano con `RETENTION_EXPIRED_SESSIONS_DAYS`, `RETENTION_SIGNUP_REQUESTS_DAYS`, `RETENTION_EXPIRED_INVITATIONS_DAYS` e `RETENTION_PENDING_SIGNUP_REQUESTS_DAYS`; gli eventi di autenticazione restano esclusi perché protetti da un registro di sola aggiunta. Senza l'opzione di conferma la procedura è soltanto un'anteprima e non cancella nulla.
+
 La [checklist di adozione](../privacy-checklist/) aiuta a distinguere i controlli disponibili dalle decisioni e dalle lacune da risolvere.
 
 ## Riferimenti per giurisdizione
