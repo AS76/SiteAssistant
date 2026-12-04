@@ -76,7 +76,7 @@ import { createFindingResponse, listFindings, getFinding, getFindingHistory, tra
 import { importRequest, MAX_IMPORT_BYTES, importDeviationWorkbook, listImportMappings, saveImportMapping, deleteImportMapping } from './planning-import.mjs';
 import { importTemplate } from './import-template.mjs';
 import {
-  RepositoryError, UnsupportedJurisdictionError, listSites, listJurisdictions, createSiteForUser, getSite, updateSite, updateSiteAssistant, updateTaskWbs, listTasks, countTasks, getTask,
+  RepositoryError, UnsupportedJurisdictionError, listSites, listJurisdictions, createSiteForUser, getSite, updateSite, updateSiteAssistant, getModulePreset, updateModulePreset, updateTaskWbs, listTasks, countTasks, getTask,
   transitionTask, acceptTask, listDiary, countDiary, createDiary, updateDiary, listDiaryVersions, requireRole, EDIT_ROLES, WRITE_ROLES, listMembers, setMember, listAssignable,
   createAttachment, listAttachments, getAttachment, deleteAttachment, MAX_ATTACHMENT_BYTES,
 } from './repository.mjs';
@@ -1435,6 +1435,13 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
       const siteAssistant = /^\/api\/sites\/([^/]+)\/assistant$/.exec(path);
       if (siteAssistant && method === 'PATCH') {
         return json(response, 200, await updateSiteAssistant(db, siteAssistant[1].toLowerCase(), await readJson(request), user));
+      }
+      const sitePreset = /^\/api\/sites\/([^/]+)\/module-preset$/.exec(path);
+      if (sitePreset && method === 'GET') {
+        return json(response, 200, await getModulePreset(db, sitePreset[1].toLowerCase(), user));
+      }
+      if (sitePreset && method === 'PUT') {
+        return json(response, 200, await updateModulePreset(db, sitePreset[1].toLowerCase(), await readJson(request), user));
       }
       const members = /^\/api\/sites\/([^/]+)\/members$/.exec(path);
       const assignable = /^\/api\/sites\/([^/]+)\/assignable$/.exec(path);

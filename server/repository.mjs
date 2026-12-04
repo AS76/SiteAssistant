@@ -1,5 +1,5 @@
 import { HSE_READ_ROLES, HSE_WRITE_ROLES } from '../app/hse-permissions.mjs';
-import { moduleAllowed, requireModule } from './module-access.mjs';
+import { DEFAULT_MODULE_PRESET, MODULE_PRESETS, moduleAllowed, requireModule } from './module-access.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 import { calendarDateFormatter, calendarDayAge, operationalDate, shiftOf } from './operational-day.mjs';
 import { ObjectStorageError, S3Storage } from './s3.mjs';
@@ -284,6 +284,33 @@ export async function updateSiteAssistant(db, id, input, user) {
     const after = await getSite(tx, id);
     await appendAuditEvent(tx, { entityType: 'site', action: 'update', before, after, actor: user.id });
     return after;
+  });
+}
+
+export async function getModulePreset(db, id, user) {
+  await requireRole(db, id, user);
+  const row = await db.get('SELECT * FROM sites WHERE id = ?', id);
+  return { site_id: id, preset: row?.module_preset ?? DEFAULT_MODULE_PRESET };
+}
+
+export async function updateModulePreset(db, id, input, user) {
+  object(input);
+  return await db.transaction(async tx => {
+    await requireRole(tx, id, user, ['owner']);
+    // Serialize with site settings, assistant settings and membership changes.
+    await tx.run('UPDATE sites SET id = id WHERE id = ?', id);
+    await requireRole(tx, id, user, ['owner']);
+    if (Object.keys(input).length !== 1 || !Object.hasOwn(input, 'preset') || !MODULE_PRESETS.includes(input.preset)) {
+      fail(400, 'Expected one preset: minimal, standard or full.', 'VALIDATION_ERROR');
+    }
+    // The preset is only a default: existing member_module_access rows are left
+    // untouched, so an explicit grant or denial still wins.
+    const before = await getSite(tx, id);
+    if (before.module_preset === input.preset) return { site_id: id, preset: input.preset };
+    await tx.run('UPDATE sites SET module_preset = ? WHERE id = ?', input.preset, id);
+    const after = await getSite(tx, id);
+    await appendAuditEvent(tx, { entityType: 'site', action: 'update', before, after, actor: user.id });
+    return { site_id: id, preset: input.preset };
   });
 }
 

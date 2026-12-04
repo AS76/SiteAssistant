@@ -7,6 +7,7 @@ import { MODULES, moduleAllowed, listModuleAccess } from '../server/module-acces
 import { createTool } from '../server/tools.mjs';
 import { createCertification } from '../server/certifications.mjs';
 import { chat } from '../server/assistant.mjs';
+import { hashPassword } from '../server/auth.mjs';
 import { migrate, applyMigration } from '../server/migrations/index.mjs';
 import { navGroups, visibleModules } from '../app/domain.mjs';
 import { createApi } from '../app/api.mjs';
@@ -44,6 +45,9 @@ test('member module access: repository and HTTP', async t => {
   const get = (path, role = 'editor') => api(path, { cookie: cookies[role] });
   const save = (f, module, allowed = false, role = 'editor', actor = 'owner') => api('/api/member-access', {
     method: 'PUT', cookie: cookies[actor], body: { site_id: f.site.id, member_id: users[role].id, module, allowed },
+  });
+  const preset = (f, value, actor = 'owner') => api(`/api/sites/${f.site.id}/module-preset`, {
+    method: 'PUT', cookie: cookies[actor], body: { preset: value },
   });
   const error = (response, status, code) => { assert.equal(response.status, status); assert.equal(response.body.code, code); };
 
@@ -249,6 +253,85 @@ test('member module access: repository and HTTP', async t => {
     error(await api('/api/member-access', { method: 'GET' }), 401, 'AUTH_REQUIRED');
   });
 
+  await t.test('site presets set defaults for new members and leave explicit overrides untouched', async () => {
+    const f = await fixture();
+    // A site that never chose a preset stores none and keeps the pre-preset defaults.
+    assert.equal((await db.get('SELECT module_preset FROM sites WHERE id = ?', f.site.id)).module_preset, null);
+    const current = await api(`/api/sites/${f.site.id}/module-preset`, { cookie: cookies.viewer });
+    assert.equal(current.status, 200);
+    assert.deepEqual(current.body, { site_id: f.site.id, preset: 'standard' });
+    for (const module of MODULES) assert.equal(await moduleAllowed(db, f.site.id, users.editor, module), !strictModules.includes(module));
+
+    // Explicit decisions: a denial the preset would grant, and a grant it would deny.
+    assert.equal((await save(f, 'diary')).status, 200);
+    assert.equal((await save(f, 'hse', true)).status, 200);
+    const explicit = await db.all('SELECT * FROM member_module_access WHERE site_id = ? ORDER BY module', f.site.id);
+
+    assert.equal((await preset(f, 'minimal')).status, 200);
+    assert.equal((await db.get('SELECT module_preset FROM sites WHERE id = ?', f.site.id)).module_preset, 'minimal');
+    assert.deepEqual(await db.all('SELECT * FROM member_module_access WHERE site_id = ? ORDER BY module', f.site.id), explicit);
+    assert.deepEqual((await api(`/api/sites/${f.site.id}/module-preset`, { cookie: cookies.owner })).body,
+      { site_id: f.site.id, preset: 'minimal' });
+    assert.equal((await get('/api/sites', 'owner')).body.find(site => site.id === f.site.id).module_preset, 'minimal');
+
+    assert.equal(await moduleAllowed(db, f.site.id, users.editor, 'diary'), false);
+    assert.equal(await moduleAllowed(db, f.site.id, users.editor, 'hse'), true);
+    assert.equal(await moduleAllowed(db, f.site.id, users.editor, 'deviations'), false);
+    assert.equal(await moduleAllowed(db, f.site.id, users.editor, 'tasks'), true);
+    error(await get(`/api/deviations?site_id=${f.site.id}`), 403, 'MODULE_FORBIDDEN');
+
+    // A member created after the preset inherits it, with no stored row of its own.
+    const newcomer = { id: randomUUID(), email: 'newcomer@example.invalid', name: 'Example newcomer' };
+    await db.run(`INSERT INTO users (id, email, name, password_hash, password_algo, created_at)
+      VALUES (?, ?, ?, ?, 'scrypt', ?)`, newcomer.id, newcomer.email, newcomer.name,
+    await hashPassword('Synthetic-test-password!'), new Date().toISOString());
+    assert.equal((await api(`/api/sites/${f.site.id}/members`, {
+      method: 'POST', cookie: cookies.owner, body: { user_id: newcomer.id, role: 'editor' },
+    })).status, 200);
+    assert.equal(await moduleAllowed(db, f.site.id, newcomer, 'diary'), true);
+    assert.equal(await moduleAllowed(db, f.site.id, newcomer, 'deviations'), false);
+    assert.equal(await moduleAllowed(db, f.site.id, newcomer, 'logistics'), false);
+    assert.deepEqual(await db.all('SELECT * FROM member_module_access WHERE user_id = ?', newcomer.id), []);
+
+    // Unscoped lists that ignore this site still return other memberships' rows.
+    const other = await fixture();
+    const tasks = await get('/api/tasks?limit=200', 'viewer');
+    assert.equal(tasks.status, 200);
+    assert.ok(tasks.body.some(row => row.site_id === f.site.id));
+    assert.ok(tasks.body.some(row => row.site_id === other.site.id));
+
+    // Full grants the strict modules, but still cannot override an explicit denial.
+    assert.equal((await preset(f, 'full')).status, 200);
+    assert.equal(await moduleAllowed(db, f.site.id, newcomer, 'logistics'), true);
+    assert.equal(await moduleAllowed(db, f.site.id, newcomer, 'workforce_names'), true);
+    assert.equal(await moduleAllowed(db, f.site.id, users.editor, 'diary'), false);
+    assert.deepEqual(await db.all('SELECT * FROM member_module_access WHERE site_id = ? ORDER BY module', f.site.id), explicit);
+  });
+
+  await t.test('selecting the legacy default explicitly changes nothing', async () => {
+    const f = await fixture();
+    const before = await listModuleAccess(db, { siteId: f.site.id }, users.owner);
+    assert.equal((await preset(f, 'standard')).status, 200);
+    assert.equal((await db.get('SELECT module_preset FROM sites WHERE id = ?', f.site.id)).module_preset, 'standard');
+    assert.deepEqual(await listModuleAccess(db, { siteId: f.site.id }, users.owner), before);
+    assert.equal(await moduleAllowed(db, f.site.id, users.editor, 'logistics'), false);
+    assert.equal(await moduleAllowed(db, f.site.id, users.editor, 'reporting'), true);
+  });
+
+  await t.test('preset endpoints reject unknown presets, extra fields and non-owners', async () => {
+    const f = await fixture();
+    for (const value of ['unknown', '', null, 1]) error(await preset(f, value), 400, 'VALIDATION_ERROR');
+    error(await api(`/api/sites/${f.site.id}/module-preset`, { method: 'PUT', cookie: cookies.owner, body: {} }), 400, 'VALIDATION_ERROR');
+    error(await api(`/api/sites/${f.site.id}/module-preset`, {
+      method: 'PUT', cookie: cookies.owner, body: { preset: 'full', extra: true },
+    }), 400, 'VALIDATION_ERROR');
+    for (const actor of ['editor', 'verifier', 'viewer']) error(await preset(f, 'full', actor), 403, 'FORBIDDEN');
+    error(await api(`/api/sites/${f.site.id}/module-preset`), 401, 'AUTH_REQUIRED');
+    await db.run('DELETE FROM site_members WHERE site_id = ? AND user_id = ?', f.site.id, users.viewer.id);
+    error(await api(`/api/sites/${f.site.id}/module-preset`, { cookie: cookies.viewer }), 403, 'FORBIDDEN');
+    assert.equal((await db.get('SELECT module_preset FROM sites WHERE id = ?', f.site.id)).module_preset, null);
+  });
+
   await t.test('023 has primary, foreign, unique and not-null constraints and replays without changing settings', async () => {
     const f = await fixture(); await save(f, 'tasks');
     const before = await db.all('SELECT * FROM member_module_access ORDER BY id');
@@ -288,7 +371,13 @@ test('member-access client uses wire fields, PUT and both-language labels', asyn
   await api.saveModuleAccess(input);
   assert.equal(calls[1].url, '/api/member-access'); assert.equal(calls[1].options.method, 'PUT');
   assert.deepEqual(JSON.parse(calls[1].options.body), input); assert.equal(calls[1].options.credentials, 'include');
-  for (const key of ['moduleAccess', 'accessMember', 'accessOwner', 'moduleAccessHint', 'moduleUnavailable', 'moduleUnavailableHint', 'accessSaved', 'accessInvalid']) {
+  await api.getModulePreset('site/a');
+  assert.equal(calls[2].url, '/api/sites/site%2Fa/module-preset');
+  await api.updateModulePreset('site/a', { preset: 'minimal' });
+  assert.equal(calls[3].url, '/api/sites/site%2Fa/module-preset'); assert.equal(calls[3].options.method, 'PUT');
+  assert.deepEqual(JSON.parse(calls[3].options.body), { preset: 'minimal' });
+  for (const key of ['moduleAccess', 'accessMember', 'accessOwner', 'moduleAccessHint', 'moduleUnavailable', 'moduleUnavailableHint', 'accessSaved', 'accessInvalid',
+    'modulePreset', 'modulePresetLabel', 'modulePresetHint', 'modulePreset_minimal', 'modulePreset_standard', 'modulePreset_full', 'modulePresetSave']) {
     assert.equal(typeof messages.it[key], 'string', key); assert.equal(typeof messages.en[key], 'string', key);
   }
 });

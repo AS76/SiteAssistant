@@ -1751,6 +1751,10 @@
     "definition": "FOREIGN KEY (jurisdiction_code) REFERENCES jurisdictions(code)",
     "validated": true
   },
+  "constraint sites.sites_module_preset_check": {
+    "definition": "CHECK ((module_preset = ANY (ARRAY['minimal'::text, 'standard'::text, 'full'::text])))",
+    "validated": true
+  },
   "constraint sites.sites_pkey": {
     "definition": "PRIMARY KEY (id)",
     "validated": true
@@ -10674,6 +10678,14 @@
       },
       {
         "name": "content_language",
+        "type": "text",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "module_preset",
         "type": "text",
         "required": false,
         "default_value": null,

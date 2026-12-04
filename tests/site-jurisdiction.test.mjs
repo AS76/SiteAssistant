@@ -247,7 +247,7 @@ for (const driver of ['sqlite', 'pg']) test(`058 preserves original site and dia
     beforeDiary = await db.all('SELECT * FROM diary ORDER BY id');
   });
   assert.deepEqual((await db.all('SELECT * FROM sites ORDER BY code')).map(row => ({ ...row })),
-    beforeSites.map(site => ({ ...site, jurisdiction_code: null, content_language: null })));
+    beforeSites.map(site => ({ ...site, jurisdiction_code: null, content_language: null, module_preset: null })));
   assert.deepEqual(await db.all('SELECT * FROM diary ORDER BY id'), beforeDiary);
   for (const { id, jurisdiction, time_zone } of beforeSites) {
     const site = await getSite(db, id);

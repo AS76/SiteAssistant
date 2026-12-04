@@ -4121,6 +4121,12 @@ function showSettingsForm() {
       ${siteConfigurationFields(site)}
       <label class="field">${t('siteDayCutoff')}<input type="time" name="day_cutoff_time" value="${esc(site.day_cutoff_time ?? '06:00')}" required ${offline ? 'disabled' : ''}></label>
     </div><div class="form-actions"><button type="submit" class="primary" ${offline ? 'disabled' : ''}>${t('siteSettingsSave')}</button></div></form>` : '';
+  const accessPreset = site && role() === 'owner' ? `<form id="site-preset-form" data-site="${esc(site.id)}">
+    <h3>${t('modulePreset')} · ${esc(site.name)}</h3>
+    <p class="note">${t('modulePresetHint')}</p>
+    <div class="form-error" role="alert" tabindex="-1" hidden></div>
+    <div class="form-grid"><label class="field">${t('modulePresetLabel')}<select name="preset" ${offline ? 'disabled' : ''}>${['minimal', 'standard', 'full'].map(preset => `<option value="${preset}" ${(site.module_preset ?? 'standard') === preset ? 'selected' : ''}>${t(`modulePreset_${preset}`)}</option>`).join('')}</select></label></div>
+    <div class="form-actions"><button type="submit" class="primary" ${offline ? 'disabled' : ''}>${t('modulePresetSave')}</button></div></form>` : '';
   const assistantSettings = site && role() ? `<section aria-labelledby="ai-settings-heading">
     <h3 id="ai-settings-heading">${t('aiSettings')} · ${esc(site.name)}</h3>
     ${role() === 'owner' ? `<form id="site-assistant-form" data-site="${esc(site.id)}">
@@ -4131,7 +4137,7 @@ function showSettingsForm() {
       </div><div class="form-actions"><button type="submit" class="primary" ${offline ? 'disabled' : ''}>${t('aiSettingsSave')}</button></div></form>`
     : `<p>${t(site.assistant_enabled === true ? 'aiEnabled' : 'aiDisabled')}</p>`}
     </section>` : '';
-  showModal(t('settingsTitle'), `${account}${siteSettings}${assistantSettings}<form id="settings-form"><p class="note">${t('settingsHint')}</p><div class="form-grid">
+  showModal(t('settingsTitle'), `${account}${siteSettings}${accessPreset}${assistantSettings}<form id="settings-form"><p class="note">${t('settingsHint')}</p><div class="form-grid">
     <label class="field">${t('settingsCurrency')}<select name="currency">${['EUR', 'USD', 'GBP', 'CHF'].map(code => `<option value="${code}" ${prefs.currency === code ? 'selected' : ''}>${code}</option>`).join('')}</select></label>
     <label class="field">${t('settingsSeparators')}<select name="separators"><option value="auto" ${prefs.separators === 'auto' ? 'selected' : ''}>${t('settingsSeparatorsAuto')}</option><option value="it" ${prefs.separators === 'it' ? 'selected' : ''}>1.234,56 (IT)</option><option value="en" ${prefs.separators === 'en' ? 'selected' : ''}>1,234.56 (EN)</option></select></label>
     </div>${formActions()}</form>`);
@@ -5870,7 +5876,7 @@ document.addEventListener('submit', async event => {
     void askAssistant(text);
     return;
   }
-  if (!['deviation-owner-form', 'deviation-attribution-form', 'deviation-import-form', 'task-acceptance-form', 'wbs-form', 'task-wbs-form', 'saved-view-form', 'site-form', 'task-form', 'entry-form', 'diary-correction-form', 'transition-form', 'login-form', 'password-form', 'request-form', 'forgot-form', 'attachment-form', 'booking-form', 'booking-delete-form', 'impact-transition-form', 'progress-steps-form', 'progress-type-form', 'progress-hours-form', 'tool-form', 'tool-delete-form', 'cert-form', 'cert-delete-form', 'hse-asset-form', 'hse-form', 'hse-delete-form', 'import-form', 'settings-form', 'site-settings-form', 'site-assistant-form', 'shp-form', 'shp-status-form', 'shp-receipt-form', 'pkg-form', 'pkg-close-form', 'po-form', 'po-item-form', 'po-status-form'].includes(form.id)) return;
+  if (!['deviation-owner-form', 'deviation-attribution-form', 'deviation-import-form', 'task-acceptance-form', 'wbs-form', 'task-wbs-form', 'saved-view-form', 'site-form', 'task-form', 'entry-form', 'diary-correction-form', 'transition-form', 'login-form', 'password-form', 'request-form', 'forgot-form', 'attachment-form', 'booking-form', 'booking-delete-form', 'impact-transition-form', 'progress-steps-form', 'progress-type-form', 'progress-hours-form', 'tool-form', 'tool-delete-form', 'cert-form', 'cert-delete-form', 'hse-asset-form', 'hse-form', 'hse-delete-form', 'import-form', 'settings-form', 'site-settings-form', 'site-preset-form', 'site-assistant-form', 'shp-form', 'shp-status-form', 'shp-receipt-form', 'pkg-form', 'pkg-close-form', 'po-form', 'po-item-form', 'po-status-form'].includes(form.id)) return;
   event.preventDefault();
   if (form.dataset.saving) return;
   if (form.id === 'login-form' && loginRetryUntil > Date.now()) return;
@@ -5944,6 +5950,19 @@ document.addEventListener('submit', async event => {
         ...item, assistant_enabled: site.assistant_enabled, assistant_timeout_ms: site.assistant_timeout_ms,
       } : item);
       try { await accountLock(persistState); } catch { storageError = true; }
+      if (version === modalVersion) closeModal();
+      toast(t('settingsSaved')); render(); return;
+    }
+    if (form.id === 'site-preset-form') {
+      if (role() !== 'owner' || offline || form.dataset.site !== selectedSite) throw new Error('forbidden');
+      const user = session.user.id;
+      const saved = await api.updateModulePreset(selectedSite, { preset: data.preset });
+      if (session?.user.id !== user) return;
+      // Only members without an explicit decision change: refresh the matrix.
+      const memberAccess = await api.listModuleAccess(saved.site_id);
+      if (session?.user.id !== user) return;
+      state.sites = state.sites.map(item => item.id === saved.site_id ? { ...item, module_preset: saved.preset } : item);
+      state.memberAccess = { ...state.memberAccess, [saved.site_id]: memberAccess };
       if (version === modalVersion) closeModal();
       toast(t('settingsSaved')); render(); return;
     }
