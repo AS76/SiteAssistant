@@ -48,6 +48,9 @@ Creare un cantiere è riservato a chi ha il ruolo **owner** su almeno un cantier
 | Codice | Sì | Univoco, massimo 30 caratteri; serve anche per assegnare gli utenti |
 | Nome | Sì | Massimo 120 caratteri |
 | Ubicazione | No | Massimo 160 caratteri |
+| Giurisdizione | Sì | Diritto applicabile al cantiere: `IT` o `UK`. Senza indicazione via API vale `IT` |
+| Fuso orario | Sì | Identificatore IANA, per esempio `Europe/Rome` |
+| Lingua dei contenuti | No | `Italiano`, `English` o non dichiarata |
 | Data inizio | No | Già impostata a oggi |
 | Data fine | No | Non può precedere la data di inizio |
 
@@ -65,7 +68,7 @@ A cosa serve: dire quale diritto si applica al cantiere, indipendentemente dalla
 
 Ogni cantiere dichiara una **giurisdizione**, `IT` o `UK`. Il valore predefinito è `IT`: un cantiere nuovo nasce così, e così restano i cantieri creati prima che il campo esistesse. Il valore è restituito dalle API del cantiere.
 
-Oggi la giurisdizione si cambia solo via API, con `PATCH /api/sites/{id}`: la modifica è riservata agli **owner** e lascia una riga nel registro di audit. La scelta non è ancora presente nella schermata **Nuovo cantiere** né in una schermata di modifica. Vedi [API REST](../../riferimento/api/#cantieri).
+Si indica alla creazione, nel modulo **Nuovo cantiere**, e si cambia dagli owner in **Impostazioni cantiere**: la modifica è riservata agli **owner** e lascia una riga nel registro di audit. Vedi [Impostazioni cantiere](../../guida/impostazioni/#impostazioni-cantiere) e [API REST](../../riferimento/api/#cantieri).
 
 ## Ruoli e visibilità
 
@@ -79,10 +82,12 @@ Sotto le schede dei cantieri, chi ha il ruolo **owner** trova la tabella **Acces
 
 **Panoramica** e **Cantieri** restano sempre accessibili e l'owner non può escludere se stesso. Un preset scelto in [Impostazioni](../../guida/impostazioni/#impostazioni-cantiere) definisce gli accessi predefiniti dei membri senza scelta esplicita. La tabella non è modificabile offline. I dettagli sono in [Utenti e ruoli](../../concetti/utenti-ruoli/#accessi-per-modulo).
 
+Accanto alla tabella, lo stesso owner trova il pannello **Ruoli del cantiere**: le assegnazioni di ruolo registrate per il cantiere, con membro, chiave del ruolo, validità e stato. È di sola lettura e le assegnazioni non cambiano l'accesso operativo, che resta governato dai membri del cantiere, finché il motore di autorizzazione non è attivo. Le assegnazioni si registrano via API: vedi [API REST](../../riferimento/api/#cantieri).
+
 ## Cosa non è ancora disponibile
 
 - Eliminare o archiviare un cantiere dall'interfaccia.
-- Modificare un cantiere dopo la creazione (nome, date, ubicazione). Gli owner possono aggiornare fuso e ora di taglio da [Impostazioni cantiere](../../guida/impostazioni/#impostazioni-cantiere) e la giurisdizione via API.
-- Gestire i **ruoli** dei membri da una schermata dedicata: in questa versione si fa via API. Gli accessi per modulo si gestiscono invece dalla tabella in fondo a questa vista.
+- Modificare un cantiere dopo la creazione (nome, date, ubicazione). Gli owner possono aggiornare fuso, ora di taglio, giurisdizione, lingua dei contenuti e finestra di avviso di Idoneità da [Impostazioni cantiere](../../guida/impostazioni/#impostazioni-cantiere).
+- Gestire i **ruoli** dei membri dall'interfaccia: in questa versione si registrano e si revocano via API. Il pannello **Ruoli del cantiere** è di sola lettura e gli accessi per modulo si gestiscono dalla tabella in fondo a questa vista.
 
 Queste operazioni non sono "nascoste": semplicemente non esistono ancora in questa versione.

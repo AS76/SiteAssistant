@@ -24,14 +24,17 @@ Per cambiare la password servono la password attuale e una nuova password, diver
 
 ## Impostazioni cantiere
 
-Per modificare il fuso orario e l'inizio del giorno operativo serve una connessione e il ruolo **Proprietario** nel cantiere selezionato.
+Per modificare il fuso orario, la giurisdizione e l'inizio del giorno operativo serve una connessione e il ruolo **Proprietario** nel cantiere selezionato.
 
 1. Seleziona il cantiere e apri l'**ingranaggio** in alto a destra.
-2. In **Impostazioni cantiere**, scegli un **Fuso orario del cantiere** dall'elenco oppure digita un identificatore IANA, per esempio `Europe/London`.
-3. Imposta **Inizio del giorno operativo** con l'ora locale del cantiere.
-4. Premi **Salva impostazioni cantiere**.
+2. In **Impostazioni cantiere**, scegli la **Giurisdizione operativa**: `IT` o `UK`, il diritto che si applica al cantiere.
+3. Scegli la **Lingua dei contenuti del cantiere**: `Italiano`, `English` o non dichiarata.
+4. Scegli un **Fuso orario del cantiere** dall'elenco oppure digita un identificatore IANA, per esempio `Europe/London`.
+5. Imposta la **Finestra di avviso idoneità (giorni)**: entro questa finestra una certificazione della vista [Idoneità](../../moduli/idoneita/#gli-stati) è «In scadenza». È un intero da 0 a 365, vale 5 per impostazione predefinita e con 0 gli avvisi si spengono.
+6. Imposta **Inizio del giorno operativo** con l'ora locale del cantiere.
+7. Premi **Salva impostazioni cantiere**.
 
-Il salvataggio vale per tutti i membri del cantiere. Vedi [Il giorno operativo](../../amministrazione/configurare-cantiere/#il-giorno-operativo).
+Il salvataggio vale per tutti i membri del cantiere e lascia una riga nel registro di audit. La vista Idoneità si ricarica con la nuova finestra di avviso. Vedi [Il giorno operativo](../../amministrazione/configurare-cantiere/#il-giorno-operativo).
 
 ## Preset accessi modulo
 

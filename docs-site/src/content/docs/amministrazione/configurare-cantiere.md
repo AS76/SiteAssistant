@@ -1,6 +1,6 @@
 ---
 title: Configurare un cantiere
-description: Codice, date, appartenenze e regole del giorno operativo.
+description: Codice, date, giurisdizione, appartenenze e regole del giorno operativo.
 ---
 
 Questa pagina raccoglie le impostazioni che riguardano un cantiere e i loro effetti pratici, per chi lo amministra.
@@ -23,9 +23,9 @@ Le date di inizio e fine sono **descrittive**: non bloccano l'inserimento di att
 Ogni cantiere dichiara il diritto che gli si applica: `IT` o `UK`. La giurisdizione appartiene al cantiere, non alla persona e non alla lingua dell'interfaccia.
 
 - Il valore predefinito è `IT`, anche per i cantieri creati prima che il campo esistesse.
-- Si indica alla creazione con `POST /api/sites` e si cambia con `PATCH /api/sites/{id}`.
+- Si indica alla creazione, nel modulo **Nuovo cantiere**, e si cambia con `PATCH /api/sites/{id}` o da **Impostazioni cantiere**.
 - Il cambio è riservato agli **owner** e lascia una riga nel registro di audit.
-- Non è ancora impostabile dall'interfaccia.
+- Con la lingua dei contenuti (`it`, `en` o non dichiarata) determina la lingua predefinita dei nuovi modelli di ispezione HSE del cantiere.
 
 ## Appartenenze e ruoli
 

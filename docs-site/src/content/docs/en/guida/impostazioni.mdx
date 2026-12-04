@@ -24,14 +24,17 @@ To change the password you need the current password and a new password, differe
 
 ## Site settings
 
-To change the time zone and the start of the operational day, you need an internet connection and the **Owner** role on the selected site.
+To change the time zone, the jurisdiction and the start of the operational day, you need an internet connection and the **Owner** role on the selected site.
 
 1. Select the site and open the **gear** in the top right.
-2. In **Site settings**, choose a **Site time zone** from the list or enter an IANA identifier such as `Europe/London`.
-3. Set **Start of the operational day** using the site's local time.
-4. Press **Save site settings**.
+2. In **Site settings**, choose the **Operational jurisdiction**: `IT` or `UK`, the law that applies to the site.
+3. Choose the **Site content language**: `Italiano`, `English` or undeclared.
+4. Choose a **Site time zone** from the list or enter an IANA identifier such as `Europe/London`.
+5. Set the **Fitness reminder window (days)**: within this window a certificate in the [Fitness](../../moduli/idoneita/#the-statuses) view counts as “Expiring”. It is a whole number from 0 to 365, it is 5 by default and with 0 the alerts turn off.
+6. Set **Start of the operational day** using the site's local time.
+7. Press **Save site settings**.
 
-The saved settings apply to all members of the site. See [The operational day](../../amministrazione/configurare-cantiere/#the-operational-day).
+The saved settings apply to all members of the site and leave a row in the audit register. The Fitness view reloads with the new reminder window. See [The operational day](../../amministrazione/configurare-cantiere/#the-operational-day).
 
 ## Module access preset
 

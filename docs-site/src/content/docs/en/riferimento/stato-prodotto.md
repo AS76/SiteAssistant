@@ -29,7 +29,8 @@ This page describes the currently published version. It is deliberately explicit
 - Overview with four indicators, a deviations donut, progress by section, hours per week and a **Work produced** panel.
 - planning export import from the interface, with preview and confirmation, for six data families and with per-site column mapping.
 - Read-only data assistant, with record citations. The owner can enable it for each site and set the response timeout. See [Assistant settings](../../guida/impostazioni/#assistant).
-- Settings for currency, decimals and separators on amounts. Owners can also set the site's time zone and operational day start.
+- Settings for currency, decimals and separators on amounts. Owners can also set the site's time zone, operational day start, jurisdiction, content language and Fitness reminder window.
+- **Site roles** panel in the Sites view, for owners: the recorded role assignments, read-only and without effect on operational access until the authorization engine is enabled.
 - Sortable tables, optional column filters and cards on phones.
 - Mobile navigation with a bottom bar.
 - Desktop navigation grouped in **Operations**, **Site** and **Management**.

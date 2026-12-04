@@ -7,6 +7,10 @@ This page collects the changes visible to those who use the application. It is n
 
 ## 4 December 2026
 
+- **Jurisdiction and content language are set from the interface.** The **Operational jurisdiction** (`IT` or `UK`) is chosen in the **New site** form, and an owner changes it in **Site settings**, together with the **Site content language** (`Italiano`, `English` or undeclared). Every save leaves a row in the audit register. See [Site settings](../../guida/impostazioni/#site-settings).
+
+- **Site roles, read-only.** In the **Sites** view, next to the Module access table, the owner finds the **Site roles** panel: the role assignments recorded for the site, with member, role key, validity and status. It is read-only and the assignments do not change operational access, which stays governed by site members, until the authorization engine is enabled. See [Sites](../../moduli/cantieri/#module-access) and [REST API](../../riferimento/api/#sites).
+
 - **The Fitness reminder window is set on the site.** In **Settings** the owner types, in days, the window within which a certificate is **Expiring**, a whole number from 0 to 365: the default stays 5 and 0 turns the alerts off. Counters, **Status** column and expiry panel all follow the same window, so the number of expiring certificates and the panel can no longer diverge. See [Fitness](../../moduli/idoneita/#the-statuses).
 
 - **Expiry alerts in Fitness.** Above the table, a read-only panel lists the certifications about to expire, ordered by urgency. It follows the site reminder window (5 days by default). See [Expiry panel](../../moduli/idoneita/#expiry-panel).

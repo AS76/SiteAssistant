@@ -7,6 +7,10 @@ Questa pagina raccoglie le modifiche visibili a chi usa l'applicazione. Non è u
 
 ## 4 dicembre 2026
 
+- **Giurisdizione e lingua dei contenuti si impostano dall'interfaccia.** La **Giurisdizione operativa** (`IT` o `UK`) si sceglie nel modulo **Nuovo cantiere** e il proprietario la cambia in **Impostazioni cantiere**, insieme alla **Lingua dei contenuti del cantiere** (`Italiano`, `English` o non dichiarata). Ogni salvataggio lascia una riga nel registro di audit. Vedi [Impostazioni cantiere](../../guida/impostazioni/#impostazioni-cantiere).
+
+- **Ruoli del cantiere in sola lettura.** Nella vista **Cantieri**, accanto alla tabella Accessi per modulo, il proprietario trova il pannello **Ruoli del cantiere**: le assegnazioni di ruolo registrate per il cantiere, con membro, chiave del ruolo, validità e stato. È di sola lettura e le assegnazioni non cambiano l'accesso operativo, che resta governato dai membri del cantiere, finché il motore di autorizzazione non è attivo. Vedi [Cantieri](../../moduli/cantieri/#accessi-per-modulo) e [API REST](../../riferimento/api/#cantieri).
+
 - **La finestra di avviso di Idoneità si imposta dal cantiere.** In **Impostazioni** il proprietario scrive in giorni la finestra entro cui una certificazione è «In scadenza», un intero da 0 a 365: il valore predefinito resta 5 e 0 disattiva gli avvisi. Contatori, colonna **Stato** e pannello delle scadenze seguono tutti la stessa finestra, quindi il numero di certificazioni in scadenza e il pannello non possono più divergere. Vedi [Idoneità](../../moduli/idoneita/#gli-stati).
 
 - **Avvisi di scadenza in Idoneità.** Sopra la tabella compare un pannello di sola lettura con le certificazioni che stanno per scadere, ordinate per urgenza. Segue la finestra di avviso del cantiere (5 giorni per impostazione predefinita). Vedi [Pannello delle scadenze](../../moduli/idoneita/#pannello-delle-scadenze).

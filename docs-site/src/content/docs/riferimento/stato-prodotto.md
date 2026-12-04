@@ -29,7 +29,8 @@ Questa pagina descrive la versione attualmente pubblicata. È deliberatamente es
 - Panoramica con quattro indicatori, ciambella delle deviazioni, avanzamento per sezione, ore per settimana e pannello **Lavoro prodotto**.
 - Import degli export di pianificazione dall'interfaccia, con anteprima e conferma, per sei famiglie di dati e con mappatura delle colonne per cantiere.
 - Assistente dati in sola lettura, con citazioni dei record. Il proprietario può attivarlo per singolo cantiere e impostarne il tempo massimo di risposta. Vedi [Assistente nelle Impostazioni](../../guida/impostazioni/#assistente).
-- Impostazioni di valuta, decimali e separatori per gli importi. Gli owner possono impostare anche il fuso e l'inizio del giorno operativo del cantiere.
+- Impostazioni di valuta, decimali e separatori per gli importi. Gli owner possono impostare anche il fuso, l'inizio del giorno operativo, la giurisdizione, la lingua dei contenuti e la finestra di avviso di Idoneità del cantiere.
+- Pannello **Ruoli del cantiere** nella vista Cantieri, per gli owner: le assegnazioni di ruolo registrate, in sola lettura e senza effetto sull'accesso operativo finché il motore di autorizzazione non è attivo.
 - Tabelle ordinabili, filtri per colonna opzionali e card su telefono.
 - Navigazione mobile con barra in basso.
 - Navigazione desktop raggruppata in **Operazioni**, **Cantiere** e **Gestione**.

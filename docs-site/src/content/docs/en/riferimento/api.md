@@ -61,21 +61,24 @@ Registration and sign-in options return the browser options plus a server-genera
 | Method | Path | Access | Notes |
 | :-- | :-- | :-- | :-- |
 | GET | `/api/sites` | authenticated | Only the sites you belong to |
-| POST | `/api/sites` | owner | `code`, `name`, `location`, `start_date`, `end_date`, `jurisdiction`, `time_zone`, `day_cutoff_time` |
+| POST | `/api/sites` | owner | `code`, `name`, `location`, `start_date`, `end_date`, `jurisdiction`, `content_language`, `time_zone`, `day_cutoff_time` |
 | GET | `/api/sites/{id}` | member | Site detail |
-| PATCH | `/api/sites/{id}` | owner | Updates one or more of `jurisdiction`, `time_zone` and `day_cutoff_time` |
+| PATCH | `/api/sites/{id}` | owner | Updates one or more of `jurisdiction`, `content_language`, `time_zone`, `day_cutoff_time` and `certification_reminder_days` |
 | PATCH | `/api/sites/{id}/assistant` | owner | Updates the assistant status and response timeout |
 | GET | `/api/sites/{id}/module-preset` | member | The site's module access preset |
 | PUT | `/api/sites/{id}/module-preset` | owner | `{ preset }` with `minimal`, `standard` or `full`; updates the preset |
 | GET | `/api/sites/{id}/members` | owner | Members and roles, with emails |
 | POST | `/api/sites/{id}/members` | owner | `{ user_id, role }`; `role: null` removes |
 | GET | `/api/sites/{id}/assignable` | owner/editor/verifier | Active members with `user_id`, `name` and `role`, without emails |
+| GET | `/api/sites/{id}/roles` | owner/editor | Active role assignments, full history and role templates; read-only shadow |
 | GET | `/api/member-access?site_id=` | member | Effective module access matrix, per member |
 | PUT | `/api/member-access` | owner | `{ site_id, member_id, module, allowed }`; updates one access row |
 
-Every site declares a **jurisdiction**, `IT` or `UK`: it is the law that applies to the site and does not depend on the interface language. If `POST /api/sites` omits it the value is `IT`, which is also the value of rows created before the field existed. `GET /api/sites` and `GET /api/sites/{id}` return `jurisdiction`, `time_zone` and `day_cutoff_time`. Both are optional on creation. The default time zone is `Europe/Rome` for `IT` and `Europe/London` for `UK`. The default cutoff is `06:00`.
+Every site declares a **jurisdiction**, `IT` or `UK`: it is the law that applies to the site and does not depend on the interface language. If `POST /api/sites` omits it the value is `IT`, which is also the value of rows created before the field existed. `GET /api/sites` and `GET /api/sites/{id}` return `jurisdiction`, `content_language`, `time_zone`, `day_cutoff_time` and `certification_reminder_days`. All of them are optional on creation. The default time zone is `Europe/Rome` for `IT` and `Europe/London` for `UK`. The default cutoff is `06:00`. The content language accepts `it`, `en` or `null` (undeclared): it is the default language of the site's new HSE inspection templates.
 
-`PATCH /api/sites/{id}` is restricted to owners and accepts one or more of `jurisdiction` (`IT` or `UK`), `time_zone` (IANA identifier) and `day_cutoff_time` (local time in `HH:MM` format). Omitted fields keep their current values. An empty body, unknown field or invalid value returns `400 VALIDATION_ERROR`. Saving writes an `update` event with `entity_type` `site` to the audit log. The jurisdiction is set through the API.
+`PATCH /api/sites/{id}` is restricted to owners and accepts one or more of `jurisdiction` (`IT` or `UK`), `content_language` (`it`, `en` or `null`), `time_zone` (IANA identifier), `day_cutoff_time` (local time in `HH:MM` format) and `certification_reminder_days` (the Fitness reminder window, a whole number from 0 to 365; 0 turns the alerts off). Omitted fields keep their current values. An empty body, unknown field or invalid value returns `400 VALIDATION_ERROR`. Saving writes an `update` event with `entity_type` `site` to the audit log. The same reminder window can be set from [Site settings](../../guida/impostazioni/#site-settings).
+
+`GET /api/sites/{id}/roles` is restricted to owners and editors and returns `assignments` (the active assignments, each with `user_id`, `role_key`, `valid_from`, `valid_to`, `reason` and any revocation data), the full `history` and the `role_templates`. Assignments are recorded in shadow mode: they do not change operational access, which stays governed by site members, until the authorization engine is enabled. Role writes are reserved to owners and are not exposed by the interface.
 
 Site list and detail responses include `assistant_enabled` (boolean) and `assistant_timeout_ms` (integer). The defaults are `false` and `20000`, including for sites that existed when the fields were introduced.
 
@@ -410,11 +413,14 @@ Employee certifications are managed from the **Fitness** view. Reading is open t
 | :-- | :-- | :-- | :-- |
 | GET | `/api/certifications?site_id=&employee_id=&category=&status=&within=` | owner/editor/verifier | List with the computed status and days left |
 | GET | `/api/certifications?site_id=&summary=1` | owner/editor/verifier | Only the counts by status and the total |
+| GET | `/api/certifications/expiring?site_id=` | owner/editor/verifier | Reminders: certifications expiring within the site's window |
 | POST | `/api/certifications` | owner/editor | `{ siteId, employeeId, name, category?, issuer?, issuedOn?, expiresOn?, outcome?, notes? }` |
 | PATCH | `/api/certifications/{id}` | owner/editor | Updates only the fields sent |
 | DELETE | `/api/certifications/{id}` | owner/editor | Deletes the row |
 
-`site_id` is required on the list. The category is `qualification`, `medical`, `training` or `other`; when omitted on creation it is `other`. The status is `expired`, `expiring`, `valid` or `no_expiry` and is **computed**, not stored: `within` is the threshold in days for “expiring” (default **30**, from 0 to 365) and `days_left` is the difference in days between expiry and today, negative for expired certificates and `null` for certificates without an expiry date.
+`site_id` is required on the list. The category is `qualification`, `medical`, `training` or `other`; when omitted on creation it is `other`. The status is `expired`, `expiring`, `valid` or `no_expiry` and is **computed**, not stored: `days_left` is the difference in days between expiry and today, negative for expired certificates and `null` for certificates without an expiry date. `within` is the window in days for “expiring” (from 0 to 365); without `within` the site's window applies (`certification_reminder_days`, 5 days by default) and with an explicit `within` the requested value wins. With window 0 no certificate is `expiring`: one expiring today stays `valid`.
+
+`GET /api/certifications/expiring` returns the site's certifications expiring within the site's window, from today to the expiry day included, ordered by expiry: already expired certificates and certificates without an expiry date are excluded. The window is the site's `certification_reminder_days` field: **5** when never set, changeable by owners with `PATCH /api/sites/{id}` as a whole number from 0 to 365, where 0 returns an empty list. This is the endpoint behind the **Certifications expiring soon** panel in the view: see [Expiry panel](../../moduli/idoneita/#expiry-panel). Reading is reserved to owners, editors and verifiers, and a `viewer` receives `403 CERT_FORBIDDEN`.
 
 `name` is required, 1 to 120 characters; `issuer` allows up to 200 characters, `outcome` up to 500 and `notes` up to 2000. `issued_on` and `expires_on` are `YYYY-MM-DD` dates and the expiry cannot precede the issue date. The `employee_id` must belong to the site. Deletion is **logical**: the row leaves the lists, the counters and the details and stays in the [audit register](#audit-register). Dedicated codes: `CERT_INVALID` (400), `CERT_FORBIDDEN` (403), `CERT_NOT_FOUND` (404).
 

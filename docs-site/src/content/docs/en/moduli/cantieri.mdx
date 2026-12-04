@@ -48,6 +48,9 @@ Creating a site is reserved to users with the **owner** role on at least one sit
 | Code | Yes | Unique, at most 30 characters; also used to assign users |
 | Name | Yes | At most 120 characters |
 | Location | No | At most 160 characters |
+| Jurisdiction | Yes | The law that applies to the site: `IT` or `UK`. When omitted through the API the value is `IT` |
+| Time zone | Yes | IANA identifier, for example `Europe/Rome` |
+| Content language | No | `Italiano`, `English` or undeclared |
 | Start date | No | Pre-filled with today |
 | End date | No | Cannot be before the start date |
 
@@ -65,7 +68,7 @@ What it is for: stating which law applies to the site, regardless of the interfa
 
 Every site declares a **jurisdiction**, `IT` or `UK`. The default is `IT`: a new site is created that way, and so stay the sites created before the field existed. The value is returned by the site APIs.
 
-Today the jurisdiction can only be changed through the API, with `PATCH /api/sites/{id}`: the change is reserved to **owners** and leaves a row in the audit register. The choice is not yet available in the **New site** form or in an edit screen. See [REST API](../../riferimento/api/#sites).
+It is chosen when the site is created, in the **New site** form, and changed by owners in **Site settings**: the change is reserved to **owners** and leaves a row in the audit register. See [Site settings](../../guida/impostazioni/#site-settings) and [REST API](../../riferimento/api/#sites).
 
 ## Roles and visibility
 
@@ -79,10 +82,12 @@ Below the site cards, users with the **owner** role find the **Module access** t
 
 **Overview** and **Sites** stay always available and an owner cannot exclude themselves. A preset chosen in [Settings](../../guida/impostazioni/#site-settings) defines the default access of members without an explicit choice. The table cannot be edited offline. Details are in [Users and roles](../../concetti/utenti-ruoli/#module-access).
 
+Next to the table, the same owner finds the **Site roles** panel: the role assignments recorded for the site, with member, role key, validity and status. It is read-only and the assignments do not change operational access, which stays governed by site members, until the authorization engine is enabled. Assignments are recorded through the API: see [REST API](../../riferimento/api/#sites).
+
 ## What is not available yet
 
 - Deleting or archiving a site from the interface.
-- Editing a site after creation (name, dates, location): owners can update the time zone and cutoff in [Site settings](../../guida/impostazioni/#site-settings) and the jurisdiction through the API.
-- Managing member **roles** from a dedicated screen: in this version it is done via API. Module access is managed from the table at the bottom of this view.
+- Editing a site after creation (name, dates, location): owners can update the time zone, cutoff, jurisdiction, content language and the Fitness reminder window in [Site settings](../../guida/impostazioni/#site-settings).
+- Managing member **roles** from the interface: in this version they are recorded and revoked via API. The **Site roles** panel is read-only, and module access is managed from the table at the bottom of this view.
 
 These operations are not "hidden": they simply do not exist yet in this version.

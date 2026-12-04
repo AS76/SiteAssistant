@@ -1,6 +1,6 @@
 ---
 title: Configure a site
-description: Code, dates, memberships and the operational-day rules.
+description: Code, dates, jurisdiction, memberships and the operational-day rules.
 ---
 
 This page collects the settings that concern a site and their practical effects, for those who administer it.
@@ -23,9 +23,9 @@ The start and end dates are **descriptive**: they do not block entering tasks or
 Every site declares the law that applies to it: `IT` or `UK`. The jurisdiction belongs to the site, not to the person and not to the interface language.
 
 - The default is `IT`, including for sites created before the field existed.
-- It is given at creation with `POST /api/sites` and changed with `PATCH /api/sites/{id}`.
+- It is given at creation, in the **New site** form, and changed with `PATCH /api/sites/{id}` or from **Site settings**.
 - The change is reserved to **owners** and leaves a row in the audit register.
-- It cannot be set from the interface yet.
+- Together with the content language (`it`, `en` or undeclared) it determines the default language of the site's new HSE inspection templates.
 
 ## Memberships and roles
 
