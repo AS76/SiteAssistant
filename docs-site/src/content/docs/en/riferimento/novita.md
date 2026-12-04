@@ -13,6 +13,8 @@ This page collects the changes visible to those who use the application. It is n
 
 - **Retention cleanup extended to expired invitations and pending requests.** The manual retention cleanup now also deletes expired invitations that were never used or revoked, and signup requests still pending, each after 7 days by default, configurable with `RETENTION_EXPIRED_INVITATIONS_DAYS` and `RETENTION_PENDING_SIGNUP_REQUESTS_DAYS`. See [Privacy and responsibility](../../amministrazione/privacy-responsabilita/).
 
+- **Inactive demo accounts disabled.** The manual retention cleanup now disables demo accounts with no sign-in for 30 days and revokes their sessions in the same operation. An account whose disabling would leave a site without any enabled administrator is excluded and reported separately. The window is configurable with `RETENTION_DEMO_ACCOUNT_INACTIVE_DAYS`. Permanent deletion is not active: after a further 60 days accounts are only counted. See [Privacy and responsibility](../../amministrazione/privacy-responsabilita/).
+
 - **The Fitness reminder window is set on the site.** In **Settings** the owner types, in days, the window within which a certificate is **Expiring**, a whole number from 0 to 365: the default stays 5 and 0 turns the alerts off. Counters, **Status** column and expiry panel all follow the same window, so the number of expiring certificates and the panel can no longer diverge. See [Fitness](../../moduli/idoneita/#the-statuses).
 
 - **Expiry alerts in Fitness.** Above the table, a read-only panel lists the certifications about to expire, ordered by urgency. It follows the site reminder window (5 days by default). See [Expiry panel](../../moduli/idoneita/#expiry-panel).
