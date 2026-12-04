@@ -7,6 +7,8 @@ Questa pagina raccoglie le modifiche visibili a chi usa l'applicazione. Non è u
 
 ## 4 dicembre 2026
 
+- **Promemoria delle scadenze delle certificazioni.** Ogni cantiere ha una soglia propria di preavviso per le certificazioni in scadenza: 5 giorni per impostazione predefinita, modificabile dall'owner tra 0 e 365 via API. L'endpoint `GET /api/certifications/expiring` elenca le certificazioni che scadono entro la soglia, giorno di scadenza incluso, e l'impostazione a 0 svuota l'elenco. Per ora la funzione è solo via API: l'interfaccia non espone né la soglia né l'elenco. Vedi [Idoneità](../../moduli/idoneita/#il-promemoria-delle-scadenze) e [API REST](../../riferimento/api/#idoneit%C3%A0).
+
 - **Preset accessi modulo.** In **Impostazioni**, un proprietario può scegliere un preset predefinito per il cantiere: **Minimo**, **Standard** o **Completo**. Il preset definisce solo gli accessi predefiniti dei membri senza scelta esplicita nella tabella [Accessi per modulo](../../amministrazione/utenti-e-ruoli/#accessi-per-modulo); le scelte già registrate restano invariate. Un cantiere che non ha mai scelto un preset conserva gli accessi predefiniti originali. Vedi [Preset accessi modulo](../../guida/impostazioni/#preset-accessi-modulo) e [API REST](../../riferimento/api/#cantieri).
 
 ## 3 dicembre 2026

@@ -40,6 +40,7 @@ Questa pagina descrive la versione attualmente pubblicata. È deliberatamente es
 ## Disponibile solo via API (non nell'interfaccia)
 
 - Gestione dei membri del cantiere.
+- **Promemoria delle scadenze delle certificazioni**: la soglia di preavviso per cantiere (`certification_reminder_days`, da 0 a 365 giorni) e l'elenco delle certificazioni in scadenza entro la soglia si leggono e si impostano via API; l'interfaccia non li espone.
 - Import degli snapshot tramite endpoint dedicati (oltre all'import di pianificazione dall'interfaccia): WBS, presenze, avanzamento e deviazioni.
 - Creazione ed eliminazione dei tipi di avanzamento e dei loro pesi.
 - **Impatti economici**: consultazione e chiusura con esito sono disponibili anche dall'interfaccia; creazione e aggiornamento degli importi restano via API.

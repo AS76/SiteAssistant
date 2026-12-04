@@ -63,7 +63,7 @@ Registration and sign-in options return the browser options plus a server-genera
 | GET | `/api/sites` | authenticated | Only the sites you belong to |
 | POST | `/api/sites` | owner | `code`, `name`, `location`, `start_date`, `end_date`, `jurisdiction`, `time_zone`, `day_cutoff_time` |
 | GET | `/api/sites/{id}` | member | Site detail |
-| PATCH | `/api/sites/{id}` | owner | Updates one or more of `jurisdiction`, `time_zone` and `day_cutoff_time` |
+| PATCH | `/api/sites/{id}` | owner | Updates one or more of `jurisdiction`, `time_zone`, `day_cutoff_time` and `certification_reminder_days` |
 | PATCH | `/api/sites/{id}/assistant` | owner | Updates the assistant status and response timeout |
 | GET | `/api/sites/{id}/module-preset` | member | The site's module access preset |
 | PUT | `/api/sites/{id}/module-preset` | owner | `{ preset }` with `minimal`, `standard` or `full`; updates the preset |
@@ -75,7 +75,7 @@ Registration and sign-in options return the browser options plus a server-genera
 
 Every site declares a **jurisdiction**, `IT` or `UK`: it is the law that applies to the site and does not depend on the interface language. If `POST /api/sites` omits it the value is `IT`, which is also the value of rows created before the field existed. `GET /api/sites` and `GET /api/sites/{id}` return `jurisdiction`, `time_zone` and `day_cutoff_time`. Both are optional on creation. The default time zone is `Europe/Rome` for `IT` and `Europe/London` for `UK`. The default cutoff is `06:00`.
 
-`PATCH /api/sites/{id}` is restricted to owners and accepts one or more of `jurisdiction` (`IT` or `UK`), `time_zone` (IANA identifier) and `day_cutoff_time` (local time in `HH:MM` format). Omitted fields keep their current values. An empty body, unknown field or invalid value returns `400 VALIDATION_ERROR`. Saving writes an `update` event with `entity_type` `site` to the audit log. The jurisdiction is set through the API.
+`PATCH /api/sites/{id}` is restricted to owners and accepts one or more of `jurisdiction` (`IT` or `UK`), `time_zone` (IANA identifier), `day_cutoff_time` (local time in `HH:MM` format) and `certification_reminder_days` (an integer from 0 to 365, the lead days for certification expiry reminders: 5 by default, 0 turns the reminder list off). Omitted fields keep their current values. An empty body, unknown field or invalid value returns `400 VALIDATION_ERROR`. Saving writes an `update` event with `entity_type` `site` to the audit log. The jurisdiction is set through the API.
 
 Site list and detail responses include `assistant_enabled` (boolean) and `assistant_timeout_ms` (integer). The defaults are `false` and `20000`, including for sites that existed when the fields were introduced.
 
@@ -410,6 +410,7 @@ Employee certifications are managed from the **Fitness** view. Reading is open t
 | :-- | :-- | :-- | :-- |
 | GET | `/api/certifications?site_id=&employee_id=&category=&status=&within=` | owner/editor/verifier | List with the computed status and days left |
 | GET | `/api/certifications?site_id=&summary=1` | owner/editor/verifier | Only the counts by status and the total |
+| GET | `/api/certifications/expiring?site_id=` | owner/editor/verifier | Reminders: certificates expiring within the site's lead time |
 | POST | `/api/certifications` | owner/editor | `{ siteId, employeeId, name, category?, issuer?, issuedOn?, expiresOn?, outcome?, notes? }` |
 | PATCH | `/api/certifications/{id}` | owner/editor | Updates only the fields sent |
 | DELETE | `/api/certifications/{id}` | owner/editor | Deletes the row |
@@ -417,6 +418,8 @@ Employee certifications are managed from the **Fitness** view. Reading is open t
 `site_id` is required on the list. The category is `qualification`, `medical`, `training` or `other`; when omitted on creation it is `other`. The status is `expired`, `expiring`, `valid` or `no_expiry` and is **computed**, not stored: `within` is the threshold in days for “expiring” (default **30**, from 0 to 365) and `days_left` is the difference in days between expiry and today, negative for expired certificates and `null` for certificates without an expiry date.
 
 `name` is required, 1 to 120 characters; `issuer` allows up to 200 characters, `outcome` up to 500 and `notes` up to 2000. `issued_on` and `expires_on` are `YYYY-MM-DD` dates and the expiry cannot precede the issue date. The `employee_id` must belong to the site. Deletion is **logical**: the row leaves the lists, the counters and the details and stays in the [audit register](#audit-register). Dedicated codes: `CERT_INVALID` (400), `CERT_FORBIDDEN` (403), `CERT_NOT_FOUND` (404).
+
+`GET /api/certifications/expiring` returns the site's certificates expiring within the site's lead time, from today to the expiry day inclusive, sorted by expiry: already expired certificates and those without an expiry date are excluded. The lead time is the site's `certification_reminder_days` field: **5** when never set, changeable by owners with `PATCH /api/sites/{id}` as an integer from 0 to 365, where 0 returns an empty list. Reading is reserved to owners, editors and verifiers, and a `viewer` receives `403 CERT_FORBIDDEN`.
 
 ## HSE
 

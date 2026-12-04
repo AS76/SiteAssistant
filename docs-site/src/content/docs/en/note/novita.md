@@ -7,6 +7,8 @@ This page collects the changes visible to those who use the application. It is n
 
 ## 4 December 2026
 
+- **Certification expiry reminders.** Each site has its own lead time for expiring certifications: 5 days by default, changeable by an owner between 0 and 365 through the API. The `GET /api/certifications/expiring` endpoint lists the certificates expiring within the lead time, expiry day included, and a value of 0 empties the list. For now the feature is API only: the interface exposes neither the lead time nor the list. See [Fitness](../../moduli/idoneita/#expiry-reminders) and [REST API](../../riferimento/api/#fitness).
+
 - **Module access preset.** In **Settings**, an owner can choose a default preset for the site: **Minimal**, **Standard** or **Full**. The preset only defines the default access of members without an explicit choice in the [Module access](../../amministrazione/utenti-e-ruoli/#module-access) table; decisions already recorded are never changed. A site that has never chosen a preset keeps the original defaults. See [Module access preset](../../guida/impostazioni/#module-access-preset) and [REST API](../../riferimento/api/#sites).
 
 ## 3 December 2026

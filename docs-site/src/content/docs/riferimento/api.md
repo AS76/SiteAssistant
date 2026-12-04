@@ -63,7 +63,7 @@ Le opzioni di registrazione e di accesso restituiscono le opzioni per il browser
 | GET | `/api/sites` | autenticato | Solo i cantieri di cui sei membro |
 | POST | `/api/sites` | owner | `code`, `name`, `location`, `start_date`, `end_date`, `jurisdiction`, `time_zone`, `day_cutoff_time` |
 | GET | `/api/sites/{id}` | membro | Dettaglio cantiere |
-| PATCH | `/api/sites/{id}` | owner | Aggiorna uno o più campi tra `jurisdiction`, `time_zone` e `day_cutoff_time` |
+| PATCH | `/api/sites/{id}` | owner | Aggiorna uno o più campi tra `jurisdiction`, `time_zone`, `day_cutoff_time` e `certification_reminder_days` |
 | PATCH | `/api/sites/{id}/assistant` | owner | Aggiorna lo stato e il tempo massimo di risposta dell’assistente |
 | GET | `/api/sites/{id}/module-preset` | membro | Preset degli accessi per modulo del cantiere |
 | PUT | `/api/sites/{id}/module-preset` | owner | `{ preset }` con `minimal`, `standard` o `full`; aggiorna il preset |
@@ -75,7 +75,7 @@ Le opzioni di registrazione e di accesso restituiscono le opzioni per il browser
 
 Ogni cantiere dichiara una **giurisdizione**, `IT` o `UK`: è il diritto che si applica al cantiere e non dipende dalla lingua dell'interfaccia. Se `POST /api/sites` non la indica vale `IT`, che è anche il valore delle righe create prima dell'introduzione del campo. `GET /api/sites` e `GET /api/sites/{id}` restituiscono `jurisdiction`, `time_zone` e `day_cutoff_time`. In creazione questi campi sono facoltativi. Il fuso predefinito è `Europe/Rome` per `IT` e `Europe/London` per `UK`. L'ora di taglio predefinita è `06:00`.
 
-`PATCH /api/sites/{id}` è riservato agli owner e accetta uno o più dei campi `jurisdiction` (`IT` o `UK`), `time_zone` (identificatore IANA) e `day_cutoff_time` (ora locale in formato `HH:MM`). I campi omessi conservano il valore corrente. Un corpo vuoto, un campo sconosciuto o un valore non valido restituisce `400 VALIDATION_ERROR`. Il salvataggio scrive un evento `update` con `entity_type` `site` nel registro di audit. La giurisdizione si imposta via API.
+`PATCH /api/sites/{id}` è riservato agli owner e accetta uno o più dei campi `jurisdiction` (`IT` o `UK`), `time_zone` (identificatore IANA), `day_cutoff_time` (ora locale in formato `HH:MM`) e `certification_reminder_days` (intero tra 0 e 365, giorni di preavviso per i promemoria delle scadenze delle certificazioni: 5 per impostazione predefinita, 0 disattiva l'elenco dei promemoria). I campi omessi conservano il valore corrente. Un corpo vuoto, un campo sconosciuto o un valore non valido restituisce `400 VALIDATION_ERROR`. Il salvataggio scrive un evento `update` con `entity_type` `site` nel registro di audit. La giurisdizione si imposta via API.
 
 Le risposte di elenco e dettaglio dei cantieri includono `assistant_enabled` (booleano) e `assistant_timeout_ms` (intero). I valori predefiniti sono `false` e `20000` anche per i cantieri esistenti al momento dell'introduzione dei campi.
 
@@ -410,6 +410,7 @@ Le certificazioni dei dipendenti si gestiscono dalla vista **Idoneità**. La let
 | :-- | :-- | :-- | :-- |
 | GET | `/api/certifications?site_id=&employee_id=&category=&status=&within=` | owner/editor/verifier | Elenco con stato calcolato e giorni residui |
 | GET | `/api/certifications?site_id=&summary=1` | owner/editor/verifier | Solo i conteggi per stato e il totale |
+| GET | `/api/certifications/expiring?site_id=` | owner/editor/verifier | Promemoria: certificazioni in scadenza entro la soglia del cantiere |
 | POST | `/api/certifications` | owner/editor | `{ siteId, employeeId, name, category?, issuer?, issuedOn?, expiresOn?, outcome?, notes? }` |
 | PATCH | `/api/certifications/{id}` | owner/editor | Aggiorna solo i campi inviati |
 | DELETE | `/api/certifications/{id}` | owner/editor | Elimina la riga |
@@ -417,6 +418,8 @@ Le certificazioni dei dipendenti si gestiscono dalla vista **Idoneità**. La let
 `site_id` è obbligatorio nell'elenco. La categoria vale `qualification`, `medical`, `training` o `other`; se manca in creazione vale `other`. Lo stato vale `expired`, `expiring`, `valid` o `no_expiry` ed è **calcolato**, non memorizzato: `within` è la soglia in giorni per «in scadenza» (default **30**, da 0 a 365) e `days_left` è la differenza in giorni tra scadenza e oggi, negativa per le scadute e `null` per le certificazioni senza scadenza.
 
 `name` è obbligatorio, da 1 a 120 caratteri; `issuer` arriva a 200 caratteri, `outcome` a 500 e `notes` a 2000. `issued_on` ed `expires_on` sono date `YYYY-MM-DD` e la scadenza non può precedere il rilascio. L'`employee_id` deve appartenere al cantiere. L'eliminazione è **logica**: la riga esce dagli elenchi, dai contatori e dai dettagli e resta nel [registro di audit](#registro-di-audit). Codici dedicati: `CERT_INVALID` (400), `CERT_FORBIDDEN` (403), `CERT_NOT_FOUND` (404).
+
+`GET /api/certifications/expiring` restituisce le certificazioni del cantiere che scadono entro la soglia del cantiere, dal giorno stesso a quello di scadenza incluso, ordinate per scadenza: le già scadute e quelle senza scadenza sono escluse. La soglia è il campo `certification_reminder_days` del cantiere: **5** se mai impostato, modificabile dagli owner con `PATCH /api/sites/{id}` come intero tra 0 e 365, dove 0 restituisce un elenco vuoto. La lettura è riservata a owner, editor e verificatori e un `viewer` riceve `403 CERT_FORBIDDEN`.
 
 ## HSE
 

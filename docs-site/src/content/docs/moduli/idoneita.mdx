@@ -33,6 +33,12 @@ L'elenco parte ordinato per scadenza; le certificazioni senza scadenza stanno in
 
 La soglia di **30 giorni** è quella predefinita usata dall'interfaccia. Il calcolo avviene al momento della lettura: una certificazione diventa **In scadenza** e poi **Scaduta** da sola, senza che nessuno debba aggiornare la riga. Per usare una soglia diversa vedi [API REST](../../riferimento/api/#idoneit%C3%A0).
 
+## Il promemoria delle scadenze
+
+Ogni cantiere ha una soglia propria per i promemoria delle scadenze: **5 giorni** per impostazione predefinita, modificabile dall'owner tra 0 e 365. Il giorno di scadenza è incluso; le certificazioni già scadute no. Con il valore 0 l'elenco dei promemoria resta vuoto, senza disattivare lo stato calcolato dell'elenco completo.
+
+La soglia si imposta via API, con `PATCH /api/sites/{id}` e il campo `certification_reminder_days`; l'interfaccia non la espone ancora. Il salvataggio è riservato agli owner e vale per tutto il cantiere. L'elenco dei promemoria si legge via API: vedi [API REST](../../riferimento/api/#idoneit%C3%A0).
+
 ## Aggiungere o modificare una certificazione
 
 Il pulsante **Nuova certificazione** è disponibile per owner ed editor con accesso **Nominativi e ore individuali**.
@@ -88,4 +94,4 @@ Le certificazioni sono dati personali: il ruolo `viewer` non le consulta. La vis
 - **Elenco vuoto:** il cantiere non ha ancora certificazioni, oppure i filtri si sommano. Azzera i filtri disponibili.
 :::
 
-Le stesse righe sono disponibili via API, con gli endpoint `/api/certifications`: vedi [API REST](../../riferimento/api/#idoneit%C3%A0).
+Le stesse righe sono disponibili via API, con gli endpoint `/api/certifications`: vedi [API REST](../../riferimento/api/#idoneit%C3%A0). L'elenco dei promemoria di scadenza usa la soglia del cantiere, non quella dell'interfaccia.

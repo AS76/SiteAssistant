@@ -40,6 +40,7 @@ This page describes the currently published version. It is deliberately explicit
 ## Available only via API (not in the interface)
 
 - Managing site members.
+- **Certification expiry reminders**: the per-site lead time (`certification_reminder_days`, 0 to 365 days) and the list of certificates expiring within it are read and set through the API; the interface does not expose them.
 - Importing snapshots through dedicated endpoints (in addition to the planning import in the interface): WBS, attendance, progress and deviations.
 - Creating and deleting progress types and their weights.
 - **Cost impacts**: viewing and closing with a result are also available in the interface; creating an impact and updating amounts stay API only.

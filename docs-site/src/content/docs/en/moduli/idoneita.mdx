@@ -33,6 +33,12 @@ The list starts sorted by expiry; certificates without an expiry date go last. T
 
 The **30 days** threshold is the default used by the interface. The calculation happens at read time: a certificate becomes **Expiring** and then **Expired** on its own, without anyone updating the row. For a different threshold see [REST API](../../riferimento/api/#fitness).
 
+## Expiry reminders
+
+Each site has its own lead time for certification expiry reminders: **5 days** by default, changeable by an owner between 0 and 365. The expiry day itself is included; certificates already expired are not. With the value 0 the reminder list stays empty, without turning off the computed status of the full list.
+
+The lead time is set through the API, with `PATCH /api/sites/{id}` and the `certification_reminder_days` field; the interface does not expose it yet. Saving is reserved to owners and applies to the whole site. The reminder list is read through the API: see [REST API](../../riferimento/api/#fitness).
+
 ## Adding or editing a certificate
 
 The **New certificate** button is available to owners and editors with **Worker names and individual hours** access.
@@ -88,4 +94,4 @@ Certifications are personal records: the `viewer` role does not read them. The v
 - **Empty list:** the site has no certifications yet, or the filters combine. Clear the available filters.
 :::
 
-The same rows are available through the API, with the `/api/certifications` endpoints: see [REST API](../../riferimento/api/#fitness).
+The same rows are available through the API, with the `/api/certifications` endpoints: see [REST API](../../riferimento/api/#fitness). The expiry reminder list uses the site's lead time, not the interface threshold.
