@@ -5,6 +5,7 @@ import test from 'node:test';
 import { promisify } from 'node:util';
 import { createContext, runInContext } from 'node:vm';
 import { createServer } from '../server/http.mjs';
+import { messages } from '../app/i18n.mjs';
 import { validatePrivacyNotice } from '../server/privacy.mjs';
 import { requestListener } from './helpers/auth.mjs';
 
@@ -137,6 +138,64 @@ test('public UI shows the notice links only when the status endpoint says they a
 
   assert.ok(source.includes('privacy.hidden = noticeAvailability?.privacy !== true'));
   assert.ok(source.includes("cookie.hidden = noticeAvailability?.cookie !== true"));
+});
+
+test('access-request UI hides its email form on unavailable status or fetch errors and reopens it when publishable', async () => {
+  const source = await readFile(new URL('../app/app.mjs', import.meta.url), 'utf8');
+  const statusStart = source.indexOf('let noticeAvailability, noticeStatusLoaded = false;');
+  const statusEnd = source.indexOf('function renderChrome()');
+  const formStart = source.indexOf('function emailFormContent(');
+  const formEnd = source.indexOf('async function fillLocationSuggestions', formStart);
+  assert.ok(statusStart >= 0 && statusEnd > statusStart && formStart >= 0 && formEnd > formStart);
+  const links = { '#privacy-link': { hidden: true }, '#cookie-link': { hidden: true } };
+  const modals = [];
+  let reply = { privacy: true, cookie: true };
+  let fail = false;
+  const context = createContext({
+    api: { baseUrl: 'https://api.example.invalid' },
+    fetch: async () => {
+      if (fail) throw new Error('offline');
+      return { ok: true, json: async () => reply };
+    },
+    $: selector => links[selector],
+    modalVersion: 0,
+    language: 'it',
+    t: key => messages[context.language][key],
+    esc: value => String(value ?? '').replace(/[&<>"']/g, character =>
+      ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]),
+    formActions: () => '<div class="form-actions"></div>',
+    showModal: (title, content) => { modals.push({ title, content }); context.modalVersion++; },
+  });
+  runInContext(source.slice(statusStart, statusEnd), context);
+  runInContext(source.slice(formStart, formEnd), context);
+
+  await runInContext("showEmailForm('request')", context);
+  assert.match(modals.at(-1).content, /<form id="request-form">/);
+  assert.match(modals.at(-1).content, /type="email"/);
+
+  reply = { privacy: false, cookie: false };
+  await runInContext("showEmailForm('request')", context);
+  assert.ok(!modals.at(-1).content.includes('<form'));
+  assert.ok(!modals.at(-1).content.includes('type="email"'));
+  assert.ok(modals.at(-1).content.includes('Le richieste di accesso sono temporaneamente sospese: l&#39;informativa privacy non è ancora pubblicata su questa installazione.'));
+
+  context.language = 'en';
+  await runInContext("showEmailForm('request')", context);
+  assert.ok(modals.at(-1).content.includes('Access requests are temporarily suspended: the privacy notice is not published yet on this installation.'));
+
+  fail = true;
+  await runInContext("showEmailForm('request')", context);
+  assert.ok(!modals.at(-1).content.includes('<form'));
+  assert.ok(modals.at(-1).content.includes('Access requests are temporarily suspended: the privacy notice is not published yet on this installation.'));
+
+  fail = false;
+  reply = { privacy: true, cookie: true };
+  await runInContext("showEmailForm('request')", context);
+  assert.match(modals.at(-1).content, /<form id="request-form">/);
+
+  reply = { privacy: false, cookie: false };
+  await runInContext("showEmailForm('forgot')", context);
+  assert.match(modals.at(-1).content, /<form id="forgot-form">/);
 });
 
 test('reserved privacy and controller contacts are rejected above example', () => {

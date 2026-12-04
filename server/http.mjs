@@ -488,6 +488,11 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
           throw new RepositoryError(400, 'Language must be it, en or null.', 'VALIDATION_ERROR');
         }
         (signup ? requestLimiter : forgotLimiter).attempt(ip, email);
+        if (signup && noticeStatus(privacyConfig).privacy !== true) {
+          const language = input.language ?? languageFromRequest(request, url);
+          const message = messages[language].signupPrivacyUnavailable;
+          return json(response, 503, { error: message, code: 'PRIVACY_NOTICE_UNAVAILABLE' });
+        }
         // Preflight also covers no-op cases, keeping configuration errors uniform.
         if (signup && (typeof ownerEmail !== 'string' || !ownerEmail.trim())) throw new MailNotConfiguredError();
         mailer.assertConfigured?.();

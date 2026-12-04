@@ -14,11 +14,21 @@ const ownerEmail = 'owner@example.invalid';
 const accepted = { status: 'accepted' };
 const oldPassword = 'Synthetic-old-password!';
 const newPassword = 'Synthetic-new-password!';
+// Existing signup scenarios exercise the publishable flow, now explicitly gated by privacy status.
+const publishablePrivacyConfig = {
+  notice: { state: 'pending-legal-review', version: '1.0-test' },
+  updatedAt: '2026-11-25',
+  operator: { name: 'Synthetic Controller', address: 'Fictional postal address', privacyEmail: 'privacy@controller.test' },
+  purposes: [{ purpose: 'Manage synthetic accounts', legalBasis: 'Synthetic contract basis' }],
+  legalBases: ['Synthetic contract basis'], services: [],
+  retention: { signupRequests: { period: '30 days', basis: 'Synthetic review window' } },
+  rights: 'Synthetic rights description', complaintAuthority: 'Fictional supervisory authority',
+};
 async function fixture(t, options = {}) {
   const database = await openTestDb(); t.after(database.close);
   const mail = [];
   const mailer = async message => { mail.push(message); };
-  const request = requestListener(createServer(database.db, { mailer, ownerEmail, publicUrl: 'https://app.example.invalid', ...options }));
+  const request = requestListener(createServer(database.db, { mailer, ownerEmail, publicUrl: 'https://app.example.invalid', privacyConfig: publishablePrivacyConfig, ...options }));
   const post = (path, body, cookie) => request(`/api/auth/${path}`, { method: 'POST', body, cookie });
   const decide = (url, decision = 'approve') => request('/api/auth/request/decide', {
     method: 'POST', rawBody: new URLSearchParams({ token: url.searchParams.get('token'), decision }).toString(),

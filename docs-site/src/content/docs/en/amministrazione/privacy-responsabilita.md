@@ -65,6 +65,8 @@ The configuration declares a status, and the status decides what the site may sh
 
 A configuration that declares itself approved without those three references is treated as pending review: the software cannot claim an approval nobody gave. The status cannot be changed from the interface or with a request parameter.
 
+When the privacy notice is not publishable, self-service access requests are suspended too: the interface shows a note instead of the email form and `POST /api/auth/request` responds `503` before creating a request or sending email. In both `pending-legal-review` and `approved` states the request flow becomes available again without additional configuration. Login, invitations, password recovery and decisions on requests already received are not affected by this gate.
+
 ## Product capabilities are not legal compliance
 
 Per-site roles and per-module access are useful technical controls. They do **not** replace the organisation's determination of who may lawfully view each category of information. An `owner` can access **every module on their site** regardless of module-access switches; those switches do not restrict an owner. The reviewed version has no field-level permissions and no complete workflow for handling individuals' data protection requests.
