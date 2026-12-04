@@ -1355,18 +1355,19 @@ function renderSiteRolesPanel() {
   body.innerHTML = siteRolesContent(siteId);
 }
 async function loadSiteRoles(selected = siteId, { reload = false } = {}) {
+  const activeView = typeof view === 'undefined' ? null : view;
   const user = session?.user.id;
   if (!selected || !user || role() !== 'owner' || offline) return;
   if (reload) siteRolesCache.delete(selected);
   if (siteRolesCache.has(selected)) return;
   const entry = { pending: true, data: null, error: null };
   siteRolesCache.set(selected, entry);
-  if (view === 'sites' && siteId === selected) renderSiteRolesPanel();
+  if (activeView === 'sites' && siteId === selected) renderSiteRolesPanel();
   try { entry.data = await freshApi.listSiteRoles(selected); }
   catch (error) { entry.error = error; }
   finally {
     entry.pending = false;
-    if (view === 'sites' && siteId === selected && session?.user.id === user) renderSiteRolesPanel();
+    if (activeView === 'sites' && siteId === selected && session?.user.id === user) renderSiteRolesPanel();
   }
 }
 function showSiteRoleForm() {
