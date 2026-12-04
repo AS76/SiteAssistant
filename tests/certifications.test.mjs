@@ -179,6 +179,58 @@ for (const driver of ['sqlite', 'pg']) test(`Employee certifications ${driver}`,
     }
   });
 
+  await t.test('reminders follow the site lead days, include the boundary and exclude expired rows', async t => {
+    const f = await fixture();
+    const readSite = () => api(`/api/sites/${f.site.id}`, { cookie: cookies.editor });
+    t.assert.strictEqual((await readSite()).status, 200);
+    t.assert.strictEqual((await readSite()).body.certification_reminder_days, 5);
+
+    const inside = await f.create({ name: 'Inside lead', expiresOn: offsetDate(4) });
+    const atLead = await f.create({ name: 'At lead', expiresOn: offsetDate(5) });
+    const outside = await f.create({ name: 'Beyond lead', expiresOn: offsetDate(6) });
+    const expired = await f.create({ name: 'Expired', expiresOn: offsetDate(-1) });
+    const permanent = await f.create({ name: 'Permanent' });
+    const reminder = (cookie = cookies.verifier) => api(`/api/certifications/expiring?site_id=${f.site.id}`, { cookie });
+    const ids = response => response.body.map(row => row.id);
+
+    const initial = await reminder();
+    t.assert.strictEqual(initial.status, 200);
+    t.assert.deepStrictEqual(ids(initial), [inside.id, atLead.id]);
+    for (const excluded of [expired, outside, permanent]) t.assert.ok(!ids(initial).includes(excluded.id));
+    t.assert.deepStrictEqual(ids(await reminder(cookies.editor)), [inside.id, atLead.id]);
+    t.assert.deepStrictEqual(ids(await reminder(cookies.owner)), [inside.id, atLead.id]);
+
+    const narrow = await api(`/api/sites/${f.site.id}`, { method: 'PATCH', cookie: cookies.owner,
+      body: { certification_reminder_days: 4 } });
+    t.assert.strictEqual(narrow.status, 200);
+    t.assert.strictEqual(narrow.body.certification_reminder_days, 4);
+    t.assert.deepStrictEqual(ids(await reminder()), [inside.id]);
+
+    const disabled = await api(`/api/sites/${f.site.id}`, { method: 'PATCH', cookie: cookies.owner,
+      body: { certification_reminder_days: 0 } });
+    t.assert.strictEqual(disabled.status, 200);
+    t.assert.strictEqual(disabled.body.certification_reminder_days, 0);
+    t.assert.deepStrictEqual((await reminder()).body, []);
+    t.assert.strictEqual((await readSite()).body.certification_reminder_days, 0);
+
+    // Settings remain owner-only and the reminder list stays read-only for the
+    // roles that already read certifications.
+    t.assert.strictEqual((await api(`/api/sites/${f.site.id}`, { method: 'PATCH', cookie: cookies.editor,
+      body: { certification_reminder_days: 10 } })).status, 403);
+    const forbidden = await reminder(cookies.viewer);
+    t.assert.strictEqual(forbidden.status, 403);
+    t.assert.strictEqual(forbidden.body.code, 'CERT_FORBIDDEN');
+    const anonymous = await api(`/api/certifications/expiring?site_id=${f.site.id}`);
+    t.assert.strictEqual(anonymous.status, 401);
+    t.assert.strictEqual(anonymous.body.code, 'AUTH_REQUIRED');
+    for (const value of [-1, 1.5, '5', 400]) {
+      const response = await api(`/api/sites/${f.site.id}`, { method: 'PATCH', cookie: cookies.owner,
+        body: { certification_reminder_days: value } });
+      t.assert.strictEqual(response.status, 400);
+      t.assert.strictEqual(response.body.code, 'VALIDATION_ERROR');
+    }
+  });
+
   await t.test('migration is idempotent and every category is accepted', async t => {
     const f = await fixture();
     for (const category of CERT_CATEGORIES) await f.create({ name: `Category ${category}`, category });

@@ -200,6 +200,14 @@ function siteDayCutoff(value) {
   return value;
 }
 
+// Zero is a meaningful value here: it disables the certification reminders.
+function siteReminderDays(value) {
+  if (!Number.isInteger(value) || value < 0 || value > 365) {
+    fail(400, 'certification_reminder_days must be an integer between 0 and 365.', 'VALIDATION_ERROR');
+  }
+  return value;
+}
+
 export async function createSite(db, input, { demoSandbox = false } = {}) {
   object(input);
   const jurisdiction = input.jurisdiction === undefined ? null : await siteJurisdiction(db, input.jurisdiction);
@@ -245,8 +253,9 @@ export async function updateSite(db, id, input, user) {
     await tx.run('UPDATE sites SET id = id WHERE id = ?', id);
     await requireRole(tx, id, user, ['owner']);
     const keys = Object.keys(input);
-    if (!keys.length || keys.some(key => !['jurisdiction', 'time_zone', 'day_cutoff_time', 'content_language'].includes(key))) {
-      fail(400, 'Only jurisdiction, time_zone, day_cutoff_time and content_language may be updated.', 'VALIDATION_ERROR');
+    if (!keys.length || keys.some(key => !['jurisdiction', 'time_zone', 'day_cutoff_time', 'content_language',
+      'certification_reminder_days'].includes(key))) {
+      fail(400, 'Only jurisdiction, time_zone, day_cutoff_time, content_language and certification_reminder_days may be updated.', 'VALIDATION_ERROR');
     }
     const before = await getSite(tx, id);
     const jurisdiction = Object.hasOwn(input, 'jurisdiction')
@@ -255,8 +264,12 @@ export async function updateSite(db, id, input, user) {
     const timeZone = Object.hasOwn(input, 'time_zone') ? siteTimeZone(input.time_zone) : before.time_zone;
     const cutoff = Object.hasOwn(input, 'day_cutoff_time') ? siteDayCutoff(input.day_cutoff_time) : before.day_cutoff_time;
     const contentLanguage = Object.hasOwn(input, 'content_language') ? siteContentLanguage(input.content_language) : before.content_language;
-    await tx.run(`UPDATE sites SET jurisdiction_code = ?, time_zone = ?, day_cutoff_time = ?, content_language = ? WHERE id = ?`,
-      jurisdiction, timeZone, cutoff, contentLanguage, id);
+    const reminderDays = Object.hasOwn(input, 'certification_reminder_days')
+      ? siteReminderDays(input.certification_reminder_days)
+      : before.certification_reminder_days;
+    await tx.run(`UPDATE sites SET jurisdiction_code = ?, time_zone = ?, day_cutoff_time = ?, content_language = ?,
+      certification_reminder_days = ? WHERE id = ?`,
+    jurisdiction, timeZone, cutoff, contentLanguage, reminderDays, id);
     const after = await getSite(tx, id);
     await appendAuditEvent(tx, {
       entityType: 'site', action: 'update', before, after, actor: user.id,
