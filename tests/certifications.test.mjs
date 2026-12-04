@@ -4,7 +4,7 @@ import { PGlite } from '@electric-sql/pglite';
 import { createSite } from '../server/repository.mjs';
 import { createServer } from '../server/http.mjs';
 import { listCertifications, createCertification, updateCertification, deleteCertification,
-  certificationStatus, certificationSummary, CERT_CATEGORIES } from '../server/certifications.mjs';
+  certificationStatus, certificationSummary, reminderWindow, CERT_CATEGORIES } from '../server/certifications.mjs';
 import { translatePlaceholders } from '../server/storage/pg.mjs';
 import { migrate } from '../server/migrations/index.mjs';
 import { authFixture, requestListener } from './helpers/auth.mjs';
@@ -35,6 +35,21 @@ const offsetDate = days => {
   value.setUTCDate(value.getUTCDate() + days);
   return value.toISOString().slice(0, 10);
 };
+
+test('reminderWindow reads the site setting, keeps 0 and lets an explicit value win', t => {
+  // Unset settings are the only case that falls back to 30 days.
+  t.assert.strictEqual(reminderWindow(undefined), 30);
+  t.assert.strictEqual(reminderWindow(null), 30);
+  t.assert.strictEqual(reminderWindow(''), 30);
+  // A configured value is used as it is, including the special 0.
+  t.assert.strictEqual(reminderWindow(5), 5);
+  t.assert.strictEqual(reminderWindow(0), 0);
+  t.assert.strictEqual(reminderWindow(0, ''), 0);
+  // An explicit request wins over the setting.
+  t.assert.strictEqual(reminderWindow(5, 12), 12);
+  t.assert.strictEqual(reminderWindow(0, 7), 7);
+  t.assert.strictEqual(reminderWindow(5, '0'), 0);
+});
 
 for (const driver of ['sqlite', 'pg']) test(`Employee certifications ${driver}`, async t => {
   const db = await database(t, driver);
@@ -72,7 +87,7 @@ for (const driver of ['sqlite', 'pg']) test(`Employee certifications ${driver}`,
   await t.test('create, read, filter and isolation between sites', async t => {
     const f = await fixture(), other = await fixture();
     const expired = await f.create({ name: 'Expired check', category: 'medical', expiresOn: offsetDate(-5), outcome: ' Idoneo ' });
-    const expiring = await f.create({ name: 'Lapsing licence', category: 'qualification', expiresOn: offsetDate(10) });
+    const expiring = await f.create({ name: 'Lapsing licence', category: 'qualification', expiresOn: offsetDate(4) });
     const valid = await f.create({ name: 'Fresh training', category: 'training', expiresOn: offsetDate(900) });
     const permanent = await f.create({ name: 'No expiry course', category: 'other' });
     await other.create({ name: 'Other site certificate' });
@@ -145,7 +160,7 @@ for (const driver of ['sqlite', 'pg']) test(`Employee certifications ${driver}`,
   await t.test('HTTP routes, filters, summary and error codes', async t => {
     const f = await fixture();
     const created = await api('/api/certifications', { method: 'POST', cookie: cookies.editor,
-      body: { site_id: f.site.id, employee_id: f.employeeId, name: 'HTTP medical', category: 'medical', expires_on: offsetDate(7) } });
+      body: { site_id: f.site.id, employee_id: f.employeeId, name: 'HTTP medical', category: 'medical', expires_on: offsetDate(4) } });
     t.assert.strictEqual(created.status, 201);
     t.assert.strictEqual(created.body.status, 'expiring');
     t.assert.strictEqual(created.body.site_id, f.site.id);
@@ -229,6 +244,110 @@ for (const driver of ['sqlite', 'pg']) test(`Employee certifications ${driver}`,
       t.assert.strictEqual(response.status, 400);
       t.assert.strictEqual(response.body.code, 'VALIDATION_ERROR');
     }
+  });
+
+  await t.test('the list, the counters and the panel share the site window', async t => {
+    const f = await fixture();
+    const seven = await f.create({ name: 'Seven days', expiresOn: offsetDate(7) });
+    const three = await f.create({ name: 'Three days', expiresOn: offsetDate(3) });
+    const statuses = async (filters = {}) => Object.fromEntries((await f.list(filters)).map(row => [row.id, row.status]));
+    const panel = () => api(`/api/certifications/expiring?site_id=${f.site.id}`, { cookie: cookies.verifier });
+    const summary = () => api(`/api/certifications?site_id=${f.site.id}&summary=1`, { cookie: cookies.editor });
+
+    // The column default is 5 days: a 7-day certificate is valid, a 3-day one is expiring.
+    t.assert.deepStrictEqual(await statuses(), { [three.id]: 'expiring', [seven.id]: 'valid' });
+    t.assert.deepStrictEqual(await certificationSummary(db, { siteId: f.site.id }, users.editor),
+      { counts: { expired: 0, expiring: 1, valid: 1, no_expiry: 0 }, total: 2 });
+    t.assert.deepStrictEqual((await panel()).body.map(row => row.id), [three.id]);
+
+    // The owner widens the window: counters, Status column and panel move together.
+    t.assert.strictEqual((await api(`/api/sites/${f.site.id}`, { method: 'PATCH', cookie: cookies.owner,
+      body: { certification_reminder_days: 10 } })).status, 200);
+    t.assert.deepStrictEqual(await statuses(), { [three.id]: 'expiring', [seven.id]: 'expiring' });
+    t.assert.deepStrictEqual((await panel()).body.map(row => row.id), [three.id, seven.id]);
+    t.assert.deepStrictEqual((await summary()).body,
+      { counts: { expired: 0, expiring: 2, valid: 0, no_expiry: 0 }, total: 2 });
+
+    // An explicit within still wins over the site setting, for list and summary.
+    t.assert.deepStrictEqual(await statuses({ within: 2 }), { [three.id]: 'valid', [seven.id]: 'valid' });
+    t.assert.deepStrictEqual((await api(`/api/certifications?site_id=${f.site.id}&summary=1&within=2`,
+      { cookie: cookies.editor })).body, { counts: { expired: 0, expiring: 0, valid: 2, no_expiry: 0 }, total: 2 });
+  });
+
+  await t.test('a zero window disables the alerts and keeps future and past rows apart', async t => {
+    const f = await fixture();
+    const todayRow = await f.create({ name: 'Expires today', expiresOn: offsetDate(0) });
+    const past = await f.create({ name: 'Already expired', expiresOn: offsetDate(-2) });
+    const future = await f.create({ name: 'Still valid', expiresOn: offsetDate(1) });
+    t.assert.strictEqual((await api(`/api/sites/${f.site.id}`, { method: 'PATCH', cookie: cookies.owner,
+      body: { certification_reminder_days: 0 } })).status, 200);
+
+    const rows = new Map((await f.list()).map(row => [row.id, row]));
+    // Zero is not a zero-day window: nothing is "expiring", not even today's expiry.
+    t.assert.strictEqual(rows.get(todayRow.id).status, 'valid');
+    t.assert.strictEqual(rows.get(todayRow.id).days_left, 0);
+    t.assert.strictEqual(rows.get(future.id).status, 'valid');
+    t.assert.strictEqual(rows.get(past.id).status, 'expired');
+    t.assert.deepStrictEqual(await f.list({ status: 'expiring' }), []);
+    t.assert.deepStrictEqual(await f.list({ within: 0 }).then(list => list.map(row => row.status)),
+      ['expired', 'valid', 'valid']);
+    t.assert.deepStrictEqual(await certificationSummary(db, { siteId: f.site.id }, users.editor),
+      { counts: { expired: 1, expiring: 0, valid: 2, no_expiry: 0 }, total: 3 });
+    t.assert.deepStrictEqual((await api(`/api/certifications/expiring?site_id=${f.site.id}`, { cookie: cookies.verifier })).body, []);
+
+    // An explicit window overrides the disabled setting, for the list as well.
+    t.assert.deepStrictEqual((await f.list({ within: 1 })).map(row => row.status).sort(),
+      ['expired', 'expiring', 'expiring']);
+  });
+
+  // The write response must already carry the status the next list will show:
+  // a fixed 30-day window would contradict a 5-, 0- or 45-day site setting.
+  await t.test('create and update answer with the site window, not a fixed 30 days', async t => {
+    const setWindow = async (f, value) => {
+      const response = await api(`/api/sites/${f.site.id}`, { method: 'PATCH', cookie: cookies.owner,
+        body: { certification_reminder_days: value } });
+      t.assert.strictEqual(response.status, 200);
+      t.assert.strictEqual(response.body.certification_reminder_days, value);
+    };
+    const post = (f, days) => api('/api/certifications', { method: 'POST', cookie: cookies.editor,
+      body: { site_id: f.site.id, employee_id: f.employeeId, name: `Expires in ${days} days`,
+        category: 'medical', expires_on: offsetDate(days) } });
+    const listedStatus = async (f, id) => (await f.list()).find(row => row.id === id).status;
+
+    // 5-day window: 7 days is valid, 3 days is expiring, and the list agrees.
+    const five = await fixture();
+    await setWindow(five, 5);
+    const inSeven = await post(five, 7);
+    t.assert.strictEqual(inSeven.status, 201);
+    t.assert.strictEqual(inSeven.body.status, 'valid');
+    t.assert.strictEqual(inSeven.body.days_left, 7);
+    t.assert.strictEqual(await listedStatus(five, inSeven.body.id), 'valid');
+    const inThree = await post(five, 3);
+    t.assert.strictEqual(inThree.body.status, 'expiring');
+    t.assert.strictEqual(await listedStatus(five, inThree.body.id), 'expiring');
+
+    // 0 disables the alerts: a certificate expiring today is valid, not expiring.
+    const off = await fixture();
+    await setWindow(off, 0);
+    const todayRow = await post(off, 0);
+    t.assert.strictEqual(todayRow.body.status, 'valid');
+    t.assert.strictEqual(todayRow.body.days_left, 0);
+    t.assert.strictEqual(await listedStatus(off, todayRow.body.id), 'valid');
+
+    // A window wider than the old hard-coded 30 days is used as it is.
+    const wide = await fixture();
+    await setWindow(wide, 45);
+    const inForty = await post(wide, 40);
+    t.assert.strictEqual(inForty.body.status, 'expiring');
+    t.assert.strictEqual(inForty.body.days_left, 40);
+    t.assert.strictEqual(await listedStatus(wide, inForty.body.id), 'expiring');
+
+    // PATCH answers with the window-derived status: no re-read needed.
+    const patched = await api(`/api/certifications/${inSeven.body.id}`, { method: 'PATCH', cookie: cookies.editor,
+      body: { expires_on: offsetDate(2) } });
+    t.assert.strictEqual(patched.status, 200);
+    t.assert.strictEqual(patched.body.status, 'expiring');
+    t.assert.strictEqual(patched.body.days_left, 2);
   });
 
   await t.test('migration is idempotent and every category is accepted', async t => {

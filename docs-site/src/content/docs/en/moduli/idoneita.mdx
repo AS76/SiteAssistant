@@ -26,24 +26,22 @@ The list starts sorted by expiry; certificates without an expiry date go last. T
 
 Above the table, when there are alerts, the **Certifications expiring soon** panel appears. It is read-only: it lists the certificates about to expire, with no commands.
 
-The panel follows the **site reminder window**, not the 30-day threshold of the counters. The window is a site setting: today it is 5 days by default and is changed through the API; a value of 0 disables the alerts and the panel disappears.
+The panel follows the **site reminder window**, the same one used by the counters and the **Status** column. The window is a site setting the owner changes in **Settings**: it is 5 days by default and a value of 0 disables the alerts and the panel disappears.
 
 - Rows are ordered by urgency: the ones expiring first come first. At most eight are shown; if there are more, the panel says so and the rest stays in the table, filterable by **Status**.
 - Expired certificates and certificates without an expiry date are not listed: the former are already in the table and in the **Expired** counter, the latter raise no alerts.
-- The panel refreshes when you save, edit or delete a certification and when you reload the view; it requires a connection, like the rest of the view.
-
-Because the panel window and the counter threshold differ, the two numbers may not match: that is intended, not a counting error. The panel answers "what expires shortly under this site's rules"; the counters answer "how the whole register is distributed".
+- The panel refreshes when you save, edit or delete a certification, when the owner changes the reminder window and when you reload the view; it requires a connection, like the rest of the view.
 
 ## The statuses
 
 | Status | Meaning |
 | :-- | :-- |
 | Expired | The expiry date is in the past |
-| Expiring | Expires within 30 days |
-| Valid | Expires in more than 30 days |
+| Expiring | Expires within the site reminder window, today included |
+| Valid | Expires beyond the reminder window |
 | No expiry | No expiry date |
 
-The **30 days** threshold is the one used by the four counters and by the **Status** column. The calculation happens at read time: a certificate becomes **Expiring** and then **Expired** on its own, without anyone updating the row. The expiry panel uses the site window instead, which is narrower: see [Expiry panel](#expiry-panel). For a different threshold in the list see [REST API](../../riferimento/api/#fitness).
+The **site reminder window** is the one used by the four counters, by the **Status** column and by the alerts panel: the owner sets it in **Settings**, it is 5 days by default and it accepts values from 0 to 365. With **0** no certificate is **Expiring**: those expiring today stay **Valid**, future ones stay **Valid** and past ones **Expired**. The calculation happens at read time: a certificate becomes **Expiring** and then **Expired** on its own, without anyone updating the row. For a different window on a single read see [REST API](../../riferimento/api/#fitness).
 
 ## Adding or editing a certificate
 
@@ -84,6 +82,7 @@ Values are the stored ones: for the category you see the code, not the translate
 | Action | Role |
 | :-- | :-- |
 | Read the certifications | owner, editor, verifier |
+| Change the reminder window in **Settings** | owner |
 | Add a certificate in the app | owner, editor with **Worker names and individual hours** |
 | Edit or delete a certificate | owner, editor |
 | Read the latest changes | owner, verifier |

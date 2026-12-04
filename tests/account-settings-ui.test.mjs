@@ -26,7 +26,7 @@ const settingsSource = [
 const user = { name: 'Synthetic <Owner> & "Crew"', email: 'synthetic&owner@example.invalid' };
 const roles = [{ site_id: 'other-site', role: 'editor' }, { site_id: 'owner-site', role: 'owner' }];
 
-function renderSettings(language, session, siteId = 'owner-site', jurisdiction = 'IT') {
+function renderSettings(language, session, siteId = 'owner-site', jurisdiction = 'IT', site = {}) {
   const labels = messages[language];
   const misses = [];
   let html;
@@ -39,7 +39,7 @@ function renderSettings(language, session, siteId = 'owner-site', jurisdiction =
     ] },
     currentSite: () => ({ id: siteId, name: 'Synthetic site', jurisdiction, jurisdiction_declared: true,
       content_language: jurisdiction === 'IT' ? 'it' : 'en', time_zone: 'Europe/London', day_cutoff_time: '06:30',
-      assistant_enabled: siteId === 'owner-site', assistant_timeout_ms: 15000 }),
+      assistant_enabled: siteId === 'owner-site', assistant_timeout_ms: 15000, certification_reminder_days: 5, ...site }),
     t(key) {
       if (Object.hasOwn(labels, key)) return labels[key];
       misses.push(key);
@@ -131,4 +131,64 @@ test('service worker activates the settings update without waiting for old tabs'
   const version = Number(/const VERSION = 'siteassistant-v15-(\d+)'/.exec(worker)?.[1]);
   assert.ok(version >= 45);
   assert.match(worker, /self\.skipWaiting\(\)/);
+});
+
+const reminderSource = section('// The owner edits the window as a whole number of days', 'function showSettingsForm(');
+
+function reminderPayload() {
+  const context = createContext({});
+  runInContext(reminderSource, context);
+  return runInContext('({ siteReminderDays, siteSettingsPayload })', context);
+}
+
+for (const language of ['it', 'en']) {
+  test(`${language}: the owner edits the certification reminder window`, () => {
+    const labels = messages[language];
+    const html = renderSettings(language, { user, roles });
+    const input = html.match(/<input type="number" name="certification_reminder_days"[^>]*>/)?.[0];
+    assert.ok(input, 'reminder days input');
+    for (const attribute of ['min="0"', 'max="365"', 'step="1"', 'required', 'value="5"']) {
+      assert.ok(input.includes(attribute), attribute);
+    }
+    assert.ok(html.includes(labels.siteReminderDays));
+    assert.ok(html.includes(labels.siteReminderDaysHint));
+    assert.match(html, /<form id="site-settings-form"[\s\S]*name="certification_reminder_days"/);
+  });
+}
+
+test('the reminder field mirrors the site value, including the zero that disables alerts', () => {
+  const html = renderSettings('it', { user, roles }, 'owner-site', 'IT', { certification_reminder_days: 0 });
+  assert.match(html, /name="certification_reminder_days"[^>]*value="0"/);
+  assert.match(renderSettings('en', { user, roles }), /name="certification_reminder_days"[^>]*value="5"/);
+});
+
+test('the site settings submit sends the reminder window as a number', () => {
+  const { siteReminderDays, siteSettingsPayload } = reminderPayload();
+  const payload = siteSettingsPayload({ jurisdiction: 'IT', content_language: 'it', time_zone: 'Europe/Rome',
+    day_cutoff_time: '06:00', certification_reminder_days: '0' });
+  assert.deepEqual({ ...payload }, { jurisdiction: 'IT', content_language: 'it', time_zone: 'Europe/Rome',
+    day_cutoff_time: '06:00', certification_reminder_days: 0 });
+  assert.equal(typeof payload.certification_reminder_days, 'number');
+  assert.equal(siteSettingsPayload({ time_zone: 'UTC', day_cutoff_time: '06:00', certification_reminder_days: 365 })
+    .certification_reminder_days, 365);
+  assert.equal(siteSettingsPayload({ content_language: '', time_zone: 'UTC', day_cutoff_time: '06:00',
+    certification_reminder_days: '30' }).content_language, null);
+  assert.equal('jurisdiction' in siteSettingsPayload({ time_zone: 'UTC', day_cutoff_time: '06:00',
+    certification_reminder_days: '5' }), false);
+  // The form branch uses the payload builder, so the parsed number reaches updateSite.
+  assert.match(source, /api\.updateSite\(selectedSite, siteSettingsPayload\(data\)\)/);
+});
+
+test('a reminder window outside 0-365 is rejected with a localised message', () => {
+  const { siteReminderDays } = reminderPayload();
+  for (const value of ['-1', '366', '1.5', '', ' ', 'abc', null, undefined, '365.1']) {
+    assert.throws(() => siteReminderDays(value), /siteReminderDaysInvalid/, String(value));
+  }
+  for (const value of ['0', '5', '365', 0, 5, 365]) assert.equal(typeof siteReminderDays(value), 'number');
+  for (const language of ['it', 'en']) {
+    const message = messages[language].siteReminderDaysInvalid;
+    assert.equal(typeof message, 'string');
+    assert.ok(message.length > 0);
+  }
+  assert.notEqual(messages.it.siteReminderDaysInvalid, messages.en.siteReminderDaysInvalid);
 });
