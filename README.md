@@ -30,7 +30,7 @@ The primary focus is industrial automation and intralogistics, although some wor
 
 **[Read the demo access guide](https://as76.github.io/SiteAssistant/en/guida/accesso/)**
 
-The hosted demo address is shared separately with evaluators; it is intentionally not stored in this repository. The hosted application uses **fictional operational data**, including two Northline pilot sites:
+Access to the hosted demo is **by invitation**. The deployment is intentionally incomplete compared with the current milestone, so its address is not published in this repository; it is shared on request with evaluators and testers. If you would like to try it, ask the maintainers for an invitation. The hosted application uses **fictional operational data**, including two Northline pilot sites:
 
 | Site | Demonstration scenario | Record language |
 | --- | --- | --- |

@@ -258,6 +258,7 @@ export function createApi({ baseUrl = DEFAULT_BASE_URL, fetchImpl = globalThis.f
     updatePurchaseOrderItem: async (poId, itemId, input) => camelRecord(await request(`/api/purchase-orders/${encodeURIComponent(poId)}/items/${encodeURIComponent(itemId)}`, purchaseOrderPayload(input, purchaseOrderItemFields), { method: 'PATCH' })),
     transitionPurchaseOrderItem: async (poId, itemId, status) => camelRecord(await request(`/api/purchase-orders/${encodeURIComponent(poId)}/items/${encodeURIComponent(itemId)}/status`, { status })),
     listCertifications: async (filters = {}) => (await request(`/api/certifications${query(wireFilters(filters))}`)).map(certificationFromApi),
+    expiringCertifications: async (filters = {}) => (await request(`/api/certifications/expiring${query(wireFilters(filters))}`)).map(certificationFromApi),
     createCertification: async input => certificationFromApi(await request('/api/certifications', certificationPayload(input))),
     updateCertification: async (id, input) => certificationFromApi(await request(`/api/certifications/${encodeURIComponent(id)}`, certificationPayload(input), { method: 'PATCH' })),
     deleteCertification: id => request(`/api/certifications/${encodeURIComponent(id)}`, undefined, { method: 'DELETE' }),
