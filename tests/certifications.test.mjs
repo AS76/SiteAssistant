@@ -300,6 +300,56 @@ for (const driver of ['sqlite', 'pg']) test(`Employee certifications ${driver}`,
       ['expired', 'expiring', 'expiring']);
   });
 
+  // The write response must already carry the status the next list will show:
+  // a fixed 30-day window would contradict a 5-, 0- or 45-day site setting.
+  await t.test('create and update answer with the site window, not a fixed 30 days', async t => {
+    const setWindow = async (f, value) => {
+      const response = await api(`/api/sites/${f.site.id}`, { method: 'PATCH', cookie: cookies.owner,
+        body: { certification_reminder_days: value } });
+      t.assert.strictEqual(response.status, 200);
+      t.assert.strictEqual(response.body.certification_reminder_days, value);
+    };
+    const post = (f, days) => api('/api/certifications', { method: 'POST', cookie: cookies.editor,
+      body: { site_id: f.site.id, employee_id: f.employeeId, name: `Expires in ${days} days`,
+        category: 'medical', expires_on: offsetDate(days) } });
+    const listedStatus = async (f, id) => (await f.list()).find(row => row.id === id).status;
+
+    // 5-day window: 7 days is valid, 3 days is expiring, and the list agrees.
+    const five = await fixture();
+    await setWindow(five, 5);
+    const inSeven = await post(five, 7);
+    t.assert.strictEqual(inSeven.status, 201);
+    t.assert.strictEqual(inSeven.body.status, 'valid');
+    t.assert.strictEqual(inSeven.body.days_left, 7);
+    t.assert.strictEqual(await listedStatus(five, inSeven.body.id), 'valid');
+    const inThree = await post(five, 3);
+    t.assert.strictEqual(inThree.body.status, 'expiring');
+    t.assert.strictEqual(await listedStatus(five, inThree.body.id), 'expiring');
+
+    // 0 disables the alerts: a certificate expiring today is valid, not expiring.
+    const off = await fixture();
+    await setWindow(off, 0);
+    const todayRow = await post(off, 0);
+    t.assert.strictEqual(todayRow.body.status, 'valid');
+    t.assert.strictEqual(todayRow.body.days_left, 0);
+    t.assert.strictEqual(await listedStatus(off, todayRow.body.id), 'valid');
+
+    // A window wider than the old hard-coded 30 days is used as it is.
+    const wide = await fixture();
+    await setWindow(wide, 45);
+    const inForty = await post(wide, 40);
+    t.assert.strictEqual(inForty.body.status, 'expiring');
+    t.assert.strictEqual(inForty.body.days_left, 40);
+    t.assert.strictEqual(await listedStatus(wide, inForty.body.id), 'expiring');
+
+    // PATCH answers with the window-derived status: no re-read needed.
+    const patched = await api(`/api/certifications/${inSeven.body.id}`, { method: 'PATCH', cookie: cookies.editor,
+      body: { expires_on: offsetDate(2) } });
+    t.assert.strictEqual(patched.status, 200);
+    t.assert.strictEqual(patched.body.status, 'expiring');
+    t.assert.strictEqual(patched.body.days_left, 2);
+  });
+
   await t.test('migration is idempotent and every category is accepted', async t => {
     const f = await fixture();
     for (const category of CERT_CATEGORIES) await f.create({ name: `Category ${category}`, category });

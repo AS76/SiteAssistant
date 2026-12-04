@@ -171,7 +171,10 @@ export async function createCertification(db, input, user) {
     id, siteId, employeeId, category, name, issuer, issuedOn, expiresOn, outcome, notes, at, at);
     const row = await tx.get(`SELECT ${CERT_COLUMNS} FROM employee_certifications WHERE id = ? AND deleted_at IS NULL`, id);
     await appendAuditEvent(tx, { entityType: 'certification', action: 'create', after: row, actor: user.id, at });
-    return withStatus(row, 30);
+    // The write response carries the same derived status the list will show, so
+    // the client never has to re-read the row to correct it.
+    const settings = await getSite(tx, siteId);
+    return withWindowStatus(row, reminderWindow(settings.certification_reminder_days));
   });
 }
 
@@ -199,7 +202,9 @@ export async function updateCertification(db, id, input, user) {
     new Date().toISOString(), next.id);
     const row = await tx.get(`SELECT ${CERT_COLUMNS} FROM employee_certifications WHERE id = ? AND deleted_at IS NULL`, next.id);
     await appendAuditEvent(tx, { entityType: 'certification', action: 'update', before: cert, after: row, actor: user.id });
-    return withStatus(row, 30);
+    // The UPDATE never moves the row between sites, so the existing row's site is final.
+    const settings = await getSite(tx, cert.site_id);
+    return withWindowStatus(row, reminderWindow(settings.certification_reminder_days));
   });
 }
 
