@@ -2915,6 +2915,7 @@ async function submitCertification(form, data) {
   }
   if (session?.user.id !== user) return;
   coreCache.get(selected)?.delete('certifications');
+  coreCache.get(selected)?.delete('certificationsExpiring');
   if (selected !== siteId) return;
   if (version === modalVersion) closeModal();
   certEditingId = '';
