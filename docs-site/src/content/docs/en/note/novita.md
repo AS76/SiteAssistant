@@ -7,7 +7,9 @@ This page collects the changes visible to those who use the application. It is n
 
 ## 4 December 2026
 
-- **Expiry alerts in Fitness.** Above the table, a read-only panel lists the certifications about to expire, ordered by urgency. It follows the site reminder window (5 days by default), not the 30-day threshold of the counters, so the two numbers may not match. See [Expiry panel](../../moduli/idoneita/#expiry-panel).
+- **The Fitness reminder window is set on the site.** In **Settings** the owner types, in days, the window within which a certificate is **Expiring**, a whole number from 0 to 365: the default stays 5 and 0 turns the alerts off. Counters, **Status** column and expiry panel all follow the same window, so the number of expiring certificates and the panel can no longer diverge. See [Fitness](../../moduli/idoneita/#the-statuses).
+
+- **Expiry alerts in Fitness.** Above the table, a read-only panel lists the certifications about to expire, ordered by urgency. It follows the site reminder window (5 days by default). See [Expiry panel](../../moduli/idoneita/#expiry-panel).
 
 - **Module access preset.** In **Settings**, an owner can choose a default preset for the site: **Minimal**, **Standard** or **Full**. The preset only defines the default access of members without an explicit choice in the [Module access](../../amministrazione/utenti-e-ruoli/#module-access) table; decisions already recorded are never changed. A site that has never chosen a preset keeps the original defaults. See [Module access preset](../../guida/impostazioni/#module-access-preset) and [REST API](../../riferimento/api/#sites).
 

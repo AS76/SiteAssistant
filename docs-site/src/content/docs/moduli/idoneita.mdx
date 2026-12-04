@@ -26,23 +26,21 @@ L'elenco parte ordinato per scadenza; le certificazioni senza scadenza stanno in
 
 Sopra la tabella, quando ci sono avvisi, compare il pannello **Certificazioni in scadenza**. È di sola lettura: elenca gli attestati che stanno per scadere, senza comandi.
 
-- Il pannello segue la **finestra di avviso del cantiere**, non la soglia di 30 giorni dei contatori. La finestra è un'impostazione del cantiere: oggi vale 5 giorni per impostazione predefinita e si cambia via API; un valore pari a 0 disattiva gli avvisi e fa sparire il pannello.
+- Il pannello segue la **finestra di avviso del cantiere**, la stessa usata dai contatori e dalla colonna **Stato**. La finestra è un'impostazione del cantiere che il proprietario cambia in **Impostazioni**: vale 5 giorni per impostazione predefinita e un valore pari a 0 disattiva gli avvisi e fa sparire il pannello.
 - Le righe sono ordinate per urgenza: prima quelle che scadono prima. Ne compaiono al massimo otto; se ce ne sono altre, il pannello lo dice e il resto resta nella tabella, filtrabile per **Stato**.
 - Scadute e senza scadenza non entrano nel pannello: le prime sono già nella tabella e nel contatore **Scadute**, le seconde non generano avvisi.
-- Il pannello si aggiorna quando salvi, modifichi o elimini una certificazione e quando ricarichi la vista; richiede la connessione, come il resto della vista.
-
-Poiché la finestra del pannello e la soglia dei contatori sono diverse, i due numeri possono non coincidere: è voluto, non un errore di conteggio. Il pannello risponde a «cosa scade a breve secondo le regole del cantiere», i contatori rispondono a «come è distribuito l'intero registro».
+- Il pannello si aggiorna quando salvi, modifichi o elimini una certificazione, quando il proprietario cambia la finestra di avviso e quando ricarichi la vista; richiede la connessione, come il resto della vista.
 
 ## Gli stati
 
 | Stato | Significato |
 | :-- | :-- |
 | Scaduta | La data di scadenza è passata |
-| In scadenza | Scade entro 30 giorni |
-| Valida | Scade tra più di 30 giorni |
+| In scadenza | Scade entro la finestra di avviso del cantiere, oggi compreso |
+| Valida | Scade oltre la finestra di avviso |
 | Senza scadenza | Nessuna data di scadenza |
 
-La soglia di **30 giorni** è quella usata dai quattro contatori e dalla colonna **Stato**. Il calcolo avviene al momento della lettura: una certificazione diventa **In scadenza** e poi **Scaduta** da sola, senza che nessuno debba aggiornare la riga. Il pannello degli avvisi usa invece la finestra del cantiere, che è più stretta: vedi [Pannello delle scadenze](#pannello-delle-scadenze). Per usare una soglia diversa nell'elenco vedi [API REST](../../riferimento/api/#idoneit%C3%A0).
+La **finestra di avviso del cantiere** è quella usata dai quattro contatori, dalla colonna **Stato** e dal pannello degli avvisi: la imposta il proprietario in **Impostazioni**, vale 5 giorni per impostazione predefinita e accetta valori da 0 a 365. Con **0** nessuna certificazione è **In scadenza**: quelle che scadono oggi restano **Valide**, le future **Valide** e le passate **Scadute**. Il calcolo avviene al momento della lettura: una certificazione diventa **In scadenza** e poi **Scaduta** da sola, senza che nessuno debba aggiornare la riga. Per usare una finestra diversa in una singola lettura vedi [API REST](../../riferimento/api/#idoneit%C3%A0).
 
 ## Aggiungere o modificare una certificazione
 
@@ -83,6 +81,7 @@ I valori sono quelli salvati: per la categoria compare il codice, non l'etichett
 | Azione | Ruolo |
 | :-- | :-- |
 | Consultare le idoneità | owner, editor, verifier |
+| Cambiare la finestra di avviso in **Impostazioni** | owner |
 | Aggiungere una certificazione dall’app | owner, editor con **Nominativi e ore individuali** |
 | Modificare o eliminare una certificazione | owner, editor |
 | Consultare le ultime modifiche | owner, verifier |

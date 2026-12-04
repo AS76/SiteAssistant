@@ -7,7 +7,9 @@ Questa pagina raccoglie le modifiche visibili a chi usa l'applicazione. Non è u
 
 ## 4 dicembre 2026
 
-- **Avvisi di scadenza in Idoneità.** Sopra la tabella compare un pannello di sola lettura con le certificazioni che stanno per scadere, ordinate per urgenza. Segue la finestra di avviso del cantiere (5 giorni per impostazione predefinita), non la soglia di 30 giorni dei contatori: i due numeri possono quindi non coincidere. Vedi [Pannello delle scadenze](../../moduli/idoneita/#pannello-delle-scadenze).
+- **La finestra di avviso di Idoneità si imposta dal cantiere.** In **Impostazioni** il proprietario scrive in giorni la finestra entro cui una certificazione è «In scadenza», un intero da 0 a 365: il valore predefinito resta 5 e 0 disattiva gli avvisi. Contatori, colonna **Stato** e pannello delle scadenze seguono tutti la stessa finestra, quindi il numero di certificazioni in scadenza e il pannello non possono più divergere. Vedi [Idoneità](../../moduli/idoneita/#gli-stati).
+
+- **Avvisi di scadenza in Idoneità.** Sopra la tabella compare un pannello di sola lettura con le certificazioni che stanno per scadere, ordinate per urgenza. Segue la finestra di avviso del cantiere (5 giorni per impostazione predefinita). Vedi [Pannello delle scadenze](../../moduli/idoneita/#pannello-delle-scadenze).
 
 - **Preset accessi modulo.** In **Impostazioni**, un proprietario può scegliere un preset predefinito per il cantiere: **Minimo**, **Standard** o **Completo**. Il preset definisce solo gli accessi predefiniti dei membri senza scelta esplicita nella tabella [Accessi per modulo](../../amministrazione/utenti-e-ruoli/#accessi-per-modulo); le scelte già registrate restano invariate. Un cantiere che non ha mai scelto un preset conserva gli accessi predefiniti originali. Vedi [Preset accessi modulo](../../guida/impostazioni/#preset-accessi-modulo) e [API REST](../../riferimento/api/#cantieri).
 
