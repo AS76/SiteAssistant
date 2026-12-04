@@ -7,6 +7,12 @@ Questa pagina raccoglie le modifiche visibili a chi usa l'applicazione. Non è u
 
 ## 4 dicembre 2026
 
+- **Richiesta di accesso sospesa senza informativa pubblicabile.** Se l'informativa privacy di questa installazione non è ancora pubblicabile, **Richiedi accesso** mostra una nota al posto del campo email e la richiesta non viene creata né inviata. Quando l'informativa diventa pubblicabile la richiesta di accesso torna disponibile da sola. Vedi [Accesso e account](../../guida/accesso/#se-non-hai-ancora-un-account).
+
+- **Collegamenti Privacy e Cookie nascosti se l'informativa non è pubblicabile.** Con una configurazione dell'informativa assente o incompleta le pagine informative rispondono `503` con un messaggio neutro e l'interfaccia pubblica non espone i collegamenti Privacy e Cookie, invece di mostrare pagine non conformi. Vedi [Privacy e responsabilità](../../amministrazione/privacy-responsabilita/).
+
+- **Pulizia di conservazione estesa a inviti scaduti e richieste in attesa.** La pulizia manuale della conservazione cancella ora anche gli inviti scaduti mai usati né revocati e le richieste di iscrizione ancora in attesa, ciascuno dopo 7 giorni per impostazione predefinita, configurabili con `RETENTION_EXPIRED_INVITATIONS_DAYS` e `RETENTION_PENDING_SIGNUP_REQUESTS_DAYS`. Vedi [Privacy e responsabilità](../../amministrazione/privacy-responsabilita/).
+
 - **La finestra di avviso di Idoneità si imposta dal cantiere.** In **Impostazioni** il proprietario scrive in giorni la finestra entro cui una certificazione è «In scadenza», un intero da 0 a 365: il valore predefinito resta 5 e 0 disattiva gli avvisi. Contatori, colonna **Stato** e pannello delle scadenze seguono tutti la stessa finestra, quindi il numero di certificazioni in scadenza e il pannello non possono più divergere. Vedi [Idoneità](../../moduli/idoneita/#gli-stati).
 
 - **Avvisi di scadenza in Idoneità.** Sopra la tabella compare un pannello di sola lettura con le certificazioni che stanno per scadere, ordinate per urgenza. Segue la finestra di avviso del cantiere (5 giorni per impostazione predefinita). Vedi [Pannello delle scadenze](../../moduli/idoneita/#pannello-delle-scadenze).
