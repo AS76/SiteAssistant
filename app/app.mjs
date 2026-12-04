@@ -5960,6 +5960,7 @@ document.addEventListener('submit', async event => {
       if (session?.user.id !== user) return;
       // Only members without an explicit decision change: refresh the matrix.
       const memberAccess = await api.listModuleAccess(saved.site_id);
+      if (session?.user.id !== user) return;
       state.sites = state.sites.map(item => item.id === saved.site_id ? { ...item, module_preset: saved.preset } : item);
       state.memberAccess = { ...state.memberAccess, [saved.site_id]: memberAccess };
       if (version === modalVersion) closeModal();
