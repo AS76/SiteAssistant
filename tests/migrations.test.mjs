@@ -47,7 +47,7 @@ async function assertMigrations(t, db, driver) {
   const before = await db.all('SELECT * FROM schema_migrations ORDER BY version');
   t.assert.deepStrictEqual(before.map(row => row.version), versions);
   for (const row of before) t.assert.ok(Number.isFinite(Date.parse(row.applied_at)));
-  for (const table of ['sites', 'tasks', 'task_events', 'diary', 'idempotency_keys', 'users', 'sessions', 'password_resets', 'invitations', 'site_members', 'attachments', 'project_structure', 'wbs_import_sources', 'employees', 'work_days', 'hr_import_sources', 'site_progress_items', 'site_progress_import_sources', 'deviations', 'deviation_links', 'deviation_import_sources', 'deviation_exports', 'deviation_export_rows', 'deviation_events', 'time_bookings', 'cost_impacts', 'cost_impact_deviations', 'planning_import_runs', 'planning_import_keys', 'view_settings', 'tools', 'employee_certifications', 'import_mappings', 'dashboard_layouts', 'member_module_access', 'hse_events', 'purchase_orders', 'purchase_order_items', 'packages', 'package_items', 'shipments', 'shipment_packages', 'shipment_receipts', 'assistant_usage', 'demo_seed_records', 'demo_seed_environment']) {
+  for (const table of ['sites', 'tasks', 'task_events', 'diary', 'idempotency_keys', 'users', 'sessions', 'password_resets', 'invitations', 'site_members', 'attachments', 'project_structure', 'wbs_import_sources', 'employees', 'work_days', 'hr_import_sources', 'site_progress_items', 'site_progress_import_sources', 'deviations', 'deviation_links', 'deviation_import_sources', 'deviation_exports', 'deviation_export_rows', 'deviation_events', 'time_bookings', 'cost_impacts', 'cost_impact_deviations', 'planning_import_runs', 'planning_import_keys', 'view_settings', 'tools', 'employee_certifications', 'import_mappings', 'dashboard_layouts', 'member_module_access', 'hse_events', 'purchase_orders', 'purchase_order_items', 'packages', 'package_items', 'shipments', 'shipment_packages', 'shipment_receipts', 'assistant_usage', 'demo_seed_records', 'demo_seed_environment', 'site_role_assignments', 'site_permission_overrides', 'authorization_shadow_events']) {
     t.assert.deepStrictEqual(await db.all(`SELECT * FROM ${table}`), []);
   }
   for (const entity of ['people', 'companies', 'teams', 'affiliations', 'company_roles', 'team_memberships',
@@ -150,7 +150,7 @@ test('PostgreSQL migrations initialize an empty PGlite schema and repeat without
 });
 
 for (const [driver, open] of [['sqlite', temporarySqlite], ['pg', temporaryPGlite]]) {
-  test(`${driver} 060 through 087 append one migration each and preserve existing records`, async t => {
+  test(`${driver} 060 through 090 append one migration each and preserve existing records`, async t => {
     const { db } = await open(t);
     const site = randomUUID(), tool = randomUUID(), task = randomUUID(), deviation = randomUUID(), asset = randomUUID(), attachment = randomUUID();
     const at = '2026-01-01T00:00:00.000Z';
@@ -196,7 +196,7 @@ for (const [driver, open] of [['sqlite', temporarySqlite], ['pg', temporaryPGlit
     const index = committed.indexOf('059');
     t.assert.ok(index >= 0);
     t.assert.deepStrictEqual(committed.slice(index + 1),
-      ['060', '061', '062', '063', '064', '065', '066', '067', '068', '069', '070', '071', '072', '073', '074', '075', '076', '077', '078', '079', '080', '081', '082', '083', '084', '085', '086', '087']);
+      ['060', '061', '062', '063', '064', '065', '066', '067', '068', '069', '070', '071', '072', '073', '074', '075', '076', '077', '078', '079', '080', '081', '082', '083', '084', '085', '086', '087', '088', '089', '090']);
     t.assert.deepStrictEqual({ ...await db.get('SELECT * FROM tools WHERE id = ?', tool) }, { ...toolBefore });
     t.assert.deepStrictEqual({ ...await db.get('SELECT * FROM tasks WHERE id = ?', task) }, { ...taskBefore });
     t.assert.strictEqual(taskBefore.company, null);
@@ -216,6 +216,49 @@ for (const [driver, open] of [['sqlite', temporarySqlite], ['pg', temporaryPGlit
     t.assert.deepStrictEqual(await db.all('SELECT * FROM wbs_place_links'), []);
     t.assert.deepStrictEqual({ ...await db.get('SELECT * FROM audit_events WHERE id = ?', audit) }, { ...auditBefore });
     t.assert.strictEqual(await migrate(db, { driver, demoSandbox: false }), 0);
+  });
+
+  test(`${driver} 088 backfills memberships and exposes only effective assignments through the compatibility view`, async t => {
+    const { db } = await open(t);
+    const site = randomUUID(), user = randomUUID();
+    const at = '2026-01-01T00:00:00.000Z';
+    await migrate(observeMigrations(db, [], async version => {
+      if (version !== '086') return;
+      await db.run('INSERT INTO sites (id, code, name, created_at) VALUES (?, ?, ?, ?)', site, 'ROLES', 'Role backfill', at);
+      await db.run(`INSERT INTO users (id, email, name, password_hash, password_algo, created_at)
+        VALUES (?, ?, 'Role backfill', 'synthetic', 'scrypt', ?)`, user, 'roles-backfill@example.invalid', at);
+      await db.run("INSERT INTO site_members (site_id, user_id, role) VALUES (?, ?, 'editor')", site, user);
+    }), { driver, demoSandbox: false });
+    const assignments = await db.all('SELECT * FROM site_role_assignments WHERE site_id = ? AND user_id = ?', site, user);
+    t.assert.strictEqual(assignments.length, 1);
+    t.assert.strictEqual(assignments[0].role, 'editor');
+    const validFrom = assignments[0].valid_from;
+    t.assert.strictEqual(validFrom instanceof Date ? validFrom.toISOString() : validFrom, '1970-01-01T00:00:00.000Z');
+    t.assert.strictEqual(assignments[0].revoked_at, null);
+    t.assert.strictEqual((await db.get('SELECT role FROM effective_site_members WHERE site_id = ? AND user_id = ?', site, user)).role, 'editor');
+    await db.run('UPDATE site_role_assignments SET revoked_at = ? WHERE id = ?', at, assignments[0].id);
+    t.assert.strictEqual(await db.get('SELECT role FROM effective_site_members WHERE site_id = ? AND user_id = ?', site, user), undefined);
+  });
+
+  test(`${driver} 089 records shadow decisions in a dedicated table and leaves audit history empty`, async t => {
+    const { db } = await open(t);
+    const site = randomUUID(), user = randomUUID();
+    const at = '2026-01-01T00:00:00.000Z';
+    await migrate(observeMigrations(db, [], async version => {
+      if (version !== '088') return;
+      await db.run('INSERT INTO sites (id, code, name, created_at) VALUES (?, ?, ?, ?)', site, 'SHADOW', 'Shadow events', at);
+      await db.run(`INSERT INTO users (id, email, name, password_hash, password_algo, created_at)
+        VALUES (?, ?, 'Shadow user', 'synthetic', 'scrypt', ?)`, user, 'shadow@example.invalid', at);
+    }), { driver, demoSandbox: false });
+    t.assert.deepStrictEqual(await db.all('SELECT * FROM audit_events'), []);
+    t.assert.deepStrictEqual(await db.all('SELECT * FROM authorization_shadow_events'), []);
+    const columns = driver === 'pg'
+      ? (await db.all(`SELECT column_name AS name FROM information_schema.columns
+          WHERE table_schema = current_schema() AND table_name = 'authorization_shadow_events'
+          ORDER BY ordinal_position`)).map(row => row.name)
+      : (await db.all('SELECT name FROM pragma_table_info(?) ORDER BY cid', 'authorization_shadow_events')).map(row => row.name);
+    t.assert.deepStrictEqual(columns, ['id', 'site_id', 'module', 'action', 'legacy_allowed', 'shadow_allowed',
+      'legacy_roles_count', 'shadow_roles_count', 'reason_code', 'observed_at']);
   });
 
   test(`${driver} 054 adopts the legacy demo seed table and direct replay preserves its rows`, async t => {

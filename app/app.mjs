@@ -259,6 +259,7 @@ function clearSession(invalidate = false) {
   reportPrintIntent = null; lastReport = null;
   resetSavedViews();
   overviewCache.clear();
+  siteRolesCache.clear();
   wbsCache.clear(); wbsLoad = null; resetCore();
   session = null; pendingLanguage = undefined; language = interfaceLanguage(); actor = ''; siteId = undefined; loadError = null; offlineScope = undefined; pendingOps = [];
   state = { sites: [], tasks: [], diary: [], attachments: [] };
@@ -362,7 +363,7 @@ async function saveLanguagePreference() {
 }
 
 async function loadData({ signedIn = false } = {}) {
-  coreCache.clear(); overviewCache.clear();
+  coreCache.clear(); overviewCache.clear(); siteRolesCache.clear();
   loading = true; loadError = null; render();
   if (deviceLocked()) {
     if (navigator.onLine) {
@@ -1308,6 +1309,128 @@ function renderSites() {
       const excluded = assetWriteExcluded || (module === 'registry' && member.role === 'demo_user');
       return `<td><input type="checkbox" data-member-access data-site="${esc(siteId)}" data-member="${esc(member.user_id)}" data-module="${module}" aria-label="${esc(member.name)} · ${t(module)}" ${!excluded && (locked || visibleModules([module], member.modules).length) ? 'checked' : ''} ${locked || assetWriteExcluded || offline ? 'disabled' : ''}></td>`;
     }).join('')}</tr>`).join('')}</tbody></table></div></div></section>`);
+    $('#main').insertAdjacentHTML('beforeend', `<section class="panel site-roles" id="site-roles-panel" aria-busy="${Boolean(siteRolesCache.get(siteId)?.pending)}"><div class="panel-body">${siteRolesContent(siteId)}</div></section>`);
+    void loadSiteRoles(siteId);
+  }
+}
+const SITE_ROLE_KEYS = Object.freeze(['owner', 'site_manager', 'supervisor', 'hse', 'quality', 'pm', 'contractor_admin', 'worker', 'viewer']);
+const LEGACY_SITE_ROLE_KEYS = Object.freeze(['owner', 'editor', 'verifier', 'viewer', 'demo_user']);
+const SPECIALIST_SITE_ROLE_KEYS = Object.freeze(SITE_ROLE_KEYS.filter(key => !LEGACY_SITE_ROLE_KEYS.includes(key)));
+const isSpecialistSiteRole = key => SPECIALIST_SITE_ROLE_KEYS.includes(key);
+const siteRolesCache = new Map();
+const siteRoleMembers = selected => state.memberAccess?.[selected]?.members || [];
+const siteRoleMemberLabel = (selected, userId) => {
+  const member = siteRoleMembers(selected).find(item => item.user_id === userId);
+  return member ? `${member.name} · ${member.email}` : userId;
+};
+function siteRoleModules() {
+  return [...navGroups(ownerModules).flatMap(group => group.items).filter(module => !['places', 'assets', 'handover', 'areas'].includes(module)), 'workforce_names', 'assets_write'];
+}
+function siteRoleOptions(selected = '') {
+  return LEGACY_SITE_ROLE_KEYS.map(key => `<option value="${key}"${key === selected ? ' selected' : ''}>${esc(t(`responsibleRole_${key}`))} (${key})</option>`).join('');
+}
+function siteRoleUserOptions(selected = '') {
+  const members = siteRoleMembers(siteId);
+  const selectedOption = selected && !members.some(member => member.user_id === selected)
+    ? `<option value="${esc(selected)}" selected>${esc(siteRoleMemberLabel(siteId, selected))}</option>` : '';
+  return `<option value="">${t('responsibleChoose')}</option>${selectedOption}${members.map(member => `<option value="${esc(member.user_id)}"${member.user_id === selected ? ' selected' : ''}>${esc(siteRoleMemberLabel(siteId, member.user_id))}</option>`).join('')}`;
+}
+function siteRolesContent(selected) {
+  const title = `<h2>${t('siteRolesTitle')}</h2><p>${t('siteRolesHint')}</p><p class="note" role="note">${t('siteRolesShadowNotice')}</p>`;
+  if (offline) return `${title}<p class="note">${t('coreOnlineOnly')}</p>`;
+  const entry = siteRolesCache.get(selected);
+  if (!entry || entry.pending) return `${title}<p role="status">${t('loading')}</p>`;
+  if (entry.error) return `${title}<div role="alert"><p>${esc(errorMessage(entry.error))}</p>${button('retry', 'site-roles-retry')}</div>`;
+  const assignments = entry.data?.assignments || [];
+  const rows = assignments.map(assignment => {
+    const specialist = isSpecialistSiteRole(assignment.role_key);
+    return `<tr><th scope="row">${esc(siteRoleMemberLabel(selected, assignment.user_id))}<br><small>${esc(assignment.user_id)}</small></th><td><code>${esc(assignment.role_key)}</code></td><td>${esc(dateLabel(String(assignment.valid_from).slice(0, 10)))} → ${assignment.valid_to ? esc(dateLabel(String(assignment.valid_to).slice(0, 10))) : t('siteRoleNoExpiry')}</td><td><span class="badge">${t(specialist ? 'siteRoleNotActive' : 'siteRoleActive')}</span></td></tr>`;
+  }).join('');
+  return `${title}${assignments.length ? `<div class="table-scroll"><table><thead><tr><th scope="col">${t('accessMember')}</th><th scope="col">${t('siteRoleKey')}</th><th scope="col">${t('siteRoleValidity')}</th><th scope="col">${t('status')}</th></tr></thead><tbody>${rows}</tbody></table></div>` : `<p class="note">${t('siteRoleEmpty')}</p>`}`;
+}
+function renderSiteRolesPanel() {
+  const target = $('#site-roles-panel'), body = target?.querySelector?.('.panel-body');
+  if (!body) return;
+  target.setAttribute('aria-busy', String(Boolean(siteRolesCache.get(siteId)?.pending)));
+  body.innerHTML = siteRolesContent(siteId);
+}
+async function loadSiteRoles(selected = siteId, { reload = false } = {}) {
+  const activeView = typeof view === 'undefined' ? null : view;
+  const user = session?.user.id;
+  if (!selected || !user || role() !== 'owner' || offline) return;
+  if (reload) siteRolesCache.delete(selected);
+  if (siteRolesCache.has(selected)) return;
+  const entry = { pending: true, data: null, error: null };
+  siteRolesCache.set(selected, entry);
+  if (activeView === 'sites' && siteId === selected) renderSiteRolesPanel();
+  try { entry.data = await freshApi.listSiteRoles(selected); }
+  catch (error) { entry.error = error; }
+  finally {
+    entry.pending = false;
+    if (activeView === 'sites' && siteId === selected && session?.user.id === user) renderSiteRolesPanel();
+  }
+}
+function showSiteRoleForm() {
+  if (role() !== 'owner' || offline) return toast(t('forbidden'));
+  showModal(t('siteRoleAssign'), `<form id="site-role-form" data-site="${esc(siteId)}"><div class="form-error" role="alert" tabindex="-1" hidden></div><div class="form-grid">${field('siteRoleUser', 'user_id', '', { options: siteRoleUserOptions(), required: true })}${field('siteRoleKey', 'role_key', '', { options: `<option value="">${t('responsibleChoose')}</option>${siteRoleOptions()}`, required: true })}${field('siteRoleValidFrom', 'valid_from', today(), { type: 'date', required: true })}${field('siteRoleValidTo', 'valid_to', '', { type: 'date' })}${field('reason', 'reason', '', { type: 'textarea', required: true, full: true, max: 2000 })}</div>${formActions('siteRoleAssign')}</form>`);
+}
+function siteRoleAssignment(id) {
+  return siteRolesCache.get(siteId)?.data?.assignments?.find(assignment => assignment.id === id);
+}
+function showSiteRoleCorrection(id) {
+  const assignment = siteRoleAssignment(id);
+  if (role() !== 'owner' || offline || !assignment || isSpecialistSiteRole(assignment.role_key)) return toast(t('forbidden'));
+  showModal(t('siteRoleCorrect'), `<form id="site-role-correct-form" data-site="${esc(siteId)}" data-id="${esc(id)}"><div class="form-error" role="alert" tabindex="-1" hidden></div><p>${esc(siteRoleMemberLabel(siteId, assignment.user_id))}</p><div class="form-grid">${field('siteRoleKey', 'role_key', assignment.role_key, { options: siteRoleOptions(assignment.role_key), required: true })}${field('siteRoleValidFrom', 'valid_from', String(assignment.valid_from), { required: true })}${field('siteRoleValidTo', 'valid_to', assignment.valid_to ? String(assignment.valid_to) : '')}${field('reason', 'reason', '', { type: 'textarea', required: true, full: true, max: 2000 })}</div>${formActions('siteRoleCorrect')}</form>`);
+}
+function showSiteRoleRevoke(id) {
+  const assignment = siteRoleAssignment(id);
+  if (role() !== 'owner' || offline || !assignment || isSpecialistSiteRole(assignment.role_key)) return toast(t('forbidden'));
+  showModal(t('siteRoleRevoke'), `<form id="site-role-revoke-form" data-site="${esc(siteId)}" data-id="${esc(id)}"><div class="form-error" role="alert" tabindex="-1" hidden></div><p>${t('siteRoleRevokeConfirm')}</p><p><strong>${esc(siteRoleMemberLabel(siteId, assignment.user_id))}</strong> · <code>${esc(assignment.role_key)}</code></p>${field('reason', 'reason', '', { type: 'textarea', required: true, full: true, max: 2000 })}<div class="form-actions">${button('cancel', 'close-modal')}<button type="submit" class="danger">${t('siteRoleRevoke')}</button></div></form>`);
+}
+function showSiteRoleOverride(userId) {
+  if (role() !== 'owner' || offline || !userId) return toast(t('forbidden'));
+  const modules = siteRoleModules();
+  showModal(t('siteRoleOverride'), `<form id="site-role-override-form" data-site="${esc(siteId)}"><div class="form-error" role="alert" tabindex="-1" hidden></div><input type="hidden" name="user_id" value="${esc(userId)}"><p><strong>${esc(siteRoleMemberLabel(siteId, userId))}</strong></p><div class="form-grid">${field('siteRoleModule', 'module', modules[0], { options: modules.map(module => `<option value="${esc(module)}">${t(module)}</option>`).join(''), required: true })}${field('siteRoleValidFrom', 'valid_from', today(), { type: 'date', required: true })}${field('siteRoleExpiry', 'valid_to', '', { type: 'date' })}</div><label class="view-checkbox" for="site-role-override-allowed"><input id="site-role-override-allowed" name="allowed" type="checkbox" role="switch" aria-describedby="site-role-override-allowed-hint" checked> ${t('siteRoleOverrideAllowed')}</label><small id="site-role-override-allowed-hint">${t('siteRoleOverrideAllowedHint')}</small>${field('reason', 'reason', '', { type: 'textarea', required: true, full: true, max: 2000 })}${formActions('siteRoleOverride')}</form>`);
+}
+async function submitSiteRole(form) {
+  if (form.dataset.saving) return;
+  const selected = siteId, user = session?.user.id, version = modalVersion;
+  if (role() !== 'owner' || offline || form.dataset.site !== selected) throw new Error('forbidden');
+  const data = dateFormData(form);
+  if (!data) return;
+  data.reason = String(data.reason || '').trim();
+  if (!data.reason) throw new Error('reasonRequired');
+  const validRoleKey = LEGACY_SITE_ROLE_KEYS.includes(data.role_key);
+  if (['site-role-form', 'site-role-correct-form'].includes(form.id) && !validRoleKey) throw new Error('invalidData');
+  if (form.id === 'site-role-override-form' && !siteRoleModules().includes(data.module)) throw new Error('invalidData');
+  form.dataset.saving = 'true';
+  const submit = form.querySelector('[type=submit]');
+  submit.disabled = true;
+  try {
+    let message;
+    if (form.id === 'site-role-form') {
+      await api.assignSiteRole(selected, { user_id: data.user_id, role_key: data.role_key, valid_from: data.valid_from, valid_to: data.valid_to, reason: data.reason });
+      message = 'siteRoleAssigned';
+    } else if (form.id === 'site-role-correct-form') {
+      await api.correctSiteRole(selected, form.dataset.id, { role_key: data.role_key, valid_from: data.valid_from, valid_to: data.valid_to, reason: data.reason });
+      message = 'siteRoleCorrected';
+    } else if (form.id === 'site-role-revoke-form') {
+      await api.revokeSiteRole(selected, form.dataset.id, { reason: data.reason });
+      message = 'siteRoleRevoked';
+    } else if (form.id === 'site-role-override-form') {
+      await api.saveSiteOverride(selected, { user_id: data.user_id, module: data.module, action: 'read', allowed: form.elements.allowed.checked, valid_from: data.valid_from, valid_to: data.valid_to, reason: data.reason });
+      message = 'siteRoleOverrideSaved';
+    } else return;
+    if (session?.user.id !== user || siteId !== selected) return;
+    if (version === modalVersion) closeModal();
+    await loadSiteRoles(selected, { reload: true });
+    toast(t(message));
+  } catch (error) {
+    if (version === modalVersion && form.isConnected) formError(form, error);
+    else toast(errorMessage(error));
+  } finally {
+    delete form.dataset.saving;
+    submit.disabled = false;
   }
 }
 function filteredTasks() {
@@ -2100,7 +2223,7 @@ function renderAuditEvents(events) {
     const summary = fields.length ? `<ul class="audit-changes">${fields.slice(0, 4).map(([field, change]) =>
       `<li>${esc(auditFieldLabel(event.entity_type, field))}: ${esc(auditValue(change.from))} → ${esc(auditValue(change.to))}</li>`).join('')}</ul>` : '';
     const more = fields.length > 4 ? `<p class="note">${esc(t('auditMore').replace('{count}', String(fields.length - 4)))}</p>` : '';
-    return `<li><div class="audit-event-heading"><strong>${esc(t({ create: 'auditCreated', update: 'auditUpdated', delete: 'auditDeleted', read: 'auditRead' }[event.action]))}</strong><span>${esc(event.actor_name || t('auditUnknownUser'))}</span><time datetime="${esc(event.at)}">${esc(timeLabel(event.at))}</time></div><p class="audit-record">${esc(name ?? event.entity_id.slice(0, 8))}</p>${summary}${more}</li>`;
+    return `<li><div class="audit-event-heading"><strong>${esc(t({ create: 'auditCreated', update: 'auditUpdated', delete: 'auditDeleted', read: 'auditRead', revoke: 'auditRevoked' }[event.action]))}</strong><span>${esc(event.actor_name || t('auditUnknownUser'))}</span><time datetime="${esc(event.at)}">${esc(timeLabel(event.at))}</time></div><p class="audit-record">${esc(name ?? event.entity_id.slice(0, 8))}</p>${summary}${more}</li>`;
   }).join('');
   return `<ol class="audit-events">${rows}</ol>${events.length === 20 ? `<p class="note">${t('auditRecentOnly')}</p>` : ''}`;
 }
@@ -5808,6 +5931,11 @@ document.addEventListener('click', event => {
     'wbs-collapse': () => { document.querySelectorAll('.wbs-tree details').forEach(node => { node.open = false; }); },
     'change-password': showPasswordForm, 'request-access': () => showEmailForm('request'), 'forgot-password': () => showEmailForm('forgot'),
     logout, 'new-site': showSiteForm, 'new-task': showTaskForm, reload: loadData,
+    'site-roles-retry': () => loadSiteRoles(siteId, { reload: true }),
+    'site-role-assign': showSiteRoleForm,
+    'site-role-correct': () => showSiteRoleCorrection(id),
+    'site-role-revoke': () => showSiteRoleRevoke(id),
+    'site-role-override': () => showSiteRoleOverride(target.dataset.user),
     'select-site': () => { selectSite(id); go('overview'); }, detail: () => showDetail(id),
     transition: () => showTransition(id, target.dataset.to, { todayReview: target.dataset.todayReview === 'true' }),
     'status-transition': () => runStatusTransition(id, target.dataset.to, target),
@@ -5869,6 +5997,12 @@ document.addEventListener('submit', async event => {
   if (event.target?.dataset?.passkeyAction) return submitPasskeyForm(event);
   const form = event.target;
   if (form.dataset?.offlineAttachmentId) { event.preventDefault(); await retryOfflineAttachment(form); return; }
+  if (['site-role-form', 'site-role-correct-form', 'site-role-revoke-form', 'site-role-override-form'].includes(form.id)) {
+    event.preventDefault();
+    try { await submitSiteRole(form); }
+    catch (error) { if (form.isConnected) formError(form, error); else toast(errorMessage(error)); }
+    return;
+  }
   if (form.id === 'workforce-summary-form') {
     event.preventDefault();
     const data = dateFormData(form);

@@ -1,4 +1,5 @@
 import pg from 'pg';
+import { withSavepoint } from './savepoint.mjs';
 
 // Shared SQL has no question marks inside string literals.
 export function translatePlaceholders(sql) {
@@ -8,15 +9,21 @@ export function translatePlaceholders(sql) {
 
 const isUniqueViolation = error => error?.code === '23505';
 
-function executor(connection) {
+function executor(connection, { transactional = false } = {}) {
   const query = (sql, params) => connection.query(translatePlaceholders(sql), params);
-  return {
+  const base = {
     all: async (sql, ...params) => (await query(sql, params)).rows,
     get: async (sql, ...params) => (await query(sql, params)).rows[0],
     run: async (sql, ...params) => ({ rowCount: (await query(sql, params)).rowCount }),
     exec: async sql => { await connection.query(sql); },
     isUniqueViolation,
   };
+  // A savepoint only makes sense inside an open transaction: never expose it on
+  // the pool executor, where PostgreSQL would implicitly start one per command.
+  if (transactional) {
+    base.savepoint = (name, fn) => withSavepoint(sql => connection.query(sql), name, fn);
+  }
+  return base;
 }
 
 /** @implements {import('./index.mjs').Storage} */
@@ -72,7 +79,7 @@ export class PgStorage {
     const client = await this.#pool.connect();
     try {
       await client.query('BEGIN');
-      const result = await fn(executor(client));
+      const result = await fn(executor(client, { transactional: true }));
       await client.query('COMMIT');
       return result;
     } catch (error) {

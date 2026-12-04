@@ -93,6 +93,10 @@ export async function listSites(db, user) {
 }
 
 export const DEMO_ROLE = 'demo_user';
+export const SITE_ROLE_KEYS = [
+  'owner', 'site_manager', 'supervisor', 'hse', 'quality', 'pm',
+  'contractor_admin', 'worker', 'viewer', DEMO_ROLE, 'editor', 'verifier',
+];
 export const EDIT_ROLES = ['owner', 'editor', DEMO_ROLE];
 // Deleting destroys evidence, so the demo role is excluded.
 export const DELETE_ROLES = ['owner', 'editor'];
@@ -101,10 +105,95 @@ export const WRITE_ROLES = [...EDIT_ROLES, 'verifier'];
 export const ROLES = [...WRITE_ROLES, 'viewer'];
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+async function shadowProjectionAvailable(db) {
+  const sqlite = db.isUniqueViolation({ errcode: 2067 });
+  const row = sqlite
+    ? await db.get(`SELECT (SELECT count(*) FROM main.sqlite_schema WHERE type = 'table'
+        AND name IN ('site_role_assignments', 'authorization_shadow_events')) AS present`)
+    : await db.get(`SELECT (SELECT count(*) FROM information_schema.tables
+        WHERE table_schema = current_schema()
+          AND table_name IN ('site_role_assignments', 'authorization_shadow_events')) AS present`);
+  return Number(row?.present) === 2;
+}
+
+// Observational role projection only. Operational authorization always uses legacy membership.
+export async function effectiveSiteRoles(db, siteId, userId, asOf = new Date().toISOString()) {
+  const assignments = await db.all(`SELECT a.role FROM site_role_assignments a
+    WHERE a.site_id = ? AND a.user_id = ? AND a.revoked_at IS NULL
+      AND a.valid_from <= ? AND (a.valid_to IS NULL OR a.valid_to > ?)
+      AND NOT EXISTS (SELECT 1 FROM site_role_assignments newer WHERE newer.supersedes_id = a.id)`,
+  siteId, userId, asOf, asOf);
+  return assignments.map(({ role }) => role);
+}
+
+const shadowDivergences = new Map();
+const SHADOW_WINDOW_MS = 60_000;
+
+// Writes one sanitized row per site, module, action and decision every minute.
+// The shadow path is strictly observational: its failure can never change the legacy outcome.
+async function compareShadowDecision(db, siteId, userId, {
+  module, action, legacyRoles, legacyAllowed, shadowAllowed,
+}) {
+  const observe = async () => {
+    // Restricted read-through adapters and pre-089 schemas have no shadow projection.
+    if (typeof db.isUniqueViolation !== 'function' || !await shadowProjectionAvailable(db)) return;
+    const shadowRoles = await effectiveSiteRoles(db, siteId, userId);
+    const shadowDecision = shadowAllowed(shadowRoles);
+    if (legacyAllowed === shadowDecision) return;
+    const now = Date.now();
+    for (const [key, at] of shadowDivergences) {
+      if (now - at >= SHADOW_WINDOW_MS) shadowDivergences.delete(key);
+    }
+    const key = `${siteId}:${module}:${action}:${legacyAllowed}:${shadowDecision}`;
+    if (now - (shadowDivergences.get(key) ?? -SHADOW_WINDOW_MS) < SHADOW_WINDOW_MS) return;
+    shadowDivergences.set(key, now);
+    try {
+      await db.run(`INSERT INTO authorization_shadow_events
+        (id, site_id, module, action, legacy_allowed, shadow_allowed, legacy_roles_count,
+         shadow_roles_count, reason_code, observed_at)
+        VALUES (?, ?, ?, ?, ${legacyAllowed ? 'TRUE' : 'FALSE'}, ${shadowDecision ? 'TRUE' : 'FALSE'}, ?, ?, ?, ?)`,
+      randomUUID(), siteId, module, action, legacyRoles.length, shadowRoles.length,
+      legacyAllowed ? 'LEGACY_ALLOWED_SHADOW_DENIED' : 'LEGACY_DENIED_SHADOW_ALLOWED',
+      new Date(now).toISOString());
+    } catch (error) {
+      shadowDivergences.delete(key);
+      throw error;
+    }
+  };
+  try {
+    // Inside a transaction a failed statement aborts the whole transaction on
+    // PostgreSQL, so the optional shadow work is isolated with a savepoint.
+    if (typeof db.savepoint === 'function') await db.savepoint('authorization_shadow', observe);
+    else await observe();
+  } catch {
+    // Shadow persistence is observational: never leak data or change the legacy decision.
+    console.error('Authorization shadow comparison failed.');
+  }
+}
+
+function roleDecisionAction(roles) {
+  if (roles.length === 1 && roles[0] === 'owner') return 'manage';
+  if (roles === EDIT_ROLES || roles === WRITE_ROLES) return 'write';
+  if (roles === REVIEW_ROLES) return 'verify';
+  if (roles === DELETE_ROLES) return 'delete';
+  return 'read';
+}
+
+export async function compareModuleShadowDecision(db, siteId, user, module, legacyRole, legacyAllowed, shadowAllowed) {
+  await compareShadowDecision(db, siteId, user.id, {
+    module, action: 'read', legacyRoles: legacyRole ? [legacyRole] : [], legacyAllowed, shadowAllowed,
+  });
+}
+
 export async function requireRole(db, siteId, user, roles = ROLES) {
   await getSite(db, siteId);
   const member = await db.get('SELECT role FROM accessible_site_members WHERE site_id = ? AND user_id = ?', siteId, user.id);
-  if (!member || !roles.includes(member.role)) fail(403, 'Insufficient site role.', 'FORBIDDEN');
+  const legacyAllowed = Boolean(member && roles.includes(member.role));
+  await compareShadowDecision(db, siteId, user.id, {
+    module: 'site', action: roleDecisionAction(roles), legacyRoles: member ? [member.role] : [],
+    legacyAllowed, shadowAllowed: shadowRoles => shadowRoles.some(role => roles.includes(role)),
+  });
+  if (!legacyAllowed) fail(403, 'Insufficient site role.', 'FORBIDDEN');
   return member.role;
 }
 
@@ -148,6 +237,200 @@ export async function setMember(db, siteId, input, user) {
       ON CONFLICT (site_id, user_id) DO UPDATE SET role = excluded.role`, siteId, userId, input.role);
     return { site_id: siteId, user_id: userId, role: input.role };
   });
+}
+
+function userId(value, field = 'user_id') {
+  if (typeof value !== 'string' || !uuid.test(value)) fail(400, `${field} must be a UUID.`, 'VALIDATION_ERROR');
+  return value.toLowerCase();
+}
+
+function timestamp(value, field, required = false) {
+  if (value instanceof Date) {
+    if (!Number.isFinite(value.getTime())) fail(400, `${field} must be a valid timestamp.`, 'VALIDATION_ERROR');
+    return value.toISOString();
+  }
+  const result = text(value, field, required);
+  if (!result) return null;
+  const dateOnly = /^\d{4}-\d{2}-\d{2}$/.test(result);
+  const dateTime = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(result);
+  if (!dateOnly && !dateTime) fail(400, `${field} must be a valid ISO timestamp.`, 'VALIDATION_ERROR');
+  date(result.slice(0, 10), field, true);
+  const normalized = dateOnly ? `${result}T00:00:00.000Z` : result;
+  const parsed = new Date(normalized);
+  if (!Number.isFinite(parsed.getTime())) fail(400, `${field} must be a valid ISO timestamp.`, 'VALIDATION_ERROR');
+  return parsed.toISOString();
+}
+
+function validity(input, fallback = {}) {
+  const now = new Date().toISOString();
+  const validFrom = timestamp(input.valid_from == null ? (fallback.valid_from ?? now) : input.valid_from, 'valid_from', true);
+  const validTo = timestamp(input.valid_to == null ? (fallback.valid_to ?? null) : input.valid_to, 'valid_to');
+  if (validTo && validTo < validFrom) fail(400, 'valid_to must not precede valid_from.', 'VALIDATION_ERROR');
+  return { validFrom, validTo };
+}
+
+async function roleMutationContext(tx, siteId, user) {
+  await requireRole(tx, siteId, user, ['owner']);
+  await tx.run('UPDATE sites SET id = id WHERE id = ?', siteId);
+  await requireRole(tx, siteId, user, ['owner']);
+}
+
+function validateAssignmentRole(role) {
+  if (!SITE_ROLE_KEYS.includes(role)) fail(400, 'A valid role is required.', 'VALIDATION_ERROR');
+  if (!ROLES.includes(role)) fail(409, 'Specialist roles are not enabled.', 'ROLE_NOT_ENABLED');
+}
+
+async function validateRoleTarget(tx, siteId, targetUserId, role) {
+  const target = await tx.get('SELECT demo_sandbox FROM users WHERE id = ?', targetUserId);
+  if (!target) fail(404, 'User not found.', 'USER_NOT_FOUND');
+  if (target.demo_sandbox || role === DEMO_ROLE) {
+    const site = await tx.get('SELECT demo_sandbox FROM sites WHERE id = ?', siteId);
+    if (!target.demo_sandbox || !site.demo_sandbox || role === 'owner') {
+      fail(400, 'This role cannot be assigned to the account on this site.', 'DEMO_SCOPE_INVALID');
+    }
+  }
+}
+
+export async function assignRole(db, siteId, input, user) {
+  object(input);
+  return await db.transaction(async tx => {
+    await roleMutationContext(tx, siteId, user);
+    validateAssignmentRole(input.role);
+    const assignedUserId = userId(input.user_id);
+    await validateRoleTarget(tx, siteId, assignedUserId, input.role);
+    const { validFrom, validTo } = validity(input);
+    const id = randomUUID(), at = new Date().toISOString();
+    const row = {
+      id, site_id: siteId, user_id: assignedUserId, role: input.role, valid_from: validFrom, valid_to: validTo,
+      revoked_at: null, revoked_by: null, supersedes_id: null, reason: text(input.reason, 'reason') || null,
+      created_at: at, created_by: user.id, updated_at: at, updated_by: user.id,
+    };
+    await tx.run(`INSERT INTO site_role_assignments
+      (id, site_id, user_id, role, valid_from, valid_to, revoked_at, revoked_by, supersedes_id, reason,
+       created_at, created_by, updated_at, updated_by)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ...Object.values(row));
+    return row;
+  });
+}
+
+function effectiveAssignment(assignment, at) {
+  return !assignment.revoked_at && assignment.valid_from <= at &&
+    (!assignment.valid_to || assignment.valid_to > at);
+}
+
+async function requireAnotherEffectiveOwner(tx, siteId, excludedAssignmentId, at) {
+  const owner = await tx.get(`SELECT a.id FROM site_role_assignments a
+    WHERE a.site_id = ? AND a.id <> ? AND a.role = 'owner' AND a.revoked_at IS NULL
+      AND a.valid_from <= ? AND (a.valid_to IS NULL OR a.valid_to > ?)
+      AND NOT EXISTS (SELECT 1 FROM site_role_assignments newer WHERE newer.supersedes_id = a.id)
+    LIMIT 1`, siteId, excludedAssignmentId, at, at);
+  if (!owner) fail(409, 'At least one effective site owner is required.', 'LAST_OWNER_REQUIRED');
+}
+
+export async function revokeRole(db, siteId, assignmentId, input = {}, user) {
+  object(input);
+  return await db.transaction(async tx => {
+    await roleMutationContext(tx, siteId, user);
+    const id = userId(assignmentId, 'assignment_id');
+    const before = await tx.get('SELECT * FROM site_role_assignments WHERE id = ? AND site_id = ?', id, siteId);
+    if (!before) fail(404, 'Role assignment not found.', 'ROLE_ASSIGNMENT_NOT_FOUND');
+    if (before.revoked_at) fail(409, 'Role assignment is already revoked.', 'ROLE_ASSIGNMENT_REVOKED');
+    const at = new Date().toISOString();
+    const superseded = before.role === 'owner' &&
+      await tx.get('SELECT id FROM site_role_assignments WHERE supersedes_id = ?', id);
+    if (before.role === 'owner' && !superseded && effectiveAssignment(before, at)) {
+      await requireAnotherEffectiveOwner(tx, siteId, id, at);
+    }
+    await tx.run(`UPDATE site_role_assignments SET revoked_at = ?, revoked_by = ?,
+      updated_at = ?, updated_by = ? WHERE id = ?`,
+      at, user.id, at, user.id, id);
+    const after = await tx.get('SELECT * FROM site_role_assignments WHERE id = ?', id);
+    await appendAuditEvent(tx, { entityType: 'site_role_assignment', action: 'revoke', before, after,
+      actor: user.id, at, note: text(input.reason, 'reason') });
+    return after;
+  });
+}
+
+export async function correctAssignment(db, siteId, assignmentId, input, user) {
+  object(input);
+  return await db.transaction(async tx => {
+    await roleMutationContext(tx, siteId, user);
+    const id = userId(assignmentId, 'assignment_id');
+    const original = await tx.get('SELECT * FROM site_role_assignments WHERE id = ? AND site_id = ?', id, siteId);
+    if (!original) fail(404, 'Role assignment not found.', 'ROLE_ASSIGNMENT_NOT_FOUND');
+    if (original.supersedes_id || await tx.get('SELECT id FROM site_role_assignments WHERE supersedes_id = ?', id)) {
+      fail(409, 'Only an original, unsuperseded role assignment can be corrected.', 'ROLE_ASSIGNMENT_CORRECTION_CONFLICT');
+    }
+    const role = input.role ?? original.role;
+    validateAssignmentRole(role);
+    await validateRoleTarget(tx, siteId, original.user_id, role);
+    const { validFrom, validTo } = validity(input, original);
+    const correctionId = randomUUID(), at = new Date().toISOString();
+    const correctionIsEffectiveOwner = role === 'owner' && validFrom <= at && (!validTo || validTo > at);
+    if (original.role === 'owner' && effectiveAssignment(original, at) && !correctionIsEffectiveOwner) {
+      await requireAnotherEffectiveOwner(tx, siteId, id, at);
+    }
+    const row = {
+      id: correctionId, site_id: siteId, user_id: original.user_id, role,
+      valid_from: validFrom, valid_to: validTo, revoked_at: null, revoked_by: null, supersedes_id: id,
+      reason: text(input.reason, 'reason') || null, created_at: at, created_by: user.id,
+      updated_at: at, updated_by: user.id,
+    };
+    await tx.run(`INSERT INTO site_role_assignments
+      (id, site_id, user_id, role, valid_from, valid_to, revoked_at, revoked_by, supersedes_id, reason,
+       created_at, created_by, updated_at, updated_by)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ...Object.values(row));
+    return row;
+  });
+}
+
+export async function setOverride(db, siteId, input, user) {
+  object(input);
+  return await db.transaction(async tx => {
+    await roleMutationContext(tx, siteId, user);
+    const targetUserId = userId(input.user_id);
+    if (!await tx.get('SELECT id FROM users WHERE id = ?', targetUserId)) fail(404, 'User not found.', 'USER_NOT_FOUND');
+    const permission = text(input.permission, 'permission', true);
+    if (!['allow', 'deny'].includes(input.effect)) fail(400, "effect must be 'allow' or 'deny'.", 'VALIDATION_ERROR');
+    const { validFrom, validTo } = validity(input);
+    const id = randomUUID(), at = new Date().toISOString();
+    const row = {
+      id, site_id: siteId, user_id: targetUserId, permission, effect: input.effect,
+      valid_from: validFrom, valid_to: validTo, revoked_at: null, revoked_by: null, supersedes_id: null,
+      reason: text(input.reason, 'reason') || null, created_at: at, created_by: user.id,
+      updated_at: at, updated_by: user.id,
+    };
+    await tx.run(`INSERT INTO site_permission_overrides
+      (id, site_id, user_id, permission, effect, valid_from, valid_to, revoked_at, revoked_by,
+       supersedes_id, reason, created_at, created_by, updated_at, updated_by)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ...Object.values(row));
+    return row;
+  });
+}
+
+export async function effectivePermissions(db, siteId, user, asOf = new Date().toISOString()) {
+  const targetUserId = userId(typeof user === 'string' ? user : user?.id);
+  const at = timestamp(asOf, 'as_of', true);
+  const templates = await db.all(`SELECT t.module, t.action FROM site_role_assignments a
+    JOIN role_templates t ON t.role_key = a.role AND t.allowed
+    WHERE a.site_id = ? AND a.user_id = ? AND a.revoked_at IS NULL
+      AND a.valid_from <= ? AND (a.valid_to IS NULL OR a.valid_to >= ?)
+      AND NOT EXISTS (SELECT 1 FROM site_role_assignments newer WHERE newer.supersedes_id = a.id)`,
+    siteId, targetUserId, at, at);
+  const permissions = new Set(templates.map(({ module, action }) => module === '*' ? action : module));
+  const overrides = await db.all(`SELECT o.permission, o.effect FROM site_permission_overrides o
+    WHERE o.site_id = ? AND o.user_id = ? AND o.revoked_at IS NULL
+      AND o.valid_from <= ? AND (o.valid_to IS NULL OR o.valid_to >= ?)
+      AND NOT EXISTS (SELECT 1 FROM site_permission_overrides newer WHERE newer.supersedes_id = o.id)
+    ORDER BY o.effect`, siteId, targetUserId, at, at);
+  for (const override of overrides) {
+    if (override.effect === 'deny') permissions.delete(override.permission);
+    else permissions.add(override.permission);
+  }
+  return [...permissions].sort();
 }
 
 export async function getSite(db, id) {

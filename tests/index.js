@@ -174,3 +174,8 @@ import './c10-handover-execution.test.mjs';
 import './c11-handover-areas.test.mjs';
 import './c11-handover-areas-ui.test.mjs';
 import './c13-execution-links-ui.test.mjs';
+
+import './site-roles.test.mjs';
+import './site-roles-api.test.mjs';
+import './site-roles-ui.test.mjs';
+import './site-authorization-regression.test.mjs';

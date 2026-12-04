@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { DEMO_ROLE, RepositoryError, requireRole } from './repository.mjs';
+import { DEMO_ROLE, RepositoryError, compareModuleShadowDecision, requireRole } from './repository.mjs';
 
 export const MODULES = Object.freeze([
   'overview', 'tasks', 'deviations', 'diary', 'progress', 'bookings', 'wbs', 'impacts',
@@ -40,7 +40,11 @@ export async function moduleAllowed(db, siteId, user, module) {
     JOIN sites s ON s.id = m.site_id
     LEFT JOIN member_module_access a ON a.site_id = m.site_id AND a.user_id = m.user_id AND a.module = ?
     WHERE m.site_id = ? AND m.user_id = ?`, module, siteId.toLowerCase(), user.id);
-  return Boolean(row && (allModules(row.role) || alwaysAllowed.has(module) || rowGranted(row, module)));
+  const legacyAllowed = Boolean(row && (allModules(row.role) || alwaysAllowed.has(module) || rowGranted(row, module)));
+  // Shadow comparison only: the legacy decision above stays authoritative.
+  await compareModuleShadowDecision(db, siteId.toLowerCase(), user, module, row?.role, legacyAllowed,
+    shadowRoles => shadowRoles.length > 0 && (shadowRoles.some(allModules) || alwaysAllowed.has(module) || rowGranted(row, module)));
+  return legacyAllowed;
 }
 
 export async function requireModule(db, siteId, user, module) {
