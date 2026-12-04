@@ -1335,7 +1335,7 @@ function siteRoleUserOptions(selected = '') {
   return `<option value="">${t('responsibleChoose')}</option>${selectedOption}${members.map(member => `<option value="${esc(member.user_id)}"${member.user_id === selected ? ' selected' : ''}>${esc(siteRoleMemberLabel(siteId, member.user_id))}</option>`).join('')}`;
 }
 function siteRolesContent(selected) {
-  const title = `<h2>${t('siteRolesTitle')}</h2><p>${t('siteRolesHint')}</p>`;
+  const title = `<h2>${t('siteRolesTitle')}</h2><p>${t('siteRolesHint')}</p><p class="note" role="note">${t('siteRolesShadowNotice')}</p>`;
   if (offline) return `${title}<p class="note">${t('coreOnlineOnly')}</p>`;
   const entry = siteRolesCache.get(selected);
   if (!entry || entry.pending) return `${title}<p role="status">${t('loading')}</p>`;
@@ -1343,10 +1343,9 @@ function siteRolesContent(selected) {
   const assignments = entry.data?.assignments || [];
   const rows = assignments.map(assignment => {
     const specialist = isSpecialistSiteRole(assignment.role_key);
-    const actions = specialist ? '' : `${button('siteRoleCorrect', 'site-role-correct', `data-id="${esc(assignment.id)}"`)}${button('siteRoleRevoke', 'site-role-revoke', `data-id="${esc(assignment.id)}"`, 'danger')}${button('siteRoleOverride', 'site-role-override', `data-user="${esc(assignment.user_id)}"`)}`;
-    return `<tr><th scope="row">${esc(siteRoleMemberLabel(selected, assignment.user_id))}<br><small>${esc(assignment.user_id)}</small></th><td><code>${esc(assignment.role_key)}</code></td><td>${esc(dateLabel(String(assignment.valid_from).slice(0, 10)))} → ${assignment.valid_to ? esc(dateLabel(String(assignment.valid_to).slice(0, 10))) : t('siteRoleNoExpiry')}</td><td><span class="badge">${t(specialist ? 'siteRoleNotActive' : 'siteRoleActive')}</span></td><td>${actions ? `<div class="form-actions">${actions}</div>` : ''}</td></tr>`;
+    return `<tr><th scope="row">${esc(siteRoleMemberLabel(selected, assignment.user_id))}<br><small>${esc(assignment.user_id)}</small></th><td><code>${esc(assignment.role_key)}</code></td><td>${esc(dateLabel(String(assignment.valid_from).slice(0, 10)))} → ${assignment.valid_to ? esc(dateLabel(String(assignment.valid_to).slice(0, 10))) : t('siteRoleNoExpiry')}</td><td><span class="badge">${t(specialist ? 'siteRoleNotActive' : 'siteRoleActive')}</span></td></tr>`;
   }).join('');
-  return `${title}<div class="heading-actions">${button('siteRoleAssign', 'site-role-assign', '', 'primary')}</div>${assignments.length ? `<div class="table-scroll"><table><thead><tr><th scope="col">${t('accessMember')}</th><th scope="col">${t('siteRoleKey')}</th><th scope="col">${t('siteRoleValidity')}</th><th scope="col">${t('status')}</th><th scope="col">${t('siteRoleActions')}</th></tr></thead><tbody>${rows}</tbody></table></div>` : `<p class="note">${t('siteRoleEmpty')}</p>`}`;
+  return `${title}${assignments.length ? `<div class="table-scroll"><table><thead><tr><th scope="col">${t('accessMember')}</th><th scope="col">${t('siteRoleKey')}</th><th scope="col">${t('siteRoleValidity')}</th><th scope="col">${t('status')}</th></tr></thead><tbody>${rows}</tbody></table></div>` : `<p class="note">${t('siteRoleEmpty')}</p>`}`;
 }
 function renderSiteRolesPanel() {
   const target = $('#site-roles-panel'), body = target?.querySelector?.('.panel-body');
