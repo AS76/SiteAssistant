@@ -478,5 +478,11 @@
     "file": "086_site_module_preset.sql",
     "sqlite": "fd9d18960bad47c2835f6cca8ef4dbaf5f0d1a15e10f6bb8a8c6df491617ad2d",
     "pg": "791eee2b93e05600f2dad527e5518d7a3143432fa3a04375f8e5d2c1d5915d91"
+  },
+  {
+    "version": "087",
+    "file": "087_certification_reminder_days.sql",
+    "sqlite": "3340759b0996d9b18977509dece0883cf1e846db5b4efce3bf65033e9082e399",
+    "pg": "450d6d54f5127fc1897afe8d8b1ae325b8a6e877543bcfdea1f9c7b035a62873"
   }
 ]

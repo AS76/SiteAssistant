@@ -53,7 +53,7 @@ import { listViews, createView, updateView, deleteView } from './view-settings.m
 import { listTools, createTool, updateTool, deleteTool, toolCompanyReconciliation } from './tools.mjs';
 import { hseInspectionAttribution } from './hse-inspection-reconciliation.mjs';
 import { workforcePersonReconciliation } from './workforce-reconciliation.mjs';
-import { listCertifications, createCertification, updateCertification, deleteCertification, certificationSummary } from './certifications.mjs';
+import { listCertifications, createCertification, updateCertification, deleteCertification, certificationSummary, expiringCertifications } from './certifications.mjs';
 import { listHseEvents, createHseEvent, updateHseEvent, deleteHseEvent, hseSummary } from './hse.mjs';
 import { approveTemplate, createTemplate, getTemplate, listTemplatesForSite, retireTemplate } from './hse-templates.mjs';
 import { activePlace, archivePlace, createPlace, getPlace, listPlaceHistory, listPlaces, updatePlace } from './places.mjs';
@@ -648,6 +648,11 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
             if (action === 'rollback') return json(response, 200, await batch.rollback(db, siteId, batchId, await readJson(request), user));
           }
         }
+      }
+      if (path === '/api/certifications/expiring' && method === 'GET') {
+        return json(response, 200, await expiringCertifications(db, {
+          siteId: url.searchParams.get('site_id') ?? url.searchParams.get('siteId'),
+        }, user));
       }
       if (path === '/api/certifications' && method === 'GET') {
         const siteId = url.searchParams.get('site_id') ?? url.searchParams.get('siteId');
