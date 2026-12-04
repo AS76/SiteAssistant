@@ -14,6 +14,7 @@ import { INSPECTION_STATUSES, inspectionStatusLabelKey, filterHseAssets, sortHse
 import { inspectionWorkflowStatusLabelKey, inspectionStatusActions } from './domain.mjs';
 import { FINDING_KINDS, findingKindLabelKey, findingStatusLabelKey, findingSeverityLabelKey, findingStatusActions } from './domain.mjs';
 import { DASHBOARD_WIDGETS, defaultDashboardLayout, validDashboardWidgets } from './dashboard-layout.mjs';
+import { expiringPanelState } from './certifications-expiring-ui.mjs';
 import { openDb, enqueue, listOps, replayOps, removeOp, getMirror, setMirror, purgeScope, quarantineScope, overlayPending, scopeFor, registerSync, withSyncLock, confirmedCreation, reviseTaskLocation, taskLocationNeedsReview, reviseAttachmentProvenance, attachmentProvenanceNeedsReview, canReplayOp } from './offline.mjs';
 
 const api = createApi({ baseUrl: new URL(document.querySelector('meta[name=siteassistant-api-base]')?.content || DEFAULT_BASE_URL, location.href).href, onUnauthorized: () => clearSession(true) });
@@ -1840,7 +1841,7 @@ const currentModules = () => {
 const moduleVisible = module => visibleModules([module], currentModules()).length > 0;
 
 const permissions = () => corePermissions(role());
-const moduleResources = { wbs: ['wbsPlaceChoices', 'wbsPlaceResults'], deviations: ['deviations', 'reconciliation'], progress: ['progress', 'wbs', 'progressTypes'], bookings: ['bookings', 'workDays', 'employees', 'progress', 'workforceSummary'], workforce_presence: ['workforcePresence'], impacts: ['impacts'], tools: ['tools'], certifications: ['certifications', 'employees'], hse: ['hse', 'hseAssets'], logistics: ['purchaseOrders', 'packages', 'shipments'] };
+const moduleResources = { wbs: ['wbsPlaceChoices', 'wbsPlaceResults'], deviations: ['deviations', 'reconciliation'], progress: ['progress', 'wbs', 'progressTypes'], bookings: ['bookings', 'workDays', 'employees', 'progress', 'workforceSummary'], workforce_presence: ['workforcePresence'], impacts: ['impacts'], tools: ['tools'], certifications: ['certifications', 'employees', 'certificationsExpiring'], hse: ['hse', 'hseAssets'], logistics: ['purchaseOrders', 'packages', 'shipments'] };
 // Mobile keeps four destinations reachable with the thumb; the rest lives behind «Altro».
 const NAV_ITEMS = ['overview', 'sites', 'tasks', 'wbs', 'places', 'assets', 'registry', 'deviations', 'progress', 'bookings', 'workforce_presence', 'impacts', 'diary', 'tools', 'certifications', 'hse', 'logistics', 'reporting'];
 const MOBILE_PRIMARY = ['today', 'tasks', 'diary', 'deviations', 'progress'];
@@ -1942,7 +1943,7 @@ function coreResource(name, loader) {
   if (!coreCache.has(selected)) coreCache.set(selected, new Map());
   const cache = coreCache.get(selected);
   if (cache.has(name)) return cache.get(name);
-  const entry = { pending: true };
+  const entry = { pending: true, name };
   cache.set(name, entry);
   const loaders = {
     deviations: () => loadPages(page => freshApi.listDeviations({ siteId: selected, ...page })),
@@ -1955,6 +1956,7 @@ function coreResource(name, loader) {
     packages: () => freshApi.listPackages({ siteId: selected }),
     purchaseOrders: () => freshApi.listPurchaseOrders({ siteId: selected }),
     certifications: () => freshApi.listCertifications({ siteId: selected }),
+    certificationsExpiring: () => freshApi.expiringCertifications({ siteId: selected }),
     hse: () => freshApi.listHseEvents({ siteId: selected }),
     hseAssets: () => freshApi.listHseAssets({ siteId: selected }),
     workDays: () => freshApi.listWorkDays({ siteId: selected }), employees: () => freshApi.listEmployees({ siteId: selected }),
@@ -2034,7 +2036,11 @@ function renderCore() {
     resourceNames = summary ? ['workforceSummary'] : resourceNames.filter(name => name !== 'workforceSummary');
     if (summary) target.insertAdjacentHTML('beforeend', renderWorkforceSummaryFilters());
   }
-  if (view === 'certifications' && !moduleVisible('workforce_names')) resourceNames = ['certifications'];
+  if (view === 'certifications') {
+    if (!moduleVisible('workforce_names')) resourceNames = resourceNames.filter(name => name !== 'employees');
+    // The panel is an alert, not a source of truth: offline it must not add a network read.
+    if (offline || !navigator.onLine) resourceNames = resourceNames.filter(name => name !== 'certificationsExpiring');
+  }
   const presenceDate = view === 'workforce_presence' ? operationalDay().date : null;
   if (presenceDate && coreCache.get(siteId)?.get('workforcePresence')?.date !== presenceDate) {
     coreCache.get(siteId)?.delete('workforcePresence');
@@ -2046,7 +2052,8 @@ function renderCore() {
     $('#main').setAttribute('aria-busy', 'true');
     target.insertAdjacentHTML('beforeend', `<p role="status">${t('loading')}</p>`); return;
   }
-  const error = resources.find(entry => entry.error)?.error;
+  // The expiring panel is an alert: a failed reminder read must never replace the certifications list.
+  const error = resources.find(entry => entry.error && entry.name !== 'certificationsExpiring')?.error;
   if (error) { target.insertAdjacentHTML('beforeend', `<p role="alert">${esc(errorMessage(error))}</p>`); return; }
   const content = { logistics: () => logisticsView === 'shipments' ? renderShipments() : logisticsView === 'packages' ? renderPackages() : renderPurchaseOrders(), deviations: renderDeviations, progress: renderProgress, bookings: () => summary ? renderWorkforceSummary() : renderBookings(), workforce_presence: () => renderWorkforcePresence(presenceDate), impacts: renderImpacts, tools: renderTools, certifications: renderCertifications, hse: subjectDetail ? renderHseAssetDetail : inspections ? renderHseAssets : renderHse }[view]();
   target.insertAdjacentHTML('beforeend', `<div class="core-view">${content}${inspections ? '' : renderAuditPanel()}</div>`);
@@ -2842,6 +2849,17 @@ function renderTools() {
 function certificationStatusBadge(status) {
   return `<span class="badge cert-status cert-status-${esc(status)}">${esc(t(certStatusLabelKey(status)))}</span>`;
 }
+// Read-only alert fed by /api/certifications/expiring: no write path, no empty state of its own.
+function renderCertificationsExpiring(names) {
+  const state = expiringPanelState(coreData('certificationsExpiring'));
+  if (!state.visible || !state.rows.length) return '';
+  const employees = new Map((names ? coreData('employees') : []).map(employee => [employee.id, employee]));
+  const items = state.rows.map(row => `<li><strong>${esc(row.name)}</strong>${
+    names && employees.has(row.employeeId) ? ` · ${esc(employeeLabel(employees.get(row.employeeId)))}` : ''
+  } · ${coreDate(row.expiresOn)} · ${certDaysLeft(row)} ${certificationStatusBadge(row.status)}</li>`).join('');
+  const more = state.hiddenCount > 0 ? `<p class="note">${esc(t('certExpiringMore').replace('{count}', String(state.hiddenCount)))}</p>` : '';
+  return `<section class="panel panel-body"><h3>${t('certExpiringTitle')}</h3><ul>${items}</ul>${more}</section>`;
+}
 function certDaysLeft(row) {
   if (row.daysLeft == null) return t('coreUnknown');
   if (row.daysLeft < 0) return `<span class="cert-overdue">${esc(t('certDaysOverdue').replace('{days}', String(Math.abs(row.daysLeft))))}</span>`;
@@ -2856,7 +2874,9 @@ function renderCertifications() {
   const kpis = [['certExpired', counts.expired, 'cert-count-expired'], ['certExpiring', counts.expiring, 'cert-count-expiring'],
     ['certValid', counts.valid, 'cert-count-valid'], ['certNoExpiry', counts.no_expiry, 'cert-count-no_expiry']]
     .map(([label, value, css]) => `<div class="panel panel-body"><span>${t(label)}</span><strong class="cert-count ${css}">${value}</strong></div>`).join('');
-  let html = `<div class="core-kpis" role="status">${kpis}</div><p class="note">${t('certHint')}</p>`;
+  let html = `<div class="core-kpis" role="status">${kpis}</div>`;
+  html += renderCertificationsExpiring(names);
+  html += `<p class="note">${t('certHint')}</p>`;
   html += `<div class="toolbar core-toolbar">${names ? coreSelect('employee', 'coreEmployee', employees.map(employee => [employee.id, employeeLabel(employee)]), filter.employee, 'coreAllEmployees') : ''}${coreSelect('category', 'certCategory', CERT_CATEGORIES.map(category => [category, t(certCategoryLabelKey(category))]), filter.category, 'certAllCategories')}${coreSelect('status', 'status', CERT_STATUSES.map(status => [status, t(certStatusLabelKey(status))]), filter.status, 'allStatuses')}</div>`;
   html += rows.length ? coreTable([...(names ? ['coreEmployee'] : []), 'certCategory', 'certName', 'certIssuer', 'certIssuedOn', 'certExpiresOn', 'certDays', 'status', ...(canWrite ? ['coreActions'] : [])],
     rows.map(row => [...(names ? [esc(employeeLabel(byEmployee.get(row.employeeId)))] : []), t(certCategoryLabelKey(row.category)), `<strong>${esc(row.name)}</strong>`,
