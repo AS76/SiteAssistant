@@ -50,7 +50,7 @@ async function run() {
         }
         const file = url.pathname === '/' ? 'index.html' : url.pathname.slice(1);
         if (!['index.html', 'app.mjs', 'api.mjs', 'webauthn-client.mjs', 'domain.mjs', 'hse-permissions.mjs',
-          'dashboard-layout.mjs', 'offline.mjs', 'i18n.mjs', 'language.mjs', 'places-ui.mjs', 'place-selector.mjs',
+          'dashboard-layout.mjs', 'certifications-expiring-ui.mjs', 'offline.mjs', 'i18n.mjs', 'language.mjs', 'places-ui.mjs', 'place-selector.mjs',
           'task-locations-ui.mjs', 'attachment-evidence-ui.mjs', 'registry-ui.mjs', 'assets-ui.mjs',
           'styles.css', 'fonts.css'].includes(file)) return route.fulfill({ status: 404, body: '' });
         return route.fulfill({ contentType: file.endsWith('.html') ? 'text/html' : file.endsWith('.css') ? 'text/css' : 'text/javascript', body: await fs.readFile(path.join(__dirname, '../app', file)) });
