@@ -134,16 +134,14 @@ main{max-width:860px;margin:auto;padding:32px 20px 64px}h1{font:600 32px/1.15 "S
 <body><main>${body}</main></body></html>`;
 }
 
-function configRequired(language, missing) {
+function noticeUnavailable(language) {
   const it = language === 'it';
-  const fields = missing.map(field => `<li><code>${escape(field)}</code></li>`).join('');
   return pageShell({
     language,
     title: it ? 'Informative non configurate' : 'Notices not configured',
     body: `<a class="back" href="/">← SiteAssistant</a>
 <h1>${it ? 'Informative non configurate' : 'Notices not configured'}</h1>
-<p>${it ? 'Questa installazione non ha ancora fornito i dati del gestore e le basi giuridiche richieste. Le informative saranno disponibili solo dopo la configurazione e la validazione.' : 'This installation has not yet supplied the operator details and legal bases required by the notice template. The notices will be available only after configuration and validation.'}</p>
-${fields ? `<ul>${fields}</ul>` : ''}`
+<p>${it ? 'L’informativa privacy e la cookie policy non sono ancora disponibili per questa installazione. Riprova più tardi.' : 'The privacy notice and the cookie policy are not available yet for this installation. Please try again later.'}</p>`
   });
 }
 
@@ -253,8 +251,10 @@ ${it ? `<p>Questa pagina descrive cookie e memorizzazione locale della demo pubb
   });
 }
 
-function renderNotice(config, language, page, { state, missing }) {
-  return state === 'example' ? configRequired(language, missing) : page(config, language, state);
+function renderNotice(config, language, page, validation) {
+  return validation.complete === false || validation.state === 'example'
+    ? noticeUnavailable(language)
+    : page(config, language, validation.state);
 }
 
 export function renderPrivacyPage(config, language) {
@@ -265,6 +265,12 @@ export function renderCookiePage(config, language) {
   return renderNotice(config, language, cookiePage, validatePrivacyNotice(config));
 }
 
+export function noticeStatus(config) {
+  const { complete, state } = validatePrivacyNotice(config);
+  const publishable = complete && (state === 'pending-legal-review' || state === 'approved');
+  return { privacy: publishable, cookie: publishable };
+}
+
 export function privacyResponse(request, response, url, config) {
   const path = url.pathname;
   if (!['/privacy', '/cookie-policy'].includes(path)) return false;
@@ -272,9 +278,10 @@ export function privacyResponse(request, response, url, config) {
   const validation = validatePrivacyNotice(config);
   const page = path === '/privacy' ? privacyPage : cookiePage;
   const html = renderNotice(config, language, page, validation);
-  const status = validation.state === 'example' ? 503 : 200;
+  const unavailable = validation.complete === false || validation.state === 'example';
+  const status = unavailable ? 503 : 200;
   const headers = { 'Content-Type': 'text/html; charset=utf-8', 'Vary': 'Accept-Language', 'Cache-Control': 'no-store' };
-  if (validation.state === 'pending-legal-review') headers['X-Robots-Tag'] = 'noindex';
+  if (unavailable || validation.state === 'pending-legal-review') headers['X-Robots-Tag'] = 'noindex';
   response.writeHead(status, headers);
   response.end(html);
   return true;

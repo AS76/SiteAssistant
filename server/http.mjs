@@ -12,7 +12,7 @@ import { recordLoginFailure } from './auth-events.mjs';
 import { createWebAuthn } from './webauthn.mjs';
 import { sendMail, MailNotConfiguredError, MailDeliveryError } from './auth-mail.mjs';
 import { createStaticHandler } from './static-dev.mjs';
-import { languageFromRequest, loadPrivacyConfig, privacyResponse } from './privacy.mjs';
+import { languageFromRequest, loadPrivacyConfig, noticeStatus, privacyResponse } from './privacy.mjs';
 import { normalizeEmail, requestSignup, readSignupRequest, decideSignup, changePassword, forgotPassword, decisionPage, RESET_PATH, readPasswordReset, confirmPasswordReset, resetPage } from './signup.mjs';
 import { ACTIVATION_PATH, activationPage, activationScriptHash, activateInvitation, createInvitation, invitationMessage, readInvitation, revokeInvitation } from './invitations.mjs';
 import { canManageInvitations } from './admin.mjs';
@@ -381,6 +381,10 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
       const deviationRegistryDetail = /^\/api\/deviations\/[^/]+$/.test(path) && url.searchParams.get('include') === 'registry_history';
       const method = request.method;
       const ip = clientIp(request);
+      if (path === '/api/notice-status' && method === 'GET') {
+        response.setHeader('Cache-Control', 'no-store');
+        return json(response, 200, noticeStatus(privacyConfig));
+      }
       if (!path.startsWith('/api/') && privacyResponse(request, response, url, privacyConfig)) return;
       const authContext = { ip, userAgent: request.headers['user-agent'] || '' };
       const revoke = /^\/api\/admin\/invitations\/([^/]+)\/revoke$/.exec(path);

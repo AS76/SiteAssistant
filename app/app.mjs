@@ -595,6 +595,23 @@ function showDemoInfo() {
 function demoLanguageLegend() {
   return `<p class="note demo-language-note" role="note" aria-label="${esc(t('demoLanguageLabel'))}">${esc(t('demoLanguageNote'))}</p>`;
 }
+let noticeAvailability, noticeStatusLoaded = false;
+function applyNoticeLinks() {
+  const privacy = $('#privacy-link'), cookie = $('#cookie-link');
+  if (privacy) privacy.hidden = noticeAvailability?.privacy !== true;
+  if (cookie) cookie.hidden = noticeAvailability?.cookie !== true;
+}
+async function loadNoticeStatus() {
+  noticeStatusLoaded = true;
+  try {
+    const response = await fetch(`${api.baseUrl}/api/notice-status`, { credentials: 'include' });
+    if (!response.ok) throw new Error('notice status unavailable');
+    noticeAvailability = await response.json();
+  } catch {
+    noticeAvailability = { privacy: false, cookie: false };
+  }
+  applyNoticeLinks();
+}
 function renderChrome() {
   const manualPages = {
     sites: 'moduli/cantieri/',
@@ -645,6 +662,8 @@ function renderChrome() {
   $('#privacy-link').href = `/privacy?lang=${language}`;
   $('#cookie-link').textContent = t('cookiePolicy');
   $('#cookie-link').href = `/cookie-policy?lang=${language}`;
+  applyNoticeLinks();
+  if (!noticeStatusLoaded) void loadNoticeStatus();
   $('#site-select').innerHTML = state.sites.map(site => `<option value="${esc(site.id)}" ${site.id === siteId ? 'selected' : ''}>${esc(site.name)}</option>`).join('');
   const site = currentSite();
   $('#site-select').title = site?.name || '';

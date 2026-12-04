@@ -3,6 +3,7 @@ import { execFile } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { promisify } from 'node:util';
+import { createContext, runInContext } from 'node:vm';
 import { createServer } from '../server/http.mjs';
 import { validatePrivacyNotice } from '../server/privacy.mjs';
 import { requestListener } from './helpers/auth.mjs';
@@ -47,7 +48,7 @@ test('notice state defaults to example, fails closed on unknown values, and down
   }
 });
 
-test('incomplete checklist reports field names without echoing configuration values', async () => {
+test('incomplete configuration renders a neutral page without field keys or contacts', async () => {
   const config = {
     ...fixture,
     configured: true,
@@ -65,16 +66,77 @@ test('incomplete checklist reports field names without echoing configuration val
     'operator.address', 'operator.privacyEmail', 'purposes[].legalBasis', 'legalBases', 'services[].role',
     'services[].transfer', 'retention[].period', 'retention[].basis', 'rights', 'complaintAuthority', 'notice.version', 'updatedAt',
   ];
+  // The validator still records the field names for operators; they are just never rendered.
   assert.deepEqual(validatePrivacyNotice(config), { state: 'example', complete: false, missing, reason: 'incomplete-config' });
   const request = requestWith(config);
   for (const route of routes) {
-    const response = await request(route);
-    assert.equal(response.status, 503);
-    assert.deepEqual([...response.body.matchAll(/<li><code>(.*?)<\/code><\/li>/g)].map(match => match[1]), missing);
-    for (const confidential of [fixture.operator.name, config.operator.privacyEmail, config.updatedAt, fixture.notice.reviewRef, 'synthetic-private-category']) {
-      assert.ok(!response.body.includes(confidential));
+    for (const language of ['it', 'en']) {
+      const response = await request(`${route}?lang=${language}`);
+      assert.equal(response.status, 503);
+      assert.equal(response.headers['x-robots-tag'], 'noindex');
+      assert.equal(response.headers['cache-control'], 'no-store');
+      assert.ok(!response.body.includes('<code>'), `${route} ${language}: no field list`);
+      for (const leaked of [
+        'operator.name', 'operator.address', 'operator.privacyEmail', 'legalBases', 'services[]', 'retention[]',
+        'not-an-email', fixture.operator.privacyEmail, fixture.operator.name, config.updatedAt,
+        fixture.notice.reviewRef, 'synthetic-private-category',
+      ]) {
+        assert.ok(!response.body.includes(leaked), `${route} ${language}: leaked ${leaked}`);
+      }
+      assert.match(response.body, language === 'it'
+        ? /non sono ancora disponibili per questa installazione/
+        : /not available yet for this installation/);
     }
   }
+});
+
+test('notice status endpoint reports availability without authentication', async () => {
+  const incomplete = requestWith({ ...fixture, operator: { ...fixture.operator, name: '' } });
+  let response = await incomplete('/api/notice-status');
+  assert.equal(response.status, 200);
+  assert.deepEqual(response.body, { privacy: false, cookie: false });
+
+  for (const state of ['pending-legal-review', 'approved']) {
+    response = await requestWith({ ...fixture, notice: { ...fixture.notice, state } })('/api/notice-status');
+    assert.equal(response.status, 200);
+    assert.deepEqual(response.body, { privacy: true, cookie: true }, state);
+  }
+
+  // A complete configuration that is not publishable stays unavailable.
+  response = await requestWith({ ...fixture, notice: { ...fixture.notice, state: 'example' } })('/api/notice-status');
+  assert.deepEqual(response.body, { privacy: false, cookie: false });
+});
+
+test('public UI shows the notice links only when the status endpoint says they are publishable', async () => {
+  const source = await readFile(new URL('../app/app.mjs', import.meta.url), 'utf8');
+  const start = source.indexOf('let noticeAvailability, noticeStatusLoaded = false;');
+  const end = source.indexOf('function renderChrome()');
+  assert.ok(start >= 0 && end > start);
+  const links = { '#privacy-link': { hidden: true }, '#cookie-link': { hidden: true } };
+  let reply = { privacy: true, cookie: true };
+  const context = createContext({
+    api: { baseUrl: 'https://api.example.invalid' },
+    fetch: async () => ({ ok: true, json: async () => reply }),
+    $: selector => links[selector],
+  });
+  runInContext(source.slice(start, end), context);
+
+  await runInContext('loadNoticeStatus()', context);
+  assert.equal(links['#privacy-link'].hidden, false);
+  assert.equal(links['#cookie-link'].hidden, false);
+
+  reply = { privacy: false, cookie: false };
+  await runInContext('loadNoticeStatus()', context);
+  assert.equal(links['#privacy-link'].hidden, true);
+  assert.equal(links['#cookie-link'].hidden, true);
+
+  context.fetch = async () => { throw new Error('offline'); };
+  await runInContext('loadNoticeStatus()', context);
+  assert.equal(links['#privacy-link'].hidden, true);
+  assert.equal(links['#cookie-link'].hidden, true);
+
+  assert.ok(source.includes('privacy.hidden = noticeAvailability?.privacy !== true'));
+  assert.ok(source.includes("cookie.hidden = noticeAvailability?.cookie !== true"));
 });
 
 test('reserved privacy and controller contacts are rejected above example', () => {

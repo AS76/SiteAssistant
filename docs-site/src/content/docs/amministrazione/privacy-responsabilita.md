@@ -59,7 +59,7 @@ Il testo delle pagine informative non è scritto nel codice: dipende da una conf
 
 La configurazione dichiara uno stato, e lo stato decide che cosa il sito può mostrare.
 
-- **Esempio** (`example`): configurazione assente o incompleta. Le pagine informative non vengono pubblicate: la risposta è `503` e la pagina elenca i nomi dei campi mancanti, mai i valori.
+- **Esempio** (`example`): configurazione assente o incompleta. Le pagine informative non vengono pubblicate: la risposta è `503`, la pagina mostra un messaggio neutro che rimanda a un secondo momento e l'URL è escluso dai motori di ricerca. I nomi dei campi mancanti restano nella validazione interna e non vengono mostrati ai visitatori. In questo stato l'interfaccia pubblica non espone i collegamenti alle informative: l'endpoint `GET /api/notice-status` restituisce `{"privacy": false, "cookie": false}`.
 - **In revisione legale** (`pending-legal-review`): la configurazione è completa, ma nessuno l'ha ancora approvata. L'informativa è leggibile, con un avviso permanente che la dichiara non definitiva, ed è esclusa dai motori di ricerca.
 - **Approvata** (`approved`): richiede chi ha approvato, quando e il riferimento della revisione. Solo in questo stato l'informativa è presentata come definitiva, con versione e data di aggiornamento.
 
