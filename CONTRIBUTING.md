@@ -67,6 +67,25 @@ The user manual is `docs-site/` and is edited by hand: changes to it go through 
 any other content. There is no active automatic synchronisation generating it. Technical
 documentation lives in `docs/`. Scope decisions live in the vault, not here.
 
+### Documentation alignment in every pull request
+
+Every pull request states, in its description, whether documentation needs updating. The minimum
+duty:
+
+1. **User-visible behaviour changed** (modules, roles, permissions, offline behaviour, limits,
+   demo access): update the user manual in `docs-site/` in both languages and the product status
+   page (`note/rilascio`) in the same pull request.
+2. **Setup, configuration, commands or API changed**: update `README.md` and the relevant page in
+   `docs/` in the same pull request.
+3. **Public claims** (repository description, topics, landing text) must stay true to what is
+   implemented: no overclaiming (for example, describing partial offline support as
+   "offline-first").
+4. **Blocking condition:** a pull request whose behaviour changes lack the matching documentation
+   update is not merged until the update is added or the gap is explicitly accepted with a reason.
+
+No scheduler or automation runs this check: it is the author's and reviewer's duty on every pull
+request.
+
 ## Repository language
 
 Everything in the repository is in English, including documentation, new comments, commit messages
