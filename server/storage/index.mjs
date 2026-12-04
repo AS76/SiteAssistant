@@ -8,6 +8,7 @@
  * @property {(sql: string, ...params: any[]) => Promise<{rowCount: number, lastInsertRowid?: number|bigint}>} run
  * @property {(sql: string) => Promise<void>} exec
  * @property {(error: Error) => boolean} isUniqueViolation
+ * @property {<T>(name: string, fn: () => Promise<T>) => Promise<T>} [savepoint] Transaction executors only.
  */
 
 /**

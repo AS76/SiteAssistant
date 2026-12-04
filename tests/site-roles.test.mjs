@@ -1,15 +1,21 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { PGlite } from '@electric-sql/pglite';
 import { openTestDb } from './helpers/db.mjs';
+import { migrate } from '../server/migrations/index.mjs';
+import { translatePlaceholders } from '../server/storage/pg.mjs';
+import { withSavepoint } from '../server/storage/savepoint.mjs';
 import {
   assignRole,
   correctAssignment,
   effectivePermissions,
+  requireRole,
   revokeRole,
   ROLES,
   SITE_ROLE_KEYS,
   setOverride,
+  updateSite,
 } from '../server/repository.mjs';
 
 async function seedSpecialistAssignment(db, siteId, userId, role, validFrom, validTo = null) {
@@ -262,4 +268,92 @@ test('approved role templates enforce S1 assignment and permission boundaries', 
     await db.run("UPDATE role_templates SET allowed = FALSE WHERE role_key = 'viewer' AND action = 'read'");
     assert.deepEqual(await effectivePermissions(db, siteId, user.id), []);
   });
+});
+
+// In-process PostgreSQL (PGlite) so the transaction-abort semantics are real:
+// a failed statement puts PostgreSQL in 25P02 until a ROLLBACK/ROLLBACK TO.
+async function pgliteDatabase(t) {
+  const pg = new PGlite();
+  t.after(() => pg.close());
+  const adapt = connection => ({
+    exec: sql => connection.exec(sql),
+    all: async (sql, ...values) => (await connection.query(translatePlaceholders(sql), values)).rows,
+    get: async (sql, ...values) => (await connection.query(translatePlaceholders(sql), values)).rows[0],
+    run: async (sql, ...values) => ({ rowCount: (await connection.query(translatePlaceholders(sql), values)).affectedRows }),
+    isUniqueViolation: error => error.code === '23505',
+  });
+  const db = {
+    ...adapt(pg),
+    transaction: fn => pg.transaction(tx => fn({
+      ...adapt(tx),
+      // Same helper the production pg executor uses, against real PostgreSQL.
+      savepoint: (name, run) => withSavepoint(sql => tx.exec(sql), name, run),
+    })),
+  };
+  await migrate(db, { driver: 'pg' });
+  return { db };
+}
+
+test('a failing shadow insert is isolated by a savepoint and cannot abort the operation', async t => {
+  const { db } = await pgliteDatabase(t);
+  const siteId = randomUUID(), owner = { id: randomUUID() };
+  const at = new Date().toISOString();
+  await db.run('INSERT INTO sites (id, code, name, created_at) VALUES (?, ?, ?, ?)',
+    siteId, `SHADOW-SP-${siteId}`, 'Shadow savepoint', at);
+  await db.run(`INSERT INTO users (id, email, name, password_hash, password_algo, created_at)
+    VALUES (?, ?, 'Shadow owner', 'synthetic', 'scrypt', ?)`, owner.id, `${owner.id}@example.invalid`, at);
+  await db.run("INSERT INTO site_members (site_id, user_id, role) VALUES (?, ?, 'owner')", siteId, owner.id);
+  // Legacy owner without a matching assignment: every requireRole diverges and
+  // tries to write a shadow event.
+  await db.exec('ALTER TABLE authorization_shadow_events ADD CONSTRAINT reject_shadow_event CHECK (FALSE)');
+  const errors = t.mock.method(console, 'error', () => {});
+
+  await t.test('the same transaction keeps working after the shadow insert fails', async () => {
+    let role, name;
+    await db.transaction(async tx => {
+      role = await requireRole(tx, siteId, owner, ['owner']);
+      // Without the savepoint this statement fails with 25P02.
+      await tx.run("UPDATE sites SET name = 'Committed after shadow failure' WHERE id = ?", siteId);
+      name = (await tx.get('SELECT name FROM sites WHERE id = ?', siteId)).name;
+    });
+    assert.equal(role, 'owner');
+    assert.equal(name, 'Committed after shadow failure');
+    assert.equal((await db.get('SELECT name FROM sites WHERE id = ?', siteId)).name, 'Committed after shadow failure');
+  });
+
+  await t.test('an operational updateSite transaction commits despite the shadow failure', async () => {
+    const updated = await updateSite(db, siteId, { time_zone: 'Europe/Rome' }, owner);
+    assert.equal(updated.time_zone, 'Europe/Rome');
+    assert.equal((await db.get('SELECT time_zone FROM sites WHERE id = ?', siteId)).time_zone, 'Europe/Rome');
+  });
+
+  await t.test('no shadow row is stored and the minute deduplication entry is released', async () => {
+    assert.deepEqual(await db.all('SELECT * FROM authorization_shadow_events'), []);
+    // One logged failure per attempt (one requireRole plus the two inside
+    // updateSite) proves the deduplication key was removed after each failed
+    // insert instead of suppressing the following attempt.
+    assert.equal(errors.mock.callCount(), 3);
+  });
+});
+
+test('transaction savepoints reject unsafe names and roll back only their own work', async t => {
+  const database = await openTestDb();
+  t.after(database.close);
+  const { db } = database;
+  const at = new Date().toISOString();
+  await assert.rejects(
+    db.transaction(tx => tx.savepoint('bad name', async () => {})),
+    /Invalid savepoint name/,
+  );
+  await db.transaction(async tx => {
+    await assert.rejects(tx.savepoint('isolated', async () => {
+      await tx.run('INSERT INTO sites (id, code, name, created_at) VALUES (?, ?, ?, ?)',
+        randomUUID(), 'SP-ROLLED-BACK', 'Rolled back', at);
+      throw new Error('synthetic savepoint failure');
+    }), /synthetic savepoint failure/);
+    assert.equal(await tx.get("SELECT id FROM sites WHERE code = 'SP-ROLLED-BACK'"), undefined);
+    await tx.run('INSERT INTO sites (id, code, name, created_at) VALUES (?, ?, ?, ?)',
+      randomUUID(), 'SP-COMMITTED', 'Committed', at);
+  });
+  assert.ok(await db.get("SELECT id FROM sites WHERE code = 'SP-COMMITTED'"));
 });

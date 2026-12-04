@@ -1,4 +1,5 @@
 import { DatabaseSync } from 'node:sqlite';
+import { withSavepoint } from './savepoint.mjs';
 
 /** @implements {import('./index.mjs').Storage} */
 export class SqliteStorage {
@@ -17,6 +18,9 @@ export class SqliteStorage {
       },
       exec: async sql => { this.#db.exec(sql); },
       isUniqueViolation: error => this.isUniqueViolation(error),
+      // Transaction-only escape hatch: isolate an optional failure without
+      // aborting the enclosing transaction on drivers that require ROLLBACK.
+      savepoint: (name, fn) => withSavepoint(async sql => { this.#db.exec(sql); }, name, fn),
     };
   }
 

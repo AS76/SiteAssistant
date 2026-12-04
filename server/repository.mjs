@@ -134,7 +134,7 @@ const SHADOW_WINDOW_MS = 60_000;
 async function compareShadowDecision(db, siteId, userId, {
   module, action, legacyRoles, legacyAllowed, shadowAllowed,
 }) {
-  try {
+  const observe = async () => {
     // Restricted read-through adapters and pre-089 schemas have no shadow projection.
     if (typeof db.isUniqueViolation !== 'function' || !await shadowProjectionAvailable(db)) return;
     const shadowRoles = await effectiveSiteRoles(db, siteId, userId);
@@ -159,6 +159,12 @@ async function compareShadowDecision(db, siteId, userId, {
       shadowDivergences.delete(key);
       throw error;
     }
+  };
+  try {
+    // Inside a transaction a failed statement aborts the whole transaction on
+    // PostgreSQL, so the optional shadow work is isolated with a savepoint.
+    if (typeof db.savepoint === 'function') await db.savepoint('authorization_shadow', observe);
+    else await observe();
   } catch {
     // Shadow persistence is observational: never leak data or change the legacy decision.
     console.error('Authorization shadow comparison failed.');
