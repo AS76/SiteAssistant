@@ -481,13 +481,19 @@
   },
   {
     "version": "087",
-    "file": "087_site_roles_permissions.sql",
+    "file": "087_certification_reminder_days.sql",
+    "sqlite": "3340759b0996d9b18977509dece0883cf1e846db5b4efce3bf65033e9082e399",
+    "pg": "450d6d54f5127fc1897afe8d8b1ae325b8a6e877543bcfdea1f9c7b035a62873"
+  },
+  {
+    "version": "088",
+    "file": "088_site_roles_permissions.sql",
     "sqlite": "cafe5a4764dd83a4e7bf0206b3cb722b44c77716fa1edc7369637ee9f5241d75",
     "pg": "17b07177183376c5453fb3f007ef35e03c53ab805279a10ad5d3392d19b30092"
   },
   {
-    "version": "088",
-    "file": "088_authorization_shadow_events.sql",
+    "version": "089",
+    "file": "089_authorization_shadow_events.sql",
     "sqlite": "abd4f104496020df148090099255663cdc572b8b208d9e3e440e6f2a6864e9f2",
     "pg": "3b6e48147ef849ffb2752bbb13d05eb09ee98a0e689dfb06be6b960af6f66f59"
   }

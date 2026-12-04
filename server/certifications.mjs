@@ -6,6 +6,9 @@ import { EDIT_ROLES, WRITE_ROLES, RepositoryError, requireRole, getSite } from '
 // Personnel fitness records: who is allowed on site, with which qualification, until when.
 export const CERT_CATEGORIES = ['qualification', 'medical', 'training', 'other'];
 export const CERT_STATUSES = ['expired', 'expiring', 'valid', 'no_expiry'];
+// Reminders are read by the people who run fitness checks, not by every member.
+export const CERT_REMINDER_ROLES = ['owner', 'editor', 'verifier'];
+export const DEFAULT_REMINDER_DAYS = 5;
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // DATE columns must reach JavaScript as plain calendar strings, never driver-decoded Dates.
@@ -108,6 +111,21 @@ export async function listCertifications(db, { siteId, employeeId, status, categ
   const rows = await db.all(`SELECT ${CERT_COLUMNS} FROM employee_certifications WHERE ${clauses.join(' AND ')}
     ORDER BY expires_on IS NULL, expires_on, name, id`, ...values);
   return rows.map(row => withStatus(row, window)).filter(row => !status || row.status === status);
+}
+
+// Reminders use the site setting, unlike listCertifications whose window is a
+// client parameter. The lead day itself is included; expired rows are not.
+export async function expiringCertifications(db, { siteId } = {}, user) {
+  requireUser(user);
+  const site = validId(siteId, 'site_id');
+  const settings = await getSite(db, site);
+  await certRole(db, site, user, CERT_REMINDER_ROLES);
+  const leadDays = Number(settings.certification_reminder_days ?? DEFAULT_REMINDER_DAYS);
+  if (leadDays === 0) return [];
+  const rows = await db.all(`SELECT ${CERT_COLUMNS} FROM employee_certifications
+    WHERE site_id = ? AND deleted_at IS NULL AND expires_on IS NOT NULL
+    ORDER BY expires_on, name, id`, site);
+  return rows.map(row => withStatus(row, leadDays)).filter(row => row.status === 'expiring');
 }
 
 export async function createCertification(db, input, user) {

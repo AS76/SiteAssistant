@@ -1823,6 +1823,10 @@
     "definition": "CHECK (((assistant_timeout_ms >= 5000) AND (assistant_timeout_ms <= 60000)))",
     "validated": true
   },
+  "constraint sites.sites_certification_reminder_days_check": {
+    "definition": "CHECK (((certification_reminder_days >= 0) AND (certification_reminder_days <= 365)))",
+    "validated": true
+  },
   "constraint sites.sites_code_key": {
     "definition": "UNIQUE (code)",
     "validated": true
@@ -11189,6 +11193,14 @@
         "type": "text",
         "required": false,
         "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "certification_reminder_days",
+        "type": "integer",
+        "required": true,
+        "default_value": "5",
         "identity": "",
         "generated": ""
       }
