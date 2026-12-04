@@ -61,6 +61,14 @@ function dayNumber(value) {
   return Math.floor(Date.parse(`${value}T00:00:00Z`) / 86400000);
 }
 
+// One window for the whole view: counters, Status column and the expiring panel
+// all read the site setting. An explicit request value still wins, a missing
+// setting falls back to 30 days, and 0 is a real value that switches the alerts off.
+export function reminderWindow(setting, within) {
+  if (within != null && within !== '') return Number(within);
+  return setting == null || setting === '' ? 30 : Number(setting);
+}
+
 // Status is derived, never stored: there is nothing to re-align every night.
 export function certificationStatus(expiresOn, today, within = 30) {
   if (!expiresOn) return { status: 'no_expiry', days_left: null };
@@ -74,6 +82,13 @@ function today() {
 
 function withStatus(row, within, reference = today()) {
   return { ...row, ...certificationStatus(row.expires_on, reference, within) };
+}
+
+// A zero window disables the alerts altogether: a certificate expiring today is
+// still "valid", not "expiring", because "expiring" means "inside the alert window".
+function withWindowStatus(row, within) {
+  const result = withStatus(row, within);
+  return within === 0 && result.status === 'expiring' ? { ...result, status: 'valid' } : result;
 }
 
 async function certRole(db, siteId, user, roles) {
@@ -100,9 +115,9 @@ export async function listCertifications(db, { siteId, employeeId, status, categ
   if (category != null && category !== '' && !CERT_CATEGORIES.includes(category)) {
     invalid(`category must be one of ${CERT_CATEGORIES.join(', ')}.`);
   }
-  const window = within == null || within === '' ? 30 : Number(within);
+  const settings = await getSite(db, site);
+  const window = reminderWindow(settings.certification_reminder_days, within);
   if (!Number.isInteger(window) || window < 0 || window > 365) invalid('within must be an integer between 0 and 365.');
-  await getSite(db, site);
   await certRole(db, site, user, WRITE_ROLES);
   const clauses = ['site_id = ?', 'deleted_at IS NULL'];
   const values = [site];
@@ -110,11 +125,12 @@ export async function listCertifications(db, { siteId, employeeId, status, categ
   if (category) { clauses.push('category = ?'); values.push(category); }
   const rows = await db.all(`SELECT ${CERT_COLUMNS} FROM employee_certifications WHERE ${clauses.join(' AND ')}
     ORDER BY expires_on IS NULL, expires_on, name, id`, ...values);
-  return rows.map(row => withStatus(row, window)).filter(row => !status || row.status === status);
+  return rows.map(row => withWindowStatus(row, window)).filter(row => !status || row.status === status);
 }
 
-// Reminders use the site setting, unlike listCertifications whose window is a
-// client parameter. The lead day itself is included; expired rows are not.
+// The same site setting drives the panel and the list. Without a configured value
+// the reminders fall back to the operational default; 0 means no alerts at all.
+// The lead day itself is included; expired rows are not.
 export async function expiringCertifications(db, { siteId } = {}, user) {
   requireUser(user);
   const site = validId(siteId, 'site_id');
@@ -155,7 +171,10 @@ export async function createCertification(db, input, user) {
     id, siteId, employeeId, category, name, issuer, issuedOn, expiresOn, outcome, notes, at, at);
     const row = await tx.get(`SELECT ${CERT_COLUMNS} FROM employee_certifications WHERE id = ? AND deleted_at IS NULL`, id);
     await appendAuditEvent(tx, { entityType: 'certification', action: 'create', after: row, actor: user.id, at });
-    return withStatus(row, 30);
+    // The write response carries the same derived status the list will show, so
+    // the client never has to re-read the row to correct it.
+    const settings = await getSite(tx, siteId);
+    return withWindowStatus(row, reminderWindow(settings.certification_reminder_days));
   });
 }
 
@@ -183,7 +202,9 @@ export async function updateCertification(db, id, input, user) {
     new Date().toISOString(), next.id);
     const row = await tx.get(`SELECT ${CERT_COLUMNS} FROM employee_certifications WHERE id = ? AND deleted_at IS NULL`, next.id);
     await appendAuditEvent(tx, { entityType: 'certification', action: 'update', before: cert, after: row, actor: user.id });
-    return withStatus(row, 30);
+    // The UPDATE never moves the row between sites, so the existing row's site is final.
+    const settings = await getSite(tx, cert.site_id);
+    return withWindowStatus(row, reminderWindow(settings.certification_reminder_days));
   });
 }
 
