@@ -59,7 +59,7 @@ The text of the notice pages is not written in the code: it comes from a configu
 
 The configuration declares a status, and the status decides what the site may show.
 
-- **Example** (`example`): the configuration is missing or incomplete. The notice pages are not published: the response is `503` and the page lists the names of the missing fields, never their values.
+- **Example** (`example`): the configuration is missing or incomplete. The notice pages are not published: the response is `503`, the page shows a neutral message asking visitors to try again later and the URL is excluded from search engines. Missing field names remain in the internal validation and are not shown to visitors. In this state the public interface does not expose the notice links: the `GET /api/notice-status` endpoint returns `{"privacy": false, "cookie": false}`.
 - **Pending legal review** (`pending-legal-review`): the configuration is complete, but nobody has approved it yet. The notice is readable, carries a permanent banner stating it is not final, and is excluded from search engines.
 - **Approved** (`approved`): requires who approved it, when, and the review reference. Only in this status is the notice presented as final, with version and update date.
 

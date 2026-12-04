@@ -22,6 +22,12 @@ async function loadFixture(t, data) {
 test('privacy configuration fails closed until operator and legal basis are supplied', async t => {
   const config = await loadFixture(t, { ...base, operator: { ...base.operator, name: '' } });
   assert.equal(config.configured, false);
+  for (const html of [renderPrivacyPage(config, 'it'), renderCookiePage(config, 'en')]) {
+    assert.ok(!html.includes('<code>'), 'no missing-field list');
+    assert.ok(!html.includes('operator.'), 'no raw field keys');
+    assert.ok(!html.includes('legalBases'), 'no raw field keys');
+    assert.ok(!html.includes(base.operator.privacyEmail), 'no privacy email');
+  }
   assert.match(renderPrivacyPage(config, 'it'), /Informative non configurate/);
   assert.match(renderCookiePage(config, 'en'), /Notices not configured/);
 });
