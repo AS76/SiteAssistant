@@ -5,6 +5,10 @@ description: Le modifiche a SiteAssistant che cambiano il prodotto o il modo di 
 
 Questa pagina raccoglie le modifiche visibili a chi usa l'applicazione. Non è un changelog tecnico: per quello vale la cronologia dei commit nel repository.
 
+## 4 dicembre 2026
+
+- **Preset accessi modulo.** In **Impostazioni**, un proprietario può scegliere un preset predefinito per il cantiere: **Minimo**, **Standard** o **Completo**. Il preset definisce solo gli accessi predefiniti dei membri senza scelta esplicita nella tabella [Accessi per modulo](../../amministrazione/utenti-e-ruoli/#accessi-per-modulo); le scelte già registrate restano invariate. Un cantiere che non ha mai scelto un preset conserva gli accessi predefiniti originali. Vedi [Preset accessi modulo](../../guida/impostazioni/#preset-accessi-modulo) e [API REST](../../riferimento/api/#cantieri).
+
 ## 3 dicembre 2026
 
 - **L'assistente dice cosa invia.** Nel pannello dell'assistente dati, sopra il campo di domanda, una breve informativa ricorda cosa viene inviato (i dati del cantiere necessari a rispondere, già filtrati dal server), a chi (il provider AI configurato per l'installazione) e cosa non va scritto (nomi di persone, dati sanitari o di idoneità, documenti personali, credenziali). Vedi [Assistente dati](../../guida/assistente-ai/#il-pannello).

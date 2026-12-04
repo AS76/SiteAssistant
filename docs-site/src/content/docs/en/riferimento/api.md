@@ -65,6 +65,8 @@ Registration and sign-in options return the browser options plus a server-genera
 | GET | `/api/sites/{id}` | member | Site detail |
 | PATCH | `/api/sites/{id}` | owner | Updates one or more of `jurisdiction`, `time_zone` and `day_cutoff_time` |
 | PATCH | `/api/sites/{id}/assistant` | owner | Updates the assistant status and response timeout |
+| GET | `/api/sites/{id}/module-preset` | member | The site's module access preset |
+| PUT | `/api/sites/{id}/module-preset` | owner | `{ preset }` with `minimal`, `standard` or `full`; updates the preset |
 | GET | `/api/sites/{id}/members` | owner | Members and roles, with emails |
 | POST | `/api/sites/{id}/members` | owner | `{ user_id, role }`; `role: null` removes |
 | GET | `/api/sites/{id}/assignable` | owner/editor/verifier | Active members with `user_id`, `name` and `role`, without emails |
@@ -82,6 +84,8 @@ Site list and detail responses include `assistant_enabled` (boolean) and `assist
 `GET /api/member-access` returns `members`, each with `user_id`, `email`, `name`, `role` and `modules`, the map of modules with the effective value. `PUT` accepts the modules `overview`, `tasks`, `deviations`, `diary`, `progress`, `bookings`, `wbs`, `impacts`, `tools`, `certifications`, `hse`, `sites`, `logistics`, `reporting`, `workforce_names` and `workforce_presence`; `overview` and `sites` stay always allowed and an owner cannot exclude themselves, otherwise the answer is `400 ACCESS_INVALID`. An excluded module answers `403 MODULE_FORBIDDEN` on reads and writes; the Overview, the report and the assistant do not read excluded modules.
 
 `logistics`, `workforce_names` and `workforce_presence` require an explicit grant with `allowed: true` for a member who is not an owner. Other modules are allowed by default. Site owners always have access to all modules. An owner can grant access in [Module access](../../amministrazione/utenti-e-ruoli/#module-access) or through the API.
+
+`GET /api/sites/{id}/module-preset` returns `{ site_id, preset }`; when no preset was chosen the value is `standard`. `PUT /api/sites/{id}/module-preset` is restricted to owners and accepts `preset` with the values `minimal`, `standard` or `full`; an invalid body returns `400 VALIDATION_ERROR` and a caller without the owner role receives `403 FORBIDDEN`. The preset only defines the default access of members without a `member_module_access` row: explicit grants and denials are never changed. A change writes an `update` event with `entity_type` `site` to the audit log.
 
 `PUT` also accepts the `assets_write` permission. This permission covers asset mutations only.
 

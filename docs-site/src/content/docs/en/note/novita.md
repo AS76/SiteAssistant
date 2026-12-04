@@ -5,6 +5,10 @@ description: Changes to SiteAssistant that change the product or how you use it.
 
 This page collects the changes visible to those who use the application. It is not a technical changelog: for that, see the commit history in the repository.
 
+## 4 December 2026
+
+- **Module access preset.** In **Settings**, an owner can choose a default preset for the site: **Minimal**, **Standard** or **Full**. The preset only defines the default access of members without an explicit choice in the [Module access](../../amministrazione/utenti-e-ruoli/#module-access) table; decisions already recorded are never changed. A site that has never chosen a preset keeps the original defaults. See [Module access preset](../../guida/impostazioni/#module-access-preset) and [REST API](../../riferimento/api/#sites).
+
 ## 3 December 2026
 
 - **The assistant states what it sends.** In the data assistant panel, above the question field, a short notice states what is sent (the site data needed to answer, already filtered by the server), who receives it (the AI provider configured for the installation) and what must not be typed (people's names, health or fitness-for-work data, personal documents, credentials). See [Data assistant](../../guida/assistente-ai/#the-panel).

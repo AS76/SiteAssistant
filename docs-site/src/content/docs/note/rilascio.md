@@ -10,6 +10,7 @@ Questa pagina descrive la versione attualmente pubblicata. È deliberatamente es
 - Accesso con email e password, sessioni che durano 7 giorni.
 - Richiesta autonoma di accesso e reset password, con approvazione da parte di un owner.
 - Ruoli per cantiere: `owner`, `editor`, `verifier`, `viewer`.
+- Preset accessi modulo per cantiere: **Minimo**, **Standard** o **Completo**, scelti dal proprietario in **Impostazioni**. Il preset definisce solo gli accessi predefiniti dei membri senza decisione esplicita nella tabella [Accessi per modulo](../../amministrazione/utenti-e-ruoli/#accessi-per-modulo).
 - Creazione di cantieri riservata agli owner; codice univoco.
 - Attività con esecutore e verificatore separati, priorità, scadenza, area, impresa e tipo ordinaria o correttiva; la vista **Attività leggere** chiude e riapre le ordinarie con un solo comando.
 - Transizioni di stato con note, motivazioni e cronologia. Dal dettaglio dell’attività puoi verificare, respingere o riprendere il lavoro quando il comando è disponibile.

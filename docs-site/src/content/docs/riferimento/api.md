@@ -65,6 +65,8 @@ Le opzioni di registrazione e di accesso restituiscono le opzioni per il browser
 | GET | `/api/sites/{id}` | membro | Dettaglio cantiere |
 | PATCH | `/api/sites/{id}` | owner | Aggiorna uno o più campi tra `jurisdiction`, `time_zone` e `day_cutoff_time` |
 | PATCH | `/api/sites/{id}/assistant` | owner | Aggiorna lo stato e il tempo massimo di risposta dell’assistente |
+| GET | `/api/sites/{id}/module-preset` | membro | Preset degli accessi per modulo del cantiere |
+| PUT | `/api/sites/{id}/module-preset` | owner | `{ preset }` con `minimal`, `standard` o `full`; aggiorna il preset |
 | GET | `/api/sites/{id}/members` | owner | Elenco membri e ruoli, con le email |
 | POST | `/api/sites/{id}/members` | owner | `{ user_id, role }`; `role: null` rimuove |
 | GET | `/api/sites/{id}/assignable` | owner/editor/verifier | Membri attivi con `user_id`, `name` e `role`, senza email |
@@ -82,6 +84,8 @@ Le risposte di elenco e dettaglio dei cantieri includono `assistant_enabled` (bo
 `GET /api/member-access` restituisce `members`, ognuno con `user_id`, `email`, `name`, `role` e `modules`, la mappa dei moduli con il valore effettivo. `PUT` accetta i moduli `overview`, `tasks`, `deviations`, `diary`, `progress`, `bookings`, `wbs`, `impacts`, `tools`, `certifications`, `hse`, `sites`, `logistics`, `reporting`, `workforce_names` e `workforce_presence`; `overview` e `sites` restano sempre consentiti e un owner non può escludere se stesso, altrimenti la risposta è `400 ACCESS_INVALID`. Un modulo escluso risponde `403 MODULE_FORBIDDEN` in lettura e in scrittura; Panoramica, report e assistente non leggono i moduli esclusi.
 
 `logistics`, `workforce_names` e `workforce_presence` richiedono un'autorizzazione esplicita con `allowed: true` per i membri che non sono owner. Gli altri moduli sono consentiti per impostazione predefinita. Gli owner del cantiere hanno sempre accesso a tutti i moduli. Un owner può concedere l'accesso da [Accessi per modulo](../../amministrazione/utenti-e-ruoli/#accessi-per-modulo) o via API.
+
+`GET /api/sites/{id}/module-preset` restituisce `{ site_id, preset }`; in assenza di scelta il valore è `standard`. `PUT /api/sites/{id}/module-preset` è riservato agli owner e accetta `preset` con i valori `minimal`, `standard` o `full`; un corpo non valido restituisce `400 VALIDATION_ERROR` e chi non è owner riceve `403 FORBIDDEN`. Il preset definisce solo gli accessi predefiniti dei membri senza riga in `member_module_access`: le autorizzazioni e i divieti espliciti restano invariati. Una modifica scrive un evento `update` con `entity_type` `site` nel registro di audit.
 
 `PUT` accetta anche il permesso `assets_write`. Questo permesso riguarda le sole mutazioni degli asset.
 
