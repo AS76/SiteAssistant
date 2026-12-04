@@ -116,6 +116,8 @@ export default defineConfig({
             { label: 'Checklist di adozione', translations: { en: 'Deployment checklist' }, slug: 'amministrazione/privacy-checklist' },
             { label: 'Italia e UE', translations: { en: 'Italy and the EU' }, slug: 'amministrazione/privacy-italia-ue' },
             { label: 'Regno Unito', translations: { en: 'United Kingdom' }, slug: 'amministrazione/privacy-uk' },
+            { label: 'Informativa demo (artt. 13-14)', translations: { en: 'Demo notice (Arts. 13-14)' }, slug: 'amministrazione/privacy-demo-informativa' },
+            { label: 'Diritti nella demo', translations: { en: 'Demo rights' }, slug: 'amministrazione/privacy-demo-diritti' },
           ],
         },
         {
