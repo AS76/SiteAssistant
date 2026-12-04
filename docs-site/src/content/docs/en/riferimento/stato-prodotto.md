@@ -10,7 +10,7 @@ This page describes the currently published version. It is deliberately explicit
 - Sign-in with email and password, sessions lasting 7 days.
 - Self-service access request and password reset, with approval by an owner.
 - Per-site roles: `owner`, `editor`, `verifier`, `viewer`.
-- Per-site module access preset: **Minimal**, **Standard** or **Full**, chosen by the owner in **Settings**. The preset only defines the default access of members without an explicit decision in the [Module access](../../amministrazione/utenti-e-ruoli/#module-access) table.
+- Per-site module access preset: **Minimal**, **Standard** or **Full**, chosen by the owner in **Settings**. The preset only defines the default access of members without an explicit decision in the [Module access](../../concetti/utenti-ruoli/#module-access) table.
 - Site creation reserved to owners; unique code.
 - Tasks with separate executor and reviewer, priority, due date, area, company and ordinary or corrective type; the **Light tasks** view closes and reopens ordinary ones with a single command.
 - Status transitions with notes, reasons and history. From the task details you can verify, reject or resume work when the button is available.
