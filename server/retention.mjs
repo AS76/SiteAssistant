@@ -48,16 +48,40 @@ const pendingSignupRequests = "WHERE status = 'pending' AND requested_at < ?";
 // its creation time.
 const demoActivity = `COALESCE((SELECT MAX(login.created_at) FROM auth_events login
   WHERE login.user_id = u.id AND login.event = 'login.success'), u.created_at)`;
-// The only owner of a site is the last account able to administer it: such an
-// account is reported as protected and never disabled by this procedure.
-const soleSiteOwner = `EXISTS (SELECT 1 FROM site_members m
-  WHERE m.user_id = u.id AND m.role = 'owner'
-    AND NOT EXISTS (SELECT 1 FROM site_members other
-      WHERE other.site_id = m.site_id AND other.role = 'owner' AND other.user_id <> u.id))`;
-const inactiveDemoAccounts = `FROM users u
-  WHERE u.demo_sandbox = TRUE AND u.disabled_at IS NULL AND ${demoActivity} < ?`;
 const disabledDemoAccounts = `FROM users u
   WHERE u.demo_sandbox = TRUE AND u.disabled_at IS NOT NULL AND u.disabled_at < ?`;
+
+// A site must never be left without an enabled owner, and "the only owner" is the
+// wrong test for that: two inactive owners would each see the other and both get
+// disabled. The correct question is whether an owner would remain enabled *after*
+// this run. An account is protected when it owns a site where every other owner
+// would also be disabled here, or is already disabled.
+// The rule is computed once and used both to plan and, inside the transaction, to
+// apply, so the two cannot drift apart or race a membership change.
+async function demoDisablePlan(executor, cutoff) {
+  const demoAccounts = await executor.all(`SELECT u.id, ${demoActivity} AS last_activity
+    FROM users u WHERE u.demo_sandbox = TRUE AND u.disabled_at IS NULL`);
+  const stale = new Set(demoAccounts.filter(row => String(row.last_activity) < String(cutoff)).map(row => row.id));
+  if (stale.size === 0) return { disable: [], protected: [] };
+  const owners = await executor.all(`SELECT m.site_id, m.user_id FROM site_members m
+    JOIN users o ON o.id = m.user_id WHERE m.role = 'owner' AND o.disabled_at IS NULL`);
+  const survivingBySite = new Map();
+  for (const row of owners) {
+    if (stale.has(row.user_id)) continue;
+    if (!survivingBySite.has(row.site_id)) survivingBySite.set(row.site_id, new Set());
+    survivingBySite.get(row.site_id).add(row.user_id);
+  }
+  const protectedIds = new Set();
+  for (const row of owners) {
+    if (!stale.has(row.user_id)) continue;
+    const survivors = survivingBySite.get(row.site_id);
+    if (!survivors || survivors.size === 0) protectedIds.add(row.user_id);
+  }
+  return {
+    disable: [...stale].filter(id => !protectedIds.has(id)),
+    protected: [...protectedIds],
+  };
+}
 
 export async function planRetention(db, { now = new Date(), policy = DEFAULT_RETENTION } = {}) {
   const sessionCutoff = isoBefore(now, policy.expiredSessionsDays);
@@ -67,11 +91,7 @@ export async function planRetention(db, { now = new Date(), policy = DEFAULT_RET
   const pendingSignupCutoff = isoBefore(now, policy.pendingSignupRequestsDays);
   const demoInactivityCutoff = isoBefore(now, policy.demoAccountInactiveDays);
   const demoDeletionCutoff = isoBefore(now, policy.demoAccountDeletionGraceDays);
-  // One row per inactive demo account, with the sole-owner flag computed in SQL so
-  // plan and apply cannot drift apart on the definition of "protected".
-  const inactiveDemo = await db.all(`SELECT u.id, ${soleSiteOwner} AS sole_owner ${inactiveDemoAccounts}`,
-    demoInactivityCutoff);
-  const protectedDemo = inactiveDemo.filter(row => Boolean(row.sole_owner)).length;
+  const demoPlan = await demoDisablePlan(db, demoInactivityCutoff);
   const counts = {
     expiredSessions: Number((await db.get(`SELECT COUNT(*) AS total FROM sessions ${expiredSessions}`,
       sessionCutoff, sessionCutoff)).total),
@@ -82,8 +102,8 @@ export async function planRetention(db, { now = new Date(), policy = DEFAULT_RET
       invitationCutoff)).total),
     pendingSignupRequests: Number((await db.get(`SELECT COUNT(*) AS total FROM signup_requests ${pendingSignupRequests}`,
       pendingSignupCutoff)).total),
-    demoAccountsToDisable: inactiveDemo.length - protectedDemo,
-    demoAccountsProtected: protectedDemo,
+    demoAccountsToDisable: demoPlan.disable.length,
+    demoAccountsProtected: demoPlan.protected.length,
     demoAccountsPendingDeletion: Number((await db.get(`SELECT COUNT(*) AS total ${disabledDemoAccounts}`,
       demoDeletionCutoff)).total),
   };
@@ -125,12 +145,14 @@ export async function applyRetention(db, plan, { apply = false, now = new Date()
       cutoffs.pendingSignupRequests)).rowCount || 0);
     // Disabling an account and revoking its sessions is one unit of work: the same
     // transaction either keeps the account usable or cuts it off entirely. The
-    // candidate rule is re-applied here, so a protected sole owner cannot be
-    // disabled even if membership changed after the plan was computed.
-    const disabled = (await tx.all(`UPDATE users AS u SET disabled_at = ?
-      WHERE u.demo_sandbox = TRUE AND u.disabled_at IS NULL AND ${demoActivity} < ?
-        AND NOT ${soleSiteOwner}
-      RETURNING id`, at, cutoffs.demoAccountInactivity)).map(row => row.id);
+    // candidate rule is recomputed here, so an owner who would leave a site without
+    // an enabled administrator cannot be disabled even if membership changed after
+    // the plan was computed.
+    const demoPlan = await demoDisablePlan(tx, cutoffs.demoAccountInactivity);
+    const disabled = demoPlan.disable.length === 0 ? [] : (await tx.all(
+      `UPDATE users SET disabled_at = ? WHERE id IN (${demoPlan.disable.map(() => '?').join(', ')})
+        AND demo_sandbox = TRUE AND disabled_at IS NULL RETURNING id`,
+      at, ...demoPlan.disable)).map(row => row.id);
     const revoked = disabled.length === 0 ? 0 : Number((await tx.run(`UPDATE sessions SET revoked_at = ?
       WHERE revoked_at IS NULL AND user_id IN (${disabled.map(() => '?').join(', ')})`,
     at, ...disabled)).rowCount || 0);

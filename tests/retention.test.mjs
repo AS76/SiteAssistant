@@ -344,3 +344,50 @@ test('demo account windows come from the environment with a safe default', async
   assert.equal(plan.cutoffs.demoAccountInactivity, '2026-06-05T12:00:00.000Z');
   assert.equal(plan.cutoffs.demoAccountDeletion, '2026-05-26T12:00:00.000Z');
 });
+
+test('inactive owners who would leave a site without an enabled owner are all protected', async t => {
+  const db = await temporaryDb(t);
+  const now = new Date('2026-06-15T12:00:00.000Z');
+
+  // Two inactive owners on the same site: each one sees the other as an owner, so a
+  // per-account "is it the only owner" test would disable both and leave the site
+  // with no administrator. Neither may be disabled.
+  await insertSite(db, 'site-co-owned', now);
+  for (const id of ['demo-co-a', 'demo-co-b']) {
+    await insertAccount(db, id, { now, demo: true, createdDaysAgo: 400 });
+    await insertLogin(db, `login-${id}`, id, { now, daysAgo: 40 });
+    await addMember(db, 'site-co-owned', id, 'owner');
+  }
+
+  // One inactive owner whose only co-owner is already disabled: disabling it would
+  // also leave the site without an enabled administrator.
+  await insertSite(db, 'site-half-owned', now);
+  await insertAccount(db, 'demo-half-active', { now, demo: true, createdDaysAgo: 400 });
+  await insertLogin(db, 'login-half-active', 'demo-half-active', { now, daysAgo: 40 });
+  await addMember(db, 'site-half-owned', 'demo-half-active', 'owner');
+  await insertAccount(db, 'demo-half-off', { now, demo: true, createdDaysAgo: 400, disabledDaysAgo: 20 });
+  await addMember(db, 'site-half-owned', 'demo-half-off', 'owner');
+
+  // Control: an inactive owner whose co-owner stays enabled is not protected.
+  await insertSite(db, 'site-staffed', now);
+  await insertAccount(db, 'demo-staffed', { now, demo: true, createdDaysAgo: 400 });
+  await insertLogin(db, 'login-staffed', 'demo-staffed', { now, daysAgo: 40 });
+  await addMember(db, 'site-staffed', 'demo-staffed', 'owner');
+  await insertAccount(db, 'regular-boss', { now, createdDaysAgo: 400 });
+  await insertLogin(db, 'login-boss', 'regular-boss', { now, daysAgo: 2 });
+  await addMember(db, 'site-staffed', 'regular-boss', 'owner');
+
+  const policy = retentionPolicy({});
+  const plan = await planRetention(db, { now, policy });
+  assert.equal(plan.counts.demoAccountsProtected, 3);
+  assert.equal(plan.counts.demoAccountsToDisable, 1);
+
+  const applied = await applyRetention(db, plan, { apply: true, now });
+  assert.equal(applied.deactivated.accounts, 1);
+
+  const disabled = async id => Boolean((await db.get('SELECT disabled_at FROM users WHERE id = ?', id)).disabled_at);
+  assert.equal(await disabled('demo-co-a'), false);
+  assert.equal(await disabled('demo-co-b'), false);
+  assert.equal(await disabled('demo-half-active'), false);
+  assert.equal(await disabled('demo-staffed'), true);
+});
