@@ -4233,6 +4233,8 @@ function siteConfigurationFields(site) {
   const jurisdictionOptions = (state.jurisdictions ?? []).map(row =>
     `<option value="${esc(row.code)}" ${site?.jurisdiction_declared && site.jurisdiction === row.code ? 'selected' : ''}>${esc(row[`label_${language}`])}</option>`).join('');
   const keep = site?.jurisdiction && !site.jurisdiction_declared ? siteJurisdictionLabel(site) : t('coreChoose');
+  // The reminder window is a per-site setting: creating a site keeps the column default.
+  const reminder = site ? `<label class="field">${t('siteReminderDays')}<input type="number" name="certification_reminder_days" min="0" max="365" step="1" required value="${esc(String(site.certification_reminder_days ?? 5))}" ${disabled}><small>${t('siteReminderDaysHint')}</small></label>` : '';
   return `
     <label class="field">${t('siteJurisdiction')}<select name="jurisdiction" ${site ? '' : 'required'} ${disabled}><option value="">${esc(keep)}</option>${jurisdictionOptions}</select></label>
     <label class="field">${t('siteContentLanguage')}<select name="content_language" ${disabled}>
@@ -4241,7 +4243,22 @@ function siteConfigurationFields(site) {
       <option value="en" ${site?.content_language === 'en' ? 'selected' : ''}>English</option>
     </select></label>
     <label class="field">${t('siteTimeZone')}<input name="time_zone" list="site-time-zones" value="${esc(site?.time_zone ?? '')}" required ${disabled}></label>
-    <datalist id="site-time-zones"><option value="Europe/Rome">${t('siteZoneRome')}</option><option value="Europe/London">${t('siteZoneLondon')}</option><option value="UTC"></option></datalist>`;
+    <datalist id="site-time-zones"><option value="Europe/Rome">${t('siteZoneRome')}</option><option value="Europe/London">${t('siteZoneLondon')}</option><option value="UTC"></option></datalist>${reminder}`;
+}
+// The owner edits the window as a whole number of days; 0 switches the alerts off.
+function siteReminderDays(value) {
+  const text = value == null ? '' : String(value).trim();
+  const days = Number(text);
+  if (!text || !Number.isInteger(days) || days < 0 || days > 365) throw new Error('siteReminderDaysInvalid');
+  return days;
+}
+function siteSettingsPayload(data) {
+  return {
+    ...(data.jurisdiction ? { jurisdiction: data.jurisdiction } : {}),
+    content_language: data.content_language || null,
+    time_zone: data.time_zone, day_cutoff_time: data.day_cutoff_time,
+    certification_reminder_days: siteReminderDays(data.certification_reminder_days),
+  };
 }
 function showSettingsForm() {
   let account = '';
@@ -6124,15 +6141,13 @@ document.addEventListener('submit', async event => {
     if (form.id === 'site-settings-form') {
       if (role() !== 'owner' || offline || form.dataset.site !== selectedSite) throw new Error('forbidden');
       const user = session.user.id;
-      const site = await api.updateSite(selectedSite, {
-        ...(data.jurisdiction ? { jurisdiction: data.jurisdiction } : {}),
-        content_language: data.content_language || null,
-        time_zone: data.time_zone, day_cutoff_time: data.day_cutoff_time,
-      });
+      const site = await api.updateSite(selectedSite, siteSettingsPayload(data));
       if (session?.user.id !== user) return;
       const wasCurrentDay = siteId === selectedSite && reportDate === operationalDay().date;
       state.sites = state.sites.map(item => item.id === site.id ? site : item);
       if (wasCurrentDay) reportDate = operationalDay().date;
+      // The reminder window feeds counters, Status column and the alert panel:
+      // dropping the site cache reloads the current Fitness view with the new window.
       coreCache.delete(site.id); overviewCache.delete(site.id);
       try { await accountLock(persistState); } catch { storageError = true; }
       if (version === modalVersion) closeModal();
