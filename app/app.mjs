@@ -5001,8 +5001,14 @@ function render() {
   // A background reload (visibility change, queue sync) repaints the whole screen.
   // While the message composer holds unsaved text, that repaint would replace the
   // form and lose it, so it is deferred; the next render after the user saves or
-  // cancels paints normally.
-  if (view === 'client_messages' && $('#main')?.clientMessagesDirty) return;
+  // cancels paints normally. The deferral requires a session: a logout must clear
+  // the screen even with unsaved text in it, or the form would outlive the session
+  // it belongs to. Navigating elsewhere also drops the marker, so the screen it
+  // described is gone.
+  const main = $('#main');
+  if (view !== 'client_messages' && main) main.clientMessagesDirty = false;
+  if (!session && main) main.clientMessagesDirty = false;
+  if (view === 'client_messages' && session && main?.clientMessagesDirty) return;
   $('#main').setAttribute('aria-busy', String(loading));
   if (loading) {
     $('#main').innerHTML = view === 'today' ? `<div role="status" aria-label="${t('loading')}">${todaySkeleton(3)}</div>` : `<p role="status">${t('loading')}</p>`;
