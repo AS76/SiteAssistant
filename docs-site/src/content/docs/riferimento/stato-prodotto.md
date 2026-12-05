@@ -45,6 +45,7 @@ Questa pagina descrive la versione attualmente pubblicata. È deliberatamente es
 - **Impatti economici**: consultazione e chiusura con esito sono disponibili anche dall'interfaccia; creazione e aggiornamento degli importi restano via API.
 - **Allegati al cantiere** e **eliminazione degli allegati**: il caricamento al cantiere e la rimozione restano via API.
 - **Collegamento dei dipendenti al registro**: le righe di *Nominativi e ore individuali* si collegano alle persone del registro via API, con anteprima, decisioni, applicazione e annullamento; l'interfaccia non espone ancora i comandi. Serve owner ed editor con entrambi i moduli.
+- **Comunicazioni al cliente**: creazione, revisione, approvazione e invio dei messaggi formali al cliente via API. Un messaggio nasce bozza, solo l'owner approva o respinge, un messaggio approvato è congelato e l'invio avviene una volta sola con un esito per destinatario; l'interfaccia non esiste ancora e una consegna rifiutata o sconosciuta non ha tentativi successivi.
 
 ## Non disponibile
 
