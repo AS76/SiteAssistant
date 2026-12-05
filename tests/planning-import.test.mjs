@@ -281,6 +281,39 @@ for (const driver of ['sqlite', 'pg']) test(`planning import ${driver}: preview,
     assert.deepEqual(rows.map(row => Number(row.planned_hours)), [120.5, 120.5]);
   });
 
+  await t.test('progress duplicates follow their content when the export is reordered', async () => {
+    const site = await fixture();
+    const header = ['title', 'planned_start', 'planned_finish', 'area_code', 'section', 'progress_percent', 'has_files', 'planned_hours'];
+    const start = '2026-01-15T08:30:00+01:00', finish = '2026-07-15T08:30:00+02:00';
+    const row = (progress, hours) => ['Synthetic duplicate', start, finish, 'A', 'S', progress, 'False', hours];
+    const pairs = async () => (await db.all('SELECT planned_hours, progress_pct FROM site_progress_items WHERE site_id = ?', site.id))
+      .map(entry => [Number(entry.planned_hours), Number(entry.progress_pct)]).sort((a, b) => a[0] - b[0]);
+
+    // Two rows share the whole identity and differ only in progress and hours.
+    assert.equal((await apply(site, 'site_progress_items', { header, rows: [row('10', '100'), row('20', '200')] })).result.counts.added, 2);
+    assert.deepEqual(await pairs(), [[100, 10], [200, 20]]);
+
+    // Same rows, opposite order: nothing changes and nothing swaps.
+    const reordered = await apply(site, 'site_progress_items', { header, rows: [row('20', '200'), row('10', '100')] });
+    assert.equal(reordered.result.counts.unchanged, 2);
+    assert.equal(reordered.result.counts.updated, 0);
+    assert.equal(reordered.result.counts.added, 0);
+    assert.deepEqual(await pairs(), [[100, 10], [200, 20]]);
+
+    // One row edited: it is matched by elimination, so the other keeps its own value.
+    const single = await apply(site, 'site_progress_items', { header, rows: [row('20', '200'), row('15', '100')] });
+    assert.equal(single.result.counts.updated, 1);
+    assert.equal(single.result.counts.unchanged, 1);
+    assert.deepEqual(await pairs(), [[100, 15], [200, 20]]);
+
+    // Both edited at once: there is no honest way to tell them apart, so both are
+    // refused and the stored values are left untouched.
+    const both = await apply(site, 'site_progress_items', { header, rows: [row('21', '200'), row('16', '100')] });
+    assert.equal(both.result.counts.rejected, 2);
+    assert.equal(both.result.counts.updated, 0);
+    assert.deepEqual(await pairs(), [[100, 15], [200, 20]]);
+  });
+
   for (const family of Object.keys(samples)) await t.test(`${family}: add, unchanged, update, no deletion`, async () => {
     const site = await fixture();
     if (family === 'work_days') await apply(site, 'employees');

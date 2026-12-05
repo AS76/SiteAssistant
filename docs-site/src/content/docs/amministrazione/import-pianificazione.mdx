@@ -139,6 +139,8 @@ Ogni famiglia usa una chiave stabile dell'export. I valori predefiniti sono:
 
 Una riga con la stessa chiave e valori diversi viene aggiornata. Una riga identica resta invariata.
 
+Nell'avanzamento due righe possono condividere l'intera chiave (stesso titolo, date, area e sezione) e distinguersi solo per gli altri valori. In quel caso il riconoscimento segue **il contenuto**: riordinare le righe nel file non scambia i dati tra due attività. Se nello stesso import cambiano **entrambe** le righe duplicate, l'import non indovina quale sia quale: le riporta tra le rifiutate con `AMBIGUOUS_KEY` e lascia i dati precedenti. Per correggerle, modifica una riga alla volta oppure rendi distintiva la chiave (titolo o sezione).
+
 ## Mappatura delle colonne
 
 A cosa serve: importare un export che usa intestazioni diverse da quelle canoniche, senza rinominare le colonne nel file.

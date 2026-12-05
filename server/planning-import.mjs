@@ -464,12 +464,77 @@ function targetValues(row, family, ctx) {
   return values;
 }
 const emptyDiff = () => Object.fromEntries(['added', 'updated', 'unchanged', 'removed', 'rejected'].map(key => [key, { count: 0, samples: [] }]));
+
+// Progress rows carry a composite identity, so two rows can share the same base
+// and are told apart by an occurrence number. That number used to come from the
+// position in the file: reordering the export swapped two existing rows, and
+// the import then moved each task's progress onto the other one.
+//
+// Rows are now paired with existing ones by content first, which is order
+// independent. A row whose content changed cannot be paired that way, and with
+// two candidates there is no honest way to tell which one it is: it is refused
+// as ambiguous instead of being matched to the wrong task.
+function alignProgressIdentities(rows, ctx) {
+  const parts = key => { try { const parsed = JSON.parse(key); return Array.isArray(parsed) ? parsed : null; } catch { return null; } };
+  const baseOf = key => { const parsed = parts(key); return typeof parsed?.[0] === 'string' ? parsed[0] : null; };
+  const occurrenceOf = key => { const n = Number(parts(key)?.[1]); return Number.isFinite(n) ? n : 0; };
+  const groups = new Map();
+  for (const [key, entry] of ctx.existing) {
+    const base = baseOf(key);
+    if (base === null) continue;
+    if (!groups.has(base)) groups.set(base, []);
+    groups.get(base).push({ key, hash: entry.hash });
+  }
+  const incoming = new Map();
+  for (const row of rows) {
+    const base = baseOf(row.key);
+    if (base === null) continue;
+    if (!incoming.has(base)) incoming.set(base, []);
+    incoming.get(base).push(row);
+  }
+  for (const [base, list] of incoming) {
+    const entries = groups.get(base) ?? [];
+    // A single row with at most one candidate already has its answer.
+    if (list.length === 1 && entries.length <= 1) continue;
+    const free = [...entries];
+    const leftovers = [];
+    for (const row of list) {
+      const hash = fingerprint(targetValues(row, 'site_progress_items', ctx), ctx.mapping, ctx.fields);
+      const index = free.findIndex(entry => entry.hash === hash);
+      if (index >= 0) { row.key = free[index].key; free.splice(index, 1); }
+      else leftovers.push(row);
+    }
+    let next = Math.max(0, ...entries.map(entry => occurrenceOf(entry.key)), ...list.map(row => occurrenceOf(row.key)));
+    // One remaining row and one remaining candidate is a forced pairing: there
+    // is no other way to read the file. With several on both sides the values
+    // could belong to any of them, so each is refused rather than guessed.
+    const forced = leftovers.length === 1 && free.length === 1;
+    for (const row of leftovers) {
+      if (free.length) {
+        // Consume the candidate so the row is not also reported as removed, but
+        // refuse to write values into a task that might be a different one.
+        row.key = free.shift().key;
+        if (!forced) row.ambiguous = true;
+      } else row.key = JSON.stringify([base, ++next]);
+    }
+  }
+}
 function record(diff, category, sample, count = 1) {
   diff[category].count += count;
   if (diff[category].samples.length < 50) diff[category].samples.push(sample);
 }
-async function compare(db, { siteId, family, rows, rejected = [], mapping }, visit) {
+async function compare(db, { siteId, family, rows: inputRows, rejected = [], mapping }, visit) {
+  // Identity alignment for progress rows rewrites keys, so it works on copies:
+  // the caller's parsed rows also feed the preview token, and mutating them made
+  // the token disagree with the same file applied later.
+  const rows = family === 'site_progress_items' ? inputRows.map(row => ({ ...row })) : inputRows;
   const ctx = await context(db, siteId, family, rows, mapping), diff = emptyDiff(), seen = new Set();
+  if (family === 'site_progress_items') {
+    alignProgressIdentities(rows, ctx);
+    // context() seeds ids from the keys produced by the parser; alignment can
+    // rewrite them, so any key without an id is seeded here.
+    for (const row of rows) if (!ctx.ids.has(row.key)) ctx.ids.set(row.key, stableId('planning', siteId, family, row.key));
+  }
   const invalidParents = new Set(), proposedTargets = new Map();
   for (const row of rejected) record(diff, 'rejected', row);
   for (const row of rows) {
@@ -477,7 +542,7 @@ async function compare(db, { siteId, family, rows, rejected = [], mapping }, vis
     const old = ctx.existing.get(row.key), values = targetValues(row, family, ctx);
     const boundId = ctx.bindings.get(row.key), id = ctx.ids.get(row.key), constraint = targetConstraint(family, row.values);
     const targetId = ctx.uniqueTargets.get(constraint) ?? proposedTargets.get(constraint);
-    const rejection = old?.ambiguous || (boundId && boundId !== id) || (targetId && targetId !== id) ? 'AMBIGUOUS_KEY' : family === 'work_days' && !values.employee_id ? 'EMPLOYEE_UNKNOWN'
+    const rejection = old?.ambiguous || row.ambiguous || (boundId && boundId !== id) || (targetId && targetId !== id) ? 'AMBIGUOUS_KEY' : family === 'work_days' && !values.employee_id ? 'EMPLOYEE_UNKNOWN'
       : family === 'time_schedule' && invalidParents.has(parentCode(row.values.wbs_code)) ? 'AMBIGUOUS_KEY' : null;
     if (rejection && family === 'time_schedule') invalidParents.add(row.values.wbs_code);
     if (rejection) { record(diff, 'rejected', { key: row.key, source_row: row.source_row, rejected: rejection,
