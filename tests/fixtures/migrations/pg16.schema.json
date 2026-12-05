@@ -191,6 +191,10 @@
     "definition": "FOREIGN KEY (site_id) REFERENCES sites(id)",
     "validated": true
   },
+  "constraint client_message_recipients.client_message_recipients_delivery_state_check": {
+    "definition": "CHECK ((delivery_state = ANY (ARRAY['unsent'::text, 'accepted'::text, 'rejected'::text, 'unknown'::text])))",
+    "validated": true
+  },
   "constraint client_message_recipients.client_message_recipients_kind_check": {
     "definition": "CHECK ((kind = ANY (ARRAY['to'::text, 'cc'::text, 'bcc'::text])))",
     "validated": true
@@ -247,12 +251,20 @@
     "definition": "FOREIGN KEY (created_by) REFERENCES users(id)",
     "validated": true
   },
+  "constraint client_messages.client_messages_delivery_state_check": {
+    "definition": "CHECK ((delivery_state = ANY (ARRAY['unsent'::text, 'sending'::text, 'accepted'::text, 'rejected'::text, 'unknown'::text])))",
+    "validated": true
+  },
   "constraint client_messages.client_messages_locale_check": {
     "definition": "CHECK ((locale = ANY (ARRAY['it'::text, 'en'::text])))",
     "validated": true
   },
   "constraint client_messages.client_messages_pkey": {
     "definition": "PRIMARY KEY (id)",
+    "validated": true
+  },
+  "constraint client_messages.client_messages_sent_by_fkey": {
+    "definition": "FOREIGN KEY (sent_by) REFERENCES users(id)",
     "validated": true
   },
   "constraint client_messages.client_messages_site_id_fkey": {
@@ -4661,6 +4673,46 @@
         "default_value": null,
         "identity": "",
         "generated": ""
+      },
+      {
+        "name": "delivery_state",
+        "type": "text",
+        "required": true,
+        "default_value": "'unsent'::text",
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "delivery_attempts",
+        "type": "integer",
+        "required": true,
+        "default_value": "0",
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "last_delivery_error",
+        "type": "text",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "acceptance_message_id",
+        "type": "text",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "delivered_at",
+        "type": "timestamp with time zone",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
       }
     ]
   },
@@ -4890,6 +4942,30 @@
         "type": "uuid",
         "required": false,
         "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "sent_at",
+        "type": "timestamp with time zone",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "sent_by",
+        "type": "uuid",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "delivery_state",
+        "type": "text",
+        "required": true,
+        "default_value": "'unsent'::text",
         "identity": "",
         "generated": ""
       }
