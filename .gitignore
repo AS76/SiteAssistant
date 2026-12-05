@@ -31,3 +31,4 @@ playwright-report/
 # Documentation site build output
 docs-site/dist/
 docs-site/.astro/
+.astro/
