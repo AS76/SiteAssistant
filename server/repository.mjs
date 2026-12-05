@@ -491,6 +491,15 @@ function siteReminderDays(value) {
   return value;
 }
 
+// The reference lead time for a new deviation when no explicit date is given.
+// Zero is meaningful: the due date is the same calendar day.
+function siteDeviationDueDays(value) {
+  if (!Number.isInteger(value) || value < 0 || value > 365) {
+    fail(400, 'deviation_due_days must be an integer between 0 and 365.', 'VALIDATION_ERROR');
+  }
+  return value;
+}
+
 export async function createSite(db, input, { demoSandbox = false } = {}) {
   object(input);
   const jurisdiction = input.jurisdiction === undefined ? null : await siteJurisdiction(db, input.jurisdiction);
@@ -505,13 +514,19 @@ export async function createSite(db, input, { demoSandbox = false } = {}) {
   if (start && end && end < start) {
     fail(400, 'end_date must not precede start_date.', 'VALIDATION_ERROR');
   }
+  const deviationDueDays = input.deviation_due_days === undefined
+    ? null : siteDeviationDueDays(input.deviation_due_days);
   const id = randomUUID();
+  // Omit deviation_due_days when the caller does not choose one: the migration
+  // default stays the single reference value for new sites.
+  const columns = ['id', 'code', 'name', 'location', 'start_date', 'end_date', 'created_at', 'jurisdiction_code',
+    'time_zone', 'day_cutoff_time', 'content_language'];
+  const values = [id, code, name, location, start, end, new Date().toISOString(), jurisdiction, timeZone, cutoff, contentLanguage];
+  if (deviationDueDays !== null) { columns.push('deviation_due_days'); values.push(deviationDueDays); }
   await uniqueWrite(db, () => db.run(`
-    INSERT INTO sites (id, code, name, location, start_date, end_date, created_at, jurisdiction_code,
-      time_zone, day_cutoff_time, content_language)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `, id, code, name, location, start, end, new Date().toISOString(), jurisdiction, timeZone, cutoff, contentLanguage),
-  'Site code already exists.', 'DUPLICATE_SITE_CODE');
+    INSERT INTO sites (${columns.join(', ')})
+    VALUES (${columns.map(() => '?').join(', ')})
+  `, ...values), 'Site code already exists.', 'DUPLICATE_SITE_CODE');
   if (demoSandbox) await db.run('UPDATE sites SET demo_sandbox = TRUE WHERE id = ?', id);
   return await getSite(db, id);
 }
@@ -537,8 +552,8 @@ export async function updateSite(db, id, input, user) {
     await requireRole(tx, id, user, ['owner']);
     const keys = Object.keys(input);
     if (!keys.length || keys.some(key => !['jurisdiction', 'time_zone', 'day_cutoff_time', 'content_language',
-      'certification_reminder_days'].includes(key))) {
-      fail(400, 'Only jurisdiction, time_zone, day_cutoff_time, content_language and certification_reminder_days may be updated.', 'VALIDATION_ERROR');
+      'certification_reminder_days', 'deviation_due_days'].includes(key))) {
+      fail(400, 'Only jurisdiction, time_zone, day_cutoff_time, content_language, certification_reminder_days and deviation_due_days may be updated.', 'VALIDATION_ERROR');
     }
     const before = await getSite(tx, id);
     const jurisdiction = Object.hasOwn(input, 'jurisdiction')
@@ -550,9 +565,12 @@ export async function updateSite(db, id, input, user) {
     const reminderDays = Object.hasOwn(input, 'certification_reminder_days')
       ? siteReminderDays(input.certification_reminder_days)
       : before.certification_reminder_days;
+    const deviationDueDays = Object.hasOwn(input, 'deviation_due_days')
+      ? siteDeviationDueDays(input.deviation_due_days)
+      : before.deviation_due_days;
     await tx.run(`UPDATE sites SET jurisdiction_code = ?, time_zone = ?, day_cutoff_time = ?, content_language = ?,
-      certification_reminder_days = ? WHERE id = ?`,
-    jurisdiction, timeZone, cutoff, contentLanguage, reminderDays, id);
+      certification_reminder_days = ?, deviation_due_days = ? WHERE id = ?`,
+    jurisdiction, timeZone, cutoff, contentLanguage, reminderDays, deviationDueDays, id);
     const after = await getSite(tx, id);
     await appendAuditEvent(tx, {
       entityType: 'site', action: 'update', before, after, actor: user.id,

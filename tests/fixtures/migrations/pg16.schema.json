@@ -255,6 +255,26 @@
     "definition": "PRIMARY KEY (table_name, record_id)",
     "validated": true
   },
+  "constraint deviation_due_history.deviation_due_history_author_id_fkey": {
+    "definition": "FOREIGN KEY (author_id) REFERENCES users(id)",
+    "validated": true
+  },
+  "constraint deviation_due_history.deviation_due_history_deviation_id_fkey": {
+    "definition": "FOREIGN KEY (deviation_id) REFERENCES deviations(id)",
+    "validated": true
+  },
+  "constraint deviation_due_history.deviation_due_history_pkey": {
+    "definition": "PRIMARY KEY (id)",
+    "validated": true
+  },
+  "constraint deviation_due_history.deviation_due_history_reason_check": {
+    "definition": "CHECK ((length(TRIM(BOTH FROM reason)) > 0))",
+    "validated": true
+  },
+  "constraint deviation_due_history.deviation_due_history_site_id_fkey": {
+    "definition": "FOREIGN KEY (site_id) REFERENCES sites(id)",
+    "validated": true
+  },
   "constraint deviation_events.deviation_events_actor_id_fkey": {
     "definition": "FOREIGN KEY (actor_id) REFERENCES users(id)",
     "validated": true
@@ -1963,6 +1983,10 @@
     "definition": "CHECK ((day_cutoff_time ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$'::text))",
     "validated": true
   },
+  "constraint sites.sites_deviation_due_days_check": {
+    "definition": "CHECK (((deviation_due_days >= 0) AND (deviation_due_days <= 365)))",
+    "validated": true
+  },
   "constraint sites.sites_jurisdiction_check": {
     "definition": "CHECK ((jurisdiction = ANY (ARRAY['IT'::text, 'UK'::text])))",
     "validated": true
@@ -2402,6 +2426,9 @@
   "function auth_events_append_only()": {
     "definition": "CREATE OR REPLACE FUNCTION auth_events_append_only()\n RETURNS trigger\n LANGUAGE plpgsql\nAS $function$\nBEGIN RAISE EXCEPTION 'auth_events is append-only'; END;\n$function$\n"
   },
+  "function deviation_due_history_append_only()": {
+    "definition": "CREATE OR REPLACE FUNCTION deviation_due_history_append_only()\n RETURNS trigger\n LANGUAGE plpgsql\nAS $function$\nBEGIN RAISE EXCEPTION '% is append-only', TG_TABLE_NAME; END;\n$function$\n"
+  },
   "function handover_attestations_append_only()": {
     "definition": "CREATE OR REPLACE FUNCTION handover_attestations_append_only()\n RETURNS trigger\n LANGUAGE plpgsql\nAS $function$\nBEGIN RAISE EXCEPTION 'handover_attestations is append-only'; END;\n$function$\n"
   },
@@ -2554,6 +2581,18 @@
   },
   "index demo_seed_records_pkey": {
     "definition": "CREATE UNIQUE INDEX demo_seed_records_pkey ON demo_seed_records USING btree (table_name, record_id)",
+    "valid": true
+  },
+  "index deviation_due_history_order": {
+    "definition": "CREATE INDEX deviation_due_history_order ON deviation_due_history USING btree (deviation_id, at, id)",
+    "valid": true
+  },
+  "index deviation_due_history_pkey": {
+    "definition": "CREATE UNIQUE INDEX deviation_due_history_pkey ON deviation_due_history USING btree (id)",
+    "valid": true
+  },
+  "index deviation_due_history_site": {
+    "definition": "CREATE INDEX deviation_due_history_site ON deviation_due_history USING btree (site_id, deviation_id)",
     "valid": true
   },
   "index deviation_events_pkey": {
@@ -4626,6 +4665,83 @@
       }
     ]
   },
+  "table deviation_due_history": {
+    "definition": null,
+    "columns": [
+      {
+        "name": "id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "site_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "deviation_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "from_date",
+        "type": "date",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "to_date",
+        "type": "date",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "reason",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "author_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "at",
+        "type": "timestamp with time zone",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "authorised",
+        "type": "boolean",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      }
+    ]
+  },
   "table deviation_events": {
     "definition": null,
     "columns": [
@@ -5299,6 +5415,30 @@
       {
         "name": "workflow_status",
         "type": "text",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "declared_completed_date",
+        "type": "date",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "due_date_day",
+        "type": "date",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "internal_closed_date",
+        "type": "date",
         "required": false,
         "default_value": null,
         "identity": "",
@@ -12010,6 +12150,14 @@
         "default_value": "5",
         "identity": "",
         "generated": ""
+      },
+      {
+        "name": "deviation_due_days",
+        "type": "integer",
+        "required": true,
+        "default_value": "7",
+        "identity": "",
+        "generated": ""
       }
     ]
   },
@@ -13964,6 +14112,14 @@
   },
   "trigger auth_events.auth_events_no_truncate": {
     "definition": "CREATE TRIGGER auth_events_no_truncate BEFORE TRUNCATE ON auth_events FOR EACH STATEMENT EXECUTE FUNCTION auth_events_append_only()",
+    "enabled": "O"
+  },
+  "trigger deviation_due_history.deviation_due_history_no_mutation": {
+    "definition": "CREATE TRIGGER deviation_due_history_no_mutation BEFORE DELETE OR UPDATE ON deviation_due_history FOR EACH ROW EXECUTE FUNCTION deviation_due_history_append_only()",
+    "enabled": "O"
+  },
+  "trigger deviation_due_history.deviation_due_history_no_truncate": {
+    "definition": "CREATE TRIGGER deviation_due_history_no_truncate BEFORE TRUNCATE ON deviation_due_history FOR EACH STATEMENT EXECUTE FUNCTION deviation_due_history_append_only()",
     "enabled": "O"
   },
   "trigger deviation_events.deviation_events_append_only": {

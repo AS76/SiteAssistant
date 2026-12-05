@@ -1,5 +1,7 @@
 import { appendAuditEvent } from './audit.mjs';
 import { requireModule } from './module-access.mjs';
+import { calendarDateFormatter } from './operational-day.mjs';
+import { currentDueDay } from './deviations-due.mjs';
 import { EDIT_ROLES, REVIEW_ROLES, RepositoryError, getSite, requireRole } from './repository.mjs';
 import { sourceTimestamp, stableId } from './wbs.mjs';
 
@@ -202,9 +204,26 @@ export async function transitionDeviation(db, id, input, user) {
       }
     }
     const at = new Date().toISOString();
-    // Internal workflow state never overwrites the imported projection.
-    const updated = await tx.run('UPDATE deviations SET workflow_status = ? WHERE id = ? AND COALESCE(workflow_status, status) = ?',
-      to, before.id, from);
+    // Declaration and closure are distinct facts with distinct dates: declaring
+    // completion never sets the internal closure, and closing never rewrites the
+    // declaration or the imported source closure.
+    const extra = [], values = [];
+    const { time_zone: timeZone } = await getSite(tx, before.site_id);
+    if (action === 'declare') {
+      extra.push('declared_completed_date = ?');
+      values.push(calendarDateFormatter(timeZone)(at));
+    }
+    if (action === 'verify' && to === 'closed') {
+      extra.push('internal_closed_date = ?');
+      values.push(calendarDateFormatter(timeZone)(at));
+    }
+    // Internal workflow state never overwrites the imported status. The
+    // declaration and formal-closure dates are separate internal facts: a
+    // declaration does not close the deviation and a closure keeps the day it
+    // was declared.
+    const updated = await tx.run(`UPDATE deviations SET workflow_status = ?${extra.length ? `, ${extra.join(', ')}` : ''}
+      WHERE id = ? AND COALESCE(workflow_status, status) = ?`,
+    to, ...values, before.id, from);
     if (updated.rowCount !== 1) fail(409, 'Deviation status changed.', 'INVALID_TRANSITION');
     const after = await deviationRow(tx, before.id), context = { action, note: note || null, reason: reason || null };
     await appendAuditEvent(tx, { entityType: 'deviation', action: 'update', before, after, actor: user.id, at, note: context });
@@ -304,6 +323,7 @@ export async function registeredDeviationExport(tx, site, meta) {
 }
 
 export async function storeDeviationExport(tx, site, meta, rows, at, { beforeExistingWrite } = {}) {
+  const { time_zone: timeZone } = await getSite(tx, site);
   const seen = new Set();
   for (const row of rows) {
     if (typeof row.source_id !== 'string' || !row.source_id.trim() || row.source_id.length > 500
@@ -331,6 +351,14 @@ export async function storeDeviationExport(tx, site, meta, rows, at, { beforeExi
       const values = { ...Object.fromEntries(fields.map(field => [field, row[field] ?? null])),
         source_entity_key_id: row.source_entity_key_id ?? before?.source_entity_key_id ?? null,
         source_system: meta.sourceSystem, source_id: row.source_id, source_status: row.source_status ?? null, source_export_date: meta.exportDate };
+      values.due_date_day = currentDueDay(values.due_date, timeZone);
+      // Once an internal deadline has an extension ledger, later imports update
+      // the source projection but never replace the current authorised deadline.
+      if (before && await tx.get(`SELECT 1 AS present FROM deviation_due_history
+        WHERE deviation_id = ? AND authorised IS TRUE LIMIT 1`, id)) {
+        values.due_date = before.due_date;
+        values.due_date_day = before.due_date_day;
+      }
       const columns = Object.keys(values), args = Object.values(values);
       if (before) {
         // Never write workflow_status here: a concurrent transition may have
@@ -406,14 +434,24 @@ export async function importDeviations(db, inputSite, user, metadata) {
     const at = new Date().toISOString(), columns = ['site_id', ...fields, 'source_entity_key_id'];
     if (meta) await storeDeviationExport(tx, site, meta, rows, at);
     else {
+      const { time_zone: timeZone } = await getSite(tx, site);
       // Legacy projection keeps its established row identity and source scope binding.
       for (const row of rows) {
         const before = await tx.get('SELECT * FROM deviations WHERE id = ?', row.id);
         if (before?.source_system != null) fail(409, 'Use export metadata for this tracked deviation.', 'DEVIATION_IDENTITY_UNRESOLVED');
-        await tx.run(`INSERT INTO deviations (id, ${columns.join(', ')}, created_at)
-          VALUES (?, ${columns.map(() => '?').join(', ')}, ?)
-          ON CONFLICT (id) DO UPDATE SET ${columns.map(column => `${column} = excluded.${column}`).join(', ')}`,
-        row.id, ...columns.map(column => column === 'site_id' ? site : row[column] ?? null), at);
+        // The legacy path also preserves an internally extended deadline.
+        if (before && await tx.get(`SELECT 1 AS present FROM deviation_due_history
+          WHERE deviation_id = ? AND authorised IS TRUE LIMIT 1`, row.id)) {
+          row.due_date = before.due_date;
+          row.due_date_day = before.due_date_day;
+        } else {
+          row.due_date_day = currentDueDay(row.due_date, timeZone);
+        }
+        const importColumns = [...columns, 'due_date_day'];
+        await tx.run(`INSERT INTO deviations (id, ${importColumns.join(', ')}, created_at)
+          VALUES (?, ${importColumns.map(() => '?').join(', ')}, ?)
+          ON CONFLICT (id) DO UPDATE SET ${importColumns.map(column => `${column} = excluded.${column}`).join(', ')}`,
+        row.id, ...importColumns.map(column => column === 'site_id' ? site : row[column] ?? null), at);
         await recordDeviationImportEvent(tx, before, { ...row, source_status: null,
           workflow_status: before?.workflow_status ?? null }, at);
       }

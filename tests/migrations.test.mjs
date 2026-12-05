@@ -47,7 +47,7 @@ async function assertMigrations(t, db, driver) {
   const before = await db.all('SELECT * FROM schema_migrations ORDER BY version');
   t.assert.deepStrictEqual(before.map(row => row.version), versions);
   for (const row of before) t.assert.ok(Number.isFinite(Date.parse(row.applied_at)));
-  for (const table of ['sites', 'tasks', 'task_events', 'diary', 'idempotency_keys', 'users', 'sessions', 'password_resets', 'invitations', 'site_members', 'attachments', 'project_structure', 'wbs_import_sources', 'employees', 'work_days', 'hr_import_sources', 'site_progress_items', 'site_progress_import_sources', 'deviations', 'deviation_links', 'deviation_import_sources', 'deviation_exports', 'deviation_export_rows', 'deviation_events', 'time_bookings', 'cost_impacts', 'cost_impact_deviations', 'planning_import_runs', 'planning_import_keys', 'view_settings', 'tools', 'employee_certifications', 'import_mappings', 'dashboard_layouts', 'member_module_access', 'hse_events', 'purchase_orders', 'purchase_order_items', 'packages', 'package_items', 'shipments', 'shipment_packages', 'shipment_receipts', 'assistant_usage', 'demo_seed_records', 'demo_seed_environment', 'site_role_assignments', 'site_permission_overrides', 'authorization_shadow_events']) {
+  for (const table of ['sites', 'tasks', 'task_events', 'diary', 'idempotency_keys', 'users', 'sessions', 'password_resets', 'invitations', 'site_members', 'attachments', 'project_structure', 'wbs_import_sources', 'employees', 'work_days', 'hr_import_sources', 'site_progress_items', 'site_progress_import_sources', 'deviations', 'deviation_links', 'deviation_import_sources', 'deviation_exports', 'deviation_export_rows', 'deviation_events', 'deviation_due_history', 'time_bookings', 'cost_impacts', 'cost_impact_deviations', 'planning_import_runs', 'planning_import_keys', 'view_settings', 'tools', 'employee_certifications', 'import_mappings', 'dashboard_layouts', 'member_module_access', 'hse_events', 'purchase_orders', 'purchase_order_items', 'packages', 'package_items', 'shipments', 'shipment_packages', 'shipment_receipts', 'assistant_usage', 'demo_seed_records', 'demo_seed_environment', 'site_role_assignments', 'site_permission_overrides', 'authorization_shadow_events']) {
     t.assert.deepStrictEqual(await db.all(`SELECT * FROM ${table}`), []);
   }
   for (const entity of ['people', 'companies', 'teams', 'affiliations', 'company_roles', 'team_memberships',
@@ -91,7 +91,7 @@ test('migrations adopt populated SQLite databases without changing existing reco
   t.assert.deepStrictEqual((await db.all('SELECT * FROM sites')).map(row => ({ ...row })),
     before.map(row => ({ ...row, jurisdiction: 'IT', time_zone: 'Europe/Rome', day_cutoff_time: '06:00',
       assistant_enabled: 0, assistant_timeout_ms: 20000, demo_sandbox: 0, jurisdiction_code: null, content_language: null,
-      module_preset: null, certification_reminder_days: 5 })));
+      module_preset: null, certification_reminder_days: 5, deviation_due_days: 7 })));
   t.assert.deepStrictEqual({ ...await db.get('SELECT * FROM diary') }, {
     ...diaryBefore, time_zone: 'Europe/Rome', day_cutoff_time: '06:00',
     author_id: null, recording_motivation: null, recorded_late: 0, updated_at: null, updated_by: null,
@@ -150,7 +150,7 @@ test('PostgreSQL migrations initialize an empty PGlite schema and repeat without
 });
 
 for (const [driver, open] of [['sqlite', temporarySqlite], ['pg', temporaryPGlite]]) {
-  test(`${driver} 060 through 095 append one migration each and preserve existing records`, async t => {
+  test(`${driver} 060 through 096 append one migration each and preserve existing records`, async t => {
     const { db } = await open(t);
     const site = randomUUID(), tool = randomUUID(), task = randomUUID(), deviation = randomUUID(), asset = randomUUID(), attachment = randomUUID();
     const at = '2026-01-01T00:00:00.000Z';
@@ -196,12 +196,12 @@ for (const [driver, open] of [['sqlite', temporarySqlite], ['pg', temporaryPGlit
     const index = committed.indexOf('059');
     t.assert.ok(index >= 0);
     t.assert.deepStrictEqual(committed.slice(index + 1),
-      ['060', '061', '062', '063', '064', '065', '066', '067', '068', '069', '070', '071', '072', '073', '074', '075', '076', '077', '078', '079', '080', '081', '082', '083', '084', '085', '086', '087', '088', '089', '090', '091', '093', '094', '095']);
+      ['060', '061', '062', '063', '064', '065', '066', '067', '068', '069', '070', '071', '072', '073', '074', '075', '076', '077', '078', '079', '080', '081', '082', '083', '084', '085', '086', '087', '088', '089', '090', '091', '093', '094', '095', '096']);
     t.assert.deepStrictEqual({ ...await db.get('SELECT * FROM tools WHERE id = ?', tool) }, { ...toolBefore });
     t.assert.deepStrictEqual({ ...await db.get('SELECT * FROM tasks WHERE id = ?', task) }, { ...taskBefore });
     t.assert.strictEqual(taskBefore.company, null);
     t.assert.deepStrictEqual({ ...await db.get('SELECT * FROM deviations WHERE id = ?', deviation) },
-      { ...deviationBefore, workflow_status: null });
+      { ...deviationBefore, workflow_status: null, declared_completed_date: null, due_date_day: null, internal_closed_date: null });
     t.assert.strictEqual(deviationBefore.resolving_company, null);
     t.assert.deepStrictEqual(await db.all('SELECT * FROM tool_reconciliation_revisions'), []);
     t.assert.deepStrictEqual(await db.all('SELECT * FROM tool_company_links'), []);

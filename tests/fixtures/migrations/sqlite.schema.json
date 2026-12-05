@@ -395,6 +395,60 @@
       }
     ]
   },
+  "index deviation_due_history_order": {
+    "relation": "deviation_due_history",
+    "sql": "CREATE INDEX deviation_due_history_order ON deviation_due_history(deviation_id, at, id)",
+    "columns": [
+      {
+        "name": "deviation_id",
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 1
+      },
+      {
+        "name": "at",
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 1
+      },
+      {
+        "name": "id",
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 1
+      },
+      {
+        "name": null,
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 0
+      }
+    ]
+  },
+  "index deviation_due_history_site": {
+    "relation": "deviation_due_history",
+    "sql": "CREATE INDEX deviation_due_history_site ON deviation_due_history(site_id, deviation_id)",
+    "columns": [
+      {
+        "name": "site_id",
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 1
+      },
+      {
+        "name": "deviation_id",
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 1
+      },
+      {
+        "name": null,
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 0
+      }
+    ]
+  },
   "index deviation_events_timeline": {
     "relation": "deviation_events",
     "sql": "CREATE INDEX deviation_events_timeline ON deviation_events(deviation_id, at, id)",
@@ -4926,6 +4980,135 @@
       }
     ]
   },
+  "table deviation_due_history": {
+    "relation": "deviation_due_history",
+    "sql": "CREATE TABLE deviation_due_history (\n  id TEXT PRIMARY KEY NOT NULL,\n  site_id TEXT NOT NULL REFERENCES sites(id),\n  deviation_id TEXT NOT NULL REFERENCES deviations(id),\n  from_date TEXT,\n  to_date TEXT NOT NULL,\n  reason TEXT NOT NULL CHECK (length(trim(reason)) > 0),\n  author_id TEXT NOT NULL REFERENCES users(id),\n  at TEXT NOT NULL,\n  authorised BOOLEAN NOT NULL CHECK (authorised IN (0, 1))\n)",
+    "columns": [
+      {
+        "name": "id",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 1,
+        "hidden": 0
+      },
+      {
+        "name": "site_id",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "deviation_id",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "from_date",
+        "type": "TEXT",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "to_date",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "reason",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "author_id",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "at",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "authorised",
+        "type": "BOOLEAN",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      }
+    ],
+    "foreignKeys": [
+      {
+        "id": 0,
+        "seq": 0,
+        "table": "users",
+        "from": "author_id",
+        "to": "id",
+        "on_update": "NO ACTION",
+        "on_delete": "NO ACTION",
+        "match": "NONE"
+      },
+      {
+        "id": 1,
+        "seq": 0,
+        "table": "deviations",
+        "from": "deviation_id",
+        "to": "id",
+        "on_update": "NO ACTION",
+        "on_delete": "NO ACTION",
+        "match": "NONE"
+      },
+      {
+        "id": 2,
+        "seq": 0,
+        "table": "sites",
+        "from": "site_id",
+        "to": "id",
+        "on_update": "NO ACTION",
+        "on_delete": "NO ACTION",
+        "match": "NONE"
+      }
+    ],
+    "implicitIndexes": [
+      {
+        "origin": "pk",
+        "columns": [
+          {
+            "name": "id",
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 1
+          },
+          {
+            "name": null,
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 0
+          }
+        ]
+      }
+    ]
+  },
   "table deviation_events": {
     "relation": "deviation_events",
     "sql": "CREATE TABLE deviation_events (\n  id INTEGER PRIMARY KEY,\n  deviation_id TEXT NOT NULL REFERENCES deviations(id),\n  at TEXT NOT NULL,\n  actor TEXT NOT NULL,\n  actor_id TEXT REFERENCES users(id),\n  source TEXT NOT NULL CHECK (source IN ('import', 'internal')),\n  from_status TEXT,\n  to_status TEXT NOT NULL,\n  action TEXT,\n  note TEXT,\n  CHECK ((source = 'import' AND actor = 'import' AND actor_id IS NULL)\n      OR (source = 'internal' AND actor_id IS NOT NULL))\n)",
@@ -5781,7 +5964,7 @@
   },
   "table deviations": {
     "relation": "deviations",
-    "sql": "CREATE TABLE \"deviations\" (\n  id TEXT PRIMARY KEY NOT NULL,\n  site_id TEXT NOT NULL REFERENCES sites(id),\n  deviation_no TEXT, title TEXT, problem_description TEXT,\n  status TEXT CHECK (status IN ('open', 'approved', 'in_progress', 'work_completed', 'closed', 'rejected')),\n  priority TEXT, author TEXT, assigned_to TEXT, plc_area TEXT,\n  creation_date TEXT, due_date TEXT, approved_date TEXT, closed_date TEXT,\n  actual_cost NUMERIC, claim_quantity NUMERIC, labor_hours NUMERIC, completed_tasks_pct NUMERIC,\n  source_entity_key_id TEXT,\n  created_at TEXT NOT NULL,\n  source_system TEXT CHECK (source_system IN ('internal', 'other')),\n  source_id TEXT CHECK (source_id IS NULL OR (source_system IS NOT NULL AND length(trim(source_id)) > 0)),\n  source_status TEXT,\n  source_export_date TEXT,\n  last_seen_in_export_date TEXT,\n  provenance TEXT NOT NULL DEFAULT 'original' CHECK (provenance IN ('original', 'derived', 'reported')),\n  causing_company TEXT,\n  resolving_company TEXT,\n  attribution_state TEXT NOT NULL DEFAULT 'not_determined' CHECK (attribution_state IN ('not_determined', 'agreed', 'disputed')),\n  internal_owner_id TEXT REFERENCES users(id),\n  internal_owner_since TEXT\n, workflow_status TEXT\n  CHECK (workflow_status IS NULL OR workflow_status IN ('open', 'approved', 'in_progress', 'work_completed', 'closed', 'rejected')))",
+    "sql": "CREATE TABLE \"deviations\" (\n  id TEXT PRIMARY KEY NOT NULL,\n  site_id TEXT NOT NULL REFERENCES sites(id),\n  deviation_no TEXT, title TEXT, problem_description TEXT,\n  status TEXT CHECK (status IN ('open', 'approved', 'in_progress', 'work_completed', 'closed', 'rejected')),\n  priority TEXT, author TEXT, assigned_to TEXT, plc_area TEXT,\n  creation_date TEXT, due_date TEXT, approved_date TEXT, closed_date TEXT,\n  actual_cost NUMERIC, claim_quantity NUMERIC, labor_hours NUMERIC, completed_tasks_pct NUMERIC,\n  source_entity_key_id TEXT,\n  created_at TEXT NOT NULL,\n  source_system TEXT CHECK (source_system IN ('internal', 'other')),\n  source_id TEXT CHECK (source_id IS NULL OR (source_system IS NOT NULL AND length(trim(source_id)) > 0)),\n  source_status TEXT,\n  source_export_date TEXT,\n  last_seen_in_export_date TEXT,\n  provenance TEXT NOT NULL DEFAULT 'original' CHECK (provenance IN ('original', 'derived', 'reported')),\n  causing_company TEXT,\n  resolving_company TEXT,\n  attribution_state TEXT NOT NULL DEFAULT 'not_determined' CHECK (attribution_state IN ('not_determined', 'agreed', 'disputed')),\n  internal_owner_id TEXT REFERENCES users(id),\n  internal_owner_since TEXT\n, workflow_status TEXT\n  CHECK (workflow_status IS NULL OR workflow_status IN ('open', 'approved', 'in_progress', 'work_completed', 'closed', 'rejected')), declared_completed_date TEXT, due_date_day TEXT, internal_closed_date TEXT)",
     "columns": [
       {
         "name": "id",
@@ -6033,6 +6216,30 @@
       },
       {
         "name": "workflow_status",
+        "type": "TEXT",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "declared_completed_date",
+        "type": "TEXT",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "due_date_day",
+        "type": "TEXT",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "internal_closed_date",
         "type": "TEXT",
         "required": 0,
         "default_value": null,
@@ -17712,7 +17919,7 @@
   },
   "table sites": {
     "relation": "sites",
-    "sql": "CREATE TABLE sites (\n  id TEXT PRIMARY KEY NOT NULL,\n  code TEXT UNIQUE NOT NULL,\n  name TEXT NOT NULL,\n  location TEXT,\n  start_date TEXT,\n  end_date TEXT,\n  created_at TEXT NOT NULL\n, jurisdiction TEXT NOT NULL DEFAULT 'IT' CHECK (jurisdiction IN ('IT', 'UK')), time_zone TEXT NOT NULL DEFAULT 'Europe/Rome'\n  CHECK (time_zone GLOB '[A-Za-z]*' AND time_zone NOT GLOB '*[^A-Za-z0-9_+/-]*'\n    AND time_zone NOT LIKE '%//%' AND time_zone NOT LIKE '%/'), day_cutoff_time TEXT NOT NULL DEFAULT '06:00'\n  CHECK (day_cutoff_time GLOB '[0-2][0-9]:[0-5][0-9]' AND day_cutoff_time < '24:00'), assistant_enabled BOOLEAN NOT NULL DEFAULT FALSE\n  CHECK (assistant_enabled IN (FALSE, TRUE)), assistant_timeout_ms INTEGER NOT NULL DEFAULT 20000\n  CHECK (typeof(assistant_timeout_ms) = 'integer' AND assistant_timeout_ms BETWEEN 5000 AND 60000), demo_sandbox BOOLEAN NOT NULL DEFAULT FALSE CHECK (demo_sandbox IN (0, 1)), jurisdiction_code TEXT REFERENCES jurisdictions(code), content_language TEXT CHECK (content_language IN ('it', 'en')), module_preset TEXT\n  CHECK (module_preset IN ('minimal', 'standard', 'full')), certification_reminder_days INTEGER NOT NULL DEFAULT 5\n  CHECK (typeof(certification_reminder_days) = 'integer' AND certification_reminder_days BETWEEN 0 AND 365))",
+    "sql": "CREATE TABLE sites (\n  id TEXT PRIMARY KEY NOT NULL,\n  code TEXT UNIQUE NOT NULL,\n  name TEXT NOT NULL,\n  location TEXT,\n  start_date TEXT,\n  end_date TEXT,\n  created_at TEXT NOT NULL\n, jurisdiction TEXT NOT NULL DEFAULT 'IT' CHECK (jurisdiction IN ('IT', 'UK')), time_zone TEXT NOT NULL DEFAULT 'Europe/Rome'\n  CHECK (time_zone GLOB '[A-Za-z]*' AND time_zone NOT GLOB '*[^A-Za-z0-9_+/-]*'\n    AND time_zone NOT LIKE '%//%' AND time_zone NOT LIKE '%/'), day_cutoff_time TEXT NOT NULL DEFAULT '06:00'\n  CHECK (day_cutoff_time GLOB '[0-2][0-9]:[0-5][0-9]' AND day_cutoff_time < '24:00'), assistant_enabled BOOLEAN NOT NULL DEFAULT FALSE\n  CHECK (assistant_enabled IN (FALSE, TRUE)), assistant_timeout_ms INTEGER NOT NULL DEFAULT 20000\n  CHECK (typeof(assistant_timeout_ms) = 'integer' AND assistant_timeout_ms BETWEEN 5000 AND 60000), demo_sandbox BOOLEAN NOT NULL DEFAULT FALSE CHECK (demo_sandbox IN (0, 1)), jurisdiction_code TEXT REFERENCES jurisdictions(code), content_language TEXT CHECK (content_language IN ('it', 'en')), module_preset TEXT\n  CHECK (module_preset IN ('minimal', 'standard', 'full')), certification_reminder_days INTEGER NOT NULL DEFAULT 5\n  CHECK (typeof(certification_reminder_days) = 'integer' AND certification_reminder_days BETWEEN 0 AND 365), deviation_due_days INTEGER NOT NULL DEFAULT 7\n  CHECK (typeof(deviation_due_days) = 'integer' AND deviation_due_days BETWEEN 0 AND 365))",
     "columns": [
       {
         "name": "id",
@@ -17847,6 +18054,14 @@
         "type": "INTEGER",
         "required": 1,
         "default_value": "5",
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "deviation_due_days",
+        "type": "INTEGER",
+        "required": 1,
+        "default_value": "7",
         "pk": 0,
         "hidden": 0
       }
@@ -21224,6 +21439,14 @@
   "trigger auth_events_no_update": {
     "relation": "auth_events",
     "sql": "CREATE TRIGGER auth_events_no_update BEFORE UPDATE ON auth_events BEGIN SELECT RAISE(ABORT, 'auth_events is append-only'); END"
+  },
+  "trigger deviation_due_history_no_delete": {
+    "relation": "deviation_due_history",
+    "sql": "CREATE TRIGGER deviation_due_history_no_delete BEFORE DELETE ON deviation_due_history\nBEGIN SELECT RAISE(ABORT, 'deviation_due_history is append-only'); END"
+  },
+  "trigger deviation_due_history_no_update": {
+    "relation": "deviation_due_history",
+    "sql": "CREATE TRIGGER deviation_due_history_no_update BEFORE UPDATE ON deviation_due_history\nBEGIN SELECT RAISE(ABORT, 'deviation_due_history is append-only'); END"
   },
   "trigger deviation_events_no_delete": {
     "relation": "deviation_events",
