@@ -233,6 +233,108 @@ for (const driver of ['sqlite', 'pg']) test(`Deviations ${driver}: import, refer
     }
   });
 
+  await t.test('internal cycle separates work declaration from independent verification and keeps complete history', async t => {
+    const f = await fixture([{ deviation_no: 'CYCLE-1', title: 'Synthetic cycle', source_status: 'open' }]);
+    await promote(f.site);
+    const [row] = await state(f.site), request = requestListener(createServer(db));
+    const transition = (id, body, role) => request(`/api/deviations/${id}/transition`, {
+      method: 'POST', body, cookie: auth.cookies[role],
+    });
+    const outcome = response => [response.status, response.body.code];
+    const events = async id => (await request(`/api/deviations/${id}/events`, { cookie: auth.cookies.verifier })).body;
+
+    t.assert.strictEqual((await transition(row.id, { to: 'approved' }, 'editor')).status, 200);
+    t.assert.strictEqual((await transition(row.id, { to: 'in_progress' }, 'editor')).status, 200);
+    t.assert.deepStrictEqual(outcome(await transition(row.id, { to: 'work_completed' }, 'editor')), [400, 'NOTE_REQUIRED']);
+    const declared = await transition(row.id, { to: 'work_completed', note: '  Synthetic work declared  ' }, 'editor');
+    t.assert.strictEqual(declared.status, 200);
+    t.assert.strictEqual(declared.body.status, 'work_completed');
+
+    t.assert.deepStrictEqual(outcome(await transition(row.id, { to: 'closed', note: 'Synthetic verification' }, 'editor')), [403, 'FORBIDDEN']);
+    t.assert.deepStrictEqual(outcome(await transition(row.id, { to: 'closed' }, 'verifier')), [400, 'NOTE_REQUIRED']);
+    const verified = await transition(row.id, { to: 'closed', note: '  Synthetic verification recorded  ' }, 'verifier');
+    t.assert.strictEqual(verified.status, 200);
+    t.assert.strictEqual(verified.body.status, 'closed');
+
+    const history = await events(row.id);
+    t.assert.deepStrictEqual(history.map(event => [event.action, event.from_status, event.to_status, event.actor_id]),
+      [['approve', 'open', 'approved', auth.users.editor.id], ['start', 'approved', 'in_progress', auth.users.editor.id],
+        ['declare', 'in_progress', 'work_completed', auth.users.editor.id],
+        ['verify', 'work_completed', 'closed', auth.users.verifier.id]]);
+    t.assert.deepStrictEqual(history.map(event => JSON.parse(event.note)), [
+      { action: 'approve', note: null, reason: null }, { action: 'start', note: null, reason: null },
+      { action: 'declare', note: 'Synthetic work declared', reason: null },
+      { action: 'verify', note: 'Synthetic verification recorded', reason: null },
+    ]);
+  });
+
+  await t.test('rejection and reopening preserve the reason and the complete transition history', async t => {
+    const f = await fixture([{ deviation_no: 'CYCLE-2', title: 'Synthetic rework', source_status: 'in_progress' }]);
+    await promote(f.site);
+    const [row] = await state(f.site), request = requestListener(createServer(db));
+    const transition = (id, body, role) => request(`/api/deviations/${id}/transition`, {
+      method: 'POST', body, cookie: auth.cookies[role],
+    });
+    const outcome = response => [response.status, response.body.code];
+    const events = async id => (await request(`/api/deviations/${id}/events`, { cookie: auth.cookies.verifier })).body;
+
+    t.assert.strictEqual((await transition(row.id, { to: 'work_completed', note: 'First declaration' }, 'editor')).status, 200);
+    t.assert.deepStrictEqual(outcome(await transition(row.id, { to: 'in_progress' }, 'verifier')), [400, 'NOTE_REQUIRED']);
+    const rejected = await transition(row.id, { to: 'in_progress', note: 'Synthetic rework requested' }, 'verifier');
+    t.assert.strictEqual(rejected.status, 200);
+    t.assert.strictEqual(rejected.body.status, 'in_progress');
+
+    t.assert.strictEqual((await transition(row.id, { to: 'work_completed', note: 'Second declaration' }, 'editor')).status, 200);
+    t.assert.strictEqual((await transition(row.id, { to: 'closed', note: 'Synthetic verification' }, 'verifier')).status, 200);
+    t.assert.deepStrictEqual(outcome(await transition(row.id, { to: 'in_progress' }, 'owner')), [400, 'REASON_REQUIRED']);
+    t.assert.deepStrictEqual(outcome(await transition(row.id, { to: 'in_progress', reason: 'Synthetic reopen reason' }, 'editor')), [403, 'FORBIDDEN']);
+    const reopened = await transition(row.id, { to: 'in_progress', reason: '  Synthetic reopen reason  ' }, 'owner');
+    t.assert.strictEqual(reopened.status, 200);
+    t.assert.strictEqual(reopened.body.status, 'in_progress');
+    t.assert.strictEqual((await request(`/api/deviations/${row.id}`, { cookie: auth.cookies.owner })).body.reopen_count, 1);
+
+    const history = await events(row.id);
+    t.assert.deepStrictEqual(history.map(event => [event.action, event.from_status, event.to_status]),
+      [['declare', 'in_progress', 'work_completed'], ['reject', 'work_completed', 'in_progress'],
+        ['declare', 'in_progress', 'work_completed'], ['verify', 'work_completed', 'closed'],
+        ['reopen', 'closed', 'in_progress']]);
+    t.assert.deepStrictEqual([JSON.parse(history[1].note).note, JSON.parse(history[4].note).reason],
+      ['Synthetic rework requested', 'Synthetic reopen reason']);
+
+    const rejectedFixture = await fixture([{ deviation_no: 'CYCLE-2B', title: 'Synthetic rejected', source_status: 'open' }]);
+    await promote(rejectedFixture.site);
+    const [rejectedRow] = await state(rejectedFixture.site);
+    t.assert.strictEqual((await transition(rejectedRow.id, { to: 'rejected', note: 'Synthetic rejection' }, 'verifier')).status, 200);
+    t.assert.strictEqual((await transition(rejectedRow.id, { to: 'in_progress', reason: 'Synthetic reconsideration' }, 'owner')).status, 200);
+  });
+
+  await t.test('role separation: reviewers verify, editors declare and the declarer cannot verify or reject their own work', async t => {
+    const f = await fixture([
+      { deviation_no: 'CYCLE-3', title: 'Synthetic editor declaration', source_status: 'in_progress' },
+      { deviation_no: 'CYCLE-4', title: 'Synthetic owner declaration', source_status: 'in_progress' },
+    ]);
+    await promote(f.site);
+    const rows = await state(f.site), request = requestListener(createServer(db));
+    const first = rows.find(row => row.deviation_no === 'CYCLE-3'), second = rows.find(row => row.deviation_no === 'CYCLE-4');
+    const transition = (id, body, role) => request(`/api/deviations/${id}/transition`, {
+      method: 'POST', body, cookie: auth.cookies[role],
+    });
+    const outcome = response => [response.status, response.body.code];
+
+    for (const role of ['verifier', 'viewer']) {
+      t.assert.deepStrictEqual(outcome(await transition(first.id, { to: 'work_completed', note: 'Synthetic declaration' }, role)), [403, 'FORBIDDEN']);
+    }
+    t.assert.strictEqual((await transition(first.id, { to: 'work_completed', note: 'Synthetic declaration' }, 'editor')).status, 200);
+    t.assert.deepStrictEqual(outcome(await transition(first.id, { to: 'closed', note: 'Synthetic self verification' }, 'editor')), [403, 'FORBIDDEN']);
+    t.assert.deepStrictEqual(outcome(await transition(first.id, { to: 'in_progress', note: 'Synthetic self rejection' }, 'editor')), [403, 'FORBIDDEN']);
+    t.assert.strictEqual((await transition(first.id, { to: 'closed', note: 'Synthetic independent verification' }, 'verifier')).status, 200);
+
+    t.assert.strictEqual((await transition(second.id, { to: 'work_completed', note: 'Synthetic declaration' }, 'owner')).status, 200);
+    t.assert.deepStrictEqual(outcome(await transition(second.id, { to: 'closed', note: 'Synthetic self verification' }, 'owner')), [409, 'INVALID_TRANSITION']);
+    t.assert.deepStrictEqual(outcome(await transition(second.id, { to: 'in_progress', note: 'Synthetic self rejection' }, 'owner')), [409, 'INVALID_TRANSITION']);
+    t.assert.strictEqual((await transition(second.id, { to: 'closed', note: 'Synthetic independent verification' }, 'verifier')).status, 200);
+  });
+
   await t.test('migrations preserve data; deviation constraints/types/indexes and reserved task kind are enforced', async t => {
     const f = await fixture(); await promote(f.site);
     const before = await state(f.site);

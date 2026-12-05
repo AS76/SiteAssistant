@@ -15,8 +15,9 @@ Equal dates are valid. A distance that cannot be calculated remains `null`.
 Instants are compared preserving microseconds; no time zone is assigned to
 timestamps that lack one. Distance is absolute, in 24-hour days.
 
-Comparison with an internal status has been retired: deviations are an import projection.
-There is no internal status-change path, either API or interface, so there is no internal status to compare.
+Reconciliation reads the current status and the imported official dates. Internal
+work transitions are recorded in the append-only `deviation_events` history and
+do not rewrite the imported dates.
 
 The view shows a collapsible panel with two count filters and access to the
 existing detail. If there are no findings, it states that the

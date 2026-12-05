@@ -27,7 +27,7 @@ import { listSiteProgress, countSiteProgress, getSiteProgressItem, importSitePro
 import { listEmployees, listWorkforceLedger, getEmployee, listWorkDays, importEmployees, workforceSummary, workforcePresence } from './hr.mjs';
 import {
   listDeviations, countDeviations, getDeviation, importDeviations, listDeviationEvents,
-  latestDeviationImports, updateDeviationOwner, updateDeviationAttribution,
+  latestDeviationImports, updateDeviationOwner, updateDeviationAttribution, transitionDeviation,
 } from './deviations.mjs';
 import { evidenceExport } from './evidence-export.mjs';
 import { deviationReconciliation } from './deviation-reconciliation.mjs';
@@ -1240,11 +1240,14 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
       if (path === '/api/deviation-imports/latest' && method === 'GET') {
         return json(response, 200, await latestDeviationImports(db, url.searchParams.get('site_id'), user));
       }
-      const deviationAction = /^\/api\/deviations\/([^/]+)\/(owner|attribution|events)$/.exec(path);
+      const deviationAction = /^\/api\/deviations\/([^/]+)\/(owner|attribution|events|transition)$/.exec(path);
       if (deviationAction) {
         const [, id, action] = deviationAction;
         if (action === 'events' && method === 'GET') return json(response, 200, await listDeviationEvents(db, id, user));
-        if (method === 'PATCH' && action !== 'events') {
+        if (action === 'transition' && method === 'POST') {
+          return json(response, 200, await transitionDeviation(db, id, await readJson(request), user));
+        }
+        if (method === 'PATCH' && action !== 'events' && action !== 'transition') {
           const update = action === 'owner' ? updateDeviationOwner : updateDeviationAttribution;
           return json(response, 200, await update(db, id, await readJson(request), user));
         }

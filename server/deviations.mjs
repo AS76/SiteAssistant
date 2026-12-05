@@ -1,6 +1,6 @@
 import { appendAuditEvent } from './audit.mjs';
 import { requireModule } from './module-access.mjs';
-import { EDIT_ROLES, RepositoryError, getSite, requireRole } from './repository.mjs';
+import { EDIT_ROLES, REVIEW_ROLES, RepositoryError, getSite, requireRole } from './repository.mjs';
 import { sourceTimestamp, stableId } from './wbs.mjs';
 
 const fail = (status, message, code) => { throw new RepositoryError(status, message, code); };
@@ -136,6 +136,73 @@ export async function listDeviationEvents(db, id, user) {
 async function appendDeviationEvent(tx, { id, at, actor, source, from, to, action, note = null }) {
   await tx.run(`INSERT INTO deviation_events (deviation_id, at, actor, actor_id, source, from_status, to_status, action, note)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, id, at, actor?.name ?? 'import', actor?.id ?? null, source, from, to ?? 'unknown', action, note);
+}
+
+// The internal cycle keeps declaration and verification separate: marking the
+// work completed is an editor's declaration, closing it is an independent
+// review. Rejection returns the work to execution; reopening returns a closed
+// or rejected deviation to execution and always carries its reason.
+const transitionGraph = {
+  open: { approved: 'approve', in_progress: 'start', rejected: 'reject' },
+  approved: { in_progress: 'start', rejected: 'reject' },
+  in_progress: { work_completed: 'declare' },
+  work_completed: { closed: 'verify', in_progress: 'reject' },
+  closed: { in_progress: 'reopen' },
+  rejected: { in_progress: 'reopen' },
+};
+const transitionRoles = {
+  approve: EDIT_ROLES, start: EDIT_ROLES, declare: EDIT_ROLES,
+  verify: REVIEW_ROLES, reject: REVIEW_ROLES, reopen: REVIEW_ROLES,
+};
+
+function transitionText(value, field, required) {
+  if (value === undefined || value === null) value = '';
+  if (typeof value !== 'string' || value.length > 2000) {
+    fail(400, `${field} must be a string of at most 2000 characters.`, 'VALIDATION_ERROR');
+  }
+  const result = value.trim();
+  if (required && !result) {
+    fail(400, `A non-empty ${field} is required.`, field === 'reason' ? 'REASON_REQUIRED' : 'NOTE_REQUIRED');
+  }
+  return result;
+}
+
+export async function transitionDeviation(db, id, input, user) {
+  if (!user?.id) fail(401, 'Authentication required.', 'UNAUTHENTICATED');
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    fail(400, 'Expected a JSON object.', 'VALIDATION_ERROR');
+  }
+  const to = typeof input.to === 'string' ? input.to.trim() : '';
+  if (!statuses.includes(to)) fail(400, 'Unknown deviation status.', 'VALIDATION_ERROR');
+  return db.transaction(async tx => {
+    const found = await deviationRow(tx, id);
+    // Serialize concurrent transitions and re-read the status they replace.
+    await tx.run('UPDATE deviations SET id = id WHERE id = ?', found.id);
+    const before = await deviationRow(tx, found.id);
+    const action = transitionGraph[before.status]?.[to];
+    if (!action) {
+      fail(409, `Transition from ${before.status ?? 'unknown'} to ${to} is not allowed.`, 'INVALID_TRANSITION');
+    }
+    await requireRole(tx, before.site_id, user, transitionRoles[action]);
+    await requireModule(tx, before.site_id, user, 'deviations');
+    const note = transitionText(input.note, 'note', ['declare', 'verify', 'reject'].includes(action));
+    const reason = transitionText(input.reason, 'reason', action === 'reopen');
+    if (['verify', 'reject'].includes(action) && before.status === 'work_completed') {
+      const declaration = await tx.get(`SELECT actor_id FROM deviation_events
+        WHERE deviation_id = ? AND action = 'declare' ORDER BY at DESC, id DESC LIMIT 1`, before.id);
+      if (declaration?.actor_id === user.id) {
+        fail(409, 'The person who declared the work cannot verify or reject it.', 'INVALID_TRANSITION');
+      }
+    }
+    const at = new Date().toISOString();
+    const updated = await tx.run('UPDATE deviations SET status = ? WHERE id = ? AND status = ?', to, before.id, before.status);
+    if (updated.rowCount !== 1) fail(409, 'Deviation status changed.', 'INVALID_TRANSITION');
+    const after = await deviationRow(tx, before.id), context = { action, note: note || null, reason: reason || null };
+    await appendAuditEvent(tx, { entityType: 'deviation', action: 'update', before, after, actor: user.id, at, note: context });
+    await appendDeviationEvent(tx, { id: before.id, at, actor: user, source: 'internal',
+      from: before.status, to, action, note: JSON.stringify(context) });
+    return getDeviation(tx, before.id);
+  });
 }
 
 export async function recordDeviationRegistryEvent(tx, { recordId, field }, actor, at, action) {
