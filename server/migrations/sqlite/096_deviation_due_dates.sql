@@ -11,6 +11,8 @@ ALTER TABLE sites ADD COLUMN deviation_due_days INTEGER NOT NULL DEFAULT 7
   CHECK (typeof(deviation_due_days) = 'integer' AND deviation_due_days BETWEEN 0 AND 365);
 
 ALTER TABLE deviations ADD COLUMN declared_completed_date TEXT;
+ALTER TABLE deviations ADD COLUMN due_date_day TEXT;
+ALTER TABLE deviations ADD COLUMN internal_closed_date TEXT;
 
 CREATE TABLE deviation_due_history (
   id TEXT PRIMARY KEY NOT NULL,

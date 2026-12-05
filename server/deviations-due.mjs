@@ -39,8 +39,11 @@ export function dueDateDay(value, field = 'due_date', { required = false } = {})
     if (required) fail(400, `${field} is required.`, 'VALIDATION_ERROR');
     return null;
   }
-  // The round-trip rejects impossible days such as February 30.
-  if (!calendarDay.test(result) || new Date(`${result}T00:00:00.000Z`).toISOString().slice(0, 10) !== result) {
+  // The round-trip rejects impossible days such as February 30. Check the
+  // parsed value first: toISOString() throws a RangeError for invalid dates.
+  const parsed = Date.parse(`${result}T00:00:00.000Z`);
+  if (!calendarDay.test(result) || !Number.isFinite(parsed)
+      || new Date(parsed).toISOString().slice(0, 10) !== result) {
     fail(400, `${field} must be a valid YYYY-MM-DD date.`, 'VALIDATION_ERROR');
   }
   return result;
@@ -123,10 +126,10 @@ export async function createDeviation(db, input, user) {
     const at = new Date().toISOString(), id = randomUUID();
     await tx.run(`INSERT INTO deviations
       (id, site_id, title, problem_description, status, priority, author, assigned_to, creation_date,
-       due_date, created_at, workflow_status)
-      VALUES (?, ?, ?, ?, 'open', ?, ?, ?, ?, ?, ?, 'open')`,
+       due_date, due_date_day, created_at, workflow_status)
+      VALUES (?, ?, ?, ?, 'open', ?, ?, ?, ?, ?, ?, ?, 'open')`,
     id, siteId, title, description || null, priority || null, user.name ?? null, assignedTo || null,
-    at, dueDateInstant(due, site.time_zone), at);
+    at, dueDateInstant(due, site.time_zone), due, at);
     const row = await tx.get('SELECT * FROM deviations WHERE id = ?', id);
     await appendAuditEvent(tx, { entityType: 'deviation', action: 'create', after: row, actor: user.id, at });
     return { ...row, due_day: due };
@@ -158,9 +161,10 @@ export async function listDeviationDueHistory(db, id, user) {
     site_id: row.site_id,
     deviation_id: deviation,
     original_due_date: history.length ? history[0].from_date : current,
-    current_due_date: current,
+    current_due_date: storedDay(row.due_date_day) ?? current,
     declared_completed_date: storedDay(row.declared_completed_date),
-    closed_date: row.closed_date,
+    closed_date: storedDay(row.internal_closed_date),
+    source_closed_date: row.closed_date,
     history,
   };
 }
@@ -182,18 +186,18 @@ export async function extendDeviationDueDate(db, id, input, user) {
     const role = await requireRole(tx, before.site_id, user);
     await requireModule(tx, before.site_id, user, 'deviations');
     const site = await getSite(tx, before.site_id);
-    const fromDate = currentDueDay(before.due_date, site.time_zone);
+    const fromDate = storedDay(before.due_date_day) ?? currentDueDay(before.due_date, site.time_zone);
     // Only an owner or editor may move a deadline. Anyone else can record an
     // informal promise, which never becomes the current due date.
     const authorised = EDIT_ROLES.includes(role);
     const at = new Date().toISOString(), entryId = randomUUID();
     await tx.run(`INSERT INTO deviation_due_history
       (id, site_id, deviation_id, from_date, to_date, reason, author_id, at, authorised)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    entryId, before.site_id, deviation, fromDate, toDate, reason, user.id, at, authorised);
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, CASE WHEN ? = 1 THEN TRUE ELSE FALSE END)`,
+    entryId, before.site_id, deviation, fromDate, toDate, reason, user.id, at, authorised ? 1 : 0);
     if (authorised) {
-      await tx.run('UPDATE deviations SET due_date = ? WHERE id = ?',
-        dueDateInstant(toDate, site.time_zone), deviation);
+      await tx.run('UPDATE deviations SET due_date = ?, due_date_day = ? WHERE id = ?',
+        dueDateInstant(toDate, site.time_zone), toDate, deviation);
       const after = await tx.get('SELECT * FROM deviations WHERE id = ?', deviation);
       await appendAuditEvent(tx, {
         entityType: 'deviation', action: 'update', before, after, actor: user.id, at,
@@ -230,7 +234,7 @@ export async function deviationAging(db, { siteId, id, now = new Date() } = {}, 
     await requireModule(db, row.site_id, user, 'deviations');
   }
   const site = await getSite(db, row.site_id);
-  const due = currentDueDay(row.due_date, site.time_zone);
+  const due = storedDay(row.due_date_day) ?? currentDueDay(row.due_date, site.time_zone);
   if (!due) return 0;
   const today = calendarDateFormatter(site.time_zone)(now);
   const difference = Math.round((Date.parse(today) - Date.parse(due)) / DAY_MS);

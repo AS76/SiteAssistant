@@ -5964,7 +5964,7 @@
   },
   "table deviations": {
     "relation": "deviations",
-    "sql": "CREATE TABLE \"deviations\" (\n  id TEXT PRIMARY KEY NOT NULL,\n  site_id TEXT NOT NULL REFERENCES sites(id),\n  deviation_no TEXT, title TEXT, problem_description TEXT,\n  status TEXT CHECK (status IN ('open', 'approved', 'in_progress', 'work_completed', 'closed', 'rejected')),\n  priority TEXT, author TEXT, assigned_to TEXT, plc_area TEXT,\n  creation_date TEXT, due_date TEXT, approved_date TEXT, closed_date TEXT,\n  actual_cost NUMERIC, claim_quantity NUMERIC, labor_hours NUMERIC, completed_tasks_pct NUMERIC,\n  source_entity_key_id TEXT,\n  created_at TEXT NOT NULL,\n  source_system TEXT CHECK (source_system IN ('internal', 'other')),\n  source_id TEXT CHECK (source_id IS NULL OR (source_system IS NOT NULL AND length(trim(source_id)) > 0)),\n  source_status TEXT,\n  source_export_date TEXT,\n  last_seen_in_export_date TEXT,\n  provenance TEXT NOT NULL DEFAULT 'original' CHECK (provenance IN ('original', 'derived', 'reported')),\n  causing_company TEXT,\n  resolving_company TEXT,\n  attribution_state TEXT NOT NULL DEFAULT 'not_determined' CHECK (attribution_state IN ('not_determined', 'agreed', 'disputed')),\n  internal_owner_id TEXT REFERENCES users(id),\n  internal_owner_since TEXT\n, workflow_status TEXT\n  CHECK (workflow_status IS NULL OR workflow_status IN ('open', 'approved', 'in_progress', 'work_completed', 'closed', 'rejected')), declared_completed_date TEXT)",
+    "sql": "CREATE TABLE \"deviations\" (\n  id TEXT PRIMARY KEY NOT NULL,\n  site_id TEXT NOT NULL REFERENCES sites(id),\n  deviation_no TEXT, title TEXT, problem_description TEXT,\n  status TEXT CHECK (status IN ('open', 'approved', 'in_progress', 'work_completed', 'closed', 'rejected')),\n  priority TEXT, author TEXT, assigned_to TEXT, plc_area TEXT,\n  creation_date TEXT, due_date TEXT, approved_date TEXT, closed_date TEXT,\n  actual_cost NUMERIC, claim_quantity NUMERIC, labor_hours NUMERIC, completed_tasks_pct NUMERIC,\n  source_entity_key_id TEXT,\n  created_at TEXT NOT NULL,\n  source_system TEXT CHECK (source_system IN ('internal', 'other')),\n  source_id TEXT CHECK (source_id IS NULL OR (source_system IS NOT NULL AND length(trim(source_id)) > 0)),\n  source_status TEXT,\n  source_export_date TEXT,\n  last_seen_in_export_date TEXT,\n  provenance TEXT NOT NULL DEFAULT 'original' CHECK (provenance IN ('original', 'derived', 'reported')),\n  causing_company TEXT,\n  resolving_company TEXT,\n  attribution_state TEXT NOT NULL DEFAULT 'not_determined' CHECK (attribution_state IN ('not_determined', 'agreed', 'disputed')),\n  internal_owner_id TEXT REFERENCES users(id),\n  internal_owner_since TEXT\n, workflow_status TEXT\n  CHECK (workflow_status IS NULL OR workflow_status IN ('open', 'approved', 'in_progress', 'work_completed', 'closed', 'rejected')), declared_completed_date TEXT, due_date_day TEXT, internal_closed_date TEXT)",
     "columns": [
       {
         "name": "id",
@@ -6224,6 +6224,22 @@
       },
       {
         "name": "declared_completed_date",
+        "type": "TEXT",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "due_date_day",
+        "type": "TEXT",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "internal_closed_date",
         "type": "TEXT",
         "required": 0,
         "default_value": null,

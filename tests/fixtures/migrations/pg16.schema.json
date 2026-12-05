@@ -5427,6 +5427,22 @@
         "default_value": null,
         "identity": "",
         "generated": ""
+      },
+      {
+        "name": "due_date_day",
+        "type": "date",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "internal_closed_date",
+        "type": "date",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
       }
     ]
   },

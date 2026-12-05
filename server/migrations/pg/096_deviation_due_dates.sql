@@ -11,6 +11,8 @@ ALTER TABLE sites ADD COLUMN deviation_due_days INTEGER NOT NULL DEFAULT 7
   CONSTRAINT sites_deviation_due_days_check CHECK (deviation_due_days BETWEEN 0 AND 365);
 
 ALTER TABLE deviations ADD COLUMN declared_completed_date DATE;
+ALTER TABLE deviations ADD COLUMN due_date_day DATE;
+ALTER TABLE deviations ADD COLUMN internal_closed_date DATE;
 
 CREATE TABLE deviation_due_history (
   id UUID PRIMARY KEY NOT NULL,

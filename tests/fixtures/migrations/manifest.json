@@ -530,7 +530,7 @@
   {
     "version": "096",
     "file": "096_deviation_due_dates.sql",
-    "sqlite": "dac68d5f8cd71e1b9cb038a5dc59b64073a0d1b3ce1494bf864b56655b7a05ff",
-    "pg": "9e8643845a657dbbca760ae50a6c17e3822ccc0f50f797557f6a85e638a75bd4"
+    "sqlite": "872ce17d70f1301aa1d829ec754bbbf1ff110fc5e1deac7536b1d571ea570088",
+    "pg": "ff3f36cf7101b29e66807d211f8fbb85c1a7697d3e5d614b935a8349b077ae21"
   }
 ]

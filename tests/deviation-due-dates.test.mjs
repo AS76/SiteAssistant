@@ -119,6 +119,27 @@ for (const driver of ['sqlite', 'pg']) test(`Deviation due dates ${driver}: crea
     t.assert.strictEqual((await listDeviationDueHistory(db, created.id, auth.users.viewer)).history.length, 0);
   });
 
+  await t.test('invalid calendar-shaped dates are rejected as validation errors', async t => {
+    const site = await siteWithMembers(db, auth);
+    for (const due_date of ['2026-13-01', '2026-01-32', '2026-02-30']) {
+      await t.assert.rejects(() => createDeviation(db, {
+        site_id: site.id, title: 'Synthetic invalid date', due_date,
+      }, auth.users.editor), { status: 400, code: 'VALIDATION_ERROR' });
+    }
+  });
+
+  await t.test('a site time-zone change does not move an explicit calendar due date', async t => {
+    const site = await siteWithMembers(db, auth, { time_zone: 'Asia/Tokyo' });
+    const created = await createDeviation(db, {
+      site_id: site.id, title: 'Synthetic zone change', due_date: '2026-07-10',
+    }, auth.users.editor);
+    await updateSite(db, site.id, { time_zone: 'America/New_York' }, auth.users.owner);
+    const history = await listDeviationDueHistory(db, created.id, auth.users.viewer);
+    t.assert.strictEqual(history.current_due_date, '2026-07-10');
+    t.assert.strictEqual(await deviationAging(db, { siteId: site.id, id: created.id,
+      now: new Date('2026-07-11T12:00:00.000Z') }, auth.users.viewer), 1);
+  });
+
   await t.test('an informal commitment is distinguishable and does not become the authorised deadline', async t => {
     const site = await siteWithMembers(db, auth);
     const created = await createDeviation(db, {
@@ -167,14 +188,14 @@ for (const driver of ['sqlite', 'pg']) test(`Deviation due dates ${driver}: crea
     await transitionDeviation(db, created.id, { to: 'work_completed', note: 'Synthetic work declared' }, auth.users.editor);
 
     const declared = await db.get(`SELECT CAST(declared_completed_date AS TEXT) AS declared,
-      CAST(closed_date AS TEXT) AS closed FROM deviations WHERE id = ?`, created.id);
+      CAST(internal_closed_date AS TEXT) AS closed FROM deviations WHERE id = ?`, created.id);
     const declarationEvent = await db.get("SELECT at FROM deviation_events WHERE deviation_id = ? AND action = 'declare'", created.id);
     t.assert.strictEqual(declared.declared, calendarDateFormatter('Europe/Rome')(new Date(declarationEvent.at)));
     t.assert.strictEqual(declared.closed, null);
 
     await transitionDeviation(db, created.id, { to: 'closed', note: 'Synthetic independent verification' }, auth.users.verifier);
     const closed = await db.get(`SELECT CAST(declared_completed_date AS TEXT) AS declared,
-      CAST(closed_date AS TEXT) AS closed FROM deviations WHERE id = ?`, created.id);
+      CAST(internal_closed_date AS TEXT) AS closed FROM deviations WHERE id = ?`, created.id);
     t.assert.strictEqual(closed.declared, declared.declared);
     t.assert.ok(closed.closed);
     t.assert.notStrictEqual(closed.closed, null);

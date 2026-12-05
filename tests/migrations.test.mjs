@@ -201,7 +201,7 @@ for (const [driver, open] of [['sqlite', temporarySqlite], ['pg', temporaryPGlit
     t.assert.deepStrictEqual({ ...await db.get('SELECT * FROM tasks WHERE id = ?', task) }, { ...taskBefore });
     t.assert.strictEqual(taskBefore.company, null);
     t.assert.deepStrictEqual({ ...await db.get('SELECT * FROM deviations WHERE id = ?', deviation) },
-      { ...deviationBefore, workflow_status: null, declared_completed_date: null });
+      { ...deviationBefore, workflow_status: null, declared_completed_date: null, due_date_day: null, internal_closed_date: null });
     t.assert.strictEqual(deviationBefore.resolving_company, null);
     t.assert.deepStrictEqual(await db.all('SELECT * FROM tool_reconciliation_revisions'), []);
     t.assert.deepStrictEqual(await db.all('SELECT * FROM tool_company_links'), []);
