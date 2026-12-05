@@ -104,3 +104,14 @@ test('a large quoted field is read without character-by-character growth', () =>
   assert.equal(rows[0][1], 'tail');
   assert.ok(elapsedMs < 2000, `parsing took ${elapsedMs.toFixed(0)} ms`);
 });
+
+test('blank records keep the source row numbers of later rows', () => {
+  const parsed = parseFamily(csv('employee_id,given_name\nE-1,One\n\n,Missing\n'), 'employees', { format: 'csv' });
+  assert.equal(parsed.rows.length, 1);
+  assert.equal(parsed.rows[0].source_row, 2);
+  assert.equal(parsed.rejected.length, 1);
+  // The blank line is the third physical line, so the broken record is the
+  // fourth: dropping the blank row here would report row 3 instead.
+  assert.equal(parsed.rejected[0].source_row, 4);
+  assert.equal(parsed.rejected[0].rejected, 'MISSING_VALUE');
+});

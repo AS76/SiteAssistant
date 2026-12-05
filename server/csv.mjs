@@ -124,7 +124,10 @@ export function readCsv(buffer, { maxRows = 100000, maxCells = 2000000 } = {}) {
   if (!width) throw new CsvError('The header row is missing.');
   if (rawHeader.slice(0, width).includes('')) throw new CsvError('The header has an empty column name.');
   const header = rawHeader.slice(0, width);
-  const data = rows.filter(cellsRow => !(cellsRow.length === 1 && cellsRow[0].trim() === ''));
+  // Blank records stay in the output on purpose: parseFamily numbers each row
+  // from its position here, so filtering them would shift every later
+  // source_row and point a rejection at the wrong line.
+  const data = rows;
   for (const cellsRow of data) {
     if (cellsRow.length > rawHeader.length) throw new CsvError('A row has more cells than the header.');
     // Padding short rows allocates cells too, so it is charged to the same
