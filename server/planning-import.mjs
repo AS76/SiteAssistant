@@ -494,8 +494,8 @@ function alignProgressIdentities(rows, ctx) {
   }
   for (const [base, list] of incoming) {
     const entries = groups.get(base) ?? [];
-    // A single row with at most one candidate already has its answer.
-    if (list.length === 1 && entries.length <= 1) continue;
+    // Nothing to align when the key has no stored rows and only one incoming row.
+    if (list.length === 1 && entries.length === 0) continue;
     const free = [...entries];
     const leftovers = [];
     for (const row of list) {
@@ -504,7 +504,11 @@ function alignProgressIdentities(rows, ctx) {
       if (index >= 0) { row.key = free[index].key; free.splice(index, 1); }
       else leftovers.push(row);
     }
-    let next = Math.max(0, ...entries.map(entry => occurrenceOf(entry.key)), ...list.map(row => occurrenceOf(row.key)));
+    // Incremental max: spreading 65k occurrences into Math.max() exceeds the
+    // engine argument limit and aborts a large but valid import.
+    let next = 0;
+    for (const entry of entries) next = Math.max(next, occurrenceOf(entry.key));
+    for (const row of list) next = Math.max(next, occurrenceOf(row.key));
     // One remaining row and one remaining candidate is a forced pairing: there
     // is no other way to read the file.
     const forced = leftovers.length === 1 && free.length === 1;

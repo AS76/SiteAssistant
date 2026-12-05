@@ -337,6 +337,29 @@ for (const driver of ['sqlite', 'pg']) test(`planning import ${driver}: preview,
     assert.deepEqual(await pairs(), [[100, 10]]);
   });
 
+  await t.test('a singleton group adopts the persisted occurrence instead of starting at one', async () => {
+    const site = await fixture();
+    const header = ['title', 'planned_start', 'planned_finish', 'area_code', 'section', 'progress_percent', 'has_files', 'planned_hours'];
+    const start = '2026-01-15T08:30:00+01:00', finish = '2026-07-15T08:30:00+02:00';
+    const row = (progress, hours) => ['Synthetic single', start, finish, 'A', 'S', progress, 'False', hours];
+
+    assert.equal((await apply(site, 'site_progress_items', { header, rows: [row('10', '100'), row('20', '200')] })).result.counts.added, 2);
+    // Simulate the second row being deleted in the UI: one stored row survives,
+    // and its persisted key carries occurrence 2, not 1.
+    const survivor = await db.get('SELECT id FROM site_progress_items WHERE site_id = ? AND progress_pct = 20', site.id);
+    await db.run('DELETE FROM site_progress_items WHERE site_id = ? AND id != ?', site.id, survivor.id);
+
+    // The remaining row changed, so content matching cannot help: it must still
+    // update the survivor rather than insert a duplicate at occurrence 1.
+    const result = await apply(site, 'site_progress_items', { header, rows: [row('25', '200')] });
+    assert.equal(result.result.counts.updated, 1);
+    assert.equal(result.result.counts.added, 0);
+    const rows = await db.all('SELECT id, progress_pct FROM site_progress_items WHERE site_id = ?', site.id);
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].id, survivor.id);
+    assert.equal(Number(rows[0].progress_pct), 25);
+  });
+
   for (const family of Object.keys(samples)) await t.test(`${family}: add, unchanged, update, no deletion`, async () => {
     const site = await fixture();
     if (family === 'work_days') await apply(site, 'employees');
