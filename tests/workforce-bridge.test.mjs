@@ -541,6 +541,25 @@ for (const driver of ['sqlite', 'pg']) test(`Workforce person bridge (${driver})
     assert.deepEqual(await listWorkforceLedger(db, { siteId: f.site.id }, auth.users.editor), []);
   });
 
+  await t.test('The review ledger returns only the latest disappeared observation per employee', async () => {
+    const f = await fixture();
+    const row = { id: f.employeeId, employee_no: 'SYN-WF-001', first_name: 'Example', last_name: 'Operator',
+      company: 'Synthetic company', team: 'Synthetic crew', source_entity_key_id: null };
+    await recordWorkforceSourceVersions(db, { siteId: f.site.id, rows: [row], kind: 'workbook',
+      at: '2026-01-15T08:00:00.000Z' });
+    await recordWorkforceSourceVersions(db, { siteId: f.site.id, rows: [], kind: 'promotion', complete: true,
+      at: '2026-01-16T08:00:00.000Z' });
+    await recordWorkforceSourceVersions(db, { siteId: f.site.id, rows: [row], kind: 'promotion',
+      at: '2026-02-01T08:00:00.000Z' });
+    await recordWorkforceSourceVersions(db, { siteId: f.site.id, rows: [], kind: 'promotion', complete: true,
+      at: '2026-02-02T08:00:00.000Z' });
+    await db.run('DELETE FROM employees WHERE site_id = ? AND id = ?', f.site.id, f.employeeId);
+    const ledger = await listWorkforceLedger(db, { siteId: f.site.id }, auth.users.editor);
+    assert.equal(ledger.length, 1);
+    assert.equal(ledger[0].id, f.employeeId);
+    assert.equal(new Date(ledger[0].closed_at).toISOString(), '2026-02-02T08:00:00.000Z');
+  });
+
   await t.test('Verifier and viewer cannot review company or crew attribution', async () => {
     const f = await fixture();
     for (const field of ['company', 'team']) {
