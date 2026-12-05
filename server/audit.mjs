@@ -2,10 +2,14 @@ import { createHash, randomUUID } from 'node:crypto';
 import { moduleAllowed, requireModule } from './module-access.mjs';
 import { REVIEW_ROLES, RepositoryError, requireRole } from './repository.mjs';
 
-const entityTypes = ['hse_event', 'certification', 'tool', 'site', 'hse_asset', 'hse_inspection', 'hse_inspection_template', 'inspection_finding', 'purchase_order', 'purchase_order_item', 'package', 'package_item', 'shipment', 'shipment_receipt', 'deviation', 'task', 'place', 'asset', 'wbs_place_link', 'handover_dossier', 'handover_revision', 'handover_attestation', 'handover_release', 'handover_release_state', 'handover_execution_link', 'workforce_person_link', 'workforce_company_link', 'workforce_team_link', 'site_role_assignment', 'wbs', 'client_message'];
+const entityTypes = ['hse_event', 'certification', 'tool', 'site', 'hse_asset', 'hse_inspection', 'hse_inspection_template', 'inspection_finding', 'purchase_order', 'purchase_order_item', 'package', 'package_item', 'shipment', 'shipment_receipt', 'deviation', 'task', 'place', 'asset', 'wbs_place_link', 'handover_dossier', 'handover_revision', 'handover_attestation', 'handover_release', 'handover_release_state', 'handover_execution_link', 'workforce_person_link', 'workforce_company_link', 'workforce_team_link', 'site_role_assignment', 'wbs', 'client_message', 'member_workforce_link'];
 const hseEntityTypes = ['hse_inspection_template', 'inspection_finding'];
 const workforceEntityTypes = ['workforce_person_link', 'workforce_company_link', 'workforce_team_link'];
 const workforceManagers = ['owner', 'editor'];
+// The member-to-employee mapping names both a login and a workforce person, and
+// only the owner declares it. Its events are withheld from every other role,
+// in filtered and unfiltered listings alike.
+const memberWorkforceEntityType = 'member_workforce_link';
 // An execution link freezes the identifier, the label and the status of its
 // target, and those are the data of the module that owns the target: the audit
 // listing applies the same permission as the link listing itself. Keep the map
@@ -30,7 +34,9 @@ function templateAuditId(id) {
 
 // Internal append primitive: callers supply the same transaction as the domain write.
 // Snapshots contain persisted columns only, never joined personnel or derived status.
-export async function appendAuditEvent(tx, { entityType, action, before, after, actor, at = new Date().toISOString(), note }) {
+// A table keyed by more than one column has no single row id; such a caller names
+// the entity id explicitly instead of borrowing an unrelated column.
+export async function appendAuditEvent(tx, { entityType, action, before, after, actor, at = new Date().toISOString(), note, entityId: explicitEntityId }) {
   if (!entityTypes.includes(entityType) || !actions.includes(action)) invalid('Invalid audit event.');
   const snapshot = row => JSON.parse(JSON.stringify({ ...row, deleted_at: row.deleted_at ?? null }));
   const row = snapshot(action === 'delete' ? before : after);
@@ -48,7 +54,7 @@ export async function appendAuditEvent(tx, { entityType, action, before, after, 
   if (note != null) changes.note = note;
   const seededTemplate = entityType === 'hse_inspection_template' && seededTemplateId.test(row.id);
   if (seededTemplate) changes.template_id = row.id;
-  const entityId = seededTemplate ? templateAuditId(row.id) : row.id;
+  const entityId = explicitEntityId ?? (seededTemplate ? templateAuditId(row.id) : row.id);
   await tx.run(`INSERT INTO audit_events (id, site_id, entity_type, entity_id, action, at, actor, changes)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, randomUUID(), entityType === 'site' ? row.id : row.site_id, entityType, entityId, action,
   at, actor, JSON.stringify(changes));
@@ -87,11 +93,15 @@ async function filters(db, { siteId, entityType, entityId }, user) {
       await requireModule(db, site, user, 'workforce_names');
       await requireModule(db, site, user, 'registry');
     }
+    if (entityType === memberWorkforceEntityType) await requireRole(db, site, user, ['owner']);
     clauses.push('entity_type = ?'); values.push(entityType);
   } else {
     if (!await moduleAllowed(db, site, user, 'wbs')) clauses.push("entity_type NOT IN ('wbs_place_link', 'wbs')");
     if (!await moduleAllowed(db, site, user, 'hse')) {
       clauses.push('entity_type NOT IN (?, ?)'); values.push(...hseEntityTypes);
+    }
+    if (role !== 'owner') {
+      clauses.push('entity_type <> ?'); values.push(memberWorkforceEntityType);
     }
     if (!workforceManagers.includes(role) ||
         !await moduleAllowed(db, site, user, 'workforce_names') ||

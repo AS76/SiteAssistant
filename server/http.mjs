@@ -29,6 +29,7 @@ import {
   transitionClientMessage, listClientMessageStateEvents, listClientMessageTemplates, upsertClientMessageTemplate,
 } from './client-messages.mjs';
 import { sendClientMessage, listClientMessageDeliveries } from './client-message-delivery.mjs';
+import { createMemberWorkforceLink, listMemberWorkforceLinks, removeMemberWorkforceLink } from './member-workforce-links.mjs';
 import { scheduleOverview, listBaselines, getBaseline, createBaseline, listFreezes, getFreeze, createFreeze,
   exportBaseline, exportFreeze } from './schedule-baselines.mjs';
 import { listSiteProgress, countSiteProgress, getSiteProgressItem, importSiteProgress, updateSiteProgressItem } from './site-progress.mjs';
@@ -1153,6 +1154,25 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
         return json(response, 200, await upsertClientMessageTemplate(db, {
           ...input, site_id: clientMessageTemplates[1],
         }, user));
+      }
+      const memberWorkforceLinks = /^\/api\/sites\/([^/]+)\/member-workforce-links(?:\/([^/]+))?$/.exec(path);
+      if (memberWorkforceLinks) {
+        // The path owns the site. Only the payload of a write can disagree with
+        // it, and that disagreement is a broken request, never a move.
+        const [, siteId, memberId] = memberWorkforceLinks;
+        if (!memberId && method === 'GET') {
+          return json(response, 200, await listMemberWorkforceLinks(db, siteId, user));
+        }
+        if (memberId && method === 'PUT') {
+          const input = await readJson(request);
+          assertBodySite(input, siteId);
+          return json(response, 201, await createMemberWorkforceLink(db, siteId, {
+            memberId, employeeId: input?.employee_id,
+          }, user));
+        }
+        if (memberId && method === 'DELETE') {
+          return json(response, 200, await removeMemberWorkforceLink(db, siteId, memberId, user));
+        }
       }
       const scheduleBaselines = /^\/api\/sites\/([^/]+)\/schedule\/baselines(?:\/([^/]+)(?:\/(export))?)?$/.exec(path);
       if (scheduleBaselines && !scheduleBaselines[2] && method === 'GET') {

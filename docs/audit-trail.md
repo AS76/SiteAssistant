@@ -50,7 +50,7 @@ unfiltered listings alike.
 `handover_dossier`, `handover_revision`, `handover_attestation`,
 `handover_release`, `handover_release_state`, `handover_execution_link`,
 `workforce_person_link`, `workforce_company_link`, `workforce_team_link`,
-`site_role_assignment`, `wbs`.
+`site_role_assignment`, `wbs`, `member_workforce_link`.
 
 ## Deliberately not duplicated
 

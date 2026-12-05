@@ -556,5 +556,11 @@
     "file": "100_client_message_delivery.sql",
     "sqlite": "8a72a0aaf35f0a426c601268f407290f08273a494b37d2120cde3012e749b377",
     "pg": "ed59837e136b4d368ffed47348ca33907c0149d9c7f39b3552230f1f5fdab52d"
+  },
+  {
+    "version": "101",
+    "file": "101_site_member_workforce_links.sql",
+    "sqlite": "cbe27173f6add976d5eaf6a4d84bcc1a462ad3971acfd3b4bf55cd6d4b7d8d95",
+    "pg": "816578a00753049e92c8e36169dc39ae33631f4b47db1c196a444f358f23ef43"
   }
 ]
