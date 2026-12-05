@@ -3,10 +3,17 @@
 // Templates are per site and per locale, with in-code defaults so a site that
 // has never written one still lists something usable.
 //
-// Nothing is sent in this slice. Draft/review/approval and delivery belong to
-// later cards: there is no state machine, no SMTP and no HTTP route here.
+// A message also has a review lifecycle: draft, in_review, approved, rejected
+// and cancelled. It cannot be sent from the state it was written in, and an
+// approved message is frozen, so the review gate is the whole point of the
+// state machine. Every transition is appended to the message's own history and
+// to the audit trail from the same transaction.
+//
+// Nothing is sent in this slice and there is no HTTP route: delivery reads this
+// state and belongs to the next card.
 
 import { randomUUID } from 'node:crypto';
+import { appendAuditEvent } from './audit.mjs';
 import { RepositoryError, ROLES, requireRole } from './repository.mjs';
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -20,6 +27,27 @@ const MAX_ACTIVITY_REF = 120;
 const MAX_CODE = 60;
 const MAX_SUBJECT = 200;
 const MAX_BODY = 20000;
+const MAX_NOTE = 2000;
+const NOTE_MIN = 3;
+
+// The message state machine, keyed by target state. `from` lists the states a
+// message may be moved from and `roles` the site roles allowed to do it.
+// Approval is missing from every `from` list on purpose: an approved message is
+// final, and a change means a new message. An editor may send for review but
+// not approve, because the reviewer cannot be the author's proxy.
+const TRANSITIONS = new Map([
+  ['in_review', { from: ['draft'], roles: ['owner', 'editor'] }],
+  ['approved', { from: ['in_review'], roles: ['owner'] }],
+  ['rejected', { from: ['in_review'], roles: ['owner'], requiresNote: true }],
+  ['draft', { from: ['rejected'], roles: ['owner', 'editor'] }],
+  ['cancelled', { from: ['draft', 'in_review', 'rejected'], roles: ['owner', 'editor'] }],
+]);
+// What may still be edited: the states in which the message is still its
+// author's draft. In review it is the reviewer's copy, and cancelled is closed.
+const EDITABLE = ['draft', 'rejected'];
+// What may still be deleted. An approved message is evidence and an in-review
+// one is being read by someone who must not find it gone.
+const DELETABLE = ['draft', 'rejected', 'cancelled'];
 
 // Client-facing communication has no module key of its own in the permission
 // matrix yet. Inventing one here would change the matrix, so this slice uses
@@ -28,6 +56,16 @@ const WRITE_ROLES = ['owner', 'editor'];
 
 const invalid = (message, code = 'VALIDATION_ERROR') => new RepositoryError(400, message, code);
 const missing = () => new RepositoryError(404, 'Unknown client message.', 'MESSAGE_NOT_FOUND');
+// The message is in a state that does not accept the write. It is a conflict,
+// not a permission problem: the caller may be allowed to edit messages, just
+// not this one while it is where it is.
+const locked = state => new RepositoryError(409,
+  `The message cannot be changed while it is ${state}.`, 'CLIENT_MESSAGE_LOCKED');
+const transitionError = (from, to) => new RepositoryError(409,
+  `Transition from ${from} to ${to} is not allowed.`, 'CLIENT_MESSAGE_TRANSITION');
+// The audit snapshot is the persisted message, without its recipients: the
+// transition moved the state, and listing every address again would bury that.
+const auditSnapshot = ({ recipients, ...row }) => row;
 
 function validId(value, field) {
   if (typeof value !== 'string' || !uuid.test(value)) throw invalid(`Invalid ${field}.`);
@@ -172,6 +210,10 @@ export async function updateClientMessage(db, messageId, input = {}, user) {
     const existing = await findMessage(tx, messageId, user);
     if (!existing) throw missing();
     await requireRole(tx, existing.site_id, user, WRITE_ROLES);
+    // The reviewer must see what was sent for review, approval is final and a
+    // cancelled message is closed. The recipient set follows the body, because
+    // changing who receives a message changes the message.
+    if (!EDITABLE.includes(existing.state)) throw locked(existing.state);
     // A site id in the payload can never move a message to another site: it is
     // a 404, not a permission error, so the other site is not even confirmed.
     if (input.site_id !== undefined && validId(input.site_id, 'site_id') !== existing.site_id) throw missing();
@@ -214,10 +256,73 @@ export async function deleteClientMessage(db, messageId, user) {
   return db.transaction(async tx => {
     const existing = await findMessage(tx, messageId, user);
     if (!existing) throw missing();
-    await requireRole(tx, existing.site_id, user, WRITE_ROLES);
+    // A cancelled message is already closed, and withdrawing it is a decision
+    // of the site owner, not of the editor who wrote it.
+    await requireRole(tx, existing.site_id, user, existing.state === 'cancelled' ? ['owner'] : WRITE_ROLES);
+    if (!DELETABLE.includes(existing.state)) throw locked(existing.state);
     await tx.run('DELETE FROM client_messages WHERE id = ? AND site_id = ?', existing.id, existing.site_id);
     return { id: existing.id, site_id: existing.site_id };
   });
+}
+
+// Move a message through the review lifecycle. The state, the message's own
+// history row and the cross-entity audit event are one act: they are written in
+// one transaction, so a failed audit insert leaves the state where it was.
+export async function transitionClientMessage(db, messageId, input = {}, user) {
+  if (!user?.id) throw new RepositoryError(401, 'Authentication required.', 'UNAUTHENTICATED');
+  const to = typeof input.to === 'string' ? input.to.trim() : '';
+  const rule = TRANSITIONS.get(to);
+  // An unknown target is a broken request, not a fact about a message, so it is
+  // rejected before the message is looked up.
+  if (!rule) throw invalid('to must be in_review, approved, rejected, draft or cancelled.');
+  if (input.note !== undefined && input.note !== null && typeof input.note !== 'string') {
+    throw invalid('Invalid note.');
+  }
+  const note = optionalText(input.note, 'note', MAX_NOTE);
+  return db.transaction(async tx => {
+    // The lookup is the site gate: a message of another site is 404 here, for
+    // every transition, before the role or the note is judged.
+    const existing = await findMessage(tx, messageId, user);
+    if (!existing) throw missing();
+    if (!rule.from.includes(existing.state)) throw transitionError(existing.state, to);
+    await requireRole(tx, existing.site_id, user, rule.roles);
+    if (rule.requiresNote && (!note || note.length < NOTE_MIN)) {
+      throw invalid(`A rejection note of at least ${NOTE_MIN} characters is required.`);
+    }
+
+    const at = new Date().toISOString();
+    const approving = to === 'approved';
+    // The update names the state it read: if another transition got there first
+    // the count is zero and this is a conflict, not a second move from a state
+    // the caller no longer holds.
+    const result = await tx.run(`UPDATE client_messages
+      SET state = ?, approved_at = ?, approved_by = ?, updated_at = ?, version = version + 1
+      WHERE id = ? AND site_id = ? AND state = ?`,
+    to, approving ? at : existing.approved_at, approving ? user.id : existing.approved_by,
+    at, existing.id, existing.site_id, existing.state);
+    if (Number(result?.rowCount ?? 1) === 0) throw transitionError(existing.state, to);
+    await tx.run(`INSERT INTO client_message_state_events
+      (id, message_id, from_state, to_state, actor, at, note) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    randomUUID(), existing.id, existing.state, to, user.id, at, note);
+    const after = await readMessage(tx, existing.id);
+    // The id is the message's own history; this is the trail across entities.
+    await appendAuditEvent(tx, {
+      entityType: 'client_message', action: 'update',
+      before: auditSnapshot(existing), after: auditSnapshot(after), actor: user.id, at, note,
+    });
+    return after;
+  });
+}
+
+// The message's own history, oldest first. Whoever may read the message may read
+// how it got where it is.
+export async function listClientMessageStateEvents(db, messageId, user) {
+  const existing = await findMessage(db, messageId, user);
+  if (!existing) throw missing();
+  await requireRole(db, existing.site_id, user, ROLES);
+  return await db.all(`SELECT e.id, e.message_id, e.from_state, e.to_state, e.actor, u.name AS actor_name, e.at, e.note
+    FROM client_message_state_events e LEFT JOIN users u ON u.id = e.actor
+    WHERE e.message_id = ? ORDER BY e.at, e.id`, existing.id);
 }
 
 // Built-in templates exist so a site with no overrides still has something to

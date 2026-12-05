@@ -60,6 +60,7 @@ import './increment-17-progress-types.test.mjs';
 import './progress-verification-conflict.test.mjs';
 import './kpi-catalogue.test.mjs';
 import './client-messages.test.mjs';
+import './client-message-review.test.mjs';
 import './progress-curve.test.mjs';
 import './xlsx.test.mjs';
 import './xlsx-write.test.mjs';
