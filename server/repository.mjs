@@ -1282,8 +1282,11 @@ export async function createAttachment(db, input, user, storage = new S3Storage(
       fail(502, 'Attachment readback checksum mismatch.', 'ATTACHMENT_CHECKSUM_MISMATCH');
     }
     const save = async tx => {
-      // Recheck scope and membership after the storage round trip.
-      if (evidence) await tx.run('UPDATE sites SET id = id WHERE id = ?', siteId);
+      // Recheck scope and membership after the storage round trip. The site lock
+      // comes first and in every path: deleteAttachment() takes the site and
+      // then the message, so a message-then-site order here would deadlock two
+      // concurrent replacements on PostgreSQL.
+      if (evidence || clientMessage) await tx.run('UPDATE sites SET id = id WHERE id = ?', siteId);
       // Lock the message itself: a concurrent transition must not move it while
       // the replacement below is choosing between draft and frozen.
       if (clientMessage) await tx.run('UPDATE client_messages SET id = id WHERE id = ?', entityId);
@@ -1294,7 +1297,6 @@ export async function createAttachment(db, input, user, storage = new S3Storage(
       // handover revision froze it.
       let replaced = [];
       if (clientMessage) {
-        await tx.run('UPDATE sites SET id = id WHERE id = ?', siteId);
         const rows = await tx.all(`SELECT id, storage_locator FROM attachments
           WHERE site_id = ? AND entity_type = 'client_message' AND entity_id = ?`, siteId, entityId);
         replaced = rows.map(row => row.storage_locator);

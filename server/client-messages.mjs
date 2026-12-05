@@ -260,6 +260,10 @@ export async function deleteClientMessage(db, messageId, user, storage = null) {
     // of the site owner, not of the editor who wrote it.
     await requireRole(tx, existing.site_id, user, existing.state === 'cancelled' ? ['owner'] : WRITE_ROLES);
     if (!DELETABLE.includes(existing.state)) throw locked(existing.state);
+    // The site lock comes before the message write, matching deleteAttachment()
+    // and the attachment upload: a message-then-site order deadlocks two
+    // concurrent deletes on PostgreSQL, which aborts one with a 500.
+    await tx.run('UPDATE sites SET id = id WHERE id = ?', existing.site_id);
     // The delete names the state and version it read. Without that, a draft read
     // here could be approved by another transaction before this statement runs,
     // and the frozen approval would be deleted by a write that never saw it.
