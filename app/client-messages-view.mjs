@@ -53,7 +53,7 @@ function dateText(value, language) {
 }
 
 export function mountClientMessages(root, {
-  api, siteId, siteCode = '', siteName = '', role, language = 'it', offline = false,
+  api, siteId, userId = '', siteCode = '', siteName = '', role, language = 'it', offline = false,
   t, errorMessage = error => error?.message || 'error', toast = () => {},
   showModal = null, closeModal = null,
 }) {
@@ -61,7 +61,7 @@ export function mountClientMessages(root, {
   previous?.abort?.();
   const controller = new AbortController();
   const signal = controller.signal;
-  mounted.set(root, { abort: () => { controller.abort(); root.clientMessagesDirty = false; } });
+  mounted.set(root, { abort: () => { controller.abort(); root.clientMessagesDirty = false; root.clientMessagesScope = ''; } });
   root.innerHTML = '<div data-client-messages></div>';
   const container = root.firstElementChild;
   const alive = () => !signal.aborted && root.isConnected && container.isConnected;
@@ -86,7 +86,12 @@ export function mountClientMessages(root, {
   // asks before replacing the screen, so a background refresh does not throw the
   // text away. Keeping the mount alive is simpler and safer than persisting a
   // draft and reconciling it afterwards: no storage, no restore, no second save.
-  const setDirty = value => { root.clientMessagesDirty = Boolean(value); };
+  // The marker names whose composer it is. A different user, or the same user on a
+  // different site, is a different screen even when the view name has not changed.
+  const setDirty = value => {
+    root.clientMessagesDirty = Boolean(value);
+    root.clientMessagesScope = value ? `${userId || 'anonymous'}:${siteId}` : '';
+  };
   const isDirty = () => Boolean(root.clientMessagesDirty);
   const composerDirty = () => Boolean(editing) && isDirty();
 

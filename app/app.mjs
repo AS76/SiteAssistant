@@ -5006,8 +5006,13 @@ function render() {
   // it belongs to. Navigating elsewhere also drops the marker, so the screen it
   // described is gone.
   const main = $('#main');
-  if (view !== 'client_messages' && main) main.clientMessagesDirty = false;
-  if (!session && main) main.clientMessagesDirty = false;
+  // The marker survives only for the same view, session, user and site: anything
+  // else means the screen it described is gone.
+  const scope = session ? `${session.user.id}:${siteId}` : '';
+  if (main && (view !== 'client_messages' || !session || main.clientMessagesScope !== scope)) {
+    main.clientMessagesDirty = false;
+    main.clientMessagesScope = '';
+  }
   if (view === 'client_messages' && session && main?.clientMessagesDirty) return;
   $('#main').setAttribute('aria-busy', String(loading));
   if (loading) {
@@ -5110,7 +5115,7 @@ function render() {
     const canMount = () => view === 'client_messages' && root.clientMessagesMount === mount && session?.user.id === userId;
     root.innerHTML = `<p role="status">${esc(t('loading'))}</p>`;
     import('./client-messages-view.mjs').then(({ mountClientMessages }) => {
-      if (canMount()) mountClientMessages(root, { api: freshApi, siteId, siteCode: currentSite()?.code ?? '', siteName: currentSite()?.name ?? '',
+      if (canMount()) mountClientMessages(root, { api: freshApi, siteId, userId, siteCode: currentSite()?.code ?? '', siteName: currentSite()?.name ?? '',
         role: role(), language, offline, t, errorMessage, toast, showModal, closeModal });
     }).catch(error => {
       if (canMount()) root.innerHTML = `<p role="alert">${esc(errorMessage(error))}</p>`;
