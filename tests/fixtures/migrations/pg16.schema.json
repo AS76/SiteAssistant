@@ -971,6 +971,34 @@
     "definition": "PRIMARY KEY (code)",
     "validated": true
   },
+  "constraint kpi_definitions.kpi_definitions_created_by_fkey": {
+    "definition": "FOREIGN KEY (created_by) REFERENCES users(id)",
+    "validated": true
+  },
+  "constraint kpi_definitions.kpi_definitions_denominator_check": {
+    "definition": "CHECK ((denominator = ANY (ARRAY['bac_hours'::text, 'pv_hours'::text, 'ac_hours'::text, 'none'::text])))",
+    "validated": true
+  },
+  "constraint kpi_definitions.kpi_definitions_grain_check": {
+    "definition": "CHECK ((grain = ANY (ARRAY['site'::text, 'section'::text, 'wbs'::text])))",
+    "validated": true
+  },
+  "constraint kpi_definitions.kpi_definitions_numerator_check": {
+    "definition": "CHECK ((numerator = ANY (ARRAY['ev_hours'::text, 'pv_hours'::text, 'bac_hours'::text, 'ac_hours'::text, 'progress_weighted'::text, 'items_without_hours'::text])))",
+    "validated": true
+  },
+  "constraint kpi_definitions.kpi_definitions_pkey": {
+    "definition": "PRIMARY KEY (id)",
+    "validated": true
+  },
+  "constraint kpi_definitions.kpi_definitions_site_id_code_key": {
+    "definition": "UNIQUE (site_id, code)",
+    "validated": true
+  },
+  "constraint kpi_definitions.kpi_definitions_site_id_fkey": {
+    "definition": "FOREIGN KEY (site_id) REFERENCES sites(id)",
+    "validated": true
+  },
   "constraint member_module_access.member_module_access_pkey": {
     "definition": "PRIMARY KEY (id)",
     "validated": true
@@ -2913,6 +2941,18 @@
   },
   "index jurisdictions_pkey": {
     "definition": "CREATE UNIQUE INDEX jurisdictions_pkey ON jurisdictions USING btree (code)",
+    "valid": true
+  },
+  "index kpi_definitions_pkey": {
+    "definition": "CREATE UNIQUE INDEX kpi_definitions_pkey ON kpi_definitions USING btree (id)",
+    "valid": true
+  },
+  "index kpi_definitions_site": {
+    "definition": "CREATE INDEX kpi_definitions_site ON kpi_definitions USING btree (site_id, active)",
+    "valid": true
+  },
+  "index kpi_definitions_site_id_code_key": {
+    "definition": "CREATE UNIQUE INDEX kpi_definitions_site_id_code_key ON kpi_definitions USING btree (site_id, code)",
     "valid": true
   },
   "index member_module_access_pkey": {
@@ -8031,6 +8071,99 @@
       {
         "name": "label_en",
         "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      }
+    ]
+  },
+  "table kpi_definitions": {
+    "definition": null,
+    "columns": [
+      {
+        "name": "id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "site_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "code",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "name",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "grain",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "numerator",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "denominator",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "description",
+        "type": "text",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "active",
+        "type": "boolean",
+        "required": true,
+        "default_value": "true",
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "created_by",
+        "type": "uuid",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "created_at",
+        "type": "timestamp with time zone",
         "required": true,
         "default_value": null,
         "identity": "",
