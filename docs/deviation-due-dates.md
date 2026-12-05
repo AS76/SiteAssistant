@@ -113,7 +113,8 @@ The response contains:
 
 - `site_id`, `deviation_id`;
 - `original_due_date` and `current_due_date`;
-- `declared_completed_date` and `closed_date`;
+- `declared_completed_date`, `closed_date` (internal closure) and
+  `source_closed_date` (imported projection);
 - `history`, ordered by `at` and then `id`, with the author name resolved from
   the immutable `author_id`.
 
@@ -122,10 +123,15 @@ Any site member who can read the `deviations` module can read the history.
 ## Declared done versus formal closure
 
 `deviations.declared_completed_date` records the day the internal workflow
-declared the work complete (`declare` transition). `deviations.closed_date`
-records the formal closure after independent verification (`verify` transition).
+declared the work complete (`declare` transition). `deviations.internal_closed_date`
+records the formal closure after independent verification (`verify` transition);
+`deviations.closed_date` remains the imported source value and is never
+overwritten by the internal workflow.
 Declaring completion never sets the closure date, and closing never rewrites the
 declaration. The values come from the workflow events, not from free-text notes.
+
+The explicit calendar day is also stored in `deviations.due_date_day`, so a
+later site time-zone change cannot silently move the deadline or its aging.
 
 ## Aging
 
