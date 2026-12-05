@@ -7,6 +7,8 @@ This page collects the changes visible to those who use the application. It is n
 
 ## 5 December 2026
 
+- **Planning baselines: a picture that does not move.** The original baseline records the schedule nodes and their values at a declared instant and never changes afterwards: editing the WBS later does not touch it. Formal corrections go through a revised baseline, numbered and justified, which must supersede the latest one. A *freeze* adds a cutoff, a time zone and KPI rules and stays distinct from the current schedule, which keeps living. A normal reimport never creates a baseline. Today the feature is reachable through the API; the dedicated panel is still missing.
+
 - **Time Schedule: changes are traceable.** Creating, editing and archiving WBS nodes now records an event with author, instant and before/after values, and so do changes coming from imports. An import that re-reads identical values produces no events. Events are readable through the audit API; the dedicated node panel comes next.
 
 - **Site progress: duplicate rows no longer trade places.** When two rows share the same key, a reimport matches them by content, so reordering the file does not move values from one activity to another. If both change in the same file, the import reports them as ambiguous instead of guessing. See [Import a planning export](../../amministrazione/import-pianificazione/).
