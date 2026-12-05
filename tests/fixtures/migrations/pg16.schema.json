@@ -191,6 +191,50 @@
     "definition": "FOREIGN KEY (site_id) REFERENCES sites(id)",
     "validated": true
   },
+  "constraint client_message_recipients.client_message_recipients_kind_check": {
+    "definition": "CHECK ((kind = ANY (ARRAY['to'::text, 'cc'::text, 'bcc'::text])))",
+    "validated": true
+  },
+  "constraint client_message_recipients.client_message_recipients_message_id_fkey": {
+    "definition": "FOREIGN KEY (message_id) REFERENCES client_messages(id) ON DELETE CASCADE",
+    "validated": true
+  },
+  "constraint client_message_recipients.client_message_recipients_pkey": {
+    "definition": "PRIMARY KEY (id)",
+    "validated": true
+  },
+  "constraint client_message_templates.client_message_templates_locale_check": {
+    "definition": "CHECK ((locale = ANY (ARRAY['it'::text, 'en'::text])))",
+    "validated": true
+  },
+  "constraint client_message_templates.client_message_templates_pkey": {
+    "definition": "PRIMARY KEY (id)",
+    "validated": true
+  },
+  "constraint client_message_templates.client_message_templates_site_id_code_locale_key": {
+    "definition": "UNIQUE (site_id, code, locale)",
+    "validated": true
+  },
+  "constraint client_message_templates.client_message_templates_site_id_fkey": {
+    "definition": "FOREIGN KEY (site_id) REFERENCES sites(id)",
+    "validated": true
+  },
+  "constraint client_messages.client_messages_created_by_fkey": {
+    "definition": "FOREIGN KEY (created_by) REFERENCES users(id)",
+    "validated": true
+  },
+  "constraint client_messages.client_messages_locale_check": {
+    "definition": "CHECK ((locale = ANY (ARRAY['it'::text, 'en'::text])))",
+    "validated": true
+  },
+  "constraint client_messages.client_messages_pkey": {
+    "definition": "PRIMARY KEY (id)",
+    "validated": true
+  },
+  "constraint client_messages.client_messages_site_id_fkey": {
+    "definition": "FOREIGN KEY (site_id) REFERENCES sites(id)",
+    "validated": true
+  },
   "constraint cost_impact_deviations.cost_impact_deviations_cost_impact_id_fkey": {
     "definition": "FOREIGN KEY (cost_impact_id) REFERENCES cost_impacts(id)",
     "validated": true
@@ -2583,6 +2627,30 @@
     "definition": "CREATE INDEX authorization_shadow_events_site_observed ON authorization_shadow_events USING btree (site_id, module, observed_at)",
     "valid": true
   },
+  "index client_message_recipients_message": {
+    "definition": "CREATE INDEX client_message_recipients_message ON client_message_recipients USING btree (message_id, ordinal)",
+    "valid": true
+  },
+  "index client_message_recipients_pkey": {
+    "definition": "CREATE UNIQUE INDEX client_message_recipients_pkey ON client_message_recipients USING btree (id)",
+    "valid": true
+  },
+  "index client_message_templates_pkey": {
+    "definition": "CREATE UNIQUE INDEX client_message_templates_pkey ON client_message_templates USING btree (id)",
+    "valid": true
+  },
+  "index client_message_templates_site_id_code_locale_key": {
+    "definition": "CREATE UNIQUE INDEX client_message_templates_site_id_code_locale_key ON client_message_templates USING btree (site_id, code, locale)",
+    "valid": true
+  },
+  "index client_messages_pkey": {
+    "definition": "CREATE UNIQUE INDEX client_messages_pkey ON client_messages USING btree (id)",
+    "valid": true
+  },
+  "index client_messages_site": {
+    "definition": "CREATE INDEX client_messages_site ON client_messages USING btree (site_id, created_at)",
+    "valid": true
+  },
   "index cost_impact_deviations_pkey": {
     "definition": "CREATE UNIQUE INDEX cost_impact_deviations_pkey ON cost_impact_deviations USING btree (cost_impact_id, deviation_id)",
     "valid": true
@@ -4499,6 +4567,205 @@
         "type": "timestamp with time zone",
         "required": true,
         "default_value": null,
+        "identity": "",
+        "generated": ""
+      }
+    ]
+  },
+  "table client_message_recipients": {
+    "definition": null,
+    "columns": [
+      {
+        "name": "id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "message_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "email",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "name",
+        "type": "text",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "kind",
+        "type": "text",
+        "required": true,
+        "default_value": "'to'::text",
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "ordinal",
+        "type": "integer",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      }
+    ]
+  },
+  "table client_message_templates": {
+    "definition": null,
+    "columns": [
+      {
+        "name": "id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "site_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "code",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "locale",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "subject",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "body",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "updated_at",
+        "type": "timestamp with time zone",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      }
+    ]
+  },
+  "table client_messages": {
+    "definition": null,
+    "columns": [
+      {
+        "name": "id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "site_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "subject",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "body",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "locale",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "activity_ref",
+        "type": "text",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "created_by",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "created_at",
+        "type": "timestamp with time zone",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "updated_at",
+        "type": "timestamp with time zone",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "version",
+        "type": "integer",
+        "required": true,
+        "default_value": "0",
         "identity": "",
         "generated": ""
       }

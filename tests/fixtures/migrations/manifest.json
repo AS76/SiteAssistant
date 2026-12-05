@@ -538,5 +538,11 @@
     "file": "097_kpi_definitions.sql",
     "sqlite": "de35338f60d56af8dd946814240e4fbf6790c624e6420cd0b83d35c1ca9b0020",
     "pg": "e6e4ed2927e0558ff1965bc46c945b90f687ea07264b85d3ef5dc90b0f4b4b92"
+  },
+  {
+    "version": "098",
+    "file": "098_client_messages.sql",
+    "sqlite": "369991fce3e8f7c2bb253b336786b438258920b351e4bb629e092cfa001b6dc1",
+    "pg": "3559d3bf9f16ea9a8d76cbf0f343fd9dd9096594124affb18986de4838c1511b"
   }
 ]
