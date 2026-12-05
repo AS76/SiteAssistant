@@ -118,6 +118,7 @@ export default defineConfig({
             { label: 'Regno Unito', translations: { en: 'United Kingdom' }, slug: 'amministrazione/privacy-uk' },
             { label: 'Informativa demo (artt. 13-14)', translations: { en: 'Demo notice (Arts. 13-14)' }, slug: 'amministrazione/privacy-demo-informativa' },
             { label: 'Diritti nella demo', translations: { en: 'Demo rights' }, slug: 'amministrazione/privacy-demo-diritti' },
+            { label: "Condizioni d'uso della demo", translations: { en: 'Demo terms of use' }, slug: 'amministrazione/condizioni-demo' },
           ],
         },
         {
