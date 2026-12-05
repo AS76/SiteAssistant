@@ -7,7 +7,7 @@ Questa pagina raccoglie le modifiche visibili a chi usa l'applicazione. Non è u
 
 ## 5 dicembre 2026
 
-- **L'invito rimanda all'informativa prima di chiedere la password.** L'email di invito e la pagina di attivazione mostrano un collegamento a una pagina pubblica di informativa, così la persona sa dove vanno i dati prima di scegliere la password. Il collegamento punta alla pagina pubblica della documentazione finché l'informativa dentro l'applicazione non è pubblicabile; un'installazione con una propria informativa imposta `PRIVACY_NOTICE_URL`. Se l'indirizzo manca o non è valido il collegamento è omesso e l'email chiede di rivolgersi all'amministratore. Vedi [Privacy e responsabilità](../../amministrazione/privacy-responsabilita/).
+- **L'invito collega l'informativa solo se è pubblicata.** L'email di invito e la pagina di attivazione mostrano un collegamento a un'informativa pubblicata, prima che la persona scelga la password. Non c'è un indirizzo predefinito: finché `PRIVACY_NOTICE_URL` non punta a un testo reale, il collegamento non compare e l'email invita a chiedere l'informativa all'amministratore. Meglio nessun link che un link a una pagina che non è l'informativa. Vedi [Privacy e responsabilità](../../amministrazione/privacy-responsabilita/).
 
 ## 4 dicembre 2026
 
