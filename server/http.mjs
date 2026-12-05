@@ -524,7 +524,10 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
           const invitation = await readInvitation(db, input?.token);
           locale = invitation.locale;
           activateLimiter.attemptAccount(invitation.email);
-          const result = await activateInvitation(db, invitation, input.password, isForm ? input.confirmation : input.password, authContext);
+          const result = await activateInvitation(db, invitation, input.password, isForm ? input.confirmation : input.password, {
+            ...authContext,
+            noticeAcknowledged: isForm ? input.notice_acknowledged === '1' : input.noticeAcknowledged === true,
+          });
           response.setHeader('Set-Cookie', sessionCookie(result.token, { production, secure: isSecureRequest(request, { production }) }));
           if (!isForm) return json(response, 200, { user: result.user });
           response.writeHead(303, { Location: '/', 'Referrer-Policy': 'no-referrer' });

@@ -69,6 +69,8 @@ When the privacy notice is not publishable, self-service access requests are sus
 
 The invitation email and the activation page can show a link to a published notice, before the person chooses a password and therefore before the first data is entered. **The link appears only when `PRIVACY_NOTICE_URL` points to text that is actually published**: there is no default address, because the in-app notice answers `503` until it is publishable and no other page of this installation is a notice. While the variable is unset, or is not a valid `http`/`https` address, the email asks the recipient to request the notice from the administrator and the page shows no link: no link is better than a link to a page that is not the notice.
 
+When the notice is published, the activation page also shows an **optional** checkbox by which the person states they have read it. That acknowledgement **is not consent and is not acceptance of the terms of use**: activation succeeds without ticking it, and nothing is recorded when no notice is published. When it is ticked, the installation writes a `privacy_notice_acknowledged` event in the authentication event log, with the notice address and the context (`activation`), without copying the notice text or adding personal data.
+
 ## Product capabilities are not legal compliance
 
 Per-site roles and per-module access are useful technical controls. They do **not** replace the organisation's determination of who may lawfully view each category of information. An `owner` can access **every module on their site** regardless of module-access switches; those switches do not restrict an owner. The reviewed version has no field-level permissions and no complete workflow for handling individuals' data protection requests.

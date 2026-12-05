@@ -24,6 +24,7 @@ const copy = {
     title: 'Activate account', heading: 'Choose your password', hint: 'Use 12 to 1024 characters.',
     password: 'Password', confirmation: 'Confirm password',
     privacy: 'Privacy notice: how we handle your data',
+    acknowledge: 'I confirm I have read the privacy notice.',
     javascript: 'Enable JavaScript to activate your account.',
     INVITATION_UNAVAILABLE: 'Ask your administrator for a new invitation.',
     PUBLIC_URL_MISMATCH: 'This link was built on a different address than the one configured for this installation. Ask for a new invitation.',
@@ -37,6 +38,7 @@ const copy = {
     title: 'Attiva account', heading: 'Scegli la password', hint: 'Usa da 12 a 1024 caratteri.',
     password: 'Password', confirmation: 'Conferma password',
     privacy: 'Informativa privacy: come trattiamo i dati',
+    acknowledge: 'Dichiaro di aver preso visione dell’informativa privacy.',
     javascript: 'Attiva JavaScript per attivare il tuo account.',
     INVITATION_UNAVAILABLE: 'Chiedi un nuovo invito all’amministratore.',
     PUBLIC_URL_MISMATCH: 'Questo link è stato creato su un indirizzo diverso da quello configurato per questa installazione. Chiedi un nuovo invito.',
@@ -197,7 +199,7 @@ export async function readInvitation(db, token) {
   return row;
 }
 
-export async function activateInvitation(db, invitation, password, confirmation, { ip, userAgent }) {
+export async function activateInvitation(db, invitation, password, confirmation, { ip, userAgent, noticeAcknowledged = false }) {
   if (typeof password !== 'string' || [...password].length < 12 || password.length > 1024 || password !== confirmation) {
     const code = 'INVITATION_PASSWORD_INVALID';
     throw new RepositoryError(400, invitationMessage(invitation.locale, code), code);
@@ -228,6 +230,17 @@ export async function activateInvitation(db, invitation, password, confirmation,
     const activity = { userId: user.id, at: timestamp, ip, userAgent, detail: { invitation_id: row.id } };
     await recordAuthEvent(tx, 'invitation.used', activity);
     await recordAuthEvent(tx, 'activation.used', activity);
+    // Acknowledgement of the notice is not consent and not acceptance of terms:
+    // it records that the text was presented and the person confirmed reading
+    // it. Nothing is recorded when no published notice exists, because there
+    // would be nothing to have read.
+    const noticeUrl = privacyNoticeUrl();
+    if (noticeAcknowledged && noticeUrl) {
+      await recordAuthEvent(tx, 'privacy_notice_acknowledged', {
+        userId: user.id, at: timestamp, ip, userAgent,
+        detail: { notice_url: noticeUrl, source: 'activation' },
+      });
+    }
     return createSession(tx, user, { ip, userAgent, at, method: 'activation' });
   });
 }
@@ -332,6 +345,7 @@ export function activationPage({ locale = 'en', code, showForm = false } = {}) {
     <form method="post" action="/api/auth/activate" novalidate>
       <label>${strings.password}<input type="password" name="password" autocomplete="new-password" required minlength="12" maxlength="1024"></label>
       <label>${strings.confirmation}<input type="password" name="confirmation" autocomplete="new-password" required minlength="12" maxlength="1024"></label>
+      ${noticeUrl ? `<label class="ack"><input type="checkbox" name="notice_acknowledged" value="1"> ${strings.acknowledge}</label>` : ''}
       <button type="submit">${strings.title}</button>
     </form><script>${activationScript}</script>` : '';
   return `<!doctype html>
