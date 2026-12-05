@@ -506,16 +506,22 @@ function alignProgressIdentities(rows, ctx) {
     }
     let next = Math.max(0, ...entries.map(entry => occurrenceOf(entry.key)), ...list.map(row => occurrenceOf(row.key)));
     // One remaining row and one remaining candidate is a forced pairing: there
-    // is no other way to read the file. With several on both sides the values
-    // could belong to any of them, so each is refused rather than guessed.
+    // is no other way to read the file.
     const forced = leftovers.length === 1 && free.length === 1;
+    // With no candidate left, every stored row was already matched by content,
+    // so the remaining rows are genuinely new. In any other ambiguous shape the
+    // file order must not decide which row is the edit and which is the addition:
+    // all of them are refused, because inserting the wrong one would create a
+    // new task and leave the stored history on the stale one.
+    const ambiguousAll = !forced && free.length > 0;
     for (const row of leftovers) {
-      if (free.length) {
-        // Consume the candidate so the row is not also reported as removed, but
-        // refuse to write values into a task that might be a different one.
-        row.key = free.shift().key;
-        if (!forced) row.ambiguous = true;
-      } else row.key = JSON.stringify([base, ++next]);
+      if (ambiguousAll) {
+        row.key = free.length ? free.shift().key : JSON.stringify([base, ++next]);
+        row.ambiguous = true;
+        continue;
+      }
+      if (free.length) row.key = free.shift().key;
+      else row.key = JSON.stringify([base, ++next]);
     }
   }
 }

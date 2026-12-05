@@ -314,6 +314,29 @@ for (const driver of ['sqlite', 'pg']) test(`planning import ${driver}: preview,
     assert.deepEqual(await pairs(), [[100, 15], [200, 20]]);
   });
 
+  await t.test('a duplicate group that grows without a content match refuses every row', async () => {
+    const site = await fixture();
+    const header = ['title', 'planned_start', 'planned_finish', 'area_code', 'section', 'progress_percent', 'has_files', 'planned_hours'];
+    const start = '2026-01-15T08:30:00+01:00', finish = '2026-07-15T08:30:00+02:00';
+    const row = (progress, hours) => ['Synthetic growing', start, finish, 'A', 'S', progress, 'False', hours];
+    const pairs = async () => (await db.all('SELECT planned_hours, progress_pct FROM site_progress_items WHERE site_id = ?', site.id))
+      .map(entry => [Number(entry.planned_hours), Number(entry.progress_pct)]).sort((a, b) => a[0] - b[0]);
+
+    assert.equal((await apply(site, 'site_progress_items', { header, rows: [row('10', '100')] })).result.counts.added, 1);
+
+    // One stored row, two incoming rows of the same key: one is an edit and one
+    // is new, and nothing in the file says which. Both orders must refuse.
+    const first = await apply(site, 'site_progress_items', { header, rows: [row('11', '100'), row('20', '300')] });
+    assert.equal(first.result.counts.added, 0);
+    assert.equal(first.result.counts.rejected, 2);
+    assert.deepEqual(await pairs(), [[100, 10]]);
+
+    const reversed = await apply(site, 'site_progress_items', { header, rows: [row('20', '300'), row('11', '100')] });
+    assert.equal(reversed.result.counts.added, 0);
+    assert.equal(reversed.result.counts.rejected, 2);
+    assert.deepEqual(await pairs(), [[100, 10]]);
+  });
+
   for (const family of Object.keys(samples)) await t.test(`${family}: add, unchanged, update, no deletion`, async () => {
     const site = await fixture();
     if (family === 'work_days') await apply(site, 'employees');
