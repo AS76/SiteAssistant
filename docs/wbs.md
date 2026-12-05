@@ -54,6 +54,10 @@ Mapping reads and filters require site membership and the WBS module. Site owner
 
 Users create and close links explicitly. Imports, hierarchy, names, codes, and task assignments never create links. Archived places and archived or missing WBS nodes remain readable in existing mappings and are unavailable for new links. Reimport preserves mapping rows. Renames and moves appear in the current summaries while each recorded place path retains its original names and hierarchy. The mapping leaves task WBS assignments, task locations, progress, and asset positions independent.
 
+## Baselines and freezes
+
+The current schedule remains editable. Formal baselines and explicit freezes are append-only records introduced by migration `095`; imports reconcile only the current projection and never rewrite them. See `docs/schedule-baselines.md` for the model, revision rules, API and reproducible export.
+
 ## Checks
 
 `npm test` includes `tests/wbs.test.mjs` through `tests/index.js`: in-memory SQLite/PostgreSQL migrations, synthetic snapshots, absence of cycles, null/zero, duplicates, separate plans, idempotency, new runs, rollback and authorization through the real HTTP listener. `npm run test:schema` verifies the PostgreSQL ingestion contract. `node tests/browser.cjs` includes tree, expand/collapse, table, site switching, network errors and mobile viewport; requires Playwright and Chromium already available. Socket tests may require execution outside the sandbox.

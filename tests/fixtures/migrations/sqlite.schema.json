@@ -2081,6 +2081,156 @@
       }
     ]
   },
+  "index schedule_baseline_items_order": {
+    "relation": "schedule_baseline_items",
+    "sql": "CREATE INDEX schedule_baseline_items_order\n  ON schedule_baseline_items(baseline_id, level, sort_order, wbs_code, schedule_item_id)",
+    "columns": [
+      {
+        "name": "baseline_id",
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 1
+      },
+      {
+        "name": "level",
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 1
+      },
+      {
+        "name": "sort_order",
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 1
+      },
+      {
+        "name": "wbs_code",
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 1
+      },
+      {
+        "name": "schedule_item_id",
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 1
+      },
+      {
+        "name": null,
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 0
+      }
+    ]
+  },
+  "index schedule_baselines_original": {
+    "relation": "schedule_baselines",
+    "sql": "CREATE UNIQUE INDEX schedule_baselines_original\n  ON schedule_baselines(site_id) WHERE kind = 'original'",
+    "columns": [
+      {
+        "name": "site_id",
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 1
+      },
+      {
+        "name": null,
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 0
+      }
+    ]
+  },
+  "index schedule_baselines_site_history": {
+    "relation": "schedule_baselines",
+    "sql": "CREATE INDEX schedule_baselines_site_history\n  ON schedule_baselines(site_id, revision_no)",
+    "columns": [
+      {
+        "name": "site_id",
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 1
+      },
+      {
+        "name": "revision_no",
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 1
+      },
+      {
+        "name": null,
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 0
+      }
+    ]
+  },
+  "index schedule_freeze_items_order": {
+    "relation": "schedule_freeze_items",
+    "sql": "CREATE INDEX schedule_freeze_items_order\n  ON schedule_freeze_items(freeze_id, level, sort_order, wbs_code, schedule_item_id)",
+    "columns": [
+      {
+        "name": "freeze_id",
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 1
+      },
+      {
+        "name": "level",
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 1
+      },
+      {
+        "name": "sort_order",
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 1
+      },
+      {
+        "name": "wbs_code",
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 1
+      },
+      {
+        "name": "schedule_item_id",
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 1
+      },
+      {
+        "name": null,
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 0
+      }
+    ]
+  },
+  "index schedule_freezes_site_history": {
+    "relation": "schedule_freezes",
+    "sql": "CREATE INDEX schedule_freezes_site_history\n  ON schedule_freezes(site_id, freeze_no)",
+    "columns": [
+      {
+        "name": "site_id",
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 1
+      },
+      {
+        "name": "freeze_no",
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 1
+      },
+      {
+        "name": null,
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 0
+      }
+    ]
+  },
   "index shipment_receipts_shipment": {
     "relation": "shipment_receipts",
     "sql": "CREATE INDEX shipment_receipts_shipment ON shipment_receipts(shipment_id)",
@@ -14977,6 +15127,932 @@
       }
     ]
   },
+  "table schedule_baseline_items": {
+    "relation": "schedule_baseline_items",
+    "sql": "CREATE TABLE schedule_baseline_items (\n  id TEXT PRIMARY KEY NOT NULL,\n  baseline_id TEXT NOT NULL,\n  site_id TEXT NOT NULL REFERENCES sites(id),\n  schedule_item_id TEXT NOT NULL,\n  wbs_code TEXT NOT NULL,\n  description TEXT,\n  parent_item_id TEXT,\n  level INTEGER NOT NULL,\n  sort_order INTEGER,\n  summary_task BOOLEAN,\n  planned_start TEXT,\n  planned_finish TEXT,\n  actual_start TEXT,\n  actual_finish TEXT,\n  planned_hours NUMERIC,\n  progress_pct NUMERIC,\n  section TEXT,\n  plc_area TEXT,\n  assigned_to TEXT,\n  archived BOOLEAN,\n  UNIQUE (baseline_id, schedule_item_id),\n  FOREIGN KEY (baseline_id, site_id) REFERENCES schedule_baselines(id, site_id)\n)",
+    "columns": [
+      {
+        "name": "id",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 1,
+        "hidden": 0
+      },
+      {
+        "name": "baseline_id",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "site_id",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "schedule_item_id",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "wbs_code",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "description",
+        "type": "TEXT",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "parent_item_id",
+        "type": "TEXT",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "level",
+        "type": "INTEGER",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "sort_order",
+        "type": "INTEGER",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "summary_task",
+        "type": "BOOLEAN",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "planned_start",
+        "type": "TEXT",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "planned_finish",
+        "type": "TEXT",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "actual_start",
+        "type": "TEXT",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "actual_finish",
+        "type": "TEXT",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "planned_hours",
+        "type": "NUMERIC",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "progress_pct",
+        "type": "NUMERIC",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "section",
+        "type": "TEXT",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "plc_area",
+        "type": "TEXT",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "assigned_to",
+        "type": "TEXT",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "archived",
+        "type": "BOOLEAN",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      }
+    ],
+    "foreignKeys": [
+      {
+        "id": 0,
+        "seq": 0,
+        "table": "schedule_baselines",
+        "from": "baseline_id",
+        "to": "id",
+        "on_update": "NO ACTION",
+        "on_delete": "NO ACTION",
+        "match": "NONE"
+      },
+      {
+        "id": 0,
+        "seq": 1,
+        "table": "schedule_baselines",
+        "from": "site_id",
+        "to": "site_id",
+        "on_update": "NO ACTION",
+        "on_delete": "NO ACTION",
+        "match": "NONE"
+      },
+      {
+        "id": 1,
+        "seq": 0,
+        "table": "sites",
+        "from": "site_id",
+        "to": "id",
+        "on_update": "NO ACTION",
+        "on_delete": "NO ACTION",
+        "match": "NONE"
+      }
+    ],
+    "implicitIndexes": [
+      {
+        "origin": "pk",
+        "columns": [
+          {
+            "name": "id",
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 1
+          },
+          {
+            "name": null,
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 0
+          }
+        ]
+      },
+      {
+        "origin": "u",
+        "columns": [
+          {
+            "name": "baseline_id",
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 1
+          },
+          {
+            "name": "schedule_item_id",
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 1
+          },
+          {
+            "name": null,
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 0
+          }
+        ]
+      }
+    ]
+  },
+  "table schedule_baselines": {
+    "relation": "schedule_baselines",
+    "sql": "CREATE TABLE schedule_baselines (\n  id TEXT PRIMARY KEY NOT NULL,\n  site_id TEXT NOT NULL REFERENCES sites(id),\n  revision_no INTEGER NOT NULL CHECK (revision_no >= 0),\n  kind TEXT NOT NULL CHECK (kind IN ('original', 'revised')),\n  supersedes_id TEXT,\n  label TEXT,\n  motivation TEXT,\n  schedule_digest TEXT NOT NULL,\n  item_count INTEGER NOT NULL CHECK (item_count >= 0),\n  created_by TEXT NOT NULL REFERENCES users(id),\n  created_at TEXT NOT NULL,\n  UNIQUE (site_id, revision_no),\n  UNIQUE (id, site_id),\n  FOREIGN KEY (supersedes_id, site_id) REFERENCES schedule_baselines(id, site_id),\n  CHECK (\n    (kind = 'original' AND revision_no = 0 AND supersedes_id IS NULL)\n    OR\n    (kind = 'revised' AND revision_no > 0 AND supersedes_id IS NOT NULL\n      AND motivation IS NOT NULL AND length(trim(motivation)) > 0)\n  )\n)",
+    "columns": [
+      {
+        "name": "id",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 1,
+        "hidden": 0
+      },
+      {
+        "name": "site_id",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "revision_no",
+        "type": "INTEGER",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "kind",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "supersedes_id",
+        "type": "TEXT",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "label",
+        "type": "TEXT",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "motivation",
+        "type": "TEXT",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "schedule_digest",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "item_count",
+        "type": "INTEGER",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "created_by",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "created_at",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      }
+    ],
+    "foreignKeys": [
+      {
+        "id": 0,
+        "seq": 0,
+        "table": "schedule_baselines",
+        "from": "supersedes_id",
+        "to": "id",
+        "on_update": "NO ACTION",
+        "on_delete": "NO ACTION",
+        "match": "NONE"
+      },
+      {
+        "id": 0,
+        "seq": 1,
+        "table": "schedule_baselines",
+        "from": "site_id",
+        "to": "site_id",
+        "on_update": "NO ACTION",
+        "on_delete": "NO ACTION",
+        "match": "NONE"
+      },
+      {
+        "id": 1,
+        "seq": 0,
+        "table": "users",
+        "from": "created_by",
+        "to": "id",
+        "on_update": "NO ACTION",
+        "on_delete": "NO ACTION",
+        "match": "NONE"
+      },
+      {
+        "id": 2,
+        "seq": 0,
+        "table": "sites",
+        "from": "site_id",
+        "to": "id",
+        "on_update": "NO ACTION",
+        "on_delete": "NO ACTION",
+        "match": "NONE"
+      }
+    ],
+    "implicitIndexes": [
+      {
+        "origin": "pk",
+        "columns": [
+          {
+            "name": "id",
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 1
+          },
+          {
+            "name": null,
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 0
+          }
+        ]
+      },
+      {
+        "origin": "u",
+        "columns": [
+          {
+            "name": "id",
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 1
+          },
+          {
+            "name": "site_id",
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 1
+          },
+          {
+            "name": null,
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 0
+          }
+        ]
+      },
+      {
+        "origin": "u",
+        "columns": [
+          {
+            "name": "site_id",
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 1
+          },
+          {
+            "name": "revision_no",
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 1
+          },
+          {
+            "name": null,
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 0
+          }
+        ]
+      }
+    ]
+  },
+  "table schedule_freeze_items": {
+    "relation": "schedule_freeze_items",
+    "sql": "CREATE TABLE schedule_freeze_items (\n  id TEXT PRIMARY KEY NOT NULL,\n  freeze_id TEXT NOT NULL,\n  site_id TEXT NOT NULL REFERENCES sites(id),\n  schedule_item_id TEXT NOT NULL,\n  wbs_code TEXT NOT NULL,\n  description TEXT,\n  parent_item_id TEXT,\n  level INTEGER NOT NULL,\n  sort_order INTEGER,\n  summary_task BOOLEAN,\n  planned_start TEXT,\n  planned_finish TEXT,\n  actual_start TEXT,\n  actual_finish TEXT,\n  planned_hours NUMERIC,\n  progress_pct NUMERIC,\n  section TEXT,\n  plc_area TEXT,\n  assigned_to TEXT,\n  archived BOOLEAN,\n  UNIQUE (freeze_id, schedule_item_id),\n  FOREIGN KEY (freeze_id, site_id) REFERENCES schedule_freezes(id, site_id)\n)",
+    "columns": [
+      {
+        "name": "id",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 1,
+        "hidden": 0
+      },
+      {
+        "name": "freeze_id",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "site_id",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "schedule_item_id",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "wbs_code",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "description",
+        "type": "TEXT",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "parent_item_id",
+        "type": "TEXT",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "level",
+        "type": "INTEGER",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "sort_order",
+        "type": "INTEGER",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "summary_task",
+        "type": "BOOLEAN",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "planned_start",
+        "type": "TEXT",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "planned_finish",
+        "type": "TEXT",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "actual_start",
+        "type": "TEXT",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "actual_finish",
+        "type": "TEXT",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "planned_hours",
+        "type": "NUMERIC",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "progress_pct",
+        "type": "NUMERIC",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "section",
+        "type": "TEXT",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "plc_area",
+        "type": "TEXT",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "assigned_to",
+        "type": "TEXT",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "archived",
+        "type": "BOOLEAN",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      }
+    ],
+    "foreignKeys": [
+      {
+        "id": 0,
+        "seq": 0,
+        "table": "schedule_freezes",
+        "from": "freeze_id",
+        "to": "id",
+        "on_update": "NO ACTION",
+        "on_delete": "NO ACTION",
+        "match": "NONE"
+      },
+      {
+        "id": 0,
+        "seq": 1,
+        "table": "schedule_freezes",
+        "from": "site_id",
+        "to": "site_id",
+        "on_update": "NO ACTION",
+        "on_delete": "NO ACTION",
+        "match": "NONE"
+      },
+      {
+        "id": 1,
+        "seq": 0,
+        "table": "sites",
+        "from": "site_id",
+        "to": "id",
+        "on_update": "NO ACTION",
+        "on_delete": "NO ACTION",
+        "match": "NONE"
+      }
+    ],
+    "implicitIndexes": [
+      {
+        "origin": "pk",
+        "columns": [
+          {
+            "name": "id",
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 1
+          },
+          {
+            "name": null,
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 0
+          }
+        ]
+      },
+      {
+        "origin": "u",
+        "columns": [
+          {
+            "name": "freeze_id",
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 1
+          },
+          {
+            "name": "schedule_item_id",
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 1
+          },
+          {
+            "name": null,
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 0
+          }
+        ]
+      }
+    ]
+  },
+  "table schedule_freezes": {
+    "relation": "schedule_freezes",
+    "sql": "CREATE TABLE schedule_freezes (\n  id TEXT PRIMARY KEY NOT NULL,\n  site_id TEXT NOT NULL REFERENCES sites(id),\n  freeze_no INTEGER NOT NULL CHECK (freeze_no >= 1),\n  supersedes_id TEXT,\n  baseline_id TEXT NOT NULL,\n  baseline_revision_no INTEGER NOT NULL CHECK (baseline_revision_no >= 0),\n  cutoff_at TEXT NOT NULL,\n  time_zone TEXT NOT NULL CHECK (length(trim(time_zone)) > 0),\n  schedule_digest TEXT NOT NULL,\n  schedule_item_count INTEGER NOT NULL CHECK (schedule_item_count >= 0),\n  kpi_rules_json TEXT NOT NULL,\n  motivation TEXT NOT NULL CHECK (length(trim(motivation)) > 0),\n  created_by TEXT NOT NULL REFERENCES users(id),\n  created_at TEXT NOT NULL,\n  UNIQUE (site_id, freeze_no),\n  UNIQUE (id, site_id),\n  FOREIGN KEY (supersedes_id, site_id) REFERENCES schedule_freezes(id, site_id),\n  FOREIGN KEY (baseline_id, site_id) REFERENCES schedule_baselines(id, site_id)\n)",
+    "columns": [
+      {
+        "name": "id",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 1,
+        "hidden": 0
+      },
+      {
+        "name": "site_id",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "freeze_no",
+        "type": "INTEGER",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "supersedes_id",
+        "type": "TEXT",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "baseline_id",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "baseline_revision_no",
+        "type": "INTEGER",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "cutoff_at",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "time_zone",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "schedule_digest",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "schedule_item_count",
+        "type": "INTEGER",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "kpi_rules_json",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "motivation",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "created_by",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "created_at",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      }
+    ],
+    "foreignKeys": [
+      {
+        "id": 0,
+        "seq": 0,
+        "table": "schedule_baselines",
+        "from": "baseline_id",
+        "to": "id",
+        "on_update": "NO ACTION",
+        "on_delete": "NO ACTION",
+        "match": "NONE"
+      },
+      {
+        "id": 0,
+        "seq": 1,
+        "table": "schedule_baselines",
+        "from": "site_id",
+        "to": "site_id",
+        "on_update": "NO ACTION",
+        "on_delete": "NO ACTION",
+        "match": "NONE"
+      },
+      {
+        "id": 1,
+        "seq": 0,
+        "table": "schedule_freezes",
+        "from": "supersedes_id",
+        "to": "id",
+        "on_update": "NO ACTION",
+        "on_delete": "NO ACTION",
+        "match": "NONE"
+      },
+      {
+        "id": 1,
+        "seq": 1,
+        "table": "schedule_freezes",
+        "from": "site_id",
+        "to": "site_id",
+        "on_update": "NO ACTION",
+        "on_delete": "NO ACTION",
+        "match": "NONE"
+      },
+      {
+        "id": 2,
+        "seq": 0,
+        "table": "users",
+        "from": "created_by",
+        "to": "id",
+        "on_update": "NO ACTION",
+        "on_delete": "NO ACTION",
+        "match": "NONE"
+      },
+      {
+        "id": 3,
+        "seq": 0,
+        "table": "sites",
+        "from": "site_id",
+        "to": "id",
+        "on_update": "NO ACTION",
+        "on_delete": "NO ACTION",
+        "match": "NONE"
+      }
+    ],
+    "implicitIndexes": [
+      {
+        "origin": "pk",
+        "columns": [
+          {
+            "name": "id",
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 1
+          },
+          {
+            "name": null,
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 0
+          }
+        ]
+      },
+      {
+        "origin": "u",
+        "columns": [
+          {
+            "name": "id",
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 1
+          },
+          {
+            "name": "site_id",
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 1
+          },
+          {
+            "name": null,
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 0
+          }
+        ]
+      },
+      {
+        "origin": "u",
+        "columns": [
+          {
+            "name": "site_id",
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 1
+          },
+          {
+            "name": "freeze_no",
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 1
+          },
+          {
+            "name": null,
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 0
+          }
+        ]
+      }
+    ]
+  },
   "table schema_migrations": {
     "relation": "schema_migrations",
     "sql": "CREATE TABLE schema_migrations (\n    version TEXT PRIMARY KEY,\n    applied_at TEXT NOT NULL\n  )",
@@ -20184,6 +21260,38 @@
   "trigger release_state_events_no_update": {
     "relation": "release_state_events",
     "sql": "CREATE TRIGGER release_state_events_no_update BEFORE UPDATE ON release_state_events\nBEGIN SELECT RAISE(ABORT, 'release_state_events is append-only'); END"
+  },
+  "trigger schedule_baseline_items_no_delete": {
+    "relation": "schedule_baseline_items",
+    "sql": "CREATE TRIGGER schedule_baseline_items_no_delete BEFORE DELETE ON schedule_baseline_items\nBEGIN SELECT RAISE(ABORT, 'schedule_baseline_items is append-only'); END"
+  },
+  "trigger schedule_baseline_items_no_update": {
+    "relation": "schedule_baseline_items",
+    "sql": "CREATE TRIGGER schedule_baseline_items_no_update BEFORE UPDATE ON schedule_baseline_items\nBEGIN SELECT RAISE(ABORT, 'schedule_baseline_items is append-only'); END"
+  },
+  "trigger schedule_baselines_no_delete": {
+    "relation": "schedule_baselines",
+    "sql": "CREATE TRIGGER schedule_baselines_no_delete BEFORE DELETE ON schedule_baselines\nBEGIN SELECT RAISE(ABORT, 'schedule_baselines is append-only'); END"
+  },
+  "trigger schedule_baselines_no_update": {
+    "relation": "schedule_baselines",
+    "sql": "CREATE TRIGGER schedule_baselines_no_update BEFORE UPDATE ON schedule_baselines\nBEGIN SELECT RAISE(ABORT, 'schedule_baselines is append-only'); END"
+  },
+  "trigger schedule_freeze_items_no_delete": {
+    "relation": "schedule_freeze_items",
+    "sql": "CREATE TRIGGER schedule_freeze_items_no_delete BEFORE DELETE ON schedule_freeze_items\nBEGIN SELECT RAISE(ABORT, 'schedule_freeze_items is append-only'); END"
+  },
+  "trigger schedule_freeze_items_no_update": {
+    "relation": "schedule_freeze_items",
+    "sql": "CREATE TRIGGER schedule_freeze_items_no_update BEFORE UPDATE ON schedule_freeze_items\nBEGIN SELECT RAISE(ABORT, 'schedule_freeze_items is append-only'); END"
+  },
+  "trigger schedule_freezes_no_delete": {
+    "relation": "schedule_freezes",
+    "sql": "CREATE TRIGGER schedule_freezes_no_delete BEFORE DELETE ON schedule_freezes\nBEGIN SELECT RAISE(ABORT, 'schedule_freezes is append-only'); END"
+  },
+  "trigger schedule_freezes_no_update": {
+    "relation": "schedule_freezes",
+    "sql": "CREATE TRIGGER schedule_freezes_no_update BEFORE UPDATE ON schedule_freezes\nBEGIN SELECT RAISE(ABORT, 'schedule_freezes is append-only'); END"
   },
   "view accessible_site_members": {
     "relation": "accessible_site_members",
