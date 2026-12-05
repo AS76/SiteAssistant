@@ -345,13 +345,13 @@ export function mountRegistry(root, { api, siteId, role, language, offline, t, e
         }
         if (!form.matches('[data-bridge-decide]')) return;
         const data = new FormData(form), action = data.get('decision');
-        const decision = { action, reason: data.get('reason') };
+        const decision = { action };
         if (action === 'link') {
           const target = form.bridge.records[Number(data.get('target'))];
           if (!target) throw new Error(copy.workforceTarget);
           Object.assign(decision, { id: target.id, revision: target.revision });
         }
-        if (action === 'create') decision.name = data.get('name');
+        if (action === 'create') Object.assign(decision, { name: data.get('name'), reason: data.get('reason') });
         const batch = await api.workforceBridge.decide(siteId, {
           batchId: crypto.randomUUID(),
           decisions: [{ recordId: form.bridge.employeeId, field: form.bridge.field,
