@@ -3,9 +3,9 @@
 A client message is a **first-class record scoped to one site**. It carries its
 own recipients and a free reference to the site activity it talks about. This
 slice defines the model, the validation, the site isolation, the review
-lifecycle and the delivery of an approved message. Delivery exists as module
-functions only: there is no HTTP route and no interface, so nothing in the
-application can trigger a send yet.
+lifecycle and the delivery of an approved message, and exposes them over HTTP.
+The composer and review interface that would call those routes is a separate
+slice; the HTTP contract below is the boundary between them.
 
 ## The model
 
@@ -75,6 +75,11 @@ another site.
 A transition answers `404` for another site's message before it judges the role
 or the note, so a rejected transition never confirms that the message exists
 somewhere else.
+
+Over HTTP the site is always the one in the path. A write whose body carries a
+`site_id` that disagrees with the path is refused with `400 VALIDATION_ERROR`
+before the module is called: a payload cannot move a record or act on another
+site. A direct module call keeps the rule above.
 
 ## Review and approval
 
@@ -205,11 +210,64 @@ rather than blanking them, so a missing value is a visible template defect
 instead of an empty line. It returns `null` for a code and locale that have no
 built-in default.
 
+## HTTP contract
+
+The routes live in the site-scoped block of `server/http.mjs`, next to the KPI
+routes. They add no authorization of their own: each one calls the module, and
+the module's `requireRole` is the access rule. The collection is gated on the
+site in the path; the routes for one message authorize on the message's own
+site, as the modules do, so a message of a site the caller cannot reach is a
+`404`. On create, update and template upsert the path still owns the site: a
+body `site_id` that disagrees is refused with `400 VALIDATION_ERROR` before the
+module is called. The mail transport is the server's existing `mailer` option,
+the same one the authentication mail uses.
+
+| Method and path | Purpose | Success |
+|---|---|---|
+| `GET /api/sites/:siteId/client-messages` | List, newest first | `200` |
+| `POST /api/sites/:siteId/client-messages` | Create a message | `201` |
+| `GET /api/sites/:siteId/client-messages/:id` | Read one message | `200` |
+| `PATCH /api/sites/:siteId/client-messages/:id` | Partial update | `200` |
+| `DELETE /api/sites/:siteId/client-messages/:id` | Delete a message | `200` |
+| `POST /api/sites/:siteId/client-messages/:id/transition` | Move the state with `{ to, note?, version? }` | `200` |
+| `POST /api/sites/:siteId/client-messages/:id/send` | Send an approved message, body `{ version? }` | `200` |
+| `GET /api/sites/:siteId/client-messages/:id/events` | State history, oldest first | `200` |
+| `GET /api/sites/:siteId/client-messages/:id/deliveries` | Per-recipient delivery outcomes | `200` |
+| `GET /api/sites/:siteId/client-message-templates` | Defaults merged under site overrides | `200` |
+| `PUT /api/sites/:siteId/client-message-templates` | Upsert `{ code, locale, subject, body }` | `200` |
+
+`POST .../send` returns the message with its delivery summary and one entry per
+recipient, the same shape as `GET .../deliveries`. Reading the summary is not a
+second step the caller has to know about. The send body is optional: without it,
+the caller sends the approved revision it read; with `version`, a stale
+approval screen is refused.
+
+Errors are the modules' own; the route does not catch or rewrite them. The
+handler that already maps `RepositoryError` to `{ error, code }` with its status
+is used unchanged.
+
+| Status | Code | When |
+|---|---|---|
+| `400` | `VALIDATION_ERROR` | A field is invalid, `to` is not a known state, or a body `site_id` disagrees with the path |
+| `401` | `AUTH_REQUIRED` | No authenticated session |
+| `403` | `FORBIDDEN` | The site role does not allow the action (a viewer writing, an editor approving) |
+| `404` | `MESSAGE_NOT_FOUND` | Unknown message, or a message of a site the caller cannot reach |
+| `409` | `CLIENT_MESSAGE_LOCKED` | Edit or delete the state freezes |
+| `409` | `CLIENT_MESSAGE_TRANSITION` | A transition the lifecycle does not allow, including a stale one |
+| `409` | `CLIENT_MESSAGE_NOT_APPROVED` | Send before approval |
+| `409` | `CLIENT_MESSAGE_ALREADY_SENT` | A second send of an accepted message |
+| `409` | `CLIENT_MESSAGE_DELIVERY_CONFLICT` | Another sender holds the claim, or the delivery is closed |
+| `409` | `MESSAGE_CONFLICT` | An update or a send names a stale `version` |
+| `503` | `MAIL_NOT_CONFIGURED` | The server has no transport configured; the mailer preflight refuses before any claim |
+
+A rejected delivery is not an HTTP error: the send reached the transport and the
+outcome was recorded, so the response is `200` with `delivery_state` `rejected`
+or `unknown` and the per-recipient code in `last_delivery_error`.
+
 ## Declared gaps
 
-- **No HTTP route and no UI.** Delivery exists as a module function only. The
-  interface and its IT/EN copy are not part of this slice, and there is no route
-  that could send a message from the application.
+- **No UI.** The HTTP contract above exists, but the composer and review
+  interface with its IT/EN copy are not part of this slice.
 - **No retry.** A `rejected` or `unknown` delivery closes the message: this
   slice does not retry it, and a message left in `sending` by an interrupted
   process has no recovery path yet. Both are separate decisions.
@@ -252,7 +310,7 @@ vocabulary it classifies and apart from the lifecycle it reads.
 
 | Function | Purpose |
 |---|---|
-| `sendClientMessage(db, messageId, { mailer }, user)` | Refuse anything not approved, claim once, deliver per recipient, record the outcome |
+| `sendClientMessage(db, messageId, { mailer, version }, user)` | Refuse anything not approved, claim once, deliver per recipient, record the outcome |
 | `listClientMessageDeliveries(db, messageId, user)` | The message summary and one delivery record per recipient |
 
 ## Concurrent edits
@@ -271,3 +329,8 @@ A transition increments the same version and names the state it read in its
 `WHERE` clause. Two callers who both saw `in_review` cannot both move the
 message: the second gets `409 CLIENT_MESSAGE_TRANSITION` rather than a second
 move from a state that no longer exists.
+
+A send does not increment the version, because approval already froze the
+message. It still accepts an optional `version`: a caller that pins the revision
+it reviewed gets `MESSAGE_CONFLICT` (409) when the message was approved again
+after a reject-and-rework cycle and the screen no longer matches it.
