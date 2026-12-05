@@ -155,8 +155,10 @@ export function mountClientMessages(root, {
     if (error) {
       return html + `<p role="alert">${esc(errorMessage(error))}</p>${listButton(t('retry'), 'data-client="retry"')}`;
     }
-    if (messages === null) return html + `<p role="status">${esc(t('loading'))}</p>`;
+    // The composer shows even before the list arrives: a new message does not need
+    // the list, and hiding it behind a loading line would leave New with no effect.
     if (editing) html += composeView();
+    if (messages === null) return html + `<p role="status">${esc(t('loading'))}</p>`;
     if (!messages.length) {
       return html + `<div class="empty"><strong>${esc(t('clientMessageEmpty'))}</strong>${esc(t('clientMessageEmptyHint'))}</div>`;
     }
@@ -264,7 +266,11 @@ export function mountClientMessages(root, {
       error = caught;
       messages = null;
     }
-    if (alive() && ticket === generation) { detailPending = false; paint(); }
+    // A response that lands while the composer is open updates the data but does
+    // not repaint: the form holds what the user typed. Bumping the generation here
+    // instead would also cancel init(), and a half-initialised screen has no
+    // controls to come back from.
+    if (alive() && ticket === generation) { detailPending = false; if (!editing) paint(); }
   }
 
   async function init() {
@@ -282,15 +288,11 @@ export function mountClientMessages(root, {
       messages = null;
       error = caught;
     }
-    if (alive() && ticket === generation) paint();
+    if (alive() && ticket === generation && !editing) paint();
   }
 
   function startEdit(message) {
     if (!canWrite) return;
-    // Opening the composer invalidates any refresh still in flight. Otherwise a
-    // slow list response lands while the user is typing and repaints the form from
-    // the values it captured, discarding what was already written.
-    generation += 1;
     detailId = ''; detail = null; detailError = null;
     editing = message ? {
       id: message.id, subject: message.subject ?? '', body: message.body ?? '',
