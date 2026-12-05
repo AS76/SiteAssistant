@@ -7,13 +7,13 @@ description: Procedura per accesso, rettifica, cancellazione, limitazione, oppos
 
 ## 1. Canale unico
 
-Tutte le richieste relative ai diritti (artt. 15–21 GDPR) vanno inviate a **asassi@asassi.cloud**, casella di posta del titolare, accessibile solo a persone autorizzate dal titolare.
+Tutte le richieste relative ai diritti (artt. 15–21 GDPR) vanno inviate all'**indirizzo di contatto del titolare** indicato nell'informativa pubblicata, casella di posta del titolare, accessibile solo a persone autorizzate dal titolare.
 
 ## 2. Ricezione e protocollazione
 
 1. Ogni richiesta viene protocollata con data di ricezione, canale, tipo di diritto richiesto e dati identificativi minimi necessari.
 2. Si verifica l'identità del richiedente con il minimo di informazioni aggiuntive necessarie (ad esempio la corrispondenza dall'indirizzo email associato all'account). Non si chiedono mai password o credenziali.
-3. La richiesta viene girata al titolare (Andrea Sassi), che decide. **Nessun agente automatico prende decisioni sulle richieste privacy**: la responsabilità è del titolare.
+3. La richiesta viene girata al titolare, che decide. **Nessun agente automatico prende decisioni sulle richieste privacy**: la responsabilità è del titolare.
 
 ## 3. Tempi di risposta
 

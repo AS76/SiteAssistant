@@ -7,13 +7,13 @@ description: Procedure for access, rectification, erasure, restriction, objectio
 
 ## 1. Single channel
 
-All data-rights requests (Arts. 15–21 GDPR) must be sent to **asassi@asassi.cloud**, the controller's mailbox, accessible only to persons authorised by the controller.
+All data-rights requests (Arts. 15–21 GDPR) must be sent to the **controller's contact address** stated in the published notice, the controller's mailbox, accessible only to persons authorised by the controller.
 
 ## 2. Receipt and logging
 
 1. Each request is logged with date of receipt, channel, type of right requested and the minimum identifying data needed.
 2. The requester's identity is verified with the minimum additional information needed (e.g. correspondence from the email address associated with the account). Passwords or credentials are never requested.
-3. The request is forwarded to the controller (Andrea Sassi), who decides. **No automated agent decides on privacy requests**: responsibility lies with the controller.
+3. The request is forwarded to the controller, who decides. **No automated agent decides on privacy requests**: responsibility lies with the controller.
 
 ## 3. Response times
 
