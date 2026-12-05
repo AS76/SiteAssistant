@@ -8,6 +8,7 @@ import { createSite } from '../server/repository.mjs';
 import { createServer } from '../server/http.mjs';
 import { requestListener } from './helpers/auth.mjs';
 import { createKpiDefinition, listKpiDefinitions, computeKpi } from '../server/kpi-catalogue.mjs';
+import { saveModuleAccess } from '../server/module-access.mjs';
 
 const pgSkip = isPg ? false : 'PostgreSQL not available locally';
 
@@ -175,5 +176,65 @@ for (const driver of ['sqlite', 'pg']) test(`KPI catalogue ${driver}`, { skip: d
       as: 'viewer', body: { code: 'HTTP2', name: 'Nope', grain: 'site', numerator: 'ev_hours', denominator: 'none' },
     });
     assert.equal(denied.status, 403, 'a viewer cannot create a definition');
+  });
+
+  await t.test('a perimeter of items that all lack planned hours is unknown, not zero', async () => {
+    const missing = await item({ hours: null, progress: 50 });
+    const bacKpi = await define({ code: 'BAC1', numerator: 'bac_hours' });
+    assert.equal(bacKpi.code, 'BAC1');
+    const result = await computeKpi(db, { siteId: site.id, code: 'BAC1', itemIds: [missing] }, auth.users.viewer);
+    assert.equal(result.blocks.bac_hours, null, 'no planned hours anywhere means unknown BAC');
+    assert.equal(result.value, null);
+    assert.equal(result.reason, 'NUMERATOR_UNAVAILABLE:bac_hours');
+  });
+
+  await t.test('an explicit zero hour item keeps BAC a real zero', async () => {
+    const zero = await item({ hours: 0, progress: 50 });
+    const result = await computeKpi(db, { siteId: site.id, code: 'EVPC', itemIds: [zero] }, auth.users.viewer);
+    assert.equal(result.blocks.bac_hours, 0);
+    assert.ok(result.reasons.includes('DENOMINATOR_ZERO'), JSON.stringify(result.reasons));
+  });
+
+  await t.test('a missing BAC denominator is unavailable, not zero', async () => {
+    const missing = await item({ hours: null, progress: 50 });
+    const result = await computeKpi(db, { siteId: site.id, code: 'EVPC', itemIds: [missing] }, auth.users.viewer);
+    assert.ok(result.reasons.includes('DENOMINATOR_UNAVAILABLE:bac_hours'), JSON.stringify(result.reasons));
+    assert.ok(!result.reasons.includes('DENOMINATOR_ZERO'));
+  });
+
+  await t.test('module rights apply: no progress module means no KPI', async () => {
+    const scoped = await createSite(db, { code: randomUUID(), name: 'Scoped site' });
+    for (const role of ['owner', 'verifier']) {
+      await db.run('INSERT INTO site_members VALUES (?, ?, ?)', scoped.id, auth.users[role].id, role);
+    }
+    await createKpiDefinition(db, {
+      site_id: scoped.id, code: 'MOD1', name: 'Progress KPI', grain: 'site',
+      numerator: 'ev_hours', denominator: 'bac_hours',
+    }, auth.users.owner);
+    const foreignItem = randomUUID();
+    await db.run(`INSERT INTO site_progress_items (id, site_id, source_row, description, planned_hours, progress_pct, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?)`, foreignItem, scoped.id, 1, 'Scoped', 10, 50, '2026-01-01T00:00:00.000Z');
+    await saveModuleAccess(db, { siteId: scoped.id, memberId: auth.users.verifier.id, module: 'progress', allowed: false }, auth.users.owner);
+    await assert.rejects(
+      () => computeKpi(db, { siteId: scoped.id, code: 'MOD1', itemIds: [foreignItem] }, auth.users.verifier),
+      error => error.code === 'MODULE_FORBIDDEN');
+  });
+
+  await t.test('module rights apply: booked hours need bookings and workforce names', async () => {
+    const scoped = await createSite(db, { code: randomUUID(), name: 'Booked site' });
+    for (const role of ['owner', 'verifier']) {
+      await db.run('INSERT INTO site_members VALUES (?, ?, ?)', scoped.id, auth.users[role].id, role);
+    }
+    await createKpiDefinition(db, {
+      site_id: scoped.id, code: 'AC1', name: 'Booked KPI', grain: 'site',
+      numerator: 'ac_hours', denominator: 'none',
+    }, auth.users.owner);
+    const scopedItem = randomUUID();
+    await db.run(`INSERT INTO site_progress_items (id, site_id, source_row, description, planned_hours, progress_pct, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?)`, scopedItem, scoped.id, 1, 'Booked', 10, 50, '2026-01-01T00:00:00.000Z');
+    await saveModuleAccess(db, { siteId: scoped.id, memberId: auth.users.verifier.id, module: 'bookings', allowed: false }, auth.users.owner);
+    await assert.rejects(
+      () => computeKpi(db, { siteId: scoped.id, code: 'AC1', itemIds: [scopedItem] }, auth.users.verifier),
+      error => error.code === 'MODULE_FORBIDDEN');
   });
 });

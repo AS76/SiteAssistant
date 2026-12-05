@@ -6,6 +6,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { RepositoryError, requireRole } from './repository.mjs';
+import { requireModule } from './module-access.mjs';
 import { effectiveProgressSql } from './site-progress.mjs';
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -109,14 +110,20 @@ async function buildingBlocks(db, { siteId, itemIds }) {
       SUM(CASE WHEN hours IS NULL OR hours <= 0 OR actual IS NULL THEN NULL ELSE hours * actual / 100.0 END) AS ev_hours,
       SUM(CASE WHEN hours IS NULL OR hours <= 0 OR planned IS NULL THEN NULL ELSE hours * planned / 100.0 END) AS pv_hours,
       SUM(CASE WHEN actual IS NULL THEN 1 ELSE 0 END) AS items_without_progress,
-      SUM(CASE WHEN hours IS NULL OR hours <= 0 OR actual IS NULL THEN 0 ELSE 1 END) AS items_usable
+      SUM(CASE WHEN hours IS NULL OR hours <= 0 OR actual IS NULL THEN 0 ELSE 1 END) AS items_usable,
+      SUM(CASE WHEN hours IS NULL THEN 1 ELSE 0 END) AS items_hours_missing,
+      SUM(CASE WHEN hours IS NOT NULL AND hours <= 0 THEN 1 ELSE 0 END) AS items_hours_zero
     FROM items`, siteId, ...ids);
   const bookings = await db.get(`SELECT COALESCE(SUM(b.hours), 0) AS hours FROM time_bookings b
     WHERE b.site_id = ? AND b.site_progress_item_id IN (${placeholders})`, siteId, ...ids);
   // A perimeter whose items exist but carry no positive hours has a real BAC of
   // zero, not an unknown one; EV and PV stay null because no observation is usable.
   const itemsTotal = Number(row?.items_total ?? 0);
-  const bac = row?.bac_hours == null ? (itemsTotal > 0 ? 0 : null) : Number(row.bac_hours);
+  const hoursZero = Number(row?.items_hours_zero ?? 0);
+  // A perimeter where every item lacks planned hours is unknown, not zero. Only an
+  // explicit zero on an existing item makes BAC a real zero.
+  const bac = row?.bac_hours != null ? Number(row.bac_hours)
+    : (hoursZero > 0 ? 0 : null);
   const ev = row?.ev_hours == null ? null : Number(row.ev_hours);
   const pv = row?.pv_hours == null ? null : Number(row.pv_hours);
   const ac = Number(bookings?.hours ?? 0);
@@ -128,12 +135,17 @@ async function buildingBlocks(db, { siteId, itemIds }) {
     items_total: Number(row?.items_total ?? 0),
     items_without_progress: Number(row?.items_without_progress ?? 0),
     items_usable: Number(row?.items_usable ?? 0),
+    items_hours_missing: Number(row?.items_hours_missing ?? 0),
+    items_hours_zero: hoursZero,
   };
 }
 
 export async function computeKpi(db, { siteId, code, itemIds } = {}, user) {
   const site = validId(siteId, 'site_id');
   await requireRole(db, site, user, ['owner', 'editor', 'verifier', 'viewer']);
+  // The same module rights as the handlers that own this data: progress holds the
+  // percentages and planned hours, bookings and workforce names hold the hours worked.
+  await requireModule(db, site, user, 'progress');
   const key = text(code, 'code', { max: 40 }).toUpperCase();
   const definition = await db.get(
     'SELECT id, code, name, grain, numerator, denominator, active FROM kpi_definitions WHERE site_id = ? AND code = ?',
@@ -141,6 +153,11 @@ export async function computeKpi(db, { siteId, code, itemIds } = {}, user) {
   if (!definition) fail(404, 'Unknown KPI definition.', 'KPI_NOT_FOUND');
   if (!(definition.active === 1 || definition.active === true)) {
     fail(409, 'The KPI definition is inactive.', 'KPI_INACTIVE');
+  }
+
+  if (definition.numerator === 'ac_hours' || definition.denominator === 'ac_hours') {
+    await requireModule(db, site, user, 'bookings');
+    await requireModule(db, site, user, 'workforce_names');
   }
 
   const blocks = await buildingBlocks(db, { siteId: site, itemIds });

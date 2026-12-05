@@ -42,7 +42,11 @@ progress item, or from its WBS node when the item has none.
 | `POST` | `/api/sites/:siteId/kpis/:code/compute` | compute it over `{ "itemIds": [...] }` |
 
 Authorization follows the rest of the API: a site role is required, and only
-owner or editor may create a definition.
+owner or editor may create a definition. Computing a KPI also needs the modules
+the data lives in: `progress` for percentages and planned hours, and — when the
+definition uses booked hours — `bookings` and `workforce_names`. A reader without
+those modules gets `MODULE_FORBIDDEN` instead of an aggregate computed on data
+they cannot otherwise see.
 
 ## Reasons instead of fake zeros
 
@@ -50,7 +54,11 @@ A KPI never reports `0` because it could not compute:
 
 - `NUMERATOR_UNAVAILABLE:<block>` — the numerator has no data on this perimeter;
 - `DENOMINATOR_UNAVAILABLE:<block>` — the denominator has no data;
-- `DENOMINATOR_ZERO` — the denominator is a real zero (for example no planned hours).
+- `DENOMINATOR_ZERO` — the denominator is a real zero (an item exists with planned
+  hours set to zero);
+- `DENOMINATOR_UNAVAILABLE:<block>` — the denominator is unknown: no item in the
+  perimeter carries planned hours at all. That is not a zero, and reporting it as
+  one would make a project look fully planned.
 
 A result can be blocked for more than one reason at once, so `reasons` lists all of
 them and `reason` is the first. Naming only one hides the other, and somebody
