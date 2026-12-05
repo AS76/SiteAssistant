@@ -14,6 +14,7 @@ import {
 import { createClientMessage, transitionClientMessage, deleteClientMessage } from '../server/client-messages.mjs';
 import { addRevisionRef, createDossier, createRevision, publishRevision } from '../server/handover-dossiers.mjs';
 import { createServer } from '../server/http.mjs';
+import { ObjectStorageError } from '../server/s3.mjs';
 
 const pgSkip = isPg ? false : 'PostgreSQL not available locally';
 const pdf = Buffer.from('%PDF-1.7\nSynthetic client message document\n%%EOF\n');
@@ -378,5 +379,27 @@ for (const driver of ['sqlite', 'pg']) test(`client message attachments ${driver
       });
       assert.equal(storage.objects.has(locator(created.body.id)), true);
       assert.ok(await db.get('SELECT id FROM attachments WHERE entity_id = ?', message.id));
+    });
+
+    // A PUT whose response is lost leaves the bytes in the store. Without the
+    // cleanup this document would have no row and no deletion path behind it.
+    await t.test('an ambiguous storage failure does not leave an orphan document', async () => {
+      const message = await newMessage();
+      const before = storage.objects.size;
+      const originalPut = storage.put.bind(storage);
+      storage.put = async (key, bytes, options) => {
+        await originalPut(key, bytes, options);
+        throw new ObjectStorageError('STORAGE_UNAVAILABLE');
+      };
+      try {
+        await assert.rejects(() => createAttachment(db, {
+          entity_type: 'client_message', entity_id: message.id, site_id: siteA.id, ...pdfInput,
+        }, auth.users.editor, storage), { code: 'STORAGE_UNAVAILABLE' });
+      } finally {
+        storage.put = originalPut;
+      }
+      // The staged bytes were removed: no object survives the failed PUT.
+      assert.equal(storage.objects.size, before);
+      assert.equal(await db.get("SELECT id FROM attachments WHERE entity_type = 'client_message' AND entity_id = ?", message.id), undefined);
     });
   });

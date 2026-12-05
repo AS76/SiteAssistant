@@ -1258,8 +1258,11 @@ export async function createAttachment(db, input, user, storage = new S3Storage(
   try {
     await storage.put(locator, data, { mime, sha256 });
   } catch (error) {
-    // A failed response can arrive after the store accepted the bytes.
-    if (evidence && error.code !== 'STORAGE_CONFLICT') await cleanup();
+    // A failed response can arrive after the store accepted the bytes, so the
+    // object must be removed on every non-conflict failure. A client message has
+    // no evidence module, and skipping cleanup for it would leave a stored
+    // document that no row and no deletion path ever points at.
+    if ((evidence || clientMessage) && error.code !== 'STORAGE_CONFLICT') await cleanup();
     throw error;
   }
   let result;
