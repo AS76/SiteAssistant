@@ -65,7 +65,9 @@ const wireFilters = filters => Object.fromEntries(Object.entries(filters).map(([
 // The message body is prose and the site comes from the path, so the payload
 // carries only the fields the route reads. The recipient rows carry the
 // composer's display ordinal; the server assigns its own, so it is not sent.
-const clientMessageFields = ['subject', 'body', 'locale'];
+// `version` travels on update only: it pins the revision the composer opened, so a
+// stale save is a conflict instead of a silent overwrite.
+const clientMessageFields = ['subject', 'body', 'locale', 'version'];
 export const clientMessagePayload = input => {
   const result = {};
   for (const field of clientMessageFields) if (Object.hasOwn(input, field)) result[field] = input[field];

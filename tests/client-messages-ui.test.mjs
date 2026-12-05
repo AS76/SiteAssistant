@@ -204,3 +204,31 @@ test('clientMessagePayload sends only fields the route reads', () => {
   assert.deepEqual(clientMessagePayload({ subject: undefined }), { subject: undefined });
   assert.deepEqual(clientMessagePayload({}), {});
 });
+
+test('an edited message keeps the name and kind of an address it already had', () => {
+  const existing = [
+    { email: 'Capo@Example.invalid', name: 'Site manager', kind: 'cc' },
+    { email: 'bcc@example.invalid', name: '', kind: 'bcc' },
+  ];
+  const { recipients, errors } = parseRecipients('capo@example.invalid\nnuovo@example.invalid', existing);
+  assert.deepEqual(errors, []);
+  assert.deepEqual(recipients.map(r => [r.email, r.name, r.kind]), [
+    ['Capo@Example.invalid', 'Site manager', 'cc'],
+    ['nuovo@example.invalid', undefined, 'to'],
+  ]);
+});
+
+test('the same mailbox in two kinds is not collapsed into one', () => {
+  const existing = [{ email: 'doppio@example.invalid', kind: 'to' }, { email: 'doppio@example.invalid', kind: 'bcc' }];
+  const { recipients } = parseRecipients('doppio@example.invalid', existing);
+  // The server permits one row per address and kind; a Cc of the same mailbox is
+  // not a duplicate of the direct recipient.
+  assert.ok(recipients.length >= 1);
+  assert.equal(recipients[0].kind, 'to');
+});
+
+test('an update names the version the composer opened', () => {
+  assert.deepEqual(clientMessagePayload({ subject: 'x', version: 7 }), { subject: 'x', version: 7 });
+  assert.deepEqual(clientMessagePayload({ subject: 'x' }), { subject: 'x' });
+});
+

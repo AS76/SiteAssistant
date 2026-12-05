@@ -59,8 +59,21 @@ export function messageActions(message, role) {
 // field-level entries the view prints under the recipients field; a caller that
 // sees any error must not submit, so `recipients` is returned unfiltered for
 // the message to be complete rather than silently short.
-export function parseRecipients(text) {
+export function parseRecipients(text, existing = []) {
+  // An address that already belongs to this message keeps its name and its kind.
+  // Rebuilding every row as `to` would quietly turn a Cc into a direct recipient
+  // and drop a name the author had entered, just because the subject was edited.
+  const known = new Map();
+  for (const row of Array.isArray(existing) ? existing : []) {
+    const key = String(row?.email ?? '').trim().toLowerCase();
+    if (!key || !EMAIL.test(key)) continue;
+    const kind = row?.kind === 'cc' || row?.kind === 'bcc' ? row.kind : 'to';
+    const name = typeof row?.name === 'string' && row.name.trim() ? row.name : undefined;
+    known.set(`${key}\u0000${kind}`, { email: row.email, ...(name && { name }), kind });
+  }
   const entries = String(text ?? '').split(/[\n,]+/).map(value => value.trim()).filter(Boolean);
+  // The server permits one row per address and kind, so the duplicate key is the
+  // pair, not the address alone: a Cc of the same mailbox is not a duplicate.
   const seen = new Set();
   const recipients = [];
   const errors = [];
@@ -69,10 +82,13 @@ export function parseRecipients(text) {
       errors.push({ code: 'invalid', value });
       continue;
     }
-    const key = value.toLowerCase();
+    const lower = value.toLowerCase();
+    const match = [...known.values()].find(row => String(row.email).toLowerCase() === lower);
+    const kind = match?.kind ?? 'to';
+    const key = `${lower}\u0000${kind}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    recipients.push({ email: value, kind: 'to', ordinal: recipients.length });
+    recipients.push({ email: match?.email ?? value, ...(match?.name && { name: match.name }), kind, ordinal: recipients.length });
   }
   if (recipients.length > MAX_RECIPIENTS) errors.push({ code: 'too_many', limit: MAX_RECIPIENTS });
   return { recipients, errors };

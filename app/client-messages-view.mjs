@@ -292,7 +292,11 @@ export function mountClientMessages(root, {
       id: message.id, subject: message.subject ?? '', body: message.body ?? '',
       locale: message.locale === 'en' ? 'en' : 'it', activityRef: message.activity_ref ?? '',
       recipients: (message.recipients ?? []).map(row => row.email).join('\n'),
-    } : { id: '', subject: '', body: '', locale: 'it', activityRef: '', recipients: '' };
+      // The revision the editor opened, and the rows behind it: the save pins the
+      // first and reuses the names and kinds of the second.
+      version: message.version,
+      existingRecipients: message.recipients ?? [],
+    } : { id: '', subject: '', body: '', locale: 'it', activityRef: '', recipients: '', version: undefined, existingRecipients: [] };
     paint();
     const subject = container.querySelector('#client-message-form [name=subject]');
     subject?.focus();
@@ -308,7 +312,7 @@ export function mountClientMessages(root, {
 
   async function submitCompose(form) {
     const data = Object.fromEntries(new FormData(form));
-    const parsed = parseRecipients(data.recipients);
+    const parsed = parseRecipients(data.recipients, editing?.existingRecipients ?? []);
     const errors = [...parsed.errors];
     if (!parsed.recipients.length && !errors.length) errors.push({ code: 'required' });
     const area = form.querySelector('[data-client-recipients-error]');
@@ -327,6 +331,9 @@ export function mountClientMessages(root, {
     const input = {
       subject: data.subject, body: data.body, locale: data.locale === 'en' ? 'en' : 'it',
       activityRef: data.activityRef ?? '', recipients: parsed.recipients,
+      // Only on update: a save names the revision it was composed against, so two
+      // editors on the same draft cannot silently overwrite each other.
+      ...(editing?.version !== undefined && { version: editing.version }),
     };
     const editingId = editing?.id;
     const submit = form.querySelector('[type=submit]');
