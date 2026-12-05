@@ -40,6 +40,10 @@ Permissions in SiteAssistant are **per site**, not global: the same person can b
 
 Diary actions require access to the **Diary** module. An author can still correct their own entry within the seven-day window if their role changes to `viewer`. An owner needs a reason to correct another author's entry, an entry without a linked author or an entry more than seven days old. See [Site diary](../../moduli/diario/#correcting-an-entry-and-viewing-its-history).
 
+### Role assignments in shadow mode
+
+The roles panel may show assignments recorded in **shadow mode** (labelled "Recorded (shadow)"): they are read-only and **do not change operational access**, which remains governed by site members until the authorization engine is activated.
+
 ## How an account is created
 
 An account can be created in three ways:
