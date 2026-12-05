@@ -5,7 +5,7 @@ description: "Terms for using the hosted SiteAssistant demo: purpose, allowed us
 
 > **Document status.** Draft pending legal review (Lex) and controller approval before publication. It is separate from the [privacy notice](../privacy-demo-informativa/) and does not assert invented legal bases: legal points are pending Lex and the controller.
 
-- **Last updated:** 2026-12-05 (draft).
+- **Last updated:** 2026-12-05.
 
 ## 1. Purpose of the demo
 
@@ -33,7 +33,7 @@ The hosted SiteAssistant demo exists solely to **evaluate the product** before a
 
 - Using the demo requires **accepting these terms**: acceptance establishes the relationship for providing the demo service.
 - **Acknowledging the privacy notice** is an action **separate from accepting** these terms and **separate from consent**: the notice does not require consent and acknowledging it is not a condition of use.
-- The **AI assistant is optional** and not necessary to access the demo: its use is described in the [privacy notice](../privacy-demo-informativa/).
+- The **AI assistant is currently disabled** on the hosted demo: no data is sent to AI providers. If it were reactivated, its use would be described in the [privacy notice](../privacy-demo-informativa/).
 
 ## 6. Access and suspension
 
@@ -43,7 +43,8 @@ The hosted SiteAssistant demo exists solely to **evaluate the product** before a
 
 ## 7. Applicable law
 
-- **Pending legal decision (Lex) and controller:** proposed Italian law and Italian courts. Not a final clause until confirmed in legal review.
+- **Italian law**, confirmed by the controller, with Italian courts.
+- Any **mandatory applicable rules** (for example on liability and consumer protection) remain applicable regardless of the chosen law.
 
 ## 8. Changes
 

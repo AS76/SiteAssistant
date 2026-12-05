@@ -5,7 +5,7 @@ description: "Condizioni per l'utilizzo della demo ospitata di SiteAssistant: fi
 
 > **Stato del documento.** Bozza in attesa di revisione legale (Lex) e approvazione del titolare prima della pubblicazione. È separata dall'[informativa privacy](../privacy-demo-informativa/) e non contiene basi giuridiche inventate: i punti legali sono in attesa di Lex e del titolare.
 
-- **Ultimo aggiornamento:** 2026-12-05 (bozza).
+- **Ultimo aggiornamento:** 2026-12-05.
 
 ## 1. Scopo della demo
 
@@ -33,7 +33,7 @@ La demo ospitata di SiteAssistant serve esclusivamente a **valutare il prodotto*
 
 - L'uso della demo richiede l'**accettazione delle presenti condizioni**: è l'accettazione che costituisce il rapporto per l'erogazione del servizio demo.
 - La **presa visione dell'informativa privacy** è un'azione **distinta dall'accettazione** di queste condizioni e **distinta dal consenso**: l'informativa non richiede consenso e la sua presa visione non è una condizione d'uso.
-- L'**assistente AI è facoltativo** e non è necessario per accedere alla demo: il suo uso è descritto nell'[informativa privacy](../privacy-demo-informativa/).
+- L'**assistente AI è attualmente disattivato** sulla demo ospitata: nessun dato viene inviato a provider AI. Se venisse riattivato, il suo uso sarebbe descritto nell'[informativa privacy](../privacy-demo-informativa/).
 
 ## 6. Accesso e sospensione
 
@@ -43,7 +43,8 @@ La demo ospitata di SiteAssistant serve esclusivamente a **valutare il prodotto*
 
 ## 7. Legge applicabile
 
-- **Punto in attesa di decisione legale (Lex) e del titolare:** proposta di legge italiana con foro italiano. Non è una clausola definitiva finché non è confermata in review.
+- **Legge italiana**, confermata dal titolare, con foro italiano.
+- Restano in ogni caso applicabili le **norme inderogabili** eventualmente applicabili (ad esempio in materia di responsabilità e tutela del consumatore), a prescindere dalla legge scelta.
 
 ## 8. Modifiche
 
