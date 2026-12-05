@@ -23,6 +23,7 @@ import { createClientIpResolver, createRateLimiter } from './limits.mjs';
 import { readPagination } from './pagination.mjs';
 import { listAuditEvents, countAuditEvents, appendAttachmentRead } from './audit.mjs';
 import { listWbs, getWbs, importWbs, createWbs, updateWbs } from './wbs.mjs';
+import { createKpiDefinition, listKpiDefinitions, getKpiDefinition, computeKpi } from './kpi-catalogue.mjs';
 import { scheduleOverview, listBaselines, getBaseline, createBaseline, listFreezes, getFreeze, createFreeze,
   exportBaseline, exportFreeze } from './schedule-baselines.mjs';
 import { listSiteProgress, countSiteProgress, getSiteProgressItem, importSiteProgress, updateSiteProgressItem } from './site-progress.mjs';
@@ -1066,6 +1067,23 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
       const schedule = /^\/api\/sites\/([^/]+)\/schedule$/.exec(path);
       if (schedule && method === 'GET') {
         return json(response, 200, await scheduleOverview(db, schedule[1], user));
+      }
+      const kpiCollection = /^\/api\/sites\/([^/]+)\/kpis$/.exec(path);
+      if (kpiCollection && method === 'GET') {
+        return json(response, 200, await listKpiDefinitions(db, { siteId: kpiCollection[1] }, user));
+      }
+      if (kpiCollection && method === 'POST') {
+        return json(response, 201, await createKpiDefinition(db, { ...(await readJson(request)), site_id: kpiCollection[1] }, user));
+      }
+      const kpiCode = /^\/api\/sites\/([^/]+)\/kpis\/([^/]+)(?:\/(compute))?$/.exec(path);
+      if (kpiCode && !kpiCode[3] && method === 'GET') {
+        return json(response, 200, await getKpiDefinition(db, { siteId: kpiCode[1], code: decodeURIComponent(kpiCode[2]) }, user));
+      }
+      if (kpiCode && kpiCode[3] === 'compute' && method === 'POST') {
+        const body = await readJson(request);
+        return json(response, 200, await computeKpi(db, {
+          siteId: kpiCode[1], code: decodeURIComponent(kpiCode[2]), itemIds: body?.itemIds ?? body?.item_ids,
+        }, user));
       }
       const scheduleBaselines = /^\/api\/sites\/([^/]+)\/schedule\/baselines(?:\/([^/]+)(?:\/(export))?)?$/.exec(path);
       if (scheduleBaselines && !scheduleBaselines[2] && method === 'GET') {

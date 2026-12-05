@@ -32,6 +32,18 @@ Progress per item comes from the weighted steps already recorded
 back to the imported percentage when no type is assigned. Hours come from the
 progress item, or from its WBS node when the item has none.
 
+## HTTP contract
+
+| Method | Path | Purpose |
+|---|---|---|
+| `GET` | `/api/sites/:siteId/kpis` | list definitions |
+| `POST` | `/api/sites/:siteId/kpis` | create a definition (owner/editor) |
+| `GET` | `/api/sites/:siteId/kpis/:code` | read one definition |
+| `POST` | `/api/sites/:siteId/kpis/:code/compute` | compute it over `{ "itemIds": [...] }` |
+
+Authorization follows the rest of the API: a site role is required, and only
+owner or editor may create a definition.
+
 ## Reasons instead of fake zeros
 
 A KPI never reports `0` because it could not compute:
@@ -39,6 +51,10 @@ A KPI never reports `0` because it could not compute:
 - `NUMERATOR_UNAVAILABLE:<block>` — the numerator has no data on this perimeter;
 - `DENOMINATOR_UNAVAILABLE:<block>` — the denominator has no data;
 - `DENOMINATOR_ZERO` — the denominator is a real zero (for example no planned hours).
+
+A result can be blocked for more than one reason at once, so `reasons` lists all of
+them and `reason` is the first. Naming only one hides the other, and somebody
+fixing the data would fix half the problem and come back.
 
 Every result also carries `coverage`: the share of the perimeter that has both
 usable hours and recorded progress. A KPI at 100% computed on 20% of the perimeter
@@ -53,4 +69,5 @@ difference.
   change never rewrites history.
 - Building blocks are hours-based only. Cost-based indices (CPI) stay out of scope
   until cost data is trustworthy.
-- No UI in this slice: definitions and values are reachable through the API.
+- No UI in this slice: definitions and values are reachable through the HTTP API
+  listed above.

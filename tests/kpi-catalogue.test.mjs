@@ -5,6 +5,8 @@ import { randomUUID } from 'node:crypto';
 import { openSqliteTestDb, openTestDb, isPg } from './helpers/db.mjs';
 import { authFixture } from './helpers/auth.mjs';
 import { createSite } from '../server/repository.mjs';
+import { createServer } from '../server/http.mjs';
+import { requestListener } from './helpers/auth.mjs';
 import { createKpiDefinition, listKpiDefinitions, computeKpi } from '../server/kpi-catalogue.mjs';
 
 const pgSkip = isPg ? false : 'PostgreSQL not available locally';
@@ -76,7 +78,7 @@ for (const driver of ['sqlite', 'pg']) test(`KPI catalogue ${driver}`, { skip: d
     const zero = await item({ hours: 0, progress: 100 });
     const result = await computeKpi(db, { siteId: site.id, code: 'EVPC', itemIds: [zero] }, auth.users.viewer);
     assert.equal(result.value, null);
-    assert.equal(result.reason, 'DENOMINATOR_ZERO');
+    assert.ok(result.reasons.includes('DENOMINATOR_ZERO'), JSON.stringify(result.reasons));
     assert.equal(result.coverage, 0);
   });
 
@@ -106,5 +108,72 @@ for (const driver of ['sqlite', 'pg']) test(`KPI catalogue ${driver}`, { skip: d
   await t.test('an unknown or inactive KPI is refused', async () => {
     await assert.rejects(() => computeKpi(db, { siteId: site.id, code: 'NOPE', itemIds: [randomUUID()] }, auth.users.viewer),
       error => error.code === 'KPI_NOT_FOUND');
+  });
+
+  await t.test('a mixed perimeter with no usable observation keeps the aggregate null', async () => {
+    // hours but no progress, and progress but no hours: nothing usable, so EV must
+    // stay null instead of collapsing to 0 through the non-usable rows.
+    const withHoursNoProgress = await item({ hours: 100, progress: null });
+    const noHoursWithProgress = await item({ hours: null, progress: 50 });
+    const result = await computeKpi(db, {
+      siteId: site.id, code: 'EVPC', itemIds: [withHoursNoProgress, noHoursWithProgress],
+    }, auth.users.viewer);
+    assert.equal(result.blocks.ev_hours, null, 'EV must be null when nothing is usable');
+    assert.equal(result.value, null);
+    assert.equal(result.reason, 'NUMERATOR_UNAVAILABLE:ev_hours');
+    assert.equal(result.coverage, 0);
+  });
+
+  await t.test('planned progress missing keeps PV null without poisoning EV', async () => {
+    const somePlanned = await item({ hours: 100, progress: 50, planned: null });
+    const planned = await item({ hours: 100, progress: 50, planned: 80 });
+    await define({ code: 'PVR', numerator: 'pv_hours', denominator: 'bac_hours' });
+    const result = await computeKpi(db, { siteId: site.id, code: 'PVR', itemIds: [somePlanned, planned] }, auth.users.viewer);
+    assert.equal(result.blocks.pv_hours, 80);
+    assert.equal(result.blocks.ev_hours, 100);
+    assert.equal(result.value, 40);
+  });
+
+  await t.test('a perimeter naming an item of another site is refused, not narrowed', async () => {
+    const other = await createSite(db, { code: randomUUID(), name: 'Other site' });
+    await db.run('INSERT INTO site_members VALUES (?, ?, ?)', other.id, auth.users.owner.id, 'owner');
+    const foreign = randomUUID();
+    await db.run(`INSERT INTO site_progress_items (id, site_id, source_row, description, planned_hours, progress_pct, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?)`, foreign, other.id, 1, 'Foreign', 10, 10, '2026-01-01T00:00:00.000Z');
+    const own = await item({ hours: 10, progress: 10 });
+    await assert.rejects(
+      () => computeKpi(db, { siteId: site.id, code: 'EVPC', itemIds: [own, foreign] }, auth.users.viewer),
+      error => error.code === 'PERIMETER_INVALID');
+    await assert.rejects(
+      () => computeKpi(db, { siteId: site.id, code: 'EVPC', itemIds: [randomUUID()] }, auth.users.viewer),
+      error => error.code === 'PERIMETER_INVALID');
+  });
+
+  await t.test('the HTTP API exposes definitions and the computation', async () => {
+    const api = requestListener(createServer(db));
+    const call = (method, path, { body, as = 'owner' } = {}) => api(path, { method, body, cookie: auth.cookies[as] });
+
+    const created = await call('POST', `/api/sites/${site.id}/kpis`, {
+      body: { code: 'HTTP1', name: 'Over HTTP', grain: 'site', numerator: 'ev_hours', denominator: 'bac_hours' },
+    });
+    assert.equal(created.status, 201);
+
+    const listed = await call('GET', `/api/sites/${site.id}/kpis`);
+    assert.equal(listed.status, 200);
+    assert.ok(listed.body.some(row => row.code === 'HTTP1'));
+
+    const one = await call('GET', `/api/sites/${site.id}/kpis/http1`);
+    assert.equal(one.status, 200);
+    assert.equal(one.body.code, 'HTTP1');
+
+    const a = await item({ hours: 100, progress: 50 });
+    const computed = await call('POST', `/api/sites/${site.id}/kpis/HTTP1/compute`, { body: { itemIds: [a] } });
+    assert.equal(computed.status, 200);
+    assert.equal(computed.body.value, 50);
+
+    const denied = await call('POST', `/api/sites/${site.id}/kpis`, {
+      as: 'viewer', body: { code: 'HTTP2', name: 'Nope', grain: 'site', numerator: 'ev_hours', denominator: 'none' },
+    });
+    assert.equal(denied.status, 403, 'a viewer cannot create a definition');
   });
 });

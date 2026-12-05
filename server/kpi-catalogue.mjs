@@ -66,6 +66,17 @@ export async function listKpiDefinitions(db, { siteId } = {}, user) {
   return rows.map(row => ({ ...row, active: row.active === 1 || row.active === true }));
 }
 
+export async function getKpiDefinition(db, { siteId, code } = {}, user) {
+  const site = validId(siteId, 'site_id');
+  await requireRole(db, site, user, ['owner', 'editor', 'verifier', 'viewer']);
+  const key = text(code, 'code', { max: 40 }).toUpperCase();
+  const row = await db.get(
+    `SELECT id, code, name, grain, numerator, denominator, description, active, created_at
+       FROM kpi_definitions WHERE site_id = ? AND code = ?`, site, key);
+  if (!row) fail(404, 'Unknown KPI definition.', 'KPI_NOT_FOUND');
+  return { ...row, active: row.active === 1 || row.active === true };
+}
+
 // The numeric building blocks, computed on one explicit perimeter of progress
 // items. Every branch is a NULL when it cannot be computed, never a zero that
 // looks like a real answer.
@@ -76,6 +87,16 @@ async function buildingBlocks(db, { siteId, itemIds }) {
   const ids = itemIds.map(id => validId(id, 'progress_item_id'));
   if (new Set(ids).size !== ids.length) fail(400, 'The perimeter contains a duplicated item.', 'DUPLICATE_PERIMETER');
   const placeholders = ids.map(() => '?').join(', ');
+  // A perimeter that names an item which does not exist, or belongs to another
+  // site, must fail instead of being quietly narrowed: a coverage computed on a
+  // subset of what the caller asked for is a different statement.
+  const known = await db.all(
+    `SELECT id FROM site_progress_items WHERE site_id = ? AND id IN (${placeholders})`, siteId, ...ids);
+  if (known.length !== ids.length) {
+    const found = new Set(known.map(row => String(row.id).toLowerCase()));
+    const missing = ids.filter(id => !found.has(id));
+    fail(400, `The perimeter names ${missing.length} item(s) that do not belong to this site.`, 'PERIMETER_INVALID');
+  }
   const row = await db.get(`WITH items AS (
       SELECT s.id, COALESCE(s.planned_hours, w.planned_hours) AS hours,
         ${effectiveProgressSql} AS actual, s.planned_progress_pct AS planned
@@ -84,15 +105,18 @@ async function buildingBlocks(db, { siteId, itemIds }) {
       WHERE s.site_id = ? AND s.id IN (${placeholders})
     ) SELECT COUNT(*) AS items_total,
       SUM(CASE WHEN hours IS NULL OR hours <= 0 THEN 1 ELSE 0 END) AS items_without_hours,
-      SUM(CASE WHEN hours IS NULL OR hours <= 0 THEN 0 ELSE hours END) AS bac_hours,
-      SUM(CASE WHEN hours IS NULL OR hours <= 0 THEN 0 ELSE hours * actual / 100.0 END) AS ev_hours,
-      SUM(CASE WHEN hours IS NULL OR hours <= 0 THEN 0 ELSE hours * planned / 100.0 END) AS pv_hours,
+      SUM(CASE WHEN hours IS NULL OR hours <= 0 THEN NULL ELSE hours END) AS bac_hours,
+      SUM(CASE WHEN hours IS NULL OR hours <= 0 OR actual IS NULL THEN NULL ELSE hours * actual / 100.0 END) AS ev_hours,
+      SUM(CASE WHEN hours IS NULL OR hours <= 0 OR planned IS NULL THEN NULL ELSE hours * planned / 100.0 END) AS pv_hours,
       SUM(CASE WHEN actual IS NULL THEN 1 ELSE 0 END) AS items_without_progress,
       SUM(CASE WHEN hours IS NULL OR hours <= 0 OR actual IS NULL THEN 0 ELSE 1 END) AS items_usable
     FROM items`, siteId, ...ids);
   const bookings = await db.get(`SELECT COALESCE(SUM(b.hours), 0) AS hours FROM time_bookings b
     WHERE b.site_id = ? AND b.site_progress_item_id IN (${placeholders})`, siteId, ...ids);
-  const bac = row?.bac_hours == null ? null : Number(row.bac_hours);
+  // A perimeter whose items exist but carry no positive hours has a real BAC of
+  // zero, not an unknown one; EV and PV stay null because no observation is usable.
+  const itemsTotal = Number(row?.items_total ?? 0);
+  const bac = row?.bac_hours == null ? (itemsTotal > 0 ? 0 : null) : Number(row.bac_hours);
   const ev = row?.ev_hours == null ? null : Number(row.ev_hours);
   const pv = row?.pv_hours == null ? null : Number(row.pv_hours);
   const ac = Number(bookings?.hours ?? 0);
@@ -123,12 +147,21 @@ export async function computeKpi(db, { siteId, code, itemIds } = {}, user) {
   const numerator = blocks[definition.numerator];
   const denominator = definition.denominator === 'none' ? null : blocks[definition.denominator];
 
-  let value = null, reason = null;
-  if (numerator == null) reason = `NUMERATOR_UNAVAILABLE:${definition.numerator}`;
-  else if (definition.denominator === 'none') value = numerator;
-  else if (denominator == null) reason = `DENOMINATOR_UNAVAILABLE:${definition.denominator}`;
-  else if (Number(denominator) === 0) reason = 'DENOMINATOR_ZERO';
-  else value = (Number(numerator) / Number(denominator)) * 100;
+  let value = null;
+  // Report every blocking condition, not only the first one found: a perimeter can
+  // be uncomputable for two reasons at once, and naming one hides the other.
+  const reasons = [];
+  if (numerator == null) reasons.push(`NUMERATOR_UNAVAILABLE:${definition.numerator}`);
+  if (definition.denominator !== 'none') {
+    if (denominator == null) reasons.push(`DENOMINATOR_UNAVAILABLE:${definition.denominator}`);
+    else if (Number(denominator) === 0) reasons.push('DENOMINATOR_ZERO');
+  }
+  if (!reasons.length) {
+    value = definition.denominator === 'none'
+      ? numerator
+      : (Number(numerator) / Number(denominator)) * 100;
+  }
+  const reason = reasons.length ? reasons[0] : null;
 
   // Coverage: how much of the perimeter actually has usable hours and progress.
   const coverage = blocks.items_total > 0 ? blocks.items_usable / blocks.items_total : 0;
@@ -136,7 +169,7 @@ export async function computeKpi(db, { siteId, code, itemIds } = {}, user) {
   return {
     code: definition.code, name: definition.name, grain: definition.grain,
     numerator: definition.numerator, denominator: definition.denominator,
-    value: round(value), reason,
+    value: round(value), reason, reasons,
     coverage: Number(Math.max(0, Math.min(1, coverage)).toFixed(4)),
     perimeter: { items: blocks.items_total, usable: blocks.items_usable, without_hours: blocks.items_without_hours, without_progress: blocks.items_without_progress },
     blocks: { ev_hours: round(blocks.ev_hours), pv_hours: round(blocks.pv_hours), bac_hours: round(blocks.bac_hours), ac_hours: round(blocks.ac_hours), progress_weighted: round(blocks.progress_weighted) },
