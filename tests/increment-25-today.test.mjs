@@ -382,8 +382,8 @@ test('mobile navigation starts with Today and desktop keeps every group plus Tod
       assert.match(html, /^<a href="#today"/);
       assert.equal((html.match(/<details class="nav-group"/g) || []).length, 3);
       // With Tasks disabled, Today and the groups (including Places, Assets,
-      // Handover and the field view of the areas) total 17.
-      assert.equal((html.match(/<a href=/g) || []).length, 17);
+      // Handover and the field view of the areas) total 18.
+      assert.equal((html.match(/<a href=/g) || []).length, 18);
     }
   }
 });

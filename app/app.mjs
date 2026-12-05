@@ -190,6 +190,7 @@ const paths = {
   'logistics': '<path d="M3.5 8h17v12h-17z"/><path d="M3.5 8L5.5 4h13L20.5 8"/><path d="M12 8v12"/>',
   'deviations': '<path d="M12 4.5l8 15H4z"/><path d="M12 10v4.5"/><circle cx="12" cy="17.4" r="1" fill="currentColor" stroke="none"/>',
   'document': '<path d="M6 3.5h7.5L18 8v12.5H6z"/><path d="M13.5 3.5V8H18"/><path d="M9 12h6M9 15h4.5"/>',
+  'client_messages': '<path d="M6 3.5h7.5L18 8v12.5H6z"/><path d="M13.5 3.5V8H18"/><path d="M9 12h6M9 15h4.5"/>',
   'photo': '<rect x="3.5" y="5" width="17" height="14" rx="2"/><circle cx="9" cy="10" r="1.1" fill="currentColor" stroke="none"/><path d="M4.5 17l5-5 3.5 3.5 3-3 4 4"/>',
   'diary-next': '<path d="M5 19l.9-3.7L16.3 4.9a1.5 1.5 0 012.1 0l.7.7a1.5 1.5 0 010 2.1L8.7 18.1z"/><path d="M14.6 6.6l2.8 2.8"/>',
   'hse': '<path d="M7 13.5a5 5 0 013.4-4.7V6.5h3.2v2.3A5 5 0 0117 13.5"/><path d="M3.5 13.5h17"/><path d="M6 17h12"/>',
@@ -1325,7 +1326,7 @@ function renderSites() {
       <p>${t('evidenceChecksumHint')}</p>${button('evidenceExport', 'evidence-export')}</div></section>`);
   }
   if (role() === 'owner' && siteId) {
-    const modules = [...navGroups(ownerModules).flatMap(group => group.items).filter(module => !['places', 'assets', 'handover', 'areas'].includes(module)), 'workforce_names', 'assets_write'];
+    const modules = [...navGroups(ownerModules).flatMap(group => group.items).filter(module => !['places', 'assets', 'handover', 'areas', 'client_messages'].includes(module)), 'workforce_names', 'assets_write'];
     const members = state.memberAccess?.[siteId]?.members || [];
     $('#main').insertAdjacentHTML('beforeend', `<section class="panel module-access"><div class="panel-body"><h2>${t('moduleAccess')}</h2><p>${t('moduleAccessHint')}</p><div class="table-scroll"><table><thead><tr><th scope="col">${t('accessMember')}</th>${modules.map(module => `<th scope="col">${t(module)}</th>`).join('')}</tr></thead><tbody>${members.map(member => `<tr><th scope="row">${esc(member.name)}<br><small>${esc(member.email)} · ${esc(member.role === 'owner' ? t('accessOwner') : member.role === 'demo_user' ? t('responsibleRole_demo_user') : member.role)}</small></th>${modules.map(module => {
       const assetWriteExcluded = module === 'assets_write' && ['viewer', 'verifier'].includes(member.role);
@@ -1348,7 +1349,7 @@ const siteRoleMemberLabel = (selected, userId) => {
   return member ? `${member.name} · ${member.email}` : userId;
 };
 function siteRoleModules() {
-  return [...navGroups(ownerModules).flatMap(group => group.items).filter(module => !['places', 'assets', 'handover', 'areas'].includes(module)), 'workforce_names', 'assets_write'];
+  return [...navGroups(ownerModules).flatMap(group => group.items).filter(module => !['places', 'assets', 'handover', 'areas', 'client_messages'].includes(module)), 'workforce_names', 'assets_write'];
 }
 function siteRoleOptions(selected = '') {
   return LEGACY_SITE_ROLE_KEYS.map(key => `<option value="${key}"${key === selected ? ' selected' : ''}>${esc(t(`responsibleRole_${key}`))} (${key})</option>`).join('');
@@ -1990,7 +1991,7 @@ const moduleVisible = module => visibleModules([module], currentModules()).lengt
 const permissions = () => corePermissions(role());
 const moduleResources = { wbs: ['wbsPlaceChoices', 'wbsPlaceResults'], deviations: ['deviations', 'reconciliation'], progress: ['progress', 'wbs', 'progressTypes'], bookings: ['bookings', 'workDays', 'employees', 'progress', 'workforceSummary'], workforce_presence: ['workforcePresence'], impacts: ['impacts'], tools: ['tools'], certifications: ['certifications', 'employees', 'certificationsExpiring'], hse: ['hse', 'hseAssets'], logistics: ['purchaseOrders', 'packages', 'shipments'] };
 // Mobile keeps four destinations reachable with the thumb; the rest lives behind «Altro».
-const NAV_ITEMS = ['overview', 'sites', 'tasks', 'wbs', 'places', 'assets', 'registry', 'deviations', 'progress', 'bookings', 'workforce_presence', 'impacts', 'diary', 'tools', 'certifications', 'hse', 'logistics', 'reporting'];
+const NAV_ITEMS = ['overview', 'sites', 'tasks', 'wbs', 'places', 'assets', 'registry', 'deviations', 'client_messages', 'progress', 'bookings', 'workforce_presence', 'impacts', 'diary', 'tools', 'certifications', 'hse', 'logistics', 'reporting'];
 const MOBILE_PRIMARY = ['today', 'tasks', 'diary', 'deviations', 'progress'];
 const TABLET_PRIMARY = [...MOBILE_PRIMARY, 'bookings'];
 const headerNavItems = () => window.matchMedia('(width < 640px)').matches ? MOBILE_PRIMARY : TABLET_PRIMARY;
@@ -4997,6 +4998,22 @@ async function submitCore(form, data) {
 function render() {
   document.body.classList.toggle('report-view', view === 'report');
   renderChrome();
+  // A background reload (visibility change, queue sync) repaints the whole screen.
+  // While the message composer holds unsaved text, that repaint would replace the
+  // form and lose it, so it is deferred; the next render after the user saves or
+  // cancels paints normally. The deferral requires a session: a logout must clear
+  // the screen even with unsaved text in it, or the form would outlive the session
+  // it belongs to. Navigating elsewhere also drops the marker, so the screen it
+  // described is gone.
+  const main = $('#main');
+  // The marker survives only for the same view, session, user and site: anything
+  // else means the screen it described is gone.
+  const scope = session ? `${session.user.id}:${siteId}` : '';
+  if (main && (view !== 'client_messages' || !session || main.clientMessagesScope !== scope)) {
+    main.clientMessagesDirty = false;
+    main.clientMessagesScope = '';
+  }
+  if (view === 'client_messages' && session && main?.clientMessagesDirty) return;
   $('#main').setAttribute('aria-busy', String(loading));
   if (loading) {
     $('#main').innerHTML = view === 'today' ? `<div role="status" aria-label="${t('loading')}">${todaySkeleton(3)}</div>` : `<p role="status">${t('loading')}</p>`;
@@ -5086,6 +5103,20 @@ function render() {
     root.innerHTML = `<p role="status">${esc(t('loading'))}</p>`;
     import('./areas-ui.mjs').then(({ mountHandoverAreas }) => {
       if (canMount()) mountHandoverAreas(root, { api: freshApi, site: siteId, offline, t, errorMessage, connectivity: window });
+    }).catch(error => {
+      if (canMount()) root.innerHTML = `<p role="alert">${esc(errorMessage(error))}</p>`;
+    });
+    return;
+  }
+  if (view === 'client_messages') {
+    const root = $('#main');
+    const mount = root.clientMessagesMount = Symbol();
+    const userId = session.user.id;
+    const canMount = () => view === 'client_messages' && root.clientMessagesMount === mount && session?.user.id === userId;
+    root.innerHTML = `<p role="status">${esc(t('loading'))}</p>`;
+    import('./client-messages-view.mjs').then(({ mountClientMessages }) => {
+      if (canMount()) mountClientMessages(root, { api: freshApi, siteId, userId, siteCode: currentSite()?.code ?? '', siteName: currentSite()?.name ?? '',
+        role: role(), language, offline, t, errorMessage, toast, showModal, closeModal });
     }).catch(error => {
       if (canMount()) root.innerHTML = `<p role="alert">${esc(errorMessage(error))}</p>`;
     });

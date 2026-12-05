@@ -351,11 +351,11 @@ test('navigation filters only explicit denials, preserves anchors and does not m
   const before = structuredClone(modules);
   assert.deepEqual(navGroups(), defaults);
   assert.deepEqual(navGroups({}), defaults);
-  assert.deepEqual(navGroups(modules)[0].items, ['overview']);
+  assert.deepEqual(navGroups(modules)[0].items, ['overview', 'client_messages']);
   assert.deepEqual(visibleModules(['tasks', 'diary', 'sites', 'overview'], modules), ['sites', 'overview']);
-  // Places, Assets, Handover and the field view of the areas stay available when
-  // all optional modules are off.
-  assert.deepEqual(navGroups(Object.fromEntries(MODULES.map(module => [module, false]))).flatMap(group => group.items), ['overview', 'places', 'assets', 'handover', 'areas', 'sites']);
+  // Places, Assets, Handover, the field view of the areas and Client messages
+  // stay available when all optional modules are off.
+  assert.deepEqual(navGroups(Object.fromEntries(MODULES.map(module => [module, false]))).flatMap(group => group.items), ['overview', 'client_messages', 'places', 'assets', 'handover', 'areas', 'sites']);
   assert.deepEqual(modules, before);
   const groups = navGroups(modules); groups[0].items.push('synthetic');
   assert.deepEqual(navGroups(), defaults);

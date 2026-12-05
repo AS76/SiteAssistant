@@ -67,7 +67,7 @@ test('desktop renders three native collapsible sections in order with their modu
     });
     // Today is outside the groups, which include Places, Assets, Handover and the
     // field view of the areas as core links.
-    assert.equal((html.match(/<a href=/g) || []).length, 18);
+    assert.equal((html.match(/<a href=/g) || []).length, 19);
     assert.deepEqual(openState(ui), { operations: true, site: true, management: true });
   }
 });
