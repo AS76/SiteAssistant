@@ -86,3 +86,21 @@ test('padding short rows is charged to the cell budget', () => {
   assert.throws(() => readCsv(csv(body), { maxCells: 12 }), /Too many cells/);
   assert.equal(readCsv(csv(body), { maxCells: 20 }).rows.length, 3);
 });
+
+test('non-UTF-8 bytes are refused instead of collapsing identities', () => {
+  // Two Latin-1 exports whose ids differ only by byte would both decode to
+  // "E-\uFFFD" under a lenient decoder, merging two employees into one key.
+  assert.throws(() => readCsv(Buffer.from([0x69, 0x64, 0x0a, 0x45, 0x2d, 0xe8])), CsvError);
+  assert.throws(() => parseFamily(Buffer.from([0x65, 0x6d, 0x70, 0x6c, 0x6f, 0x79, 0x65, 0x65, 0x5f, 0x69, 0x64, 0x0a, 0x45, 0xe9]), 'employees', { format: 'csv' }),
+    error => error.code === 'INVALID_CSV');
+});
+
+test('a large quoted field is read without character-by-character growth', () => {
+  const big = 'x'.repeat(256 * 1024) + ',' + 'y'.repeat(64 * 1024);
+  const started = process.hrtime.bigint();
+  const { rows } = readCsv(csv(`a,b\n"${big}",tail\n`));
+  const elapsedMs = Number(process.hrtime.bigint() - started) / 1e6;
+  assert.equal(rows[0][0], big);
+  assert.equal(rows[0][1], 'tail');
+  assert.ok(elapsedMs < 2000, `parsing took ${elapsedMs.toFixed(0)} ms`);
+});

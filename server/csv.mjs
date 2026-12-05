@@ -9,10 +9,26 @@
 // delimiter, doubled quotes and line breaks. Anything that cannot be read
 // unambiguously throws, because guessing would silently attach data to the
 // wrong row.
+//
+// Fields are built from slices of the decoded text, never by appending one
+// character at a time: a 5 MiB text field repeated character-by-character
+// multiplies heap use far beyond the file size, and the upload limit alone does
+// not protect a small server from that.
 
 export class CsvError extends Error {}
 
 const DELIMITERS = [',', ';', '\t'];
+
+function decodeUtf8(buffer) {
+  try {
+    // A fatal decoder refuses invalid bytes instead of replacing them with
+    // U+FFFD: two different identifiers must never collapse to the same key
+    // because their bytes were unreadable.
+    return new TextDecoder('utf-8', { fatal: true }).decode(buffer);
+  } catch {
+    throw new CsvError('The file is not valid UTF-8 text. Export it as UTF-8 and retry.');
+  }
+}
 
 function detectDelimiter(line) {
   let best = null;
@@ -33,8 +49,7 @@ function detectDelimiter(line) {
 }
 
 export function readCsv(buffer, { maxRows = 100000, maxCells = 2000000 } = {}) {
-  let text = buffer.toString('utf8');
-  if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
+  const text = decodeUtf8(buffer);
   if (!text.trim()) throw new CsvError('The file is empty.');
 
   const firstBreak = text.search(/\r?\n/);
@@ -42,42 +57,63 @@ export function readCsv(buffer, { maxRows = 100000, maxCells = 2000000 } = {}) {
   const delimiter = detectDelimiter(firstLine);
 
   const rows = [];
-  let row = [], field = '', quoted = false, afterQuote = false, fieldStarted = false;
   let cells = 0;
   const spendCell = () => { if (++cells > maxCells) throw new CsvError('Too many cells.'); };
-  const pushField = () => { row.push(field); field = ''; fieldStarted = false; afterQuote = false; spendCell(); };
-  const pushRow = () => {
-    // A trailing delimiter produces a final empty field: keep it, it is a real column.
-    if (fieldStarted || field !== '' || row.length) pushField();
-    rows.push(row);
-    row = [];
-    if (rows.length > maxRows) throw new CsvError('Too many rows.');
-  };
 
-  for (let i = 0; i < text.length; i++) {
-    const ch = text[i];
-    if (quoted) {
-      if (ch === '"') {
-        if (text[i + 1] === '"') { field += '"'; i++; }
-        else { quoted = false; afterQuote = true; }
-      } else field += ch;
-      continue;
+  let i = 0;
+  const length = text.length;
+  while (i < length) {
+    const row = [];
+    let lineEnd = false;
+    while (!lineEnd) {
+      let value = '';
+      let afterQuote = false;
+      if (text[i] === '"') {
+        i++;
+        const parts = [];
+        for (;;) {
+          const close = text.indexOf('"', i);
+          if (close === -1) throw new CsvError('A quoted field is not closed.');
+          if (close > i) parts.push(text.slice(i, close));
+          if (text[close + 1] === '"') { parts.push('"'); i = close + 2; continue; }
+          i = close + 1;
+          break;
+        }
+        value = parts.length > 1 ? parts.join('') : (parts[0] ?? '');
+        afterQuote = true;
+      } else {
+        const start = i;
+        while (i < length) {
+          const ch = text[i];
+          if (ch === delimiter || ch === '\n' || ch === '\r') break;
+          if (ch === '"') throw new CsvError('A quote inside an unquoted field is ambiguous.');
+          i++;
+        }
+        value = text.slice(start, i);
+      }
+      if (afterQuote) {
+        const ch = text[i];
+        const endOfField = delimiter ? ch === delimiter : ch === undefined;
+        const endOfLine = ch === '\r' || ch === '\n' || ch === undefined;
+        if (!endOfField && !endOfLine) throw new CsvError('Unexpected text after a closing quote.');
+      }
+      row.push(value);
+      spendCell();
+      if (i >= length) { lineEnd = true; break; }
+      const ch = text[i];
+      if (delimiter && ch === delimiter) { i++; continue; }
+      if (ch === '\r') { if (text[i + 1] === '\n') i++; i++; lineEnd = true; break; }
+      if (ch === '\n') { i++; lineEnd = true; break; }
+      if (afterQuote) throw new CsvError('Unexpected text after a closing quote.');
+      // An unquoted field that ended here ended on a delimiter, newline or EOF.
+      lineEnd = true;
     }
-    if (afterQuote) {
-      if (delimiter && ch === delimiter) { pushField(); fieldStarted = true; continue; }
-      if (ch === '\r') { if (text[i + 1] === '\n') i++; pushRow(); continue; }
-      if (ch === '\n') { pushRow(); continue; }
-      throw new CsvError('Unexpected text after a closing quote.');
-    }
-    if (ch === '"' && field === '') { quoted = true; fieldStarted = true; continue; }
-    if (delimiter && ch === delimiter) { pushField(); fieldStarted = true; continue; }
-    if (ch === '\r') { if (text[i + 1] === '\n') i++; pushRow(); continue; }
-    if (ch === '\n') { pushRow(); continue; }
-    if (ch === '"') throw new CsvError('A quote inside an unquoted field is ambiguous.');
-    field += ch; fieldStarted = true;
+    rows.push(row);
+    if (rows.length > maxRows) throw new CsvError('Too many rows.');
   }
-  if (quoted) throw new CsvError('A quoted field is not closed.');
-  if (fieldStarted || field !== '' || row.length) pushRow();
+
+  // A file that ends with a newline produces no extra empty row; the loop above
+  // already stops at the last character, so nothing to trim here.
 
   const rawHeader = (rows.shift() || []).map(value => value.trim());
   // A trailing separator on the header line names no column. If that unnamed
