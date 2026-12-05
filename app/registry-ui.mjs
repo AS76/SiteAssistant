@@ -22,6 +22,7 @@ const labels = {
     workforceApplyDecision: 'Registra la decisione', workforceActivate: 'Attiva la revisione',
     workforceDisabled: 'Il titolare del cantiere deve attivare la revisione.',
     workforceForbidden: 'Servono i permessi sui nomi e sull’anagrafica.',
+    workforceApplyFailed: 'Attribuzione non applicata: {status}. L’elenco è stato aggiornato.',
     workforceStatus: { matched: 'Collegato', unresolved: 'Da rivedere', applied: 'Applicato', stale: 'Da aggiornare',
       conflicting: 'Conflitto', compensated: 'Annullato', disappeared: 'Scomparso' },
   },
@@ -48,6 +49,7 @@ const labels = {
     workforceApplyDecision: 'Record the decision', workforceActivate: 'Activate review',
     workforceDisabled: 'The site owner must activate review.',
     workforceForbidden: 'Named workforce and registry permissions are required.',
+    workforceApplyFailed: 'Attribution was not applied: {status}. The list has been refreshed.',
     workforceStatus: { matched: 'Linked', unresolved: 'Needs review', applied: 'Applied', stale: 'Needs refresh',
       conflicting: 'Conflict', compensated: 'Rolled back', disappeared: 'Disappeared' },
   },
@@ -357,7 +359,14 @@ export function mountRegistry(root, { api, siteId, role, language, offline, t, e
           decisions: [{ recordId: form.bridge.employeeId, field: form.bridge.field,
             revision: form.bridge.revision, decision }],
         });
-        await api.workforceBridge.apply(siteId, batch.id);
+        const applied = await api.workforceBridge.apply(siteId, batch.id);
+        const failed = (applied.items ?? []).find(item => !['applied', 'matched', 'unresolved'].includes(item.status));
+        if (failed) {
+          body.insertAdjacentHTML('afterbegin', `<p role="alert">${esc(
+            copy.workforceApplyFailed.replace('{status}', statusLabel(failed.status)))}</p>`);
+          await loadBridge();
+          return;
+        }
         await loadBridge();
       } catch (value) {
         body.insertAdjacentHTML('afterbegin', `<p role="alert">${esc(bridgeError(value))}</p>`);
