@@ -78,6 +78,41 @@ export function mountClientMessages(root, {
   let busy = false;
   let generation = 0;
 
+  // A background reload replaces this screen (the application repaints on
+  // visibility change), which would take an unsaved message with it. The draft is
+  // kept per site for the life of the tab and restored on mount; it is dropped the
+  // moment the message is saved or the user cancels.
+  const draftKey = `client-message-draft:${siteId}`;
+  const canStore = (() => { try { return typeof sessionStorage !== 'undefined' && sessionStorage !== null; } catch { return false; } })();
+  function readDraft() {
+    if (!canStore) return null;
+    try {
+      const raw = sessionStorage.getItem(draftKey);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' && typeof parsed.subject === 'string' ? parsed : null;
+    } catch { return null; }
+  }
+  function writeDraft(value) {
+    if (!canStore) return;
+    try {
+      if (value) sessionStorage.setItem(draftKey, JSON.stringify(value));
+      else sessionStorage.removeItem(draftKey);
+    } catch { /* A full or blocked storage must not break the composer. */ }
+  }
+  const draftFormState = () => {
+    const form = container.querySelector('#client-message-form');
+    if (!form || !editing) return null;
+    return {
+      ...editing,
+      subject: form.elements.subject?.value ?? editing.subject,
+      body: form.elements.body?.value ?? editing.body,
+      locale: form.elements.locale?.value === 'en' ? 'en' : 'it',
+      activityRef: form.elements.activityRef?.value ?? editing.activityRef,
+      recipients: form.elements.recipients?.value ?? editing.recipients,
+    };
+  };
+
   // The delivery endpoint is the authoritative per-recipient view; the list row
   // is the fallback while the detail is still loading.
   const messageById = id => (detail?.message?.id === id ? detail.message : null)
@@ -293,6 +328,7 @@ export function mountClientMessages(root, {
 
   function startEdit(message) {
     if (!canWrite) return;
+    writeDraft(null);
     detailId = ''; detail = null; detailError = null;
     editing = message ? {
       id: message.id, subject: message.subject ?? '', body: message.body ?? '',
@@ -348,6 +384,7 @@ export function mountClientMessages(root, {
       if (editingId) await api.updateClientMessage(siteId, editingId, input);
       else await api.createClientMessage(siteId, input);
       editing = null;
+      writeDraft(null);
       await refresh(editingId ? 'clientMessageUpdated' : 'clientMessageCreated');
     } catch (caught) {
       formError(form, clientError(caught));
@@ -458,7 +495,7 @@ export function mountClientMessages(root, {
     const id = target.dataset.id ?? '';
     switch (target.dataset.client) {
       case 'new': startEdit(null); break;
-      case 'cancel-edit': editing = null; paint(); break;
+      case 'cancel-edit': editing = null; writeDraft(null); paint(); break;
       case 'open':
         if (!id) return;
         detailId = id; detail = null; detailError = null; detailPending = true;
@@ -487,6 +524,12 @@ export function mountClientMessages(root, {
     if (template.locale === 'it' || template.locale === 'en') form.elements.locale.value = template.locale;
   }, { signal });
 
+  container.addEventListener('input', event => {
+    if (!editing || !event.target.closest('#client-message-form')) return;
+    const state = draftFormState();
+    if (state) writeDraft(state);
+  }, { signal });
+
   container.addEventListener('submit', event => {
     const form = event.target.closest('#client-message-form');
     if (!form) return;
@@ -494,6 +537,12 @@ export function mountClientMessages(root, {
     void submitCompose(form);
   }, { signal });
 
+  // Restore an unsaved draft before the first paint: the application may have
+  // replaced this screen while the user was in another tab.
+  if (!offline && canWrite) {
+    const saved = readDraft();
+    if (saved) editing = saved;
+  }
   paint();
   if (!offline) void init();
 }
