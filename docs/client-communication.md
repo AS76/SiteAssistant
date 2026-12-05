@@ -3,9 +3,9 @@
 A client message is a **first-class record scoped to one site**. It carries its
 own recipients and a free reference to the site activity it talks about. This
 slice defines the model, the validation, the site isolation, the review
-lifecycle and the delivery of an approved message, and exposes them over HTTP.
-The composer and review interface that would call those routes is a separate
-slice; the HTTP contract below is the boundary between them.
+lifecycle and the delivery of an approved message, exposes them over HTTP, and
+gives them a working screen. The HTTP contract is the boundary between the
+server rules and the interface that drives them.
 
 ## The model
 
@@ -210,6 +210,7 @@ rather than blanking them, so a missing value is a visible template defect
 instead of an empty line. It returns `null` for a code and locale that have no
 built-in default.
 
+
 ## HTTP contract
 
 The routes live in the site-scoped block of `server/http.mjs`, next to the KPI
@@ -264,10 +265,41 @@ A rejected delivery is not an HTTP error: the send reached the transport and the
 outcome was recorded, so the response is `200` with `delivery_state` `rejected`
 or `unknown` and the per-recipient code in `last_delivery_error`.
 
+
+## Interface
+
+The **Comunicazione cliente / Client messages** view (route `#client_messages`,
+next to Deviations) is the working screen for the lifecycle. It reads and writes
+the records above through the API and adds no rule of its own: the buttons it
+shows come from `app/client-messages-ui.mjs`, which mirrors the server's state
+machine and role split, so a viewer never sees an action and an editor never
+sees **Approve**.
+
+- **List.** Subject, state, recipient count, creation instant and, once the
+  message has left, the delivery summary. A row opens the detail.
+- **Composer.** Subject, body, message language (`it`/`en`), optional activity
+  reference and recipients, one address per line or comma-separated. The helper
+  trims, deduplicates by lowercase address and refuses more than 50 with a
+  field-level message. A template picker fills subject and body from the site
+  template list, defaults included; the text is inserted as written, with
+  `{placeholders}` left visible, exactly as the server leaves an unknown
+  placeholder visible.
+- **Review.** Submit for review, edit, cancel and delete in `draft` and
+  `rejected`; approve or reject in `in_review` for the owner only, with the
+  rejection note asked in the application's dialog and at least 3 characters;
+  rework from `rejected`; delete of a `cancelled` message for the owner only.
+  An approved message shows **Send** only while it is still unsent.
+- **Delivery.** After a send the detail shows the summary and one outcome per
+  recipient (`accepted`, `rejected`, `unknown`). A mixed result is shown as
+  *delivered to some recipients only* and never as delivered to all.
+- **History.** The message's own state transitions, with actor, instant and note.
+- **Roles and offline.** Every site role reads. Owner and editor compose; the
+  owner approves. A viewer sees the list and the detail without controls. The
+  screen is online-only: offline it says so and offers no composer, because a
+  message write is not queued on the device.
+
 ## Declared gaps
 
-- **No UI.** The HTTP contract above exists, but the composer and review
-  interface with its IT/EN copy are not part of this slice.
 - **No retry.** A `rejected` or `unknown` delivery closes the message: this
   slice does not retry it, and a message left in `sending` by an interrupted
   process has no recovery path yet. Both are separate decisions.

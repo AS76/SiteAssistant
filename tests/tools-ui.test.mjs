@@ -8,7 +8,7 @@ import { messages } from '../app/i18n.mjs';
 
 test('desktop navigation groups keep every route in the requested sections', () => {
   assert.deepEqual(navGroups(), [
-    { label: 'navOperations', items: ['overview', 'tasks', 'deviations', 'diary'] },
+    { label: 'navOperations', items: ['overview', 'tasks', 'deviations', 'client_messages', 'diary'] },
     // Places, Assets, Handover and the field view of the areas are core site
     // destinations, alongside the optional site modules.
     { label: 'navSite', items: ['progress', 'bookings', 'wbs', 'places', 'assets', 'handover', 'areas', 'impacts'] },
@@ -16,7 +16,7 @@ test('desktop navigation groups keep every route in the requested sections', () 
   ]);
   const groups = navGroups();
   groups[0].items.push('report');
-  assert.deepEqual(navGroups()[0].items, ['overview', 'tasks', 'deviations', 'diary']);
+  assert.deepEqual(navGroups()[0].items, ['overview', 'tasks', 'deviations', 'client_messages', 'diary']);
   for (const language of ['it', 'en']) {
     for (const key of ['navOperations', 'navSite', 'navManagement', 'tools', 'certifications', 'certificationsSub', 'certStatus_valid']) assert.equal(typeof messages[language][key], 'string');
   }

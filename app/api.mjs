@@ -62,6 +62,22 @@ export const certificationPayload = input => {
 };
 const wireFilters = filters => Object.fromEntries(Object.entries(filters).map(([key, value]) =>
   [key.replace(/[A-Z]/g, letter => `_${letter.toLowerCase()}`), value]));
+// The message body is prose and the site comes from the path, so the payload
+// carries only the fields the route reads. The recipient rows carry the
+// composer's display ordinal; the server assigns its own, so it is not sent.
+const clientMessageFields = ['subject', 'body', 'locale'];
+export const clientMessagePayload = input => {
+  const result = {};
+  for (const field of clientMessageFields) if (Object.hasOwn(input, field)) result[field] = input[field];
+  if (Object.hasOwn(input, 'activityRef')) result.activity_ref = input.activityRef;
+  else if (Object.hasOwn(input, 'activity_ref')) result.activity_ref = input.activity_ref;
+  if (input.recipients !== undefined) {
+    result.recipients = input.recipients.map(({ email, name, kind }) => ({
+      email, ...(name !== undefined && { name }), ...(kind !== undefined && { kind }),
+    }));
+  }
+  return result;
+};
 
 async function base64File(blob) {
   const bytes = new Uint8Array(await blob.arrayBuffer());
@@ -262,6 +278,25 @@ export function createApi({ baseUrl = DEFAULT_BASE_URL, fetchImpl = globalThis.f
     createCertification: async input => certificationFromApi(await request('/api/certifications', certificationPayload(input))),
     updateCertification: async (id, input) => certificationFromApi(await request(`/api/certifications/${encodeURIComponent(id)}`, certificationPayload(input), { method: 'PATCH' })),
     deleteCertification: id => request(`/api/certifications/${encodeURIComponent(id)}`, undefined, { method: 'DELETE' }),
+    listClientMessages: siteId => request(`/api/sites/${encodeURIComponent(siteId)}/client-messages`),
+    getClientMessage: (siteId, id) =>
+      request(`/api/sites/${encodeURIComponent(siteId)}/client-messages/${encodeURIComponent(id)}`),
+    createClientMessage: (siteId, input) =>
+      request(`/api/sites/${encodeURIComponent(siteId)}/client-messages`, clientMessagePayload(input), { method: 'POST' }),
+    updateClientMessage: (siteId, id, input) =>
+      request(`/api/sites/${encodeURIComponent(siteId)}/client-messages/${encodeURIComponent(id)}`, clientMessagePayload(input), { method: 'PATCH' }),
+    deleteClientMessage: (siteId, id) =>
+      request(`/api/sites/${encodeURIComponent(siteId)}/client-messages/${encodeURIComponent(id)}`, undefined, { method: 'DELETE' }),
+    transitionClientMessage: (siteId, id, input) =>
+      request(`/api/sites/${encodeURIComponent(siteId)}/client-messages/${encodeURIComponent(id)}/transition`, input, { method: 'POST' }),
+    sendClientMessage: (siteId, id, input = {}) =>
+      request(`/api/sites/${encodeURIComponent(siteId)}/client-messages/${encodeURIComponent(id)}/send`, input, { method: 'POST' }),
+    listClientMessageEvents: (siteId, id) =>
+      request(`/api/sites/${encodeURIComponent(siteId)}/client-messages/${encodeURIComponent(id)}/events`),
+    listClientMessageDeliveries: (siteId, id) =>
+      request(`/api/sites/${encodeURIComponent(siteId)}/client-messages/${encodeURIComponent(id)}/deliveries`),
+    listClientMessageTemplates: siteId =>
+      request(`/api/sites/${encodeURIComponent(siteId)}/client-message-templates`),
     listHseAssets: async (filters = {}) => (await request(`/api/hse/assets${query({ siteId: filters.siteId })}`)).map(camelRecord),
     listInspectionTemplates: siteId => request(`/api/hse/inspection-templates${query({ siteId })}`),
     createInspection: async (input, options) => inspectionFromApi(await request('/api/hse/inspections', input, options)),
