@@ -325,6 +325,34 @@ Le scadenze sono date di calendario (`YYYY-MM-DD`), non istanti: il server le co
 
 `GET /api/deviations/reconciliation` restituisce `counts` e `items`. `counts` contiene i due controlli — `closed_without_date` e `close_before_approval` — e `items` una riga per segnalazione, con `kind`, `id`, `deviation_no`, `title`, `official_status` e `disagreement_days`. Serve l'accesso al modulo `deviations` e `site_id` è obbligatorio: se manca o non è un UUID la risposta è `400 VALIDATION_ERROR`. I controlli confrontano le date ufficiali importate e non guardano gli stati interni; `disagreement_days` resta `null` quando la distanza non è calcolabile.
 
+## Comunicazioni al cliente
+
+Le comunicazioni al cliente sono messaggi formali registrati sul cantiere: oggetto, corpo in testo semplice, lingua, destinatari con ruolo (a, cc, ccn) e un riferimento libero all'attività del cantiere. Non c'è ancora un'interfaccia: la composizione e la revisione passano dall'API. La funzione non ha una chiave di modulo: autorizza per ruolo di cantiere, tutti i membri leggono, owner ed editor scrivono, inviano e annullano.
+
+| Metodo | Percorso | Accesso | Note |
+| :-- | :-- | :-- | :-- |
+| GET | `/api/sites/{siteId}/client-messages` | membro | Elenco per cantiere, dal più recente |
+| POST | `/api/sites/{siteId}/client-messages` | owner/editor | Crea un messaggio in stato bozza |
+| GET | `/api/sites/{siteId}/client-messages/{id}` | membro | Dettaglio con stato e riepilogo di consegna |
+| PATCH | `/api/sites/{siteId}/client-messages/{id}` | owner/editor | Aggiornamento parziale; sostituisce l'insieme dei destinatari |
+| DELETE | `/api/sites/{siteId}/client-messages/{id}` | owner/editor, solo owner se annullato | Elimina il messaggio e la sua cronologia |
+| POST | `/api/sites/{siteId}/client-messages/{id}/transition` | vedi sotto | `{ to, note?, version? }`: cambio di stato del ciclo di revisione |
+| POST | `/api/sites/{siteId}/client-messages/{id}/send` | owner/editor | `{ version? }` opzionale: invia un messaggio approvato, una volta sola |
+| GET | `/api/sites/{siteId}/client-messages/{id}/events` | membro | Cronologia degli stati, dalla più antica |
+| GET | `/api/sites/{siteId}/client-messages/{id}/deliveries` | membro | Riepilogo di consegna ed esito per ciascun destinatario |
+| GET | `/api/sites/{siteId}/client-message-templates` | membro | Modelli del cantiere, predefiniti sotto le sovrascritture |
+| PUT | `/api/sites/{siteId}/client-message-templates` | owner/editor | `{ code, locale, subject, body }`: crea o sostituisce un modello del cantiere |
+
+Il ciclo di revisione parte da `draft` e ammette solo queste transizioni: da `draft` a `in_review` (owner/editor), da `in_review` a `approved` (solo owner), da `in_review` a `rejected` (solo owner, con nota di almeno 3 caratteri), da `rejected` di nuovo a `draft` (owner/editor, per la riscrittura), da `draft`, `in_review` o `rejected` a `cancelled` (owner/editor). Un editor non può approvare: chi rivede non è un delegato dell'autore. Ogni transizione appone una riga nella cronologia del messaggio e scrive la propria voce di audit nella stessa transazione; una transizione eseguita su uno stato cambiato nel frattempo risponde `409 CLIENT_MESSAGE_TRANSITION`.
+
+Un messaggio approvato è congelato: nessuna transizione ne esce, modificarlo o eliminarlo risponde `409 CLIENT_MESSAGE_LOCKED`. Un cambiamento significa un messaggio nuovo. In `in_review` le modifiche sono rifiute con lo stesso codice, perché chi rivede deve vedere esattamente ciò che è stato messo in revisione, destinatari compresi.
+
+L'invio richiede lo stato `approved` e avviene una volta sola: il primo chiamante che ottiene la presa in carico vince, il secondo riceve `409 CLIENT_MESSAGE_ALREADY_SENT`. La consegna è un messaggio per destinatario, così un indirizzo in ccn non compare mai negli header degli altri. L'esito si registra per ciascun destinatario: `accepted` (il servizio di posta ha accettato il messaggio), `unknown` (l'accettazione non è dimostrabile) o `rejected` (rifiutato) con il codice in `last_delivery_error`; `delivered_at` è scritto solo per un destinatario accettato. Il riepilogo del messaggio è `accepted` solo se lo sono tutti: un esito misto resta `rejected` a livello di messaggio, mentre le righe dei destinatari dicono quali indirizzi sono passati. Il messaggio inviato con esito `rejected` o `unknown` non è un errore HTTP: la risposta è `200` con l'esito registrato. Non esiste un tentativo successivo: una consegna rifiutata o sconosciuta chiude il messaggio, e un processo interrotto dopo la presa in carico lascia il messaggio in `sending`, né inviato né reinviabile. Un rimbalzo successivo all'accettazione non è tracciato: l'esito registra ciò che il servizio di posta ha accettato, non ciò che la casella ha ricevuto.
+
+I modelli di testo sono per cantiere e per lingua (`progress_update` e `deviation_notice` hanno testi predefiniti in italiano e inglese); un segnaposto senza valore resta visibile nel testo invece di sparire. La rendicontazione della consegna non è una conferma della lettura: registra l'accettazione del trasporto, non l'approvazione di una persona.
+
+Errori principali: `404 MESSAGE_NOT_FOUND` per un messaggio inesistente o di un altro cantiere, `409 CLIENT_MESSAGE_LOCKED` per una scrittura che lo stato congela, `409 CLIENT_MESSAGE_TRANSITION` per una transizione non ammessa, `409 CLIENT_MESSAGE_NOT_APPROVED` per un invio prima dell'approvazione, `409 CLIENT_MESSAGE_ALREADY_SENT` e `409 CLIENT_MESSAGE_DELIVERY_CONFLICT` per un secondo invio o una presa in carico di un altro mittente, `409 MESSAGE_CONFLICT` per una `version` superata, `503 MAIL_NOT_CONFIGURED` quando il server non ha un servizio di posta configurato (rifiuto prima della presa in carico). Un `site_id` nel corpo che non corrisponde al percorso risponde `400 VALIDATION_ERROR` prima di toccare il messaggio.
+
 ## Prenotazioni ore
 
 Le prenotazioni si registrano anche dalla vista **Prenotazioni ore**. Tutte e tre le rotte richiedono sia `bookings` sia `workforce_names`, oltre ai ruoli sul cantiere indicati sotto.

@@ -325,6 +325,34 @@ Due dates are calendar dates (`YYYY-MM-DD`), not instants: the server stores the
 
 `GET /api/deviations/reconciliation` returns `counts` and `items`. `counts` holds the two checks — `closed_without_date` and `close_before_approval` — and `items` one row per finding, with `kind`, `id`, `deviation_no`, `title`, `official_status` and `disagreement_days`. Access to the `deviations` module is required and `site_id` is mandatory: if it is missing or not a UUID the response is `400 VALIDATION_ERROR`. The checks compare the imported official dates and do not look at the internal statuses; `disagreement_days` stays `null` when the distance cannot be calculated.
 
+## Client communication
+
+Client communications are formal messages recorded on the site: subject, plain-text body, language, recipients with a bucket (to, cc, bcc) and a free reference to the site activity. There is no interface yet: composing and reviewing go through the API. The function has no module key: it authorises by site role, every member reads, owners and editors write, send and cancel.
+
+| Method | Path | Access | Notes |
+| :-- | :-- | :-- | :-- |
+| GET | `/api/sites/{siteId}/client-messages` | member | List for the site, newest first |
+| POST | `/api/sites/{siteId}/client-messages` | owner/editor | Creates a message in draft state |
+| GET | `/api/sites/{siteId}/client-messages/{id}` | member | Detail with state and delivery summary |
+| PATCH | `/api/sites/{siteId}/client-messages/{id}` | owner/editor | Partial update; replaces the recipient set |
+| DELETE | `/api/sites/{siteId}/client-messages/{id}` | owner/editor, owner only when cancelled | Deletes the message and its history |
+| POST | `/api/sites/{siteId}/client-messages/{id}/transition` | see below | `{ to, note?, version? }`: review-lifecycle state change |
+| POST | `/api/sites/{siteId}/client-messages/{id}/send` | owner/editor | Optional `{ version? }`: sends an approved message, once only |
+| GET | `/api/sites/{siteId}/client-messages/{id}/events` | member | State history, oldest first |
+| GET | `/api/sites/{siteId}/client-messages/{id}/deliveries` | member | Delivery summary and outcome per recipient |
+| GET | `/api/sites/{siteId}/client-message-templates` | member | Site templates, defaults merged under overrides |
+| PUT | `/api/sites/{siteId}/client-message-templates` | owner/editor | `{ code, locale, subject, body }`: creates or replaces a site template |
+
+The review lifecycle starts at `draft` and admits only these transitions: from `draft` to `in_review` (owner/editor), from `in_review` to `approved` (owner only), from `in_review` to `rejected` (owner only, with a note of at least 3 characters), from `rejected` back to `draft` (owner/editor, for rework), and from `draft`, `in_review` or `rejected` to `cancelled` (owner/editor). An editor cannot approve: the reviewer is not the author's proxy. Every transition appends one row to the message's history and writes its audit event in the same transaction; a transition executed on a state changed in the meantime answers `409 CLIENT_MESSAGE_TRANSITION`.
+
+An approved message is frozen: no transition leaves it, and editing or deleting it answers `409 CLIENT_MESSAGE_LOCKED`. A change means a new message. In `in_review` edits are refused with the same code, because the reviewer must see exactly what was sent for review, addressees included.
+
+Sending requires the `approved` state and happens once: the first caller that takes the claim wins, the second receives `409 CLIENT_MESSAGE_ALREADY_SENT`. Delivery is one message per recipient, so a bcc address never appears in the other recipients' headers. The outcome is recorded per recipient: `accepted` (the mail service accepted the message), `unknown` (acceptance could not be proven) or `rejected` (refused) with the code in `last_delivery_error`; `delivered_at` is written only for an accepted recipient. The message summary is `accepted` only if every recipient was: a mixed result stays `rejected` at message level, while the recipient rows say which addresses went through. A delivery recorded as `rejected` or `unknown` is not an HTTP error: the response is `200` with the outcome recorded. There is no retry: a rejected or unknown delivery closes the message, and a process interrupted after the claim leaves the message in `sending`, neither sent nor sendable again. A later bounce is not tracked: the outcome records what the mail service accepted, not what the mailbox received.
+
+Text templates are per site and per locale (`progress_update` and `deviation_notice` have built-in Italian and English defaults); a placeholder with no value stays visible in the text instead of disappearing. The delivery report is not a read receipt: it records the transport's acceptance, not a person's approval.
+
+Main errors: `404 MESSAGE_NOT_FOUND` for an unknown message or one belonging to another site, `409 CLIENT_MESSAGE_LOCKED` for a write the state freezes, `409 CLIENT_MESSAGE_TRANSITION` for a transition the lifecycle does not allow, `409 CLIENT_MESSAGE_NOT_APPROVED` for a send before approval, `409 CLIENT_MESSAGE_ALREADY_SENT` and `409 CLIENT_MESSAGE_DELIVERY_CONFLICT` for a second send or a claim held by another sender, `409 MESSAGE_CONFLICT` for a stale `version`, `503 MAIL_NOT_CONFIGURED` when the server has no mail service configured (refused before the claim). A `site_id` in the body that disagrees with the path answers `400 VALIDATION_ERROR` before the message is touched.
+
 ## Time bookings
 
 Bookings are also recorded from the **Time bookings** view. All three endpoints require both `bookings` and `workforce_names` in addition to the site roles below.

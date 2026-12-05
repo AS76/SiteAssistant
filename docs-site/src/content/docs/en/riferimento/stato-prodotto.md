@@ -45,6 +45,7 @@ This page describes the currently published version. It is deliberately explicit
 - **Cost impacts**: viewing and closing with a result are also available in the interface; creating an impact and updating amounts stay API only.
 - **Site attachments** and **attachment deletion**: uploading to a site and removal stay API only.
 - **Linking employees to the registry**: workforce rows link to registry people through the API, with preview, decisions, apply and rollback; the interface does not expose the commands yet. Available to owners and editors holding both modules.
+- **Client communication**: creating, reviewing, approving and sending formal client messages through the API. A message starts as a draft, only an owner approves or rejects it, an approved message is frozen and sending happens once with an outcome per recipient; the interface does not exist yet and a rejected or unknown delivery has no retry.
 
 ## Not available
 
