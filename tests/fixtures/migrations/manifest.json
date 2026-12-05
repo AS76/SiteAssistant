@@ -514,5 +514,11 @@
     "file": "093_deviation_workflow_status.sql",
     "sqlite": "08952690df41ad6fa83feb020d99e6deaacc94855644cc674c5edc0c1b1580b5",
     "pg": "08952690df41ad6fa83feb020d99e6deaacc94855644cc674c5edc0c1b1580b5"
+  },
+  {
+    "version": "094",
+    "file": "094_wbs_audit.sql",
+    "sqlite": "2e0a01d93f9ed615642410094ec0e98852cbaeee97b962155ff92fb6b4446ab5",
+    "pg": "e9925ed1e3aebb240dcc0cb232cbce6a8e6d23f770dd87ccc80a602fd4a00533"
   }
 ]

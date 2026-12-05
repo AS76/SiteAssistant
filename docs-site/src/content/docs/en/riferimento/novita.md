@@ -7,6 +7,8 @@ This page collects the changes visible to those who use the application. It is n
 
 ## 5 December 2026
 
+- **Time Schedule: changes are traceable.** Creating, editing and archiving WBS nodes now records an event with author, instant and before/after values, and so do changes coming from imports. An import that re-reads identical values produces no events. Events are readable through the audit API; the dedicated node panel comes next.
+
 - **Site progress: duplicate rows no longer trade places.** When two rows share the same key, a reimport matches them by content, so reordering the file does not move values from one activity to another. If both change in the same file, the import reports them as ambiguous instead of guessing. See [Import a planning export](../../amministrazione/import-pianificazione/).
 
 ## 5 December 2026
