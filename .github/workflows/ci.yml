@@ -13,39 +13,104 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # One place decides whether the change can skip the heavy jobs. The predicate
+  # is deliberately narrow: public documentation content and Markdown only.
+  # Anything else runs the suites, including docs/ files that tests read, such
+  # as design-system.tokens.json.
+  changes:
+    name: Changes
+    runs-on: ubuntu-latest
+    outputs:
+      code: ${{ steps.diff.outputs.code }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: diff
+        name: Classify the change
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" != "pull_request" ]; then echo "code=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          base="${{ github.event.pull_request.base.sha }}"
+          changed="$(git diff --name-only "$base"...HEAD)"
+          if [ -z "$changed" ]; then echo "code=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          if printf '%s\n' "$changed" | grep -qvE '^(docs-site/|.*\.md$)'; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "code=false" >> "$GITHUB_OUTPUT"
+            echo "Documentation-only change: heavy jobs report success without running."
+          fi
+
   browser-c03:
+    # If the classifier fails, run the suites rather than silently reporting success.
+    if: always()
     name: C03 browser regression
+    needs: changes
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
+        if: needs.changes.outputs.code != 'false'
         with:
           node-version: '24'
-      - run: npm ci || npm install --no-audit --no-fund
-      - run: npm install --no-save --package-lock=false playwright@1.65.1
-      - run: npx playwright install --with-deps chromium
-      - run: npm run test:browser:c03
+      - if: needs.changes.outputs.code != 'false'
+        run: npm ci || npm install --no-audit --no-fund
+      - if: needs.changes.outputs.code != 'false'
+        run: npm install --no-save --package-lock=false playwright@1.65.1
+      - if: needs.changes.outputs.code != 'false'
+        run: npx playwright install --with-deps chromium
+      - if: needs.changes.outputs.code != 'false'
+        run: npm run test:browser:c03
 
   test:
+    # If the classifier fails, run the suites rather than silently reporting success.
+    if: always()
     name: Test (SQLite e PGlite)
+    needs: changes
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
       - uses: actions/setup-node@v4
+        if: needs.changes.outputs.code != 'false'
         with:
           node-version: '24'
-      - run: node tests/check-discovery.mjs
-      - run: npm ci || npm install --no-audit --no-fund
-      - run: env -u DATABASE_URL npm test
+      - if: needs.changes.outputs.code != 'false'
+        run: node tests/check-discovery.mjs
+      - if: needs.changes.outputs.code != 'false'
+        run: npm ci || npm install --no-audit --no-fund
+      # The suite is split across shards and the shards run together, so a
+      # machine with more cores finishes sooner. test-shard needs an explicit
+      # file list: with a directory argument each shard ran the whole suite.
+      - if: needs.changes.outputs.code != 'false'
+        name: Run tests in shards
+        shell: bash
         env:
           SA_MIGRATION_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
-      - run: npm run test:schema
+        run: |
+          mapfile -t files < <(ls tests/*.test.mjs)
+          cores="$(nproc 2>/dev/null || echo 2)"
+          shards=$(( cores > 4 ? 4 : cores ))
+          [ "$shards" -lt 1 ] && shards=1
+          echo "Running ${#files[@]} test files in $shards shard(s) on $cores core(s)."
+          status=0
+          pids=()
+          for i in $(seq 1 "$shards"); do
+            env -u DATABASE_URL node --test --test-shard="$i/$shards" "${files[@]}" &
+            pids+=($!)
+          done
+          for pid in "${pids[@]}"; do wait "$pid" || status=1; done
+          exit $status
+      - if: needs.changes.outputs.code != 'false'
+        run: npm run test:schema
 
   postgres:
+    # If the classifier fails, run the suites rather than silently reporting success.
+    if: always()
     name: Test (PostgreSQL reale)
+    needs: changes
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -68,10 +133,29 @@ jobs:
         with:
           fetch-depth: 0
       - uses: actions/setup-node@v4
+        if: needs.changes.outputs.code != 'false'
         with:
           node-version: '24'
-      - run: node tests/check-discovery.mjs
-      - run: npm ci || npm install --no-audit --no-fund
-      - run: env -u DATABASE_URL npm run test:pg
+      - if: needs.changes.outputs.code != 'false'
+        run: node tests/check-discovery.mjs
+      - if: needs.changes.outputs.code != 'false'
+        run: npm ci || npm install --no-audit --no-fund
+      - if: needs.changes.outputs.code != 'false'
+        name: Run PostgreSQL tests in shards
+        shell: bash
         env:
           SA_MIGRATION_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          mapfile -t files < <(ls tests/*.test.mjs)
+          cores="$(nproc 2>/dev/null || echo 2)"
+          shards=$(( cores > 4 ? 4 : cores ))
+          [ "$shards" -lt 1 ] && shards=1
+          echo "Running ${#files[@]} test files in $shards shard(s) on $cores core(s)."
+          status=0
+          pids=()
+          for i in $(seq 1 "$shards"); do
+            env -u DATABASE_URL node --test --test-shard="$i/$shards" "${files[@]}" &
+            pids+=($!)
+          done
+          for pid in "${pids[@]}"; do wait "$pid" || status=1; done
+          exit $status
