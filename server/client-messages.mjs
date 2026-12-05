@@ -260,7 +260,13 @@ export async function deleteClientMessage(db, messageId, user) {
     // of the site owner, not of the editor who wrote it.
     await requireRole(tx, existing.site_id, user, existing.state === 'cancelled' ? ['owner'] : WRITE_ROLES);
     if (!DELETABLE.includes(existing.state)) throw locked(existing.state);
-    await tx.run('DELETE FROM client_messages WHERE id = ? AND site_id = ?', existing.id, existing.site_id);
+    // The delete names the state and version it read. Without that, a draft read
+    // here could be approved by another transaction before this statement runs,
+    // and the frozen approval would be deleted by a write that never saw it.
+    const removed = await tx.run(`DELETE FROM client_messages
+      WHERE id = ? AND site_id = ? AND state = ? AND version = ?`,
+    existing.id, existing.site_id, existing.state, existing.version);
+    if (Number(removed?.rowCount ?? 1) === 0) throw locked(existing.state);
     return { id: existing.id, site_id: existing.site_id };
   });
 }
@@ -285,6 +291,12 @@ export async function transitionClientMessage(db, messageId, input = {}, user) {
     const existing = await findMessage(tx, messageId, user);
     if (!existing) throw missing();
     if (!rule.from.includes(existing.state)) throw transitionError(existing.state, to);
+    // A caller may pin the revision it reviewed. Without this check a stale
+    // approval survives a reject-and-rework cycle, because the state returns to
+    // in_review while the text underneath it has been replaced.
+    if (input.version !== undefined && Number(input.version) !== Number(existing.version)) {
+      throw transitionError(existing.state, to);
+    }
     await requireRole(tx, existing.site_id, user, rule.roles);
     if (rule.requiresNote && (!note || note.length < NOTE_MIN)) {
       throw invalid(`A rejection note of at least ${NOTE_MIN} characters is required.`);
@@ -295,11 +307,14 @@ export async function transitionClientMessage(db, messageId, input = {}, user) {
     // The update names the state it read: if another transition got there first
     // the count is zero and this is a conflict, not a second move from a state
     // the caller no longer holds.
+    // State alone is not enough: a rejection and rework can return the message to
+    // the same state, and a stale approval would then freeze the replacement text
+    // rather than the revision it actually read. The version closes that window.
     const result = await tx.run(`UPDATE client_messages
       SET state = ?, approved_at = ?, approved_by = ?, updated_at = ?, version = version + 1
-      WHERE id = ? AND site_id = ? AND state = ?`,
+      WHERE id = ? AND site_id = ? AND state = ? AND version = ?`,
     to, approving ? at : existing.approved_at, approving ? user.id : existing.approved_by,
-    at, existing.id, existing.site_id, existing.state);
+    at, existing.id, existing.site_id, existing.state, existing.version);
     if (Number(result?.rowCount ?? 1) === 0) throw transitionError(existing.state, to);
     await tx.run(`INSERT INTO client_message_state_events
       (id, message_id, from_state, to_state, actor, at, note) VALUES (?, ?, ?, ?, ?, ?, ?)`,

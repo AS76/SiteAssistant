@@ -236,4 +236,44 @@ for (const driver of ['sqlite', 'pg']) test(`client message review ${driver}`, {
     assert.deepEqual(await events(created.id), []);
     assert.deepEqual(await auditRows(created.id), []);
   });
+
+  await t.test('a stale approval cannot freeze replacement content', async () => {
+    const created = await createClientMessage(db, {
+      site_id: siteA.id, subject: 'Cycle', body: 'First text', locale: 'it',
+      recipients: [{ email: 'cycle@example.invalid' }],
+    }, auth.users.owner);
+    await transitionClientMessage(db, created.id, { to: 'in_review' }, auth.users.owner);
+    // The reviewer reads the message here.
+    const observed = await getClientMessage(db, created.id, auth.users.owner);
+
+    // Meanwhile the author is rejected, reworks the text and resubmits.
+    await transitionClientMessage(db, created.id, { to: 'rejected', note: 'Rewrite the dates' }, auth.users.owner);
+    await transitionClientMessage(db, created.id, { to: 'draft' }, auth.users.owner);
+    await updateClientMessage(db, created.id, { body: 'Second text' }, auth.users.owner);
+    await transitionClientMessage(db, created.id, { to: 'in_review' }, auth.users.owner);
+
+    // The stale approval still names the version it read: it must not freeze the
+    // replacement text under the reviewer's name.
+    await assert.rejects(
+      () => transitionClientMessage(db, created.id, { to: 'approved', version: observed.version }, auth.users.owner),
+      error => error.code === 'CLIENT_MESSAGE_TRANSITION');
+    const current = await getClientMessage(db, created.id, auth.users.owner);
+    assert.equal(current.state, 'in_review');
+    assert.equal(current.body, 'Second text');
+  });
+
+  await t.test('a message that became cancelled cannot be deleted under a draft read', async () => {
+    const created = await createClientMessage(db, {
+      site_id: siteA.id, subject: 'Delete guard', body: 'Text', locale: 'it',
+      recipients: [{ email: 'guard@example.invalid' }],
+    }, auth.users.owner);
+    const observed = await getClientMessage(db, created.id, auth.users.owner);
+    await transitionClientMessage(db, created.id, { to: 'cancelled' }, auth.users.owner);
+    // The editor still holds the draft they saw; the delete names that state and
+    // version, so it cannot remove what is now cancelled at a stale version.
+    await assert.rejects(
+      () => deleteClientMessage(db, created.id, auth.users.editor),
+      error => error.status === 409 || error.status === 403);
+    assert.equal((await getClientMessage(db, created.id, auth.users.owner)).state, 'cancelled');
+  });
 });
