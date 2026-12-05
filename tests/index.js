@@ -47,6 +47,7 @@ import './wbs-operational.test.mjs';
 import './wbs-upgrade.test.mjs';
 import './hr.test.mjs';
 import './site-progress.test.mjs';
+import './schedule-baselines.test.mjs';
 import './deviations.test.mjs';
 import './deviation-reconciliation.test.mjs';
 import './deviation-registry.test.mjs';
