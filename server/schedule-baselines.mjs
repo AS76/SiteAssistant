@@ -17,6 +17,27 @@ const MAX_LABEL = 200;
 const MAX_MOTIVATION = 4000;
 const MAX_KPI_RULES_BYTES = 32768;
 
+function compareText(a, b) {
+  const left = String(a ?? ''), right = String(b ?? '');
+  return left < right ? -1 : left > right ? 1 : 0;
+}
+
+// Use one explicit, locale-independent order for hashing and export. Database
+// collation and JavaScript localeCompare can disagree on case, so neither is
+// used as the canonical order.
+function compareSnapshot(a, b) {
+  const level = Number(a.level) - Number(b.level);
+  if (level) return level;
+  const leftNull = a.sort_order == null, rightNull = b.sort_order == null;
+  if (leftNull !== rightNull) return leftNull ? 1 : -1;
+  if (!leftNull) {
+    const sort = Number(a.sort_order) - Number(b.sort_order);
+    if (sort) return sort;
+  }
+  return compareText(a.wbs_code, b.wbs_code)
+    || compareText(a.schedule_item_id, b.schedule_item_id);
+}
+
 function siteId(value) {
   return uuid(value, 'site_id');
 }
@@ -104,8 +125,9 @@ function snapItem(row) {
 }
 
 function digest(items) {
+  const ordered = items.slice().sort(compareSnapshot);
   return createHash('sha256')
-    .update(JSON.stringify(items.map(item => SNAPSHOT_FIELDS.map(field => item[field]))))
+    .update(JSON.stringify(ordered.map(item => SNAPSHOT_FIELDS.map(field => item[field]))))
     .digest('hex');
 }
 
@@ -185,7 +207,7 @@ async function writeAccess(tx, site, user) {
 
 async function currentItems(db, site) {
   const rows = await listWbs(db, { siteId: site, flat: 1 });
-  return rows.map(snapItem);
+  return rows.map(snapItem).sort(compareSnapshot);
 }
 
 async function latestBaseline(db, site) {
@@ -217,15 +239,17 @@ async function insertItems(tx, table, ownerColumn, ownerId, site, items) {
 }
 
 async function baselineItems(db, id) {
-  return await db.all(`SELECT ${SNAPSHOT_FIELDS.join(', ')} FROM schedule_baseline_items
+  const rows = await db.all(`SELECT ${SNAPSHOT_FIELDS.join(', ')} FROM schedule_baseline_items
     WHERE baseline_id = ? ORDER BY level, CASE WHEN sort_order IS NULL THEN 1 ELSE 0 END,
       sort_order, wbs_code, schedule_item_id`, id);
+  return rows.sort(compareSnapshot);
 }
 
 async function freezeItems(db, id) {
-  return await db.all(`SELECT ${SNAPSHOT_FIELDS.join(', ')} FROM schedule_freeze_items
+  const rows = await db.all(`SELECT ${SNAPSHOT_FIELDS.join(', ')} FROM schedule_freeze_items
     WHERE freeze_id = ? ORDER BY level, CASE WHEN sort_order IS NULL THEN 1 ELSE 0 END,
       sort_order, wbs_code, schedule_item_id`, id);
+  return rows.sort(compareSnapshot);
 }
 
 export async function scheduleOverview(db, inputSite, user) {

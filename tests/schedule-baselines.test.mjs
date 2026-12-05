@@ -246,5 +246,26 @@ for (const driver of ['sqlite', 'pg']) {
       const afterEditFreeze = await send(`/freezes/${firstFreeze.id}/export`);
       t.assert.deepStrictEqual(afterEditFreeze.body, freezeExport.body);
     });
+
+    await t.test('snapshot hashing and export use one locale-independent order', async () => {
+      const upper = randomUUID(), lower = randomUUID();
+      await scheduleItem(db, site.id, {
+        id: upper, wbs_code: 'A', description: 'Synthetic upper-case order', level: 0, sort_order: 1,
+      });
+      await scheduleItem(db, site.id, {
+        id: lower, wbs_code: 'a', description: 'Synthetic lower-case order', level: 0, sort_order: 1,
+      });
+
+      const latest = checked(t, await send('/baselines'), 200).at(-1);
+      const ordered = checked(t, await createBaseline({
+        kind: 'revised', supersedes_id: latest.id,
+        motivation: 'Synthetic baseline for canonical item ordering.',
+      }), 201);
+      const exported = await send(`/baselines/${ordered.id}/export`);
+      checked(t, exported, 200);
+      const document = JSON.parse(exported.body.toString('utf8'));
+      t.assert.deepStrictEqual(document.items.slice(0, 3).map(item => item.wbs_code), ['1', 'A', 'a']);
+      t.assert.match(ordered.schedule_digest, /^[0-9a-f]{64}$/);
+    });
   });
 }
