@@ -495,3 +495,44 @@ for (const interruption of ['before claim commit', 'after claim commit', 'after 
     t.assert.ok(events.some(event => event.event === 'invitations_listed' && event.user_id === null));
   });
 }
+
+test('acknowledging the notice is recorded apart from acceptance, and only with a published notice', async t => {
+  const previous = process.env.PRIVACY_NOTICE_URL;
+  const activateForm = (token, extra = {}) => new URLSearchParams({ token, password, confirmation: password, ...extra }).toString();
+  const post = (request, token, extra) => request('/api/auth/activate', {
+    method: 'POST',
+    headers: { 'content-type': 'application/x-www-form-urlencoded', 'sec-fetch-site': 'same-origin' },
+    rawBody: activateForm(token, extra),
+  });
+  try {
+    // With a configured notice, ticking the box writes one informative event.
+    process.env.PRIVACY_NOTICE_URL = 'https://example.invalid/notice';
+    const withNotice = await fixture(t);
+    const first = await issued(t, withNotice, { locale: 'it' });
+    t.assert.strictEqual((await post(withNotice.request, first.token, { notice_acknowledged: '1' })).status, 303);
+    const recorded = await withNotice.db.all("SELECT * FROM auth_events WHERE event = 'privacy_notice_acknowledged'");
+    t.assert.strictEqual(recorded.length, 1);
+    t.assert.deepStrictEqual(JSON.parse(recorded[0].detail_json), {
+      notice_url: 'https://example.invalid/notice', source: 'activation',
+    });
+    // Acknowledging is not consent and not acceptance of terms: no such event exists.
+    t.assert.strictEqual((await withNotice.db.all("SELECT 1 FROM auth_events WHERE event LIKE '%consent%' OR event LIKE '%terms%'")).length, 0);
+
+    // Activation succeeds without ticking: acknowledgement is never enforced.
+    const skippedInvite = await withNotice.invite('skipped@example.invalid', undefined, { locale: 'it' });
+    t.assert.strictEqual(skippedInvite.status, 201);
+    const skippedToken = link(withNotice.mail.at(-1)).searchParams.get('token');
+    t.assert.strictEqual((await post(withNotice.request, skippedToken)).status, 303);
+    t.assert.strictEqual((await withNotice.db.all("SELECT 1 FROM auth_events WHERE event = 'privacy_notice_acknowledged'")).length, 1);
+
+    // Without a published notice nothing is recorded even if the field is posted.
+    delete process.env.PRIVACY_NOTICE_URL;
+    const withoutNotice = await fixture(t);
+    const second = await issued(t, withoutNotice, { locale: 'it' });
+    t.assert.strictEqual((await post(withoutNotice.request, second.token, { notice_acknowledged: '1' })).status, 303);
+    t.assert.strictEqual((await withoutNotice.db.all("SELECT 1 FROM auth_events WHERE event = 'privacy_notice_acknowledged'")).length, 0);
+  } finally {
+    if (previous === undefined) delete process.env.PRIVACY_NOTICE_URL;
+    else process.env.PRIVACY_NOTICE_URL = previous;
+  }
+});

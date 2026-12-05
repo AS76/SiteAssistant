@@ -85,3 +85,14 @@ test('a configured notice with quoting characters cannot break out of the attrib
   assert.doesNotMatch(html, /a"onmouseover=/);
   assert.match(html, /%22/);
 });
+
+test('the acknowledgement checkbox appears only with a published notice, unchecked', () => {
+  const without = withoutNoticeEnv(() => activationPage({ locale: 'it', showForm: true }));
+  assert.doesNotMatch(without, /notice_acknowledged/);
+  const withNotice = withNoticeEnv('https://example.invalid/notice', () => activationPage({ locale: 'it', showForm: true }));
+  assert.match(withNotice, /<input type="checkbox" name="notice_acknowledged" value="1">/);
+  assert.doesNotMatch(withNotice, /checked/, 'never preselected');
+  assert.match(withNotice, /Dichiaro di aver preso visione dell’informativa privacy\./);
+  const english = withNoticeEnv('https://example.invalid/notice', () => activationPage({ locale: 'en', showForm: true }));
+  assert.match(english, /I confirm I have read the privacy notice\./);
+});
