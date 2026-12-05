@@ -4998,6 +4998,11 @@ async function submitCore(form, data) {
 function render() {
   document.body.classList.toggle('report-view', view === 'report');
   renderChrome();
+  // A background reload (visibility change, queue sync) repaints the whole screen.
+  // While the message composer holds unsaved text, that repaint would replace the
+  // form and lose it, so it is deferred; the next render after the user saves or
+  // cancels paints normally.
+  if (view === 'client_messages' && $('#main')?.clientMessagesDirty) return;
   $('#main').setAttribute('aria-busy', String(loading));
   if (loading) {
     $('#main').innerHTML = view === 'today' ? `<div role="status" aria-label="${t('loading')}">${todaySkeleton(3)}</div>` : `<p role="status">${t('loading')}</p>`;
@@ -5099,7 +5104,7 @@ function render() {
     const canMount = () => view === 'client_messages' && root.clientMessagesMount === mount && session?.user.id === userId;
     root.innerHTML = `<p role="status">${esc(t('loading'))}</p>`;
     import('./client-messages-view.mjs').then(({ mountClientMessages }) => {
-      if (canMount()) mountClientMessages(root, { api: freshApi, siteId, userId, siteCode: currentSite()?.code ?? '', siteName: currentSite()?.name ?? '',
+      if (canMount()) mountClientMessages(root, { api: freshApi, siteId, siteCode: currentSite()?.code ?? '', siteName: currentSite()?.name ?? '',
         role: role(), language, offline, t, errorMessage, toast, showModal, closeModal });
     }).catch(error => {
       if (canMount()) root.innerHTML = `<p role="alert">${esc(errorMessage(error))}</p>`;

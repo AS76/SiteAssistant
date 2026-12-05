@@ -53,7 +53,7 @@ function dateText(value, language) {
 }
 
 export function mountClientMessages(root, {
-  api, siteId, userId = '', siteCode = '', siteName = '', role, language = 'it', offline = false,
+  api, siteId, siteCode = '', siteName = '', role, language = 'it', offline = false,
   t, errorMessage = error => error?.message || 'error', toast = () => {},
   showModal = null, closeModal = null,
 }) {
@@ -61,7 +61,7 @@ export function mountClientMessages(root, {
   previous?.abort?.();
   const controller = new AbortController();
   const signal = controller.signal;
-  mounted.set(root, { abort: () => controller.abort() });
+  mounted.set(root, { abort: () => { controller.abort(); root.clientMessagesDirty = false; } });
   root.innerHTML = '<div data-client-messages></div>';
   const container = root.firstElementChild;
   const alive = () => !signal.aborted && root.isConnected && container.isConnected;
@@ -82,39 +82,13 @@ export function mountClientMessages(root, {
   // visibility change), which would take an unsaved message with it. The draft is
   // kept per site for the life of the tab and restored on mount; it is dropped the
   // moment the message is saved or the user cancels.
-  // The draft belongs to a person, not to a tab: without the user in the key, the
-  // next account to sign in on this tab would inherit someone else's unsaved
-  // message, recipients included.
-  const draftKey = `client-message-draft:${userId || 'anonymous'}:${siteId}`;
-  const canStore = (() => { try { return typeof sessionStorage !== 'undefined' && sessionStorage !== null; } catch { return false; } })();
-  function readDraft() {
-    if (!canStore) return null;
-    try {
-      const raw = sessionStorage.getItem(draftKey);
-      if (!raw) return null;
-      const parsed = JSON.parse(raw);
-      return parsed && typeof parsed === 'object' && typeof parsed.subject === 'string' ? parsed : null;
-    } catch { return null; }
-  }
-  function writeDraft(value) {
-    if (!canStore) return;
-    try {
-      if (value) sessionStorage.setItem(draftKey, JSON.stringify(value));
-      else sessionStorage.removeItem(draftKey);
-    } catch { /* A full or blocked storage must not break the composer. */ }
-  }
-  const draftFormState = () => {
-    const form = container.querySelector('#client-message-form');
-    if (!form || !editing) return null;
-    return {
-      ...editing,
-      subject: form.elements.subject?.value ?? editing.subject,
-      body: form.elements.body?.value ?? editing.body,
-      locale: form.elements.locale?.value === 'en' ? 'en' : 'it',
-      activityRef: form.elements.activityRef?.value ?? editing.activityRef,
-      recipients: form.elements.recipients?.value ?? editing.recipients,
-    };
-  };
+  // A composer that holds unsaved text marks the screen dirty; the application
+  // asks before replacing the screen, so a background refresh does not throw the
+  // text away. Keeping the mount alive is simpler and safer than persisting a
+  // draft and reconciling it afterwards: no storage, no restore, no second save.
+  const setDirty = value => { root.clientMessagesDirty = Boolean(value); };
+  const isDirty = () => Boolean(root.clientMessagesDirty);
+  const composerDirty = () => Boolean(editing) && isDirty();
 
   // The delivery endpoint is the authoritative per-recipient view; the list row
   // is the fallback while the detail is still loading.
@@ -331,7 +305,7 @@ export function mountClientMessages(root, {
 
   function startEdit(message) {
     if (!canWrite) return;
-    writeDraft(null);
+    setDirty(false);
     detailId = ''; detail = null; detailError = null;
     editing = message ? {
       id: message.id, subject: message.subject ?? '', body: message.body ?? '',
@@ -392,8 +366,8 @@ export function mountClientMessages(root, {
       else await api.createClientMessage(siteId, input);
       if (editing !== composer) return;
       editing = null;
-      writeDraft(null);
-      await refresh(editingId ? 'clientMessageUpdated' : 'clientMessageCreated');
+      setDirty(false);
+        await refresh(editingId ? 'clientMessageUpdated' : 'clientMessageCreated');
     } catch (caught) {
       formError(form, clientError(caught));
       if (submit && form.isConnected) submit.disabled = false;
@@ -503,7 +477,7 @@ export function mountClientMessages(root, {
     const id = target.dataset.id ?? '';
     switch (target.dataset.client) {
       case 'new': startEdit(null); break;
-      case 'cancel-edit': editing = null; writeDraft(null); paint(); break;
+      case 'cancel-edit': editing = null; setDirty(false); paint(); break;
       case 'open':
         if (!id) return;
         detailId = id; detail = null; detailError = null; detailPending = true;
@@ -530,16 +504,14 @@ export function mountClientMessages(root, {
     form.elements.subject.value = template.subject ?? '';
     form.elements.body.value = template.body ?? '';
     if (template.locale === 'it' || template.locale === 'en') form.elements.locale.value = template.locale;
-    // Assigning values does not fire an input event, so the draft written on typing
-    // would still describe the text before the template. Persist what is now shown.
-    const applied = draftFormState();
-    if (applied) writeDraft(applied);
+    // Assigning values does not fire an input event; the composer is dirty all the
+    // same, so a background refresh must not replace it.
+    setDirty(true);
   }, { signal });
 
   container.addEventListener('input', event => {
     if (!editing || !event.target.closest('#client-message-form')) return;
-    const state = draftFormState();
-    if (state) writeDraft(state);
+    setDirty(true);
   }, { signal });
 
   container.addEventListener('submit', event => {
@@ -549,12 +521,7 @@ export function mountClientMessages(root, {
     void submitCompose(form);
   }, { signal });
 
-  // Restore an unsaved draft before the first paint: the application may have
-  // replaced this screen while the user was in another tab.
-  if (!offline && canWrite) {
-    const saved = readDraft();
-    if (saved) editing = saved;
-  }
+  setDirty(false);
   paint();
   if (!offline) void init();
 }
