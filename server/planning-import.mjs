@@ -4,6 +4,7 @@ import { deviationImportMeta, recordDeviationImportEvent, registeredDeviationExp
 import { readWorkbook, XlsxLimitError } from './xlsx.mjs';
 import { DEMO_ROLE, EDIT_ROLES, RepositoryError, getSite, requireRole } from './repository.mjs';
 import { sourceTimestamp, stableId, reconcileWbsSource, reconcileWbsMissing } from './wbs.mjs';
+import { recordWorkforceSourceVersions } from './workforce-source.mjs';
 
 const fail = (code, message, status = 400) => { throw new RepositoryError(status, message, code); };
 export const MAX_IMPORT_BYTES = 20 * 1024 * 1024;
@@ -472,16 +473,22 @@ export async function applyFamily(db, { siteId, family, rows, rejected = [], use
     if (familyModule(family)) await requireModule(tx, siteId, user, familyModule(family));
     const currentMapping = await loadMapping(tx, siteId, family);
     if (mapping && mappingDigest(mapping) !== mappingDigest(currentMapping)) fail('PREVIEW_MISMATCH', 'Mapping changed; request a new preview.', 409);
-    if (['time_schedule', 'deviations', 'daily_log'].includes(family)) await tx.run('UPDATE sites SET id = id WHERE id = ?', siteId);
+    // The workforce bridge shares the site lock with both import paths so the
+    // versioned source record and the projection cannot diverge mid-import.
+    if (['employees', 'time_schedule', 'deviations', 'daily_log'].includes(family)) {
+      await tx.run('UPDATE sites SET id = id WHERE id = ?', siteId);
+    }
     const diarySite = family === 'daily_log' ? await getSite(tx, siteId) : null;
     if (preview_token) verifyPreviewToken(preview_token, {
       buffer, family, siteId, rows, rejected, timeZone: diarySite?.time_zone ?? timeZone, mapping: currentMapping, completeVerified,
     });
     const runId = randomUUID(), at = new Date().toISOString(), keys = [], seenWbs = [];
+    const importedEmployees = new Set();
     const wbsScope = family === 'time_schedule' ? (await tx.get('SELECT scope_id FROM wbs_import_sources WHERE site_id = ?', siteId))?.scope_id || 'planning-upload' : null;
     await tx.run(`INSERT INTO planning_import_runs (id, site_id, family, filename, file_sha256, file_data, created_by, created_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, runId, siteId, family, filename, buffer ? digest(buffer) : null, buffer, user.id, at);
     const result = await compare(tx, { siteId, family, rows, rejected, mapping: currentMapping }, async ({ row, values, category, id, ctx }) => {
+      if (family === 'employees') importedEmployees.add(id);
       if (family === 'time_schedule') {
         seenWbs.push(id);
         await reconcileWbsSource(tx, { site: siteId, id, values, scope: wbsScope, run: runId, user, at, unchanged: category === 'unchanged' });
@@ -515,6 +522,17 @@ export async function applyFamily(db, { siteId, family, rows, rejected = [], use
       siteId, family, row.key, id, row.identity_state, runId, at, at);
     });
     if (family === 'time_schedule') await reconcileWbsMissing(tx, siteId, wbsScope, runId, completeVerified && result.rejected.count === 0, seenWbs);
+    if (family === 'employees') {
+      // The generic workbook import never deletes projection rows: it records
+      // additions and changes for the rows in this file but does not close
+      // absent employees as disappeared.
+      const current = await tx.all(`SELECT id, employee_no, first_name, last_name, company, team, source_entity_key_id
+        FROM employees WHERE site_id = ?`, siteId);
+      await recordWorkforceSourceVersions(tx, {
+        siteId, rows: current.filter(row => importedEmployees.has(row.id)), kind: 'workbook',
+        ref: runId, complete: false, at,
+      });
+    }
     const counts = Object.fromEntries(Object.entries(result).map(([key, value]) => [key, value.count]));
     // Removed is informative only; applied removal count is always zero.
     const applied = { added: counts.added, updated: counts.updated, unchanged: counts.unchanged, rejected: counts.rejected, removed: 0 };

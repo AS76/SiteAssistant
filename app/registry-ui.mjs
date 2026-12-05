@@ -11,6 +11,19 @@ const labels = {
     changed: 'La scheda è cambiata. Riaprila prima di salvare.',
     blocked: 'Prima dell’archiviazione occorre chiudere o riassegnare i riferimenti.',
     actions: { create: 'Creazione', update: 'Modifica', archive: 'Archiviazione' },
+    workforceBridge: 'Ponte occupazionale',
+    workforceBridgeHint: 'Rivedi un valore importato e collegalo a una persona, un’impresa o una squadra. Un nome uguale è solo un suggerimento.',
+    workforceEmployee: 'Dipendente importato', workforcePerson: 'Persona', workforceCompany: 'Impresa', workforceTeam: 'Squadra',
+    workforceReview: 'Rivedi', workforceBack: 'Torna all’elenco', workforceOriginal: 'Valore importato',
+    workforceNoLabel: 'Nessun valore importato', workforceLinked: 'Collegato a', workforcePrevious: 'Ultimo collegamento',
+    workforceCandidates: 'Corrispondenze', workforceDisappeared: 'Assente dall’ultima importazione completa.',
+    workforceDecision: 'Decisione', workforceChoose: 'Scegli', workforceLink: 'Collega la corrispondenza',
+    workforceCreate: 'Crea una nuova anagrafica', workforceUnresolved: 'Lascia irrisolto', workforceTarget: 'Corrispondenza',
+    workforceApplyDecision: 'Registra la decisione', workforceActivate: 'Attiva la revisione',
+    workforceDisabled: 'Il titolare del cantiere deve attivare la revisione.',
+    workforceForbidden: 'Servono i permessi sui nomi e sull’anagrafica.',
+    workforceStatus: { matched: 'Collegato', unresolved: 'Da rivedere', applied: 'Applicato', stale: 'Da aggiornare',
+      conflicting: 'Conflitto', compensated: 'Annullato', disappeared: 'Scomparso' },
   },
   en: {
     people: 'People', companies: 'Companies', teams: 'Crews', affiliations: 'Affiliations', tasks: 'Open tasks',
@@ -24,13 +37,26 @@ const labels = {
     changed: 'The record changed. Open it again before saving.',
     blocked: 'Close or reassign the references before archiving.',
     actions: { create: 'Created', update: 'Updated', archive: 'Archived' },
+    workforceBridge: 'Workforce bridge',
+    workforceBridgeHint: 'Review an imported value and link it to a person, company or crew. A matching name is only a suggestion.',
+    workforceEmployee: 'Imported employee', workforcePerson: 'Person', workforceCompany: 'Company', workforceTeam: 'Crew',
+    workforceReview: 'Review', workforceBack: 'Back to the list', workforceOriginal: 'Imported value',
+    workforceNoLabel: 'No imported value', workforceLinked: 'Linked to', workforcePrevious: 'Last link',
+    workforceCandidates: 'Matches', workforceDisappeared: 'Absent from the latest complete import.',
+    workforceDecision: 'Decision', workforceChoose: 'Choose', workforceLink: 'Link the match',
+    workforceCreate: 'Create a new registry record', workforceUnresolved: 'Leave unresolved', workforceTarget: 'Match',
+    workforceApplyDecision: 'Record the decision', workforceActivate: 'Activate review',
+    workforceDisabled: 'The site owner must activate review.',
+    workforceForbidden: 'Named workforce and registry permissions are required.',
+    workforceStatus: { matched: 'Linked', unresolved: 'Needs review', applied: 'Applied', stale: 'Needs refresh',
+      conflicting: 'Conflict', compensated: 'Rolled back', disappeared: 'Disappeared' },
   },
 };
 const esc = value => String(value ?? '').replace(/[&<>"']/g, char =>
   ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
 const pageSize = 25;
 
-export function mountRegistry(root, { api, siteId, role, language, offline, t, errorMessage }) {
+export function mountRegistry(root, { api, siteId, role, language, offline, t, errorMessage, canReviewWorkforce = false }) {
   const copy = labels[language] ?? labels.en;
   const writable = ['owner', 'editor'].includes(role);
   const collections = ['people', 'companies', 'teams'];
@@ -50,7 +76,9 @@ export function mountRegistry(root, { api, siteId, role, language, offline, t, e
       <label class="field"><span>${copy.reason}</span><input name="reason" required maxlength="2000"></label>
       <div><button class="primary">${copy.create}</button></div>
     </form>` : ''}
-    <div data-detail></div>`}</section>`;
+    <div data-detail></div>
+    ${canReviewWorkforce ? `<details data-workforce class="panel panel-body"><summary>${copy.workforceBridge}</summary>
+      <div data-workforce-body></div></details>` : ''}`}</section>`;
   if (offline) return;
   const section = root.firstElementChild;
   const search = section.querySelector('[data-search]');
@@ -173,5 +201,156 @@ export function mountRegistry(root, { api, siteId, role, language, offline, t, e
     const data = new FormData(event.currentTarget);
     void save(event.currentTarget, { name: data.get('name'), reason: data.get('reason') }, {});
   });
+
+  const workforce = section.querySelector('[data-workforce]');
+  if (workforce) {
+    const body = workforce.querySelector('[data-workforce-body]');
+    const fieldLabels = { person: copy.workforcePerson, company: copy.workforceCompany, team: copy.workforceTeam };
+    const statusLabel = status => copy.workforceStatus[status] ?? status;
+    const bridgeError = value => value.code === 'WORKFORCE_FORBIDDEN'
+      ? copy.workforceForbidden : (errorMessage(value) ?? copy.workforceForbidden);
+    const employeeName = row => [row.firstName, row.lastName].filter(Boolean).join(' ') || row.employeeNo || row.id;
+    let loaded = false, entries = [], adoption = null;
+
+    const cell = (row, field, item) => {
+      const status = item?.disappeared ? 'disappeared' : item?.status ?? 'unresolved';
+      const label = item?.source?.link?.label ?? item?.source?.previousLink?.label ?? item?.source?.original;
+      return `<div class="bridge-cell"><span class="badge">${esc(statusLabel(status))}</span>
+        ${label ? `<div class="prewrap">${esc(label)}</div>` : ''}
+        <button type="button" class="text-button" data-bridge-review="${esc(row.id)}" data-bridge-field="${field}">${copy.workforceReview}</button></div>`;
+    };
+
+    const renderList = () => {
+      body.innerHTML = `<p class="note">${copy.workforceBridgeHint}</p>
+        ${adoption?.enabled ? '' : `<p>${copy.workforceDisabled}</p>`}
+        <div class="table-scroll"><table><thead><tr><th scope="col">${copy.workforceEmployee}</th>
+          <th scope="col">${copy.workforceCompany}</th><th scope="col">${copy.workforceTeam}</th>
+          <th scope="col">${copy.workforcePerson}</th></tr></thead><tbody>
+        ${entries.map(({ row, items }) => `<tr><td>${esc(employeeName(row))}
+          ${row.employeeNo ? `<br><small>${esc(row.employeeNo)}</small>` : ''}</td>
+          <td>${cell(row, 'company', items.company)}</td><td>${cell(row, 'team', items.team)}</td>
+          <td>${cell(row, 'person', items.person)}</td></tr>`).join('')}</tbody></table></div>
+        ${adoption?.enabled || role !== 'owner' ? '' : `<form data-bridge-activate class="toolbar">
+          <button class="primary">${copy.workforceActivate}</button></form>`}`;
+    };
+
+    const loadBridge = async () => {
+      body.innerHTML = `<p role="status">${esc(t('loading'))}</p>`;
+      try {
+        const employees = await api.listEmployees({ siteId });
+        const byKey = new Map();
+        let currentAdoption = null;
+        for (let start = 0; start < employees.length; start += 50) {
+          const chunk = employees.slice(start, start + 50);
+          for (const field of ['person', 'company', 'team']) {
+            const result = await api.workforceBridge.preview(siteId,
+              chunk.map(row => ({ recordId: row.id, field })));
+            currentAdoption = result.adoption;
+            for (const item of result.items) byKey.set(`${item.recordId}:${item.field}`, item);
+          }
+        }
+        adoption = currentAdoption;
+        entries = employees.map(row => ({ row, items: Object.fromEntries(
+          ['person', 'company', 'team'].map(field => [field, byKey.get(`${row.id}:${field}`)])) }));
+        loaded = true;
+        if (!entries.length) body.innerHTML = `<p class="empty">${copy.noResults}</p>`;
+        else renderList();
+      } catch (value) {
+        body.innerHTML = `<p role="alert">${esc(bridgeError(value))}</p>`;
+      }
+    };
+
+    const renderReview = (employee, field, item) => {
+      const { source, candidates, revision } = item;
+      const options = candidates.records.map((target, index) =>
+        `<option value="${index}">${esc(target.name)}</option>`).join('');
+      body.innerHTML = `<p><button type="button" class="text-button" data-bridge-back>← ${copy.workforceBack}</button></p>
+        <h3>${esc(fieldLabels[field])} · ${esc(employeeName(employee))}</h3>
+        <p>${copy.workforceOriginal} · <span class="prewrap">${source.original ? esc(source.original) : copy.workforceNoLabel}</span>
+        ${source.link ? `<br>${copy.workforceLinked} · ${esc(source.link.label)}` : ''}
+        ${source.previousLink ? `<br>${copy.workforcePrevious} · ${esc(source.previousLink.label)}` : ''}
+        ${source.disappeared ? `<br><strong>${copy.workforceDisappeared}</strong>` : ''}</p>
+        <p>${copy.workforceCandidates} · ${candidates.total}</p>
+        ${adoption?.enabled ? `<form data-bridge-decide class="form-grid">
+          <label class="field"><span>${copy.workforceDecision}</span><select name="decision" required>
+            <option value="">${copy.workforceChoose}</option>
+            ${candidates.records.length ? `<option value="link">${copy.workforceLink}</option>` : ''}
+            <option value="create">${copy.workforceCreate}</option>
+            <option value="unresolved">${copy.workforceUnresolved}</option></select></label>
+          <label class="field" data-bridge-target hidden><span>${copy.workforceTarget}</span>
+            <select name="target"><option value="">${copy.workforceChoose}</option>${options}</select></label>
+          <label class="field" data-bridge-name hidden><span>${copy.name}</span><input name="name" maxlength="120"></label>
+          <label class="field"><span>${copy.reason}</span><input name="reason" required maxlength="2000"></label>
+          <div><button class="primary">${copy.workforceApplyDecision}</button></div></form>` :
+          role === 'owner' ? `<form data-bridge-activate><button class="primary">${copy.workforceActivate}</button></form>`
+            : `<p>${copy.workforceDisabled}</p>`}`;
+      const form = body.querySelector('[data-bridge-decide]');
+      if (form) {
+        form.bridge = { employeeId: employee.id, field, revision, records: candidates.records };
+        form.elements.decision.addEventListener('change', () => {
+          const action = form.elements.decision.value;
+          form.querySelector('[data-bridge-target]').hidden = action !== 'link';
+          form.querySelector('[data-bridge-name]').hidden = action !== 'create';
+          form.elements.target.required = action === 'link';
+          form.elements.name.required = action === 'create';
+        });
+      }
+    };
+
+    const openBridgeReview = async (employeeId, field) => {
+      const employee = entries.find(entry => entry.row.id === employeeId)?.row;
+      body.innerHTML = `<p role="status">${esc(t('loading'))}</p>`;
+      try {
+        const result = await api.workforceBridge.preview(siteId, [{ recordId: employeeId, field }]);
+        adoption = result.adoption;
+        renderReview(employee, field, result.items[0]);
+      } catch (value) {
+        body.innerHTML = `<p role="alert">${esc(bridgeError(value))}</p>`;
+      }
+    };
+
+    body.addEventListener('click', event => {
+      const review = event.target.closest('[data-bridge-review]');
+      if (review) { void openBridgeReview(review.dataset.bridgeReview, review.dataset.bridgeField); return; }
+      if (event.target.closest('[data-bridge-back]')) renderList();
+    });
+
+    body.addEventListener('submit', async event => {
+      event.preventDefault();
+      const form = event.target;
+      const button = form.querySelector('[type=submit], button');
+      if (button) button.disabled = true;
+      try {
+        if (form.matches('[data-bridge-activate]')) {
+          await api.workforceBridge.activate(siteId);
+          await loadBridge();
+          return;
+        }
+        if (!form.matches('[data-bridge-decide]')) return;
+        const data = new FormData(form), action = data.get('decision');
+        const decision = { action, reason: data.get('reason') };
+        if (action === 'link') {
+          const target = form.bridge.records[Number(data.get('target'))];
+          if (!target) throw new Error(copy.workforceTarget);
+          Object.assign(decision, { id: target.id, revision: target.revision });
+        }
+        if (action === 'create') decision.name = data.get('name');
+        const batch = await api.workforceBridge.decide(siteId, {
+          batchId: crypto.randomUUID(),
+          decisions: [{ recordId: form.bridge.employeeId, field: form.bridge.field,
+            revision: form.bridge.revision, decision }],
+        });
+        await api.workforceBridge.apply(siteId, batch.id);
+        await loadBridge();
+      } catch (value) {
+        body.insertAdjacentHTML('afterbegin', `<p role="alert">${esc(bridgeError(value))}</p>`);
+      } finally {
+        if (button) button.disabled = false;
+      }
+    });
+
+    workforce.addEventListener('toggle', () => { if (workforce.open && !loaded) void loadBridge(); });
+  }
+
   void load();
 }

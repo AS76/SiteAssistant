@@ -299,6 +299,11 @@ for (const driver of ['sqlite', 'pg']) test(`planning import ${driver}: preview,
     assert.deepEqual(await db.all(`SELECT * FROM ${table[family]} WHERE site_id = ? ORDER BY id`, site.id), before);
     const audit = await db.get('SELECT * FROM planning_import_runs WHERE id = ?', first.body.import_run_id);
     assert.equal(audit.site_id, site.id); assert.deepEqual(Buffer.from(audit.file_data), Buffer.from(input.data_base64, 'base64'));
+    if (family === 'employees') {
+      const ledger = await db.all(`SELECT * FROM workforce_source_versions WHERE site_id = ? AND closed_at IS NULL`, site.id);
+      assert.equal(ledger.length, samples.employees.rows.length);
+      assert.ok(ledger.every(row => row.import_kind === 'workbook' && row.import_ref === first.body.import_run_id));
+    }
     if (family === 'time_schedule') {
       const nodes = await db.all('SELECT * FROM project_structure WHERE site_id = ?', site.id);
       assert.equal(nodes.find(r => r.wbs_code === '1.1').parent_id, nodes.find(r => r.wbs_code === '1').id);
@@ -312,6 +317,11 @@ for (const driver of ['sqlite', 'pg']) test(`planning import ${driver}: preview,
     sample.rows[0][sample.header.indexOf(updateColumn)] = ['work_days', 'site_progress_items'].includes(family) ? '18,5' : 'Synthetic revised';
     const updated = await apply(site, family, sample);
     assert.equal(updated.preview.counts.updated, 1); assert.equal(updated.result.counts.updated, 1);
+    if (family === 'employees') {
+      const ledger = await db.all(`SELECT * FROM workforce_source_versions WHERE site_id = ? ORDER BY observed_at, id`, site.id);
+      assert.equal(ledger.filter(row => row.closed_at === null).length, 1);
+      assert.equal(ledger.filter(row => row.close_reason === 'superseded').length, 1);
+    }
     const empty = await diffFamily(db, { siteId: site.id, family, rows: [] });
     assert.equal(empty.removed.count, samples[family].rows.length);
     const noDelete = await applyFamily(db, { siteId: site.id, family, rows: [], user: auth.users.owner });

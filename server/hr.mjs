@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { RepositoryError, getSite, requireRole } from './repository.mjs';
 import { requireModule } from './module-access.mjs';
 import { shiftForLocalTime } from './operational-day.mjs';
+import { recordWorkforceSourceVersions } from './workforce-source.mjs';
 
 const fail = (status, message, code = 'HR_RECONCILIATION_REQUIRED') => { throw new RepositoryError(status, message, code); };
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -201,6 +202,10 @@ export async function importEmployees(db, inputSite, user) {
         ON CONFLICT (id) DO UPDATE SET ${columns.map(column => `${column} = excluded.${column}`).join(', ')}`,
       row.id, ...columns.map(column => column === 'site_id' ? site : row[column]), at);
     }
+    // The typed promotion replaces the live projection, so employees absent
+    // from this snapshot are closed as disappeared in the versioned ledger.
+    await recordWorkforceSourceVersions(tx, { siteId: site, rows: employees, kind: 'promotion',
+      ref: config.run_id, complete: true, at });
     const batchIds = Object.fromEntries(batches.map(batch => [batch.family, batch.batch_id]));
     await tx.run(`UPDATE hr_import_sources SET promoted_run_id = ?, promoted_employees_batch_id = ?,
       promoted_work_days_batch_id = ?, promoted_at = ? WHERE site_id = ?`, config.run_id, batchIds.employees, batchIds.work_days, at, site);

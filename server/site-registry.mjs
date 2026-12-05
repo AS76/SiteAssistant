@@ -213,6 +213,10 @@ export async function createReconciledPerson(ctx, input) {
   return await writeMaster(ctx, 'people', null, 'create', input);
 }
 
+export async function createReconciledTeam(ctx, input) {
+  return await writeMaster(ctx, 'teams', null, 'create', input);
+}
+
 function interval(input, expires, { at, from = at } = {}) {
   const start = input.validFrom === undefined ? from : instant(input.validFrom, 'validFrom');
   const end = input.validTo == null && !expires ? null : instant(input.validTo, 'validTo');
