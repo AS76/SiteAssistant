@@ -532,5 +532,11 @@
     "file": "096_deviation_due_dates.sql",
     "sqlite": "872ce17d70f1301aa1d829ec754bbbf1ff110fc5e1deac7536b1d571ea570088",
     "pg": "ff3f36cf7101b29e66807d211f8fbb85c1a7697d3e5d614b935a8349b077ae21"
+  },
+  {
+    "version": "097",
+    "file": "097_kpi_definitions.sql",
+    "sqlite": "de35338f60d56af8dd946814240e4fbf6790c624e6420cd0b83d35c1ca9b0020",
+    "pg": "e6e4ed2927e0558ff1965bc46c945b90f687ea07264b85d3ef5dc90b0f4b4b92"
   }
 ]
