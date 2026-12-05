@@ -179,6 +179,8 @@ export async function transitionDeviation(db, id, input, user) {
   if (!statuses.includes(to)) fail(400, 'Unknown deviation status.', 'VALIDATION_ERROR');
   return db.transaction(async tx => {
     const found = await deviationRow(tx, id);
+    // Match the import/governance lock order: site first, deviation second.
+    await tx.run('UPDATE sites SET id = id WHERE id = ?', found.site_id);
     // Serialize concurrent transitions and re-read the status they replace.
     await tx.run('UPDATE deviations SET id = id WHERE id = ?', found.id);
     const before = await deviationRow(tx, found.id);
