@@ -287,6 +287,10 @@ export function mountClientMessages(root, {
 
   function startEdit(message) {
     if (!canWrite) return;
+    // Opening the composer invalidates any refresh still in flight. Otherwise a
+    // slow list response lands while the user is typing and repaints the form from
+    // the values it captured, discarding what was already written.
+    generation += 1;
     detailId = ''; detail = null; detailError = null;
     editing = message ? {
       id: message.id, subject: message.subject ?? '', body: message.body ?? '',
