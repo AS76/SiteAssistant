@@ -1290,13 +1290,16 @@ export async function createAttachment(db, input, user, storage = new S3Storage(
       const current = await attachmentEntity(tx, input, user, writeRoles);
       if (current.siteId !== siteId) fail(403, 'Attachment entity changed site.', 'FORBIDDEN');
       // A message has one document, not a collection: the previous one goes in
-      // the same transaction that writes the new one.
+      // the same transaction that writes the new one, and only if no published
+      // handover revision froze it.
       let replaced = [];
       if (clientMessage) {
-        const rows = await tx.all(`SELECT storage_locator FROM attachments
+        await tx.run('UPDATE sites SET id = id WHERE id = ?', siteId);
+        const rows = await tx.all(`SELECT id, storage_locator FROM attachments
           WHERE site_id = ? AND entity_type = 'client_message' AND entity_id = ?`, siteId, entityId);
         replaced = rows.map(row => row.storage_locator);
-        if (replaced.length) {
+        if (rows.length) {
+          await releaseAttachmentReferences(tx, rows.map(row => row.id));
           await tx.run(`DELETE FROM attachments
             WHERE site_id = ? AND entity_type = 'client_message' AND entity_id = ?`, siteId, entityId);
         }
@@ -1467,10 +1470,32 @@ export async function deleteClientMessageAttachment(db, siteId, messageId, user,
 // Called inside the message's own delete transaction. The attachment rows go
 // with the message; the returned locators are removed from storage after the
 // commit, so a rollback never leaves a message whose document is gone.
-export async function removeClientMessageAttachments(tx, messageId) {
-  const rows = await tx.all(`SELECT storage_locator FROM attachments
+// A published or superseded handover revision freezes the documents it
+// references. Every path that removes an attachment row must respect that, not
+// only DELETE /api/attachments: a message replacement and a message delete can
+// otherwise destroy evidence that a dossier already published. Draft references
+// are released with the row, as deleteAttachment does.
+async function releaseAttachmentReferences(tx, ids) {
+  if (!ids.length) return;
+  const placeholders = ids.map(() => '?').join(', ');
+  if (await tx.get(`SELECT 1 FROM handover_revision_refs AS handover_ref
+    JOIN handover_dossier_revisions AS revision ON revision.id = handover_ref.revision_id
+    WHERE handover_ref.ref_id IN (${placeholders}) AND handover_ref.ref_kind IN ('document', 'evidence')
+      AND revision.status IN ('published', 'superseded') LIMIT 1`, ...ids)) {
+    fail(409, 'This attachment is frozen in a handover revision.', 'HANDOVER_REVISION_IN_USE');
+  }
+  await tx.run(`DELETE FROM handover_revision_refs
+    WHERE ref_id IN (${placeholders}) AND ref_kind IN ('document', 'evidence')
+      AND revision_id IN (SELECT id FROM handover_dossier_revisions WHERE status = 'draft')`, ...ids);
+}
+
+export async function removeClientMessageAttachments(tx, messageId, siteId) {
+  // Serialize with dossier publication, which re-resolves and freezes references.
+  if (siteId) await tx.run('UPDATE sites SET id = id WHERE id = ?', siteId);
+  const rows = await tx.all(`SELECT id, storage_locator FROM attachments
     WHERE entity_type = 'client_message' AND entity_id = ?`, messageId);
   if (rows.length) {
+    await releaseAttachmentReferences(tx, rows.map(row => row.id));
     await tx.run(`DELETE FROM attachments WHERE entity_type = 'client_message' AND entity_id = ?`, messageId);
   }
   return rows.map(row => row.storage_locator);

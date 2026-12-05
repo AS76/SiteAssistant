@@ -12,6 +12,7 @@ import {
   MAX_CLIENT_MESSAGE_ATTACHMENT_BYTES,
 } from '../server/repository.mjs';
 import { createClientMessage, transitionClientMessage, deleteClientMessage } from '../server/client-messages.mjs';
+import { addRevisionRef, createDossier, createRevision, publishRevision } from '../server/handover-dossiers.mjs';
 import { createServer } from '../server/http.mjs';
 
 const pgSkip = isPg ? false : 'PostgreSQL not available locally';
@@ -338,5 +339,44 @@ for (const driver of ['sqlite', 'pg']) test(`client message attachments ${driver
       await deleteClientMessage(db, message.id, auth.users.owner, storage);
       assert.equal(storage.objects.has(locator(created.body.id)), false);
       assert.equal(await db.get('SELECT id FROM attachments WHERE entity_id = ?', message.id), undefined);
+    });
+
+    // A published handover revision freezes the document it references. The
+    // message routes must not become a way around that freeze: neither a
+    // replacement upload nor a message delete may destroy published evidence.
+    const freeze = async (attachmentId) => {
+      const dossier = await createDossier(db, { siteId: siteA.id, title: 'Issued dossier' }, auth.users.owner);
+      const revision = await createRevision(db, {
+        dossierId: dossier.id, title: 'Issued revision', intendedUse: 'Delivery documentation', excludedPlaceIds: [],
+      }, auth.users.owner);
+      await addRevisionRef(db, revision.id, { refKind: 'document', refId: attachmentId }, auth.users.owner);
+      await publishRevision(db, revision.id, auth.users.owner);
+    };
+
+    await t.test('a frozen document cannot be replaced by a second upload', async () => {
+      const message = await newMessage();
+      const created = await upload(siteA, message.id);
+      assert.equal(created.status, 201);
+      await freeze(created.body.id);
+      const replaced = await upload(siteA, message.id);
+      assert.equal(replaced.status, 409);
+      assert.equal(replaced.body.code, 'HANDOVER_REVISION_IN_USE');
+      // The frozen document is still there and still readable.
+      assert.equal(storage.objects.has(locator(created.body.id)), true);
+      const downloadResponse = await download(siteA, message.id);
+      assert.equal(downloadResponse.status, 200);
+      assert.deepEqual(downloadResponse.raw, pdf);
+    });
+
+    await t.test('a frozen document blocks deleting the draft message', async () => {
+      const message = await newMessage();
+      const created = await upload(siteA, message.id);
+      assert.equal(created.status, 201);
+      await freeze(created.body.id);
+      await assert.rejects(() => deleteClientMessage(db, message.id, auth.users.owner, storage), {
+        status: 409, code: 'HANDOVER_REVISION_IN_USE',
+      });
+      assert.equal(storage.objects.has(locator(created.body.id)), true);
+      assert.ok(await db.get('SELECT id FROM attachments WHERE entity_id = ?', message.id));
     });
   });

@@ -269,7 +269,7 @@ export async function deleteClientMessage(db, messageId, user, storage = null) {
     if (Number(removed?.rowCount ?? 1) === 0) throw locked(existing.state);
     // The message owns at most one document. Removing the message removes the
     // document in the same transaction; the blob goes after commit.
-    const locators = await removeClientMessageAttachments(tx, existing.id);
+    const locators = await removeClientMessageAttachments(tx, existing.id, existing.site_id);
     return { id: existing.id, site_id: existing.site_id, locators };
   });
   for (const locator of deleted.locators) {
