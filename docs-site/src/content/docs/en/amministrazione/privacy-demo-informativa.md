@@ -55,7 +55,7 @@ We do not sell or disclose data to third parties for their own purposes. We do n
 
 ## 5. Transfers to third countries
 
-Personal data is also processed by providers acting as processors. The hosting has servers in an EU region (Amsterdam, confirmed by the deployment configuration); the hosting provider (Railway) states in its DPA that its **primary processing operations take place in the United States**: the transfer to the USA therefore occurs with standard contractual clauses (Art. 46 GDPR) and, where applicable, the Data Privacy Framework adequacy decision. For the **email service** and the **AI provider** of the assistant: entity, seat, region and DPA are under verification and will be stated here with the applicable safeguards (Arts. 45-49 GDPR) before publication; no provider name is published until verified.
+Personal data is also processed by providers acting as processors. The hosting has servers in an EU region (Amsterdam, confirmed by the deployment configuration); the hosting provider (Railway) states in its DPA that its **primary processing operations take place in the United States**: the transfer to the USA therefore occurs with standard contractual clauses (Art. 46 GDPR) and, where applicable, the Data Privacy Framework adequacy decision. The **email service** (Hostinger Mail) stores mailboxes in data centres in **France and Germany**, inside the EU: no transfer to third countries takes place for email. For the **AI provider** of the assistant: entity, seat, region and DPA are under verification and will be stated here with the applicable safeguards (Arts. 45-49 GDPR) before publication; no provider name is published until verified.
 
 ## 6. How long we keep data
 
