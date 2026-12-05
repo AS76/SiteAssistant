@@ -164,7 +164,7 @@
     "validated": true
   },
   "constraint audit_events.audit_events_entity_type_check": {
-    "definition": "CHECK ((entity_type = ANY (ARRAY['hse_event'::text, 'certification'::text, 'tool'::text, 'site'::text, 'hse_asset'::text, 'hse_inspection'::text, 'hse_inspection_template'::text, 'inspection_finding'::text, 'purchase_order'::text, 'purchase_order_item'::text, 'package'::text, 'package_item'::text, 'shipment'::text, 'shipment_receipt'::text, 'deviation'::text, 'task'::text, 'place'::text, 'asset'::text, 'wbs_place_link'::text, 'handover_dossier'::text, 'handover_revision'::text, 'handover_attestation'::text, 'handover_release'::text, 'handover_release_state'::text, 'handover_execution_link'::text, 'workforce_person_link'::text, 'workforce_company_link'::text, 'workforce_team_link'::text, 'site_role_assignment'::text, 'wbs'::text])))",
+    "definition": "CHECK ((entity_type = ANY (ARRAY['hse_event'::text, 'certification'::text, 'tool'::text, 'site'::text, 'hse_asset'::text, 'hse_inspection'::text, 'hse_inspection_template'::text, 'inspection_finding'::text, 'purchase_order'::text, 'purchase_order_item'::text, 'package'::text, 'package_item'::text, 'shipment'::text, 'shipment_receipt'::text, 'deviation'::text, 'task'::text, 'place'::text, 'asset'::text, 'wbs_place_link'::text, 'handover_dossier'::text, 'handover_revision'::text, 'handover_attestation'::text, 'handover_release'::text, 'handover_release_state'::text, 'handover_execution_link'::text, 'workforce_person_link'::text, 'workforce_company_link'::text, 'workforce_team_link'::text, 'site_role_assignment'::text, 'wbs'::text, 'client_message'::text])))",
     "validated": true
   },
   "constraint audit_events.audit_events_pkey": {
@@ -203,6 +203,26 @@
     "definition": "PRIMARY KEY (id)",
     "validated": true
   },
+  "constraint client_message_state_events.client_message_state_events_actor_fkey": {
+    "definition": "FOREIGN KEY (actor) REFERENCES users(id)",
+    "validated": true
+  },
+  "constraint client_message_state_events.client_message_state_events_from_state_check": {
+    "definition": "CHECK ((from_state = ANY (ARRAY['draft'::text, 'in_review'::text, 'approved'::text, 'rejected'::text, 'cancelled'::text])))",
+    "validated": true
+  },
+  "constraint client_message_state_events.client_message_state_events_message_id_fkey": {
+    "definition": "FOREIGN KEY (message_id) REFERENCES client_messages(id) ON DELETE CASCADE",
+    "validated": true
+  },
+  "constraint client_message_state_events.client_message_state_events_pkey": {
+    "definition": "PRIMARY KEY (id)",
+    "validated": true
+  },
+  "constraint client_message_state_events.client_message_state_events_to_state_check": {
+    "definition": "CHECK ((to_state = ANY (ARRAY['draft'::text, 'in_review'::text, 'approved'::text, 'rejected'::text, 'cancelled'::text])))",
+    "validated": true
+  },
   "constraint client_message_templates.client_message_templates_locale_check": {
     "definition": "CHECK ((locale = ANY (ARRAY['it'::text, 'en'::text])))",
     "validated": true
@@ -219,6 +239,10 @@
     "definition": "FOREIGN KEY (site_id) REFERENCES sites(id)",
     "validated": true
   },
+  "constraint client_messages.client_messages_approved_by_fkey": {
+    "definition": "FOREIGN KEY (approved_by) REFERENCES users(id)",
+    "validated": true
+  },
   "constraint client_messages.client_messages_created_by_fkey": {
     "definition": "FOREIGN KEY (created_by) REFERENCES users(id)",
     "validated": true
@@ -233,6 +257,10 @@
   },
   "constraint client_messages.client_messages_site_id_fkey": {
     "definition": "FOREIGN KEY (site_id) REFERENCES sites(id)",
+    "validated": true
+  },
+  "constraint client_messages.client_messages_state_check": {
+    "definition": "CHECK ((state = ANY (ARRAY['draft'::text, 'in_review'::text, 'approved'::text, 'rejected'::text, 'cancelled'::text])))",
     "validated": true
   },
   "constraint cost_impact_deviations.cost_impact_deviations_cost_impact_id_fkey": {
@@ -2498,6 +2526,9 @@
   "function auth_events_append_only()": {
     "definition": "CREATE OR REPLACE FUNCTION auth_events_append_only()\n RETURNS trigger\n LANGUAGE plpgsql\nAS $function$\nBEGIN RAISE EXCEPTION 'auth_events is append-only'; END;\n$function$\n"
   },
+  "function client_message_state_events_append_only()": {
+    "definition": "CREATE OR REPLACE FUNCTION client_message_state_events_append_only()\n RETURNS trigger\n LANGUAGE plpgsql\nAS $function$\nBEGIN\n  IF TG_OP = 'DELETE' AND NOT EXISTS (SELECT 1 FROM client_messages WHERE id = OLD.message_id) THEN\n    RETURN OLD;\n  END IF;\n  RAISE EXCEPTION 'client_message_state_events is append-only';\nEND;\n$function$\n"
+  },
   "function deviation_due_history_append_only()": {
     "definition": "CREATE OR REPLACE FUNCTION deviation_due_history_append_only()\n RETURNS trigger\n LANGUAGE plpgsql\nAS $function$\nBEGIN RAISE EXCEPTION '% is append-only', TG_TABLE_NAME; END;\n$function$\n"
   },
@@ -2633,6 +2664,14 @@
   },
   "index client_message_recipients_pkey": {
     "definition": "CREATE UNIQUE INDEX client_message_recipients_pkey ON client_message_recipients USING btree (id)",
+    "valid": true
+  },
+  "index client_message_state_events_message": {
+    "definition": "CREATE INDEX client_message_state_events_message ON client_message_state_events USING btree (message_id, at)",
+    "valid": true
+  },
+  "index client_message_state_events_pkey": {
+    "definition": "CREATE UNIQUE INDEX client_message_state_events_pkey ON client_message_state_events USING btree (id)",
     "valid": true
   },
   "index client_message_templates_pkey": {
@@ -4625,6 +4664,67 @@
       }
     ]
   },
+  "table client_message_state_events": {
+    "definition": null,
+    "columns": [
+      {
+        "name": "id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "message_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "from_state",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "to_state",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "actor",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "at",
+        "type": "timestamp with time zone",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "note",
+        "type": "text",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      }
+    ]
+  },
   "table client_message_templates": {
     "definition": null,
     "columns": [
@@ -4766,6 +4866,30 @@
         "type": "integer",
         "required": true,
         "default_value": "0",
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "state",
+        "type": "text",
+        "required": true,
+        "default_value": "'draft'::text",
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "approved_at",
+        "type": "timestamp with time zone",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "approved_by",
+        "type": "uuid",
+        "required": false,
+        "default_value": null,
         "identity": "",
         "generated": ""
       }
@@ -14512,6 +14636,14 @@
   },
   "trigger auth_events.auth_events_no_truncate": {
     "definition": "CREATE TRIGGER auth_events_no_truncate BEFORE TRUNCATE ON auth_events FOR EACH STATEMENT EXECUTE FUNCTION auth_events_append_only()",
+    "enabled": "O"
+  },
+  "trigger client_message_state_events.client_message_state_events_no_mutation": {
+    "definition": "CREATE TRIGGER client_message_state_events_no_mutation BEFORE DELETE OR UPDATE ON client_message_state_events FOR EACH ROW EXECUTE FUNCTION client_message_state_events_append_only()",
+    "enabled": "O"
+  },
+  "trigger client_message_state_events.client_message_state_events_no_truncate": {
+    "definition": "CREATE TRIGGER client_message_state_events_no_truncate BEFORE TRUNCATE ON client_message_state_events FOR EACH STATEMENT EXECUTE FUNCTION client_message_state_events_append_only()",
     "enabled": "O"
   },
   "trigger deviation_due_history.deviation_due_history_no_mutation": {
