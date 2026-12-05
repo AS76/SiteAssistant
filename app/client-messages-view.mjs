@@ -468,6 +468,10 @@ export function mountClientMessages(root, {
   container.addEventListener('change', event => {
     if (!event.target.matches('#client-message-form select[name=template]')) return;
     const select = event.target;
+    // The "no template" entry carries an empty value, and Number('') is 0: without
+    // this guard, deselecting the template would silently re-apply the first one
+    // over whatever the user had written.
+    if (select.value === '') return;
     const index = Number(select.value);
     const template = Number.isInteger(index) && index >= 0 ? templates[index] : null;
     const form = select.closest('form');
