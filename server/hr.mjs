@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { RepositoryError, getSite, requireRole } from './repository.mjs';
 import { requireModule } from './module-access.mjs';
 import { shiftForLocalTime } from './operational-day.mjs';
+import { recordWorkforceSourceVersions } from './workforce-source.mjs';
 
 const fail = (status, message, code = 'HR_RECONCILIATION_REQUIRED') => { throw new RepositoryError(status, message, code); };
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -47,6 +48,27 @@ export async function listEmployees(db, { siteId: input } = {}, user) {
   const site = validId(input, 'site_id');
   await requireWorkforceAccess(db, site, user, 'workforce_names');
   return db.all(`SELECT ${appFields(employeeFields)} FROM employees WHERE site_id = ? ORDER BY employee_no, id`, site);
+}
+
+// The versioned ledger outlives the replaceable projection. A complete import
+// closes absent employees as disappeared and deletes their live row, so the
+// review list must read the ledger to keep their last observed identity.
+export async function listWorkforceLedger(db, { siteId: input } = {}, user) {
+  const site = validId(input, 'site_id');
+  await requireWorkforceAccess(db, site, user, 'workforce_names');
+  return db.all(`SELECT id, employee_no, first_name, last_name, company, team, observed_at, closed_at
+    FROM (
+      SELECT v.employee_id AS id, v.source_employee_no AS employee_no, v.first_name, v.last_name,
+        v.company, v.team, v.observed_at, v.closed_at,
+        ROW_NUMBER() OVER (PARTITION BY v.employee_id ORDER BY v.observed_at DESC, v.id DESC) AS rn
+      FROM workforce_source_versions v
+      WHERE v.site_id = ? AND v.close_reason = 'disappeared'
+        AND NOT EXISTS (SELECT 1 FROM employees e WHERE e.site_id = v.site_id AND e.id = v.employee_id)
+        AND NOT EXISTS (SELECT 1 FROM workforce_source_versions o
+          WHERE o.site_id = v.site_id AND o.employee_id = v.employee_id AND o.closed_at IS NULL)
+    ) ranked
+    WHERE rn = 1
+    ORDER BY employee_no, id`, site);
 }
 
 export async function getEmployee(db, id, user) {
@@ -184,6 +206,18 @@ export async function importEmployees(db, inputSite, user) {
       for (const field of ['work_time', 'open_hours', 'booked_hours']) row[field] = row[`${field}_source`];
     }
     const at = new Date().toISOString();
+    // Capture the pre-existing projection before a complete promotion can
+    // delete it. On upgraded databases the ledger is empty, so without this
+    // baseline the first omitted employee would have no disappeared version.
+    const existingEmployees = await tx.all(`SELECT id, source_entity_key_id, ${employeeFields.join(', ')}
+      FROM employees WHERE site_id = ?`, site);
+    if (existingEmployees.length) {
+      // Keep the baseline one instant before the incoming snapshot so a later
+      // latest-version query cannot choose between two equal observed_at values.
+      const baselineAt = new Date(Date.parse(at) - 1).toISOString();
+      await recordWorkforceSourceVersions(tx, { siteId: site, rows: existingEmployees, kind: 'promotion',
+        ref: config.run_id, complete: false, at: baselineAt });
+    }
     // Replace the current projection; keep IDs/timestamps for surviving identities.
     // Historical source snapshots and raw rows remain untouched.
     for (const [table, rows] of [['work_days', workDays], ['employees', employees]]) {
@@ -201,6 +235,10 @@ export async function importEmployees(db, inputSite, user) {
         ON CONFLICT (id) DO UPDATE SET ${columns.map(column => `${column} = excluded.${column}`).join(', ')}`,
       row.id, ...columns.map(column => column === 'site_id' ? site : row[column]), at);
     }
+    // The typed promotion replaces the live projection, so employees absent
+    // from this snapshot are closed as disappeared in the versioned ledger.
+    await recordWorkforceSourceVersions(tx, { siteId: site, rows: employees, kind: 'promotion',
+      ref: config.run_id, complete: true, at });
     const batchIds = Object.fromEntries(batches.map(batch => [batch.family, batch.batch_id]));
     await tx.run(`UPDATE hr_import_sources SET promoted_run_id = ?, promoted_employees_batch_id = ?,
       promoted_work_days_batch_id = ?, promoted_at = ? WHERE site_id = ?`, config.run_id, batchIds.employees, batchIds.work_days, at, site);

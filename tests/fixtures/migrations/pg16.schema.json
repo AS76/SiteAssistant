@@ -164,7 +164,7 @@
     "validated": true
   },
   "constraint audit_events.audit_events_entity_type_check": {
-    "definition": "CHECK ((entity_type = ANY (ARRAY['hse_event'::text, 'certification'::text, 'tool'::text, 'site'::text, 'hse_asset'::text, 'hse_inspection'::text, 'hse_inspection_template'::text, 'inspection_finding'::text, 'purchase_order'::text, 'purchase_order_item'::text, 'package'::text, 'package_item'::text, 'shipment'::text, 'shipment_receipt'::text, 'deviation'::text, 'task'::text, 'place'::text, 'asset'::text, 'wbs_place_link'::text, 'handover_dossier'::text, 'handover_revision'::text, 'handover_attestation'::text, 'handover_release'::text, 'handover_release_state'::text, 'handover_execution_link'::text, 'workforce_person_link'::text, 'site_role_assignment'::text])))",
+    "definition": "CHECK ((entity_type = ANY (ARRAY['hse_event'::text, 'certification'::text, 'tool'::text, 'site'::text, 'hse_asset'::text, 'hse_inspection'::text, 'hse_inspection_template'::text, 'inspection_finding'::text, 'purchase_order'::text, 'purchase_order_item'::text, 'package'::text, 'package_item'::text, 'shipment'::text, 'shipment_receipt'::text, 'deviation'::text, 'task'::text, 'place'::text, 'asset'::text, 'wbs_place_link'::text, 'handover_dossier'::text, 'handover_revision'::text, 'handover_attestation'::text, 'handover_release'::text, 'handover_release_state'::text, 'handover_execution_link'::text, 'workforce_person_link'::text, 'workforce_company_link'::text, 'workforce_team_link'::text, 'site_role_assignment'::text])))",
     "validated": true
   },
   "constraint audit_events.audit_events_pkey": {
@@ -2223,6 +2223,18 @@
     "definition": "FOREIGN KEY (site_id) REFERENCES sites(id)",
     "validated": true
   },
+  "constraint workforce_company_links.workforce_company_links_pkey": {
+    "definition": "PRIMARY KEY (site_id, employee_id)",
+    "validated": true
+  },
+  "constraint workforce_company_links.workforce_company_links_site_id_company_id_fkey": {
+    "definition": "FOREIGN KEY (site_id, company_id) REFERENCES registry_companies(site_id, id)",
+    "validated": true
+  },
+  "constraint workforce_company_links.workforce_company_links_site_id_fkey": {
+    "definition": "FOREIGN KEY (site_id) REFERENCES sites(id)",
+    "validated": true
+  },
   "constraint workforce_person_links.workforce_person_links_pkey": {
     "definition": "PRIMARY KEY (site_id, employee_id)",
     "validated": true
@@ -2233,6 +2245,34 @@
   },
   "constraint workforce_person_links.workforce_person_links_site_id_person_id_fkey": {
     "definition": "FOREIGN KEY (site_id, person_id) REFERENCES registry_people(site_id, id)",
+    "validated": true
+  },
+  "constraint workforce_source_versions.workforce_source_versions_close_reason_check": {
+    "definition": "CHECK ((close_reason = ANY (ARRAY['superseded'::text, 'disappeared'::text, 'compensated'::text])))",
+    "validated": true
+  },
+  "constraint workforce_source_versions.workforce_source_versions_import_kind_check": {
+    "definition": "CHECK ((import_kind = ANY (ARRAY['workbook'::text, 'promotion'::text])))",
+    "validated": true
+  },
+  "constraint workforce_source_versions.workforce_source_versions_pkey": {
+    "definition": "PRIMARY KEY (id)",
+    "validated": true
+  },
+  "constraint workforce_source_versions.workforce_source_versions_site_id_fkey": {
+    "definition": "FOREIGN KEY (site_id) REFERENCES sites(id)",
+    "validated": true
+  },
+  "constraint workforce_team_links.workforce_team_links_pkey": {
+    "definition": "PRIMARY KEY (site_id, employee_id)",
+    "validated": true
+  },
+  "constraint workforce_team_links.workforce_team_links_site_id_fkey": {
+    "definition": "FOREIGN KEY (site_id) REFERENCES sites(id)",
+    "validated": true
+  },
+  "constraint workforce_team_links.workforce_team_links_site_id_team_id_fkey": {
+    "definition": "FOREIGN KEY (site_id, team_id) REFERENCES registry_teams(site_id, id)",
     "validated": true
   },
   "function auth_events_append_only()": {
@@ -3353,12 +3393,40 @@
     "definition": "CREATE UNIQUE INDEX work_days_pkey ON work_days USING btree (id)",
     "valid": true
   },
+  "index workforce_company_links_company": {
+    "definition": "CREATE INDEX workforce_company_links_company ON workforce_company_links USING btree (site_id, company_id)",
+    "valid": true
+  },
+  "index workforce_company_links_pkey": {
+    "definition": "CREATE UNIQUE INDEX workforce_company_links_pkey ON workforce_company_links USING btree (site_id, employee_id)",
+    "valid": true
+  },
   "index workforce_person_links_person": {
     "definition": "CREATE INDEX workforce_person_links_person ON workforce_person_links USING btree (site_id, person_id)",
     "valid": true
   },
   "index workforce_person_links_pkey": {
     "definition": "CREATE UNIQUE INDEX workforce_person_links_pkey ON workforce_person_links USING btree (site_id, employee_id)",
+    "valid": true
+  },
+  "index workforce_source_versions_lookup": {
+    "definition": "CREATE INDEX workforce_source_versions_lookup ON workforce_source_versions USING btree (site_id, employee_id, observed_at)",
+    "valid": true
+  },
+  "index workforce_source_versions_open": {
+    "definition": "CREATE UNIQUE INDEX workforce_source_versions_open ON workforce_source_versions USING btree (site_id, employee_id) WHERE (closed_at IS NULL)",
+    "valid": true
+  },
+  "index workforce_source_versions_pkey": {
+    "definition": "CREATE UNIQUE INDEX workforce_source_versions_pkey ON workforce_source_versions USING btree (id)",
+    "valid": true
+  },
+  "index workforce_team_links_pkey": {
+    "definition": "CREATE UNIQUE INDEX workforce_team_links_pkey ON workforce_team_links USING btree (site_id, employee_id)",
+    "valid": true
+  },
+  "index workforce_team_links_team": {
+    "definition": "CREATE INDEX workforce_team_links_team ON workforce_team_links USING btree (site_id, team_id)",
     "valid": true
   },
   "table asset_positions": {
@@ -12739,6 +12807,99 @@
       }
     ]
   },
+  "table workforce_company_links": {
+    "definition": null,
+    "columns": [
+      {
+        "name": "site_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "employee_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "source_namespace",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "source_employee_no",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "source_entity_key_id",
+        "type": "uuid",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "source_revision",
+        "type": "text",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "company_id",
+        "type": "uuid",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "company_label",
+        "type": "text",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "fact_date",
+        "type": "date",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "company_attributed_at",
+        "type": "timestamp with time zone",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "company_batch_id",
+        "type": "uuid",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      }
+    ]
+  },
   "table workforce_person_links": {
     "definition": null,
     "columns": [
@@ -12816,6 +12977,240 @@
       },
       {
         "name": "person_batch_id",
+        "type": "uuid",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "source_revision",
+        "type": "text",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      }
+    ]
+  },
+  "table workforce_source_versions": {
+    "definition": null,
+    "columns": [
+      {
+        "name": "id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "site_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "employee_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "source_namespace",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "source_employee_no",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "source_entity_key_id",
+        "type": "uuid",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "source_revision",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "import_kind",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "import_ref",
+        "type": "text",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "first_name",
+        "type": "text",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "last_name",
+        "type": "text",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "company",
+        "type": "text",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "team",
+        "type": "text",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "observed_at",
+        "type": "timestamp with time zone",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "closed_at",
+        "type": "timestamp with time zone",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "close_reason",
+        "type": "text",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      }
+    ]
+  },
+  "table workforce_team_links": {
+    "definition": null,
+    "columns": [
+      {
+        "name": "site_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "employee_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "source_namespace",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "source_employee_no",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "source_entity_key_id",
+        "type": "uuid",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "source_revision",
+        "type": "text",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "team_id",
+        "type": "uuid",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "team_label",
+        "type": "text",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "fact_date",
+        "type": "date",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "team_attributed_at",
+        "type": "timestamp with time zone",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "team_batch_id",
         "type": "uuid",
         "required": false,
         "default_value": null,

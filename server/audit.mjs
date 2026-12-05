@@ -2,9 +2,9 @@ import { createHash, randomUUID } from 'node:crypto';
 import { moduleAllowed, requireModule } from './module-access.mjs';
 import { REVIEW_ROLES, RepositoryError, requireRole } from './repository.mjs';
 
-const entityTypes = ['hse_event', 'certification', 'tool', 'site', 'hse_asset', 'hse_inspection', 'hse_inspection_template', 'inspection_finding', 'purchase_order', 'purchase_order_item', 'package', 'package_item', 'shipment', 'shipment_receipt', 'deviation', 'task', 'place', 'asset', 'wbs_place_link', 'handover_dossier', 'handover_revision', 'handover_attestation', 'handover_release', 'handover_release_state', 'handover_execution_link', 'workforce_person_link', 'site_role_assignment'];
+const entityTypes = ['hse_event', 'certification', 'tool', 'site', 'hse_asset', 'hse_inspection', 'hse_inspection_template', 'inspection_finding', 'purchase_order', 'purchase_order_item', 'package', 'package_item', 'shipment', 'shipment_receipt', 'deviation', 'task', 'place', 'asset', 'wbs_place_link', 'handover_dossier', 'handover_revision', 'handover_attestation', 'handover_release', 'handover_release_state', 'handover_execution_link', 'workforce_person_link', 'workforce_company_link', 'workforce_team_link', 'site_role_assignment'];
 const hseEntityTypes = ['hse_inspection_template', 'inspection_finding'];
-const workforceEntityType = 'workforce_person_link';
+const workforceEntityTypes = ['workforce_person_link', 'workforce_company_link', 'workforce_team_link'];
 const workforceManagers = ['owner', 'editor'];
 // An execution link freezes the identifier, the label and the status of its
 // target, and those are the data of the module that owns the target: the audit
@@ -82,7 +82,7 @@ async function filters(db, { siteId, entityType, entityId }, user) {
     if (!entityTypes.includes(entityType)) invalid('Invalid entity_type.');
     if (entityType === 'wbs_place_link') await requireModule(db, site, user, 'wbs');
     if (hseEntityTypes.includes(entityType)) await requireModule(db, site, user, 'hse');
-    if (entityType === workforceEntityType) {
+    if (workforceEntityTypes.includes(entityType)) {
       await requireRole(db, site, user, workforceManagers);
       await requireModule(db, site, user, 'workforce_names');
       await requireModule(db, site, user, 'registry');
@@ -96,7 +96,8 @@ async function filters(db, { siteId, entityType, entityId }, user) {
     if (!workforceManagers.includes(role) ||
         !await moduleAllowed(db, site, user, 'workforce_names') ||
         !await moduleAllowed(db, site, user, 'registry')) {
-      clauses.push("entity_type <> 'workforce_person_link'");
+      clauses.push(`entity_type NOT IN (${workforceEntityTypes.map(() => '?').join(', ')})`);
+      values.push(...workforceEntityTypes);
     }
   }
   if (entityType == null || entityType === '' || entityType === 'handover_execution_link') {

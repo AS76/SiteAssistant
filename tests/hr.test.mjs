@@ -5,7 +5,7 @@ import { listEmployees, getEmployee, listWorkDays, importEmployees } from '../se
 import { createServer } from '../server/http.mjs';
 import { applyMigration } from '../server/migrations/index.mjs';
 import { authFixture, requestListener } from './helpers/auth.mjs';
-import { hrDatabase, hrSource } from './helpers/hr.mjs';
+import { hrDatabase, hrSource, syntheticEmployees } from './helpers/hr.mjs';
 
 for (const driver of ['sqlite', 'pg']) test(`HR ${driver}: Employees and Work Days`, async t => {
   const db = await hrDatabase(t, driver), auth = await authFixture(db);
@@ -57,6 +57,25 @@ for (const driver of ['sqlite', 'pg']) test(`HR ${driver}: Employees and Work Da
     }
     t.assert.deepStrictEqual(await state(site), before);
     t.assert.deepStrictEqual(await db.get('SELECT * FROM hr_import_sources WHERE site_id = ?', site.id), config);
+  });
+
+  await t.test('typed promotion versions the source and closes disappeared employees without HR data', async t => {
+    const f = await fixture(); await promote(f.site);
+    const open = await db.all(`SELECT * FROM workforce_source_versions WHERE site_id = ? AND closed_at IS NULL
+      ORDER BY source_employee_no`, f.site.id);
+    t.assert.strictEqual(open.length, 2);
+    t.assert.ok(open.every(row => row.import_kind === 'promotion' && row.import_ref === f.runId));
+    t.assert.doesNotMatch(JSON.stringify(open), /hire_date|expire_date|qualification/);
+    await promote(f.site);
+    t.assert.strictEqual(Number((await db.get('SELECT COUNT(*) AS n FROM workforce_source_versions WHERE site_id = ?',
+      f.site.id)).n), 2);
+    const second = open.find(row => row.source_employee_no === 'SYN-002');
+    await hrSource(db, f.site, { employees: [syntheticEmployees()[0]], workDays: [] });
+    await promote(f.site);
+    const closed = await db.get(`SELECT * FROM workforce_source_versions WHERE site_id = ? AND employee_id = ?
+      ORDER BY observed_at DESC, id DESC LIMIT 1`, f.site.id, second.employee_id);
+    t.assert.strictEqual(closed.close_reason, 'disappeared');
+    t.assert.strictEqual(closed.source_employee_no, 'SYN-002');
   });
 
   await t.test('a site cutoff changes shift classification while keeping the source calendar date', async t => {

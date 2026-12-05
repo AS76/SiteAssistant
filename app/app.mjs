@@ -5024,7 +5024,8 @@ function render() {
   }
   if (!moduleVisible(view)) { $('#main').innerHTML = empty('moduleUnavailable', 'moduleUnavailableHint'); return; }
   if (view === 'registry') {
-    mountRegistry($('#main'), { api: freshApi, siteId, role: role(), language, offline, t, errorMessage });
+    mountRegistry($('#main'), { api: freshApi, siteId, role: role(), language, offline, t, errorMessage,
+      canReviewWorkforce: ['owner', 'editor'].includes(role()) && moduleVisible('workforce_names') });
     return;
   }
   if (view === 'places') {

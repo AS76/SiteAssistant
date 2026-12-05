@@ -24,7 +24,7 @@ import { readPagination } from './pagination.mjs';
 import { listAuditEvents, countAuditEvents, appendAttachmentRead } from './audit.mjs';
 import { listWbs, getWbs, importWbs, createWbs, updateWbs } from './wbs.mjs';
 import { listSiteProgress, countSiteProgress, getSiteProgressItem, importSiteProgress, updateSiteProgressItem } from './site-progress.mjs';
-import { listEmployees, getEmployee, listWorkDays, importEmployees, workforceSummary, workforcePresence } from './hr.mjs';
+import { listEmployees, listWorkforceLedger, getEmployee, listWorkDays, importEmployees, workforceSummary, workforcePresence } from './hr.mjs';
 import {
   listDeviations, countDeviations, getDeviation, importDeviations, listDeviationEvents,
   latestDeviationImports, updateDeviationOwner, updateDeviationAttribution,
@@ -996,6 +996,11 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
           : await listWorkDays(db, { siteId, employee_id: url.searchParams.get('employee_id'),
             from: url.searchParams.get('from'), to: url.searchParams.get('to') }, user);
         return json(response, 200, result);
+      }
+      if (path === '/api/workforce/review' && method === 'GET') {
+        return json(response, 200, await listWorkforceLedger(db, {
+          siteId: url.searchParams.get('site_id'),
+        }, user));
       }
       if (path === '/api/workforce/summary' && method === 'GET') {
         return json(response, 200, await workforceSummary(db, {

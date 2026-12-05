@@ -502,5 +502,11 @@
     "file": "090_site_role_audit.sql",
     "sqlite": "59c3f460ea8370d7abbdc19c555c699e6dff1851f2234002c6412c2b2df041a2",
     "pg": "7d19e2ebb3e8eb2653dd2972e7b04a94ac39e3672dcfc3512d7da5f13e8691be"
+  },
+  {
+    "version": "091",
+    "file": "091_workforce_source_versions.sql",
+    "sqlite": "7c8e90148cc92ee4a4f27da21a1ba5c649ddbfbba62d97711d71d2fae5369cb6",
+    "pg": "e2bdc55f2660392fd8b967cffb196ad3923516a4bcacb72af548c74a25f34f54"
   }
 ]
