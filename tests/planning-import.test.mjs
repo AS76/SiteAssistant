@@ -638,3 +638,27 @@ test('planning HTTP socket: preview and apply over a listening server', async t 
   const result = await request('apply', { ...input, preview_token: preview.preview_token });
   assert.equal(result.status, 200); assert.equal((await result.json()).counts.added, 1);
 });
+
+test('progress identity alignment stays linear on a large duplicate group', async () => {
+  const { alignProgressIdentities, fingerprint, FAMILIES } = await import('../server/planning-import.mjs');
+  const mapping = FAMILIES.site_progress_items;
+  const fields = ['title', 'planned_hours'];
+  const base = JSON.stringify(['synthetic', '2026-01-15', '2026-07-15', 'A', 'S']);
+  const size = 20000;
+  const existing = new Map();
+  const ctx = { mapping, fields, existing, employees: new Map(), codes: new Map() };
+  const rows = [];
+  // Every row has the same base and a distinct value: matching must not scan
+  // the candidate list for each row, or this becomes quadratic.
+  for (let i = 0; i < size; i++) {
+    const values = { title: 'synthetic', planned_hours: i };
+    existing.set(JSON.stringify([base, i + 1]), { hash: fingerprint(values, mapping, fields), duplicates: 1 });
+    rows.push({ key: JSON.stringify([base, i + 1]), values });
+  }
+  const started = Date.now();
+  alignProgressIdentities(rows, ctx);
+  const elapsed = Date.now() - started;
+  assert.ok(elapsed < 5000, `alignment took ${elapsed} ms`);
+  assert.equal(new Set(rows.map(row => row.key)).size, size);
+  assert.ok(rows.every(row => existing.has(row.key)));
+});

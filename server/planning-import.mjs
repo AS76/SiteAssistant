@@ -384,7 +384,7 @@ function comparable(value, normalize) {
   if (normalize === timestamp) return canonicalInstant(value);
   return value;
 }
-function fingerprint(values, mapping, fields) {
+export function fingerprint(values, mapping, fields) {
   const normalizers = new Map(Object.values(mapping.columns).map(c => [c.field, c.normalize]));
   return digest(JSON.stringify(fields.map(field => comparable(values[field], normalizers.get(field)))));
 }
@@ -474,7 +474,7 @@ const emptyDiff = () => Object.fromEntries(['added', 'updated', 'unchanged', 're
 // independent. A row whose content changed cannot be paired that way, and with
 // two candidates there is no honest way to tell which one it is: it is refused
 // as ambiguous instead of being matched to the wrong task.
-function alignProgressIdentities(rows, ctx) {
+export function alignProgressIdentities(rows, ctx) {
   const parts = key => { try { const parsed = JSON.parse(key); return Array.isArray(parsed) ? parsed : null; } catch { return null; } };
   const baseOf = key => { const parsed = parts(key); return typeof parsed?.[0] === 'string' ? parsed[0] : null; };
   const occurrenceOf = key => { const n = Number(parts(key)?.[1]); return Number.isFinite(n) ? n : 0; };
@@ -496,12 +496,20 @@ function alignProgressIdentities(rows, ctx) {
     const entries = groups.get(base) ?? [];
     // Nothing to align when the key has no stored rows and only one incoming row.
     if (list.length === 1 && entries.length === 0) continue;
-    const free = [...entries];
+    // Pair by content through buckets keyed on the fingerprint, so a group of
+    // many rows stays linear instead of scanning the candidate list for every
+    // row. Rows in the same bucket are identical in content, so taking them in
+    // any order is safe.
+    const buckets = new Map();
+    for (const entry of entries) {
+      if (!buckets.has(entry.hash)) buckets.set(entry.hash, []);
+      buckets.get(entry.hash).push(entry);
+    }
     const leftovers = [];
     for (const row of list) {
       const hash = fingerprint(targetValues(row, 'site_progress_items', ctx), ctx.mapping, ctx.fields);
-      const index = free.findIndex(entry => entry.hash === hash);
-      if (index >= 0) { row.key = free[index].key; free.splice(index, 1); }
+      const bucket = buckets.get(hash);
+      if (bucket && bucket.length) row.key = bucket.pop().key;
       else leftovers.push(row);
     }
     // Incremental max: spreading 65k occurrences into Math.max() exceeds the
@@ -509,6 +517,10 @@ function alignProgressIdentities(rows, ctx) {
     let next = 0;
     for (const entry of entries) next = Math.max(next, occurrenceOf(entry.key));
     for (const row of list) next = Math.max(next, occurrenceOf(row.key));
+    // Whatever is still in a bucket is an unmatched stored row.
+    const free = [];
+    for (const bucket of buckets.values()) for (const entry of bucket) free.push(entry);
+    let cursor = 0;
     // One remaining row and one remaining candidate is a forced pairing: there
     // is no other way to read the file.
     const forced = leftovers.length === 1 && free.length === 1;
@@ -520,11 +532,11 @@ function alignProgressIdentities(rows, ctx) {
     const ambiguousAll = !forced && free.length > 0;
     for (const row of leftovers) {
       if (ambiguousAll) {
-        row.key = free.length ? free.shift().key : JSON.stringify([base, ++next]);
+        row.key = cursor < free.length ? free[cursor++].key : JSON.stringify([base, ++next]);
         row.ambiguous = true;
         continue;
       }
-      if (free.length) row.key = free.shift().key;
+      if (cursor < free.length) row.key = free[cursor++].key;
       else row.key = JSON.stringify([base, ++next]);
     }
   }
