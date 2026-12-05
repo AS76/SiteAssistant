@@ -55,3 +55,34 @@ test('a repeated CSV import keeps the same identity', () => {
   const second = parseFamily(csv('employee_id,given_name,family_name\nE-1,Synthetic,Worker\n'), 'employees');
   assert.equal(first.rows[0].key, second.rows[0].key);
 });
+
+test('a single-column file is a valid export, not a separator failure', () => {
+  const { header, rows } = readCsv(csv('log_date\n2026-01-15\n2026-01-16\n'));
+  assert.deepEqual(header, ['log_date']);
+  assert.deepEqual(rows, [['2026-01-15'], ['2026-01-16']]);
+  // Through the importer too: a daily log needs only its date column.
+  const parsed = parseFamily(csv('log_date\n2026-01-15\n'), 'daily_log', { format: 'csv' });
+  assert.equal(parsed.rows.length, 1);
+  assert.equal(parsed.rows[0].values.operational_date, '2026-01-15');
+});
+
+test('text after a closing quote is refused instead of silently glued in', () => {
+  assert.throws(() => readCsv(csv('a,b\n"x"y,2')), CsvError);
+  assert.throws(() => readCsv(csv('a,b\n"x" y,2')), CsvError);
+});
+
+test('unnamed header columns are dropped when empty and refused when they carry data', () => {
+  assert.deepEqual(readCsv(csv('a,b,\n1,2,\n')).header, ['a', 'b']);
+  const { rows } = readCsv(csv('a,b,\n1,2,\n'));
+  assert.deepEqual(rows, [['1', '2']]);
+  assert.throws(() => readCsv(csv('a,,c\n1,2,3')), CsvError);
+  assert.throws(() => readCsv(csv('a,b,\n1,2,3')), CsvError);
+});
+
+test('padding short rows is charged to the cell budget', () => {
+  // Header of five cells; three short rows pad four cells each: 5 + 3 * 5 = 20
+  // cells, above a budget of 12. Without charging the padding this passes.
+  const body = 'a,b,c,d,e\n1\n2\n3\n';
+  assert.throws(() => readCsv(csv(body), { maxCells: 12 }), /Too many cells/);
+  assert.equal(readCsv(csv(body), { maxCells: 20 }).rows.length, 3);
+});

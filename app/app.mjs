@@ -4330,7 +4330,7 @@ async function showImportForm() {
     `<p class="note">${t('importHint')}</p>` +
     `<div class="form-grid"><label class="field">${t('importFamily')}<select name="family" required>${IMPORT_FAMILIES.map(family => `<option value="${family}">${t(`importFamily_${family}`)}</option>`).join('')}</select></label>` +
     `<div class="field">${button('importTemplateDownload', 'import-template-download')}</div>` +
-    `<label class="field">${t('importFile')}<input name="file" type="file" accept=".xlsx" required></label></div>` +
+    `<label class="field">${t('importFile')}<input name="file" type="file" accept=".xlsx,.csv" required></label></div>` +
     `<p class="note">${t('importTemplateHint')}</p>` +
     `<details id="import-mapping"><summary>${t('importMappingTitle')}</summary><p class="note">${t('importMappingHint')}</p><fieldset disabled><div id="import-mapping-fields"></div>` +
     `<p id="import-identity-order" class="note" aria-live="polite"></p><div class="form-actions">${button('importMappingSave', 'import-mapping-save')}${button('importMappingReset', 'import-mapping-reset')}</div></fieldset></details>` +
