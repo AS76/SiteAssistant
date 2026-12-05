@@ -76,7 +76,8 @@ const DEFAULT_PROVIDER = providerPolicy();
 // model cannot obtain a withheld field by asking for it.
 const FAMILIES = {
   deviations: { table: 'deviations', label: 'deviation_no',
-    columns: 'id, deviation_no, title, status, priority, creation_date, closed_date',
+    columns: 'id, deviation_no, title, COALESCE(workflow_status, status) AS status, priority, creation_date, closed_date',
+    statusExpression: 'COALESCE(workflow_status, status)',
     search: ['deviation_no', 'title'], order: 'creation_date DESC',
     dateColumn: 'creation_date', dateKind: 'timestamp' },
   site_progress_items: { table: 'site_progress_items', label: 'description',
@@ -721,7 +722,9 @@ async function runTool(db, { siteId, user, today, timeZone }, name, args) {
     if (range && !family.dateColumn) fail('TOOL_UNSUPPORTED_PERIOD', 'Intervallo non disponibile per questa famiglia.');
     const limit = Number.isInteger(args.limit) ? Math.min(Math.max(args.limit, 1), MAX_ROWS) : 10;
     const clauses = ['site_id = ?'], values = [siteId];
-    if (args.status && typeof args.status === 'string' && family.columns.includes('status')) { clauses.push('status = ?'); values.push(args.status); }
+    if (args.status && typeof args.status === 'string' && family.columns.includes('status')) {
+      clauses.push(`${family.statusExpression ?? 'status'} = ?`); values.push(args.status);
+    }
     if (args.text && family.search.length) {
       // LOWER+LIKE works on both drivers; ILIKE is PostgreSQL-only.
       clauses.push(`(${family.search.map(column => `LOWER(${column}) LIKE LOWER(?)`).join(' OR ')})`);
@@ -738,12 +741,13 @@ async function runTool(db, { siteId, user, today, timeZone }, name, args) {
     // A status argument must narrow the count: silently counting every row would report a
     // number for a filter the caller asked for and did not get.
     if (args.status && typeof args.status === 'string' && family.columns.includes('status')) {
-      clauses.push('status = ?'); values.push(args.status);
+      clauses.push(`${family.statusExpression ?? 'status'} = ?`); values.push(args.status);
     }
     if (range) { const bound = rangeFilter(family, range, timeZone); clauses.push(bound.sql); values.push(...bound.values); }
     if (args.group_by_status && family.columns.includes('status')) {
-      const rows = await db.all(`SELECT status, COUNT(*) AS count FROM ${family.table} WHERE ${clauses.join(' AND ')}
-        GROUP BY status ORDER BY count DESC`, ...values);
+      const statusColumn = family.statusExpression ?? 'status';
+      const rows = await db.all(`SELECT ${statusColumn} AS status, COUNT(*) AS count FROM ${family.table} WHERE ${clauses.join(' AND ')}
+        GROUP BY ${statusColumn} ORDER BY count DESC`, ...values);
       return { args: resolved, result: { family: args.family, total: rows.reduce((sum, row) => sum + Number(row.count), 0),
         ...(range ? { period: range } : {}), by_status: rows.map(row => ({ status: row.status, count: Number(row.count) })) } };
     }

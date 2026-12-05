@@ -23,7 +23,8 @@ const TRANSITIONS = {
 const SELECT_FINDING = `SELECT f.*, i.label AS item_label, i.result AS item_result,
   t.id AS task_summary_id, t.title AS task_title, t.kind AS task_kind, t.status AS task_status,
   CAST(t.due_date AS TEXT) AS task_due_date,
-  d.id AS deviation_summary_id, d.deviation_no, d.title AS deviation_title, d.status AS deviation_status,
+  d.id AS deviation_summary_id, d.deviation_no, d.title AS deviation_title,
+  COALESCE(d.workflow_status, d.status) AS deviation_status,
   e.id AS event_summary_id, e.event_no, e.type AS event_type, e.severity AS event_severity,
   CAST(e.occurred_on AS TEXT) AS event_occurred_on
   FROM inspection_findings f

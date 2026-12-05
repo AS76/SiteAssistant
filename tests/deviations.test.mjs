@@ -289,7 +289,7 @@ for (const driver of ['sqlite', 'pg']) test(`Deviations ${driver}: import, refer
     t.assert.strictEqual(after.workflow_status, 'closed');
     t.assert.strictEqual(after.status, 'closed');
     const history = await db.all('SELECT action, from_status, to_status FROM deviation_events WHERE deviation_id = ? ORDER BY at, id', row.id);
-    t.assert.deepStrictEqual(history.map(event => event.action), ['approve', 'start', 'declare', 'verify']);
+    t.assert.deepStrictEqual(history.map(event => event.action), ['approve', 'start', 'declare', 'verify', 'import']);
   });
 
   await t.test('rejection and reopening preserve the reason and the complete transition history', async t => {
@@ -330,6 +330,7 @@ for (const driver of ['sqlite', 'pg']) test(`Deviations ${driver}: import, refer
     const [rejectedRow] = await state(rejectedFixture.site);
     t.assert.strictEqual((await transition(rejectedRow.id, { to: 'rejected', note: 'Synthetic rejection' }, 'verifier')).status, 200);
     t.assert.strictEqual((await transition(rejectedRow.id, { to: 'in_progress', reason: 'Synthetic reconsideration' }, 'owner')).status, 200);
+    t.assert.strictEqual((await request(`/api/deviations/${rejectedRow.id}`, { cookie: auth.cookies.owner })).body.reopen_count, 1);
   });
 
   await t.test('role separation: reviewers verify, editors declare and the declarer cannot verify or reject their own work', async t => {
