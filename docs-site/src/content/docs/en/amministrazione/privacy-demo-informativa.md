@@ -8,7 +8,7 @@ description: Notice on the processing of personal data of people who interact wi
 - **Data controller:** Andrea Sassi, natural person.
 - **Privacy contact and rights requests:** asassi@asassi.cloud
 - **Data protection officer (DPO):** not appointed.
-- **Last updated:** 2026-12-04.
+- **Last updated:** 2026-12-05.
 
 ## 1. What this demo is
 
@@ -30,9 +30,9 @@ This notice covers **only the publicly hosted demo**, whose controller is Andrea
 | Providing the demo to those who accepted the terms of use (account, authentication, sessions, demo sites, transactional emails) | Art. 6(1)(b) GDPR — necessary for performing the accepted terms of use |
 | Security, audit, abuse prevention (logs, rate limiting) | Art. 6(1)(f) GDPR — legitimate interest in the security and integrity of the service: logs only for security and diagnostics, restricted access |
 | Recording acknowledgment of this notice (minimal and versioned: identifier, date/time, version, channel) | Art. 6(1)(f) GDPR — legitimate interest in documenting compliance (accountability, Art. 5(2)): minimal data, no profiling; not consent and not a condition of use |
-| AI assistant, when used by the user | Art. 6(1)(b) GDPR — providing the function requested by the user, with sending limited to the question and the necessary context; no use for training models |
+| AI assistant | **Disabled on the hosted demo**: no data is sent to any AI provider, so no legal basis is needed for this purpose |
 
-Use of the **AI assistant** is optional and not necessary to access the demo: data sent to the assistant is described in section 3 and transfers in section 5.
+The **AI assistant is currently disabled** on the hosted demo: no data is sent to an AI provider. For any future reactivation the planned provider is **Mistral AI (entity based in the EU)**; before activation, entity, region and applicable safeguards (Arts. 45-49 GDPR) will be verified and stated here.
 
 **No marketing, profiling or data selling.** No blanket consent is collected: reading this notice **is not consent** and is not required as a condition for using the demo.
 
@@ -41,21 +41,21 @@ Use of the **AI assistant** is optional and not necessary to access the demo: da
 - **Account data:** email address (required), display name (at activation it equals the email address; it is not requested at registration and is not editable by the user in the current interface), sign-in credentials (stored only as a hash), account creation date, demo-account flag.
 - **Invitation and access-request data:** recipient email, identity of the inviter, preferred language, optional site and role, expiry, delivery and decision outcome, invitation token hash.
 - **Browsing and security data:** IP address, user-agent, access timestamps, login attempt outcomes, audit logs of operations (actor, date, modified values).
-- **Data sent to the AI assistant:** when you use the assistant, your question and the relevant site context are sent to the AI provider configured by the instance administrator (see § 5). Do not enter personal, health or confidential data in the assistant: server-side filtering limits what can be sent.
+- **AI assistant:** disabled on the hosted demo, so no data is sent to an AI provider (see § 5).
 - **Local technical data:** on your device the PWA caches the last viewed data and any queued offline changes; these stay on your device and are synchronised when connectivity returns.
 
 ## 4. Who we share data with (recipients)
 
 - The **hosting and database provider** of the demo instance (cloud infrastructure with servers in an EU region — Amsterdam), acting as processor.
 - The **email service provider** used for invitations, notifications and rights-related correspondence.
-- The **AI model provider** configured for the assistant, limited to what is described in § 3.
+- No **AI provider** receives data: the assistant is disabled on the hosted demo (see § 5).
 - The **manager of the asassi@asassi.cloud mailbox**, who handles access requests and data-rights requests.
 
 We do not sell or disclose data to third parties for their own purposes. We do not profile.
 
 ## 5. Transfers to third countries
 
-Personal data is also processed by providers acting as processors. The hosting has servers in an EU region (Amsterdam, confirmed by the deployment configuration); the hosting provider (Railway) states in its DPA that its **primary processing operations take place in the United States**: the transfer to the USA therefore occurs with standard contractual clauses (Art. 46 GDPR) and, where applicable, the Data Privacy Framework adequacy decision. The **email service** (Hostinger Mail) stores mailboxes in data centres in **France and Germany**, inside the EU: no transfer to third countries takes place for email. For the **AI provider** of the assistant: entity, seat, region and DPA are under verification and will be stated here with the applicable safeguards (Arts. 45-49 GDPR) before publication; no provider name is published until verified.
+Personal data is also processed by providers acting as processors. The hosting has servers in an EU region (Amsterdam, confirmed by the deployment configuration); the hosting provider (Railway) states in its DPA that its **primary processing operations take place in the United States**: the transfer to the USA therefore occurs with standard contractual clauses (Art. 46 GDPR) and, where applicable, the Data Privacy Framework adequacy decision. The **email service** (Hostinger Mail) stores mailboxes in data centres in **France and Germany**, inside the EU: no transfer to third countries takes place for email. The **AI assistant is disabled** on the hosted demo: no data is transferred to any AI provider. For any future reactivation the planned provider is **Mistral AI (EU entity)**; entity, region and contractual safeguards will be verified and stated here (Arts. 45-49 GDPR) before activation.
 
 ## 6. How long we keep data
 
@@ -71,7 +71,7 @@ The email address is **required** to request access and receive an invitation: w
 
 ## 9. Automated decisions and cookies
 
-The AI assistant **does not make automated decisions** with legal or similarly significant effects on the data subject (Art. 22 GDPR): it only provides supporting answers based on site data. The demo uses only **technical cookies necessary for the session** (`sa_session`, HttpOnly, SameSite, Secure). No profiling or analytics cookies.
+On the hosted demo the **AI assistant is disabled**: no automated decisions with legal or similarly significant effects on the data subject are made (Art. 22 GDPR). The demo uses only **technical cookies necessary for the session** (`sa_session`, HttpOnly, SameSite, Secure). No profiling or analytics cookies.
 
 ## 10. Directly invited users (Art. 14 GDPR)
 

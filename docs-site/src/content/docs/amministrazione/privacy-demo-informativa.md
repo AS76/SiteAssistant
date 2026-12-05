@@ -8,7 +8,7 @@ description: Informativa sul trattamento dei dati personali delle persone che in
 - **Titolare del trattamento:** Andrea Sassi, persona fisica.
 - **Contatto per la privacy e per i diritti:** asassi@asassi.cloud
 - **Responsabile della protezione dei dati (DPO):** non nominato.
-- **Ultimo aggiornamento:** 2026-12-04.
+- **Ultimo aggiornamento:** 2026-12-05.
 
 ## 1. Che cos'è questa demo
 
@@ -30,9 +30,9 @@ Questa informativa riguarda **soltanto la demo pubblica ospitata**, il cui titol
 | Erogare la demo a chi ha accettato le condizioni d'uso (account, autenticazione, sessioni, cantieri dimostrativi, email transazionali) | Art. 6, par. 1, lett. b) GDPR — necessari all'esecuzione delle condizioni d'uso accettate |
 | Sicurezza, audit, prevenzione abusi (log, rate limiting) | Art. 6, par. 1, lett. f) GDPR — interesse legittimo alla sicurezza e integrità del servizio: log solo per sicurezza e diagnostica, accesso limitato |
 | Registrare la presa visione di questa informativa (minima e versionata: identificativo, data/ora, versione, canale) | Art. 6, par. 1, lett. f) GDPR — legittimo interesse a documentare la conformità (accountability, art. 5, par. 2): dati minimi, nessuna profilazione; non è consenso e non è condizione d'uso |
-| Assistente AI, se usato dall'utente | Art. 6, par. 1, lett. b) GDPR — erogazione della funzione richiesta dall'utente, con invio limitato a domanda e contesto necessario; nessun uso per addestrare modelli |
+| Assistente AI | **Disattivato sulla demo ospitata**: nessun dato viene inviato a provider AI, quindi per questa finalità non è necessaria alcuna base giuridica |
 
-L'uso dell'**assistente AI** è facoltativo e non è necessario per accedere alla demo: i dati inviati all'assistente sono descritti nella sezione 3 e i trasferimenti nella sezione 5.
+L'**assistente AI è attualmente disattivato** sulla demo ospitata: nessun dato viene inviato a un provider AI. Per un'eventuale futura riattivazione il provider previsto è **Mistral AI (ente con sede nell'UE)**; prima dell'attivazione saranno verificati e comunicati ente, regione e garanzie applicabili (artt. 45-49 GDPR).
 
 **Nessuna finalità di marketing, profilazione o vendita di dati.** Non viene raccolto alcun consenso generalizzato: la presa visione di questa informativa **non è consenso** e non è richiesta come condizione per usare la demo.
 
@@ -41,21 +41,21 @@ L'uso dell'**assistente AI** è facoltativo e non è necessario per accedere all
 - **Dati di account:** indirizzo email (obbligatorio), nome visualizzato (all'attivazione coincide con l'indirizzo email; non è richiesto in fase di registrazione e non è modificabile dall'utente nell'interfaccia attuale), credenziali di accesso (conservate solo come hash), data di creazione account, flag account demo.
 - **Dati di invito e richieste di accesso:** email del destinatario, identità di chi invita, lingua preferita, eventuale cantiere e ruolo, scadenza, esito dell'invio e della decisione, hash del token di invito.
 - **Dati di navigazione e di sicurezza:** indirizzo IP, user-agent, timestamp di accesso, esito dei tentativi di login, registri di audit delle operazioni (attore, data, valori modificati).
-- **Dati inviati all'assistente AI:** quando usi l'assistente, la tua domanda e il contesto del cantiere rilevante vengono inviati al provider AI configurato dall'amministratore dell'istanza (vedi § 5). Non inserire nell'assistente dati personali, sanitari o riservati: il filtraggio lato server limita ciò che può essere inviato.
+- **Assistente AI:** disattivato sulla demo ospitata, quindi nessun dato viene inviato a un provider AI (vedi § 5).
 - **Dati tecnici locali:** sul tuo dispositivo la PWA conserva in cache gli ultimi dati visualizzati e le eventuali modifiche in coda offline, che restano sul dispositivo e vengono sincronizzate al ritorno della connessione.
 
 ## 4. A chi comunichiamo i dati (destinatari)
 
 - Il **fornitore di hosting e database** dell'istanza demo (infrastruttura cloud con server in regione UE — Amsterdam), che tratta i dati come responsabile del trattamento.
 - Il **fornitore del servizio di posta elettronica** usato per inviti, notifiche e corrispondenza relativa ai diritti.
-- Il **provider del modello AI** configurato per l'assistente, limitatamente a quanto descritto in § 3.
+- Nessun **provider AI** riceve dati: l'assistente è disattivato sulla demo ospitata (vedi § 5).
 - Il **gestore della casella asassi@asassi.cloud**, che amministra le richieste di accesso e le richieste dei diritti.
 
 Non vendiamo né cediamo dati a terzi per finalità proprie. Non effettuiamo profilazione.
 
 ## 5. Trasferimenti verso Paesi terzi
 
-I dati personali sono trattati anche da fornitori che agiscono come responsabili del trattamento. L'hosting ha server in regione UE (Amsterdam, confermata dalla configurazione di deployment); il fornitore di hosting (Railway) dichiara nel proprio DPA che i trattamenti primari avvengono negli **Stati Uniti**: il trasferimento verso gli USA avviene pertanto con le clausole contrattuali tipo (art. 46 GDPR) e, se applicabile, con la decisione di adeguatezza del Data Privacy Framework. Il **servizio di posta** (Hostinger Mail) conserva le caselle in data center in **Francia e Germania**, quindi all'interno dell'UE: per la posta non avviene alcun trasferimento verso Paesi terzi. Per il **provider AI** dell'assistente: ente, sede, regione e DPA sono in fase di verifica e saranno indicati qui con le garanzie applicabili (artt. 45-49 GDPR) prima della pubblicazione; nessun nome di provider è pubblicato finché non è verificato.
+I dati personali sono trattati anche da fornitori che agiscono come responsabili del trattamento. L'hosting ha server in regione UE (Amsterdam, confermata dalla configurazione di deployment); il fornitore di hosting (Railway) dichiara nel proprio DPA che i trattamenti primari avvengono negli **Stati Uniti**: il trasferimento verso gli USA avviene pertanto con le clausole contrattuali tipo (art. 46 GDPR) e, se applicabile, con la decisione di adeguatezza del Data Privacy Framework. Il **servizio di posta** (Hostinger Mail) conserva le caselle in data center in **Francia e Germania**, quindi all'interno dell'UE: per la posta non avviene alcun trasferimento verso Paesi terzi. L'**assistente AI è disattivato** sulla demo ospitata: nessun dato viene trasferito a provider AI. Per un'eventuale futura riattivazione il provider previsto è **Mistral AI (ente UE)**; ente, regione e garanzie contrattuali saranno verificati e indicati qui (artt. 45-49 GDPR) prima dell'attivazione.
 
 ## 6. Quanto a lungo conserviamo i dati
 
@@ -71,7 +71,7 @@ L'email è **necessaria** per richiedere l'accesso e ricevere l'invito: senza di
 
 ## 9. Decisioni automatizzate e cookie
 
-L'assistente AI **non prende decisioni automatizzate** con effetti giuridici o analogamente significativi sullo stato dell'interessato (art. 22 GDPR): fornisce solo risposte di supporto basate sui dati del cantiere. Il demo utilizza esclusivamente **cookie tecnici necessari al funzionamento della sessione** (`sa_session`, HttpOnly, SameSite, Secure). Nessun cookie di profilazione o analytics.
+Sulla demo ospitata l'**assistente AI è disattivato**: non vengono prese decisioni automatizzate con effetti giuridici o analogamente significativi sullo stato dell'interessato (art. 22 GDPR). Il demo utilizza esclusivamente **cookie tecnici necessari al funzionamento della sessione** (`sa_session`, HttpOnly, SameSite, Secure). Nessun cookie di profilazione o analytics.
 
 ## 10. Utenti invitati direttamente (art. 14 GDPR)
 
