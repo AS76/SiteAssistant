@@ -40,9 +40,13 @@ export async function getCostImpact(db, id, user) {
     ? await db.get('SELECT * FROM cost_impacts WHERE id = ?', id.toLowerCase()) : null;
   if (!row) fail(404, 'Cost impact not found.', 'COST_IMPACT_NOT_FOUND');
   const showDeviations = !user || await moduleAllowed(db, row.site_id, user, 'deviations');
-  return { ...row, deviations: showDeviations ? await db.all(`SELECT d.* FROM deviations d
+  const deviations = showDeviations ? await db.all(`SELECT d.*,
+    COALESCE(d.workflow_status, d.status) AS effective_status FROM deviations d
     JOIN cost_impact_deviations link ON link.deviation_id = d.id
-    WHERE link.cost_impact_id = ? AND d.site_id = ? ORDER BY d.id`, row.id, row.site_id) : [] };
+    WHERE link.cost_impact_id = ? AND d.site_id = ? ORDER BY d.id`, row.id, row.site_id) : [];
+  return { ...row, deviations: deviations.map(deviation => ({
+    ...deviation, status: deviation.effective_status ?? deviation.status,
+  })) };
 }
 
 export async function listImpactsForDeviation(db, deviation, user) {

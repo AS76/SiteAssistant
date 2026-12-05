@@ -107,6 +107,11 @@ const evidenceLabels = {
   evidenceAgreed: ['Concordata', 'Agreed'],
   evidenceDisputed: ['Contestata', 'Disputed'],
   evidenceImported: ['Importazione', 'Import'],
+  evidenceActionApprove: ['Approvazione', 'Approval'],
+  evidenceActionStart: ['Avvio lavori', 'Work started'],
+  evidenceActionDeclare: ['Dichiarazione di lavoro eseguito', 'Work declaration'],
+  evidenceActionVerify: ['Verifica indipendente', 'Independent verification'],
+  evidenceActionReject: ['Rifiuto', 'Rejection'],
   evidenceReopened: ['Riapertura', 'Reopening'],
   evidenceReopenCount: ['Riaperture', 'Reopenings'],
   evidenceImport: ['Importa export con provenienza', 'Import export with provenance'],
@@ -4474,7 +4479,9 @@ const deviationSourceLabels = new Map([
 ]);
 const attributionLabels = { not_determined: 'evidenceUndetermined', agreed: 'evidenceAgreed', disputed: 'evidenceDisputed' };
 const deviationActions = { owner: 'evidenceOwner', attribution: 'evidenceAttribution', import: 'evidenceImported',
-  reopen: 'evidenceReopened', registry_link: 'deviationRegistryLinked', registry_rollback: 'deviationRegistryRolledBack' };
+  approve: 'evidenceActionApprove', start: 'evidenceActionStart', declare: 'evidenceActionDeclare',
+  verify: 'evidenceActionVerify', reject: 'evidenceActionReject', reopen: 'evidenceReopened',
+  registry_link: 'deviationRegistryLinked', registry_rollback: 'deviationRegistryRolledBack' };
 function absenceText(row) {
   if (typeof row.absence === 'boolean') {
     return t(row.absence ? 'evidenceAbsent' : 'evidencePresent')
@@ -4489,12 +4496,18 @@ function deviationHistory(events) {
   return `<section class="timeline"><h3>${t('history')}</h3>${events.length ? [...events].reverse().map(event => {
     let context;
     try { context = JSON.parse(event.note || 'null'); } catch { context = null; }
-    const values = event.action === 'attribution' ? [context?.causingCompany, context?.resolvingCompany, t(attributionLabels[context?.attributionState] || 'evidenceUndetermined')]
-      : [context?.fromName ?? context?.from, context?.toName ?? context?.to];
+    const transition = Boolean(context && Object.hasOwn(context, 'reason'));
+    const comment = !transition ? null : [
+      context.note ? `<p>${t('note')}: ${esc(context.note)}</p>` : '',
+      context.reason ? `<p>${t('reason')}: ${esc(context.reason)}</p>` : '',
+    ].join('');
+    const values = !context || transition ? [] : event.action === 'attribution' ? [context.causingCompany, context.resolvingCompany, t(attributionLabels[context.attributionState] || 'evidenceUndetermined')]
+      : [context.fromName ?? context.from, context.toName ?? context.to];
     return `<div class="event"><strong>${t(deviationActions[event.action] || 'history')}${event.from_status !== event.to_status
       ? ` · ${deviationState(event.from_status)} → ${deviationState(event.to_status)}` : ''}</strong>
       <div class="event-meta">${esc(event.source === 'import' ? t('evidenceImported') : event.actor)} · ${timeLabel(event.at)}</div>
-      ${context ? `<p>${values.map(value => coreValue(value)).join(event.action === 'attribution' ? ' · ' : ' → ')}</p>` : ''}</div>`;
+      ${values.length ? `<p>${values.map(value => coreValue(value)).join(event.action === 'attribution' ? ' · ' : ' → ')}</p>` : ''}
+      ${comment || ''}</div>`;
   }).join('') : `<p>${t('coreNoReferences')}</p>`}</section>`;
 }
 function deviationGovernance(row, events, members) {

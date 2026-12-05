@@ -411,6 +411,10 @@
     "definition": "CHECK ((status = ANY (ARRAY['open'::text, 'approved'::text, 'in_progress'::text, 'work_completed'::text, 'closed'::text, 'rejected'::text])))",
     "validated": true
   },
+  "constraint deviations.deviations_workflow_status_check": {
+    "definition": "CHECK (((workflow_status IS NULL) OR (workflow_status = ANY (ARRAY['open'::text, 'approved'::text, 'in_progress'::text, 'work_completed'::text, 'closed'::text, 'rejected'::text]))))",
+    "validated": true
+  },
   "constraint diary.diary_author_id_fkey": {
     "definition": "FOREIGN KEY (author_id) REFERENCES users(id)",
     "validated": true
@@ -2503,6 +2507,10 @@
   },
   "index deviations_site_status": {
     "definition": "CREATE INDEX deviations_site_status ON deviations USING btree (site_id, status)",
+    "valid": true
+  },
+  "index deviations_site_workflow_status": {
+    "definition": "CREATE INDEX deviations_site_workflow_status ON deviations USING btree (site_id, workflow_status)",
     "valid": true
   },
   "index diary_entry_versions_diary_id_version_key": {
@@ -5100,6 +5108,14 @@
       {
         "name": "internal_owner_since",
         "type": "timestamp with time zone",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "workflow_status",
+        "type": "text",
         "required": false,
         "default_value": null,
         "identity": "",

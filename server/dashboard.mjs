@@ -41,8 +41,8 @@ export async function dashboard(db, options = {}) {
   const site = await requireDashboardSite(db, options);
   for (const module of ['overview', 'deviations', 'progress', 'bookings', 'wbs', 'impacts']) await requireModule(db, site, options.user, module);
 
-  const deviations = await db.all(`SELECT status, COUNT(*) AS count FROM deviations
-    WHERE site_id = ? GROUP BY status`, site);
+  const deviations = await db.all(`SELECT COALESCE(workflow_status, status) AS status, COUNT(*) AS count FROM deviations
+    WHERE site_id = ? GROUP BY COALESCE(workflow_status, status)`, site);
   const deviationsByStatus = STATUS_ORDER.map(status => ({
     status, count: Number(deviations.find(row => row.status === status)?.count || 0),
   }));

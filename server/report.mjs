@@ -10,8 +10,8 @@ export async function report(db, options = {}) {
   const progress = await progressByArea(db, siteId);
   // The application deviations schema has plc_area, but no zone or section.
   const rows = await db.all(`SELECT COALESCE(plc_area, 'Senza sezione') AS area,
-      status, COUNT(*) AS count FROM deviations WHERE site_id = ?
-    GROUP BY COALESCE(plc_area, 'Senza sezione'), status`, siteId);
+      COALESCE(workflow_status, status) AS status, COUNT(*) AS count FROM deviations WHERE site_id = ?
+    GROUP BY COALESCE(plc_area, 'Senza sezione'), COALESCE(workflow_status, status)`, siteId);
   const areas = new Map();
   for (const row of rows) {
     if (!areas.has(row.area)) areas.set(row.area, { area: row.area, total: 0, open: 0, closed: 0,

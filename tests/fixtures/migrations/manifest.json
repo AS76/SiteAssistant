@@ -508,5 +508,11 @@
     "file": "091_workforce_source_versions.sql",
     "sqlite": "7c8e90148cc92ee4a4f27da21a1ba5c649ddbfbba62d97711d71d2fae5369cb6",
     "pg": "e2bdc55f2660392fd8b967cffb196ad3923516a4bcacb72af548c74a25f34f54"
+  },
+  {
+    "version": "093",
+    "file": "093_deviation_workflow_status.sql",
+    "sqlite": "08952690df41ad6fa83feb020d99e6deaacc94855644cc674c5edc0c1b1580b5",
+    "pg": "08952690df41ad6fa83feb020d99e6deaacc94855644cc674c5edc0c1b1580b5"
   }
 ]
