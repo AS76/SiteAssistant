@@ -330,6 +330,7 @@ for (const driver of ['sqlite', 'pg']) test(`Workforce person bridge (${driver})
     const second = await decideAndApply(secondPerson);
     assert.equal(second.applied.counts.applied, 1);
     assert.equal(second.item.source.attribution_revision, 1);
+    assert.notEqual(second.item.revision, firstItem.revision);
     assert.equal((await linkRow(f)).person_id, secondPerson.id);
 
     // Returning to a previously observed target is a new attribution too.

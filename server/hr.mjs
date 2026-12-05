@@ -209,10 +209,14 @@ export async function importEmployees(db, inputSite, user) {
     // Capture the pre-existing projection before a complete promotion can
     // delete it. On upgraded databases the ledger is empty, so without this
     // baseline the first omitted employee would have no disappeared version.
-    const existingEmployees = await tx.all(`SELECT id, ${employeeFields.join(', ')} FROM employees WHERE site_id = ?`, site);
+    const existingEmployees = await tx.all(`SELECT id, source_entity_key_id, ${employeeFields.join(', ')}
+      FROM employees WHERE site_id = ?`, site);
     if (existingEmployees.length) {
+      // Keep the baseline one instant before the incoming snapshot so a later
+      // latest-version query cannot choose between two equal observed_at values.
+      const baselineAt = new Date(Date.parse(at) - 1).toISOString();
       await recordWorkforceSourceVersions(tx, { siteId: site, rows: existingEmployees, kind: 'promotion',
-        ref: config.run_id, complete: false, at });
+        ref: config.run_id, complete: false, at: baselineAt });
     }
     // Replace the current projection; keep IDs/timestamps for surviving identities.
     // Historical source snapshots and raw rows remain untouched.
