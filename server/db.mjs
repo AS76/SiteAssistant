@@ -1,4 +1,4 @@
-import { seedTemplateCatalogue } from './hse-templates.mjs';
+import { backfillSummary, seedTemplateCatalogue } from './hse-templates.mjs';
 import { migrate } from './migrations/index.mjs';
 import { SqliteStorage, PgStorage } from './storage/index.mjs';
 
@@ -18,8 +18,9 @@ export async function openDb(location, { driver = process.env.DB_DRIVER || 'sqli
     if (shouldMigrate) {
       const applied = await migrate(db, { driver });
       const backfill = await seedTemplateCatalogue(db);
-      const { unlinkedInspections, unmatchedItems } = backfill.anomalies;
-      if (unlinkedInspections || unmatchedItems) console.warn('HSE inspection template backfill has unmatched rows.', backfill);
+      const summary = backfillSummary(backfill);
+      if (summary?.level === 'warn') console.warn(summary.message);
+      else if (summary) console.info(summary.message);
       if (applied > 0) onMigrationsApplied?.(applied);
     }
     return db;

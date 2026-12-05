@@ -5,7 +5,7 @@ import { PGlite } from '@electric-sql/pglite';
 import { listAuditEvents } from '../server/audit.mjs';
 import { TEMPLATES } from '../server/checklists.mjs';
 import { createServer } from '../server/http.mjs';
-import { seedTemplateCatalogue, templateContentHash } from '../server/hse-templates.mjs';
+import { backfillSummary, seedTemplateCatalogue, templateContentHash } from '../server/hse-templates.mjs';
 import { saveModuleAccess } from '../server/module-access.mjs';
 import { createSite } from '../server/repository.mjs';
 import { translatePlaceholders } from '../server/storage/pg.mjs';
@@ -392,3 +392,15 @@ for (const driver of ['sqlite', 'pg']) {
     });
   });
 }
+
+test('startup backfill separates historic snapshots from a real inconsistency', () => {
+  // A snapshot that does not match a template is historic data, not an error:
+  // it is counted and reported at info level so every boot does not cry wolf.
+  assert.deepEqual(backfillSummary({ anomalies: { unlinkedInspections: 11, unmatchedItems: 0 } }),
+    { level: 'info', message: 'HSE backfill: 11 inspections keep their original snapshot (no exact template match).' });
+  // An item on a linked inspection without a template counterpart is a defect.
+  assert.deepEqual(backfillSummary({ anomalies: { unlinkedInspections: 11, unmatchedItems: 3 } }),
+    { level: 'warn', message: 'HSE backfill: 3 items on linked inspections have no template match.' });
+  assert.equal(backfillSummary({ anomalies: { unlinkedInspections: 0, unmatchedItems: 0 } }), null);
+  assert.equal(backfillSummary({}), null);
+});
