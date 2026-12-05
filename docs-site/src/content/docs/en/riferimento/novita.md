@@ -7,7 +7,7 @@ This page collects the changes visible to those who use the application. It is n
 
 ## 5 December 2026
 
-- **The invitation links the notice before asking for a password.** The invitation email and the activation page show a link to a public notice page, so the person knows where the data goes before choosing a password. The link points to the public documentation page until the in-app notice is publishable; an installation with its own notice sets `PRIVACY_NOTICE_URL`. If the address is missing or invalid the link is omitted and the email asks the recipient to contact the administrator. See [Privacy and responsibility](../../amministrazione/privacy-responsabilita/).
+- **The invitation links the notice only when it is published.** The invitation email and the activation page show a link to a published notice, before the person chooses a password. There is no default address: while `PRIVACY_NOTICE_URL` does not point to real text, no link appears and the email asks the recipient to request the notice from the administrator. No link is better than a link to a page that is not the notice. See [Privacy and responsibility](../../amministrazione/privacy-responsabilita/).
 
 ## 4 December 2026
 

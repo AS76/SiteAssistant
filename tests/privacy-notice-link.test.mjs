@@ -4,10 +4,7 @@ import { privacyNoticeUrl } from '../server/privacy-notice.mjs';
 import { invitationEmail } from '../server/auth-mail.mjs';
 import { activationPage } from '../server/invitations.mjs';
 
-const IT_DEFAULT = 'https://as76.github.io/SiteAssistant/amministrazione/privacy-responsabilita/';
-const EN_DEFAULT = 'https://as76.github.io/SiteAssistant/en/amministrazione/privacy-responsabilita/';
-
-// Tests that read the default location must not inherit a value from the host.
+// Runs fn with PRIVACY_NOTICE_URL removed, restoring the host value afterwards.
 function withoutNoticeEnv(fn) {
   const previous = process.env.PRIVACY_NOTICE_URL;
   delete process.env.PRIVACY_NOTICE_URL;
@@ -17,30 +14,33 @@ function withoutNoticeEnv(fn) {
   }
 }
 
-test('the default public notice is on the documentation site, per locale', () => {
-  assert.equal(privacyNoticeUrl('it', {}), IT_DEFAULT);
-  assert.equal(privacyNoticeUrl('en', {}), EN_DEFAULT);
-  assert.equal(withoutNoticeEnv(() => privacyNoticeUrl('it')), IT_DEFAULT);
+function withNoticeEnv(value, fn) {
+  const previous = process.env.PRIVACY_NOTICE_URL;
+  process.env.PRIVACY_NOTICE_URL = value;
+  try { return fn(); } finally {
+    if (previous === undefined) delete process.env.PRIVACY_NOTICE_URL;
+    else process.env.PRIVACY_NOTICE_URL = previous;
+  }
+}
+
+test('without a configured and published notice there is no link at all', () => {
+  assert.equal(privacyNoticeUrl({}), '');
+  assert.equal(privacyNoticeUrl({ PRIVACY_NOTICE_URL: '' }), '');
+  assert.equal(privacyNoticeUrl({ PRIVACY_NOTICE_URL: '   ' }), '');
+  assert.equal(withoutNoticeEnv(() => privacyNoticeUrl()), '');
 });
 
-test('PRIVACY_NOTICE_URL overrides the default for both locales', () => {
-  const env = { PRIVACY_NOTICE_URL: ' https://example.invalid/notice ' };
-  assert.equal(privacyNoticeUrl('it', env), 'https://example.invalid/notice');
-  assert.equal(privacyNoticeUrl('en', env), 'https://example.invalid/notice');
-});
-
-test('a blank override means unset and keeps the documented default', () => {
-  assert.equal(privacyNoticeUrl('en', { PRIVACY_NOTICE_URL: '' }), EN_DEFAULT);
-  assert.equal(privacyNoticeUrl('en', { PRIVACY_NOTICE_URL: '   ' }), EN_DEFAULT);
+test('a configured notice is normalised, per installation', () => {
+  assert.equal(privacyNoticeUrl({ PRIVACY_NOTICE_URL: ' https://example.invalid/notice ' }), 'https://example.invalid/notice');
 });
 
 test('an unusable notice location is reported as absent, never returned raw', () => {
   for (const value of ['not a url', 'javascript:alert(1)', 'mailto:privacy@example.invalid', 'ftp://example.invalid/notice']) {
-    assert.equal(privacyNoticeUrl('en', { PRIVACY_NOTICE_URL: value }), '', value);
+    assert.equal(privacyNoticeUrl({ PRIVACY_NOTICE_URL: value }), '', value);
   }
 });
 
-test('the invitation email links the notice before activation', () => {
+test('the invitation email links the notice only when one is configured', () => {
   const privacyUrl = 'https://example.invalid/privacy';
   const it = invitationEmail({ activationUrl: 'https://example.invalid/attiva?token=x', locale: 'it', privacyUrl });
   assert.match(it.html, new RegExp(`<a href="${privacyUrl}">Informativa privacy: come trattiamo i dati</a>`));
@@ -49,47 +49,39 @@ test('the invitation email links the notice before activation', () => {
   assert.match(en.html, new RegExp(`<a href="${privacyUrl}">Privacy notice: how we handle your data</a>`));
 });
 
-test('without a usable notice the email says where to ask instead of inventing a link', () => {
+test('without a notice the email never pretends there is one', () => {
   const it = invitationEmail({ activationUrl: 'https://example.invalid/attiva?token=x', locale: 'it' });
-  assert.doesNotMatch(it.html, /href="https?:\/\/[^"]*privacy/);
+  assert.doesNotMatch(it.html, /href="https?:[^"]*privacy/);
   assert.match(it.html, /chiedila all’amministratore/);
   const en = invitationEmail({ activationUrl: 'https://example.invalid/attiva?token=x' });
-  assert.doesNotMatch(en.html, /href="https?:\/\/[^"]*privacy/);
+  assert.doesNotMatch(en.html, /href="https?:[^"]*privacy/);
   assert.match(en.html, /ask the administrator/);
 });
 
-test('the activation page shows the notice link before the password form', () => {
+test('the activation page shows no notice link while the notice is unconfigured', () => {
   const html = withoutNoticeEnv(() => activationPage({ locale: 'it', showForm: true }));
-  const link = html.indexOf(`href="${IT_DEFAULT}"`);
+  assert.doesNotMatch(html, /privacy-responsabilita|Informativa privacy/);
+  assert.match(html, /<form method="post"/);
+});
+
+test('a configured notice is shown before the password form', () => {
+  const html = withNoticeEnv('https://example.invalid/notice', () => activationPage({ locale: 'it', showForm: true }));
+  const link = html.indexOf('href="https://example.invalid/notice"');
   const form = html.indexOf('<form method="post"');
   assert.ok(link > 0, 'the notice link is present');
   assert.ok(form > link, 'the link precedes the form');
   assert.match(html, /Informativa privacy: come trattiamo i dati/);
 });
 
-test('the activation page follows PRIVACY_NOTICE_URL and drops an unusable value', () => {
-  const previous = process.env.PRIVACY_NOTICE_URL;
-  try {
-    process.env.PRIVACY_NOTICE_URL = 'https://example.invalid/notice';
-    assert.match(activationPage({ locale: 'en', showForm: true }), /href="https:\/\/example\.invalid\/notice"/);
-    process.env.PRIVACY_NOTICE_URL = 'javascript:alert(1)';
-    assert.doesNotMatch(activationPage({ locale: 'en', showForm: true }), /javascript:/);
-  } finally {
-    if (previous === undefined) delete process.env.PRIVACY_NOTICE_URL;
-    else process.env.PRIVACY_NOTICE_URL = previous;
-  }
+test('an unusable configured value drops the link instead of rendering it', () => {
+  const html = withNoticeEnv('javascript:alert(1)', () => activationPage({ locale: 'en', showForm: true }));
+  assert.doesNotMatch(html, /javascript:/);
+  assert.doesNotMatch(html, /href="[^"]*alert/);
 });
 
 test('a configured notice with quoting characters cannot break out of the attribute', () => {
-  const previous = process.env.PRIVACY_NOTICE_URL;
-  try {
-    process.env.PRIVACY_NOTICE_URL = 'https://example.invalid/a"onmouseover="alert(1)';
-    const html = activationPage({ locale: 'en', showForm: true });
-    // The quote is percent-encoded, so the payload stays inside the attribute.
-    assert.doesNotMatch(html, /a"onmouseover=/);
-    assert.match(html, /%22/);
-  } finally {
-    if (previous === undefined) delete process.env.PRIVACY_NOTICE_URL;
-    else process.env.PRIVACY_NOTICE_URL = previous;
-  }
+  const html = withNoticeEnv('https://example.invalid/a"onmouseover="alert(1)', () => activationPage({ locale: 'en', showForm: true }));
+  // The quote is percent-encoded, so the payload stays inside the attribute.
+  assert.doesNotMatch(html, /a"onmouseover=/);
+  assert.match(html, /%22/);
 });

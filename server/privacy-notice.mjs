@@ -1,22 +1,20 @@
 // Public location of the privacy information shown to invitees before they
-// enter any data. It must be a page that is readable without authentication and
-// without the in-app notice: /privacy answers 503 while the notice is not
-// publishable, so the invitation flow points at the documentation site.
+// enter any data.
 //
-// PRIVACY_NOTICE_URL overrides the location for installations that publish
-// their own notice. An invalid or non-http(s) value is treated as absent: the
-// link is then omitted instead of pointing somewhere unusable.
-const DEFAULT_NOTICE = {
-  it: 'https://as76.github.io/SiteAssistant/amministrazione/privacy-responsabilita/',
-  en: 'https://as76.github.io/SiteAssistant/en/amministrazione/privacy-responsabilita/',
-};
-
-export function privacyNoticeUrl(locale = 'en', env = process.env) {
+// The link is published only when PRIVACY_NOTICE_URL points at the real,
+// published notice. There is deliberately no default: /privacy answers 503
+// while the in-app notice is not publishable, and no other page of this
+// installation is an informativa, so linking one of them would present a page
+// that is not a notice as if it were. Until the URL is configured the
+// invitation flow states that the notice must be requested from the
+// administrator, which is honest and cannot be mistaken for the notice itself.
+//
+// An invalid or non-http(s) value is treated as absent.
+export function privacyNoticeUrl(env = process.env) {
   const configured = typeof env.PRIVACY_NOTICE_URL === 'string' ? env.PRIVACY_NOTICE_URL.trim() : '';
-  const candidate = configured || DEFAULT_NOTICE[locale === 'it' ? 'it' : 'en'];
-  if (!candidate) return '';
+  if (!configured) return '';
   try {
-    const url = new URL(candidate);
+    const url = new URL(configured);
     if (url.protocol !== 'https:' && url.protocol !== 'http:') return '';
     return url.href;
   } catch {

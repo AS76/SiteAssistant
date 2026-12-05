@@ -112,7 +112,7 @@ async function sendInvitation(db, id, token, url, mailer, actor, { retryFrom, co
   url.searchParams.set('token', token);
   let deliveryReceipt = null, failure = null;
   try {
-    deliveryReceipt = await deliver(mailer, { to: claimed.email, ...invitationEmail({ activationUrl: url.href, locale: claimed.locale, privacyUrl: privacyNoticeUrl(claimed.locale) }) });
+    deliveryReceipt = await deliver(mailer, { to: claimed.email, ...invitationEmail({ activationUrl: url.href, locale: claimed.locale, privacyUrl: privacyNoticeUrl() }) });
   } catch (error) {
     failure = error;
   }
@@ -321,7 +321,7 @@ export const activationScriptHash = createHash('sha256').update(activationScript
 export function activationPage({ locale = 'en', code, showForm = false } = {}) {
   locale = locale === 'it' ? 'it' : 'en';
   const strings = copy[locale];
-  const noticeUrl = privacyNoticeUrl(locale);
+  const noticeUrl = privacyNoticeUrl();
   // Shown before the password form: the invitee sees where the data goes
   // before entering any of it. Omitted when no valid public page is configured.
   const notice = noticeUrl
