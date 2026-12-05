@@ -369,7 +369,9 @@ export function mountClientMessages(root, {
     try {
       if (editingId) await api.updateClientMessage(siteId, editingId, input);
       else await api.createClientMessage(siteId, input);
-      if (editing !== composer) return;
+      // A replaced mount is aborted; its late completion must not touch the screen
+      // that took its place, which shares the same root.
+      if (!alive() || editing !== composer) return;
       editing = null;
       setDirty(false);
         await refresh(editingId ? 'clientMessageUpdated' : 'clientMessageCreated');
