@@ -25,6 +25,22 @@ update or delete path for events.
 `at` is the moment the change happened, not the moment the record was created:
 for a record created and later edited, only the events describe the timeline.
 
+### Layers, stated per event
+
+A WBS node exists on two layers: the imported source row and the effective node
+the app displays, which is the source merged with local overrides. An event
+says which layer it compares, in `changes.note`:
+
+- `manual` — a manual edit, compared on the **effective** node.
+- `import:source` — an import, compared on the **raw source row**.
+- `import:source-masked` — an import on a node that has a local override, so the
+  displayed value may not move at all.
+
+Without that label the same field looks like it changed twice, and the reader
+cannot reconstruct what was on screen. Reading the module is a separate right:
+a reader who cannot read the WBS module cannot read WBS events, in filtered and
+unfiltered listings alike.
+
 ## Covered entities
 
 `hse_event`, `certification`, `tool`, `site`, `hse_asset`, `hse_inspection`,

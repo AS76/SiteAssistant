@@ -19,8 +19,12 @@ const auditSnapshot = node => Object.fromEntries(['id', 'site_id', 'wbs_code', '
   'actual_finish', 'planned_hours', 'section', 'plc_area', 'assigned_to', 'archived_at', 'missing_from_source']
   .filter(field => node[field] !== undefined).map(field => [field, node[field]]));
 const sameSnapshot = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
-async function auditWbs(tx, { action, before, after, actor, at }) {
-  await appendAuditEvent(tx, { entityType: 'wbs', action, before, after, actor, at });
+// Every event declares which layer it describes: a manual edit is compared on
+// the effective node (source merged with local overrides), an import on the raw
+// source row. Mixing the two in one timeline without saying so makes the same
+// field look like it changed twice.
+async function auditWbs(tx, { action, before, after, actor, at, origin }) {
+  await appendAuditEvent(tx, { entityType: 'wbs', action, before, after, actor, at, note: origin });
 }
 function publicNode(row, override) {
   const source = { ...row };
@@ -115,7 +119,7 @@ export async function createWbs(db, input, user) {
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, id, site, input.wbs_code.trim(), input.description ?? null,
     input.parent_id ?? null, input.sort_order ?? null, parent ? parent.level + 1 : 0, at, at, user.id);
     const created = await getWbs(tx, id);
-    await auditWbs(tx, { action: 'create', after: auditSnapshot(created), actor: user.id, at });
+    await auditWbs(tx, { action: 'create', after: auditSnapshot(created), actor: user.id, at, origin: 'manual' });
     return created;
   });
 }
@@ -154,7 +158,7 @@ export async function updateWbs(db, id, input, user) {
     const after = auditSnapshot(updated);
     const becameArchived = !before.archived_at && Boolean(after.archived_at);
     if (!sameSnapshot(before, after)) {
-      await auditWbs(tx, { action: becameArchived ? 'archive' : 'update', before, after, actor: user.id, at });
+      await auditWbs(tx, { action: becameArchived ? 'archive' : 'update', before, after, actor: user.id, at, origin: 'manual' });
     }
     return updated;
   });
@@ -197,7 +201,10 @@ export async function reconcileWbsSource(tx, { site, id, values, scope, run, use
     VALUES (?, ?, ${placeholders.join(', ')}, ?, ?, ?)`, id, site, ...args, scope, run, at);
   const after = auditSnapshot(await tx.get('SELECT * FROM project_structure WHERE id = ? AND site_id = ?', id, site));
   // An import that re-reads identical values is not a change: no event, no noise.
-  if (!sameSnapshot(before, after)) await auditWbs(tx, { action: before ? 'update' : 'create', before, after, actor: user.id, at });
+  // The raw source row is the layer an import changes; when a local override
+// exists the displayed node may not move at all, and the note says so.
+  const origin = override ? 'import:source-masked' : 'import:source';
+  if (!sameSnapshot(before, after)) await auditWbs(tx, { action: before ? 'update' : 'create', before, after, actor: user.id, at, origin });
 }
 export async function reconcileWbsMissing(tx, site, scope, run, complete, seenIds) {
   // Absence is evidence only in a verified complete snapshot of this source scope.

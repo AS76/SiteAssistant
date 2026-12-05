@@ -80,7 +80,7 @@ async function filters(db, { siteId, entityType, entityId }, user) {
   const clauses = ['site_id = ?'], values = [site];
   if (entityType != null && entityType !== '') {
     if (!entityTypes.includes(entityType)) invalid('Invalid entity_type.');
-    if (entityType === 'wbs_place_link') await requireModule(db, site, user, 'wbs');
+    if (entityType === 'wbs_place_link' || entityType === 'wbs') await requireModule(db, site, user, 'wbs');
     if (hseEntityTypes.includes(entityType)) await requireModule(db, site, user, 'hse');
     if (workforceEntityTypes.includes(entityType)) {
       await requireRole(db, site, user, workforceManagers);
@@ -89,7 +89,7 @@ async function filters(db, { siteId, entityType, entityId }, user) {
     }
     clauses.push('entity_type = ?'); values.push(entityType);
   } else {
-    if (!await moduleAllowed(db, site, user, 'wbs')) clauses.push("entity_type <> 'wbs_place_link'");
+    if (!await moduleAllowed(db, site, user, 'wbs')) clauses.push("entity_type NOT IN ('wbs_place_link', 'wbs')");
     if (!await moduleAllowed(db, site, user, 'hse')) {
       clauses.push('entity_type NOT IN (?, ?)'); values.push(...hseEntityTypes);
     }
