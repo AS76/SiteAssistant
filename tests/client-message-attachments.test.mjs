@@ -402,4 +402,37 @@ for (const driver of ['sqlite', 'pg']) test(`client message attachments ${driver
       assert.equal(storage.objects.size, before);
       assert.equal(await db.get("SELECT id FROM attachments WHERE entity_type = 'client_message' AND entity_id = ?", message.id), undefined);
     });
+
+    // The document is part of what a reviewer approves, so changing it advances
+    // the message version: a submit that read the old version must conflict
+    // instead of freezing a document the author never saw.
+    await t.test('uploading, replacing and removing the document advance the message version', async () => {
+      const message = await newMessage();
+      assert.equal(Number(message.version), 0);
+      const first = await upload(siteA, message.id);
+      assert.equal(first.status, 201);
+      assert.equal(first.body.message_version, 1);
+      const second = await upload(siteA, message.id, { ...pdfInput, filename: 'second-report.pdf' });
+      assert.equal(second.body.message_version, 2);
+      const loaded = await api('GET', `${collection(siteA)}/${message.id}`, { cookie: auth.cookies.owner });
+      assert.equal(Number(loaded.body.version), 2);
+      const removed = await api('DELETE', `/api/attachments/${second.body.id}`, { cookie: auth.cookies.owner });
+      assert.ok([200, 204].includes(removed.status), String(removed.status));
+      const after = await api('GET', `${collection(siteA)}/${message.id}`, { cookie: auth.cookies.owner });
+      assert.equal(Number(after.body.version), 3);
+    });
+
+    await t.test('a submit with a version that predates the document is refused', async () => {
+      const message = await newMessage();
+      await upload(siteA, message.id);
+      // The stale version is refused; the code is the transition one the module
+      // already uses, and what matters here is that the submit did not proceed.
+      await assert.rejects(
+        () => transitionClientMessage(db, message.id, { to: 'in_review', version: 0 }, auth.users.owner),
+        { status: 409 });
+      const untouched = await api('GET', `${collection(siteA)}/${message.id}`, { cookie: auth.cookies.owner });
+      assert.equal(untouched.body.state, 'draft');
+      const ok = await transitionClientMessage(db, message.id, { to: 'in_review', version: 1 }, auth.users.owner);
+      assert.equal(ok.state, 'in_review');
+    });
   });

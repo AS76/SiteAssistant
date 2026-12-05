@@ -1290,9 +1290,10 @@ export async function createAttachment(db, input, user, storage = new S3Storage(
       // then the message, so a message-then-site order here would deadlock two
       // concurrent replacements on PostgreSQL.
       if (evidence || clientMessage) await tx.run('UPDATE sites SET id = id WHERE id = ?', siteId);
-      // Lock the message itself: a concurrent transition must not move it while
-      // the replacement below is choosing between draft and frozen.
-      if (clientMessage) await tx.run('UPDATE client_messages SET id = id WHERE id = ?', entityId);
+      // Lock the message itself and advance its version: the document is part of
+      // what the reviewer approves, so a concurrent transition must not accept a
+      // version that predates this upload and freeze a document nobody saw.
+      if (clientMessage) await tx.run('UPDATE client_messages SET version = version + 1 WHERE id = ?', entityId);
       const current = await attachmentEntity(tx, input, user, writeRoles);
       if (current.siteId !== siteId) fail(403, 'Attachment entity changed site.', 'FORBIDDEN');
       // A message has one document, not a collection: the previous one goes in
@@ -1315,6 +1316,11 @@ export async function createAttachment(db, input, user, storage = new S3Storage(
       id, siteId, input.entity_type, entityId, filename, mime, data.length, sha256, locator, user.id,
       new Date().toISOString(), provenance?.source ?? null, provenance?.reason ?? null);
       if (evidence) await evidence.recordUploadLocation(tx, file, target, user);
+      // The version the caller must use from now on: it advanced with the upload,
+      // so the response carries it instead of leaving a stale value behind.
+      const version = clientMessage
+        ? (await tx.get('SELECT version FROM client_messages WHERE id = ?', entityId))?.version
+        : undefined;
       // The upload is part of the message's trail: the entity is the message,
       // the attachment is the payload the event describes.
       if (clientMessage) {
@@ -1325,7 +1331,7 @@ export async function createAttachment(db, input, user, storage = new S3Storage(
             content_sha256: file.content_sha256, uploaded_by: file.uploaded_by,
           } });
       }
-      return clientMessage ? { file: publicAttachment(file), replaced } : publicAttachment(file);
+      return clientMessage ? { file: { ...publicAttachment(file), message_version: version }, replaced } : publicAttachment(file);
     };
     result = evidence ? (await evidence.commitUpload(db, replayOptions, save)).body : await db.transaction(save);
   } catch (error) {
@@ -1396,8 +1402,12 @@ export async function deleteAttachment(db, id, user, storage = new S3Storage()) 
       ? null : await import('./attachment-evidence.mjs');
     // Serialize deletion with dossier publication, which re-resolves and freezes references.
     await tx.run('UPDATE sites SET id = id WHERE id = ?', row.site_id);
-    // A message attachment also serializes with the message's own transitions.
-    if (row.entity_type === 'client_message') await tx.run('UPDATE client_messages SET id = id WHERE id = ?', row.entity_id);
+    // A message attachment also serializes with the message's own transitions,
+    // and removing the document advances its version for the same reason an
+    // upload does: the reviewer approves the document that was there.
+    if (row.entity_type === 'client_message') {
+      await tx.run('UPDATE client_messages SET version = version + 1 WHERE id = ?', row.entity_id);
+    }
     row = await attachmentRecord(tx, id, user, DELETE_ROLES);
     if (await tx.get(`SELECT 1 FROM handover_revision_refs AS handover_ref
       JOIN handover_dossier_revisions AS revision ON revision.id = handover_ref.revision_id

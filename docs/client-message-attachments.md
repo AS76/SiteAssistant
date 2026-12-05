@@ -32,6 +32,12 @@ Replacement was chosen over a `409`: the product model is one document, so a
 re-upload is a correction, not a conflict. The database index above is the
 backstop, not the primary rule.
 
+Uploading, replacing or removing the document advances the message's
+`version` in the same transaction, and an upload response carries the new value
+as `message_version`. The document is part of what a reviewer approves, so a
+submit that pinned the previous version is refused instead of freezing a
+document its author never saw.
+
 ## When a document may change
 
 A message moves through `draft`, `in_review`, `approved`, `rejected` and
