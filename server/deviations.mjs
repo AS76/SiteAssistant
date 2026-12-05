@@ -74,14 +74,16 @@ const absenceProjection = `WITH ranked_exports AS (
   WHERE d.site_id = ?
 )`;
 
-const publicDeviation = row => ({ ...row, reopen_count: Number(row.reopen_count),
+const effectiveStatus = row => row.workflow_status ?? row.status ?? null;
+const publicDeviation = row => ({ ...row, status: effectiveStatus(row), imported_status: row.status,
+  workflow_status: row.workflow_status ?? null, reopen_count: Number(row.reopen_count),
   absence: row.absence_reason === 'absent' ? true : row.absence_reason === 'present' ? false : 'unknown' });
 
 async function deviationFilters(db, { siteId: input, status, priority, withoutOwner, absent }) {
   const site = validId(input), clauses = ['1 = 1'], values = [site, site];
   if (status != null) {
     if (!statuses.includes(status)) fail(400, 'Unknown deviation status.', 'VALIDATION_ERROR');
-    clauses.push('status = ?'); values.push(status);
+    clauses.push('COALESCE(workflow_status, status) = ?'); values.push(status);
   }
   if (priority != null) { clauses.push('priority = ?'); values.push(priority); }
   if (withoutOwner) clauses.push('internal_owner_id IS NULL');
@@ -179,15 +181,16 @@ export async function transitionDeviation(db, id, input, user) {
     // Serialize concurrent transitions and re-read the status they replace.
     await tx.run('UPDATE deviations SET id = id WHERE id = ?', found.id);
     const before = await deviationRow(tx, found.id);
-    const action = transitionGraph[before.status]?.[to];
+    const from = effectiveStatus(before);
+    const action = transitionGraph[from]?.[to];
     if (!action) {
-      fail(409, `Transition from ${before.status ?? 'unknown'} to ${to} is not allowed.`, 'INVALID_TRANSITION');
+      fail(409, `Transition from ${from ?? 'unknown'} to ${to} is not allowed.`, 'INVALID_TRANSITION');
     }
     await requireRole(tx, before.site_id, user, transitionRoles[action]);
     await requireModule(tx, before.site_id, user, 'deviations');
     const note = transitionText(input.note, 'note', ['declare', 'verify', 'reject'].includes(action));
     const reason = transitionText(input.reason, 'reason', action === 'reopen');
-    if (['verify', 'reject'].includes(action) && before.status === 'work_completed') {
+    if (['verify', 'reject'].includes(action) && from === 'work_completed') {
       const declaration = await tx.get(`SELECT actor_id FROM deviation_events
         WHERE deviation_id = ? AND action = 'declare' ORDER BY at DESC, id DESC LIMIT 1`, before.id);
       if (declaration?.actor_id === user.id) {
@@ -195,12 +198,15 @@ export async function transitionDeviation(db, id, input, user) {
       }
     }
     const at = new Date().toISOString();
-    const updated = await tx.run('UPDATE deviations SET status = ? WHERE id = ? AND status = ?', to, before.id, before.status);
+    // Internal workflow state never overwrites the imported projection.
+    const updated = await tx.run('UPDATE deviations SET workflow_status = ? WHERE id = ? AND COALESCE(workflow_status, status) = ?',
+      to, before.id, from);
     if (updated.rowCount !== 1) fail(409, 'Deviation status changed.', 'INVALID_TRANSITION');
     const after = await deviationRow(tx, before.id), context = { action, note: note || null, reason: reason || null };
-    await appendAuditEvent(tx, { entityType: 'deviation', action: 'update', before, after, actor: user.id, at, note: context });
+    await appendAuditEvent(tx, { entityType: 'deviation', action: 'update',
+      before: { ...before, status: from }, after: { ...after, status: to }, actor: user.id, at, note: context });
     await appendDeviationEvent(tx, { id: before.id, at, actor: user, source: 'internal',
-      from: before.status, to, action, note: JSON.stringify(context) });
+      from, to, action, note: JSON.stringify(context) });
     return getDeviation(tx, before.id);
   });
 }
@@ -210,7 +216,7 @@ export async function recordDeviationRegistryEvent(tx, { recordId, field }, acto
   // The registry decision and snapshot are visible through the gated reconciliation API.
   await appendAuditEvent(tx, { entityType: 'deviation', action: 'update', before: row, after: row,
     actor: actor.id, at, note: { action, field } });
-  const status = row.status ?? 'unknown';
+  const status = effectiveStatus(row) ?? 'unknown';
   await appendDeviationEvent(tx, { id: row.id, at, actor, source: 'internal', from: status, to: status, action });
 }
 
@@ -223,9 +229,10 @@ export async function recordDeviationImportEvent(tx, before, after, at) {
       VALUES (?, ?, ?, 1) ON CONFLICT (site_id, deviation_id, field) DO UPDATE
       SET revision = deviation_registry_source_revisions.revision + 1`, before.site_id, before.id, field);
   }
-  if (before.status === after.status && before.source_status === after.source_status) return;
-  await appendDeviationEvent(tx, { id: after.id, at, source: 'import', from: before.status, to: after.status,
-    action: before.status === 'closed' && after.status !== 'closed' ? 'reopen' : 'import',
+  const beforeStatus = effectiveStatus(before), afterStatus = effectiveStatus(after);
+  if (beforeStatus === afterStatus && before.source_status === after.source_status) return;
+  await appendDeviationEvent(tx, { id: after.id, at, source: 'import', from: beforeStatus, to: afterStatus,
+    action: beforeStatus === 'closed' && afterStatus !== 'closed' ? 'reopen' : 'import',
     note: before.source_status !== after.source_status ? JSON.stringify({ from: before.source_status, to: after.source_status }) : null });
 }
 
@@ -320,6 +327,7 @@ export async function storeDeviationExport(tx, site, meta, rows, at, { beforeExi
     if (before) await beforeExistingWrite?.(before);
     if (!before?.source_export_date || meta.exportDate >= before.source_export_date) {
       const values = { ...Object.fromEntries(fields.map(field => [field, row[field] ?? null])),
+        workflow_status: before?.workflow_status ?? null,
         source_entity_key_id: row.source_entity_key_id ?? before?.source_entity_key_id ?? null,
         source_system: meta.sourceSystem, source_id: row.source_id, source_status: row.source_status ?? null, source_export_date: meta.exportDate };
       const columns = Object.keys(values), args = Object.values(values);
@@ -399,7 +407,8 @@ export async function importDeviations(db, inputSite, user, metadata) {
           VALUES (?, ${columns.map(() => '?').join(', ')}, ?)
           ON CONFLICT (id) DO UPDATE SET ${columns.map(column => `${column} = excluded.${column}`).join(', ')}`,
         row.id, ...columns.map(column => column === 'site_id' ? site : row[column] ?? null), at);
-        await recordDeviationImportEvent(tx, before, { ...row, source_status: null }, at);
+        await recordDeviationImportEvent(tx, before, { ...row, source_status: null,
+          workflow_status: before?.workflow_status ?? null }, at);
       }
     }
     await tx.run(`UPDATE deviation_import_sources SET promoted_run_id = ?, promoted_batch_id = ?,

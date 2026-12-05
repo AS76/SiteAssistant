@@ -73,7 +73,8 @@ async function resolveTarget(db, kind, id, siteId, user) {
     const row = await scopedReference(db, record, siteId, user, TARGET_KIND_LABELS[kind]);
     return { id: row.id, label: row.title, status: row.status };
   }
-  const record = await db.get('SELECT id, site_id, deviation_no, title, status FROM deviations WHERE id = ?', id);
+  const record = await db.get(`SELECT id, site_id, deviation_no, title,
+    COALESCE(workflow_status, status) AS status FROM deviations WHERE id = ?`, id);
   const row = await scopedReference(db, record, siteId, user, TARGET_KIND_LABELS[kind]);
   return { id: row.id, label: `${row.deviation_no ?? 'no number'} · ${row.title ?? 'untitled'}`, status: row.status ?? null };
 }

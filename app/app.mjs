@@ -4497,14 +4497,17 @@ function deviationHistory(events) {
     let context;
     try { context = JSON.parse(event.note || 'null'); } catch { context = null; }
     const transition = Boolean(context && Object.hasOwn(context, 'reason'));
-    const comment = transition ? context.note ?? context.reason : null;
+    const comment = !transition ? null : [
+      context.note ? `<p>${t('note')}: ${esc(context.note)}</p>` : '',
+      context.reason ? `<p>${t('reason')}: ${esc(context.reason)}</p>` : '',
+    ].join('');
     const values = !context || transition ? [] : event.action === 'attribution' ? [context.causingCompany, context.resolvingCompany, t(attributionLabels[context.attributionState] || 'evidenceUndetermined')]
       : [context.fromName ?? context.from, context.toName ?? context.to];
     return `<div class="event"><strong>${t(deviationActions[event.action] || 'history')}${event.from_status !== event.to_status
       ? ` · ${deviationState(event.from_status)} → ${deviationState(event.to_status)}` : ''}</strong>
       <div class="event-meta">${esc(event.source === 'import' ? t('evidenceImported') : event.actor)} · ${timeLabel(event.at)}</div>
       ${values.length ? `<p>${values.map(value => coreValue(value)).join(event.action === 'attribution' ? ' · ' : ' → ')}</p>` : ''}
-      ${comment ? `<p>${esc(comment)}</p>` : ''}</div>`;
+      ${comment || ''}</div>`;
   }).join('') : `<p>${t('coreNoReferences')}</p>`}</section>`;
 }
 function deviationGovernance(row, events, members) {

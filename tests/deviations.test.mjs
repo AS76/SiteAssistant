@@ -268,6 +268,30 @@ for (const driver of ['sqlite', 'pg']) test(`Deviations ${driver}: import, refer
     ]);
   });
 
+  await t.test('a later import cannot overwrite the internal workflow status', async t => {
+    const f = await fixture([{ deviation_no: 'CYCLE-IMPORT', title: 'Synthetic imported status', source_status: 'open' }]);
+    await promote(f.site);
+    const [row] = await state(f.site), request = requestListener(createServer(db));
+    const transition = (body, role) => request(`/api/deviations/${row.id}/transition`, {
+      method: 'POST', body, cookie: auth.cookies[role],
+    });
+    t.assert.strictEqual((await transition({ to: 'approved' }, 'editor')).status, 200);
+    t.assert.strictEqual((await transition({ to: 'in_progress' }, 'editor')).status, 200);
+    t.assert.strictEqual((await transition({ to: 'work_completed', note: 'Synthetic declaration' }, 'editor')).status, 200);
+    t.assert.strictEqual((await transition({ to: 'closed', note: 'Synthetic verification' }, 'verifier')).status, 200);
+
+    const next = await deviationsSource(db, f.site, [{ source_uuid: f.rows[0].source_uuid,
+      deviation_no: 'CYCLE-IMPORT', title: 'Synthetic import after verification', source_status: 'in_progress' }],
+    { scopeId: f.scopeId });
+    t.assert.deepStrictEqual(await promote(f.site), { imported: 1, unchanged: false, unmapped_status: 0, run_id: next.runId });
+    const after = await getDeviation(db, row.id);
+    t.assert.strictEqual(after.imported_status, 'in_progress');
+    t.assert.strictEqual(after.workflow_status, 'closed');
+    t.assert.strictEqual(after.status, 'closed');
+    const history = await db.all('SELECT action, from_status, to_status FROM deviation_events WHERE deviation_id = ? ORDER BY at, id', row.id);
+    t.assert.deepStrictEqual(history.map(event => event.action), ['approve', 'start', 'declare', 'verify']);
+  });
+
   await t.test('rejection and reopening preserve the reason and the complete transition history', async t => {
     const f = await fixture([{ deviation_no: 'CYCLE-2', title: 'Synthetic rework', source_status: 'in_progress' }]);
     await promote(f.site);
