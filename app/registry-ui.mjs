@@ -354,6 +354,7 @@ export function mountRegistry(root, { api, siteId, role, language, offline, t, e
           Object.assign(decision, { id: target.id, revision: target.revision });
         }
         if (action === 'create') Object.assign(decision, { name: data.get('name'), reason: data.get('reason') });
+        if (action === 'unresolved') decision.reason = data.get('reason');
         const batch = await api.workforceBridge.decide(siteId, {
           batchId: crypto.randomUUID(),
           decisions: [{ recordId: form.bridge.employeeId, field: form.bridge.field,
