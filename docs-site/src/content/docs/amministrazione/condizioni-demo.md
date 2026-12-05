@@ -3,9 +3,9 @@ title: Condizioni d'uso della demo
 description: "Condizioni per l'utilizzo della demo ospitata di SiteAssistant: finalità, uso consentito, limiti, responsabilità, sospensione e legge applicabile. Documento separato dall'informativa privacy."
 ---
 
-> **Stato del documento.** Bozza in attesa di revisione legale (Lex) e approvazione del titolare prima della pubblicazione. È separata dall'[informativa privacy](../privacy-demo-informativa/) e non contiene basi giuridiche inventate: i punti legali sono in attesa di Lex e del titolare.
+> **Stato del documento.** Approvato dal titolare per la pubblicazione. È separato dall'[informativa privacy](../privacy-demo-informativa/) e non contiene basi giuridiche inventate.
 
-- **Ultimo aggiornamento:** 2026-12-05 (bozza).
+- **Ultimo aggiornamento:** 2026-12-05.
 
 ## 1. Scopo della demo
 
@@ -33,7 +33,7 @@ La demo ospitata di SiteAssistant serve esclusivamente a **valutare il prodotto*
 
 - L'uso della demo richiede l'**accettazione delle presenti condizioni**: è l'accettazione che costituisce il rapporto per l'erogazione del servizio demo.
 - La **presa visione dell'informativa privacy** è un'azione **distinta dall'accettazione** di queste condizioni e **distinta dal consenso**: l'informativa non richiede consenso e la sua presa visione non è una condizione d'uso.
-- L'**assistente AI è facoltativo** e non è necessario per accedere alla demo: il suo uso è descritto nell'[informativa privacy](../privacy-demo-informativa/).
+- L'**assistente AI è disattivato sulla demo ospitata** e non è necessario per accedere: nessun dato viene inviato a un provider AI. Per un'eventuale futura attivazione, il provider previsto è Mistral AI (UE), come indicato nell'[informativa privacy](../privacy-demo-informativa/).
 
 ## 6. Accesso e sospensione
 
@@ -43,7 +43,7 @@ La demo ospitata di SiteAssistant serve esclusivamente a **valutare il prodotto*
 
 ## 7. Legge applicabile
 
-- **Punto in attesa di decisione legale (Lex) e del titolare:** proposta di legge italiana con foro italiano. Non è una clausola definitiva finché non è confermata in review.
+- **Legge italiana e foro italiano**, nel rispetto delle norme inderogabili applicabili.
 
 ## 8. Modifiche
 
