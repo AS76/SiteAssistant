@@ -9,6 +9,8 @@ Questa pagina raccoglie le modifiche visibili a chi usa l'applicazione. Non è u
 
 ## 5 dicembre 2026
 
+- **Import di pianificazione anche da CSV.** Oltre all'xlsx, l'import accetta file CSV con le stesse intestazioni e gli stessi alias: un separatore per file (virgola, punto e virgola o tabulazione), campi racchiusi tra virgolette quando contengono separatori o a capo. Le identità restano le stesse, quindi un file riesportato in CSV aggiorna le righe esistenti invece di duplicarle. Vedi [Importare un export di pianificazione](../../amministrazione/import-pianificazione/).
+
 - **Presa visione dell'informativa, distinta dall'accettazione.** Quando l'informativa è pubblicata, la pagina di attivazione mostra una casella facoltativa con cui la persona dichiara di averla letta. Non è un consenso e non è l'accettazione delle condizioni d'uso: l'attivazione riesce anche senza spuntarla e non viene registrato nulla se l'informativa non è pubblicata. Se spuntata, resta un evento `privacy_notice_acknowledged` con indirizzo e contesto, senza copiare il testo. Vedi [Privacy e responsabilità](../../amministrazione/privacy-responsabilita/).
 
 - **L'invito collega l'informativa solo se è pubblicata.** L'email di invito e la pagina di attivazione mostrano un collegamento a un'informativa pubblicata, prima che la persona scelga la password. Non c'è un indirizzo predefinito: finché `PRIVACY_NOTICE_URL` non punta a un testo reale, il collegamento non compare e l'email invita a chiedere l'informativa all'amministratore. Meglio nessun link che un link a una pagina che non è l'informativa. Vedi [Privacy e responsabilità](../../amministrazione/privacy-responsabilita/).
