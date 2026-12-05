@@ -510,12 +510,6 @@
     "pg": "e2bdc55f2660392fd8b967cffb196ad3923516a4bcacb72af548c74a25f34f54"
   },
   {
-    "version": "092",
-    "file": "092_schedule_baselines_freezes.sql",
-    "sqlite": "3ccb38930ceb9774ee0e717ea89ba2f884d81ca772f45a35dbb203de9f056034",
-    "pg": "0f1d16bead9c7c84ca3605a00c248ba3ea8305d40aecaaba5e2c00749108a95f"
-  },
-  {
     "version": "093",
     "file": "093_deviation_workflow_status.sql",
     "sqlite": "08952690df41ad6fa83feb020d99e6deaacc94855644cc674c5edc0c1b1580b5",
@@ -526,5 +520,11 @@
     "file": "094_wbs_audit.sql",
     "sqlite": "2e0a01d93f9ed615642410094ec0e98852cbaeee97b962155ff92fb6b4446ab5",
     "pg": "e9925ed1e3aebb240dcc0cb232cbce6a8e6d23f770dd87ccc80a602fd4a00533"
+  },
+  {
+    "version": "095",
+    "file": "095_schedule_baselines_freezes.sql",
+    "sqlite": "3ccb38930ceb9774ee0e717ea89ba2f884d81ca772f45a35dbb203de9f056034",
+    "pg": "0f1d16bead9c7c84ca3605a00c248ba3ea8305d40aecaaba5e2c00749108a95f"
   }
 ]

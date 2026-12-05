@@ -56,7 +56,7 @@ Users create and close links explicitly. Imports, hierarchy, names, codes, and t
 
 ## Baselines and freezes
 
-The current schedule remains editable. Formal baselines and explicit freezes are append-only records introduced by migration `092`; imports reconcile only the current projection and never rewrite them. See `docs/schedule-baselines.md` for the model, revision rules, API and reproducible export.
+The current schedule remains editable. Formal baselines and explicit freezes are append-only records introduced by migration `095`; imports reconcile only the current projection and never rewrite them. See `docs/schedule-baselines.md` for the model, revision rules, API and reproducible export.
 
 ## Checks
 

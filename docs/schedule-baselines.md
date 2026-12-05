@@ -1,6 +1,6 @@
 # Schedule baselines and freezes
 
-Migration `092_schedule_baselines_freezes` adds the evidence layer around the editable
+Migration `095_schedule_baselines_freezes` adds the evidence layer around the editable
 current schedule. `project_structure` and its local overrides remain the current
 schedule. A baseline is a formal copy of it; a freeze is an explicit declaration
 that pins a cutoff, a time zone, a baseline revision and the KPI rules. Neither
