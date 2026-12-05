@@ -15,7 +15,8 @@
 // records the outcome per recipient. That also keeps a bcc address out of every
 // visible header: it is only ever the envelope of its own delivery.
 //
-// There is no HTTP route and no interface in this slice.
+// There is an HTTP route for this module in server/http.mjs; the interface that
+// would call it is a later slice.
 
 import { appendAuditEvent } from './audit.mjs';
 import {
@@ -98,7 +99,12 @@ async function deliveriesOf(db, message) {
 // first (a message of another site is a 404, not a hint that it exists), then
 // the approval gate, then the already-sent gate, then the claim. No path may
 // send a message that is not approved.
-export async function sendClientMessage(db, messageId, { mailer } = {}, user) {
+//
+// `version` is optional and exists for the HTTP contract: a caller may pin the
+// revision it reviewed, so an approval screen left open across a
+// reject-and-rework cycle is refused instead of sending a revision the caller
+// never saw. It is not a new requirement on the callers that do not pass it.
+export async function sendClientMessage(db, messageId, { mailer, version } = {}, user) {
   if (!user?.id) throw new RepositoryError(401, 'Authentication required.', 'UNAUTHENTICATED');
   // A missing transport is a configuration defect, not a send attempt: refuse
   // before the claim so the one delivery the message has is not consumed.
@@ -108,6 +114,10 @@ export async function sendClientMessage(db, messageId, { mailer } = {}, user) {
   await requireRole(db, message.site_id, user, SEND_ROLES);
   if (message.state !== 'approved') throw notApproved(message.state);
   if (message.delivery_state === 'accepted') throw alreadySent();
+  if (version !== undefined && Number(version) !== Number(message.version)) {
+    throw new RepositoryError(409,
+      'The message changed while you were reviewing it.', 'MESSAGE_CONFLICT');
+  }
   // An approved message always has recipients, because creation requires them.
   // The guard exists so a broken row can never be summarised as an empty send.
   if (!message.recipients.length) throw conflict();

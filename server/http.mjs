@@ -24,6 +24,11 @@ import { readPagination } from './pagination.mjs';
 import { listAuditEvents, countAuditEvents, appendAttachmentRead } from './audit.mjs';
 import { listWbs, getWbs, importWbs, createWbs, updateWbs } from './wbs.mjs';
 import { createKpiDefinition, listKpiDefinitions, getKpiDefinition, computeKpi } from './kpi-catalogue.mjs';
+import {
+  listClientMessages, getClientMessage, createClientMessage, updateClientMessage, deleteClientMessage,
+  transitionClientMessage, listClientMessageStateEvents, listClientMessageTemplates, upsertClientMessageTemplate,
+} from './client-messages.mjs';
+import { sendClientMessage, listClientMessageDeliveries } from './client-message-delivery.mjs';
 import { scheduleOverview, listBaselines, getBaseline, createBaseline, listFreezes, getFreeze, createFreeze,
   exportBaseline, exportFreeze } from './schedule-baselines.mjs';
 import { listSiteProgress, countSiteProgress, getSiteProgressItem, importSiteProgress, updateSiteProgressItem } from './site-progress.mjs';
@@ -93,6 +98,16 @@ function json(response, status, data) {
 
 function linkHistoryOptions(url) {
   return { includeHistory: url.searchParams.get('include_history') === '1', asOf: url.searchParams.get('as_of') };
+}
+
+// The path owns the site. A payload that names another site is a broken
+// request, not a move: refusing it here keeps the path authoritative and stops
+// a record from being moved by editing a body.
+function assertBodySite(input, siteId) {
+  if (input?.site_id === undefined) return;
+  if (typeof input.site_id !== 'string' || input.site_id.trim().toLowerCase() !== String(siteId).toLowerCase()) {
+    throw new RepositoryError(400, 'site_id must match the site in the path.', 'VALIDATION_ERROR');
+  }
 }
 
 async function paginatedJson(response, url, db, list, count, filters, user) {
@@ -1083,6 +1098,60 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
         const body = await readJson(request);
         return json(response, 200, await computeKpi(db, {
           siteId: kpiCode[1], code: decodeURIComponent(kpiCode[2]), itemIds: body?.itemIds ?? body?.item_ids,
+        }, user));
+      }
+      const clientMessages = /^\/api\/sites\/([^/]+)\/client-messages$/.exec(path);
+      if (clientMessages && method === 'GET') {
+        return json(response, 200, await listClientMessages(db, { siteId: clientMessages[1] }, user));
+      }
+      if (clientMessages && method === 'POST') {
+        const input = await readJson(request);
+        assertBodySite(input, clientMessages[1]);
+        return json(response, 201, await createClientMessage(db, { ...input, site_id: clientMessages[1] }, user));
+      }
+      const clientMessage = /^\/api\/sites\/([^/]+)\/client-messages\/([^/]+)(?:\/(transition|send|events|deliveries))?$/.exec(path);
+      if (clientMessage) {
+        const [, siteId, id, action] = clientMessage;
+        if (!action && method === 'GET') {
+          return json(response, 200, await getClientMessage(db, id, user));
+        }
+        if (!action && method === 'PATCH') {
+          const input = await readJson(request);
+          assertBodySite(input, siteId);
+          return json(response, 200, await updateClientMessage(db, id, input, user));
+        }
+        if (!action && method === 'DELETE') {
+          return json(response, 200, await deleteClientMessage(db, id, user));
+        }
+        if (action === 'transition' && method === 'POST') {
+          return json(response, 200, await transitionClientMessage(db, id, await readJson(request), user));
+        }
+        if (action === 'send' && method === 'POST') {
+          // The version is optional: a client that sends without a body is
+          // sending the approved revision it read, not an empty request.
+          const hasBody = request.headers['content-type'] || request.headers['transfer-encoding'] ||
+            Number(request.headers['content-length']) > 0;
+          const input = hasBody ? await readJson(request) : {};
+          return json(response, 200, await sendClientMessage(db, id, {
+            mailer, version: input?.version,
+          }, user));
+        }
+        if (action === 'events' && method === 'GET') {
+          return json(response, 200, await listClientMessageStateEvents(db, id, user));
+        }
+        if (action === 'deliveries' && method === 'GET') {
+          return json(response, 200, await listClientMessageDeliveries(db, id, user));
+        }
+      }
+      const clientMessageTemplates = /^\/api\/sites\/([^/]+)\/client-message-templates$/.exec(path);
+      if (clientMessageTemplates && method === 'GET') {
+        return json(response, 200, await listClientMessageTemplates(db, { siteId: clientMessageTemplates[1] }, user));
+      }
+      if (clientMessageTemplates && method === 'PUT') {
+        const input = await readJson(request);
+        assertBodySite(input, clientMessageTemplates[1]);
+        return json(response, 200, await upsertClientMessageTemplate(db, {
+          ...input, site_id: clientMessageTemplates[1],
         }, user));
       }
       const scheduleBaselines = /^\/api\/sites\/([^/]+)\/schedule\/baselines(?:\/([^/]+)(?:\/(export))?)?$/.exec(path);

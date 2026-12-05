@@ -9,8 +9,8 @@
 // state machine. Every transition is appended to the message's own history and
 // to the audit trail from the same transaction.
 //
-// Nothing is sent in this slice and there is no HTTP route: delivery reads this
-// state and belongs to the next card.
+// Nothing is sent from this module: delivery reads this state and lives in
+// server/client-message-delivery.mjs.
 
 import { randomUUID } from 'node:crypto';
 import { appendAuditEvent } from './audit.mjs';
