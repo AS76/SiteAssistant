@@ -136,6 +136,8 @@ Each family uses a stable key from the export. The defaults are:
 
 A row with the same key and different values is updated. An identical row stays unchanged.
 
+In site progress two rows can share the whole key (same description, dates, area and section) and differ only in the other values. Matching then follows **content**: reordering the rows in the file does not swap values between two activities. If **both** duplicate rows change in the same import, the import does not guess which is which: it reports them as rejected with `AMBIGUOUS_KEY` and keeps the previous values. To correct them, change one row at a time or make the key distinctive (description or section).
+
 ## Column mapping
 
 What it is for: importing an export that uses headers other than the canonical ones, without renaming columns in the file.

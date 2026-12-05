@@ -7,6 +7,8 @@ Questa pagina raccoglie le modifiche visibili a chi usa l'applicazione. Non è u
 
 ## 5 dicembre 2026
 
+- **Avanzamento: le righe duplicate non si scambiano più.** Se due righe condividono la stessa chiave, il reimport le riconosce dal contenuto: riordinare il file non sposta i valori da un'attività all'altra. Se entrambe cambiano nello stesso file, l'import le segnala come ambigue invece di indovinare. Vedi [Importare un export di pianificazione](../../amministrazione/import-pianificazione/).
+
 ## 5 dicembre 2026
 
 - **Import di pianificazione anche da CSV.** Oltre all'xlsx, l'import accetta file CSV con le stesse intestazioni e gli stessi alias: un separatore per file (virgola, punto e virgola o tabulazione), campi racchiusi tra virgolette quando contengono separatori o a capo. Le identità restano le stesse, quindi un file riesportato in CSV aggiorna le righe esistenti invece di duplicarle. Vedi [Importare un export di pianificazione](../../amministrazione/import-pianificazione/).

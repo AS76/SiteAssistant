@@ -281,6 +281,85 @@ for (const driver of ['sqlite', 'pg']) test(`planning import ${driver}: preview,
     assert.deepEqual(rows.map(row => Number(row.planned_hours)), [120.5, 120.5]);
   });
 
+  await t.test('progress duplicates follow their content when the export is reordered', async () => {
+    const site = await fixture();
+    const header = ['title', 'planned_start', 'planned_finish', 'area_code', 'section', 'progress_percent', 'has_files', 'planned_hours'];
+    const start = '2026-01-15T08:30:00+01:00', finish = '2026-07-15T08:30:00+02:00';
+    const row = (progress, hours) => ['Synthetic duplicate', start, finish, 'A', 'S', progress, 'False', hours];
+    const pairs = async () => (await db.all('SELECT planned_hours, progress_pct FROM site_progress_items WHERE site_id = ?', site.id))
+      .map(entry => [Number(entry.planned_hours), Number(entry.progress_pct)]).sort((a, b) => a[0] - b[0]);
+
+    // Two rows share the whole identity and differ only in progress and hours.
+    assert.equal((await apply(site, 'site_progress_items', { header, rows: [row('10', '100'), row('20', '200')] })).result.counts.added, 2);
+    assert.deepEqual(await pairs(), [[100, 10], [200, 20]]);
+
+    // Same rows, opposite order: nothing changes and nothing swaps.
+    const reordered = await apply(site, 'site_progress_items', { header, rows: [row('20', '200'), row('10', '100')] });
+    assert.equal(reordered.result.counts.unchanged, 2);
+    assert.equal(reordered.result.counts.updated, 0);
+    assert.equal(reordered.result.counts.added, 0);
+    assert.deepEqual(await pairs(), [[100, 10], [200, 20]]);
+
+    // One row edited: it is matched by elimination, so the other keeps its own value.
+    const single = await apply(site, 'site_progress_items', { header, rows: [row('20', '200'), row('15', '100')] });
+    assert.equal(single.result.counts.updated, 1);
+    assert.equal(single.result.counts.unchanged, 1);
+    assert.deepEqual(await pairs(), [[100, 15], [200, 20]]);
+
+    // Both edited at once: there is no honest way to tell them apart, so both are
+    // refused and the stored values are left untouched.
+    const both = await apply(site, 'site_progress_items', { header, rows: [row('21', '200'), row('16', '100')] });
+    assert.equal(both.result.counts.rejected, 2);
+    assert.equal(both.result.counts.updated, 0);
+    assert.deepEqual(await pairs(), [[100, 15], [200, 20]]);
+  });
+
+  await t.test('a duplicate group that grows without a content match refuses every row', async () => {
+    const site = await fixture();
+    const header = ['title', 'planned_start', 'planned_finish', 'area_code', 'section', 'progress_percent', 'has_files', 'planned_hours'];
+    const start = '2026-01-15T08:30:00+01:00', finish = '2026-07-15T08:30:00+02:00';
+    const row = (progress, hours) => ['Synthetic growing', start, finish, 'A', 'S', progress, 'False', hours];
+    const pairs = async () => (await db.all('SELECT planned_hours, progress_pct FROM site_progress_items WHERE site_id = ?', site.id))
+      .map(entry => [Number(entry.planned_hours), Number(entry.progress_pct)]).sort((a, b) => a[0] - b[0]);
+
+    assert.equal((await apply(site, 'site_progress_items', { header, rows: [row('10', '100')] })).result.counts.added, 1);
+
+    // One stored row, two incoming rows of the same key: one is an edit and one
+    // is new, and nothing in the file says which. Both orders must refuse.
+    const first = await apply(site, 'site_progress_items', { header, rows: [row('11', '100'), row('20', '300')] });
+    assert.equal(first.result.counts.added, 0);
+    assert.equal(first.result.counts.rejected, 2);
+    assert.deepEqual(await pairs(), [[100, 10]]);
+
+    const reversed = await apply(site, 'site_progress_items', { header, rows: [row('20', '300'), row('11', '100')] });
+    assert.equal(reversed.result.counts.added, 0);
+    assert.equal(reversed.result.counts.rejected, 2);
+    assert.deepEqual(await pairs(), [[100, 10]]);
+  });
+
+  await t.test('a singleton group adopts the persisted occurrence instead of starting at one', async () => {
+    const site = await fixture();
+    const header = ['title', 'planned_start', 'planned_finish', 'area_code', 'section', 'progress_percent', 'has_files', 'planned_hours'];
+    const start = '2026-01-15T08:30:00+01:00', finish = '2026-07-15T08:30:00+02:00';
+    const row = (progress, hours) => ['Synthetic single', start, finish, 'A', 'S', progress, 'False', hours];
+
+    assert.equal((await apply(site, 'site_progress_items', { header, rows: [row('10', '100'), row('20', '200')] })).result.counts.added, 2);
+    // Simulate the second row being deleted in the UI: one stored row survives,
+    // and its persisted key carries occurrence 2, not 1.
+    const survivor = await db.get('SELECT id FROM site_progress_items WHERE site_id = ? AND progress_pct = 20', site.id);
+    await db.run('DELETE FROM site_progress_items WHERE site_id = ? AND id != ?', site.id, survivor.id);
+
+    // The remaining row changed, so content matching cannot help: it must still
+    // update the survivor rather than insert a duplicate at occurrence 1.
+    const result = await apply(site, 'site_progress_items', { header, rows: [row('25', '200')] });
+    assert.equal(result.result.counts.updated, 1);
+    assert.equal(result.result.counts.added, 0);
+    const rows = await db.all('SELECT id, progress_pct FROM site_progress_items WHERE site_id = ?', site.id);
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].id, survivor.id);
+    assert.equal(Number(rows[0].progress_pct), 25);
+  });
+
   for (const family of Object.keys(samples)) await t.test(`${family}: add, unchanged, update, no deletion`, async () => {
     const site = await fixture();
     if (family === 'work_days') await apply(site, 'employees');
@@ -558,4 +637,28 @@ test('planning HTTP socket: preview and apply over a listening server', async t 
   const preview = await p.json();
   const result = await request('apply', { ...input, preview_token: preview.preview_token });
   assert.equal(result.status, 200); assert.equal((await result.json()).counts.added, 1);
+});
+
+test('progress identity alignment stays linear on a large duplicate group', async () => {
+  const { alignProgressIdentities, fingerprint, FAMILIES } = await import('../server/planning-import.mjs');
+  const mapping = FAMILIES.site_progress_items;
+  const fields = ['title', 'planned_hours'];
+  const base = JSON.stringify(['synthetic', '2026-01-15', '2026-07-15', 'A', 'S']);
+  const size = 20000;
+  const existing = new Map();
+  const ctx = { mapping, fields, existing, employees: new Map(), codes: new Map() };
+  const rows = [];
+  // Every row has the same base and a distinct value: matching must not scan
+  // the candidate list for each row, or this becomes quadratic.
+  for (let i = 0; i < size; i++) {
+    const values = { title: 'synthetic', planned_hours: i };
+    existing.set(JSON.stringify([base, i + 1]), { hash: fingerprint(values, mapping, fields), duplicates: 1 });
+    rows.push({ key: JSON.stringify([base, i + 1]), values });
+  }
+  const started = Date.now();
+  alignProgressIdentities(rows, ctx);
+  const elapsed = Date.now() - started;
+  assert.ok(elapsed < 5000, `alignment took ${elapsed} ms`);
+  assert.equal(new Set(rows.map(row => row.key)).size, size);
+  assert.ok(rows.every(row => existing.has(row.key)));
 });
