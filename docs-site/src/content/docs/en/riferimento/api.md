@@ -210,6 +210,28 @@ These areas are exposed **read-only**. Importing snapshots through dedicated end
 
 The snapshot import through `POST /api/employees/import` classifies the shift using the local start time and the site's cutoff. The operational date and times are kept as supplied by the source.
 
+### Schedule baselines and freezes
+
+The current schedule stays editable through the WBS routes above. Baselines and freezes are a separate evidence layer, append-only: no import creates or updates them, and a correction is always a new numbered revision. Reads require access to the `wbs` module; declarations are reserved to owners.
+
+| Method | Path | Access | Notes |
+| :-- | :-- | :-- | :-- |
+| GET | `/api/sites/{siteId}/schedule` | member | Digest and item count of the current schedule, original baseline, latest baseline, latest freeze and change flags |
+| GET | `/api/sites/{siteId}/schedule/baselines` | member | Revision history, oldest first |
+| POST | `/api/sites/{siteId}/schedule/baselines` | owner | `{kind: "original", label?, motivation?}` or `{kind: "revised", supersedes_id, label?, motivation}` |
+| GET | `/api/sites/{siteId}/schedule/baselines/{id}` | member | Metadata and captured items |
+| GET | `/api/sites/{siteId}/schedule/baselines/{id}/export` | member | Reproducible canonical JSON, with `X-Content-SHA256` |
+| GET | `/api/sites/{siteId}/schedule/freezes` | member | Freeze history, oldest first |
+| POST | `/api/sites/{siteId}/schedule/freezes` | owner | `{cutoff_at, time_zone, baseline_id?, kpi_rules, motivation, supersedes_id?}` |
+| GET | `/api/sites/{siteId}/schedule/freezes/{id}` | member | Metadata, referenced baseline and captured items |
+| GET | `/api/sites/{siteId}/schedule/freezes/{id}/export` | member | Reproducible canonical JSON, with `X-Content-SHA256` |
+
+The first baseline is `original` (revision 0) and there is one per site. Every later baseline is `revised`: a fresh copy of the whole current schedule, numbered in sequence, motivated with non-empty text and tied to the latest one in `supersedes_id`; branching revisions are refused. The snapshot keeps the captured values and does not depend on the current rows: editing the schedule afterwards does not touch the baseline, and the API reports `matches_current` for every baseline and freeze.
+
+A freeze is a declaration by the owner recording the cutoff (`cutoff_at`, a UTC instant no later than the declaration), the IANA time zone, the referenced baseline with its revision, the KPI rules supplied by the project manager and the current items with their count and a SHA-256 digest. The first freeze has no predecessor; a correction points in `supersedes_id` to the latest freeze, receives the next number and a new snapshot, and the previous freeze stays readable and exportable as it was. The increment does not reconstruct the historical schedule and does not evaluate the KPI rules: it records them.
+
+Baseline and freeze exports are pure functions of the declaration and its captured rows, with no generation timestamp and no current-schedule values: repeating the download returns identical bytes and SHA-256 even after later edits and imports. Dedicated codes: `SCHEDULE_EMPTY`, `BASELINE_EXISTS`, `BASELINE_REQUIRED`, `BASELINE_REVISION_CONFLICT`, `FREEZE_EXISTS`, `FREEZE_REVISION_CONFLICT`, `FREEZE_NOT_FOUND`. Today the feature is reachable through the API only: the dedicated interface panel is still missing.
+
 ### Hours summary and site attendance
 
 | Method | Path | Access | Notes |
@@ -277,18 +299,31 @@ A progress type is a list of steps with a weight. The weights must total **100**
 
 ## Deviations
 
-Deviations are imported and available read-only in the interface; the endpoints return the same data.
+Deviations come from the planning import and the interface consults them read-only. On top of the imported projection an internal workflow separates declaring the work completed from independent verification: the effective status is `workflow_status` when it exists, otherwise the source status (`imported_status` in the response), and internal writes never overwrite the imported values.
 
 | Method | Path | Access | Notes |
 | :-- | :-- | :-- | :-- |
 | GET | `/api/deviations?site_id=&status=&priority=` | member | Site list, with optional filters |
+| POST | `/api/deviations` | owner/editor | Creates a deviation: `{ site_id, title, problem_description?, priority?, assigned_to?, due_date? }` |
 | GET | `/api/deviations/{id}` | member | Detail with the explicit links (`links`) |
 | POST | `/api/deviations/import` | owner | Promotes a deviations snapshot |
+| POST | `/api/deviations/{id}/transition` | see below | Internal status change |
+| GET | `/api/deviations/{id}/due-date` | member | Original and current due date, declaration and closure dates, extensions |
+| POST | `/api/deviations/{id}/due-date/extensions` | owner/editor or member | `{ due_date, reason }`: formal extension or informal commitment |
+| GET | `/api/deviations/{id}/aging?site_id=` | member | Days overdue on the current due date |
 | GET | `/api/deviations/reconciliation?site_id=` | member | Checks on the site's dates |
 
 The allowed statuses are `open`, `approved`, `in_progress`, `work_completed`, `closed`, `rejected`. An unknown or missing source status stays empty (`null`) and is counted during the import: it is never interpreted as `open`. Links point to `site_progress_item`, `work_day`, `task` or `diary`; the import neither creates nor deletes them on its own.
 
-`GET /api/deviations/reconciliation` returns `counts` and `items`. `counts` holds the two checks — `closed_without_date` and `close_before_approval` — and `items` one row per finding, with `kind`, `id`, `deviation_no`, `title`, `official_status` and `disagreement_days`. Access to the `deviations` module is required and `site_id` is mandatory: if it is missing or not a UUID the response is `400 VALIDATION_ERROR`. Deviations are imported only and have no internal status and no status history: there is therefore no comparison between official and internal status, and `disagreement_days` stays `null` when the distance cannot be calculated.
+The internal transitions follow the graph: from `open` to `approved` (approve), `in_progress` (start) or `rejected` (reject); from `approved` to `in_progress` or `rejected`; from `in_progress` to `work_completed` with the work declaration; from `work_completed` to `closed` with the verification, or back to `in_progress`; from `closed` and from `rejected` back to `in_progress` with the reopen. Approving, starting and declaring are reserved to owners and editors; verifying, rejecting and reopening to owners and verifiers. Whoever declared the work completed cannot verify or reject the same deviation. `note` is required for declaration, verification and rejection, `reason` for the reopen; the body accepts `{ to, note?, reason? }`. The declaration records `declared_completed_date`, the verified closure records `internal_closed_date`: they are two distinct facts, and `closed_date` stays the imported value, never rewritten. A transition run on a status that changed meanwhile answers `409 INVALID_TRANSITION`.
+
+Creating through the API requires the `deviations` module and the owner or editor role. `due_date` is optional: when missing, the deadline is the current day in the site time zone plus the site reference `deviation_due_days` in calendar days, an integer from 0 to 365 settable with `PATCH /api/sites/{id}` (0 means the deviation is due the same day). An explicit date always wins over the reference. The response is `201`, with the created row and `due_day`, the resolved calendar day.
+
+Due dates are calendar dates (`YYYY-MM-DD`), not instants: the server stores them as the site's local noon, so a daylight-saving change does not move the day, and `due_date_day` keeps the explicit day even if the site time zone changes later. There is no working calendar: Saturdays, Sundays and public holidays count like any other day. The current due date lives on `due_date`; the original one is derived from the first entry in the extension ledger and is never rewritten. Every extension appends one row with the start day, the proposed day, a mandatory reason, the author and the instant: an extension by an owner or editor is authorised, moves the current due date and writes an audit event; another member with module access can record an informal commitment, which stays in the history with `authorised: false` without moving the due date. An extension without a reason is rejected with `400 VALIDATION_ERROR` and writes nothing. Later imports update the source projection but never overwrite an internally extended due date. `GET /api/deviations/{id}/due-date` returns `original_due_date`, `current_due_date`, `declared_completed_date`, `closed_date` (internal closure), `source_closed_date` (imported) and the `history` ordered by instant and identifier, with the author's name.
+
+`GET /api/deviations/{id}/aging?site_id=` computes `days_overdue` on every call from the current due date and today in the site time zone: it is positive only past the due date, is `0` otherwise, and no counter is stored, so a time-zone change or a later reading cannot return a stale value. The figure is descriptive: it attributes no fault and decides nothing about whether an informal commitment was kept.
+
+`GET /api/deviations/reconciliation` returns `counts` and `items`. `counts` holds the two checks — `closed_without_date` and `close_before_approval` — and `items` one row per finding, with `kind`, `id`, `deviation_no`, `title`, `official_status` and `disagreement_days`. Access to the `deviations` module is required and `site_id` is mandatory: if it is missing or not a UUID the response is `400 VALIDATION_ERROR`. The checks compare the imported official dates and do not look at the internal statuses; `disagreement_days` stays `null` when the distance cannot be calculated.
 
 ## Time bookings
 
@@ -497,7 +532,7 @@ Every creation, edit and deletion of an HSE event, a certificate, a tool from th
 | :-- | :-- | :-- | :-- |
 | GET | `/api/audit-events?site_id=&entity_type=&entity_id=` | owner/verifier | Rows, most recent first, paged with `limit` and `offset` |
 
-`site_id` is required; `entity_type` is `hse_event`, `certification`, `tool`, `hse_asset`, `hse_inspection`, `purchase_order`, `purchase_order_item`, `package`, `package_item`, `shipment`, `shipment_receipt` or `site`, and `entity_id` is the identifier of the row to trace. For `site` the row concerns the site itself: `entity_id` is its identifier and `site_id` coincides with it, and the only change traced today is the jurisdiction change. For `purchase_order_item` the `entity_id` is the line's own and `site_id` is the order's site, because the line has none of its own. Access follows the site role: owners and verifiers read, editors and viewers do not, even when they are the ones writing the traced rows. There are no write routes: the register is append-only and cannot be edited or deleted through the API. An HSE inspection produces two `create` rows: one with `entity_type` `hse_inspection` and one with `entity_type` `hse_event`, for the register row born with the inspection. No route edits or deletes an inspection, so no `update` or `delete` rows appear with `entity_type` `hse_inspection`. Purchase orders, lines, packages, shipments and receipts are not deleted either: no `delete` rows appear for those `entity_type` values.
+`site_id` is required; `entity_type` is `hse_event`, `certification`, `tool`, `hse_asset`, `hse_inspection`, `purchase_order`, `purchase_order_item`, `package`, `package_item`, `shipment`, `shipment_receipt`, `wbs` or `site`, and `entity_id` is the identifier of the row to trace. For `site` the row concerns the site itself: `entity_id` is its identifier and `site_id` coincides with it, and the only change traced today is the jurisdiction change. For `purchase_order_item` the `entity_id` is the line's own and `site_id` is the order's site, because the line has none of its own. Rows with `entity_type` `wbs` record the creation, edit and archiving of project structure nodes, including changes brought by imports when the persisted row really differs: re-reading identical values produces no events. Reading them requires access to the `wbs` module: without it, filtering by that type answers `403` and the rows stay out of unfiltered lists too. General access follows the site role: owners and verifiers read, editors and viewers do not, even when they are the ones writing the traced rows. There are no write routes: the register is append-only and cannot be edited or deleted through the API. An HSE inspection produces two `create` rows: one with `entity_type` `hse_inspection` and one with `entity_type` `hse_event`, for the register row born with the inspection. No route edits or deletes an inspection, so no `update` or `delete` rows appear with `entity_type` `hse_inspection`. Purchase orders, lines, packages, shipments and receipts are not deleted either: no `delete` rows appear for those `entity_type` values.
 
 Among audit rows, `workforce_person_link` rows tighten reading further: even between owners and verifiers, only a site owner holding both modules, **Named individuals and individual hours** and **Registry**, reads them. An explicit request from a verifier, or from an owner without the two modules, answers `403`; in unfiltered lists the rows stay excluded for anyone without that role and those modules.
 

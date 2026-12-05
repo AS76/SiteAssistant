@@ -210,6 +210,28 @@ Queste aree sono esposte in **sola lettura**. L'import degli snapshot tramite en
 
 L'import degli snapshot via `POST /api/employees/import` classifica il turno a partire dall'orario locale di inizio e dall'ora di taglio del cantiere. Data operativa e orari sono conservati come forniti dalla sorgente.
 
+### Baseline e freeze dello schedule
+
+Lo schedule corrente resta modificabile con le rotte WBS qui sopra. Baseline e freeze sono un livello di evidenza separato, in sola aggiunta: nessuna importazione li crea né li aggiorna, e una correzione è sempre una nuova revisione numerata. Le letture richiedono l'accesso al modulo `wbs`; le dichiarazioni sono riservate agli owner.
+
+| Metodo | Percorso | Accesso | Note |
+| :-- | :-- | :-- | :-- |
+| GET | `/api/sites/{siteId}/schedule` | membro | Digest e numero di voci dello schedule corrente, baseline originale, ultima baseline, ultimo freeze e segnalazioni di discostamento |
+| GET | `/api/sites/{siteId}/schedule/baselines` | membro | Storia delle revisioni, dalla più vecchia |
+| POST | `/api/sites/{siteId}/schedule/baselines` | owner | `{kind: "original", label?, motivation?}` oppure `{kind: "revised", supersedes_id, label?, motivation}` |
+| GET | `/api/sites/{siteId}/schedule/baselines/{id}` | membro | Metadati e voci catturate |
+| GET | `/api/sites/{siteId}/schedule/baselines/{id}/export` | membro | JSON canonico riproducibile, con `X-Content-SHA256` |
+| GET | `/api/sites/{siteId}/schedule/freezes` | membro | Storia dei freeze, dal più vecchio |
+| POST | `/api/sites/{siteId}/schedule/freezes` | owner | `{cutoff_at, time_zone, baseline_id?, kpi_rules, motivation, supersedes_id?}` |
+| GET | `/api/sites/{siteId}/schedule/freezes/{id}` | membro | Metadati, baseline di riferimento e voci catturate |
+| GET | `/api/sites/{siteId}/schedule/freezes/{id}/export` | membro | JSON canonico riproducibile, con `X-Content-SHA256` |
+
+La prima baseline è `original` (revisione 0) e ve ne è una sola per cantiere. Ogni baseline successiva è `revised`: una nuova copia dell'intero schedule corrente, numerata in sequenza, motivata con un testo non vuoto e legata all'ultima esistente in `supersedes_id`; le revisioni ramificate sono rifiutate. Lo snapshot conserva i valori catturati e non dipende dalle righe correnti: modificare lo schedule dopo non tocca la baseline, e l'API riporta `matches_current` per ogni baseline e freeze.
+
+Un freeze è una dichiarazione dell'owner che registra il cutoff (`cutoff_at`, istante UTC non successivo alla dichiarazione), il fuso orario IANA, la baseline di riferimento con la sua revisione, le regole KPI fornite dal project manager e le voci correnti con il loro conteggio e un digest SHA-256. Il primo freeze non ha predecessore; una correzione punta in `supersedes_id` all'ultimo freeze, riceve il numero successivo e una nuova istantanea, e il freeze precedente resta leggibile ed esportabile com'era. L'incremento non ricostruisce lo schedule storico e non valuta le regole KPI: le registra.
+
+Gli export di baseline e freeze sono funzioni pure della dichiarazione e delle righe catturate, senza data di generazione né valori dello schedule corrente: ripetere il download restituisce byte e SHA-256 identici anche dopo modifiche e import successivi. Codici dedicati: `SCHEDULE_EMPTY`, `BASELINE_EXISTS`, `BASELINE_REQUIRED`, `BASELINE_REVISION_CONFLICT`, `FREEZE_EXISTS`, `FREEZE_REVISION_CONFLICT`, `FREEZE_NOT_FOUND`. Per ora la funzione è raggiungibile solo via API: manca un pannello dedicato nell'interfaccia.
+
 ### Riepilogo ore e presenze in cantiere
 
 | Metodo | Percorso | Accesso | Note |
@@ -277,18 +299,31 @@ Un tipo di avanzamento è un elenco di step con un peso. La somma dei pesi deve 
 
 ## Deviazioni
 
-Le deviazioni sono importate e consultabili in sola lettura nell'interfaccia; gli endpoint restituiscono gli stessi dati.
+Le deviazioni nascono dall'import di pianificazione e l'interfaccia le consulta in sola lettura. Sulla proiezione importata lavora un workflow interno che separa la dichiarazione del lavoro completato dalla verifica indipendente: lo stato effettivo è `workflow_status` quando esiste, altrimenti lo stato di origine (`imported_status` nella risposta), e le scritture interne non riscrivono mai i valori importati.
 
 | Metodo | Percorso | Accesso | Note |
 | :-- | :-- | :-- | :-- |
 | GET | `/api/deviations?site_id=&status=&priority=` | membro | Elenco per cantiere, con filtri opzionali |
+| POST | `/api/deviations` | owner/editor | Crea una deviazione: `{ site_id, title, problem_description?, priority?, assigned_to?, due_date? }` |
 | GET | `/api/deviations/{id}` | membro | Dettaglio con i collegamenti espliciti (`links`) |
 | POST | `/api/deviations/import` | owner | Promuove uno snapshot deviazioni |
+| POST | `/api/deviations/{id}/transition` | vedi sotto | Cambio di stato interno |
+| GET | `/api/deviations/{id}/due-date` | membro | Scadenza originale e corrente, date di dichiarazione e chiusura, proroghe |
+| POST | `/api/deviations/{id}/due-date/extensions` | owner/editor o membro | `{ due_date, reason }`: proroga formale o impegno informale |
+| GET | `/api/deviations/{id}/aging?site_id=` | membro | Giorni di ritardo sulla scadenza corrente |
 | GET | `/api/deviations/reconciliation?site_id=` | membro | Controlli sulle date del cantiere |
 
 Gli stati ammessi sono `open`, `approved`, `in_progress`, `work_completed`, `closed`, `rejected`. Uno stato di origine sconosciuto o assente resta vuoto (`null`) e viene contato nell'import: non viene mai interpretato come `open`. I collegamenti puntano a `site_progress_item`, `work_day`, `task` o `diary`; l'import non li crea e non li elimina da solo.
 
-`GET /api/deviations/reconciliation` restituisce `counts` e `items`. `counts` contiene i due controlli — `closed_without_date` e `close_before_approval` — e `items` una riga per segnalazione, con `kind`, `id`, `deviation_no`, `title`, `official_status` e `disagreement_days`. Serve l'accesso al modulo `deviations` e `site_id` è obbligatorio: se manca o non è un UUID la risposta è `400 VALIDATION_ERROR`. Le deviazioni sono solo importate e non hanno uno stato interno né una storia dei cambi di stato: non esiste quindi un confronto tra stato ufficiale e stato interno, e `disagreement_days` resta `null` quando la distanza non è calcolabile.
+Le transizioni interne seguono il grafo: da `open` verso `approved` (approva), `in_progress` (avvia) o `rejected` (rifiuta); da `approved` verso `in_progress` o `rejected`; da `in_progress` a `work_completed` con la dichiarazione del lavoro; da `work_completed` a `closed` con la verifica, o indietro a `in_progress`; da `closed` e da `rejected` si torna a `in_progress` con la riapertura. Approvare, avviare e dichiarare è riservato a owner ed editor; verificare, rifiutare e riaprire a owner e verificatori. Chi ha dichiarato il lavoro completato non può verificare né respingere la stessa deviazione. `note` è obbligatoria per dichiarazione, verifica e rifiuto, `reason` per la riapertura; il corpo accetta `{ to, note?, reason? }`. La dichiarazione registra `declared_completed_date`, la chiusura verificata registra `internal_closed_date`: sono due fatti distinti, e `closed_date` resta il valore importato, mai riscritto. Una transizione eseguita su uno stato cambiato nel frattempo risponde `409 INVALID_TRANSITION`.
+
+La creazione via API richiede il modulo `deviations` e il ruolo owner o editor. `due_date` è facoltativa: se manca, la scadenza è il giorno corrente nel fuso del cantiere più il riferimento del cantiere `deviation_due_days` in giorni di calendario, un intero da 0 a 365 impostabile con `PATCH /api/sites/{id}` (0 significa: la deviazione scade lo stesso giorno). Una data esplicita vince sempre sul riferimento. La risposta è `201`, con la riga creata e `due_day`, il giorno di calendario risolto.
+
+Le scadenze sono date di calendario (`YYYY-MM-DD`), non istanti: il server le conserva come mezzogiorno locale del cantiere, così un cambio di ora legale non sposta il giorno, e `due_date_day` conserva il giorno esplicito anche se il fuso del cantiere cambia dopo. Non esiste calendario lavorativo: sabato, domenica e festivi contano come gli altri giorni. La scadenza corrente vive su `due_date`; quella originale si ricava dal primo movimento del registro proroghe e non viene mai riscritta. Ogni proroga scrive una riga in sola aggiunta con data di partenza, data proposta, motivo obbligatorio, autore e istante: una proroga di owner o editor è autorizzata, sposta la scadenza corrente e scrive un evento di audit; un altro membro con accesso al modulo può registrare un impegno informale, che resta nello storico con `authorised: false` senza spostare la scadenza. Una proroga senza motivo è rifiutata con `400 VALIDATION_ERROR` e non scrive nulla. Le importazioni successive aggiornano la proiezione di origine ma non sovrascrivono una scadenza prorogata internamente. `GET /api/deviations/{id}/due-date` restituisce `original_due_date`, `current_due_date`, `declared_completed_date`, `closed_date` (chiusura interna), `source_closed_date` (importata) e la `history` ordinata per istante e identificativo, con il nome dell'autore.
+
+`GET /api/deviations/{id}/aging?site_id=` calcola `days_overdue` a ogni chiamata dalla scadenza corrente e dal giorno corrente nel fuso del cantiere: è positivo solo dopo la scadenza, vale `0` altrimenti, e nessun contatore è memorizzato, quindi un cambio di fuso o una lettura successiva non restituiscono un valore stantio. Il dato è descrittivo: non attribuisce colpe né decide se un impegno informale è stato rispettato.
+
+`GET /api/deviations/reconciliation` restituisce `counts` e `items`. `counts` contiene i due controlli — `closed_without_date` e `close_before_approval` — e `items` una riga per segnalazione, con `kind`, `id`, `deviation_no`, `title`, `official_status` e `disagreement_days`. Serve l'accesso al modulo `deviations` e `site_id` è obbligatorio: se manca o non è un UUID la risposta è `400 VALIDATION_ERROR`. I controlli confrontano le date ufficiali importate e non guardano gli stati interni; `disagreement_days` resta `null` quando la distanza non è calcolabile.
 
 ## Prenotazioni ore
 
@@ -497,7 +532,7 @@ Ogni inserimento, modifica ed eliminazione di un evento HSE, di una certificazio
 | :-- | :-- | :-- | :-- |
 | GET | `/api/audit-events?site_id=&entity_type=&entity_id=` | owner/verifier | Righe dalla più recente, a pagine con `limit` e `offset` |
 
-`site_id` è obbligatorio; `entity_type` vale `hse_event`, `certification`, `tool`, `hse_asset`, `hse_inspection`, `purchase_order`, `purchase_order_item`, `package`, `package_item`, `shipment`, `shipment_receipt` o `site` e `entity_id` è l'identificativo della riga da tracciare. Per `site` la riga riguarda il cantiere stesso: `entity_id` è il suo identificativo e `site_id` coincide con esso, e l'unica modifica tracciata è oggi il cambio di giurisdizione. Per `purchase_order_item` l'`entity_id` è quello della riga e `site_id` è il cantiere dell'ordine, perché la riga non ne ha uno proprio. L'accesso è per ruolo sul cantiere: leggono owner e verificatori, non editor e non viewer, anche quando sono loro a scrivere le righe tracciate. Non esistono rotte di scrittura: il registro è in sola aggiunta e non si modifica né si elimina dall'API. Un'ispezione HSE produce due righe `create`: una con `entity_type` `hse_inspection` e una con `entity_type` `hse_event`, per la riga di registro che nasce con l'ispezione. Non esistono rotte che modifichino o eliminino un'ispezione, quindi non compaiono righe `update` o `delete` con `entity_type` `hse_inspection`. Anche ordini di acquisto, righe, colli, spedizioni e ricezioni non si eliminano: per quei `entity_type` non compaiono righe `delete`.
+`site_id` è obbligatorio; `entity_type` vale `hse_event`, `certification`, `tool`, `hse_asset`, `hse_inspection`, `purchase_order`, `purchase_order_item`, `package`, `package_item`, `shipment`, `shipment_receipt`, `wbs` o `site` e `entity_id` è l'identificativo della riga da tracciare. Per `site` la riga riguarda il cantiere stesso: `entity_id` è il suo identificativo e `site_id` coincide con esso, e l'unica modifica tracciata è oggi il cambio di giurisdizione. Per `purchase_order_item` l'`entity_id` è quello della riga e `site_id` è il cantiere dell'ordine, perché la riga non ne ha uno proprio. Le righe con `entity_type` `wbs` registrano creazione, modifica e archivio dei nodi della struttura progetto, inclusi i cambi portati dagli import quando la riga persistente cambia davvero: una rilettura di valori identici non produce eventi. Leggerle richiede l'accesso al modulo `wbs`: chi non lo ha riceve `403` filtrando per quel tipo e non le vede nemmeno negli elenchi senza filtro. L'accesso generale è per ruolo sul cantiere: leggono owner e verificatori, non editor e non viewer, anche quando sono loro a scrivere le righe tracciate. Non esistono rotte di scrittura: il registro è in sola aggiunta e non si modifica né si elimina dall'API. Un'ispezione HSE produce due righe `create`: una con `entity_type` `hse_inspection` e una con `entity_type` `hse_event`, per la riga di registro che nasce con l'ispezione. Non esistono rotte che modifichino o eliminino un'ispezione, quindi non compaiono righe `update` o `delete` con `entity_type` `hse_inspection`. Anche ordini di acquisto, righe, colli, spedizioni e ricezioni non si eliminano: per quei `entity_type` non compaiono righe `delete`.
 
 Fra le righe di audit, quelle `workforce_person_link` restringono ulteriormente la lettura: anche fra owner e verificatori, le legge solo un owner del cantiere con i moduli **Nominativi e ore individuali** e **Registro**. Una richiesta esplicita da un verificatore, o da un owner senza i due moduli, risponde `403`; negli elenchi senza filtro le righe restano escluse per chi non ha quel ruolo e quei moduli.
 
