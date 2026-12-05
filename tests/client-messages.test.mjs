@@ -228,4 +228,43 @@ for (const driver of ['sqlite', 'pg']) test(`client messages ${driver}`, { skip:
     assert.equal(renderClientMessageTemplate('unknown_code', 'it', {}), null);
     assert.equal(renderClientMessageTemplate('progress_update', 'fr', {}), null);
   });
+
+  await t.test('a stale partial update is a conflict, not a silent overwrite', async () => {
+    const created = await createClientMessage(db, {
+      site_id: siteA.id, subject: 'Original', body: 'Body', locale: 'it',
+      recipients: [{ email: 'first@example.invalid' }],
+    }, auth.users.owner);
+    assert.equal(created.version, 0);
+
+    // First writer changes the recipient set and keeps the subject.
+    const first = await updateClientMessage(db, created.id, {
+      recipients: [{ email: 'second@example.invalid', kind: 'to' }], version: 0,
+    }, auth.users.owner);
+    assert.equal(first.subject, 'Original');
+    assert.equal(first.version, 1);
+    assert.deepEqual(first.recipients.map(r => r.email), ['second@example.invalid']);
+
+    // Second writer still holds version 0 and would otherwise restore the old
+    // subject over the first writer's field.
+    await assert.rejects(
+      () => updateClientMessage(db, created.id, { subject: 'Late', version: 0 }, auth.users.owner),
+      error => error.code === 'MESSAGE_CONFLICT');
+
+    const after = await getClientMessage(db, created.id, auth.users.owner);
+    assert.equal(after.subject, 'Original');
+    assert.equal(after.version, 1);
+  });
+
+  await t.test('sequential partial updates keep the fields they do not touch', async () => {
+    const created = await createClientMessage(db, {
+      site_id: siteA.id, subject: 'Keep me', body: 'First body', locale: 'en',
+      activity_ref: 'WBS-1', recipients: [{ email: 'a@example.invalid' }],
+    }, auth.users.owner);
+    const one = await updateClientMessage(db, created.id, { body: 'Second body' }, auth.users.owner);
+    const two = await updateClientMessage(db, created.id, { subject: 'Changed' }, auth.users.owner);
+    assert.equal(one.activity_ref, 'WBS-1');
+    assert.equal(two.body, 'Second body');
+    assert.equal(two.activity_ref, 'WBS-1');
+    assert.equal(two.version, 2);
+  });
 });

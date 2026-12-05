@@ -14,7 +14,10 @@ CREATE TABLE IF NOT EXISTS client_messages (
   activity_ref TEXT,
   created_by UUID NOT NULL REFERENCES users(id),
   created_at TIMESTAMPTZ NOT NULL,
-  updated_at TIMESTAMPTZ NOT NULL
+  updated_at TIMESTAMPTZ NOT NULL,
+  -- Optimistic concurrency: a partial update names the version it read, so a
+  -- lost update becomes a conflict instead of silently restoring old fields.
+  version INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS client_messages_site
   ON client_messages(site_id, created_at);

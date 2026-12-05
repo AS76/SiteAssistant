@@ -542,7 +542,7 @@
   {
     "version": "098",
     "file": "098_client_messages.sql",
-    "sqlite": "b5b0e08675629435aa7d2e0783b5b611bac30b64496705ba2ce09120a5996c73",
-    "pg": "b9ee824fba91a787918c7c14ba12d11f570f3c9f409b830f2f6e1fb3ec8ef0aa"
+    "sqlite": "369991fce3e8f7c2bb253b336786b438258920b351e4bb629e092cfa001b6dc1",
+    "pg": "3559d3bf9f16ea9a8d76cbf0f343fd9dd9096594124affb18986de4838c1511b"
   }
 ]

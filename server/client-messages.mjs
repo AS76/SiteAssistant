@@ -157,8 +157,8 @@ export async function createClientMessage(db, input = {}, user) {
     const id = randomUUID();
     const now = new Date().toISOString();
     await tx.run(`INSERT INTO client_messages
-      (id, site_id, subject, body, locale, activity_ref, created_by, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      (id, site_id, subject, body, locale, activity_ref, created_by, created_at, updated_at, version)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`,
     id, site, fields.subject, fields.body, fields.locale, fields.activity_ref, user.id, now, now);
     await insertRecipients(tx, id, recipients);
     return readMessage(tx, id);
@@ -187,11 +187,21 @@ export async function updateClientMessage(db, messageId, input = {}, user) {
     const recipients = input.recipients === undefined
       ? null
       : recipientList(input.recipients);
+    if (input.version !== undefined && Number(input.version) !== Number(existing.version)) {
+      throw new RepositoryError(409, 'The message changed while you were editing it.', 'MESSAGE_CONFLICT');
+    }
 
     const now = new Date().toISOString();
-    await tx.run(`UPDATE client_messages SET subject = ?, body = ?, locale = ?, activity_ref = ?, updated_at = ?
-      WHERE id = ? AND site_id = ?`,
-    fields.subject, fields.body, fields.locale, fields.activity_ref, now, existing.id, existing.site_id);
+    // The update names the version it read. If another writer got there first the
+    // count is zero and this is a conflict, not a silent restore of older values:
+    // a partial update on PostgreSQL could otherwise undo the other writer's field.
+    const result = await tx.run(`UPDATE client_messages
+      SET subject = ?, body = ?, locale = ?, activity_ref = ?, updated_at = ?, version = version + 1
+      WHERE id = ? AND site_id = ? AND version = ?`,
+    fields.subject, fields.body, fields.locale, fields.activity_ref, now, existing.id, existing.site_id, existing.version);
+    if (Number(result?.rowCount ?? 1) === 0) {
+      throw new RepositoryError(409, 'The message changed while you were editing it.', 'MESSAGE_CONFLICT');
+    }
     if (recipients) {
       await tx.run('DELETE FROM client_message_recipients WHERE message_id = ?', existing.id);
       await insertRecipients(tx, existing.id, recipients);

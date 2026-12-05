@@ -104,3 +104,15 @@ built-in default.
 | `listClientMessageTemplates(db, { siteId }, user)` | Defaults merged under site overrides |
 | `upsertClientMessageTemplate(db, input, user)` | Create or replace one site override |
 | `renderClientMessageTemplate(code, locale, values)` | Pure placeholder rendering |
+
+## Concurrent edits
+
+A partial update changes only the fields it names, which means two writers can
+otherwise undo each other: one sends only the recipients, the other only the
+subject, and whichever writes last restores its own copy of every other field.
+
+Every message carries a `version`. An update reads it, writes with
+`WHERE version = ?` and increments it; if another writer got there first the
+count is zero and the call fails with `MESSAGE_CONFLICT` (409) instead of
+silently winning. A caller may pin the version it displayed by passing
+`version`, which turns a stale screen into an explicit conflict too.
