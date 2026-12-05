@@ -50,6 +50,22 @@ export async function listEmployees(db, { siteId: input } = {}, user) {
   return db.all(`SELECT ${appFields(employeeFields)} FROM employees WHERE site_id = ? ORDER BY employee_no, id`, site);
 }
 
+// The versioned ledger outlives the replaceable projection. A complete import
+// closes absent employees as disappeared and deletes their live row, so the
+// review list must read the ledger to keep their last observed identity.
+export async function listWorkforceLedger(db, { siteId: input } = {}, user) {
+  const site = validId(input, 'site_id');
+  await requireWorkforceAccess(db, site, user, 'workforce_names');
+  return db.all(`SELECT v.employee_id AS id, v.source_employee_no AS employee_no, v.first_name, v.last_name,
+      v.company, v.team, v.observed_at, v.closed_at
+    FROM workforce_source_versions v
+    WHERE v.site_id = ? AND v.close_reason = 'disappeared'
+      AND NOT EXISTS (SELECT 1 FROM employees e WHERE e.site_id = v.site_id AND e.id = v.employee_id)
+      AND NOT EXISTS (SELECT 1 FROM workforce_source_versions o
+        WHERE o.site_id = v.site_id AND o.employee_id = v.employee_id AND o.closed_at IS NULL)
+    ORDER BY v.source_employee_no, v.employee_id`, site);
+}
+
 export async function getEmployee(db, id, user) {
   const employeeId = typeof id === 'string' && uuid.test(id) ? id.toLowerCase() : null;
   const locator = employeeId && await db.get('SELECT site_id FROM employees WHERE id = ?', employeeId);

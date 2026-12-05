@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { PGlite } from '@electric-sql/pglite';
 import { countAuditEvents, listAuditEvents } from '../server/audit.mjs';
+import { listWorkforceLedger } from '../server/hr.mjs';
 import { migrate } from '../server/migrations/index.mjs';
 import { saveModuleAccess } from '../server/module-access.mjs';
 import { createSite } from '../server/repository.mjs';
@@ -303,6 +304,47 @@ for (const driver of ['sqlite', 'pg']) test(`Workforce person bridge (${driver})
     assert.equal(current.person_batch_id, secondBatch.batchId);
   });
 
+  await t.test('Re-attribution after apply and rollback gets a fresh monotonic revision', async () => {
+    const f = await fixture();
+    const firstPerson = await f.person('Example Operator');
+    const secondPerson = await f.person('Example Operator Reserve');
+    const { input: firstBatch, item: firstItem, applied: first } = await applyLink(f, firstPerson);
+    assert.equal(first.counts.applied, 1);
+    assert.equal(firstItem.source.attribution_revision, 0);
+
+    const rollback = await batches.rollback(db, f.site.id, firstBatch.batchId,
+      { reason: 'Synthetic workforce re-attribution compensation' }, auth.users.owner);
+    assert.equal(rollback.items[0].status, 'compensated');
+    assert.equal(await linkRow(f), undefined);
+
+    // The compensation keeps the applied receipt, so the next decision for the
+    // unchanged employee must not reuse the source revision that receipt marked.
+    await batches.activate(db, f.site.id, auth.users.owner);
+    const decideAndApply = async target => {
+      const [item] = (await preview(f)).items;
+      const input = request(decisionItem(item, link(target)));
+      await batches.decide(db, f.site.id, input, auth.users.editor);
+      const applied = await batches.apply(db, f.site.id, input.batchId, auth.users.editor);
+      return { item, input, applied };
+    };
+    const second = await decideAndApply(secondPerson);
+    assert.equal(second.applied.counts.applied, 1);
+    assert.equal(second.item.source.attribution_revision, 1);
+    assert.equal((await linkRow(f)).person_id, secondPerson.id);
+
+    // Returning to a previously observed target is a new attribution too.
+    await batches.rollback(db, f.site.id, second.input.batchId,
+      { reason: 'Synthetic workforce return compensation' }, auth.users.owner);
+    await batches.activate(db, f.site.id, auth.users.owner);
+    const third = await decideAndApply(firstPerson);
+    assert.equal(third.applied.counts.applied, 1);
+    assert.equal(third.item.source.attribution_revision, 2);
+    assert.equal((await linkRow(f)).person_id, firstPerson.id);
+    assert.equal(new Set([firstItem.revision, second.item.revision, third.item.revision]).size, 3);
+    assert.equal((await db.get(`SELECT CAST(count(*) AS INTEGER) AS total FROM reconciliation_items
+      WHERE site_id = ? AND module = 'workforce' AND applied_at IS NOT NULL`, f.site.id)).total, 3);
+  });
+
   await t.test('Viewer and editor without workforce_names are refused', async () => {
     const f = await fixture();
     await assert.rejects(() => preview(f, auth.users.viewer), { status: 403, code: 'WORKFORCE_FORBIDDEN' });
@@ -461,6 +503,42 @@ for (const driver of ['sqlite', 'pg']) test(`Workforce person bridge (${driver})
     const applied = await batches.apply(db, f.site.id, input.batchId, auth.users.editor);
     assert.equal(applied.counts.conflicting, 1);
     assert.equal(applied.items[0].code, 'WORKFORCE_SOURCE_DISAPPEARED');
+  });
+
+  await t.test('The review ledger lists promotion-deleted rows and never duplicates live employees', async () => {
+    const f = await fixture();
+    const at = '2026-01-15T08:00:00.000Z';
+    await recordWorkforceSourceVersions(db, { siteId: f.site.id, rows: [{ id: f.employeeId,
+      employee_no: 'SYN-WF-001', first_name: 'Example', last_name: 'Operator',
+      company: 'Synthetic company', team: 'Synthetic crew', source_entity_key_id: null }], kind: 'workbook', at });
+    // A live projection row is reviewed from employees, not from the ledger.
+    assert.deepEqual(await listWorkforceLedger(db, { siteId: f.site.id }, auth.users.editor), []);
+    const person = await f.person('Example Operator');
+    await applyLink(f, person);
+    // The complete promotion replaces the projection and closes absent rows.
+    await recordWorkforceSourceVersions(db, { siteId: f.site.id, rows: [], kind: 'promotion', complete: true,
+      at: '2026-01-17T08:00:00.000Z' });
+    await db.run('DELETE FROM employees WHERE site_id = ? AND id = ?', f.site.id, f.employeeId);
+    const [ledgerRow] = await listWorkforceLedger(db, { siteId: f.site.id }, auth.users.editor);
+    assert.equal(ledgerRow.id, f.employeeId);
+    assert.equal(ledgerRow.employee_no, 'SYN-WF-001');
+    assert.equal(ledgerRow.first_name, 'Example');
+    assert.equal(ledgerRow.last_name, 'Operator');
+    assert.equal(ledgerRow.company, 'Synthetic company');
+    assert.equal(ledgerRow.team, 'Synthetic crew');
+    assert.ok(ledgerRow.closed_at);
+    assert.doesNotMatch(JSON.stringify(ledgerRow), /hire_date|expire_date|qualification|contact/);
+    const [item] = (await previewField(f, 'person')).items;
+    assert.equal(item.source.disappeared, true);
+    assert.deepEqual(item.source.previousLink, { id: person.id, label: 'Example Operator' });
+    await assert.rejects(() => listWorkforceLedger(db, { siteId: f.site.id }, auth.users.verifier),
+      { status: 403, code: 'MODULE_FORBIDDEN' });
+    // Re-promoting the same employee row removes it from the disappeared list.
+    await db.run(`INSERT INTO employees
+      (id, site_id, employee_no, first_name, last_name, company, team, supervisor, hire_date, expire_date, created_at)
+      VALUES (?, ?, 'SYN-WF-001', 'Example', 'Operator', 'Synthetic company', 'Synthetic crew', 'Synthetic supervisor',
+        '2025-01-15', '2026-12-31', ?)`, f.employeeId, f.site.id, at);
+    assert.deepEqual(await listWorkforceLedger(db, { siteId: f.site.id }, auth.users.editor), []);
   });
 
   await t.test('Verifier and viewer cannot review company or crew attribution', async () => {

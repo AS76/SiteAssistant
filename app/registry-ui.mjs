@@ -56,6 +56,17 @@ const esc = value => String(value ?? '').replace(/[&<>"']/g, char =>
   ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
 const pageSize = 25;
 
+// A complete HR promotion deletes the replaceable employee row, while the
+// versioned ledger keeps the last observed identity. Both belong to the review
+// list so a disappeared row and its previous links stay inspectable.
+export function bridgeReviewRows(employees = [], ledger = []) {
+  const live = new Set(employees.map(row => row.id));
+  return [
+    ...employees.map(row => ({ row, disappeared: false })),
+    ...ledger.filter(row => !live.has(row.id)).map(row => ({ row, disappeared: true })),
+  ];
+}
+
 export function mountRegistry(root, { api, siteId, role, language, offline, t, errorMessage, canReviewWorkforce = false }) {
   const copy = labels[language] ?? labels.en;
   const writable = ['owner', 'editor'].includes(role);
@@ -226,8 +237,10 @@ export function mountRegistry(root, { api, siteId, role, language, offline, t, e
         <div class="table-scroll"><table><thead><tr><th scope="col">${copy.workforceEmployee}</th>
           <th scope="col">${copy.workforceCompany}</th><th scope="col">${copy.workforceTeam}</th>
           <th scope="col">${copy.workforcePerson}</th></tr></thead><tbody>
-        ${entries.map(({ row, items }) => `<tr><td>${esc(employeeName(row))}
-          ${row.employeeNo ? `<br><small>${esc(row.employeeNo)}</small>` : ''}</td>
+        ${entries.map(({ row, disappeared, items }) => `<tr>
+          <td>${esc(employeeName(row))}
+          ${row.employeeNo ? `<br><small>${esc(row.employeeNo)}</small>` : ''}
+          ${disappeared ? `<br><small>${esc(copy.workforceStatus.disappeared)}</small>` : ''}</td>
           <td>${cell(row, 'company', items.company)}</td><td>${cell(row, 'team', items.team)}</td>
           <td>${cell(row, 'person', items.person)}</td></tr>`).join('')}</tbody></table></div>
         ${adoption?.enabled || role !== 'owner' ? '' : `<form data-bridge-activate class="toolbar">
@@ -237,20 +250,24 @@ export function mountRegistry(root, { api, siteId, role, language, offline, t, e
     const loadBridge = async () => {
       body.innerHTML = `<p role="status">${esc(t('loading'))}</p>`;
       try {
-        const employees = await api.listEmployees({ siteId });
+        const [employees, ledger] = await Promise.all([
+          api.listEmployees({ siteId }),
+          api.listWorkforceLedger({ siteId }),
+        ]);
+        const reviewable = bridgeReviewRows(employees, ledger);
         const byKey = new Map();
         let currentAdoption = null;
-        for (let start = 0; start < employees.length; start += 50) {
-          const chunk = employees.slice(start, start + 50);
+        for (let start = 0; start < reviewable.length; start += 50) {
+          const chunk = reviewable.slice(start, start + 50);
           for (const field of ['person', 'company', 'team']) {
             const result = await api.workforceBridge.preview(siteId,
-              chunk.map(row => ({ recordId: row.id, field })));
+              chunk.map(({ row }) => ({ recordId: row.id, field })));
             currentAdoption = result.adoption;
             for (const item of result.items) byKey.set(`${item.recordId}:${item.field}`, item);
           }
         }
         adoption = currentAdoption;
-        entries = employees.map(row => ({ row, items: Object.fromEntries(
+        entries = reviewable.map(({ row, disappeared }) => ({ row, disappeared, items: Object.fromEntries(
           ['person', 'company', 'team'].map(field => [field, byKey.get(`${row.id}:${field}`)])) }));
         loaded = true;
         if (!entries.length) body.innerHTML = `<p class="empty">${copy.noResults}</p>`;

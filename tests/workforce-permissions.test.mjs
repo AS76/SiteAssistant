@@ -38,7 +38,8 @@ for (const driver of ['sqlite', 'pg']) test(`Workforce permissions (${driver})`,
   await workDay(site.id, null, next, null, null, null, null, 1, null);
   await workDay(other.id, otherId, day, 'day', '06:00:00', '07:00:00', 100, 100, 100);
 
-  const namedPaths = [`/api/employees?site_id=${site.id}`, `/api/work-days?site_id=${site.id}`, `/api/employees/${employeeId}`];
+  const namedPaths = [`/api/employees?site_id=${site.id}`, `/api/work-days?site_id=${site.id}`, `/api/employees/${employeeId}`,
+    `/api/workforce/review?site_id=${site.id}`];
   const bookingsPath = `/api/time-bookings?site_id=${site.id}`;
   const summary = ({ group = 'day', from = day, to = next, siteId = site.id } = {}) =>
     `/api/workforce/summary?site_id=${siteId}&group_by=${group}&from=${from}&to=${to}`;

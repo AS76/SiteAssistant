@@ -69,14 +69,20 @@ function snapshotFromRow(row) {
     supervisor: row.supervisor,
     source_entity_key_id: row.source_entity_key_id,
     version_revision: row.version_revision ?? null,
+    attribution_revision: row.attribution_revision ?? 0,
   };
 }
 
 async function source({ tx, site, module }, { recordId, field }) {
   const slot = slotFor(field);
   // Applied receipts keep the source revision distinct after compensation removes its link.
+  // The attribution counter is monotonic because rollback retains applied_at: a fresh
+  // decision after compensation never reproduces a revision the unique index already holds.
   const row = await tx.get(`SELECT e.employee_no, e.first_name, e.last_name, e.company, e.team, e.supervisor,
       e.source_entity_key_id, v.source_revision AS version_revision,
+      (SELECT CAST(count(*) AS INTEGER) FROM reconciliation_items r
+       WHERE r.site_id = e.site_id AND r.module = ? AND r.record_id = e.id AND r.field = ?
+         AND r.applied_at IS NOT NULL) AS attribution_revision,
       p.person_id AS person_link_id, p.person_label AS person_link_label,
       p.source_revision AS person_link_revision, p.source_entity_key_id AS person_link_identity,
       c.company_id AS company_link_id, c.company_label AS company_link_label,
@@ -88,7 +94,7 @@ async function source({ tx, site, module }, { recordId, field }) {
     LEFT JOIN workforce_company_links c ON c.site_id = e.site_id AND c.employee_id = e.id
     LEFT JOIN workforce_team_links t ON t.site_id = e.site_id AND t.employee_id = e.id
     LEFT JOIN workforce_source_versions v ON v.site_id = e.site_id AND v.employee_id = e.id AND v.closed_at IS NULL
-    WHERE e.site_id = ? AND e.id = ?`, site, recordId);
+    WHERE e.site_id = ? AND e.id = ?`, module, field, site, recordId);
   let snapshot, disappeared = false, link;
   if (row) {
     snapshot = snapshotFromRow(row);
@@ -102,10 +108,14 @@ async function source({ tx, site, module }, { recordId, field }) {
     const version = await latestSourceVersion(tx, site, recordId);
     if (!version) return null;
     disappeared = true;
+    const applied = await tx.get(`SELECT CAST(count(*) AS INTEGER) AS attribution_revision
+      FROM reconciliation_items r WHERE r.site_id = ? AND r.module = ? AND r.record_id = ?
+        AND r.field = ? AND r.applied_at IS NOT NULL`, site, module, recordId, field);
     snapshot = snapshotFromRow({
       employee_no: version.source_employee_no, first_name: version.first_name, last_name: version.last_name,
       company: version.company, team: version.team, supervisor: null,
       source_entity_key_id: version.source_entity_key_id, version_revision: version.source_revision,
+      attribution_revision: applied.attribution_revision,
     });
     link = await tx.get(`SELECT * FROM ${slot.table} WHERE site_id = ? AND employee_id = ?`, site, recordId);
     link = link ? {
