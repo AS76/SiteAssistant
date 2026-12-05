@@ -7,6 +7,8 @@ Questa pagina raccoglie le modifiche visibili a chi usa l'applicazione. Non è u
 
 ## 5 dicembre 2026
 
+- **Deviazioni: scadenze esplicite e proroghe tracciate.** Ogni deviazione può avere una scadenza a data di calendario nel fuso del cantiere; senza data esplicita vale il riferimento del cantiere, da 0 a 365 giorni, configurabile via API. Le proroghe vanno in un registro in sola aggiunta con data, motivo e autore: quelle formali di owner ed editor spostano la scadenza, gli impegni informali restano nello storico senza spostarla. Le importazioni non sovrascrivono più una scadenza prorogata internamente, e dichiarazione del lavoro completato e chiusura formale hanno date separate. I giorni di ritardo si calcolano via API. Per ora la funzione è raggiungibile solo via API: la vista Deviazioni non mostra ancora scadenze e proroghe.
+
 - **Baseline di pianificazione: una fotografia che non cambia.** La baseline originale registra i nodi dello schedule con i loro valori in un istante dichiarato e non si modifica più: modificare il WBS dopo non la tocca. Le correzioni formali passano da una baseline revisionata, numerata e motivata, che deve supersedere l'ultima. Il *freeze* aggiunge cutoff, fuso orario e regole KPI e resta distinto dallo schedule corrente, che continua a vivere. Un reimport normale non crea baseline. Per ora la funzione è raggiungibile via API; manca il pannello dedicato.
 
 - **Time Schedule: modifiche tracciabili.** Creazione, modifica e archivio dei nodi WBS registrano ora un evento con autore, istante e valori prima/dopo; lo stesso vale per le modifiche portate dagli import. Un import che rilegge valori identici non produce eventi. Gli eventi sono leggibili via API di audit; il pannello dedicato sul nodo arriva dopo.

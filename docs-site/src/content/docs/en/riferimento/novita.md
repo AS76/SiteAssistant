@@ -7,6 +7,8 @@ This page collects the changes visible to those who use the application. It is n
 
 ## 5 December 2026
 
+- **Deviations: explicit due dates and traceable extensions.** Every deviation can carry a calendar-date due date in the site time zone; without an explicit date the site reference applies, from 0 to 365 days, configurable through the API. Extensions go into an append-only ledger with date, reason and author: formal extensions by owners and editors move the due date, informal commitments stay in the history without moving it. Imports no longer overwrite an internally extended due date, and declaring the work completed and the formal closure get separate dates. Days overdue are computed through the API. Today the feature is reachable through the API only: the Deviations view does not show due dates and extensions yet.
+
 - **Planning baselines: a picture that does not move.** The original baseline records the schedule nodes and their values at a declared instant and never changes afterwards: editing the WBS later does not touch it. Formal corrections go through a revised baseline, numbered and justified, which must supersede the latest one. A *freeze* adds a cutoff, a time zone and KPI rules and stays distinct from the current schedule, which keeps living. A normal reimport never creates a baseline. Today the feature is reachable through the API; the dedicated panel is still missing.
 
 - **Time Schedule: changes are traceable.** Creating, editing and archiving WBS nodes now records an event with author, instant and before/after values, and so do changes coming from imports. An import that re-reads identical values produces no events. Events are readable through the audit API; the dedicated node panel comes next.
