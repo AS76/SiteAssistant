@@ -530,6 +530,10 @@ export function mountClientMessages(root, {
     form.elements.subject.value = template.subject ?? '';
     form.elements.body.value = template.body ?? '';
     if (template.locale === 'it' || template.locale === 'en') form.elements.locale.value = template.locale;
+    // Assigning values does not fire an input event, so the draft written on typing
+    // would still describe the text before the template. Persist what is now shown.
+    const applied = draftFormState();
+    if (applied) writeDraft(applied);
   }, { signal });
 
   container.addEventListener('input', event => {
