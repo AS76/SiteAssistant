@@ -5,6 +5,10 @@ description: Changes to SiteAssistant that change the product or how you use it.
 
 This page collects the changes visible to those who use the application. It is not a technical changelog: for that, see the commit history in the repository.
 
+## 5 December 2026
+
+- **The invitation links the notice before asking for a password.** The invitation email and the activation page show a link to a public notice page, so the person knows where the data goes before choosing a password. The link points to the public documentation page until the in-app notice is publishable; an installation with its own notice sets `PRIVACY_NOTICE_URL`. If the address is missing or invalid the link is omitted and the email asks the recipient to contact the administrator. See [Privacy and responsibility](../../amministrazione/privacy-responsabilita/).
+
 ## 4 December 2026
 
 - **Access request suspended without a publishable notice.** If this installation's privacy notice is not publishable yet, **Request access** shows a note instead of the email field and no request is created or sent. Once the notice becomes publishable, the request flow is available again on its own. See [Access and accounts](../../guida/accesso/#if-you-do-not-have-an-account-yet).

@@ -67,6 +67,8 @@ A configuration that declares itself approved without those three references is 
 
 When the privacy notice is not publishable, self-service access requests are suspended too: the interface shows a note instead of the email form and `POST /api/auth/request` responds `503` before creating a request or sending email. In both `pending-legal-review` and `approved` states the request flow becomes available again without additional configuration. Login, invitations, password recovery and decisions on requests already received are not affected by this gate.
 
+The invitation email and the activation page show a link to a public page before the person chooses a password, so before the first data is entered. By default the link points to this documentation page, because the in-app notice answers `503` until it is publishable. An installation that publishes its own notice sets `PRIVACY_NOTICE_URL` to that public address: when the value is missing or is not a valid `http`/`https` address, the link is omitted and the email asks the recipient to contact the administrator, instead of pointing to an unusable page.
+
 ## Product capabilities are not legal compliance
 
 Per-site roles and per-module access are useful technical controls. They do **not** replace the organisation's determination of who may lawfully view each category of information. An `owner` can access **every module on their site** regardless of module-access switches; those switches do not restrict an owner. The reviewed version has no field-level permissions and no complete workflow for handling individuals' data protection requests.

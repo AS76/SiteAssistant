@@ -64,15 +64,23 @@ export function resetEmail({ resetUrl, language }) {
     `This link expires in 30 minutes: ${resetUrl}\nIgnore this message if you did not request a reset.`);
 }
 
-export function invitationEmail({ activationUrl, locale = 'en' }) {
+export function invitationEmail({ activationUrl, locale = 'en', privacyUrl = '' }) {
   const it = locale === 'it';
   const subject = it ? 'Il tuo invito a SiteAssistant' : 'Your SiteAssistant invitation';
   const expiry = it ? 'Il link di attivazione scade dopo 72 ore.' : 'The activation link expires after 72 hours.';
   const password = it ? 'Scegli tu la password e nessuno te la chiederà via email.' : 'Choose your password. Nobody will ask for it by email.';
   const action = it ? 'Attiva il tuo account' : 'Activate your account';
+  // The notice must reach the invitee before the first data entry. When no
+  // valid public page is configured the sentence states what happens without
+  // inventing a link.
+  const noticeLabel = it ? 'Informativa privacy: come trattiamo i dati' : 'Privacy notice: how we handle your data';
+  const notice = privacyUrl
+    ? `<p><a href="${escapeHtml(privacyUrl)}">${noticeLabel}</a></p>`
+    : `<p>${it ? 'Informativa privacy: chiedila all’amministratore prima di attivare l’account.' : 'Privacy notice: ask the administrator for it before activating the account.'}</p>`;
   return template(subject,
-    `<p>${expiry}</p><p><a href="${escapeHtml(activationUrl)}">${action}</a></p><p>${password}</p>`,
-    `${subject}\n${expiry}\n${activationUrl}\n${password}`, it ? 'it' : 'en');
+    `<p>${expiry}</p><p><a href="${escapeHtml(activationUrl)}">${action}</a></p><p>${password}</p>${notice}`,
+    `${subject}\n${expiry}\n${activationUrl}\n${password}\n${privacyUrl ? `${noticeLabel}: ${privacyUrl}` : noticeLabel}`,
+    it ? 'it' : 'en');
 }
 
 const mailbox = value => typeof value === 'string' && value.length <= 254 && /^[^\s@<>\x00-\x1f\x7f]+@[^\s@<>\x00-\x1f\x7f]+\.[^\s@<>\x00-\x1f\x7f]+$/.test(value);
