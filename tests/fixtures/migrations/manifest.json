@@ -526,5 +526,11 @@
     "file": "095_schedule_baselines_freezes.sql",
     "sqlite": "3ccb38930ceb9774ee0e717ea89ba2f884d81ca772f45a35dbb203de9f056034",
     "pg": "0f1d16bead9c7c84ca3605a00c248ba3ea8305d40aecaaba5e2c00749108a95f"
+  },
+  {
+    "version": "096",
+    "file": "096_deviation_due_dates.sql",
+    "sqlite": "dac68d5f8cd71e1b9cb038a5dc59b64073a0d1b3ce1494bf864b56655b7a05ff",
+    "pg": "9e8643845a657dbbca760ae50a6c17e3822ccc0f50f797557f6a85e638a75bd4"
   }
 ]

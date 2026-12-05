@@ -31,6 +31,7 @@ import {
   listDeviations, countDeviations, getDeviation, importDeviations, listDeviationEvents,
   latestDeviationImports, updateDeviationOwner, updateDeviationAttribution, transitionDeviation,
 } from './deviations.mjs';
+import { createDeviation, listDeviationDueHistory, extendDeviationDueDate, deviationAging } from './deviations-due.mjs';
 import { evidenceExport } from './evidence-export.mjs';
 import { deviationReconciliation } from './deviation-reconciliation.mjs';
 import { deviationRegistryReconciliation, searchDeviationRegistryTargets, withDeviationRegistryHistory } from './deviation-registry.mjs';
@@ -1276,6 +1277,23 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
         return await paginatedJson(response, url, db, listDeviations, countDeviations, { siteId,
           status: url.searchParams.get('status'), priority: url.searchParams.get('priority'),
           withoutOwner: url.searchParams.get('without_owner') === 'true', absent: url.searchParams.get('absent') === 'true' });
+      }
+      if (path === '/api/deviations' && method === 'POST') {
+        return json(response, 201, await createDeviation(db, await readJson(request), user));
+      }
+      const deviationDueDate = /^\/api\/deviations\/([^/]+)\/due-date$/.exec(path);
+      if (deviationDueDate && method === 'GET') {
+        return json(response, 200, await listDeviationDueHistory(db, deviationDueDate[1], user));
+      }
+      const deviationDueExtension = /^\/api\/deviations\/([^/]+)\/due-date\/extensions$/.exec(path);
+      if (deviationDueExtension && method === 'POST') {
+        return json(response, 200, await extendDeviationDueDate(db, deviationDueExtension[1], await readJson(request), user));
+      }
+      const deviationAgingRoute = /^\/api\/deviations\/([^/]+)\/aging$/.exec(path);
+      if (deviationAgingRoute && method === 'GET') {
+        return json(response, 200, { days_overdue: await deviationAging(db, {
+          siteId: url.searchParams.get('site_id'), id: deviationAgingRoute[1],
+        }, user) });
       }
       if (path === '/api/deviations/import' && method === 'POST') {
         const input = await readJson(request, { maxBytes: 4 * Math.ceil(MAX_IMPORT_BYTES / 3) + 65536 });
