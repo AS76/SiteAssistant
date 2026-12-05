@@ -23,6 +23,8 @@ import { createClientIpResolver, createRateLimiter } from './limits.mjs';
 import { readPagination } from './pagination.mjs';
 import { listAuditEvents, countAuditEvents, appendAttachmentRead } from './audit.mjs';
 import { listWbs, getWbs, importWbs, createWbs, updateWbs } from './wbs.mjs';
+import { scheduleOverview, listBaselines, getBaseline, createBaseline, listFreezes, getFreeze, createFreeze,
+  exportBaseline, exportFreeze } from './schedule-baselines.mjs';
 import { listSiteProgress, countSiteProgress, getSiteProgressItem, importSiteProgress, updateSiteProgressItem } from './site-progress.mjs';
 import { listEmployees, listWorkforceLedger, getEmployee, listWorkDays, importEmployees, workforceSummary, workforcePresence } from './hr.mjs';
 import {
@@ -1059,6 +1061,50 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
         await requireRole(db, node.site_id, user);
         await requireModule(db, node.site_id, user, 'wbs');
         return json(response, 200, node);
+      }
+      const schedule = /^\/api\/sites\/([^/]+)\/schedule$/.exec(path);
+      if (schedule && method === 'GET') {
+        return json(response, 200, await scheduleOverview(db, schedule[1], user));
+      }
+      const scheduleBaselines = /^\/api\/sites\/([^/]+)\/schedule\/baselines(?:\/([^/]+)(?:\/(export))?)?$/.exec(path);
+      if (scheduleBaselines && !scheduleBaselines[2] && method === 'GET') {
+        return json(response, 200, await listBaselines(db, scheduleBaselines[1], user));
+      }
+      if (scheduleBaselines && !scheduleBaselines[2] && method === 'POST') {
+        return json(response, 201, await createBaseline(db, scheduleBaselines[1], await readJson(request), user));
+      }
+      if (scheduleBaselines && scheduleBaselines[2] && !scheduleBaselines[3] && method === 'GET') {
+        return json(response, 200, await getBaseline(db, scheduleBaselines[1], scheduleBaselines[2], user));
+      }
+      if (scheduleBaselines && scheduleBaselines[2] && scheduleBaselines[3] === 'export' && method === 'GET') {
+        const file = await exportBaseline(db, scheduleBaselines[1], scheduleBaselines[2], user);
+        response.writeHead(200, {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Content-Disposition': `attachment; filename="${file.filename}"`,
+          'X-Content-SHA256': file.sha256,
+        });
+        response.end(Buffer.from(file.body, 'utf8'));
+        return;
+      }
+      const scheduleFreezes = /^\/api\/sites\/([^/]+)\/schedule\/freezes(?:\/([^/]+)(?:\/(export))?)?$/.exec(path);
+      if (scheduleFreezes && !scheduleFreezes[2] && method === 'GET') {
+        return json(response, 200, await listFreezes(db, scheduleFreezes[1], user));
+      }
+      if (scheduleFreezes && !scheduleFreezes[2] && method === 'POST') {
+        return json(response, 201, await createFreeze(db, scheduleFreezes[1], await readJson(request), user));
+      }
+      if (scheduleFreezes && scheduleFreezes[2] && !scheduleFreezes[3] && method === 'GET') {
+        return json(response, 200, await getFreeze(db, scheduleFreezes[1], scheduleFreezes[2], user));
+      }
+      if (scheduleFreezes && scheduleFreezes[2] && scheduleFreezes[3] === 'export' && method === 'GET') {
+        const file = await exportFreeze(db, scheduleFreezes[1], scheduleFreezes[2], user);
+        response.writeHead(200, {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Content-Disposition': `attachment; filename="${file.filename}"`,
+          'X-Content-SHA256': file.sha256,
+        });
+        response.end(Buffer.from(file.body, 'utf8'));
+        return;
       }
       if (path === '/api/site-progress' && method === 'GET') {
         const siteId = url.searchParams.get('site_id');

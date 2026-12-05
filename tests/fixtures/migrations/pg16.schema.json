@@ -1595,6 +1595,126 @@
     "definition": "CHECK ((role_key = ANY (ARRAY['owner'::text, 'site_manager'::text, 'supervisor'::text, 'hse'::text, 'quality'::text, 'pm'::text, 'contractor_admin'::text, 'worker'::text, 'viewer'::text, 'demo_user'::text, 'editor'::text, 'verifier'::text])))",
     "validated": true
   },
+  "constraint schedule_baseline_items.schedule_baseline_items_baseline_id_schedule_item_id_key": {
+    "definition": "UNIQUE (baseline_id, schedule_item_id)",
+    "validated": true
+  },
+  "constraint schedule_baseline_items.schedule_baseline_items_baseline_id_site_id_fkey": {
+    "definition": "FOREIGN KEY (baseline_id, site_id) REFERENCES schedule_baselines(id, site_id)",
+    "validated": true
+  },
+  "constraint schedule_baseline_items.schedule_baseline_items_pkey": {
+    "definition": "PRIMARY KEY (id)",
+    "validated": true
+  },
+  "constraint schedule_baseline_items.schedule_baseline_items_site_id_fkey": {
+    "definition": "FOREIGN KEY (site_id) REFERENCES sites(id)",
+    "validated": true
+  },
+  "constraint schedule_baselines.schedule_baselines_check": {
+    "definition": "CHECK ((((kind = 'original'::text) AND (revision_no = 0) AND (supersedes_id IS NULL)) OR ((kind = 'revised'::text) AND (revision_no > 0) AND (supersedes_id IS NOT NULL) AND (motivation IS NOT NULL) AND (length(TRIM(BOTH FROM motivation)) > 0))))",
+    "validated": true
+  },
+  "constraint schedule_baselines.schedule_baselines_created_by_fkey": {
+    "definition": "FOREIGN KEY (created_by) REFERENCES users(id)",
+    "validated": true
+  },
+  "constraint schedule_baselines.schedule_baselines_id_site_id_key": {
+    "definition": "UNIQUE (id, site_id)",
+    "validated": true
+  },
+  "constraint schedule_baselines.schedule_baselines_item_count_check": {
+    "definition": "CHECK ((item_count >= 0))",
+    "validated": true
+  },
+  "constraint schedule_baselines.schedule_baselines_kind_check": {
+    "definition": "CHECK ((kind = ANY (ARRAY['original'::text, 'revised'::text])))",
+    "validated": true
+  },
+  "constraint schedule_baselines.schedule_baselines_pkey": {
+    "definition": "PRIMARY KEY (id)",
+    "validated": true
+  },
+  "constraint schedule_baselines.schedule_baselines_revision_no_check": {
+    "definition": "CHECK ((revision_no >= 0))",
+    "validated": true
+  },
+  "constraint schedule_baselines.schedule_baselines_site_id_fkey": {
+    "definition": "FOREIGN KEY (site_id) REFERENCES sites(id)",
+    "validated": true
+  },
+  "constraint schedule_baselines.schedule_baselines_site_id_revision_no_key": {
+    "definition": "UNIQUE (site_id, revision_no)",
+    "validated": true
+  },
+  "constraint schedule_baselines.schedule_baselines_supersedes_id_site_id_fkey": {
+    "definition": "FOREIGN KEY (supersedes_id, site_id) REFERENCES schedule_baselines(id, site_id)",
+    "validated": true
+  },
+  "constraint schedule_freeze_items.schedule_freeze_items_freeze_id_schedule_item_id_key": {
+    "definition": "UNIQUE (freeze_id, schedule_item_id)",
+    "validated": true
+  },
+  "constraint schedule_freeze_items.schedule_freeze_items_freeze_id_site_id_fkey": {
+    "definition": "FOREIGN KEY (freeze_id, site_id) REFERENCES schedule_freezes(id, site_id)",
+    "validated": true
+  },
+  "constraint schedule_freeze_items.schedule_freeze_items_pkey": {
+    "definition": "PRIMARY KEY (id)",
+    "validated": true
+  },
+  "constraint schedule_freeze_items.schedule_freeze_items_site_id_fkey": {
+    "definition": "FOREIGN KEY (site_id) REFERENCES sites(id)",
+    "validated": true
+  },
+  "constraint schedule_freezes.schedule_freezes_baseline_id_site_id_fkey": {
+    "definition": "FOREIGN KEY (baseline_id, site_id) REFERENCES schedule_baselines(id, site_id)",
+    "validated": true
+  },
+  "constraint schedule_freezes.schedule_freezes_baseline_revision_no_check": {
+    "definition": "CHECK ((baseline_revision_no >= 0))",
+    "validated": true
+  },
+  "constraint schedule_freezes.schedule_freezes_created_by_fkey": {
+    "definition": "FOREIGN KEY (created_by) REFERENCES users(id)",
+    "validated": true
+  },
+  "constraint schedule_freezes.schedule_freezes_freeze_no_check": {
+    "definition": "CHECK ((freeze_no >= 1))",
+    "validated": true
+  },
+  "constraint schedule_freezes.schedule_freezes_id_site_id_key": {
+    "definition": "UNIQUE (id, site_id)",
+    "validated": true
+  },
+  "constraint schedule_freezes.schedule_freezes_motivation_check": {
+    "definition": "CHECK ((length(TRIM(BOTH FROM motivation)) > 0))",
+    "validated": true
+  },
+  "constraint schedule_freezes.schedule_freezes_pkey": {
+    "definition": "PRIMARY KEY (id)",
+    "validated": true
+  },
+  "constraint schedule_freezes.schedule_freezes_schedule_item_count_check": {
+    "definition": "CHECK ((schedule_item_count >= 0))",
+    "validated": true
+  },
+  "constraint schedule_freezes.schedule_freezes_site_id_fkey": {
+    "definition": "FOREIGN KEY (site_id) REFERENCES sites(id)",
+    "validated": true
+  },
+  "constraint schedule_freezes.schedule_freezes_site_id_freeze_no_key": {
+    "definition": "UNIQUE (site_id, freeze_no)",
+    "validated": true
+  },
+  "constraint schedule_freezes.schedule_freezes_supersedes_id_site_id_fkey": {
+    "definition": "FOREIGN KEY (supersedes_id, site_id) REFERENCES schedule_freezes(id, site_id)",
+    "validated": true
+  },
+  "constraint schedule_freezes.schedule_freezes_time_zone_check": {
+    "definition": "CHECK ((length(TRIM(BOTH FROM time_zone)) > 0))",
+    "validated": true
+  },
   "constraint schema_migrations.schema_migrations_pkey": {
     "definition": "PRIMARY KEY (version)",
     "validated": true
@@ -2296,6 +2416,9 @@
   },
   "function release_state_events_append_only()": {
     "definition": "CREATE OR REPLACE FUNCTION release_state_events_append_only()\n RETURNS trigger\n LANGUAGE plpgsql\nAS $function$\nBEGIN RAISE EXCEPTION 'release_state_events is append-only'; END;\n$function$\n"
+  },
+  "function schedule_provenance_append_only()": {
+    "definition": "CREATE OR REPLACE FUNCTION schedule_provenance_append_only()\n RETURNS trigger\n LANGUAGE plpgsql\nAS $function$\nBEGIN RAISE EXCEPTION '% is append-only', TG_TABLE_NAME; END;\n$function$\n"
   },
   "index asset_positions_open": {
     "definition": "CREATE UNIQUE INDEX asset_positions_open ON asset_positions USING btree (asset_id) WHERE (valid_to IS NULL)",
@@ -3087,6 +3210,66 @@
   },
   "index role_templates_pkey": {
     "definition": "CREATE UNIQUE INDEX role_templates_pkey ON role_templates USING btree (role_key, module, action, perimeter)",
+    "valid": true
+  },
+  "index schedule_baseline_items_baseline_id_schedule_item_id_key": {
+    "definition": "CREATE UNIQUE INDEX schedule_baseline_items_baseline_id_schedule_item_id_key ON schedule_baseline_items USING btree (baseline_id, schedule_item_id)",
+    "valid": true
+  },
+  "index schedule_baseline_items_order": {
+    "definition": "CREATE INDEX schedule_baseline_items_order ON schedule_baseline_items USING btree (baseline_id, level, sort_order, wbs_code, schedule_item_id)",
+    "valid": true
+  },
+  "index schedule_baseline_items_pkey": {
+    "definition": "CREATE UNIQUE INDEX schedule_baseline_items_pkey ON schedule_baseline_items USING btree (id)",
+    "valid": true
+  },
+  "index schedule_baselines_id_site_id_key": {
+    "definition": "CREATE UNIQUE INDEX schedule_baselines_id_site_id_key ON schedule_baselines USING btree (id, site_id)",
+    "valid": true
+  },
+  "index schedule_baselines_original": {
+    "definition": "CREATE UNIQUE INDEX schedule_baselines_original ON schedule_baselines USING btree (site_id) WHERE (kind = 'original'::text)",
+    "valid": true
+  },
+  "index schedule_baselines_pkey": {
+    "definition": "CREATE UNIQUE INDEX schedule_baselines_pkey ON schedule_baselines USING btree (id)",
+    "valid": true
+  },
+  "index schedule_baselines_site_history": {
+    "definition": "CREATE INDEX schedule_baselines_site_history ON schedule_baselines USING btree (site_id, revision_no)",
+    "valid": true
+  },
+  "index schedule_baselines_site_id_revision_no_key": {
+    "definition": "CREATE UNIQUE INDEX schedule_baselines_site_id_revision_no_key ON schedule_baselines USING btree (site_id, revision_no)",
+    "valid": true
+  },
+  "index schedule_freeze_items_freeze_id_schedule_item_id_key": {
+    "definition": "CREATE UNIQUE INDEX schedule_freeze_items_freeze_id_schedule_item_id_key ON schedule_freeze_items USING btree (freeze_id, schedule_item_id)",
+    "valid": true
+  },
+  "index schedule_freeze_items_order": {
+    "definition": "CREATE INDEX schedule_freeze_items_order ON schedule_freeze_items USING btree (freeze_id, level, sort_order, wbs_code, schedule_item_id)",
+    "valid": true
+  },
+  "index schedule_freeze_items_pkey": {
+    "definition": "CREATE UNIQUE INDEX schedule_freeze_items_pkey ON schedule_freeze_items USING btree (id)",
+    "valid": true
+  },
+  "index schedule_freezes_id_site_id_key": {
+    "definition": "CREATE UNIQUE INDEX schedule_freezes_id_site_id_key ON schedule_freezes USING btree (id, site_id)",
+    "valid": true
+  },
+  "index schedule_freezes_pkey": {
+    "definition": "CREATE UNIQUE INDEX schedule_freezes_pkey ON schedule_freezes USING btree (id)",
+    "valid": true
+  },
+  "index schedule_freezes_site_history": {
+    "definition": "CREATE INDEX schedule_freezes_site_history ON schedule_freezes USING btree (site_id, freeze_no)",
+    "valid": true
+  },
+  "index schedule_freezes_site_id_freeze_no_key": {
+    "definition": "CREATE UNIQUE INDEX schedule_freezes_site_id_freeze_no_key ON schedule_freezes USING btree (site_id, freeze_no)",
     "valid": true
   },
   "index schema_migrations_pkey": {
@@ -10209,6 +10392,546 @@
       }
     ]
   },
+  "table schedule_baseline_items": {
+    "definition": null,
+    "columns": [
+      {
+        "name": "id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "baseline_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "site_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "schedule_item_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "wbs_code",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "description",
+        "type": "text",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "parent_item_id",
+        "type": "uuid",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "level",
+        "type": "integer",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "sort_order",
+        "type": "integer",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "summary_task",
+        "type": "boolean",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "planned_start",
+        "type": "text",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "planned_finish",
+        "type": "text",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "actual_start",
+        "type": "text",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "actual_finish",
+        "type": "text",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "planned_hours",
+        "type": "numeric",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "progress_pct",
+        "type": "numeric",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "section",
+        "type": "text",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "plc_area",
+        "type": "text",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "assigned_to",
+        "type": "text",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "archived",
+        "type": "boolean",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      }
+    ]
+  },
+  "table schedule_baselines": {
+    "definition": null,
+    "columns": [
+      {
+        "name": "id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "site_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "revision_no",
+        "type": "integer",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "kind",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "supersedes_id",
+        "type": "uuid",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "label",
+        "type": "text",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "motivation",
+        "type": "text",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "schedule_digest",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "item_count",
+        "type": "integer",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "created_by",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "created_at",
+        "type": "timestamp with time zone",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      }
+    ]
+  },
+  "table schedule_freeze_items": {
+    "definition": null,
+    "columns": [
+      {
+        "name": "id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "freeze_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "site_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "schedule_item_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "wbs_code",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "description",
+        "type": "text",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "parent_item_id",
+        "type": "uuid",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "level",
+        "type": "integer",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "sort_order",
+        "type": "integer",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "summary_task",
+        "type": "boolean",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "planned_start",
+        "type": "text",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "planned_finish",
+        "type": "text",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "actual_start",
+        "type": "text",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "actual_finish",
+        "type": "text",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "planned_hours",
+        "type": "numeric",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "progress_pct",
+        "type": "numeric",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "section",
+        "type": "text",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "plc_area",
+        "type": "text",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "assigned_to",
+        "type": "text",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "archived",
+        "type": "boolean",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      }
+    ]
+  },
+  "table schedule_freezes": {
+    "definition": null,
+    "columns": [
+      {
+        "name": "id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "site_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "freeze_no",
+        "type": "integer",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "supersedes_id",
+        "type": "uuid",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "baseline_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "baseline_revision_no",
+        "type": "integer",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "cutoff_at",
+        "type": "timestamp with time zone",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "time_zone",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "schedule_digest",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "schedule_item_count",
+        "type": "integer",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "kpi_rules_json",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "motivation",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "created_by",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "created_at",
+        "type": "timestamp with time zone",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      }
+    ]
+  },
   "table schema_migrations": {
     "definition": null,
     "columns": [
@@ -13273,6 +13996,38 @@
   },
   "trigger release_state_events.release_state_events_no_truncate": {
     "definition": "CREATE TRIGGER release_state_events_no_truncate BEFORE TRUNCATE ON release_state_events FOR EACH STATEMENT EXECUTE FUNCTION release_state_events_append_only()",
+    "enabled": "O"
+  },
+  "trigger schedule_baseline_items.schedule_baseline_items_no_mutation": {
+    "definition": "CREATE TRIGGER schedule_baseline_items_no_mutation BEFORE DELETE OR UPDATE ON schedule_baseline_items FOR EACH ROW EXECUTE FUNCTION schedule_provenance_append_only()",
+    "enabled": "O"
+  },
+  "trigger schedule_baseline_items.schedule_baseline_items_no_truncate": {
+    "definition": "CREATE TRIGGER schedule_baseline_items_no_truncate BEFORE TRUNCATE ON schedule_baseline_items FOR EACH STATEMENT EXECUTE FUNCTION schedule_provenance_append_only()",
+    "enabled": "O"
+  },
+  "trigger schedule_baselines.schedule_baselines_no_mutation": {
+    "definition": "CREATE TRIGGER schedule_baselines_no_mutation BEFORE DELETE OR UPDATE ON schedule_baselines FOR EACH ROW EXECUTE FUNCTION schedule_provenance_append_only()",
+    "enabled": "O"
+  },
+  "trigger schedule_baselines.schedule_baselines_no_truncate": {
+    "definition": "CREATE TRIGGER schedule_baselines_no_truncate BEFORE TRUNCATE ON schedule_baselines FOR EACH STATEMENT EXECUTE FUNCTION schedule_provenance_append_only()",
+    "enabled": "O"
+  },
+  "trigger schedule_freeze_items.schedule_freeze_items_no_mutation": {
+    "definition": "CREATE TRIGGER schedule_freeze_items_no_mutation BEFORE DELETE OR UPDATE ON schedule_freeze_items FOR EACH ROW EXECUTE FUNCTION schedule_provenance_append_only()",
+    "enabled": "O"
+  },
+  "trigger schedule_freeze_items.schedule_freeze_items_no_truncate": {
+    "definition": "CREATE TRIGGER schedule_freeze_items_no_truncate BEFORE TRUNCATE ON schedule_freeze_items FOR EACH STATEMENT EXECUTE FUNCTION schedule_provenance_append_only()",
+    "enabled": "O"
+  },
+  "trigger schedule_freezes.schedule_freezes_no_mutation": {
+    "definition": "CREATE TRIGGER schedule_freezes_no_mutation BEFORE DELETE OR UPDATE ON schedule_freezes FOR EACH ROW EXECUTE FUNCTION schedule_provenance_append_only()",
+    "enabled": "O"
+  },
+  "trigger schedule_freezes.schedule_freezes_no_truncate": {
+    "definition": "CREATE TRIGGER schedule_freezes_no_truncate BEFORE TRUNCATE ON schedule_freezes FOR EACH STATEMENT EXECUTE FUNCTION schedule_provenance_append_only()",
     "enabled": "O"
   },
   "view accessible_site_members": {
