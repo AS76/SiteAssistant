@@ -65,7 +65,7 @@ const absenceProjection = `WITH ranked_exports AS (
     CASE WHEN latest.complete = TRUE THEN latest.export_date END AS absence_export_date,
     CASE WHEN latest.complete = TRUE THEN latest.scope END AS absence_scope,
     (SELECT COUNT(*) FROM deviation_events h WHERE h.deviation_id = d.id
-      AND h.from_status IN ('closed', 'rejected') AND h.to_status <> h.from_status) AS reopen_count
+      AND h.action = 'reopen' AND h.from_status IN ('closed', 'rejected') AND h.to_status = 'in_progress') AS reopen_count
   FROM deviations d LEFT JOIN users u ON u.id = d.internal_owner_id
   LEFT JOIN baseline latest ON latest.source_system = d.source_system
   LEFT JOIN ranked_exports previous ON previous.id = latest.previous_id
