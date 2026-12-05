@@ -90,11 +90,33 @@ import {
   transitionTask, acceptTask, listDiary, countDiary, createDiary, updateDiary, listDiaryVersions, requireRole, EDIT_ROLES, WRITE_ROLES, listMembers, setMember, listAssignable,
   assignRole, revokeRole, correctAssignment, setOverride, SITE_ROLE_KEYS,
   createAttachment, listAttachments, getAttachment, deleteAttachment, MAX_ATTACHMENT_BYTES,
+  MAX_CLIENT_MESSAGE_ATTACHMENT_BYTES, createClientMessageAttachment, getClientMessageAttachment,
+  deleteClientMessageAttachment,
 } from './repository.mjs';
 
 function json(response, status, data) {
   response.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
   response.end(JSON.stringify(data));
+}
+
+// The bytes of an attachment are streamed with the same headers on every route.
+// A read of an HSE or client-message document is also an audit event: those
+// files are evidence of a record someone will be asked about later.
+async function sendAttachmentFile(db, response, file, user) {
+  if (response.destroyed) { file.stream.destroy(); return; }
+  if (['hse_event', 'hse_inspection', 'client_message'].includes(file.entity_type)) {
+    try { await appendAttachmentRead(db, file, user); }
+    catch {
+      console.error(file.entity_type === 'client_message'
+        ? 'Client message attachment read audit failed.' : 'HSE attachment read audit failed.');
+    }
+  }
+  response.writeHead(200, {
+    'Content-Type': file.mime, 'Content-Length': String(file.size),
+    'Content-Disposition': `attachment; filename="download"; filename*=UTF-8''${encodeS3Component(file.filename)}`,
+    'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "sandbox; default-src 'none'",
+  });
+  await pipeline(file.stream, response);
 }
 
 function linkHistoryOptions(url) {
@@ -1110,6 +1132,27 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
         assertBodySite(input, clientMessages[1]);
         return json(response, 201, await createClientMessage(db, { ...input, site_id: clientMessages[1] }, user));
       }
+      const clientMessageAttachment = /^\/api\/sites\/([^/]+)\/client-messages\/([^/]+)\/attachment$/.exec(path);
+      if (clientMessageAttachment) {
+        const [, siteId, messageId] = clientMessageAttachment;
+        if (method === 'POST') {
+          const input = await readJson(request, { maxBytes: 4 * Math.ceil(MAX_CLIENT_MESSAGE_ATTACHMENT_BYTES / 3) + 65536 });
+          assertBodySite(input, siteId);
+          return json(response, 201, await createClientMessageAttachment(db,
+            { ...input, site_id: siteId, message_id: messageId }, user, storage, request.headers['idempotency-key']));
+        }
+        if (method === 'GET') {
+          const file = await getClientMessageAttachment(db, siteId, messageId, user, storage);
+          await sendAttachmentFile(db, response, file, user);
+          return;
+        }
+        if (method === 'DELETE') {
+          await deleteClientMessageAttachment(db, siteId, messageId, user, storage);
+          response.writeHead(204);
+          response.end();
+          return;
+        }
+      }
       const clientMessage = /^\/api\/sites\/([^/]+)\/client-messages\/([^/]+)(?:\/(transition|send|events|deliveries))?$/.exec(path);
       if (clientMessage) {
         const [, siteId, id, action] = clientMessage;
@@ -1122,7 +1165,7 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
           return json(response, 200, await updateClientMessage(db, id, input, user));
         }
         if (!action && method === 'DELETE') {
-          return json(response, 200, await deleteClientMessage(db, id, user));
+          return json(response, 200, await deleteClientMessage(db, id, user, storage));
         }
         if (action === 'transition' && method === 'POST') {
           return json(response, 200, await transitionClientMessage(db, id, await readJson(request), user));
@@ -1464,17 +1507,7 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
       const attachment = /^\/api\/attachments\/([^/]+)$/.exec(path);
       if (attachment && method === 'GET') {
         const file = await getAttachment(db, attachment[1], user, storage);
-        if (response.destroyed) { file.stream.destroy(); return; }
-        if (['hse_event', 'hse_inspection'].includes(file.entity_type)) {
-          try { await appendAttachmentRead(db, file, user); }
-          catch { console.error('HSE attachment read audit failed.'); }
-        }
-        response.writeHead(200, {
-          'Content-Type': file.mime, 'Content-Length': String(file.size),
-          'Content-Disposition': `attachment; filename="download"; filename*=UTF-8''${encodeS3Component(file.filename)}`,
-          'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "sandbox; default-src 'none'",
-        });
-        await pipeline(file.stream, response);
+        await sendAttachmentFile(db, response, file, user);
         return;
       }
       if (attachment && method === 'DELETE') {

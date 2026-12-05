@@ -150,7 +150,7 @@ test('PostgreSQL migrations initialize an empty PGlite schema and repeat without
 });
 
 for (const [driver, open] of [['sqlite', temporarySqlite], ['pg', temporaryPGlite]]) {
-  test(`${driver} 060 through 101 append one migration each and preserve existing records`, async t => {
+  test(`${driver} 060 through 102 append one migration each and preserve existing records`, async t => {
     const { db } = await open(t);
     const site = randomUUID(), tool = randomUUID(), task = randomUUID(), deviation = randomUUID(), asset = randomUUID(), attachment = randomUUID();
     const author = randomUUID(), message = randomUUID();
@@ -206,7 +206,7 @@ for (const [driver, open] of [['sqlite', temporarySqlite], ['pg', temporaryPGlit
     const index = committed.indexOf('059');
     t.assert.ok(index >= 0);
     t.assert.deepStrictEqual(committed.slice(index + 1),
-      ['060', '061', '062', '063', '064', '065', '066', '067', '068', '069', '070', '071', '072', '073', '074', '075', '076', '077', '078', '079', '080', '081', '082', '083', '084', '085', '086', '087', '088', '089', '090', '091', '093', '094', '095', '096', '097', '098', '099', '100', '101']);
+      ['060', '061', '062', '063', '064', '065', '066', '067', '068', '069', '070', '071', '072', '073', '074', '075', '076', '077', '078', '079', '080', '081', '082', '083', '084', '085', '086', '087', '088', '089', '090', '091', '093', '094', '095', '096', '097', '098', '099', '100', '101', '102']);
     t.assert.deepStrictEqual({ ...await db.get('SELECT * FROM tools WHERE id = ?', tool) }, { ...toolBefore });
     t.assert.deepStrictEqual({ ...await db.get('SELECT * FROM tasks WHERE id = ?', task) }, { ...taskBefore });
     t.assert.strictEqual(taskBefore.company, null);
@@ -232,6 +232,72 @@ for (const [driver, open] of [['sqlite', temporarySqlite], ['pg', temporaryPGlit
         sent_at: null, sent_by: null, delivery_state: 'unsent',
       });
     t.assert.strictEqual(await migrate(db, { driver, demoSandbox: false }), 0);
+  });
+
+  test(`${driver} 102 rebuilds attachments with inbound references intact and admits client messages`, async t => {
+    const { db } = await open(t);
+    const site = randomUUID(), user = randomUUID(), task = randomUUID(), asset = randomUUID();
+    const attachment = randomUUID(), location = randomUUID(), message = randomUUID(), messageAttachment = randomUUID();
+    const at = '2026-01-01T00:00:00.000Z';
+    let before;
+    const committed = [];
+    await migrate(observeMigrations(db, committed, async version => {
+      if (version !== '101') return;
+      await db.run('INSERT INTO sites (id, code, name, created_at) VALUES (?, ?, ?, ?)',
+        site, 'MESSAGEATT', 'Message attachments', at);
+      await db.run(`INSERT INTO users (id, email, name, password_hash, password_algo, created_at)
+        VALUES (?, ?, 'Synthetic user', 'synthetic', 'scrypt', ?)`,
+      user, 'message-attachments@example.invalid', at);
+      await db.run(`INSERT INTO assets (id, site_id, tag, name, category, status, serial_number, created_at, updated_at)
+        VALUES (?, ?, 'SYN-ATT', 'Synthetic asset', 'pump', 'planned', 'SERIAL-ATT', ?, ?)`, asset, site, at, at);
+      await db.run(`INSERT INTO tasks (id, site_id, title, executor, verifier, area, status, created_at)
+        VALUES (?, ?, 'Synthetic task', 'Example crew', 'Example reviewer', 'Example area', 'todo', ?)`,
+      task, site, at);
+      await db.run(`INSERT INTO attachments (id, site_id, entity_type, entity_id, filename, mime, size,
+        content_sha256, storage_locator, created_at)
+        VALUES (?, ?, 'task', ?, 'synthetic.pdf', 'application/pdf', 8, ?, 'synthetic/object/v1', ?)`,
+      attachment, site, task, '0'.repeat(64), at);
+      await db.run('UPDATE tasks SET acceptance_document_id = ? WHERE id = ?', attachment, task);
+      await db.run(`INSERT INTO attachment_locations (id, site_id, attachment_id, version, source, asset_id,
+        recorded_path, linked_at, linked_by) VALUES (?, ?, ?, 1, 'attachment', ?, 'Example / asset', ?, ?)`,
+      location, site, attachment, asset, at, user);
+      before = {
+        attachment: await db.get('SELECT * FROM attachments WHERE id = ?', attachment),
+        accepted: await db.get('SELECT acceptance_document_id FROM tasks WHERE id = ?', task),
+        location: await db.get('SELECT * FROM attachment_locations WHERE id = ?', location),
+      };
+    }), { driver, demoSandbox: false });
+    t.assert.ok(committed.includes('102'));
+    // The rebuild kept the referencing rows and their targets.
+    t.assert.deepStrictEqual({ ...await db.get('SELECT * FROM attachments WHERE id = ?', attachment) },
+      { ...before.attachment });
+    t.assert.deepStrictEqual({ ...await db.get('SELECT acceptance_document_id FROM tasks WHERE id = ?', task) },
+      { ...before.accepted });
+    t.assert.deepStrictEqual({ ...await db.get('SELECT * FROM attachment_locations WHERE id = ?', location) },
+      { ...before.location });
+    if (driver === 'sqlite') {
+      t.assert.deepStrictEqual(await db.all('PRAGMA foreign_key_check'), []);
+    }
+    // The new entity type is admitted, the old ones still are, and the database
+    // still refuses an unknown type.
+    await db.run(`INSERT INTO attachments (id, site_id, entity_type, entity_id, filename, mime, size,
+      content_sha256, storage_locator, created_at)
+      VALUES (?, ?, 'client_message', ?, 'message.pdf', 'application/pdf', 1, ?, 'synthetic/message/v1', ?)`,
+    messageAttachment, site, message, '1'.repeat(64), at);
+    await t.assert.rejects(() => db.run(`INSERT INTO attachments (id, site_id, entity_type, entity_id, filename, mime, size,
+      content_sha256, storage_locator, created_at)
+      VALUES (?, ?, 'unknown_entity', ?, 'bad.pdf', 'application/pdf', 1, ?, 'synthetic/bad/v1', ?)`,
+    randomUUID(), site, randomUUID(), '2'.repeat(64), at), /check/i);
+    // One document per message is a database rule as well as a module rule.
+    await t.assert.rejects(() => db.run(`INSERT INTO attachments (id, site_id, entity_type, entity_id, filename, mime, size,
+      content_sha256, storage_locator, created_at)
+      VALUES (?, ?, 'client_message', ?, 'second.pdf', 'application/pdf', 1, ?, 'synthetic/second/v1', ?)`,
+    randomUUID(), site, message, '3'.repeat(64), at), /unique|duplicate/i);
+    // Inbound references are still enforced after the rebuild.
+    await t.assert.rejects(() => db.run(`INSERT INTO attachment_locations (id, site_id, attachment_id, version,
+      source, asset_id, recorded_path, linked_at, linked_by)
+      VALUES (?, ?, ?, 1, 'attachment', ?, 'Example / asset', ?, ?)`,
+    randomUUID(), site, randomUUID(), asset, at, user), /foreign key/i);
   });
 
   test(`${driver} 088 backfills memberships and exposes only effective assignments through the compatibility view`, async t => {
