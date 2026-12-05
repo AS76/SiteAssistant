@@ -40,6 +40,10 @@ I permessi di cantiere dipendono dall'appartenenza. La stessa persona può esser
 
 Le operazioni sul diario richiedono l'accesso al modulo **Diario**. Un autore mantiene il diritto di correggere una propria voce nella finestra di sette giorni anche se il suo ruolo diventa `viewer`. La motivazione dell'owner è obbligatoria per correggere voci altrui, senza autore associato o più vecchie di sette giorni. Vedi [Diario di cantiere](../../moduli/diario/#correggere-una-voce-e-consultarne-lo-storico).
 
+### Assegnazioni ruoli in modalità shadow
+
+Il pannello dei ruoli può mostrare assegnazioni registrate in **modalità shadow** (etichettate «Registrata (shadow)»): sono di sola lettura e **non modificano l'accesso operativo**, che resta governato dai membri del cantiere, finché il motore di autorizzazione non è attivo.
+
 ## Come nasce un account
 
 Un account può nascere in tre modi:
