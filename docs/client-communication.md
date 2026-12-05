@@ -2,16 +2,17 @@
 
 A client message is a **first-class record scoped to one site**. It carries its
 own recipients and a free reference to the site activity it talks about. This
-slice defines the model, the validation, the site isolation and the review
-lifecycle; it does not send anything. Delivery belongs to the next card and will
-read this state to refuse a message that never reached approval.
+slice defines the model, the validation, the site isolation, the review
+lifecycle and the delivery of an approved message. Delivery exists as module
+functions only: there is no HTTP route and no interface, so nothing in the
+application can trigger a send yet.
 
 ## The model
 
 | Table | What it holds |
 |---|---|
-| `client_messages` | Subject, body, locale, the optional activity reference, state, approval, author and timestamps |
-| `client_message_recipients` | The addresses of one message, each with a bucket and a display order |
+| `client_messages` | Subject, body, locale, the optional activity reference, state, approval, the delivery summary, sender and timestamps |
+| `client_message_recipients` | The addresses of one message, each with a bucket, a display order and its own delivery outcome |
 | `client_message_templates` | Per-site, per-locale subject and body overrides |
 | `client_message_state_events` | The append-only history of the message's state transitions |
 
@@ -28,7 +29,7 @@ module.
 The sending slice needs a delivery outcome per recipient. Storing the recipients
 in a JSON column would work until then, but adding per-recipient state later
 would be a migration on a blob, with no constraint to keep the bucket and the
-order meaningful. A row per recipient means the outcome column, the bucket
+order meaningful. A row per recipient means the outcome columns, the bucket
 constraint and the stable order already exist.
 
 `kind` is `to`, `cc` or `bcc`; `ordinal` is the position in which the composer
@@ -125,6 +126,72 @@ The recipient set follows the message body: an edit in `in_review` is refused
 whether it changes the subject, the body or the addressees, because the reviewer
 must see exactly what was sent for review.
 
+## Delivery
+
+`sendClientMessage(db, messageId, { mailer }, user)` hands an approved message
+to the mail transport exactly once. It reads the message through the same site
+gate as every other function: a message of another site is `404`, and the caller
+must be `owner` or `editor`. It then applies three gates before anything leaves
+the process.
+
+| Situation | Result |
+|---|---|
+| The message is not `approved` (draft, in review, rejected, cancelled) | `409 CLIENT_MESSAGE_NOT_APPROVED` |
+| The message was already accepted by the transport | `409 CLIENT_MESSAGE_ALREADY_SENT` |
+| Another sender holds the claim, or a previous attempt left the message rejected or unknown | `409 CLIENT_MESSAGE_DELIVERY_CONFLICT` |
+
+The claim is **one conditional update** that moves the message from `unsent` to
+`sending` and stamps `sent_at` and `sent_by`. Its `WHERE` clause names the state
+and the delivery state it read, so of two senders exactly one wins; the loser
+gets the conflict above. The claim is committed before the network call starts:
+a database transaction never waits on SMTP or on the relay.
+
+Delivery is then **one message per recipient**. The transport signatures accept
+a single mailbox in `to`, not a header list, so a comma-joined recipient list is
+not an option here; the `to`, `cc` and `bcc` distinction stays in the recipient
+rows. This also guarantees that a `bcc` address never appears in a visible
+`To` or `Cc` header: it is only ever the envelope of its own delivery.
+
+The body is plain text. The transport requires an HTML alternative, so the
+module sends the text as `text` and an HTML `<p>` wrapper with the same escaping
+rule used by the authentication templates; the body is never interpreted as
+markup. Nothing here invents a template: rendering happens before the message is
+created.
+
+The outcome is recorded per recipient, mirroring the invitation flow:
+
+- no throw means **accepted**, and the transport receipt's message id is kept;
+- `MailOutcomeUnknownError` means **unknown**: acceptance could not be proven;
+- any other throw means **rejected**, with a stable error code and no transport
+  text;
+- `delivered_at` is set only for an accepted recipient. An unknown outcome never
+  claims one.
+
+The message summary follows from the recipients: `accepted` only if every
+recipient was accepted, `unknown` if any recipient is unknown, and `rejected`
+otherwise. A mixed result therefore stays `rejected` at message level while the
+recipient rows keep which addresses were accepted; the summary never claims that
+the whole audience received the message.
+
+The network call and the outcome writes are **separate transactions** on
+purpose. The claim is what prevents a second send; the outcome write names each
+recipient id, so repeating it lands on the same rows instead of creating new
+ones. If the process dies between the claim and the outcome, the message stays
+`sending` and is not sendable again: it is neither reported as sent nor silently
+retried. This slice has no recovery or retry path for that state, and no retry
+for `rejected` or `unknown` either.
+
+Every claimed send writes one advisory audit event, entity type
+`client_message`, action `update`, with the summary state and the recipient
+count in the note. Per-recipient audit rows are not written: the recipient table
+is the detailed record. A send that never claimed the message writes no audit
+event.
+
+`listClientMessageDeliveries(db, messageId, user)` returns the message with its
+delivery summary and one entry per recipient carrying `delivery_state`,
+`delivery_attempts`, `last_delivery_error`, `acceptance_message_id` and
+`delivered_at`. It uses the same site gate, so another site's message is a `404`.
+
 ## Templates
 
 Built-in defaults for `progress_update` and `deviation_notice` live in code, in
@@ -140,21 +207,25 @@ built-in default.
 
 ## Declared gaps
 
-- **Nothing is sent.** There is no SMTP, relay or HTTP surface in this slice; the
-  composer owns the routes. Delivery is the next card and must refuse a message
-  that is not `approved`.
-- **No HTTP route and no UI.** The transitions, the history and the audit event
-  exist as module functions only; the interface and its IT/EN copy are not part
-  of this slice.
+- **No HTTP route and no UI.** Delivery exists as a module function only. The
+  interface and its IT/EN copy are not part of this slice, and there is no route
+  that could send a message from the application.
+- **No retry.** A `rejected` or `unknown` delivery closes the message: this
+  slice does not retry it, and a message left in `sending` by an interrupted
+  process has no recovery path yet. Both are separate decisions.
+- **No Cc header.** The transport accepts one mailbox per message, so a copy is
+  delivered as its own message rather than as a header on the direct one. A
+  transport that accepts a header list would be a separate change.
+- **No bounce handling.** The outcome records what the transport accepted, not
+  what a mailbox server did later. A bounce is a separate flow.
 - **No module key.** Client communication has no entry in the permission matrix
   yet, and this slice does not invent one because that changes the matrix.
   Authorization is the site role gate: every site role reads, owner and editor
-  write, and the transitions use the owner/editor split above. A dedicated
-  module key is a separate decision.
+  write and send, and the transitions use the owner/editor split above. A
+  dedicated module key is a separate decision.
 - **Approval is a role, not a declaration.** The owner approves; there is no
-  separate signature, timestamp authority or delivery receipt, and no
-  distinction between "approved internally" and "approved for this recipient
-  set". Those belong to delivery.
+  separate signature, timestamp authority or per-recipient approval. Delivery
+  records the transport's acceptance, not a person's confirmation.
 
 ## Module API
 
@@ -175,6 +246,14 @@ would only duplicate the lookup, the validation and the site gate.
 | `listClientMessageTemplates(db, { siteId }, user)` | Defaults merged under site overrides |
 | `upsertClientMessageTemplate(db, input, user)` | Create or replace one site override |
 | `renderClientMessageTemplate(code, locale, values)` | Pure placeholder rendering |
+
+Delivery lives in `server/client-message-delivery.mjs`, next to the transport
+vocabulary it classifies and apart from the lifecycle it reads.
+
+| Function | Purpose |
+|---|---|
+| `sendClientMessage(db, messageId, { mailer }, user)` | Refuse anything not approved, claim once, deliver per recipient, record the outcome |
+| `listClientMessageDeliveries(db, messageId, user)` | The message summary and one delivery record per recipient |
 
 ## Concurrent edits
 

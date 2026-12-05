@@ -550,5 +550,11 @@
     "file": "099_client_message_review.sql",
     "sqlite": "29c2f2fc73a9f1129f8af42b665d36c2ae47cbb2b36b8076893ed3cb1b96dba2",
     "pg": "af525c534acd899eb9f733751cd0e03461f8988453e76c1e4515b47d6b81cee0"
+  },
+  {
+    "version": "100",
+    "file": "100_client_message_delivery.sql",
+    "sqlite": "8a72a0aaf35f0a426c601268f407290f08273a494b37d2120cde3012e749b377",
+    "pg": "ed59837e136b4d368ffed47348ca33907c0149d9c7f39b3552230f1f5fdab52d"
   }
 ]
