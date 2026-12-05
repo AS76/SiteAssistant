@@ -1,6 +1,7 @@
 import { requireModule } from './module-access.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 import { EDIT_ROLES, RepositoryError, getSite, requireRole } from './repository.mjs';
+import { appendAuditEvent } from './audit.mjs';
 
 const fail = (status, message, code = 'WBS_RECONCILIATION_REQUIRED') => { throw new RepositoryError(status, message, code); };
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -10,6 +11,21 @@ const dateFields = fields.filter(field => field.endsWith('_start') || field.ends
 const order = 'ORDER BY level, CASE WHEN sort_order IS NULL THEN 1 ELSE 0 END, sort_order, wbs_code, id';
 const editFields = ['description', 'parent_id', 'sort_order'];
 const parse = value => JSON.parse(value || '{}');
+
+// Audit snapshots hold the persisted fields that describe a node. Children are
+// omitted: they belong to the graph, not to the node's own change.
+const auditSnapshot = node => Object.fromEntries(['id', 'site_id', 'wbs_code', 'description', 'parent_id',
+  'sort_order', 'level', 'summary_task', 'progress_pct', 'planned_start', 'planned_finish', 'actual_start',
+  'actual_finish', 'planned_hours', 'section', 'plc_area', 'assigned_to', 'archived_at', 'missing_from_source']
+  .filter(field => node[field] !== undefined).map(field => [field, node[field]]));
+const sameSnapshot = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+// Every event declares which layer it describes: a manual edit is compared on
+// the effective node (source merged with local overrides), an import on the raw
+// source row. Mixing the two in one timeline without saying so makes the same
+// field look like it changed twice.
+async function auditWbs(tx, { action, before, after, actor, at, origin }) {
+  await appendAuditEvent(tx, { entityType: 'wbs', action, before, after, actor, at, note: origin });
+}
 function publicNode(row, override) {
   const source = { ...row };
   const local = {}, conflicts = override ? parse(override.conflicts_json) : {};
@@ -102,13 +118,16 @@ export async function createWbs(db, input, user) {
     await tx.run(`INSERT INTO project_structure (id, site_id, wbs_code, description, parent_id, sort_order, level, created_at, updated_at, updated_by)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, id, site, input.wbs_code.trim(), input.description ?? null,
     input.parent_id ?? null, input.sort_order ?? null, parent ? parent.level + 1 : 0, at, at, user.id);
-    return getWbs(tx, id);
+    const created = await getWbs(tx, id);
+    await auditWbs(tx, { action: 'create', after: auditSnapshot(created), actor: user.id, at, origin: 'manual' });
+    return created;
   });
 }
 export async function updateWbs(db, id, input, user) {
   input = editInput(input);
   return db.transaction(async tx => {
     const node = await getWbs(tx, id);
+    const before = auditSnapshot(node);
     await writer(tx, node.site_id, user);
     await parentInSite(tx, node.site_id, input.parent_id);
     if (input.parent_id === node.id) fail(400, 'A node cannot be its own parent.', 'WBS_CYCLE');
@@ -135,7 +154,13 @@ export async function updateWbs(db, id, input, user) {
     await tx.run('UPDATE project_structure SET updated_at = ?, updated_by = ?, archived_at = ? WHERE id = ?', at, user.id,
       input.archived === undefined ? node.archived_at : input.archived ? at : null, node.id);
     // Reading the effective graph validates self-parent and cycles before committing.
-    return getWbs(tx, node.id);
+    const updated = await getWbs(tx, node.id);
+    const after = auditSnapshot(updated);
+    const becameArchived = !before.archived_at && Boolean(after.archived_at);
+    if (!sameSnapshot(before, after)) {
+      await auditWbs(tx, { action: becameArchived ? 'archive' : 'update', before, after, actor: user.id, at, origin: 'manual' });
+    }
+    return updated;
   });
 }
 
@@ -169,10 +194,17 @@ export async function reconcileWbsSource(tx, { site, id, values, scope, run, use
   }
   const columns = Object.keys(values), args = columns.map(key => typeof values[key] === 'boolean' ? String(values[key]) : values[key]);
   const placeholders = columns.map(key => typeof values[key] === 'boolean' ? "CASE ? WHEN 'true' THEN TRUE ELSE FALSE END" : '?');
+  const before = old ? auditSnapshot(old) : null;
   if (old) await tx.run(`UPDATE project_structure SET ${columns.map((key, i) => `${key} = ${placeholders[i]}`).join(', ')},
     source_scope = ?, source_run_id = ?, missing_from_source = FALSE WHERE id = ? AND site_id = ?`, ...args, scope, run, id, site);
   else await tx.run(`INSERT INTO project_structure (id, site_id, ${columns.join(', ')}, source_scope, source_run_id, created_at)
     VALUES (?, ?, ${placeholders.join(', ')}, ?, ?, ?)`, id, site, ...args, scope, run, at);
+  const after = auditSnapshot(await tx.get('SELECT * FROM project_structure WHERE id = ? AND site_id = ?', id, site));
+  // An import that re-reads identical values is not a change: no event, no noise.
+  // The raw source row is the layer an import changes; when a local override
+// exists the displayed node may not move at all, and the note says so.
+  const origin = override ? 'import:source-masked' : 'import:source';
+  if (!sameSnapshot(before, after)) await auditWbs(tx, { action: before ? 'update' : 'create', before, after, actor: user.id, at, origin });
 }
 export async function reconcileWbsMissing(tx, site, scope, run, complete, seenIds) {
   // Absence is evidence only in a verified complete snapshot of this source scope.

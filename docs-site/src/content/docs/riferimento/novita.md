@@ -7,6 +7,8 @@ Questa pagina raccoglie le modifiche visibili a chi usa l'applicazione. Non è u
 
 ## 5 dicembre 2026
 
+- **Time Schedule: modifiche tracciabili.** Creazione, modifica e archivio dei nodi WBS registrano ora un evento con autore, istante e valori prima/dopo; lo stesso vale per le modifiche portate dagli import. Un import che rilegge valori identici non produce eventi. Gli eventi sono leggibili via API di audit; il pannello dedicato sul nodo arriva dopo.
+
 - **Avanzamento: le righe duplicate non si scambiano più.** Se due righe condividono la stessa chiave, il reimport le riconosce dal contenuto: riordinare il file non sposta i valori da un'attività all'altra. Se entrambe cambiano nello stesso file, l'import le segnala come ambigue invece di indovinare. Vedi [Importare un export di pianificazione](../../amministrazione/import-pianificazione/).
 
 ## 5 dicembre 2026

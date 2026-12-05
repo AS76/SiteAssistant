@@ -1,0 +1,87 @@
+# Audit trail
+
+What is reconstructable today, what is not, and where each fact lives. This page
+does not promise retention and does not replace the domain histories that
+already exist.
+
+## The append-only event log
+
+`audit_events` holds one row per change:
+
+| Column | Meaning |
+| --- | --- |
+| `id` | Event identity. |
+| `site_id` | Site the change belongs to. |
+| `entity_type`, `entity_id` | What changed. |
+| `action` | `create`, `update`, `delete`, `read`, `move`, `archive`, `revoke`. |
+| `at` | Instant the change was recorded, ISO-8601 in UTC. |
+| `actor` | The user who made the change. |
+| `changes` | Before/after per changed field, plus an optional note. |
+
+Rows are appended inside the same transaction as the domain write, so a failed
+write leaves no event and a committed write cannot be missing one. There is no
+update or delete path for events.
+
+`at` is the moment the change happened, not the moment the record was created:
+for a record created and later edited, only the events describe the timeline.
+
+### Layers, stated per event
+
+A WBS node exists on two layers: the imported source row and the effective node
+the app displays, which is the source merged with local overrides. An event
+says which layer it compares, in `changes.note`:
+
+- `manual` — a manual edit, compared on the **effective** node.
+- `import:source` — an import, compared on the **raw source row**.
+- `import:source-masked` — an import on a node that has a local override, so the
+  displayed value may not move at all.
+
+Without that label the same field looks like it changed twice, and the reader
+cannot reconstruct what was on screen. Reading the module is a separate right:
+a reader who cannot read the WBS module cannot read WBS events, in filtered and
+unfiltered listings alike.
+
+## Covered entities
+
+`hse_event`, `certification`, `tool`, `site`, `hse_asset`, `hse_inspection`,
+`hse_inspection_template`, `inspection_finding`, `purchase_order`,
+`purchase_order_item`, `package`, `package_item`, `shipment`,
+`shipment_receipt`, `deviation`, `task`, `place`, `asset`, `wbs_place_link`,
+`handover_dossier`, `handover_revision`, `handover_attestation`,
+`handover_release`, `handover_release_state`, `handover_execution_link`,
+`workforce_person_link`, `workforce_company_link`, `workforce_team_link`,
+`site_role_assignment`, `wbs`.
+
+## Deliberately not duplicated
+
+Some domains keep their own history, and the event log does not copy it:
+
+- **Progress percentages**: `progress_entries` is the append-only history the
+  curves are computed from.
+- **Diary entries**: edits are versioned in `diary_entry_versions`.
+- **Deviation lifecycle**: lifecycle transitions have their own recorded events.
+- **Workforce source revisions**: `workforce_source_versions`.
+
+A second parallel history of the same facts would be a defect, not coverage.
+
+## Declared gaps
+
+- **Documents**: there is no document register yet, so nothing to audit.
+- **WBS absence**: a node flagged `missing_from_source` by a verified complete
+  snapshot is not yet an audit event. The flag is a current-state observation,
+  not a change with an author.
+- **Timezone**: `at` is a UTC instant. Domain dates that need a site timezone
+  (for example a diary day) are not yet carried as a separate field; the value
+  is inside the event payload where the domain has it.
+- **Reasons**: manual WBS edits and imports carry no free-text reason today, so
+  `note` stays absent rather than invented.
+- **WBS panel**: WBS events are recorded and readable through the audit API, but
+  there is no dedicated panel on the node yet. The events are the foundation; the
+  surface is a separate change.
+
+## Identities
+
+Internal identifiers are generated once and never reused. Imports persist the
+source identity in `planning_import_keys` (progress families) and in
+`project_structure.source_uuid` (WBS), so a reimport updates the same row
+instead of creating a new one.

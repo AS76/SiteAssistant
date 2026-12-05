@@ -42,6 +42,7 @@ import './attachment-evidence.test.mjs';
 import './attachments-schema.test.mjs';
 import './s3.test.mjs';
 import './wbs.test.mjs';
+import './wbs-audit.test.mjs';
 import './wbs-operational.test.mjs';
 import './wbs-upgrade.test.mjs';
 import './hr.test.mjs';
