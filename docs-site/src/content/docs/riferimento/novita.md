@@ -5,6 +5,10 @@ description: Le modifiche a SiteAssistant che cambiano il prodotto o il modo di 
 
 Questa pagina raccoglie le modifiche visibili a chi usa l'applicazione. Non è un changelog tecnico: per quello vale la cronologia dei commit nel repository.
 
+## 5 dicembre 2026
+
+- **L'invito rimanda all'informativa prima di chiedere la password.** L'email di invito e la pagina di attivazione mostrano un collegamento a una pagina pubblica di informativa, così la persona sa dove vanno i dati prima di scegliere la password. Il collegamento punta alla pagina pubblica della documentazione finché l'informativa dentro l'applicazione non è pubblicabile; un'installazione con una propria informativa imposta `PRIVACY_NOTICE_URL`. Se l'indirizzo manca o non è valido il collegamento è omesso e l'email chiede di rivolgersi all'amministratore. Vedi [Privacy e responsabilità](../../amministrazione/privacy-responsabilita/).
+
 ## 4 dicembre 2026
 
 - **Richiesta di accesso sospesa senza informativa pubblicabile.** Se l'informativa privacy di questa installazione non è ancora pubblicabile, **Richiedi accesso** mostra una nota al posto del campo email e la richiesta non viene creata né inviata. Quando l'informativa diventa pubblicabile la richiesta di accesso torna disponibile da sola. Vedi [Accesso e account](../../guida/accesso/#se-non-hai-ancora-un-account).

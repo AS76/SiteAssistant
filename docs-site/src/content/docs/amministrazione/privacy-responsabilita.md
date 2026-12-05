@@ -67,6 +67,8 @@ Una configurazione che si dichiara approvata senza quei tre riferimenti viene tr
 
 Quando l'informativa non è pubblicabile, anche le richieste di accesso self-service sono sospese: l'interfaccia mostra una nota invece del modulo email e `POST /api/auth/request` risponde `503` prima di creare una richiesta o inviare email. Negli stati `pending-legal-review` e `approved` il flusso di richiesta torna a essere disponibile senza una configurazione aggiuntiva. Login, inviti, recupero password e decisioni sulle richieste già ricevute non dipendono da questo blocco.
 
+L'email di invito e la pagina di attivazione mostrano un collegamento a una pagina pubblica prima che la persona scelga la password, quindi prima del primo dato inserito. Per impostazione predefinita il collegamento punta a questa pagina della documentazione, perché l'informativa dentro l'applicazione risponde `503` finché non è pubblicabile. Un'installazione che pubblica una propria informativa imposta `PRIVACY_NOTICE_URL` sull'indirizzo pubblico: se il valore manca o non è un indirizzo `http`/`https` valido, il collegamento è omesso e l'email chiede di rivolgerti all'amministratore, invece di puntare a una pagina inutilizzabile.
+
 ## Capacità del prodotto e obblighi dell'organizzazione
 
 I ruoli per cantiere e i permessi per modulo sono strumenti utili, ma **non sostituiscono** la verifica delle autorizzazioni per finalità e categoria di dato. Il ruolo `owner` può accedere a **tutti i moduli del proprio cantiere**, indipendentemente dagli interruttori di accesso ai moduli; questi ultimi non restringono l'owner. Nella versione esaminata non esistono permessi a livello di singolo campo né un sistema completo di workflow per le richieste privacy degli interessati.

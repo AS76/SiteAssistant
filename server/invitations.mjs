@@ -2,11 +2,13 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { createSession, hashPassword, tokenHash } from './auth.mjs';
 import { recordAuthEvent } from './auth-events.mjs';
 import { deliver, invitationEmail, MailNotConfiguredError, MailOutcomeUnknownError, MailRejectedError } from './auth-mail.mjs';
+import { privacyNoticeUrl } from './privacy-notice.mjs';
 import { canManageInvitations, INVITATION_PERMISSION } from './admin.mjs';
 import { DEMO_ROLE, RepositoryError, ROLES } from './repository.mjs';
 import { normalizeEmail } from './signup.mjs';
 
 export const ACTIVATION_PATH = '/attiva';
+const escapeAttribute = value => String(value).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const invitationTtl = 72 * 60 * 60 * 1000;
 const tokenPattern = /^[A-Za-z0-9_-]{43}$/;
 const idPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
@@ -21,6 +23,7 @@ const copy = {
   en: {
     title: 'Activate account', heading: 'Choose your password', hint: 'Use 12 to 1024 characters.',
     password: 'Password', confirmation: 'Confirm password',
+    privacy: 'Privacy notice: how we handle your data',
     javascript: 'Enable JavaScript to activate your account.',
     INVITATION_UNAVAILABLE: 'Ask your administrator for a new invitation.',
     PUBLIC_URL_MISMATCH: 'This link was built on a different address than the one configured for this installation. Ask for a new invitation.',
@@ -33,6 +36,7 @@ const copy = {
   it: {
     title: 'Attiva account', heading: 'Scegli la password', hint: 'Usa da 12 a 1024 caratteri.',
     password: 'Password', confirmation: 'Conferma password',
+    privacy: 'Informativa privacy: come trattiamo i dati',
     javascript: 'Attiva JavaScript per attivare il tuo account.',
     INVITATION_UNAVAILABLE: 'Chiedi un nuovo invito all’amministratore.',
     PUBLIC_URL_MISMATCH: 'Questo link è stato creato su un indirizzo diverso da quello configurato per questa installazione. Chiedi un nuovo invito.',
@@ -108,7 +112,7 @@ async function sendInvitation(db, id, token, url, mailer, actor, { retryFrom, co
   url.searchParams.set('token', token);
   let deliveryReceipt = null, failure = null;
   try {
-    deliveryReceipt = await deliver(mailer, { to: claimed.email, ...invitationEmail({ activationUrl: url.href, locale: claimed.locale }) });
+    deliveryReceipt = await deliver(mailer, { to: claimed.email, ...invitationEmail({ activationUrl: url.href, locale: claimed.locale, privacyUrl: privacyNoticeUrl(claimed.locale) }) });
   } catch (error) {
     failure = error;
   }
@@ -317,6 +321,12 @@ export const activationScriptHash = createHash('sha256').update(activationScript
 export function activationPage({ locale = 'en', code, showForm = false } = {}) {
   locale = locale === 'it' ? 'it' : 'en';
   const strings = copy[locale];
+  const noticeUrl = privacyNoticeUrl(locale);
+  // Shown before the password form: the invitee sees where the data goes
+  // before entering any of it. Omitted when no valid public page is configured.
+  const notice = noticeUrl
+    ? `<p><a href="${escapeAttribute(noticeUrl)}" rel="noreferrer">${strings.privacy}</a></p>`
+    : '';
   const form = showForm ? `<p>${strings.hint}</p>
     <noscript><p>${strings.javascript}</p></noscript>
     <form method="post" action="/api/auth/activate" novalidate>
@@ -329,5 +339,5 @@ export function activationPage({ locale = 'en', code, showForm = false } = {}) {
     <title>SiteAssistant | ${strings.title}</title>
     <style>body{background:#d1e7c0;color:#142c30;font:1rem system-ui;padding:1rem}main{max-width:32rem;margin:auto;background:white;padding:1.25rem;border-radius:.75rem}label{display:block;margin:1rem 0}input,button{box-sizing:border-box;min-height:44px;padding:.5rem;font:inherit}input[type=password]{display:block;width:100%}button{background:#126c57;color:white;border:0;border-radius:.5rem;padding-inline:1rem}</style>
     </head><body><main><p>SiteAssistant</p><h1>${strings.heading}</h1>
-    <p role="alert" data-fallback="${strings.INTERNAL_ERROR}">${code ? invitationMessage(locale, code) : ''}</p>${form}</main></body></html>`;
+    <p role="alert" data-fallback="${strings.INTERNAL_ERROR}">${code ? invitationMessage(locale, code) : ''}</p>${notice}${form}</main></body></html>`;
 }
