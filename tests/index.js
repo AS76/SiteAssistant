@@ -110,6 +110,7 @@ import './dashboard-coverage.test.mjs';
 import './module-access.test.mjs';
 import './workforce-permissions.test.mjs';
 import './workforce-bridge.test.mjs';
+import './member-workforce-links.test.mjs';
 import './workforce-registry-ui.test.mjs';
 import './date-fields-ui.test.mjs';
 import './desktop-navigation.test.mjs';
