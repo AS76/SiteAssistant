@@ -135,6 +135,7 @@ for (const driver of ['sqlite', 'pg']) test(`Deviation due dates ${driver}: crea
     }, auth.users.editor);
     await updateSite(db, site.id, { time_zone: 'America/New_York' }, auth.users.owner);
     const history = await listDeviationDueHistory(db, created.id, auth.users.viewer);
+    t.assert.strictEqual(history.original_due_date, '2026-07-10');
     t.assert.strictEqual(history.current_due_date, '2026-07-10');
     t.assert.strictEqual(await deviationAging(db, { siteId: site.id, id: created.id,
       now: new Date('2026-07-11T12:00:00.000Z') }, auth.users.viewer), 1);
@@ -165,14 +166,14 @@ for (const driver of ['sqlite', 'pg']) test(`Deviation due dates ${driver}: crea
     }, auth.users.editor);
     await db.run(`INSERT INTO deviation_due_history
       (id, site_id, deviation_id, from_date, to_date, reason, author_id, at, authorised)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, CASE WHEN ? = 1 THEN TRUE ELSE FALSE END)`,
     randomUUID(), site.id, created.id, '2026-07-10', '2026-07-12', 'Synthetic later', auth.users.editor.id,
-    '2026-07-02T08:00:00.000Z', true);
+    '2026-07-02T08:00:00.000Z', 1);
     await db.run(`INSERT INTO deviation_due_history
       (id, site_id, deviation_id, from_date, to_date, reason, author_id, at, authorised)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, CASE WHEN ? = 1 THEN TRUE ELSE FALSE END)`,
     randomUUID(), site.id, created.id, '2026-07-12', '2026-07-14', 'Synthetic earlier', auth.users.editor.id,
-    '2026-07-01T08:00:00.000Z', true);
+    '2026-07-01T08:00:00.000Z', 1);
     const history = await listDeviationDueHistory(db, created.id, auth.users.viewer);
     t.assert.deepStrictEqual(history.history.map(row => row.reason), ['Synthetic earlier', 'Synthetic later']);
     await t.assert.rejects(() => db.run("UPDATE deviation_due_history SET reason = 'rewritten'"), /append.only/i);

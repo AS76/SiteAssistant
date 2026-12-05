@@ -160,7 +160,7 @@ export async function listDeviationDueHistory(db, id, user) {
   return {
     site_id: row.site_id,
     deviation_id: deviation,
-    original_due_date: history.length ? history[0].from_date : current,
+    original_due_date: history.length ? history[0].from_date : (storedDay(row.due_date_day) ?? current),
     current_due_date: storedDay(row.due_date_day) ?? current,
     declared_completed_date: storedDay(row.declared_completed_date),
     closed_date: storedDay(row.internal_closed_date),
