@@ -104,6 +104,27 @@ for (const driver of ['sqlite', 'pg']) test(`member–workforce links ${driver}`
     assert.equal(again.body.code, 'MEMBER_WORKFORCE_LINK_NOT_FOUND');
   });
 
+  await t.test('a disappeared employee keeps the link but loses the derived team', async () => {
+    await reset();
+    const worker = await employee();
+    await call('PUT', detail(siteA, auth.users.editor.id), { body: { employee_id: worker } });
+    await db.run(`INSERT INTO workforce_team_links
+      (site_id, employee_id, source_namespace, source_employee_no, team_label, fact_date)
+      VALUES (?, ?, 'synthetic-source', 'SYN-1', 'Synthetic crew', ?)`,
+    siteA.id, worker, at);
+    assert.equal((await call('GET', collection(siteA))).body[0].team_label, 'Synthetic crew');
+
+    // An HR promotion deletes the replaceable projection row and keeps the link
+    // tables as provenance. The mapping survives, the old crew must not.
+    await db.run('DELETE FROM employees WHERE id = ?', worker);
+    const listed = await call('GET', collection(siteA));
+    assert.equal(listed.status, 200);
+    assert.equal(listed.body.length, 1);
+    assert.equal(listed.body[0].employee_id, worker);
+    assert.equal(listed.body[0].team_id, null);
+    assert.equal(listed.body[0].team_label, null);
+  });
+
   await t.test('the site in the body cannot disagree with the path', async () => {
     await reset();
     const worker = await employee();

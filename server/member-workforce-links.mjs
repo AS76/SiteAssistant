@@ -38,13 +38,26 @@ function requireUser(user) {
 
 // The link joined with the member it names and the crew the workforce
 // projection attributes to that employee, if any. The team fields stay null
-// when the employee has no team link or the provenance has disappeared.
+// when the employee has no team link, when the employee row itself has
+// disappeared (an HR promotion deletes the projection row but deliberately
+// keeps the link tables as provenance) or when the stored attribution no longer
+// matches the employee's current identity and source revision. The historical
+// mapping is kept either way: only the derived team is withheld, exactly as
+// workforce-reconciliation.mjs declines to call a stale link current.
 const LINK_SELECT = `SELECT l.site_id, l.member_id, l.employee_id, l.created_at, l.created_by,
     u.name AS member_name, u.email AS member_email,
     t.team_id AS team_id, t.team_label AS team_label
   FROM site_member_workforce_links l
   JOIN users u ON u.id = l.member_id
-  LEFT JOIN workforce_team_links t ON t.site_id = l.site_id AND t.employee_id = l.employee_id`;
+  LEFT JOIN employees e ON e.site_id = l.site_id AND e.id = l.employee_id
+  LEFT JOIN workforce_source_versions v
+    ON v.site_id = e.site_id AND v.employee_id = e.id AND v.closed_at IS NULL
+  LEFT JOIN workforce_team_links t ON t.site_id = l.site_id AND t.employee_id = l.employee_id
+    AND e.id IS NOT NULL
+    AND (t.source_entity_key_id = e.source_entity_key_id
+      OR (t.source_entity_key_id IS NULL AND e.source_entity_key_id IS NULL))
+    AND (t.source_revision = v.source_revision
+      OR t.source_revision IS NULL OR v.source_revision IS NULL)`;
 
 async function readLink(db, site, member) {
   return await db.get(`${LINK_SELECT} WHERE l.site_id = ? AND l.member_id = ?`, site, member);
