@@ -4760,6 +4760,14 @@
         "default_value": null,
         "identity": "",
         "generated": ""
+      },
+      {
+        "name": "version",
+        "type": "integer",
+        "required": true,
+        "default_value": "0",
+        "identity": "",
+        "generated": ""
       }
     ]
   },
