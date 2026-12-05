@@ -178,6 +178,23 @@ export async function backfillInspectionTemplates(db) {
   });
 }
 
+// Startup backfill reports two different things, and they deserve different
+// levels. An inspection whose snapshot does not match a template exactly is
+// historic data: linking it would rewrite what was actually answered, so it is
+// left alone and simply counted. An item on a linked inspection with no
+// template counterpart is a real inconsistency and stays a warning.
+export function backfillSummary(backfill = {}) {
+  const unlinked = Number(backfill?.anomalies?.unlinkedInspections ?? 0);
+  const unmatched = Number(backfill?.anomalies?.unmatchedItems ?? 0);
+  if (unmatched > 0) {
+    return { level: 'warn', message: `HSE backfill: ${unmatched} items on linked inspections have no template match.` };
+  }
+  if (unlinked > 0) {
+    return { level: 'info', message: `HSE backfill: ${unlinked} inspections keep their original snapshot (no exact template match).` };
+  }
+  return null;
+}
+
 function validSiteId(value, user) {
   if (!user?.id) fail(401, 'Authentication required.', 'AUTH_REQUIRED');
   if (typeof value !== 'string' || !UUID.test(value)) invalid('siteId must be a UUID.');
