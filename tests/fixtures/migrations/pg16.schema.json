@@ -164,7 +164,7 @@
     "validated": true
   },
   "constraint audit_events.audit_events_entity_type_check": {
-    "definition": "CHECK ((entity_type = ANY (ARRAY['hse_event'::text, 'certification'::text, 'tool'::text, 'site'::text, 'hse_asset'::text, 'hse_inspection'::text, 'hse_inspection_template'::text, 'inspection_finding'::text, 'purchase_order'::text, 'purchase_order_item'::text, 'package'::text, 'package_item'::text, 'shipment'::text, 'shipment_receipt'::text, 'deviation'::text, 'task'::text, 'place'::text, 'asset'::text, 'wbs_place_link'::text, 'handover_dossier'::text, 'handover_revision'::text, 'handover_attestation'::text, 'handover_release'::text, 'handover_release_state'::text, 'handover_execution_link'::text, 'workforce_person_link'::text, 'workforce_company_link'::text, 'workforce_team_link'::text, 'site_role_assignment'::text, 'wbs'::text, 'client_message'::text])))",
+    "definition": "CHECK ((entity_type = ANY (ARRAY['hse_event'::text, 'certification'::text, 'tool'::text, 'site'::text, 'hse_asset'::text, 'hse_inspection'::text, 'hse_inspection_template'::text, 'inspection_finding'::text, 'purchase_order'::text, 'purchase_order_item'::text, 'package'::text, 'package_item'::text, 'shipment'::text, 'shipment_receipt'::text, 'deviation'::text, 'task'::text, 'place'::text, 'asset'::text, 'wbs_place_link'::text, 'handover_dossier'::text, 'handover_revision'::text, 'handover_attestation'::text, 'handover_release'::text, 'handover_release_state'::text, 'handover_execution_link'::text, 'workforce_person_link'::text, 'workforce_company_link'::text, 'workforce_team_link'::text, 'site_role_assignment'::text, 'wbs'::text, 'client_message'::text, 'member_workforce_link'::text])))",
     "validated": true
   },
   "constraint audit_events.audit_events_pkey": {
@@ -1927,6 +1927,26 @@
     "definition": "CHECK ((status = ANY (ARRAY['pending'::text, 'approved'::text, 'rejected'::text])))",
     "validated": true
   },
+  "constraint site_member_workforce_links.site_member_workforce_links_created_by_fkey": {
+    "definition": "FOREIGN KEY (created_by) REFERENCES users(id)",
+    "validated": true
+  },
+  "constraint site_member_workforce_links.site_member_workforce_links_pkey": {
+    "definition": "PRIMARY KEY (site_id, member_id)",
+    "validated": true
+  },
+  "constraint site_member_workforce_links.site_member_workforce_links_site_id_employee_id_key": {
+    "definition": "UNIQUE (site_id, employee_id)",
+    "validated": true
+  },
+  "constraint site_member_workforce_links.site_member_workforce_links_site_id_fkey": {
+    "definition": "FOREIGN KEY (site_id) REFERENCES sites(id)",
+    "validated": true
+  },
+  "constraint site_member_workforce_links.site_member_workforce_links_site_id_member_id_fkey": {
+    "definition": "FOREIGN KEY (site_id, member_id) REFERENCES site_members(site_id, user_id) ON DELETE CASCADE",
+    "validated": true
+  },
   "constraint site_members.site_members_pkey": {
     "definition": "PRIMARY KEY (site_id, user_id)",
     "validated": true
@@ -3524,6 +3544,14 @@
   },
   "index signup_requests_pkey": {
     "definition": "CREATE UNIQUE INDEX signup_requests_pkey ON signup_requests USING btree (id)",
+    "valid": true
+  },
+  "index site_member_workforce_links_pkey": {
+    "definition": "CREATE UNIQUE INDEX site_member_workforce_links_pkey ON site_member_workforce_links USING btree (site_id, member_id)",
+    "valid": true
+  },
+  "index site_member_workforce_links_site_id_employee_id_key": {
+    "definition": "CREATE UNIQUE INDEX site_member_workforce_links_site_id_employee_id_key ON site_member_workforce_links USING btree (site_id, employee_id)",
     "valid": true
   },
   "index site_members_pkey": {
@@ -12039,6 +12067,51 @@
       {
         "name": "language",
         "type": "text",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      }
+    ]
+  },
+  "table site_member_workforce_links": {
+    "definition": null,
+    "columns": [
+      {
+        "name": "site_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "member_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "employee_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "created_at",
+        "type": "timestamp with time zone",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "created_by",
+        "type": "uuid",
         "required": false,
         "default_value": null,
         "identity": "",
