@@ -5099,7 +5099,7 @@ function render() {
     const canMount = () => view === 'client_messages' && root.clientMessagesMount === mount && session?.user.id === userId;
     root.innerHTML = `<p role="status">${esc(t('loading'))}</p>`;
     import('./client-messages-view.mjs').then(({ mountClientMessages }) => {
-      if (canMount()) mountClientMessages(root, { api: freshApi, siteId, siteCode: currentSite()?.code ?? '', siteName: currentSite()?.name ?? '',
+      if (canMount()) mountClientMessages(root, { api: freshApi, siteId, userId, siteCode: currentSite()?.code ?? '', siteName: currentSite()?.name ?? '',
         role: role(), language, offline, t, errorMessage, toast, showModal, closeModal });
     }).catch(error => {
       if (canMount()) root.innerHTML = `<p role="alert">${esc(errorMessage(error))}</p>`;

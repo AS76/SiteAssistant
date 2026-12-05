@@ -53,7 +53,7 @@ function dateText(value, language) {
 }
 
 export function mountClientMessages(root, {
-  api, siteId, siteCode = '', siteName = '', role, language = 'it', offline = false,
+  api, siteId, userId = '', siteCode = '', siteName = '', role, language = 'it', offline = false,
   t, errorMessage = error => error?.message || 'error', toast = () => {},
   showModal = null, closeModal = null,
 }) {
@@ -82,7 +82,10 @@ export function mountClientMessages(root, {
   // visibility change), which would take an unsaved message with it. The draft is
   // kept per site for the life of the tab and restored on mount; it is dropped the
   // moment the message is saved or the user cancels.
-  const draftKey = `client-message-draft:${siteId}`;
+  // The draft belongs to a person, not to a tab: without the user in the key, the
+  // next account to sign in on this tab would inherit someone else's unsaved
+  // message, recipients included.
+  const draftKey = `client-message-draft:${userId || 'anonymous'}:${siteId}`;
   const canStore = (() => { try { return typeof sessionStorage !== 'undefined' && sessionStorage !== null; } catch { return false; } })();
   function readDraft() {
     if (!canStore) return null;
@@ -378,11 +381,16 @@ export function mountClientMessages(root, {
       ...(editing?.version !== undefined && { version: editing.version }),
     };
     const editingId = editing?.id;
+    // The composer that started this save. If the user cancels and opens another
+    // one while the request is in flight, completion must not clear that one or
+    // repaint over it.
+    const composer = editing;
     const submit = form.querySelector('[type=submit]');
     if (submit) submit.disabled = true;
     try {
       if (editingId) await api.updateClientMessage(siteId, editingId, input);
       else await api.createClientMessage(siteId, input);
+      if (editing !== composer) return;
       editing = null;
       writeDraft(null);
       await refresh(editingId ? 'clientMessageUpdated' : 'clientMessageCreated');
