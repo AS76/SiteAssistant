@@ -68,6 +68,7 @@ import './assistant-privacy.test.mjs';
 import './assistant-notice-ui.test.mjs';
 import './language.test.mjs';
 import './planning-import.test.mjs';
+import './csv.test.mjs';
 import './planning-import-retention.test.mjs';
 import './retention.test.mjs';
 import './import-mappings.test.mjs';

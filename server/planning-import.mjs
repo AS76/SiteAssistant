@@ -2,6 +2,7 @@ import { requireModule } from './module-access.mjs';
 import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { deviationImportMeta, recordDeviationImportEvent, registeredDeviationExport, storeDeviationExport } from './deviations.mjs';
 import { readWorkbook, XlsxLimitError } from './xlsx.mjs';
+import { CsvError, readCsv } from './csv.mjs';
 import { DEMO_ROLE, EDIT_ROLES, RepositoryError, getSite, requireRole } from './repository.mjs';
 import { sourceTimestamp, stableId, reconcileWbsSource, reconcileWbsMissing } from './wbs.mjs';
 import { recordWorkforceSourceVersions } from './workforce-source.mjs';
@@ -18,7 +19,7 @@ const number = value => {
   let result = value;
   if (typeof value !== 'number') {
     if (/^[+-]?\d{1,3}[.,]\d{3}$/.test(input)) {
-      fail('AMBIGUOUS_NUMBER', 'Ambiguous decimal or thousands separator. Use a numeric XLSX cell or write the number unambiguously.');
+      fail('AMBIGUOUS_NUMBER', 'Ambiguous decimal or thousands separator. Write the number unambiguously (for example 1234.5).');
     }
     let decimal = input;
     if (/^[+-]?\d{1,3}(?:\.\d{3})+(?:,\d+)?$/.test(input)) {
@@ -241,18 +242,44 @@ function normalizeRow(raw, mapping) {
 }
 const parentCode = code => code.includes('.') ? code.slice(0, code.lastIndexOf('.')) : null;
 
-export function parseFamily(buffer, family, { timeZone = 'Europe/Rome', mapping = resolveMapping(family), trackedDeviations = false } = {}) {
+// The import format comes from the file name when the caller has one. Without
+// it, a ZIP header is a workbook; text with a row break or a separator is CSV;
+// anything else is treated as a workbook so a corrupt XLSX is not reported as a
+// CSV problem.
+const looksLikeWorkbook = buffer => {
+  if (buffer.length > 3 && buffer[0] === 0x50 && buffer[1] === 0x4b) return true;
+  const sample = buffer.subarray(0, 4096);
+  if (sample.includes(0)) return true;
+  const text = sample.toString('utf8');
+  if (text.includes('\uFFFD')) return true;
+  return !/[\n\r,;\t]/.test(text);
+};
+
+export const importFormat = filename => {
+  const name = typeof filename === 'string' ? filename.trim().toLowerCase() : '';
+  if (name.endsWith('.csv') || name.endsWith('.txt')) return 'csv';
+  if (name.endsWith('.xlsx') || name.endsWith('.xlsm')) return 'xlsx';
+  return undefined;
+};
+
+export function parseFamily(buffer, family, { timeZone = 'Europe/Rome', mapping = resolveMapping(family), trackedDeviations = false, format } = {}) {
   familyOf(family);
-  if (!Buffer.isBuffer(buffer) || !buffer.length) fail('EMPTY_FILE', 'An XLSX file is required.');
+  if (!Buffer.isBuffer(buffer) || !buffer.length) fail('EMPTY_FILE', 'A CSV or XLSX file is required.');
   if (buffer.length > MAX_IMPORT_BYTES) fail('FILE_TOO_LARGE', 'File exceeds 20 MiB.', 413);
   let workbook;
   const numericHeaders = new Set(Object.entries(mapping.columns)
     .filter(([, column]) => [number, integer].includes(column.normalize)).map(([header]) => header));
-  try { workbook = readWorkbook(buffer, { numericHeaders }); }
+  // An XLSX file is a ZIP archive: PK\x03\x04. Otherwise the file is CSV when
+  // the name says so or when the bytes look like text with rows; a binary blob
+  // that is not a workbook keeps reporting as an unreadable workbook rather
+  // than being blamed on CSV.
+  const isWorkbook = format ? format === 'xlsx' : looksLikeWorkbook(buffer);
+  try { workbook = isWorkbook ? readWorkbook(buffer, { numericHeaders }) : readCsv(buffer); }
   catch (error) {
     if (error instanceof XlsxLimitError) {
       fail('XLSX_LIMIT_EXCEEDED', 'The workbook exceeds the supported size or complexity.', 400);
     }
+    if (error instanceof CsvError) fail('INVALID_CSV', 'Cannot read the CSV file.', 400);
     fail('INVALID_XLSX', 'Cannot read the XLSX workbook.');
   }
   const { header, rows } = workbook;
@@ -590,7 +617,7 @@ export async function importRequest(db, input, user, { apply = false } = {}) {
   const timeZone = family === 'daily_log' ? (await getSite(db, siteId)).time_zone : undefined;
   const mapping = await loadMapping(db, siteId, family), binding = { buffer, family, siteId, timeZone, mapping, completeVerified: input.complete_verified === true };
   if (apply) verifyPreviewToken(input.preview_token, binding);
-  const parsed = parseFamily(buffer, family, { timeZone, mapping });
+  const parsed = parseFamily(buffer, family, { timeZone, mapping, format: importFormat(input.filename) });
   if (apply) {
     verifyPreviewToken(input.preview_token, { ...binding, ...parsed });
     return applyFamily(db, { ...binding, ...parsed, filename: input.filename, user, preview_token: input.preview_token });
