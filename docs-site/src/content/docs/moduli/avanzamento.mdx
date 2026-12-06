@@ -40,7 +40,8 @@ Il dettaglio mostra:
 - le ore pianificate, se presenti;
 - le ore prenotate;
 - inizio e fine pianificati, inizio effettivo e ritardo previsto;
-- i contrassegni **File presenti**, **Note presenti** e **Deviazioni presenti**.
+- i contrassegni **File presenti**, **Note presenti** e **Deviazioni presenti**;
+- la **dichiarazione di avanzamento**, quando esiste, con autore, istante, stato ed esito della verifica (vedi sotto).
 
 I campi importati sono in sola lettura, tranne le **ore pianificate**, che owner ed editor possono impostare. Il completamento degli step resta l'altro dato che scrivi.
 
@@ -93,6 +94,27 @@ A cosa serve: dare a una voce le ore previste, senza le quali il pannello **Lavo
 Le ore pianificate possono arrivare anche dall'export di pianificazione (colonna `planned_hours`) oppure essere impostate qui. Non cambiano l'avanzamento importato né gli step. Owner ed editor possono modificarle; gli altri membri le leggono nel dettaglio. Il valore ammesso va da 0 a 1.000.000.
 
 Le ore pianificate alimentano il blocco **Lavoro prodotto** della Panoramica e del report: se nessuna voce del cantiere ha ore pianificate, il blocco non mostra numeri e segnala che le ore mancano.
+
+## Dichiarazione di avanzamento
+
+A cosa serve: portare nel dettaglio la voce di chi esegue il lavoro, senza toccare il valore importato.
+
+Nel dettaglio di una voce, sotto gli step, il pannello **Dichiarazione di avanzamento** mostra la dichiarazione corrente: percentuale dichiarata, autore, istante, stato (in attesa di verifica, verificato, respinto) e nota, con l'esito della verifica quando esiste. La dichiarazione non modifica l'avanzamento importato né quello calcolato dagli step.
+
+Chi dichiara trova **La mia dichiarazione**, o **Aggiorna la mia dichiarazione** quando esiste già: una percentuale tra 0 e 100 e una nota facoltativa. Una nuova dichiarazione azzera la verifica precedente, perché i nuovi numeri non sono stati verificati.
+
+Owner, editor e site manager trovano **Riconciliazione** solo su una dichiarazione scritta da un'altra persona: verificano con una **Percentuale verificata** oppure respingono con una nota di almeno tre caratteri. Chi ha scritto la dichiarazione non vede il comando di verifica, owner compreso: al suo posto un avviso gli ricorda che la verifica spetta a un'altra persona.
+
+Supervisore e verificatore dichiarano e leggono solo le voci nel perimetro delle proprie attività; una voce fuori perimetro risponde come non esistente. Il server accetta anche il ruolo site manager, che l'impostazione dei ruoli non permette ancora di assegnare.
+
+:::caution[Se non puoi dichiarare o verificare]
+- **Offline:** le dichiarazioni richiedono la connessione; offline il pannello mostra una nota e non compone moduli.
+- **Sei l'autore:** la verifica spetta a un'altra persona, owner compreso.
+- **Dichiarazione cambiata:** una versione superata risponde con un conflitto e il dettaglio si ricarica con un messaggio; controlla i valori e riprova. Nessuna scrittura sovrascrive in silenzio.
+- **Voce ritirata da un'importazione:** la dichiarazione resta leggibile, ma non si aggiorna e non si verifica più.
+:::
+
+La cronologia della dichiarazione è in sola aggiunta e si legge via API. Vedi [API REST](../../riferimento/api/).
 
 :::caution[Se il campo delle ore non c'è]
 - **Ruolo insufficiente:** solo owner ed editor vedono il modulo di modifica; per gli altri il valore è in sola lettura.
@@ -149,6 +171,8 @@ I numeri sono grezzi, senza simbolo di percentuale; una cella resta vuota quando
 | Aprire, stampare ed esportare il report | Tutti i membri del cantiere |
 | Assegnare o togliere un tipo di avanzamento | owner |
 | Registrare il completamento degli step | owner, editor |
+| Dichiarare o aggiornare la dichiarazione di avanzamento | owner, editor; verificatore nel proprio perimetro |
+| Verificare o respingere una dichiarazione | owner, editor, mai l'autore |
 | Impostare le ore pianificate di una voce | owner, editor |
 | Creare o eliminare un tipo di avanzamento | owner, solo via API |
 

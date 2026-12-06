@@ -41,7 +41,8 @@ The detail shows:
 - the planned hours, when present;
 - booked hours;
 - planned start and finish, actual start and expected delay;
-- the **Has files**, **Has notes** and **Has deviations** flags.
+- the **Has files**, **Has notes** and **Has deviations** flags;
+- the **progress declaration**, when one exists, with author, instant, state and verification outcome (see below).
 
 Imported fields are read-only, except **planned hours**, which owners and editors can set. Step completion remains the other data you write.
 
@@ -94,6 +95,27 @@ What it is for: giving an item its expected hours, without which the site **Work
 Planned hours can also come from the planning export (the `planned_hours` column) or be set here. They do not change the imported progress or the steps. Owners and editors can edit them; other members read them in the detail. The allowed value runs from 0 to 1,000,000.
 
 Planned hours feed the **Work produced** block on the Overview and in the report: if no item in the site has planned hours, the block shows no figures and says the hours are missing.
+
+## Progress declaration
+
+What it is for: bringing the worker's own statement into the item detail, without touching the imported value.
+
+In the detail of an item, below the steps, the **Progress declaration** panel shows the current declaration: declared percentage, author, instant, state (awaiting verification, verified, rejected) and note, with the verification outcome when one exists. The declaration does not change the imported progress nor the value computed from the steps.
+
+Whoever declares finds **My declaration**, or **Update my declaration** when one already exists: a percentage between 0 and 100 and an optional note. A new declaration clears the previous verification, because the new numbers have not been verified.
+
+Owners, editors and site managers find **Reconciliation** only on a declaration written by someone else: they verify with a **Verified percentage** or reject with a note of at least three characters. Whoever wrote the declaration never sees the verification control, owners included: a note reminds them that verification belongs to another person.
+
+Supervisors and verifiers declare and read only the items in their own-activities perimeter; an item outside the perimeter answers as if it did not exist. The server also accepts the site manager role, which the role setup does not allow assigning yet.
+
+:::caution[If you cannot declare or verify]
+- **Offline:** declarations require a connection; offline the panel shows a note and composes no forms.
+- **You are the author:** verification belongs to another person, owners included.
+- **Declaration changed:** a stale version answers with a conflict and the detail reloads with a message; check the values and try again. No write overwrites silently.
+- **Item retired by an import:** the declaration stays readable, but it can no longer be updated or verified.
+:::
+
+The declaration history is append-only and is read through the API. See [REST API](../../riferimento/api/).
 
 :::caution[If the hours field is not there]
 - **Insufficient role:** only owners and editors see the edit form; for everyone else the value is read-only.
@@ -150,6 +172,8 @@ Numbers are raw, without a percentage sign; a cell stays empty when the value is
 | Open, print and export the report | Every site member |
 | Assign or remove a progress type | owner |
 | Record step completion | owner, editor |
+| Declare or update an item's progress declaration | owner, editor; verifier within their perimeter |
+| Verify or reject a declaration | owner, editor, never the author |
 | Set the planned hours of an item | owner, editor |
 | Create or delete a progress type | owner, API only |
 
