@@ -65,6 +65,7 @@ test('the notice appears on first visit and is translated when the language chan
     const labels = messages[language];
     assert.equal(ui.node('#demo-notice-title').textContent, labels.demoNoticeTitle);
     assert.equal(ui.node('#demo-notice-text').textContent, labels.demoNoticeText);
+    assert.equal(ui.node('#demo-notice-wipe').textContent, labels.demoNoticeWipe);
     assert.equal(ui.node('#demo-feedback').textContent, labels.demoNoticeFeedback);
     assert.equal(ui.node('#dismiss-demo-notice').attributes['aria-label'], labels.demoNoticeDismiss);
     assert.equal(ui.node('#demo-info').textContent, labels.demoInfoTitle);
@@ -105,7 +106,7 @@ for (const language of ['it', 'en']) {
     assert.equal(title, labels.demoInfoTitle);
     assert.ok(content.includes(`<h3>${labels.demoInfoLimits}</h3>`));
     assert.deepEqual([...content.matchAll(/<li>(.*?)<\/li>/g)].map(match => match[1]), limitKeys.map(key => labels[key]));
-    for (const key of ['demoInfoEnvironment', 'demoInfoAssistant', 'demoInfoRetention']) {
+    for (const key of ['demoInfoEnvironment', 'demoInfoService', 'demoInfoAssistant', 'demoInfoReset', 'demoInfoRetention']) {
       assert.ok(content.includes(`<p>${labels[key]}</p>`), key);
     }
   });
@@ -113,8 +114,9 @@ for (const language of ['it', 'en']) {
 
 test('all new demo notice and panel keys have matching Italian and English entries', () => {
   const keys = [
-    'demoNoticeTitle', 'demoNoticeText', 'demoNoticeFeedback', 'demoNoticeDismiss',
-    'demoInfoTitle', 'demoInfoEnvironment', 'demoInfoLimits', ...limitKeys, 'demoInfoAssistant', 'demoInfoRetention',
+    'demoNoticeTitle', 'demoNoticeText', 'demoNoticeWipe', 'demoNoticeFeedback', 'demoNoticeDismiss',
+    'demoInfoTitle', 'demoInfoEnvironment', 'demoInfoService', 'demoInfoReset', 'demoInfoLimits',
+    ...limitKeys, 'demoInfoAssistant', 'demoInfoRetention',
   ].sort();
   for (const language of ['it', 'en']) {
     const labels = messages[language];
@@ -122,3 +124,59 @@ test('all new demo notice and panel keys have matching Italian and English entri
     for (const key of keys) assert.match(labels[key], /\S/, `${language}: ${key}`);
   }
 });
+
+const promisedReset = /notte|nightly|04:00|ogni notte|every night|reset periodically|ripristinato periodicamente/i;
+
+for (const [language, dataRule, synthetic] of [
+  ['it', /Non inserire dati reali, personali o riservati\./, /dati sintetici/i],
+  ['en', /Do not enter real, personal or confidential data\./, /synthetic data/i],
+]) {
+  test(`${language}: the banner states the data rule without promising a periodic reset`, () => {
+    const labels = messages[language];
+    assert.match(labels.demoNoticeText, dataRule);
+    assert.match(labels.demoNoticeText, synthetic);
+    assert.doesNotMatch(labels.demoNoticeText, promisedReset);
+    assert.doesNotMatch(labels.demoNoticeWipe, promisedReset);
+    assert.match(labels.demoNoticeWipe, language === 'it' ? /senza preavviso/i : /without notice/i);
+  });
+}
+
+test('the banner text is wired through t() instead of being hardcoded in app.mjs', () => {
+  for (const key of ['demoNoticeTitle', 'demoNoticeText', 'demoNoticeWipe', 'demoNoticeFeedback', 'demoNoticeDismiss']) {
+    assert.match(noticeSource, new RegExp(`t\\('${key}'\\)`), key);
+  }
+  assert.doesNotMatch(source, /Ambiente demo con dati sintetici|Non inserire dati reali, personali o riservati|azzerati senza preavviso/);
+});
+
+test('the sign-in panel carries the same non-dismissible notice before the email field', () => {
+  const from = source.indexOf('if (!session && (!loadError || loadError.status === 401)) {');
+  const to = source.indexOf('if (typeof localizeLogin', from);
+  assert.ok(from >= 0 && to > from, 'login template');
+  const login = source.slice(from, to);
+  const notice = login.match(/<p class="note demo-login-notice"[\s\S]*?<\/p>/)?.[0];
+  assert.ok(notice, 'login notice');
+  for (const key of ['demoNoticeTitle', 'demoNoticeText', 'demoNoticeWipe']) {
+    assert.match(notice, new RegExp(`data-login-text="${key}"`), key);
+  }
+  assert.doesNotMatch(notice, /<button|data-command|hidden/);
+  assert.ok(login.indexOf(notice) < login.indexOf('name="email"'), 'notice precedes the email field');
+  const localizer = source.slice(source.indexOf('function localizeLogin(form)'), source.indexOf('let loginRetryUntil'));
+  assert.ok(localizer.includes("querySelectorAll('[data-login-text]')"), 'login texts are localized');
+});
+
+for (const [language, resetPhrase, servicePhrase] of [
+  ['it', /non è attivo/i, /non è un servizio di produzione/i],
+  ['en', /not active/i, /not a production service/i],
+]) {
+  test(`${language}: the demo panel says the automatic reset is not active and data is not permanent`, () => {
+    const ui = demoUi({ language, values: new Map([[noticeKey, '1']]) });
+    ui.run('showDemoInfo()');
+    const { content } = ui.context.panel;
+    const labels = messages[language];
+    assert.match(labels.demoInfoReset, resetPhrase);
+    assert.match(labels.demoInfoService, servicePhrase);
+    assert.ok(content.includes(labels.demoInfoService));
+    assert.ok(content.includes(labels.demoInfoReset));
+    assert.doesNotMatch(labels.demoInfoRetention, /eliminat|deleted|scadenza|deadline|cancellazione|deletion date/i);
+  });
+}
