@@ -7,6 +7,7 @@ import { formatDisplayNumber, formatDateInput, counts, PRIORITIES, DEVIATION_STA
   certCategoryLabelKey, certStatusLabelKey, filterCertifications, certificationCounts } from '../app/domain.mjs';
 import { messages } from '../app/i18n.mjs';
 import { expiringPanelState } from '../app/certifications-expiring-ui.mjs';
+import { progressStatusListMarkup } from '../app/progress-declarations-ui.mjs';
 
 const source = await readFile(new URL('../app/app.mjs', import.meta.url), 'utf8');
 const css = await readFile(new URL('../app/styles.css', import.meta.url), 'utf8');
@@ -34,7 +35,7 @@ function ui({ language = 'it', width = 1440, tasks = [], diary = [], reconciliat
   const data = { deviations, hse, reconciliation: reconciliation || { items: [], counts: { closed_without_date: 0, close_before_approval: 0 } } };
   const context = createContext({
     supportsPasskeys: () => false, validDate, language, prefs: { currency: 'EUR', separators: language, decimals: 0 }, formatDisplayNumber, formatDateInput, counts, PRIORITIES, DEVIATION_STATUSES, groupDeviationRows, filterSortRecords, flattenWbs,
-    HSE_TYPES, HSE_SEVERITIES, filterHseEvents, hseCounts, expiringPanelState, state: { sites: [{ id: 'site-1', code: 'SYN-01', name: 'Synthetic site with a long name' }], diary },
+    HSE_TYPES, HSE_SEVERITIES, filterHseEvents, hseCounts, expiringPanelState, progressStatusListMarkup, state: { sites: [{ id: 'site-1', code: 'SYN-01', name: 'Synthetic site with a long name' }], diary },
     siteId: 'site-1', actor: 'Synthetic user', loading: false, offline: false, view: 'overview',
     session: { user: { id: 'user-1' }, roles: [{ site_id: 'site-1', role: 'owner' }] },
     t: key => {

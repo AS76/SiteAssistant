@@ -1190,3 +1190,13 @@ footer{font-size:11px}
   .handover-areas .area-card { padding: .85rem; }
   .handover-areas .area-restrictions .detail-grid { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* Self-check status in the Site Progress list. Tones use the existing paper and
+   brick variables; the badge always carries text, so colour is never the only
+   carrier of meaning. Mobile first: one compact line, wrapping when narrow. */
+.progress-status-badge { font-weight: 600; border: 1px solid var(--rule); }
+.progress-status-badge.pstatus-neutral { background: var(--surface-2); color: var(--ink-3); }
+.progress-status-badge.pstatus-pending { background: var(--paper); color: var(--ink-2); border-color: var(--rule-2); }
+.progress-status-badge.pstatus-ok { background: var(--surface-3); color: var(--ink); border-color: var(--ink-3); }
+.progress-status-badge.pstatus-attention { background: var(--brick-tint); color: var(--brick-deep); border-color: var(--brick); }
+.progress-status-summary { display: flex; flex-wrap: wrap; gap: .15rem .4rem; margin-block: 0 .75rem; }

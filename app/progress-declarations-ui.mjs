@@ -68,6 +68,85 @@ export function declarationStateKey(state) {
   return declarationStateKeys[state] ?? 'progressDeclarationStateUnknown';
 }
 
+// The Site Progress list reads the derived status endpoint, never the imported
+// percentage. A row without status (read failed or offline) renders nothing:
+// absence of evidence is not "undeclared".
+export function statusSummary(rows) {
+  const summary = { total: 0, undeclared: 0, declared: 0, verified: 0, rejected: 0, stagnating: 0 };
+  if (!Array.isArray(rows)) return summary;
+  for (const row of rows) {
+    if (!row) continue;
+    summary.total += 1;
+    const state = pick(row, 'state', 'state');
+    if (state === 'declared' || state === 'verified' || state === 'rejected') summary[state] += 1;
+    else summary.undeclared += 1;
+    if (pick(row, 'stagnating', 'stagnating') === true) summary.stagnating += 1;
+  }
+  return summary;
+}
+
+// Precedence: a verification closed the item, so it beats stagnation; a
+// declared or rejected item that stopped moving is the state that asks for
+// attention; otherwise the state itself decides the tone.
+export function progressStatusBadge(row) {
+  const state = pick(row, 'state', 'state', 'undeclared');
+  const stagnating = pick(row, 'stagnating', 'stagnating') === true;
+  if (state === 'verified') return { key: 'progressStatusVerified', tone: 'ok' };
+  if (stagnating && (state === 'declared' || state === 'rejected')) {
+    return { key: 'progressStatusStagnating', tone: 'attention' };
+  }
+  if (state === 'rejected') return { key: 'progressStatusRejected', tone: 'attention' };
+  if (state === 'declared') return { key: 'progressStatusDeclared', tone: 'pending' };
+  return { key: 'progressStatusUndeclared', tone: 'neutral' };
+}
+
+const stagnationDaysOf = rows => {
+  for (const row of rows) {
+    const days = Number(pick(row, 'stagnationDays', 'stagnation_days'));
+    if (Number.isFinite(days)) return days;
+  }
+  return 14;
+};
+
+export function progressStatusBadgeMarkup(row, ctx = {}) {
+  if (!row || ctx.offline) return '';
+  const t = ctx.t || (key => key);
+  const badge = progressStatusBadge(row);
+  return `<span class="badge progress-status-badge pstatus-${badge.tone}">${t(badge.key)}</span>`;
+}
+
+export function progressStatusSummaryMarkup(rows, ctx = {}) {
+  if (ctx.offline || !Array.isArray(rows) || !rows.length) return '';
+  const t = ctx.t || (key => key);
+  const summary = statusSummary(rows);
+  const segments = [
+    fill(t('progressStatusSummaryItems'), { count: summary.total }),
+    fill(t('progressStatusSummaryDeclared'), { count: summary.declared }),
+    fill(t('progressStatusSummaryVerified'), { count: summary.verified }),
+  ];
+  if (summary.stagnating) {
+    segments.push(fill(t('progressStatusSummaryStagnating'),
+      { count: summary.stagnating, days: stagnationDaysOf(rows) }));
+  }
+  return `<p class="note progress-status-summary" role="status">${segments.join(' · ')}</p>`;
+}
+
+// One call for the list: `status` is the endpoint answer, or null when the
+// read failed or the app is offline. Badges stay aligned with `rows`; a failed
+// read yields no summary and no badge instead of a fabricated state.
+export function progressStatusListMarkup(rows, status, ctx = {}) {
+  if (ctx.offline || !Array.isArray(status)) return { summary: '', badges: [] };
+  const source = Array.isArray(rows) ? rows : [];
+  const idOf = value => pick(value, 'siteProgressItemId', 'site_progress_item_id');
+  const visibleIds = new Set(source.map(row => row?.id));
+  const visible = status.filter(row => row && visibleIds.has(idOf(row)));
+  const byItem = new Map(visible.map(row => [idOf(row), row]));
+  return {
+    summary: progressStatusSummaryMarkup(visible, ctx),
+    badges: source.map(row => progressStatusBadgeMarkup(byItem.get(row?.id), ctx)),
+  };
+}
+
 export function formatPercent(value) {
   if (value === null || value === undefined || value === '') return '—';
   const number = Number(value);
@@ -201,6 +280,11 @@ export function declarationSection(row, declarations, ctx = {}) {
   if (unavailable) {
     parts.push(`<p class="note" role="status" aria-live="polite">${t('progressDeclarationUnavailable')}</p>`, '</section>');
     return parts.join('');
+  }
+  // A declaration is a self check: another person still has to decide on it.
+  // The header states that instead of leaving the reader to infer it.
+  if (declaration && (declaration.state === 'declared' || declaration.state === 'rejected')) {
+    parts.push(`<p class="note progress-independent-required">${t('progressStatusIndependentRequired')}</p>`);
   }
   parts.push(statusBlock(declaration, { t, esc, language, dateLabel: ctx.dateLabel }, decision));
   if (declaration?.note) {

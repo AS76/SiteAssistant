@@ -19,6 +19,7 @@ const auditEventFromApi = event => ({ ...camelRecord(event),
 });
 export const deviationFromApi = row => ({ ...camelRecord(row), ...(row.links ? { links: row.links.map(camelRecord) } : {}) });
 export const progressFromApi = camelRecord;
+export const progressStatusFromApi = camelRecord;
 export const progressDeclarationFromApi = camelRecord;
 export const bookingFromApi = camelRecord;
 export const impactFromApi = row => ({ ...camelRecord(row), ...(row.deviations ? { deviations: row.deviations.map(deviationFromApi) } : {}) });
@@ -394,6 +395,8 @@ export function createApi({ baseUrl = DEFAULT_BASE_URL, fetchImpl = globalThis.f
     }),
     deviationReconciliation: siteId => request(`/api/deviations/reconciliation${query({ site_id: siteId })}`),
     listProgress: async (filters = {}) => (await request(`/api/site-progress${query(wireFilters({ limit: 200, ...filters }))}`)).map(progressFromApi),
+    listProgressStatus: async siteId => (await request(
+      `/api/site-progress/status${query({ site_id: siteId })}`)).map(progressStatusFromApi),
     getProgress: async id => progressFromApi(await request(`/api/site-progress/${encodeURIComponent(id)}`)),
     updateProgress: async (id, input) => progressFromApi(await request(
       `/api/site-progress/${encodeURIComponent(id)}`, input, { method: 'PATCH' })),

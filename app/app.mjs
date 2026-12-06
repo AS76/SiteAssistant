@@ -15,7 +15,7 @@ import { inspectionWorkflowStatusLabelKey, inspectionStatusActions } from './dom
 import { FINDING_KINDS, findingKindLabelKey, findingStatusLabelKey, findingSeverityLabelKey, findingStatusActions } from './domain.mjs';
 import { DASHBOARD_WIDGETS, defaultDashboardLayout, validDashboardWidgets } from './dashboard-layout.mjs';
 import { expiringPanelState } from './certifications-expiring-ui.mjs';
-import { declarationSection, REJECT_NOTE_MIN } from './progress-declarations-ui.mjs';
+import { declarationSection, progressStatusListMarkup, REJECT_NOTE_MIN } from './progress-declarations-ui.mjs';
 import { openDb, enqueue, listOps, replayOps, removeOp, getMirror, setMirror, purgeScope, quarantineScope, overlayPending, scopeFor, registerSync, withSyncLock, confirmedCreation, reviseTaskLocation, taskLocationNeedsReview, reviseAttachmentProvenance, attachmentProvenanceNeedsReview, canReplayOp } from './offline.mjs';
 
 const api = createApi({ baseUrl: new URL(document.querySelector('meta[name=siteassistant-api-base]')?.content || DEFAULT_BASE_URL, location.href).href, onUnauthorized: () => clearSession(true) });
@@ -1993,7 +1993,7 @@ const currentModules = () => {
 const moduleVisible = module => visibleModules([module], currentModules()).length > 0;
 
 const permissions = () => corePermissions(role());
-const moduleResources = { wbs: ['wbsPlaceChoices', 'wbsPlaceResults'], deviations: ['deviations', 'reconciliation'], progress: ['progress', 'wbs', 'progressTypes'], bookings: ['bookings', 'workDays', 'employees', 'progress', 'workforceSummary'], workforce_presence: ['workforcePresence'], impacts: ['impacts'], tools: ['tools'], certifications: ['certifications', 'employees', 'certificationsExpiring'], hse: ['hse', 'hseAssets'], logistics: ['purchaseOrders', 'packages', 'shipments'] };
+const moduleResources = { wbs: ['wbsPlaceChoices', 'wbsPlaceResults'], deviations: ['deviations', 'reconciliation'], progress: ['progress', 'wbs', 'progressTypes', 'progressStatus'], bookings: ['bookings', 'workDays', 'employees', 'progress', 'workforceSummary'], workforce_presence: ['workforcePresence'], impacts: ['impacts'], tools: ['tools'], certifications: ['certifications', 'employees', 'certificationsExpiring'], hse: ['hse', 'hseAssets'], logistics: ['purchaseOrders', 'packages', 'shipments'] };
 // Mobile keeps four destinations reachable with the thumb; the rest lives behind «Altro».
 const NAV_ITEMS = ['overview', 'sites', 'tasks', 'wbs', 'places', 'assets', 'registry', 'deviations', 'client_messages', 'progress', 'bookings', 'workforce_presence', 'impacts', 'diary', 'tools', 'certifications', 'hse', 'logistics', 'reporting'];
 const MOBILE_PRIMARY = ['today', 'tasks', 'diary', 'deviations', 'progress'];
@@ -2100,6 +2100,7 @@ function coreResource(name, loader) {
   const loaders = {
     deviations: () => loadPages(page => freshApi.listDeviations({ siteId: selected, ...page })),
     progress: () => loadPages(page => freshApi.listProgress({ siteId: selected, ...page })),
+    progressStatus: () => freshApi.listProgressStatus(selected),
     reconciliation: () => freshApi.deviationReconciliation(selected),
     progressTypes: () => freshApi.listProgressTypes(selected),
     bookings: () => loadBookingRows(selected), impacts: () => freshApi.listImpacts({ siteId: selected }),
@@ -2124,7 +2125,7 @@ function coreResource(name, loader) {
     },
   };
   const resourceUser = session?.user.id;
-  const dependencyModule = ({ progressTypes: 'progress', wbs: 'wbs', progress: 'progress' })[name];
+  const dependencyModule = ({ progressTypes: 'progress', progressStatus: 'progress', wbs: 'wbs', progress: 'progress' })[name];
   entry.promise = (dependencyModule && !moduleVisible(dependencyModule) ? Promise.resolve([]) : (loader || loaders[name])()).then(data => {
     entry.data = data;
     if (!loader && coreCache.get(selected) === cache && cache.get(name) === entry && session?.user.id === resourceUser) rememberTodayResource(name, data, selected);
@@ -2204,8 +2205,9 @@ function renderCore() {
     $('#main').setAttribute('aria-busy', 'true');
     target.insertAdjacentHTML('beforeend', `<p role="status">${t('loading')}</p>`); return;
   }
-  // The expiring panel is an alert: a failed reminder read must never replace the certifications list.
-  const error = resources.find(entry => entry.error && entry.name !== 'certificationsExpiring')?.error;
+  // The expiring panel and the progress status badges are decorations: a failed
+  // side read must never replace the list it annotates.
+  const error = resources.find(entry => entry.error && !['certificationsExpiring', 'progressStatus'].includes(entry.name))?.error;
   if (error) { target.insertAdjacentHTML('beforeend', `<p role="alert">${esc(errorMessage(error))}</p>`); return; }
   const content = { logistics: () => logisticsView === 'shipments' ? renderShipments() : logisticsView === 'packages' ? renderPackages() : renderPurchaseOrders(), deviations: renderDeviations, progress: renderProgress, bookings: () => summary ? renderWorkforceSummary() : renderBookings(), workforce_presence: () => renderWorkforcePresence(presenceDate), impacts: renderImpacts, tools: renderTools, certifications: renderCertifications, hse: subjectDetail ? renderHseAssetDetail : inspections ? renderHseAssets : renderHse }[view]();
   target.insertAdjacentHTML('beforeend', `<div class="core-view">${content}${inspections ? '' : renderAuditPanel()}</div>`);
@@ -2459,11 +2461,16 @@ function renderProgress() {
   const all = coreData('progress');
   const rows = filterSortRecords(all.filter(row => !wbsId || scope.has(row.wbsId)), { id },
     [{ key: 'section' }, { key: 'plcArea' }, { key: 'description' }]);
+  // The status read is a side channel: when it failed the cache holds no data,
+  // and the list still renders without badges or summary.
+  const status = coreData('progressStatus');
+  const statusMarkup = progressStatusListMarkup(rows, status, { t });
   const scopeLabel = t(!wbsId ? 'coreAllWbs' : includeDescendants ? 'wbsScopeSubtree' : 'wbsScopeExact');
   return `<div class="toolbar core-toolbar">${coreSelect('wbsId', 'wbsFilterNode', nodes.map(node => [node.id, `${node.wbs_code} · ${node.description ?? ''}`]), wbsId, 'coreAllWbs')}
       <label><input type="checkbox" data-core-filter="includeDescendants" ${includeDescendants ? 'checked' : ''} ${wbsId ? '' : 'disabled'}> ${t('wbsIncludeDescendants')}</label></div>
     <p class="note" role="status">${scopeLabel} · ${t(rows.length === 1 ? 'wbsVisibleItem' : 'wbsVisibleItems').replace('{count}', coreNumber(rows.length, 'count'))}</p>` +
-    (rows.length ? coreTable(['wbsDescription', 'coreSection', 'area', 'coreProgressPct', 'coreBookedHours'], rows.map(row => [coreDetailButton('progress', row), coreValue(row.section), coreValue(row.plcArea),
+    statusMarkup.summary +
+    (rows.length ? coreTable(['wbsDescription', 'coreSection', 'area', 'coreProgressPct', 'coreBookedHours'], rows.map((row, index) => [`${coreDetailButton('progress', row)}${statusMarkup.badges[index] || ''}`, coreValue(row.section), coreValue(row.plcArea),
       `<div>${progressValue(row)}${progressVerificationWarning(row)}</div>`, coreNumber(row.bookedHours, 'hours')]))
       : all.length ? empty('noResults', 'noResultsHint') : empty('progressEmpty', 'progressEmptyHint'));
 }
@@ -5009,12 +5016,16 @@ async function submitProgressDeclaration(form, data) {
       // The version we read is stale: reload the panel, then say what happened —
       // but only if this detail is still the open one.
       if (!stillCurrent()) return;
+      coreCache.get(selected)?.delete('progressStatus');
       await showCoreDetail('progress', itemId);
       showDeclarationMessage('progressDeclarationConflict');
       return;
     }
     throw error;
   }
+  // The declaration or its decision changed the derived status: the list badge
+  // and summary must be read again on the next render.
+  coreCache.get(selected)?.delete('progressStatus');
   if (!stillCurrent()) return;
   await showCoreDetail('progress', itemId);
   toast(t('actionSaved'));
