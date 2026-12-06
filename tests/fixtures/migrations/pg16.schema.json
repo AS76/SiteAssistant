@@ -140,7 +140,7 @@
     "validated": true
   },
   "constraint attachments.attachments_entity_type_check": {
-    "definition": "CHECK ((entity_type = ANY (ARRAY['task'::text, 'diary'::text, 'site'::text, 'hse_event'::text, 'hse_inspection'::text, 'deviation'::text])))",
+    "definition": "CHECK ((entity_type = ANY (ARRAY['task'::text, 'diary'::text, 'site'::text, 'hse_event'::text, 'hse_inspection'::text, 'deviation'::text, 'client_message'::text])))",
     "validated": true
   },
   "constraint attachments.attachments_pkey": {
@@ -2648,6 +2648,10 @@
   },
   "index attachment_locations_site_id_attachment_id_version_key": {
     "definition": "CREATE UNIQUE INDEX attachment_locations_site_id_attachment_id_version_key ON attachment_locations USING btree (site_id, attachment_id, version)",
+    "valid": true
+  },
+  "index attachments_client_message_entity": {
+    "definition": "CREATE UNIQUE INDEX attachments_client_message_entity ON attachments USING btree (site_id, entity_id) WHERE (entity_type = 'client_message'::text)",
     "valid": true
   },
   "index attachments_entity": {

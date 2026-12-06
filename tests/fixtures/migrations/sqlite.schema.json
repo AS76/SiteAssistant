@@ -197,6 +197,30 @@
       }
     ]
   },
+  "index attachments_client_message_entity": {
+    "relation": "attachments",
+    "sql": "CREATE UNIQUE INDEX attachments_client_message_entity\n  ON attachments (site_id, entity_id) WHERE entity_type = 'client_message'",
+    "columns": [
+      {
+        "name": "site_id",
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 1
+      },
+      {
+        "name": "entity_id",
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 1
+      },
+      {
+        "name": null,
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 0
+      }
+    ]
+  },
   "index attachments_entity": {
     "relation": "attachments",
     "sql": "CREATE INDEX attachments_entity ON attachments (site_id, entity_type, entity_id)",
@@ -4225,7 +4249,7 @@
   },
   "table attachments": {
     "relation": "attachments",
-    "sql": "CREATE TABLE \"attachments\" (\n  id TEXT PRIMARY KEY NOT NULL,\n  site_id TEXT NOT NULL REFERENCES sites(id),\n  entity_type TEXT NOT NULL CHECK (entity_type IN ('task', 'diary', 'site', 'hse_event', 'hse_inspection', 'deviation')),\n  entity_id TEXT NOT NULL,\n  filename TEXT NOT NULL,\n  mime TEXT NOT NULL,\n  size INTEGER NOT NULL,\n  content_sha256 TEXT NOT NULL,\n  storage_locator TEXT NOT NULL,\n  manifest_version TEXT NOT NULL DEFAULT 'v1',\n  uploaded_by TEXT REFERENCES users(id),\n  created_at TEXT NOT NULL\n, provenance_source TEXT, provenance_reason TEXT\n  CONSTRAINT attachments_provenance_check CHECK (\n    (provenance_source IS NULL AND provenance_reason IS NULL)\n    OR (provenance_source IS NOT NULL AND provenance_reason IS NOT NULL AND uploaded_by IS NOT NULL\n      AND length(trim(provenance_source)) BETWEEN 1 AND 80\n      AND length(trim(provenance_reason)) BETWEEN 1 AND 1000)\n  ))",
+    "sql": "CREATE TABLE \"attachments\" (\n  id TEXT PRIMARY KEY NOT NULL,\n  site_id TEXT NOT NULL REFERENCES sites(id),\n  entity_type TEXT NOT NULL CHECK (entity_type IN ('task', 'diary', 'site', 'hse_event', 'hse_inspection', 'deviation', 'client_message')),\n  entity_id TEXT NOT NULL,\n  filename TEXT NOT NULL,\n  mime TEXT NOT NULL,\n  size INTEGER NOT NULL,\n  content_sha256 TEXT NOT NULL,\n  storage_locator TEXT NOT NULL,\n  manifest_version TEXT NOT NULL DEFAULT 'v1',\n  uploaded_by TEXT REFERENCES users(id),\n  created_at TEXT NOT NULL,\n  provenance_source TEXT,\n  provenance_reason TEXT\n    CONSTRAINT attachments_provenance_check CHECK (\n      (provenance_source IS NULL AND provenance_reason IS NULL)\n      OR (provenance_source IS NOT NULL AND provenance_reason IS NOT NULL AND uploaded_by IS NOT NULL\n        AND length(trim(provenance_source)) BETWEEN 1 AND 80\n        AND length(trim(provenance_reason)) BETWEEN 1 AND 1000)\n    )\n)",
     "columns": [
       {
         "name": "id",

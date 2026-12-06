@@ -562,5 +562,11 @@
     "file": "101_site_member_workforce_links.sql",
     "sqlite": "cbe27173f6add976d5eaf6a4d84bcc1a462ad3971acfd3b4bf55cd6d4b7d8d95",
     "pg": "816578a00753049e92c8e36169dc39ae33631f4b47db1c196a444f358f23ef43"
+  },
+  {
+    "version": "102",
+    "file": "102_client_message_attachments.sql",
+    "sqlite": "b6b868364d50a36133a65edb2d278546c60178578018103d5db6e16faa292308",
+    "pg": "22d0169a6e67a19d1089b161bf7f23bedf5d54c4ae279a881689b0b0bf7d8365"
   }
 ]

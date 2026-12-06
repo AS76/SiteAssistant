@@ -14,7 +14,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { appendAuditEvent } from './audit.mjs';
-import { RepositoryError, ROLES, requireRole } from './repository.mjs';
+import { RepositoryError, ROLES, requireRole, removeClientMessageAttachments } from './repository.mjs';
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -252,14 +252,18 @@ export async function updateClientMessage(db, messageId, input = {}, user) {
   });
 }
 
-export async function deleteClientMessage(db, messageId, user) {
-  return db.transaction(async tx => {
+export async function deleteClientMessage(db, messageId, user, storage = null) {
+  const deleted = await db.transaction(async tx => {
     const existing = await findMessage(tx, messageId, user);
     if (!existing) throw missing();
     // A cancelled message is already closed, and withdrawing it is a decision
     // of the site owner, not of the editor who wrote it.
     await requireRole(tx, existing.site_id, user, existing.state === 'cancelled' ? ['owner'] : WRITE_ROLES);
     if (!DELETABLE.includes(existing.state)) throw locked(existing.state);
+    // The site lock comes before the message write, matching deleteAttachment()
+    // and the attachment upload: a message-then-site order deadlocks two
+    // concurrent deletes on PostgreSQL, which aborts one with a 500.
+    await tx.run('UPDATE sites SET id = id WHERE id = ?', existing.site_id);
     // The delete names the state and version it read. Without that, a draft read
     // here could be approved by another transaction before this statement runs,
     // and the frozen approval would be deleted by a write that never saw it.
@@ -267,8 +271,16 @@ export async function deleteClientMessage(db, messageId, user) {
       WHERE id = ? AND site_id = ? AND state = ? AND version = ?`,
     existing.id, existing.site_id, existing.state, existing.version);
     if (Number(removed?.rowCount ?? 1) === 0) throw locked(existing.state);
-    return { id: existing.id, site_id: existing.site_id };
+    // The message owns at most one document. Removing the message removes the
+    // document in the same transaction; the blob goes after commit.
+    const locators = await removeClientMessageAttachments(tx, existing.id, existing.site_id);
+    return { id: existing.id, site_id: existing.site_id, locators };
   });
+  for (const locator of deleted.locators) {
+    try { await storage?.delete(locator); }
+    catch { console.error('Client message attachment cleanup failed.'); }
+  }
+  return { id: deleted.id, site_id: deleted.site_id };
 }
 
 // Move a message through the review lifecycle. The state, the message's own

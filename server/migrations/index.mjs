@@ -62,6 +62,22 @@ export async function applyMigration(tx, file, { driver, demoSandbox = isDemoSan
   }
 }
 
+// Reads the current enforcement state back when the adapter can answer a query.
+// A PRAGMA issued inside an open transaction is silently ignored, so the state is
+// never assumed: when the adapter exposes no read path (the migration observer
+// used by the tests wraps only exec and transaction) the check is skipped rather
+// than claimed. Returns null when it cannot be read.
+async function sqliteForeignKeys(db) {
+  const read = typeof db.all === 'function' ? () => db.all('PRAGMA foreign_keys')
+    : typeof db.get === 'function' ? async () => [await db.get('PRAGMA foreign_keys')]
+      : null;
+  if (!read) return null;
+  const rows = await read();
+  const row = Array.isArray(rows) ? rows[0] : rows;
+  const value = row && typeof row === 'object' ? Object.values(row)[0] : row;
+  return Number(value) === 1;
+}
+
 export async function migrate(db, { driver, demoSandbox = isDemoSandbox() }) {
   if (!['sqlite', 'pg'].includes(driver)) throw new Error(`Unknown DB_DRIVER: ${driver}`);
   const directory = new URL(`./${driver}/`, import.meta.url);
@@ -73,13 +89,33 @@ export async function migrate(db, { driver, demoSandbox = isDemoSandbox() }) {
   let applied = 0;
   for (const file of files) {
     const version = file.slice(0, 3);
-    const changed = await db.transaction(async tx => {
-      if (await tx.get('SELECT version FROM schema_migrations WHERE version = ?', version)) return;
-      await applyMigration(tx, file, { driver, demoSandbox });
-      await tx.run('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)',
-        version, new Date().toISOString());
-      return true;
-    });
+    // SQLite cannot turn foreign keys off while a transaction is open, so a
+    // migration that rebuilds a table other tables point at declares the need
+    // with a marker in its own file. Enforcement is off only around that one
+    // transaction and is restored even if the migration throws; the pragma is
+    // read back because it is silently ignored when a transaction is open.
+    const rebuildWithForeignKeysOff = driver === 'sqlite' &&
+      /^--\s*migrate:foreign-keys-off\b/m.test(
+        await readFile(new URL(`./${driver}/${file}`, import.meta.url), 'utf8'));
+    if (rebuildWithForeignKeysOff) {
+      await db.exec('PRAGMA foreign_keys = OFF');
+      if (await sqliteForeignKeys(db) === true) throw new Error(`Migration ${file}: foreign key enforcement could not be disabled.`);
+    }
+    let changed;
+    try {
+      changed = await db.transaction(async tx => {
+        if (await tx.get('SELECT version FROM schema_migrations WHERE version = ?', version)) return;
+        await applyMigration(tx, file, { driver, demoSandbox });
+        await tx.run('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)',
+          version, new Date().toISOString());
+        return true;
+      });
+    } finally {
+      if (rebuildWithForeignKeysOff) {
+        await db.exec('PRAGMA foreign_keys = ON');
+        if (await sqliteForeignKeys(db) === false) throw new Error(`Migration ${file}: foreign key enforcement could not be restored.`);
+      }
+    }
     if (changed) applied++;
   }
   return applied;
