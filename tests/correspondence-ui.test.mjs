@@ -12,6 +12,9 @@ import {
   formatCorrespondenceDate, hasTransmission, kindLabelKey, normalizeCorrespondence, shortHash,
   statusKey,
 } from '../app/correspondence-ui.mjs';
+// A namespace import keeps this suite loadable on code that predates the
+// helper, so the regression test fails on the assertion and not on the import.
+import * as correspondenceUi from '../app/correspondence-ui.mjs';
 
 const appSource = await readFile(new URL('../app/app.mjs', import.meta.url), 'utf8');
 
@@ -215,6 +218,28 @@ test('the detail offers each action only while the state allows it', () => {
   assert.equal(closed.includes('correspondence-attachment-delete'), false);
   assert.ok(closed.includes('correspondence-attachment-download') === false
     || !closed.includes('data-command="correspondence-attachment-delete"'));
+});
+
+test('each inline form action maps to the server event name', () => {
+  const open = correspondenceDetailMarkup(correspondence(), context('owner'));
+  for (const action of ['answer', 'close', 'cancel']) {
+    const form = new RegExp(`data-correspondence-form="${action}"`);
+    assert.match(open, form, action);
+  }
+  // The old code sent the raw action and translated only "answer", so this
+  // negative check is the regression guard: close and cancel reached the server
+  // as unaccepted event names.
+  assert.equal(appSource.includes("kind === 'answer' ? 'answered' : kind"), false);
+  assert.equal(typeof correspondenceUi.correspondenceEventName, 'function',
+    'correspondence-ui exports correspondenceEventName');
+  assert.equal(correspondenceUi.correspondenceEventName('answer'), 'answered');
+  assert.equal(correspondenceUi.correspondenceEventName('close'), 'closed');
+  assert.equal(correspondenceUi.correspondenceEventName('cancel'), 'cancelled');
+  // A raw form action is never a valid event name.
+  assert.equal(correspondenceUi.correspondenceEventName('transmit'), null);
+  assert.equal(correspondenceUi.correspondenceEventName('create'), null);
+  // The app sends the mapped name.
+  assert.match(appSource, /event: correspondenceEventName\(kind\)/);
 });
 
 test('the create form carries recipients, response flag, due date and optional references', () => {

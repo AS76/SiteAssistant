@@ -299,6 +299,20 @@ export function canCancel(row) {
   return ['open', 'answered'].includes(normalizeCorrespondence(row)?.status);
 }
 
+// The form action is not the server event name: the server accepts
+// answered/closed/cancelled, while the three inline forms are actioned as
+// answer/close/cancel. The mapping is explicit so a raw form action is never
+// sent as an event.
+export const correspondenceEventNames = Object.freeze({
+  answer: 'answered',
+  close: 'closed',
+  cancel: 'cancelled',
+});
+
+export function correspondenceEventName(action) {
+  return correspondenceEventNames[action] ?? null;
+}
+
 // Editing is possible only before the first transmission and outside a terminal
 // state: the server refuses with CORRESPONDENCE_LOCKED or ..._ALREADY_TRANSMITTED.
 export function canEdit(row) {

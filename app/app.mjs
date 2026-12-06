@@ -20,7 +20,7 @@ import {
   canWrite as documentCanWrite, documentCreateFormMarkup, documentDetailMarkup, documentListMarkup,
 } from './documents-ui.mjs';
 import {
-  canWrite as correspondenceCanWrite, correspondenceCreateFormMarkup, correspondenceDetailMarkup,
+  canWrite as correspondenceCanWrite, correspondenceCreateFormMarkup, correspondenceDetailMarkup, correspondenceEventName,
   correspondenceFiltersMarkup, correspondenceListMarkup, correspondenceRecipientRowMarkup, CORRESPONDENCE_LIST_LIMIT,
 } from './correspondence-ui.mjs';
 import { openDb, enqueue, listOps, replayOps, removeOp, getMirror, setMirror, purgeScope, quarantineScope, overlayPending, scopeFor, registerSync, withSyncLock, confirmedCreation, reviseTaskLocation, taskLocationNeedsReview, reviseAttachmentProvenance, attachmentProvenanceNeedsReview, canReplayOp } from './offline.mjs';
@@ -2549,7 +2549,7 @@ async function submitCorrespondenceForm(form) {
       const note = String(data.note ?? '').trim();
       if (kind === 'cancel' && note.length < 3) throw new Error('correspondenceCancelReasonRequired');
       const row = await api.recordCorrespondenceEvent(id, {
-        event: kind === 'answer' ? 'answered' : kind, version, note: note || null,
+        event: correspondenceEventName(kind), version, note: note || null,
       });
       await refresh(row);
       return;
