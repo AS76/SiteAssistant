@@ -7,10 +7,16 @@
 -- One open declaration per item, carrying the version the caller must name on
 -- every later write. History is append-only and the cross-entity audit event is
 -- written in the same transaction as the change it describes.
+--
+-- The item reference cascades: an import that retires a projection row removes
+-- its declaration and that declaration's history. The projection is replaceable
+-- by design, and a declaration about a row that no longer exists cannot be
+-- displayed or verified; the import records an audit delete event for each one,
+-- so the evidence of the declaration survives its row.
 CREATE TABLE progress_declarations (
   id UUID PRIMARY KEY NOT NULL,
   site_id UUID NOT NULL REFERENCES sites(id),
-  site_progress_item_id UUID NOT NULL REFERENCES site_progress_items(id),
+  site_progress_item_id UUID NOT NULL REFERENCES site_progress_items(id) ON DELETE CASCADE,
   declared_percent NUMERIC NOT NULL CHECK (declared_percent >= 0 AND declared_percent <= 100),
   declared_by UUID NOT NULL REFERENCES users(id),
   declared_at TIMESTAMPTZ NOT NULL,

@@ -319,6 +319,55 @@ for (const driver of ['sqlite', 'pg']) test(`progress declarations ${driver}`, {
     assert.equal(other.body.verified_by, auth.users.editor.id);
   });
 
+  await t.test('the audit listing applies the progress gate and the derived perimeter', async () => {
+    const site = await newSite('audit-scope');
+    const { itemId } = await scope(site);
+    const declared = await call('POST', `/api/site-progress/${itemId}/declarations`, {
+      as: 'owner', body: { percent: 65 },
+    });
+    assert.equal(declared.status, 201);
+    const filtered = `/api/audit-events?site_id=${site.id}&entity_type=progress_declaration`;
+    const unfiltered = `/api/audit-events?site_id=${site.id}`;
+
+    // The owner declares site-wide and reads the declaration audit row.
+    const ownerFiltered = await call('GET', filtered, { as: 'owner' });
+    assert.equal(ownerFiltered.status, 200);
+    assert.equal(ownerFiltered.body.length, 1);
+    assert.equal(ownerFiltered.body[0].entity_id, declared.body.id);
+
+    // A second declaration sits outside the verifier's perimeter.
+    const outsideItem = await item(site, await wbs(site, '2'));
+    const outside = await call('POST', `/api/site-progress/${outsideItem}/declarations`, {
+      as: 'owner', body: { percent: 15 },
+    });
+    assert.equal(outside.status, 201);
+
+    // The verifier is linked into the first item's crew: the filtered listing
+    // shows that declaration and never the outside one.
+    const verifierFiltered = await call('GET', filtered, { as: 'verifier' });
+    assert.equal(verifierFiltered.status, 200);
+    assert.equal(verifierFiltered.body.length, 1);
+    assert.equal(verifierFiltered.body[0].entity_id, declared.body.id);
+    const verifierAll = await call('GET', unfiltered, { as: 'verifier' });
+    assert.equal(verifierAll.status, 200);
+    assert.equal(verifierAll.body.filter(row => row.entity_type === 'progress_declaration').length, 1);
+
+    // A second site where the verifier has no link at all: neither listing
+    // discloses the declaration or its percentage.
+    const bare = await newSite('audit-scope-none');
+    const bareItem = await item(bare, await wbs(bare, '1'));
+    const bareDeclaration = await call('POST', `/api/site-progress/${bareItem}/declarations`, {
+      as: 'owner', body: { percent: 20 },
+    });
+    assert.equal(bareDeclaration.status, 201);
+    const bareFiltered = await call('GET', `/api/audit-events?site_id=${bare.id}&entity_type=progress_declaration`, { as: 'verifier' });
+    assert.equal(bareFiltered.status, 200);
+    assert.equal(bareFiltered.body.length, 0);
+    const bareAll = await call('GET', `/api/audit-events?site_id=${bare.id}`, { as: 'verifier' });
+    assert.equal(bareAll.status, 200);
+    assert.equal(bareAll.body.filter(row => row.entity_type === 'progress_declaration').length, 0);
+  });
+
   await t.test('a rejection needs a note and leaves no verified percentage', async () => {
     const site = await newSite('reject');
     const { itemId } = await scope(site);

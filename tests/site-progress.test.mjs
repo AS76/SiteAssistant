@@ -211,6 +211,34 @@ for (const driver of ['sqlite', 'pg']) test(`Site Progress ${driver}: snapshots,
     t.assert.strictEqual(after[0].booked_hours, 0);
   });
 
+  await t.test('a declaration survives its item retirement in the audit trail, not as an orphan row', async t => {
+    const f = await fixture(); await promote(f.site);
+    const item = (await state(f.site))[0];
+    const at = '2026-01-15T08:00:00.000Z', declarationId = randomUUID();
+    await db.run(`INSERT INTO progress_declarations
+      (id, site_id, site_progress_item_id, declared_percent, declared_by, declared_at, note, state,
+       verified_percent, verified_by, verified_at, version, created_at, updated_at)
+      VALUES (?, ?, ?, 40, ?, ?, NULL, 'declared', NULL, NULL, NULL, 1, ?, ?)`,
+    declarationId, f.site.id, item.id, auth.users.owner.id, at, at, at);
+    await db.run(`INSERT INTO progress_declaration_events
+      (id, declaration_id, site_id, event, from_percent, to_percent, actor_id, at, note, version)
+      VALUES (?, ?, ?, 'declared', NULL, 40, ?, ?, NULL, 1)`,
+    randomUUID(), declarationId, f.site.id, auth.users.owner.id, at);
+    // A snapshot that drops the declared item must not be blocked by its
+    // declaration: the projection row is replaceable, the declaration goes with
+    // it, and the audit trail keeps the record of what was declared.
+    await siteProgressSource(db, f.site, [{ description: 'Synthetic replacement only', source_row: 30 }], { scopeId: f.scopeId });
+    t.assert.strictEqual((await promote(f.site)).imported, 1);
+    t.assert.ok(!(await db.get('SELECT id FROM progress_declarations WHERE id = ?', declarationId)));
+    t.assert.strictEqual((await db.all('SELECT * FROM progress_declaration_events WHERE declaration_id = ?', declarationId)).length, 0);
+    const audit = await db.all(`SELECT * FROM audit_events
+      WHERE site_id = ? AND entity_type = 'progress_declaration' AND entity_id = ? AND action = 'delete'`,
+    f.site.id, declarationId);
+    t.assert.strictEqual(audit.length, 1);
+    t.assert.strictEqual(Number(JSON.parse(audit[0].changes).declared_percent), 40);
+    t.assert.strictEqual((await state(f.site)).length, 1);
+  });
+
   await t.test('only observed/manual entity keys are linked; unresolved keys remain valid snapshot rows', async t => {
     const f = await fixture();
     const keys = [];

@@ -31,6 +31,17 @@ Every write also appends one `audit_events` row with `entity_type =
 'progress_declaration'` and the declaration id as `entity_id`, in the same
 transaction as the change it describes.
 
+## What happens when an import retires the item
+
+The Site Progress projection is replaceable: a later snapshot may omit an item
+that had a declaration. The item reference cascades, so the declaration and its
+history are removed with the row they describe, and the import is never blocked
+by a declaration alone. That removal is not silent: the import writes one
+`audit_events` row (`action = delete`, `entity_type = progress_declaration`) per
+removed declaration, keeping the percentage, author and instant it carried.
+Verification of a declaration about an item that no longer exists therefore
+stops being possible, while the audit trail still shows that it was declared.
+
 ## Declared versus verified
 
 - A **declaration** is what the supervisor says the item has reached.
