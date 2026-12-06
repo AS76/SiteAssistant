@@ -62,6 +62,7 @@ import './kpi-catalogue.test.mjs';
 import './client-messages.test.mjs';
 import './client-message-review.test.mjs';
 import './client-message-delivery.test.mjs';
+import './client-message-retry.test.mjs';
 import './client-message-api.test.mjs';
 import './client-message-attachments.test.mjs';
 import './progress-curve.test.mjs';

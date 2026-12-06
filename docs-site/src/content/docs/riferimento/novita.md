@@ -5,6 +5,10 @@ description: Le modifiche a SiteAssistant che cambiano il prodotto o il modo di 
 
 Questa pagina raccoglie le modifiche visibili a chi usa l'applicazione. Non è un changelog tecnico: per quello vale la cronologia dei commit nel repository.
 
+## 6 dicembre 2026
+
+- **Comunicazione al cliente: si può ritentare una consegna rifiutata.** Nel dettaglio di un messaggio approvato con consegna rifiutata owner ed editor trovano **Riprova**: il nuovo invio raggiunge solo gli indirizzi rifiutati, mentre quelli già consegnati non vengono toccati e mantengono il loro conteggio dei tentativi. Ogni indirizzo rifiutato mostra il motivo e il numero di tentativi; dopo il reinvio il riepilogo viene ricalcolato sull’intero insieme. Un esito non verificabile non ha pulsante di retry, ma una nota che spiega che serve una decisione umana, perché il messaggio potrebbe essere già arrivato. Non c’è alcun retry automatico. Vedi [API REST](../../riferimento/api/).
+
 ## 5 dicembre 2026
 
 - **Comunicazione al cliente: un documento allegato alla bozza.** Una bozza di messaggio può portare un solo documento, caricabile finché il messaggio è in bozza o respinto: con la revisione, l'approvazione o l'annullamento il documento si blocca insieme al messaggio. Un secondo caricamento sostituisce il primo; il limite è 10 MB e sono ammessi PDF, immagini raster, testo, fogli di calcolo e documenti Office comuni, con tipo dichiarato ed estensione che devono coincidere. Niente eseguibili, archivi compressi o SVG. Caricano e cancellano owner ed editor; scarica chi può leggere il messaggio, e un messaggio di un altro cantiere risponde «non trovato». Caricamento e scaricamento restano nell'audit. Per ora la funzione è raggiungibile solo via API: la schermata non mostra ancora l'allegato. Vedi [API REST](../../riferimento/api/) e [Stato del prodotto](../../riferimento/stato-prodotto/).

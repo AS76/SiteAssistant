@@ -5,6 +5,10 @@ description: Changes to SiteAssistant that change the product or how you use it.
 
 This page collects the changes visible to those who use the application. It is not a technical changelog: for that, see the commit history in the repository.
 
+## 6 December 2026
+
+- **Client communication: a rejected delivery can be retried.** In the detail of an approved message whose delivery was rejected, owners and editors find **Retry**: the new send reaches only the refused addresses, while the ones already delivered are left untouched and keep their attempt count. Every refused address shows its reason and attempt count; after the retry the summary is recomputed over the whole set. An unverifiable outcome has no retry button, only a note explaining that a human decision is needed, because the message may already have arrived. There is no automatic retry. See [REST API](../../riferimento/api/).
+
 ## 5 December 2026
 
 - **Client communication: one document attached to the draft.** A draft message can carry a single document, uploadable while the message is a draft or rejected: review, approval or cancellation freezes the document with the message. A second upload replaces the first; the limit is 10 MB and the accepted types are PDF, raster images, text, spreadsheets and common Office documents, with the declared type and the extension required to match. No executables, compressed archives or SVG. Owners and editors upload and delete; anyone who can read the message downloads it, and a message of another site answers "not found". Upload and download stay in the audit trail. Today the feature is reachable through the API only: the screen does not show the attachment yet. See [REST API](../../riferimento/api/) and [Product status](../../riferimento/stato-prodotto/).

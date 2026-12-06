@@ -28,6 +28,7 @@ const ERROR_KEYS = {
   CLIENT_MESSAGE_LOCKED: 'clientMessageLocked', CLIENT_MESSAGE_TRANSITION: 'clientMessageTransition',
   CLIENT_MESSAGE_NOT_APPROVED: 'clientMessageNotApproved', CLIENT_MESSAGE_ALREADY_SENT: 'clientMessageAlreadySent',
   CLIENT_MESSAGE_DELIVERY_CONFLICT: 'clientMessageDeliveryConflict', MESSAGE_NOT_FOUND: 'clientMessageNotFound',
+  CLIENT_MESSAGE_DELIVERY_UNKNOWN: 'clientMessageDeliveryUnknown',
   MESSAGE_CONFLICT: 'clientMessageConflict', MAIL_NOT_CONFIGURED: 'mailUnavailable', MAIL_UNAVAILABLE: 'mailUnavailable',
 };
 const TRANSITIONS = { submit: 'in_review', approve: 'approved', rework: 'draft', cancel: 'cancelled' };
@@ -196,16 +197,34 @@ export function mountClientMessages(root, {
 
   function actionButtons(message) {
     return messageActions(message, role).map(action => {
-      const css = action.id === 'send' ? 'primary' : action.id === 'delete' ? 'danger' : '';
+      const css = action.id === 'send' || action.id === 'retry' ? 'primary' : action.id === 'delete' ? 'danger' : '';
       return listButton(t(action.labelKey), `data-client="action" data-id="${esc(message.id)}" data-action="${esc(action.id)}"`, css);
     }).join('');
+  }
+
+  // The stable code the server records, never a transport message. A known code
+  // gets a readable label; anything else stays visible as written.
+  function deliveryErrorText(code) {
+    if (!code) return '';
+    const key = `clientDeliveryError${code}`;
+    const label = t(key);
+    return label === key ? code : label;
   }
 
   function recipientsView(message) {
     const rows = Array.isArray(message.recipients) ? message.recipients : [];
     if (!rows.length) return `<p class="note">${esc(t('coreUnknown'))}</p>`;
-    return `<ul>${rows.map(row => `<li>${esc(row.email)}${row.name ? ` · ${esc(row.name)}` : ''}${
-      row.delivery_state ? ` ${deliveryBadge(row.delivery_state)}` : ''}</li>`).join('')}</ul>`;
+    return `<ul>${rows.map(row => {
+      // Only a refused address carries a reason and a count: an accepted one has
+      // nothing to explain, and an unproven one is explained by the message-level
+      // note below rather than by a retry.
+      const detail = row.delivery_state === 'rejected'
+        ? `<div class="note">${esc(fill(t('clientDeliveryError'), { code: deliveryErrorText(row.last_delivery_error) }))}
+          · ${esc(fill(t('clientDeliveryAttempts'), { count: Number(row.delivery_attempts ?? 0) }))}</div>`
+        : '';
+      return `<li>${esc(row.email)}${row.name ? ` · ${esc(row.name)}` : ''}${
+        row.delivery_state ? ` ${deliveryBadge(row.delivery_state)}` : ''}${detail}</li>`;
+    }).join('')}</ul>`;
   }
 
   function historyView(events) {
@@ -235,6 +254,8 @@ export function mountClientMessages(root, {
       </dl>
       <p class="prewrap">${esc(message.body)}</p>
       ${detailPending ? `<p role="status">${esc(t('loading'))}</p>` : ''}
+      ${message.delivery_state === 'unknown'
+        ? `<p class="note">${esc(t('clientDeliveryUnknownHint'))}</p>` : ''}
       <h3>${esc(t('clientMessageRecipients'))}</h3>${recipientsView(message)}
       <div class="detail-actions">${actionButtons(message)}</div>
       ${detailPending ? '' : historyView(detail?.events)}</section>`;
@@ -387,6 +408,7 @@ export function mountClientMessages(root, {
     if (action === 'reject') { openRejectDialog(message); return; }
     if (action === 'delete') { openDeleteDialog(message); return; }
     if (action === 'send') { await sendMessage(message); return; }
+    if (action === 'retry') { await retryMessage(message); return; }
     const to = TRANSITIONS[action];
     if (!to) return;
     busy = true;
@@ -408,6 +430,25 @@ export function mountClientMessages(root, {
       // the recipient rows keep which addresses were accepted.
       detail = { message: sent, events: detail?.events ?? [] };
       const summary = messageSummaryKey(sent, sent.recipients);
+      toast(summary === 'accepted' ? t('clientMessageSent') : t(SUMMARY_KEYS[summary]));
+      await refresh();
+    } catch (caught) {
+      toast(clientError(caught));
+      await refresh();
+    } finally {
+      busy = false;
+    }
+  }
+
+  // An explicit retry, never automatic: the server resends only the addresses
+  // whose last outcome was rejected, and recomputes the summary over all of them.
+  // An unknown outcome has no retry button: the server would refuse it anyway.
+  async function retryMessage(message) {
+    busy = true;
+    try {
+      const retried = await api.retryClientMessage(siteId, message.id, { version: message.version });
+      detail = { message: retried, events: detail?.events ?? [] };
+      const summary = messageSummaryKey(retried, retried.recipients);
       toast(summary === 'accepted' ? t('clientMessageSent') : t(SUMMARY_KEYS[summary]));
       await refresh();
     } catch (caught) {
