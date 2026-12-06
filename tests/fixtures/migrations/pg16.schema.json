@@ -1256,7 +1256,7 @@
     "validated": true
   },
   "constraint progress_declarations.progress_declarations_site_progress_item_id_fkey": {
-    "definition": "FOREIGN KEY (site_progress_item_id) REFERENCES site_progress_items(id) ON DELETE CASCADE",
+    "definition": "FOREIGN KEY (site_progress_item_id) REFERENCES site_progress_items(id) ON DELETE SET NULL",
     "validated": true
   },
   "constraint progress_declarations.progress_declarations_state_check": {
@@ -9319,7 +9319,7 @@
       {
         "name": "site_progress_item_id",
         "type": "uuid",
-        "required": true,
+        "required": false,
         "default_value": null,
         "identity": "",
         "generated": ""
