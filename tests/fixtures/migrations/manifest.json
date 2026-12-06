@@ -572,7 +572,7 @@
   {
     "version": "103",
     "file": "103_progress_declarations.sql",
-    "sqlite": "94190e977f53646bec2e97214cac7644eefb1ab4c563d9511f78c0ffc1a64321",
-    "pg": "8fb18d2e6341e7e352c121c2e307752acd84b79fdf17d5c9a5c164c7e516df03"
+    "sqlite": "16abc083a57d186aea0ecb1ff6eeca56c02e9ad58a0006167b7e0ee5ff1198c0",
+    "pg": "14bd6ee1125ff9f48c08037f7f78af54dc89789de7e3a9f2b6f15f22c8e6f942"
   }
 ]

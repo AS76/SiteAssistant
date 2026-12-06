@@ -1,7 +1,6 @@
 import { requireModule } from './module-access.mjs';
 import { memberProgressPerimeter, progressPerimeterClause } from './progress-perimeter.mjs';
 import { EDIT_ROLES, RepositoryError, getSite, requireRole } from './repository.mjs';
-import { appendAuditEvent } from './audit.mjs';
 import { sourceTimestamp, stableId } from './wbs.mjs';
 
 const fail = (status, message, code) => { throw new RepositoryError(status, message, code); };
@@ -212,11 +211,6 @@ export async function importSiteProgress(db, inputSite, user) {
       if (booked.length) fail(409, `Cannot remove ${booked.length} Site Progress item(s) with active time bookings. Delete the bookings first.`, 'SITE_PROGRESS_ITEM_HAS_BOOKINGS');
     }
     for (const row of removals) {
-      // A declaration about a retired projection row goes with it (the FK
-      // cascades to its history), but the audit trail remembers it: the
-      // declaration is evidence of what the supervisor stated, not a copy of
-      // the import it happened to describe.
-      const declaration = await tx.get('SELECT * FROM progress_declarations WHERE site_id = ? AND site_progress_item_id = ?', site, row.id);
       try {
         await tx.run('DELETE FROM site_progress_items WHERE id = ? AND site_id = ?', row.id, site);
       } catch (error) {
@@ -226,10 +220,6 @@ export async function importSiteProgress(db, inputSite, user) {
         }
         throw error;
       }
-      if (declaration) await appendAuditEvent(tx, {
-        entityType: 'progress_declaration', action: 'delete', before: declaration, actor: user.id, at,
-        note: 'Removed with the Site Progress projection item',
-      });
     }
     const columns = ['site_id', 'wbs_id', ...fields, 'source_row', 'source_entity_key_id'];
     const placeholders = columns.map(column => booleanFields.includes(column)

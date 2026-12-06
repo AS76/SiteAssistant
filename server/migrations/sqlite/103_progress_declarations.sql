@@ -10,7 +10,7 @@
 CREATE TABLE progress_declarations (
   id TEXT PRIMARY KEY NOT NULL,
   site_id TEXT NOT NULL REFERENCES sites(id),
-  site_progress_item_id TEXT NOT NULL REFERENCES site_progress_items(id) ON DELETE CASCADE,
+  site_progress_item_id TEXT NULL REFERENCES site_progress_items(id) ON DELETE SET NULL,
   declared_percent NUMERIC NOT NULL CHECK (declared_percent >= 0 AND declared_percent <= 100),
   declared_by TEXT NOT NULL REFERENCES users(id),
   declared_at TEXT NOT NULL,

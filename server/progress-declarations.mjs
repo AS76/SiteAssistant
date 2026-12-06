@@ -96,12 +96,13 @@ async function membershipOf(db, siteId, userId) {
   return db.get('SELECT role FROM accessible_site_members WHERE site_id = ? AND user_id = ?', siteId, userId);
 }
 
-// The declaration row plus the item it belongs to. The join on site_id makes an
-// inconsistent row a "not found" rather than a path to another site's data.
+// The declaration row plus the item it belongs to, when that item still
+// exists. A LEFT JOIN keeps a declaration detached by a later import readable
+// by id; the site check still refuses a row whose item belongs to another site.
 async function findDeclaration(db, id) {
   return db.get(`SELECT d.* FROM progress_declarations d
-    JOIN site_progress_items i ON i.id = d.site_progress_item_id AND i.site_id = d.site_id
-    WHERE d.id = ?`, id);
+    LEFT JOIN site_progress_items i ON i.id = d.site_progress_item_id AND i.site_id = d.site_id
+    WHERE d.id = ? AND (d.site_progress_item_id IS NULL OR i.id IS NOT NULL)`, id);
 }
 
 async function findItem(db, id) {
@@ -267,6 +268,10 @@ export async function reconcileProgressDeclaration(db, declarationId, input, use
     if (!membership) throw declarationMissing();
     await requireModule(tx, declaration.site_id, user, 'progress');
     await requireReconcileRole(tx, declaration.site_id, user);
+    // A retired projection row cannot be verified: the item it described is gone.
+    if (declaration.site_progress_item_id == null) {
+      fail(409, 'The Site Progress item of this declaration no longer exists.', 'PROGRESS_DECLARATION_ITEM_RETIRED');
+    }
     if (declaration.declared_by === user.id) throw selfVerify();
     if (requestedVersion == null || Number(declaration.version) !== requestedVersion) throw conflict();
 
@@ -328,7 +333,9 @@ export async function listProgressDeclarationEvents(db, declarationId, user) {
   if (!membership) throw declarationMissing();
   await requireModule(db, declaration.site_id, user, 'progress');
   if (!OMNISCOPE_ROLES.has(membership.role)) {
-    const item = await findItem(db, declaration.site_progress_item_id);
+    // A detached declaration has no item to derive a perimeter from: only the
+    // site-wide roles that see every declaration may read its history.
+    const item = declaration.site_progress_item_id == null ? null : await findItem(db, declaration.site_progress_item_id);
     if (!item || !await perimeterAllows(db, item, user)) throw declarationMissing();
   }
   const rows = await db.all(`SELECT e.id, e.declaration_id, e.site_id, e.event, e.from_percent,

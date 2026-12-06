@@ -34,13 +34,14 @@ transaction as the change it describes.
 ## What happens when an import retires the item
 
 The Site Progress projection is replaceable: a later snapshot may omit an item
-that had a declaration. The item reference cascades, so the declaration and its
-history are removed with the row they describe, and the import is never blocked
-by a declaration alone. That removal is not silent: the import writes one
-`audit_events` row (`action = delete`, `entity_type = progress_declaration`) per
-removed declaration, keeping the percentage, author and instant it carried.
-Verification of a declaration about an item that no longer exists therefore
-stops being possible, while the audit trail still shows that it was declared.
+that had a declaration. The item reference detaches (`ON DELETE SET NULL`), so
+the import is never blocked by a declaration and nothing is deleted: the
+declaration keeps its percentage, author, note and the whole append-only
+history. A detached declaration cannot be reconciled — the item it described no
+longer exists — and answers `409 PROGRESS_DECLARATION_ITEM_RETIRED`; its history
+stays readable by the site-wide roles, while a perimeter role gets `404`
+because there is no item left to derive a perimeter from. A new item can be
+declared normally, detached rows never stand in the way.
 
 ## Declared versus verified
 
