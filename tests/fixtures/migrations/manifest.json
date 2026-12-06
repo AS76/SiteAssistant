@@ -574,5 +574,11 @@
     "file": "103_progress_declarations.sql",
     "sqlite": "16abc083a57d186aea0ecb1ff6eeca56c02e9ad58a0006167b7e0ee5ff1198c0",
     "pg": "14bd6ee1125ff9f48c08037f7f78af54dc89789de7e3a9f2b6f15f22c8e6f942"
+  },
+  {
+    "version": "104",
+    "file": "104_document_register.sql",
+    "sqlite": "bf50d1fe42a0ee9e1ed35bf41e56ca3b7ef59bf1c540c3947f77fee0878adc22",
+    "pg": "31d3373590df3b223ad5e942d175d38b050438273c6fb750faa19346089810f9"
   }
 ]

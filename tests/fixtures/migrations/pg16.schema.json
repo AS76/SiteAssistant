@@ -140,7 +140,7 @@
     "validated": true
   },
   "constraint attachments.attachments_entity_type_check": {
-    "definition": "CHECK ((entity_type = ANY (ARRAY['task'::text, 'diary'::text, 'site'::text, 'hse_event'::text, 'hse_inspection'::text, 'deviation'::text, 'client_message'::text])))",
+    "definition": "CHECK ((entity_type = ANY (ARRAY['task'::text, 'diary'::text, 'site'::text, 'hse_event'::text, 'hse_inspection'::text, 'deviation'::text, 'client_message'::text, 'document_revision'::text])))",
     "validated": true
   },
   "constraint attachments.attachments_pkey": {
@@ -164,7 +164,7 @@
     "validated": true
   },
   "constraint audit_events.audit_events_entity_type_check": {
-    "definition": "CHECK ((entity_type = ANY (ARRAY['hse_event'::text, 'certification'::text, 'tool'::text, 'site'::text, 'hse_asset'::text, 'hse_inspection'::text, 'hse_inspection_template'::text, 'inspection_finding'::text, 'purchase_order'::text, 'purchase_order_item'::text, 'package'::text, 'package_item'::text, 'shipment'::text, 'shipment_receipt'::text, 'deviation'::text, 'task'::text, 'place'::text, 'asset'::text, 'wbs_place_link'::text, 'handover_dossier'::text, 'handover_revision'::text, 'handover_attestation'::text, 'handover_release'::text, 'handover_release_state'::text, 'handover_execution_link'::text, 'workforce_person_link'::text, 'workforce_company_link'::text, 'workforce_team_link'::text, 'site_role_assignment'::text, 'wbs'::text, 'client_message'::text, 'member_workforce_link'::text, 'progress_declaration'::text])))",
+    "definition": "CHECK ((entity_type = ANY (ARRAY['hse_event'::text, 'certification'::text, 'tool'::text, 'site'::text, 'hse_asset'::text, 'hse_inspection'::text, 'hse_inspection_template'::text, 'inspection_finding'::text, 'purchase_order'::text, 'purchase_order_item'::text, 'package'::text, 'package_item'::text, 'shipment'::text, 'shipment_receipt'::text, 'deviation'::text, 'task'::text, 'place'::text, 'asset'::text, 'wbs_place_link'::text, 'handover_dossier'::text, 'handover_revision'::text, 'handover_attestation'::text, 'handover_release'::text, 'handover_release_state'::text, 'handover_execution_link'::text, 'workforce_person_link'::text, 'workforce_company_link'::text, 'workforce_team_link'::text, 'site_role_assignment'::text, 'wbs'::text, 'client_message'::text, 'member_workforce_link'::text, 'progress_declaration'::text, 'document'::text, 'document_revision'::text])))",
     "validated": true
   },
   "constraint audit_events.audit_events_pkey": {
@@ -557,6 +557,110 @@
   },
   "constraint diary_entry_versions.diary_entry_versions_pkey": {
     "definition": "PRIMARY KEY (id)",
+    "validated": true
+  },
+  "constraint document_events.document_events_actor_id_fkey": {
+    "definition": "FOREIGN KEY (actor_id) REFERENCES users(id)",
+    "validated": true
+  },
+  "constraint document_events.document_events_document_id_fkey": {
+    "definition": "FOREIGN KEY (document_id) REFERENCES documents(id) ON DELETE CASCADE",
+    "validated": true
+  },
+  "constraint document_events.document_events_event_check": {
+    "definition": "CHECK ((event = ANY (ARRAY['withdrawn'::text, 'reinstated'::text])))",
+    "validated": true
+  },
+  "constraint document_events.document_events_pkey": {
+    "definition": "PRIMARY KEY (id)",
+    "validated": true
+  },
+  "constraint document_events.document_events_site_id_fkey": {
+    "definition": "FOREIGN KEY (site_id) REFERENCES sites(id)",
+    "validated": true
+  },
+  "constraint document_revision_events.document_revision_events_actor_id_fkey": {
+    "definition": "FOREIGN KEY (actor_id) REFERENCES users(id)",
+    "validated": true
+  },
+  "constraint document_revision_events.document_revision_events_event_check": {
+    "definition": "CHECK ((event = ANY (ARRAY['issued'::text, 'superseded'::text])))",
+    "validated": true
+  },
+  "constraint document_revision_events.document_revision_events_pkey": {
+    "definition": "PRIMARY KEY (id)",
+    "validated": true
+  },
+  "constraint document_revision_events.document_revision_events_revision_id_fkey": {
+    "definition": "FOREIGN KEY (revision_id) REFERENCES document_revisions(id) ON DELETE CASCADE",
+    "validated": true
+  },
+  "constraint document_revision_events.document_revision_events_site_id_fkey": {
+    "definition": "FOREIGN KEY (site_id) REFERENCES sites(id)",
+    "validated": true
+  },
+  "constraint document_revisions.document_revisions_check": {
+    "definition": "CHECK (((supersedes_revision_id IS NULL) OR (supersedes_revision_id <> id)))",
+    "validated": true
+  },
+  "constraint document_revisions.document_revisions_created_by_fkey": {
+    "definition": "FOREIGN KEY (created_by) REFERENCES users(id)",
+    "validated": true
+  },
+  "constraint document_revisions.document_revisions_document_id_fkey": {
+    "definition": "FOREIGN KEY (document_id) REFERENCES documents(id) ON DELETE CASCADE",
+    "validated": true
+  },
+  "constraint document_revisions.document_revisions_document_id_seq_key": {
+    "definition": "UNIQUE (document_id, seq)",
+    "validated": true
+  },
+  "constraint document_revisions.document_revisions_pkey": {
+    "definition": "PRIMARY KEY (id)",
+    "validated": true
+  },
+  "constraint document_revisions.document_revisions_seq_check": {
+    "definition": "CHECK ((seq >= 1))",
+    "validated": true
+  },
+  "constraint document_revisions.document_revisions_site_id_fkey": {
+    "definition": "FOREIGN KEY (site_id) REFERENCES sites(id)",
+    "validated": true
+  },
+  "constraint document_revisions.document_revisions_supersedes_revision_id_fkey": {
+    "definition": "FOREIGN KEY (supersedes_revision_id) REFERENCES document_revisions(id)",
+    "validated": true
+  },
+  "constraint documents.documents_category_check": {
+    "definition": "CHECK ((category = ANY (ARRAY['drawing'::text, 'procedure'::text, 'instruction'::text, 'report'::text, 'other'::text])))",
+    "validated": true
+  },
+  "constraint documents.documents_created_by_fkey": {
+    "definition": "FOREIGN KEY (created_by) REFERENCES users(id)",
+    "validated": true
+  },
+  "constraint documents.documents_current_revision_fk": {
+    "definition": "FOREIGN KEY (current_revision_id) REFERENCES document_revisions(id)",
+    "validated": true
+  },
+  "constraint documents.documents_pkey": {
+    "definition": "PRIMARY KEY (id)",
+    "validated": true
+  },
+  "constraint documents.documents_site_id_fkey": {
+    "definition": "FOREIGN KEY (site_id) REFERENCES sites(id)",
+    "validated": true
+  },
+  "constraint documents.documents_site_id_number_key": {
+    "definition": "UNIQUE (site_id, number)",
+    "validated": true
+  },
+  "constraint documents.documents_status_check": {
+    "definition": "CHECK ((status = ANY (ARRAY['active'::text, 'withdrawn'::text])))",
+    "validated": true
+  },
+  "constraint documents.documents_withdrawn_by_fkey": {
+    "definition": "FOREIGN KEY (withdrawn_by) REFERENCES users(id)",
     "validated": true
   },
   "constraint employee_certifications.employee_certifications_employee_id_fkey": {
@@ -2620,6 +2724,15 @@
   "function deviation_due_history_append_only()": {
     "definition": "CREATE OR REPLACE FUNCTION deviation_due_history_append_only()\n RETURNS trigger\n LANGUAGE plpgsql\nAS $function$\nBEGIN RAISE EXCEPTION '% is append-only', TG_TABLE_NAME; END;\n$function$\n"
   },
+  "function document_events_append_only()": {
+    "definition": "CREATE OR REPLACE FUNCTION document_events_append_only()\n RETURNS trigger\n LANGUAGE plpgsql\nAS $function$\nBEGIN\n  IF TG_OP = 'DELETE' AND NOT EXISTS (SELECT 1 FROM documents WHERE id = OLD.document_id) THEN\n    RETURN OLD;\n  END IF;\n  RAISE EXCEPTION 'document_events is append-only';\nEND;\n$function$\n"
+  },
+  "function document_revision_events_append_only()": {
+    "definition": "CREATE OR REPLACE FUNCTION document_revision_events_append_only()\n RETURNS trigger\n LANGUAGE plpgsql\nAS $function$\nBEGIN\n  IF TG_OP = 'DELETE' AND NOT EXISTS (SELECT 1 FROM document_revisions WHERE id = OLD.revision_id) THEN\n    RETURN OLD;\n  END IF;\n  RAISE EXCEPTION 'document_revision_events is append-only';\nEND;\n$function$\n"
+  },
+  "function document_revisions_immutable()": {
+    "definition": "CREATE OR REPLACE FUNCTION document_revisions_immutable()\n RETURNS trigger\n LANGUAGE plpgsql\nAS $function$\nBEGIN\n  IF TG_OP = 'UPDATE' THEN\n    RAISE EXCEPTION 'document_revisions is immutable';\n  END IF;\n  IF TG_OP = 'DELETE' AND EXISTS (SELECT 1 FROM documents WHERE id = OLD.document_id) THEN\n    RAISE EXCEPTION 'document_revisions is immutable';\n  END IF;\n  RETURN OLD;\nEND;\n$function$\n"
+  },
   "function handover_attestations_append_only()": {
     "definition": "CREATE OR REPLACE FUNCTION handover_attestations_append_only()\n RETURNS trigger\n LANGUAGE plpgsql\nAS $function$\nBEGIN RAISE EXCEPTION 'handover_attestations is append-only'; END;\n$function$\n"
   },
@@ -2711,6 +2824,10 @@
   },
   "index attachments_client_message_entity": {
     "definition": "CREATE UNIQUE INDEX attachments_client_message_entity ON attachments USING btree (site_id, entity_id) WHERE (entity_type = 'client_message'::text)",
+    "valid": true
+  },
+  "index attachments_document_revision_entity": {
+    "definition": "CREATE UNIQUE INDEX attachments_document_revision_entity ON attachments USING btree (entity_id) WHERE (entity_type = 'document_revision'::text)",
     "valid": true
   },
   "index attachments_entity": {
@@ -2919,6 +3036,50 @@
   },
   "index diary_site_id_operational_date_shift_key": {
     "definition": "CREATE UNIQUE INDEX diary_site_id_operational_date_shift_key ON diary USING btree (site_id, operational_date, shift)",
+    "valid": true
+  },
+  "index document_events_document": {
+    "definition": "CREATE INDEX document_events_document ON document_events USING btree (document_id, at)",
+    "valid": true
+  },
+  "index document_events_pkey": {
+    "definition": "CREATE UNIQUE INDEX document_events_pkey ON document_events USING btree (id)",
+    "valid": true
+  },
+  "index document_revision_events_pkey": {
+    "definition": "CREATE UNIQUE INDEX document_revision_events_pkey ON document_revision_events USING btree (id)",
+    "valid": true
+  },
+  "index document_revision_events_revision": {
+    "definition": "CREATE INDEX document_revision_events_revision ON document_revision_events USING btree (revision_id, at)",
+    "valid": true
+  },
+  "index document_revisions_document": {
+    "definition": "CREATE INDEX document_revisions_document ON document_revisions USING btree (document_id, seq)",
+    "valid": true
+  },
+  "index document_revisions_document_id_seq_key": {
+    "definition": "CREATE UNIQUE INDEX document_revisions_document_id_seq_key ON document_revisions USING btree (document_id, seq)",
+    "valid": true
+  },
+  "index document_revisions_label": {
+    "definition": "CREATE UNIQUE INDEX document_revisions_label ON document_revisions USING btree (document_id, label) WHERE (label IS NOT NULL)",
+    "valid": true
+  },
+  "index document_revisions_pkey": {
+    "definition": "CREATE UNIQUE INDEX document_revisions_pkey ON document_revisions USING btree (id)",
+    "valid": true
+  },
+  "index documents_pkey": {
+    "definition": "CREATE UNIQUE INDEX documents_pkey ON documents USING btree (id)",
+    "valid": true
+  },
+  "index documents_site_created": {
+    "definition": "CREATE INDEX documents_site_created ON documents USING btree (site_id, created_at, id)",
+    "valid": true
+  },
+  "index documents_site_id_number_key": {
+    "definition": "CREATE UNIQUE INDEX documents_site_id_number_key ON documents USING btree (site_id, number)",
     "valid": true
   },
   "index employee_certifications_pkey": {
@@ -6248,6 +6409,338 @@
         "name": "motivation",
         "type": "text",
         "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      }
+    ]
+  },
+  "table document_events": {
+    "definition": null,
+    "columns": [
+      {
+        "name": "id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "document_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "site_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "event",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "actor_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "at",
+        "type": "timestamp with time zone",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "note",
+        "type": "text",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      }
+    ]
+  },
+  "table document_revision_events": {
+    "definition": null,
+    "columns": [
+      {
+        "name": "id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "revision_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "site_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "event",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "actor_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "at",
+        "type": "timestamp with time zone",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "note",
+        "type": "text",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      }
+    ]
+  },
+  "table document_revisions": {
+    "definition": null,
+    "columns": [
+      {
+        "name": "id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "document_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "site_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "seq",
+        "type": "integer",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "label",
+        "type": "text",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "title",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "note",
+        "type": "text",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "supersedes_revision_id",
+        "type": "uuid",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "created_at",
+        "type": "timestamp with time zone",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "created_by",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      }
+    ]
+  },
+  "table documents": {
+    "definition": null,
+    "columns": [
+      {
+        "name": "id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "site_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "number",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "display_number",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "title",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "category",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "issuer",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "status",
+        "type": "text",
+        "required": true,
+        "default_value": "'active'::text",
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "withdrawn_reason",
+        "type": "text",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "withdrawn_at",
+        "type": "timestamp with time zone",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "withdrawn_by",
+        "type": "uuid",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "current_revision_id",
+        "type": "uuid",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "created_at",
+        "type": "timestamp with time zone",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "created_by",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "updated_at",
+        "type": "timestamp with time zone",
+        "required": true,
         "default_value": null,
         "identity": "",
         "generated": ""
@@ -15090,6 +15583,30 @@
   },
   "trigger deviations.deviations_source_identity": {
     "definition": "CREATE TRIGGER deviations_source_identity BEFORE UPDATE OF source_id, source_system, site_id ON deviations FOR EACH ROW EXECUTE FUNCTION protect_deviation_identity()",
+    "enabled": "O"
+  },
+  "trigger document_events.document_events_no_mutation": {
+    "definition": "CREATE TRIGGER document_events_no_mutation BEFORE DELETE OR UPDATE ON document_events FOR EACH ROW EXECUTE FUNCTION document_events_append_only()",
+    "enabled": "O"
+  },
+  "trigger document_events.document_events_no_truncate": {
+    "definition": "CREATE TRIGGER document_events_no_truncate BEFORE TRUNCATE ON document_events FOR EACH STATEMENT EXECUTE FUNCTION document_events_append_only()",
+    "enabled": "O"
+  },
+  "trigger document_revision_events.document_revision_events_no_mutation": {
+    "definition": "CREATE TRIGGER document_revision_events_no_mutation BEFORE DELETE OR UPDATE ON document_revision_events FOR EACH ROW EXECUTE FUNCTION document_revision_events_append_only()",
+    "enabled": "O"
+  },
+  "trigger document_revision_events.document_revision_events_no_truncate": {
+    "definition": "CREATE TRIGGER document_revision_events_no_truncate BEFORE TRUNCATE ON document_revision_events FOR EACH STATEMENT EXECUTE FUNCTION document_revision_events_append_only()",
+    "enabled": "O"
+  },
+  "trigger document_revisions.document_revisions_no_mutation": {
+    "definition": "CREATE TRIGGER document_revisions_no_mutation BEFORE DELETE OR UPDATE ON document_revisions FOR EACH ROW EXECUTE FUNCTION document_revisions_immutable()",
+    "enabled": "O"
+  },
+  "trigger document_revisions.document_revisions_no_truncate": {
+    "definition": "CREATE TRIGGER document_revisions_no_truncate BEFORE TRUNCATE ON document_revisions FOR EACH STATEMENT EXECUTE FUNCTION document_revisions_immutable()",
     "enabled": "O"
   },
   "trigger handover_attestations.handover_attestations_no_mutation": {
