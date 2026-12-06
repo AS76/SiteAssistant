@@ -568,5 +568,11 @@
     "file": "102_client_message_attachments.sql",
     "sqlite": "b6b868364d50a36133a65edb2d278546c60178578018103d5db6e16faa292308",
     "pg": "22d0169a6e67a19d1089b161bf7f23bedf5d54c4ae279a881689b0b0bf7d8365"
+  },
+  {
+    "version": "103",
+    "file": "103_progress_declarations.sql",
+    "sqlite": "2add01217bce0d67e06f7e53083825b65c8a455abb1054b106b5bdc2b1466847",
+    "pg": "931b10eb887c6e5b64e0ed95c179ab4dc2e5d13cac8380eeda44b72d8d3ba76e"
   }
 ]

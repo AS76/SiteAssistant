@@ -293,6 +293,10 @@ Le voci di avanzamento importate dal sistema di cantiere sono visibili nella vis
 | DELETE | `/api/progress-types/{id}` | owner | Elimina un tipo non assegnato |
 | PATCH | `/api/site-progress/{id}/progress-type` | owner | Assegna o toglie un tipo (`progress_type_id`) |
 | PUT | `/api/site-progress/{id}/steps` | owner/editor | `{ steps: [{ step_id, percent }] }`; aggiunge una registrazione allo storico |
+| GET | `/api/site-progress/{id}/declarations` | membro nel perimetro | Dichiarazione aperta della voce; fuori dal perimetro risponde `404` |
+| POST | `/api/site-progress/{id}/declarations` | owner/editor/site_manager/supervisor/verifier | `{ percent, note?, version? }`; `version` è obbligatoria per ridichiarare e una versione superata o assente risponde `409 PROGRESS_DECLARATION_CONFLICT` |
+| POST | `/api/site-progress/declarations/{id}/reconcile` | owner/editor/site_manager | `{ decision: "verified"\|"rejected", verified_percent?, note?, version }`; l'autore non può mai riconciliare la propria dichiarazione |
+| GET | `/api/site-progress/declarations/{id}/events` | membro nel perimetro | Storico in sola aggiunta: `declared`, `redeclared`, `verified`, `rejected` |
 | GET | `/api/progress/curve?site_id=&from=&to=` | membro con `progress` | Curva per sezione, per giorno di calendario |
 
 Ogni voce riporta descrizione, area PLC, sezione, avanzamento e avanzamento pianificato, scostamento, assegnatario, date pianificate ed effettive, ritardo atteso, `planned_hours`, `booked_hours` e i contrassegni `has_files`, `has_notes`, `has_deviations`. Quando la voce è collegata a un nodo WBS, la risposta include anche `wbs_code` e `wbs_description` del nodo; senza collegamento i due campi sono `null`. Il collegamento alla voce WBS avviene solo quando area PLC e sezione individuano **un solo** nodo; in tutti gli altri casi la voce resta senza collegamento. `planned_hours` è un numero o `null`; se è `null`, l'earned value usa le ore del nodo WBS collegato, quando presenti.
