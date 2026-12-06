@@ -2,7 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { createServer } from '../server/http.mjs';
-import { createSite, createTask, createDiary, updateSiteAssistant } from '../server/repository.mjs';
+import {
+  assignRole, createSite, createTask, createDiary, effectivePermissions, setOverride, updateSiteAssistant,
+} from '../server/repository.mjs';
 import { MODULES, moduleAllowed, listModuleAccess } from '../server/module-access.mjs';
 import { createTool } from '../server/tools.mjs';
 import { createCertification } from '../server/certifications.mjs';
@@ -61,6 +63,21 @@ test('member module access: repository and HTTP', async t => {
     assert.equal((await api('/api/tasks', { method: 'POST', body, cookie: cookies.editor })).status, 201);
     error(await api('/api/tasks', { method: 'POST', body, cookie: cookies.viewer }), 403, 'FORBIDDEN');
     assert.equal((await db.all('SELECT * FROM member_module_access')).length, 0);
+  });
+
+  await t.test('the production gate is module-level and ignores permission overrides', async () => {
+    const f = await fixture();
+    await assignRole(db, f.site.id, { user_id: users.editor.id, role: 'editor', valid_from: '2020-01-01' }, users.owner);
+    assert.ok((await effectivePermissions(db, f.site.id, users.editor.id)).includes('read'));
+    await setOverride(db, f.site.id, {
+      user_id: users.editor.id, permission: 'read', effect: 'deny', valid_from: '2020-01-01',
+      reason: 'synthetic override outside the module gate',
+    }, users.owner);
+    // effectivePermissions evaluates the explicit deny, but the HTTP path does
+    // not consult it: moduleAllowed still decides from membership and presets.
+    assert.ok(!(await effectivePermissions(db, f.site.id, users.editor.id)).includes('read'));
+    assert.equal(await moduleAllowed(db, f.site.id, users.editor, 'tasks'), true);
+    assert.equal((await get(`/api/tasks?site_id=${f.site.id}`)).status, 200);
   });
 
   await t.test('tasks denial blocks list, detail, create, transition and idempotent replay', async () => {

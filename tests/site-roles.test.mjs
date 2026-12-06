@@ -65,6 +65,17 @@ test('site role assignments and permission overrides', async t => {
     await seedSpecialistAssignment(db, siteA, subject.id, 'worker', '2020-01-01');
     await seedSpecialistAssignment(db, siteA, subject.id, 'quality', '2020-01-01');
     assert.deepEqual(await effectivePermissions(db, siteA, subject.id), ['read', 'verify', 'workforce_names', 'write']);
+
+    // No role takes precedence over another: the union keeps the permissions
+    // each template grants, even when another template does not grant that module
+    // (pm's workforce_names row is not allowed, hse's is).
+    const cumulative = randomUUID();
+    await db.run(`INSERT INTO users (id, email, name, password_hash, password_algo, created_at)
+      VALUES (?, 'cumulative@example.invalid', 'Cumulative roles', 'synthetic', 'scrypt', ?)`, cumulative, at);
+    await seedSpecialistAssignment(db, siteA, cumulative, 'pm', '2020-01-01');
+    await seedSpecialistAssignment(db, siteA, cumulative, 'hse', '2020-01-01');
+    assert.deepEqual(await effectivePermissions(db, siteA, cumulative),
+      ['delete', 'manage', 'read', 'verify', 'workforce_names', 'write']);
   });
 
   await t.test('dated validity includes both boundary dates and excludes future or expired roles', async () => {
@@ -107,6 +118,58 @@ test('site role assignments and permission overrides', async t => {
     await setOverride(db, siteA, { user_id: subject.id, permission: 'verify', effect: 'deny', valid_from: '2020-01-01' }, ownerActor);
     assert.ok(!(await effectivePermissions(db, siteA, subject.id)).includes('verify'));
     assert.ok((await effectivePermissions(db, siteB, subject.id)).includes('read') === false);
+
+    // An allow adds a permission the role does not hold; a later deny for the
+    // same permission removes it again and leaves the other grants untouched.
+    const overrideUser = randomUUID();
+    await db.run(`INSERT INTO users (id, email, name, password_hash, password_algo, created_at)
+      VALUES (?, 'override-order@example.invalid', 'Override order', 'synthetic', 'scrypt', ?)`, overrideUser, at);
+    await assignRole(db, siteA, { user_id: overrideUser, role: 'viewer', valid_from: '2020-01-01' }, ownerActor);
+    assert.deepEqual(await effectivePermissions(db, siteA, overrideUser), ['read']);
+    await setOverride(db, siteA, {
+      user_id: overrideUser, permission: 'write', effect: 'allow', valid_from: '2020-01-01',
+    }, ownerActor);
+    assert.deepEqual(await effectivePermissions(db, siteA, overrideUser), ['read', 'write']);
+    await setOverride(db, siteA, {
+      user_id: overrideUser, permission: 'write', effect: 'deny', valid_from: '2020-01-01',
+    }, ownerActor);
+    assert.deepEqual(await effectivePermissions(db, siteA, overrideUser), ['read']);
+  });
+
+  await t.test('revoked, expired or superseded deny overrides stop applying', async () => {
+    const ids = { revoked: randomUUID(), expired: randomUUID(), superseded: randomUUID() };
+    for (const [name, id] of Object.entries(ids)) {
+      await db.run(`INSERT INTO users (id, email, name, password_hash, password_algo, created_at)
+        VALUES (?, ?, 'Inactive override', 'synthetic', 'scrypt', ?)`, id, `override-${name}@example.invalid`, at);
+      await assignRole(db, siteA, { user_id: id, role: 'viewer', valid_from: '2020-01-01' }, ownerActor);
+    }
+
+    const revoked = await setOverride(db, siteA, {
+      user_id: ids.revoked, permission: 'read', effect: 'deny', valid_from: '2020-01-01',
+    }, ownerActor);
+    assert.deepEqual(await effectivePermissions(db, siteA, ids.revoked), []);
+    await db.run('UPDATE site_permission_overrides SET revoked_at = ?, revoked_by = ? WHERE id = ?',
+      '2020-06-01T00:00:00.000Z', owner.id, revoked.id);
+    assert.deepEqual(await effectivePermissions(db, siteA, ids.revoked), ['read']);
+
+    await setOverride(db, siteA, {
+      user_id: ids.expired, permission: 'read', effect: 'deny',
+      valid_from: '2020-01-01', valid_to: '2020-12-31',
+    }, ownerActor);
+    assert.deepEqual(await effectivePermissions(db, siteA, ids.expired, '2020-06-01T00:00:00.000Z'), []);
+    assert.deepEqual(await effectivePermissions(db, siteA, ids.expired, '2021-01-01T00:00:00.000Z'), ['read']);
+
+    const superseded = await setOverride(db, siteA, {
+      user_id: ids.superseded, permission: 'read', effect: 'deny', valid_from: '2020-01-01',
+    }, ownerActor);
+    assert.deepEqual(await effectivePermissions(db, siteA, ids.superseded, '2020-06-01T00:00:00.000Z'), []);
+    await db.run(`INSERT INTO site_permission_overrides
+      (id, site_id, user_id, permission, effect, valid_from, valid_to, revoked_at, revoked_by,
+       supersedes_id, reason, created_at, created_by, updated_at, updated_by)
+      VALUES (?, ?, ?, 'read', 'allow', '2020-01-01T00:00:00.000Z', NULL, NULL, NULL, ?,
+       'synthetic supersession', ?, ?, ?, ?)`,
+    randomUUID(), siteA, ids.superseded, superseded.id, at, owner.id, at, owner.id);
+    assert.deepEqual(await effectivePermissions(db, siteA, ids.superseded, '2020-06-01T00:00:00.000Z'), ['read']);
   });
 
   await t.test('a retroactive correction supersedes without changing the original', async () => {
