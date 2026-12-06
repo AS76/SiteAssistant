@@ -1555,6 +1555,7 @@ export const messages = {
     documentsErrorOutOfOrder: 'Solo la revisione più recente può essere emessa.',
     documentsErrorWithdrawn: 'Il documento è ritirato e non accetta nuove revisioni.',
     documentsErrorFrozen: 'Una revisione emessa non può più essere modificata.',
+    documentsLimitNotice: 'Mostrati i {count} documenti più recenti.',
     documentsErrorNumberExists: 'Esiste già un documento con questo numero nel cantiere.',
   },
   en: {
@@ -3049,6 +3050,7 @@ export const messages = {
     documentsErrorOutOfOrder: 'Only the latest revision can be issued.',
     documentsErrorWithdrawn: 'The document is withdrawn and accepts no new revisions.',
     documentsErrorFrozen: 'An issued revision can no longer be changed.',
+    documentsLimitNotice: 'Showing the {count} most recent documents.',
     documentsErrorNumberExists: 'A document with this number already exists on the site.',
   },
 };

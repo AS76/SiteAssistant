@@ -492,7 +492,8 @@ export function createApi({ baseUrl = DEFAULT_BASE_URL, fetchImpl = globalThis.f
     listDiaryVersions: id => request(`/api/diary/${encodeURIComponent(id)}/versions`),
     createDiary: async (input, options) => diaryFromApi(await request('/api/diary', diaryPayload(input), options)),
     // Document register: camelCase at the boundary, snake_case on the wire.
-    listDocuments: async siteId => (await request(`/api/documents${query({ site_id: siteId })}`)).map(documentFromApi),
+    listDocuments: async (siteId, { limit = 500 } = {}) => (await request(
+      `/api/documents${query({ site_id: siteId, limit })}`)).map(documentFromApi),
     getDocument: async id => documentFromApi(await request(`/api/documents/${encodeURIComponent(id)}`)),
     createDocument: async input => documentFromApi(await request('/api/documents', {
       site_id: input.siteId ?? input.site_id, number: input.number, title: input.title,

@@ -2309,6 +2309,9 @@ async function submitDocumentForm(form) {
   if (!documentCanWrite(role(), offline || !navigator.onLine)) throw new Error('forbidden');
   const kind = form.dataset.documentForm;
   const selected = siteId;
+  // The write can outlive the dialog: remember which detail asked for it, so a
+  // late answer cannot reopen a closed dialog or replace another one.
+  const modalStamp = modalVersion;
   const data = Object.fromEntries(new FormData(form));
   const documentId = form.dataset.document || '';
   if (kind === 'create') {
@@ -2316,13 +2319,20 @@ async function submitDocumentForm(form) {
       siteId: selected, number: data.number, title: data.title, category: data.category, issuer: data.issuer,
     });
     documentsCache.delete(selected);
+    if (siteId !== selected) return;
     closeModal();
-    if (siteId === selected && view === 'documents') render();
+    if (view === 'documents') render();
     toast(t('documentsCreated'));
     return;
   }
   if (kind === 'revision') {
-    await api.addDocumentRevision(documentId, { label: data.label, title: data.title, note: data.note });
+    // A blank optional field means "inherit the document title": sending an
+    // empty string would be rejected instead of triggering that inheritance.
+    await api.addDocumentRevision(documentId, {
+      ...(String(data.label ?? '').trim() ? { label: String(data.label).trim() } : {}),
+      ...(String(data.title ?? '').trim() ? { title: String(data.title).trim() } : {}),
+      ...(String(data.note ?? '').trim() ? { note: String(data.note).trim() } : {}),
+    });
   } else if (kind === 'revision-upload') {
     const file = data.file;
     if (!file?.size || file.size > 10 * 1024 * 1024) throw new Error('documentsFileInvalid');
@@ -2335,8 +2345,10 @@ async function submitDocumentForm(form) {
     await api.withdrawDocument(documentId, { reason });
   }
   documentsCache.delete(selected);
-  if (siteId === selected && view === 'documents') render();
-  if (documentId) await showDocumentDetail(documentId);
+  if (siteId !== selected) return;
+  if (view === 'documents') render();
+  // Only the dialog that started the write may be replaced by its result.
+  if (documentId && modalStamp === modalVersion) await showDocumentDetail(documentId);
   toast(t('actionSaved'));
 }
 

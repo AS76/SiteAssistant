@@ -7,6 +7,8 @@
 // The interface therefore never offers to edit or delete a revision.
 
 export const documentWriteRoles = Object.freeze(['owner', 'editor']);
+// Matches the server's MAX_LIMIT: past this page the UI says the list is bounded.
+export const DOCUMENT_LIST_LIMIT = 500;
 export const documentCategories = Object.freeze(['drawing', 'procedure', 'instruction', 'report', 'other']);
 
 // Every key this module renders. The test uses the list to prove both
@@ -25,7 +27,7 @@ export const documentMessageKeys = Object.freeze([
   'documentsAddRevision', 'documentsRevisionTitle', 'documentsRevisionNote', 'documentsUpload',
   'documentsUploadHint', 'documentsUploadFile', 'documentsIssue', 'documentsIssueNote', 'documentsIssueHint',
   'documentsWithdraw', 'documentsWithdrawHint', 'documentsWithdrawConfirm', 'documentsCreated',
-  'documentsFileInvalid', 'documentsReasonRequired',
+  'documentsFileInvalid', 'documentsReasonRequired', 'documentsLimitNotice',
   'documentsErrorFileRequired', 'documentsErrorAlreadyIssued', 'documentsErrorOutOfOrder',
   'documentsErrorWithdrawn', 'documentsErrorFrozen', 'documentsErrorNumberExists',
 ]);
@@ -203,7 +205,11 @@ export function documentListMarkup(rows, ctx = {}) {
   if (!documents.length) {
     return `<div class="empty"><strong>${esc(t('documentsEmpty'))}</strong>${esc(t('documentsEmptyHint'))}</div>`;
   }
-  return `<div class="table-scroll"><table class="documents-table">
+  // The server returns a bounded page (500). Say so instead of presenting a
+  // partial register as complete.
+  const limitNotice = documents.length >= DOCUMENT_LIST_LIMIT
+    ? `<p class="note documents-limit" role="status">${esc(fill(t('documentsLimitNotice'), { count: DOCUMENT_LIST_LIMIT }))}</p>` : '';
+  return `${limitNotice}<div class="table-scroll"><table class="documents-table">
     <thead><tr>
       <th scope="col">${esc(t('documentsNumber'))}</th>
       <th scope="col">${esc(t('documentsTitleField'))}</th>
@@ -226,6 +232,7 @@ function uploadForm(revision, ctx) {
   const { t, esc } = context(ctx);
   return `<form class="documents-inline-form" data-document-form="revision-upload"
     data-revision="${esc(revision.id)}" data-document="${esc(revision.documentId)}">
+    <div class="form-error" role="alert" tabindex="-1" hidden></div>
     <label class="field"><span>${esc(t('documentsUploadFile'))}</span>
       <input type="file" name="file" required></label>
     <p class="note">${esc(t('documentsUploadHint'))}</p>
@@ -237,6 +244,7 @@ function issueForm(revision, ctx) {
   const { t, esc } = context(ctx);
   return `<form class="documents-inline-form" data-document-form="issue"
     data-revision="${esc(revision.id)}" data-document="${esc(revision.documentId)}">
+    <div class="form-error" role="alert" tabindex="-1" hidden></div>
     <label class="field"><span>${esc(t('documentsIssueNote'))} <small>(${esc(t('optional'))})</small></span>
       <input name="note" maxlength="2000"></label>
     <p class="note">${esc(t('documentsIssueHint'))}</p>

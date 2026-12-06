@@ -184,7 +184,7 @@ test('the API client hits the documented paths and methods with camelCase mappin
   };
 
   const list = await call([], api => api.listDocuments('site-1'));
-  assert.equal(list.calls[0].url, 'https://api.example.invalid/api/documents?site_id=site-1');
+  assert.equal(list.calls[0].url, 'https://api.example.invalid/api/documents?site_id=site-1&limit=500');
   assert.equal(list.calls[0].options.method, undefined);
 
   const created = await call({ id: 'doc-1', site_id: 'site-1', number: 'D-001', title: 'T', category: 'drawing', issuer: 'I' },
