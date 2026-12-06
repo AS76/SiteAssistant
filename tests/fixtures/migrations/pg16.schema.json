@@ -140,7 +140,7 @@
     "validated": true
   },
   "constraint attachments.attachments_entity_type_check": {
-    "definition": "CHECK ((entity_type = ANY (ARRAY['task'::text, 'diary'::text, 'site'::text, 'hse_event'::text, 'hse_inspection'::text, 'deviation'::text, 'client_message'::text, 'document_revision'::text])))",
+    "definition": "CHECK ((entity_type = ANY (ARRAY['task'::text, 'diary'::text, 'site'::text, 'hse_event'::text, 'hse_inspection'::text, 'deviation'::text, 'client_message'::text, 'document_revision'::text, 'correspondence'::text])))",
     "validated": true
   },
   "constraint attachments.attachments_pkey": {
@@ -164,7 +164,7 @@
     "validated": true
   },
   "constraint audit_events.audit_events_entity_type_check": {
-    "definition": "CHECK ((entity_type = ANY (ARRAY['hse_event'::text, 'certification'::text, 'tool'::text, 'site'::text, 'hse_asset'::text, 'hse_inspection'::text, 'hse_inspection_template'::text, 'inspection_finding'::text, 'purchase_order'::text, 'purchase_order_item'::text, 'package'::text, 'package_item'::text, 'shipment'::text, 'shipment_receipt'::text, 'deviation'::text, 'task'::text, 'place'::text, 'asset'::text, 'wbs_place_link'::text, 'handover_dossier'::text, 'handover_revision'::text, 'handover_attestation'::text, 'handover_release'::text, 'handover_release_state'::text, 'handover_execution_link'::text, 'workforce_person_link'::text, 'workforce_company_link'::text, 'workforce_team_link'::text, 'site_role_assignment'::text, 'wbs'::text, 'client_message'::text, 'member_workforce_link'::text, 'progress_declaration'::text, 'document'::text, 'document_revision'::text])))",
+    "definition": "CHECK ((entity_type = ANY (ARRAY['hse_event'::text, 'certification'::text, 'tool'::text, 'site'::text, 'hse_asset'::text, 'hse_inspection'::text, 'hse_inspection_template'::text, 'inspection_finding'::text, 'purchase_order'::text, 'purchase_order_item'::text, 'package'::text, 'package_item'::text, 'shipment'::text, 'shipment_receipt'::text, 'deviation'::text, 'task'::text, 'place'::text, 'asset'::text, 'wbs_place_link'::text, 'handover_dossier'::text, 'handover_revision'::text, 'handover_attestation'::text, 'handover_release'::text, 'handover_release_state'::text, 'handover_execution_link'::text, 'workforce_person_link'::text, 'workforce_company_link'::text, 'workforce_team_link'::text, 'site_role_assignment'::text, 'wbs'::text, 'client_message'::text, 'member_workforce_link'::text, 'progress_declaration'::text, 'document'::text, 'document_revision'::text, 'correspondence'::text, 'correspondence_snapshot'::text, 'correspondence_transmittal_item'::text])))",
     "validated": true
   },
   "constraint audit_events.audit_events_pkey": {
@@ -273,6 +273,138 @@
   },
   "constraint client_messages.client_messages_state_check": {
     "definition": "CHECK ((state = ANY (ARRAY['draft'::text, 'in_review'::text, 'approved'::text, 'rejected'::text, 'cancelled'::text])))",
+    "validated": true
+  },
+  "constraint correspondence.correspondence_amends_correspondence_id_fkey": {
+    "definition": "FOREIGN KEY (amends_correspondence_id) REFERENCES correspondence(id)",
+    "validated": true
+  },
+  "constraint correspondence.correspondence_check": {
+    "definition": "CHECK (((amends_correspondence_id IS NULL) OR (amends_correspondence_id <> id)))",
+    "validated": true
+  },
+  "constraint correspondence.correspondence_created_by_fkey": {
+    "definition": "FOREIGN KEY (created_by) REFERENCES users(id)",
+    "validated": true
+  },
+  "constraint correspondence.correspondence_direction_check": {
+    "definition": "CHECK ((direction = ANY (ARRAY['outgoing'::text, 'incoming'::text])))",
+    "validated": true
+  },
+  "constraint correspondence.correspondence_document_revision_id_fkey": {
+    "definition": "FOREIGN KEY (document_revision_id) REFERENCES document_revisions(id)",
+    "validated": true
+  },
+  "constraint correspondence.correspondence_kind_check": {
+    "definition": "CHECK ((kind = ANY (ARRAY['rfi'::text, 'instruction'::text, 'notice'::text, 'letter'::text, 'transmittal'::text])))",
+    "validated": true
+  },
+  "constraint correspondence.correspondence_pkey": {
+    "definition": "PRIMARY KEY (id)",
+    "validated": true
+  },
+  "constraint correspondence.correspondence_site_id_fkey": {
+    "definition": "FOREIGN KEY (site_id) REFERENCES sites(id)",
+    "validated": true
+  },
+  "constraint correspondence.correspondence_site_id_kind_number_key": {
+    "definition": "UNIQUE (site_id, kind, number)",
+    "validated": true
+  },
+  "constraint correspondence.correspondence_status_check": {
+    "definition": "CHECK ((status = ANY (ARRAY['open'::text, 'answered'::text, 'closed'::text, 'cancelled'::text])))",
+    "validated": true
+  },
+  "constraint correspondence_events.correspondence_events_actor_id_fkey": {
+    "definition": "FOREIGN KEY (actor_id) REFERENCES users(id)",
+    "validated": true
+  },
+  "constraint correspondence_events.correspondence_events_channel_check": {
+    "definition": "CHECK (((channel IS NULL) OR (channel = ANY (ARRAY['email'::text, 'pec'::text, 'portal'::text, 'handover'::text, 'post'::text, 'other'::text]))))",
+    "validated": true
+  },
+  "constraint correspondence_events.correspondence_events_correspondence_id_fkey": {
+    "definition": "FOREIGN KEY (correspondence_id) REFERENCES correspondence(id) ON DELETE CASCADE",
+    "validated": true
+  },
+  "constraint correspondence_events.correspondence_events_event_check": {
+    "definition": "CHECK ((event = ANY (ARRAY['recorded'::text, 'transmitted'::text, 'answered'::text, 'closed'::text, 'cancelled'::text])))",
+    "validated": true
+  },
+  "constraint correspondence_events.correspondence_events_pkey": {
+    "definition": "PRIMARY KEY (id)",
+    "validated": true
+  },
+  "constraint correspondence_events.correspondence_events_site_id_fkey": {
+    "definition": "FOREIGN KEY (site_id) REFERENCES sites(id)",
+    "validated": true
+  },
+  "constraint correspondence_recipients.correspondence_recipients_correspondence_id_fkey": {
+    "definition": "FOREIGN KEY (correspondence_id) REFERENCES correspondence(id) ON DELETE CASCADE",
+    "validated": true
+  },
+  "constraint correspondence_recipients.correspondence_recipients_correspondence_id_ordinal_key": {
+    "definition": "UNIQUE (correspondence_id, ordinal)",
+    "validated": true
+  },
+  "constraint correspondence_recipients.correspondence_recipients_kind_check": {
+    "definition": "CHECK ((kind = ANY (ARRAY['to'::text, 'cc'::text])))",
+    "validated": true
+  },
+  "constraint correspondence_recipients.correspondence_recipients_ordinal_check": {
+    "definition": "CHECK ((ordinal >= 1))",
+    "validated": true
+  },
+  "constraint correspondence_recipients.correspondence_recipients_pkey": {
+    "definition": "PRIMARY KEY (id)",
+    "validated": true
+  },
+  "constraint correspondence_recipients.correspondence_recipients_site_id_fkey": {
+    "definition": "FOREIGN KEY (site_id) REFERENCES sites(id)",
+    "validated": true
+  },
+  "constraint correspondence_snapshots.correspondence_snapshots_correspondence_id_fkey": {
+    "definition": "FOREIGN KEY (correspondence_id) REFERENCES correspondence(id) ON DELETE CASCADE",
+    "validated": true
+  },
+  "constraint correspondence_snapshots.correspondence_snapshots_created_by_fkey": {
+    "definition": "FOREIGN KEY (created_by) REFERENCES users(id)",
+    "validated": true
+  },
+  "constraint correspondence_snapshots.correspondence_snapshots_event_id_fkey": {
+    "definition": "FOREIGN KEY (event_id) REFERENCES correspondence_events(id) ON DELETE CASCADE",
+    "validated": true
+  },
+  "constraint correspondence_snapshots.correspondence_snapshots_event_id_key": {
+    "definition": "UNIQUE (event_id)",
+    "validated": true
+  },
+  "constraint correspondence_snapshots.correspondence_snapshots_pkey": {
+    "definition": "PRIMARY KEY (id)",
+    "validated": true
+  },
+  "constraint correspondence_snapshots.correspondence_snapshots_site_id_fkey": {
+    "definition": "FOREIGN KEY (site_id) REFERENCES sites(id)",
+    "validated": true
+  },
+  "constraint correspondence_transmittal_items.correspondence_transmittal_it_correspondence_id_document_re_key": {
+    "definition": "UNIQUE (correspondence_id, document_revision_id)",
+    "validated": true
+  },
+  "constraint correspondence_transmittal_items.correspondence_transmittal_items_correspondence_id_fkey": {
+    "definition": "FOREIGN KEY (correspondence_id) REFERENCES correspondence(id) ON DELETE CASCADE",
+    "validated": true
+  },
+  "constraint correspondence_transmittal_items.correspondence_transmittal_items_document_revision_id_fkey": {
+    "definition": "FOREIGN KEY (document_revision_id) REFERENCES document_revisions(id)",
+    "validated": true
+  },
+  "constraint correspondence_transmittal_items.correspondence_transmittal_items_pkey": {
+    "definition": "PRIMARY KEY (id)",
+    "validated": true
+  },
+  "constraint correspondence_transmittal_items.correspondence_transmittal_items_site_id_fkey": {
+    "definition": "FOREIGN KEY (site_id) REFERENCES sites(id)",
     "validated": true
   },
   "constraint cost_impact_deviations.cost_impact_deviations_cost_impact_id_fkey": {
@@ -2721,6 +2853,12 @@
   "function client_message_state_events_append_only()": {
     "definition": "CREATE OR REPLACE FUNCTION client_message_state_events_append_only()\n RETURNS trigger\n LANGUAGE plpgsql\nAS $function$\nBEGIN\n  IF TG_OP = 'DELETE' AND NOT EXISTS (SELECT 1 FROM client_messages WHERE id = OLD.message_id) THEN\n    RETURN OLD;\n  END IF;\n  RAISE EXCEPTION 'client_message_state_events is append-only';\nEND;\n$function$\n"
   },
+  "function correspondence_events_append_only()": {
+    "definition": "CREATE OR REPLACE FUNCTION correspondence_events_append_only()\n RETURNS trigger\n LANGUAGE plpgsql\nAS $function$\nBEGIN\n  IF TG_OP = 'DELETE' AND NOT EXISTS (SELECT 1 FROM correspondence WHERE id = OLD.correspondence_id) THEN\n    RETURN OLD;\n  END IF;\n  RAISE EXCEPTION 'correspondence_events is append-only';\nEND;\n$function$\n"
+  },
+  "function correspondence_snapshots_immutable()": {
+    "definition": "CREATE OR REPLACE FUNCTION correspondence_snapshots_immutable()\n RETURNS trigger\n LANGUAGE plpgsql\nAS $function$\nBEGIN\n  IF TG_OP = 'UPDATE' THEN\n    RAISE EXCEPTION 'correspondence_snapshots is immutable';\n  END IF;\n  IF TG_OP = 'DELETE' AND EXISTS (SELECT 1 FROM correspondence WHERE id = OLD.correspondence_id) THEN\n    RAISE EXCEPTION 'correspondence_snapshots is immutable';\n  END IF;\n  RETURN OLD;\nEND;\n$function$\n"
+  },
   "function deviation_due_history_append_only()": {
     "definition": "CREATE OR REPLACE FUNCTION deviation_due_history_append_only()\n RETURNS trigger\n LANGUAGE plpgsql\nAS $function$\nBEGIN RAISE EXCEPTION '% is append-only', TG_TABLE_NAME; END;\n$function$\n"
   },
@@ -2900,6 +3038,70 @@
   },
   "index client_messages_site": {
     "definition": "CREATE INDEX client_messages_site ON client_messages USING btree (site_id, created_at)",
+    "valid": true
+  },
+  "index correspondence_document_revision": {
+    "definition": "CREATE INDEX correspondence_document_revision ON correspondence USING btree (document_revision_id)",
+    "valid": true
+  },
+  "index correspondence_events_correspondence": {
+    "definition": "CREATE INDEX correspondence_events_correspondence ON correspondence_events USING btree (correspondence_id, recorded_at)",
+    "valid": true
+  },
+  "index correspondence_events_pkey": {
+    "definition": "CREATE UNIQUE INDEX correspondence_events_pkey ON correspondence_events USING btree (id)",
+    "valid": true
+  },
+  "index correspondence_pkey": {
+    "definition": "CREATE UNIQUE INDEX correspondence_pkey ON correspondence USING btree (id)",
+    "valid": true
+  },
+  "index correspondence_recipients_correspondence": {
+    "definition": "CREATE INDEX correspondence_recipients_correspondence ON correspondence_recipients USING btree (correspondence_id, ordinal)",
+    "valid": true
+  },
+  "index correspondence_recipients_correspondence_id_ordinal_key": {
+    "definition": "CREATE UNIQUE INDEX correspondence_recipients_correspondence_id_ordinal_key ON correspondence_recipients USING btree (correspondence_id, ordinal)",
+    "valid": true
+  },
+  "index correspondence_recipients_pkey": {
+    "definition": "CREATE UNIQUE INDEX correspondence_recipients_pkey ON correspondence_recipients USING btree (id)",
+    "valid": true
+  },
+  "index correspondence_site_created": {
+    "definition": "CREATE INDEX correspondence_site_created ON correspondence USING btree (site_id, created_at, id)",
+    "valid": true
+  },
+  "index correspondence_site_id_kind_number_key": {
+    "definition": "CREATE UNIQUE INDEX correspondence_site_id_kind_number_key ON correspondence USING btree (site_id, kind, number)",
+    "valid": true
+  },
+  "index correspondence_site_list": {
+    "definition": "CREATE INDEX correspondence_site_list ON correspondence USING btree (site_id, kind, status, due_date)",
+    "valid": true
+  },
+  "index correspondence_snapshots_correspondence": {
+    "definition": "CREATE INDEX correspondence_snapshots_correspondence ON correspondence_snapshots USING btree (correspondence_id, created_at)",
+    "valid": true
+  },
+  "index correspondence_snapshots_event_id_key": {
+    "definition": "CREATE UNIQUE INDEX correspondence_snapshots_event_id_key ON correspondence_snapshots USING btree (event_id)",
+    "valid": true
+  },
+  "index correspondence_snapshots_pkey": {
+    "definition": "CREATE UNIQUE INDEX correspondence_snapshots_pkey ON correspondence_snapshots USING btree (id)",
+    "valid": true
+  },
+  "index correspondence_transmittal_it_correspondence_id_document_re_key": {
+    "definition": "CREATE UNIQUE INDEX correspondence_transmittal_it_correspondence_id_document_re_key ON correspondence_transmittal_items USING btree (correspondence_id, document_revision_id)",
+    "valid": true
+  },
+  "index correspondence_transmittal_items_correspondence": {
+    "definition": "CREATE INDEX correspondence_transmittal_items_correspondence ON correspondence_transmittal_items USING btree (correspondence_id, document_number)",
+    "valid": true
+  },
+  "index correspondence_transmittal_items_pkey": {
+    "definition": "CREATE UNIQUE INDEX correspondence_transmittal_items_pkey ON correspondence_transmittal_items USING btree (id)",
     "valid": true
   },
   "index cost_impact_deviations_pkey": {
@@ -5234,6 +5436,439 @@
         "type": "text",
         "required": true,
         "default_value": "'unsent'::text",
+        "identity": "",
+        "generated": ""
+      }
+    ]
+  },
+  "table correspondence": {
+    "definition": null,
+    "columns": [
+      {
+        "name": "id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "site_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "kind",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "number",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "display_number",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "subject",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "body",
+        "type": "text",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "direction",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "counterparty",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "status",
+        "type": "text",
+        "required": true,
+        "default_value": "'open'::text",
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "response_required",
+        "type": "boolean",
+        "required": true,
+        "default_value": "false",
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "due_date",
+        "type": "date",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "document_revision_id",
+        "type": "uuid",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "amends_correspondence_id",
+        "type": "uuid",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "version",
+        "type": "integer",
+        "required": true,
+        "default_value": "1",
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "created_at",
+        "type": "timestamp with time zone",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "created_by",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "updated_at",
+        "type": "timestamp with time zone",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      }
+    ]
+  },
+  "table correspondence_events": {
+    "definition": null,
+    "columns": [
+      {
+        "name": "id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "correspondence_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "site_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "event",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "channel",
+        "type": "text",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "actor_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "recorded_at",
+        "type": "timestamp with time zone",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "effective_at",
+        "type": "timestamp with time zone",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "note",
+        "type": "text",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "version",
+        "type": "integer",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      }
+    ]
+  },
+  "table correspondence_recipients": {
+    "definition": null,
+    "columns": [
+      {
+        "name": "id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "correspondence_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "site_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "kind",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "name",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "email",
+        "type": "text",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "ordinal",
+        "type": "integer",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      }
+    ]
+  },
+  "table correspondence_snapshots": {
+    "definition": null,
+    "columns": [
+      {
+        "name": "id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "correspondence_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "site_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "event_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "content",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "recipients",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "attachments",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "snapshot_hash",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "created_at",
+        "type": "timestamp with time zone",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "created_by",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      }
+    ]
+  },
+  "table correspondence_transmittal_items": {
+    "definition": null,
+    "columns": [
+      {
+        "name": "id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "correspondence_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "site_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "document_revision_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "document_number",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "revision_label",
+        "type": "text",
+        "required": false,
+        "default_value": null,
         "identity": "",
         "generated": ""
       }
@@ -15567,6 +16202,22 @@
   },
   "trigger client_message_state_events.client_message_state_events_no_truncate": {
     "definition": "CREATE TRIGGER client_message_state_events_no_truncate BEFORE TRUNCATE ON client_message_state_events FOR EACH STATEMENT EXECUTE FUNCTION client_message_state_events_append_only()",
+    "enabled": "O"
+  },
+  "trigger correspondence_events.correspondence_events_no_mutation": {
+    "definition": "CREATE TRIGGER correspondence_events_no_mutation BEFORE DELETE OR UPDATE ON correspondence_events FOR EACH ROW EXECUTE FUNCTION correspondence_events_append_only()",
+    "enabled": "O"
+  },
+  "trigger correspondence_events.correspondence_events_no_truncate": {
+    "definition": "CREATE TRIGGER correspondence_events_no_truncate BEFORE TRUNCATE ON correspondence_events FOR EACH STATEMENT EXECUTE FUNCTION correspondence_events_append_only()",
+    "enabled": "O"
+  },
+  "trigger correspondence_snapshots.correspondence_snapshots_no_mutation": {
+    "definition": "CREATE TRIGGER correspondence_snapshots_no_mutation BEFORE DELETE OR UPDATE ON correspondence_snapshots FOR EACH ROW EXECUTE FUNCTION correspondence_snapshots_immutable()",
+    "enabled": "O"
+  },
+  "trigger correspondence_snapshots.correspondence_snapshots_no_truncate": {
+    "definition": "CREATE TRIGGER correspondence_snapshots_no_truncate BEFORE TRUNCATE ON correspondence_snapshots FOR EACH STATEMENT EXECUTE FUNCTION correspondence_snapshots_immutable()",
     "enabled": "O"
   },
   "trigger deviation_due_history.deviation_due_history_no_mutation": {
