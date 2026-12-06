@@ -33,6 +33,11 @@ import {
   createDocument, listDocuments, getDocument, addRevision, issueRevision, withdrawDocument,
   attachRevisionFile, getRevisionAttachment,
 } from './documents.mjs';
+import {
+  createCorrespondence, listCorrespondence, getCorrespondence, updateCorrespondence,
+  recordCorrespondenceEvent, setTransmittalItems, attachCorrespondenceFile,
+  getCorrespondenceAttachment, deleteCorrespondenceAttachment,
+} from './correspondence.mjs';
 import { createMemberWorkforceLink, listMemberWorkforceLinks, removeMemberWorkforceLink } from './member-workforce-links.mjs';
 import { scheduleOverview, listBaselines, getBaseline, createBaseline, listFreezes, getFreeze, createFreeze,
   exportBaseline, exportFreeze } from './schedule-baselines.mjs';
@@ -100,6 +105,7 @@ import {
   createAttachment, listAttachments, getAttachment, deleteAttachment, MAX_ATTACHMENT_BYTES,
   MAX_CLIENT_MESSAGE_ATTACHMENT_BYTES, createClientMessageAttachment, getClientMessageAttachment,
   deleteClientMessageAttachment, MAX_DOCUMENT_REVISION_ATTACHMENT_BYTES,
+  MAX_CORRESPONDENCE_ATTACHMENT_BYTES,
 } from './repository.mjs';
 
 function json(response, status, data) {
@@ -1216,6 +1222,60 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
         return json(response, 200, await upsertClientMessageTemplate(db, {
           ...input, site_id: clientMessageTemplates[1],
         }, user));
+      }
+      // Correspondence: the specific sub-routes are matched before the generic
+      // :id route, because a correspondence id and an attachment id are both
+      // UUIDs and order is what decides.
+      const correspondenceAttachment = /^\/api\/correspondence\/([^/]+)\/attachments\/([^/]+)$/.exec(path);
+      if (correspondenceAttachment) {
+        if (method === 'GET') {
+          const file = await getCorrespondenceAttachment(db, correspondenceAttachment[1], correspondenceAttachment[2], user, storage);
+          await sendAttachmentFile(db, response, file, user);
+          return;
+        }
+        if (method === 'DELETE') {
+          await deleteCorrespondenceAttachment(db, correspondenceAttachment[1], correspondenceAttachment[2], user, storage);
+          response.writeHead(204);
+          response.end();
+          return;
+        }
+      }
+      const correspondenceAttachmentUpload = /^\/api\/correspondence\/([^/]+)\/attachment$/.exec(path);
+      if (correspondenceAttachmentUpload && method === 'POST') {
+        const input = await readJson(request, { maxBytes: 4 * Math.ceil(MAX_CORRESPONDENCE_ATTACHMENT_BYTES / 3) + 65536 });
+        return json(response, 201, await attachCorrespondenceFile(db, correspondenceAttachmentUpload[1], input, user,
+          storage, request.headers['idempotency-key']));
+      }
+      const correspondenceEvents = /^\/api\/correspondence\/([^/]+)\/events$/.exec(path);
+      if (correspondenceEvents && method === 'POST') {
+        return json(response, 200, await recordCorrespondenceEvent(db, correspondenceEvents[1], await readJson(request), user));
+      }
+      const correspondenceItems = /^\/api\/correspondence\/([^/]+)\/transmittal-items$/.exec(path);
+      if (correspondenceItems && method === 'POST') {
+        return json(response, 200, await setTransmittalItems(db, correspondenceItems[1], await readJson(request), user));
+      }
+      if (path === '/api/correspondence' && method === 'GET') {
+        const siteId = siteFromQuery(url, ['site_id', 'siteId', 'kind', 'status', 'due', 'limit', 'now',
+          'due_soon_days', 'dueSoonDays']);
+        if (!siteId) throw new RepositoryError(400, 'site_id is required.', 'VALIDATION_ERROR');
+        return json(response, 200, await listCorrespondence(db, siteId, user, {
+          kind: url.searchParams.get('kind') ?? undefined,
+          status: url.searchParams.get('status') ?? undefined,
+          due: url.searchParams.get('due') ?? undefined,
+          limit: url.searchParams.get('limit'),
+          now: url.searchParams.get('now') ?? undefined,
+          dueSoonDays: url.searchParams.get('due_soon_days') ?? url.searchParams.get('dueSoonDays') ?? undefined,
+        }));
+      }
+      if (path === '/api/correspondence' && method === 'POST') {
+        return json(response, 201, await createCorrespondence(db, await readJson(request), user));
+      }
+      const correspondence = /^\/api\/correspondence\/([^/]+)$/.exec(path);
+      if (correspondence && method === 'GET') {
+        return json(response, 200, await getCorrespondence(db, correspondence[1], user));
+      }
+      if (correspondence && method === 'PATCH') {
+        return json(response, 200, await updateCorrespondence(db, correspondence[1], await readJson(request), user));
       }
       // The revision routes are matched before the generic :id route: a
       // revision id and a document id are both UUIDs, so order is what decides.
