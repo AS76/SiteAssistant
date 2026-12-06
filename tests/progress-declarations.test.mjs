@@ -96,8 +96,14 @@ for (const driver of ['sqlite', 'pg']) test(`progress declarations ${driver}`, {
   };
   const auditRows = site => db.all(`SELECT * FROM audit_events
     WHERE site_id = ? AND entity_type = 'progress_declaration' ORDER BY at, id`, site.id);
-  const eventRows = declarationId => db.all(`SELECT * FROM progress_declaration_events
-    WHERE declaration_id = ? ORDER BY version, at, id`, declarationId);
+  // PostgreSQL returns NUMERIC as text; the assertions compare numbers.
+  const eventRows = async declarationId => (await db.all(`SELECT * FROM progress_declaration_events
+    WHERE declaration_id = ? ORDER BY version, at, id`, declarationId)).map(row => ({
+    ...row,
+    from_percent: row.from_percent == null ? null : Number(row.from_percent),
+    to_percent: row.to_percent == null ? null : Number(row.to_percent),
+    version: Number(row.version),
+  }));
   const declarationCount = async site => Number((await db.get(
     'SELECT count(*) AS total FROM progress_declarations WHERE site_id = ?', site.id)).total);
 
