@@ -197,6 +197,7 @@ import './c13-execution-links-ui.test.mjs';
 import './client-messages-ui.test.mjs';
 import './progress-declarations-ui.test.mjs';
 import './documents-ui.test.mjs';
+import './correspondence-ui.test.mjs';
 
 import './site-roles.test.mjs';
 import './site-roles-api.test.mjs';
