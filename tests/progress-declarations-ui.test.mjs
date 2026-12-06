@@ -280,3 +280,14 @@ test('the client reads the status endpoint with the site filter and maps the row
   assert.equal(calls[0].options.credentials, 'include');
   assert.deepEqual(rows, [{ siteProgressItemId: 'item-1', state: 'declared', stagnationDays: 14, stagnating: false }]);
 });
+
+test('a successful declaration repaints the list after invalidating the status cache', () => {
+  const start = appSource.indexOf('async function submitProgressDeclaration(');
+  const end = appSource.indexOf('\nfunction showDeclarationMessage', start);
+  assert.ok(start >= 0 && end > start, 'submit function');
+  const body = appSource.slice(start, end);
+  const invalidate = body.indexOf("delete('progressStatus')");
+  const repaint = body.indexOf('\n  render();', invalidate);
+  assert.ok(invalidate >= 0, 'status cache invalidated');
+  assert.ok(repaint > invalidate, 'list repainted after invalidation');
+});

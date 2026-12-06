@@ -5028,6 +5028,9 @@ async function submitProgressDeclaration(form, data) {
   coreCache.get(selected)?.delete('progressStatus');
   if (!stillCurrent()) return;
   await showCoreDetail('progress', itemId);
+  // Repaint the list behind the open detail so the badge follows the write now,
+  // not at the next navigation. The detail stays open.
+  render();
   toast(t('actionSaved'));
 }
 
