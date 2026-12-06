@@ -271,7 +271,7 @@ The link between a site member — an account with a role — and a workforce em
 | Method | Path | Access | Notes |
 | :-- | :-- | :-- | :-- |
 | GET | `/api/sites/{siteId}/member-workforce-links` | owner | Links of the site, with the member's name and e-mail and the derived crew |
-| PUT | `/api/sites/{siteId}/member-workforce-links/{memberId}` | owner | `{ employee_id }`: creates or replaces the member's link |
+| PUT | `/api/sites/{siteId}/member-workforce-links/{memberId}` | owner | `{ employee_id }`: creates the member's link; an already linked member answers 409, so changing the employee means removing and creating the link again |
 | DELETE | `/api/sites/{siteId}/member-workforce-links/{memberId}` | owner | Removes the link |
 
 The member must belong to the site: a member of another site answers `404 MEMBER_NOT_FOUND`, not a refusal that would confirm the other site. A member has one link and one employee answers to one member in the same site: a second link on either side answers `409 MEMBER_WORKFORCE_LINK_EXISTS`. An unknown member or link answers `404` (`MEMBER_NOT_FOUND`, `MEMBER_WORKFORCE_LINK_NOT_FOUND`).

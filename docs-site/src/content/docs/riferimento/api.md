@@ -271,7 +271,7 @@ Il collegamento tra un membro del cantiere — un account con ruolo — e un dip
 | Metodo | Percorso | Accesso | Note |
 | :-- | :-- | :-- | :-- |
 | GET | `/api/sites/{siteId}/member-workforce-links` | owner | Elenco dei collegamenti del cantiere, con nome ed e-mail del membro e squadra derivata |
-| PUT | `/api/sites/{siteId}/member-workforce-links/{memberId}` | owner | `{ employee_id }`: crea o sostituisce il collegamento del membro |
+| PUT | `/api/sites/{siteId}/member-workforce-links/{memberId}` | owner | `{ employee_id }`: crea il collegamento del membro; un membro già collegato risponde 409, per cambiare impiegato si elimina e si ricrea |
 | DELETE | `/api/sites/{siteId}/member-workforce-links/{memberId}` | owner | Rimuove il collegamento |
 
 Il membro deve appartenere al cantiere: un membro di un altro cantiere risponde `404 MEMBER_NOT_FOUND`, non un divieto che confermerebbe l'altro sito. Un membro ha un solo collegamento e un dipendente risponde a un solo membro nello stesso cantiere: un secondo collegamento su uno dei due lati risponde `409 MEMBER_WORKFORCE_LINK_EXISTS`. Un membro o un collegamento inesistente risponde `404` (`MEMBER_NOT_FOUND`, `MEMBER_WORKFORCE_LINK_NOT_FOUND`).
