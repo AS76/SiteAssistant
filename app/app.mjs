@@ -2328,7 +2328,9 @@ async function submitDocumentForm(form) {
     });
     documentsCache.delete(selected);
     if (siteId !== selected) return;
-    closeModal();
+    // Only the dialog that started the create may be closed: a slower answer
+    // must not close a form the user opened in the meantime.
+    if (modalStamp === modalVersion) closeModal();
     if (view === 'documents') render();
     toast(t('documentsCreated'));
     return;
