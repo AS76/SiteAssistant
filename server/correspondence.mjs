@@ -234,9 +234,15 @@ function iso(value) {
   return value instanceof Date ? value.toISOString() : value;
 }
 
+// A SQL DATE arrives through the pg driver as local midnight, so toISOString()
+// would move a positive-offset site one day back. Read the calendar parts the
+// database meant instead of converting an instant.
 function dateOnly(value) {
   if (value == null) return null;
-  if (value instanceof Date) return value.toISOString().slice(0, 10);
+  if (value instanceof Date) {
+    const pad = part => String(part).padStart(2, '0');
+    return `${value.getFullYear()}-${pad(value.getMonth() + 1)}-${pad(value.getDate())}`;
+  }
   return String(value).slice(0, 10);
 }
 
