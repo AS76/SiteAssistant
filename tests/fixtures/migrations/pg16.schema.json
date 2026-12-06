@@ -1256,7 +1256,7 @@
     "validated": true
   },
   "constraint progress_declarations.progress_declarations_site_progress_item_id_fkey": {
-    "definition": "FOREIGN KEY (site_progress_item_id) REFERENCES site_progress_items(id)",
+    "definition": "FOREIGN KEY (site_progress_item_id) REFERENCES site_progress_items(id) ON DELETE CASCADE",
     "validated": true
   },
   "constraint progress_declarations.progress_declarations_state_check": {
