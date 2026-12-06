@@ -1217,3 +1217,22 @@ footer{font-size:11px}
 .documents-inline-form .field { font-weight: 400; }
 .documents-form { margin-block-start: 1.25rem; border-block-start: 1px solid var(--line); padding-block-start: 1rem; }
 .documents-withdraw-form h4 { color: var(--brick-deep); }
+
+/* Correspondence register: status and due are textual badges, so colour is
+   never the only carrier. The timeline is a plain ordered list. */
+.correspondence-toolbar { display: flex; flex-wrap: wrap; gap: .75rem; margin-block-end: 1rem; }
+.correspondence-filter { min-width: 160px; }
+.correspondence-table td { white-space: normal; vertical-align: top; }
+.correspondence-table td:first-child { min-width: 110px; max-width: 200px; }
+.correspondence-due-overdue { background: var(--brick-tint); color: var(--brick-deep); border: 1px solid var(--brick); }
+.correspondence-due-dueSoon { background: var(--surface-3); color: var(--ink); border: 1px solid var(--ink-3); }
+.correspondence-status-cancelled, .correspondence-status-closed { background: var(--surface-2); color: var(--ink-3); }
+.correspondence-recipient { display: grid; grid-template-columns: minmax(120px, .6fr) 1fr 1fr auto; gap: .5rem; align-items: end; margin-block-end: .5rem; }
+.correspondence-recipient .field { margin: 0; }
+.correspondence-body { white-space: pre-wrap; margin-block: .75rem; }
+.correspondence-timeline, .correspondence-recipients, .correspondence-items,
+.correspondence-snapshots, .correspondence-attachments { display: grid; gap: .35rem; padding-inline-start: 1.25rem; margin-block: .35rem 1rem; }
+.correspondence-event-head { display: flex; flex-wrap: wrap; gap: .5rem; align-items: baseline; }
+.correspondence-event-note { white-space: pre-wrap; margin-block: .2rem 0; }
+.correspondence-inline-form { margin-block-start: .75rem; }
+.correspondence-form { margin-block-start: 1.25rem; border-block-start: 1px solid var(--line); padding-block-start: 1rem; }

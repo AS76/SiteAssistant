@@ -19,6 +19,10 @@ import { declarationSection, progressStatusListMarkup, REJECT_NOTE_MIN } from '.
 import {
   canWrite as documentCanWrite, documentCreateFormMarkup, documentDetailMarkup, documentListMarkup,
 } from './documents-ui.mjs';
+import {
+  canWrite as correspondenceCanWrite, correspondenceCreateFormMarkup, correspondenceDetailMarkup,
+  correspondenceFiltersMarkup, correspondenceListMarkup, correspondenceRecipientRowMarkup, CORRESPONDENCE_LIST_LIMIT,
+} from './correspondence-ui.mjs';
 import { openDb, enqueue, listOps, replayOps, removeOp, getMirror, setMirror, purgeScope, quarantineScope, overlayPending, scopeFor, registerSync, withSyncLock, confirmedCreation, reviseTaskLocation, taskLocationNeedsReview, reviseAttachmentProvenance, attachmentProvenanceNeedsReview, canReplayOp } from './offline.mjs';
 
 const api = createApi({ baseUrl: new URL(document.querySelector('meta[name=siteassistant-api-base]')?.content || DEFAULT_BASE_URL, location.href).href, onUnauthorized: () => clearSession(true) });
@@ -195,6 +199,7 @@ const paths = {
   'deviations': '<path d="M12 4.5l8 15H4z"/><path d="M12 10v4.5"/><circle cx="12" cy="17.4" r="1" fill="currentColor" stroke="none"/>',
   'document': '<path d="M6 3.5h7.5L18 8v12.5H6z"/><path d="M13.5 3.5V8H18"/><path d="M9 12h6M9 15h4.5"/>',
   'documents': '<path d="M4 4.5h8l4 4v11H4z"/><path d="M12 4.5v4h4"/><path d="M7 12h6M7 15h6M16.5 9.5H20v11h-8"/>',
+  'correspondence': '<path d="M3.5 5.5h17v11h-17z"/><path d="M3.5 6l8.5 6 8.5-6"/>',
   'client_messages': '<path d="M6 3.5h7.5L18 8v12.5H6z"/><path d="M13.5 3.5V8H18"/><path d="M9 12h6M9 15h4.5"/>',
   'photo': '<rect x="3.5" y="5" width="17" height="14" rx="2"/><circle cx="9" cy="10" r="1.1" fill="currentColor" stroke="none"/><path d="M4.5 17l5-5 3.5 3.5 3-3 4 4"/>',
   'diary-next': '<path d="M5 19l.9-3.7L16.3 4.9a1.5 1.5 0 012.1 0l.7.7a1.5 1.5 0 010 2.1L8.7 18.1z"/><path d="M14.6 6.6l2.8 2.8"/>',
@@ -263,7 +268,7 @@ const errorKeys = {
   TASK_CLOSURE_EVIDENCE_REQUIRED: 'taskEvidenceRequired', TASK_ACCEPTANCE_EVIDENCE_REQUIRED: 'evidenceAcceptanceMissing',
   DEVIATION_OWNER_INVALID: 'evidenceOwnerError', DEVIATION_IDENTITY_UNRESOLVED: 'evidenceIdentityError',
   DEVIATION_EXPORT_META_INVALID: 'evidenceImportError', DEVIATION_EXPORT_INVALID: 'evidenceImportError',
-  DEVIATION_EXPORT_CHECKSUM_MISMATCH: 'evidenceImportError', SHIPMENT_NOT_FOUND: 'shpNotFound', SHIPMENT_DUPLICATE_NUMBER: 'shpDuplicateNumber', SHIPMENT_PACKAGE_NOT_FOUND: 'shpPackageUnavailable', SHIPMENT_PACKAGE_SITE_MISMATCH: 'shpPackageUnavailable', SHIPMENT_PACKAGE_TAKEN: 'shpPackageTaken', SHIPMENT_STATUS_CONFLICT: 'shpStatusConflict', SHIPMENT_ITEM_NOT_FOUND: 'shpItemNotFound', PACKAGE_NOT_FOUND: 'pkgNotFound', PACKAGE_ITEM_NOT_FOUND: 'poItemNotFound', PACKAGE_DUPLICATE_NUMBER: 'pkgDuplicateNumber', PACKAGE_QUANTITY_EXCEEDED: 'pkgQuantityExceeded', PACKAGE_STATUS_CONFLICT: 'pkgStatusConflict', PO_STATUS_CONFLICT: 'poStatusConflict', PO_DUPLICATE_NUMBER: 'poDuplicateNumber', PO_DUPLICATE_LINE: 'poDuplicateLine', PO_NOT_FOUND: 'poNotFound', PO_ITEM_NOT_FOUND: 'poItemNotFound', HSE_INVALID: 'hseInvalid', HSE_FORBIDDEN: 'forbidden', HSE_NOT_FOUND: 'hseNotFound', MODULE_FORBIDDEN: 'moduleUnavailable', ACCESS_INVALID: 'accessInvalid', LAYOUT_INVALID: 'layoutInvalid', MAP_INVALID: 'importMappingInvalid', PREVIEW_MISMATCH: 'importPreviewStale', PREVIEW_EXPIRED: 'importPreviewStale', VIEW_NAME_TAKEN: 'viewNameTaken', VIEW_NOT_FOUND: 'viewNotFound', VIEW_FORBIDDEN: 'forbidden', VIEW_INVALID: 'viewInvalid', TOOL_NOT_FOUND: 'toolNotFound', TOOL_FORBIDDEN: 'forbidden', TOOL_INVALID: 'toolInvalid', VALIDATION_ERROR: 'invalidData', TIME_BOOKING_NOT_FOUND: 'coreRecordGone', WORK_DAY_NOT_FOUND: 'coreRecordGone', SITE_PROGRESS_ITEM_NOT_FOUND: 'coreRecordGone', DEVIATION_NOT_FOUND: 'coreRecordGone', COST_IMPACT_NOT_FOUND: 'coreRecordGone', TIME_BOOKING_DUPLICATE: 'coreDuplicateBooking', TIME_BOOKING_SITE_MISMATCH: 'coreSiteMismatch', COST_IMPACT_CONFLICT: 'coreImpactConflict', SHARED_DEMO_PREFERENCE: 'sharedDemoPreference', MAIL_NOT_CONFIGURED: 'mailUnavailable', MAIL_UNAVAILABLE: 'mailUnavailable', PRIVACY_NOTICE_UNAVAILABLE: 'signupPrivacyUnavailable', DUPLICATE_SITE_CODE: 'duplicateCode', DUPLICATE_DIARY: 'duplicateDiary', SEPARATE_PEOPLE_REQUIRED: 'separatePeople', INVALID_TRANSITION: 'actionDenied', VERIFIER_REQUIRED: 'verifierRequired', NOTE_REQUIRED: 'noteRequired', REASON_REQUIRED: 'reasonRequired', PROGRESS_DECLARATION_CONFLICT: 'progressDeclarationConflict', PROGRESS_DECLARATION_OUTSIDE_PERIMETER: 'progressDeclarationOutsidePerimeter', PROGRESS_DECLARATION_SELF_VERIFY: 'progressDeclarationSelfVerify', PROGRESS_DECLARATION_ITEM_RETIRED: 'progressDeclarationItemRetired', PROGRESS_DECLARATION_NOT_FOUND: 'progressDeclarationNotFound', ROLE_FORBIDDEN: 'forbidden', DOCUMENT_REVISION_FILE_REQUIRED: 'documentsErrorFileRequired', DOCUMENT_REVISION_ALREADY_ISSUED: 'documentsErrorAlreadyIssued', DOCUMENT_REVISION_OUT_OF_ORDER: 'documentsErrorOutOfOrder', DOCUMENT_WITHDRAWN: 'documentsErrorWithdrawn', DOCUMENT_REVISION_FROZEN: 'documentsErrorFrozen', DOCUMENT_NUMBER_EXISTS: 'documentsErrorNumberExists' };
+  DEVIATION_EXPORT_CHECKSUM_MISMATCH: 'evidenceImportError', SHIPMENT_NOT_FOUND: 'shpNotFound', SHIPMENT_DUPLICATE_NUMBER: 'shpDuplicateNumber', SHIPMENT_PACKAGE_NOT_FOUND: 'shpPackageUnavailable', SHIPMENT_PACKAGE_SITE_MISMATCH: 'shpPackageUnavailable', SHIPMENT_PACKAGE_TAKEN: 'shpPackageTaken', SHIPMENT_STATUS_CONFLICT: 'shpStatusConflict', SHIPMENT_ITEM_NOT_FOUND: 'shpItemNotFound', PACKAGE_NOT_FOUND: 'pkgNotFound', PACKAGE_ITEM_NOT_FOUND: 'poItemNotFound', PACKAGE_DUPLICATE_NUMBER: 'pkgDuplicateNumber', PACKAGE_QUANTITY_EXCEEDED: 'pkgQuantityExceeded', PACKAGE_STATUS_CONFLICT: 'pkgStatusConflict', PO_STATUS_CONFLICT: 'poStatusConflict', PO_DUPLICATE_NUMBER: 'poDuplicateNumber', PO_DUPLICATE_LINE: 'poDuplicateLine', PO_NOT_FOUND: 'poNotFound', PO_ITEM_NOT_FOUND: 'poItemNotFound', HSE_INVALID: 'hseInvalid', HSE_FORBIDDEN: 'forbidden', HSE_NOT_FOUND: 'hseNotFound', MODULE_FORBIDDEN: 'moduleUnavailable', ACCESS_INVALID: 'accessInvalid', LAYOUT_INVALID: 'layoutInvalid', MAP_INVALID: 'importMappingInvalid', PREVIEW_MISMATCH: 'importPreviewStale', PREVIEW_EXPIRED: 'importPreviewStale', VIEW_NAME_TAKEN: 'viewNameTaken', VIEW_NOT_FOUND: 'viewNotFound', VIEW_FORBIDDEN: 'forbidden', VIEW_INVALID: 'viewInvalid', TOOL_NOT_FOUND: 'toolNotFound', TOOL_FORBIDDEN: 'forbidden', TOOL_INVALID: 'toolInvalid', VALIDATION_ERROR: 'invalidData', TIME_BOOKING_NOT_FOUND: 'coreRecordGone', WORK_DAY_NOT_FOUND: 'coreRecordGone', SITE_PROGRESS_ITEM_NOT_FOUND: 'coreRecordGone', DEVIATION_NOT_FOUND: 'coreRecordGone', COST_IMPACT_NOT_FOUND: 'coreRecordGone', TIME_BOOKING_DUPLICATE: 'coreDuplicateBooking', TIME_BOOKING_SITE_MISMATCH: 'coreSiteMismatch', COST_IMPACT_CONFLICT: 'coreImpactConflict', SHARED_DEMO_PREFERENCE: 'sharedDemoPreference', MAIL_NOT_CONFIGURED: 'mailUnavailable', MAIL_UNAVAILABLE: 'mailUnavailable', PRIVACY_NOTICE_UNAVAILABLE: 'signupPrivacyUnavailable', DUPLICATE_SITE_CODE: 'duplicateCode', DUPLICATE_DIARY: 'duplicateDiary', SEPARATE_PEOPLE_REQUIRED: 'separatePeople', INVALID_TRANSITION: 'actionDenied', VERIFIER_REQUIRED: 'verifierRequired', NOTE_REQUIRED: 'noteRequired', REASON_REQUIRED: 'reasonRequired', PROGRESS_DECLARATION_CONFLICT: 'progressDeclarationConflict', PROGRESS_DECLARATION_OUTSIDE_PERIMETER: 'progressDeclarationOutsidePerimeter', PROGRESS_DECLARATION_SELF_VERIFY: 'progressDeclarationSelfVerify', PROGRESS_DECLARATION_ITEM_RETIRED: 'progressDeclarationItemRetired', PROGRESS_DECLARATION_NOT_FOUND: 'progressDeclarationNotFound', ROLE_FORBIDDEN: 'forbidden', DOCUMENT_REVISION_FILE_REQUIRED: 'documentsErrorFileRequired', DOCUMENT_REVISION_ALREADY_ISSUED: 'documentsErrorAlreadyIssued', DOCUMENT_REVISION_OUT_OF_ORDER: 'documentsErrorOutOfOrder', DOCUMENT_WITHDRAWN: 'documentsErrorWithdrawn', DOCUMENT_REVISION_FROZEN: 'documentsErrorFrozen', DOCUMENT_NUMBER_EXISTS: 'documentsErrorNumberExists', CORRESPONDENCE_CONFLICT: 'correspondenceErrorConflict', CORRESPONDENCE_LOCKED: 'correspondenceErrorLocked', CORRESPONDENCE_ALREADY_TRANSMITTED: 'correspondenceErrorAlreadyTransmitted', CORRESPONDENCE_INVALID_TRANSITION: 'correspondenceErrorInvalidTransition', CORRESPONDENCE_NOT_ANSWERABLE: 'correspondenceErrorNotAnswerable', CORRESPONDENCE_ITEMS_REQUIRED: 'correspondenceErrorItemsRequired', CORRESPONDENCE_RECIPIENT_REQUIRED: 'correspondenceErrorRecipientRequired', CORRESPONDENCE_REVISION_NOT_ISSUED: 'correspondenceErrorRevisionNotIssued', CORRESPONDENCE_NOT_TRANSMITTAL: 'correspondenceErrorNotTransmittal', CORRESPONDENCE_NUMBER_EXISTS: 'correspondenceErrorNumberExists' };
 function errorMessage(error) { if (error.code === 'PASSWORD_CHANGE_REQUIRED') return t('passwordChangeNotice'); if (error.code === 'MODULE_FORBIDDEN') return t('moduleUnavailable'); if (error.code === 'PAGINATION_LIMIT') return t('paginationLimit'); return t(({ 401: error.code === 'INVALID_CREDENTIALS' ? 'invalidCredentials' : 'authRequired', 403: 'forbidden', 429: 'rateLimited' })[error.status] || errorKeys[error.code] || (error.message in messages[language] ? error.message : 'apiError')); }
 const wbsPlaceErrorMessage = error => wbsPlaceErrorKeys[error.code] ? t(wbsPlaceErrorKeys[error.code]) : errorMessage(error);
 function clearSession(invalidate = false) {
@@ -273,6 +278,7 @@ function clearSession(invalidate = false) {
   siteRolesCache.clear();
   wbsCache.clear(); wbsLoad = null; resetCore();
   documentsCache.clear(); documentsLoading.clear();
+  correspondenceCache.clear(); correspondenceLoading.clear();
   session = null; pendingLanguage = undefined; language = interfaceLanguage(); actor = ''; siteId = undefined; loadError = null; offlineScope = undefined; pendingOps = [];
   state = { sites: [], tasks: [], diary: [], attachments: [] };
   filters = { search: '', status: '', person: '', priority: '', kind: '' };
@@ -2000,7 +2006,7 @@ const moduleVisible = module => visibleModules([module], currentModules()).lengt
 const permissions = () => corePermissions(role());
 const moduleResources = { wbs: ['wbsPlaceChoices', 'wbsPlaceResults'], deviations: ['deviations', 'reconciliation'], progress: ['progress', 'wbs', 'progressTypes', 'progressStatus'], bookings: ['bookings', 'workDays', 'employees', 'progress', 'workforceSummary'], workforce_presence: ['workforcePresence'], impacts: ['impacts'], tools: ['tools'], certifications: ['certifications', 'employees', 'certificationsExpiring'], hse: ['hse', 'hseAssets'], logistics: ['purchaseOrders', 'packages', 'shipments'] };
 // Mobile keeps four destinations reachable with the thumb; the rest lives behind «Altro».
-const NAV_ITEMS = ['overview', 'sites', 'tasks', 'wbs', 'places', 'assets', 'registry', 'documents', 'deviations', 'client_messages', 'progress', 'bookings', 'workforce_presence', 'impacts', 'diary', 'tools', 'certifications', 'hse', 'logistics', 'reporting'];
+const NAV_ITEMS = ['overview', 'sites', 'tasks', 'wbs', 'places', 'assets', 'registry', 'documents', 'correspondence', 'deviations', 'client_messages', 'progress', 'bookings', 'workforce_presence', 'impacts', 'diary', 'tools', 'certifications', 'hse', 'logistics', 'reporting'];
 const MOBILE_PRIMARY = ['today', 'tasks', 'diary', 'deviations', 'progress'];
 const TABLET_PRIMARY = [...MOBILE_PRIMARY, 'bookings'];
 const headerNavItems = () => window.matchMedia('(width < 640px)').matches ? MOBILE_PRIMARY : TABLET_PRIMARY;
@@ -2047,6 +2053,11 @@ const coreCache = new Map();
 // write or upload is queued offline, so there is nothing to replay later.
 const documentsCache = new Map();
 const documentsLoading = new Map();
+// Correspondence reads online only and keeps its own cache, keyed by site and
+// filter, because the list route is bounded and filtered on the server.
+const correspondenceCache = new Map();
+const correspondenceLoading = new Map();
+let correspondenceFilters = { kind: '', status: '' };
 let workforceSummaryFilters;
 let coreFilters = { deviations: { status: '', priority: '' }, progress: { wbsId: '' }, bookings: { date: '' }, impacts: { status: '', result: '' }, tools: { company: '', status: '' }, certifications: { employee: '', category: '', status: '' }, hse: { type: '', severity: '', from: '', to: '' }, logistics: { status: '', supplier: '' } };
 let purchaseOrderDetailId = '';
@@ -2360,6 +2371,218 @@ async function submitDocumentForm(form) {
   // Only the dialog that started the write may be replaced by its result.
   if (documentId && modalStamp === modalVersion) await showDocumentDetail(documentId);
   toast(t('actionSaved'));
+}
+
+// Correspondence register. It lives inside the strict documents module: the
+// entry is visible only when that module is granted, and nothing is fetched when
+// it is off. The view is online only; no transmission or attachment is queued.
+function correspondenceViewContext() {
+  return { t, esc, language, role: role(), offline: offline || !navigator.onLine };
+}
+function correspondenceCacheKey(user, selected, filters) {
+  return `${user ?? ''}:${selected}:${filters.kind}:${filters.status}`;
+}
+function invalidateCorrespondence(selected) {
+  const prefix = `${session?.user?.id ?? ''}:${selected}:`;
+  for (const key of [...correspondenceCache.keys()]) if (key.startsWith(prefix)) correspondenceCache.delete(key);
+}
+async function loadCorrespondence(selected, filters) {
+  const user = session?.user?.id;
+  const key = correspondenceCacheKey(user, selected, filters);
+  if (correspondenceLoading.has(key)) return correspondenceLoading.get(key);
+  const loading = freshApi.listCorrespondence(selected, {
+    kind: filters.kind || undefined, status: filters.status || undefined, limit: CORRESPONDENCE_LIST_LIMIT,
+  })
+    .then(rows => {
+      if (session?.user?.id === user && siteId === selected) correspondenceCache.set(key, rows);
+      return rows;
+    })
+    .finally(() => correspondenceLoading.delete(key));
+  correspondenceLoading.set(key, loading);
+  return loading;
+}
+function renderCorrespondence() {
+  if (view !== 'correspondence' || !moduleVisible('documents')) return;
+  const writable = correspondenceCanWrite(role(), offline || !navigator.onLine);
+  const actions = (writable ? button('correspondenceNew', 'correspondence-new', '', 'primary') : '')
+    + button('correspondenceRefresh', 'correspondence-reload');
+  $('#main').innerHTML = heading('correspondence', 'correspondenceSub', actions);
+  if (offline || !navigator.onLine) {
+    $('#main').insertAdjacentHTML('beforeend', empty('coreOnlineOnly', 'coreOnlineHint'));
+    return;
+  }
+  const selected = siteId;
+  const context = correspondenceViewContext();
+  $('#main').insertAdjacentHTML('beforeend', `<div class="core-view">${correspondenceFiltersMarkup(correspondenceFilters, context)}
+    <div id="correspondence-list"></div></div>`);
+  const filters = { ...correspondenceFilters };
+  const key = correspondenceCacheKey(session?.user?.id, selected, filters);
+  const cached = correspondenceCache.get(key);
+  const list = $('#correspondence-list');
+  if (!cached) {
+    $('#main').setAttribute('aria-busy', 'true');
+    list.innerHTML = `<p role="status">${t('loading')}</p>`;
+    void loadCorrespondence(selected, filters).then(() => {
+      if (selected === siteId && view === 'correspondence') render();
+    }).catch(error => {
+      if (selected !== siteId || view !== 'correspondence') return;
+      $('#main').removeAttribute('aria-busy');
+      list.innerHTML = `<p role="alert">${esc(errorMessage(error))}</p>`;
+    });
+    return;
+  }
+  $('#main').removeAttribute('aria-busy');
+  list.innerHTML = correspondenceListMarkup(cached, context);
+}
+function showCorrespondenceCreate() {
+  if (!correspondenceCanWrite(role(), offline || !navigator.onLine)) return toast(t('forbidden'));
+  showModal(t('correspondenceNew'), correspondenceCreateFormMarkup({ t, esc, language }));
+}
+function openCorrespondenceDetail(row, notice = '') {
+  const title = row?.subject || row?.displayNumber || row?.number || t('correspondence');
+  showModal(title, `${notice ? `<p class="note" role="status">${esc(notice)}</p>` : ''}`
+    + correspondenceDetailMarkup(row, correspondenceViewContext()));
+}
+async function showCorrespondenceDetail(id) {
+  showModal(t('correspondence'), `<p role="status">${t('loading')}</p>`);
+  const version = modalVersion;
+  try {
+    const row = await freshApi.getCorrespondence(id);
+    if (version !== modalVersion) return;
+    openCorrespondenceDetail(row);
+  } catch (error) {
+    if (version === modalVersion) showModal(t('correspondence'), `<p role="alert">${esc(errorMessage(error))}</p>`);
+  }
+}
+// The bytes travel with the session cookie, exactly like the document download:
+// the URL helper names the route, it does not grant access by itself.
+async function downloadCorrespondenceAttachment(id, attachmentId, filename) {
+  if (!id || !attachmentId) return;
+  try {
+    const response = await fetch(api.correspondenceAttachmentUrl(id, attachmentId), { credentials: 'include' });
+    if (!response.ok) throw new Error('apiError');
+    const blob = await response.blob();
+    download(blob, blob.type || 'application/octet-stream', filename || 'attachment');
+  } catch { toast(t('apiUnavailable')); }
+}
+async function deleteCorrespondenceAttachment(id, attachmentId) {
+  if (!correspondenceCanWrite(role(), offline || !navigator.onLine)) return toast(t('forbidden'));
+  const selected = siteId, modalStamp = modalVersion;
+  try {
+    await api.deleteCorrespondenceAttachment(id, attachmentId);
+    const row = await freshApi.getCorrespondence(id);
+    invalidateCorrespondence(selected);
+    if (siteId === selected && view === 'correspondence') render();
+    if (selected === siteId && modalStamp === modalVersion) openCorrespondenceDetail(row);
+    toast(t('correspondenceSaved'));
+  } catch (error) { toast(errorMessage(error)); }
+}
+function correspondenceRevisionIds(value) {
+  return String(value ?? '').split(/[\s,]+/).map(entry => entry.trim()).filter(Boolean);
+}
+async function submitCorrespondenceForm(form) {
+  if (!correspondenceCanWrite(role(), offline || !navigator.onLine)) throw new Error('forbidden');
+  const kind = form.dataset.correspondenceForm;
+  const id = form.dataset.correspondence || '';
+  const version = Number(form.dataset.version || 0);
+  const selected = siteId;
+  // The write can outlive the dialog: remember which detail asked for it, so a
+  // late answer cannot reopen a closed dialog or replace another one.
+  const modalStamp = modalVersion;
+  const data = dateFormData(form);
+  if (!data) return;
+  const refresh = async row => {
+    invalidateCorrespondence(selected);
+    if (siteId !== selected) return;
+    if (view === 'correspondence') render();
+    if (modalStamp === modalVersion) openCorrespondenceDetail(row);
+    toast(t('correspondenceSaved'));
+  };
+  try {
+    if (kind === 'create') {
+      const recipients = [...form.querySelectorAll('[data-correspondence-recipient]')].map(row => {
+        const name = row.querySelector('[data-recipient-name]')?.value.trim() ?? '';
+        const email = row.querySelector('[data-recipient-email]')?.value.trim() ?? '';
+        const recipientKind = row.querySelector('[data-recipient-kind]')?.value || 'to';
+        return { kind: recipientKind, name, ...(email ? { email } : {}) };
+      }).filter(recipient => recipient.name);
+      const revisionIds = correspondenceRevisionIds(data.documentRevisionIds);
+      const created = await api.createCorrespondence({
+        siteId: selected, kind: data.kind, number: data.number, subject: data.subject,
+        body: String(data.body ?? '').trim() || null, direction: data.direction, counterparty: data.counterparty,
+        responseRequired: Boolean(data.responseRequired), dueDate: data.dueDate || null,
+        documentRevisionId: String(data.documentRevisionId ?? '').trim() || null, recipients,
+      });
+      // The create route ignores transmittal items, so the optional list is
+      // applied with the dedicated route and the version just returned.
+      let itemError = null;
+      if (created?.kind === 'transmittal' && revisionIds.length) {
+        try { await api.setCorrespondenceItems(created.id, { version: created.version, documentRevisionIds: revisionIds }); }
+        catch (error) { itemError = error; }
+      }
+      invalidateCorrespondence(selected);
+      if (siteId !== selected) return;
+      if (modalStamp === modalVersion) closeModal();
+      if (view === 'correspondence') render();
+      toast(itemError ? errorMessage(itemError) : t('correspondenceCreated'));
+      return;
+    }
+    if (kind === 'edit') {
+      const row = await api.updateCorrespondence(id, {
+        subject: data.subject, body: String(data.body ?? '').trim() || null,
+        counterparty: data.counterparty, dueDate: data.dueDate || null,
+        responseRequired: Boolean(data.responseRequired), version,
+      });
+      await refresh(row);
+      return;
+    }
+    if (kind === 'transmit') {
+      const row = await api.recordCorrespondenceEvent(id, {
+        event: 'transmitted', version, channel: data.channel,
+        effectiveAt: String(data.effectiveAt ?? '').trim() || null,
+        note: String(data.note ?? '').trim() || null,
+      });
+      await refresh(row);
+      return;
+    }
+    if (kind === 'answer' || kind === 'close' || kind === 'cancel') {
+      const note = String(data.note ?? '').trim();
+      if (kind === 'cancel' && note.length < 3) throw new Error('correspondenceCancelReasonRequired');
+      const row = await api.recordCorrespondenceEvent(id, {
+        event: kind === 'answer' ? 'answered' : kind, version, note: note || null,
+      });
+      await refresh(row);
+      return;
+    }
+    if (kind === 'items') {
+      const revisionIds = correspondenceRevisionIds(data.documentRevisionIds);
+      if (!revisionIds.length) throw new Error('correspondenceErrorItemsRequired');
+      const row = await api.setCorrespondenceItems(id, { version, documentRevisionIds: revisionIds });
+      await refresh(row);
+      return;
+    }
+    if (kind === 'attachment') {
+      const file = data.file;
+      if (!file?.size || file.size > 10 * 1024 * 1024) throw new Error('correspondenceAttachmentInvalid');
+      await api.uploadCorrespondenceAttachment(id, file);
+      const row = await freshApi.getCorrespondence(id);
+      await refresh(row);
+    }
+  } catch (error) {
+    // A stale version is not retried blindly: reload the detail and say so.
+    if (error.code === 'CORRESPONDENCE_CONFLICT' && id) {
+      const row = await freshApi.getCorrespondence(id).catch(() => null);
+      if (row) {
+        invalidateCorrespondence(selected);
+        if (siteId === selected && view === 'correspondence') render();
+        if (selected === siteId && modalStamp === modalVersion) {
+          openCorrespondenceDetail(row, t('correspondenceConflictReloaded'));
+        }
+        return;
+      }
+    }
+    throw error;
+  }
 }
 
 function auditEntityType() {
@@ -5365,13 +5588,14 @@ function render() {
     });
     return;
   }
-  ({ today: renderToday, report: renderReport, reporting: renderReporting, overview: renderOverview, sites: renderSites, tasks: renderTasks, diary: renderDiary, wbs: renderWbs, documents: renderDocuments, deviations: renderCore, progress: renderCore, bookings: renderCore, workforce_presence: renderCore, impacts: renderCore, tools: renderCore, certifications: renderCore, hse: renderCore, logistics: renderCore })[view]();
+  ({ today: renderToday, report: renderReport, reporting: renderReporting, overview: renderOverview, sites: renderSites, tasks: renderTasks, diary: renderDiary, wbs: renderWbs, documents: renderDocuments, correspondence: renderCorrespondence, deviations: renderCore, progress: renderCore, bookings: renderCore, workforce_presence: renderCore, impacts: renderCore, tools: renderCore, certifications: renderCore, hse: renderCore, logistics: renderCore })[view]();
 }
 function go(next) { if (location.hash !== `#${next}`) location.hash = next; else { view = next; render(); } }
 function selectSite(id) {
   reportPrintIntent = null;
   if (!state.sites.some(site => site.id === id)) return;
   wbsLoad = null; wbsCache.clear(); resetCore(); documentsCache.clear(); documentsLoading.clear();
+  correspondenceCache.clear(); correspondenceLoading.clear();
   resetSavedViews(); closeModal();
   siteId = id; reportDate = operationalDay().date;
   filters = { search: '', status: '', person: '', priority: '', kind: '' }; render();
@@ -6187,6 +6411,20 @@ document.addEventListener('click', event => {
     'document-open': () => { void showDocumentDetail(id); },
     'document-reload': () => { documentsCache.delete(siteId); render(); },
     'document-revision-download': () => { void downloadDocumentRevision(id || target.dataset.revision, target.dataset.filename); },
+    'correspondence-new': showCorrespondenceCreate,
+    'correspondence-open': () => { void showCorrespondenceDetail(id); },
+    'correspondence-reload': () => { invalidateCorrespondence(siteId); render(); },
+    'correspondence-attachment-download': () => {
+      void downloadCorrespondenceAttachment(target.dataset.correspondence, target.dataset.attachment, target.dataset.filename);
+    },
+    'correspondence-attachment-delete': () => {
+      void deleteCorrespondenceAttachment(target.dataset.correspondence, target.dataset.attachment);
+    },
+    'correspondence-recipient-add': () => {
+      const container = target.closest('form')?.querySelector('[data-correspondence-recipients]');
+      if (container) container.insertAdjacentHTML('beforeend', correspondenceRecipientRowMarkup('to', correspondenceViewContext()));
+    },
+    'correspondence-recipient-remove': () => { target.closest('[data-correspondence-recipient]')?.remove(); },
     'reconciliation-filter': () => { reconciliationFilter = reconciliationFilter === target.dataset.kind ? '' : target.dataset.kind; render(); },
     'evidence-export': showEvidenceExport,
     'evidence-download': () => downloadEvidence(target.dataset.format),
@@ -6360,6 +6598,20 @@ document.addEventListener('submit', async event => {
   if (form.id === 'hse-inspection-status-form') { event.preventDefault(); await submitHseInspectionStatus(form); return; }
   if (form.id === 'hse-finding-form' || form.id === 'hse-finding-status-form') {
     event.preventDefault(); await submitHseFinding(form); return;
+  }
+  if (form.dataset?.correspondenceForm) {
+    event.preventDefault();
+    if (form.dataset.saving) return;
+    form.dataset.saving = 'true';
+    const submit = form.querySelector('[type=submit]');
+    if (submit) submit.disabled = true;
+    try { await submitCorrespondenceForm(form); }
+    catch (error) { if (form.isConnected) formError(form, error); else toast(errorMessage(error)); }
+    finally {
+      delete form.dataset.saving;
+      if (submit?.isConnected) submit.disabled = false;
+    }
+    return;
   }
   if (form.dataset?.documentForm) {
     event.preventDefault();
@@ -6676,6 +6928,11 @@ document.addEventListener('change', async event => {
 });
 $('#site-select').addEventListener('change', event => selectSite(event.target.value));
 document.addEventListener('change', event => {
+  if (event.target.dataset.correspondenceFilter) {
+    correspondenceFilters[event.target.dataset.correspondenceFilter] = event.target.value;
+    render();
+    return;
+  }
   if (event.target.id === 'wbs-place-filter') { setWbsPlaceFilter(event.target.value); return; }
   if (event.target.hasAttribute('data-date-input')) {
     const iso = validateDateInput(event.target);
@@ -6778,13 +7035,13 @@ $('#language').addEventListener('click', () => {
 window.addEventListener('resize', updateDeviationBoardScroll);
 window.matchMedia('(max-width: 520px)').addEventListener('change', () => { if (view === 'deviations') render(); });
 window.addEventListener('hashchange', () => { const next = location.hash.slice(1); view = initialView({ width: window.innerWidth, hash: next ? `#${next}` : '#overview' }); if (view !== 'report') reportPrintIntent = null; closeModal(); render(); $('#main').focus(); });
-window.addEventListener('offline', () => { offline = true; renderOffline(); if (moduleResources[view] || ['today', 'places', 'assets', 'registry', 'documents'].includes(view)) { closeModal(); render(); } void loadAssistantUsage(); });
+window.addEventListener('offline', () => { offline = true; renderOffline(); if (moduleResources[view] || ['today', 'places', 'assets', 'registry', 'documents', 'correspondence'].includes(view)) { closeModal(); render(); } void loadAssistantUsage(); });
 for (const breakpoint of ['(width < 640px)', '(min-width: 1180px)']) {
   window.matchMedia(breakpoint).addEventListener('change', renderChrome);
 }
 window.addEventListener('online', () => {
   offline = false; coreCache.clear(); renderOffline();
-  if (moduleResources[view] || ['today', 'tasks', 'places', 'assets', 'registry', 'documents'].includes(view)) render();
+  if (moduleResources[view] || ['today', 'tasks', 'places', 'assets', 'registry', 'documents', 'correspondence'].includes(view)) render();
   void loadAssistantUsage();
   if (session) void syncQueue();
   else void accountLock(flushLogout).catch(error => toast(errorMessage(error)));

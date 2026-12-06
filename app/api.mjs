@@ -32,6 +32,58 @@ export const documentFromApi = row => {
     ?? revisions.find(revision => revision.id === mapped.currentRevisionId) ?? null;
   return { ...mapped, revisions, currentRevision: current ? documentRevisionFromApi(current) : null };
 };
+// Correspondence is already camelCase on the wire, but the nested arrays are
+// rebuilt explicitly so a snake_case row cannot leak a different shape.
+const correspondenceObject = value => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
+  return camelRecord(value);
+};
+const correspondenceSnapshotFromApi = row => ({
+  ...camelRecord(row),
+  content: correspondenceObject(typeof row?.content === 'string' ? JSON.parse(row.content) : row.content),
+  recipients: Array.isArray(row?.recipients) ? row.recipients.map(correspondenceObject) : [],
+  attachments: Array.isArray(row?.attachments) ? row.attachments.map(correspondenceObject) : [],
+});
+export const correspondenceFromApi = row => {
+  if (!row) return row;
+  return {
+    ...camelRecord(row),
+    recipients: Array.isArray(row.recipients) ? row.recipients.map(correspondenceObject) : [],
+    items: Array.isArray(row.items) ? row.items.map(correspondenceObject) : [],
+    events: Array.isArray(row.events) ? row.events.map(correspondenceObject) : [],
+    snapshots: Array.isArray(row.snapshots) ? row.snapshots.map(correspondenceSnapshotFromApi) : [],
+    attachments: Array.isArray(row.attachments) ? row.attachments.map(correspondenceObject) : [],
+  };
+};
+// The wire uses snake_case. A blank optional field is sent as null only when the
+// caller asks for it, so an omitted field never erases a stored value.
+const correspondenceFields = {
+  siteId: 'site_id', kind: 'kind', number: 'number', subject: 'subject', body: 'body',
+  direction: 'direction', counterparty: 'counterparty', responseRequired: 'response_required',
+  dueDate: 'due_date', documentRevisionId: 'document_revision_id',
+  amendsCorrespondenceId: 'amends_correspondence_id', version: 'version', event: 'event',
+  channel: 'channel', effectiveAt: 'effective_at', note: 'note',
+};
+export const correspondencePayload = input => {
+  const result = {};
+  for (const [camel, wire] of Object.entries(correspondenceFields)) {
+    if (Object.hasOwn(input, camel)) result[wire] = input[camel];
+    else if (Object.hasOwn(input, wire)) result[wire] = input[wire];
+  }
+  if (input.recipients !== undefined) {
+    result.recipients = input.recipients.map(({ kind, name, email }) => ({
+      kind, ...(name !== undefined && { name }), ...(email !== undefined && { email }),
+    }));
+  }
+  if (input.items !== undefined) {
+    result.items = input.items.map(entry => (typeof entry === 'string'
+      ? { document_revision_id: entry }
+      : { document_revision_id: entry.documentRevisionId ?? entry.document_revision_id }));
+  } else if (input.documentRevisionIds !== undefined || input.document_revision_ids !== undefined) {
+    result.document_revision_ids = [...(input.documentRevisionIds ?? input.document_revision_ids)];
+  }
+  return result;
+};
 export const impactFromApi = row => ({ ...camelRecord(row), ...(row.deviations ? { deviations: row.deviations.map(deviationFromApi) } : {}) });
 export const toolFromApi = camelRecord;
 const toolFields = ['name', 'code', 'company', 'status', 'location', 'notes'];
@@ -518,6 +570,30 @@ export function createApi({ baseUrl = DEFAULT_BASE_URL, fetchImpl = globalThis.f
         filename: upload.name, content_type: upload.type, data_base64: await base64File(upload),
       })),
     documentRevisionFileUrl: id => `${base}/api/documents/revisions/${encodeURIComponent(id)}/attachment`,
+    // Correspondence register: the list is bounded by the server, the detail
+    // carries recipients, items, events, snapshots and attachments.
+    listCorrespondence: async (siteId, { kind, status, limit = 500 } = {}) => (await request(
+      `/api/correspondence${query({ site_id: siteId, kind, status, limit })}`)).map(correspondenceFromApi),
+    getCorrespondence: async id => correspondenceFromApi(
+      await request(`/api/correspondence/${encodeURIComponent(id)}`)),
+    createCorrespondence: async input => correspondenceFromApi(
+      await request('/api/correspondence', correspondencePayload(input))),
+    updateCorrespondence: async (id, input) => correspondenceFromApi(
+      await request(`/api/correspondence/${encodeURIComponent(id)}`, correspondencePayload(input), { method: 'PATCH' })),
+    recordCorrespondenceEvent: async (id, input) => correspondenceFromApi(
+      await request(`/api/correspondence/${encodeURIComponent(id)}/events`, correspondencePayload(input))),
+    setCorrespondenceItems: async (id, input) => correspondenceFromApi(
+      await request(`/api/correspondence/${encodeURIComponent(id)}/transmittal-items`, correspondencePayload(input))),
+    uploadCorrespondenceAttachment: async (id, upload) => camelRecord(await request(
+      `/api/correspondence/${encodeURIComponent(id)}/attachment`,
+      upload?.data_base64 ? upload : {
+        filename: upload.name, content_type: upload.type, data_base64: await base64File(upload),
+      })),
+    correspondenceAttachmentUrl: (id, attachmentId) =>
+      `${base}/api/correspondence/${encodeURIComponent(id)}/attachments/${encodeURIComponent(attachmentId)}`,
+    deleteCorrespondenceAttachment: (id, attachmentId) => request(
+      `/api/correspondence/${encodeURIComponent(id)}/attachments/${encodeURIComponent(attachmentId)}`,
+      undefined, { method: 'DELETE' }),
     listAttachments: (filters = {}) => request(`/api/attachments${query(filters)}`),
     createAttachment: async ({ blob, ...input }, options) => request('/api/attachments', {
       ...input, content_type: blob.type, data_base64: await base64File(blob),
