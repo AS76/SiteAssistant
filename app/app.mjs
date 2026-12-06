@@ -272,6 +272,7 @@ function clearSession(invalidate = false) {
   overviewCache.clear();
   siteRolesCache.clear();
   wbsCache.clear(); wbsLoad = null; resetCore();
+  documentsCache.clear(); documentsLoading.clear();
   session = null; pendingLanguage = undefined; language = interfaceLanguage(); actor = ''; siteId = undefined; loadError = null; offlineScope = undefined; pendingOps = [];
   state = { sites: [], tasks: [], diary: [], attachments: [] };
   filters = { search: '', status: '', person: '', priority: '', kind: '' };
@@ -2242,11 +2243,18 @@ function documentViewContext() {
   return { t, esc, language, role: role(), offline: offline || !navigator.onLine };
 }
 async function loadDocuments(selected) {
-  if (documentsLoading.has(selected)) return documentsLoading.get(selected);
+  // Key by session user as well: a read that answers after logout must not
+  // repopulate the cache for the next person who signs in.
+  const user = session?.user?.id;
+  const key = `${user ?? ''}:${selected}`;
+  if (documentsLoading.has(key)) return documentsLoading.get(key);
   const loading = freshApi.listDocuments(selected)
-    .then(rows => { documentsCache.set(selected, rows); return rows; })
-    .finally(() => documentsLoading.delete(selected));
-  documentsLoading.set(selected, loading);
+    .then(rows => {
+      if (session?.user?.id === user && siteId === selected) documentsCache.set(selected, rows);
+      return rows;
+    })
+    .finally(() => documentsLoading.delete(key));
+  documentsLoading.set(key, loading);
   return loading;
 }
 function renderDocuments() {
