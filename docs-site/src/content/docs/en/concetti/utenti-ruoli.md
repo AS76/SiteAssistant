@@ -22,6 +22,8 @@ Permissions in SiteAssistant are **per site**, not global: the same person can b
 | Import snapshots through dedicated endpoints — API only | Yes | No | No | No |
 | Assign a progress type to an item | Yes | No | No | No |
 | Record step completion | Yes | Yes | No | No |
+| Declare the progress of an item | Yes | Yes | Only within the "own activities" perimeter | No |
+| Verify or reject a progress declaration | Yes | Yes | No | No |
 | Create or delete progress types — API only | Yes | No | No | No |
 | Book hours on attendance and progress items | Yes | With Time bookings and Worker names and individual hours access | No | No |
 | Manage the tools register | Yes | Yes | No | No |
@@ -37,6 +39,8 @@ Permissions in SiteAssistant are **per site**, not global: the same person can b
 | Move or close a cost impact | Yes | No | Yes | No |
 
 \* Only if designated reviewer of the task, and never on their own work. An owner can verify tasks they are not the designated reviewer of, but cannot verify what they executed themselves. A task assigned with a free name, with no linked account, can be reviewed by owners only.
+
+A verifier declares progress only for the items in the "own activities" perimeter, derived at read time from the member–employee link and the assigned crew: without a link or without a crew the perimeter is empty. The author of a declaration can never verify it, owners included. See [REST API](../../riferimento/api/).
 
 Diary actions require access to the **Diary** module. An author can still correct their own entry within the seven-day window if their role changes to `viewer`. An owner needs a reason to correct another author's entry, an entry without a linked author or an entry more than seven days old. See [Site diary](../../moduli/diario/#correcting-an-entry-and-viewing-its-history).
 

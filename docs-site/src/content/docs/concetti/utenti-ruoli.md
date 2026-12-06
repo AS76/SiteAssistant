@@ -22,6 +22,8 @@ I permessi di cantiere dipendono dall'appartenenza. La stessa persona può esser
 | Importare snapshot tramite endpoint dedicati — solo API | Sì | No | No | No |
 | Assegnare un tipo di avanzamento a una voce | Sì | No | No | No |
 | Registrare il completamento degli step | Sì | Sì | No | No |
+| Dichiarare l'avanzamento di una voce | Sì | Sì | Solo nel perimetro «proprie attività» | No |
+| Verificare o respingere una dichiarazione di avanzamento | Sì | Sì | No | No |
 | Creare o eliminare tipi di avanzamento — solo API | Sì | No | No | No |
 | Prenotare ore su presenze e avanzamento | Sì | Con accesso a Prenotazioni ore e Nominativi e ore individuali | No | No |
 | Gestire il registro delle attrezzature | Sì | Sì | No | No |
@@ -37,6 +39,8 @@ I permessi di cantiere dipendono dall'appartenenza. La stessa persona può esser
 | Far avanzare o chiudere un impatto economico | Sì | No | Sì | No |
 
 \* Solo se designato verificatore dell'attività, e mai sul proprio lavoro. L'owner può verificare anche attività di cui non è il verificatore designato, ma non può verificare ciò che ha eseguito lui stesso. Un'attività assegnata con un nome libero, senza account collegato, può essere verificata solo da un owner.
+
+Il verificatore dichiara l'avanzamento solo per le voci nel perimetro «proprie attività», derivato alla lettura dal collegamento membro–dipendente e dalla squadra assegnata: senza collegamento o senza squadra il perimetro è vuoto. L'autore di una dichiarazione non può mai verificarla, owner compreso. Vedi [API REST](../../riferimento/api/).
 
 Le operazioni sul diario richiedono l'accesso al modulo **Diario**. Un autore mantiene il diritto di correggere una propria voce nella finestra di sette giorni anche se il suo ruolo diventa `viewer`. La motivazione dell'owner è obbligatoria per correggere voci altrui, senza autore associato o più vecchie di sette giorni. Vedi [Diario di cantiere](../../moduli/diario/#correggere-una-voce-e-consultarne-lo-storico).
 
