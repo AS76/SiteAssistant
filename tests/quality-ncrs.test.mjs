@@ -626,6 +626,12 @@ for (const driver of ['sqlite', 'pg']) test(`quality NCR register ${driver}`,
       const beforeVerify = (await detail(issued.id)).body;
       const verified = await verify(beforeVerify);
       assert.equal(verified.status, 200);
+      // Verification attests the files that are there: from that point the set
+      // is frozen, so deleting the evidence cannot precede a silent closure.
+      const deleteAfterVerify = await remove(issued.id, first.body.id);
+      assert.equal(deleteAfterVerify.status, 409);
+      assert.equal(deleteAfterVerify.body.code, 'QUALITY_NCR_EVIDENCE_FROZEN');
+      assert.equal((await upload(issued.id, pngInput)).status, 409);
       const closed = await close(verified.body);
       assert.equal(closed.status, 200);
 

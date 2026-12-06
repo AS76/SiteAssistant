@@ -1080,7 +1080,9 @@ const DOCUMENT_REVISION_WRITE_ROLES = ['owner', 'editor'];
 const CORRESPONDENCE_WRITE_ROLES = ['owner', 'editor'];
 const QUALITY_NCR_WRITE_ROLES = ['owner', 'editor'];
 const QUALITY_ATTACHMENT_TYPES = ['quality_ncr', 'quality_ncr_response', 'quality_ncr_event'];
-const QUALITY_FROZEN_STATES = ['closed', 'cancelled'];
+// Verification attests the files that were there: freeze them at that point,
+// not only at closure, or an owner could delete the evidence after verifying it.
+const QUALITY_FROZEN_STATES = ['resolution_verified', 'closed', 'cancelled'];
 // Declared MIME to the extensions that may carry it. An executable or a
 // compressed archive has no entry here, and a name whose extension does not
 // match the declared MIME is refused rather than guessed at.
