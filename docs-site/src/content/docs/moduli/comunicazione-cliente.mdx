@@ -1,0 +1,42 @@
+---
+title: Comunicazione cliente
+description: Compore, far revisionare e inviare i messaggi formali verso il cliente del cantiere.
+---
+
+La vista **Comunicazione cliente** raccoglie i messaggi formali verso il cliente del cantiere selezionato: composizione, revisione, approvazione, invio ed esito della consegna, con le stesse regole del server. Il modulo non si concede dalla tabella degli accessi: la voce compare a tutti i membri del cantiere e i permessi seguono i ruoli — tutti leggono, owner ed editor scrivono e inviano, solo l'owner approva o respinge.
+
+La vista richiede la connessione: offline non si compone e non si invia, e una scrittura non resta in coda sul dispositivo.
+
+## L'elenco e il dettaglio
+
+1. Apri **Comunicazione cliente** dalla navigazione, nel gruppo **Operazioni**, accanto a Deviazioni.
+2. L'elenco mostra i messaggi del cantiere dal più recente, con oggetto, stato e numero di destinatari.
+3. Clicca un messaggio per aprire il dettaglio: oggetto, stato, destinatari, riepilogo della consegna e cronologia dei passaggi.
+
+## Comporre un messaggio
+
+1. Premi **Nuovo messaggio**.
+2. Compila **Oggetto**, **Testo**, **Lingua del messaggio** — italiano o inglese —, **Destinatari** — un indirizzo per riga o separato da virgola, fino a 50 — e, se serve, **Riferimento attività**: codice WBS, codice deviazione o attività.
+3. Scegli un **Modello** per precompilare oggetto e testo, o lascia **Nessun modello**. I modelli sono quelli del cantiere, per lingua; dove il cantiere non ne ha scritti uno valgono i testi predefiniti.
+4. Premi **Crea messaggio**. Il messaggio nasce in stato **Bozza**.
+
+Finché il messaggio è in bozza o respinto si può modificare. Ogni salvataggio porta con sé la versione letta: se un altro editor ha salvato nel frattempo, la scrittura è rifiutata e occorre riaprire il messaggio. I destinatari si riscrivono per intero a ogni modifica.
+
+## Il ciclo di revisione
+
+- **Invia in revisione** (owner ed editor): il messaggio passa da **Bozza** a **In revisione** e si congela, perché chi rivede deve vedere esattamente quello che è stato messo in revisione, destinatari compresi.
+- **Approva** (solo owner): il messaggio diventa **Approvato** e non cambia più. Un editor non può approvare: chi rivede non è un delegato dell'autore.
+- **Respingi** (solo owner): richiede un motivo di almeno 3 caratteri, che resta nella cronologia. Il messaggio torna modificabile con **Riporta in bozza**.
+- **Annulla messaggio** (owner ed editor): chiude il messaggio da bozza, in revisione o respinto.
+- **Elimina** (owner ed editor): cancella definitivamente un messaggio in bozza, respinto o annullato, con conferma.
+
+Ogni passaggio compare nella **Cronologia** del dettaglio.
+
+## Invio ed esito
+
+Un messaggio approvato si invia una volta sola con **Invia al cliente**: la consegna è un messaggio per destinatario, così un indirizzo in copia nascosta non compare mai negli header degli altri. Dopo l'invio il riepilogo mostra l'esito per ciascun indirizzo — **Consegnato**, **Rifiutato** o **Non verificabile** — e il riepilogo generale distingue la consegna arrivata a tutti da quella arrivata solo ad alcuni. L'esito registra ciò che il servizio di posta ha accettato: non è una conferma di lettura, e una consegna rifiutata o sconosciuta non ha un tentativo successivo.
+
+## Cosa non fa la schermata
+
+- Il documento allegato alla bozza e i modelli di testo si gestiscono solo via API: la schermata non mostra l'allegato. Vedi [API REST](../../riferimento/api/#comunicazioni-al-cliente).
+- La vista non sostituisce l'invio con la posta del cantiere in un canale esterno: registra il messaggio e la sua consegna, e il messaggio resta un record del cantiere.

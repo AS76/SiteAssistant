@@ -1,0 +1,42 @@
+---
+title: Client communication
+description: Compose, have reviewed and send the formal messages to the site's client.
+---
+
+The **Client communication** view collects the formal messages to the selected site's client: composing, review, approval, sending and the delivery outcome, with the same rules as the server. There is no module to grant in the access table: the entry appears to every member of the site and the permissions follow the roles — everyone reads, owners and editors write and send, only the owner approves or rejects.
+
+The view requires a connection: offline you neither compose nor send, and a write is not queued on the device.
+
+## The list and the detail
+
+1. Open **Client communication** from the navigation, in the **Operations** group, next to Deviations.
+2. The list shows the site's messages newest first, with subject, state and recipient count.
+3. Click a message to open its detail: subject, state, recipients, delivery summary and the history of the steps.
+
+## Composing a message
+
+1. Press **New message**.
+2. Fill in **Subject**, **Body**, **Message language** — Italian or English —, **Recipients** — one address per line or comma-separated, up to 50 — and, if needed, the **Activity reference**: a WBS, deviation or task code.
+3. Choose a **Template** to prefill the subject and body, or leave **No template**. The templates are the site's, per language; where the site has not written one, the built-in defaults apply.
+4. Press **Create message**. The message starts in **Draft** state.
+
+While the message is draft or rejected it can be edited. Every save carries the version it read: if another editor saved in the meantime, the write is refused and the message must be reopened. The recipient set is rewritten in full at each change.
+
+## The review cycle
+
+- **Submit for review** (owners and editors): the message moves from **Draft** to **In review** and freezes, because the reviewer must see exactly what was sent for review, addressees included.
+- **Approve** (owner only): the message becomes **Approved** and never changes again. An editor cannot approve: the reviewer is not the author's proxy.
+- **Reject** (owner only): requires a reason of at least 3 characters, which stays in the history. The message becomes editable again with **Back to draft**.
+- **Cancel message** (owners and editors): closes a message that is draft, in review or rejected.
+- **Delete** (owners and editors): permanently deletes a draft, rejected or cancelled message, with confirmation.
+
+Every step appears in the detail's **History**.
+
+## Sending and outcome
+
+An approved message is sent once with **Send to the client**: delivery is one message per recipient, so a bcc address never appears in the others' headers. After sending, the summary shows the outcome for each address — **Delivered**, **Rejected** or **Unverifiable** — and the overall summary distinguishes a delivery that reached everyone from one that reached only some. The outcome records what the mail service accepted: it is not a read receipt, and a rejected or unknown delivery has no retry.
+
+## What the screen does not do
+
+- The document attached to the draft and the text templates are managed via API only: the screen does not show the attachment. See [REST API](../../riferimento/api/#client-communication).
+- The view does not replace sending through the site's mail in an external channel: it records the message and its delivery, and the message stays a record of the site.

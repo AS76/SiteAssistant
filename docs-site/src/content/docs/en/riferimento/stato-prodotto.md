@@ -18,7 +18,8 @@ This page describes the currently published version. It is deliberately explicit
 - Diary per operational day and shift, with plan, actual results, blockers and next step. You can record past shifts, correct entries and view their history online according to the [Diary permissions](../../moduli/diario/).
 - Photos and PDFs attached to tasks, diary entries and deviations, including drag and drop from the desktop, up to 15 MiB per file; HSE events accept photos and PDFs from the edit window.
 - **Project structure (WBS)** operational view: tree and flat table, node editing, task links and reconciliation with the source export; synthetic nodes remain system-generated.
-- **Overview**, **Deviations**, **Site progress**, **Time bookings**, **Site attendance**, **Places**, **Assets**, **Areas**, **Registry**, **Handover dossier** and **Cost impacts** views. Overview, Places, Assets, Areas and Handover dossier are always present in the navigation; Site attendance and Registry appear only when the module is granted.
+- **Overview**, **Deviations**, **Client communication**, **Site progress**, **Time bookings**, **Site attendance**, **Places**, **Assets**, **Areas**, **Registry**, **Handover dossier** and **Cost impacts** views. Overview, Places, Assets, Areas and Handover dossier are always present in the navigation; Site attendance and Registry appear only when the module is granted.
+- **Client communication** view: the list of messages to the client, with composing, review, approval, one-time sending and the outcome per recipient. It follows the server's rules: owners and editors compose and submit for review, only the owner approves or rejects with a reason, an approved message is frozen. It requires a connection: offline you neither compose nor send. See [Client communication](../../moduli/comunicazione-cliente/).
 - **Tools** view: a register by contractor, status and location, with create, edit and delete in the interface.
 - **Fitness** view: employee qualifications, medical checks and training, with expiry, days left and a computed status; owners, editors and verifiers read it, owners and editors write. A read-only panel flags expiring certifications; the reminder window is configurable by the owner in **Settings** (5 days by default, 0 disables the alerts) and the counters, the **Status** column and the panel all follow the same window.
 - **HSE** view: a separate register of near misses, accidents and observations, with date, type, severity, location, a count of people involved and measures; no health data. Owners, editors and verifiers read it, owners and editors write; saved events accept attachments and every opening of an HSE attachment stays in the audit register.
@@ -45,7 +46,8 @@ This page describes the currently published version. It is deliberately explicit
 - **Cost impacts**: viewing and closing with a result are also available in the interface; creating an impact and updating amounts stay API only.
 - **Site attachments** and **attachment deletion**: uploading to a site and removal stay API only.
 - **Linking employees to the registry**: workforce rows link to registry people through the API, with preview, decisions, apply and rollback; the interface does not expose the commands yet. Available to owners and editors holding both modules.
-- **Client communication**: creating, reviewing, approving and sending formal client messages through the API. A message starts as a draft, only an owner approves or rejects it, an approved message is frozen and sending happens once with an outcome per recipient; the interface does not exist yet and a rejected or unknown delivery has no retry.
+- **Client communication**: the **Client communication** screen covers composing, review, approval and sending; text templates and the document attached to the draft stay API only, and the screen does not show the attachment yet. A message starts as a draft, only an owner approves or rejects it, an approved message is frozen and sending happens once with an outcome per recipient; a rejected or unknown delivery has no retry.
+- **Member–workforce mapping**: the link between a site account and a workforce employee is a row declared by the owner, with no name or address matching; the crew is read from the workforce attribution. No product function uses it yet; API only.
 
 ## Not available
 
@@ -68,7 +70,7 @@ This page describes the currently published version. It is deliberately explicit
 - Each diary entry keeps the site's time zone and cutoff recorded when it was created.
 - Printing uses the browser: the appearance depends on the browser and the chosen margins.
 - The language switch translates the interface, not the entered content.
-- Attachments in the interface and via API are limited to **15 MiB** and to images and PDF only.
+- Internal attachments in the interface and via API are limited to **15 MiB** and to images and PDF only; the document of a client message, managed via API only, has a **10 MiB** limit and a wider list of types.
 - The planning import does not delete rows missing from the file and cannot be undone from the interface.
 - The column mapping is per site and family: it is not inherited across sites and does not add fields to the model.
 - The currency in Settings changes the symbol and format, it does not convert amounts.
