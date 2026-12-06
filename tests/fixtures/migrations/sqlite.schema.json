@@ -485,6 +485,186 @@
       }
     ]
   },
+  "index correspondence_document_revision": {
+    "relation": "correspondence",
+    "sql": "CREATE INDEX correspondence_document_revision\n  ON correspondence(document_revision_id)",
+    "columns": [
+      {
+        "name": "document_revision_id",
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 1
+      },
+      {
+        "name": null,
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 0
+      }
+    ]
+  },
+  "index correspondence_events_correspondence": {
+    "relation": "correspondence_events",
+    "sql": "CREATE INDEX correspondence_events_correspondence\n  ON correspondence_events(correspondence_id, recorded_at)",
+    "columns": [
+      {
+        "name": "correspondence_id",
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 1
+      },
+      {
+        "name": "recorded_at",
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 1
+      },
+      {
+        "name": null,
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 0
+      }
+    ]
+  },
+  "index correspondence_recipients_correspondence": {
+    "relation": "correspondence_recipients",
+    "sql": "CREATE INDEX correspondence_recipients_correspondence\n  ON correspondence_recipients(correspondence_id, ordinal)",
+    "columns": [
+      {
+        "name": "correspondence_id",
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 1
+      },
+      {
+        "name": "ordinal",
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 1
+      },
+      {
+        "name": null,
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 0
+      }
+    ]
+  },
+  "index correspondence_site_created": {
+    "relation": "correspondence",
+    "sql": "CREATE INDEX correspondence_site_created\n  ON correspondence(site_id, created_at, id)",
+    "columns": [
+      {
+        "name": "site_id",
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 1
+      },
+      {
+        "name": "created_at",
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 1
+      },
+      {
+        "name": "id",
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 1
+      },
+      {
+        "name": null,
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 0
+      }
+    ]
+  },
+  "index correspondence_site_list": {
+    "relation": "correspondence",
+    "sql": "CREATE INDEX correspondence_site_list\n  ON correspondence(site_id, kind, status, due_date)",
+    "columns": [
+      {
+        "name": "site_id",
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 1
+      },
+      {
+        "name": "kind",
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 1
+      },
+      {
+        "name": "status",
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 1
+      },
+      {
+        "name": "due_date",
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 1
+      },
+      {
+        "name": null,
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 0
+      }
+    ]
+  },
+  "index correspondence_snapshots_correspondence": {
+    "relation": "correspondence_snapshots",
+    "sql": "CREATE INDEX correspondence_snapshots_correspondence\n  ON correspondence_snapshots(correspondence_id, created_at)",
+    "columns": [
+      {
+        "name": "correspondence_id",
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 1
+      },
+      {
+        "name": "created_at",
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 1
+      },
+      {
+        "name": null,
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 0
+      }
+    ]
+  },
+  "index correspondence_transmittal_items_correspondence": {
+    "relation": "correspondence_transmittal_items",
+    "sql": "CREATE INDEX correspondence_transmittal_items_correspondence\n  ON correspondence_transmittal_items(correspondence_id, ordinal)",
+    "columns": [
+      {
+        "name": "correspondence_id",
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 1
+      },
+      {
+        "name": "ordinal",
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 1
+      },
+      {
+        "name": null,
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 0
+      }
+    ]
+  },
   "index cost_impacts_site_status": {
     "relation": "cost_impacts",
     "sql": "CREATE INDEX cost_impacts_site_status ON cost_impacts(site_id, status)",
@@ -4417,7 +4597,7 @@
   },
   "table attachments": {
     "relation": "attachments",
-    "sql": "CREATE TABLE \"attachments\" (\n  id TEXT PRIMARY KEY NOT NULL,\n  site_id TEXT NOT NULL REFERENCES sites(id),\n  entity_type TEXT NOT NULL CHECK (entity_type IN ('task', 'diary', 'site', 'hse_event', 'hse_inspection', 'deviation', 'client_message', 'document_revision')),\n  entity_id TEXT NOT NULL,\n  filename TEXT NOT NULL,\n  mime TEXT NOT NULL,\n  size INTEGER NOT NULL,\n  content_sha256 TEXT NOT NULL,\n  storage_locator TEXT NOT NULL,\n  manifest_version TEXT NOT NULL DEFAULT 'v1',\n  uploaded_by TEXT REFERENCES users(id),\n  created_at TEXT NOT NULL,\n  provenance_source TEXT,\n  provenance_reason TEXT\n    CONSTRAINT attachments_provenance_check CHECK (\n      (provenance_source IS NULL AND provenance_reason IS NULL)\n      OR (provenance_source IS NOT NULL AND provenance_reason IS NOT NULL AND uploaded_by IS NOT NULL\n        AND length(trim(provenance_source)) BETWEEN 1 AND 80\n        AND length(trim(provenance_reason)) BETWEEN 1 AND 1000)\n    )\n)",
+    "sql": "CREATE TABLE \"attachments\" (\n  id TEXT PRIMARY KEY NOT NULL,\n  site_id TEXT NOT NULL REFERENCES sites(id),\n  entity_type TEXT NOT NULL CHECK (entity_type IN ('task', 'diary', 'site', 'hse_event', 'hse_inspection', 'deviation', 'client_message', 'document_revision', 'correspondence')),\n  entity_id TEXT NOT NULL,\n  filename TEXT NOT NULL,\n  mime TEXT NOT NULL,\n  size INTEGER NOT NULL,\n  content_sha256 TEXT NOT NULL,\n  storage_locator TEXT NOT NULL,\n  manifest_version TEXT NOT NULL DEFAULT 'v1',\n  uploaded_by TEXT REFERENCES users(id),\n  created_at TEXT NOT NULL,\n  provenance_source TEXT,\n  provenance_reason TEXT\n    CONSTRAINT attachments_provenance_check CHECK (\n      (provenance_source IS NULL AND provenance_reason IS NULL)\n      OR (provenance_source IS NOT NULL AND provenance_reason IS NOT NULL AND uploaded_by IS NOT NULL\n        AND length(trim(provenance_source)) BETWEEN 1 AND 80\n        AND length(trim(provenance_reason)) BETWEEN 1 AND 1000)\n    )\n)",
     "columns": [
       {
         "name": "id",
@@ -4576,7 +4756,7 @@
   },
   "table audit_events": {
     "relation": "audit_events",
-    "sql": "CREATE TABLE \"audit_events\" (\n  id TEXT PRIMARY KEY NOT NULL,\n  site_id TEXT NOT NULL REFERENCES sites(id),\n  entity_type TEXT NOT NULL CONSTRAINT audit_events_entity_type_check CHECK (entity_type IN ('hse_event', 'certification', 'tool', 'site', 'hse_asset', 'hse_inspection', 'hse_inspection_template', 'inspection_finding', 'purchase_order', 'purchase_order_item', 'package', 'package_item', 'shipment', 'shipment_receipt', 'deviation', 'task', 'place', 'asset', 'wbs_place_link', 'handover_dossier', 'handover_revision', 'handover_attestation', 'handover_release', 'handover_release_state', 'handover_execution_link', 'workforce_person_link', 'workforce_company_link', 'workforce_team_link', 'site_role_assignment', 'wbs', 'client_message', 'member_workforce_link', 'progress_declaration', 'document', 'document_revision')),\n  entity_id TEXT NOT NULL,\n  action TEXT NOT NULL CHECK (action IN ('create', 'update', 'delete', 'read', 'move', 'archive', 'revoke')),\n  at TEXT NOT NULL,\n  actor TEXT NOT NULL,\n  changes TEXT NOT NULL\n)",
+    "sql": "CREATE TABLE \"audit_events\" (\n  id TEXT PRIMARY KEY NOT NULL,\n  site_id TEXT NOT NULL REFERENCES sites(id),\n  entity_type TEXT NOT NULL CONSTRAINT audit_events_entity_type_check CHECK (entity_type IN ('hse_event', 'certification', 'tool', 'site', 'hse_asset', 'hse_inspection', 'hse_inspection_template', 'inspection_finding', 'purchase_order', 'purchase_order_item', 'package', 'package_item', 'shipment', 'shipment_receipt', 'deviation', 'task', 'place', 'asset', 'wbs_place_link', 'handover_dossier', 'handover_revision', 'handover_attestation', 'handover_release', 'handover_release_state', 'handover_execution_link', 'workforce_person_link', 'workforce_company_link', 'workforce_team_link', 'site_role_assignment', 'wbs', 'client_message', 'member_workforce_link', 'progress_declaration', 'document', 'document_revision', 'correspondence', 'correspondence_snapshot', 'correspondence_transmittal_item')),\n  entity_id TEXT NOT NULL,\n  action TEXT NOT NULL CHECK (action IN ('create', 'update', 'delete', 'read', 'move', 'archive', 'revoke')),\n  at TEXT NOT NULL,\n  actor TEXT NOT NULL,\n  changes TEXT NOT NULL\n)",
     "columns": [
       {
         "name": "id",
@@ -5413,6 +5593,832 @@
         "columns": [
           {
             "name": "id",
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 1
+          },
+          {
+            "name": null,
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 0
+          }
+        ]
+      }
+    ]
+  },
+  "table correspondence": {
+    "relation": "correspondence",
+    "sql": "CREATE TABLE correspondence (\n  id TEXT PRIMARY KEY NOT NULL,\n  site_id TEXT NOT NULL REFERENCES sites(id),\n  kind TEXT NOT NULL CHECK (kind IN ('rfi', 'instruction', 'notice', 'letter', 'transmittal')),\n  number TEXT NOT NULL,\n  display_number TEXT NOT NULL,\n  subject TEXT NOT NULL,\n  body TEXT NULL,\n  direction TEXT NOT NULL CHECK (direction IN ('outgoing', 'incoming')),\n  counterparty TEXT NOT NULL,\n  status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'answered', 'closed', 'cancelled')),\n  response_required INTEGER NOT NULL DEFAULT 0 CHECK (response_required IN (0, 1)),\n  due_date TEXT NULL,\n  document_revision_id TEXT NULL REFERENCES document_revisions(id),\n  amends_correspondence_id TEXT NULL REFERENCES correspondence(id),\n  version INTEGER NOT NULL DEFAULT 1,\n  created_at TEXT NOT NULL,\n  created_by TEXT NOT NULL REFERENCES users(id),\n  updated_at TEXT NOT NULL,\n  -- The database is the authority for numbering: a concurrent duplicate is a\n  -- refused write, never a second row.\n  UNIQUE (site_id, kind, number),\n  CHECK (amends_correspondence_id IS NULL OR amends_correspondence_id <> id)\n)",
+    "columns": [
+      {
+        "name": "id",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 1,
+        "hidden": 0
+      },
+      {
+        "name": "site_id",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "kind",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "number",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "display_number",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "subject",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "body",
+        "type": "TEXT",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "direction",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "counterparty",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "status",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": "'open'",
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "response_required",
+        "type": "INTEGER",
+        "required": 1,
+        "default_value": "0",
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "due_date",
+        "type": "TEXT",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "document_revision_id",
+        "type": "TEXT",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "amends_correspondence_id",
+        "type": "TEXT",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "version",
+        "type": "INTEGER",
+        "required": 1,
+        "default_value": "1",
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "created_at",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "created_by",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "updated_at",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      }
+    ],
+    "foreignKeys": [
+      {
+        "id": 0,
+        "seq": 0,
+        "table": "users",
+        "from": "created_by",
+        "to": "id",
+        "on_update": "NO ACTION",
+        "on_delete": "NO ACTION",
+        "match": "NONE"
+      },
+      {
+        "id": 1,
+        "seq": 0,
+        "table": "correspondence",
+        "from": "amends_correspondence_id",
+        "to": "id",
+        "on_update": "NO ACTION",
+        "on_delete": "NO ACTION",
+        "match": "NONE"
+      },
+      {
+        "id": 2,
+        "seq": 0,
+        "table": "document_revisions",
+        "from": "document_revision_id",
+        "to": "id",
+        "on_update": "NO ACTION",
+        "on_delete": "NO ACTION",
+        "match": "NONE"
+      },
+      {
+        "id": 3,
+        "seq": 0,
+        "table": "sites",
+        "from": "site_id",
+        "to": "id",
+        "on_update": "NO ACTION",
+        "on_delete": "NO ACTION",
+        "match": "NONE"
+      }
+    ],
+    "implicitIndexes": [
+      {
+        "origin": "pk",
+        "columns": [
+          {
+            "name": "id",
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 1
+          },
+          {
+            "name": null,
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 0
+          }
+        ]
+      },
+      {
+        "origin": "u",
+        "columns": [
+          {
+            "name": "site_id",
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 1
+          },
+          {
+            "name": "kind",
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 1
+          },
+          {
+            "name": "number",
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 1
+          },
+          {
+            "name": null,
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 0
+          }
+        ]
+      }
+    ]
+  },
+  "table correspondence_events": {
+    "relation": "correspondence_events",
+    "sql": "CREATE TABLE correspondence_events (\n  id TEXT PRIMARY KEY NOT NULL,\n  correspondence_id TEXT NOT NULL REFERENCES correspondence(id) ON DELETE CASCADE,\n  site_id TEXT NOT NULL REFERENCES sites(id),\n  event TEXT NOT NULL CHECK (event IN ('recorded', 'transmitted', 'answered', 'closed', 'cancelled')),\n  channel TEXT NULL CHECK (channel IS NULL OR channel IN ('email', 'pec', 'portal', 'handover', 'post', 'other')),\n  actor_id TEXT NOT NULL REFERENCES users(id),\n  recorded_at TEXT NOT NULL,\n  effective_at TEXT NULL,\n  note TEXT NULL,\n  version INTEGER NOT NULL\n)",
+    "columns": [
+      {
+        "name": "id",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 1,
+        "hidden": 0
+      },
+      {
+        "name": "correspondence_id",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "site_id",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "event",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "channel",
+        "type": "TEXT",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "actor_id",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "recorded_at",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "effective_at",
+        "type": "TEXT",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "note",
+        "type": "TEXT",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "version",
+        "type": "INTEGER",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      }
+    ],
+    "foreignKeys": [
+      {
+        "id": 0,
+        "seq": 0,
+        "table": "users",
+        "from": "actor_id",
+        "to": "id",
+        "on_update": "NO ACTION",
+        "on_delete": "NO ACTION",
+        "match": "NONE"
+      },
+      {
+        "id": 1,
+        "seq": 0,
+        "table": "sites",
+        "from": "site_id",
+        "to": "id",
+        "on_update": "NO ACTION",
+        "on_delete": "NO ACTION",
+        "match": "NONE"
+      },
+      {
+        "id": 2,
+        "seq": 0,
+        "table": "correspondence",
+        "from": "correspondence_id",
+        "to": "id",
+        "on_update": "NO ACTION",
+        "on_delete": "CASCADE",
+        "match": "NONE"
+      }
+    ],
+    "implicitIndexes": [
+      {
+        "origin": "pk",
+        "columns": [
+          {
+            "name": "id",
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 1
+          },
+          {
+            "name": null,
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 0
+          }
+        ]
+      }
+    ]
+  },
+  "table correspondence_recipients": {
+    "relation": "correspondence_recipients",
+    "sql": "CREATE TABLE correspondence_recipients (\n  id TEXT PRIMARY KEY NOT NULL,\n  correspondence_id TEXT NOT NULL REFERENCES correspondence(id) ON DELETE CASCADE,\n  site_id TEXT NOT NULL REFERENCES sites(id),\n  kind TEXT NOT NULL CHECK (kind IN ('to', 'cc')),\n  name TEXT NOT NULL,\n  email TEXT NULL,\n  ordinal INTEGER NOT NULL CHECK (ordinal >= 1),\n  UNIQUE (correspondence_id, ordinal)\n)",
+    "columns": [
+      {
+        "name": "id",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 1,
+        "hidden": 0
+      },
+      {
+        "name": "correspondence_id",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "site_id",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "kind",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "name",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "email",
+        "type": "TEXT",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "ordinal",
+        "type": "INTEGER",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      }
+    ],
+    "foreignKeys": [
+      {
+        "id": 0,
+        "seq": 0,
+        "table": "sites",
+        "from": "site_id",
+        "to": "id",
+        "on_update": "NO ACTION",
+        "on_delete": "NO ACTION",
+        "match": "NONE"
+      },
+      {
+        "id": 1,
+        "seq": 0,
+        "table": "correspondence",
+        "from": "correspondence_id",
+        "to": "id",
+        "on_update": "NO ACTION",
+        "on_delete": "CASCADE",
+        "match": "NONE"
+      }
+    ],
+    "implicitIndexes": [
+      {
+        "origin": "pk",
+        "columns": [
+          {
+            "name": "id",
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 1
+          },
+          {
+            "name": null,
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 0
+          }
+        ]
+      },
+      {
+        "origin": "u",
+        "columns": [
+          {
+            "name": "correspondence_id",
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 1
+          },
+          {
+            "name": "ordinal",
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 1
+          },
+          {
+            "name": null,
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 0
+          }
+        ]
+      }
+    ]
+  },
+  "table correspondence_snapshots": {
+    "relation": "correspondence_snapshots",
+    "sql": "CREATE TABLE correspondence_snapshots (\n  id TEXT PRIMARY KEY NOT NULL,\n  correspondence_id TEXT NOT NULL REFERENCES correspondence(id) ON DELETE CASCADE,\n  site_id TEXT NOT NULL REFERENCES sites(id),\n  event_id TEXT NOT NULL UNIQUE REFERENCES correspondence_events(id) ON DELETE CASCADE,\n  content TEXT NOT NULL,\n  recipients TEXT NOT NULL,\n  attachments TEXT NOT NULL,\n  snapshot_hash TEXT NOT NULL,\n  created_at TEXT NOT NULL,\n  created_by TEXT NOT NULL REFERENCES users(id)\n)",
+    "columns": [
+      {
+        "name": "id",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 1,
+        "hidden": 0
+      },
+      {
+        "name": "correspondence_id",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "site_id",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "event_id",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "content",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "recipients",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "attachments",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "snapshot_hash",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "created_at",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "created_by",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      }
+    ],
+    "foreignKeys": [
+      {
+        "id": 0,
+        "seq": 0,
+        "table": "users",
+        "from": "created_by",
+        "to": "id",
+        "on_update": "NO ACTION",
+        "on_delete": "NO ACTION",
+        "match": "NONE"
+      },
+      {
+        "id": 1,
+        "seq": 0,
+        "table": "correspondence_events",
+        "from": "event_id",
+        "to": "id",
+        "on_update": "NO ACTION",
+        "on_delete": "CASCADE",
+        "match": "NONE"
+      },
+      {
+        "id": 2,
+        "seq": 0,
+        "table": "sites",
+        "from": "site_id",
+        "to": "id",
+        "on_update": "NO ACTION",
+        "on_delete": "NO ACTION",
+        "match": "NONE"
+      },
+      {
+        "id": 3,
+        "seq": 0,
+        "table": "correspondence",
+        "from": "correspondence_id",
+        "to": "id",
+        "on_update": "NO ACTION",
+        "on_delete": "CASCADE",
+        "match": "NONE"
+      }
+    ],
+    "implicitIndexes": [
+      {
+        "origin": "pk",
+        "columns": [
+          {
+            "name": "id",
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 1
+          },
+          {
+            "name": null,
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 0
+          }
+        ]
+      },
+      {
+        "origin": "u",
+        "columns": [
+          {
+            "name": "event_id",
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 1
+          },
+          {
+            "name": null,
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 0
+          }
+        ]
+      }
+    ]
+  },
+  "table correspondence_transmittal_items": {
+    "relation": "correspondence_transmittal_items",
+    "sql": "CREATE TABLE correspondence_transmittal_items (\n  id TEXT PRIMARY KEY NOT NULL,\n  correspondence_id TEXT NOT NULL REFERENCES correspondence(id) ON DELETE CASCADE,\n  site_id TEXT NOT NULL REFERENCES sites(id),\n  document_revision_id TEXT NOT NULL REFERENCES document_revisions(id),\n  document_number TEXT NOT NULL,\n  revision_label TEXT NULL,\n  ordinal INTEGER NOT NULL CHECK (ordinal >= 1),\n  UNIQUE (correspondence_id, document_revision_id),\n  UNIQUE (correspondence_id, ordinal)\n)",
+    "columns": [
+      {
+        "name": "id",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 1,
+        "hidden": 0
+      },
+      {
+        "name": "correspondence_id",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "site_id",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "document_revision_id",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "document_number",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "revision_label",
+        "type": "TEXT",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "ordinal",
+        "type": "INTEGER",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      }
+    ],
+    "foreignKeys": [
+      {
+        "id": 0,
+        "seq": 0,
+        "table": "document_revisions",
+        "from": "document_revision_id",
+        "to": "id",
+        "on_update": "NO ACTION",
+        "on_delete": "NO ACTION",
+        "match": "NONE"
+      },
+      {
+        "id": 1,
+        "seq": 0,
+        "table": "sites",
+        "from": "site_id",
+        "to": "id",
+        "on_update": "NO ACTION",
+        "on_delete": "NO ACTION",
+        "match": "NONE"
+      },
+      {
+        "id": 2,
+        "seq": 0,
+        "table": "correspondence",
+        "from": "correspondence_id",
+        "to": "id",
+        "on_update": "NO ACTION",
+        "on_delete": "CASCADE",
+        "match": "NONE"
+      }
+    ],
+    "implicitIndexes": [
+      {
+        "origin": "pk",
+        "columns": [
+          {
+            "name": "id",
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 1
+          },
+          {
+            "name": null,
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 0
+          }
+        ]
+      },
+      {
+        "origin": "u",
+        "columns": [
+          {
+            "name": "correspondence_id",
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 1
+          },
+          {
+            "name": "document_revision_id",
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 1
+          },
+          {
+            "name": null,
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 0
+          }
+        ]
+      },
+      {
+        "origin": "u",
+        "columns": [
+          {
+            "name": "correspondence_id",
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 1
+          },
+          {
+            "name": "ordinal",
             "descending": 0,
             "coll": "BINARY",
             "is_key": 1
@@ -23519,6 +24525,22 @@
   "trigger client_message_state_events_no_update": {
     "relation": "client_message_state_events",
     "sql": "CREATE TRIGGER client_message_state_events_no_update BEFORE UPDATE ON client_message_state_events\nBEGIN SELECT RAISE(ABORT, 'client_message_state_events is append-only'); END"
+  },
+  "trigger correspondence_events_no_delete": {
+    "relation": "correspondence_events",
+    "sql": "CREATE TRIGGER correspondence_events_no_delete BEFORE DELETE ON correspondence_events\nWHEN EXISTS (SELECT 1 FROM correspondence WHERE id = OLD.correspondence_id)\nBEGIN SELECT RAISE(ABORT, 'correspondence_events is append-only'); END"
+  },
+  "trigger correspondence_events_no_update": {
+    "relation": "correspondence_events",
+    "sql": "CREATE TRIGGER correspondence_events_no_update BEFORE UPDATE ON correspondence_events\nBEGIN SELECT RAISE(ABORT, 'correspondence_events is append-only'); END"
+  },
+  "trigger correspondence_snapshots_no_delete": {
+    "relation": "correspondence_snapshots",
+    "sql": "CREATE TRIGGER correspondence_snapshots_no_delete BEFORE DELETE ON correspondence_snapshots\nWHEN EXISTS (SELECT 1 FROM correspondence WHERE id = OLD.correspondence_id)\nBEGIN SELECT RAISE(ABORT, 'correspondence_snapshots is immutable'); END"
+  },
+  "trigger correspondence_snapshots_no_update": {
+    "relation": "correspondence_snapshots",
+    "sql": "CREATE TRIGGER correspondence_snapshots_no_update BEFORE UPDATE ON correspondence_snapshots\nBEGIN SELECT RAISE(ABORT, 'correspondence_snapshots is immutable'); END"
   },
   "trigger deviation_due_history_no_delete": {
     "relation": "deviation_due_history",

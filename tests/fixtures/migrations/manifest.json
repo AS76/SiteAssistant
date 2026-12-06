@@ -580,5 +580,11 @@
     "file": "104_document_register.sql",
     "sqlite": "bf50d1fe42a0ee9e1ed35bf41e56ca3b7ef59bf1c540c3947f77fee0878adc22",
     "pg": "31d3373590df3b223ad5e942d175d38b050438273c6fb750faa19346089810f9"
+  },
+  {
+    "version": "105",
+    "file": "105_correspondence.sql",
+    "sqlite": "f49cace60d7292cbd8ae0e6c1fba51f7fbbf456f986cebbe0f08f1ffcc345598",
+    "pg": "146cba0c778bfd61cbda69c581a0535270d13f3311e1850e62fa109acd52d656"
   }
 ]

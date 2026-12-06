@@ -50,6 +50,7 @@ import './site-progress.test.mjs';
 import './progress-perimeter.test.mjs';
 import './progress-declarations.test.mjs';
 import './documents.test.mjs';
+import './correspondence.test.mjs';
 import './progress-status.test.mjs';
 import './schedule-baselines.test.mjs';
 import './deviation-due-dates.test.mjs';
