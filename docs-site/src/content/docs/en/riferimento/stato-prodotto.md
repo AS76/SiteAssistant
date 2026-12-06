@@ -47,7 +47,7 @@ This page describes the currently published version. It is deliberately explicit
 - **Site attachments** and **attachment deletion**: uploading to a site and removal stay API only.
 - **Linking employees to the registry**: workforce rows link to registry people through the API, with preview, decisions, apply and rollback; the interface does not expose the commands yet. Available to owners and editors holding both modules.
 - **Client communication**: the **Client communication** screen covers composing, review, approval and sending; text templates and the document attached to the draft stay API only, and the screen does not show the attachment yet. A message starts as a draft, only an owner approves or rejects it, an approved message is frozen and sending happens once with an outcome per recipient; a rejected delivery is retried only by an explicit call from a person, with **Retry**, which reaches only the refused addresses, while an unknown outcome is never resent because the message may already have arrived.
-- **Member–workforce mapping**: the link between a site account and a workforce employee is a row declared by the owner, with no name or address matching; the crew is read from the workforce attribution. No product function uses it yet; API only.
+- **Member–workforce mapping**: the link between a site account and a workforce employee is a row declared by the owner, with no name or address matching; the crew is read from the workforce attribution. The first function using it is the `own=1` filter of the progress list via API; the interface exposes neither the mapping nor the filter.
 
 ## Not available
 
