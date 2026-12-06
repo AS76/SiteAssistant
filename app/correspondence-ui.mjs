@@ -554,7 +554,7 @@ function itemsForm(correspondence, ctx) {
     <h4>${esc(t('correspondenceItems'))}</h4>
     <label class="field full"><span>${esc(t('correspondenceItems'))}</span>
       <textarea name="documentRevisionIds" rows="2" autocomplete="off"
-        placeholder="${esc(correspondence.items.map(item => item.documentRevisionId).join('\n'))}"></textarea>
+        >${esc(correspondence.items.map(item => item.documentRevisionId).join('\n'))}</textarea>
       <small>${esc(t('correspondenceItemsHint'))}</small></label>
     <div class="form-actions"><button type="submit" class="primary">${esc(t('correspondenceItems'))}</button></div>
   </form>`;

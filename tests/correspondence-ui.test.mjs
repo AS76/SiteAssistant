@@ -220,6 +220,19 @@ test('the detail offers each action only while the state allows it', () => {
     || !closed.includes('data-command="correspondence-attachment-delete"'));
 });
 
+test('the transmittal editor starts from the existing revision list, not a placeholder', () => {
+  const html = correspondenceDetailMarkup(correspondence({
+    kind: 'transmittal', status: 'open', version: 2,
+    items: [
+      { documentRevisionId: 'rev-1', documentNumber: 'DOC-1', revisionLabel: 'A' },
+      { documentRevisionId: 'rev-2', documentNumber: 'DOC-2', revisionLabel: 'B' },
+    ],
+  }), context('owner'));
+  const textarea = html.match(/<textarea name="documentRevisionIds"[^>]*>([\s\S]*?)<\/textarea>/)?.[1] ?? '';
+  assert.equal(textarea.trim().split('\n').map(line => line.trim()).join(','), 'rev-1,rev-2');
+  assert.equal(/placeholder=/.test(html.match(/<textarea name="documentRevisionIds"[^>]*>/)?.[0] ?? ''), false);
+});
+
 test('each inline form action maps to the server event name', () => {
   const open = correspondenceDetailMarkup(correspondence(), context('owner'));
   for (const action of ['answer', 'close', 'cancel']) {
