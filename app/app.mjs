@@ -15,6 +15,7 @@ import { inspectionWorkflowStatusLabelKey, inspectionStatusActions } from './dom
 import { FINDING_KINDS, findingKindLabelKey, findingStatusLabelKey, findingSeverityLabelKey, findingStatusActions } from './domain.mjs';
 import { DASHBOARD_WIDGETS, defaultDashboardLayout, validDashboardWidgets } from './dashboard-layout.mjs';
 import { expiringPanelState } from './certifications-expiring-ui.mjs';
+import { declarationSection, REJECT_NOTE_MIN } from './progress-declarations-ui.mjs';
 import { openDb, enqueue, listOps, replayOps, removeOp, getMirror, setMirror, purgeScope, quarantineScope, overlayPending, scopeFor, registerSync, withSyncLock, confirmedCreation, reviseTaskLocation, taskLocationNeedsReview, reviseAttachmentProvenance, attachmentProvenanceNeedsReview, canReplayOp } from './offline.mjs';
 
 const api = createApi({ baseUrl: new URL(document.querySelector('meta[name=siteassistant-api-base]')?.content || DEFAULT_BASE_URL, location.href).href, onUnauthorized: () => clearSession(true) });
@@ -258,7 +259,7 @@ const errorKeys = {
   TASK_CLOSURE_EVIDENCE_REQUIRED: 'taskEvidenceRequired', TASK_ACCEPTANCE_EVIDENCE_REQUIRED: 'evidenceAcceptanceMissing',
   DEVIATION_OWNER_INVALID: 'evidenceOwnerError', DEVIATION_IDENTITY_UNRESOLVED: 'evidenceIdentityError',
   DEVIATION_EXPORT_META_INVALID: 'evidenceImportError', DEVIATION_EXPORT_INVALID: 'evidenceImportError',
-  DEVIATION_EXPORT_CHECKSUM_MISMATCH: 'evidenceImportError', SHIPMENT_NOT_FOUND: 'shpNotFound', SHIPMENT_DUPLICATE_NUMBER: 'shpDuplicateNumber', SHIPMENT_PACKAGE_NOT_FOUND: 'shpPackageUnavailable', SHIPMENT_PACKAGE_SITE_MISMATCH: 'shpPackageUnavailable', SHIPMENT_PACKAGE_TAKEN: 'shpPackageTaken', SHIPMENT_STATUS_CONFLICT: 'shpStatusConflict', SHIPMENT_ITEM_NOT_FOUND: 'shpItemNotFound', PACKAGE_NOT_FOUND: 'pkgNotFound', PACKAGE_ITEM_NOT_FOUND: 'poItemNotFound', PACKAGE_DUPLICATE_NUMBER: 'pkgDuplicateNumber', PACKAGE_QUANTITY_EXCEEDED: 'pkgQuantityExceeded', PACKAGE_STATUS_CONFLICT: 'pkgStatusConflict', PO_STATUS_CONFLICT: 'poStatusConflict', PO_DUPLICATE_NUMBER: 'poDuplicateNumber', PO_DUPLICATE_LINE: 'poDuplicateLine', PO_NOT_FOUND: 'poNotFound', PO_ITEM_NOT_FOUND: 'poItemNotFound', HSE_INVALID: 'hseInvalid', HSE_FORBIDDEN: 'forbidden', HSE_NOT_FOUND: 'hseNotFound', MODULE_FORBIDDEN: 'moduleUnavailable', ACCESS_INVALID: 'accessInvalid', LAYOUT_INVALID: 'layoutInvalid', MAP_INVALID: 'importMappingInvalid', PREVIEW_MISMATCH: 'importPreviewStale', PREVIEW_EXPIRED: 'importPreviewStale', VIEW_NAME_TAKEN: 'viewNameTaken', VIEW_NOT_FOUND: 'viewNotFound', VIEW_FORBIDDEN: 'forbidden', VIEW_INVALID: 'viewInvalid', TOOL_NOT_FOUND: 'toolNotFound', TOOL_FORBIDDEN: 'forbidden', TOOL_INVALID: 'toolInvalid', VALIDATION_ERROR: 'invalidData', TIME_BOOKING_NOT_FOUND: 'coreRecordGone', WORK_DAY_NOT_FOUND: 'coreRecordGone', SITE_PROGRESS_ITEM_NOT_FOUND: 'coreRecordGone', DEVIATION_NOT_FOUND: 'coreRecordGone', COST_IMPACT_NOT_FOUND: 'coreRecordGone', TIME_BOOKING_DUPLICATE: 'coreDuplicateBooking', TIME_BOOKING_SITE_MISMATCH: 'coreSiteMismatch', COST_IMPACT_CONFLICT: 'coreImpactConflict', SHARED_DEMO_PREFERENCE: 'sharedDemoPreference', MAIL_NOT_CONFIGURED: 'mailUnavailable', MAIL_UNAVAILABLE: 'mailUnavailable', PRIVACY_NOTICE_UNAVAILABLE: 'signupPrivacyUnavailable', DUPLICATE_SITE_CODE: 'duplicateCode', DUPLICATE_DIARY: 'duplicateDiary', SEPARATE_PEOPLE_REQUIRED: 'separatePeople', INVALID_TRANSITION: 'actionDenied', VERIFIER_REQUIRED: 'verifierRequired', NOTE_REQUIRED: 'noteRequired', REASON_REQUIRED: 'reasonRequired' };
+  DEVIATION_EXPORT_CHECKSUM_MISMATCH: 'evidenceImportError', SHIPMENT_NOT_FOUND: 'shpNotFound', SHIPMENT_DUPLICATE_NUMBER: 'shpDuplicateNumber', SHIPMENT_PACKAGE_NOT_FOUND: 'shpPackageUnavailable', SHIPMENT_PACKAGE_SITE_MISMATCH: 'shpPackageUnavailable', SHIPMENT_PACKAGE_TAKEN: 'shpPackageTaken', SHIPMENT_STATUS_CONFLICT: 'shpStatusConflict', SHIPMENT_ITEM_NOT_FOUND: 'shpItemNotFound', PACKAGE_NOT_FOUND: 'pkgNotFound', PACKAGE_ITEM_NOT_FOUND: 'poItemNotFound', PACKAGE_DUPLICATE_NUMBER: 'pkgDuplicateNumber', PACKAGE_QUANTITY_EXCEEDED: 'pkgQuantityExceeded', PACKAGE_STATUS_CONFLICT: 'pkgStatusConflict', PO_STATUS_CONFLICT: 'poStatusConflict', PO_DUPLICATE_NUMBER: 'poDuplicateNumber', PO_DUPLICATE_LINE: 'poDuplicateLine', PO_NOT_FOUND: 'poNotFound', PO_ITEM_NOT_FOUND: 'poItemNotFound', HSE_INVALID: 'hseInvalid', HSE_FORBIDDEN: 'forbidden', HSE_NOT_FOUND: 'hseNotFound', MODULE_FORBIDDEN: 'moduleUnavailable', ACCESS_INVALID: 'accessInvalid', LAYOUT_INVALID: 'layoutInvalid', MAP_INVALID: 'importMappingInvalid', PREVIEW_MISMATCH: 'importPreviewStale', PREVIEW_EXPIRED: 'importPreviewStale', VIEW_NAME_TAKEN: 'viewNameTaken', VIEW_NOT_FOUND: 'viewNotFound', VIEW_FORBIDDEN: 'forbidden', VIEW_INVALID: 'viewInvalid', TOOL_NOT_FOUND: 'toolNotFound', TOOL_FORBIDDEN: 'forbidden', TOOL_INVALID: 'toolInvalid', VALIDATION_ERROR: 'invalidData', TIME_BOOKING_NOT_FOUND: 'coreRecordGone', WORK_DAY_NOT_FOUND: 'coreRecordGone', SITE_PROGRESS_ITEM_NOT_FOUND: 'coreRecordGone', DEVIATION_NOT_FOUND: 'coreRecordGone', COST_IMPACT_NOT_FOUND: 'coreRecordGone', TIME_BOOKING_DUPLICATE: 'coreDuplicateBooking', TIME_BOOKING_SITE_MISMATCH: 'coreSiteMismatch', COST_IMPACT_CONFLICT: 'coreImpactConflict', SHARED_DEMO_PREFERENCE: 'sharedDemoPreference', MAIL_NOT_CONFIGURED: 'mailUnavailable', MAIL_UNAVAILABLE: 'mailUnavailable', PRIVACY_NOTICE_UNAVAILABLE: 'signupPrivacyUnavailable', DUPLICATE_SITE_CODE: 'duplicateCode', DUPLICATE_DIARY: 'duplicateDiary', SEPARATE_PEOPLE_REQUIRED: 'separatePeople', INVALID_TRANSITION: 'actionDenied', VERIFIER_REQUIRED: 'verifierRequired', NOTE_REQUIRED: 'noteRequired', REASON_REQUIRED: 'reasonRequired', PROGRESS_DECLARATION_CONFLICT: 'progressDeclarationConflict', PROGRESS_DECLARATION_OUTSIDE_PERIMETER: 'progressDeclarationOutsidePerimeter', PROGRESS_DECLARATION_SELF_VERIFY: 'progressDeclarationSelfVerify', PROGRESS_DECLARATION_ITEM_RETIRED: 'progressDeclarationItemRetired', PROGRESS_DECLARATION_NOT_FOUND: 'progressDeclarationNotFound', ROLE_FORBIDDEN: 'forbidden' };
 function errorMessage(error) { if (error.code === 'PASSWORD_CHANGE_REQUIRED') return t('passwordChangeNotice'); if (error.code === 'MODULE_FORBIDDEN') return t('moduleUnavailable'); if (error.code === 'PAGINATION_LIMIT') return t('paginationLimit'); return t(({ 401: error.code === 'INVALID_CREDENTIALS' ? 'invalidCredentials' : 'authRequired', 403: 'forbidden', 429: 'rateLimited' })[error.status] || errorKeys[error.code] || (error.message in messages[language] ? error.message : 'apiError')); }
 const wbsPlaceErrorMessage = error => wbsPlaceErrorKeys[error.code] ? t(wbsPlaceErrorKeys[error.code]) : errorMessage(error);
 function clearSession(invalidate = false) {
@@ -4715,15 +4716,25 @@ async function showCoreDetail(module, id) {
   const version = modalVersion;
   try {
     if (offline || !navigator.onLine) throw new Error('coreOnlineOnly');
-    const [row, events, files, members] = await Promise.all([
+    const wantsDeclarations = module === 'progress' && moduleVisible('progress');
+    const [row, events, files, members, declarations] = await Promise.all([
       module === 'deviations' ? freshApi.getDeviation(id, { registryHistory: canReadDeviationRegistry() })
         : ({ progress: freshApi.getProgress, impacts: freshApi.getImpact }[module])(id),
       module === 'deviations' ? freshApi.listDeviationEvents(id) : [],
       module === 'deviations' ? freshApi.listAttachments({ site_id: selected, entity_type: 'deviation', entity_id: id }) : [],
       module === 'deviations' && deviationWrite() ? freshApi.listAssignable(selected, 'deviation') : [],
+      // A failed declaration read must not blank the item: the panel says it is
+      // unavailable instead of claiming there is no declaration.
+      wantsDeclarations ? freshApi.listProgressDeclarations(id).catch(() => null) : null,
     ]);
     if (version !== modalVersion || siteId !== selected || !$('#modal').open) return;
     if (row.siteId !== selected) throw new Error('forbidden');
+    // A rejection keeps its author and reason only in the append-only history.
+    // The await can outlive this modal: the context guard must run again after
+    // it, or a closed (or replaced) detail would be repainted by a stale read.
+    const declarationEvents = wantsDeclarations && Array.isArray(declarations) && declarations.length
+      ? await freshApi.listProgressDeclarationEvents(declarations[0].id).catch(() => null) : null;
+    if (version !== modalVersion || siteId !== selected || !$('#modal').open) return;
     if (['progress', 'deviations'].includes(module)) {
       const previous = todayResource(module);
       const { impacts, registryHistory, ...record } = row;
@@ -4750,6 +4761,10 @@ async function showCoreDetail(module, id) {
         plannedStart: day(row.plannedStart), plannedFinish: day(row.plannedFinish), actualStart: day(row.actualStart) },
       [['description', 'coreDescription'], ['section', 'coreSection'], ['plcArea', 'area'], ['wbsId', 'wbs'], ['assignedTo', 'coreAssignedTo'], ['progressPct', 'coreProgressPct'], ['plannedProgressPct', 'corePlannedPct'], ['deltaProgressSource', 'coreDeltaPct'], ['bookedHours', 'coreBookedHours'], ['plannedStart', 'wbsPlannedStart'], ['plannedFinish', 'wbsPlannedFinish'], ['actualStart', 'coreActualStart'], ['expectedDelay', 'coreExpectedDelay'], ['hasFiles', 'coreHasFiles'], ['hasNotes', 'coreHasNotes'], ['hasDeviations', 'coreHasDeviations']]);
       content += progressStepsSection(row);
+      if (wantsDeclarations) content += declarationSection(row, declarations, {
+        role: role(), userId: session?.user?.id, offline: offline || !navigator.onLine,
+        t, esc, language, events: declarationEvents, dateLabel: value => dateLabel(String(value).slice(0, 10)),
+      });
     } else {
       content = coreFields({ ...row, status: impactLabel(row.status), claimAmount: row.claimAmount == null ? null : money(row.claimAmount),
         settlementAmount: row.settlementAmount == null ? null : money(row.settlementAmount) },
@@ -4954,7 +4969,73 @@ async function submitTool(form, data) {
   render();
   toast(t(form.id === 'tool-delete-form' ? 'toolDeleted' : 'toolSaved'));
 }
+// Progress declarations are strictly online and are not part of the offline
+// queue: the form only exists while a connection does. On success the item
+// detail is reopened so declared, verified and version all come from the server.
+async function submitProgressDeclaration(form, data) {
+  if (offline || !navigator.onLine) throw new Error('coreOnlineOnly');
+  if (!moduleVisible('progress')) throw new Error('forbidden');
+  const selected = siteId;
+  // The write can outlive its modal: capture the context now and never reopen a
+  // detail the user closed, or overwrite a modal opened in the meantime.
+  const modalStamp = modalVersion;
+  const stillCurrent = () => modalVersion === modalStamp && siteId === selected && Boolean($('#modal').open);
+  const itemId = form.id === 'progress-declaration-form' ? form.dataset.id : form.dataset.item;
+  const note = String(data.note ?? '').trim();
+  const rawVersion = data.version;
+  const version = rawVersion === undefined || rawVersion === '' ? null : Number(rawVersion);
+  if (version !== null && (!Number.isInteger(version) || version < 1)) throw new Error('invalidData');
+  try {
+    if (form.id === 'progress-declaration-form') {
+      const percent = Number(data.percent);
+      if (data.percent === '' || !Number.isFinite(percent) || percent < 0 || percent > 100) throw new Error('invalidData');
+      await api.declareProgress(itemId, { percent, ...(note ? { note } : {}), ...(version === null ? {} : { version }) });
+    } else {
+      const decision = data.decision;
+      if (!['verified', 'rejected'].includes(decision)) throw new Error('invalidData');
+      if (decision === 'rejected' && note.length < REJECT_NOTE_MIN) throw new Error('progressDeclarationNoteTooShort');
+      const verifiedPercent = Number(data.verified_percent);
+      if (decision === 'verified' && (data.verified_percent === '' || !Number.isFinite(verifiedPercent)
+          || verifiedPercent < 0 || verifiedPercent > 100)) throw new Error('invalidData');
+      await api.reconcileProgressDeclaration(form.dataset.id, {
+        decision, ...(decision === 'verified' ? { verifiedPercent } : {}), ...(note ? { note } : {}), version,
+      });
+    }
+  } catch (error) {
+    if (error?.code === 'PROGRESS_DECLARATION_CONFLICT' && itemId) {
+      // The version we read is stale: reload the panel, then say what happened —
+      // but only if this detail is still the open one.
+      if (!stillCurrent()) return;
+      await showCoreDetail('progress', itemId);
+      showDeclarationMessage('progressDeclarationConflict');
+      return;
+    }
+    throw error;
+  }
+  if (!stillCurrent()) return;
+  await showCoreDetail('progress', itemId);
+  toast(t('actionSaved'));
+}
+
+// A conflict can leave the caller without a form (the author may have changed),
+// so the message goes at the top of the panel rather than into a field error.
+function showDeclarationMessage(key) {
+  const panel = $('#modal .progress-declaration');
+  if (!panel) { toast(t(key)); return; }
+  const notice = panel.querySelector('.progress-declaration-notice') || document.createElement('p');
+  notice.className = 'form-error progress-declaration-notice';
+  notice.setAttribute('role', 'alert');
+  notice.tabIndex = -1;
+  notice.textContent = t(key);
+  if (!notice.isConnected) panel.prepend(notice);
+  notice.focus();
+}
+
 async function submitCore(form, data) {
+  if (form.id === 'progress-declaration-form' || form.id === 'progress-declaration-reconcile-form') {
+    await submitProgressDeclaration(form, data);
+    return;
+  }
   const selected = siteId, user = session?.user.id, version = modalVersion;
   if (offline || !navigator.onLine) throw new Error('coreOnlineOnly');
   const isImpact = form.id === 'impact-transition-form';
@@ -6121,7 +6202,7 @@ document.addEventListener('submit', async event => {
     void askAssistant(text);
     return;
   }
-  if (!['deviation-owner-form', 'deviation-attribution-form', 'deviation-import-form', 'task-acceptance-form', 'wbs-form', 'task-wbs-form', 'saved-view-form', 'site-form', 'task-form', 'entry-form', 'diary-correction-form', 'transition-form', 'login-form', 'password-form', 'request-form', 'forgot-form', 'attachment-form', 'booking-form', 'booking-delete-form', 'impact-transition-form', 'progress-steps-form', 'progress-type-form', 'progress-hours-form', 'tool-form', 'tool-delete-form', 'cert-form', 'cert-delete-form', 'hse-asset-form', 'hse-form', 'hse-delete-form', 'import-form', 'settings-form', 'site-settings-form', 'site-preset-form', 'site-assistant-form', 'shp-form', 'shp-status-form', 'shp-receipt-form', 'pkg-form', 'pkg-close-form', 'po-form', 'po-item-form', 'po-status-form'].includes(form.id)) return;
+  if (!['deviation-owner-form', 'deviation-attribution-form', 'deviation-import-form', 'task-acceptance-form', 'wbs-form', 'task-wbs-form', 'saved-view-form', 'site-form', 'task-form', 'entry-form', 'diary-correction-form', 'transition-form', 'login-form', 'password-form', 'request-form', 'forgot-form', 'attachment-form', 'booking-form', 'booking-delete-form', 'impact-transition-form', 'progress-steps-form', 'progress-type-form', 'progress-hours-form', 'progress-declaration-form', 'progress-declaration-reconcile-form', 'tool-form', 'tool-delete-form', 'cert-form', 'cert-delete-form', 'hse-asset-form', 'hse-form', 'hse-delete-form', 'import-form', 'settings-form', 'site-settings-form', 'site-preset-form', 'site-assistant-form', 'shp-form', 'shp-status-form', 'shp-receipt-form', 'pkg-form', 'pkg-close-form', 'po-form', 'po-item-form', 'po-status-form'].includes(form.id)) return;
   event.preventDefault();
   if (form.dataset.saving) return;
   if (form.id === 'login-form' && loginRetryUntil > Date.now()) return;
@@ -6227,7 +6308,7 @@ document.addEventListener('submit', async event => {
       render(); toast(t('settingsSaved')); return;
     }
     if (form.id === 'import-form') { await handleImport(form); return; }
-    if (['booking-form', 'booking-delete-form', 'impact-transition-form', 'progress-steps-form', 'progress-type-form', 'progress-hours-form'].includes(form.id)) { await submitCore(form, data); return; }
+    if (['booking-form', 'booking-delete-form', 'impact-transition-form', 'progress-steps-form', 'progress-type-form', 'progress-hours-form', 'progress-declaration-form', 'progress-declaration-reconcile-form'].includes(form.id)) { await submitCore(form, data); return; }
     if (['tool-form', 'tool-delete-form'].includes(form.id)) { await submitTool(form, data); return; }
     if (['shp-form', 'shp-status-form', 'shp-receipt-form'].includes(form.id)) { await submitShipment(form, data); return; }
     if (['pkg-form', 'pkg-close-form'].includes(form.id)) { await submitPackage(form, data); return; }

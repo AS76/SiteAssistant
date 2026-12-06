@@ -19,6 +19,7 @@ const auditEventFromApi = event => ({ ...camelRecord(event),
 });
 export const deviationFromApi = row => ({ ...camelRecord(row), ...(row.links ? { links: row.links.map(camelRecord) } : {}) });
 export const progressFromApi = camelRecord;
+export const progressDeclarationFromApi = camelRecord;
 export const bookingFromApi = camelRecord;
 export const impactFromApi = row => ({ ...camelRecord(row), ...(row.deviations ? { deviations: row.deviations.map(deviationFromApi) } : {}) });
 export const toolFromApi = camelRecord;
@@ -441,6 +442,21 @@ export function createApi({ baseUrl = DEFAULT_BASE_URL, fetchImpl = globalThis.f
       `/api/site-progress/${encodeURIComponent(id)}/progress-type`, { progress_type_id: progressTypeId }, { method: 'PATCH' })),
     setStepProgress: async (id, steps) => progressFromApi(await request(
       `/api/site-progress/${encodeURIComponent(id)}/steps`, { steps }, { method: 'PUT' })),
+    listProgressDeclarations: async id => (await request(
+      `/api/site-progress/${encodeURIComponent(id)}/declarations`)).map(progressDeclarationFromApi),
+    declareProgress: async (id, { percent, note, version } = {}) => progressDeclarationFromApi(await request(
+      `/api/site-progress/${encodeURIComponent(id)}/declarations`, {
+        percent, ...(note === undefined ? {} : { note }), ...(version == null ? {} : { version }),
+      })),
+    reconcileProgressDeclaration: async (id, input = {}) => progressDeclarationFromApi(await request(
+      `/api/site-progress/declarations/${encodeURIComponent(id)}/reconcile`, {
+        decision: input.decision,
+        ...(input.decision === 'verified' ? { verified_percent: input.verifiedPercent ?? input.verified_percent } : {}),
+        ...(input.note === undefined ? {} : { note: input.note }),
+        version: input.version,
+      })),
+    listProgressDeclarationEvents: id => request(
+      `/api/site-progress/declarations/${encodeURIComponent(id)}/events`),
     listWbs: (siteId, flat = false, { placeId } = {}) =>
       request(`/api/wbs${query({ site_id: siteId, flat: flat ? 1 : undefined, place_id: placeId })}`),
     getWbs: id => request(`/api/wbs/${encodeURIComponent(id)}`),

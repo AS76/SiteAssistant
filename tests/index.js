@@ -192,6 +192,7 @@ import './c11-handover-areas.test.mjs';
 import './c11-handover-areas-ui.test.mjs';
 import './c13-execution-links-ui.test.mjs';
 import './client-messages-ui.test.mjs';
+import './progress-declarations-ui.test.mjs';
 
 import './site-roles.test.mjs';
 import './site-roles-api.test.mjs';
