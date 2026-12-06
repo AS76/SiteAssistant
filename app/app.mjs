@@ -4976,6 +4976,10 @@ async function submitProgressDeclaration(form, data) {
   if (offline || !navigator.onLine) throw new Error('coreOnlineOnly');
   if (!moduleVisible('progress')) throw new Error('forbidden');
   const selected = siteId;
+  // The write can outlive its modal: capture the context now and never reopen a
+  // detail the user closed, or overwrite a modal opened in the meantime.
+  const modalStamp = modalVersion;
+  const stillCurrent = () => modalVersion === modalStamp && siteId === selected && Boolean($('#modal').open);
   const itemId = form.id === 'progress-declaration-form' ? form.dataset.id : form.dataset.item;
   const note = String(data.note ?? '').trim();
   const rawVersion = data.version;
@@ -4999,14 +5003,16 @@ async function submitProgressDeclaration(form, data) {
     }
   } catch (error) {
     if (error?.code === 'PROGRESS_DECLARATION_CONFLICT' && itemId) {
-      // The version we read is stale: reload the panel, then say what happened.
+      // The version we read is stale: reload the panel, then say what happened —
+      // but only if this detail is still the open one.
+      if (!stillCurrent()) return;
       await showCoreDetail('progress', itemId);
       showDeclarationMessage('progressDeclarationConflict');
       return;
     }
     throw error;
   }
-  if (selected !== siteId) return;
+  if (!stillCurrent()) return;
   await showCoreDetail('progress', itemId);
   toast(t('actionSaved'));
 }
