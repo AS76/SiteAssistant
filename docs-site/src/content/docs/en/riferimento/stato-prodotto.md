@@ -20,6 +20,7 @@ This page describes the currently published version. It is deliberately explicit
 - **Project structure (WBS)** operational view: tree and flat table, node editing, task links and reconciliation with the source export; synthetic nodes remain system-generated.
 - **Overview**, **Deviations**, **Client communication**, **Site progress**, **Time bookings**, **Site attendance**, **Places**, **Assets**, **Areas**, **Registry**, **Handover dossier** and **Cost impacts** views. Overview, Places, Assets, Areas and Handover dossier are always present in the navigation; Site attendance and Registry appear only when the module is granted.
 - **Client communication** view: the list of messages to the client, with composing, review, approval, one-time sending and the outcome per recipient. It follows the server's rules: owners and editors compose and submit for review, only the owner approves or rejects with a reason, an approved message is frozen. It requires a connection: offline you neither compose nor send. See [Client communication](../../moduli/comunicazione-cliente/).
+- **Correspondence** view: the site's register of formal communications — RFIs, instructions, notices, letters and transmittals, incoming or outgoing — with recorded transmissions, immutable snapshots and flagged deadlines. A transmission is a recorded fact, not a send: the application dispatches no mail. It lives in the `documents` module, off by default: every member with the module can read, only owners and editors write. It requires a connection. See [Correspondence](../../moduli/corrispondenze/).
 - **Tools** view: a register by contractor, status and location, with create, edit and delete in the interface.
 - **Fitness** view: employee qualifications, medical checks and training, with expiry, days left and a computed status; owners, editors and verifiers read it, owners and editors write. A read-only panel flags expiring certifications; the reminder window is configurable by the owner in **Settings** (5 days by default, 0 disables the alerts) and the counters, the **Status** column and the panel all follow the same window.
 - **HSE** view: a separate register of near misses, accidents and observations, with date, type, severity, location, a count of people involved and measures; no health data. Owners, editors and verifiers read it, owners and editors write; saved events accept attachments and every opening of an HSE attachment stays in the audit register.
@@ -59,7 +60,7 @@ This page describes the currently published version. It is deliberately explicit
 - Acceptance criteria, long descriptions, checklists.
 - Signatures in the interface.
 - Notifications, calendar, planning and maps.
-- Offline operation of the core module views (Deviations, Site progress, Time bookings, Cost impacts, Tools, Fitness, HSE, Procurement): they require a connection.
+- Offline operation of the core module views (Deviations, Site progress, Time bookings, Cost impacts, Tools, Fitness, HSE, Procurement, Correspondence): they require a connection.
 - Connectors to ERP, Primavera P6 or other systems.
 - Server-generated PDF reports.
 

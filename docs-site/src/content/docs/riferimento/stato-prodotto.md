@@ -20,6 +20,7 @@ Questa pagina descrive la versione attualmente pubblicata. È deliberatamente es
 - Vista **Struttura progetto (WBS)** operativa: albero e tabella piatta, modifica dei nodi, collegamento delle attività e riconciliazione con l'export di origine; i nodi sintetici restano generati dal sistema.
 - Viste **Panoramica**, **Deviazioni**, **Comunicazione cliente**, **Avanzamento**, **Prenotazioni ore**, **Presenze in cantiere**, **Luoghi**, **Asset**, **Aree**, **Anagrafica**, **Fascicolo di consegna** e **Impatti economici**. Panoramica, Luoghi, Asset, Aree e Fascicolo di consegna sono sempre presenti nella navigazione; Presenze in cantiere e Anagrafica compaiono solo con il modulo concesso.
 - Vista **Comunicazione cliente**: elenco dei messaggi verso il cliente, con composizione, revisione, approvazione, invio una volta sola ed esito per ogni destinatario. Segue le regole del server: owner ed editor compongono e inviano in revisione, solo l'owner approva o respinge con motivazione, un messaggio approvato è congelato. Richiede la connessione: offline non si compone e non si invia. Vedi [Comunicazione cliente](../../moduli/comunicazione-cliente/).
+- Vista **Corrispondenza**: registro delle comunicazioni formali del cantiere — RFI, istruzioni, comunicazioni, lettere e trasmittali, in entrata o in uscita — con trasmissioni registrate, istantanee immutabili e scadenze segnalate. La trasmissione è un fatto registrato, non un invio: l'applicazione non spedisce posta. Vive nel modulo `documents`, spento per impostazione predefinita: leggono tutti i membri con il modulo, scrivono solo owner ed editor. Richiede la connessione. Vedi [Corrispondenza](../../moduli/corrispondenze/).
 - Vista **Attrezzature**: registro per appaltatore, stato e posizione, con inserimento, modifica ed eliminazione dall'interfaccia.
 - Vista **Idoneità**: abilitazioni, visite mediche e formazione dei dipendenti, con scadenza, giorni residui e stato calcolato; leggono owner, editor e verificatori, scrivono owner ed editor. Un pannello di sola lettura segnala le certificazioni in scadenza; la finestra di avviso è configurabile dal proprietario in **Impostazioni** (5 giorni per impostazione predefinita, 0 disattiva gli avvisi) e contatori, colonna **Stato** e pannello seguono tutti la stessa finestra.
 - Vista **HSE**: registro separato di near miss, infortuni e osservazioni, con data, tipo, gravità, luogo, un conteggio di persone coinvolte e misure; nessun dato sanitario. Leggono owner, editor e verificatori, scrivono owner ed editor; gli eventi salvati accettano allegati e ogni apertura di un allegato HSE resta nel registro di audit.
@@ -59,7 +60,7 @@ Questa pagina descrive la versione attualmente pubblicata. È deliberatamente es
 - Criteri di accettazione, descrizioni lunghe, checklist.
 - Firme nell'interfaccia.
 - Notifiche, calendario, pianificazione e mappe.
-- Funzionamento offline delle viste dei moduli core (Deviazioni, Avanzamento, Prenotazioni ore, Impatti economici, Attrezzature, Idoneità, HSE, Logistica): richiedono la connessione.
+- Funzionamento offline delle viste dei moduli core (Deviazioni, Avanzamento, Prenotazioni ore, Impatti economici, Attrezzature, Idoneità, HSE, Logistica, Corrispondenza): richiedono la connessione.
 - Connettori verso ERP, Primavera P6 o altri sistemi.
 - Report PDF generati dal server.
 
