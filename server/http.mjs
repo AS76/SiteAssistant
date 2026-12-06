@@ -1177,7 +1177,7 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
             Number(request.headers['content-length']) > 0;
           const input = hasBody ? await readJson(request) : {};
           return json(response, 200, await sendClientMessage(db, id, {
-            mailer, version: input?.version,
+            mailer, version: input?.version, siteId,
           }, user));
         }
         if (action === 'retry' && method === 'POST') {
@@ -1188,7 +1188,7 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
           const input = hasBody ? await readJson(request) : {};
           assertBodySite(input, siteId);
           return json(response, 200, await retryClientMessage(db, id, {
-            mailer, version: input?.version,
+            mailer, version: input?.version, siteId,
           }, user));
         }
         if (action === 'events' && method === 'GET') {

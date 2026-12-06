@@ -256,6 +256,45 @@ for (const driver of ['sqlite', 'pg']) test(`client message retry ${driver}`, { 
     assert.equal(accepted.status, 200);
     assert.equal(accepted.body.delivery_state, 'accepted');
   });
+
+  // The path names the site. A message of another site must not be reached
+  // through it, even by a caller who may send on that other site: the URL would
+  // otherwise describe a delivery that never happened where it claims.
+  await t.test('a route naming another site never reaches the message', async () => {
+    const calls = [];
+    const api = requestListener(createServer(db, { mailer: recordingMailer(calls) }));
+    const foreign = await rejected({ recipients: [recipient('foreign-retry@example.invalid')] }, siteB);
+    const path = `/api/sites/${siteA.id}/client-messages/${foreign.id}/retry`;
+    const response = await api(path, { method: 'POST', body: { site_id: siteA.id }, cookie: auth.cookies.owner });
+    assert.equal(response.status, 404);
+    assert.equal(response.body.code, 'MESSAGE_NOT_FOUND');
+    assert.equal(calls.length, 0);
+    assert.equal((await db.get('SELECT delivery_state FROM client_messages WHERE id = ?', foreign.id)).delivery_state, 'rejected');
+
+    const sendPath = `/api/sites/${siteA.id}/client-messages/${foreign.id}/send`;
+    const sent = await api(sendPath, { method: 'POST', body: {}, cookie: auth.cookies.owner });
+    assert.equal(sent.status, 404);
+    assert.equal(sent.body.code, 'MESSAGE_NOT_FOUND');
+    assert.equal(calls.length, 0);
+  });
+
+  // The claim is taken before the recipient snapshot is read, so a retry that
+  // arrives after another one accepted every address does not resend anything.
+  await t.test('a retry with nothing left to send does not resend and does not hold the claim', async () => {
+    const approved = await approve({ recipients: [recipient('once@example.invalid')] });
+    await sendClientMessage(db, approved.id, {
+      mailer: async () => { throw new MailRejectedError(); },
+    }, auth.users.owner);
+    const calls = [];
+    await retryClientMessage(db, approved.id, { mailer: recordingMailer(calls) }, auth.users.owner);
+    assert.equal(calls.length, 1);
+    assert.equal((await db.get('SELECT delivery_state FROM client_messages WHERE id = ?', approved.id)).delivery_state, 'accepted');
+
+    // The summary is accepted now, so a second retry is refused before any claim.
+    await assert.rejects(() => retryClientMessage(db, approved.id,
+      { mailer: recordingMailer(calls) }, auth.users.owner), alreadySent);
+    assert.equal(calls.length, 1);
+  });
 });
 
 // The pure rules the screen uses to decide whether the button exists. They are
