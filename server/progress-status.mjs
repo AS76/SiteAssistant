@@ -99,7 +99,11 @@ function stateOf(row) {
   // A retired item detaches its declaration; it is never part of an item list,
   // but the derivation stays correct if it is ever read from history.
   if (row.declaration_item_id == null) return 'detached';
-  if (row.latest_event === 'verified') return 'verified';
+  // A verification is independent only when another person signed it. The
+  // reconcile path already refuses self-verification, so this guard only
+  // covers a row written outside that path: such an act stays a self check.
+  const independent = row.latest_event_actor != null && row.latest_event_actor !== row.declared_by;
+  if (row.latest_event === 'verified' && independent) return 'verified';
   if (row.latest_event === 'rejected') return 'rejected';
   // A declaration created outside this module could miss its history: honour
   // the stored decision rather than pretending it was never taken.
@@ -125,10 +129,11 @@ function publicStatus(row, { now, stagnationDays }) {
   // The declaration carries the verification, but its own history is the
   // evidence: if a verified decision is the latest act, read the percentage and
   // author from that event as well rather than inventing a null.
-  const verifiedPercent = row.verified_percent != null
-    ? Number(row.verified_percent)
-    : state === 'verified' && row.latest_event_to_percent != null
-      ? Number(row.latest_event_to_percent) : null;
+  const verifiedPercent = state !== 'verified'
+    ? null
+    : row.verified_percent != null
+      ? Number(row.verified_percent)
+      : row.latest_event_to_percent != null ? Number(row.latest_event_to_percent) : null;
   const verifiedBy = row.verified_by ?? (state === 'verified' ? row.latest_event_actor ?? null : null);
   const verifiedAt = row.verified_at ?? (state === 'verified' ? row.latest_event_at ?? null : null);
   // Consolidated percent is the verified value only when the current version is

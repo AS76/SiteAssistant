@@ -177,6 +177,27 @@ for (const driver of ['sqlite', 'pg']) test(`progress status ${driver}`, { skip:
     assert.equal(status.stagnating, false);
   });
 
+  await t.test('a verification signed by the declarer is not an independent verification', async () => {
+    const site = await newSite('self-signed');
+    const { itemId } = await scope(site);
+    const declared = await declare(itemId, 60);
+    // The reconcile path refuses this (PROGRESS_DECLARATION_SELF_VERIFY), so the
+    // row can only come from outside it. The reading must still not present it
+    // as an independent verification.
+    await db.run(`UPDATE progress_declarations SET state = 'verified', verified_percent = 90,
+      verified_by = ?, verified_at = ?, version = 2, updated_at = ? WHERE id = ?`,
+    auth.users.editor.id, at, at, declared.body.id);
+    await db.run(`INSERT INTO progress_declaration_events
+      (id, declaration_id, site_id, event, from_percent, to_percent, actor_id, at, note, version)
+      VALUES (?, ?, ?, 'verified', 60, 90, ?, ?, 'Synthetic self signature', 2)`,
+    randomUUID(), declared.body.id, site.id, auth.users.editor.id, at);
+
+    const status = await progressStatusForItem(db, itemId, auth.users.editor);
+    assert.equal(status.state, 'declared');
+    assert.equal(status.consolidated_percent, 60);
+    assert.equal(status.verified_percent, null);
+  });
+
   await t.test('a rejection is a decision, not a verification', async () => {
     const site = await newSite('rejected');
     const { itemId } = await scope(site);

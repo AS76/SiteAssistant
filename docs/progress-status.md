@@ -29,7 +29,10 @@ no aliases.
 - `undeclared` — no declaration.
 - `declared` — the current version has a `declared` or `redeclared` event and no
   `verified` or `rejected` event for that version.
-- `verified` — the current version's latest decision is `verified`.
+- `verified` — the current version's latest decision is `verified` by a
+  different person. A `verified` row whose actor is the declarer (only possible
+  if written outside the reconcile path, which refuses self-verification) is
+  read as `declared`, not as an independent verification.
 - `rejected` — the current version's latest decision is `rejected`.
 - `detached` — a declaration exists but `site_progress_item_id IS NULL`
   (retired item). It is only reachable from declaration history, never from an
