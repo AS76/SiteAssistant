@@ -278,6 +278,14 @@ for (const driver of ['sqlite', 'pg']) test(`correspondence register ${driver}`,
       const letter = await create(site, { kind: 'letter', response_required: false });
       assert.equal((await event(letter.body.id, { event: 'closed', version: 1 })).body.status, 'closed');
 
+      const naive = await create(site);
+      const naiveInstant = await event(naive.body.id, {
+        event: 'transmitted', channel: 'email', version: 1,
+        effective_at: '2026-01-15T09:30:00', note: 'No offset supplied',
+      });
+      assert.equal(naiveInstant.status, 400);
+      assert.equal(naiveInstant.body.code, 'VALIDATION_ERROR');
+
       const cancellable = await create(site);
       const short = await event(cancellable.body.id, { event: 'cancelled', version: 1, note: 'ab' });
       assert.equal(short.status, 400);
@@ -409,11 +417,21 @@ for (const driver of ['sqlite', 'pg']) test(`correspondence register ${driver}`,
       assert.equal(mismatch.body.code, 'UNSUPPORTED_MEDIA_TYPE');
 
       assert.equal((await remove(id, second.body.id)).status, 204);
-      assert.equal((await detail(id)).body.attachments.length, 1);
+      const afterFiles = await detail(id);
+      assert.equal(afterFiles.body.attachments.length, 1);
+      // Every file change advances the version: a stale reviewer cannot
+      // snapshot an attachment set they did not see.
+      const currentVersion = afterFiles.body.version;
+      assert.ok(currentVersion > 1);
+      const stale = await event(id, {
+        event: 'transmitted', channel: 'handover', version: 1, note: 'Stale transmission',
+      });
+      assert.equal(stale.status, 409);
+      assert.equal(stale.body.code, 'CORRESPONDENCE_CONFLICT');
 
       const effectiveAt = '2026-01-15T09:30:00.000Z';
       const transmitted = await event(id, {
-        event: 'transmitted', channel: 'handover', version: 1, effective_at: effectiveAt,
+        event: 'transmitted', channel: 'handover', version: currentVersion, effective_at: effectiveAt,
         note: 'Synthetic transmission note',
       });
       assert.equal(transmitted.status, 200);

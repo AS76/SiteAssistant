@@ -1379,6 +1379,13 @@ export async function createAttachment(db, input, user, storage = new S3Storage(
       // what the reviewer approves, so a concurrent transition must not accept a
       // version that predates this upload and freeze a document nobody saw.
       if (clientMessage) await tx.run('UPDATE client_messages SET version = version + 1 WHERE id = ?', entityId);
+      // A correspondence freezes its recipient and file set on transmission:
+      // changing a file advances the version so a stale reviewer cannot
+      // snapshot a set they did not see.
+      if (input.entity_type === 'correspondence') {
+        await tx.run('UPDATE correspondence SET version = version + 1, updated_at = ? WHERE id = ?',
+          new Date().toISOString(), entityId);
+      }
       const current = await attachmentEntity(tx, input, user, writeRoles);
       if (current.siteId !== siteId) fail(403, 'Attachment entity changed site.', 'FORBIDDEN');
       // A message and a revision have one document, not a collection: the
@@ -1499,6 +1506,10 @@ export async function deleteAttachment(db, id, user, storage = new S3Storage()) 
     // upload does: the reviewer approves the document that was there.
     if (row.entity_type === 'client_message') {
       await tx.run('UPDATE client_messages SET version = version + 1 WHERE id = ?', row.entity_id);
+    }
+    if (row.entity_type === 'correspondence') {
+      await tx.run('UPDATE correspondence SET version = version + 1, updated_at = ? WHERE id = ?',
+        new Date().toISOString(), row.entity_id);
     }
     row = await attachmentRecord(tx, id, user, DELETE_ROLES);
     if (await tx.get(`SELECT 1 FROM handover_revision_refs AS handover_ref

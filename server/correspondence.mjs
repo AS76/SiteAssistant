@@ -142,15 +142,22 @@ function dateValue(value) {
   return text;
 }
 
+// An instant needs an explicit offset: without one PostgreSQL reads it in the
+// session timezone and SQLite keeps the literal, so the same fact would mean two
+// different moments on two drivers. Stored normalized to UTC.
+const OFFSET_INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?(Z|[+-]\d{2}:\d{2})$/;
 function instantValue(value) {
   if (value === undefined || value === null || value === '') return null;
   if (typeof value !== 'string') fail(400, 'Invalid effective_at.', 'VALIDATION_ERROR');
   const text = value.trim();
-  const parsed = new Date(text);
-  if (!Number.isFinite(parsed.getTime()) || !text.isWellFormed()) {
-    fail(400, 'effective_at must be a valid date or instant.', 'VALIDATION_ERROR');
+  if (!OFFSET_INSTANT.test(text) || !text.isWellFormed()) {
+    fail(400, 'effective_at must be an ISO instant with an explicit offset.', 'VALIDATION_ERROR');
   }
-  return text;
+  const parsed = new Date(text);
+  if (!Number.isFinite(parsed.getTime())) {
+    fail(400, 'effective_at must be a valid instant.', 'VALIDATION_ERROR');
+  }
+  return parsed.toISOString();
 }
 
 function versionValue(value) {
