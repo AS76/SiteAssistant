@@ -234,6 +234,59 @@ for (const driver of ['sqlite', 'pg']) test(`document register ${driver}`,
       assert.equal(revoked.headers['content-type'], 'image/png');
     });
 
+    await t.test('the revision names its creator and a missing user stays null', async () => {
+      const site = await newSite('issuer');
+      const created = await createDocument(site, { number: 'REG-ISSUER' });
+      const revision = await addRevision(created.body.id, { label: 'A' });
+      assert.equal(revision.status, 201);
+      // The issuer is the creator of the revision, not whoever issues it: the
+      // editor creates the revision and the owner issues it afterwards.
+      assert.equal(revision.body.createdBy, auth.users.editor.id);
+      assert.equal(revision.body.issuedByName, auth.users.editor.name);
+      assert.equal((await upload(revision.body.id)).status, 201);
+      const issued = await issue(revision.body.id);
+      assert.equal(issued.status, 200);
+      assert.equal(issued.body.issuedBy, auth.users.owner.id);
+      assert.equal(issued.body.issuedByName, auth.users.editor.name);
+
+      const detail = await call('GET', `/api/documents/${created.body.id}`, { cookie: auth.cookies.viewer });
+      assert.equal(detail.status, 200);
+      assert.equal(detail.body.revisions[0].issuedByName, auth.users.editor.name);
+      assert.equal(detail.body.currentRevision.issuedByName, auth.users.editor.name);
+      const list = await call('GET', `/api/documents?site_id=${site.id}`, { cookie: auth.cookies.viewer });
+      assert.equal(list.status, 200);
+      const listed = list.body.find(document => document.id === created.body.id);
+      assert.equal(listed.revisions[0].issuedByName, auth.users.editor.name);
+
+      // The revision's created_by foreign key makes an orphan row unreachable
+      // through the schema, so the join miss is produced at the read boundary:
+      // the row comes back exactly as a LEFT JOIN returns it with no user name.
+      const joinMiss = new Proxy(db, {
+        get(target, property) {
+          const value = target[property];
+          if (property === 'all' || property === 'get') {
+            return async (...args) => {
+              const result = await value.apply(target, args);
+              const blank = row => row && Object.hasOwn(row, 'issued_by_name')
+                ? { ...row, issued_by_name: null } : row;
+              return Array.isArray(result) ? result.map(blank) : blank(result);
+            };
+          }
+          return typeof value === 'function' ? value.bind(target) : value;
+        },
+      });
+      const serverWithoutNames = createServer(joinMiss, { storage });
+      const missing = await invoke(serverWithoutNames, `/api/documents/${created.body.id}`,
+        { cookie: auth.cookies.viewer });
+      assert.equal(missing.status, 200);
+      assert.equal(missing.body.revisions[0].issuedByName, null);
+      assert.equal(Object.hasOwn(missing.body.revisions[0], 'issuedByName'), true);
+      const missingList = await invoke(serverWithoutNames, `/api/documents?site_id=${site.id}`,
+        { cookie: auth.cookies.viewer });
+      assert.equal(missingList.status, 200);
+      assert.equal(missingList.body[0].revisions[0].issuedByName, null);
+    });
+
     await t.test('supersedes, labels and sequence numbers are guarded', async () => {
       const site = await newSite('guards');
       const created = await createDocument(site, { number: 'REG-GUARDS' });

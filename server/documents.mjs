@@ -158,6 +158,9 @@ function publicRevision(row, events = []) {
     supersedesRevisionId: row.supersedes_revision_id,
     createdAt: iso(row.created_at),
     createdBy: row.created_by,
+    // The issuer is the user who created the revision. The name is resolved at
+    // read time; a deleted or missing user leaves it null, never an id.
+    issuedByName: row.issued_by_name ?? null,
     state: superseded ? 'superseded' : issued ? 'issued' : 'draft',
     issuedAt: iso(issued?.at),
     issuedBy: issued?.actor_id ?? null,
@@ -203,9 +206,10 @@ async function readDocuments(db, rows) {
   const ids = rows.map(row => row.id);
   const placeholders = ids.map(() => '?').join(', ');
   const revisions = await db.all(`SELECT r.*, a.id AS file_id, a.filename AS file_filename,
-      a.mime AS file_mime, a.size AS file_size
+      a.mime AS file_mime, a.size AS file_size, u.name AS issued_by_name
     FROM document_revisions r
     LEFT JOIN attachments a ON a.entity_type = 'document_revision' AND a.entity_id = r.id
+    LEFT JOIN users u ON u.id = r.created_by
     WHERE r.document_id IN (${placeholders})
     ORDER BY r.document_id, r.seq, r.id`, ...ids);
   const events = await revisionEvents(db, revisions.map(revision => revision.id));
@@ -218,9 +222,10 @@ async function readDocuments(db, rows) {
 
 async function readRevision(db, id) {
   const row = await db.get(`SELECT r.*, a.id AS file_id, a.filename AS file_filename,
-      a.mime AS file_mime, a.size AS file_size
+      a.mime AS file_mime, a.size AS file_size, u.name AS issued_by_name
     FROM document_revisions r
     LEFT JOIN attachments a ON a.entity_type = 'document_revision' AND a.entity_id = r.id
+    LEFT JOIN users u ON u.id = r.created_by
     WHERE r.id = ?`, id);
   if (!row) return null;
   const events = await revisionEvents(db, [id]);
