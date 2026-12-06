@@ -110,11 +110,31 @@ Body of the reconciliation: `{ "decision": "verified", "verified_percent": 35,
 "what to redo", "version": 1 }`. Validation errors are `400 VALIDATION_ERROR`;
 the error envelope is the existing one.
 
+## Interface
+
+The panel lives in the Site Progress item detail, the modal opened from the
+list, below the steps. It shows the declaration's state with its author and
+instant, the note, and — when the caller may act — the forms.
+
+- **Declare / redeclare** (`owner`, `editor`, `site_manager`, `supervisor`,
+  `verifier`): the declared percentage and an optional note. The form carries
+  the declared `version`, so a stale write answers `409` and the detail is
+  reloaded with the specific message instead of overwriting silently.
+- **Reconcile** (`owner`, `editor`, `site_manager`): verify with a verified
+  percentage, or reject with a note of at least three characters. The panel is
+  never shown to the author of the declaration, owners included: the author
+  sees a note that verification belongs to another person.
+- **Read-only states**: a declaration detached from a retired item stays
+  visible and explains that it can be neither updated nor verified.
+- The panel is strictly online: offline it shows that declarations need a
+  connection, renders no form and makes no request. Nothing is queued.
+
 ## What this slice deliberately does not enforce
 
 - Imported progress, effective progress, KPIs and curves are untouched. There is
   no write-back to the planning export.
-- There is no UI and no change to `app/`: the four routes are the only consumer.
+- There is no separate screen and no declaration list: the only consumer of the
+  four routes is the panel in the item detail.
 - There is no deletion path for a declaration. A correction is a redeclaration,
   and a rejection is a new reconciliation act.
 - No notification, reminder or workflow is triggered by a declaration.

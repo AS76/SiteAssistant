@@ -319,6 +319,22 @@ dialog::backdrop { overflow: hidden; overscroll-behavior: contain; }
 .core-links li { margin: 10px 0; }
 .core-links button { text-align: left; max-width: 100%; overflow-wrap: anywhere; }
 .core-result[hidden] { display: none; }
+/* Progress declaration: one column, thumb-sized targets, 16px fields so iOS
+   does not zoom on focus. The panel is online-only; the form simply is absent
+   when there is no connection. */
+.progress-declaration { margin-top: 26px; padding-top: 20px; border-top: 1px solid var(--line); }
+.progress-declaration h3 { margin: 0 0 10px; font-size: 15px; }
+.progress-declaration-status { display: grid; gap: 6px; margin-bottom: 12px; font-size: 13px; }
+.progress-declaration-status p { margin: 0; }
+.progress-declaration-note { margin: 0 0 12px; font-size: 12px; }
+.progress-declaration-form { margin: 18px 0 0; padding: 16px; border: 1px solid var(--line); border-radius: 10px; background: #f7f9f7; }
+.progress-declaration-form h4 { margin: 0 0 12px; font-size: 13px; }
+.progress-declaration-form .field { margin-bottom: 14px; }
+.progress-declaration-form .field input,
+.progress-declaration-form .field select,
+.progress-declaration-form .field textarea { font-size: 16px; }
+.progress-declaration-form .form-actions button { min-height: 44px; }
+.progress-declaration-notice { margin: 0 0 14px; }
 @media (max-width: 719px) {
   .core-table, .core-table tbody, .core-table tr, .core-table td { display: block; width: 100%; }
   .core-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }

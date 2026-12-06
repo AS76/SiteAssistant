@@ -334,8 +334,9 @@ test('progress list and item detail link the server-reported verification confli
     app.context.coreFilters.progress = { wbsId: '' };
     Object.assign(app.context, {
       modalVersion: 0, navigator: { onLine: true }, moduleVisible: () => true,
-      freshApi: { getProgress: async id => rows.find(row => row.id === id) },
+      freshApi: { getProgress: async id => rows.find(row => row.id === id), listProgressDeclarations: async () => [] },
       todayResource: () => [], rememberTodayResource() {},
+      declarationSection: () => '',
       showModal: (_title, html) => { modal.open = true; modal.innerHTML = html; },
     });
     app.run(section('function renderProgress()', 'function renderBookings()'));
