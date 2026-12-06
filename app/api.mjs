@@ -22,6 +22,16 @@ export const progressFromApi = camelRecord;
 export const progressStatusFromApi = camelRecord;
 export const progressDeclarationFromApi = camelRecord;
 export const bookingFromApi = camelRecord;
+const documentRevisionFromApi = row => ({ ...camelRecord(row), file: row?.file ? camelRecord(row.file) : null });
+// A document carries its revision list and the current revision as nested
+// objects; the list route and the detail route return the same shape.
+export const documentFromApi = row => {
+  const mapped = camelRecord(row);
+  const revisions = Array.isArray(row?.revisions) ? row.revisions.map(documentRevisionFromApi) : [];
+  const current = row?.current_revision ?? row?.currentRevision
+    ?? revisions.find(revision => revision.id === mapped.currentRevisionId) ?? null;
+  return { ...mapped, revisions, currentRevision: current ? documentRevisionFromApi(current) : null };
+};
 export const impactFromApi = row => ({ ...camelRecord(row), ...(row.deviations ? { deviations: row.deviations.map(deviationFromApi) } : {}) });
 export const toolFromApi = camelRecord;
 const toolFields = ['name', 'code', 'company', 'status', 'location', 'notes'];
@@ -481,6 +491,32 @@ export function createApi({ baseUrl = DEFAULT_BASE_URL, fetchImpl = globalThis.f
     updateDiary: async (id, input) => diaryFromApi(await request(`/api/diary/${encodeURIComponent(id)}`, input, { method: 'PATCH' })),
     listDiaryVersions: id => request(`/api/diary/${encodeURIComponent(id)}/versions`),
     createDiary: async (input, options) => diaryFromApi(await request('/api/diary', diaryPayload(input), options)),
+    // Document register: camelCase at the boundary, snake_case on the wire.
+    listDocuments: async siteId => (await request(`/api/documents${query({ site_id: siteId })}`)).map(documentFromApi),
+    getDocument: async id => documentFromApi(await request(`/api/documents/${encodeURIComponent(id)}`)),
+    createDocument: async input => documentFromApi(await request('/api/documents', {
+      site_id: input.siteId ?? input.site_id, number: input.number, title: input.title,
+      category: input.category, issuer: input.issuer,
+    })),
+    addDocumentRevision: async (id, input = {}) => documentRevisionFromApi(await request(
+      `/api/documents/${encodeURIComponent(id)}/revisions`, {
+        ...(input.label === undefined ? {} : { label: input.label }),
+        ...(input.title === undefined ? {} : { title: input.title }),
+        ...(input.note === undefined ? {} : { note: input.note }),
+        ...((input.supersedesRevisionId ?? input.supersedes_revision_id) === undefined ? {}
+          : { supersedes_revision_id: input.supersedesRevisionId ?? input.supersedes_revision_id }),
+      })),
+    issueDocumentRevision: async (id, input = {}) => documentRevisionFromApi(await request(
+      `/api/documents/revisions/${encodeURIComponent(id)}/issue`,
+      input.note === undefined ? {} : { note: input.note })),
+    withdrawDocument: async (id, input) => documentFromApi(await request(
+      `/api/documents/${encodeURIComponent(id)}/withdraw`,
+      typeof input === 'string' ? { reason: input } : { reason: input?.reason })),
+    uploadDocumentRevisionFile: async (id, upload) => camelRecord(await request(
+      `/api/documents/revisions/${encodeURIComponent(id)}/attachment`, upload?.data_base64 ? upload : {
+        filename: upload.name, content_type: upload.type, data_base64: await base64File(upload),
+      })),
+    documentRevisionFileUrl: id => `${base}/api/documents/revisions/${encodeURIComponent(id)}/attachment`,
     listAttachments: (filters = {}) => request(`/api/attachments${query(filters)}`),
     createAttachment: async ({ blob, ...input }, options) => request('/api/attachments', {
       ...input, content_type: blob.type, data_base64: await base64File(blob),
