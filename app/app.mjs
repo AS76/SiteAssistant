@@ -16,6 +16,9 @@ import { FINDING_KINDS, findingKindLabelKey, findingStatusLabelKey, findingSever
 import { DASHBOARD_WIDGETS, defaultDashboardLayout, validDashboardWidgets } from './dashboard-layout.mjs';
 import { expiringPanelState } from './certifications-expiring-ui.mjs';
 import { declarationSection, progressStatusListMarkup, REJECT_NOTE_MIN } from './progress-declarations-ui.mjs';
+import {
+  canWrite as documentCanWrite, documentCreateFormMarkup, documentDetailMarkup, documentListMarkup,
+} from './documents-ui.mjs';
 import { openDb, enqueue, listOps, replayOps, removeOp, getMirror, setMirror, purgeScope, quarantineScope, overlayPending, scopeFor, registerSync, withSyncLock, confirmedCreation, reviseTaskLocation, taskLocationNeedsReview, reviseAttachmentProvenance, attachmentProvenanceNeedsReview, canReplayOp } from './offline.mjs';
 
 const api = createApi({ baseUrl: new URL(document.querySelector('meta[name=siteassistant-api-base]')?.content || DEFAULT_BASE_URL, location.href).href, onUnauthorized: () => clearSession(true) });
@@ -191,6 +194,7 @@ const paths = {
   'logistics': '<path d="M3.5 8h17v12h-17z"/><path d="M3.5 8L5.5 4h13L20.5 8"/><path d="M12 8v12"/>',
   'deviations': '<path d="M12 4.5l8 15H4z"/><path d="M12 10v4.5"/><circle cx="12" cy="17.4" r="1" fill="currentColor" stroke="none"/>',
   'document': '<path d="M6 3.5h7.5L18 8v12.5H6z"/><path d="M13.5 3.5V8H18"/><path d="M9 12h6M9 15h4.5"/>',
+  'documents': '<path d="M4 4.5h8l4 4v11H4z"/><path d="M12 4.5v4h4"/><path d="M7 12h6M7 15h6M16.5 9.5H20v11h-8"/>',
   'client_messages': '<path d="M6 3.5h7.5L18 8v12.5H6z"/><path d="M13.5 3.5V8H18"/><path d="M9 12h6M9 15h4.5"/>',
   'photo': '<rect x="3.5" y="5" width="17" height="14" rx="2"/><circle cx="9" cy="10" r="1.1" fill="currentColor" stroke="none"/><path d="M4.5 17l5-5 3.5 3.5 3-3 4 4"/>',
   'diary-next': '<path d="M5 19l.9-3.7L16.3 4.9a1.5 1.5 0 012.1 0l.7.7a1.5 1.5 0 010 2.1L8.7 18.1z"/><path d="M14.6 6.6l2.8 2.8"/>',
@@ -259,7 +263,7 @@ const errorKeys = {
   TASK_CLOSURE_EVIDENCE_REQUIRED: 'taskEvidenceRequired', TASK_ACCEPTANCE_EVIDENCE_REQUIRED: 'evidenceAcceptanceMissing',
   DEVIATION_OWNER_INVALID: 'evidenceOwnerError', DEVIATION_IDENTITY_UNRESOLVED: 'evidenceIdentityError',
   DEVIATION_EXPORT_META_INVALID: 'evidenceImportError', DEVIATION_EXPORT_INVALID: 'evidenceImportError',
-  DEVIATION_EXPORT_CHECKSUM_MISMATCH: 'evidenceImportError', SHIPMENT_NOT_FOUND: 'shpNotFound', SHIPMENT_DUPLICATE_NUMBER: 'shpDuplicateNumber', SHIPMENT_PACKAGE_NOT_FOUND: 'shpPackageUnavailable', SHIPMENT_PACKAGE_SITE_MISMATCH: 'shpPackageUnavailable', SHIPMENT_PACKAGE_TAKEN: 'shpPackageTaken', SHIPMENT_STATUS_CONFLICT: 'shpStatusConflict', SHIPMENT_ITEM_NOT_FOUND: 'shpItemNotFound', PACKAGE_NOT_FOUND: 'pkgNotFound', PACKAGE_ITEM_NOT_FOUND: 'poItemNotFound', PACKAGE_DUPLICATE_NUMBER: 'pkgDuplicateNumber', PACKAGE_QUANTITY_EXCEEDED: 'pkgQuantityExceeded', PACKAGE_STATUS_CONFLICT: 'pkgStatusConflict', PO_STATUS_CONFLICT: 'poStatusConflict', PO_DUPLICATE_NUMBER: 'poDuplicateNumber', PO_DUPLICATE_LINE: 'poDuplicateLine', PO_NOT_FOUND: 'poNotFound', PO_ITEM_NOT_FOUND: 'poItemNotFound', HSE_INVALID: 'hseInvalid', HSE_FORBIDDEN: 'forbidden', HSE_NOT_FOUND: 'hseNotFound', MODULE_FORBIDDEN: 'moduleUnavailable', ACCESS_INVALID: 'accessInvalid', LAYOUT_INVALID: 'layoutInvalid', MAP_INVALID: 'importMappingInvalid', PREVIEW_MISMATCH: 'importPreviewStale', PREVIEW_EXPIRED: 'importPreviewStale', VIEW_NAME_TAKEN: 'viewNameTaken', VIEW_NOT_FOUND: 'viewNotFound', VIEW_FORBIDDEN: 'forbidden', VIEW_INVALID: 'viewInvalid', TOOL_NOT_FOUND: 'toolNotFound', TOOL_FORBIDDEN: 'forbidden', TOOL_INVALID: 'toolInvalid', VALIDATION_ERROR: 'invalidData', TIME_BOOKING_NOT_FOUND: 'coreRecordGone', WORK_DAY_NOT_FOUND: 'coreRecordGone', SITE_PROGRESS_ITEM_NOT_FOUND: 'coreRecordGone', DEVIATION_NOT_FOUND: 'coreRecordGone', COST_IMPACT_NOT_FOUND: 'coreRecordGone', TIME_BOOKING_DUPLICATE: 'coreDuplicateBooking', TIME_BOOKING_SITE_MISMATCH: 'coreSiteMismatch', COST_IMPACT_CONFLICT: 'coreImpactConflict', SHARED_DEMO_PREFERENCE: 'sharedDemoPreference', MAIL_NOT_CONFIGURED: 'mailUnavailable', MAIL_UNAVAILABLE: 'mailUnavailable', PRIVACY_NOTICE_UNAVAILABLE: 'signupPrivacyUnavailable', DUPLICATE_SITE_CODE: 'duplicateCode', DUPLICATE_DIARY: 'duplicateDiary', SEPARATE_PEOPLE_REQUIRED: 'separatePeople', INVALID_TRANSITION: 'actionDenied', VERIFIER_REQUIRED: 'verifierRequired', NOTE_REQUIRED: 'noteRequired', REASON_REQUIRED: 'reasonRequired', PROGRESS_DECLARATION_CONFLICT: 'progressDeclarationConflict', PROGRESS_DECLARATION_OUTSIDE_PERIMETER: 'progressDeclarationOutsidePerimeter', PROGRESS_DECLARATION_SELF_VERIFY: 'progressDeclarationSelfVerify', PROGRESS_DECLARATION_ITEM_RETIRED: 'progressDeclarationItemRetired', PROGRESS_DECLARATION_NOT_FOUND: 'progressDeclarationNotFound', ROLE_FORBIDDEN: 'forbidden' };
+  DEVIATION_EXPORT_CHECKSUM_MISMATCH: 'evidenceImportError', SHIPMENT_NOT_FOUND: 'shpNotFound', SHIPMENT_DUPLICATE_NUMBER: 'shpDuplicateNumber', SHIPMENT_PACKAGE_NOT_FOUND: 'shpPackageUnavailable', SHIPMENT_PACKAGE_SITE_MISMATCH: 'shpPackageUnavailable', SHIPMENT_PACKAGE_TAKEN: 'shpPackageTaken', SHIPMENT_STATUS_CONFLICT: 'shpStatusConflict', SHIPMENT_ITEM_NOT_FOUND: 'shpItemNotFound', PACKAGE_NOT_FOUND: 'pkgNotFound', PACKAGE_ITEM_NOT_FOUND: 'poItemNotFound', PACKAGE_DUPLICATE_NUMBER: 'pkgDuplicateNumber', PACKAGE_QUANTITY_EXCEEDED: 'pkgQuantityExceeded', PACKAGE_STATUS_CONFLICT: 'pkgStatusConflict', PO_STATUS_CONFLICT: 'poStatusConflict', PO_DUPLICATE_NUMBER: 'poDuplicateNumber', PO_DUPLICATE_LINE: 'poDuplicateLine', PO_NOT_FOUND: 'poNotFound', PO_ITEM_NOT_FOUND: 'poItemNotFound', HSE_INVALID: 'hseInvalid', HSE_FORBIDDEN: 'forbidden', HSE_NOT_FOUND: 'hseNotFound', MODULE_FORBIDDEN: 'moduleUnavailable', ACCESS_INVALID: 'accessInvalid', LAYOUT_INVALID: 'layoutInvalid', MAP_INVALID: 'importMappingInvalid', PREVIEW_MISMATCH: 'importPreviewStale', PREVIEW_EXPIRED: 'importPreviewStale', VIEW_NAME_TAKEN: 'viewNameTaken', VIEW_NOT_FOUND: 'viewNotFound', VIEW_FORBIDDEN: 'forbidden', VIEW_INVALID: 'viewInvalid', TOOL_NOT_FOUND: 'toolNotFound', TOOL_FORBIDDEN: 'forbidden', TOOL_INVALID: 'toolInvalid', VALIDATION_ERROR: 'invalidData', TIME_BOOKING_NOT_FOUND: 'coreRecordGone', WORK_DAY_NOT_FOUND: 'coreRecordGone', SITE_PROGRESS_ITEM_NOT_FOUND: 'coreRecordGone', DEVIATION_NOT_FOUND: 'coreRecordGone', COST_IMPACT_NOT_FOUND: 'coreRecordGone', TIME_BOOKING_DUPLICATE: 'coreDuplicateBooking', TIME_BOOKING_SITE_MISMATCH: 'coreSiteMismatch', COST_IMPACT_CONFLICT: 'coreImpactConflict', SHARED_DEMO_PREFERENCE: 'sharedDemoPreference', MAIL_NOT_CONFIGURED: 'mailUnavailable', MAIL_UNAVAILABLE: 'mailUnavailable', PRIVACY_NOTICE_UNAVAILABLE: 'signupPrivacyUnavailable', DUPLICATE_SITE_CODE: 'duplicateCode', DUPLICATE_DIARY: 'duplicateDiary', SEPARATE_PEOPLE_REQUIRED: 'separatePeople', INVALID_TRANSITION: 'actionDenied', VERIFIER_REQUIRED: 'verifierRequired', NOTE_REQUIRED: 'noteRequired', REASON_REQUIRED: 'reasonRequired', PROGRESS_DECLARATION_CONFLICT: 'progressDeclarationConflict', PROGRESS_DECLARATION_OUTSIDE_PERIMETER: 'progressDeclarationOutsidePerimeter', PROGRESS_DECLARATION_SELF_VERIFY: 'progressDeclarationSelfVerify', PROGRESS_DECLARATION_ITEM_RETIRED: 'progressDeclarationItemRetired', PROGRESS_DECLARATION_NOT_FOUND: 'progressDeclarationNotFound', ROLE_FORBIDDEN: 'forbidden', DOCUMENT_REVISION_FILE_REQUIRED: 'documentsErrorFileRequired', DOCUMENT_REVISION_ALREADY_ISSUED: 'documentsErrorAlreadyIssued', DOCUMENT_REVISION_OUT_OF_ORDER: 'documentsErrorOutOfOrder', DOCUMENT_WITHDRAWN: 'documentsErrorWithdrawn', DOCUMENT_REVISION_FROZEN: 'documentsErrorFrozen', DOCUMENT_NUMBER_EXISTS: 'documentsErrorNumberExists' };
 function errorMessage(error) { if (error.code === 'PASSWORD_CHANGE_REQUIRED') return t('passwordChangeNotice'); if (error.code === 'MODULE_FORBIDDEN') return t('moduleUnavailable'); if (error.code === 'PAGINATION_LIMIT') return t('paginationLimit'); return t(({ 401: error.code === 'INVALID_CREDENTIALS' ? 'invalidCredentials' : 'authRequired', 403: 'forbidden', 429: 'rateLimited' })[error.status] || errorKeys[error.code] || (error.message in messages[language] ? error.message : 'apiError')); }
 const wbsPlaceErrorMessage = error => wbsPlaceErrorKeys[error.code] ? t(wbsPlaceErrorKeys[error.code]) : errorMessage(error);
 function clearSession(invalidate = false) {
@@ -268,6 +272,7 @@ function clearSession(invalidate = false) {
   overviewCache.clear();
   siteRolesCache.clear();
   wbsCache.clear(); wbsLoad = null; resetCore();
+  documentsCache.clear(); documentsLoading.clear();
   session = null; pendingLanguage = undefined; language = interfaceLanguage(); actor = ''; siteId = undefined; loadError = null; offlineScope = undefined; pendingOps = [];
   state = { sites: [], tasks: [], diary: [], attachments: [] };
   filters = { search: '', status: '', person: '', priority: '', kind: '' };
@@ -1982,7 +1987,7 @@ function renderWbs() {
 }
 // Core modules are online-only and never write to the offline operation queue.
 const role = () => session?.roles?.find(member => member.site_id === siteId)?.role;
-const ownerModules = { logistics: true, workforce_names: true, workforce_presence: true, registry: true };
+const ownerModules = { logistics: true, workforce_names: true, workforce_presence: true, registry: true, documents: true };
 const currentModules = () => {
   const siteRole = role();
   if (siteRole === 'owner') return ownerModules;
@@ -1995,7 +2000,7 @@ const moduleVisible = module => visibleModules([module], currentModules()).lengt
 const permissions = () => corePermissions(role());
 const moduleResources = { wbs: ['wbsPlaceChoices', 'wbsPlaceResults'], deviations: ['deviations', 'reconciliation'], progress: ['progress', 'wbs', 'progressTypes', 'progressStatus'], bookings: ['bookings', 'workDays', 'employees', 'progress', 'workforceSummary'], workforce_presence: ['workforcePresence'], impacts: ['impacts'], tools: ['tools'], certifications: ['certifications', 'employees', 'certificationsExpiring'], hse: ['hse', 'hseAssets'], logistics: ['purchaseOrders', 'packages', 'shipments'] };
 // Mobile keeps four destinations reachable with the thumb; the rest lives behind «Altro».
-const NAV_ITEMS = ['overview', 'sites', 'tasks', 'wbs', 'places', 'assets', 'registry', 'deviations', 'client_messages', 'progress', 'bookings', 'workforce_presence', 'impacts', 'diary', 'tools', 'certifications', 'hse', 'logistics', 'reporting'];
+const NAV_ITEMS = ['overview', 'sites', 'tasks', 'wbs', 'places', 'assets', 'registry', 'documents', 'deviations', 'client_messages', 'progress', 'bookings', 'workforce_presence', 'impacts', 'diary', 'tools', 'certifications', 'hse', 'logistics', 'reporting'];
 const MOBILE_PRIMARY = ['today', 'tasks', 'diary', 'deviations', 'progress'];
 const TABLET_PRIMARY = [...MOBILE_PRIMARY, 'bookings'];
 const headerNavItems = () => window.matchMedia('(width < 640px)').matches ? MOBILE_PRIMARY : TABLET_PRIMARY;
@@ -2038,6 +2043,10 @@ function bindDesktopNavigation() {
   }
 }
 const coreCache = new Map();
+// The document register reads online only and keeps its own cache: no document
+// write or upload is queued offline, so there is nothing to replay later.
+const documentsCache = new Map();
+const documentsLoading = new Map();
 let workforceSummaryFilters;
 let coreFilters = { deviations: { status: '', priority: '' }, progress: { wbsId: '' }, bookings: { date: '' }, impacts: { status: '', result: '' }, tools: { company: '', status: '' }, certifications: { employee: '', category: '', status: '' }, hse: { type: '', severity: '', from: '', to: '' }, logistics: { status: '', supplier: '' } };
 let purchaseOrderDetailId = '';
@@ -2225,6 +2234,132 @@ function renderCore() {
     $('#deviation-board')?.addEventListener('scroll', updateDeviationBoardScroll, { passive: true });
   }
   bindAuditPanel();
+}
+
+// Document register. The module is strict, so the entry exists only when the
+// member has been granted it; nothing is fetched when it is off. The view is
+// online only: a document write or a revision upload is never queued.
+function documentViewContext() {
+  return { t, esc, language, role: role(), offline: offline || !navigator.onLine };
+}
+async function loadDocuments(selected) {
+  // Key by session user as well: a read that answers after logout must not
+  // repopulate the cache for the next person who signs in.
+  const user = session?.user?.id;
+  const key = `${user ?? ''}:${selected}`;
+  if (documentsLoading.has(key)) return documentsLoading.get(key);
+  const loading = freshApi.listDocuments(selected)
+    .then(rows => {
+      if (session?.user?.id === user && siteId === selected) documentsCache.set(selected, rows);
+      return rows;
+    })
+    .finally(() => documentsLoading.delete(key));
+  documentsLoading.set(key, loading);
+  return loading;
+}
+function renderDocuments() {
+  if (view !== 'documents' || !moduleVisible('documents')) return;
+  const writable = documentCanWrite(role(), offline || !navigator.onLine);
+  const actions = (writable ? button('documentsNew', 'document-new', '', 'primary') : '')
+    + button('coreRefresh', 'document-reload');
+  $('#main').innerHTML = heading('documents', 'documentsSub', actions);
+  if (offline || !navigator.onLine) {
+    $('#main').insertAdjacentHTML('beforeend', empty('coreOnlineOnly', 'coreOnlineHint'));
+    return;
+  }
+  const selected = siteId;
+  const cached = documentsCache.get(selected);
+  if (!cached) {
+    $('#main').setAttribute('aria-busy', 'true');
+    $('#main').insertAdjacentHTML('beforeend', `<p role="status">${t('loading')}</p>`);
+    void loadDocuments(selected).then(() => {
+      if (selected === siteId && view === 'documents') render();
+    }).catch(error => {
+      if (selected !== siteId || view !== 'documents') return;
+      const main = $('#main');
+      main.removeAttribute('aria-busy');
+      main.insertAdjacentHTML('beforeend', `<p role="alert">${esc(errorMessage(error))}</p>`);
+    });
+    return;
+  }
+  $('#main').removeAttribute('aria-busy');
+  $('#main').insertAdjacentHTML('beforeend',
+    `<div class="core-view">${documentListMarkup(cached, documentViewContext())}</div>`);
+}
+function showDocumentCreate() {
+  if (!documentCanWrite(role(), offline || !navigator.onLine)) return toast(t('forbidden'));
+  showModal(t('documentsNew'), documentCreateFormMarkup({ t, esc }));
+}
+async function showDocumentDetail(id) {
+  showModal(t('documents'), `<p role="status">${t('loading')}</p>`);
+  const version = modalVersion;
+  try {
+    const document = await freshApi.getDocument(id);
+    if (version !== modalVersion) return;
+    showModal(document.title || document.displayNumber || t('documents'),
+      documentDetailMarkup(document, documentViewContext()));
+  } catch (error) {
+    if (version === modalVersion) showModal(t('documents'), `<p role="alert">${esc(errorMessage(error))}</p>`);
+  }
+}
+// The bytes travel with the session cookie, exactly like the other attachment
+// downloads: the URL helper names the route, it does not grant access by itself.
+async function downloadDocumentRevision(id, filename) {
+  if (!id) return;
+  try {
+    const response = await fetch(api.documentRevisionFileUrl(id), { credentials: 'include' });
+    if (!response.ok) throw new Error('apiError');
+    const blob = await response.blob();
+    download(blob, blob.type || 'application/octet-stream', filename || 'document');
+  } catch { toast(t('apiUnavailable')); }
+}
+async function submitDocumentForm(form) {
+  if (!documentCanWrite(role(), offline || !navigator.onLine)) throw new Error('forbidden');
+  const kind = form.dataset.documentForm;
+  const selected = siteId;
+  // The write can outlive the dialog: remember which detail asked for it, so a
+  // late answer cannot reopen a closed dialog or replace another one.
+  const modalStamp = modalVersion;
+  const data = Object.fromEntries(new FormData(form));
+  const documentId = form.dataset.document || '';
+  if (kind === 'create') {
+    await api.createDocument({
+      siteId: selected, number: data.number, title: data.title, category: data.category, issuer: data.issuer,
+    });
+    documentsCache.delete(selected);
+    if (siteId !== selected) return;
+    // Only the dialog that started the create may be closed: a slower answer
+    // must not close a form the user opened in the meantime.
+    if (modalStamp === modalVersion) closeModal();
+    if (view === 'documents') render();
+    toast(t('documentsCreated'));
+    return;
+  }
+  if (kind === 'revision') {
+    // A blank optional field means "inherit the document title": sending an
+    // empty string would be rejected instead of triggering that inheritance.
+    await api.addDocumentRevision(documentId, {
+      ...(String(data.label ?? '').trim() ? { label: String(data.label).trim() } : {}),
+      ...(String(data.title ?? '').trim() ? { title: String(data.title).trim() } : {}),
+      ...(String(data.note ?? '').trim() ? { note: String(data.note).trim() } : {}),
+    });
+  } else if (kind === 'revision-upload') {
+    const file = data.file;
+    if (!file?.size || file.size > 10 * 1024 * 1024) throw new Error('documentsFileInvalid');
+    await api.uploadDocumentRevisionFile(form.dataset.revision, file);
+  } else if (kind === 'issue') {
+    await api.issueDocumentRevision(form.dataset.revision, { note: data.note });
+  } else if (kind === 'withdraw') {
+    const reason = String(data.reason || '').trim();
+    if (reason.length < 3) throw new Error('documentsReasonRequired');
+    await api.withdrawDocument(documentId, { reason });
+  }
+  documentsCache.delete(selected);
+  if (siteId !== selected) return;
+  if (view === 'documents') render();
+  // Only the dialog that started the write may be replaced by its result.
+  if (documentId && modalStamp === modalVersion) await showDocumentDetail(documentId);
+  toast(t('actionSaved'));
 }
 
 function auditEntityType() {
@@ -5230,13 +5365,14 @@ function render() {
     });
     return;
   }
-  ({ today: renderToday, report: renderReport, reporting: renderReporting, overview: renderOverview, sites: renderSites, tasks: renderTasks, diary: renderDiary, wbs: renderWbs, deviations: renderCore, progress: renderCore, bookings: renderCore, workforce_presence: renderCore, impacts: renderCore, tools: renderCore, certifications: renderCore, hse: renderCore, logistics: renderCore })[view]();
+  ({ today: renderToday, report: renderReport, reporting: renderReporting, overview: renderOverview, sites: renderSites, tasks: renderTasks, diary: renderDiary, wbs: renderWbs, documents: renderDocuments, deviations: renderCore, progress: renderCore, bookings: renderCore, workforce_presence: renderCore, impacts: renderCore, tools: renderCore, certifications: renderCore, hse: renderCore, logistics: renderCore })[view]();
 }
 function go(next) { if (location.hash !== `#${next}`) location.hash = next; else { view = next; render(); } }
 function selectSite(id) {
   reportPrintIntent = null;
   if (!state.sites.some(site => site.id === id)) return;
-  wbsLoad = null; wbsCache.clear(); resetCore(); resetSavedViews(); closeModal();
+  wbsLoad = null; wbsCache.clear(); resetCore(); documentsCache.clear(); documentsLoading.clear();
+  resetSavedViews(); closeModal();
   siteId = id; reportDate = operationalDay().date;
   filters = { search: '', status: '', person: '', priority: '', kind: '' }; render();
   if (!offline) void loadData();
@@ -6047,6 +6183,10 @@ document.addEventListener('click', event => {
     'new-attachment': () => showAttachmentForm(target.dataset.entityType, id),
     'open-attachment': () => openAttachment(id),
     'core-reload': () => { coreCache.delete(siteId); wbsCache.delete(siteId); render(); },
+    'document-new': showDocumentCreate,
+    'document-open': () => { void showDocumentDetail(id); },
+    'document-reload': () => { documentsCache.delete(siteId); render(); },
+    'document-revision-download': () => { void downloadDocumentRevision(id || target.dataset.revision, target.dataset.filename); },
     'reconciliation-filter': () => { reconciliationFilter = reconciliationFilter === target.dataset.kind ? '' : target.dataset.kind; render(); },
     'evidence-export': showEvidenceExport,
     'evidence-download': () => downloadEvidence(target.dataset.format),
@@ -6220,6 +6360,20 @@ document.addEventListener('submit', async event => {
   if (form.id === 'hse-inspection-status-form') { event.preventDefault(); await submitHseInspectionStatus(form); return; }
   if (form.id === 'hse-finding-form' || form.id === 'hse-finding-status-form') {
     event.preventDefault(); await submitHseFinding(form); return;
+  }
+  if (form.dataset?.documentForm) {
+    event.preventDefault();
+    if (form.dataset.saving) return;
+    form.dataset.saving = 'true';
+    const submit = form.querySelector('[type=submit]');
+    if (submit) submit.disabled = true;
+    try { await submitDocumentForm(form); }
+    catch (error) { if (form.isConnected) formError(form, error); else toast(errorMessage(error)); }
+    finally {
+      delete form.dataset.saving;
+      if (submit?.isConnected) submit.disabled = false;
+    }
+    return;
   }
   if (form.id === 'dashboard-layout-form') { event.preventDefault(); await submitDashboardLayout(form); return; }
   if (form.id === 'ai-form') {
@@ -6624,13 +6778,13 @@ $('#language').addEventListener('click', () => {
 window.addEventListener('resize', updateDeviationBoardScroll);
 window.matchMedia('(max-width: 520px)').addEventListener('change', () => { if (view === 'deviations') render(); });
 window.addEventListener('hashchange', () => { const next = location.hash.slice(1); view = initialView({ width: window.innerWidth, hash: next ? `#${next}` : '#overview' }); if (view !== 'report') reportPrintIntent = null; closeModal(); render(); $('#main').focus(); });
-window.addEventListener('offline', () => { offline = true; renderOffline(); if (moduleResources[view] || ['today', 'places', 'assets', 'registry'].includes(view)) { closeModal(); render(); } void loadAssistantUsage(); });
+window.addEventListener('offline', () => { offline = true; renderOffline(); if (moduleResources[view] || ['today', 'places', 'assets', 'registry', 'documents'].includes(view)) { closeModal(); render(); } void loadAssistantUsage(); });
 for (const breakpoint of ['(width < 640px)', '(min-width: 1180px)']) {
   window.matchMedia(breakpoint).addEventListener('change', renderChrome);
 }
 window.addEventListener('online', () => {
   offline = false; coreCache.clear(); renderOffline();
-  if (moduleResources[view] || ['today', 'tasks', 'places', 'assets', 'registry'].includes(view)) render();
+  if (moduleResources[view] || ['today', 'tasks', 'places', 'assets', 'registry', 'documents'].includes(view)) render();
   void loadAssistantUsage();
   if (session) void syncQueue();
   else void accountLock(flushLogout).catch(error => toast(errorMessage(error)));

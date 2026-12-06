@@ -1200,3 +1200,20 @@ footer{font-size:11px}
 .progress-status-badge.pstatus-ok { background: var(--surface-3); color: var(--ink); border-color: var(--ink-3); }
 .progress-status-badge.pstatus-attention { background: var(--brick-tint); color: var(--brick-deep); border-color: var(--brick); }
 .progress-status-summary { display: flex; flex-wrap: wrap; gap: .15rem .4rem; margin-block: 0 .75rem; }
+
+/* Document register: the list and the revision table reuse the existing table
+   and badge vocabulary. Every state is textual, so colour is never the only
+   carrier of meaning. A draft is the only revision with an upload control. */
+.documents-table td, .documents-revisions-table td { white-space: normal; }
+.documents-table td:first-child { min-width: 120px; max-width: 220px; }
+.documents-revisions-table td { vertical-align: top; }
+.document-revision-state.document-state-draft { background: var(--paper); color: var(--ink-2); border: 1px solid var(--rule-2); }
+.document-revision-state.document-state-issued { background: var(--surface-3); color: var(--ink); border: 1px solid var(--ink-3); }
+.document-revision-state.document-state-superseded { background: var(--surface-2); color: var(--ink-3); border: 1px solid var(--rule); }
+.document-revision-state.document-state-unknown { background: var(--surface-2); color: var(--ink-3); }
+.document-status-withdrawn { background: var(--brick-tint); color: var(--brick-deep); border: 1px solid var(--brick); }
+.documents-actions { white-space: normal; }
+.documents-inline-form { display: grid; gap: .4rem; min-width: 180px; margin-block: .35rem; }
+.documents-inline-form .field { font-weight: 400; }
+.documents-form { margin-block-start: 1.25rem; border-block-start: 1px solid var(--line); padding-block-start: 1rem; }
+.documents-withdraw-form h4 { color: var(--brick-deep); }
