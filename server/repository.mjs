@@ -1065,8 +1065,12 @@ export const MAX_ATTACHMENT_BYTES = 15 * 1024 * 1024;
 // A client message is a document sent outside the organisation, so its limit is
 // smaller than the internal attachment limit and its type list is explicit.
 export const MAX_CLIENT_MESSAGE_ATTACHMENT_BYTES = 10 * 1024 * 1024;
+// A document revision follows the same 10 MiB and type rules as a client
+// message document: it is a file that leaves the site.
+export const MAX_DOCUMENT_REVISION_ATTACHMENT_BYTES = MAX_CLIENT_MESSAGE_ATTACHMENT_BYTES;
 const CLIENT_MESSAGE_ATTACHMENT_STATES = ['draft', 'rejected'];
 const CLIENT_MESSAGE_ATTACHMENT_WRITE_ROLES = ['owner', 'editor'];
+const DOCUMENT_REVISION_WRITE_ROLES = ['owner', 'editor'];
 // Declared MIME to the extensions that may carry it. An executable or a
 // compressed archive has no entry here, and a name whose extension does not
 // match the declared MIME is refused rather than guessed at.
@@ -1092,11 +1096,11 @@ const CLIENT_MESSAGE_ATTACHMENT_TYPES = new Map([
   ['application/vnd.oasis.opendocument.presentation', ['odp']],
   ['application/rtf', ['rtf']],
 ]);
-const attachmentTables = { task: 'tasks', diary: 'diary', site: 'sites', hse_event: 'hse_events', hse_inspection: 'hse_inspections', deviation: 'deviations', client_message: 'client_messages' };
+const attachmentTables = { task: 'tasks', diary: 'diary', site: 'sites', hse_event: 'hse_events', hse_inspection: 'hse_inspections', deviation: 'deviations', client_message: 'client_messages', document_revision: 'document_revisions' };
 // Client messages are gated by the site role and have no module key of their
 // own. The always-allowed 'sites' module keeps requireModule from adding a
 // second restriction that the message routes themselves do not have.
-export const attachmentModules = { task: 'tasks', diary: 'diary', site: 'sites', hse_event: 'hse', hse_inspection: 'hse', deviation: 'deviations', client_message: 'sites' };
+export const attachmentModules = { task: 'tasks', diary: 'diary', site: 'sites', hse_event: 'hse', hse_inspection: 'hse', deviation: 'deviations', client_message: 'sites', document_revision: 'documents' };
 const hseAttachmentTypes = ['hse_event', 'hse_inspection'];
 
 function attachmentUser(user) {
@@ -1120,6 +1124,18 @@ export async function attachmentEntity(db, input, user, roles) {
       JOIN accessible_site_members a ON a.site_id = m.site_id AND a.user_id = ?
       WHERE m.id = ?`, user.id, entityId);
     if (!entity) fail(404, 'Unknown client message.', 'MESSAGE_NOT_FOUND');
+  } else if (input.entity_type === 'document_revision') {
+    // A revision of another site is a 404 before the state or the role is
+    // judged, exactly as the register routes do.
+    entity = await db.get(`SELECT r.* FROM document_revisions r
+      JOIN accessible_site_members a ON a.site_id = r.site_id AND a.user_id = ?
+      WHERE r.id = ?`, user.id, entityId);
+    if (!entity) fail(404, 'Unknown document revision.', 'DOCUMENT_REVISION_NOT_FOUND');
+    // A write names the file of a revision that has not been issued yet. Once
+    // issued the file is evidence and a change is a new revision.
+    if (roles && await db.get("SELECT 1 FROM document_revision_events WHERE revision_id = ? AND event = 'issued' LIMIT 1", entityId)) {
+      fail(409, 'A revision cannot be changed once it is issued.', 'DOCUMENT_REVISION_FROZEN');
+    }
   } else {
     entity = await db.get(`SELECT * FROM ${attachmentTables[input.entity_type]} WHERE id = ?`, entityId);
     if (input.entity_type === 'hse_event' && (!entity || entity.deleted_at !== null)) {
@@ -1156,18 +1172,20 @@ function clientMessageAttachmentType(filename, mime) {
   }
 }
 
-function attachmentData(input, { clientMessage = false } = {}) {
+function attachmentData(input, { clientMessage = false, documentRevision = false } = {}) {
+  const external = clientMessage || documentRevision;
   const filename = text(input.filename, 'filename', true);
   if (!filename.isWellFormed() || Buffer.byteLength(filename) > 255 || /[\x00-\x1f\x7f/\\]/.test(filename) || ['.', '..'].includes(filename)) {
     fail(400, 'Invalid attachment filename.', 'VALIDATION_ERROR');
   }
   const mime = text(input.content_type, 'content_type', true).toLowerCase();
-  if (clientMessage) clientMessageAttachmentType(filename, mime);
+  if (external) clientMessageAttachmentType(filename, mime);
   else if (mime !== 'application/pdf' && !/^image\/[a-z0-9][a-z0-9.+-]*$/.test(mime)) {
     fail(415, 'Only images and PDF are supported.', 'UNSUPPORTED_MEDIA_TYPE');
   }
-  const maxBytes = clientMessage ? MAX_CLIENT_MESSAGE_ATTACHMENT_BYTES : MAX_ATTACHMENT_BYTES;
-  const limit = clientMessage ? '10 MiB' : '15 MiB';
+  const maxBytes = clientMessage ? MAX_CLIENT_MESSAGE_ATTACHMENT_BYTES
+    : documentRevision ? MAX_DOCUMENT_REVISION_ATTACHMENT_BYTES : MAX_ATTACHMENT_BYTES;
+  const limit = external ? '10 MiB' : '15 MiB';
   const encoded = input.data_base64;
   if (typeof encoded !== 'string' || !encoded.length) fail(400, 'data_base64 is required.', 'VALIDATION_ERROR');
   if (encoded.length > 4 * Math.ceil(maxBytes / 3)) fail(413, `Attachment exceeds ${limit}.`, 'ATTACHMENT_TOO_LARGE');
@@ -1207,6 +1225,25 @@ export async function attachmentRecord(db, id, user, roles) {
     }
     return row;
   }
+  if (row.entity_type === 'document_revision') {
+    // Resolve the revision through the caller's membership first: another site's
+    // attachment is a 404, not a 403 that confirms the record exists.
+    const revision = await db.get(`SELECT r.* FROM document_revisions r
+      JOIN accessible_site_members a ON a.site_id = r.site_id AND a.user_id = ?
+      WHERE r.id = ?`, user.id, row.entity_id);
+    if (!revision || revision.site_id !== row.site_id) fail(404, 'Attachment not found.', 'ATTACHMENT_NOT_FOUND');
+    await requireModule(db, row.site_id, user, attachmentModules.document_revision);
+    // Reading stays possible after issue; removing the file follows the frozen
+    // rule and is written by owner and editor only.
+    if (roles) {
+      await requireRole(db, row.site_id, user, roles);
+      if (roles === DELETE_ROLES &&
+          await db.get("SELECT 1 FROM document_revision_events WHERE revision_id = ? AND event = 'issued' LIMIT 1", row.entity_id)) {
+        fail(409, 'A revision cannot be changed once it is issued.', 'DOCUMENT_REVISION_FROZEN');
+      }
+    }
+    return row;
+  }
   if (['hse_event', 'hse_inspection', 'deviation'].includes(row.entity_type)) {
     await attachmentEntity(db, row, user, roles);
     return row;
@@ -1219,15 +1256,18 @@ export async function attachmentRecord(db, id, user, roles) {
 export async function createAttachment(db, input, user, storage = new S3Storage(), key) {
   object(input);
   const clientMessage = input.entity_type === 'client_message';
+  const documentRevision = input.entity_type === 'document_revision';
+  const singleDocument = clientMessage || documentRevision;
   // A message is written by owner and editor only, without the demo role that
-  // internal attachments admit.
-  const writeRoles = clientMessage ? CLIENT_MESSAGE_ATTACHMENT_WRITE_ROLES : EDIT_ROLES;
+  // internal attachments admit. A revision file follows the same register rule.
+  const writeRoles = clientMessage ? CLIENT_MESSAGE_ATTACHMENT_WRITE_ROLES
+    : documentRevision ? DOCUMENT_REVISION_WRITE_ROLES : EDIT_ROLES;
   const { siteId, entityId } = await attachmentEntity(db, input, user, writeRoles);
-  const { filename, mime, data } = attachmentData(input, { clientMessage });
+  const { filename, mime, data } = attachmentData(input, { clientMessage, documentRevision });
   const hse = hseAttachmentTypes.includes(input.entity_type);
   // Evidence also uses repository authorization and the place registry. A
-  // client message document is not evidence of an internal place or asset.
-  const evidence = hse || clientMessage ? null : await import('./attachment-evidence.mjs');
+  // client message or register document is not evidence of an internal place.
+  const evidence = hse || singleDocument ? null : await import('./attachment-evidence.mjs');
   const provenance = evidence?.uploadProvenance(input.provenance);
   const target = evidence && input.location !== undefined ? evidence.evidenceTarget(input.location) : null;
   const id = randomUUID();
@@ -1262,7 +1302,7 @@ export async function createAttachment(db, input, user, storage = new S3Storage(
     // object must be removed on every non-conflict failure. A client message has
     // no evidence module, and skipping cleanup for it would leave a stored
     // document that no row and no deletion path ever points at.
-    if ((evidence || clientMessage) && error.code !== 'STORAGE_CONFLICT') await cleanup();
+    if ((evidence || singleDocument) && error.code !== 'STORAGE_CONFLICT') await cleanup();
     throw error;
   }
   let result;
@@ -1289,25 +1329,25 @@ export async function createAttachment(db, input, user, storage = new S3Storage(
       // comes first and in every path: deleteAttachment() takes the site and
       // then the message, so a message-then-site order here would deadlock two
       // concurrent replacements on PostgreSQL.
-      if (evidence || clientMessage) await tx.run('UPDATE sites SET id = id WHERE id = ?', siteId);
+      if (evidence || singleDocument) await tx.run('UPDATE sites SET id = id WHERE id = ?', siteId);
       // Lock the message itself and advance its version: the document is part of
       // what the reviewer approves, so a concurrent transition must not accept a
       // version that predates this upload and freeze a document nobody saw.
       if (clientMessage) await tx.run('UPDATE client_messages SET version = version + 1 WHERE id = ?', entityId);
       const current = await attachmentEntity(tx, input, user, writeRoles);
       if (current.siteId !== siteId) fail(403, 'Attachment entity changed site.', 'FORBIDDEN');
-      // A message has one document, not a collection: the previous one goes in
-      // the same transaction that writes the new one, and only if no published
-      // handover revision froze it.
+      // A message and a revision have one document, not a collection: the
+      // previous one goes in the same transaction that writes the new one, and
+      // only if no published handover revision froze it.
       let replaced = [];
-      if (clientMessage) {
+      if (singleDocument) {
         const rows = await tx.all(`SELECT id, storage_locator FROM attachments
-          WHERE site_id = ? AND entity_type = 'client_message' AND entity_id = ?`, siteId, entityId);
+          WHERE site_id = ? AND entity_type = ? AND entity_id = ?`, siteId, input.entity_type, entityId);
         replaced = rows.map(row => row.storage_locator);
         if (rows.length) {
           await releaseAttachmentReferences(tx, rows.map(row => row.id));
           await tx.run(`DELETE FROM attachments
-            WHERE site_id = ? AND entity_type = 'client_message' AND entity_id = ?`, siteId, entityId);
+            WHERE site_id = ? AND entity_type = ? AND entity_id = ?`, siteId, input.entity_type, entityId);
         }
       }
       const file = await tx.get(`INSERT INTO attachments (id, site_id, entity_type, entity_id, filename, mime, size,
@@ -1331,19 +1371,21 @@ export async function createAttachment(db, input, user, storage = new S3Storage(
             content_sha256: file.content_sha256, uploaded_by: file.uploaded_by,
           } });
       }
-      return clientMessage ? { file: { ...publicAttachment(file), message_version: version }, replaced } : publicAttachment(file);
+      return clientMessage ? { file: { ...publicAttachment(file), message_version: version }, replaced }
+        : documentRevision ? { file: publicAttachment(file), replaced }
+          : publicAttachment(file);
     };
     result = evidence ? (await evidence.commitUpload(db, replayOptions, save)).body : await db.transaction(save);
   } catch (error) {
     await cleanup();
     throw error;
   }
-  if (clientMessage) {
+  if (singleDocument) {
     // The metadata already points at the new document. A failed cleanup leaves
     // an unreferenced object behind; it must not fail a committed upload.
     for (const old of result.replaced) {
       try { await storage.delete(old); }
-      catch { console.error('Client message attachment replacement left an orphan object.'); }
+      catch { console.error('Attachment replacement left an orphan object.'); }
     }
     return result.file;
   }
@@ -1380,6 +1422,8 @@ export async function listAttachments(db, input, user) {
     WHERE deviations.id = attachments.entity_id AND deviations.site_id = attachments.site_id))`);
   clauses.push(`(entity_type <> 'client_message' OR EXISTS (SELECT 1 FROM client_messages
     WHERE client_messages.id = attachments.entity_id AND client_messages.site_id = attachments.site_id))`);
+  clauses.push(`(entity_type <> 'document_revision' OR EXISTS (SELECT 1 FROM document_revisions
+    WHERE document_revisions.id = attachments.entity_id AND document_revisions.site_id = attachments.site_id))`);
   const rows = await db.all(`SELECT * FROM attachments WHERE ${clauses.join(' AND ')} ORDER BY created_at, id`, ...values);
   const visible = [];
   for (const row of rows) {
@@ -1399,6 +1443,7 @@ export async function deleteAttachment(db, id, user, storage = new S3Storage()) 
     let row = await attachmentRecord(tx, id, user, DELETE_ROLES);
     const inspectionEvidence = row.entity_type === 'hse_inspection';
     const evidence = hseAttachmentTypes.includes(row.entity_type) || row.entity_type === 'client_message'
+      || row.entity_type === 'document_revision'
       ? null : await import('./attachment-evidence.mjs');
     // Serialize deletion with dossier publication, which re-resolves and freezes references.
     await tx.run('UPDATE sites SET id = id WHERE id = ?', row.site_id);

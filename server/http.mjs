@@ -29,6 +29,10 @@ import {
   transitionClientMessage, listClientMessageStateEvents, listClientMessageTemplates, upsertClientMessageTemplate,
 } from './client-messages.mjs';
 import { sendClientMessage, retryClientMessage, listClientMessageDeliveries } from './client-message-delivery.mjs';
+import {
+  createDocument, listDocuments, getDocument, addRevision, issueRevision, withdrawDocument,
+  attachRevisionFile, getRevisionAttachment,
+} from './documents.mjs';
 import { createMemberWorkforceLink, listMemberWorkforceLinks, removeMemberWorkforceLink } from './member-workforce-links.mjs';
 import { scheduleOverview, listBaselines, getBaseline, createBaseline, listFreezes, getFreeze, createFreeze,
   exportBaseline, exportFreeze } from './schedule-baselines.mjs';
@@ -95,7 +99,7 @@ import {
   assignRole, revokeRole, correctAssignment, setOverride, SITE_ROLE_KEYS,
   createAttachment, listAttachments, getAttachment, deleteAttachment, MAX_ATTACHMENT_BYTES,
   MAX_CLIENT_MESSAGE_ATTACHMENT_BYTES, createClientMessageAttachment, getClientMessageAttachment,
-  deleteClientMessageAttachment,
+  deleteClientMessageAttachment, MAX_DOCUMENT_REVISION_ATTACHMENT_BYTES,
 } from './repository.mjs';
 
 function json(response, status, data) {
@@ -1212,6 +1216,46 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
         return json(response, 200, await upsertClientMessageTemplate(db, {
           ...input, site_id: clientMessageTemplates[1],
         }, user));
+      }
+      // The revision routes are matched before the generic :id route: a
+      // revision id and a document id are both UUIDs, so order is what decides.
+      const documentRevisionAttachment = /^\/api\/documents\/revisions\/([^/]+)\/attachment$/.exec(path);
+      if (documentRevisionAttachment) {
+        const revisionId = documentRevisionAttachment[1];
+        if (method === 'POST') {
+          const input = await readJson(request, { maxBytes: 4 * Math.ceil(MAX_DOCUMENT_REVISION_ATTACHMENT_BYTES / 3) + 65536 });
+          return json(response, 201, await attachRevisionFile(db, revisionId, input, user, storage,
+            request.headers['idempotency-key']));
+        }
+        if (method === 'GET') {
+          const file = await getRevisionAttachment(db, revisionId, user, storage);
+          await sendAttachmentFile(db, response, file, user);
+          return;
+        }
+      }
+      const documentRevisionIssue = /^\/api\/documents\/revisions\/([^/]+)\/issue$/.exec(path);
+      if (documentRevisionIssue && method === 'POST') {
+        return json(response, 200, await issueRevision(db, documentRevisionIssue[1], await readJson(request), user));
+      }
+      const documentRevisions = /^\/api\/documents\/([^/]+)\/revisions$/.exec(path);
+      if (documentRevisions && method === 'POST') {
+        return json(response, 201, await addRevision(db, documentRevisions[1], await readJson(request), user));
+      }
+      const documentWithdraw = /^\/api\/documents\/([^/]+)\/withdraw$/.exec(path);
+      if (documentWithdraw && method === 'POST') {
+        return json(response, 200, await withdrawDocument(db, documentWithdraw[1], await readJson(request), user));
+      }
+      if (path === '/api/documents' && method === 'GET') {
+        const siteId = siteFromQuery(url, ['site_id', 'siteId', 'limit']);
+        if (!siteId) throw new RepositoryError(400, 'site_id is required.', 'VALIDATION_ERROR');
+        return json(response, 200, await listDocuments(db, siteId, user, { limit: url.searchParams.get('limit') }));
+      }
+      if (path === '/api/documents' && method === 'POST') {
+        return json(response, 201, await createDocument(db, await readJson(request), user));
+      }
+      const document = /^\/api\/documents\/([^/]+)$/.exec(path);
+      if (document && method === 'GET') {
+        return json(response, 200, await getDocument(db, document[1], user));
       }
       const memberWorkforceLinks = /^\/api\/sites\/([^/]+)\/member-workforce-links(?:\/([^/]+))?$/.exec(path);
       if (memberWorkforceLinks) {
