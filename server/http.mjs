@@ -36,6 +36,7 @@ import { listSiteProgress, countSiteProgress, getSiteProgressItem, importSitePro
 import {
   declareProgress, reconcileProgressDeclaration, listProgressDeclarations, listProgressDeclarationEvents,
 } from './progress-declarations.mjs';
+import { listProgressStatus } from './progress-status.mjs';
 import { listEmployees, listWorkforceLedger, getEmployee, listWorkDays, importEmployees, workforceSummary, workforcePresence } from './hr.mjs';
 import {
   listDeviations, countDeviations, getDeviation, importDeviations, listDeviationEvents,
@@ -1296,6 +1297,19 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
       if (path === '/api/site-progress/import' && method === 'POST') {
         const input = await readJson(request);
         return json(response, 200, await importSiteProgress(db, input.site_id, user));
+      }
+      // Declared before the single-item route below: "status" is not an item id.
+      if (path === '/api/site-progress/status' && method === 'GET') {
+        const siteId = url.searchParams.get('site_id');
+        if (!siteId || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(siteId)) {
+          throw new RepositoryError(400, 'site_id must be a UUID.', 'VALIDATION_ERROR');
+        }
+        const stagnationDays = url.searchParams.get('stagnation_days');
+        if (stagnationDays != null && !/^\d+(?:\.\d+)?$/.test(stagnationDays)) {
+          throw new RepositoryError(400, 'stagnation_days must be a non-negative number.', 'VALIDATION_ERROR');
+        }
+        return json(response, 200, await listProgressStatus(db, siteId.toLowerCase(), user,
+          stagnationDays == null ? {} : { stagnationDays: Number(stagnationDays) }));
       }
       const siteProgress = /^\/api\/site-progress\/([^/]+)$/.exec(path);
       if (siteProgress && method === 'PATCH') {
