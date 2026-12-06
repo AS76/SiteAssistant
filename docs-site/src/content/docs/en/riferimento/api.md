@@ -338,6 +338,7 @@ Client communications are formal messages recorded on the site: subject, plain-t
 | DELETE | `/api/sites/{siteId}/client-messages/{id}` | owner/editor, owner only when cancelled | Deletes the message and its history |
 | POST | `/api/sites/{siteId}/client-messages/{id}/transition` | see below | `{ to, note?, version? }`: review-lifecycle state change |
 | POST | `/api/sites/{siteId}/client-messages/{id}/send` | owner/editor | Optional `{ version? }`: sends an approved message, once only |
+| POST | `/api/sites/{siteId}/client-messages/{id}/retry` | owner/editor | Optional `{ version? }`: retries only the recipients whose delivery was rejected |
 | GET | `/api/sites/{siteId}/client-messages/{id}/events` | member | State history, oldest first |
 | GET | `/api/sites/{siteId}/client-messages/{id}/deliveries` | member | Delivery summary and outcome per recipient |
 | GET | `/api/sites/{siteId}/client-message-templates` | member | Site templates, defaults merged under overrides |

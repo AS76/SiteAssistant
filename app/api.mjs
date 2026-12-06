@@ -293,6 +293,8 @@ export function createApi({ baseUrl = DEFAULT_BASE_URL, fetchImpl = globalThis.f
       request(`/api/sites/${encodeURIComponent(siteId)}/client-messages/${encodeURIComponent(id)}/transition`, input, { method: 'POST' }),
     sendClientMessage: (siteId, id, input = {}) =>
       request(`/api/sites/${encodeURIComponent(siteId)}/client-messages/${encodeURIComponent(id)}/send`, input, { method: 'POST' }),
+    retryClientMessage: (siteId, id, input = {}) =>
+      request(`/api/sites/${encodeURIComponent(siteId)}/client-messages/${encodeURIComponent(id)}/retry`, input, { method: 'POST' }),
     listClientMessageEvents: (siteId, id) =>
       request(`/api/sites/${encodeURIComponent(siteId)}/client-messages/${encodeURIComponent(id)}/events`),
     listClientMessageDeliveries: (siteId, id) =>

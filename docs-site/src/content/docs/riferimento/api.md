@@ -338,6 +338,7 @@ Le comunicazioni al cliente sono messaggi formali registrati sul cantiere: ogget
 | DELETE | `/api/sites/{siteId}/client-messages/{id}` | owner/editor, solo owner se annullato | Elimina il messaggio e la sua cronologia |
 | POST | `/api/sites/{siteId}/client-messages/{id}/transition` | vedi sotto | `{ to, note?, version? }`: cambio di stato del ciclo di revisione |
 | POST | `/api/sites/{siteId}/client-messages/{id}/send` | owner/editor | `{ version? }` opzionale: invia un messaggio approvato, una volta sola |
+| POST | `/api/sites/{siteId}/client-messages/{id}/retry` | owner/editor | `{ version? }` opzionale: ritenta solo i destinatari la cui consegna è stata rifiutata |
 | GET | `/api/sites/{siteId}/client-messages/{id}/events` | membro | Cronologia degli stati, dalla più antica |
 | GET | `/api/sites/{siteId}/client-messages/{id}/deliveries` | membro | Riepilogo di consegna ed esito per ciascun destinatario |
 | GET | `/api/sites/{siteId}/client-message-templates` | membro | Modelli del cantiere, predefiniti sotto le sovrascritture |

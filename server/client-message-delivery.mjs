@@ -15,8 +15,10 @@
 // records the outcome per recipient. That also keeps a bcc address out of every
 // visible header: it is only ever the envelope of its own delivery.
 //
-// There is an HTTP route for this module in server/http.mjs; the interface that
-// would call it is a later slice.
+// There is an HTTP route for this module in server/http.mjs. A send happens
+// once; a *rejected* delivery may be retried explicitly, recipient by recipient,
+// by a person. An unknown outcome is never retried automatically: a resend could
+// duplicate a delivery that already happened, so it needs a human decision.
 
 import { appendAuditEvent } from './audit.mjs';
 import {
@@ -36,13 +38,21 @@ const auditSnapshot = ({ recipients, ...row }) => row;
 
 const notApproved = state => new RepositoryError(409,
   `The message cannot be sent while it is ${state}.`, 'CLIENT_MESSAGE_NOT_APPROVED');
+// The route names a site in the path. A message that belongs to another site is
+// not found through this URL, exactly as the listing routes answer, so a send or
+// a retry can never act on a site the request did not name.
+const foreignMessage = () => new RepositoryError(404, 'Unknown client message.', 'MESSAGE_NOT_FOUND');
 const alreadySent = () => new RepositoryError(409,
   'The message has already been accepted by the transport.', 'CLIENT_MESSAGE_ALREADY_SENT');
-// The claim found the message unsent but could not take it: another sender is
-// holding it, or a previous attempt left it rejected or unknown. This slice has
-// no retry, so the caller is told to look, not to send again.
+// The claim found the message in a state it cannot take: another sender is
+// holding it, or the delivery has not been attempted yet. A rejected delivery
+// is retried by retryClientMessage, not by a second send.
 const conflict = () => new RepositoryError(409,
   'The message is already being delivered or its delivery is closed.', 'CLIENT_MESSAGE_DELIVERY_CONFLICT');
+// An unknown outcome cannot be retried by the system: the transport may already
+// have delivered the message, so a resend could duplicate it. A person decides.
+const unknownDelivery = () => new RepositoryError(409,
+  'The delivery outcome is unknown; retrying could duplicate it.', 'CLIENT_MESSAGE_DELIVERY_UNKNOWN');
 
 // The transport requires an HTML alternative as well as the plain text. The
 // body is prose, not markup: newlines become line breaks and everything else is
@@ -104,13 +114,14 @@ async function deliveriesOf(db, message) {
 // revision it reviewed, so an approval screen left open across a
 // reject-and-rework cycle is refused instead of sending a revision the caller
 // never saw. It is not a new requirement on the callers that do not pass it.
-export async function sendClientMessage(db, messageId, { mailer, version } = {}, user) {
+export async function sendClientMessage(db, messageId, { mailer, version, siteId } = {}, user) {
   if (!user?.id) throw new RepositoryError(401, 'Authentication required.', 'UNAUTHENTICATED');
   // A missing transport is a configuration defect, not a send attempt: refuse
   // before the claim so the one delivery the message has is not consumed.
   if (typeof mailer !== 'function') throw new MailNotConfiguredError();
 
   const message = await getClientMessage(db, messageId, user);
+  if (siteId !== undefined && message.site_id !== siteId) throw foreignMessage();
   await requireRole(db, message.site_id, user, SEND_ROLES);
   if (message.state !== 'approved') throw notApproved(message.state);
   if (message.delivery_state === 'accepted') throw alreadySent();
@@ -173,4 +184,108 @@ export async function sendClientMessage(db, messageId, { mailer, version } = {},
 export async function listClientMessageDeliveries(db, messageId, user) {
   const message = await getClientMessage(db, messageId, user);
   return deliveriesOf(db, message);
+}
+
+// Retry a rejected delivery, only for the recipients whose last outcome was
+// rejected. Accepted recipients are left untouched: their attempt count and
+// receipt are the evidence that they already received the message. The claim
+// moves the message rejected -> sending under the same conditional-update rule
+// as the first send, so of two retries exactly one wins and nothing is sent
+// twice.
+//
+// The review revision is not touched: the approved content did not change, so
+// `version` is accepted only to refuse a screen that no longer matches the
+// message, and it is not incremented here. The original `sent_at` and `sent_by`
+// remain the record of the first handoff; every recipient row counts its own
+// attempts and the audit event names who retried.
+export async function retryClientMessage(db, messageId, { mailer, version, siteId } = {}, user) {
+  if (!user?.id) throw new RepositoryError(401, 'Authentication required.', 'UNAUTHENTICATED');
+  // A missing transport is a configuration defect, not a retry: refuse before
+  // the claim so the message is not left holding a claim it cannot fulfil.
+  if (typeof mailer !== 'function') throw new MailNotConfiguredError();
+
+  const message = await getClientMessage(db, messageId, user);
+  if (siteId !== undefined && message.site_id !== siteId) throw foreignMessage();
+  await requireRole(db, message.site_id, user, SEND_ROLES);
+  if (message.state !== 'approved') throw notApproved(message.state);
+  if (message.delivery_state === 'accepted') throw alreadySent();
+  // An unknown outcome may already have been delivered: a resend could duplicate
+  // it, so a person decides, not the system.
+  if (message.delivery_state === 'unknown') throw unknownDelivery();
+  // Only rejected is retryable. unsent was never attempted and sending is held
+  // by another caller; both are conflicts, not retries.
+  if (message.delivery_state !== 'rejected') throw conflict();
+  if (version !== undefined && Number(version) !== Number(message.version)) {
+    throw new RepositoryError(409,
+      'The message changed while you were reviewing it.', 'MESSAGE_CONFLICT');
+  }
+
+  // The transport is checked before the claim: a configuration defect must leave
+  // the message retryable, not hold it in sending with nothing sent.
+  mailer.assertConfigured?.();
+
+  // The claim and the recipient snapshot are one act. A read before the claim
+  // could be stale: another retry may accept one address while leaving another
+  // rejected, and the claim would then succeed against a set that already went
+  // out. Claim first, then read inside the same transaction; if nothing is left
+  // to retry, throwing rolls the claim back so the message stays rejected.
+  const { retryable, recipients } = await db.transaction(async tx => {
+    const claimed = await tx.run(`UPDATE client_messages
+      SET delivery_state = 'sending'
+      WHERE id = ? AND site_id = ? AND state = 'approved' AND delivery_state = 'rejected'`,
+    message.id, message.site_id);
+    if (Number(claimed?.rowCount ?? 1) === 0) throw conflict();
+    const rows = await tx.all(`SELECT ${recipientMetadata}
+      FROM client_message_recipients WHERE message_id = ? ORDER BY ordinal, id`, message.id);
+    const pending = rows.filter(row => row.delivery_state === 'rejected');
+    // Every address was accepted by the retry that won the race: nothing to send.
+    if (!pending.length) throw conflict();
+    return { retryable: pending, recipients: rows };
+  });
+
+  const at = new Date().toISOString();
+
+  const outcomes = new Map();
+  for (const recipient of retryable) {
+    outcomes.set(recipient.id, await deliverTo(mailer, message, recipient));
+  }
+  // The summary is recomputed over the complete recipient set, using the stored
+  // outcome for the addresses that were not retried, with the same semantics as
+  // the first send: accepted only if every address is accepted.
+  const results = recipients.map(recipient => outcomes.get(recipient.id) ?? {
+    state: recipient.delivery_state,
+    messageId: recipient.acceptance_message_id,
+    error: recipient.last_delivery_error,
+  });
+  const deliveryState = summaryState(results);
+
+  return db.transaction(async tx => {
+    const now = new Date().toISOString();
+    for (const recipient of retryable) {
+      const result = outcomes.get(recipient.id);
+      await tx.run(`UPDATE client_message_recipients
+        SET delivery_state = ?, delivery_attempts = delivery_attempts + 1,
+          last_delivery_error = ?, acceptance_message_id = ?, delivered_at = ?
+        WHERE id = ? AND message_id = ?`,
+      result.state, result.error, result.messageId,
+      result.state === 'accepted' ? now : null, recipient.id, message.id);
+    }
+    const recorded = await tx.run(`UPDATE client_messages SET delivery_state = ?
+      WHERE id = ? AND site_id = ? AND delivery_state = 'sending'`,
+    deliveryState, message.id, message.site_id);
+    if (Number(recorded?.rowCount ?? 1) === 0) {
+      throw new Error('Client message retry outcome could not be recorded.');
+    }
+    const after = await tx.get('SELECT * FROM client_messages WHERE id = ?', message.id);
+    // One advisory event per retry, naming the coverage. The recipient table
+    // stays the per-address record; this note is what separates a retry from the
+    // first send in the trail.
+    await appendAuditEvent(tx, {
+      entityType: 'client_message', action: 'update',
+      before: auditSnapshot(message), after: auditSnapshot(after), actor: user.id, at: now,
+      note: `Delivery retry ${deliveryState} for ${retryable.length} of `
+        + `${recipients.length} recipient${recipients.length === 1 ? '' : 's'}.`,
+    });
+    return deliveriesOf(tx, after);
+  });
 }

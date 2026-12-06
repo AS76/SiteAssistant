@@ -169,6 +169,7 @@ test('the client calls the client-message routes with the contract payload', asy
   await api.deleteClientMessage(site, id);
   await api.transitionClientMessage(site, id, { to: 'in_review', version: 4 });
   await api.sendClientMessage(site, id, { version: 5 });
+  await api.retryClientMessage(site, id, { version: 5 });
   await api.listClientMessageEvents(site, id);
   await api.listClientMessageDeliveries(site, id);
   await api.listClientMessageTemplates(site);
@@ -181,6 +182,7 @@ test('the client calls the client-message routes with the contract payload', asy
     ['DELETE', `/api/sites/${site}/client-messages/${id}`],
     ['POST', `/api/sites/${site}/client-messages/${id}/transition`],
     ['POST', `/api/sites/${site}/client-messages/${id}/send`],
+    ['POST', `/api/sites/${site}/client-messages/${id}/retry`],
     ['GET', `/api/sites/${site}/client-messages/${id}/events`],
     ['GET', `/api/sites/${site}/client-messages/${id}/deliveries`],
     ['GET', `/api/sites/${site}/client-message-templates`],

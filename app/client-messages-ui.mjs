@@ -21,6 +21,15 @@ export function canSend(message, role) {
     && deliveryState(message) === 'unsent';
 }
 
+// The retry rule copies the server: only an approved message whose delivery was
+// rejected may be sent again, and only by a role that may send. An accepted
+// message has no retry, and an unknown outcome is not a retry at all: a person
+// has to decide, because the first attempt may already have been delivered.
+export function canRetry(message, role) {
+  return SEND_ROLES.includes(role) && message?.state === 'approved'
+    && deliveryState(message) === 'rejected';
+}
+
 // What this role may do with a message in this state, in display order. The
 // list is the server's state machine plus its owner/editor split: an editor
 // submits but never approves, and a cancelled message may be withdrawn by the
@@ -48,6 +57,7 @@ export function messageActions(message, role) {
     add('delete', 'clientActionDelete');
   } else if (state === 'approved') {
     if (canSend(message, role)) add('send', 'clientActionSend');
+    else if (canRetry(message, role)) add('retry', 'clientActionRetry');
   } else if (state === 'cancelled' && role === 'owner') {
     add('delete', 'clientActionDelete');
   }

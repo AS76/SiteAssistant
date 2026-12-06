@@ -28,7 +28,7 @@ import {
   listClientMessages, getClientMessage, createClientMessage, updateClientMessage, deleteClientMessage,
   transitionClientMessage, listClientMessageStateEvents, listClientMessageTemplates, upsertClientMessageTemplate,
 } from './client-messages.mjs';
-import { sendClientMessage, listClientMessageDeliveries } from './client-message-delivery.mjs';
+import { sendClientMessage, retryClientMessage, listClientMessageDeliveries } from './client-message-delivery.mjs';
 import { createMemberWorkforceLink, listMemberWorkforceLinks, removeMemberWorkforceLink } from './member-workforce-links.mjs';
 import { scheduleOverview, listBaselines, getBaseline, createBaseline, listFreezes, getFreeze, createFreeze,
   exportBaseline, exportFreeze } from './schedule-baselines.mjs';
@@ -1153,7 +1153,7 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
           return;
         }
       }
-      const clientMessage = /^\/api\/sites\/([^/]+)\/client-messages\/([^/]+)(?:\/(transition|send|events|deliveries))?$/.exec(path);
+      const clientMessage = /^\/api\/sites\/([^/]+)\/client-messages\/([^/]+)(?:\/(transition|send|retry|events|deliveries))?$/.exec(path);
       if (clientMessage) {
         const [, siteId, id, action] = clientMessage;
         if (!action && method === 'GET') {
@@ -1177,7 +1177,18 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
             Number(request.headers['content-length']) > 0;
           const input = hasBody ? await readJson(request) : {};
           return json(response, 200, await sendClientMessage(db, id, {
-            mailer, version: input?.version,
+            mailer, version: input?.version, siteId,
+          }, user));
+        }
+        if (action === 'retry' && method === 'POST') {
+          // A retry names the revision it reviewed, like a send. The path owns
+          // the site: a body that disagrees is a broken request, not a move.
+          const hasBody = request.headers['content-type'] || request.headers['transfer-encoding'] ||
+            Number(request.headers['content-length']) > 0;
+          const input = hasBody ? await readJson(request) : {};
+          assertBodySite(input, siteId);
+          return json(response, 200, await retryClientMessage(db, id, {
+            mailer, version: input?.version, siteId,
           }, user));
         }
         if (action === 'events' && method === 'GET') {

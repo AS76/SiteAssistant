@@ -183,8 +183,36 @@ purpose. The claim is what prevents a second send; the outcome write names each
 recipient id, so repeating it lands on the same rows instead of creating new
 ones. If the process dies between the claim and the outcome, the message stays
 `sending` and is not sendable again: it is neither reported as sent nor silently
-retried. This slice has no recovery or retry path for that state, and no retry
-for `rejected` or `unknown` either.
+retried. That state still has no recovery path.
+
+`retryClientMessage(db, messageId, { mailer, version }, user)` is the explicit
+retry for a **rejected** delivery. It applies the same site gate and the same
+`owner`/`editor` roles as a send, then refuses every other delivery state:
+
+| Delivery state | Result |
+|---|---|
+| `accepted` | `409 CLIENT_MESSAGE_ALREADY_SENT` |
+| `unknown` | `409 CLIENT_MESSAGE_DELIVERY_UNKNOWN`; a resend could duplicate a delivery that may already have happened, so a person decides |
+| `unsent` | `409 CLIENT_MESSAGE_DELIVERY_CONFLICT` |
+| `sending` | `409 CLIENT_MESSAGE_DELIVERY_CONFLICT`; another caller holds the claim |
+| `rejected` | Retried |
+
+The claim is again one conditional update, `rejected -> sending`, committed
+before the network call. Of two retries exactly one wins; the loser gets the
+conflict. Only the recipient rows whose last outcome was `rejected` are sent
+again. An accepted recipient is never touched: its state, `delivery_attempts`
+and receipt stay as they were. The message summary is then recomputed over the
+complete recipient set with the same rule as the first send.
+
+The retry writes one advisory audit event whose note says it is a retry and how
+many recipients it covers, for example `Delivery retry accepted for 1 of 2
+recipients.` It does not advance the message `version`: the approved content did
+not change, and the delivery summary is not part of the reviewed revision. The
+original `sent_at` and `sent_by` stay as the record of the first handoff; each
+recipient row counts its own attempts.
+
+There is no automatic retry, no timer and no background queue. A retry happens
+only when a person calls the route or the screen's **Retry** button.
 
 Every claimed send writes one advisory audit event, entity type
 `client_message`, action `update`, with the summary state and the recipient
@@ -232,6 +260,7 @@ the same one the authentication mail uses.
 | `DELETE /api/sites/:siteId/client-messages/:id` | Delete a message | `200` |
 | `POST /api/sites/:siteId/client-messages/:id/transition` | Move the state with `{ to, note?, version? }` | `200` |
 | `POST /api/sites/:siteId/client-messages/:id/send` | Send an approved message, body `{ version? }` | `200` |
+| `POST /api/sites/:siteId/client-messages/:id/retry` | Retry a rejected delivery, body `{ version? }` | `200` |
 | `GET /api/sites/:siteId/client-messages/:id/events` | State history, oldest first | `200` |
 | `GET /api/sites/:siteId/client-messages/:id/deliveries` | Per-recipient delivery outcomes | `200` |
 | `GET /api/sites/:siteId/client-message-templates` | Defaults merged under site overrides | `200` |
@@ -241,7 +270,9 @@ the same one the authentication mail uses.
 recipient, the same shape as `GET .../deliveries`. Reading the summary is not a
 second step the caller has to know about. The send body is optional: without it,
 the caller sends the approved revision it read; with `version`, a stale
-approval screen is refused.
+approval screen is refused. `POST .../retry` returns the same shape and takes the
+same optional body; a `site_id` in that body must match the path or the request
+is `400 VALIDATION_ERROR` before the module runs.
 
 Errors are the modules' own; the route does not catch or rewrite them. The
 handler that already maps `RepositoryError` to `{ error, code }` with its status
@@ -257,8 +288,9 @@ is used unchanged.
 | `409` | `CLIENT_MESSAGE_TRANSITION` | A transition the lifecycle does not allow, including a stale one |
 | `409` | `CLIENT_MESSAGE_NOT_APPROVED` | Send before approval |
 | `409` | `CLIENT_MESSAGE_ALREADY_SENT` | A second send of an accepted message |
-| `409` | `CLIENT_MESSAGE_DELIVERY_CONFLICT` | Another sender holds the claim, or the delivery is closed |
-| `409` | `MESSAGE_CONFLICT` | An update or a send names a stale `version` |
+| `409` | `CLIENT_MESSAGE_DELIVERY_UNKNOWN` | A retry of a delivery whose acceptance could not be proven |
+| `409` | `CLIENT_MESSAGE_DELIVERY_CONFLICT` | Another sender holds the claim, or the delivery is not in a state a retry can take |
+| `409` | `MESSAGE_CONFLICT` | An update, a send or a retry names a stale `version` |
 | `503` | `MAIL_NOT_CONFIGURED` | The server has no transport configured; the mailer preflight refuses before any claim |
 
 A rejected delivery is not an HTTP error: the send reached the transport and the
@@ -291,7 +323,12 @@ sees **Approve**.
   An approved message shows **Send** only while it is still unsent.
 - **Delivery.** After a send the detail shows the summary and one outcome per
   recipient (`accepted`, `rejected`, `unknown`). A mixed result is shown as
-  *delivered to some recipients only* and never as delivered to all.
+  *delivered to some recipients only* and never as delivered to all. A rejected
+  recipient also shows its reason and attempt count. **Retry** is offered only
+  to owner and editor, on an approved message whose delivery is `rejected`; the
+  server resends only the rejected addresses and leaves the accepted ones
+  untouched. An `unknown` delivery shows no retry button, only a note that a
+  person has to decide, because the message may already have arrived.
 - **History.** The message's own state transitions, with actor, instant and note.
 - **Roles and offline.** Every site role reads. Owner and editor compose; the
   owner approves. A viewer sees the list and the detail without controls. The
@@ -300,9 +337,11 @@ sees **Approve**.
 
 ## Declared gaps
 
-- **No retry.** A `rejected` or `unknown` delivery closes the message: this
-  slice does not retry it, and a message left in `sending` by an interrupted
-  process has no recovery path yet. Both are separate decisions.
+- **No automatic retry.** A `rejected` delivery is retried only by an explicit
+  call from a person. There is no timer, no background queue and no automatic
+  resend; an `unknown` delivery is never retried automatically because a resend
+  could duplicate it. A message left in `sending` by an interrupted process
+  still has no recovery path, and that remains a separate decision.
 - **No Cc header.** The transport accepts one mailbox per message, so a copy is
   delivered as its own message rather than as a header on the direct one. A
   transport that accepts a header list would be a separate change.
@@ -343,6 +382,7 @@ vocabulary it classifies and apart from the lifecycle it reads.
 | Function | Purpose |
 |---|---|
 | `sendClientMessage(db, messageId, { mailer, version }, user)` | Refuse anything not approved, claim once, deliver per recipient, record the outcome |
+| `retryClientMessage(db, messageId, { mailer, version }, user)` | Retry only a rejected delivery, resending only the rejected recipients |
 | `listClientMessageDeliveries(db, messageId, user)` | The message summary and one delivery record per recipient |
 
 ## Concurrent edits
@@ -366,3 +406,7 @@ A send does not increment the version, because approval already froze the
 message. It still accepts an optional `version`: a caller that pins the revision
 it reviewed gets `MESSAGE_CONFLICT` (409) when the message was approved again
 after a reject-and-rework cycle and the screen no longer matches it.
+
+A retry follows the same rule for the same reason: it changes only the delivery
+state, not the reviewed content, so it accepts an optional `version` and does
+not increment it.
