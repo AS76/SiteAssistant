@@ -96,10 +96,12 @@ CREATE TABLE correspondence_transmittal_items (
   document_revision_id TEXT NOT NULL REFERENCES document_revisions(id),
   document_number TEXT NOT NULL,
   revision_label TEXT NULL,
-  UNIQUE (correspondence_id, document_revision_id)
+  ordinal INTEGER NOT NULL CHECK (ordinal >= 1),
+  UNIQUE (correspondence_id, document_revision_id),
+  UNIQUE (correspondence_id, ordinal)
 );
 CREATE INDEX correspondence_transmittal_items_correspondence
-  ON correspondence_transmittal_items(correspondence_id, document_number);
+  ON correspondence_transmittal_items(correspondence_id, ordinal);
 
 -- The immutable snapshot of what was actually transmitted: content, recipients
 -- and the attachment manifest. It is written in the same transaction as the

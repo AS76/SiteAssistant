@@ -145,13 +145,22 @@ function dateValue(value) {
 // An instant needs an explicit offset: without one PostgreSQL reads it in the
 // session timezone and SQLite keeps the literal, so the same fact would mean two
 // different moments on two drivers. Stored normalized to UTC.
-const OFFSET_INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?(Z|[+-]\d{2}:\d{2})$/;
+const OFFSET_INSTANT = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3}))?)?(Z|[+-]\d{2}:\d{2})$/;
 function instantValue(value) {
   if (value === undefined || value === null || value === '') return null;
   if (typeof value !== 'string') fail(400, 'Invalid effective_at.', 'VALIDATION_ERROR');
   const text = value.trim();
-  if (!OFFSET_INSTANT.test(text) || !text.isWellFormed()) {
+  const match = OFFSET_INSTANT.exec(text);
+  if (!match || !text.isWellFormed()) {
     fail(400, 'effective_at must be an ISO instant with an explicit offset.', 'VALIDATION_ERROR');
+  }
+  const [, year, month, day, hour, minute, second = '0'] = match;
+  // Reject an impossible calendar date before Date() silently rolls it over
+  // (2026-02-30 would otherwise be stored as 2026-03-02).
+  const daysInMonth = new Date(Date.UTC(Number(year), Number(month), 0)).getUTCDate();
+  if (Number(month) < 1 || Number(month) > 12 || Number(day) < 1 || Number(day) > daysInMonth
+      || Number(hour) > 23 || Number(minute) > 59 || Number(second) > 59) {
+    fail(400, 'effective_at must be a real calendar instant.', 'VALIDATION_ERROR');
   }
   const parsed = new Date(text);
   if (!Number.isFinite(parsed.getTime())) {
@@ -313,7 +322,7 @@ async function readRecipients(db, id) {
 async function readItems(db, id) {
   return db.all(`SELECT id, document_revision_id, document_number, revision_label
     FROM correspondence_transmittal_items WHERE correspondence_id = ?
-    ORDER BY document_number, document_revision_id`, id);
+    ORDER BY ordinal, document_revision_id`, id);
 }
 
 async function readEvents(db, id) {
@@ -675,6 +684,14 @@ export async function recordCorrespondenceEvent(db, id, input = {}, user) {
         sha256: file.content_sha256,
       }));
       const content = snapshotContent(row);
+      // A transmittal's evidence is the exact list that was sent, not only the
+      // optional single revision on the head.
+      const items = (await readItems(tx, correspondenceId)).map(item => ({
+        documentRevisionId: item.document_revision_id,
+        documentNumber: item.document_number,
+        revisionLabel: item.revision_label,
+      }));
+      content.items = items;
       const hash = snapshotHash(content, recipients, attachments);
       const snapshotId = randomUUID();
       await tx.run(`INSERT INTO correspondence_snapshots
@@ -740,12 +757,12 @@ export async function setTransmittalItems(db, id, input = {}, user) {
 
     const at = new Date().toISOString();
     await tx.run('DELETE FROM correspondence_transmittal_items WHERE correspondence_id = ?', correspondenceId);
-    for (const revision of revisions) {
+    for (const [index, revision] of revisions.entries()) {
       const itemId = randomUUID();
       await tx.run(`INSERT INTO correspondence_transmittal_items
-        (id, correspondence_id, site_id, document_revision_id, document_number, revision_label)
-        VALUES (?, ?, ?, ?, ?, ?)`,
-      itemId, correspondenceId, row.site_id, revision.id, revision.number, revision.label);
+        (id, correspondence_id, site_id, document_revision_id, document_number, revision_label, ordinal)
+        VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      itemId, correspondenceId, row.site_id, revision.id, revision.number, revision.label, index + 1);
       const item = await tx.get('SELECT * FROM correspondence_transmittal_items WHERE id = ?', itemId);
       await appendAuditEvent(tx, {
         entityType: 'correspondence_transmittal_item', action: 'create', after: item, actor: user.id, at,

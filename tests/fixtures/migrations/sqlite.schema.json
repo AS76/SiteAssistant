@@ -643,7 +643,7 @@
   },
   "index correspondence_transmittal_items_correspondence": {
     "relation": "correspondence_transmittal_items",
-    "sql": "CREATE INDEX correspondence_transmittal_items_correspondence\n  ON correspondence_transmittal_items(correspondence_id, document_number)",
+    "sql": "CREATE INDEX correspondence_transmittal_items_correspondence\n  ON correspondence_transmittal_items(correspondence_id, ordinal)",
     "columns": [
       {
         "name": "correspondence_id",
@@ -652,7 +652,7 @@
         "is_key": 1
       },
       {
-        "name": "document_number",
+        "name": "ordinal",
         "descending": 0,
         "coll": "BINARY",
         "is_key": 1
@@ -6276,7 +6276,7 @@
   },
   "table correspondence_transmittal_items": {
     "relation": "correspondence_transmittal_items",
-    "sql": "CREATE TABLE correspondence_transmittal_items (\n  id TEXT PRIMARY KEY NOT NULL,\n  correspondence_id TEXT NOT NULL REFERENCES correspondence(id) ON DELETE CASCADE,\n  site_id TEXT NOT NULL REFERENCES sites(id),\n  document_revision_id TEXT NOT NULL REFERENCES document_revisions(id),\n  document_number TEXT NOT NULL,\n  revision_label TEXT NULL,\n  UNIQUE (correspondence_id, document_revision_id)\n)",
+    "sql": "CREATE TABLE correspondence_transmittal_items (\n  id TEXT PRIMARY KEY NOT NULL,\n  correspondence_id TEXT NOT NULL REFERENCES correspondence(id) ON DELETE CASCADE,\n  site_id TEXT NOT NULL REFERENCES sites(id),\n  document_revision_id TEXT NOT NULL REFERENCES document_revisions(id),\n  document_number TEXT NOT NULL,\n  revision_label TEXT NULL,\n  ordinal INTEGER NOT NULL CHECK (ordinal >= 1),\n  UNIQUE (correspondence_id, document_revision_id),\n  UNIQUE (correspondence_id, ordinal)\n)",
     "columns": [
       {
         "name": "id",
@@ -6322,6 +6322,14 @@
         "name": "revision_label",
         "type": "TEXT",
         "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "ordinal",
+        "type": "INTEGER",
+        "required": 1,
         "default_value": null,
         "pk": 0,
         "hidden": 0
@@ -6388,6 +6396,29 @@
           },
           {
             "name": "document_revision_id",
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 1
+          },
+          {
+            "name": null,
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 0
+          }
+        ]
+      },
+      {
+        "origin": "u",
+        "columns": [
+          {
+            "name": "correspondence_id",
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 1
+          },
+          {
+            "name": "ordinal",
             "descending": 0,
             "coll": "BINARY",
             "is_key": 1

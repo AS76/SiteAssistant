@@ -285,6 +285,12 @@ for (const driver of ['sqlite', 'pg']) test(`correspondence register ${driver}`,
       });
       assert.equal(naiveInstant.status, 400);
       assert.equal(naiveInstant.body.code, 'VALIDATION_ERROR');
+      const impossible = await event(naive.body.id, {
+        event: 'transmitted', channel: 'email', version: 1,
+        effective_at: '2026-02-30T09:30:00Z', note: 'Impossible calendar date',
+      });
+      assert.equal(impossible.status, 400);
+      assert.equal(impossible.body.code, 'VALIDATION_ERROR');
 
       const cancellable = await create(site);
       const short = await event(cancellable.body.id, { event: 'cancelled', version: 1, note: 'ab' });
@@ -363,6 +369,12 @@ for (const driver of ['sqlite', 'pg']) test(`correspondence register ${driver}`,
       assert.equal(transmitted.status, 200);
       assert.equal(transmitted.body.snapshots.length, 1);
       assert.equal(transmitted.body.snapshots[0].content.kind, 'transmittal');
+      // The evidence names the exact list that was transmitted, not only the
+      // head's optional revision.
+      assert.deepEqual(transmitted.body.snapshots[0].content.items, [
+        { documentRevisionId: first.id, documentNumber: first.documentNumber, revisionLabel: 'A' },
+        { documentRevisionId: second.id, documentNumber: second.documentNumber, revisionLabel: 'B' },
+      ]);
       const frozen = await items(id, { version: 4, items: [first.id] });
       assert.equal(frozen.status, 409);
       assert.equal(frozen.body.code, 'CORRESPONDENCE_ALREADY_TRANSMITTED');
