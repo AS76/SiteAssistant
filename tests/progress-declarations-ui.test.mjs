@@ -256,6 +256,24 @@ test('every status key exists in both languages and they really differ', () => {
   }
 });
 
+test('an incomplete status coverage is labelled instead of counted as a total', () => {
+  const shown = [{ id: 'item-1' }, { id: 'item-2' }];
+  const partial = [{ site_progress_item_id: shown[0].id, state: 'declared', stagnation_days: 14, stagnating: false }];
+  const markup = progressStatusListMarkup(shown, partial, { t });
+  assert.match(markup.summary, /1 di 2|1 of 2/);
+  assert.equal(markup.summary.includes(t('progressStatusSummaryVerified')), false);
+  assert.equal(markup.badges.length, 2);
+  assert.match(markup.badges[0], /progress-status-badge/);
+  assert.equal(markup.badges[1], '');
+
+  const complete = progressStatusListMarkup(shown, [
+    ...partial,
+    { site_progress_item_id: shown[1].id, state: 'verified', stagnation_days: 14, stagnating: false },
+  ], { t });
+  assert.match(complete.summary, /2 voci|2 items/);
+  assert.equal(complete.summary.includes('di 2 voci visibili'), false);
+});
+
 test('the detail header asks for an independent verification only when one is due', () => {
   const label = t('progressStatusIndependentRequired');
   for (const state of ['declared', 'rejected']) {

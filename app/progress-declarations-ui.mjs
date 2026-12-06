@@ -141,10 +141,20 @@ export function progressStatusListMarkup(rows, status, ctx = {}) {
   const visibleIds = new Set(source.map(row => row?.id));
   const visible = status.filter(row => row && visibleIds.has(idOf(row)));
   const byItem = new Map(visible.map(row => [idOf(row), row]));
-  return {
-    summary: progressStatusSummaryMarkup(visible, ctx),
-    badges: source.map(row => progressStatusBadgeMarkup(byItem.get(row?.id), ctx)),
-  };
+  // A perimeter-restricted member sees the whole list but only the status of
+  // their own activities: counts over that subset are not totals for the list.
+  // Say what the summary covers instead of presenting a partial count as total.
+  const summary = visible.length < source.length
+    ? progressStatusCoverageMarkup(visible.length, source.length, ctx)
+    : progressStatusSummaryMarkup(visible, ctx);
+  return { summary, badges: source.map(row => progressStatusBadgeMarkup(byItem.get(row?.id), ctx)) };
+}
+
+export function progressStatusCoverageMarkup(covered, total, ctx = {}) {
+  if (ctx.offline || !total) return '';
+  const t = ctx.t || (key => key);
+  return `<p class="note progress-status-summary" role="status">${fill(t('progressStatusPartialCoverage'),
+    { covered, total })}</p>`;
 }
 
 export function formatPercent(value) {
