@@ -34,7 +34,7 @@ Every step appears in the detail's **History**.
 
 ## Sending and outcome
 
-An approved message is sent once with **Send to the client**: delivery is one message per recipient, so a bcc address never appears in the others' headers. After sending, the summary shows the outcome for each address — **Delivered**, **Rejected** or **Unverifiable** — and the overall summary distinguishes a delivery that reached everyone from one that reached only some. The outcome records what the mail service accepted: it is not a read receipt, and a rejected or unknown delivery has no retry.
+An approved message is sent once with **Send to the client**: delivery is one message per recipient, so a bcc address never appears in the others' headers. After sending, the summary shows the outcome for each address — **Delivered**, **Rejected** or **Unverifiable** — and the overall summary distinguishes a delivery that reached everyone from one that reached only some. The outcome records what the mail service accepted: it is not a read receipt. If the delivery was **Rejected**, owners and editors find a **Retry** button: the new send reaches only the refused addresses, each with its reason and attempt count, while the already delivered ones stay untouched. An **Unverifiable** outcome has no retry button, only a note explaining that a human decision is needed, because the message may already have arrived. There is no automatic retry.
 
 ## What the screen does not do
 
