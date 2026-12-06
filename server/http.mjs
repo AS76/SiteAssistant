@@ -33,6 +33,9 @@ import { createMemberWorkforceLink, listMemberWorkforceLinks, removeMemberWorkfo
 import { scheduleOverview, listBaselines, getBaseline, createBaseline, listFreezes, getFreeze, createFreeze,
   exportBaseline, exportFreeze } from './schedule-baselines.mjs';
 import { listSiteProgress, countSiteProgress, getSiteProgressItem, importSiteProgress, updateSiteProgressItem } from './site-progress.mjs';
+import {
+  declareProgress, reconcileProgressDeclaration, listProgressDeclarations, listProgressDeclarationEvents,
+} from './progress-declarations.mjs';
 import { listEmployees, listWorkforceLedger, getEmployee, listWorkDays, importEmployees, workforceSummary, workforcePresence } from './hr.mjs';
 import {
   listDeviations, countDeviations, getDeviation, importDeviations, listDeviationEvents,
@@ -1303,6 +1306,22 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
         await requireRole(db, item.site_id, user);
         await requireModule(db, item.site_id, user, 'progress');
         return json(response, 200, { ...item, booked_hours: await bookedHoursForItem(db, item.id) });
+      }
+      const progressDeclarations = /^\/api\/site-progress\/([^/]+)\/declarations$/.exec(path);
+      if (progressDeclarations && method === 'POST') {
+        return json(response, 201, await declareProgress(db, progressDeclarations[1], await readJson(request), user));
+      }
+      if (progressDeclarations && method === 'GET') {
+        return json(response, 200, await listProgressDeclarations(db, progressDeclarations[1], user));
+      }
+      const progressDeclarationReconcile = /^\/api\/site-progress\/declarations\/([^/]+)\/reconcile$/.exec(path);
+      if (progressDeclarationReconcile && method === 'POST') {
+        return json(response, 200,
+          await reconcileProgressDeclaration(db, progressDeclarationReconcile[1], await readJson(request), user));
+      }
+      const progressDeclarationEvents = /^\/api\/site-progress\/declarations\/([^/]+)\/events$/.exec(path);
+      if (progressDeclarationEvents && method === 'GET') {
+        return json(response, 200, await listProgressDeclarationEvents(db, progressDeclarationEvents[1], user));
       }
       if (path === '/api/progress-types' && method === 'GET') {
         const siteId = url.searchParams.get('site_id');

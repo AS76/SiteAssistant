@@ -293,6 +293,10 @@ Progress items imported from the site system are visible in the **Site progress*
 | DELETE | `/api/progress-types/{id}` | owner | Deletes an unassigned type |
 | PATCH | `/api/site-progress/{id}/progress-type` | owner | Assigns or removes a type (`progress_type_id`) |
 | PUT | `/api/site-progress/{id}/steps` | owner/editor | `{ steps: [{ step_id, percent }] }`; appends a history record |
+| GET | `/api/site-progress/{id}/declarations` | member in perimeter | The item's open declaration; outside the perimeter answers `404` |
+| POST | `/api/site-progress/{id}/declarations` | owner/editor/site_manager/supervisor/verifier | `{ percent, note?, version? }`; `version` is required to redeclare and a stale or missing version answers `409 PROGRESS_DECLARATION_CONFLICT` |
+| POST | `/api/site-progress/declarations/{id}/reconcile` | owner/editor/site_manager | `{ decision: "verified"\|"rejected", verified_percent?, note?, version }`; the author can never reconcile their own declaration |
+| GET | `/api/site-progress/declarations/{id}/events` | member in perimeter | Append-only history: `declared`, `redeclared`, `verified`, `rejected` |
 | GET | `/api/progress/curve?site_id=&from=&to=` | member with `progress` | Curve by section and calendar day |
 
 Each item reports description, PLC area, section, progress and planned progress, delta, assignee, planned and actual dates, expected delay, `planned_hours`, `booked_hours` and the `has_files`, `has_notes`, `has_deviations` flags. When the item is linked to a WBS node, the response also includes the node's `wbs_code` and `wbs_description`; without a link both fields are `null`. The item is linked to a WBS node only when PLC area and section identify **a single** node; in every other case the item stays unlinked. `planned_hours` is a number or `null`; when it is `null`, earned value uses the hours of the linked WBS node, when present.

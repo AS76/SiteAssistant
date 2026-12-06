@@ -211,6 +211,35 @@ for (const driver of ['sqlite', 'pg']) test(`Site Progress ${driver}: snapshots,
     t.assert.strictEqual(after[0].booked_hours, 0);
   });
 
+  await t.test('a declaration detaches from its item on a later import and keeps its history', async t => {
+    const f = await fixture(); await promote(f.site);
+    const item = (await state(f.site))[0];
+    const at = '2026-01-15T08:00:00.000Z', declarationId = randomUUID();
+    await db.run(`INSERT INTO progress_declarations
+      (id, site_id, site_progress_item_id, declared_percent, declared_by, declared_at, note, state,
+       verified_percent, verified_by, verified_at, version, created_at, updated_at)
+      VALUES (?, ?, ?, 40, ?, ?, 'Synthetic supervisor note', 'declared', NULL, NULL, NULL, 1, ?, ?)`,
+    declarationId, f.site.id, item.id, auth.users.owner.id, at, at, at);
+    await db.run(`INSERT INTO progress_declaration_events
+      (id, declaration_id, site_id, event, from_percent, to_percent, actor_id, at, note, version)
+      VALUES (?, ?, ?, 'declared', NULL, 40, ?, ?, 'Synthetic supervisor note', 1)`,
+    randomUUID(), declarationId, f.site.id, auth.users.owner.id, at);
+    // A snapshot that drops the declared item must not be blocked by its
+    // declaration: the projection row is replaceable, the declaration detaches
+    // and keeps its own notes instead of being deleted or archived away.
+    await siteProgressSource(db, f.site, [{ description: 'Synthetic replacement only', source_row: 30 }], { scopeId: f.scopeId });
+    t.assert.strictEqual((await promote(f.site)).imported, 1);
+    const declaration = await db.get('SELECT * FROM progress_declarations WHERE id = ?', declarationId);
+    t.assert.ok(declaration);
+    t.assert.strictEqual(declaration.site_progress_item_id, null);
+    t.assert.strictEqual(declaration.note, 'Synthetic supervisor note');
+    const events = await db.all('SELECT * FROM progress_declaration_events WHERE declaration_id = ?', declarationId);
+    t.assert.strictEqual(events.length, 1);
+    t.assert.strictEqual(events[0].note, 'Synthetic supervisor note');
+    t.assert.strictEqual((await db.all(`SELECT * FROM audit_events WHERE site_id = ? AND entity_type = 'progress_declaration'`, f.site.id)).length, 0);
+    t.assert.strictEqual((await state(f.site)).length, 1);
+  });
+
   await t.test('only observed/manual entity keys are linked; unresolved keys remain valid snapshot rows', async t => {
     const f = await fixture();
     const keys = [];

@@ -1,8 +1,9 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { moduleAllowed, requireModule } from './module-access.mjs';
+import { memberProgressPerimeter, progressPerimeterClause } from './progress-perimeter.mjs';
 import { REVIEW_ROLES, RepositoryError, requireRole } from './repository.mjs';
 
-const entityTypes = ['hse_event', 'certification', 'tool', 'site', 'hse_asset', 'hse_inspection', 'hse_inspection_template', 'inspection_finding', 'purchase_order', 'purchase_order_item', 'package', 'package_item', 'shipment', 'shipment_receipt', 'deviation', 'task', 'place', 'asset', 'wbs_place_link', 'handover_dossier', 'handover_revision', 'handover_attestation', 'handover_release', 'handover_release_state', 'handover_execution_link', 'workforce_person_link', 'workforce_company_link', 'workforce_team_link', 'site_role_assignment', 'wbs', 'client_message', 'member_workforce_link'];
+const entityTypes = ['hse_event', 'certification', 'tool', 'site', 'hse_asset', 'hse_inspection', 'hse_inspection_template', 'inspection_finding', 'purchase_order', 'purchase_order_item', 'package', 'package_item', 'shipment', 'shipment_receipt', 'deviation', 'task', 'place', 'asset', 'wbs_place_link', 'handover_dossier', 'handover_revision', 'handover_attestation', 'handover_release', 'handover_release_state', 'handover_execution_link', 'workforce_person_link', 'workforce_company_link', 'workforce_team_link', 'site_role_assignment', 'wbs', 'client_message', 'member_workforce_link', 'progress_declaration'];
 const hseEntityTypes = ['hse_inspection_template', 'inspection_finding'];
 const workforceEntityTypes = ['workforce_person_link', 'workforce_company_link', 'workforce_team_link'];
 const workforceManagers = ['owner', 'editor'];
@@ -15,6 +16,14 @@ const memberWorkforceEntityType = 'member_workforce_link';
 // listing applies the same permission as the link listing itself. Keep the map
 // aligned with TARGET_KIND_MODULES in handover-execution.mjs.
 const executionTargetModules = { wbs: 'wbs', task: 'tasks', deviation: 'deviations' };
+// A declaration names a percentage, its author and the item it is about. The
+// listing applies the same progress module gate and the same derived perimeter
+// as the declaration endpoints, so the audit trail is not a side door around
+// them. The site-wide roles that declare everywhere see every declaration.
+const declarationEntityType = 'progress_declaration';
+// Literal, not the repository constant: repository imports this module for
+// appendAuditEvent, so reading a repository binding here would be a TDZ cycle.
+const declarationSiteRoles = new Set(['owner', 'editor', 'site_manager', 'demo_user']);
 const actions = ['create', 'update', 'delete', 'move', 'archive', 'revoke'];
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const seededTemplateId = /^tpl_[a-z][a-z0-9_]{1,63}_v1$/;
@@ -94,6 +103,16 @@ async function filters(db, { siteId, entityType, entityId }, user) {
       await requireModule(db, site, user, 'registry');
     }
     if (entityType === memberWorkforceEntityType) await requireRole(db, site, user, ['owner']);
+    if (entityType === declarationEntityType) {
+      await requireModule(db, site, user, 'progress');
+      if (!declarationSiteRoles.has(role)) {
+        const perimeter = await memberProgressPerimeter(db, site, user.id);
+        const fragment = progressPerimeterClause(perimeter.teamId);
+        clauses.push(`EXISTS (SELECT 1 FROM progress_declarations d JOIN site_progress_items s
+          ON s.id = d.site_progress_item_id WHERE d.id = audit_events.entity_id AND ${fragment.sql})`);
+        values.push(...fragment.values);
+      }
+    }
     clauses.push('entity_type = ?'); values.push(entityType);
   } else {
     if (!await moduleAllowed(db, site, user, 'wbs')) clauses.push("entity_type NOT IN ('wbs_place_link', 'wbs')");
@@ -108,6 +127,16 @@ async function filters(db, { siteId, entityType, entityId }, user) {
         !await moduleAllowed(db, site, user, 'registry')) {
       clauses.push(`entity_type NOT IN (${workforceEntityTypes.map(() => '?').join(', ')})`);
       values.push(...workforceEntityTypes);
+    }
+    if (!await moduleAllowed(db, site, user, 'progress')) {
+      clauses.push('entity_type <> ?'); values.push(declarationEntityType);
+    } else if (!declarationSiteRoles.has(role)) {
+      const perimeter = await memberProgressPerimeter(db, site, user.id);
+      const fragment = progressPerimeterClause(perimeter.teamId);
+      clauses.push(`(entity_type <> ? OR EXISTS (SELECT 1 FROM progress_declarations d
+        JOIN site_progress_items s ON s.id = d.site_progress_item_id
+        WHERE d.id = audit_events.entity_id AND ${fragment.sql}))`);
+      values.push(declarationEntityType, ...fragment.values);
     }
   }
   if (entityType == null || entityType === '' || entityType === 'handover_execution_link') {
@@ -129,7 +158,10 @@ async function filters(db, { siteId, entityType, entityId }, user) {
 
 export async function listAuditEvents(db, input = {}, user) {
   const { where, values } = await filters(db, input, user);
-  const qualifiedWhere = where.replace(/\b(site_id|entity_type|entity_id)\b/g, 'audit_events.$1');
+  // Qualify only bare column names: a name already reached through an alias or
+  // a table (s.site_id, audit_events.entity_id) must stay as written, or a
+  // nested subquery would be rewritten into invalid SQL.
+  const qualifiedWhere = where.replace(/(?<![\w.])(site_id|entity_type|entity_id)\b/g, 'audit_events.$1');
   return await db.all(`SELECT audit_events.*, users.name AS actor_name FROM audit_events
     LEFT JOIN users ON audit_events.actor = users.id
     WHERE ${qualifiedWhere} ORDER BY audit_events.at DESC, audit_events.id DESC LIMIT ? OFFSET ?`,

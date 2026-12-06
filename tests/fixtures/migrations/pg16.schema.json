@@ -164,7 +164,7 @@
     "validated": true
   },
   "constraint audit_events.audit_events_entity_type_check": {
-    "definition": "CHECK ((entity_type = ANY (ARRAY['hse_event'::text, 'certification'::text, 'tool'::text, 'site'::text, 'hse_asset'::text, 'hse_inspection'::text, 'hse_inspection_template'::text, 'inspection_finding'::text, 'purchase_order'::text, 'purchase_order_item'::text, 'package'::text, 'package_item'::text, 'shipment'::text, 'shipment_receipt'::text, 'deviation'::text, 'task'::text, 'place'::text, 'asset'::text, 'wbs_place_link'::text, 'handover_dossier'::text, 'handover_revision'::text, 'handover_attestation'::text, 'handover_release'::text, 'handover_release_state'::text, 'handover_execution_link'::text, 'workforce_person_link'::text, 'workforce_company_link'::text, 'workforce_team_link'::text, 'site_role_assignment'::text, 'wbs'::text, 'client_message'::text, 'member_workforce_link'::text])))",
+    "definition": "CHECK ((entity_type = ANY (ARRAY['hse_event'::text, 'certification'::text, 'tool'::text, 'site'::text, 'hse_asset'::text, 'hse_inspection'::text, 'hse_inspection_template'::text, 'inspection_finding'::text, 'purchase_order'::text, 'purchase_order_item'::text, 'package'::text, 'package_item'::text, 'shipment'::text, 'shipment_receipt'::text, 'deviation'::text, 'task'::text, 'place'::text, 'asset'::text, 'wbs_place_link'::text, 'handover_dossier'::text, 'handover_revision'::text, 'handover_attestation'::text, 'handover_release'::text, 'handover_release_state'::text, 'handover_execution_link'::text, 'workforce_person_link'::text, 'workforce_company_link'::text, 'workforce_team_link'::text, 'site_role_assignment'::text, 'wbs'::text, 'client_message'::text, 'member_workforce_link'::text, 'progress_declaration'::text])))",
     "validated": true
   },
   "constraint audit_events.audit_events_pkey": {
@@ -1213,6 +1213,62 @@
   },
   "constraint planning_import_runs.planning_import_runs_site_id_id_key": {
     "definition": "UNIQUE (site_id, id)",
+    "validated": true
+  },
+  "constraint progress_declaration_events.progress_declaration_events_actor_id_fkey": {
+    "definition": "FOREIGN KEY (actor_id) REFERENCES users(id)",
+    "validated": true
+  },
+  "constraint progress_declaration_events.progress_declaration_events_declaration_id_fkey": {
+    "definition": "FOREIGN KEY (declaration_id) REFERENCES progress_declarations(id) ON DELETE CASCADE",
+    "validated": true
+  },
+  "constraint progress_declaration_events.progress_declaration_events_event_check": {
+    "definition": "CHECK ((event = ANY (ARRAY['declared'::text, 'redeclared'::text, 'verified'::text, 'rejected'::text])))",
+    "validated": true
+  },
+  "constraint progress_declaration_events.progress_declaration_events_pkey": {
+    "definition": "PRIMARY KEY (id)",
+    "validated": true
+  },
+  "constraint progress_declaration_events.progress_declaration_events_site_id_fkey": {
+    "definition": "FOREIGN KEY (site_id) REFERENCES sites(id)",
+    "validated": true
+  },
+  "constraint progress_declarations.progress_declarations_declared_by_fkey": {
+    "definition": "FOREIGN KEY (declared_by) REFERENCES users(id)",
+    "validated": true
+  },
+  "constraint progress_declarations.progress_declarations_declared_percent_check": {
+    "definition": "CHECK (((declared_percent >= (0)::numeric) AND (declared_percent <= (100)::numeric)))",
+    "validated": true
+  },
+  "constraint progress_declarations.progress_declarations_pkey": {
+    "definition": "PRIMARY KEY (id)",
+    "validated": true
+  },
+  "constraint progress_declarations.progress_declarations_site_id_fkey": {
+    "definition": "FOREIGN KEY (site_id) REFERENCES sites(id)",
+    "validated": true
+  },
+  "constraint progress_declarations.progress_declarations_site_id_site_progress_item_id_key": {
+    "definition": "UNIQUE (site_id, site_progress_item_id)",
+    "validated": true
+  },
+  "constraint progress_declarations.progress_declarations_site_progress_item_id_fkey": {
+    "definition": "FOREIGN KEY (site_progress_item_id) REFERENCES site_progress_items(id) ON DELETE SET NULL",
+    "validated": true
+  },
+  "constraint progress_declarations.progress_declarations_state_check": {
+    "definition": "CHECK ((state = ANY (ARRAY['declared'::text, 'verified'::text, 'rejected'::text])))",
+    "validated": true
+  },
+  "constraint progress_declarations.progress_declarations_verified_by_fkey": {
+    "definition": "FOREIGN KEY (verified_by) REFERENCES users(id)",
+    "validated": true
+  },
+  "constraint progress_declarations.progress_declarations_verified_percent_check": {
+    "definition": "CHECK (((verified_percent IS NULL) OR ((verified_percent >= (0)::numeric) AND (verified_percent <= (100)::numeric))))",
     "validated": true
   },
   "constraint progress_entries.progress_entries_percent_check": {
@@ -2567,6 +2623,9 @@
   "function handover_attestations_append_only()": {
     "definition": "CREATE OR REPLACE FUNCTION handover_attestations_append_only()\n RETURNS trigger\n LANGUAGE plpgsql\nAS $function$\nBEGIN RAISE EXCEPTION 'handover_attestations is append-only'; END;\n$function$\n"
   },
+  "function progress_declaration_events_append_only()": {
+    "definition": "CREATE OR REPLACE FUNCTION progress_declaration_events_append_only()\n RETURNS trigger\n LANGUAGE plpgsql\nAS $function$\nBEGIN\n  IF TG_OP = 'DELETE' AND NOT EXISTS (SELECT 1 FROM progress_declarations WHERE id = OLD.declaration_id) THEN\n    RETURN OLD;\n  END IF;\n  RAISE EXCEPTION 'progress_declaration_events is append-only';\nEND;\n$function$\n"
+  },
   "function protect_deviation_identity()": {
     "definition": "CREATE OR REPLACE FUNCTION protect_deviation_identity()\n RETURNS trigger\n LANGUAGE plpgsql\nAS $function$\nBEGIN\n  IF OLD.source_id IS NOT NULL AND\n    (NEW.source_id IS DISTINCT FROM OLD.source_id OR NEW.source_system IS DISTINCT FROM OLD.source_system\n      OR NEW.site_id IS DISTINCT FROM OLD.site_id) THEN\n    RAISE EXCEPTION 'Deviation source identity is immutable';\n  END IF;\n  RETURN NEW;\nEND;\n$function$\n"
   },
@@ -3168,6 +3227,22 @@
   },
   "index planning_import_runs_site_id_id_key": {
     "definition": "CREATE UNIQUE INDEX planning_import_runs_site_id_id_key ON planning_import_runs USING btree (site_id, id)",
+    "valid": true
+  },
+  "index progress_declaration_events_declaration": {
+    "definition": "CREATE INDEX progress_declaration_events_declaration ON progress_declaration_events USING btree (declaration_id, at)",
+    "valid": true
+  },
+  "index progress_declaration_events_pkey": {
+    "definition": "CREATE UNIQUE INDEX progress_declaration_events_pkey ON progress_declaration_events USING btree (id)",
+    "valid": true
+  },
+  "index progress_declarations_pkey": {
+    "definition": "CREATE UNIQUE INDEX progress_declarations_pkey ON progress_declarations USING btree (id)",
+    "valid": true
+  },
+  "index progress_declarations_site_id_site_progress_item_id_key": {
+    "definition": "CREATE UNIQUE INDEX progress_declarations_site_id_site_progress_item_id_key ON progress_declarations USING btree (site_id, site_progress_item_id)",
     "valid": true
   },
   "index progress_entries_item": {
@@ -9137,6 +9212,208 @@
       }
     ]
   },
+  "table progress_declaration_events": {
+    "definition": null,
+    "columns": [
+      {
+        "name": "id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "declaration_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "site_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "event",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "from_percent",
+        "type": "numeric",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "to_percent",
+        "type": "numeric",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "actor_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "at",
+        "type": "timestamp with time zone",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "note",
+        "type": "text",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "version",
+        "type": "integer",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      }
+    ]
+  },
+  "table progress_declarations": {
+    "definition": null,
+    "columns": [
+      {
+        "name": "id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "site_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "site_progress_item_id",
+        "type": "uuid",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "declared_percent",
+        "type": "numeric",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "declared_by",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "declared_at",
+        "type": "timestamp with time zone",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "note",
+        "type": "text",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "state",
+        "type": "text",
+        "required": true,
+        "default_value": "'declared'::text",
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "verified_percent",
+        "type": "numeric",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "verified_by",
+        "type": "uuid",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "verified_at",
+        "type": "timestamp with time zone",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "version",
+        "type": "integer",
+        "required": true,
+        "default_value": "1",
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "created_at",
+        "type": "timestamp with time zone",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "updated_at",
+        "type": "timestamp with time zone",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      }
+    ]
+  },
   "table progress_entries": {
     "definition": null,
     "columns": [
@@ -14821,6 +15098,14 @@
   },
   "trigger handover_attestations.handover_attestations_no_truncate": {
     "definition": "CREATE TRIGGER handover_attestations_no_truncate BEFORE TRUNCATE ON handover_attestations FOR EACH STATEMENT EXECUTE FUNCTION handover_attestations_append_only()",
+    "enabled": "O"
+  },
+  "trigger progress_declaration_events.progress_declaration_events_no_mutation": {
+    "definition": "CREATE TRIGGER progress_declaration_events_no_mutation BEFORE DELETE OR UPDATE ON progress_declaration_events FOR EACH ROW EXECUTE FUNCTION progress_declaration_events_append_only()",
+    "enabled": "O"
+  },
+  "trigger progress_declaration_events.progress_declaration_events_no_truncate": {
+    "definition": "CREATE TRIGGER progress_declaration_events_no_truncate BEFORE TRUNCATE ON progress_declaration_events FOR EACH STATEMENT EXECUTE FUNCTION progress_declaration_events_append_only()",
     "enabled": "O"
   },
   "trigger release_decisions.release_decisions_no_mutation": {
