@@ -164,6 +164,32 @@ test('dates are formatted for the interface language and absence stays visible',
   assert.match(formatDocumentDate('2026-02-01T08:00:00.000Z', 'en'), /2026/);
 });
 
+test('the revision table names its issuer between state and issue date, escaping it', () => {
+  const named = revision({
+    state: 'issued', issuedByName: '<img src=x onerror=alert(1)>', issuedAt: '2026-02-01T08:00:00.000Z',
+  });
+  const html = documentDetailMarkup(document({ revisions: [named] }), context('viewer'));
+  const headers = [...html.matchAll(/<th scope="col">([\s\S]*?)<\/th>/g)].map(match => match[1].trim());
+  assert.ok(headers.indexOf(t('documentsRevisionState')) < headers.indexOf(t('documentsIssuedBy')));
+  assert.ok(headers.indexOf(t('documentsIssuedBy')) < headers.indexOf(t('documentsIssuedAt')));
+  const cells = [...html.matchAll(/<td[^>]*>([\s\S]*?)<\/td>/g)].map(match => match[1].trim());
+  // seq, label, state, issuer, issued date, file, actions.
+  assert.match(cells[2], /document-revision-state/);
+  assert.equal(cells[3], '&lt;img src=x onerror=alert(1)&gt;');
+  assert.match(cells[4], /2026/);
+  assert.doesNotMatch(html, /<img src=x/);
+
+  const unknown = revision({ id: 'rev-2', seq: 2, issuedByName: null });
+  const blank = documentDetailMarkup(document({ revisions: [unknown] }), context('viewer'));
+  const blankCells = [...blank.matchAll(/<td[^>]*>([\s\S]*?)<\/td>/g)].map(match => match[1].trim());
+  assert.equal(blankCells[3], '—');
+
+  assert.equal(normalizeDocument(document({ revisions: [revision({ issued_by_name: 'Synthetic author' })] }))
+    .revisions[0].issuedByName, 'Synthetic author');
+  assert.equal(normalizeDocument(document({ revisions: [revision({ issuedByName: null })] }))
+    .revisions[0].issuedByName, null);
+});
+
 test('a revision without a label is identified by its sequence', () => {
   assert.equal(revisionLabelText({ seq: 3, label: null }, t), 'Revisione 3');
   assert.equal(revisionLabelText({ seq: 3, label: 'C' }, t), 'C');
