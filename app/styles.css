@@ -113,6 +113,12 @@ html{-webkit-text-size-adjust:100%;text-size-adjust:100%}button,input,select,tex
 .demo-info h3 { margin-top: 16px; font-size: 1em; }
 .demo-info ul { margin-block: 4px 16px; padding-inline-start: 20px; }
 .demo-info p:last-child { margin-bottom: 0; }
+.demo-login-notice {
+  margin: 0 0 18px; padding: 10px 12px; border: 1px solid var(--rule); border-radius: 8px;
+  background: var(--surface-2); color: var(--ink-2); line-height: 1.5;
+}
+.demo-login-notice strong { display: block; color: var(--ink); font-weight: 650; margin-bottom: 2px; }
+.demo-login-notice span { display: inline; overflow-wrap: anywhere; }
 .shell { --shell-gutter: 16px; }
 .shell main { flex: 1; width: 100%; max-width: 1800px; padding: 26px var(--shell-gutter) 45px; margin: auto; }
 .shell footer { padding-inline: var(--shell-gutter); flex-wrap: wrap; }

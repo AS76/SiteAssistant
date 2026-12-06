@@ -577,6 +577,7 @@ function renderDemoNotice() {
   if ($('#demo-banner').hidden) return;
   $('#demo-notice-title').textContent = t('demoNoticeTitle');
   $('#demo-notice-text').textContent = t('demoNoticeText');
+  $('#demo-notice-wipe').textContent = t('demoNoticeWipe');
   $('#demo-feedback').textContent = t('demoNoticeFeedback');
   $('#dismiss-demo-notice').setAttribute('aria-label', t('demoNoticeDismiss'));
 }
@@ -588,6 +589,7 @@ function dismissDemoNotice() {
 function showDemoInfo() {
   showModal(t('demoInfoTitle'), `<div class="demo-info">
     <p>${esc(t('demoInfoEnvironment'))}</p>
+    <p>${esc(t('demoInfoService'))}</p>
     <h3>${esc(t('demoInfoLimits'))}</h3>
     <ul>
       <li>${esc(t('demoInfoLogistics'))}</li>
@@ -596,6 +598,7 @@ function showDemoInfo() {
       <li>${esc(t('demoInfoLocationHierarchy'))}</li>
     </ul>
     <p>${esc(t('demoInfoAssistant'))}</p>
+    <p>${esc(t('demoInfoReset'))}</p>
     <p>${esc(t('demoInfoRetention'))}</p>
   </div>`);
 }
@@ -5105,6 +5108,11 @@ function render() {
     const passkeys = supportsPasskeys();
     $('#main').innerHTML = `<section class="panel"><div class="panel-body">
       <h1 data-login-text="login"></h1>
+      <p class="note demo-login-notice" role="note">
+        <strong data-login-text="demoNoticeTitle"></strong>
+        <span data-login-text="demoNoticeText"></span>
+        <span data-login-text="demoNoticeWipe"></span>
+      </p>
       <form id="login-form">
         <div class="form-error" role="alert" tabindex="-1" hidden></div>
         <div id="login-rate-limit" class="form-error" role="alert" tabindex="-1" hidden></div>
