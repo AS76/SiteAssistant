@@ -4730,8 +4730,11 @@ async function showCoreDetail(module, id) {
     if (version !== modalVersion || siteId !== selected || !$('#modal').open) return;
     if (row.siteId !== selected) throw new Error('forbidden');
     // A rejection keeps its author and reason only in the append-only history.
+    // The await can outlive this modal: the context guard must run again after
+    // it, or a closed (or replaced) detail would be repainted by a stale read.
     const declarationEvents = wantsDeclarations && Array.isArray(declarations) && declarations.length
       ? await freshApi.listProgressDeclarationEvents(declarations[0].id).catch(() => null) : null;
+    if (version !== modalVersion || siteId !== selected || !$('#modal').open) return;
     if (['progress', 'deviations'].includes(module)) {
       const previous = todayResource(module);
       const { impacts, registryHistory, ...record } = row;
