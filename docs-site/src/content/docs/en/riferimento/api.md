@@ -264,6 +264,20 @@ Each entry in `decisions` requires `action`: `unresolved` with `reason`, `create
 
 `apply` writes the link and a `workforce_person_link` row to the audit registry; `rollback` removes the link. The link keeps the employee number and identifier as provenance, with no foreign key to the employee row. If a later import deletes the employee row, the link is kept with its provenance, the registry person is untouched and a new preview for that occurrence answers `404 RECONCILIATION_SOURCE_NOT_FOUND`. If the row's source identity changes, the link is no longer current, the occurrence reopens with its suggested candidates and the previous row stays in the history. The link does not change the workforce row: name, company and hours stay those of the import.
 
+## Member–workforce mapping
+
+The link between a site member — an account with a role — and a workforce employee is an explicit row declared by the owner, one member and one employee at a time: no name or e-mail matching, so a person with the same name is never linked by itself. Only the owner reads and writes; the interface does not expose the commands yet. No product function uses the mapping: the permission that will read it and the WBS filter arrive with the next shard. Without a link a member has no "own activities" perimeter at all: the absence is the default, not an error.
+
+| Method | Path | Access | Notes |
+| :-- | :-- | :-- | :-- |
+| GET | `/api/sites/{siteId}/member-workforce-links` | owner | Links of the site, with the member's name and e-mail and the derived crew |
+| PUT | `/api/sites/{siteId}/member-workforce-links/{memberId}` | owner | `{ employee_id }`: creates the member's link; an already linked member answers 409, so changing the employee means removing and creating the link again |
+| DELETE | `/api/sites/{siteId}/member-workforce-links/{memberId}` | owner | Removes the link |
+
+The member must belong to the site: a member of another site answers `404 MEMBER_NOT_FOUND`, not a refusal that would confirm the other site. A member has one link and one employee answers to one member in the same site: a second link on either side answers `409 MEMBER_WORKFORCE_LINK_EXISTS`. An unknown member or link answers `404` (`MEMBER_NOT_FOUND`, `MEMBER_WORKFORCE_LINK_NOT_FOUND`).
+
+The row has no foreign key to the employee: an HR promotion that deletes the workforce projection keeps the mapping as provenance. The crew is not copied: it is read from the workforce attribution for the same site and employee, and the crew fields are `null` when the employee row is gone or the stored attribution no longer matches the source's current identity and revision. Every write leaves an audit row with `entity_type` `member_workforce_link`; the entry is hidden from register readings not aimed at an owner.
+
 ## Site progress
 
 Progress items imported from the site system are visible in the **Site progress** view. Imported fields stay read-only; step completion is recorded in the application or via API.
@@ -327,7 +341,7 @@ Due dates are calendar dates (`YYYY-MM-DD`), not instants: the server stores the
 
 ## Client communication
 
-Client communications are formal messages recorded on the site: subject, plain-text body, language, recipients with a bucket (to, cc, bcc) and a free reference to the site activity. There is no interface yet: composing and reviewing go through the API. The function has no module key: it authorises by site role, every member reads, owners and editors write, send and cancel.
+Client communications are formal messages recorded on the site: subject, plain-text body, language, recipients with a bucket (to, cc, bcc) and a free reference to the site activity. The **Client communication** view of the interface covers the list, composing, review, approval and sending (see [Client communication](../../moduli/comunicazione-cliente/)); the attached document and the text templates stay API only. The function has no module key: it authorises by site role, every member reads, owners and editors write, send and cancel.
 
 | Method | Path | Access | Notes |
 | :-- | :-- | :-- | :-- |
@@ -341,6 +355,9 @@ Client communications are formal messages recorded on the site: subject, plain-t
 | POST | `/api/sites/{siteId}/client-messages/{id}/retry` | owner/editor | Optional `{ version? }`: retries only the recipients whose delivery was rejected |
 | GET | `/api/sites/{siteId}/client-messages/{id}/events` | member | State history, oldest first |
 | GET | `/api/sites/{siteId}/client-messages/{id}/deliveries` | member | Delivery summary and outcome per recipient |
+| POST | `/api/sites/{siteId}/client-messages/{id}/attachment` | owner/editor | Uploads the message document (base64); draft or rejected only |
+| GET | `/api/sites/{siteId}/client-messages/{id}/attachment` | member | Downloads the document |
+| DELETE | `/api/sites/{siteId}/client-messages/{id}/attachment` | owner/editor | Removes the document; draft or rejected only |
 | GET | `/api/sites/{siteId}/client-message-templates` | member | Site templates, defaults merged under overrides |
 | PUT | `/api/sites/{siteId}/client-message-templates` | owner/editor | `{ code, locale, subject, body }`: creates or replaces a site template |
 
@@ -351,6 +368,8 @@ An approved message is frozen: no transition leaves it, and editing or deleting 
 Sending requires the `approved` state and happens once: the first caller that takes the claim wins, the second receives `409 CLIENT_MESSAGE_ALREADY_SENT`. Delivery is one message per recipient, so a bcc address never appears in the other recipients' headers. The outcome is recorded per recipient: `accepted` (the mail service accepted the message), `unknown` (acceptance could not be proven) or `rejected` (refused) with the code in `last_delivery_error`; `delivered_at` is written only for an accepted recipient. The message summary is `accepted` only if every recipient was: a mixed result stays `rejected` at message level, while the recipient rows say which addresses went through. A delivery recorded as `rejected` or `unknown` is not an HTTP error: the response is `200` with the outcome recorded. There is no retry: a rejected or unknown delivery closes the message, and a process interrupted after the claim leaves the message in `sending`, neither sent nor sendable again. A later bounce is not tracked: the outcome records what the mail service accepted, not what the mailbox received.
 
 Text templates are per site and per locale (`progress_update` and `deviation_notice` have built-in Italian and English defaults); a placeholder with no value stays visible in the text instead of disappearing. The delivery report is not a read receipt: it records the transport's acceptance, not a person's approval.
+
+A message carries **one document**, and only while it is draft or rejected: once it goes to review, is approved or is cancelled the document freezes with the message, and a write answers `409 CLIENT_MESSAGE_LOCKED`. Upload and removal belong to owners and editors; reading to every member of the site, after approval too. The limit is **10 MiB** with a closed list of declared types: PDF, raster images (png, jpeg, gif, webp, tiff, bmp), plain text, csv and tsv, Office documents (doc, docx, xls, xlsx, ppt, pptx), OpenDocument (odt, ods, odp) and rtf. Executables, compressed archives and SVG are not allowed, and the declared type must match the file name's extension: a mismatch answers `415 UNSUPPORTED_MEDIA_TYPE`, an oversized file `413 ATTACHMENT_TOO_LARGE`. A second upload replaces the first in the same transaction, and the replaced bytes are deleted only after the commit. If a published or superseded handover revision references the document, replacing it or deleting the message answers `409 HANDOVER_REVISION_IN_USE` and the file stays readable. The upload advances the message's `version` — the document is part of what the reviewer approves — and the response carries the `message_version` to use for later writes. The document is part of the message's trail: the upload writes an audit entry on the message and every download a read. The same attachment is also readable through the general [Attachments](#attachments) routes with `entity_type=client_message`; provenance and evidence links do not apply.
 
 Main errors: `404 MESSAGE_NOT_FOUND` for an unknown message or one belonging to another site, `409 CLIENT_MESSAGE_LOCKED` for a write the state freezes, `409 CLIENT_MESSAGE_TRANSITION` for a transition the lifecycle does not allow, `409 CLIENT_MESSAGE_NOT_APPROVED` for a send before approval, `409 CLIENT_MESSAGE_ALREADY_SENT` and `409 CLIENT_MESSAGE_DELIVERY_CONFLICT` for a second send or a claim held by another sender, `409 MESSAGE_CONFLICT` for a stale `version`, `503 MAIL_NOT_CONFIGURED` when the server has no mail service configured (refused before the claim). A `site_id` in the body that disagrees with the path answers `400 VALIDATION_ERROR` before the message is touched.
 
@@ -638,7 +657,7 @@ The mapping is per site and family and also applies to API calls: `aliases` maps
 
 ## Attachments
 
-Attachments on **tasks, diary, deviations, HSE events and HSE inspections** can also be uploaded from the interface; for sites they stay API only. Removal is API only. `entity_type` is `task`, `diary`, `site`, `deviation`, `hse_event` or `hse_inspection`; an HSE event must exist and not be deleted, an HSE inspection must exist.
+Attachments on **tasks, diary, deviations, HSE events and HSE inspections** can also be uploaded from the interface; for sites they stay API only. Removal is API only. `entity_type` is `task`, `diary`, `site`, `deviation`, `hse_event`, `hse_inspection` or `client_message`; an HSE event must exist and not be deleted, an HSE inspection must exist. For a client message the rules of the [Client communication](#client-communication) section apply: one document, 10 MiB, a wider list of types, writing reserved to owners and editors only while the message is draft or rejected.
 
 | Method | Path | Access | Notes |
 | :-- | :-- | :-- | :-- |
