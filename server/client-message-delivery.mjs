@@ -220,6 +220,10 @@ export async function retryClientMessage(db, messageId, { mailer, version, siteI
       'The message changed while you were reviewing it.', 'MESSAGE_CONFLICT');
   }
 
+  // The transport is checked before the claim: a configuration defect must leave
+  // the message retryable, not hold it in sending with nothing sent.
+  mailer.assertConfigured?.();
+
   // The claim and the recipient snapshot are one act. A read before the claim
   // could be stale: another retry may accept one address while leaving another
   // rejected, and the claim would then succeed against a set that already went
@@ -238,7 +242,6 @@ export async function retryClientMessage(db, messageId, { mailer, version, siteI
     if (!pending.length) throw conflict();
     return { retryable: pending, recipients: rows };
   });
-  mailer.assertConfigured?.();
 
   const at = new Date().toISOString();
 

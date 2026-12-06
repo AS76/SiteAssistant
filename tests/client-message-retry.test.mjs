@@ -8,7 +8,7 @@ import { createSite } from '../server/repository.mjs';
 import { createClientMessage, transitionClientMessage } from '../server/client-messages.mjs';
 import { sendClientMessage, retryClientMessage } from '../server/client-message-delivery.mjs';
 import { createServer } from '../server/http.mjs';
-import { MailOutcomeUnknownError, MailRejectedError } from '../server/auth-mail.mjs';
+import { MailNotConfiguredError, MailOutcomeUnknownError, MailRejectedError } from '../server/auth-mail.mjs';
 import { messages } from '../app/i18n.mjs';
 import { canRetry, canSend, messageActions } from '../app/client-messages-ui.mjs';
 
@@ -294,6 +294,24 @@ for (const driver of ['sqlite', 'pg']) test(`client message retry ${driver}`, { 
     await assert.rejects(() => retryClientMessage(db, approved.id,
       { mailer: recordingMailer(calls) }, auth.users.owner), alreadySent);
     assert.equal(calls.length, 1);
+  });
+
+  // A transport that is not configured is a configuration defect, not a retry.
+  // It must be refused before the claim, or the message stays in sending and can
+  // never be retried even after the configuration is repaired.
+  await t.test('an unconfigured transport leaves the message retryable', async () => {
+    const message = await rejected({ recipients: [recipient('unconfigured@example.invalid')] });
+    const brokenTransport = async () => { throw new Error('must not be called'); };
+    brokenTransport.assertConfigured = () => { throw new MailNotConfiguredError(); };
+    await assert.rejects(() => retryClientMessage(db, message.id,
+      { mailer: brokenTransport }, auth.users.owner), error => error.code === 'MAIL_NOT_CONFIGURED');
+    assert.equal((await db.get('SELECT delivery_state FROM client_messages WHERE id = ?', message.id)).delivery_state, 'rejected');
+
+    // Once the transport works, the message is still retryable.
+    const calls = [];
+    const retried = await retryClientMessage(db, message.id, { mailer: recordingMailer(calls) }, auth.users.owner);
+    assert.equal(calls.length, 1);
+    assert.equal(retried.delivery_state, 'accepted');
   });
 });
 
