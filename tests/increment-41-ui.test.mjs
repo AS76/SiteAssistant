@@ -44,7 +44,7 @@ function ui({ language = 'it', width = 1440, tasks = [], diary = [], reconciliat
       return label;
     },
     today: () => '2026-11-14', siteTasks: () => tasks, currentSite: () => context.state.sites.find(site => site.id === context.siteId),
-    coreData: name => data[name], coreFilters: { deviations: { status: '', priority: '' }, hse: { type: '', severity: '', from: '', to: '' } },
+    coreData: name => data[name], coreDataOrNull: name => data[name] ?? null, coreFilters: { deviations: { status: '', priority: '' }, hse: { type: '', severity: '', from: '', to: '' } },
     permissions: () => ({ hseWrite: true }), deviationView: 'board', reconciliationFilter: '', reconciliationOpen: true,
     compactNavigation: () => width < 800, window: { matchMedia: query => ({
       matches: query.includes('1180') ? (query.startsWith('(min-width') ? width >= 1180 : width < 1180) : width <= 520,

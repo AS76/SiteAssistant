@@ -299,6 +299,13 @@ test('the client reads the status endpoint with the site filter and maps the row
   assert.deepEqual(rows, [{ siteProgressItemId: 'item-1', state: 'declared', stagnationDays: 14, stagnating: false }]);
 });
 
+test('a failed status read is passed as null, not as an empty coverage', () => {
+  const start = appSource.indexOf('function renderProgress()');
+  const end = appSource.indexOf('\nfunction ', start + 10);
+  const body = appSource.slice(start, end > start ? end : undefined);
+  assert.match(body, /progressStatusListMarkup\(rows, coreDataOrNull\('progressStatus'\)/);
+});
+
 test('a successful declaration repaints the list after invalidating the status cache', () => {
   const start = appSource.indexOf('async function submitProgressDeclaration(');
   const end = appSource.indexOf('\nfunction showDeclarationMessage', start);

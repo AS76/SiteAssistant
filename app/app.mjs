@@ -2138,6 +2138,12 @@ function coreResource(name, loader) {
   return entry;
 }
 const coreData = name => coreCache.get(siteId)?.get(name)?.data || [];
+// Same lookup, but a failed read stays null instead of becoming an empty list:
+// callers that decorate a screen need to tell "no data" from "nothing found".
+const coreDataOrNull = name => {
+  const entry = coreCache.get(siteId)?.get(name);
+  return entry?.error ? null : entry?.data ?? null;
+};
 const coreValue = value => esc(value ?? t('coreUnknown'));
 const coreStatus = (value, label = t(value || 'coreUnknown')) => `<span class="badge core-status core-status-${esc(value || 'unknown')}">${esc(label)}</span>`;
 // Impact statuses have their own vocabulary: the tasks labels would say «Chiuse» for a claim.
@@ -2461,10 +2467,9 @@ function renderProgress() {
   const all = coreData('progress');
   const rows = filterSortRecords(all.filter(row => !wbsId || scope.has(row.wbsId)), { id },
     [{ key: 'section' }, { key: 'plcArea' }, { key: 'description' }]);
-  // The status read is a side channel: when it failed the cache holds no data,
-  // and the list still renders without badges or summary.
-  const status = coreData('progressStatus');
-  const statusMarkup = progressStatusListMarkup(rows, status, { t });
+  // The status read is a side channel: a failure must render no badges and no
+  // summary, and must not read as a perimeter restriction.
+  const statusMarkup = progressStatusListMarkup(rows, coreDataOrNull('progressStatus'), { t });
   const scopeLabel = t(!wbsId ? 'coreAllWbs' : includeDescendants ? 'wbsScopeSubtree' : 'wbsScopeExact');
   return `<div class="toolbar core-toolbar">${coreSelect('wbsId', 'wbsFilterNode', nodes.map(node => [node.id, `${node.wbs_code} · ${node.description ?? ''}`]), wbsId, 'coreAllWbs')}
       <label><input type="checkbox" data-core-filter="includeDescendants" ${includeDescendants ? 'checked' : ''} ${wbsId ? '' : 'disabled'}> ${t('wbsIncludeDescendants')}</label></div>
