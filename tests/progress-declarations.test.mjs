@@ -405,6 +405,12 @@ for (const driver of ['sqlite', 'pg']) test(`progress declarations ${driver}`, {
     assert.equal(events.at(-1).event, 'rejected');
     assert.equal(events.at(-1).note, 'Synthetic reason');
     assert.equal(events.at(-1).to_percent, null);
+    // The rejection's actor is only in the history: the declaration clears it.
+    const history = await call('GET', `/api/site-progress/declarations/${declared.body.id}/events`, { as: 'owner' });
+    assert.equal(history.status, 200);
+    assert.equal(history.body.at(-1).event, 'rejected');
+    assert.equal(history.body.at(-1).actor_name, 'Example editor');
+    assert.equal(history.body.at(-1).note, 'Synthetic reason');
   });
 
   await t.test('invalid percentages, notes and versions are rejected before writing', async () => {

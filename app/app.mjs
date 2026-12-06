@@ -4729,6 +4729,9 @@ async function showCoreDetail(module, id) {
     ]);
     if (version !== modalVersion || siteId !== selected || !$('#modal').open) return;
     if (row.siteId !== selected) throw new Error('forbidden');
+    // A rejection keeps its author and reason only in the append-only history.
+    const declarationEvents = wantsDeclarations && Array.isArray(declarations) && declarations.length
+      ? await freshApi.listProgressDeclarationEvents(declarations[0].id).catch(() => null) : null;
     if (['progress', 'deviations'].includes(module)) {
       const previous = todayResource(module);
       const { impacts, registryHistory, ...record } = row;
@@ -4757,7 +4760,7 @@ async function showCoreDetail(module, id) {
       content += progressStepsSection(row);
       if (wantsDeclarations) content += declarationSection(row, declarations, {
         role: role(), userId: session?.user?.id, offline: offline || !navigator.onLine,
-        t, esc, language, dateLabel: value => dateLabel(String(value).slice(0, 10)),
+        t, esc, language, events: declarationEvents, dateLabel: value => dateLabel(String(value).slice(0, 10)),
       });
     } else {
       content = coreFields({ ...row, status: impactLabel(row.status), claimAmount: row.claimAmount == null ? null : money(row.claimAmount),

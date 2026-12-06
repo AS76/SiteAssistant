@@ -91,7 +91,26 @@ function versionInput(declaration) {
   return `<input type="hidden" name="version" value="${Number(declaration.version)}">`;
 }
 
-function statusBlock(declaration, ctx) {
+// The declaration row keeps the verifier for a verification, but a rejection
+// deliberately clears those columns: the rejecting person, instant and reason
+// live in the append-only history. Reading the latest rejection keeps the panel
+// truthful instead of showing dashes and losing the reason.
+function latestDecision(events) {
+  if (!Array.isArray(events)) return null;
+  const decisions = events
+    .filter(event => event && ['verified', 'rejected'].includes(pick(event, 'event', 'event')))
+    .sort((left, right) => Number(pick(left, 'version', 'version', 0)) - Number(pick(right, 'version', 'version', 0)));
+  const event = decisions[decisions.length - 1];
+  if (!event) return null;
+  return {
+    event: pick(event, 'event', 'event'),
+    actorName: pick(event, 'actorName', 'actor_name'),
+    at: pick(event, 'at', 'at'),
+    note: pick(event, 'note', 'note'),
+  };
+}
+
+function statusBlock(declaration, ctx, decision) {
   const { t, esc } = ctx;
   if (!declaration) {
     return `<p class="progress-declaration-status" role="status" aria-live="polite">${t('progressDeclarationNone')}</p>`;
@@ -105,13 +124,13 @@ function statusBlock(declaration, ctx) {
   if (declaration.state === 'verified') {
     lines.push(fill(t('progressDeclarationVerifiedLine'), {
       percent: esc(formatPercent(declaration.verifiedPercent)),
-      name: esc(declaration.verifiedByName ?? '—'),
-      date: esc(formatDate(declaration.verifiedAt)),
+      name: esc(declaration.verifiedByName ?? decision?.actorName ?? '—'),
+      date: esc(formatDate(declaration.verifiedAt ?? decision?.at)),
     }));
   } else if (declaration.state === 'rejected') {
     lines.push(fill(t('progressDeclarationRejectedLine'), {
-      name: esc(declaration.verifiedByName ?? '—'),
-      date: esc(formatDate(declaration.verifiedAt)),
+      name: esc(decision?.actorName ?? '—'),
+      date: esc(formatDate(decision?.at)),
     }));
   }
   return `<div class="progress-declaration-status" role="status" aria-live="polite">
@@ -128,7 +147,7 @@ function declareForm(row, declaration, ctx) {
     <h4>${t(declaration ? 'progressDeclarationRedeclare' : 'progressDeclarationDeclare')}</h4>
     ${versionInput(declaration)}
     <label class="field" for="progress-declaration-percent">${t('progressDeclarationPercent')}
-      <input id="progress-declaration-percent" name="percent" type="number" min="0" max="100" step="1" inputmode="decimal" required value="${declaration?.declaredPercent == null ? '' : esc(declaration.declaredPercent)}">
+      <input id="progress-declaration-percent" name="percent" type="number" min="0" max="100" step="any" inputmode="decimal" required value="${declaration?.declaredPercent == null ? '' : esc(declaration.declaredPercent)}">
     </label>
     <label class="field" for="progress-declaration-note">${t('progressDeclarationNoteField')}
       <textarea id="progress-declaration-note" name="note" rows="2" maxlength="2000"></textarea>
@@ -152,7 +171,7 @@ function reconcileForm(row, declaration, ctx) {
       </select>
     </label>
     <label class="field" for="progress-declaration-verified-percent">${t('progressDeclarationVerifiedPercent')}
-      <input id="progress-declaration-verified-percent" name="verified_percent" type="number" min="0" max="100" step="1" inputmode="decimal" value="${esc(declaration.declaredPercent ?? '')}">
+      <input id="progress-declaration-verified-percent" name="verified_percent" type="number" min="0" max="100" step="any" inputmode="decimal" value="${esc(declaration.declaredPercent ?? '')}">
     </label>
     <label class="field" for="progress-declaration-reconcile-note">${t('progressDeclarationReconcileNote')}
       <textarea id="progress-declaration-reconcile-note" name="note" rows="2" maxlength="2000"></textarea>
@@ -174,6 +193,7 @@ export function declarationSection(row, declarations, ctx = {}) {
   const declaration = Array.isArray(declarations) && declarations.length
     ? normalizeDeclaration(declarations[0]) : null;
   const itemPresent = declaration ? declaration.siteProgressItemId != null : true;
+  const decision = latestDecision(ctx.events);
   const parts = [
     '<section class="progress-declaration" aria-labelledby="progress-declaration-title">',
     `<h3 id="progress-declaration-title">${t('progressDeclarationTitle')}</h3>`,
@@ -182,9 +202,12 @@ export function declarationSection(row, declarations, ctx = {}) {
     parts.push(`<p class="note" role="status" aria-live="polite">${t('progressDeclarationUnavailable')}</p>`, '</section>');
     return parts.join('');
   }
-  parts.push(statusBlock(declaration, { t, esc, language, dateLabel: ctx.dateLabel }));
+  parts.push(statusBlock(declaration, { t, esc, language, dateLabel: ctx.dateLabel }, decision));
   if (declaration?.note) {
     parts.push(`<p class="prewrap progress-declaration-note"><strong>${t('progressDeclarationNote')}</strong> ${esc(declaration.note)}</p>`);
+  }
+  if (declaration?.state === 'rejected' && decision?.note) {
+    parts.push(`<p class="prewrap progress-declaration-note"><strong>${t('progressDeclarationRejectReason')}</strong> ${esc(decision.note)}</p>`);
   }
   if (declaration && !itemPresent) {
     // The item was retired by a later import: state stays readable, nothing is writable.

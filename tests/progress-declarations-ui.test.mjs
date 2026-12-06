@@ -76,28 +76,43 @@ test('declared and verified are distinct facts with both names and percentages',
   assert.equal(/<form[\s>]/.test(html), false);
 });
 
-test('a rejection carries its note and verifier', () => {
+test('a rejection reads its verifier and reason from the append-only history', () => {
+  // The server clears verified_by/verified_at on rejection: the actor and the
+  // reason live only in the event row.
   const rejected = declaration({
-    state: 'rejected', note: 'Redo the measurement please',
-    verifiedBy: 'user-3', verifiedAt: '2026-01-16T09:30:00.000Z', verifiedByName: 'Synthetic Verifier', version: 2,
+    state: 'rejected', note: 'Original supervisor note',
+    verifiedBy: null, verifiedAt: null, verifiedByName: null, version: 2,
   });
-  const html = declarationSection(row, [rejected], context('viewer'));
+  const events = [{ event: 'declared', version: 1, at: '2026-01-15T08:00:00.000Z', note: null, actorName: 'Synthetic Supervisor' },
+    { event: 'rejected', version: 2, at: '2026-01-16T09:30:00.000Z', note: 'Redo the measurement please', actorName: 'Synthetic Verifier' }];
+  const html = declarationSection(row, [rejected], context('viewer', { events }));
   assert.match(html, /Redo the measurement please/);
   assert.match(html, /Synthetic Verifier/);
   assert.match(html, /Respinto|Rejected/);
+  assert.match(html, /Motivo del rifiuto|Rejection reason/);
+  assert.match(html, /Original supervisor note/);
 });
 
 test('hostile names and notes are escaped, never rendered as markup', () => {
   const hostile = declaration({
     note: '<img src=x onerror="alert(1)">',
     declaredByName: '<img onerror=alert(1)>',
-    state: 'rejected', verifiedByName: '"><script>alert(1)</script>',
-    verifiedAt: '2026-01-16T09:30:00.000Z', verifiedBy: 'user-3', version: 2,
+    state: 'rejected', verifiedByName: null, verifiedAt: null, verifiedBy: null, version: 2,
   });
-  const html = declarationSection(row, [hostile], context('viewer'));
+  const events = [{ event: 'rejected', version: 2, at: '2026-01-16T09:30:00.000Z',
+    note: '"><script>alert(2)</script>', actorName: '"><script>alert(1)</script>' }];
+  const html = declarationSection(row, [hostile], context('viewer', { events }));
   assert.equal(html.includes('<img'), false);
   assert.equal(html.includes('<script'), false);
   assert.match(html, /&lt;img/);
+});
+
+test('percentage inputs accept the fractional values the server accepts', () => {
+  const existing = declaration({ declaredPercent: 42.5 });
+  const html = declarationSection(row, [existing], context('owner'));
+  assert.equal(html.includes('step="1"'), false);
+  assert.equal((html.match(/step="any"/g) || []).length, 2);
+  assert.match(html, /value="42.5"/);
 });
 
 test('the version the caller read travels in both forms', () => {
