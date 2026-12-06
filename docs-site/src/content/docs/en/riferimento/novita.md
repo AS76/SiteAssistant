@@ -7,6 +7,7 @@ This page collects the changes visible to those who use the application. It is n
 
 ## 6 December 2026
 
+- **Site progress: the own-activities perimeter is derived, not matched.** A member linked to a workforce employee and attributed to a crew sees only the progress items whose WBS node carries a site task still assigned to that crew: a crew change or a closed assignment changes the perimeter on the next read, with no copy to keep aligned. Without a link, without a crew or with the employee gone from the workforce projection the list is empty, never "the whole site". Writing is not filtered yet: `own=1` affects reads only, and the feature is reachable through the API only. See [REST API](../../riferimento/api/).
 - **Client communication: a rejected delivery can be retried.** In the detail of an approved message whose delivery was rejected, owners and editors find **Retry**: the new send reaches only the refused addresses, while the ones already delivered are left untouched and keep their attempt count. Every refused address shows its reason and attempt count; after the retry the summary is recomputed over the whole set. An unverifiable outcome has no retry button, only a note explaining that a human decision is needed, because the message may already have arrived. There is no automatic retry. See [REST API](../../riferimento/api/).
 
 ## 5 December 2026

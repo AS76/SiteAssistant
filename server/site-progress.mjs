@@ -1,4 +1,5 @@
 import { requireModule } from './module-access.mjs';
+import { memberProgressPerimeter, progressPerimeterClause } from './progress-perimeter.mjs';
 import { EDIT_ROLES, RepositoryError, getSite, requireRole } from './repository.mjs';
 import { sourceTimestamp, stableId } from './wbs.mjs';
 
@@ -55,7 +56,7 @@ function validId(value, field) {
   return value.toLowerCase();
 }
 
-async function siteProgressFilters(db, { siteId: input, wbsId, includeDescendants = false }) {
+async function siteProgressFilters(db, { siteId: input, wbsId, includeDescendants = false, own = false }, user) {
   const site = validId(input, 'site_id'), clauses = ['s.site_id = ?'], values = [site];
   if (includeDescendants && wbsId == null) fail(400, 'include_descendants requires wbs_id.', 'VALIDATION_ERROR');
   if (wbsId != null) {
@@ -76,16 +77,26 @@ async function siteProgressFilters(db, { siteId: input, wbsId, includeDescendant
     }
   }
   await getSite(db, site);
+  // "Own activities" is one more conjunct on the same WHERE, so the site and WBS
+  // filters keep applying and no second query is needed. An unlinked member gets
+  // a clause that selects nothing: fail-closed, not "the whole site".
+  if (own) {
+    if (!user?.id) fail(401, 'Authentication required.', 'UNAUTHENTICATED');
+    const perimeter = await memberProgressPerimeter(db, site, user.id);
+    const fragment = progressPerimeterClause(perimeter.teamId);
+    clauses.push(fragment.sql);
+    values.push(...fragment.values);
+  }
   return { where: clauses.join(' AND '), values };
 }
 
-export async function countSiteProgress(db, filters = {}) {
-  const { where, values } = await siteProgressFilters(db, filters);
+export async function countSiteProgress(db, filters = {}, user) {
+  const { where, values } = await siteProgressFilters(db, filters, user);
   return Number((await db.get(`SELECT COUNT(*) AS total FROM site_progress_items s WHERE ${where}`, ...values)).total);
 }
 
-export async function listSiteProgress(db, { limit = 50, offset = 0, ...filters } = {}) {
-  const { where, values } = await siteProgressFilters(db, filters);
+export async function listSiteProgress(db, { limit = 50, offset = 0, ...filters } = {}, user) {
+  const { where, values } = await siteProgressFilters(db, filters, user);
   // List and detail expose the same aggregates so the UI never needs a second request.
   return (await db.all(`SELECT s.*, ps.wbs_code AS wbs_code, ps.description AS wbs_description,
       COALESCE(b.booked_hours, 0) AS booked_hours,

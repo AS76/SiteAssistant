@@ -1279,9 +1279,16 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
         if (descendants != null && !['true', 'false'].includes(descendants)) {
           throw new RepositoryError(400, 'include_descendants must be true or false.', 'VALIDATION_ERROR');
         }
+        // `own=1` narrows the list to the caller's derived perimeter; `own=0` is
+        // the default and selects the whole site. Anything else is a bad request
+        // instead of being read as "all".
+        const own = url.searchParams.get('own');
+        if (own != null && !['0', '1'].includes(own)) {
+          throw new RepositoryError(400, 'own must be 0 or 1.', 'VALIDATION_ERROR');
+        }
         response.setHeader('X-WBS-Scope', wbsId == null ? 'all' : descendants === 'true' ? 'subtree' : 'exact');
         return await paginatedJson(response, url, db, listSiteProgress, countSiteProgress,
-          { siteId, wbsId, includeDescendants: descendants === 'true' });
+          { siteId, wbsId, includeDescendants: descendants === 'true', own: own === '1' }, user);
       }
       if (path === '/api/site-progress/import' && method === 'POST') {
         const input = await readJson(request);

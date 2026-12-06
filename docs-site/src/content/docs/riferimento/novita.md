@@ -7,6 +7,7 @@ Questa pagina raccoglie le modifiche visibili a chi usa l'applicazione. Non è u
 
 ## 6 dicembre 2026
 
+- **Avanzamento: il perimetro delle proprie attività è derivato, non cercato.** Un membro collegato a un dipendente e attribuito a una squadra vede solo le voci di Avanzamento il cui nodo WBS ha un'attività del cantiere ancora assegnata a quella squadra: un cambio squadra o un'assegnazione chiusa cambia il perimetro alla lettura successiva, senza copie da allineare. Senza collegamento, senza squadra o con il dipendente sparito dall'organico la lista è vuota, mai «tutto il cantiere». La scrittura non è ancora filtrata: per ora `own=1` agisce solo in lettura e la funzione è raggiungibile solo via API. Vedi [API REST](../../riferimento/api/).
 - **Comunicazione al cliente: si può ritentare una consegna rifiutata.** Nel dettaglio di un messaggio approvato con consegna rifiutata owner ed editor trovano **Riprova**: il nuovo invio raggiunge solo gli indirizzi rifiutati, mentre quelli già consegnati non vengono toccati e mantengono il loro conteggio dei tentativi. Ogni indirizzo rifiutato mostra il motivo e il numero di tentativi; dopo il reinvio il riepilogo viene ricalcolato sull’intero insieme. Un esito non verificabile non ha pulsante di retry, ma una nota che spiega che serve una decisione umana, perché il messaggio potrebbe essere già arrivato. Non c’è alcun retry automatico. Vedi [API REST](../../riferimento/api/).
 
 ## 5 dicembre 2026
