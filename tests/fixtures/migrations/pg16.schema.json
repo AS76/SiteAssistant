@@ -395,8 +395,16 @@
     "definition": "FOREIGN KEY (correspondence_id) REFERENCES correspondence(id) ON DELETE CASCADE",
     "validated": true
   },
+  "constraint correspondence_transmittal_items.correspondence_transmittal_items_correspondence_id_ordinal_key": {
+    "definition": "UNIQUE (correspondence_id, ordinal)",
+    "validated": true
+  },
   "constraint correspondence_transmittal_items.correspondence_transmittal_items_document_revision_id_fkey": {
     "definition": "FOREIGN KEY (document_revision_id) REFERENCES document_revisions(id)",
+    "validated": true
+  },
+  "constraint correspondence_transmittal_items.correspondence_transmittal_items_ordinal_check": {
+    "definition": "CHECK ((ordinal >= 1))",
     "validated": true
   },
   "constraint correspondence_transmittal_items.correspondence_transmittal_items_pkey": {
@@ -3097,7 +3105,11 @@
     "valid": true
   },
   "index correspondence_transmittal_items_correspondence": {
-    "definition": "CREATE INDEX correspondence_transmittal_items_correspondence ON correspondence_transmittal_items USING btree (correspondence_id, document_number)",
+    "definition": "CREATE INDEX correspondence_transmittal_items_correspondence ON correspondence_transmittal_items USING btree (correspondence_id, ordinal)",
+    "valid": true
+  },
+  "index correspondence_transmittal_items_correspondence_id_ordinal_key": {
+    "definition": "CREATE UNIQUE INDEX correspondence_transmittal_items_correspondence_id_ordinal_key ON correspondence_transmittal_items USING btree (correspondence_id, ordinal)",
     "valid": true
   },
   "index correspondence_transmittal_items_pkey": {
@@ -5868,6 +5880,14 @@
         "name": "revision_label",
         "type": "text",
         "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "ordinal",
+        "type": "integer",
+        "required": true,
         "default_value": null,
         "identity": "",
         "generated": ""
