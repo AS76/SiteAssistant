@@ -266,7 +266,7 @@ Each entry in `decisions` requires `action`: `unresolved` with `reason`, `create
 
 ## Member–workforce mapping
 
-The link between a site member — an account with a role — and a workforce employee is an explicit row declared by the owner, one member and one employee at a time: no name or e-mail matching, so a person with the same name is never linked by itself. Only the owner reads and writes; the interface does not expose the commands yet. No product function uses the mapping: the permission that will read it and the WBS filter arrive with the next shard. Without a link a member has no "own activities" perimeter at all: the absence is the default, not an error.
+The link between a site member — an account with a role — and a workforce employee is an explicit row declared by the owner, one member and one employee at a time: no name or e-mail matching, so a person with the same name is never linked by itself. Only the owner reads and writes; the interface does not expose the commands yet. The mapping feeds today the `own=1` filter of the progress list (see [Site progress](#site-progress)); the interface exposes neither the mapping nor the filter. Without a link a member has no "own activities" perimeter at all: the absence is the default, not an error.
 
 | Method | Path | Access | Notes |
 | :-- | :-- | :-- | :-- |
@@ -284,7 +284,7 @@ Progress items imported from the site system are visible in the **Site progress*
 
 | Method | Path | Access | Notes |
 | :-- | :-- | :-- | :-- |
-| GET | `/api/site-progress?site_id=&wbs_id=&include_descendants=true` | member | `wbs_id` selects the exact node by default. `include_descendants=true` also includes descendants in the operational hierarchy. `X-WBS-Scope` is `all`, `exact` or `subtree`. `X-Total-Count` counts items in that scope. |
+| GET | `/api/site-progress?site_id=&wbs_id=&include_descendants=true&own=` | member | `wbs_id` selects the exact node by default. `include_descendants=true` also includes descendants in the operational hierarchy. `own=1` narrows the list to the caller's derived perimeter (see below); `own=0` is the default and covers the whole site. Any other value answers `400 VALIDATION_ERROR`. `X-WBS-Scope` is `all`, `exact` or `subtree`. `X-Total-Count` counts items in that scope. |
 | GET | `/api/site-progress/{id}` | member | Item with `booked_hours` (sum of booked hours), `planned_hours` and its steps |
 | PATCH | `/api/site-progress/{id}` | owner/editor | `{ planned_hours }`: updates the planned hours only |
 | POST | `/api/site-progress/import` | owner | Promotes a progress snapshot |
@@ -300,6 +300,8 @@ Progress items imported from the site system are visible in the **Site progress*
 | GET | `/api/progress/curve?site_id=&from=&to=` | member with `progress` | Curve by section and calendar day |
 
 Each item reports description, PLC area, section, progress and planned progress, delta, assignee, planned and actual dates, expected delay, `planned_hours`, `booked_hours` and the `has_files`, `has_notes`, `has_deviations` flags. When the item is linked to a WBS node, the response also includes the node's `wbs_code` and `wbs_description`; without a link both fields are `null`. The item is linked to a WBS node only when PLC area and section identify **a single** node; in every other case the item stays unlinked. `planned_hours` is a number or `null`; when it is `null`, earned value uses the hours of the linked WBS node, when present.
+
+With `own=1` the list narrows to the caller's "own activities" perimeter. The perimeter is never stored: it is derived at read time from the member–employee link declared by the owner and from the crew the workforce attributes to that employee, and it contains the progress items whose WBS node carries a site task still assigned to that crew (a valid assignment and a task module with adopted reconciliation, a non-archived crew). The perimeter composes with the `site_id` and `wbs_id` filters: one more conjunct, not a second query. The behaviour is fail-closed: without a link, with the employee gone from the workforce projection, without a crew or with an archived crew the list is empty, never "the whole site". A crew change or a closed assignment changes the perimeter at the next read, with no copies to keep aligned. The filter affects reading the list and the count only: the item detail and the writes (planned hours, steps, declarations) are not filtered.
 
 The list and item detail also return verification fields. Both counts cover the item's site and WBS node and are `0` for an item without a node.
 

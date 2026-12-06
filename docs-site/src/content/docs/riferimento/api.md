@@ -266,7 +266,7 @@ Ogni voce di `decisions` richiede `action`: `unresolved` con `reason`, `create` 
 
 ## Mappatura membro–dipendente
 
-Il collegamento tra un membro del cantiere — un account con ruolo — e un dipendente dell'organico è una riga esplicita che dichiara l'owner, un membro e un dipendente alla volta: nessun confronto per nome o indirizzo e-mail, quindi una persona con lo stesso nome non viene mai collegata da sola. Solo l'owner legge e scrive; l'interfaccia non espone ancora i comandi. Nessuna funzione del prodotto usa la mappatura: il permesso che la leggerà e il filtro WBS arrivano con lo shard successivo. Senza collegamento un membro non ha alcun perimetro di «proprie attività»: l'assenza è il comportamento predefinito, non un errore.
+Il collegamento tra un membro del cantiere — un account con ruolo — e un dipendente dell'organico è una riga esplicita che dichiara l'owner, un membro e un dipendente alla volta: nessun confronto per nome o indirizzo e-mail, quindi una persona con lo stesso nome non viene mai collegata da sola. Solo l'owner legge e scrive; l'interfaccia non espone ancora i comandi. La mappatura alimenta oggi il filtro `own=1` dell'elenco di avanzamento (vedi [Avanzamento di cantiere](#avanzamento-di-cantiere)); l'interfaccia non espone né la mappatura né il filtro. Senza collegamento un membro non ha alcun perimetro di «proprie attività»: l'assenza è il comportamento predefinito, non un errore.
 
 | Metodo | Percorso | Accesso | Note |
 | :-- | :-- | :-- | :-- |
@@ -284,7 +284,7 @@ Le voci di avanzamento importate dal sistema di cantiere sono visibili nella vis
 
 | Metodo | Percorso | Accesso | Note |
 | :-- | :-- | :-- | :-- |
-| GET | `/api/site-progress?site_id=&wbs_id=&include_descendants=true` | membro | `wbs_id` filtra il nodo esatto per impostazione predefinita. `include_descendants=true` include anche i discendenti della gerarchia operativa. `X-WBS-Scope` indica `all`, `exact` o `subtree`. `X-Total-Count` conta le voci nel perimetro. |
+| GET | `/api/site-progress?site_id=&wbs_id=&include_descendants=true&own=` | membro | `wbs_id` filtra il nodo esatto per impostazione predefinita. `include_descendants=true` include anche i discendenti della gerarchia operativa. `own=1` restringe l'elenco al perimetro derivato di chi chiama (vedi sotto); `own=0` è il predefinito e copre tutto il cantiere. Un altro valore risponde `400 VALIDATION_ERROR`. `X-WBS-Scope` indica `all`, `exact` o `subtree`. `X-Total-Count` conta le voci nel perimetro. |
 | GET | `/api/site-progress/{id}` | membro | Voce con `booked_hours` (somma delle ore prenotate), `planned_hours` e gli step |
 | PATCH | `/api/site-progress/{id}` | owner/editor | `{ planned_hours }`: aggiorna solo le ore pianificate |
 | POST | `/api/site-progress/import` | owner | Promuove uno snapshot di avanzamento |
@@ -300,6 +300,8 @@ Le voci di avanzamento importate dal sistema di cantiere sono visibili nella vis
 | GET | `/api/progress/curve?site_id=&from=&to=` | membro con `progress` | Curva per sezione, per giorno di calendario |
 
 Ogni voce riporta descrizione, area PLC, sezione, avanzamento e avanzamento pianificato, scostamento, assegnatario, date pianificate ed effettive, ritardo atteso, `planned_hours`, `booked_hours` e i contrassegni `has_files`, `has_notes`, `has_deviations`. Quando la voce è collegata a un nodo WBS, la risposta include anche `wbs_code` e `wbs_description` del nodo; senza collegamento i due campi sono `null`. Il collegamento alla voce WBS avviene solo quando area PLC e sezione individuano **un solo** nodo; in tutti gli altri casi la voce resta senza collegamento. `planned_hours` è un numero o `null`; se è `null`, l'earned value usa le ore del nodo WBS collegato, quando presenti.
+
+Con `own=1` l'elenco si restringe al perimetro «proprie attività» di chi chiama. Il perimetro non si archivia: si deriva alla lettura dal collegamento membro–dipendente dichiarato dall'owner e dalla squadra che l'organico attribuisce al dipendente, e contiene le voci di avanzamento il cui nodo WBS ha un'attività del cantiere ancora assegnata a quella squadra (assegnazione valida e modulo attività con riconciliazione adottata, squadra non archiviata). Il perimetro si compone con i filtri `site_id` e `wbs_id`: sono un vincolo in più, non una query separata. Il comportamento è a chiusura difettosa: senza collegamento, con il dipendente sparito dall'organico, senza squadra o con la squadra archiviata la lista è vuota, mai «tutto il cantiere». Un cambio squadra o un'assegnazione chiusa cambia il perimetro alla lettura successiva, senza copie da allineare. Il filtro agisce solo in lettura dell'elenco e del conteggio: la lettura del dettaglio e le scritture (ore pianificate, step, dichiarazioni) non sono filtrate.
 
 L'elenco e il dettaglio delle voci restituiscono anche i campi di verifica. I conteggi riguardano lo stesso cantiere e lo stesso nodo WBS della voce e valgono `0` per una voce senza nodo.
 
