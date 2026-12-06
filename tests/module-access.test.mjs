@@ -17,7 +17,7 @@ import { messages } from '../app/i18n.mjs';
 import { authFixture, requestListener } from './helpers/auth.mjs';
 import { openTestDb, isPg } from './helpers/db.mjs';
 
-const strictModules = ['logistics', 'workforce_names', 'workforce_presence', 'documents'];
+const strictModules = ['logistics', 'workforce_names', 'workforce_presence', 'documents', 'quality'];
 
 test('member module access: repository and HTTP', async t => {
   const { db, close } = await openTestDb();

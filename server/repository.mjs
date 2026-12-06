@@ -1071,10 +1071,16 @@ export const MAX_DOCUMENT_REVISION_ATTACHMENT_BYTES = MAX_CLIENT_MESSAGE_ATTACHM
 // A correspondence carries the same kind of document: the transmission evidence
 // or the incoming letter scan.
 export const MAX_CORRESPONDENCE_ATTACHMENT_BYTES = MAX_CLIENT_MESSAGE_ATTACHMENT_BYTES;
+// A quality record carries the same kind of document: a photograph, a test
+// report or a signed disposition, never an archive or an executable.
+export const MAX_QUALITY_NCR_ATTACHMENT_BYTES = MAX_CLIENT_MESSAGE_ATTACHMENT_BYTES;
 const CLIENT_MESSAGE_ATTACHMENT_STATES = ['draft', 'rejected'];
 const CLIENT_MESSAGE_ATTACHMENT_WRITE_ROLES = ['owner', 'editor'];
 const DOCUMENT_REVISION_WRITE_ROLES = ['owner', 'editor'];
 const CORRESPONDENCE_WRITE_ROLES = ['owner', 'editor'];
+const QUALITY_NCR_WRITE_ROLES = ['owner', 'editor'];
+const QUALITY_ATTACHMENT_TYPES = ['quality_ncr', 'quality_ncr_response', 'quality_ncr_event'];
+const QUALITY_FROZEN_STATES = ['closed', 'cancelled'];
 // Declared MIME to the extensions that may carry it. An executable or a
 // compressed archive has no entry here, and a name whose extension does not
 // match the declared MIME is refused rather than guessed at.
@@ -1100,11 +1106,11 @@ const CLIENT_MESSAGE_ATTACHMENT_TYPES = new Map([
   ['application/vnd.oasis.opendocument.presentation', ['odp']],
   ['application/rtf', ['rtf']],
 ]);
-const attachmentTables = { task: 'tasks', diary: 'diary', site: 'sites', hse_event: 'hse_events', hse_inspection: 'hse_inspections', deviation: 'deviations', client_message: 'client_messages', document_revision: 'document_revisions', correspondence: 'correspondence' };
+const attachmentTables = { task: 'tasks', diary: 'diary', site: 'sites', hse_event: 'hse_events', hse_inspection: 'hse_inspections', deviation: 'deviations', client_message: 'client_messages', document_revision: 'document_revisions', correspondence: 'correspondence', quality_ncr: 'quality_ncrs', quality_ncr_response: 'quality_ncr_responses', quality_ncr_event: 'quality_ncr_events' };
 // Client messages are gated by the site role and have no module key of their
 // own. The always-allowed 'sites' module keeps requireModule from adding a
 // second restriction that the message routes themselves do not have.
-export const attachmentModules = { task: 'tasks', diary: 'diary', site: 'sites', hse_event: 'hse', hse_inspection: 'hse', deviation: 'deviations', client_message: 'sites', document_revision: 'documents', correspondence: 'documents' };
+export const attachmentModules = { task: 'tasks', diary: 'diary', site: 'sites', hse_event: 'hse', hse_inspection: 'hse', deviation: 'deviations', client_message: 'sites', document_revision: 'documents', correspondence: 'documents', quality_ncr: 'quality', quality_ncr_response: 'quality', quality_ncr_event: 'quality' };
 const hseAttachmentTypes = ['hse_event', 'hse_inspection'];
 
 function attachmentUser(user) {
@@ -1124,6 +1130,37 @@ async function correspondenceFrozen(db, entity) {
       await db.get("SELECT 1 FROM correspondence_events WHERE correspondence_id = ? AND event = 'transmitted' LIMIT 1",
         entity.id)) {
     fail(409, 'The correspondence is frozen after transmission or closure.', 'CORRESPONDENCE_LOCKED');
+  }
+}
+
+// A quality attachment resolves through the caller's membership first: another
+// site's record is a 404 before its state is judged. The NCR file set is mutable
+// until the record is closed or cancelled; a recorded response or event is
+// evidence and admits no file write at all.
+async function qualityAttachmentEntity(db, entityType, entityId, userId) {
+  if (entityType === 'quality_ncr') {
+    return db.get(`SELECT n.* FROM quality_ncrs n
+      JOIN accessible_site_members a ON a.site_id = n.site_id AND a.user_id = ?
+      WHERE n.id = ?`, userId, entityId);
+  }
+  if (entityType === 'quality_ncr_response') {
+    return db.get(`SELECT r.* FROM quality_ncr_responses r
+      JOIN accessible_site_members a ON a.site_id = r.site_id AND a.user_id = ?
+      WHERE r.id = ?`, userId, entityId);
+  }
+  return db.get(`SELECT e.* FROM quality_ncr_events e
+    JOIN accessible_site_members a ON a.site_id = e.site_id AND a.user_id = ?
+    WHERE e.id = ?`, userId, entityId);
+}
+
+async function qualityAttachmentFrozen(entityType, entity) {
+  if (entityType !== 'quality_ncr') {
+    // A response or an event becomes evidence when it is recorded; the time to
+    // attach files is before the act, on the NCR whose version the actor read.
+    fail(409, 'Recorded quality evidence is frozen.', 'QUALITY_NCR_EVIDENCE_FROZEN');
+  }
+  if (QUALITY_FROZEN_STATES.includes(entity.status)) {
+    fail(409, 'The evidence of this NCR is frozen.', 'QUALITY_NCR_EVIDENCE_FROZEN');
   }
 }
 
@@ -1161,6 +1198,12 @@ export async function attachmentEntity(db, input, user, roles) {
     // A write is refused once the item was transmitted or closed. A read is not:
     // the evidence stays downloadable after the freeze.
     if (roles) await correspondenceFrozen(db, entity);
+  } else if (QUALITY_ATTACHMENT_TYPES.includes(input.entity_type)) {
+    // Resolve through membership first: another site's record is a 404, not a
+    // 403 that confirms it exists.
+    entity = await qualityAttachmentEntity(db, input.entity_type, entityId, user.id);
+    if (!entity) fail(404, 'Unknown quality record.', 'QUALITY_NCR_NOT_FOUND');
+    if (roles) await qualityAttachmentFrozen(input.entity_type, entity);
   } else {
     entity = await db.get(`SELECT * FROM ${attachmentTables[input.entity_type]} WHERE id = ?`, entityId);
     if (input.entity_type === 'hse_event' && (!entity || entity.deleted_at !== null)) {
@@ -1197,8 +1240,8 @@ function clientMessageAttachmentType(filename, mime) {
   }
 }
 
-function attachmentData(input, { clientMessage = false, documentRevision = false, correspondence = false } = {}) {
-  const external = clientMessage || documentRevision || correspondence;
+function attachmentData(input, { clientMessage = false, documentRevision = false, correspondence = false, quality = false } = {}) {
+  const external = clientMessage || documentRevision || correspondence || quality;
   const filename = text(input.filename, 'filename', true);
   if (!filename.isWellFormed() || Buffer.byteLength(filename) > 255 || /[\x00-\x1f\x7f/\\]/.test(filename) || ['.', '..'].includes(filename)) {
     fail(400, 'Invalid attachment filename.', 'VALIDATION_ERROR');
@@ -1209,7 +1252,7 @@ function attachmentData(input, { clientMessage = false, documentRevision = false
     fail(415, 'Only images and PDF are supported.', 'UNSUPPORTED_MEDIA_TYPE');
   }
   const maxBytes = clientMessage ? MAX_CLIENT_MESSAGE_ATTACHMENT_BYTES
-    : documentRevision || correspondence ? MAX_DOCUMENT_REVISION_ATTACHMENT_BYTES : MAX_ATTACHMENT_BYTES;
+    : documentRevision || correspondence || quality ? MAX_DOCUMENT_REVISION_ATTACHMENT_BYTES : MAX_ATTACHMENT_BYTES;
   const limit = external ? '10 MiB' : '15 MiB';
   const encoded = input.data_base64;
   if (typeof encoded !== 'string' || !encoded.length) fail(400, 'data_base64 is required.', 'VALIDATION_ERROR');
@@ -1285,6 +1328,20 @@ export async function attachmentRecord(db, id, user, roles) {
     }
     return row;
   }
+  if (QUALITY_ATTACHMENT_TYPES.includes(row.entity_type)) {
+    // Resolve the quality record through the caller's membership first: another
+    // site's attachment is a 404, not a 403 that confirms the record exists.
+    const entity = await qualityAttachmentEntity(db, row.entity_type, row.entity_id, user.id);
+    if (!entity || entity.site_id !== row.site_id) fail(404, 'Attachment not found.', 'ATTACHMENT_NOT_FOUND');
+    await requireModule(db, row.site_id, user, attachmentModules[row.entity_type]);
+    // Reading stays possible after the freeze; removing a file follows the same
+    // rule as uploading it.
+    if (roles) {
+      await requireRole(db, row.site_id, user, roles);
+      await qualityAttachmentFrozen(row.entity_type, entity);
+    }
+    return row;
+  }
   if (['hse_event', 'hse_inspection', 'deviation'].includes(row.entity_type)) {
     await attachmentEntity(db, row, user, roles);
     return row;
@@ -1299,20 +1356,22 @@ export async function createAttachment(db, input, user, storage = new S3Storage(
   const clientMessage = input.entity_type === 'client_message';
   const documentRevision = input.entity_type === 'document_revision';
   const correspondence = input.entity_type === 'correspondence';
+  const quality = QUALITY_ATTACHMENT_TYPES.includes(input.entity_type);
   const singleDocument = clientMessage || documentRevision;
   // A message is written by owner and editor only, without the demo role that
-  // internal attachments admit. A revision file and a correspondence file
-  // follow the same register rule.
+  // internal attachments admit. A revision file, a correspondence file and a
+  // quality file follow the same register rule.
   const writeRoles = clientMessage ? CLIENT_MESSAGE_ATTACHMENT_WRITE_ROLES
     : documentRevision ? DOCUMENT_REVISION_WRITE_ROLES
-      : correspondence ? CORRESPONDENCE_WRITE_ROLES : EDIT_ROLES;
+      : correspondence ? CORRESPONDENCE_WRITE_ROLES
+        : quality ? QUALITY_NCR_WRITE_ROLES : EDIT_ROLES;
   const { siteId, entityId } = await attachmentEntity(db, input, user, writeRoles);
-  const { filename, mime, data } = attachmentData(input, { clientMessage, documentRevision, correspondence });
+  const { filename, mime, data } = attachmentData(input, { clientMessage, documentRevision, correspondence, quality });
   const hse = hseAttachmentTypes.includes(input.entity_type);
   // Evidence also uses repository authorization and the place registry. A
-  // client message, register document or correspondence is not evidence of an
-  // internal place.
-  const evidence = hse || singleDocument || correspondence ? null : await import('./attachment-evidence.mjs');
+  // client message, register document, correspondence or quality file is not
+  // evidence of an internal place.
+  const evidence = hse || singleDocument || correspondence || quality ? null : await import('./attachment-evidence.mjs');
   const provenance = evidence?.uploadProvenance(input.provenance);
   const target = evidence && input.location !== undefined ? evidence.evidenceTarget(input.location) : null;
   const id = randomUUID();
@@ -1347,7 +1406,7 @@ export async function createAttachment(db, input, user, storage = new S3Storage(
     // object must be removed on every non-conflict failure. A client message has
     // no evidence module, and skipping cleanup for it would leave a stored
     // document that no row and no deletion path ever points at.
-    if ((evidence || singleDocument || correspondence) && error.code !== 'STORAGE_CONFLICT') await cleanup();
+    if ((evidence || singleDocument || correspondence || quality) && error.code !== 'STORAGE_CONFLICT') await cleanup();
     throw error;
   }
   let result;
@@ -1374,7 +1433,7 @@ export async function createAttachment(db, input, user, storage = new S3Storage(
       // comes first and in every path: deleteAttachment() takes the site and
       // then the message, so a message-then-site order here would deadlock two
       // concurrent replacements on PostgreSQL.
-      if (evidence || singleDocument || correspondence) await tx.run('UPDATE sites SET id = id WHERE id = ?', siteId);
+      if (evidence || singleDocument || correspondence || quality) await tx.run('UPDATE sites SET id = id WHERE id = ?', siteId);
       // Lock the message itself and advance its version: the document is part of
       // what the reviewer approves, so a concurrent transition must not accept a
       // version that predates this upload and freeze a document nobody saw.
@@ -1384,6 +1443,13 @@ export async function createAttachment(db, input, user, storage = new S3Storage(
       // snapshot a set they did not see.
       if (input.entity_type === 'correspondence') {
         await tx.run('UPDATE correspondence SET version = version + 1, updated_at = ? WHERE id = ?',
+          new Date().toISOString(), entityId);
+      }
+      // A quality file is part of the set a response or a verification is about:
+      // changing it advances the NCR version, so a stale reviewer cannot accept
+      // a file set they never saw.
+      if (input.entity_type === 'quality_ncr') {
+        await tx.run('UPDATE quality_ncrs SET version = version + 1, updated_at = ? WHERE id = ?',
           new Date().toISOString(), entityId);
       }
       const current = await attachmentEntity(tx, input, user, writeRoles);
@@ -1498,6 +1564,7 @@ export async function deleteAttachment(db, id, user, storage = new S3Storage()) 
     const inspectionEvidence = row.entity_type === 'hse_inspection';
     const evidence = hseAttachmentTypes.includes(row.entity_type) || row.entity_type === 'client_message'
       || row.entity_type === 'document_revision' || row.entity_type === 'correspondence'
+      || QUALITY_ATTACHMENT_TYPES.includes(row.entity_type)
       ? null : await import('./attachment-evidence.mjs');
     // Serialize deletion with dossier publication, which re-resolves and freezes references.
     await tx.run('UPDATE sites SET id = id WHERE id = ?', row.site_id);
@@ -1509,6 +1576,10 @@ export async function deleteAttachment(db, id, user, storage = new S3Storage()) 
     }
     if (row.entity_type === 'correspondence') {
       await tx.run('UPDATE correspondence SET version = version + 1, updated_at = ? WHERE id = ?',
+        new Date().toISOString(), row.entity_id);
+    }
+    if (row.entity_type === 'quality_ncr') {
+      await tx.run('UPDATE quality_ncrs SET version = version + 1, updated_at = ? WHERE id = ?',
         new Date().toISOString(), row.entity_id);
     }
     row = await attachmentRecord(tx, id, user, DELETE_ROLES);
