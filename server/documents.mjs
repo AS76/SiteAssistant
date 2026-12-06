@@ -158,8 +158,9 @@ function publicRevision(row, events = []) {
     supersedesRevisionId: row.supersedes_revision_id,
     createdAt: iso(row.created_at),
     createdBy: row.created_by,
-    // The issuer is the user who created the revision. The name is resolved at
-    // read time; a deleted or missing user leaves it null, never an id.
+    // The issuer is the actor of the issued event, not the revision's creator:
+    // an editor can draft a revision that an owner issues. A draft has no
+    // issuer, and a missing user leaves null, never an id.
     issuedByName: row.issued_by_name ?? null,
     state: superseded ? 'superseded' : issued ? 'issued' : 'draft',
     issuedAt: iso(issued?.at),
@@ -209,7 +210,10 @@ async function readDocuments(db, rows) {
       a.mime AS file_mime, a.size AS file_size, u.name AS issued_by_name
     FROM document_revisions r
     LEFT JOIN attachments a ON a.entity_type = 'document_revision' AND a.entity_id = r.id
-    LEFT JOIN users u ON u.id = r.created_by
+    LEFT JOIN users u ON u.id = (
+      SELECT e.actor_id FROM document_revision_events e
+      WHERE e.revision_id = r.id AND e.event = 'issued'
+      ORDER BY e.at DESC, e.id DESC LIMIT 1)
     WHERE r.document_id IN (${placeholders})
     ORDER BY r.document_id, r.seq, r.id`, ...ids);
   const events = await revisionEvents(db, revisions.map(revision => revision.id));
@@ -225,7 +229,10 @@ async function readRevision(db, id) {
       a.mime AS file_mime, a.size AS file_size, u.name AS issued_by_name
     FROM document_revisions r
     LEFT JOIN attachments a ON a.entity_type = 'document_revision' AND a.entity_id = r.id
-    LEFT JOIN users u ON u.id = r.created_by
+    LEFT JOIN users u ON u.id = (
+      SELECT e.actor_id FROM document_revision_events e
+      WHERE e.revision_id = r.id AND e.event = 'issued'
+      ORDER BY e.at DESC, e.id DESC LIMIT 1)
     WHERE r.id = ?`, id);
   if (!row) return null;
   const events = await revisionEvents(db, [id]);

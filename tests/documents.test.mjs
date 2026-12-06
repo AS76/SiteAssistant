@@ -239,24 +239,24 @@ for (const driver of ['sqlite', 'pg']) test(`document register ${driver}`,
       const created = await createDocument(site, { number: 'REG-ISSUER' });
       const revision = await addRevision(created.body.id, { label: 'A' });
       assert.equal(revision.status, 201);
-      // The issuer is the creator of the revision, not whoever issues it: the
-      // editor creates the revision and the owner issues it afterwards.
+      // The editor drafts, the owner issues: the name shown is the issuer, not
+      // the creator, and a draft has no issuer at all.
       assert.equal(revision.body.createdBy, auth.users.editor.id);
-      assert.equal(revision.body.issuedByName, auth.users.editor.name);
+      assert.equal(revision.body.issuedByName, null);
       assert.equal((await upload(revision.body.id)).status, 201);
       const issued = await issue(revision.body.id);
       assert.equal(issued.status, 200);
       assert.equal(issued.body.issuedBy, auth.users.owner.id);
-      assert.equal(issued.body.issuedByName, auth.users.editor.name);
+      assert.equal(issued.body.issuedByName, auth.users.owner.name);
 
       const detail = await call('GET', `/api/documents/${created.body.id}`, { cookie: auth.cookies.viewer });
       assert.equal(detail.status, 200);
-      assert.equal(detail.body.revisions[0].issuedByName, auth.users.editor.name);
-      assert.equal(detail.body.currentRevision.issuedByName, auth.users.editor.name);
+      assert.equal(detail.body.revisions[0].issuedByName, auth.users.owner.name);
+      assert.equal(detail.body.currentRevision.issuedByName, auth.users.owner.name);
       const list = await call('GET', `/api/documents?site_id=${site.id}`, { cookie: auth.cookies.viewer });
       assert.equal(list.status, 200);
       const listed = list.body.find(document => document.id === created.body.id);
-      assert.equal(listed.revisions[0].issuedByName, auth.users.editor.name);
+      assert.equal(listed.revisions[0].issuedByName, auth.users.owner.name);
 
       // The revision's created_by foreign key makes an orphan row unreachable
       // through the schema, so the join miss is produced at the read boundary:
