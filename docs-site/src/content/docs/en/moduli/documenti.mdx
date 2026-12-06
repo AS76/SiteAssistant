@@ -1,0 +1,43 @@
+---
+title: Document register
+description: The site's documents, with immutable revisions, issuing and withdrawal.
+---
+
+The **Documents** view is the site's document register: drawings, procedures, instructions and reports, each with a number unique to the site, a category and its revisions. An issued revision is never rewritten: changing a document's file is a new revision, not a correction.
+
+The register is a **strict** module: the **Documents** entry appears in the navigation only for people who received the explicit tick in the **Module access** table. No preset grants it on its own. See [Module access](../../concetti/utenti-ruoli/#module-access).
+
+## Consulting the register
+
+1. Open **Documents** from the navigation.
+2. Read number, title, category, issuer, current revision and status (**Active** or **Withdrawn**) for each document.
+3. Open a document for the detail: every revision newest first, with state, issue date and file.
+
+The list shows the most recent documents up to the server's maximum page size and says so when the register is longer: it does not present the trimmed list as the whole register.
+
+## Revisions and issuing
+
+Every revision has a sequence, an optional label unique within the document, and a state derived from the register's events: **Draft**, **Issued** or **Superseded**. The revision state is not written: it follows from what happened.
+
+- A **draft** revision accepts its file: PDF or image, up to **10 MiB**, under the same rules as the documents attached to client messages. A blank revision title inherits the document title.
+- **Issuing** requires a file and applies only to the document's latest revision: issuing an older one would supersede the newer ones, and the register does not move backwards. Once a revision is issued, the previous one becomes **superseded**: its row and its file do not change, the event says it.
+- An **issued** revision is frozen: the file downloads and is never replaced. The detail shows the issue date, not the name of who issued it: the API returns the author's id, and a name would need a join the server does not perform yet.
+- **Withdrawing** the document requires a reason of at least three characters. A withdrawn document stays readable with its revisions and files, but accepts no new revisions and no issuing.
+
+Issuing and revisions are not a contractual act: issuing records who did it and when, it does not say that a contract accepted the document.
+
+## Who can do what
+
+| Action | Role |
+| :-- | :-- |
+| Consult documents, revisions and files | Site members with the `documents` module |
+| Create documents, add revisions, upload files, issue and withdraw | owner, editor |
+| Demo role | Does not write in the register: a demonstration membership is not a document author |
+
+Every action leaves a row in the audit log, written in the same transaction as the action: see [REST API](../../riferimento/api/#document-register).
+
+:::caution[If the register does not respond]
+- **Offline:** the view requires a connection and composes no forms. Writes are never queued offline.
+- **Number already used:** the document number is unique per site; a duplicate answers with a conflict instead of being silently rejected.
+- **Issue refused:** without a file, on a revision that is no longer the latest, or on a withdrawn document, the server answers with the reason translated in the interface, not with a generic error.
+:::

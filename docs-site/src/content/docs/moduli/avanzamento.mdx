@@ -13,8 +13,10 @@ A cosa serve: capire quanto è avanti ogni elemento e quante ore ha assorbito.
 
 1. Apri **Avanzamento** dalla navigazione.
 2. Scegli un **Nodo WBS** per vedere le sole voci collegate direttamente. Attiva **Includi discendenti** per vedere anche le voci collegate ai nodi sottostanti. Sotto il filtro compare il perimetro con il numero di voci mostrate.
-3. Leggi per ogni riga descrizione, sezione, area PLC, percentuale e ore prenotate.
+3. Leggi per ogni riga descrizione, sezione, area PLC, percentuale e ore prenotate. Sopra l'elenco, una riga di riepilogo conta le voci visibili e quante sono dichiarate, verificate e ferme; ogni riga porta un badge con il suo stato: **Non dichiarata**, **Dichiarata**, **Verificata**, **Respinta** o **Ferma**, quando una voce dichiarata o respinta non si muove da almeno 14 giorni. Una voce verificata non risulta mai ferma: la verifica chiude la voce.
 4. Apri una riga per il dettaglio: piano, scostamento, date e contrassegni.
+
+Il badge e il riepilogo sono una lettura, non una fonte: arrivano dall'endpoint di stato derivato dal server e seguono i filtri attivi. Se la lettura fallisce, le righe restano senza badge e il riepilogo sparisce, invece di mostrare tutte le voci come «non dichiarate». Chi vede solo il perimetro delle proprie attività legge un riepilogo che dichiara la sua copertura, non il totale del cantiere.
 
 <Shot
   src="/images/2026-11/progress-desktop.png"
@@ -104,6 +106,8 @@ Nel dettaglio di una voce, sotto gli step, il pannello **Dichiarazione di avanza
 Chi dichiara trova **La mia dichiarazione**, o **Aggiorna la mia dichiarazione** quando esiste già: una percentuale tra 0 e 100 e una nota facoltativa. Una nuova dichiarazione azzera la verifica precedente, perché i nuovi numeri non sono stati verificati.
 
 Owner, editor e site manager trovano **Riconciliazione** solo su una dichiarazione scritta da un'altra persona: verificano con una **Percentuale verificata** oppure respingono con una nota di almeno tre caratteri. Chi ha scritto la dichiarazione non vede il comando di verifica, owner compreso: al suo posto un avviso gli ricorda che la verifica spetta a un'altra persona.
+
+Una voce dichiarata o respinta che resta ferma per almeno **14 giorni** compare nell'elenco con il badge **Ferma**, finché una nuova dichiarazione o una verifica non muove di nuovo la voce. I badge dell'elenco usano lo stesso endpoint di stato derivato che serve l'API: vedi [API REST](../../riferimento/api/).
 
 Supervisore e verificatore dichiarano e leggono solo le voci nel perimetro delle proprie attività; una voce fuori perimetro risponde come non esistente. Il server accetta anche il ruolo site manager, che l'impostazione dei ruoli non permette ancora di assegnare.
 
