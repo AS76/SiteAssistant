@@ -662,6 +662,9 @@ for (const driver of ['sqlite', 'pg']) test(`correspondence register ${driver}`,
         created.body.id), /immutable/i);
       await assert.rejects(() => db.run('DELETE FROM correspondence_snapshots WHERE correspondence_id = ?',
         created.body.id), /immutable/i);
+      // TRUNCATE fires no row trigger: only PostgreSQL has it, and the
+      // statement-level trigger must still refuse.
+      if (isPg) await assert.rejects(() => db.run('TRUNCATE correspondence_snapshots'), /immutable/i);
 
       // Removing the parent is the only deletion: the cascade takes its own
       // history and snapshot with it.

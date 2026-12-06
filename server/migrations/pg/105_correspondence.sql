@@ -124,7 +124,8 @@ CREATE INDEX correspondence_snapshots_correspondence
 
 CREATE FUNCTION correspondence_snapshots_immutable() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
-  IF TG_OP = 'UPDATE' THEN
+  -- TRUNCATE fires no row trigger: this branch is what protects the evidence.
+  IF TG_OP IN ('UPDATE', 'TRUNCATE') THEN
     RAISE EXCEPTION 'correspondence_snapshots is immutable';
   END IF;
   IF TG_OP = 'DELETE' AND EXISTS (SELECT 1 FROM correspondence WHERE id = OLD.correspondence_id) THEN
