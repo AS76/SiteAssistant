@@ -56,13 +56,21 @@ export async function memberProgressPerimeter(db, siteId, userId) {
 // correlated subquery, not a pre-fetched id list, so the perimeter composes with
 // the site and WBS filters already in place. With no team the fragment is
 // `1 = 0`: an absent perimeter selects nothing instead of everything.
+//
+// An assignment only counts while the site's task reconciliation is adopted and
+// the crew is not archived, the same "current" rule task-reconciliation applies:
+// rolling back a reconciliation batch disables adoption for the whole task
+// module, and its remaining rows must stop selecting progress items too.
 export function progressPerimeterClause(teamId) {
   if (teamId == null) return { sql: '1 = 0', values: [] };
   return {
     sql: `s.wbs_id IN (SELECT t.wbs_id FROM tasks t
       JOIN task_assignment_links l ON l.site_id = t.site_id AND l.task_id = t.id
+      JOIN reconciliation_adoptions a ON a.site_id = l.site_id AND a.module = l.module
+      LEFT JOIN registry_teams tm ON tm.site_id = l.site_id AND tm.id = l.team_id
       WHERE t.site_id = s.site_id AND t.wbs_id IS NOT NULL
-        AND l.valid_to IS NULL AND l.team_id = ?)`,
+        AND l.valid_to IS NULL AND l.team_id = ?
+        AND a.enabled AND tm.archived_at IS NULL)`,
     values: [teamId],
   };
 }

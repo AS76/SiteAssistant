@@ -33,8 +33,14 @@ for (const driver of ['sqlite', 'pg']) test(`progress perimeter ${driver}`, { sk
       await db.run('INSERT INTO site_members (site_id, user_id, role) VALUES (?, ?, ?)',
         site.id, auth.users[role].id, role);
     }
+    // Assignments only count while the task reconciliation is adopted, the same
+    // rule the task view applies; a rolled-back site is exercised separately.
+    await db.run(`INSERT INTO reconciliation_adoptions (site_id, module, enabled, revision, changed_at, changed_by)
+      VALUES (?, 'tasks', TRUE, 1, ?, ?)`, site.id, at, auth.users.owner.id);
     return site;
   };
+  const setAdoption = (site, enabled) => db.run(
+    "UPDATE reconciliation_adoptions SET enabled = ? WHERE site_id = ? AND module = 'tasks'", enabled, site.id);
   const wbs = async (site, code) => {
     const id = randomUUID();
     await db.run(`INSERT INTO project_structure (id, site_id, wbs_code, level, created_at)
@@ -244,6 +250,45 @@ for (const driver of ['sqlite', 'pg']) test(`progress perimeter ${driver}`, { sk
     // The other site keeps its own perimeter, never the union of the two.
     assert.deepEqual((await listSiteProgress(db, { siteId: foreign.id, own: true }, auth.users.editor))
       .map(row => row.id), [theirs]);
+  });
+
+  // Rolling back a task reconciliation disables adoption for the whole task
+  // module: the rows that remain open stop being current, so they must stop
+  // selecting progress items too.
+  await t.test('disabling task reconciliation empties the perimeter', async () => {
+    const site = await siteOf('rollback');
+    const node = await wbs(site, '1');
+    const crewA = await crew(site, 'Rollback crew');
+    const worker = await employee(site, 'R');
+    await attribute(site, worker, crewA);
+    await link(site, auth.users.editor.id, worker);
+    await assignTeam(site, await task(site, node), crewA);
+    await item(site, node);
+
+    assert.equal(await countSiteProgress(db, { siteId: site.id, own: true }, auth.users.editor), 1);
+    await setAdoption(site, false);
+    assert.equal(await countSiteProgress(db, { siteId: site.id, own: true }, auth.users.editor), 0);
+    assert.deepEqual(await listSiteProgress(db, { siteId: site.id, own: true }, auth.users.editor), []);
+
+    // The full site view is unaffected: only the own-activities filter narrows.
+    assert.equal(await countSiteProgress(db, { siteId: site.id }, auth.users.editor), 1);
+  });
+
+  // An archived crew is not current either: the task view hides it and the
+  // perimeter must agree, or a supervisor would see items nobody is assigned to.
+  await t.test('an archived crew leaves the perimeter', async () => {
+    const site = await siteOf('archived');
+    const node = await wbs(site, '1');
+    const crewA = await crew(site, 'Archived crew');
+    const worker = await employee(site, 'X');
+    await attribute(site, worker, crewA);
+    await link(site, auth.users.editor.id, worker);
+    await assignTeam(site, await task(site, node), crewA);
+    await item(site, node);
+
+    assert.equal(await countSiteProgress(db, { siteId: site.id, own: true }, auth.users.editor), 1);
+    await db.run('UPDATE registry_teams SET archived_at = ? WHERE site_id = ? AND id = ?', at, site.id, crewA);
+    assert.equal(await countSiteProgress(db, { siteId: site.id, own: true }, auth.users.editor), 0);
   });
 
   await t.test('the filter needs a caller and an unknown member is not found', async () => {
