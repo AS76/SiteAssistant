@@ -347,8 +347,8 @@ export async function createNcr(db, input = {}, user) {
       // either allocates the next number or waits; no read-then-max exists.
       const counter = await tx.get(`INSERT INTO quality_ncr_counters (site_id, last_number)
         VALUES (?, 1)
-        ON CONFLICT (site_id) DO UPDATE SET last_number = last_number + 1
-        RETURNING last_number`, siteId);
+        ON CONFLICT (site_id) DO UPDATE SET last_number = quality_ncr_counters.last_number + 1
+        RETURNING quality_ncr_counters.last_number`, siteId);
       const number = Number(counter.last_number);
       const displayNumber = `NCR-${String(number).padStart(4, '0')}`;
       const id = randomUUID();
