@@ -203,6 +203,7 @@ import './quality-wir-ui.test.mjs';
 import './quality-ncrs.test.mjs';
 import './quality-wirs.test.mjs';
 
+import './cross-site-matrix.test.mjs';
 import './site-roles.test.mjs';
 import './site-roles-api.test.mjs';
 import './site-roles-ui.test.mjs';
