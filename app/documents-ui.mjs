@@ -114,6 +114,7 @@ export function normalizeRevision(row) {
     note: pick(row, 'note', 'note'),
     state: pick(row, 'state', 'state', 'draft'),
     issuedBy: pick(row, 'issuedBy', 'issued_by'),
+    issuedByName: pick(row, 'issuedByName', 'issued_by_name'),
     issuedAt: pick(row, 'issuedAt', 'issued_at'),
     file: normalizeFile(row.file),
   };
@@ -280,6 +281,7 @@ export function revisionRow(row, document, ctx = {}) {
     <td>${esc(revision.seq)}</td>
     <td>${esc(revisionLabelText(revision, t))}</td>
     <td>${revisionBadgeMarkup(revision, ctx)}</td>
+    <td>${esc(revision.issuedByName || '—')}</td>
     <td>${esc(formatDocumentDate(revision.issuedAt, language))}</td>
     <td>${fileCell(revision, ctx)}</td>
     <td class="documents-actions">${revisionActionsMarkup(revision, document, ctx)}</td>
@@ -367,6 +369,7 @@ export function documentDetailMarkup(row, ctx = {}) {
         <th scope="col">${esc(t('documentsRevisionSeq'))}</th>
         <th scope="col">${esc(t('documentsRevisionLabel'))}</th>
         <th scope="col">${esc(t('documentsRevisionState'))}</th>
+        <th scope="col">${esc(t('documentsIssuedBy'))}</th>
         <th scope="col">${esc(t('documentsIssuedAt'))}</th>
         <th scope="col">${esc(t('documentsFile'))}</th>
         <th scope="col">${esc(t('documentsActions'))}</th>

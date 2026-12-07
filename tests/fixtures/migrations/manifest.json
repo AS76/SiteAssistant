@@ -586,5 +586,11 @@
     "file": "105_correspondence.sql",
     "sqlite": "f49cace60d7292cbd8ae0e6c1fba51f7fbbf456f986cebbe0f08f1ffcc345598",
     "pg": "146cba0c778bfd61cbda69c581a0535270d13f3311e1850e62fa109acd52d656"
+  },
+  {
+    "version": "106",
+    "file": "106_quality_ncr.sql",
+    "sqlite": "f46923536c6438c41efb3a6646883b42bb40433288a7b1a38afc4e6893e1f433",
+    "pg": "c1882d590296efdc467690741a44754309a743e59e73fa28ef11300eb5c52560"
   }
 ]
