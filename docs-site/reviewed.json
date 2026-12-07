@@ -1,5 +1,5 @@
 {
-  "code_commit": "b21eeda02c559ae668cc37d212e46a6cfcf717c1",
+  "code_commit": "5d2aa76c0cb6610d1b4f8e81465cbc7846197312",
   "reviewed_at": "2026-12-07",
-  "note": "Code commit the manual was last reviewed against. Updated by the docs automation."
+  "note": "Code commit the manual was last reviewed against; includes NCR UI #208 and WIR server #212 and UI #213. Updated by the docs automation."
 }
