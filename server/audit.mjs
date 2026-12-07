@@ -3,7 +3,7 @@ import { moduleAllowed, requireModule } from './module-access.mjs';
 import { memberProgressPerimeter, progressPerimeterClause } from './progress-perimeter.mjs';
 import { REVIEW_ROLES, RepositoryError, requireRole } from './repository.mjs';
 
-const entityTypes = ['hse_event', 'certification', 'tool', 'site', 'hse_asset', 'hse_inspection', 'hse_inspection_template', 'inspection_finding', 'purchase_order', 'purchase_order_item', 'package', 'package_item', 'shipment', 'shipment_receipt', 'deviation', 'task', 'place', 'asset', 'wbs_place_link', 'handover_dossier', 'handover_revision', 'handover_attestation', 'handover_release', 'handover_release_state', 'handover_execution_link', 'workforce_person_link', 'workforce_company_link', 'workforce_team_link', 'site_role_assignment', 'wbs', 'client_message', 'member_workforce_link', 'progress_declaration', 'document', 'document_revision', 'correspondence', 'correspondence_snapshot', 'correspondence_transmittal_item'];
+const entityTypes = ['hse_event', 'certification', 'tool', 'site', 'hse_asset', 'hse_inspection', 'hse_inspection_template', 'inspection_finding', 'purchase_order', 'purchase_order_item', 'package', 'package_item', 'shipment', 'shipment_receipt', 'deviation', 'task', 'place', 'asset', 'wbs_place_link', 'handover_dossier', 'handover_revision', 'handover_attestation', 'handover_release', 'handover_release_state', 'handover_execution_link', 'workforce_person_link', 'workforce_company_link', 'workforce_team_link', 'site_role_assignment', 'wbs', 'client_message', 'member_workforce_link', 'progress_declaration', 'document', 'document_revision', 'correspondence', 'correspondence_snapshot', 'correspondence_transmittal_item', 'quality_ncr', 'quality_ncr_response'];
 const hseEntityTypes = ['hse_inspection_template', 'inspection_finding'];
 const workforceEntityTypes = ['workforce_person_link', 'workforce_company_link', 'workforce_team_link'];
 const workforceManagers = ['owner', 'editor'];
@@ -24,6 +24,9 @@ const declarationEntityType = 'progress_declaration';
 // The register is gated by a strict module: its audit snapshots name titles and
 // issuers, so the listing applies the same module gate as the register itself.
 const documentEntityTypes = ['document', 'document_revision', 'correspondence', 'correspondence_snapshot', 'correspondence_transmittal_item'];
+// The NCR register is a strict module too: its audit snapshots name the
+// nonconformance and the response text, so the listing applies the same gate.
+const qualityEntityTypes = ['quality_ncr', 'quality_ncr_response'];
 // Literal, not the repository constant: repository imports this module for
 // appendAuditEvent, so reading a repository binding here would be a TDZ cycle.
 const declarationSiteRoles = new Set(['owner', 'editor', 'site_manager', 'demo_user']);
@@ -117,6 +120,7 @@ async function filters(db, { siteId, entityType, entityId }, user) {
       }
     }
     if (documentEntityTypes.includes(entityType)) await requireModule(db, site, user, 'documents');
+    if (qualityEntityTypes.includes(entityType)) await requireModule(db, site, user, 'quality');
     clauses.push('entity_type = ?'); values.push(entityType);
   } else {
     if (!await moduleAllowed(db, site, user, 'wbs')) clauses.push("entity_type NOT IN ('wbs_place_link', 'wbs')");
@@ -145,6 +149,10 @@ async function filters(db, { siteId, entityType, entityId }, user) {
     if (!await moduleAllowed(db, site, user, 'documents')) {
       clauses.push(`entity_type NOT IN (${documentEntityTypes.map(() => '?').join(', ')})`);
       values.push(...documentEntityTypes);
+    }
+    if (!await moduleAllowed(db, site, user, 'quality')) {
+      clauses.push(`entity_type NOT IN (${qualityEntityTypes.map(() => '?').join(', ')})`);
+      values.push(...qualityEntityTypes);
     }
   }
   if (entityType == null || entityType === '' || entityType === 'handover_execution_link') {
