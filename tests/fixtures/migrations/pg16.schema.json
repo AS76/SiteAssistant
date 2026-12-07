@@ -140,7 +140,7 @@
     "validated": true
   },
   "constraint attachments.attachments_entity_type_check": {
-    "definition": "CHECK ((entity_type = ANY (ARRAY['task'::text, 'diary'::text, 'site'::text, 'hse_event'::text, 'hse_inspection'::text, 'deviation'::text, 'client_message'::text, 'document_revision'::text, 'correspondence'::text, 'quality_ncr'::text, 'quality_ncr_response'::text, 'quality_ncr_event'::text])))",
+    "definition": "CHECK ((entity_type = ANY (ARRAY['task'::text, 'diary'::text, 'site'::text, 'hse_event'::text, 'hse_inspection'::text, 'deviation'::text, 'client_message'::text, 'document_revision'::text, 'correspondence'::text, 'quality_ncr'::text, 'quality_ncr_response'::text, 'quality_ncr_event'::text, 'quality_wir'::text])))",
     "validated": true
   },
   "constraint attachments.attachments_pkey": {
@@ -164,7 +164,7 @@
     "validated": true
   },
   "constraint audit_events.audit_events_entity_type_check": {
-    "definition": "CHECK ((entity_type = ANY (ARRAY['hse_event'::text, 'certification'::text, 'tool'::text, 'site'::text, 'hse_asset'::text, 'hse_inspection'::text, 'hse_inspection_template'::text, 'inspection_finding'::text, 'purchase_order'::text, 'purchase_order_item'::text, 'package'::text, 'package_item'::text, 'shipment'::text, 'shipment_receipt'::text, 'deviation'::text, 'task'::text, 'place'::text, 'asset'::text, 'wbs_place_link'::text, 'handover_dossier'::text, 'handover_revision'::text, 'handover_attestation'::text, 'handover_release'::text, 'handover_release_state'::text, 'handover_execution_link'::text, 'workforce_person_link'::text, 'workforce_company_link'::text, 'workforce_team_link'::text, 'site_role_assignment'::text, 'wbs'::text, 'client_message'::text, 'member_workforce_link'::text, 'progress_declaration'::text, 'document'::text, 'document_revision'::text, 'correspondence'::text, 'correspondence_snapshot'::text, 'correspondence_transmittal_item'::text, 'quality_ncr'::text, 'quality_ncr_response'::text])))",
+    "definition": "CHECK ((entity_type = ANY (ARRAY['hse_event'::text, 'certification'::text, 'tool'::text, 'site'::text, 'hse_asset'::text, 'hse_inspection'::text, 'hse_inspection_template'::text, 'inspection_finding'::text, 'purchase_order'::text, 'purchase_order_item'::text, 'package'::text, 'package_item'::text, 'shipment'::text, 'shipment_receipt'::text, 'deviation'::text, 'task'::text, 'place'::text, 'asset'::text, 'wbs_place_link'::text, 'handover_dossier'::text, 'handover_revision'::text, 'handover_attestation'::text, 'handover_release'::text, 'handover_release_state'::text, 'handover_execution_link'::text, 'workforce_person_link'::text, 'workforce_company_link'::text, 'workforce_team_link'::text, 'site_role_assignment'::text, 'wbs'::text, 'client_message'::text, 'member_workforce_link'::text, 'progress_declaration'::text, 'document'::text, 'document_revision'::text, 'correspondence'::text, 'correspondence_snapshot'::text, 'correspondence_transmittal_item'::text, 'quality_ncr'::text, 'quality_ncr_response'::text, 'quality_wir'::text])))",
     "validated": true
   },
   "constraint audit_events.audit_events_pkey": {
@@ -1787,6 +1787,94 @@
     "definition": "CHECK ((version >= 1))",
     "validated": true
   },
+  "constraint quality_wir_counters.quality_wir_counters_last_number_check": {
+    "definition": "CHECK ((last_number >= 1))",
+    "validated": true
+  },
+  "constraint quality_wir_counters.quality_wir_counters_pkey": {
+    "definition": "PRIMARY KEY (site_id)",
+    "validated": true
+  },
+  "constraint quality_wir_counters.quality_wir_counters_site_id_fkey": {
+    "definition": "FOREIGN KEY (site_id) REFERENCES sites(id)",
+    "validated": true
+  },
+  "constraint quality_wir_events.quality_wir_events_actor_id_fkey": {
+    "definition": "FOREIGN KEY (actor_id) REFERENCES users(id)",
+    "validated": true
+  },
+  "constraint quality_wir_events.quality_wir_events_event_check": {
+    "definition": "CHECK ((event = ANY (ARRAY['requested'::text, 'inspected'::text, 'closed'::text, 'cancelled'::text])))",
+    "validated": true
+  },
+  "constraint quality_wir_events.quality_wir_events_pkey": {
+    "definition": "PRIMARY KEY (id)",
+    "validated": true
+  },
+  "constraint quality_wir_events.quality_wir_events_site_id_fkey": {
+    "definition": "FOREIGN KEY (site_id) REFERENCES sites(id)",
+    "validated": true
+  },
+  "constraint quality_wir_events.quality_wir_events_wir_id_fkey": {
+    "definition": "FOREIGN KEY (wir_id) REFERENCES quality_wirs(id) ON DELETE CASCADE",
+    "validated": true
+  },
+  "constraint quality_wirs.quality_wirs_document_revision_id_fkey": {
+    "definition": "FOREIGN KEY (document_revision_id) REFERENCES document_revisions(id)",
+    "validated": true
+  },
+  "constraint quality_wirs.quality_wirs_inspector_id_fkey": {
+    "definition": "FOREIGN KEY (inspector_id) REFERENCES users(id)",
+    "validated": true
+  },
+  "constraint quality_wirs.quality_wirs_number_check": {
+    "definition": "CHECK ((number >= 1))",
+    "validated": true
+  },
+  "constraint quality_wirs.quality_wirs_pkey": {
+    "definition": "PRIMARY KEY (id)",
+    "validated": true
+  },
+  "constraint quality_wirs.quality_wirs_quality_ncr_id_fkey": {
+    "definition": "FOREIGN KEY (quality_ncr_id) REFERENCES quality_ncrs(id)",
+    "validated": true
+  },
+  "constraint quality_wirs.quality_wirs_requested_by_id_fkey": {
+    "definition": "FOREIGN KEY (requested_by_id) REFERENCES users(id)",
+    "validated": true
+  },
+  "constraint quality_wirs.quality_wirs_site_id_asset_id_fkey": {
+    "definition": "FOREIGN KEY (site_id, asset_id) REFERENCES assets(site_id, id)",
+    "validated": true
+  },
+  "constraint quality_wirs.quality_wirs_site_id_display_number_key": {
+    "definition": "UNIQUE (site_id, display_number)",
+    "validated": true
+  },
+  "constraint quality_wirs.quality_wirs_site_id_fkey": {
+    "definition": "FOREIGN KEY (site_id) REFERENCES sites(id)",
+    "validated": true
+  },
+  "constraint quality_wirs.quality_wirs_site_id_number_key": {
+    "definition": "UNIQUE (site_id, number)",
+    "validated": true
+  },
+  "constraint quality_wirs.quality_wirs_site_id_place_id_fkey": {
+    "definition": "FOREIGN KEY (site_id, place_id) REFERENCES places(site_id, id)",
+    "validated": true
+  },
+  "constraint quality_wirs.quality_wirs_status_check": {
+    "definition": "CHECK ((status = ANY (ARRAY['requested'::text, 'passed'::text, 'failed'::text, 'closed'::text, 'cancelled'::text])))",
+    "validated": true
+  },
+  "constraint quality_wirs.quality_wirs_supersedes_wir_id_fkey": {
+    "definition": "FOREIGN KEY (supersedes_wir_id) REFERENCES quality_wirs(id)",
+    "validated": true
+  },
+  "constraint quality_wirs.quality_wirs_version_check": {
+    "definition": "CHECK ((version >= 1))",
+    "validated": true
+  },
   "constraint reconciliation_adoptions.reconciliation_adoptions_changed_by_fkey": {
     "definition": "FOREIGN KEY (changed_by) REFERENCES users(id)",
     "validated": true
@@ -3034,6 +3122,9 @@
   "function quality_ncr_responses_append_only()": {
     "definition": "CREATE OR REPLACE FUNCTION quality_ncr_responses_append_only()\n RETURNS trigger\n LANGUAGE plpgsql\nAS $function$\nBEGIN\n  IF TG_OP = 'DELETE' AND NOT EXISTS (SELECT 1 FROM quality_ncrs WHERE id = OLD.ncr_id) THEN\n    RETURN OLD;\n  END IF;\n  RAISE EXCEPTION 'quality_ncr_responses is append-only';\nEND;\n$function$\n"
   },
+  "function quality_wir_events_append_only()": {
+    "definition": "CREATE OR REPLACE FUNCTION quality_wir_events_append_only()\n RETURNS trigger\n LANGUAGE plpgsql\nAS $function$\nBEGIN\n  IF TG_OP = 'DELETE' AND NOT EXISTS (SELECT 1 FROM quality_wirs WHERE id = OLD.wir_id) THEN\n    RETURN OLD;\n  END IF;\n  RAISE EXCEPTION 'quality_wir_events is append-only';\nEND;\n$function$\n"
+  },
   "function reject_deviation_event_mutation()": {
     "definition": "CREATE OR REPLACE FUNCTION reject_deviation_event_mutation()\n RETURNS trigger\n LANGUAGE plpgsql\nAS $function$\nBEGIN\n  RAISE EXCEPTION 'Deviation events are append-only';\nEND;\n$function$\n"
   },
@@ -3896,6 +3987,46 @@
   },
   "index quality_ncrs_site_status": {
     "definition": "CREATE INDEX quality_ncrs_site_status ON quality_ncrs USING btree (site_id, status, severity)",
+    "valid": true
+  },
+  "index quality_wir_counters_pkey": {
+    "definition": "CREATE UNIQUE INDEX quality_wir_counters_pkey ON quality_wir_counters USING btree (site_id)",
+    "valid": true
+  },
+  "index quality_wir_events_pkey": {
+    "definition": "CREATE UNIQUE INDEX quality_wir_events_pkey ON quality_wir_events USING btree (id)",
+    "valid": true
+  },
+  "index quality_wir_events_wir": {
+    "definition": "CREATE INDEX quality_wir_events_wir ON quality_wir_events USING btree (wir_id, at, id)",
+    "valid": true
+  },
+  "index quality_wirs_document_revision": {
+    "definition": "CREATE INDEX quality_wirs_document_revision ON quality_wirs USING btree (document_revision_id)",
+    "valid": true
+  },
+  "index quality_wirs_pkey": {
+    "definition": "CREATE UNIQUE INDEX quality_wirs_pkey ON quality_wirs USING btree (id)",
+    "valid": true
+  },
+  "index quality_wirs_place": {
+    "definition": "CREATE INDEX quality_wirs_place ON quality_wirs USING btree (site_id, place_id)",
+    "valid": true
+  },
+  "index quality_wirs_site_created": {
+    "definition": "CREATE INDEX quality_wirs_site_created ON quality_wirs USING btree (site_id, created_at, id)",
+    "valid": true
+  },
+  "index quality_wirs_site_id_display_number_key": {
+    "definition": "CREATE UNIQUE INDEX quality_wirs_site_id_display_number_key ON quality_wirs USING btree (site_id, display_number)",
+    "valid": true
+  },
+  "index quality_wirs_site_id_number_key": {
+    "definition": "CREATE UNIQUE INDEX quality_wirs_site_id_number_key ON quality_wirs USING btree (site_id, number)",
+    "valid": true
+  },
+  "index quality_wirs_site_status": {
+    "definition": "CREATE INDEX quality_wirs_site_status ON quality_wirs USING btree (site_id, status)",
     "valid": true
   },
   "index reconciliation_adoptions_pkey": {
@@ -11766,6 +11897,277 @@
       }
     ]
   },
+  "table quality_wir_counters": {
+    "definition": null,
+    "columns": [
+      {
+        "name": "site_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "last_number",
+        "type": "integer",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      }
+    ]
+  },
+  "table quality_wir_events": {
+    "definition": null,
+    "columns": [
+      {
+        "name": "id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "wir_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "site_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "event",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "actor_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "at",
+        "type": "timestamp with time zone",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "note",
+        "type": "text",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "version",
+        "type": "integer",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      }
+    ]
+  },
+  "table quality_wirs": {
+    "definition": null,
+    "columns": [
+      {
+        "name": "id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "site_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "number",
+        "type": "integer",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "display_number",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "external_reference",
+        "type": "text",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "title",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "description",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "place_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "asset_id",
+        "type": "uuid",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "document_revision_id",
+        "type": "uuid",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "itp_point_code",
+        "type": "text",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "requested_by_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "requested_at",
+        "type": "timestamp with time zone",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "inspector_id",
+        "type": "uuid",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "inspected_at",
+        "type": "timestamp with time zone",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "outcome_note",
+        "type": "text",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "quality_ncr_id",
+        "type": "uuid",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "supersedes_wir_id",
+        "type": "uuid",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "status",
+        "type": "text",
+        "required": true,
+        "default_value": "'requested'::text",
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "version",
+        "type": "integer",
+        "required": true,
+        "default_value": "1",
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "created_at",
+        "type": "timestamp with time zone",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "updated_at",
+        "type": "timestamp with time zone",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      }
+    ]
+  },
   "table reconciliation_adoptions": {
     "definition": null,
     "columns": [
@@ -16924,6 +17326,14 @@
   },
   "trigger quality_ncr_responses.quality_ncr_responses_no_truncate": {
     "definition": "CREATE TRIGGER quality_ncr_responses_no_truncate BEFORE TRUNCATE ON quality_ncr_responses FOR EACH STATEMENT EXECUTE FUNCTION quality_ncr_responses_append_only()",
+    "enabled": "O"
+  },
+  "trigger quality_wir_events.quality_wir_events_no_mutation": {
+    "definition": "CREATE TRIGGER quality_wir_events_no_mutation BEFORE DELETE OR UPDATE ON quality_wir_events FOR EACH ROW EXECUTE FUNCTION quality_wir_events_append_only()",
+    "enabled": "O"
+  },
+  "trigger quality_wir_events.quality_wir_events_no_truncate": {
+    "definition": "CREATE TRIGGER quality_wir_events_no_truncate BEFORE TRUNCATE ON quality_wir_events FOR EACH STATEMENT EXECUTE FUNCTION quality_wir_events_append_only()",
     "enabled": "O"
   },
   "trigger release_decisions.release_decisions_no_mutation": {
