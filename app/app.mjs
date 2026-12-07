@@ -6144,6 +6144,9 @@ function selectSite(id) {
   wbsLoad = null; wbsCache.clear(); resetCore(); documentsCache.clear(); documentsLoading.clear();
   correspondenceCache.clear(); correspondenceLoading.clear();
   wirCache.clear(); wirLoading.clear(); wirPlacesCache.clear(); wirNcrCache.clear();
+  // The place filter is site-specific: keep it across a site switch and the
+  // register asks the new site for a place it does not have.
+  wirFilters = { ...wirFilters, placeId: '' };
   resetSavedViews(); closeModal();
   siteId = id; reportDate = operationalDay().date;
   filters = { search: '', status: '', person: '', priority: '', kind: '' }; render();

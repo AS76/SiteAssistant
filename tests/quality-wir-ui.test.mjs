@@ -501,3 +501,10 @@ test('the detail reloads the NCR list after a refresh empties the cache', () => 
   const detail = appSource.slice(start, appSource.indexOf('async function showWirDetail(', start));
   assert.match(detail, /if \(row\?\.status === 'requested' && !wirNcrCache\.has\(selected\)\) await loadWirNcrs\(selected\)/);
 });
+
+test('switching site resets the site-specific place filter', () => {
+  const start = appSource.indexOf('function selectSite(id)');
+  assert.ok(start > 0);
+  const select = appSource.slice(start, appSource.indexOf('function showModal(', start));
+  assert.match(select, /wirFilters = \{ \.\.\.wirFilters, placeId: '' \}/);
+});
