@@ -2962,9 +2962,14 @@ async function showWirCreate() {
   if (stamp !== modalVersion || selected !== siteId) return;
   showModal(t('wirsNew'), wirCreateFormMarkup({ ...wirViewContext(), places }));
 }
-function openWirDetail(row, notice = '') {
+async function openWirDetail(row, notice = '') {
   const title = row?.displayNumber || row?.title || t('wirs');
   const selected = row?.siteId ?? siteId;
+  const stamp = modalVersion;
+  // A refresh drops the reference caches; the inspection form still needs the
+  // site's NCR list, so reload it before rebuilding the dialog.
+  if (row?.status === 'requested' && !wirNcrCache.has(selected)) await loadWirNcrs(selected);
+  if (stamp !== modalVersion) return;
   showModal(title, `${notice ? `<p class="note" role="status">${esc(notice)}</p>` : ''}`
     + wirDetailMarkup(row, wirViewContext({
       places: wirPlacesCache.get(selected) || [],

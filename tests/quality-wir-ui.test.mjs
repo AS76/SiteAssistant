@@ -494,3 +494,10 @@ test('references refresh and a partial attachment batch stays visible', () => {
   assert.ok(messages.it.wirAttachmentPartial);
   assert.ok(messages.en.wirAttachmentPartial);
 });
+
+test('the detail reloads the NCR list after a refresh empties the cache', () => {
+  const start = appSource.indexOf('async function openWirDetail(');
+  assert.ok(start > 0);
+  const detail = appSource.slice(start, appSource.indexOf('async function showWirDetail(', start));
+  assert.match(detail, /if \(row\?\.status === 'requested' && !wirNcrCache\.has\(selected\)\) await loadWirNcrs\(selected\)/);
+});
