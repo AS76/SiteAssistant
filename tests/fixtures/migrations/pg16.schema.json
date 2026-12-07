@@ -17414,7 +17414,7 @@
     ]
   },
   "view effective_site_members": {
-    "definition": " SELECT id AS assignment_id,\n    site_id,\n    user_id,\n    role,\n    valid_from,\n    valid_to\n   FROM site_role_assignments a\n  WHERE ((revoked_at IS NULL) AND (valid_from <= CURRENT_TIMESTAMP) AND ((valid_to IS NULL) OR (valid_to >= CURRENT_TIMESTAMP)) AND (NOT (EXISTS ( SELECT 1\n           FROM site_role_assignments newer\n          WHERE (newer.supersedes_id = a.id)))));",
+    "definition": " SELECT id AS assignment_id,\n    site_id,\n    user_id,\n    role,\n    valid_from,\n    valid_to\n   FROM site_role_assignments a\n  WHERE ((revoked_at IS NULL) AND (valid_from <= CURRENT_TIMESTAMP) AND ((valid_to IS NULL) OR (valid_to > CURRENT_TIMESTAMP)) AND (NOT (EXISTS ( SELECT 1\n           FROM site_role_assignments newer\n          WHERE (newer.supersedes_id = a.id)))));",
     "columns": [
       {
         "name": "assignment_id",
