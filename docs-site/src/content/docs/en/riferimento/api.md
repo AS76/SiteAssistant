@@ -299,6 +299,8 @@ A revision's file lives in the attachments table with `entity_type` `document_re
 
 The document list is not paginated beyond `limit`: whoever wants everything asks for the server's maximum, and a trimmed response is not presented as the whole register.
 
+Every revision also carries `issuedByName`, the name of whoever issued it (the actor of the issued event, not the author of the draft): it stays `null` on a draft and when the name is no longer available.
+
 ## Site progress
 
 Progress items imported from the site system are visible in the **Site progress** view. Imported fields stay read-only; step completion is recorded in the application or via API.

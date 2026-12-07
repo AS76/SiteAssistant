@@ -299,6 +299,8 @@ Il file di una revisione vive nella tabella degli allegati con `entity_type` `do
 
 L'elenco dei documenti non è paginato oltre `limit`: chiede il massimo del server chi vuole tutto, e una risposta troncata non si presenta come il registro intero.
 
+Ogni revisione porta anche `issuedByName`, il nome di chi ha emesso la revisione (l'attore dell'evento di emissione, non chi l'ha preparata): resta `null` su una bozza e quando il nome non è più disponibile.
+
 ## Avanzamento di cantiere
 
 Le voci di avanzamento importate dal sistema di cantiere sono visibili nella vista **Avanzamento**. I campi importati restano in sola lettura; il completamento degli step si registra dall'applicazione o via API.
