@@ -36,7 +36,7 @@ Ogni scrittura porta con sé la versione letta: se la voce è cambiata nel fratt
 
 ## Allegati e documenti
 
-Una corrispondenza porta allegati PDF o immagini fino a 10 MiB, caricati e cancellati da owner ed editor finché la voce è aperta: dopo la trasmissione o la chiusura gli allegati esistenti restano scaricabili ma non si toccano. Il download viaggia con la sessione, come per i documenti.
+Una corrispondenza porta allegati fino a 10 MiB — PDF, immagini, testo, CSV/TSV, documenti Office e OpenDocument, RTF, con tipo dichiarato ed estensione che devono coincidere — caricati e cancellati da owner ed editor finché la voce è aperta: dopo la trasmissione o la chiusura gli allegati esistenti restano scaricabili ma non si toccano. Il download viaggia con la sessione, come per i documenti.
 
 Un trasmittale elenca revisioni di documento **già emesse** nel cantiere: numero e etichetta della revisione restano fissati nell'elenco, e l'istantanea di trasmissione nomina esattamente i documenti inviati. Un RFI può invece riferirsi a una sola revisione facoltativa.
 
