@@ -442,6 +442,24 @@ Il registro NCR tiene le non conformità di cantiere rispetto a quanto richiesto
 
 Gli eventi sono in sola aggiunta e portano autore, istante e versione del rapporto; ogni atto scrive una riga di audit. Un elemento di un altro cantiere risponde sempre `404`, non `403`.
 
+## Registro WIR
+
+Il registro WIR (*work inspection request*, richiesta di ispezione dei lavori) chiede l'ispezione di un'opera e ne registra l'esito. Non è una dichiarazione di avanzamento né un'accettazione contrattuale: la richiesta nomina il luogo ispezionato e, quando la specifica conta, la revisione emessa del documento che descrive l'opera. L'ispezione è un atto separato, compiuto da un'altra persona: chi richiede non può ispezionare la propria richiesta. Per ora il registro è raggiungibile solo via API.
+
+Tutte le rotte richiedono il modulo `quality`, spento per impostazione predefinita. Creazione, chiusura e annullamento spettano a owner, editor e site manager; l'ispezione richiede il permesso di verifica (owner ed editor lo hanno sempre, gli altri ruoli quando vantano la capacità `verify`), mentre i file restano riservati a owner ed editor.
+
+| Metodo | Percorso | Accesso | Note |
+| :-- | :-- | :-- | :-- |
+| GET | `/api/quality/wirs?site_id=&status=&place_id=&limit=` | membro con `quality` | Elenco dal più recente. `status` è uno di `requested`, `passed`, `failed`, `closed`, `cancelled`; `place_id` filtra per luogo. `limit` va da 1 a **500** (predefinito 100). |
+| POST | `/api/quality/wirs` | owner/editor/site manager con `quality` | Crea la richiesta: `{ site_id, title, description, place_id, external_reference?, asset_id?, document_revision_id?, itp_point_code?, supersedes_wir_id? }`. `place_id` è obbligatorio (400 senza, `404 QUALITY_WIR_PLACE_NOT_FOUND` se il luogo non esiste). `document_revision_id` deve essere una revisione già emessa del cantiere (`409 QUALITY_WIR_REVISION_NOT_ISSUED` altrimenti). `itp_point_code` è testo libero, registrato così com'è. Il numero è progressivo per cantiere, allocato in modo atomico, con numero visibile `WIR-0001`; una collisione risponde `409 QUALITY_WIR_NUMBER_EXISTS`. Una revisione o un WIR sostituito di un altro cantiere rispondono `404`. |
+| GET | `/api/quality/wirs/{id}` | membro con `quality` | Dettaglio con eventi e allegati. Un WIR di un altro cantiere risponde `404`. |
+| POST | `/api/quality/wirs/{id}/events` | `inspected`: permesso di verifica; `closed` e `cancelled`: owner/editor/site manager | `{ event, version, note?, outcome? }`. `event` è `inspected`, `closed` o `cancelled` — `requested` si scrive solo alla creazione (`409 QUALITY_WIR_TRANSITION` altrimenti). `inspected` esige `outcome` (`passed` o `failed`) e una nota; un esito negativo richiede un motivo di almeno 3 caratteri e può collegare `quality_ncr_id`, un NCR dello stesso cantiere non annullato (`409 QUALITY_WIR_NCR_INVALID` altrimenti). Chi ha richiesto non può ispezionare la propria richiesta (`409 QUALITY_WIR_SELF_INSPECT`). `closed` è ammesso solo da `passed`. `cancelled` è ammesso solo da `requested` — dopo l'ispezione il fascicolo è prova — e richiede una nota. Una `version` superata risponde `409 QUALITY_WIR_CONFLICT`. |
+| POST | `/api/quality/wirs/{id}/attachment` | owner/editor con `quality` | Carica un allegato con `Idempotency-Key`, come per il registro NCR. Limite **10 MiB**, tipi ammessi come per i documenti. Ammesso solo finché la richiesta è `requested`: dopo l'ispezione `409 QUALITY_WIR_EVIDENCE_FROZEN`. Ogni caricamento o eliminazione avanza la versione del WIR. |
+| GET | `/api/quality/wirs/{id}/attachments/{attachmentId}` | membro con `quality` | Scarica un allegato, anche dopo l'ispezione. |
+| DELETE | `/api/quality/wirs/{id}/attachments/{attachmentId}` | owner/editor con `quality` | Elimina un allegato; solo finché la richiesta è `requested`, altrimenti `409 QUALITY_WIR_EVIDENCE_FROZEN`. |
+
+Gli eventi sono in sola aggiunta e portano autore, istante e versione della richiesta; ogni atto scrive una riga di audit. Un WIR di un altro cantiere risponde sempre `404`, non `403`.
+
 ## Prenotazioni ore
 
 Le prenotazioni si registrano anche dalla vista **Prenotazioni ore**. Tutte e tre le rotte richiedono sia `bookings` sia `workforce_names`, oltre ai ruoli sul cantiere indicati sotto.

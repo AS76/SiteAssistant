@@ -442,6 +442,24 @@ The NCR register keeps a site's nonconformities against the specified requiremen
 
 Events are append-only and carry the author, the instant and the report's version; every act writes one audit row. An entry of another site always answers `404`, not `403`.
 
+## WIR register
+
+The WIR register (*work inspection request*) asks for a piece of work to be inspected and records the outcome of that inspection. It is neither a progress declaration nor contractual acceptance: the request names the inspected place and, when the specification matters, the issued revision of the document that describes the work. The inspection is a separate act, carried out by another person: whoever requests cannot inspect their own request. For now the register is reachable through the API only.
+
+Every route requires the `quality` module, off by default. Creation, closure and cancellation belong to owners, editors and site managers; the inspection requires the verification permission (owners and editors always have it, other roles when they carry the `verify` capability), while files stay reserved to owners and editors.
+
+| Method | Path | Access | Notes |
+| :-- | :-- | :-- | :-- |
+| GET | `/api/quality/wirs?site_id=&status=&place_id=&limit=` | member with `quality` | Newest-first list. `status` is one of `requested`, `passed`, `failed`, `closed`, `cancelled`; `place_id` filters by place. `limit` runs from 1 to **500** (default 100). |
+| POST | `/api/quality/wirs` | owner/editor/site manager with `quality` | Creates the request: `{ site_id, title, description, place_id, external_reference?, asset_id?, document_revision_id?, itp_point_code?, supersedes_wir_id? }`. `place_id` is required (400 without it, `404 QUALITY_WIR_PLACE_NOT_FOUND` when the place does not exist). `document_revision_id` must be an already issued revision of the site (`409 QUALITY_WIR_REVISION_NOT_ISSUED` otherwise). `itp_point_code` is free text, recorded as written. The number is progressive per site, allocated atomically, with visible number `WIR-0001`; a collision answers `409 QUALITY_WIR_NUMBER_EXISTS`. A revision or a superseded WIR of another site answers `404`. |
+| GET | `/api/quality/wirs/{id}` | member with `quality` | Detail with events and attachments. A WIR of another site answers `404`. |
+| POST | `/api/quality/wirs/{id}/events` | `inspected`: verification permission; `closed` and `cancelled`: owner/editor/site manager | `{ event, version, note?, outcome? }`. `event` is `inspected`, `closed` or `cancelled` — `requested` is written at creation only (`409 QUALITY_WIR_TRANSITION` otherwise). `inspected` requires `outcome` (`passed` or `failed`) and a note; a failure requires a reason of at least 3 characters and may link `quality_ncr_id`, an existing non-cancelled NCR of the same site (`409 QUALITY_WIR_NCR_INVALID` otherwise). The requester cannot inspect their own request (`409 QUALITY_WIR_SELF_INSPECT`). `closed` is admitted only from `passed`. `cancelled` is admitted only from `requested` — after the inspection the record is evidence — and requires a note. A stale `version` answers `409 QUALITY_WIR_CONFLICT`. |
+| POST | `/api/quality/wirs/{id}/attachment` | owner/editor with `quality` | Uploads an attachment with `Idempotency-Key`, as for the NCR register. Limit **10 MiB**, accepted types as for the documents. Admitted only while the request is `requested`: after the inspection `409 QUALITY_WIR_EVIDENCE_FROZEN`. Every upload or deletion advances the WIR's version. |
+| GET | `/api/quality/wirs/{id}/attachments/{attachmentId}` | member with `quality` | Downloads an attachment, also after the inspection. |
+| DELETE | `/api/quality/wirs/{id}/attachments/{attachmentId}` | owner/editor with `quality` | Deletes an attachment; only while the request is `requested`, otherwise `409 QUALITY_WIR_EVIDENCE_FROZEN`. |
+
+Events are append-only and carry the author, the instant and the request's version; every act writes one audit row. A WIR of another site always answers `404`, not `403`.
+
 ## Time bookings
 
 Bookings are also recorded from the **Time bookings** view. All three endpoints require both `bookings` and `workforce_names` in addition to the site roles below.
