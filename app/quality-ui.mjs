@@ -442,8 +442,10 @@ export function qualityNcrEditFormMarkup(row, ctx = {}) {
   const sources = qualitySources.map(source =>
     `<option value="${esc(source)}"${ncr.source === source ? ' selected' : ''}>${esc(t(qualitySourceKey(source)))}</option>`).join('');
   return `<form class="quality-form" data-quality-form="edit"
-    data-ncr="${esc(ncr.id)}" data-version="${esc(ncr.version)}">
+    data-ncr="${esc(ncr.id)}" data-version="${esc(ncr.version)}"
+    data-company-name="${esc(ncr.responsibleCompanyName ?? '')}">
     <div class="form-error" role="alert" tabindex="-1" hidden></div>
+    <input type="hidden" name="responsibleCompanyId" value="${esc(ncr.responsibleCompanyId ?? '')}">
     <h4>${esc(t('qualityEditDraft'))}</h4>
     <div class="form-grid">
       <label class="field full" for="quality-edit-title"><span>${esc(t('qualityTitleField'))} *</span>

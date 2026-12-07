@@ -2757,10 +2757,14 @@ async function submitQualityForm(form) {
       return;
     }
     if (kind === 'edit') {
-      // A free-text name is not a registry reference: the id is cleared with it.
+      // The registry reference survives an edit that does not touch the company:
+      // it is cleared only when the user replaces the name with free text.
+      const typedCompany = String(data.responsibleCompanyName ?? '').trim();
+      const unchangedCompany = typedCompany === String(form.dataset.companyName ?? '').trim();
       const row = await api.updateQualityNcr(id, {
         title: data.title, description: data.description, severity: data.severity, source: data.source,
-        responsibleCompanyId: null, responsibleCompanyName: data.responsibleCompanyName,
+        responsibleCompanyId: unchangedCompany ? (String(data.responsibleCompanyId ?? '').trim() || null) : null,
+        responsibleCompanyName: data.responsibleCompanyName,
         externalReference: String(data.externalReference ?? '').trim() || null, version,
       });
       await refresh(row);

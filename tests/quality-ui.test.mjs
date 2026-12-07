@@ -10,7 +10,7 @@ import {
   canRecordResponse, canRejectResponse, canUploadNcrAttachment, canVerifyResolution, currentQualityResponse,
   formatQualityInstant, isQualityTerminal, needsResolutionEvidence, normalizeQualityNcr,
   qualityCanVerify, qualityCanWrite, qualityDispositionKey, qualityEventKey, qualityMessageKeys,
-  qualityNcrCreateFormMarkup, qualityNcrDetailMarkup, qualityNcrFiltersMarkup, qualityNcrListMarkup,
+  qualityNcrCreateFormMarkup, qualityNcrDetailMarkup, qualityNcrEditFormMarkup, qualityNcrFiltersMarkup, qualityNcrListMarkup,
   qualityNcrRow, qualitySeverityKey, qualitySourceKey, qualityStatusKey, QUALITY_NCR_LIST_LIMIT,
   severityBadgeMarkup,
 } from '../app/quality-ui.mjs';
@@ -325,6 +325,16 @@ test('detail markup escapes every nested user value and shows responses, timelin
   assert.match(html, /Cronologia/);
   assert.match(html, /Verifica della risoluzione/);
   assert.match(html, /Allegati/);
+});
+
+test('the edit form preserves the registry company until the name is replaced', () => {
+  const row = ncr({ status: 'draft', responsibleCompanyId: 'company-1', responsibleCompanyName: 'Synthetic company' });
+  const html = qualityNcrEditFormMarkup(row, context('owner'));
+  assert.match(html, /<input type="hidden" name="responsibleCompanyId" value="company-1">/);
+  assert.match(html, /data-company-name="Synthetic company"/);
+  // The submit path keeps the id only while the typed name is unchanged.
+  assert.match(appSource, /unchangedCompany \? \(String\(data\.responsibleCompanyId/);
+  assert.match(appSource, /form\.dataset\.companyName/);
 });
 
 test('a recorded response is never editable from the interface', () => {
