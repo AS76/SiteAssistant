@@ -5,7 +5,7 @@ description: 'Registro delle non conformità: numerazione per cantiere, risposta
 
 Il registro NCR (*non conformance report*, rapporto di non conformità) tiene le non conformità di un cantiere rispetto a quanto richiesto. Un NCR ha un titolo, una descrizione, una gravità, un'origine, un'impresa responsabile e un numero unico nel cantiere; il suo ciclo di vita attraversa risposte, accettazioni, verifiche e chiusura, e ogni passaggio resta registrato.
 
-Il registro vive nel modulo `quality`, spento per impostazione predefinita: la colonna compare nella tabella [Accessi per modulo](../../concetti/utenti-ruoli/#accessi-per-modulo) e va concessa con una spunta esplicita, oppure arriva con il preset **Completo**. Per ora il registro è raggiungibile solo via API: non esiste ancora una schermata. Vedi [API REST](../../riferimento/api/#registro-ncr).
+Il registro vive nel modulo `quality`, spento per impostazione predefinita: il preset **Standard** non lo concede, il **Completo** sì, e finché la tabella [Accessi per modulo](../../concetti/utenti-ruoli/#accessi-per-modulo) non mostra la colonna, l'accesso si concede via API con `PUT /api/member-access`. Per ora il registro è raggiungibile solo via API: non esiste ancora una schermata. Vedi [API REST](../../riferimento/api/#registro-ncr).
 
 ## Che cosa registra un NCR
 
