@@ -208,3 +208,4 @@ import './site-roles.test.mjs';
 import './site-roles-api.test.mjs';
 import './site-roles-ui.test.mjs';
 import './site-authorization-regression.test.mjs';
+import './authorization-characterization.test.mjs';
