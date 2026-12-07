@@ -1,0 +1,43 @@
+---
+title: Registro documenti
+description: I documenti del cantiere, con revisioni immutabili, emissione e ritiro.
+---
+
+La vista **Documenti** è il registro dei documenti del cantiere: disegni, procedure, istruzioni e rapporti, ognuno con un numero unico nel cantiere, una categoria e le sue revisioni. Una revisione emessa non si riscrive mai: cambiare il file di un documento è una nuova revisione, non una correzione.
+
+Il registro è un modulo **stretto**: la voce **Documenti** compare nella navigazione solo per chi ha ricevuto la spunta esplicita nella tabella **Accessi per modulo**. Nessun preset la concede da solo. Vedi [Accessi per modulo](../../concetti/utenti-ruoli/#accessi-per-modulo).
+
+## Consultare il registro
+
+1. Apri **Documenti** dalla navigazione.
+2. Leggi per ogni documento numero, titolo, categoria, emittente, revisione corrente e stato (**Attivo** o **Ritirato**).
+3. Apri un documento per il dettaglio: tutte le revisioni dalla più recente, con stato, data di emissione e file.
+
+L'elenco mostra i documenti più recenti fino al limite massimo di pagina del server e lo dichiara quando il registro è più lungo: non presenta l'elenco troncato come il registro intero.
+
+## Revisioni ed emissione
+
+Ogni revisione ha una sequenza, un'etichetta facoltativa unica nel documento e uno stato derivato dagli eventi del registro: **Bozza**, **Emessa** o **Superata**. Lo stato della revisione non si scrive: nasce da ciò che è accaduto.
+
+- Una revisione in **bozza** accetta il file: PDF, immagini, testo, CSV/TSV, documenti Office e OpenDocument, RTF, massimo **10 MiB**, con le stesse regole dei documenti allegati ai messaggi al cliente: il tipo dichiarato e l'estensione devono coincidere e i formati eseguibili o compressi sono rifiutati. Un titolo della revisione lasciato vuoto eredita il titolo del documento.
+- L'**emissione** richiede un file e vale solo per la revisione più recente del documento: emettere una revisione supererebbe le più nuove, e il registro non torna indietro. Emessa una revisione, la precedente diventa **superata**: la sua riga e il suo file non cambiano, è l'evento a dirlo.
+- Una revisione **emessa** è congelata: il file si scarica e non si sostituisce più. La tabella delle revisioni mostra chi ha emesso ciascuna revisione (campo `issuedByName` nell'API): è l'autore dell'emissione, non chi ha preparato la bozza; su una bozza il nome resta vuoto.
+- Il **ritiro** del documento richiede un motivo di almeno tre caratteri. Un documento ritirato resta leggibile con le sue revisioni e i suoi file, ma non accetta nuove revisioni né emissione.
+
+Emissione e revisioni non sono un atto contrattuale: emettere una revisione registra chi l'ha fatto e quando, non dice che un contratto ha accettato il documento.
+
+## Chi può fare cosa
+
+| Azione | Ruolo |
+| :-- | :-- |
+| Consultare documenti, revisioni e file | Membri del cantiere con il modulo `documents` |
+| Creare documenti, aggiungere revisioni, caricare file, emettere e ritirare | owner, editor |
+| Ruolo dimostrativo | Non scrive nel registro: un'appartenenza dimostrativa non è un autore di documenti |
+
+Ogni azione lascia una riga nel registro di audit, scritta nella stessa transazione dell'azione: vedi [API REST](../../riferimento/api/#registro-documenti).
+
+:::caution[Se il registro non risponde]
+- **Offline:** la vista richiede la connessione e non compone moduli. Le scritture non entrano in coda offline.
+- **Numero già usato:** il numero del documento è unico nel cantiere; un duplicato risponde con un conflitto e non viene rifiutato in silenzio.
+- **Emissione rifiutata:** senza file, su una revisione non più recente o su un documento ritirato il server risponde con il motivo tradotto nell'interfaccia, non con un errore generico.
+:::

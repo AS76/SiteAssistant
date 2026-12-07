@@ -10,6 +10,8 @@ description: Terminologia italiana e inglese usata in SiteAssistant.
 | Tipo di attività | Task type | Classificazione dell'attività: ordinaria (predefinita) o correttiva |
 | Idoneità | Fitness | Certificazione di un dipendente: abilitazione, visita medica, formazione o altro attestato |
 | HSE | HSE | Registro di near miss, infortuni e osservazioni di cantiere, senza dati sanitari |
+| Corrispondenza | Correspondence | Voce del registro delle comunicazioni formali del cantiere: RFI, istruzione, comunicazione, lettera o trasmittale |
+| Trasmittale | Transmittal | Corrispondenza che elenca le revisioni di documento trasmesse; l'istantanea di trasmissione nomina esattamente i documenti inviati |
 | Esecutore | Executor | Chi esegue materialmente l'attività |
 | Verificatore | Verifier | Chi controlla e chiude il lavoro |
 | Sottomissione | Submission | Passaggio a `to_verify` con nota di esecuzione |

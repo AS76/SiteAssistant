@@ -10,6 +10,8 @@ description: Italian and English terminology used in SiteAssistant.
 | Tipo di attività | Task type | Task classification: ordinary (default) or corrective |
 | Idoneità | Fitness | An employee's certification: licence, medical visit, training or other attestation |
 | HSE | HSE | Site register of near misses, accidents and observations, with no health data |
+| Corrispondenza | Correspondence | An entry in the site's register of formal communications: RFI, instruction, notice, letter or transmittal |
+| Trasmittale | Transmittal | A correspondence listing the document revisions transmitted; the transmission snapshot names exactly the documents sent |
 | Esecutore | Executor | The person who physically executes the task |
 | Verificatore | Verifier | The person who checks and closes the work |
 | Sottomissione | Submission | Move to `to_verify` with an execution note |

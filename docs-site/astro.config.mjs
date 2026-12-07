@@ -77,6 +77,7 @@ export default defineConfig({
           items: [
             { label: 'Panoramica', translations: { en: 'Overview' }, slug: 'moduli/panoramica' },
             { label: 'Attività e verifiche', translations: { en: 'Tasks and verification' }, slug: 'moduli/attivita' },
+            { label: 'Registro documenti', translations: { en: 'Document register' }, slug: 'moduli/documenti' },
             { label: 'Deviazioni', translations: { en: 'Deviations' }, slug: 'moduli/deviazioni' },
             { label: 'Comunicazione cliente', translations: { en: 'Client communication' }, slug: 'moduli/comunicazione-cliente' },
             { label: 'Diario di cantiere', translations: { en: 'Site diary' }, slug: 'moduli/diario' },
@@ -91,6 +92,7 @@ export default defineConfig({
             { label: 'Presenze in cantiere', translations: { en: 'Site attendance' }, slug: 'moduli/presenze' },
             { label: 'Struttura progetto (WBS)', translations: { en: 'Project structure (WBS)' }, slug: 'moduli/wbs' },
             { label: 'Fascicolo di consegna', translations: { en: 'Handover dossier' }, slug: 'moduli/fascicolo-consegna' },
+            { label: 'Corrispondenza', translations: { en: 'Correspondence' }, slug: 'moduli/corrispondenze' },
             { label: 'Impatti economici', translations: { en: 'Cost impacts' }, slug: 'moduli/impatti-economici' },
           ],
         },
