@@ -2883,9 +2883,13 @@ function wirCacheKey(user, selected, filters) {
 function invalidateWirs(selected) {
   const prefix = `${session?.user?.id ?? ''}:${selected}:`;
   for (const key of [...wirCache.keys()]) if (key.startsWith(prefix)) wirCache.delete(key);
+  // Places and NCR references can change outside this view (Places screen,
+  // NCR register), so a WIR refresh must not reuse a stale reference list.
+  wirPlacesCache.delete(selected);
+  wirNcrCache.delete(selected);
 }
-async function loadWirPlaces(selected) {
-  if (wirPlacesCache.has(selected)) return wirPlacesCache.get(selected);
+async function loadWirPlaces(selected, { force = false } = {}) {
+  if (!force && wirPlacesCache.has(selected)) return wirPlacesCache.get(selected);
   const rows = await freshApi.listPlaces(selected, { includeArchived: false }).catch(() => []);
   wirPlacesCache.set(selected, rows);
   return rows;
@@ -2954,7 +2958,7 @@ async function showWirCreate() {
   const selected = siteId;
   showModal(t('wirsNew'), `<p role="status">${t('loading')}</p>`);
   const stamp = modalVersion;
-  const places = await loadWirPlaces(selected);
+  const places = await loadWirPlaces(selected, { force: true });
   if (stamp !== modalVersion || selected !== siteId) return;
   showModal(t('wirsNew'), wirCreateFormMarkup({ ...wirViewContext(), places }));
 }
@@ -3073,11 +3077,33 @@ async function submitWirForm(form) {
     if (kind === 'attachment') {
       const files = [...form.querySelectorAll('input[type=file]')].flatMap(input => [...(input.files ?? [])]);
       if (!files.length) throw new Error('wirAttachmentInvalid');
-      // One upload per file, in order: a failure stops the batch instead of
-      // leaving the operator with a half-attached set they cannot see.
+      // Validate the whole selection before sending anything: a local rejection
+      // must not leave earlier files already persisted but invisible.
       for (const file of files) {
         if (!file.size || file.size > 10 * 1024 * 1024) throw new Error('wirAttachmentInvalid');
-        await api.uploadQualityWirAttachment(id, file);
+      }
+      let uploaded = 0;
+      try {
+        for (const file of files) {
+          await api.uploadQualityWirAttachment(id, file);
+          uploaded += 1;
+        }
+      } catch (error) {
+        if (uploaded > 0) {
+          // The earlier files are already stored. Make them visible and clear
+          // the input so the operator does not send the same files again.
+          form.querySelectorAll('input[type=file]').forEach(input => { input.value = ''; });
+          const row = await freshApi.getQualityWir(id).catch(() => null);
+          if (row) {
+            invalidateWirs(selected);
+            if (siteId === selected && view === 'wirs') render();
+            if (selected === siteId && modalStamp === modalVersion) {
+              openWirDetail(row, t('wirAttachmentPartial'));
+              return;
+            }
+          }
+        }
+        throw error;
       }
       await refresh(await freshApi.getQualityWir(id));
     }

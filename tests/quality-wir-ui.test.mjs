@@ -478,3 +478,19 @@ test('formatting helpers do not invent an instant', () => {
   assert.equal(wirNumber(wir({ displayNumber: null, number: 7 })), 'WIR-0007');
   assert.equal(wirNumber(wir({ displayNumber: 'WIR-0042', number: 42 })), 'WIR-0042');
 });
+
+test('references refresh and a partial attachment batch stays visible', () => {
+  // A WIR refresh must not reuse place or NCR lists cached before another screen changed them.
+  assert.match(appSource, /wirPlacesCache\.delete\(selected\)/);
+  assert.match(appSource, /wirNcrCache\.delete\(selected\)/);
+  assert.match(appSource, /loadWirPlaces\(selected, \{ force: true \}\)/);
+  // The whole selection is validated before the first upload.
+  const submit = appSource.slice(appSource.indexOf('async function submitWirForm('),
+    appSource.indexOf('function auditEntityType()'));
+  assert.match(submit, /for \(const file of files\) \{\n        if \(!file\.size/);
+  // After a partial failure the stored files are shown and the input is cleared.
+  assert.match(submit, /input\.value = ''/);
+  assert.match(submit, /openWirDetail\(row, t\('wirAttachmentPartial'\)\)/);
+  assert.ok(messages.it.wirAttachmentPartial);
+  assert.ok(messages.en.wirAttachmentPartial);
+});
