@@ -62,6 +62,31 @@ test('every WIR i18n key exists in both languages and is not the same string', (
   }
 });
 
+test('the WIR attachment hint describes the accepted families, not only PDF and images', async () => {
+  // The copy must follow the server facts: a 10 MiB per-file limit and the
+  // client-message document families, with no archives or executables.
+  const repositorySource = await readFile(new URL('../server/repository.mjs', import.meta.url), 'utf8');
+  assert.match(repositorySource, /export const MAX_CLIENT_MESSAGE_ATTACHMENT_BYTES = 10 \* 1024 \* 1024;/);
+  assert.match(repositorySource, /export const MAX_QUALITY_WIR_ATTACHMENT_BYTES = MAX_CLIENT_MESSAGE_ATTACHMENT_BYTES;/);
+
+  for (const [language, hint, invalid] of [
+    ['it', messages.it.wirAttachmentHint, messages.it.wirAttachmentInvalid],
+    ['en', messages.en.wirAttachmentHint, messages.en.wirAttachmentInvalid],
+  ]) {
+    for (const text of [hint, invalid]) {
+      assert.match(text, /10 MiB/, `${language}: per-file limit`);
+      assert.match(text, /PDF/, `${language}: PDF`);
+      assert.match(text, /immagin|image/i, `${language}: images`);
+      assert.match(text, /CSV\/TSV/, `${language}: CSV and TSV`);
+      assert.match(text, /Word\/Excel\/PowerPoint/, `${language}: Office documents`);
+      assert.match(text, /OpenDocument/, `${language}: OpenDocument`);
+      assert.match(text, /RTF/, `${language}: RTF`);
+      assert.match(text, /testo|text/i, `${language}: plain text`);
+      assert.doesNotMatch(text, /PDF o immagine|PDF or image/i, `${language}: not PDF/image only`);
+    }
+  }
+});
+
 test('the server WIR error codes are translated and wired in the app', () => {
   const codes = {
     QUALITY_WIR_CONFLICT: 'wirErrorConflict', QUALITY_WIR_TRANSITION: 'wirErrorTransition',
