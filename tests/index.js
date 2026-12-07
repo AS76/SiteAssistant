@@ -200,6 +200,7 @@ import './documents-ui.test.mjs';
 import './correspondence-ui.test.mjs';
 import './quality-ui.test.mjs';
 import './quality-ncrs.test.mjs';
+import './quality-wirs.test.mjs';
 
 import './site-roles.test.mjs';
 import './site-roles-api.test.mjs';

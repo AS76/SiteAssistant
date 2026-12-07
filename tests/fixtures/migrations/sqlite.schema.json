@@ -2147,6 +2147,132 @@
       }
     ]
   },
+  "index quality_wir_events_wir": {
+    "relation": "quality_wir_events",
+    "sql": "CREATE INDEX quality_wir_events_wir\n  ON quality_wir_events(wir_id, at, id)",
+    "columns": [
+      {
+        "name": "wir_id",
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 1
+      },
+      {
+        "name": "at",
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 1
+      },
+      {
+        "name": "id",
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 1
+      },
+      {
+        "name": null,
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 0
+      }
+    ]
+  },
+  "index quality_wirs_document_revision": {
+    "relation": "quality_wirs",
+    "sql": "CREATE INDEX quality_wirs_document_revision\n  ON quality_wirs(document_revision_id)",
+    "columns": [
+      {
+        "name": "document_revision_id",
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 1
+      },
+      {
+        "name": null,
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 0
+      }
+    ]
+  },
+  "index quality_wirs_place": {
+    "relation": "quality_wirs",
+    "sql": "CREATE INDEX quality_wirs_place\n  ON quality_wirs(site_id, place_id)",
+    "columns": [
+      {
+        "name": "site_id",
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 1
+      },
+      {
+        "name": "place_id",
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 1
+      },
+      {
+        "name": null,
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 0
+      }
+    ]
+  },
+  "index quality_wirs_site_created": {
+    "relation": "quality_wirs",
+    "sql": "CREATE INDEX quality_wirs_site_created\n  ON quality_wirs(site_id, created_at, id)",
+    "columns": [
+      {
+        "name": "site_id",
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 1
+      },
+      {
+        "name": "created_at",
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 1
+      },
+      {
+        "name": "id",
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 1
+      },
+      {
+        "name": null,
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 0
+      }
+    ]
+  },
+  "index quality_wirs_site_status": {
+    "relation": "quality_wirs",
+    "sql": "CREATE INDEX quality_wirs_site_status\n  ON quality_wirs(site_id, status)",
+    "columns": [
+      {
+        "name": "site_id",
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 1
+      },
+      {
+        "name": "status",
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 1
+      },
+      {
+        "name": null,
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 0
+      }
+    ]
+  },
   "index reconciliation_applied_occurrence": {
     "relation": "reconciliation_items",
     "sql": "CREATE UNIQUE INDEX reconciliation_applied_occurrence ON reconciliation_items(site_id, module, record_id, field, source_revision)\n  WHERE applied_at IS NOT NULL",
@@ -4777,7 +4903,7 @@
   },
   "table attachments": {
     "relation": "attachments",
-    "sql": "CREATE TABLE \"attachments\" (\n  id TEXT PRIMARY KEY NOT NULL,\n  site_id TEXT NOT NULL REFERENCES sites(id),\n  entity_type TEXT NOT NULL CHECK (entity_type IN ('task', 'diary', 'site', 'hse_event', 'hse_inspection', 'deviation', 'client_message', 'document_revision', 'correspondence', 'quality_ncr', 'quality_ncr_response', 'quality_ncr_event')),\n  entity_id TEXT NOT NULL,\n  filename TEXT NOT NULL,\n  mime TEXT NOT NULL,\n  size INTEGER NOT NULL,\n  content_sha256 TEXT NOT NULL,\n  storage_locator TEXT NOT NULL,\n  manifest_version TEXT NOT NULL DEFAULT 'v1',\n  uploaded_by TEXT REFERENCES users(id),\n  created_at TEXT NOT NULL,\n  provenance_source TEXT,\n  provenance_reason TEXT\n    CONSTRAINT attachments_provenance_check CHECK (\n      (provenance_source IS NULL AND provenance_reason IS NULL)\n      OR (provenance_source IS NOT NULL AND provenance_reason IS NOT NULL AND uploaded_by IS NOT NULL\n        AND length(trim(provenance_source)) BETWEEN 1 AND 80\n        AND length(trim(provenance_reason)) BETWEEN 1 AND 1000)\n    )\n)",
+    "sql": "CREATE TABLE \"attachments\" (\n  id TEXT PRIMARY KEY NOT NULL,\n  site_id TEXT NOT NULL REFERENCES sites(id),\n  entity_type TEXT NOT NULL CHECK (entity_type IN ('task', 'diary', 'site', 'hse_event', 'hse_inspection', 'deviation', 'client_message', 'document_revision', 'correspondence', 'quality_ncr', 'quality_ncr_response', 'quality_ncr_event', 'quality_wir')),\n  entity_id TEXT NOT NULL,\n  filename TEXT NOT NULL,\n  mime TEXT NOT NULL,\n  size INTEGER NOT NULL,\n  content_sha256 TEXT NOT NULL,\n  storage_locator TEXT NOT NULL,\n  manifest_version TEXT NOT NULL DEFAULT 'v1',\n  uploaded_by TEXT REFERENCES users(id),\n  created_at TEXT NOT NULL,\n  provenance_source TEXT,\n  provenance_reason TEXT\n    CONSTRAINT attachments_provenance_check CHECK (\n      (provenance_source IS NULL AND provenance_reason IS NULL)\n      OR (provenance_source IS NOT NULL AND provenance_reason IS NOT NULL AND uploaded_by IS NOT NULL\n        AND length(trim(provenance_source)) BETWEEN 1 AND 80\n        AND length(trim(provenance_reason)) BETWEEN 1 AND 1000)\n    )\n)",
     "columns": [
       {
         "name": "id",
@@ -4936,7 +5062,7 @@
   },
   "table audit_events": {
     "relation": "audit_events",
-    "sql": "CREATE TABLE \"audit_events\" (\n  id TEXT PRIMARY KEY NOT NULL,\n  site_id TEXT NOT NULL REFERENCES sites(id),\n  entity_type TEXT NOT NULL CONSTRAINT audit_events_entity_type_check CHECK (entity_type IN ('hse_event', 'certification', 'tool', 'site', 'hse_asset', 'hse_inspection', 'hse_inspection_template', 'inspection_finding', 'purchase_order', 'purchase_order_item', 'package', 'package_item', 'shipment', 'shipment_receipt', 'deviation', 'task', 'place', 'asset', 'wbs_place_link', 'handover_dossier', 'handover_revision', 'handover_attestation', 'handover_release', 'handover_release_state', 'handover_execution_link', 'workforce_person_link', 'workforce_company_link', 'workforce_team_link', 'site_role_assignment', 'wbs', 'client_message', 'member_workforce_link', 'progress_declaration', 'document', 'document_revision', 'correspondence', 'correspondence_snapshot', 'correspondence_transmittal_item', 'quality_ncr', 'quality_ncr_response')),\n  entity_id TEXT NOT NULL,\n  action TEXT NOT NULL CHECK (action IN ('create', 'update', 'delete', 'read', 'move', 'archive', 'revoke')),\n  at TEXT NOT NULL,\n  actor TEXT NOT NULL,\n  changes TEXT NOT NULL\n)",
+    "sql": "CREATE TABLE \"audit_events\" (\n  id TEXT PRIMARY KEY NOT NULL,\n  site_id TEXT NOT NULL REFERENCES sites(id),\n  entity_type TEXT NOT NULL CONSTRAINT audit_events_entity_type_check CHECK (entity_type IN ('hse_event', 'certification', 'tool', 'site', 'hse_asset', 'hse_inspection', 'hse_inspection_template', 'inspection_finding', 'purchase_order', 'purchase_order_item', 'package', 'package_item', 'shipment', 'shipment_receipt', 'deviation', 'task', 'place', 'asset', 'wbs_place_link', 'handover_dossier', 'handover_revision', 'handover_attestation', 'handover_release', 'handover_release_state', 'handover_execution_link', 'workforce_person_link', 'workforce_company_link', 'workforce_team_link', 'site_role_assignment', 'wbs', 'client_message', 'member_workforce_link', 'progress_declaration', 'document', 'document_revision', 'correspondence', 'correspondence_snapshot', 'correspondence_transmittal_item', 'quality_ncr', 'quality_ncr_response', 'quality_wir')),\n  entity_id TEXT NOT NULL,\n  action TEXT NOT NULL CHECK (action IN ('create', 'update', 'delete', 'read', 'move', 'archive', 'revoke')),\n  at TEXT NOT NULL,\n  actor TEXT NOT NULL,\n  changes TEXT NOT NULL\n)",
     "columns": [
       {
         "name": "id",
@@ -16450,6 +16576,529 @@
       }
     ]
   },
+  "table quality_wir_counters": {
+    "relation": "quality_wir_counters",
+    "sql": "CREATE TABLE quality_wir_counters (\n  site_id TEXT PRIMARY KEY NOT NULL REFERENCES sites(id),\n  last_number INTEGER NOT NULL CHECK (last_number >= 1)\n)",
+    "columns": [
+      {
+        "name": "site_id",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 1,
+        "hidden": 0
+      },
+      {
+        "name": "last_number",
+        "type": "INTEGER",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      }
+    ],
+    "foreignKeys": [
+      {
+        "id": 0,
+        "seq": 0,
+        "table": "sites",
+        "from": "site_id",
+        "to": "id",
+        "on_update": "NO ACTION",
+        "on_delete": "NO ACTION",
+        "match": "NONE"
+      }
+    ],
+    "implicitIndexes": [
+      {
+        "origin": "pk",
+        "columns": [
+          {
+            "name": "site_id",
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 1
+          },
+          {
+            "name": null,
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 0
+          }
+        ]
+      }
+    ]
+  },
+  "table quality_wir_events": {
+    "relation": "quality_wir_events",
+    "sql": "CREATE TABLE quality_wir_events (\n  id TEXT PRIMARY KEY NOT NULL,\n  wir_id TEXT NOT NULL REFERENCES quality_wirs(id) ON DELETE CASCADE,\n  site_id TEXT NOT NULL REFERENCES sites(id),\n  event TEXT NOT NULL CHECK (event IN ('requested', 'inspected', 'closed', 'cancelled')),\n  actor_id TEXT NOT NULL REFERENCES users(id),\n  at TEXT NOT NULL,\n  note TEXT NULL,\n  version INTEGER NOT NULL\n)",
+    "columns": [
+      {
+        "name": "id",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 1,
+        "hidden": 0
+      },
+      {
+        "name": "wir_id",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "site_id",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "event",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "actor_id",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "at",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "note",
+        "type": "TEXT",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "version",
+        "type": "INTEGER",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      }
+    ],
+    "foreignKeys": [
+      {
+        "id": 0,
+        "seq": 0,
+        "table": "users",
+        "from": "actor_id",
+        "to": "id",
+        "on_update": "NO ACTION",
+        "on_delete": "NO ACTION",
+        "match": "NONE"
+      },
+      {
+        "id": 1,
+        "seq": 0,
+        "table": "sites",
+        "from": "site_id",
+        "to": "id",
+        "on_update": "NO ACTION",
+        "on_delete": "NO ACTION",
+        "match": "NONE"
+      },
+      {
+        "id": 2,
+        "seq": 0,
+        "table": "quality_wirs",
+        "from": "wir_id",
+        "to": "id",
+        "on_update": "NO ACTION",
+        "on_delete": "CASCADE",
+        "match": "NONE"
+      }
+    ],
+    "implicitIndexes": [
+      {
+        "origin": "pk",
+        "columns": [
+          {
+            "name": "id",
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 1
+          },
+          {
+            "name": null,
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 0
+          }
+        ]
+      }
+    ]
+  },
+  "table quality_wirs": {
+    "relation": "quality_wirs",
+    "sql": "CREATE TABLE quality_wirs (\n  id TEXT PRIMARY KEY NOT NULL,\n  site_id TEXT NOT NULL REFERENCES sites(id),\n  number INTEGER NOT NULL CHECK (number >= 1),\n  display_number TEXT NOT NULL,\n  external_reference TEXT NULL,\n  title TEXT NOT NULL,\n  description TEXT NOT NULL,\n  -- The place the inspection is about: mandatory and of the same site.\n  place_id TEXT NOT NULL,\n  asset_id TEXT NULL,\n  -- The exact issued revision the work is specified by, of the same site.\n  document_revision_id TEXT NULL REFERENCES document_revisions(id),\n  -- A free text point of the inspection and test plan: recorded as written and\n  -- never interpreted until the ITP slice gives it a reference.\n  itp_point_code TEXT NULL,\n  requested_by_id TEXT NOT NULL REFERENCES users(id),\n  requested_at TEXT NOT NULL,\n  inspector_id TEXT NULL REFERENCES users(id),\n  inspected_at TEXT NULL,\n  outcome_note TEXT NULL,\n  -- The NCR raised from a failed inspection, of the same site and not cancelled.\n  quality_ncr_id TEXT NULL REFERENCES quality_ncrs(id),\n  -- A re-inspection is a new WIR that names the previous one; the previous\n  -- stays failed and immutable.\n  supersedes_wir_id TEXT NULL REFERENCES quality_wirs(id),\n  status TEXT NOT NULL DEFAULT 'requested'\n    CHECK (status IN ('requested', 'passed', 'failed', 'closed', 'cancelled')),\n  version INTEGER NOT NULL DEFAULT 1 CHECK (version >= 1),\n  created_at TEXT NOT NULL,\n  updated_at TEXT NOT NULL,\n  UNIQUE (site_id, number),\n  UNIQUE (site_id, display_number),\n  FOREIGN KEY (site_id, place_id) REFERENCES places(site_id, id),\n  FOREIGN KEY (site_id, asset_id) REFERENCES assets(site_id, id)\n)",
+    "columns": [
+      {
+        "name": "id",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 1,
+        "hidden": 0
+      },
+      {
+        "name": "site_id",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "number",
+        "type": "INTEGER",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "display_number",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "external_reference",
+        "type": "TEXT",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "title",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "description",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "place_id",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "asset_id",
+        "type": "TEXT",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "document_revision_id",
+        "type": "TEXT",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "itp_point_code",
+        "type": "TEXT",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "requested_by_id",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "requested_at",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "inspector_id",
+        "type": "TEXT",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "inspected_at",
+        "type": "TEXT",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "outcome_note",
+        "type": "TEXT",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "quality_ncr_id",
+        "type": "TEXT",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "supersedes_wir_id",
+        "type": "TEXT",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "status",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": "'requested'",
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "version",
+        "type": "INTEGER",
+        "required": 1,
+        "default_value": "1",
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "created_at",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "updated_at",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      }
+    ],
+    "foreignKeys": [
+      {
+        "id": 0,
+        "seq": 0,
+        "table": "assets",
+        "from": "site_id",
+        "to": "site_id",
+        "on_update": "NO ACTION",
+        "on_delete": "NO ACTION",
+        "match": "NONE"
+      },
+      {
+        "id": 0,
+        "seq": 1,
+        "table": "assets",
+        "from": "asset_id",
+        "to": "id",
+        "on_update": "NO ACTION",
+        "on_delete": "NO ACTION",
+        "match": "NONE"
+      },
+      {
+        "id": 1,
+        "seq": 0,
+        "table": "places",
+        "from": "site_id",
+        "to": "site_id",
+        "on_update": "NO ACTION",
+        "on_delete": "NO ACTION",
+        "match": "NONE"
+      },
+      {
+        "id": 1,
+        "seq": 1,
+        "table": "places",
+        "from": "place_id",
+        "to": "id",
+        "on_update": "NO ACTION",
+        "on_delete": "NO ACTION",
+        "match": "NONE"
+      },
+      {
+        "id": 2,
+        "seq": 0,
+        "table": "quality_wirs",
+        "from": "supersedes_wir_id",
+        "to": "id",
+        "on_update": "NO ACTION",
+        "on_delete": "NO ACTION",
+        "match": "NONE"
+      },
+      {
+        "id": 3,
+        "seq": 0,
+        "table": "quality_ncrs",
+        "from": "quality_ncr_id",
+        "to": "id",
+        "on_update": "NO ACTION",
+        "on_delete": "NO ACTION",
+        "match": "NONE"
+      },
+      {
+        "id": 4,
+        "seq": 0,
+        "table": "users",
+        "from": "inspector_id",
+        "to": "id",
+        "on_update": "NO ACTION",
+        "on_delete": "NO ACTION",
+        "match": "NONE"
+      },
+      {
+        "id": 5,
+        "seq": 0,
+        "table": "users",
+        "from": "requested_by_id",
+        "to": "id",
+        "on_update": "NO ACTION",
+        "on_delete": "NO ACTION",
+        "match": "NONE"
+      },
+      {
+        "id": 6,
+        "seq": 0,
+        "table": "document_revisions",
+        "from": "document_revision_id",
+        "to": "id",
+        "on_update": "NO ACTION",
+        "on_delete": "NO ACTION",
+        "match": "NONE"
+      },
+      {
+        "id": 7,
+        "seq": 0,
+        "table": "sites",
+        "from": "site_id",
+        "to": "id",
+        "on_update": "NO ACTION",
+        "on_delete": "NO ACTION",
+        "match": "NONE"
+      }
+    ],
+    "implicitIndexes": [
+      {
+        "origin": "pk",
+        "columns": [
+          {
+            "name": "id",
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 1
+          },
+          {
+            "name": null,
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 0
+          }
+        ]
+      },
+      {
+        "origin": "u",
+        "columns": [
+          {
+            "name": "site_id",
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 1
+          },
+          {
+            "name": "display_number",
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 1
+          },
+          {
+            "name": null,
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 0
+          }
+        ]
+      },
+      {
+        "origin": "u",
+        "columns": [
+          {
+            "name": "site_id",
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 1
+          },
+          {
+            "name": "number",
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 1
+          },
+          {
+            "name": null,
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 0
+          }
+        ]
+      }
+    ]
+  },
   "table reconciliation_adoptions": {
     "relation": "reconciliation_adoptions",
     "sql": "CREATE TABLE reconciliation_adoptions (\n  site_id UUID NOT NULL REFERENCES sites(id),\n  module TEXT NOT NULL,\n  enabled BOOLEAN NOT NULL,\n  revision INTEGER NOT NULL,\n  changed_at TIMESTAMPTZ NOT NULL,\n  changed_by UUID NOT NULL REFERENCES users(id),\n  PRIMARY KEY (site_id, module)\n)",
@@ -25586,6 +26235,14 @@
   "trigger quality_ncr_responses_no_update": {
     "relation": "quality_ncr_responses",
     "sql": "CREATE TRIGGER quality_ncr_responses_no_update BEFORE UPDATE ON quality_ncr_responses\nBEGIN SELECT RAISE(ABORT, 'quality_ncr_responses is append-only'); END"
+  },
+  "trigger quality_wir_events_no_delete": {
+    "relation": "quality_wir_events",
+    "sql": "CREATE TRIGGER quality_wir_events_no_delete BEFORE DELETE ON quality_wir_events\nWHEN EXISTS (SELECT 1 FROM quality_wirs WHERE id = OLD.wir_id)\nBEGIN SELECT RAISE(ABORT, 'quality_wir_events is append-only'); END"
+  },
+  "trigger quality_wir_events_no_update": {
+    "relation": "quality_wir_events",
+    "sql": "CREATE TRIGGER quality_wir_events_no_update BEFORE UPDATE ON quality_wir_events\nBEGIN SELECT RAISE(ABORT, 'quality_wir_events is append-only'); END"
   },
   "trigger release_decisions_no_delete": {
     "relation": "release_decisions",

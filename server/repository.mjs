@@ -1074,12 +1074,15 @@ export const MAX_CORRESPONDENCE_ATTACHMENT_BYTES = MAX_CLIENT_MESSAGE_ATTACHMENT
 // A quality record carries the same kind of document: a photograph, a test
 // report or a signed disposition, never an archive or an executable.
 export const MAX_QUALITY_NCR_ATTACHMENT_BYTES = MAX_CLIENT_MESSAGE_ATTACHMENT_BYTES;
+// A work inspection request carries the same kind of evidence: a photograph, a
+// test report or a signed inspection record.
+export const MAX_QUALITY_WIR_ATTACHMENT_BYTES = MAX_CLIENT_MESSAGE_ATTACHMENT_BYTES;
 const CLIENT_MESSAGE_ATTACHMENT_STATES = ['draft', 'rejected'];
 const CLIENT_MESSAGE_ATTACHMENT_WRITE_ROLES = ['owner', 'editor'];
 const DOCUMENT_REVISION_WRITE_ROLES = ['owner', 'editor'];
 const CORRESPONDENCE_WRITE_ROLES = ['owner', 'editor'];
 const QUALITY_NCR_WRITE_ROLES = ['owner', 'editor'];
-const QUALITY_ATTACHMENT_TYPES = ['quality_ncr', 'quality_ncr_response', 'quality_ncr_event'];
+const QUALITY_ATTACHMENT_TYPES = ['quality_ncr', 'quality_ncr_response', 'quality_ncr_event', 'quality_wir'];
 // Verification attests the files that were there: freeze them at that point,
 // not only at closure, or an owner could delete the evidence after verifying it.
 const QUALITY_FROZEN_STATES = ['resolution_verified', 'closed', 'cancelled'];
@@ -1108,11 +1111,11 @@ const CLIENT_MESSAGE_ATTACHMENT_TYPES = new Map([
   ['application/vnd.oasis.opendocument.presentation', ['odp']],
   ['application/rtf', ['rtf']],
 ]);
-const attachmentTables = { task: 'tasks', diary: 'diary', site: 'sites', hse_event: 'hse_events', hse_inspection: 'hse_inspections', deviation: 'deviations', client_message: 'client_messages', document_revision: 'document_revisions', correspondence: 'correspondence', quality_ncr: 'quality_ncrs', quality_ncr_response: 'quality_ncr_responses', quality_ncr_event: 'quality_ncr_events' };
+const attachmentTables = { task: 'tasks', diary: 'diary', site: 'sites', hse_event: 'hse_events', hse_inspection: 'hse_inspections', deviation: 'deviations', client_message: 'client_messages', document_revision: 'document_revisions', correspondence: 'correspondence', quality_ncr: 'quality_ncrs', quality_ncr_response: 'quality_ncr_responses', quality_ncr_event: 'quality_ncr_events', quality_wir: 'quality_wirs' };
 // Client messages are gated by the site role and have no module key of their
 // own. The always-allowed 'sites' module keeps requireModule from adding a
 // second restriction that the message routes themselves do not have.
-export const attachmentModules = { task: 'tasks', diary: 'diary', site: 'sites', hse_event: 'hse', hse_inspection: 'hse', deviation: 'deviations', client_message: 'sites', document_revision: 'documents', correspondence: 'documents', quality_ncr: 'quality', quality_ncr_response: 'quality', quality_ncr_event: 'quality' };
+export const attachmentModules = { task: 'tasks', diary: 'diary', site: 'sites', hse_event: 'hse', hse_inspection: 'hse', deviation: 'deviations', client_message: 'sites', document_revision: 'documents', correspondence: 'documents', quality_ncr: 'quality', quality_ncr_response: 'quality', quality_ncr_event: 'quality', quality_wir: 'quality' };
 const hseAttachmentTypes = ['hse_event', 'hse_inspection'];
 
 function attachmentUser(user) {
@@ -1138,12 +1141,18 @@ async function correspondenceFrozen(db, entity) {
 // A quality attachment resolves through the caller's membership first: another
 // site's record is a 404 before its state is judged. The NCR file set is mutable
 // until the record is closed or cancelled; a recorded response or event is
-// evidence and admits no file write at all.
+// evidence and admits no file write at all. A WIR file set is mutable only until
+// the inspection act, because the inspected state is the evidence.
 async function qualityAttachmentEntity(db, entityType, entityId, userId) {
   if (entityType === 'quality_ncr') {
     return db.get(`SELECT n.* FROM quality_ncrs n
       JOIN accessible_site_members a ON a.site_id = n.site_id AND a.user_id = ?
       WHERE n.id = ?`, userId, entityId);
+  }
+  if (entityType === 'quality_wir') {
+    return db.get(`SELECT w.* FROM quality_wirs w
+      JOIN accessible_site_members a ON a.site_id = w.site_id AND a.user_id = ?
+      WHERE w.id = ?`, userId, entityId);
   }
   if (entityType === 'quality_ncr_response') {
     return db.get(`SELECT r.* FROM quality_ncr_responses r
@@ -1156,6 +1165,14 @@ async function qualityAttachmentEntity(db, entityType, entityId, userId) {
 }
 
 async function qualityAttachmentFrozen(entityType, entity) {
+  if (entityType === 'quality_wir') {
+    // The inspection act freezes the files: the inspected state is evidence, so
+    // the set cannot change after it, not only at closure.
+    if (entity.status !== 'requested') {
+      fail(409, 'The evidence of this WIR is frozen.', 'QUALITY_WIR_EVIDENCE_FROZEN');
+    }
+    return;
+  }
   if (entityType !== 'quality_ncr') {
     // A response or an event becomes evidence when it is recorded; the time to
     // attach files is before the act, on the NCR whose version the actor read.
@@ -1204,7 +1221,10 @@ export async function attachmentEntity(db, input, user, roles) {
     // Resolve through membership first: another site's record is a 404, not a
     // 403 that confirms it exists.
     entity = await qualityAttachmentEntity(db, input.entity_type, entityId, user.id);
-    if (!entity) fail(404, 'Unknown quality record.', 'QUALITY_NCR_NOT_FOUND');
+    if (!entity) {
+      fail(404, 'Unknown quality record.',
+        input.entity_type === 'quality_wir' ? 'QUALITY_WIR_NOT_FOUND' : 'QUALITY_NCR_NOT_FOUND');
+    }
     if (roles) await qualityAttachmentFrozen(input.entity_type, entity);
   } else {
     entity = await db.get(`SELECT * FROM ${attachmentTables[input.entity_type]} WHERE id = ?`, entityId);
@@ -1454,6 +1474,12 @@ export async function createAttachment(db, input, user, storage = new S3Storage(
         await tx.run('UPDATE quality_ncrs SET version = version + 1, updated_at = ? WHERE id = ?',
           new Date().toISOString(), entityId);
       }
+      // A WIR file is part of the set the inspector attests: changing it advances
+      // the WIR version, so a stale inspector cannot sign a set they never saw.
+      if (input.entity_type === 'quality_wir') {
+        await tx.run('UPDATE quality_wirs SET version = version + 1, updated_at = ? WHERE id = ?',
+          new Date().toISOString(), entityId);
+      }
       const current = await attachmentEntity(tx, input, user, writeRoles);
       if (current.siteId !== siteId) fail(403, 'Attachment entity changed site.', 'FORBIDDEN');
       // A message and a revision have one document, not a collection: the
@@ -1582,6 +1608,10 @@ export async function deleteAttachment(db, id, user, storage = new S3Storage()) 
     }
     if (row.entity_type === 'quality_ncr') {
       await tx.run('UPDATE quality_ncrs SET version = version + 1, updated_at = ? WHERE id = ?',
+        new Date().toISOString(), row.entity_id);
+    }
+    if (row.entity_type === 'quality_wir') {
+      await tx.run('UPDATE quality_wirs SET version = version + 1, updated_at = ? WHERE id = ?',
         new Date().toISOString(), row.entity_id);
     }
     row = await attachmentRecord(tx, id, user, DELETE_ROLES);
