@@ -333,8 +333,9 @@ test('the edit form preserves the registry company until the name is replaced', 
   assert.match(html, /<input type="hidden" name="responsibleCompanyId" value="company-1">/);
   assert.match(html, /data-company-name="Synthetic company"/);
   // The submit path keeps the id only while the typed name is unchanged.
-  assert.match(appSource, /unchangedCompany \? \(String\(data\.responsibleCompanyId/);
+  assert.match(appSource, /unchangedCompany \? \{\} : \{/);
   assert.match(appSource, /form\.dataset\.companyName/);
+  assert.match(appSource, /responsibleCompanyId: null, responsibleCompanyName/);
 });
 
 test('a recorded response is never editable from the interface', () => {

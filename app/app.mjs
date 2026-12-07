@@ -2763,8 +2763,12 @@ async function submitQualityForm(form) {
       const unchangedCompany = typedCompany === String(form.dataset.companyName ?? '').trim();
       const row = await api.updateQualityNcr(id, {
         title: data.title, description: data.description, severity: data.severity, source: data.source,
-        responsibleCompanyId: unchangedCompany ? (String(data.responsibleCompanyId ?? '').trim() || null) : null,
-        responsibleCompanyName: data.responsibleCompanyName,
+        // An unchanged company is omitted entirely: resending the id would
+        // overwrite the historical name snapshot after a rename or fail after
+        // the company is archived.
+        ...(unchangedCompany ? {} : {
+          responsibleCompanyId: null, responsibleCompanyName: data.responsibleCompanyName,
+        }),
         externalReference: String(data.externalReference ?? '').trim() || null, version,
       });
       await refresh(row);
