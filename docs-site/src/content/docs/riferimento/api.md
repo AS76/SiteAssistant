@@ -444,7 +444,7 @@ Gli eventi sono in sola aggiunta e portano autore, istante e versione del rappor
 
 ## Registro WIR
 
-Il registro WIR (*work inspection request*, richiesta di ispezione dei lavori) chiede l'ispezione di un'opera e ne registra l'esito. Non è una dichiarazione di avanzamento né un'accettazione contrattuale: la richiesta nomina il luogo ispezionato e, quando la specifica conta, la revisione emessa del documento che descrive l'opera. L'ispezione è un atto separato, compiuto da un'altra persona: chi richiede non può ispezionare la propria richiesta. Per ora il registro è raggiungibile solo via API.
+Il registro WIR (*work inspection request*, richiesta di ispezione dei lavori) chiede l'ispezione di un'opera e ne registra l'esito. Non è una dichiarazione di avanzamento né un'accettazione contrattuale: la richiesta nomina il luogo ispezionato e, quando la specifica conta, la revisione emessa del documento che descrive l'opera. L'ispezione è un atto separato, compiuto da un'altra persona: chi richiede non può ispezionare la propria richiesta. La voce **Richieste di ispezione (WIR)** dell'interfaccia espone elenco, creazione, dettaglio, ispezione, chiusura e annullamento; le rotte restano quelle sotto.
 
 Tutte le rotte richiedono il modulo `quality`, spento per impostazione predefinita. Creazione, chiusura e annullamento spettano a owner, editor e site manager; l'ispezione richiede il permesso di verifica (owner ed editor lo hanno sempre, gli altri ruoli quando vantano la capacità `verify`), mentre i file restano riservati a owner ed editor.
 

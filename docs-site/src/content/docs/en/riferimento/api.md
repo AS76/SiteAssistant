@@ -444,7 +444,7 @@ Events are append-only and carry the author, the instant and the report's versio
 
 ## WIR register
 
-The WIR register (*work inspection request*) asks for a piece of work to be inspected and records the outcome of that inspection. It is neither a progress declaration nor contractual acceptance: the request names the inspected place and, when the specification matters, the issued revision of the document that describes the work. The inspection is a separate act, carried out by another person: whoever requests cannot inspect their own request. For now the register is reachable through the API only.
+The WIR register (*work inspection request*) asks for a piece of work to be inspected and records the outcome of that inspection. It is neither a progress declaration nor contractual acceptance: the request names the inspected place and, when the specification matters, the issued revision of the document that describes the work. The inspection is a separate act, carried out by another person: whoever requests cannot inspect their own request. The **Work inspection requests (WIR)** entry in the interface exposes the list, creation, detail, inspection, closure and cancellation; the routes remain those below.
 
 Every route requires the `quality` module, off by default. Creation, closure and cancellation belong to owners, editors and site managers; the inspection requires the verification permission (owners and editors always have it, other roles when they carry the `verify` capability), while files stay reserved to owners and editors.
 

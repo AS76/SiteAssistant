@@ -42,6 +42,7 @@ This page describes the currently published version. It is deliberately explicit
 - Italian/English interface and responsive layout.
 
 - **NCR register (quality)**: the **Quality** view covers the list with status and severity filters, draft creation and editing, immutable responses, accepting or rejecting, resolving with a note and a mandatory attachment, closing and cancelling, and attachments. The `quality` module is off by default: the **Standard** preset does not grant it, the **Full** one does; the column is in the **Module access** table. Owners and editors write, and verification also belongs to whoever carries the `verify` capability. See [NCR register](../../moduli/qualita/).
+- **Work inspection requests (WIR)**: the **Work inspection requests (WIR)** entry covers a list with status and place filters (at most 500), creation with a required place, a detail view with events and attachments, inspection with outcome and note, linking an NCR on failure, closure and cancellation. The request is not editable; after the inspection attachments are frozen. Same `quality` module, off by default; owners, editors and site managers create, close and cancel, and inspection belongs to whoever carries the `verify` capability. See [Quality registers](../../moduli/qualita/#wir-register).
 
 ## Available only via API (not in the interface)
 

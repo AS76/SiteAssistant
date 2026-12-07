@@ -1,11 +1,11 @@
 ---
-title: NCR register
-description: 'The nonconformance report register: per-site numbering with response, acceptance, resolution verification and closure as distinct facts.'
+title: "Quality registers: NCR and WIR"
+description: 'The NCR register and work inspection requests (WIR): per-site numbering and distinct lifecycles.'
 ---
 
-The NCR register (*non conformance report*) keeps a site's nonconformities against the specified requirement. An NCR carries a title, a description, a severity, a source, a responsible company and a number unique to the site; its lifecycle moves through responses, acceptances, verifications and closure, and every step stays recorded.
+The `quality` module hosts two distinct registers. The **NCR register** (*non conformance report*) keeps a site's nonconformities against the specified requirement; the **WIR register** (*work inspection request*) asks for a piece of work to be inspected and records the outcome. Both use a number unique to the site and an append-only event history.
 
-The register lives in the `quality` module, off by default: the **Standard** preset does not grant it, the **Full** one does, the column is present in the [Module access](../../concetti/utenti-ruoli/#module-access) table and access is granted there or with `PUT /api/member-access`. The **Quality** entry opens the register: a list with status and severity filters, draft creation and editing, a detail view with immutable numbered responses, accepting or rejecting a response, resolving with a note and at least one attachment, closing and cancelling, and attachments. Anyone with the module can read; owners and editors write, while accepting, rejecting and verifying belong to whoever carries the `verify` capability. See [REST API](../../riferimento/api/#ncr-register).
+The register lives in the `quality` module, off by default: the **Standard** preset does not grant it, the **Full** one does, the column is present in the [Module access](../../concetti/utenti-ruoli/#module-access) table and access is granted there or with `PUT /api/member-access`. The **Quality** entry opens the NCR register: a list with status and severity filters, draft creation and editing, a detail view with immutable numbered responses, accepting or rejecting a response, resolving with a note and at least one attachment, closing and cancelling, and attachments. Anyone with the module can read; owners and editors write, while accepting, rejecting and verifying belong to whoever carries the `verify` capability. See [REST API](../../riferimento/api/#ncr-register).
 
 ## What an NCR records
 
@@ -45,6 +45,36 @@ Resolution verification requires **at least one evidence attachment**: without o
 
 Attachments follow the rules of client message documents: 10 MiB and the same allowlist (PDF, images, text, CSV/TSV, Office/OpenDocument, RTF), with the declared type and the extension required to match. Owners and editors upload and delete. From resolution verification the evidence is frozen, and it stays frozen after closure or cancellation: it can still be read, never changed. All evidence must therefore be attached before resolution verification. Every upload advances the NCR's version, so a reviewer never accepts a file set they have not seen.
 
+## WIR register
+
+The WIR register (*work inspection request*) asks for a piece of work to be inspected and records the outcome. It is not a progress declaration or a contractual acceptance: the request names the inspected place and, when the specification matters, the issued revision of the document that describes the work.
+
+The **Work inspection requests (WIR)** entry opens the register: a newest-first list with status and place filters, request creation, a detail view with events and attachments, inspection, closure and cancellation. The list shows at most **500** requests; past that limit the view says so and asks you to narrow the filters.
+
+### What a WIR records
+
+The request carries:
+
+- a **title** and a **description**;
+- the inspected **place**, required: a WIR without a place cannot be inspected;
+- an optional **external reference**;
+- an optional site **asset**;
+- an optional **document revision**, which must already be issued on the site;
+- an optional **ITP point**, free text recorded as given until the ITP register exists;
+- an optional **superseded WIR** on the same site.
+
+The number is progressive per site and allocated atomically at creation; the visible number has the form `WIR-0001`. The request is not editable: after creation only events are added, and every write names the `version` it read, with a conflict on a stale version.
+
+### The inspection
+
+The inspection is an act separate from the requester: whoever requested the WIR cannot inspect it. The inspection records an outcome, `passed` or `failed`, with a note; a failure requires a reason and can link an NCR on the same site that is not cancelled.
+
+After the inspection the record becomes evidence: attachments are frozen, closure is allowed only from a `passed` outcome, and cancellation only while the request is `requested`, with a note. The states are `requested`, `passed`, `failed`, `closed` and `cancelled`.
+
+### Access and attachments
+
+The register lives in the `quality` module, off by default. Anyone with the module can read; owners, editors and site managers create, close and cancel; inspection belongs to whoever carries the `verify` capability. Attachments follow the rules of client message documents — 10 MiB and the same allowlist — and owners and editors upload and delete them only while the request is `requested`. After the inspection they can be read and downloaded, never changed. See [REST API](../../riferimento/api/#wir-register).
+
 ## Audit
 
-Every act leaves one row in the audit trail. The event history is append-only and every event carries the author, the instant and the report's version.
+Every act on an NCR or a WIR leaves one row in the audit trail. The event history is append-only and every event carries the author, the instant and the report's or request's version.

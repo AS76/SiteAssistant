@@ -1,11 +1,11 @@
 ---
-title: Registro NCR
-description: 'Registro delle non conformità: numerazione per cantiere, risposta, accettazione, verifica della risoluzione e chiusura come fatti distinti.'
+title: "Registri qualità: NCR e WIR"
+description: 'Registro NCR e richieste di ispezione (WIR): numerazione per cantiere, cicli di vita e prove distinte.'
 ---
 
-Il registro NCR (*non conformance report*, rapporto di non conformità) tiene le non conformità di un cantiere rispetto a quanto richiesto. Un NCR ha un titolo, una descrizione, una gravità, un'origine, un'impresa responsabile e un numero unico nel cantiere; il suo ciclo di vita attraversa risposte, accettazioni, verifiche e chiusura, e ogni passaggio resta registrato.
+Il modulo `quality` ospita due registri distinti. Il **registro NCR** (*non conformance report*, rapporto di non conformità) tiene le non conformità di un cantiere rispetto a quanto richiesto; il **registro WIR** (*work inspection request*, richiesta di ispezione dei lavori) chiede l'ispezione di un'opera e ne registra l'esito. Entrambi usano un numero unico nel cantiere e una storia di eventi in sola aggiunta.
 
-Il registro vive nel modulo `quality`, spento per impostazione predefinita: il preset **Standard** non lo concede, il **Completo** sì, la colonna è presente nella tabella [Accessi per modulo](../../concetti/utenti-ruoli/#accessi-per-modulo) e l'accesso si concede da lì o con `PUT /api/member-access`. La voce **Qualità** apre il registro: elenco con filtri per stato e gravità, creazione e modifica della bozza, dettaglio con risposte immutabili e numerate, accettazione o rifiuto della risposta, verifica della risoluzione con nota e almeno un allegato, chiusura e annullamento, allegati. Legge chi ha il modulo; scrivono owner ed editor, mentre accettazione, rifiuto e verifica spettano a chi vanta la capacità `verify`. Vedi [API REST](../../riferimento/api/#registro-ncr).
+Il registro vive nel modulo `quality`, spento per impostazione predefinita: il preset **Standard** non lo concede, il **Completo** sì, la colonna è presente nella tabella [Accessi per modulo](../../concetti/utenti-ruoli/#accessi-per-modulo) e l'accesso si concede da lì o con `PUT /api/member-access`. La voce **Qualità** apre il registro NCR: elenco con filtri per stato e gravità, creazione e modifica della bozza, dettaglio con risposte immutabili e numerate, accettazione o rifiuto della risposta, verifica della risoluzione con nota e almeno un allegato, chiusura e annullamento, allegati. Legge chi ha il modulo; scrivono owner ed editor, mentre accettazione, rifiuto e verifica spettano a chi vanta la capacità `verify`. Vedi [API REST](../../riferimento/api/#registro-ncr).
 
 ## Che cosa registra un NCR
 
@@ -45,6 +45,36 @@ La verifica della risoluzione richiede **almeno un allegato di evidenza**: senza
 
 Gli allegati seguono le regole dei documenti dei messaggi al cliente: 10 MiB e lo stesso elenco di tipi (PDF, immagini, testo, CSV/TSV, Office/OpenDocument, RTF), con tipo dichiarato ed estensione che devono coincidere. Caricano ed eliminano owner ed editor. Dalla verifica della risoluzione l'evidenza è congelata, e resta tale dopo la chiusura o l'annullamento: si può ancora leggere, non si cambia. Tutta l'evidenza va quindi caricata prima della verifica della risoluzione. Ogni caricamento avanza la versione dell'NCR, così chi verifica non accetta un insieme di file che non ha mai visto.
 
+## Registro WIR
+
+Il registro WIR (*work inspection request*) chiede l'ispezione di un lavoro e ne registra l'esito. Non è una dichiarazione di avanzamento né un'accettazione contrattuale: la richiesta nomina il luogo ispezionato e, quando la specifica conta, la revisione emessa del documento che descrive l'opera.
+
+La voce **Richieste di ispezione (WIR)** apre il registro: elenco dal più recente con filtri per stato e luogo, creazione di una richiesta, dettaglio con eventi e allegati, ispezione, chiusura e annullamento. La lista mostra al massimo **500** richieste: oltre quel limite la vista lo dichiara e invita a restringere i filtri.
+
+### Che cosa registra una WIR
+
+La richiesta riporta:
+
+- **titolo** e **descrizione**;
+- il **luogo** ispezionato, obbligatorio: una WIR senza luogo non può essere ispezionata;
+- un **riferimento esterno** facoltativo;
+- un **asset** facoltativo del cantiere;
+- una **revisione di documento** facoltativa, che deve essere già emessa nel cantiere;
+- un **punto ITP** facoltativo, testo libero registrato così com'è finché il registro ITP non esiste;
+- una **WIR sostituita** facoltativa, dello stesso cantiere.
+
+Il numero è progressivo per cantiere e si alloca in modo atomico alla creazione; il numero visibile ha la forma `WIR-0001`. La richiesta non si modifica: dopo la creazione si aggiungono solo eventi, e ogni scrittura porta la `version` letta, con conflitto su una versione superata.
+
+### L'ispezione
+
+L'ispezione è un atto separato da chi ha fatto la richiesta: chi ha richiesto la WIR non può ispezionarla. L'ispezione registra un esito, `passed` o `failed`, con una nota; un esito negativo richiede un motivo e può collegare un NCR dello stesso cantiere non annullato.
+
+Dopo l'ispezione il fascicolo diventa prova: gli allegati sono congelati, la chiusura è ammessa solo da un esito `passed`, e l'annullamento solo finché la richiesta è `requested`, con nota. Gli stati sono `requested`, `passed`, `failed`, `closed` e `cancelled`.
+
+### Accesso e allegati
+
+Il registro vive nel modulo `quality`, spento per impostazione predefinita. Legge chi ha il modulo; creano, chiudono e annullano owner, editor e site manager; l'ispezione spetta a chi vanta la capacità `verify`. Gli allegati seguono le regole dei documenti dei messaggi al cliente — 10 MiB e lo stesso elenco di tipi — e li caricano ed eliminano owner ed editor, solo finché la richiesta è `requested`. Dopo l'ispezione si possono leggere e scaricare, non cambiare. Vedi [API REST](../../riferimento/api/#registro-wir).
+
 ## Audit
 
-Ogni atto lascia una riga nel registro di audit. La cronologia degli eventi è in sola aggiunta e ogni evento porta autore, istante e versione del rapporto.
+Ogni atto su NCR e WIR lascia una riga nel registro di audit. La cronologia degli eventi è in sola aggiunta e ogni evento porta autore, istante e versione del rapporto o della richiesta.
