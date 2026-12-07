@@ -41,6 +41,8 @@ This page describes the currently published version. It is deliberately explicit
 - Overview, board, list with filters, CSV export, diary printing.
 - Italian/English interface and responsive layout.
 
+- **NCR register (quality)**: the **Quality** view covers the list with status and severity filters, draft creation and editing, immutable responses, accepting or rejecting, resolving with a note and a mandatory attachment, closing and cancelling, and attachments. The `quality` module is off by default: the **Standard** preset does not grant it, the **Full** one does; the column is in the **Module access** table. Owners and editors write, and verification also belongs to whoever carries the `verify` capability. See [NCR register](../../moduli/qualita/).
+
 ## Available only via API (not in the interface)
 
 - Managing site members.
@@ -51,7 +53,6 @@ This page describes the currently published version. It is deliberately explicit
 - **Linking employees to the registry**: workforce rows link to registry people through the API, with preview, decisions, apply and rollback; the interface does not expose the commands yet. Available to owners and editors holding both modules.
 - **Client communication**: the **Client communication** screen covers composing, review, approval and sending; text templates and the document attached to the draft stay API only, and the screen does not show the attachment yet. A message starts as a draft, only an owner approves or rejects it, an approved message is frozen and sending happens once with an outcome per recipient; a rejected delivery is retried only by an explicit call from a person, with **Retry**, which reaches only the refused addresses, while an unknown outcome is never resent because the message may already have arrived.
 - **Member–workforce mapping**: the link between a site account and a workforce employee is a row declared by the owner, with no name or address matching; the crew is read from the workforce attribution. The first function using it is the `own=1` filter of the progress list via API; the interface exposes neither the mapping nor the filter.
-- **NCR register (quality)**: the nonconformance register with per-site numbering, immutable numbered responses, acceptance, resolution verification with a mandatory evidence attachment and closure live through the API; the interface has no screen yet. The `quality` module is off by default: the **Standard** preset does not grant it, the **Full** one does; owners and editors write, and verification also belongs to whoever carries the `verify` capability. See [NCR register](../../moduli/qualita/).
 
 ## Not available
 

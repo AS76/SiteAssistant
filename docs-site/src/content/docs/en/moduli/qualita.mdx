@@ -5,7 +5,7 @@ description: 'The nonconformance report register: per-site numbering with respon
 
 The NCR register (*non conformance report*) keeps a site's nonconformities against the specified requirement. An NCR carries a title, a description, a severity, a source, a responsible company and a number unique to the site; its lifecycle moves through responses, acceptances, verifications and closure, and every step stays recorded.
 
-The register lives in the `quality` module, off by default: the **Standard** preset does not grant it, the **Full** one does, and until the [Module access](../../concetti/utenti-ruoli/#module-access) table shows the column, access is granted through the API with `PUT /api/member-access`. For now the register is reachable through the API only: there is no screen yet. See [REST API](../../riferimento/api/#ncr-register).
+The register lives in the `quality` module, off by default: the **Standard** preset does not grant it, the **Full** one does, the column is present in the [Module access](../../concetti/utenti-ruoli/#module-access) table and access is granted there or with `PUT /api/member-access`. The **Quality** entry opens the register: a list with status and severity filters, draft creation and editing, a detail view with immutable numbered responses, accepting or rejecting a response, resolving with a note and at least one attachment, closing and cancelling, and attachments. Anyone with the module can read; owners and editors write, while accepting, rejecting and verifying belong to whoever carries the `verify` capability. See [REST API](../../riferimento/api/#ncr-register).
 
 ## What an NCR records
 

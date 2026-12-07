@@ -41,6 +41,8 @@ Questa pagina descrive la versione attualmente pubblicata. È deliberatamente es
 - Panoramica, bacheca, elenco con filtri, esportazione CSV, stampa del diario.
 - Interfaccia italiano/inglese e layout responsive.
 
+- **Registro NCR (qualità)**: la vista **Qualità** copre elenco con filtri per stato e gravità, creazione e modifica della bozza, risposte immutabili, accettazione o rifiuto, verifica con nota e allegato obbligatorio, chiusura e annullamento, allegati. Il modulo `quality` è spento per impostazione predefinita: il preset **Standard** non lo concede, il **Completo** sì; la colonna è nella tabella **Accessi per modulo**. Scrivono owner ed editor, la verifica spetta inoltre a chi vanta la capacità `verify`. Vedi [Registro NCR](../../moduli/qualita/).
+
 ## Disponibile solo via API (non nell'interfaccia)
 
 - Gestione dei membri del cantiere.
@@ -51,7 +53,6 @@ Questa pagina descrive la versione attualmente pubblicata. È deliberatamente es
 - **Collegamento dei dipendenti al registro**: le righe di *Nominativi e ore individuali* si collegano alle persone del registro via API, con anteprima, decisioni, applicazione e annullamento; l'interfaccia non espone ancora i comandi. Serve owner ed editor con entrambi i moduli.
 - **Comunicazioni al cliente**: la schermata **Comunicazione cliente** copre composizione, revisione, approvazione e invio; restano via API i modelli di testo e il documento allegato alla bozza, che la schermata non mostra ancora. Un messaggio nasce bozza, solo l'owner approva o respinge, un messaggio approvato è congelato e l'invio avviene una volta sola con un esito per destinatario; una consegna rifiutata si ritenta solo su chiamata esplicita di una persona, con **Riprova**, che raggiunge solo gli indirizzi rifiutati, mentre un esito sconosciuto non si reinvia perché potrebbe essere già arrivato.
 - **Mappatura membro–dipendente**: il collegamento tra un account del cantiere e un dipendente dell'organico è una riga dichiarata dall'owner, senza confronto per nome o indirizzo; la squadra si legge dall'attribuzione dell'organico. La prima funzione che la usa è il filtro `own=1` dell'elenco di avanzamento via API; l'interfaccia non espone né la mappatura né il filtro.
-- **Registro NCR (qualità)**: il registro delle non conformità con numerazione per cantiere, risposte immutabili e numerate, accettazione, verifica della risoluzione con evidenza allegata obbligatoria e chiusura vive via API; l'interfaccia non ha ancora una schermata. Il modulo `quality` è spento per impostazione predefinita: il preset **Standard** non lo concede, il **Completo** sì; scrivono owner ed editor e la verifica spetta inoltre a chi vanta la capacità `verify`. Vedi [Registro NCR](../../moduli/qualita/).
 
 ## Non disponibile
 
