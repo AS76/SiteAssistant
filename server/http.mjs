@@ -38,6 +38,10 @@ import {
   recordCorrespondenceEvent, setTransmittalItems, attachCorrespondenceFile,
   getCorrespondenceAttachment, deleteCorrespondenceAttachment,
 } from './correspondence.mjs';
+import {
+  createNcr, listNcrs, getNcr, getNcrResponses, updateNcr, recordNcrEvent,
+  attachNcrFile, getNcrAttachment, deleteNcrAttachment,
+} from './quality.mjs';
 import { createMemberWorkforceLink, listMemberWorkforceLinks, removeMemberWorkforceLink } from './member-workforce-links.mjs';
 import { scheduleOverview, listBaselines, getBaseline, createBaseline, listFreezes, getFreeze, createFreeze,
   exportBaseline, exportFreeze } from './schedule-baselines.mjs';
@@ -105,7 +109,7 @@ import {
   createAttachment, listAttachments, getAttachment, deleteAttachment, MAX_ATTACHMENT_BYTES,
   MAX_CLIENT_MESSAGE_ATTACHMENT_BYTES, createClientMessageAttachment, getClientMessageAttachment,
   deleteClientMessageAttachment, MAX_DOCUMENT_REVISION_ATTACHMENT_BYTES,
-  MAX_CORRESPONDENCE_ATTACHMENT_BYTES,
+  MAX_CORRESPONDENCE_ATTACHMENT_BYTES, MAX_QUALITY_NCR_ATTACHMENT_BYTES,
 } from './repository.mjs';
 
 function json(response, status, data) {
@@ -1276,6 +1280,59 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
       }
       if (correspondence && method === 'PATCH') {
         return json(response, 200, await updateCorrespondence(db, correspondence[1], await readJson(request), user));
+      }
+      // Quality and acceptance: the NCR register. Specific sub-routes are
+      // matched before the generic :id route because NCR and attachment ids are
+      // both UUIDs.
+      const qualityNcrAttachment = /^\/api\/quality\/ncrs\/([^/]+)\/attachments\/([^/]+)$/.exec(path);
+      if (qualityNcrAttachment) {
+        if (method === 'GET') {
+          const file = await getNcrAttachment(db, qualityNcrAttachment[1], qualityNcrAttachment[2], user, storage);
+          await sendAttachmentFile(db, response, file, user);
+          return;
+        }
+        if (method === 'DELETE') {
+          await deleteNcrAttachment(db, qualityNcrAttachment[1], qualityNcrAttachment[2], user, storage);
+          response.writeHead(204);
+          response.end();
+          return;
+        }
+      }
+      const qualityNcrAttachmentUpload = /^\/api\/quality\/ncrs\/([^/]+)\/attachment$/.exec(path);
+      if (qualityNcrAttachmentUpload && method === 'POST') {
+        const input = await readJson(request, { maxBytes: 4 * Math.ceil(MAX_QUALITY_NCR_ATTACHMENT_BYTES / 3) + 65536 });
+        return json(response, 201, await attachNcrFile(db, qualityNcrAttachmentUpload[1], input, user,
+          storage, request.headers['idempotency-key']));
+      }
+      const qualityNcrEvents = /^\/api\/quality\/ncrs\/([^/]+)\/events$/.exec(path);
+      if (qualityNcrEvents && method === 'POST') {
+        return json(response, 200, await recordNcrEvent(db, qualityNcrEvents[1], await readJson(request), user));
+      }
+      const qualityNcrResponses = /^\/api\/quality\/ncrs\/([^/]+)\/responses$/.exec(path);
+      if (qualityNcrResponses && method === 'GET') {
+        return json(response, 200, await getNcrResponses(db, qualityNcrResponses[1], user));
+      }
+      if (path === '/api/quality/ncrs' && method === 'GET') {
+        const siteId = siteFromQuery(url, ['site_id', 'siteId', 'status', 'severity',
+          'place_id', 'placeId', 'asset_id', 'assetId', 'limit']);
+        if (!siteId) throw new RepositoryError(400, 'site_id is required.', 'VALIDATION_ERROR');
+        return json(response, 200, await listNcrs(db, siteId, user, {
+          status: url.searchParams.get('status') ?? undefined,
+          severity: url.searchParams.get('severity') ?? undefined,
+          placeId: url.searchParams.get('place_id') ?? url.searchParams.get('placeId') ?? undefined,
+          assetId: url.searchParams.get('asset_id') ?? url.searchParams.get('assetId') ?? undefined,
+          limit: url.searchParams.get('limit'),
+        }));
+      }
+      if (path === '/api/quality/ncrs' && method === 'POST') {
+        return json(response, 201, await createNcr(db, await readJson(request), user));
+      }
+      const qualityNcr = /^\/api\/quality\/ncrs\/([^/]+)$/.exec(path);
+      if (qualityNcr && method === 'GET') {
+        return json(response, 200, await getNcr(db, qualityNcr[1], user));
+      }
+      if (qualityNcr && method === 'PATCH') {
+        return json(response, 200, await updateNcr(db, qualityNcr[1], await readJson(request), user));
       }
       // The revision routes are matched before the generic :id route: a
       // revision id and a document id are both UUIDs, so order is what decides.
