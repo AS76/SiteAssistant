@@ -250,11 +250,8 @@ test('authorization characterization (D1-D8)', async t => {
       'SELECT module, action, legacy_allowed, shadow_allowed, reason_code FROM authorization_shadow_events WHERE site_id = ?',
       siteId,
     );
-    if (after.length === before) {
-      // No shadow projection in this fixture: the case cannot be exercised here.
-      t.skip('authorization_shadow_events is not writable in this fixture');
-      return;
-    }
+    // The fixture is fully migrated, so authorization_shadow_events is writable
+    // here: a missing event is a regression, not an unsupported environment.
     assert.equal(after.length, before + 1);
     const event = after.find(row => row.module === 'tasks');
     assert.equal(event.action, 'read');
