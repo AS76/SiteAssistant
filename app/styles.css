@@ -1236,3 +1236,24 @@ footer{font-size:11px}
 .correspondence-event-note { white-space: pre-wrap; margin-block: .2rem 0; }
 .correspondence-inline-form { margin-block-start: .75rem; }
 .correspondence-form { margin-block-start: 1.25rem; border-block-start: 1px solid var(--line); padding-block-start: 1rem; }
+
+/* Quality register (NCR): severity and status are textual badges, so colour is
+   never the only carrier. The timeline and the response list stay plain lists. */
+.quality-toolbar { display: flex; flex-wrap: wrap; gap: .75rem; margin-block-end: 1rem; }
+.quality-filter { min-width: 160px; }
+.quality-table td { white-space: normal; vertical-align: top; }
+.quality-table td:first-child { min-width: 110px; max-width: 200px; }
+.quality-severity-critical { background: var(--brick-tint); color: var(--brick-deep); border: 1px solid var(--brick); }
+.quality-severity-high { background: var(--surface-3); color: var(--ink); border: 1px solid var(--ink-3); }
+.quality-severity-low { background: var(--surface-2); color: var(--ink-3); }
+.quality-status-cancelled, .quality-status-closed { background: var(--surface-2); color: var(--ink-3); }
+.quality-status-draft { background: var(--surface-2); color: var(--ink-3); border: 1px dashed var(--ink-3); }
+.quality-description, .quality-evidence-note, .quality-response-note, .quality-event-note {
+  white-space: pre-wrap; overflow-wrap: anywhere; margin-block: .5rem;
+}
+.quality-responses, .quality-timeline, .quality-attachments {
+  display: grid; gap: .35rem; padding-inline-start: 1.25rem; margin-block: .35rem 1rem;
+}
+.quality-response-head, .quality-event-head { display: flex; flex-wrap: wrap; gap: .5rem; align-items: baseline; }
+.quality-inline-form { margin-block-start: .75rem; }
+.quality-form { margin-block-start: 1.25rem; border-block-start: 1px solid var(--line); padding-block-start: 1rem; }
