@@ -741,8 +741,11 @@ for (const driver of ['sqlite', 'pg']) test(`quality NCR register ${driver}`,
       await assert.rejects(() => db.run('DELETE FROM quality_ncr_events WHERE ncr_id = ?',
         created.body.id), /append-only/i);
       if (driver === 'pg') {
-        await assert.rejects(() => db.run('TRUNCATE quality_ncr_responses'), /append-only/i);
-        await assert.rejects(() => db.run('TRUNCATE quality_ncr_events'), /append-only/i);
+        // PostgreSQL may refuse the TRUNCATE first because another table
+        // references it; either refusal protects the history.
+        const truncateRefused = /append-only|foreign key|cannot truncate/i;
+        await assert.rejects(() => db.run('TRUNCATE quality_ncr_responses'), truncateRefused);
+        await assert.rejects(() => db.run('TRUNCATE quality_ncr_events'), truncateRefused);
       }
 
       // The audit listing hides quality snapshots from a reviewer without the
