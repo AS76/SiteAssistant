@@ -206,7 +206,7 @@ test('roles: owner and editor write, a site manager may verify, nothing writes o
     assert.equal(qualityCanVerify(role), true, role);
     assert.equal(qualityCanVerify(role, true), false, role);
   }
-  for (const role of ['viewer', 'verifier', 'worker', 'demo_user', 'quality', undefined, '']) {
+  for (const role of ['worker', 'demo_user', 'quality', undefined, '']) {
     assert.equal(qualityCanWrite(role), false, String(role));
     assert.equal(qualityCanVerify(role), false, String(role));
   }
@@ -257,10 +257,12 @@ test('the acceptance control is not offered to the response author', () => {
   const other = qualityNcrDetailMarkup(review, context('site_manager', { userId: 'user-manager' }));
   assert.match(other, /data-quality-form="accept"/);
   assert.equal(other.includes('l’autore di questa risposta'), false);
-  // A viewer never sees a write control.
-  const viewer = qualityNcrDetailMarkup(review, context('viewer'));
-  assert.equal(viewer.includes('data-quality-form'), false);
-  assert.match(viewer, /Sola lettura/);
+  // A viewer has no authoring control. A verification control may appear because
+  // the S1 verify capability can be assigned to a viewer membership; the server
+  // decides and a denial is translated.
+  const viewer = qualityNcrDetailMarkup(review, context('viewer', { userId: 'user-viewer' }));
+  assert.equal(viewer.includes('data-quality-form="response"'), false);
+  assert.match(viewer, /data-quality-form="accept"/);
 });
 
 test('verification requires evidence: the form appears only with an attachment', () => {

@@ -15,7 +15,11 @@ export const qualityWriteRoles = Object.freeze(['owner', 'editor']);
 // The verification capability is decided by the server (the S1 'verify' grant
 // that a site manager may hold), so the control is offered to those roles and a
 // refusal is translated instead of being reported as success.
-export const qualityVerifyRoles = Object.freeze(['owner', 'editor', 'site_manager']);
+// A verification act is not decided by the membership role: the server grants it
+// through the S1 verify capability, which can be assigned to a member whose
+// membership is viewer. Every real role may therefore see the control; the
+// server decides and a denial is translated. The demo role is not a reviewer.
+export const qualityVerifyRoles = Object.freeze(['owner', 'editor', 'site_manager', 'verifier', 'viewer']);
 // Matches the server's MAX_LIMIT: past this page the UI says the list is bounded.
 export const QUALITY_NCR_LIST_LIMIT = 500;
 export const qualitySeverities = Object.freeze(['low', 'medium', 'high', 'critical']);
