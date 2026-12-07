@@ -13,8 +13,10 @@ What it is for: seeing how far each item has gone and how many hours it has abso
 
 1. Open **Site progress** from the navigation.
 2. Choose a **WBS node** to see its directly linked items. Select **Include descendants** to show items linked to the nodes underneath it. The filter displays its scope and item count.
-3. Read description, section, PLC area, percentage and booked hours for each row.
+3. Read description, section, PLC area, percentage and booked hours for each row. Above the list, a summary line counts the visible items and how many are declared, verified and stagnant; each row carries a badge with its state: **Undeclared**, **Declared**, **Verified**, **Rejected** or **Stagnating**, when a declared or rejected item has not moved for at least 14 days. A verified item never reads as stagnant: the verification closed it.
 4. Open a row for the detail: plan, delta, dates and flags.
+
+The badge and the summary are a reading, not a source: they come from the server's derived status endpoint and follow the active filters. If that read fails, the rows stay without badges and the summary disappears, instead of showing every item as "undeclared". A member who sees only their own-activities perimeter reads a summary that states its coverage, not the site's totals.
 
 <Shot
   src="/images/2026-11/en/progress-desktop.png"
@@ -105,6 +107,8 @@ In the detail of an item, below the steps, the **Progress declaration** panel sh
 Whoever declares finds **My declaration**, or **Update my declaration** when one already exists: a percentage between 0 and 100 and an optional note. A new declaration clears the previous verification, because the new numbers have not been verified.
 
 Owners, editors and site managers find **Reconciliation** only on a declaration written by someone else: they verify with a **Verified percentage** or reject with a note of at least three characters. Whoever wrote the declaration never sees the verification control, owners included: a note reminds them that verification belongs to another person.
+
+A declared or rejected item that stays still for at least **14 days** appears in the list with the **Stagnating** badge, until a new declaration or a verification moves it again. The list badges use the same derived status endpoint the API serves: see [REST API](../../riferimento/api/).
 
 Supervisors and verifiers declare and read only the items in their own-activities perimeter; an item outside the perimeter answers as if it did not exist. The server also accepts the site manager role, which the role setup does not allow assigning yet.
 

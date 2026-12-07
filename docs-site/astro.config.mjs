@@ -77,6 +77,7 @@ export default defineConfig({
           items: [
             { label: 'Panoramica', translations: { en: 'Overview' }, slug: 'moduli/panoramica' },
             { label: 'Attività e verifiche', translations: { en: 'Tasks and verification' }, slug: 'moduli/attivita' },
+            { label: 'Registro documenti', translations: { en: 'Document register' }, slug: 'moduli/documenti' },
             { label: 'Deviazioni', translations: { en: 'Deviations' }, slug: 'moduli/deviazioni' },
             { label: 'Comunicazione cliente', translations: { en: 'Client communication' }, slug: 'moduli/comunicazione-cliente' },
             { label: 'Diario di cantiere', translations: { en: 'Site diary' }, slug: 'moduli/diario' },
