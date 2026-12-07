@@ -26324,7 +26324,7 @@
   },
   "view effective_site_members": {
     "relation": "effective_site_members",
-    "sql": "CREATE VIEW effective_site_members AS\nSELECT a.id AS assignment_id, a.site_id, a.user_id, a.role, a.valid_from, a.valid_to\nFROM site_role_assignments a\nWHERE a.revoked_at IS NULL\n  AND a.valid_from <= strftime('%Y-%m-%dT%H:%M:%fZ', 'now')\n  AND (a.valid_to IS NULL OR a.valid_to >= strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))\n  AND NOT EXISTS (SELECT 1 FROM site_role_assignments newer WHERE newer.supersedes_id = a.id)",
+    "sql": "CREATE VIEW effective_site_members AS\nSELECT a.id AS assignment_id, a.site_id, a.user_id, a.role, a.valid_from, a.valid_to\nFROM site_role_assignments a\nWHERE a.revoked_at IS NULL\n  AND a.valid_from <= strftime('%Y-%m-%dT%H:%M:%fZ', 'now')\n  AND (a.valid_to IS NULL OR a.valid_to > strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))\n  AND NOT EXISTS (SELECT 1 FROM site_role_assignments newer WHERE newer.supersedes_id = a.id)",
     "columns": [
       {
         "name": "assignment_id",

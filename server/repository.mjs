@@ -417,13 +417,13 @@ export async function effectivePermissions(db, siteId, user, asOf = new Date().t
   const templates = await db.all(`SELECT t.module, t.action FROM site_role_assignments a
     JOIN role_templates t ON t.role_key = a.role AND t.allowed
     WHERE a.site_id = ? AND a.user_id = ? AND a.revoked_at IS NULL
-      AND a.valid_from <= ? AND (a.valid_to IS NULL OR a.valid_to >= ?)
+      AND a.valid_from <= ? AND (a.valid_to IS NULL OR a.valid_to > ?)
       AND NOT EXISTS (SELECT 1 FROM site_role_assignments newer WHERE newer.supersedes_id = a.id)`,
     siteId, targetUserId, at, at);
   const permissions = new Set(templates.map(({ module, action }) => module === '*' ? action : module));
   const overrides = await db.all(`SELECT o.permission, o.effect FROM site_permission_overrides o
     WHERE o.site_id = ? AND o.user_id = ? AND o.revoked_at IS NULL
-      AND o.valid_from <= ? AND (o.valid_to IS NULL OR o.valid_to >= ?)
+      AND o.valid_from <= ? AND (o.valid_to IS NULL OR o.valid_to > ?)
       AND NOT EXISTS (SELECT 1 FROM site_permission_overrides newer WHERE newer.supersedes_id = o.id)
     ORDER BY o.effect`, siteId, targetUserId, at, at);
   for (const override of overrides) {

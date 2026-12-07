@@ -105,8 +105,13 @@ test('authorization characterization (D1-D8)', async t => {
       'moduleAllowed keeps reading the legacy membership row, not the override');
   });
 
-  await t.test('CHARACTERIZATION D3 — valid_to is inclusive for permissions and exclusive for site roles', async () => {
-    // Current behavior; expected to change after the authorization ADR.
+  await t.test('CHARACTERIZATION D3 — valid_to is exclusive for permissions and site roles', async () => {
+    // Resolved: the owner-approved half-open rule is valid_from <= at < valid_to,
+    // enforced by effectivePermissions and by the effective_site_members view
+    // (migration 108). Historical trace, kept as documentation and not as a live
+    // assertion: this characterization originally recorded a divergence in which
+    // effectivePermissions compared with `>=` and effectiveSiteRoles with `>`, so
+    // the same instant admitted a permission and denied the matching site role.
     const siteId = await site('CHAR-D3');
     const owner = await ownerOf(siteId, 'd3-owner@example.invalid');
     const target = await user('d3-subject@example.invalid');
@@ -116,12 +121,13 @@ test('authorization characterization (D1-D8)', async t => {
       user_id: target.id, role: 'viewer', valid_from: '2026-01-01', valid_to: boundary,
     }, owner);
 
-    // effectivePermissions compares with `>=`, effectiveSiteRoles with `>`.
-    assert.deepEqual(await effectivePermissions(db, siteId, target.id, boundary), ['read']);
+    // Both projections now agree: the exact end instant is empty.
+    assert.deepEqual(await effectivePermissions(db, siteId, target.id, boundary), []);
     assert.deepEqual(await effectiveSiteRoles(db, siteId, target.id, boundary), []);
 
-    // The divergence exists only at the exact boundary instant.
+    // The last effective millisecond stays admitted by both projections.
     assert.deepEqual(await effectiveSiteRoles(db, siteId, target.id, '2026-06-29T23:59:59.999Z'), ['viewer']);
+    assert.deepEqual(await effectivePermissions(db, siteId, target.id, '2026-06-29T23:59:59.999Z'), ['read']);
     assert.deepEqual(await effectivePermissions(db, siteId, target.id, '2026-06-30T00:00:00.001Z'), []);
   });
 

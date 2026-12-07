@@ -598,5 +598,11 @@
     "file": "107_quality_wir.sql",
     "sqlite": "7a7c5cf878740eb80780a97f0bde93026ac818b971989a317223f61fd0bf731d",
     "pg": "96aa5ad34060488ffec65600ef1900a3bcae39858d6cced1340be08e59cff93d"
+  },
+  {
+    "version": "108",
+    "file": "108_effective_site_members_boundary.sql",
+    "sqlite": "dce05981f7b0ca0d476222e71c8903c311287245bc2da5767c8dee01ba422399",
+    "pg": "97defea4ced16a67763f007f0e00ec3980bb86e584f6a7df315434dd94034446"
   }
 ]
