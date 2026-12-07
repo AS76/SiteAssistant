@@ -93,6 +93,7 @@ export default defineConfig({
             { label: 'Struttura progetto (WBS)', translations: { en: 'Project structure (WBS)' }, slug: 'moduli/wbs' },
             { label: 'Fascicolo di consegna', translations: { en: 'Handover dossier' }, slug: 'moduli/fascicolo-consegna' },
             { label: 'Corrispondenza', translations: { en: 'Correspondence' }, slug: 'moduli/corrispondenze' },
+            { label: 'Registro NCR', translations: { en: 'NCR register' }, slug: 'moduli/qualita' },
             { label: 'Impatti economici', translations: { en: 'Cost impacts' }, slug: 'moduli/impatti-economici' },
           ],
         },

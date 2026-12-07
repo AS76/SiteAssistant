@@ -41,6 +41,8 @@ Questa pagina descrive la versione attualmente pubblicata. È deliberatamente es
 - Panoramica, bacheca, elenco con filtri, esportazione CSV, stampa del diario.
 - Interfaccia italiano/inglese e layout responsive.
 
+- **Registro NCR (qualità)**: la vista **Qualità** copre elenco con filtri per stato e gravità, creazione e modifica della bozza, risposte immutabili, accettazione o rifiuto, verifica con nota e allegato obbligatorio, chiusura e annullamento, allegati. Il modulo `quality` è spento per impostazione predefinita: il preset **Standard** non lo concede, il **Completo** sì; la colonna è nella tabella **Accessi per modulo**. Scrivono owner ed editor, la verifica spetta inoltre a chi vanta la capacità `verify`. Vedi [Registro NCR](../../moduli/qualita/).
+
 ## Disponibile solo via API (non nell'interfaccia)
 
 - Gestione dei membri del cantiere.

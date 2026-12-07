@@ -1,0 +1,50 @@
+---
+title: Registro NCR
+description: 'Registro delle non conformità: numerazione per cantiere, risposta, accettazione, verifica della risoluzione e chiusura come fatti distinti.'
+---
+
+Il registro NCR (*non conformance report*, rapporto di non conformità) tiene le non conformità di un cantiere rispetto a quanto richiesto. Un NCR ha un titolo, una descrizione, una gravità, un'origine, un'impresa responsabile e un numero unico nel cantiere; il suo ciclo di vita attraversa risposte, accettazioni, verifiche e chiusura, e ogni passaggio resta registrato.
+
+Il registro vive nel modulo `quality`, spento per impostazione predefinita: il preset **Standard** non lo concede, il **Completo** sì, la colonna è presente nella tabella [Accessi per modulo](../../concetti/utenti-ruoli/#accessi-per-modulo) e l'accesso si concede da lì o con `PUT /api/member-access`. La voce **Qualità** apre il registro: elenco con filtri per stato e gravità, creazione e modifica della bozza, dettaglio con risposte immutabili e numerate, accettazione o rifiuto della risposta, verifica della risoluzione con nota e almeno un allegato, chiusura e annullamento, allegati. Legge chi ha il modulo; scrivono owner ed editor, mentre accettazione, rifiuto e verifica spettano a chi vanta la capacità `verify`. Vedi [API REST](../../riferimento/api/#registro-ncr).
+
+## Che cosa registra un NCR
+
+Un NCR riporta:
+
+- **titolo** (fino a 300 caratteri) e **descrizione** (fino a 20.000);
+- **gravità**: `bassa`, `media`, `alta` o `critica`. Sono etichette operative scelte da chi registra, non classificazioni di una norma: bassa è un difetto cosmetico o documentale senza effetto sull'uso, media una deviazione correggibile senza fermare l'attività, alta tocca sicurezza, idoneità strutturale o un'ispezione prevista, critica rende l'opera inutilizzabile o pericolosa;
+- **origine**: `interna` (predefinita), `esterna`, `cliente` o `audit`;
+- un **riferimento esterno** facoltativo (numero di verbale, segnalazione, altro);
+- **luogo** e **asset** facoltativi del cantiere;
+- l'**impresa responsabile**: un'impresa del registro anagrafico oppure un nome scritto a mano. Il nome scritto nell'NCR è l'istantanea al momento dell'atto e non viene riscritto se l'anagrafica cambia;
+- una **revisione di documento** facoltativa, che deve esistere nel cantiere ed essere già emessa.
+
+## Numero e versioni
+
+Il numero è progressivo per cantiere e si alloca in modo atomico al momento della creazione: due NCR creati insieme prendono numeri diversi, mai lo stesso. Il numero visibile ha la forma `NCR-0001`.
+
+Ogni scrittura porta la `version` letta: una versione superata risponde con un conflitto, senza sovrascrivere nulla. Solo un NCR in **bozza** è modificabile: emesso il titolo, la descrizione e il resto restano com'è, e una correzione passa dagli eventi.
+
+## Il ciclo di vita
+
+Quattro fatti restano distinti: registrare una risposta, accettarla, verificare la risoluzione e chiudere il rapporto. Accettare una risposta non è verificare che i lavori siano stati corretti, e chiudere un NCR non è un'accettazione contrattuale delle opere.
+
+Gli stati sono: `bozza`, `emesso`, `risposta_registrata`, `risposta_accettata`, `risoluzione_verificata`, `chiuso`, oltre ad `annullato`. L'**emissione** richiede titolo, descrizione, gravità e impresa responsabile: un rapporto incompleto non si emette. Un NCR può essere annullato finché non è chiuso, con nota obbligatoria.
+
+## La risposta
+
+Chi scrive registra una risposta con la **disposizione** (rifacimento, riparazione, sostituzione, respinta, accettazione così com'è, altro) e una nota obbligatoria. L'accettazione così com'è richiede anche il riferimento di un'autorizzazione tecnica. Le risposte sono immutabili e numerate: un rifiuto non le cancella, resta in storia, e la testa del rapporto torna a `emesso` così la risposta corretta prende il numero di sequenza successivo.
+
+## Accettazione, verifica e chiusura
+
+Owner ed editor scrivono nel registro. L'accettazione o il rifiuto di una risposta e la verifica della risoluzione richiedono inoltre il permesso di verifica: lo hanno owner ed editor e chi vanta la capacità `verify` dei modelli di ruolo. L'autore di una risposta non può accettarla, e l'autore della risposta accettata non può verificare la risoluzione.
+
+La verifica della risoluzione richiede **almeno un allegato di evidenza**: senza, il server rifiuta. Con la verifica si registra una nota di evidenza. La **chiusura** segue la verifica ed è un atto di chi scrive.
+
+## Allegati
+
+Gli allegati seguono le regole dei documenti dei messaggi al cliente: 10 MiB e lo stesso elenco di tipi (PDF, immagini, testo, CSV/TSV, Office/OpenDocument, RTF), con tipo dichiarato ed estensione che devono coincidere. Caricano ed eliminano owner ed editor. Dalla verifica della risoluzione l'evidenza è congelata, e resta tale dopo la chiusura o l'annullamento: si può ancora leggere, non si cambia. Tutta l'evidenza va quindi caricata prima della verifica della risoluzione. Ogni caricamento avanza la versione dell'NCR, così chi verifica non accetta un insieme di file che non ha mai visto.
+
+## Audit
+
+Ogni atto lascia una riga nel registro di audit. La cronologia degli eventi è in sola aggiunta e ogni evento porta autore, istante e versione del rapporto.
