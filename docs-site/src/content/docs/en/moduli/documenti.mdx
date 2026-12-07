@@ -19,9 +19,9 @@ The list shows the most recent documents up to the server's maximum page size an
 
 Every revision has a sequence, an optional label unique within the document, and a state derived from the register's events: **Draft**, **Issued** or **Superseded**. The revision state is not written: it follows from what happened.
 
-- A **draft** revision accepts its file: PDF or image, up to **10 MiB**, under the same rules as the documents attached to client messages. A blank revision title inherits the document title.
+- A **draft** revision accepts its file: PDF, images, text, CSV/TSV, Office and OpenDocument documents, RTF, up to **10 MiB**, under the same rules as the documents attached to client messages: the declared type and the extension must match, and executables or compressed archives are refused. A blank revision title inherits the document title.
 - **Issuing** requires a file and applies only to the document's latest revision: issuing an older one would supersede the newer ones, and the register does not move backwards. Once a revision is issued, the previous one becomes **superseded**: its row and its file do not change, the event says it.
-- An **issued** revision is frozen: the file downloads and is never replaced. The detail shows the issue date, not the name of who issued it: the API returns the author's id, and a name would need a join the server does not perform yet.
+- An **issued** revision is frozen: the file downloads and is never replaced. The revision table shows who issued each revision (`issuedByName` in the API): the actor of the issue, not the author of the draft; on a draft the name stays blank.
 - **Withdrawing** the document requires a reason of at least three characters. A withdrawn document stays readable with its revisions and files, but accepts no new revisions and no issuing.
 
 Issuing and revisions are not a contractual act: issuing records who did it and when, it does not say that a contract accepted the document.

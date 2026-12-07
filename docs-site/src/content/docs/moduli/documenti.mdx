@@ -19,9 +19,9 @@ L'elenco mostra i documenti più recenti fino al limite massimo di pagina del se
 
 Ogni revisione ha una sequenza, un'etichetta facoltativa unica nel documento e uno stato derivato dagli eventi del registro: **Bozza**, **Emessa** o **Superata**. Lo stato della revisione non si scrive: nasce da ciò che è accaduto.
 
-- Una revisione in **bozza** accetta il file: PDF o immagine, massimo **10 MiB**, con le stesse regole dei documenti allegati ai messaggi al cliente. Un titolo della revisione lasciato vuoto eredita il titolo del documento.
+- Una revisione in **bozza** accetta il file: PDF, immagini, testo, CSV/TSV, documenti Office e OpenDocument, RTF, massimo **10 MiB**, con le stesse regole dei documenti allegati ai messaggi al cliente: il tipo dichiarato e l'estensione devono coincidere e i formati eseguibili o compressi sono rifiutati. Un titolo della revisione lasciato vuoto eredita il titolo del documento.
 - L'**emissione** richiede un file e vale solo per la revisione più recente del documento: emettere una revisione supererebbe le più nuove, e il registro non torna indietro. Emessa una revisione, la precedente diventa **superata**: la sua riga e il suo file non cambiano, è l'evento a dirlo.
-- Una revisione **emessa** è congelata: il file si scarica e non si sostituisce più. Il dettaglio mostra la data di emissione, non il nome di chi l'ha emessa: l'API restituisce l'identificativo dell'autore, il nome richiederebbe un'informazione che il server non unisce ancora.
+- Una revisione **emessa** è congelata: il file si scarica e non si sostituisce più. La tabella delle revisioni mostra chi ha emesso ciascuna revisione (campo `issuedByName` nell'API): è l'autore dell'emissione, non chi ha preparato la bozza; su una bozza il nome resta vuoto.
 - Il **ritiro** del documento richiede un motivo di almeno tre caratteri. Un documento ritirato resta leggibile con le sue revisioni e i suoi file, ma non accetta nuove revisioni né emissione.
 
 Emissione e revisioni non sono un atto contrattuale: emettere una revisione registra chi l'ha fatto e quando, non dice che un contratto ha accettato il documento.
