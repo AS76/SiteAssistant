@@ -355,8 +355,11 @@ function inspectForm(wir, ctx) {
   const outcomes = wirOutcomes.map(outcome =>
     `<label class="wir-outcome"><input type="radio" name="outcome" value="${esc(outcome)}"
       data-wir-outcome required> ${esc(t(wirOutcomeKey(outcome)))}</label>`).join('');
+  // A cancelled NCR cannot receive a link: the server rejects the whole
+  // inspection, so it is never offered in the first place.
+  const linkableNcrs = ncrs.filter(ncr => ncr.status !== 'cancelled');
   const ncrOptions = [`<option value="">${esc(t('wirNoNcr'))}</option>`]
-    .concat(ncrs.map(ncr => `<option value="${esc(ncr.id)}">${esc(ncr.displayNumber || ncr.display_number || ncr.id)}</option>`)).join('');
+    .concat(linkableNcrs.map(ncr => `<option value="${esc(ncr.id)}">${esc(ncr.displayNumber || ncr.display_number || ncr.id)}</option>`)).join('');
   const body = `<h4>${esc(t('wirInspect'))}</h4>
     <fieldset class="wir-outcomes">
       <legend>${esc(t('wirOutcome'))} *</legend>

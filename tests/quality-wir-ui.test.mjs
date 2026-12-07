@@ -508,3 +508,14 @@ test('switching site resets the site-specific place filter', () => {
   const select = appSource.slice(start, appSource.indexOf('function showModal(', start));
   assert.match(select, /wirFilters = \{ \.\.\.wirFilters, placeId: '' \}/);
 });
+
+test('the inspection selector never offers a cancelled NCR', () => {
+  const html = wirDetailMarkup(wir({ status: 'requested' }), context('owner', {
+    ncrs: [
+      { id: 'ncr-1', displayNumber: 'NCR-0001', status: 'issued' },
+      { id: 'ncr-2', displayNumber: 'NCR-0002', status: 'cancelled' },
+    ],
+  }));
+  assert.match(html, /NCR-0001/);
+  assert.doesNotMatch(html, /NCR-0002/);
+});
