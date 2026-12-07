@@ -21,7 +21,7 @@ export const formatWirInstant = formatQualityInstant;
 
 // Requesting and closing are authoring acts in this slice, exactly as on the
 // server: the demo role is simulated and is deliberately absent.
-export const wirWriteRoles = Object.freeze(['owner', 'editor']);
+export const wirWriteRoles = Object.freeze(['owner', 'editor', 'site_manager']);
 // The inspection is decided by the server through the S1 'verify' grant, which a
 // viewer membership can hold. Every real member role may therefore see the
 // control; the server decides and a denial is translated.

@@ -174,12 +174,12 @@ test('the action rules follow the server state machine', () => {
   assert.equal(normalizeQualityWir(null), null);
 });
 
-test('roles: requesting stays owner/editor, the inspection control reaches every real role', () => {
-  for (const role of ['owner', 'editor']) {
+test('roles: requesting follows the server allowlist, the inspection control reaches every real role', () => {
+  for (const role of ['owner', 'editor', 'site_manager']) {
     assert.equal(wirCanWrite(role), true, role);
     assert.equal(wirCanWrite(role, true), false, role);
   }
-  for (const role of ['site_manager', 'supervisor', 'hse', 'quality', 'pm', 'contractor_admin', 'worker',
+  for (const role of ['supervisor', 'hse', 'quality', 'pm', 'contractor_admin', 'worker',
     'viewer', 'verifier']) {
     assert.equal(wirCanWrite(role), false, role);
     assert.equal(wirCanVerify(role), true, role);
