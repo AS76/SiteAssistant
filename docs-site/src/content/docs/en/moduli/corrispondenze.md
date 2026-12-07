@@ -36,7 +36,7 @@ Every write carries the version it read: if the entry changed in the meantime th
 
 ## Attachments and documents
 
-A correspondence carries PDF or image attachments up to 10 MiB, uploaded and deleted by owners and editors while the entry is open: after transmission or closure the existing attachments stay downloadable but are not touched. The download travels with the session, as for documents.
+A correspondence carries attachments up to 10 MiB — PDF, images, text, CSV/TSV, Office and OpenDocument documents, RTF, with the declared type and the extension required to match — uploaded and deleted by owners and editors while the entry is open: after transmission or closure the existing attachments stay downloadable but are not touched. The download travels with the session, as for documents.
 
 A transmittal lists document revisions **already issued** on the site: the number and label of each revision are frozen in the list, and the transmission snapshot names exactly the documents sent. An RFI can instead reference a single optional revision.
 
