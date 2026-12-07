@@ -203,7 +203,7 @@ export function counts(tasks, referenceDate = today()) {
     blocked: tasks.filter(task => task.status === 'blocked').length };
 }
 
-const APP_VIEWS = ['today', 'overview', 'sites', 'tasks', 'wbs', 'places', 'assets', 'handover', 'areas', 'registry', 'documents', 'correspondence', 'quality', 'deviations', 'client_messages', 'progress', 'bookings', 'impacts', 'diary', 'tools', 'certifications', 'hse', 'logistics', 'report', 'reporting', 'workforce_presence'];
+const APP_VIEWS = ['today', 'overview', 'sites', 'tasks', 'wbs', 'places', 'assets', 'handover', 'areas', 'registry', 'documents', 'correspondence', 'quality', 'wirs', 'deviations', 'client_messages', 'progress', 'bookings', 'impacts', 'diary', 'tools', 'certifications', 'hse', 'logistics', 'report', 'reporting', 'workforce_presence'];
 export function initialView({ width, hash = '' }) {
   if (!hash) return width < 800 ? 'today' : 'overview';
   const name = hash.replace(/^#/, '');
@@ -314,13 +314,14 @@ export const TOOL_STATUS_LABELS = Object.freeze({
 });
 const NAV_GROUPS = Object.freeze([
   Object.freeze({ label: 'navOperations', items: Object.freeze(['overview', 'tasks', 'deviations', 'client_messages', 'diary']) }),
-  Object.freeze({ label: 'navSite', items: Object.freeze(['progress', 'bookings', 'workforce_presence', 'wbs', 'places', 'assets', 'handover', 'areas', 'registry', 'documents', 'correspondence', 'quality', 'impacts']) }),
+  Object.freeze({ label: 'navSite', items: Object.freeze(['progress', 'bookings', 'workforce_presence', 'wbs', 'places', 'assets', 'handover', 'areas', 'registry', 'documents', 'correspondence', 'quality', 'wirs', 'impacts']) }),
   Object.freeze({ label: 'navManagement', items: Object.freeze(['sites', 'tools', 'certifications', 'hse', 'logistics', 'reporting']) }),
 ]);
 const strictModules = new Set(['logistics', 'workforce_names', 'workforce_presence', 'registry', 'documents', 'quality']);
 // The correspondence register is not a separate grant: it lives inside the
-// strict documents module, exactly like the register it extends.
-const moduleAliases = Object.freeze({ correspondence: 'documents' });
+// strict documents module, exactly like the register it extends. The work
+// inspection requests live inside the strict quality module for the same reason.
+const moduleAliases = Object.freeze({ correspondence: 'documents', wirs: 'quality' });
 export function visibleModules(items, modules = {}) {
   return items.filter(module => {
     const target = moduleAliases[module] ?? module;

@@ -117,6 +117,36 @@ export const qualityNcrPayload = input => {
   }
   return result;
 };
+// A WIR arrives with its append-only events and its evidence attachments: the
+// nested arrays are rebuilt so a snake_case record cannot leak a different shape.
+const qualityWirObject = value => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
+  return camelRecord(value);
+};
+export const qualityWirFromApi = row => {
+  if (!row) return row;
+  return {
+    ...camelRecord(row),
+    events: Array.isArray(row.events) ? row.events.map(qualityWirObject) : [],
+    attachments: Array.isArray(row.attachments) ? row.attachments.map(qualityWirObject) : [],
+  };
+};
+// Only the fields the caller supplied travel: an omitted optional reference never
+// erases a stored value, and every event carries the version it read.
+const qualityWirFields = {
+  siteId: 'site_id', title: 'title', description: 'description', externalReference: 'external_reference',
+  placeId: 'place_id', assetId: 'asset_id', documentRevisionId: 'document_revision_id',
+  itpPointCode: 'itp_point_code', supersedesWirId: 'supersedes_wir_id', version: 'version',
+  event: 'event', outcome: 'outcome', note: 'note', qualityNcrId: 'quality_ncr_id',
+};
+export const qualityWirPayload = input => {
+  const result = {};
+  for (const [camel, wire] of Object.entries(qualityWirFields)) {
+    if (Object.hasOwn(input, camel)) result[wire] = input[camel];
+    else if (Object.hasOwn(input, wire)) result[wire] = input[wire];
+  }
+  return result;
+};
 export const impactFromApi = row => ({ ...camelRecord(row), ...(row.deviations ? { deviations: row.deviations.map(deviationFromApi) } : {}) });
 export const toolFromApi = camelRecord;
 const toolFields = ['name', 'code', 'company', 'status', 'location', 'notes'];
@@ -648,6 +678,26 @@ export function createApi({ baseUrl = DEFAULT_BASE_URL, fetchImpl = globalThis.f
       `${base}/api/quality/ncrs/${encodeURIComponent(id)}/attachments/${encodeURIComponent(attachmentId)}`,
     deleteQualityNcrAttachment: (id, attachmentId) => request(
       `/api/quality/ncrs/${encodeURIComponent(id)}/attachments/${encodeURIComponent(attachmentId)}`,
+      undefined, { method: 'DELETE' }),
+    // Work inspection request register: the list carries only the heads, the
+    // detail adds the append-only events and the evidence attachments.
+    listQualityWirs: async (siteId, { status, placeId, limit = 500 } = {}) => (await request(
+      `/api/quality/wirs${query({ site_id: siteId, status, place_id: placeId, limit })}`)).map(qualityWirFromApi),
+    getQualityWir: async id => qualityWirFromApi(
+      await request(`/api/quality/wirs/${encodeURIComponent(id)}`)),
+    createQualityWir: async input => qualityWirFromApi(
+      await request('/api/quality/wirs', qualityWirPayload(input))),
+    recordQualityWirEvent: async (id, input) => qualityWirFromApi(
+      await request(`/api/quality/wirs/${encodeURIComponent(id)}/events`, qualityWirPayload(input))),
+    uploadQualityWirAttachment: async (id, upload) => camelRecord(await request(
+      `/api/quality/wirs/${encodeURIComponent(id)}/attachment`,
+      upload?.data_base64 ? upload : {
+        filename: upload.name, content_type: upload.type, data_base64: await base64File(upload),
+      })),
+    qualityWirAttachmentUrl: (id, attachmentId) =>
+      `${base}/api/quality/wirs/${encodeURIComponent(id)}/attachments/${encodeURIComponent(attachmentId)}`,
+    deleteQualityWirAttachment: (id, attachmentId) => request(
+      `/api/quality/wirs/${encodeURIComponent(id)}/attachments/${encodeURIComponent(attachmentId)}`,
       undefined, { method: 'DELETE' }),
     listAttachments: (filters = {}) => request(`/api/attachments${query(filters)}`),
     createAttachment: async ({ blob, ...input }, options) => request('/api/attachments', {

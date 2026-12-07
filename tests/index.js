@@ -199,6 +199,7 @@ import './progress-declarations-ui.test.mjs';
 import './documents-ui.test.mjs';
 import './correspondence-ui.test.mjs';
 import './quality-ui.test.mjs';
+import './quality-wir-ui.test.mjs';
 import './quality-ncrs.test.mjs';
 import './quality-wirs.test.mjs';
 
