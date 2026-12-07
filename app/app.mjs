@@ -23,6 +23,10 @@ import {
   canWrite as correspondenceCanWrite, correspondenceCreateFormMarkup, correspondenceDetailMarkup, correspondenceEventName,
   correspondenceFiltersMarkup, correspondenceListMarkup, correspondenceRecipientRowMarkup, CORRESPONDENCE_LIST_LIMIT,
 } from './correspondence-ui.mjs';
+import {
+  qualityCanVerify, qualityCanWrite, qualityNcrCreateFormMarkup, qualityNcrDetailMarkup,
+  qualityNcrFiltersMarkup, qualityNcrListMarkup, QUALITY_NCR_LIST_LIMIT,
+} from './quality-ui.mjs';
 import { openDb, enqueue, listOps, replayOps, removeOp, getMirror, setMirror, purgeScope, quarantineScope, overlayPending, scopeFor, registerSync, withSyncLock, confirmedCreation, reviseTaskLocation, taskLocationNeedsReview, reviseAttachmentProvenance, attachmentProvenanceNeedsReview, canReplayOp } from './offline.mjs';
 
 const api = createApi({ baseUrl: new URL(document.querySelector('meta[name=siteassistant-api-base]')?.content || DEFAULT_BASE_URL, location.href).href, onUnauthorized: () => clearSession(true) });
@@ -200,6 +204,7 @@ const paths = {
   'document': '<path d="M6 3.5h7.5L18 8v12.5H6z"/><path d="M13.5 3.5V8H18"/><path d="M9 12h6M9 15h4.5"/>',
   'documents': '<path d="M4 4.5h8l4 4v11H4z"/><path d="M12 4.5v4h4"/><path d="M7 12h6M7 15h6M16.5 9.5H20v11h-8"/>',
   'correspondence': '<path d="M3.5 5.5h17v11h-17z"/><path d="M3.5 6l8.5 6 8.5-6"/>',
+  'quality': '<path d="M12 3.5 20 7v6c0 4.4-3.3 7.4-8 8.8-4.7-1.4-8-4.4-8-8.8V7z"/><path d="m8.4 11.9 2.6 2.6 4.6-4.6"/>',
   'client_messages': '<path d="M6 3.5h7.5L18 8v12.5H6z"/><path d="M13.5 3.5V8H18"/><path d="M9 12h6M9 15h4.5"/>',
   'photo': '<rect x="3.5" y="5" width="17" height="14" rx="2"/><circle cx="9" cy="10" r="1.1" fill="currentColor" stroke="none"/><path d="M4.5 17l5-5 3.5 3.5 3-3 4 4"/>',
   'diary-next': '<path d="M5 19l.9-3.7L16.3 4.9a1.5 1.5 0 012.1 0l.7.7a1.5 1.5 0 010 2.1L8.7 18.1z"/><path d="M14.6 6.6l2.8 2.8"/>',
@@ -268,7 +273,7 @@ const errorKeys = {
   TASK_CLOSURE_EVIDENCE_REQUIRED: 'taskEvidenceRequired', TASK_ACCEPTANCE_EVIDENCE_REQUIRED: 'evidenceAcceptanceMissing',
   DEVIATION_OWNER_INVALID: 'evidenceOwnerError', DEVIATION_IDENTITY_UNRESOLVED: 'evidenceIdentityError',
   DEVIATION_EXPORT_META_INVALID: 'evidenceImportError', DEVIATION_EXPORT_INVALID: 'evidenceImportError',
-  DEVIATION_EXPORT_CHECKSUM_MISMATCH: 'evidenceImportError', SHIPMENT_NOT_FOUND: 'shpNotFound', SHIPMENT_DUPLICATE_NUMBER: 'shpDuplicateNumber', SHIPMENT_PACKAGE_NOT_FOUND: 'shpPackageUnavailable', SHIPMENT_PACKAGE_SITE_MISMATCH: 'shpPackageUnavailable', SHIPMENT_PACKAGE_TAKEN: 'shpPackageTaken', SHIPMENT_STATUS_CONFLICT: 'shpStatusConflict', SHIPMENT_ITEM_NOT_FOUND: 'shpItemNotFound', PACKAGE_NOT_FOUND: 'pkgNotFound', PACKAGE_ITEM_NOT_FOUND: 'poItemNotFound', PACKAGE_DUPLICATE_NUMBER: 'pkgDuplicateNumber', PACKAGE_QUANTITY_EXCEEDED: 'pkgQuantityExceeded', PACKAGE_STATUS_CONFLICT: 'pkgStatusConflict', PO_STATUS_CONFLICT: 'poStatusConflict', PO_DUPLICATE_NUMBER: 'poDuplicateNumber', PO_DUPLICATE_LINE: 'poDuplicateLine', PO_NOT_FOUND: 'poNotFound', PO_ITEM_NOT_FOUND: 'poItemNotFound', HSE_INVALID: 'hseInvalid', HSE_FORBIDDEN: 'forbidden', HSE_NOT_FOUND: 'hseNotFound', MODULE_FORBIDDEN: 'moduleUnavailable', ACCESS_INVALID: 'accessInvalid', LAYOUT_INVALID: 'layoutInvalid', MAP_INVALID: 'importMappingInvalid', PREVIEW_MISMATCH: 'importPreviewStale', PREVIEW_EXPIRED: 'importPreviewStale', VIEW_NAME_TAKEN: 'viewNameTaken', VIEW_NOT_FOUND: 'viewNotFound', VIEW_FORBIDDEN: 'forbidden', VIEW_INVALID: 'viewInvalid', TOOL_NOT_FOUND: 'toolNotFound', TOOL_FORBIDDEN: 'forbidden', TOOL_INVALID: 'toolInvalid', VALIDATION_ERROR: 'invalidData', TIME_BOOKING_NOT_FOUND: 'coreRecordGone', WORK_DAY_NOT_FOUND: 'coreRecordGone', SITE_PROGRESS_ITEM_NOT_FOUND: 'coreRecordGone', DEVIATION_NOT_FOUND: 'coreRecordGone', COST_IMPACT_NOT_FOUND: 'coreRecordGone', TIME_BOOKING_DUPLICATE: 'coreDuplicateBooking', TIME_BOOKING_SITE_MISMATCH: 'coreSiteMismatch', COST_IMPACT_CONFLICT: 'coreImpactConflict', SHARED_DEMO_PREFERENCE: 'sharedDemoPreference', MAIL_NOT_CONFIGURED: 'mailUnavailable', MAIL_UNAVAILABLE: 'mailUnavailable', PRIVACY_NOTICE_UNAVAILABLE: 'signupPrivacyUnavailable', DUPLICATE_SITE_CODE: 'duplicateCode', DUPLICATE_DIARY: 'duplicateDiary', SEPARATE_PEOPLE_REQUIRED: 'separatePeople', INVALID_TRANSITION: 'actionDenied', VERIFIER_REQUIRED: 'verifierRequired', NOTE_REQUIRED: 'noteRequired', REASON_REQUIRED: 'reasonRequired', PROGRESS_DECLARATION_CONFLICT: 'progressDeclarationConflict', PROGRESS_DECLARATION_OUTSIDE_PERIMETER: 'progressDeclarationOutsidePerimeter', PROGRESS_DECLARATION_SELF_VERIFY: 'progressDeclarationSelfVerify', PROGRESS_DECLARATION_ITEM_RETIRED: 'progressDeclarationItemRetired', PROGRESS_DECLARATION_NOT_FOUND: 'progressDeclarationNotFound', ROLE_FORBIDDEN: 'forbidden', DOCUMENT_REVISION_FILE_REQUIRED: 'documentsErrorFileRequired', DOCUMENT_REVISION_ALREADY_ISSUED: 'documentsErrorAlreadyIssued', DOCUMENT_REVISION_OUT_OF_ORDER: 'documentsErrorOutOfOrder', DOCUMENT_WITHDRAWN: 'documentsErrorWithdrawn', DOCUMENT_REVISION_FROZEN: 'documentsErrorFrozen', DOCUMENT_NUMBER_EXISTS: 'documentsErrorNumberExists', CORRESPONDENCE_CONFLICT: 'correspondenceErrorConflict', CORRESPONDENCE_LOCKED: 'correspondenceErrorLocked', CORRESPONDENCE_ALREADY_TRANSMITTED: 'correspondenceErrorAlreadyTransmitted', CORRESPONDENCE_INVALID_TRANSITION: 'correspondenceErrorInvalidTransition', CORRESPONDENCE_NOT_ANSWERABLE: 'correspondenceErrorNotAnswerable', CORRESPONDENCE_ITEMS_REQUIRED: 'correspondenceErrorItemsRequired', CORRESPONDENCE_RECIPIENT_REQUIRED: 'correspondenceErrorRecipientRequired', CORRESPONDENCE_REVISION_NOT_ISSUED: 'correspondenceErrorRevisionNotIssued', CORRESPONDENCE_NOT_TRANSMITTAL: 'correspondenceErrorNotTransmittal', CORRESPONDENCE_NUMBER_EXISTS: 'correspondenceErrorNumberExists' };
+  DEVIATION_EXPORT_CHECKSUM_MISMATCH: 'evidenceImportError', SHIPMENT_NOT_FOUND: 'shpNotFound', SHIPMENT_DUPLICATE_NUMBER: 'shpDuplicateNumber', SHIPMENT_PACKAGE_NOT_FOUND: 'shpPackageUnavailable', SHIPMENT_PACKAGE_SITE_MISMATCH: 'shpPackageUnavailable', SHIPMENT_PACKAGE_TAKEN: 'shpPackageTaken', SHIPMENT_STATUS_CONFLICT: 'shpStatusConflict', SHIPMENT_ITEM_NOT_FOUND: 'shpItemNotFound', PACKAGE_NOT_FOUND: 'pkgNotFound', PACKAGE_ITEM_NOT_FOUND: 'poItemNotFound', PACKAGE_DUPLICATE_NUMBER: 'pkgDuplicateNumber', PACKAGE_QUANTITY_EXCEEDED: 'pkgQuantityExceeded', PACKAGE_STATUS_CONFLICT: 'pkgStatusConflict', PO_STATUS_CONFLICT: 'poStatusConflict', PO_DUPLICATE_NUMBER: 'poDuplicateNumber', PO_DUPLICATE_LINE: 'poDuplicateLine', PO_NOT_FOUND: 'poNotFound', PO_ITEM_NOT_FOUND: 'poItemNotFound', HSE_INVALID: 'hseInvalid', HSE_FORBIDDEN: 'forbidden', HSE_NOT_FOUND: 'hseNotFound', MODULE_FORBIDDEN: 'moduleUnavailable', ACCESS_INVALID: 'accessInvalid', LAYOUT_INVALID: 'layoutInvalid', MAP_INVALID: 'importMappingInvalid', PREVIEW_MISMATCH: 'importPreviewStale', PREVIEW_EXPIRED: 'importPreviewStale', VIEW_NAME_TAKEN: 'viewNameTaken', VIEW_NOT_FOUND: 'viewNotFound', VIEW_FORBIDDEN: 'forbidden', VIEW_INVALID: 'viewInvalid', TOOL_NOT_FOUND: 'toolNotFound', TOOL_FORBIDDEN: 'forbidden', TOOL_INVALID: 'toolInvalid', VALIDATION_ERROR: 'invalidData', TIME_BOOKING_NOT_FOUND: 'coreRecordGone', WORK_DAY_NOT_FOUND: 'coreRecordGone', SITE_PROGRESS_ITEM_NOT_FOUND: 'coreRecordGone', DEVIATION_NOT_FOUND: 'coreRecordGone', COST_IMPACT_NOT_FOUND: 'coreRecordGone', TIME_BOOKING_DUPLICATE: 'coreDuplicateBooking', TIME_BOOKING_SITE_MISMATCH: 'coreSiteMismatch', COST_IMPACT_CONFLICT: 'coreImpactConflict', SHARED_DEMO_PREFERENCE: 'sharedDemoPreference', MAIL_NOT_CONFIGURED: 'mailUnavailable', MAIL_UNAVAILABLE: 'mailUnavailable', PRIVACY_NOTICE_UNAVAILABLE: 'signupPrivacyUnavailable', DUPLICATE_SITE_CODE: 'duplicateCode', DUPLICATE_DIARY: 'duplicateDiary', SEPARATE_PEOPLE_REQUIRED: 'separatePeople', INVALID_TRANSITION: 'actionDenied', VERIFIER_REQUIRED: 'verifierRequired', NOTE_REQUIRED: 'noteRequired', REASON_REQUIRED: 'reasonRequired', PROGRESS_DECLARATION_CONFLICT: 'progressDeclarationConflict', PROGRESS_DECLARATION_OUTSIDE_PERIMETER: 'progressDeclarationOutsidePerimeter', PROGRESS_DECLARATION_SELF_VERIFY: 'progressDeclarationSelfVerify', PROGRESS_DECLARATION_ITEM_RETIRED: 'progressDeclarationItemRetired', PROGRESS_DECLARATION_NOT_FOUND: 'progressDeclarationNotFound', ROLE_FORBIDDEN: 'forbidden', DOCUMENT_REVISION_FILE_REQUIRED: 'documentsErrorFileRequired', DOCUMENT_REVISION_ALREADY_ISSUED: 'documentsErrorAlreadyIssued', DOCUMENT_REVISION_OUT_OF_ORDER: 'documentsErrorOutOfOrder', DOCUMENT_WITHDRAWN: 'documentsErrorWithdrawn', DOCUMENT_REVISION_FROZEN: 'documentsErrorFrozen', DOCUMENT_NUMBER_EXISTS: 'documentsErrorNumberExists', CORRESPONDENCE_CONFLICT: 'correspondenceErrorConflict', CORRESPONDENCE_LOCKED: 'correspondenceErrorLocked', CORRESPONDENCE_ALREADY_TRANSMITTED: 'correspondenceErrorAlreadyTransmitted', CORRESPONDENCE_INVALID_TRANSITION: 'correspondenceErrorInvalidTransition', CORRESPONDENCE_NOT_ANSWERABLE: 'correspondenceErrorNotAnswerable', CORRESPONDENCE_ITEMS_REQUIRED: 'correspondenceErrorItemsRequired', CORRESPONDENCE_RECIPIENT_REQUIRED: 'correspondenceErrorRecipientRequired', CORRESPONDENCE_REVISION_NOT_ISSUED: 'correspondenceErrorRevisionNotIssued', CORRESPONDENCE_NOT_TRANSMITTAL: 'correspondenceErrorNotTransmittal', CORRESPONDENCE_NUMBER_EXISTS: 'correspondenceErrorNumberExists', QUALITY_NCR_CONFLICT: 'qualityErrorConflict', QUALITY_NCR_TRANSITION: 'qualityErrorTransition', QUALITY_NCR_SELF_ACCEPT: 'qualityErrorSelfAccept', QUALITY_NCR_SELF_VERIFY: 'qualityErrorSelfVerify', QUALITY_NCR_EVIDENCE_REQUIRED: 'qualityErrorEvidenceRequired', QUALITY_NCR_EVIDENCE_FROZEN: 'qualityErrorEvidenceFrozen', QUALITY_NCR_NOT_FOUND: 'qualityErrorNotFound', QUALITY_NCR_LOCKED: 'qualityErrorLocked', QUALITY_NCR_INCOMPLETE: 'qualityErrorIncomplete', QUALITY_NCR_PLACE_NOT_FOUND: 'qualityErrorReference', QUALITY_NCR_ASSET_NOT_FOUND: 'qualityErrorReference', QUALITY_NCR_COMPANY_NOT_FOUND: 'qualityErrorReference', QUALITY_NCR_REVISION_NOT_FOUND: 'qualityErrorReference', QUALITY_NCR_REVISION_NOT_ISSUED: 'qualityErrorRevisionNotIssued', QUALITY_NCR_NUMBER_EXISTS: 'qualityErrorNumberExists', QUALITY_NCR_FORBIDDEN: 'qualityErrorForbidden' };
 function errorMessage(error) { if (error.code === 'PASSWORD_CHANGE_REQUIRED') return t('passwordChangeNotice'); if (error.code === 'MODULE_FORBIDDEN') return t('moduleUnavailable'); if (error.code === 'PAGINATION_LIMIT') return t('paginationLimit'); return t(({ 401: error.code === 'INVALID_CREDENTIALS' ? 'invalidCredentials' : 'authRequired', 403: 'forbidden', 429: 'rateLimited' })[error.status] || errorKeys[error.code] || (error.message in messages[language] ? error.message : 'apiError')); }
 const wbsPlaceErrorMessage = error => wbsPlaceErrorKeys[error.code] ? t(wbsPlaceErrorKeys[error.code]) : errorMessage(error);
 function clearSession(invalidate = false) {
@@ -279,6 +284,7 @@ function clearSession(invalidate = false) {
   wbsCache.clear(); wbsLoad = null; resetCore();
   documentsCache.clear(); documentsLoading.clear();
   correspondenceCache.clear(); correspondenceLoading.clear();
+  qualityCache.clear(); qualityLoading.clear();
   session = null; pendingLanguage = undefined; language = interfaceLanguage(); actor = ''; siteId = undefined; loadError = null; offlineScope = undefined; pendingOps = [];
   state = { sites: [], tasks: [], diary: [], attachments: [] };
   filters = { search: '', status: '', person: '', priority: '', kind: '' };
@@ -1993,7 +1999,7 @@ function renderWbs() {
 }
 // Core modules are online-only and never write to the offline operation queue.
 const role = () => session?.roles?.find(member => member.site_id === siteId)?.role;
-const ownerModules = { logistics: true, workforce_names: true, workforce_presence: true, registry: true, documents: true };
+const ownerModules = { logistics: true, workforce_names: true, workforce_presence: true, registry: true, documents: true, quality: true };
 const currentModules = () => {
   const siteRole = role();
   if (siteRole === 'owner') return ownerModules;
@@ -2006,7 +2012,7 @@ const moduleVisible = module => visibleModules([module], currentModules()).lengt
 const permissions = () => corePermissions(role());
 const moduleResources = { wbs: ['wbsPlaceChoices', 'wbsPlaceResults'], deviations: ['deviations', 'reconciliation'], progress: ['progress', 'wbs', 'progressTypes', 'progressStatus'], bookings: ['bookings', 'workDays', 'employees', 'progress', 'workforceSummary'], workforce_presence: ['workforcePresence'], impacts: ['impacts'], tools: ['tools'], certifications: ['certifications', 'employees', 'certificationsExpiring'], hse: ['hse', 'hseAssets'], logistics: ['purchaseOrders', 'packages', 'shipments'] };
 // Mobile keeps four destinations reachable with the thumb; the rest lives behind «Altro».
-const NAV_ITEMS = ['overview', 'sites', 'tasks', 'wbs', 'places', 'assets', 'registry', 'documents', 'correspondence', 'deviations', 'client_messages', 'progress', 'bookings', 'workforce_presence', 'impacts', 'diary', 'tools', 'certifications', 'hse', 'logistics', 'reporting'];
+const NAV_ITEMS = ['overview', 'sites', 'tasks', 'wbs', 'places', 'assets', 'registry', 'documents', 'correspondence', 'quality', 'deviations', 'client_messages', 'progress', 'bookings', 'workforce_presence', 'impacts', 'diary', 'tools', 'certifications', 'hse', 'logistics', 'reporting'];
 const MOBILE_PRIMARY = ['today', 'tasks', 'diary', 'deviations', 'progress'];
 const TABLET_PRIMARY = [...MOBILE_PRIMARY, 'bookings'];
 const headerNavItems = () => window.matchMedia('(width < 640px)').matches ? MOBILE_PRIMARY : TABLET_PRIMARY;
@@ -2058,6 +2064,11 @@ const documentsLoading = new Map();
 const correspondenceCache = new Map();
 const correspondenceLoading = new Map();
 let correspondenceFilters = { kind: '', status: '' };
+// Quality reads online only and keeps its own cache, keyed by site and filter,
+// because the list route is bounded and filtered on the server.
+const qualityCache = new Map();
+const qualityLoading = new Map();
+let qualityFilters = { status: '', severity: '' };
 let workforceSummaryFilters;
 let coreFilters = { deviations: { status: '', priority: '' }, progress: { wbsId: '' }, bookings: { date: '' }, impacts: { status: '', result: '' }, tools: { company: '', status: '' }, certifications: { employee: '', category: '', status: '' }, hse: { type: '', severity: '', from: '', to: '' }, logistics: { status: '', supplier: '' } };
 let purchaseOrderDetailId = '';
@@ -2577,6 +2588,257 @@ async function submitCorrespondenceForm(form) {
         if (siteId === selected && view === 'correspondence') render();
         if (selected === siteId && modalStamp === modalVersion) {
           openCorrespondenceDetail(row, t('correspondenceConflictReloaded'));
+        }
+        return;
+      }
+    }
+    throw error;
+  }
+}
+
+// Quality register (NCR). It lives inside the strict quality module: the entry is
+// visible only when that module is granted, and nothing is fetched when it is off.
+// The view is online only; no response, verification or attachment is queued.
+function qualityViewContext() {
+  return { t, esc, language, role: role(), userId: session?.user?.id, offline: offline || !navigator.onLine };
+}
+function qualityCacheKey(user, selected, filters) {
+  return `${user ?? ''}:${selected}:${filters.status}:${filters.severity}`;
+}
+function invalidateQuality(selected) {
+  const prefix = `${session?.user?.id ?? ''}:${selected}:`;
+  for (const key of [...qualityCache.keys()]) if (key.startsWith(prefix)) qualityCache.delete(key);
+}
+async function loadQuality(selected, filters) {
+  const user = session?.user?.id;
+  const key = qualityCacheKey(user, selected, filters);
+  if (qualityLoading.has(key)) return qualityLoading.get(key);
+  const loading = freshApi.listQualityNcrs(selected, {
+    status: filters.status || undefined, severity: filters.severity || undefined,
+    limit: QUALITY_NCR_LIST_LIMIT,
+  })
+    .then(rows => {
+      if (session?.user?.id === user && siteId === selected) qualityCache.set(key, rows);
+      return rows;
+    })
+    .finally(() => qualityLoading.delete(key));
+  qualityLoading.set(key, loading);
+  return loading;
+}
+function renderQuality() {
+  if (view !== 'quality' || !moduleVisible('quality')) return;
+  const writable = qualityCanWrite(role(), offline || !navigator.onLine);
+  const actions = (writable ? button('qualityNew', 'quality-new', '', 'primary') : '')
+    + button('qualityRefresh', 'quality-reload');
+  $('#main').innerHTML = heading('quality', 'qualitySub', actions);
+  if (offline || !navigator.onLine) {
+    $('#main').insertAdjacentHTML('beforeend', empty('coreOnlineOnly', 'coreOnlineHint'));
+    return;
+  }
+  const selected = siteId;
+  const context = qualityViewContext();
+  $('#main').insertAdjacentHTML('beforeend', `<div class="core-view">${qualityNcrFiltersMarkup(qualityFilters, context)}
+    <div id="quality-list"></div></div>`);
+  const filters = { ...qualityFilters };
+  const key = qualityCacheKey(session?.user?.id, selected, filters);
+  const cached = qualityCache.get(key);
+  const list = $('#quality-list');
+  if (!cached) {
+    $('#main').setAttribute('aria-busy', 'true');
+    list.innerHTML = `<p role="status">${t('loading')}</p>`;
+    void loadQuality(selected, filters).then(() => {
+      if (selected === siteId && view === 'quality') render();
+    }).catch(error => {
+      if (selected !== siteId || view !== 'quality') return;
+      $('#main').removeAttribute('aria-busy');
+      list.innerHTML = `<p role="alert">${esc(errorMessage(error))}</p>`;
+    });
+    return;
+  }
+  $('#main').removeAttribute('aria-busy');
+  list.innerHTML = qualityNcrListMarkup(cached, context);
+}
+// The responsible company comes from the registry list when that module is
+// granted; otherwise the create form asks for the name as free text.
+async function qualityCompanies(selected) {
+  if (!moduleVisible('registry')) return [];
+  return freshApi.listRegistry(selected, 'companies', { limit: 50 }).catch(() => []);
+}
+async function showQualityCreate() {
+  if (!qualityCanWrite(role(), offline || !navigator.onLine)) return toast(t('forbidden'));
+  const selected = siteId;
+  showModal(t('qualityNew'), `<p role="status">${t('loading')}</p>`);
+  const stamp = modalVersion;
+  const companies = await qualityCompanies(selected);
+  if (stamp !== modalVersion || selected !== siteId) return;
+  showModal(t('qualityNew'), qualityNcrCreateFormMarkup({ ...qualityViewContext(), companies }));
+}
+function openQualityDetail(row, notice = '') {
+  const title = row?.displayNumber || row?.title || t('quality');
+  showModal(title, `${notice ? `<p class="note" role="status">${esc(notice)}</p>` : ''}`
+    + qualityNcrDetailMarkup(row, qualityViewContext()));
+}
+async function showQualityNcrDetail(id) {
+  showModal(t('quality'), `<p role="status">${t('loading')}</p>`);
+  const version = modalVersion;
+  try {
+    const row = await freshApi.getQualityNcr(id);
+    if (version !== modalVersion) return;
+    openQualityDetail(row);
+  } catch (error) {
+    if (version === modalVersion) showModal(t('quality'), `<p role="alert">${esc(errorMessage(error))}</p>`);
+  }
+}
+// The bytes travel with the session cookie, exactly like the other evidence
+// downloads: the URL helper names the route, it does not grant access by itself.
+async function downloadQualityAttachment(id, attachmentId, filename) {
+  if (!id || !attachmentId) return;
+  try {
+    const response = await fetch(api.qualityNcrAttachmentUrl(id, attachmentId), { credentials: 'include' });
+    if (!response.ok) throw new Error('apiError');
+    const blob = await response.blob();
+    download(blob, blob.type || 'application/octet-stream', filename || 'attachment');
+  } catch { toast(t('apiUnavailable')); }
+}
+async function deleteQualityAttachment(id, attachmentId) {
+  if (!qualityCanWrite(role(), offline || !navigator.onLine)) return toast(t('forbidden'));
+  const selected = siteId, modalStamp = modalVersion;
+  try {
+    await api.deleteQualityNcrAttachment(id, attachmentId);
+    const row = await freshApi.getQualityNcr(id);
+    invalidateQuality(selected);
+    if (siteId === selected && view === 'quality') render();
+    if (selected === siteId && modalStamp === modalVersion) openQualityDetail(row);
+    toast(t('qualitySaved'));
+  } catch (error) { toast(errorMessage(error)); }
+}
+async function submitQualityForm(form) {
+  const kind = form.dataset.qualityForm;
+  // Accepting, rejecting and verifying are verification acts: the server decides
+  // whether the role holds the capability, and a denial is translated.
+  const verificationAct = ['accept', 'reject', 'verify'].includes(kind);
+  if (verificationAct
+    ? !qualityCanVerify(role(), offline || !navigator.onLine)
+    : !qualityCanWrite(role(), offline || !navigator.onLine)) throw new Error('forbidden');
+  const id = form.dataset.ncr || '';
+  const version = Number(form.dataset.version || 0);
+  const selected = siteId;
+  // The write can outlive the dialog: remember which detail asked for it, so a
+  // late answer cannot reopen a closed dialog or replace another one.
+  const modalStamp = modalVersion;
+  const data = Object.fromEntries(new FormData(form));
+  const refresh = async row => {
+    invalidateQuality(selected);
+    if (siteId !== selected) return;
+    if (view === 'quality') render();
+    if (modalStamp === modalVersion) openQualityDetail(row);
+    toast(t('qualitySaved'));
+  };
+  try {
+    if (kind === 'create') {
+      const companyId = String(data.responsibleCompanyId ?? '').trim();
+      const companyName = String(data.responsibleCompanyName ?? '').trim();
+      // A registry selection and a free-text name are alternatives, not a pair.
+      if (!companyId && !companyName) throw new Error('qualityCompanyRequired');
+      await api.createQualityNcr({
+        siteId: selected, title: data.title, description: data.description,
+        severity: data.severity, source: data.source,
+        responsibleCompanyId: companyId || null, responsibleCompanyName: companyName || null,
+        placeId: String(data.placeId ?? '').trim() || null,
+        assetId: String(data.assetId ?? '').trim() || null,
+        documentRevisionId: String(data.documentRevisionId ?? '').trim() || null,
+        externalReference: String(data.externalReference ?? '').trim() || null,
+      });
+      invalidateQuality(selected);
+      if (siteId !== selected) return;
+      if (modalStamp === modalVersion) closeModal();
+      if (view === 'quality') render();
+      toast(t('qualityCreated'));
+      return;
+    }
+    if (kind === 'edit') {
+      // The registry reference survives an edit that does not touch the company:
+      // it is cleared only when the user replaces the name with free text.
+      const typedCompany = String(data.responsibleCompanyName ?? '').trim();
+      const unchangedCompany = typedCompany === String(form.dataset.companyName ?? '').trim();
+      const row = await api.updateQualityNcr(id, {
+        title: data.title, description: data.description, severity: data.severity, source: data.source,
+        // An unchanged company is omitted entirely: resending the id would
+        // overwrite the historical name snapshot after a rename or fail after
+        // the company is archived.
+        ...(unchangedCompany ? {} : {
+          responsibleCompanyId: null, responsibleCompanyName: data.responsibleCompanyName,
+        }),
+        externalReference: String(data.externalReference ?? '').trim() || null, version,
+      });
+      await refresh(row);
+      return;
+    }
+    if (kind === 'issue') {
+      await refresh(await api.recordQualityNcrEvent(id, { event: 'issued', version }));
+      return;
+    }
+    if (kind === 'respond') {
+      const disposition = String(data.disposition ?? '');
+      const note = String(data.note ?? '').trim();
+      const technicalAuthorizationRef = String(data.technicalAuthorizationRef ?? '').trim();
+      if (!note) throw new Error('qualityResponseNoteRequired');
+      if (disposition === 'use_as_is' && !technicalAuthorizationRef) throw new Error('qualityTechnicalRequired');
+      await refresh(await api.recordQualityNcrEvent(id, {
+        event: 'response_recorded', version, disposition, note,
+        technicalAuthorizationRef: technicalAuthorizationRef || null,
+      }));
+      return;
+    }
+    if (kind === 'accept') {
+      await refresh(await api.recordQualityNcrEvent(id, {
+        event: 'response_accepted', version, note: String(data.note ?? '').trim() || null,
+      }));
+      return;
+    }
+    if (kind === 'reject') {
+      const note = String(data.note ?? '').trim();
+      if (note.length < 3) throw new Error('qualityResponseNoteRequired');
+      await refresh(await api.recordQualityNcrEvent(id, { event: 'response_rejected', version, note }));
+      return;
+    }
+    if (kind === 'verify') {
+      const resolutionEvidenceNote = String(data.resolutionEvidenceNote ?? '').trim();
+      if (resolutionEvidenceNote.length < 3) throw new Error('qualityEvidenceNoteRequired');
+      await refresh(await api.recordQualityNcrEvent(id, {
+        event: 'resolution_verified', version, resolutionEvidenceNote,
+      }));
+      return;
+    }
+    if (kind === 'close') {
+      await refresh(await api.recordQualityNcrEvent(id, {
+        event: 'closed', version, note: String(data.note ?? '').trim() || null,
+      }));
+      return;
+    }
+    if (kind === 'cancel') {
+      const note = String(data.note ?? '').trim();
+      if (note.length < 3) throw new Error('qualityCancelReasonRequired');
+      await refresh(await api.recordQualityNcrEvent(id, { event: 'cancelled', version, note }));
+      return;
+    }
+    if (kind === 'attachment') {
+      const file = data.file;
+      if (!file?.size || file.size > 10 * 1024 * 1024) throw new Error('qualityAttachmentInvalid');
+      await api.uploadQualityNcrAttachment(id, file);
+      await refresh(await freshApi.getQualityNcr(id));
+    }
+  } catch (error) {
+    // A version that is no longer current reloads the detail and says so: the
+    // write is never retried blindly against the same version.
+    if (error.status === 409 && id) {
+      const row = await freshApi.getQualityNcr(id).catch(() => null);
+      if (row) {
+        invalidateQuality(selected);
+        if (siteId === selected && view === 'quality') render();
+        if (selected === siteId && modalStamp === modalVersion) {
+          openQualityDetail(row, error.code === 'QUALITY_NCR_CONFLICT'
+            ? t('qualityConflictReloaded') : errorMessage(error));
         }
         return;
       }
@@ -5588,7 +5850,7 @@ function render() {
     });
     return;
   }
-  ({ today: renderToday, report: renderReport, reporting: renderReporting, overview: renderOverview, sites: renderSites, tasks: renderTasks, diary: renderDiary, wbs: renderWbs, documents: renderDocuments, correspondence: renderCorrespondence, deviations: renderCore, progress: renderCore, bookings: renderCore, workforce_presence: renderCore, impacts: renderCore, tools: renderCore, certifications: renderCore, hse: renderCore, logistics: renderCore })[view]();
+  ({ today: renderToday, report: renderReport, reporting: renderReporting, overview: renderOverview, sites: renderSites, tasks: renderTasks, diary: renderDiary, wbs: renderWbs, documents: renderDocuments, correspondence: renderCorrespondence, quality: renderQuality, deviations: renderCore, progress: renderCore, bookings: renderCore, workforce_presence: renderCore, impacts: renderCore, tools: renderCore, certifications: renderCore, hse: renderCore, logistics: renderCore })[view]();
 }
 function go(next) { if (location.hash !== `#${next}`) location.hash = next; else { view = next; render(); } }
 function selectSite(id) {
@@ -6425,6 +6687,15 @@ document.addEventListener('click', event => {
       if (container) container.insertAdjacentHTML('beforeend', correspondenceRecipientRowMarkup('to', correspondenceViewContext()));
     },
     'correspondence-recipient-remove': () => { target.closest('[data-correspondence-recipient]')?.remove(); },
+    'quality-new': showQualityCreate,
+    'quality-open': () => { void showQualityNcrDetail(id); },
+    'quality-reload': () => { invalidateQuality(siteId); render(); },
+    'quality-attachment-download': () => {
+      void downloadQualityAttachment(target.dataset.ncr, target.dataset.attachment, target.dataset.filename);
+    },
+    'quality-attachment-delete': () => {
+      void deleteQualityAttachment(target.dataset.ncr, target.dataset.attachment);
+    },
     'reconciliation-filter': () => { reconciliationFilter = reconciliationFilter === target.dataset.kind ? '' : target.dataset.kind; render(); },
     'evidence-export': showEvidenceExport,
     'evidence-download': () => downloadEvidence(target.dataset.format),
@@ -6598,6 +6869,20 @@ document.addEventListener('submit', async event => {
   if (form.id === 'hse-inspection-status-form') { event.preventDefault(); await submitHseInspectionStatus(form); return; }
   if (form.id === 'hse-finding-form' || form.id === 'hse-finding-status-form') {
     event.preventDefault(); await submitHseFinding(form); return;
+  }
+  if (form.dataset?.qualityForm) {
+    event.preventDefault();
+    if (form.dataset.saving) return;
+    form.dataset.saving = 'true';
+    const submit = form.querySelector('[type=submit]');
+    if (submit) submit.disabled = true;
+    try { await submitQualityForm(form); }
+    catch (error) { if (form.isConnected) formError(form, error); else toast(errorMessage(error)); }
+    finally {
+      delete form.dataset.saving;
+      if (submit?.isConnected) submit.disabled = false;
+    }
+    return;
   }
   if (form.dataset?.correspondenceForm) {
     event.preventDefault();
@@ -6933,6 +7218,11 @@ document.addEventListener('change', event => {
     render();
     return;
   }
+  if (event.target.dataset.qualityFilter) {
+    qualityFilters[event.target.dataset.qualityFilter] = event.target.value;
+    render();
+    return;
+  }
   if (event.target.id === 'wbs-place-filter') { setWbsPlaceFilter(event.target.value); return; }
   if (event.target.hasAttribute('data-date-input')) {
     const iso = validateDateInput(event.target);
@@ -7035,13 +7325,13 @@ $('#language').addEventListener('click', () => {
 window.addEventListener('resize', updateDeviationBoardScroll);
 window.matchMedia('(max-width: 520px)').addEventListener('change', () => { if (view === 'deviations') render(); });
 window.addEventListener('hashchange', () => { const next = location.hash.slice(1); view = initialView({ width: window.innerWidth, hash: next ? `#${next}` : '#overview' }); if (view !== 'report') reportPrintIntent = null; closeModal(); render(); $('#main').focus(); });
-window.addEventListener('offline', () => { offline = true; renderOffline(); if (moduleResources[view] || ['today', 'places', 'assets', 'registry', 'documents', 'correspondence'].includes(view)) { closeModal(); render(); } void loadAssistantUsage(); });
+window.addEventListener('offline', () => { offline = true; renderOffline(); if (moduleResources[view] || ['today', 'places', 'assets', 'registry', 'documents', 'correspondence', 'quality'].includes(view)) { closeModal(); render(); } void loadAssistantUsage(); });
 for (const breakpoint of ['(width < 640px)', '(min-width: 1180px)']) {
   window.matchMedia(breakpoint).addEventListener('change', renderChrome);
 }
 window.addEventListener('online', () => {
   offline = false; coreCache.clear(); renderOffline();
-  if (moduleResources[view] || ['today', 'tasks', 'places', 'assets', 'registry', 'documents', 'correspondence'].includes(view)) render();
+  if (moduleResources[view] || ['today', 'tasks', 'places', 'assets', 'registry', 'documents', 'correspondence', 'quality'].includes(view)) render();
   void loadAssistantUsage();
   if (session) void syncQueue();
   else void accountLock(flushLogout).catch(error => toast(errorMessage(error)));

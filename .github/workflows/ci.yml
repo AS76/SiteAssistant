@@ -140,6 +140,34 @@ jobs:
         run: node tests/check-discovery.mjs
       - if: needs.changes.outputs.code != 'false'
         run: npm ci || npm install --no-audit --no-fund
+      # The schema-style tests create and drop many tables in one database. On a
+      # 2-core runner PostgreSQL 16 runs out of the default lock table
+      # ("out of shared memory") before the suite ends. Raise the server lock
+      # table for this job only; the service image accepts no server flags in
+      # `options`, so the setting is applied inside the container and a restart
+      # makes it effective.
+      - if: needs.changes.outputs.code != 'false'
+        name: Raise PostgreSQL lock table for the test schema
+        shell: bash
+        run: |
+          set -euo pipefail
+          cid="$(docker ps --filter ancestor=postgres:16 --format '{{.ID}}' | head -n 1)"
+          if [ -z "$cid" ]; then
+            echo "PostgreSQL service container not found." >&2
+            exit 1
+          fi
+          docker exec "$cid" psql -U postgres -d postgres -v ON_ERROR_STOP=1 \
+            -c "ALTER SYSTEM SET max_locks_per_transaction = 512;"
+          docker restart "$cid" >/dev/null
+          for attempt in $(seq 1 30); do
+            if docker exec "$cid" pg_isready -U postgres -d siteassistant_test >/dev/null 2>&1; then
+              docker exec "$cid" psql -U postgres -d postgres -tAc "SHOW max_locks_per_transaction"
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "PostgreSQL did not become ready after the lock-table change." >&2
+          exit 1
       - if: needs.changes.outputs.code != 'false'
         name: Run PostgreSQL tests in shards
         shell: bash

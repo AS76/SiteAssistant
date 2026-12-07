@@ -84,6 +84,39 @@ export const correspondencePayload = input => {
   }
   return result;
 };
+// An NCR arrives with its responses, events and attachments: the nested arrays
+// are rebuilt so a snake_case record cannot leak a different shape into the UI.
+const qualityNcrObject = value => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
+  return camelRecord(value);
+};
+export const qualityNcrFromApi = row => {
+  if (!row) return row;
+  return {
+    ...camelRecord(row),
+    responses: Array.isArray(row.responses) ? row.responses.map(qualityNcrObject) : [],
+    events: Array.isArray(row.events) ? row.events.map(qualityNcrObject) : [],
+    attachments: Array.isArray(row.attachments) ? row.attachments.map(qualityNcrObject) : [],
+  };
+};
+// Only the fields the caller supplied travel: an omitted optional reference never
+// erases a stored value, and every transition carries the version it read.
+const qualityNcrFields = {
+  siteId: 'site_id', title: 'title', description: 'description', severity: 'severity', source: 'source',
+  placeId: 'place_id', assetId: 'asset_id', responsibleCompanyId: 'responsible_company_id',
+  responsibleCompanyName: 'responsible_company_name', documentRevisionId: 'document_revision_id',
+  externalReference: 'external_reference', version: 'version', event: 'event',
+  disposition: 'disposition', note: 'note', technicalAuthorizationRef: 'technical_authorization_ref',
+  resolutionEvidenceNote: 'resolution_evidence_note', responseId: 'response_id',
+};
+export const qualityNcrPayload = input => {
+  const result = {};
+  for (const [camel, wire] of Object.entries(qualityNcrFields)) {
+    if (Object.hasOwn(input, camel)) result[wire] = input[camel];
+    else if (Object.hasOwn(input, wire)) result[wire] = input[wire];
+  }
+  return result;
+};
 export const impactFromApi = row => ({ ...camelRecord(row), ...(row.deviations ? { deviations: row.deviations.map(deviationFromApi) } : {}) });
 export const toolFromApi = camelRecord;
 const toolFields = ['name', 'code', 'company', 'status', 'location', 'notes'];
@@ -593,6 +626,28 @@ export function createApi({ baseUrl = DEFAULT_BASE_URL, fetchImpl = globalThis.f
       `${base}/api/correspondence/${encodeURIComponent(id)}/attachments/${encodeURIComponent(attachmentId)}`,
     deleteCorrespondenceAttachment: (id, attachmentId) => request(
       `/api/correspondence/${encodeURIComponent(id)}/attachments/${encodeURIComponent(attachmentId)}`,
+      undefined, { method: 'DELETE' }),
+    // Quality register: the list is bounded by the server; the detail carries the
+    // immutable responses, the append-only events and the evidence attachments.
+    listQualityNcrs: async (siteId, { status, severity, placeId, limit = 500 } = {}) => (await request(
+      `/api/quality/ncrs${query({ site_id: siteId, status, severity, place_id: placeId, limit })}`)).map(qualityNcrFromApi),
+    getQualityNcr: async id => qualityNcrFromApi(
+      await request(`/api/quality/ncrs/${encodeURIComponent(id)}`)),
+    createQualityNcr: async input => qualityNcrFromApi(
+      await request('/api/quality/ncrs', qualityNcrPayload(input))),
+    updateQualityNcr: async (id, input) => qualityNcrFromApi(
+      await request(`/api/quality/ncrs/${encodeURIComponent(id)}`, qualityNcrPayload(input), { method: 'PATCH' })),
+    recordQualityNcrEvent: async (id, input) => qualityNcrFromApi(
+      await request(`/api/quality/ncrs/${encodeURIComponent(id)}/events`, qualityNcrPayload(input))),
+    uploadQualityNcrAttachment: async (id, upload) => camelRecord(await request(
+      `/api/quality/ncrs/${encodeURIComponent(id)}/attachment`,
+      upload?.data_base64 ? upload : {
+        filename: upload.name, content_type: upload.type, data_base64: await base64File(upload),
+      })),
+    qualityNcrAttachmentUrl: (id, attachmentId) =>
+      `${base}/api/quality/ncrs/${encodeURIComponent(id)}/attachments/${encodeURIComponent(attachmentId)}`,
+    deleteQualityNcrAttachment: (id, attachmentId) => request(
+      `/api/quality/ncrs/${encodeURIComponent(id)}/attachments/${encodeURIComponent(attachmentId)}`,
       undefined, { method: 'DELETE' }),
     listAttachments: (filters = {}) => request(`/api/attachments${query(filters)}`),
     createAttachment: async ({ blob, ...input }, options) => request('/api/attachments', {
