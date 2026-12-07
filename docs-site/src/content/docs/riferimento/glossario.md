@@ -11,6 +11,7 @@ description: Terminologia italiana e inglese usata in SiteAssistant.
 | Idoneità | Fitness | Certificazione di un dipendente: abilitazione, visita medica, formazione o altro attestato |
 | HSE | HSE | Registro di near miss, infortuni e osservazioni di cantiere, senza dati sanitari |
 | Corrispondenza | Correspondence | Voce del registro delle comunicazioni formali del cantiere: RFI, istruzione, comunicazione, lettera o trasmittale |
+| NCR | NCR | Rapporto di non conformità del registro di qualità: registra una non conformità rispetto al requisito, con risposta, verifica della risoluzione e chiusura come fatti distinti |
 | Trasmittale | Transmittal | Corrispondenza che elenca le revisioni di documento trasmesse; l'istantanea di trasmissione nomina esattamente i documenti inviati |
 | Esecutore | Executor | Chi esegue materialmente l'attività |
 | Verificatore | Verifier | Chi controlla e chiude il lavoro |

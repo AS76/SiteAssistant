@@ -1,0 +1,50 @@
+---
+title: NCR register
+description: 'The nonconformance report register: per-site numbering with response, acceptance, resolution verification and closure as distinct facts.'
+---
+
+The NCR register (*non conformance report*) keeps a site's nonconformities against the specified requirement. An NCR carries a title, a description, a severity, a source, a responsible company and a number unique to the site; its lifecycle moves through responses, acceptances, verifications and closure, and every step stays recorded.
+
+The register lives in the `quality` module, off by default: the column appears in the [Module access](../../concetti/utenti-ruoli/#module-access) table and needs an explicit tick, or comes with the **Full** preset. For now the register is reachable through the API only: there is no screen yet. See [REST API](../../riferimento/api/#ncr-register).
+
+## What an NCR records
+
+An NCR reports:
+
+- a **title** (up to 300 characters) and a **description** (up to 20,000);
+- a **severity**: `low`, `medium`, `high` or `critical`. These are operational labels chosen by whoever records it, not a standard's classification: low is a cosmetic or documentation gap with no effect on use, medium a deviation that can be corrected without stopping the activity, high affects safety, structural adequacy or a required inspection, critical makes the work unusable or unsafe;
+- a **source**: `internal` (default), `external`, `client` or `audit`;
+- an optional **external reference** (report number, notice, other);
+- an optional site **place** and **asset**;
+- the **responsible company**: a registry company or a free-text name. The name written into the NCR is the snapshot at the time of the act and is never rewritten when the registry changes;
+- an optional **document revision**, which must exist on the site and already be issued.
+
+## Number and versions
+
+The number is progressive per site and allocated atomically at creation: two NCRs created together get different numbers, never the same one. The visible number has the form `NCR-0001`.
+
+Every write names the `version` it read: a stale version answers with a conflict, overwriting nothing. Only a **draft** NCR is editable: once issued, the title, description and the rest stay as they are, and a correction goes through events.
+
+## The lifecycle
+
+Four facts stay distinct: recording a response, accepting it, verifying the resolution and closing the report. Accepting a response is not verifying that the works were corrected, and closing an NCR is not contractual acceptance of the works.
+
+The states are: `draft`, `issued`, `response_recorded`, `response_accepted`, `resolution_verified`, `closed`, plus `cancelled`. **Issuing** requires title, description, severity and responsible company: an incomplete report cannot be issued. An NCR can be cancelled until it is closed, with a required note.
+
+## The response
+
+Writers record a response with the **disposition** (rework, repair, replace, reject, use as is, other) and a required note. Use as is also requires the reference of a technical authorization. Responses are immutable and numbered: a rejection does not delete them, it stays in history, and the head of the report returns to `issued` so the corrected response takes the next sequence number.
+
+## Acceptance, verification and closure
+
+Owners and editors write the register. Accepting or rejecting a response and verifying the resolution additionally require the verification permission: owners and editors have it, and so does anyone carrying the `verify` capability of the role templates. The author of a response cannot accept it, and the author of the accepted response cannot verify its resolution.
+
+Resolution verification requires **at least one evidence attachment**: without one, the server refuses. The verification records an evidence note. **Closure** follows the verification and is an act of the writers.
+
+## Attachments
+
+Attachments follow the rules of client message documents: 10 MiB and the same allowlist (PDF, images, text, CSV/TSV, Office/OpenDocument, RTF), with the declared type and the extension required to match. Owners and editors upload and delete. After closure or cancellation the evidence is frozen: it can still be read, never changed. Every upload advances the NCR's version, so a reviewer never accepts a file set they have not seen.
+
+## Audit
+
+Every act leaves one row in the audit trail. The event history is append-only and every event carries the author, the instant and the report's version.
