@@ -592,5 +592,11 @@
     "file": "106_quality_ncr.sql",
     "sqlite": "f46923536c6438c41efb3a6646883b42bb40433288a7b1a38afc4e6893e1f433",
     "pg": "c1882d590296efdc467690741a44754309a743e59e73fa28ef11300eb5c52560"
+  },
+  {
+    "version": "107",
+    "file": "107_quality_wir.sql",
+    "sqlite": "7a7c5cf878740eb80780a97f0bde93026ac818b971989a317223f61fd0bf731d",
+    "pg": "96aa5ad34060488ffec65600ef1900a3bcae39858d6cced1340be08e59cff93d"
   }
 ]

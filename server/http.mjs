@@ -42,6 +42,10 @@ import {
   createNcr, listNcrs, getNcr, getNcrResponses, updateNcr, recordNcrEvent,
   attachNcrFile, getNcrAttachment, deleteNcrAttachment,
 } from './quality.mjs';
+import {
+  createWir, listWirs, getWir, recordWirEvent,
+  attachWirFile, getWirAttachment, deleteWirAttachment,
+} from './wir.mjs';
 import { createMemberWorkforceLink, listMemberWorkforceLinks, removeMemberWorkforceLink } from './member-workforce-links.mjs';
 import { scheduleOverview, listBaselines, getBaseline, createBaseline, listFreezes, getFreeze, createFreeze,
   exportBaseline, exportFreeze } from './schedule-baselines.mjs';
@@ -110,6 +114,7 @@ import {
   MAX_CLIENT_MESSAGE_ATTACHMENT_BYTES, createClientMessageAttachment, getClientMessageAttachment,
   deleteClientMessageAttachment, MAX_DOCUMENT_REVISION_ATTACHMENT_BYTES,
   MAX_CORRESPONDENCE_ATTACHMENT_BYTES, MAX_QUALITY_NCR_ATTACHMENT_BYTES,
+  MAX_QUALITY_WIR_ATTACHMENT_BYTES,
 } from './repository.mjs';
 
 function json(response, status, data) {
@@ -1333,6 +1338,49 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
       }
       if (qualityNcr && method === 'PATCH') {
         return json(response, 200, await updateNcr(db, qualityNcr[1], await readJson(request), user));
+      }
+      // Quality and acceptance: the work inspection request register. The same
+      // ordering rule applies: the :id/... routes are matched before the
+      // generic :id route, because a WIR id and an attachment id are both UUIDs.
+      const qualityWirAttachment = /^\/api\/quality\/wirs\/([^/]+)\/attachments\/([^/]+)$/.exec(path);
+      if (qualityWirAttachment) {
+        if (method === 'GET') {
+          const file = await getWirAttachment(db, qualityWirAttachment[1], qualityWirAttachment[2], user, storage);
+          await sendAttachmentFile(db, response, file, user);
+          return;
+        }
+        if (method === 'DELETE') {
+          await deleteWirAttachment(db, qualityWirAttachment[1], qualityWirAttachment[2], user, storage);
+          response.writeHead(204);
+          response.end();
+          return;
+        }
+      }
+      const qualityWirAttachmentUpload = /^\/api\/quality\/wirs\/([^/]+)\/attachment$/.exec(path);
+      if (qualityWirAttachmentUpload && method === 'POST') {
+        const input = await readJson(request, { maxBytes: 4 * Math.ceil(MAX_QUALITY_WIR_ATTACHMENT_BYTES / 3) + 65536 });
+        return json(response, 201, await attachWirFile(db, qualityWirAttachmentUpload[1], input, user,
+          storage, request.headers['idempotency-key']));
+      }
+      const qualityWirEvents = /^\/api\/quality\/wirs\/([^/]+)\/events$/.exec(path);
+      if (qualityWirEvents && method === 'POST') {
+        return json(response, 200, await recordWirEvent(db, qualityWirEvents[1], await readJson(request), user));
+      }
+      if (path === '/api/quality/wirs' && method === 'GET') {
+        const siteId = siteFromQuery(url, ['site_id', 'siteId', 'status', 'place_id', 'placeId', 'limit']);
+        if (!siteId) throw new RepositoryError(400, 'site_id is required.', 'VALIDATION_ERROR');
+        return json(response, 200, await listWirs(db, siteId, user, {
+          status: url.searchParams.get('status') ?? undefined,
+          placeId: url.searchParams.get('place_id') ?? url.searchParams.get('placeId') ?? undefined,
+          limit: url.searchParams.get('limit'),
+        }));
+      }
+      if (path === '/api/quality/wirs' && method === 'POST') {
+        return json(response, 201, await createWir(db, await readJson(request), user));
+      }
+      const qualityWir = /^\/api\/quality\/wirs\/([^/]+)$/.exec(path);
+      if (qualityWir && method === 'GET') {
+        return json(response, 200, await getWir(db, qualityWir[1], user));
       }
       // The revision routes are matched before the generic :id route: a
       // revision id and a document id are both UUIDs, so order is what decides.
