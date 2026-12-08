@@ -1,6 +1,6 @@
 # Planning, layouts and maps area
 
-Status: proposed functional specification. Imports, Gantt, viewers and updates described here are not yet implemented in the demo.
+Status: proposed functional specification. The planning import from a scheduling export is implemented (increment 18, `docs/planning-import.md`); the Gantt, the layout and map viewers and the updates described here are not yet implemented in the demo.
 
 ## Goal and structure
 

@@ -19,6 +19,7 @@ const EXPECTED = {
   purchase_orders: 6, purchase_order_items: 8, packages: 8, package_items: 8,
   shipments: 4, shipment_packages: 4, shipment_receipts: 4,
   places: 46, wbs_place_links: 28,
+  assets: 34, asset_positions: 40, asset_replacements: 2,
   documents: 20, document_revisions: 30, document_revision_events: 34, document_events: 2,
   correspondence: 14, correspondence_recipients: 18, correspondence_events: 36,
   correspondence_transmittal_items: 4, correspondence_snapshots: 10,
@@ -242,6 +243,96 @@ test('Northline rows are coherent and reapply/reset preserve the five existing d
 }));
 
 const PLACE_KINDS = ['building', 'floor', 'zone', 'room'];
+
+// installation days per site: NL-IT-01 keeps two replacements with successors.
+test('Northline assets carry dated positions in slice-one places and NL-IT-01 records replacements', t => withDemoEnvironment(async () => {
+  const db = await wbsDatabase(t, 'sqlite');
+  await provisionDemoFixture(db);
+  const password = randomBytes(24).toString('base64url');
+  await apply(db, { password });
+
+  const sites = await db.all("SELECT * FROM sites WHERE code IN ('NL-IT-01', 'NL-UK-01') ORDER BY code");
+  for (const [index, site] of sites.entries()) {
+    const isItaly = index === 0;
+    const assets = await db.all('SELECT * FROM assets WHERE site_id = ? ORDER BY tag', site.id);
+    assert.equal(assets.length, isItaly ? 18 : 16);
+    const positions = await db.all('SELECT * FROM asset_positions WHERE site_id = ? ORDER BY asset_id, valid_from', site.id);
+    assert.equal(positions.length, isItaly ? 21 : 19);
+    assert.equal((await db.all('SELECT * FROM asset_replacements WHERE site_id = ?', site.id)).length, isItaly ? 2 : 0);
+
+    assert.ok(assets.every(asset => asset.archived_at === null));
+    assert.equal(new Set(assets.map(asset => asset.tag)).size, assets.length);
+    assert.ok(new Set(assets.map(asset => asset.installed_on)).size >= 8, 'installation days follow area progress, not day zero');
+    const places = new Map((await db.all('SELECT * FROM places WHERE site_id = ?', site.id))
+      .map(place => [place.id, place]));
+    const members = new Set((await db.all('SELECT user_id FROM site_members WHERE site_id = ?', site.id))
+      .map(row => row.user_id));
+
+    for (const asset of assets) {
+      assert.match(asset.tag, /^NL-A-\d{2}$/);
+      assert.ok(['installed', 'replaced'].includes(asset.status));
+      assert.ok(asset.name && asset.category && asset.serial_number);
+      assert.match(asset.serial_number, new RegExp(`-${site.jurisdiction}\\d{4}$`));
+      assert.ok(asset.manufacturer && asset.model);
+      assert.ok(asset.installed_on > site.start_date, 'assets arrive after mobilisation');
+      assert.ok(asset.warranty_end > asset.warranty_start);
+      assert.ok(asset.warranty_provider);
+      const mine = positions.filter(position => position.asset_id === asset.id);
+      assert.ok(mine.length >= 1, 'every asset has at least one position');
+      assert.equal(mine.filter(position => position.valid_to == null).length,
+        asset.status === 'installed' ? 1 : 0);
+      assert.equal(mine[0].valid_from, `${asset.installed_on}T08:00:00.000Z`, 'position begins at installation');
+    }
+
+    for (const position of positions) {
+      const place = places.get(position.place_id);
+      assert.ok(place, 'position place belongs to the site');
+      assert.ok(position.reason);
+      assert.ok(members.has(position.created_by), 'position creator is a site member');
+      if (position.valid_to != null) {
+        assert.ok(position.valid_to > position.valid_from, 'valid_to never precedes valid_from');
+      }
+      const path = JSON.parse(position.recorded_path);
+      assert.equal(path.at(-1).id, position.place_id);
+      const chain = [];
+      for (let node = place; node; node = node.parent_id ? places.get(node.parent_id) : null) {
+        chain.unshift({ id: node.id, kind: node.kind, name: node.name });
+      }
+      assert.deepEqual(path, chain, 'recorded_path mirrors the place chain');
+    }
+
+    const replacements = await db.all('SELECT * FROM asset_replacements WHERE site_id = ?', site.id);
+    for (const replacement of replacements) {
+      const predecessor = assets.find(asset => asset.id === replacement.predecessor_id);
+      const successor = assets.find(asset => asset.id === replacement.successor_id);
+      assert.ok(predecessor && successor, 'replacement links stay inside the site register');
+      assert.equal(predecessor.status, 'replaced');
+      assert.equal(successor.status, 'installed');
+      assert.ok(replacement.effective_at > `${predecessor.installed_on}T08:00:00.000Z`);
+      assert.ok(successor.installed_on <= replacement.effective_at.slice(0, 10));
+      assert.ok(replacement.reason);
+      assert.ok(positions.some(position => position.asset_id === predecessor.id && position.valid_to === replacement.effective_at),
+        'predecessor history closes at the replacement instant');
+      const successorPosition = positions.find(position => position.asset_id === successor.id);
+      assert.ok(successorPosition && successorPosition.valid_from === replacement.effective_at && successorPosition.valid_to == null,
+        'successor holds the open position from the replacement instant');
+    }
+  }
+
+  const movers = await db.all('SELECT asset_id FROM asset_positions GROUP BY asset_id HAVING COUNT(*) >= 2');
+  assert.equal(movers.length, 6, 'three units per site carry a second dated position');
+
+  const removed = await reset(db);
+  assert.deepEqual([removed.assets, removed.asset_positions, removed.asset_replacements], [34, 40, 2]);
+  for (const table of ['assets', 'asset_positions', 'asset_replacements']) {
+    assert.equal(Number((await db.get(`SELECT COUNT(*) AS count FROM ${table}`)).count), 0);
+  }
+  const restored = await apply(db, { password });
+  assert.deepEqual(Object.fromEntries(['assets', 'asset_positions', 'asset_replacements']
+    .map(table => [table, restored[table]])),
+    { assets: 34, asset_positions: 40, asset_replacements: 2 });
+  assert.ok(Object.values(await apply(db, { password })).every(count => count === 0), 'second apply inserts nothing');
+}));
 
 test('Northline place hierarchy forms four levels without orphans or cycles, and links follow WBS work areas', t => withDemoEnvironment(async () => {
   const db = await wbsDatabase(t, 'sqlite');
