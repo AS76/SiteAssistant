@@ -5,7 +5,7 @@ description: 'Registro NCR e richieste di ispezione (WIR): numerazione per canti
 
 Il modulo `quality` ospita due registri distinti. Il **registro NCR** (*non conformance report*, rapporto di non conformità) tiene le non conformità di un cantiere rispetto a quanto richiesto; il **registro WIR** (*work inspection request*, richiesta di ispezione dei lavori) chiede l'ispezione di un'opera e ne registra l'esito. Entrambi usano un numero unico nel cantiere e una storia di eventi in sola aggiunta.
 
-Il registro vive nel modulo `quality`, spento per impostazione predefinita: il preset **Standard** non lo concede, il **Completo** sì, la colonna è presente nella tabella [Accessi per modulo](../../concetti/utenti-ruoli/#accessi-per-modulo) e l'accesso si concede da lì o con `PUT /api/member-access`. La voce **Qualità** apre il registro NCR: elenco con filtri per stato e gravità, creazione e modifica della bozza, dettaglio con risposte immutabili e numerate, accettazione o rifiuto della risposta, verifica della risoluzione con nota e almeno un allegato, chiusura e annullamento, allegati. Legge chi ha il modulo; scrivono owner ed editor, mentre accettazione, rifiuto e verifica spettano a chi vanta la capacità `verify`. Vedi [API REST](../../riferimento/api/#registro-ncr).
+Il registro vive nel modulo `quality`, spento per impostazione predefinita: il preset **Standard** non lo concede, il **Completo** sì, la colonna è presente nella tabella [Accessi per modulo](../../concetti/utenti-ruoli/#accessi-per-modulo) e l'accesso si concede da lì o con `PUT /api/member-access`. La voce **Non conformità (NCR)** apre il registro NCR: elenco con filtri per stato e gravità, creazione e modifica della bozza, dettaglio con risposte immutabili e numerate, accettazione o rifiuto della risposta, verifica della risoluzione con nota e almeno un allegato, chiusura e annullamento, allegati. Legge chi ha il modulo; scrivono owner ed editor, mentre accettazione, rifiuto e verifica spettano a chi vanta la capacità `verify`. Vedi [API REST](../../riferimento/api/#registro-ncr).
 
 ## Che cosa registra un NCR
 
@@ -29,11 +29,11 @@ Ogni scrittura porta la `version` letta: una versione superata risponde con un c
 
 Quattro fatti restano distinti: registrare una risposta, accettarla, verificare la risoluzione e chiudere il rapporto. Accettare una risposta non è verificare che i lavori siano stati corretti, e chiudere un NCR non è un'accettazione contrattuale delle opere.
 
-Gli stati sono: `bozza`, `emesso`, `risposta_registrata`, `risposta_accettata`, `risoluzione_verificata`, `chiuso`, oltre ad `annullato`. L'**emissione** richiede titolo, descrizione, gravità e impresa responsabile: un rapporto incompleto non si emette. Un NCR può essere annullato finché non è chiuso, con nota obbligatoria.
+Gli stati sono: `draft`, `issued`, `response_recorded`, `response_accepted`, `resolution_verified`, `closed`, oltre a `cancelled`. L'**emissione** richiede titolo, descrizione, gravità e impresa responsabile: un rapporto incompleto non si emette. Un NCR può essere annullato finché non è chiuso, con nota obbligatoria.
 
 ## La risposta
 
-Chi scrive registra una risposta con la **disposizione** (rifacimento, riparazione, sostituzione, respinta, accettazione così com'è, altro) e una nota obbligatoria. L'accettazione così com'è richiede anche il riferimento di un'autorizzazione tecnica. Le risposte sono immutabili e numerate: un rifiuto non le cancella, resta in storia, e la testa del rapporto torna a `emesso` così la risposta corretta prende il numero di sequenza successivo.
+Chi scrive registra una risposta con la **disposizione** (rifacimento, riparazione, sostituzione, respinta, accettazione così com'è, altro) e una nota obbligatoria. L'accettazione così com'è richiede anche il riferimento di un'autorizzazione tecnica. Le risposte sono immutabili e numerate: un rifiuto non le cancella, resta in storia, e la testa del rapporto torna a `issued` così la risposta corretta prende il numero di sequenza successivo.
 
 ## Accettazione, verifica e chiusura
 
