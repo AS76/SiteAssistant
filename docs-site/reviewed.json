@@ -1,5 +1,5 @@
 {
-  "code_commit": "864629fce442f5792c8161c5be32ef5e9d35ed37",
+  "code_commit": "506f58363515fbf6b2ae5cfe7c003fe3d06ba829",
   "reviewed_at": "2026-12-08",
-  "note": "Code commit the manual was last reviewed against; includes NCR UI #208, WIR server #212, WIR UI #213, the WIR attachment hint fix #215 and the half-open validity boundary fix #219. Updated by the docs automation."
+  "note": "Code commit the manual was last reviewed against; includes NCR UI #208, WIR server #212, WIR UI #213, the WIR attachment hint fix #215, the half-open validity boundary fix #219 and the Northline demo seed slices #222, #224, #226, #227 and #228. Updated by the docs automation."
 }
