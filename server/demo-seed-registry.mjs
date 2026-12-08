@@ -45,12 +45,20 @@ export async function recordNorthlineFixtures(db, table, rows) {
   ...keys.flatMap(key => [table, key, northlineLedgerPrefix + table, key]));
 }
 
-export async function clearNorthlineFixtures(db) {
+// `keep` names the shell tables a rebuild retains (a site and its people are not
+// rebuilt): their ledger entries must survive the clear, or the next
+// classification reports the seed's own shells as rows nobody registered. Both
+// the plain and the prefixed form are kept, because the ledger writes a row under
+// each.
+export async function clearNorthlineFixtures(db, { keep = [] } = {}) {
+  const kept = keep.flatMap(table => [table, northlineLedgerPrefix + table]);
+  const exclusion = kept.length ? ` AND table_name NOT IN (${kept.map(() => '?').join(', ')})` : '';
   await db.run(`DELETE FROM demo_seed_records AS fixture WHERE EXISTS (
     SELECT 1 FROM demo_seed_records AS owner
     WHERE owner.table_name = ? || fixture.table_name AND owner.record_id = fixture.record_id
-  )`, northlineLedgerPrefix);
-  await db.run('DELETE FROM demo_seed_records WHERE table_name LIKE ?', northlineLedgerPrefix + '%');
+  )${exclusion.replace(/table_name/g, 'fixture.table_name')}`, northlineLedgerPrefix, ...kept);
+  await db.run(`DELETE FROM demo_seed_records WHERE table_name LIKE ?${exclusion}`,
+    northlineLedgerPrefix + '%', ...kept);
 }
 
 export function recordFixture(db, table, key) {

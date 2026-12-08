@@ -452,6 +452,26 @@ async function tableCounts(db) {
 // previous day had created. asset_positions keys on (asset_id, valid_from): the
 // second open position then hit `asset_positions_open` and the apply rolled back,
 // which is what the hosted demo reported. The two tests below are the regression.
+test('an anchor change leaves the seeded shells registered in the ledger', t => withDemoEnvironment(async () => {
+  const db = await wbsDatabase(t, 'sqlite');
+  await provisionDemoFixture(db);
+  const password = randomBytes(24).toString('base64url');
+  const november = await northlineAt('2026-11-19', 'shell-ledger-november');
+  await november.apply(db, { password });
+  const { classifyUnregistered } = await import('../server/seed-demo.mjs');
+
+  const december = await northlineAt('2026-12-08', 'shell-ledger-december');
+  await december.apply(db, { password });
+
+  // The rebuild keeps the two sites and their people instead of rebuilding them.
+  // Their ledger entries have to survive with them, or the reconciliation report
+  // sends an operator after rows the seed wrote itself.
+  const report = await classifyUnregistered(db);
+  const unresolved = report.tables.filter(group => group.count !== 0)
+    .map(group => `${group.table}: ${group.count}`);
+  assert.deepEqual(unresolved, [], 'the rebuild left seeded rows unregistered');
+}));
+
 test('an apply at a later reference day replaces the stored fixture instead of colliding', t => withDemoEnvironment(async () => {
   const db = await wbsDatabase(t, 'sqlite');
   await provisionDemoFixture(db);

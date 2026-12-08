@@ -1559,7 +1559,10 @@ export async function apply(db, { password = process.env.NORTHLINE_SEED_PASSWORD
     const rebuild = await storedDayMoved(tx, tables.get('sites'));
     if (rebuild) {
       await removeFixtures(tx, tables, { shells: false });
-      await clearNorthlineFixtures(tx);
+      // The sites and their people are shells the rebuild keeps: clearing their
+      // ledger entries would make the next classification report them as
+      // unregistered and send an operator to reconcile what the seed owns.
+      await clearNorthlineFixtures(tx, { keep: ['sites', 'users'] });
     }
     const counts = { sites: await insert(tx, 'sites', tables.get('sites')) };
     await lockSites(tx, tables.get('sites'));
