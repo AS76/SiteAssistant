@@ -361,3 +361,28 @@ test('Northline seeded quality registers are readable through the register route
   assert.equal(reinspectionRead.status, 'passed');
   assert.equal(reinspectionRead.itpPointCode, failedRead.itpPointCode);
 }));
+
+// Codex found this on review of slice 4: quality.mjs clears both response
+// pointers when a user rejects a response, so a null pointer on an existing NCR
+// head is a real state. The seed used to treat it as uninitialised and put the
+// rejected fixture response back. The pointers are now linked only on heads the
+// apply inserted.
+test('reapplying the seed leaves an NCR whose response the user rejected untouched', t => withDemoEnvironment(async () => {
+  const { db } = await seed(t);
+  const site = await db.get("SELECT id FROM sites WHERE code = 'NL-IT-01'");
+  const head = await db.get(`SELECT * FROM quality_ncrs WHERE site_id = ?
+    AND current_response_id IS NOT NULL ORDER BY number LIMIT 1`, site.id);
+  assert.ok(head, 'a seeded NCR has a current response to start from');
+
+  // recordNcrEvent('response_rejected') does exactly this: the head returns to
+  // issued with no current response and no accepted response.
+  const rejectedAt = new Date().toISOString();
+  await db.run(`UPDATE quality_ncrs SET status = 'issued', version = version + 1,
+    current_response_id = NULL, accepted_response_id = NULL, updated_at = ? WHERE id = ?`, rejectedAt, head.id);
+
+  await apply(db, { password: randomBytes(24).toString('base64url') });
+
+  const after = await db.get('SELECT status, current_response_id, accepted_response_id FROM quality_ncrs WHERE id = ?', head.id);
+  assert.equal(after.current_response_id, null, 'the rejected response is not restored as current');
+  assert.equal(after.accepted_response_id, null, 'no response is marked accepted');
+}));

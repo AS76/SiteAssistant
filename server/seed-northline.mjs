@@ -1392,7 +1392,7 @@ export function plan() {
   };
 }
 
-async function insert(tx, table, rows) {
+async function insert(tx, table, rows, insertedIds) {
   if (!rows.length) return 0;
   const keys = rowKeys(table);
   const columns = Object.keys(rows[0]);
@@ -1408,6 +1408,12 @@ async function insert(tx, table, rows) {
   const inserted = await tx.all(`INSERT INTO ${table} (${columns.join(', ')})
     VALUES ${tuples.join(', ')}${conflict} RETURNING ${primaryKey}`, ...values);
   await recordNorthlineFixtures(tx, table, inserted);
+  // Primary keys of the rows this apply actually inserted. The linking steps
+  // below use them so they touch only fresh heads: a null pointer on an
+  // existing row is not evidence that the seed still owns it.
+  if (insertedIds) {
+    insertedIds.set(table, new Set(inserted.map(row => row[(compositeKeys[table] ?? ['id'])[0]])));
+  }
   return inserted.length;
 }
 
@@ -1423,6 +1429,7 @@ export async function apply(db, { password = process.env.NORTHLINE_SEED_PASSWORD
   }
   const tables = buildDataset();
   return db.transaction(async tx => {
+    const insertedIds = new Map();
     await requireDemoDatabase(tx);
     const counts = { sites: await insert(tx, 'sites', tables.get('sites')) };
     await lockSites(tx, tables.get('sites'));
@@ -1454,31 +1461,37 @@ export async function apply(db, { password = process.env.NORTHLINE_SEED_PASSWORD
         // go in as null and are linked below, once the responses are in place.
         rows = rows.map(row => ({ ...row, current_response_id: null, accepted_response_id: null }));
       }
-      counts[table] = await insert(tx, table, rows);
+      counts[table] = await insert(tx, table, rows, insertedIds);
     }
     // Document heads are inserted with a null current pointer (their revisions
     // are their own children, so the reference would be circular); the pointer
-    // is linked here. The guard on a null pointer keeps the update idempotent
-    // and, more importantly, keeps the register honest: once a user issues a
-    // newer revision, reapplying the seed must not walk the document backwards
-    // to the fixture revision, nor clear a pointer the seed never set.
+    // is linked here, and only for heads this apply inserted. A head the seed
+    // did not insert belongs to the register's later life: a user may have
+    // issued a newer revision or withdrawn the document, and reapplying the
+    // seed must never walk it back to the fixture revision.
+    const freshDocuments = insertedIds.get('documents') ?? new Set();
     for (const site of SITES) {
       for (const [documentIndex, [, , , revisions]] of DOCUMENTS.entries()) {
         const current = revisions.map(([, , issued]) => issued !== null).lastIndexOf(true);
         if (current < 0) continue;
-        await tx.run('UPDATE documents SET current_revision_id = ? WHERE id = ? AND current_revision_id IS NULL',
+        const documentId = id(site.code, 'document', documentIndex);
+        if (!freshDocuments.has(documentId)) continue;
+        await tx.run('UPDATE documents SET current_revision_id = ? WHERE id = ?',
           id(site.code, 'document-revision', documentIndex, current),
-          id(site.code, 'document', documentIndex));
+          documentId);
       }
     }
     // The NCR heads go in with null response pointers (their referenced rows
-    // are their own children). The links are filled exactly once here; the
-    // guard keeps a response a user recorded on a seeded head in place,
-    // mirroring the document pointer above.
+    // are their own children). The links are filled here, again only for heads
+    // inserted now: quality.mjs deliberately clears both pointers when a user
+    // rejects a response, so a null pointer on an existing head is a real
+    // state, not an uninitialised fixture.
+    const freshNcrs = insertedIds.get('quality_ncrs') ?? new Set();
     for (const row of tables.get('quality_ncrs')) {
       if (row.current_response_id === null && row.accepted_response_id === null) continue;
+      if (!freshNcrs.has(row.id)) continue;
       await tx.run(`UPDATE quality_ncrs SET current_response_id = ?, accepted_response_id = ?
-        WHERE id = ? AND current_response_id IS NULL AND accepted_response_id IS NULL`,
+        WHERE id = ?`,
       row.current_response_id, row.accepted_response_id, row.id);
     }
     return counts;
