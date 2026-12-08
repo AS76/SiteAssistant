@@ -19,7 +19,7 @@ SiteAssistant is organised into **views** that share the same context: the **sel
 The header contains, from left to right:
 
 - the **site selector**, which lists only the sites where you have a role;
-- the **navigation** between views: on desktop the **Today** entry at the top, then three collapsible sections, **Operations** ([Overview](../../moduli/panoramica/), [Tasks](../../moduli/attivita/), [Deviations](../../moduli/deviazioni/), [Diary](../../moduli/diario/)), **Site** ([Site progress](../../moduli/avanzamento/), [Time bookings](../../moduli/prenotazioni-ore/), [Site attendance](../../moduli/presenze/), [Project structure](../../moduli/wbs/), Places, Assets, [Handover dossier](../../moduli/fascicolo-consegna/), Areas, Registry, [Cost impacts](../../moduli/impatti-economici/)) and **Management** ([Sites](../../moduli/cantieri/), [Tools](../../moduli/attrezzature/), [Fitness](../../moduli/idoneita/), [HSE](../../moduli/hse/), [Procurement](../../moduli/logistica/), [Import status](../../moduli/reporting/)). Overview, Sites, Places, Assets, Handover dossier and Areas are always present; **Site attendance**, **Registry** and **Procurement** appear only if the owner grants the module; any other entry can be excluded by the owner.
+- the **navigation** between views: on desktop the **Today** entry at the top, then three collapsible sections, **Operations** ([Overview](../../moduli/panoramica/), [Tasks](../../moduli/attivita/), [Deviations](../../moduli/deviazioni/), [Client messages](../../moduli/comunicazione-cliente/), [Diary](../../moduli/diario/)), **Site** ([Site progress](../../moduli/avanzamento/), [Time bookings](../../moduli/prenotazioni-ore/), [Site attendance](../../moduli/presenze/), [Project structure](../../moduli/wbs/), Places, Assets, [Handover dossier](../../moduli/fascicolo-consegna/), Areas, Registry, [Documents](../../moduli/documenti/), [Correspondence](../../moduli/corrispondenze/), [Nonconformances (NCR)](../../moduli/qualita/), [Work inspection requests (WIR)](../../moduli/qualita/), [Cost impacts](../../moduli/impatti-economici/)) and **Management** ([Sites](../../moduli/cantieri/), [Tools](../../moduli/attrezzature/), [Fitness](../../moduli/idoneita/), [HSE](../../moduli/hse/), [Procurement](../../moduli/logistica/), [Import status](../../moduli/reporting/)). Overview, Sites, Places, Assets, Handover dossier and Areas are always present; **Site attendance**, **Registry**, **Procurement**, **Documents**, **Correspondence**, **Nonconformances (NCR)** and **Work inspection requests (WIR)** appear only if the owner grants the module (**Correspondence** follows the Documents grant); any other entry is present by default and can be excluded by the owner.
 - the **AI** button, visible only if the assistant is on for the selected site. Below **1180 px** it is in the top bar. At **1180 px** and above it is at the bottom right. See [Data assistant](../assistente-ai/).
 - the gear for [Settings](../impostazioni/) (account, password, currency and separators);
 - the link to the manual;
@@ -47,7 +47,7 @@ Indicators, customizable blocks, empty states and limits are described in [Overv
 What it is for: finding the task to move today and seeing where it stands in the flow.
 
 1. Open **Tasks** from the navigation.
-2. Choose **Board** for the columns by status, or **List** for the rows with priority, due date and people.
+2. Choose **Board** for the columns by status, **List** for the rows with priority, due date and people, or **Light tasks** for tasks you can close with one tap.
 3. Use the filters: free text, **status**, **executor**, **priority**, **type**.
 4. Open a card or a row for the detail, the available transitions and the history.
 
@@ -90,7 +90,7 @@ Sorting and filtering work on the rendered table, not on the stored data: they c
 
 ## Language
 
-The IT/EN selector translates the interface labels immediately. The content you enter — titles, notes, reasons, diary entries — stays in the language you wrote it in. The chosen language and the selected site are kept in memory until the page is reloaded. In the demo, at the top of the **Overview** a note says which sites hold Italian data and which hold English data: the selector does not translate data, which stays in the language it was entered in.
+The IT/EN selector translates the interface labels immediately. The content you enter — titles, notes, reasons, diary entries — stays in the language you wrote it in. The selected site is kept in memory until the page is reloaded; the chosen language is stored in the browser and, except for shared demo accounts, on the account as well. In the demo, at the top of the **Overview** a note says which sites hold Italian data and which hold English data: the selector does not translate data, which stays in the language it was entered in.
 
 ## Exports and printing
 

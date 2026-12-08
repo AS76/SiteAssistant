@@ -20,7 +20,7 @@ La demo ospitata di SiteAssistant serve esclusivamente a **valutare il prodotto*
 ## 3. Limiti del servizio
 
 - SiteAssistant è un **working demo, non un prodotto production-ready**: le funzionalità possono cambiare o essere rimosse senza preavviso.
-- Nessuna garanzia di disponibilità, continuité o conservazione dei dati inseriti a scopo di prova.
+- Nessuna garanzia di disponibilità, continuità o conservazione dei dati inseriti a scopo di prova.
 - Il funzionamento offline è limitato ad **attività e diario di cantiere**; gli altri moduli richiedono la connessione.
 - Il registro HSE e gli altri moduli non sostituiscono le procedure obbligatorie, le certificazioni o il giudizio professionale dell'organizzazione.
 

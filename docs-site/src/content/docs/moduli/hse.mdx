@@ -66,7 +66,7 @@ Owner ed editor vedono il pulsante **Nuovo evento HSE**.
 4. Aggiungi, se servono, **Numero evento**, **Luogo** e **Misure**.
 5. In **Persone coinvolte** scrivi soltanto un numero: se il conteggio non è noto, lascia il campo vuoto.
 6. Usa **Note sui fatti** per la descrizione dell'accaduto, senza nomi né informazioni sanitarie.
-7. Premi **Salva evento HSE**. La finestra si chiude, i contatori e l'elenco si aggiornano e compare il messaggio «Evento HSE salvato».
+7. Nella finestra **Nuovo evento HSE** premi **Salva**. La finestra si chiude, i contatori e l'elenco si aggiornano e compare il messaggio «Evento HSE salvato».
 
 Per correggere una riga, premi **Modifica** sulla riga stessa: si apre la stessa finestra con i valori attuali e il pulsante diventa **Salva modifiche**.
 
@@ -222,7 +222,7 @@ Owner ed editor creano e modificano i soggetti dalla vista **Ispezioni**, senza 
 2. Scrivi il **Nome**, obbligatorio e univoco nel cantiere.
 3. Aggiungi, se servono, il **Codice** e le **Note**.
 4. Scegli la **Famiglia** tra i modelli della giurisdizione del cantiere, che la finestra carica all'apertura.
-5. Premi **Salva soggetto**. La finestra si chiude, la tabella si aggiorna e compare il messaggio «Soggetto salvato».
+5. Premi **Salva**. La finestra si chiude, la tabella si aggiorna e compare il messaggio «Soggetto salvato».
 
 Per correggere un soggetto, premi **Modifica** sulla riga: si apre la stessa finestra con i valori attuali e il pulsante diventa **Salva modifiche**. Solo in modifica compare la casella **Attivo**: togli la spunta per disattivare il soggetto, che resta nell'elenco con il badge **Inattivo** invece di sparire. L'applicazione invia solo i campi cambiati.
 
@@ -268,10 +268,10 @@ L'elenco delle attrezzature via API dice anche a che punto è l'ispezione: per o
 
 La sezione **Allegati** di un evento è nella finestra di modifica, che vedono solo owner ed editor; i i verificatori aprono **Allegati** dalla riga del registro. Gli allegati di un'ispezione stanno invece nella scheda del soggetto, sotto i controlli dell'ispezione aperta. La rimozione di un allegato è solo via API.
 
-Il ruolo `viewer` non accede a registro, ispezioni, soggetti, modelli o allegati HSE: la voce compare nella navigazione, ma la vista mostra **Registro riservato**. Il registro è separato dagli altri moduli e non alimenta la Panoramica né il report.
+Il ruolo `viewer` non accede a registro, ispezioni, soggetti, modelli o allegati HSE: la voce compare nella navigazione, ma la vista mostra **Il registro HSE è riservato a owner, editor e verificatori.** Il registro è separato dagli altri moduli e non alimenta la Panoramica né il report.
 
 :::caution[Se qualcosa non torna]
-- **«Registro riservato» o nessun dato:** il tuo ruolo sul cantiere è `viewer`; la lettura è riservata a owner, editor e verificatori. Vedi [Utenti e ruoli](../../concetti/utenti-ruoli/).
+- **«Il registro HSE è riservato a owner, editor e verificatori.» o nessun dato:** il tuo ruolo sul cantiere è `viewer`; la lettura è riservata a owner, editor e verificatori. Vedi [Utenti e ruoli](../../concetti/utenti-ruoli/).
 - **Non vedo i pulsanti:** solo owner ed editor scrivono; i verificatori consultano soltanto.
 - **Non vedo Aggiungi foto:** il comando sugli allegati dell'ispezione è riservato a owner ed editor; verificatori vedono gli allegati ma non li caricano.
 - **Non vedo Apri l'ispezione:** il comando compare solo sulle righe nate da un'ispezione, cioè **Ispezioni** e **Visite esterne**; una riga inserita a mano non ha un'ispezione da aprire.

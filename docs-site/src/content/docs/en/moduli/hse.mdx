@@ -66,7 +66,7 @@ Owners and editors see the **New HSE event** button.
 4. Add, if needed, **Event number**, **Location** and **Measures**.
 5. In **Persons involved** enter a number only: if the count is unknown, leave the field empty.
 6. Use **Factual notes** for what happened, without names or health information.
-7. Press **Save HSE event**. The window closes, the counters and the list refresh and the message “HSE event saved” appears.
+7. In the **New HSE event** window press **Save**. The window closes, the counters and the list refresh and the message “HSE event saved” appears.
 
 To correct a row, press **Edit** on the row: the same window opens with the current values and the button becomes **Save changes**.
 
@@ -222,7 +222,7 @@ Owners and editors create and edit subjects from the **Inspections** view, witho
 2. Type the **Name**, mandatory and unique within the site.
 3. Add the **Code** and the **Notes**, if you need them.
 4. Choose the **Family** among the templates of the site's jurisdiction, which the window loads when it opens.
-5. Press **Save subject**. The window closes, the table refreshes and the message “Subject saved” appears.
+5. Press **Save**. The window closes, the table refreshes and the message “Subject saved” appears.
 
 To correct a subject, press **Edit** on the row: the same window opens with the current values and the button becomes **Save changes**. The **Active** checkbox appears only when editing: clear it to switch the subject off; the subject stays in the list with the **Inactive** badge instead of disappearing. The application sends only the changed fields.
 
@@ -268,10 +268,10 @@ The asset list through the API also states where the inspection stands: every ro
 
 The **Attachments** section of an event is in the edit window, which only owners and editors see; verifiers open **Attachments** from the register row. Attachments of an inspection sit instead on the subject page, below the checks of the open inspection. Removing an attachment is API only.
 
-The `viewer` role has no access to the register, inspections, subjects, templates or HSE attachments: the entry appears in the navigation, but the view shows **Restricted register**. The register is separate from the other modules and feeds neither the Overview nor the report.
+The `viewer` role has no access to the register, inspections, subjects, templates or HSE attachments: the entry appears in the navigation, but the view shows **The HSE register is restricted to owners, editors and verifiers.** The register is separate from the other modules and feeds neither the Overview nor the report.
 
 :::caution[If something does not add up]
-- **“Restricted register” or no data:** your role on the site is `viewer`; reading is reserved to owners, editors and verifiers. See [Users and roles](../../concetti/utenti-ruoli/).
+- **“The HSE register is restricted to owners, editors and verifiers.” or no data:** your role on the site is `viewer`; reading is reserved to owners, editors and verifiers. See [Users and roles](../../concetti/utenti-ruoli/).
 - **I cannot see the buttons:** only owners and editors write; verifiers only read.
 - **I cannot see Add photo:** the command on inspection attachments is reserved to owners and editors; verifiers see the attachments but do not upload them.
 - **I cannot see Open the inspection:** the command appears only on rows that come from an inspection, that is **Inspections** and **External visits**; a row entered by hand has no inspection to open.
