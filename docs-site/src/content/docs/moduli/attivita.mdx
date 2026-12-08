@@ -18,7 +18,7 @@ A cosa serve: mettere in cantiere un lavoro con qualcuno che lo esegue e qualcun
 2. Compila titolo, area e impresa.
 3. Scegli **esecutore** e **verificatore** dagli elenchi dei membri del cantiere; per chi non ha un account, per esempio un subappaltatore, scegli **Altra persona…** e scrivi il nome. Devono restare due persone diverse.
 4. Scegli il **tipo** — **Ordinaria** o **Correttiva** — la **priorità** e, se serve, la **scadenza**.
-5. Se il cantiere ha una **Struttura progetto** (WBS), scegli a quale nodo collegare l'attività; il predefinito è **Da associare**, e puoi collegarla anche dopo dalla scheda.
+5. Se il cantiere ha una **Struttura progetto** (WBS), scegli a quale nodo collegare l'attività; il predefinito è **WBS da collegare**, e puoi collegarla anche dopo dalla scheda.
 6. Premi **Salva**: l'attività nasce in stato `todo` e compare nella colonna **Da fare**.
 
 | Campo | Obbligatorio | Note |
@@ -31,7 +31,7 @@ A cosa serve: mettere in cantiere un lavoro con qualcuno che lo esegue e qualcun
 | Tipo | No | **Ordinaria** (predefinito) o **Correttiva** |
 | Priorità | Sì | `normal`, `high`, `urgent` |
 | Scadenza | No | Data, già impostata a oggi |
-| Struttura progetto | No | Nodo WBS del cantiere; se resta vuoto la scheda mostra **Da associare** |
+| Struttura progetto | No | Nodo WBS del cantiere; se resta vuoto la scheda mostra **WBS da collegare** |
 
 **Esecutore e verificatore devono essere due persone diverse**: l'applicazione rifiuta l'assegnazione se coincidono.
 
@@ -88,20 +88,20 @@ A cosa serve: registrare il passaggio di stato con la persona, l'ora e la nota c
 
 1. Apri il dettaglio dell'attività dalla scheda o dalla riga.
 2. Guarda lo **stato corrente** e i pulsanti disponibili: cambiano con lo stato.
-3. Premi il pulsante del passaggio che devi fare — per esempio **Avvia**, **Sottoponi a verifica**, **Blocca**.
+3. Premi il pulsante del passaggio che devi fare — per esempio **Passa a In corso**, **Passa a Da verificare**, **Passa a Bloccata**. I pulsanti riportano la destinazione con la formula **Passa a**; fanno eccezione **Verifica**, **Respingi** e **Riprendi**, che hanno un nome proprio.
 4. Scrivi la **nota** o la **motivazione** richiesta dal passaggio.
 5. Conferma nel modulo, quando richiesto. La **Cronologia** nel dettaglio registra chi ha cambiato lo stato, quando e con quale nota.
 
 | Da | A | Cosa fai | Cosa serve |
 | :-- | :-- | :-- | :-- |
-| `todo` | `in_progress` | **Avvia** | — |
-| `todo` | `blocked` | **Blocca** | Motivazione |
-| `in_progress` | `to_verify` | **Sottoponi a verifica** | Nota di esecuzione |
-| `in_progress` | `blocked` | **Blocca** | Motivazione |
+| `todo` | `in_progress` | **Passa a In corso** | — |
+| `todo` | `blocked` | **Passa a Bloccata** | Motivazione |
+| `in_progress` | `to_verify` | **Passa a Da verificare** | Nota di esecuzione |
+| `in_progress` | `blocked` | **Passa a Bloccata** | Motivazione |
 | `to_verify` | `closed` | **Verifica** | Allegato e nota di verifica, oppure deroga motivata |
 | `to_verify` | `in_progress` | **Respingi** | Nota obbligatoria su cosa rifare |
-| `to_verify` | `blocked` | **Blocca** | Motivazione |
-| `closed` | `in_progress` | **Riapri** | Motivazione; solo il verificatore assegnato o un owner |
+| `to_verify` | `blocked` | **Passa a Bloccata** | Motivazione |
+| `closed` | `in_progress` | **Passa a In corso** | Motivazione; solo il verificatore assegnato o un owner |
 | `blocked` | Stato precedente al blocco | **Riprendi** | Passaggio immediato se lo stato precedente è disponibile |
 
 :::caution[Se il passaggio non è disponibile]
@@ -125,7 +125,7 @@ Per i passaggi meno frequenti — o per leggere la cronologia mentre decidi — 
 
 A cosa serve: ancorare ogni attività al nodo della **Struttura progetto** a cui appartiene, così avanzamento e pianificazione parlano della stessa riga di lavoro.
 
-1. Il collegamento si sceglie anche alla creazione, con il selettore **Struttura progetto** del form **Nuova attività**; se lo lasci vuoto la scheda mostra **Da associare**.
+1. Il collegamento si sceglie anche alla creazione, con il selettore **Struttura progetto** del form **Nuova attività**; se lo lasci vuoto la scheda mostra **WBS da collegare**.
 2. Apri il dettaglio dell'attività: la riga **Struttura progetto** mostra il nodo collegato, con codice e descrizione.
 3. Per owner ed editor la stessa riga propone **Associa alla WBS**: l'elenco propone i nodi del cantiere e preseleziona quello attuale.
 4. Scegli il nodo e premi **Salva**: schede, dettaglio, filtri e viste collegate mostrano subito il nuovo collegamento.

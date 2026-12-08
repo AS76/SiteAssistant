@@ -7,18 +7,18 @@ description: Which application is deployed, which documentation describes it, an
 
 This page makes the documentation you are reading comparable with the application available on the demo.
 
-As of **24 November 2026**:
+As of **8 December 2026**:
 
 | Item | Value |
 |---|---|
-| Application commit | `7c4a851` |
-| Static assets | `siteassistant-v15-54` |
-| Database schema | `048` |
-| Documentation updated to commit | `7c4a851` |
+| Application commit | `864629f` |
+| Static assets | `siteassistant-v15-92` |
+| Database schema | `108` (in the repository; the application applies migrations at start-up) |
+| Documentation updated to commit | `864629f` |
 
 ## How to verify
 
-- Open `<DEMO_URL>/sw.js` and look for `siteassistant-v15-54`, where `<DEMO_URL>` is the demo address supplied by the operator.
+- Open `<DEMO_URL>/sw.js` and look for `siteassistant-v15-92`, where `<DEMO_URL>` is the demo address supplied by the operator.
 - Open `<API_URL>/api/health`, where `<API_URL>` is the API base URL supplied by the operator along with the demo address: it should return `200` with `"status":"ok"` and `"auth_bypass":false`.
 - Open the [REST API](../../riferimento/api/) page for the public contract.
 

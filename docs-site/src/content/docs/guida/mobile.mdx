@@ -14,7 +14,7 @@ A cosa serve: raggiungere con il pollice le viste che si usano di più, senza ap
 1. Apri l'applicazione nel browser del telefono e accedi.
 2. Usa la **barra in basso**: **Oggi**, **Attività**, **Diario**, **Deviazioni**, **Avanz.** e **Altro**.
 3. **Oggi** è la prima voce e la schermata iniziale; **Diario** e **Avanz.** sono a portata di pollice, non dentro un menu.
-4. Tocca **Altro** per le viste restanti: **Prenotazioni ore**, **Panoramica**, **Cantieri**, **Struttura progetto**, **Impatti economici**, **Attrezzature**, **Idoneità**, **HSE** e, con i rispettivi permessi, **Presenze in cantiere** e **Logistica**.
+4. Tocca **Altro** per le altre viste, tra cui **Prenotazioni ore**, **Panoramica**, **Cantieri**, **Struttura progetto**, **Impatti economici**, **Attrezzature**, **Idoneità**, **HSE**, **Luoghi**, **Asset**, **Fascicolo di consegna**, **Aree**, **Anagrafica** e **Stato importazioni**, e, con i rispettivi permessi, **Presenze in cantiere**, **Logistica**, **Documenti**, **Non conformità (NCR)** e **Richieste di ispezione (WIR)**.
 5. La voce attiva è evidenziata; quando sei in una vista dentro **Altro**, è **Altro** a risultare attivo.
 
 <Shot
@@ -36,7 +36,7 @@ Sopra il contenuto resta l'**intestazione**: selettore del cantiere a tutta larg
 
 A cosa serve: sapere cosa fare adesso senza aprire i singoli moduli.
 
-Sotto i **640 px** di larghezza l'applicazione si apre su **Oggi** quando l'indirizzo non indica una vista; sul desktop, e su un collegamento diretto a una vista, la prima schermata resta quella richiesta. **Oggi** è sempre disponibile e compone solo i moduli a cui hai accesso.
+Sotto gli **800 px** di larghezza l'applicazione si apre su **Oggi** quando l'indirizzo non indica una vista; sul desktop, e su un collegamento diretto a una vista, la prima schermata resta quella richiesta. **Oggi** è sempre disponibile e compone solo i moduli a cui hai accesso.
 
 La schermata è organizzata in sezioni:
 
@@ -46,7 +46,7 @@ La schermata è organizzata in sezioni:
 4. **In arrivo**: ciò che scade dopo il giorno operativo, separato dal lavoro di adesso.
 5. **Azioni rapide**: **Elenco verifiche**, **Scrivi diario**, **Scatta foto**, **Apri avanzamento**. Portano alla vista giusta in uno o due tocchi e rispettano i permessi: un comando che non puoi usare è disabilitato.
 6. **Ultime azioni**: le ultime tre attività chiuse, con la data di chiusura.
-7. **Stato della connessione**: se sei offline, una riga dice quante modifiche sono in coda.
+7. **Avviso di connessione**: se sei offline compare la riga **Offline · dati salvati su questo dispositivo**, con il numero di modifiche **in attesa di sync** e il pulsante **Sincronizza**.
 
 - Una riga **Bloccata** mostra il titolo, la scadenza o **Senza scadenza**, e il **Motivo** più recente se registrato. Per una scadenza entro il giorno operativo mostra anche i giorni di ritardo. Un'attività che scade oggi mostra **0 giorni di ritardo**. Tocca la riga per aprire il dettaglio o **Cronologia** per vedere i passaggi di stato.
 - La riga **Prossimo passo** riprende il testo dall'ultimo contributo del **Diario** del cantiere selezionato che contiene un prossimo passo. Se i contributi più recenti hanno il campo vuoto, la riga riprende un contributo precedente. La riga mostra il giorno operativo e il turno. Toccala per aprire il **Diario** su quel giorno.
@@ -82,7 +82,7 @@ Aprendo l'applicazione su un telefono, la prima schermata è **Oggi** (sul deskt
 3. **Lavoro di oggi** — le attività e le voci di avanzamento del giorno; **In arrivo** tiene separate quelle che scadono dopo il giorno operativo.
 4. **Azioni rapide** — **Elenco verifiche**, **Scrivi diario**, **Scatta foto**, **Apri avanzamento**.
 5. **Ultime azioni** — le tre attività chiuse più di recente.
-6. **Stato della connessione** — se sei offline, una riga dice quante modifiche sono in coda; l'elenco resta quello dell'ultimo caricamento e viene dichiarato.
+6. **Avviso di connessione** — se sei offline compare la riga **Offline · dati salvati su questo dispositivo** con il numero di modifiche **in attesa di sync**; l'elenco resta quello dell'ultimo caricamento e la vista lo dichiara.
 
 <Shot
   src="/images/2026-11/today-actions-mobile.png"
@@ -122,7 +122,7 @@ A cosa serve: leggere una riga di tabella senza scorrimento orizzontale.
 
 :::caution[Se una card sembra tagliata]
 - I valori lunghi vanno a capo dentro la card: non serve ruotare il telefono.
-- Se il testo esce dallo schermo, la pagina resta alla scala prevista: lo zoom con le dita è bloccato (vedi **Lo zoom resta fermo**), quindi lo scorrimento in orizzontale non serve — segnala la vista e la larghezza del telefono.
+- Se il testo esce dallo schermo, lo scorrimento in orizzontale non serve — segnala la vista e la larghezza del telefono.
 - I totali in cima alla vista (per esempio in **Impatti economici**) si riferiscono ai dati filtrati, non all'intero cantiere.
 :::
 
@@ -131,10 +131,10 @@ A cosa serve: leggere una riga di tabella senza scorrimento orizzontale.
 A cosa serve: toccare il comando giusto al primo colpo, anche con i guanti.
 
 1. I pulsanti principali — **Nuova attività**, **Chiudi il turno**, **Aggiorna dati**, **Filtri colonna** — hanno un'area di tocco ampia e stanno su una riga separata dal contenuto. Su un dispositivo a tocco l'altezza minima dei comandi è **44 px**: vale per i pulsanti, per i comandi piccoli, per il selettore **Board/Elenco**, per i campi data, per i pulsanti **+** e **−** del passo di prenotazione delle ore, per **tutti i menu a tendina** — filtri, ordinamento, moduli e impostazioni — e per i due comandi che tocchi per primi, il **selettore del cantiere** e il collegamento al **Manuale**. Sul desktop le dimensioni non cambiano.
-2. I campi data si toccano come i pulsanti: sotto i **520 px** di larghezza il testo del campo è a **16 px**, la misura sotto la quale il browser del telefono non ingrandisce la pagina quando metti il focus sul campo. Il campo mostra la data nella lingua del browser, senza un suggerimento ripetuto sotto.
+2. I campi data si toccano come i pulsanti: sotto gli **800 px** di larghezza (e su ogni dispositivo a tocco) il testo del campo è a **16 px**, la misura sotto la quale il browser del telefono non ingrandisce la pagina quando metti il focus sul campo. Il campo mostra la data nella lingua del browser, senza un suggerimento ripetuto sotto.
 3. I menu a tendina sono alti e a tutta larghezza: tocca il menu e scegli la voce dall'elenco del sistema.
 4. Nella bacheca delle attività e delle deviazioni i gruppi per stato sono una **fisarmonica**: tocca l'intestazione di uno stato per aprirlo o chiuderlo; se ne apre uno alla volta.
-5. Il pulsante **AI** resta in basso a destra, sopra il contenuto, e lo stesso comando è nell'intestazione: aprono lo stesso pannello, che si chiude con la ×.
+5. Il pulsante **AI** su telefono è nell'intestazione (il pulsante fisso in basso a destra compare solo da **1180 px** in su): apre il pannello, che si chiude con la ×.
 
 <div class="shot-pair">
   <Shot
@@ -153,24 +153,26 @@ A cosa serve: toccare il comando giusto al primo colpo, anche con i guanti.
 
 :::caution[Se il tocco non fa quello che vuoi]
 - Nella bacheca, un tocco sull'intestazione di uno stato apre o chiude il gruppo; un tocco su una card apre il dettaglio.
-- Se il pulsante **AI** copre un comando, scorri di poco la pagina: il pulsante resta fisso in basso a destra e il comando torna raggiungibile.
+- Su telefono il pulsante **AI** è nell'intestazione, non galleggiante sopra il contenuto: non copre i comandi della vista.
 - Su schermi molto stretti i menu dei filtri troncano il testo («Tutti gli sta…»): il valore selezionato è quello che conta, non l'etichetta.
 - Nella vista **HSE** i due campi del periodo, **Dal** e **Al**, sotto i **520 px** vanno uno sotto l'altro a tutta larghezza, ognuno con la propria etichetta: non restano affiancati a metà riga. Nelle card HSE **Modifica** ed **Elimina** restano sulla stessa riga, separati da un punto, con un'area di tocco di almeno **44 px**.
 - Nelle **Deviazioni** il pannello **Da riconciliare** non sta più in cima: sotto i **520 px** compare dopo la bacheca o l'elenco, così filtri e deviazioni si raggiungono subito.
 :::
 
-## Lo zoom resta fermo
+<span id="lo-zoom-resta-fermo"></span>
 
-A cosa serve: tenere la pagina alla scala prevista mentre lavori con una mano sola o con i guanti.
+## Lo zoom resta disponibile
 
-L'applicazione **blocca lo zoom con due dita** e i gesti multi-touch del browser: pizzicare per ingrandire o rimpicciolire non cambia la scala della pagina, che resta quella con cui è disegnata. Scorrimento, trascinamento e tocco restano quelli nativi del telefono, e ruotando il telefono la pagina si adatta come prima.
+A cosa serve: ingrandire la pagina quando serve, senza che l'applicazione lo impedisca.
 
-È una scelta voluta: la pagina resta alla scala con cui i comandi sono dimensionati, così le card, i campi data e i pulsanti a tutta larghezza occupano la larghezza disponibile. Il testo delle pagine del manuale si legge invece nel browser normale e lì lo zoom resta disponibile.
+L'applicazione **non blocca** lo zoom con due dita né i gesti multi-touch del browser: pizzicare per ingrandire o rimpicciolire funziona come nel resto del browser. Scorrimento, trascinamento e tocco restano quelli nativi del telefono, e ruotando il telefono la pagina si adatta come prima.
+
+La pagina è comunque disegnata a una scala fissa: i testi lunghi vanno a capo dentro le card e i campi sono a **16 px** sui dispositivi a tocco e sotto gli **800 px** di larghezza, la misura sotto la quale il browser del telefono non ingrandisce la pagina quando metti il focus su un campo. Per questo lo scorrimento in orizzontale non serve.
 
 :::caution[Se la pagina sembra troppo grande o troppo piccola]
-- La scala non si cambia con le dita e non dipende da un'impostazione dell'applicazione: è quella prevista per la larghezza del telefono.
+- Lo zoom con le dita resta disponibile per scelta di accessibilità: non dipende da un'impostazione dell'applicazione.
 - Sopra i **640 px** la navigazione torna in alto; sopra i **1180 px** compare la barra laterale fissa del desktop.
-- Se un blocco esce dallo schermo, segnala la vista e il modello di telefono: è un difetto di impaginazione, non una questione di zoom.
+- Se a scala 1 un blocco esce dallo schermo, segnala la vista e il modello di telefono: è un difetto di impaginazione, non una questione di zoom.
 :::
 
 ## Il resto delle viste

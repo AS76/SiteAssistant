@@ -71,7 +71,7 @@ L'email è **necessaria** per richiedere l'accesso e ricevere l'invito: senza di
 
 ## 9. Decisioni automatizzate e cookie
 
-Sulla demo ospitata l'**assistente AI è disattivato**: non vengono prese decisioni automatizzate con effetti giuridici o analogamente significativi sullo stato dell'interessato (art. 22 GDPR). Il demo utilizza esclusivamente **cookie tecnici necessari al funzionamento della sessione** (`sa_session`, HttpOnly, SameSite, Secure). Nessun cookie di profilazione o analytics.
+Sulla demo ospitata l'**assistente AI è disattivato**: non vengono prese decisioni automatizzate con effetti giuridici o analogamente significativi sullo stato dell'interessato (art. 22 GDPR). La demo utilizza esclusivamente **cookie tecnici necessari al funzionamento della sessione** (`sa_session`, HttpOnly, SameSite, Secure). Nessun cookie di profilazione o analytics.
 
 ## 10. Utenti invitati direttamente (art. 14 GDPR)
 
