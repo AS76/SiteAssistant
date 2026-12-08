@@ -93,4 +93,4 @@ La [checklist di adozione](../privacy-checklist/) aiuta a distinguere i controll
 - [EDPB — titolare e responsabile del trattamento](https://www.edpb.europa.eu/sme/learn-the-basics/data-controller-or-data-processor_en)
 - [ICO — controller e processor nel UK GDPR](https://ico.org.uk/for-organisations/uk-gdpr-guidance-and-resources/controllers-and-processors/controllers-and-processors/what-are-controllers-and-processors/)
 
-*Documento di orientamento; revisione delle fonti esterne: 20 novembre 2026. Versione tecnica di riferimento: commit `f42f182` (base datata 8 dicembre 2026). Le capacità descritte dovranno essere verificate di nuovo dopo ogni modifica rilevante del software.*
+*Documento di orientamento; revisione delle fonti esterne: 20 novembre 2026. Versione tecnica di riferimento: commit `864629f` (stato del codice alla revisione dell'8 dicembre 2026). Le capacità descritte dovranno essere verificate di nuovo dopo ogni modifica rilevante del software.*
