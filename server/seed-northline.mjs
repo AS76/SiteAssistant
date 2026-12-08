@@ -1116,12 +1116,16 @@ export async function apply(db, { password = process.env.NORTHLINE_SEED_PASSWORD
     }
     // Document heads are inserted with a null current pointer (their revisions
     // are their own children, so the reference would be circular); the pointer
-    // is linked here. The deterministic ids make the update idempotent.
+    // is linked here. The guard on a null pointer keeps the update idempotent
+    // and, more importantly, keeps the register honest: once a user issues a
+    // newer revision, reapplying the seed must not walk the document backwards
+    // to the fixture revision, nor clear a pointer the seed never set.
     for (const site of SITES) {
       for (const [documentIndex, [, , , revisions]] of DOCUMENTS.entries()) {
         const current = revisions.map(([, , issued]) => issued !== null).lastIndexOf(true);
-        await tx.run('UPDATE documents SET current_revision_id = ? WHERE id = ?',
-          current >= 0 ? id(site.code, 'document-revision', documentIndex, current) : null,
+        if (current < 0) continue;
+        await tx.run('UPDATE documents SET current_revision_id = ? WHERE id = ? AND current_revision_id IS NULL',
+          id(site.code, 'document-revision', documentIndex, current),
           id(site.code, 'document', documentIndex));
       }
     }

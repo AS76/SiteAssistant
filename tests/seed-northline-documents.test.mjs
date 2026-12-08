@@ -269,3 +269,33 @@ test('Northline seeded documents are readable through the document register rout
   const drafts = documents.filter(row => row.revisions.some(revision => revision.state === 'draft'));
   assert.equal(drafts.length, 2);
 }));
+
+// Codex found this on review of slice 3: reapplying the seed used to rewrite
+// documents.current_revision_id from the fixture plan, so a revision a user had
+// issued in the meantime was silently replaced by an older one. The pointer is
+// now initialised only while it is still null.
+test('reapplying the seed preserves a revision issued after the first apply', t => withDemoEnvironment(async () => {
+  const { db } = await seed(t);
+  const site = await db.get("SELECT id FROM sites WHERE code = 'NL-IT-01'");
+  const document = await db.get('SELECT * FROM documents WHERE site_id = ? AND current_revision_id IS NOT NULL ORDER BY number LIMIT 1', site.id);
+  assert.ok(document, 'a seeded document has a current revision to start from');
+  const latest = await db.get('SELECT * FROM document_revisions WHERE document_id = ? ORDER BY seq DESC LIMIT 1', document.id);
+  assert.ok(latest, 'the document has revisions');
+
+  // Stand in for issueRevision(): a newer revision becomes the current pointer.
+  const issuedAt = new Date().toISOString();
+  const userRevisionId = `test-user-issued-${document.id}`;
+  const nextSeq = Number(latest.seq) + 1;
+  const row = { ...latest, id: userRevisionId, seq: nextSeq, label: `P.${String(nextSeq).padStart(2, '0')}` };
+  const columns = Object.keys(row);
+  await db.run(`INSERT INTO document_revisions (${columns.join(', ')}) VALUES (${columns.map(() => '?').join(', ')})`,
+    ...columns.map(column => row[column]));
+  await db.run('UPDATE documents SET current_revision_id = ?, updated_at = ? WHERE id = ?', userRevisionId, issuedAt, document.id);
+
+  await apply(db, { password: randomBytes(24).toString('base64url') });
+
+  const after = await db.get('SELECT current_revision_id FROM documents WHERE id = ?', document.id);
+  assert.equal(after.current_revision_id, userRevisionId, 'reapply keeps the revision the user issued');
+  const kept = await db.get('SELECT 1 AS present FROM document_revisions WHERE id = ?', userRevisionId);
+  assert.ok(kept, 'the user revision row is still there');
+}));

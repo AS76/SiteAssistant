@@ -171,6 +171,7 @@ import './webauthn-ui.test.mjs';
 
 import './identity-evidence.test.mjs';
 import './seed-northline.test.mjs';
+import './seed-northline-documents.test.mjs';
 import './demo-seed-classification.test.mjs';
 import './demo-seed-safety.test.mjs';
 
