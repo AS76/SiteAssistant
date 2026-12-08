@@ -18,6 +18,7 @@ const EXPECTED = {
   tools: 16, hse_events: 20, hse_assets: 4, hse_inspections: 8, hse_inspection_items: 64,
   purchase_orders: 6, purchase_order_items: 8, packages: 8, package_items: 8,
   shipments: 4, shipment_packages: 4, shipment_receipts: 4,
+  places: 46, wbs_place_links: 28,
 };
 
 async function snapshot(db) {
@@ -234,6 +235,93 @@ test('Northline rows are coherent and reapply/reset preserve the five existing d
   }
   const restored = await db.all("SELECT id FROM sites WHERE code IN ('NL-IT-01', 'NL-UK-01') ORDER BY code");
   assert.deepEqual(restored.map(row => row.id), sites.map(site => site.id));
+}));
+
+const PLACE_KINDS = ['building', 'floor', 'zone', 'room'];
+
+test('Northline place hierarchy forms four levels without orphans or cycles, and links follow WBS work areas', t => withDemoEnvironment(async () => {
+  const db = await wbsDatabase(t, 'sqlite');
+  await provisionDemoFixture(db);
+  const password = randomBytes(24).toString('base64url');
+  const counts = await apply(db, { password });
+  assert.equal(counts.places, 46);
+  assert.equal(counts.wbs_place_links, 28);
+  for (const [index, site] of (await db.all("SELECT * FROM sites WHERE code IN ('NL-IT-01', 'NL-UK-01') ORDER BY code")).entries()) {
+    const places = await db.all('SELECT * FROM places WHERE site_id = ? ORDER BY name, id', site.id);
+    assert.equal(places.length, 23);
+    const kindCounts = {};
+    for (const place of places) kindCounts[place.kind] = (kindCounts[place.kind] ?? 0) + 1;
+    assert.deepEqual(kindCounts, { building: 2, floor: 3, zone: 5, room: 13 });
+    const byId = new Map(places.map(place => [place.id, place]));
+    const members = new Set((await db.all('SELECT user_id FROM site_members WHERE site_id = ?', site.id)).map(row => row.user_id));
+    const names = new Set();
+    const levels = [];
+    const depth = place => {
+      const seen = [place.id];
+      let node = place;
+      let level = 0;
+      while (node.parent_id !== null) {
+        const parent = byId.get(node.parent_id);
+        assert.ok(parent, `orphan place: ${place.id}`);
+        assert.ok(!seen.includes(node.parent_id), `cycle at place: ${place.id}`);
+        assert.ok(PLACE_KINDS.indexOf(parent.kind) < PLACE_KINDS.indexOf(node.kind), `kind order at place: ${place.id}`);
+        seen.push(node.parent_id);
+        node = parent;
+        level += 1;
+      }
+      levels.push(level);
+      return level;
+    };
+    for (const place of places) {
+      assert.ok(place.name, 'empty name');
+      assert.ok(!names.has(place.name), `duplicate name: ${place.name}`);
+      names.add(place.name);
+      assert.ok(place.created_at && place.updated_at, 'place timestamps');
+      assert.ok(members.has(place.created_by), 'place creator is a site member');
+      assert.equal(place.archived_at, null);
+      depth(place);
+    }
+    assert.deepEqual(new Set(levels), new Set([0, 1, 2, 3]));
+    assert.deepEqual(places.filter(place => place.parent_id === null).map(place => [place.kind, place.name]).sort(), index
+      ? [['building', 'Commissioning building'], ['building', 'Production building']]
+      : [['building', 'Edificio collaudo'], ['building', 'Edificio produzione']]);
+
+    const links = await db.all('SELECT * FROM wbs_place_links WHERE site_id = ?', site.id);
+    assert.equal(links.length, 14);
+    const wbs = new Set((await db.all('SELECT id FROM project_structure WHERE site_id = ?', site.id)).map(row => row.id));
+    const linkPairs = new Set();
+    for (const link of links) {
+      assert.ok(wbs.has(link.wbs_id), 'link wbs outside site');
+      assert.ok(byId.has(link.place_id), 'link place outside site');
+      linkPairs.add(`${link.wbs_id}/${link.place_id}`);
+      assert.equal(link.version, 1);
+      assert.ok(link.valid_from, 'link valid_from');
+      assert.equal(link.valid_to, null);
+      assert.equal(link.ended_by, null);
+      assert.equal(link.end_reason, null);
+      assert.equal(link.provenance, 'explicit');
+      assert.ok(link.reason, 'link reason');
+      assert.ok(members.has(link.created_by), 'link creator is a site member');
+      const chain = [];
+      for (let node = byId.get(link.place_id); node; node = node.parent_id ? byId.get(node.parent_id) : null) {
+        chain.unshift({ id: node.id, kind: node.kind, name: node.name });
+      }
+      assert.equal(JSON.parse(link.recorded_path).at(-1).id, link.place_id);
+      assert.deepEqual(JSON.parse(link.recorded_path), chain);
+    }
+    assert.equal(linkPairs.size, 14);
+  }
+  const removed = await reset(db);
+  assert.equal(removed.places, 46);
+  assert.equal(removed.wbs_place_links, 28);
+  assert.equal(Number((await db.get('SELECT COUNT(*) AS count FROM places')).count), 0);
+  assert.equal(Number((await db.get('SELECT COUNT(*) AS count FROM wbs_place_links')).count), 0);
+  const restored = await apply(db, { password });
+  assert.equal(restored.places, 46);
+  assert.equal(restored.wbs_place_links, 28);
+  const reapplied = await apply(db, { password });
+  assert.equal(reapplied.places, 0);
+  assert.equal(reapplied.wbs_place_links, 0);
 }));
 
 test('Northline refuses apply and reset without explicit demo provisioning', async t => {
