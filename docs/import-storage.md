@@ -1,6 +1,6 @@
 # Import and document archive — complementary mode
 
-Status: **updated (2026-12-08).** Storage for file originals is pluggable: when `S3_ENDPOINT`, `S3_BUCKET`, `S3_ACCESS_KEY` and `S3_SECRET_KEY` are set the server uses the S3-compatible backend (`server/s3.mjs`); otherwise it stores files on the local volume. The hosted demo sets no `S3_*` variable, so its attachments live on the Railway volume, not on S3. Mapping profiles for the planning import are implemented (`server/planning-import.mjs`, `import_mappings`); whether a given instance has activated them is an operational decision, not a missing feature.
+Status: **updated (2026-12-08).** File originals live in an S3-compatible object store and there is no filesystem fallback: `server/http.mjs` always constructs `S3Storage`, and without `S3_ENDPOINT`, `S3_BUCKET`, `S3_ACCESS_KEY` and `S3_SECRET_KEY` every attachment operation fails with **503 `STORAGE_NOT_CONFIGURED`** (`server/s3.mjs`). The hosted demo sets no `S3_*` variable, so attachments are currently unavailable there and the interface reports the storage error instead of saving a file. Mapping profiles for the planning import are implemented (`server/planning-import.mjs`, `import_mappings`); whether a given instance has activated them is an operational decision, not a missing feature.
 
 ## Scope
 
