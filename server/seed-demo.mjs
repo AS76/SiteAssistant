@@ -25,7 +25,9 @@ import { buildDataset as northlineDataset, northlineSiteCodes } from './seed-nor
 
 const NS = '6d1f7c42-8f0e-4a4c-9d2b0f7a2c9d1e3f';
 const DEMO_RESET_APPLY_LOCK = [0x53414445, 0x52535441]; // SADE / RSTA
-const at = '2026-11-01T08:00:00.000Z';
+// The seed clock. Every row the seed writes with a fixed timestamp uses this, so it
+// has to travel with the reference day too; see the reassignment after ANCHOR_DELTA.
+let at = '2026-11-01T08:00:00.000Z';
 const id = name => {
   const hash = createHash('sha1').update(`${NS}:${name}`).digest('hex');
   return `${hash.slice(0, 8)}-${hash.slice(8, 12)}-5${hash.slice(13, 16)}-a${hash.slice(17, 20)}-${hash.slice(20, 32)}`;
@@ -695,6 +697,11 @@ SITE_META['FITT-05'] = { name: 'Impianto di smistamento C03', location: 'Zona di
 // delta is 0 and each window is returned unchanged.
 const ORIGINAL_DEMO_ANCHOR = '2026-11-15';
 const ANCHOR_DELTA = dayDiff(ORIGINAL_DEMO_ANCHOR, REFERENCE_DAY);
+// Apply-time timestamps are outside the fixture walk (they are written by SQL, not
+// read from the plan), so they are translated here. A frozen November clock next to
+// December site windows is the same defect in another place.
+const shiftStamp = value => ANCHOR_DELTA ? `${date(ANCHOR_DELTA, value.slice(0, 10))}${value.slice(10)}` : value;
+if (ANCHOR_DELTA) at = shiftStamp(at);
 WBS['FITT-03'].push(['C03', 'C03 night work section', 0, null]);
 WBS['FITT-05'] = [['C03', 'Tratta C03 del secondo cantiere', 0, null]];
 for (const dataset of [PURCHASE_ORDERS, PACKAGES, SHIPMENTS, TYPES, ITEMS, EMPLOYEES, DEVIATIONS, DEVIATION_TEXTS,
@@ -791,7 +798,7 @@ async function seedEvidence(db, siteId, bump) {
     }
     rows.forEach(() => bump('deviations'));
   }
-  const taskId = id(waiverTaskKey), declared = '2026-11-10T08:00:00.000Z', closed = '2026-11-11T08:00:00.000Z';
+  const taskId = id(waiverTaskKey), declared = shiftStamp('2026-11-10T08:00:00.000Z'), closed = shiftStamp('2026-11-11T08:00:00.000Z');
   const reason = 'Taratura dimostrativa registrata a mano durante la simulazione.';
   const task = await db.get('SELECT id FROM tasks WHERE id = ?', taskId);
   if (task) await requireRegistered(db, 'tasks', taskId);
@@ -964,8 +971,8 @@ function fittClassificationFixtures() {
     }
   }
   const task_id = id(waiverTaskKey);
-  add('task_events', { task_id, at: '2026-11-10T08:00:00.000Z', from_status: 'in_progress', to_status: 'to_verify', action: 'submit' });
-  add('task_events', { task_id, at: '2026-11-11T08:00:00.000Z', from_status: 'to_verify', to_status: 'closed', action: 'close' });
+  add('task_events', { task_id, at: shiftStamp('2026-11-10T08:00:00.000Z'), from_status: 'in_progress', to_status: 'to_verify', action: 'submit' });
+  add('task_events', { task_id, at: shiftStamp('2026-11-11T08:00:00.000Z'), from_status: 'to_verify', to_status: 'closed', action: 'close' });
   return tables;
 }
 
