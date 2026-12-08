@@ -15,6 +15,18 @@ export const compositeKeys = {
 // reset can exclude them without changing the ledger schema.
 export const northlineLedgerPrefix = 'northline:';
 
+// Some tables are global: they carry no site_id, and their rows are not removed
+// by scope. `users` is the only one today. It is also the one global table the
+// demo classification can see, and it is deliberately left out of the ledger:
+// the seed deletes its own accounts by the deterministic fixture id only, never
+// by membership or by existence, so an account a person created can never be
+// adopted or removed as a side effect. The report keeps those rows visible under
+// an explicit `global-untracked` ownership instead of counting them as fixture
+// defects, while a missing ledger entry still surfaces as an anomaly on every
+// other table.
+export const globalTables = new Set(['users']);
+export const ledgerOwnership = table => globalTables.has(table) ? 'global-untracked' : 'ledger';
+
 // A driver that parses a timestamp column returns a Date, and String() would
 // record its readable form instead of the ISO instant the row holds.
 const recordValue = value => value instanceof Date ? value.toISOString() : String(value);

@@ -1,13 +1,18 @@
 import { provisionDemoFixture, withDemoEnvironment } from './helpers/demo-seed.mjs';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { createLoginLimiter, login } from '../server/auth.mjs';
 import { certificationStatus } from '../server/certifications.mjs';
 import { operationalDate } from '../server/operational-day.mjs';
-import { compositeKeys } from '../server/demo-seed-registry.mjs';
-import { apply as applyDemo, reset as resetDemo } from '../server/seed-demo.mjs';
-import { apply, plan, reset } from '../server/seed-northline.mjs';
+import { compositeKeys, fixtureRecordId, northlineLedgerPrefix } from '../server/demo-seed-registry.mjs';
+import { apply as applyDemo, classifyUnregistered, reset as resetDemo, resetAndApply } from '../server/seed-demo.mjs';
+import { apply, buildDataset, plan, registerExisting, reset } from '../server/seed-northline.mjs';
+import { isPg, openSqliteTestDb, openTestDb } from './helpers/db.mjs';
 import { wbsDatabase } from './helpers/wbs.mjs';
 
 const EXPECTED = {
@@ -72,6 +77,12 @@ test('Northline rows are coherent and reapply/reset preserve the five existing d
       const row = JSON.parse(json);
       const columns = compositeKeys[table];
       const key = columns ? JSON.stringify(columns.map(column => String(row[column]))) : String(row.id);
+      // Users are global: their ownership is not tracked by the ledger, and the
+      // seed deletes its own accounts by the deterministic fixture id only.
+      if (table === 'users') {
+        assert.ok(!ledger.has(JSON.stringify({ table_name: table, record_id: key })), `users: ${key}`);
+        continue;
+      }
       assert.ok(ledger.has(JSON.stringify({ table_name: table, record_id: key })), `${table}: ${key}`);
     }
   }
@@ -465,11 +476,17 @@ test('an anchor change leaves the seeded shells registered in the ledger', t => 
 
   // The rebuild keeps the two sites and their people instead of rebuilding them.
   // Their ledger entries have to survive with them, or the reconciliation report
-  // sends an operator after rows the seed wrote itself.
+  // sends an operator after rows the seed wrote itself. Users are the exception:
+  // they are global and deliberately untracked, so the report keeps them visible
+  // under the `global-untracked` ownership and does not count them as defects.
   const report = await classifyUnregistered(db);
-  const unresolved = report.tables.filter(group => group.count !== 0)
-    .map(group => `${group.table}: ${group.count}`);
+  const unresolved = report.tables.filter(group => group.anomalyCount !== 0)
+    .map(group => `${group.table}: ${group.anomalyCount}`);
   assert.deepEqual(unresolved, [], 'the rebuild left seeded rows unregistered');
+  const users = report.tables.find(group => group.table === 'users');
+  assert.equal(users.ownership, 'global-untracked');
+  assert.ok(users.count > 0, 'the demo accounts are still visible');
+  assert.equal(users.anomalyCount, 0);
 }));
 
 test('an apply at a later reference day replaces the stored fixture instead of colliding', t => withDemoEnvironment(async () => {
@@ -594,4 +611,164 @@ test('Northline inserts and resets through the PostgreSQL schema', t => withDemo
   assert.ok(Object.values(await apply(db)).every(count => count === 0));
   assert.deepEqual(await reset(db), { ...EXPECTED, sessions: 0 });
   assert.equal(Number((await db.get('SELECT COUNT(*) AS count FROM sites')).count), 0);
+}));
+
+// `INSERT ... ON CONFLICT DO NOTHING` never returns a row that already exists,
+// so an earlier apply, a partial reset or a restored database used to leave the
+// seed's own rows out of the ledger. The reconciliation report then chased them
+// as unregistered fixtures. Adoption is by the deterministic dataset key only,
+// never by a business code or by existence.
+const business = ({ demo_seed_records, ...rest }) => rest;
+const ledgerCount = async (db, ...tables) => Number((await db.get(
+  `SELECT COUNT(*) AS count FROM demo_seed_records WHERE table_name IN (${tables.map(() => '?').join(', ')})`,
+  ...tables)).count);
+const expectedRegistration = dataset => Object.fromEntries([...dataset]
+  .map(([table, rows]) => [table, table === 'users' ? 0 : rows.length]));
+
+for (const driver of ['sqlite', 'pg']) {
+  const engine = driver === 'sqlite' ? 'SQLite' : isPg ? 'PostgreSQL' : 'PGlite';
+  test(`${engine} Northline apply and --register-existing complete the ledger of pre-existing rows`, t => withDemoEnvironment(async () => {
+    const fixture = driver === 'pg' && isPg ? await openTestDb() : null;
+    if (fixture) t.after(fixture.close);
+    const db = fixture?.db ?? await wbsDatabase(t, driver);
+    await provisionDemoFixture(db);
+    const password = randomBytes(24).toString('base64url');
+    const dataset = buildDataset();
+
+    assert.deepEqual(await apply(db, { password }), EXPECTED);
+    for (const [table, rows] of dataset) {
+      // Users are global: their ownership is not in the ledger (see `globalTables`).
+      assert.equal(await ledgerCount(db, table), table === 'users' ? 0 : rows.length, `${table} ledger entries`);
+      assert.equal(await ledgerCount(db, northlineLedgerPrefix + table), table === 'users' ? 0 : rows.length,
+        `${table} ownership entries`);
+    }
+    const installed = await snapshot(db);
+
+    // A second apply inserts nothing and neither loses nor duplicates an entry.
+    assert.ok(Object.values(await apply(db, { password })).every(count => count === 0));
+    assert.deepEqual(await snapshot(db), installed);
+
+    // A database seeded before the rule has the rows but not the ledger.
+    await db.run('DELETE FROM demo_seed_records');
+    assert.deepEqual(await registerExisting(db), expectedRegistration(dataset));
+    for (const [table, rows] of dataset) {
+      assert.equal(await ledgerCount(db, table), table === 'users' ? 0 : rows.length, table);
+    }
+    assert.deepEqual(business(await snapshot(db)), business(installed));
+
+    // Idempotent: a second run adds no key and changes no row.
+    const filled = await snapshot(db);
+    assert.deepEqual(await registerExisting(db), expectedRegistration(dataset));
+    assert.deepEqual(await snapshot(db), filled);
+
+    // The apply itself is the same repair: a partial reset that kept the rows
+    // must not leave them unregistered.
+    await db.run('DELETE FROM demo_seed_records WHERE table_name IN (?, ?, ?, ?)',
+      'sites', northlineLedgerPrefix + 'sites', 'site_members', northlineLedgerPrefix + 'site_members');
+    assert.ok(Object.values(await apply(db, { password })).every(count => count === 0));
+    assert.equal(await ledgerCount(db, 'sites'), dataset.get('sites').length);
+    assert.equal(await ledgerCount(db, 'site_members'), dataset.get('site_members').length);
+
+    // Reset still removes exactly the same rows, and reset+apply reproduces them.
+    await reset(db);
+    for (const table of Object.keys(EXPECTED)) {
+      assert.equal(Number((await db.get(`SELECT COUNT(*) AS count FROM ${table}`)).count), 0, table);
+    }
+    assert.equal(await ledgerCount(db, 'sites', 'users', northlineLedgerPrefix + 'sites'), 0);
+    assert.deepEqual(await apply(db, { password }), EXPECTED);
+  }));
+}
+
+test('a real visitor is never registered and survives a demo reset and apply', t => withDemoEnvironment(async () => {
+  const db = await wbsDatabase(t, 'sqlite');
+  await provisionDemoFixture(db);
+  const password = randomBytes(24).toString('base64url');
+  await apply(db, { password });
+  const site = await db.get("SELECT id FROM sites WHERE code = 'NL-IT-01'");
+  const visitor = randomUUID();
+  const membership = JSON.stringify([site.id, visitor]);
+  await db.run(`INSERT INTO users (id, email, name, password_algo, password_hash, created_at)
+    VALUES (?, 'visitor@example.com', 'Synthetic visitor', 'scrypt', 'synthetic-visitor-not-a-login', '2026-11-01T08:00:00.000Z')`,
+  visitor);
+  await db.run("INSERT INTO site_members (site_id, user_id, role) VALUES (?, ?, 'demo_user')", site.id, visitor);
+
+  await registerExisting(db);
+  await apply(db, { password });
+  assert.equal(await ledgerCount(db, 'users', northlineLedgerPrefix + 'users'), 0);
+  assert.equal(Number((await db.get('SELECT COUNT(*) AS count FROM demo_seed_records WHERE record_id IN (?, ?)',
+    visitor, membership)).count), 0, 'the visitor or their membership was adopted');
+
+  const ref = (table, recordId) => createHash('sha256').update(JSON.stringify([table, recordId])).digest('hex');
+  const report = await classifyUnregistered(db);
+  const members = report.tables.find(group => group.table === 'site_members');
+  assert.equal(members.ownership, 'ledger');
+  assert.ok(members.rows.some(row => row.ref === ref('site_members', membership)),
+    'the real membership is still visible as an unregistered row');
+  const accounts = report.tables.find(group => group.table === 'users');
+  assert.equal(accounts.ownership, 'global-untracked');
+  assert.equal(accounts.anomalyCount, 0);
+  assert.ok(accounts.rows.some(row => row.ref === ref('users', visitor)), 'the visitor stays visible in the report');
+
+  // The nightly demo reset preserves site shells, so the visitor and their
+  // membership survive while the fixture ledger is rewritten.
+  await resetAndApply(db);
+  await apply(db, { password });
+  assert.equal(Number((await db.get('SELECT COUNT(*) AS count FROM site_members WHERE user_id = ?', visitor)).count), 1);
+  assert.equal(Number((await db.get('SELECT COUNT(*) AS count FROM users WHERE id = ?', visitor)).count), 1);
+  assert.equal(Number((await db.get('SELECT COUNT(*) AS count FROM demo_seed_records WHERE record_id IN (?, ?)',
+    visitor, membership)).count), 0);
+}));
+
+test('a deliberately unregistered dataset row is still an anomaly and the apply repairs it', t => withDemoEnvironment(async () => {
+  const db = await wbsDatabase(t, 'sqlite');
+  await provisionDemoFixture(db);
+  const password = randomBytes(24).toString('base64url');
+  await apply(db, { password });
+  const [task] = buildDataset().get('tasks');
+  await db.run('DELETE FROM demo_seed_records WHERE table_name IN (?, ?) AND record_id = ?',
+    'tasks', northlineLedgerPrefix + 'tasks', task.id);
+
+  const report = await classifyUnregistered(db);
+  const tasks = report.tables.find(group => group.table === 'tasks');
+  assert.equal(tasks.ownership, 'ledger');
+  assert.ok(tasks.count >= 1);
+  assert.equal(tasks.anomalyCount, tasks.count, 'the report keeps its teeth');
+  const ref = createHash('sha256').update(JSON.stringify(['tasks', fixtureRecordId('tasks', task)])).digest('hex');
+  assert.ok(tasks.rows.some(row => row.ref === ref), 'the stripped row is reported');
+
+  assert.ok(Object.values(await apply(db, { password })).every(count => count === 0));
+  const repaired = (await classifyUnregistered(db)).tables.find(group => group.table === 'tasks');
+  assert.equal(repaired.anomalyCount, 0);
+}));
+
+test('the Northline CLI backfills an already seeded SQLite database without changing its rows', t => withDemoEnvironment(async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'sa-northline-ledger-'));
+  const file = join(directory, 'demo.db');
+  const fixture = await openSqliteTestDb(file);
+  t.after(async () => {
+    await fixture.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+  await provisionDemoFixture(fixture.db);
+  await apply(fixture.db, { password: randomBytes(24).toString('base64url') });
+  const rows = await snapshot(fixture.db);
+  await fixture.db.run('DELETE FROM demo_seed_records');
+
+  const env = { ...process.env, APP_ENV: 'demo', DB_DRIVER: 'sqlite', DATA_DIR: file };
+  delete env.DATABASE_URL;
+  const run = () => spawnSync(process.execPath, ['server/seed-northline.mjs', '--register-existing'], { env, encoding: 'utf8' });
+  const first = run();
+  assert.equal(first.status, 0, first.stderr);
+  const result = JSON.parse(first.stdout);
+  assert.equal(result.registered.sites, EXPECTED.sites);
+  assert.equal(result.registered.site_members, EXPECTED.site_members);
+  assert.equal(result.registered.users, 0);
+  const second = run();
+  assert.equal(second.status, 0, second.stderr);
+  assert.deepEqual(JSON.parse(second.stdout), result);
+
+  for (const [table, entries] of buildDataset()) {
+    assert.equal(await ledgerCount(fixture.db, table), table === 'users' ? 0 : entries.length, table);
+  }
+  assert.deepEqual(business(await snapshot(fixture.db)), business(rows));
 }));
