@@ -12,6 +12,7 @@ import { apply, plan, reset } from '../server/seed-northline.mjs';
 import { getNcr, listNcrs } from '../server/quality.mjs';
 import { getWir, listWirs } from '../server/wir.mjs';
 import { createLoginLimiter, login } from '../server/auth.mjs';
+import { moduleAllowed } from '../server/module-access.mjs';
 import { wbsDatabase } from './helpers/wbs.mjs';
 
 const SEED_TABLES = ['quality_ncr_counters', 'quality_ncrs', 'quality_ncr_responses', 'quality_ncr_events',
@@ -385,4 +386,24 @@ test('reapplying the seed leaves an NCR whose response the user rejected untouch
   const after = await db.get('SELECT status, current_response_id, accepted_response_id FROM quality_ncrs WHERE id = ?', head.id);
   assert.equal(after.current_response_id, null, 'the rejected response is not restored as current');
   assert.equal(after.accepted_response_id, null, 'no response is marked accepted');
+}));
+
+// Codex found this on review of slice 4: documents and quality are strict
+// modules excluded from the default preset, and the seeded sites selected no
+// preset, so the editors the fixtures attribute work to could not open either
+// register. The demo sites now declare the full preset.
+test('every seeded member can open the registers the fixtures populate', t => withDemoEnvironment(async () => {
+  const { db } = await seed(t);
+  const sites = await db.all("SELECT * FROM sites WHERE code IN ('NL-IT-01', 'NL-UK-01') ORDER BY code");
+  for (const site of sites) {
+    const members = await db.all(`SELECT u.id, u.email FROM site_members m
+      JOIN users u ON u.id = m.user_id WHERE m.site_id = ?`, site.id);
+    assert.ok(members.length > 0, `${site.code} has members`);
+    for (const member of members) {
+      for (const module of ['documents', 'quality']) {
+        assert.equal(await moduleAllowed(db, site.id, { id: member.id }, module), true,
+          `${member.email} can open ${module} on ${site.code}`);
+      }
+    }
+  }
 }));

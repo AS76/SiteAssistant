@@ -617,6 +617,11 @@ export function buildDataset() {
   for (const site of SITES) {
     add('sites', { id: id(site.code), code: site.code, name: site.name, location: site.location,
       jurisdiction: site.jurisdiction, time_zone: site.timeZone,
+      // The preset is 'full' so every seeded member can open the registers the
+      // fixtures populate. Documents and quality are strict modules excluded
+      // from the default preset, and a demo user who cannot open them sees the
+      // work attributed to their own account as missing.
+      module_preset: 'full',
       start_date: site.start, end_date: site.finish, created_at: at(site.start) });
   }
   for (const user of ACCOUNTS) {
