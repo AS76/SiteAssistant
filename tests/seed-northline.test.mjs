@@ -5,6 +5,7 @@ import { test } from 'node:test';
 import { createLoginLimiter, login } from '../server/auth.mjs';
 import { certificationStatus } from '../server/certifications.mjs';
 import { operationalDate } from '../server/operational-day.mjs';
+import { createNcr } from '../server/quality.mjs';
 import { compositeKeys } from '../server/demo-seed-registry.mjs';
 import { apply as applyDemo, reset as resetDemo } from '../server/seed-demo.mjs';
 import { apply, plan, reset } from '../server/seed-northline.mjs';
@@ -508,6 +509,64 @@ test('an apply at a later reference day replaces the stored fixture instead of c
   for (const table of ['asset_positions', 'assets', 'documents', 'quality_ncrs', 'work_days']) {
     assert.equal(Number((await db.get(`SELECT COUNT(*) AS count FROM ${table}`)).count), 0, `${table} survived a reset`);
   }
+}));
+
+// P1 of the review: a revision a person added to a seeded document is evidence,
+// not fixture data. Deleting the head would take the revision through
+// `document_revisions.document_id ON DELETE CASCADE`, so the rebuild keeps the
+// head, reports it and leaves its previous dates in place.
+test('an apply at a later reference day keeps a seeded document that received a user revision', t => withDemoEnvironment(async () => {
+  const db = await wbsDatabase(t, 'sqlite');
+  await provisionDemoFixture(db);
+  const password = randomBytes(24).toString('base64url');
+  const november = await northlineAt('2026-11-19', 'revision-november');
+  assert.deepEqual(await november.apply(db, { password }), EXPECTED);
+
+  const document = await db.get(`SELECT d.id, d.site_id, d.created_at, d.current_revision_id, r.created_by
+    FROM documents d JOIN document_revisions r ON r.id = d.current_revision_id
+    WHERE d.site_id = (SELECT id FROM sites WHERE code = 'NL-IT-01')
+    ORDER BY d.id LIMIT 1`);
+  const revision = randomUUID();
+  await db.run(`INSERT INTO document_revisions (id, document_id, site_id, seq, label, title, created_at, created_by)
+    VALUES (?, ?, ?, 99, 'U.01', 'Synthetic user revision', '2026-11-25T10:00:00.000Z', ?)`,
+  revision, document.id, document.site_id, document.created_by);
+
+  const december = await northlineAt('2026-12-08', 'revision-december');
+  const summary = await december.apply(db, { password });
+
+  assert.equal(Number((await db.get('SELECT COUNT(*) AS count FROM document_revisions WHERE id = ?', revision)).count), 1,
+    'the anchor change dropped a revision a person added');
+  assert.deepEqual(summary.kept.documents, [document.id], 'the summary did not report the kept document');
+  const kept = await db.get('SELECT created_at, current_revision_id FROM documents WHERE id = ?', document.id);
+  assert.equal(kept.created_at, document.created_at, 'the kept document lost its previous dates');
+  assert.equal(kept.current_revision_id, document.current_revision_id);
+}));
+
+// P2 of the review: the counter is the register's numbering history. A record a
+// person created survives the rebuild, so walking the counter back to the
+// fixture value would hand its number to the next record.
+test('an apply at a later reference day keeps the NCR number a user record already took', t => withDemoEnvironment(async () => {
+  const db = await wbsDatabase(t, 'sqlite');
+  await provisionDemoFixture(db);
+  const password = randomBytes(24).toString('base64url');
+  const november = await northlineAt('2026-11-19', 'counter-november');
+  await november.apply(db, { password });
+  const site = await db.get("SELECT id FROM sites WHERE code = 'NL-IT-01'");
+  const editor = await db.get(`SELECT u.id, u.email FROM users u JOIN site_members m ON m.user_id = u.id
+    WHERE m.site_id = ? AND m.role = 'editor'`, site.id);
+  const input = { site_id: site.id, title: 'Synthetic user nonconformance', description: 'Synthetic description',
+    severity: 'low', responsible_company_name: 'Synthetic company' };
+  const first = await createNcr(db, input, editor);
+  assert.equal(first.number, 7);
+
+  const december = await northlineAt('2026-12-08', 'counter-december');
+  await december.apply(db, { password });
+
+  const counter = await db.get('SELECT last_number FROM quality_ncr_counters WHERE site_id = ?', site.id);
+  assert.equal(Number(counter.last_number), 7, 'the rebuild walked the NCR counter back');
+  const second = await createNcr(db, input, editor);
+  assert.equal(second.number, 8, 'the next NCR reused a number a user record already took');
+  assert.notEqual(second.number, first.number);
 }));
 
 // The safety property behind the rebuild: a second apply at the day the stored

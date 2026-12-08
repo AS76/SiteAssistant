@@ -92,4 +92,4 @@ DEMO_REFERENCE_DAY=2026-12-08 APP_ENV=demo DB_DRIVER=pg DATABASE_URL=... \
 
 Omitting the variable keeps the historical fixture dates, which is what the test suite expects.
 
-Moving the day of an already seeded demo does not need a reset first: the next apply detects that the stored site window belongs to another day and rebuilds the Northline fixture inside its own transaction, then writes the new window. The rows a person created in the demo are left in place; only the rows the seed owns are replaced.
+Moving the day of an already seeded demo does not need a reset first: the next apply detects that the stored site window belongs to another day and rebuilds the Northline fixture inside its own transaction, then writes the new window. The rows a person created in the demo are left in place; only the rows the seed owns are replaced. A seeded document that received a user revision is kept with its previous dates instead of losing the revision to the cascade, and the NCR and WIR counters keep their current value so the next record does not reuse a number a user record already took. Such a head is reported under `kept` in the returned summary.

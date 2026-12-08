@@ -1480,11 +1480,13 @@ async function countFixtures(tx, tables, table) {
   return Number((await tx.get(`SELECT COUNT(*) AS count FROM ${table} WHERE ${where}`, ...values)).count);
 }
 
-async function deleteFixtures(tx, tables, table) {
+async function deleteFixtures(tx, tables, table, { keep = null } = {}) {
   const scope = await fixtureScope(tx, tables, table);
   if (!scope) return 0;
   const [where, ...values] = scope;
-  return Number((await tx.run(`DELETE FROM ${table} WHERE ${where}`, ...values)).rowCount);
+  const kept = keep?.size ? ` AND id NOT IN (${[...keep].map(() => '?').join(', ')})` : '';
+  return Number((await tx.run(`DELETE FROM ${table} WHERE ${where}${kept}`,
+    ...values, ...(keep?.size ? keep : []))).rowCount);
 }
 
 // The site window is written by the seeds only — the site editor accepts no
@@ -1551,10 +1553,13 @@ export async function apply(db, { password = process.env.NORTHLINE_SEED_PASSWORD
     // on top would leave a second open asset position (rejected by the partial
     // unique index asset_positions_open) and a second copy of every task event.
     // The seed therefore removes its own rows exactly as reset does, inside this
-    // transaction, and writes them again for the new day.
+    // transaction, and writes them again for the new day. A row a person added
+    // under a fixture head keeps that head: it is reported under `kept` instead
+    // of disappearing through the cascade.
     const rebuild = await storedDayMoved(tx, tables.get('sites'));
+    let removed = null;
     if (rebuild) {
-      await removeFixtures(tx, tables, { shells: false });
+      removed = await removeFixtures(tx, tables, { shells: false });
       await clearNorthlineFixtures(tx);
     }
     const counts = { sites: await insert(tx, 'sites', tables.get('sites')) };
@@ -1635,26 +1640,147 @@ export async function apply(db, { password = process.env.NORTHLINE_SEED_PASSWORD
         WHERE id = ?`,
       row.current_response_id, row.accepted_response_id, row.id);
     }
+    if (removed?.kept) counts.kept = removed.kept;
     return counts;
   });
 }
 
 // The document and correspondence registers are append-only evidence: their
 // revision and event rows refuse per-row deletion while the parent still
-// exists. The reset removes the correspondence and document heads first and
+// exists. The removal takes the correspondence and document heads first and
 // lets the declared cascades take the children; the counts of the cascade
-// children are taken beforehand so the report stays exact.
+// children are taken before and after so the report stays exact.
 const documentRegisterTables = new Set(['documents', 'document_revisions', 'document_revision_events',
   'document_events', 'correspondence', 'correspondence_recipients', 'correspondence_events',
   'correspondence_transmittal_items', 'correspondence_snapshots']);
 
 // The quality registers are append-only evidence with the same shape: NCR
 // responses and both event tables refuse per-row deletion while the head
-// exists, so the reset removes the heads and lets the declared cascades take
+// exists, so the removal takes the heads and lets the declared cascades take
 // the children. The WIR heads go first because a failed inspection names its
-// NCR; the counters follow the heads they allocated.
+// NCR. A reset also removes the counters the heads allocated; a rebuild keeps
+// them, because a record a person created already advanced them.
 const qualityRegisterTables = new Set(['quality_ncr_counters', 'quality_ncr_responses', 'quality_ncr_events',
   'quality_ncrs', 'quality_wir_counters', 'quality_wir_events', 'quality_wirs']);
+
+// A fixture head can still carry rows a person added after the seed: a revision
+// on a seeded document, a recipient or an event on a seeded transmittal, a
+// response on a seeded NCR. The declared cascades would take those rows with the
+// head, so the rebuild leaves the head in place. A child is the seed's when it is
+// in the plan being written or in the ledger entry the seed wrote for it; a
+// child in neither belongs to the register's later life. The rebuild keeps the
+// head and reports it, so an operator can tell what stayed behind.
+const registerChildren = {
+  documents: [
+    { table: 'document_revisions', column: 'document_id' },
+    { table: 'document_events', column: 'document_id' },
+    // A revision event names its revision, not the document directly.
+    { table: 'document_revision_events', column: 'revision_id',
+      via: { table: 'document_revisions', column: 'document_id' } },
+  ],
+  correspondence: [
+    { table: 'correspondence_recipients', column: 'correspondence_id' },
+    { table: 'correspondence_events', column: 'correspondence_id' },
+    { table: 'correspondence_snapshots', column: 'correspondence_id' },
+    { table: 'correspondence_transmittal_items', column: 'correspondence_id' },
+  ],
+  quality_ncrs: [
+    { table: 'quality_ncr_responses', column: 'ncr_id' },
+    { table: 'quality_ncr_events', column: 'ncr_id' },
+  ],
+  quality_wirs: [{ table: 'quality_wir_events', column: 'wir_id' }],
+};
+
+// The child tables of these registers all carry a site_id, so the plain ledger
+// entry names the same row as the ownership one.
+async function ownedChildren(tx, tables, table) {
+  const owned = await ledgerKeys(tx, table, true);
+  for (const row of tables.get(table) ?? []) owned.add(fixtureRecordId(table, row));
+  return owned;
+}
+
+// Ids in the delete scope that have at least one child the seed does not own.
+async function touchedParents(tx, tables, table, scope) {
+  const [where, ...values] = scope;
+  const touched = new Set();
+  for (const relation of registerChildren[table]) {
+    const owned = await ownedChildren(tx, tables, relation.table);
+    const join = relation.via
+      ? `JOIN ${relation.via.table} AS link ON link.${relation.via.column} = parent.id
+        JOIN ${relation.table} AS child ON child.${relation.column} = link.id`
+      : `JOIN ${relation.table} AS child ON child.${relation.column} = parent.id`;
+    // The scope condition is unqualified and every child table carries a
+    // site_id, so the parent side is a subquery rather than an alias.
+    const rows = await tx.all(`SELECT DISTINCT parent.id AS parent_id, child.id AS child_id
+      FROM (SELECT * FROM ${table} WHERE ${where}) AS parent ${join}`, ...values);
+    for (const row of rows) if (!owned.has(String(row.child_id))) touched.add(String(row.parent_id));
+  }
+  return touched;
+}
+
+// A kept head still names seeded rows of its own: the place and the document of
+// an NCR, the NCR a failed inspection raised. Those rows cannot go either, or
+// the delete would break the reference the kept head holds; and a correspondence
+// transmittal names revisions of other documents. The ownership therefore
+// follows those columns until nothing new appears.
+const keptReferences = {
+  correspondence: [
+    { target: 'correspondence', table: 'correspondence', column: 'amends_correspondence_id', owner: 'id' },
+    { target: 'documents', table: 'document_revisions', column: 'document_revision_id', owner: 'document_id' },
+    { target: 'documents', table: 'document_revisions', column: 'document_revision_id', owner: 'document_id',
+      via: { table: 'correspondence_transmittal_items', column: 'correspondence_id' } },
+  ],
+  quality_ncrs: [
+    { target: 'documents', table: 'document_revisions', column: 'document_revision_id', owner: 'document_id' },
+    { target: 'places', table: 'places', column: 'place_id', owner: 'id' },
+    { target: 'assets', table: 'assets', column: 'asset_id', owner: 'id' },
+  ],
+  quality_wirs: [
+    { target: 'documents', table: 'document_revisions', column: 'document_revision_id', owner: 'document_id' },
+    { target: 'places', table: 'places', column: 'place_id', owner: 'id' },
+    { target: 'assets', table: 'assets', column: 'asset_id', owner: 'id' },
+    { target: 'quality_ncrs', table: 'quality_ncrs', column: 'quality_ncr_id', owner: 'id' },
+    { target: 'quality_wirs', table: 'quality_wirs', column: 'supersedes_wir_id', owner: 'id' },
+  ],
+  places: [{ target: 'places', table: 'places', column: 'parent_id', owner: 'id' }],
+};
+
+async function referencedIds(tx, table, ids, reference) {
+  const source = reference.via?.table ?? table;
+  // A direct reference is read from the kept row itself; a via reference from
+  // the child rows that name it.
+  const filter = reference.via?.column ?? 'id';
+  return await tx.all(`SELECT DISTINCT ref.${reference.owner} AS id
+    FROM ${source} AS source JOIN ${reference.table} AS ref ON ref.id = source.${reference.column}
+    WHERE source.${filter} IN (${[...ids].map(() => '?').join(', ')})`, ...ids);
+}
+
+async function keptRegisters(tx, tables) {
+  const kept = new Map();
+  const remember = (table, id) => {
+    if (id === null || id === undefined) return false;
+    if (!kept.has(table)) kept.set(table, new Set());
+    if (kept.get(table).has(String(id))) return false;
+    kept.get(table).add(String(id));
+    return true;
+  };
+  for (const table of Object.keys(registerChildren)) {
+    const scope = await fixtureScope(tx, tables, table);
+    if (!scope) continue;
+    for (const id of await touchedParents(tx, tables, table, scope)) remember(table, id);
+  }
+  for (let changed = true; changed;) {
+    changed = false;
+    for (const [table, ids] of [...kept]) {
+      for (const reference of keptReferences[table] ?? []) {
+        for (const row of await referencedIds(tx, table, ids, reference)) {
+          if (remember(reference.target, row.id)) changed = true;
+        }
+      }
+    }
+  }
+  return kept;
+}
 
 // Removal in the foreign-key-safe order: children before parents, except the
 // append-only registers above, whose heads go first so their own cascades take
@@ -1664,20 +1790,43 @@ const qualityRegisterTables = new Set(['quality_ncr_counters', 'quality_ncr_resp
 // recorded. Shells (sites, users) are removed only by a reset.
 async function removeFixtures(tx, tables, { shells = true } = {}) {
   const removed = {};
-  for (const table of ['quality_ncr_responses', 'quality_ncr_events', 'quality_wir_events']) {
-    removed[table] = await countFixtures(tx, tables, table);
+  // The rebuild keeps the shells and the counters: the site window is what
+  // moved, and a counter carries the number a person's record already took. A
+  // reset removes the whole fixture, counters included.
+  const kept = shells ? new Map() : await keptRegisters(tx, tables);
+  const keep = table => kept.get(table) ?? null;
+
+  const qualityChildren = ['quality_ncr_responses', 'quality_ncr_events', 'quality_wir_events'];
+  const qualityBefore = {};
+  for (const table of qualityChildren) qualityBefore[table] = await countFixtures(tx, tables, table);
+  for (const table of ['quality_wirs', 'quality_ncrs']) {
+    removed[table] = await deleteFixtures(tx, tables, table, { keep: keep(table) });
   }
-  for (const table of ['quality_wirs', 'quality_ncrs', 'quality_wir_counters', 'quality_ncr_counters']) {
-    removed[table] = await deleteFixtures(tx, tables, table);
+  if (shells) {
+    for (const table of ['quality_wir_counters', 'quality_ncr_counters']) {
+      removed[table] = await deleteFixtures(tx, tables, table);
+    }
   }
-  for (const table of ['document_revisions', 'document_revision_events', 'document_events',
-    'correspondence_events', 'correspondence_snapshots']) {
-    removed[table] = await countFixtures(tx, tables, table);
+  // Responses and events go with their head through the declared cascade; the
+  // difference keeps a head kept for a user row from reporting its fixture
+  // children as removed.
+  for (const table of qualityChildren) {
+    removed[table] = qualityBefore[table] - await countFixtures(tx, tables, table);
   }
-  for (const table of ['correspondence_transmittal_items', 'correspondence_recipients',
-    'correspondence', 'documents']) {
-    removed[table] = await deleteFixtures(tx, tables, table);
+
+  const documentChildren = ['document_revisions', 'document_revision_events', 'document_events',
+    'correspondence_recipients', 'correspondence_events', 'correspondence_snapshots',
+    'correspondence_transmittal_items'];
+  const documentBefore = {};
+  for (const table of documentChildren) documentBefore[table] = await countFixtures(tx, tables, table);
+  // Correspondence names document revisions, so it goes before the documents
+  // whose revisions its cascade would otherwise strand.
+  removed.correspondence = await deleteFixtures(tx, tables, 'correspondence', { keep: keep('correspondence') });
+  removed.documents = await deleteFixtures(tx, tables, 'documents', { keep: keep('documents') });
+  for (const table of documentChildren) {
+    removed[table] = documentBefore[table] - await countFixtures(tx, tables, table);
   }
+
   for (const [table, rows] of [...tables].reverse()) {
     if (documentRegisterTables.has(table) || qualityRegisterTables.has(table)) continue;
     if (!shells && (table === 'sites' || table === 'users')) continue;
@@ -1690,8 +1839,11 @@ async function removeFixtures(tx, tables, { shells = true } = {}) {
     }
     removed[table] = table === 'sites'
       ? Number((await tx.run(`DELETE FROM sites WHERE id IN (${SITE_IDS.map(() => '?').join(', ')})`, ...SITE_IDS)).rowCount)
-      : await deleteFixtures(tx, tables, table);
+      : await deleteFixtures(tx, tables, table, { keep: keep(table) });
   }
+  const keptRows = Object.fromEntries([...kept].filter(([, ids]) => ids.size)
+    .map(([table, ids]) => [table, [...ids].sort()]));
+  if (Object.keys(keptRows).length) removed.kept = keptRows;
   return removed;
 }
 
