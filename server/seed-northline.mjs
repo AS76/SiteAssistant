@@ -1670,7 +1670,24 @@ const qualityRegisterTables = new Set(['quality_ncr_counters', 'quality_ncr_resp
 // in the plan being written or in the ledger entry the seed wrote for it; a
 // child in neither belongs to the register's later life. The rebuild keeps the
 // head and reports it, so an operator can tell what stayed behind.
+//
+// A task is a head in the same sense: its transition events, the attribution
+// declarations and locations reconciled into it, and an inspection finding that
+// names it as the corrective action all record what a person did. The child
+// tables are the ones that carry a foreign key to `tasks`, read from the
+// migrations rather than from the plan: task_events (001_init) and
+// inspection_findings (073) declare `task_id TEXT REFERENCES tasks(id)`;
+// task_assignment_links — in 061, whose file is named for the snapshots it
+// stores, but whose table name is the links one — and task_locations (063)
+// declare the composite `(site_id, task_id) REFERENCES tasks(site_id, id)`,
+// joined here on the id alone because a task id is unique on its own.
 const registerChildren = {
+  tasks: [
+    { table: 'task_events', column: 'task_id' },
+    { table: 'task_assignment_links', column: 'task_id' },
+    { table: 'task_locations', column: 'task_id' },
+    { table: 'inspection_findings', column: 'task_id' },
+  ],
   documents: [
     { table: 'document_revisions', column: 'document_id' },
     { table: 'document_events', column: 'document_id' },
@@ -1695,7 +1712,13 @@ const registerChildren = {
 // entry names the same row as the ownership one.
 async function ownedChildren(tx, tables, table) {
   const owned = await ledgerKeys(tx, table, true);
-  for (const row of tables.get(table) ?? []) owned.add(fixtureRecordId(table, row));
+  for (const row of tables.get(table) ?? []) {
+    // A planned row the database keys itself has no id yet — a task event is
+    // allocated one — so the ledger entry written at insert time is the only
+    // ownership marker it can ever carry.
+    if (row.id === undefined && !compositeKeys[table]) continue;
+    owned.add(fixtureRecordId(table, row));
+  }
   return owned;
 }
 
@@ -1709,11 +1732,17 @@ async function touchedParents(tx, tables, table, scope) {
       ? `JOIN ${relation.via.table} AS link ON link.${relation.via.column} = parent.id
         JOIN ${relation.table} AS child ON child.${relation.column} = link.id`
       : `JOIN ${relation.table} AS child ON child.${relation.column} = parent.id`;
+    // The child is named the same way the ledger names it: by its primary key,
+    // which is not always an `id` — the attribution ledger is keyed by the whole
+    // (site_id, task_id, field, version) declaration.
+    const childKey = keyColumns(relation.table).map(column => `child.${column} AS "${column}"`).join(', ');
     // The scope condition is unqualified and every child table carries a
     // site_id, so the parent side is a subquery rather than an alias.
-    const rows = await tx.all(`SELECT DISTINCT parent.id AS parent_id, child.id AS child_id
+    const rows = await tx.all(`SELECT DISTINCT parent.id AS parent_id, ${childKey}
       FROM (SELECT * FROM ${table} WHERE ${where}) AS parent ${join}`, ...values);
-    for (const row of rows) if (!owned.has(String(row.child_id))) touched.add(String(row.parent_id));
+    for (const row of rows) {
+      if (!owned.has(fixtureRecordId(relation.table, row))) touched.add(String(row.parent_id));
+    }
   }
   return touched;
 }
@@ -1724,6 +1753,17 @@ async function touchedParents(tx, tables, table, scope) {
 // transmittal names revisions of other documents. The ownership therefore
 // follows those columns until nothing new appears.
 const keptReferences = {
+  // A kept task still names the work breakdown item it belongs to, the
+  // acceptance evidence attached to it, and — through the location rows the seed
+  // never removes — the place and asset a person recorded in the field.
+  tasks: [
+    { target: 'project_structure', table: 'project_structure', column: 'wbs_id', owner: 'id' },
+    { target: 'attachments', table: 'attachments', column: 'acceptance_document_id', owner: 'id' },
+    { target: 'places', table: 'places', column: 'place_id', owner: 'id',
+      via: { table: 'task_locations', column: 'task_id' } },
+    { target: 'assets', table: 'assets', column: 'asset_id', owner: 'id',
+      via: { table: 'task_locations', column: 'task_id' } },
+  ],
   correspondence: [
     { target: 'correspondence', table: 'correspondence', column: 'amends_correspondence_id', owner: 'id' },
     { target: 'documents', table: 'document_revisions', column: 'document_revision_id', owner: 'document_id' },
@@ -1743,6 +1783,9 @@ const keptReferences = {
     { target: 'quality_wirs', table: 'quality_wirs', column: 'supersedes_wir_id', owner: 'id' },
   ],
   places: [{ target: 'places', table: 'places', column: 'parent_id', owner: 'id' }],
+  // A kept work breakdown item still hangs under its parent node, and the delete
+  // of that parent would fail the reference the kept node holds.
+  project_structure: [{ target: 'project_structure', table: 'project_structure', column: 'parent_id', owner: 'id' }],
 };
 
 async function referencedIds(tx, table, ids, reference) {
@@ -1753,6 +1796,20 @@ async function referencedIds(tx, table, ids, reference) {
   return await tx.all(`SELECT DISTINCT ref.${reference.owner} AS id
     FROM ${source} AS source JOIN ${reference.table} AS ref ON ref.id = source.${reference.column}
     WHERE source.${filter} IN (${[...ids].map(() => '?').join(', ')})`, ...ids);
+}
+
+// The rows of a register table on a seeded site that this apply does not own.
+// A head a person created is in neither the plan nor the ledger, so the delete
+// scope never selects it — but it still names rows of the fixture, and the
+// delete would break those references under it and roll the whole rebuild back
+// with a foreign-key error. Being in the scope of the site rather than in the
+// scope of the key is what makes them visible: a row that is in neither the plan
+// nor the ledger and exists in the database is by definition someone else's.
+// Every register head carries both an id and a site_id.
+async function unownedRows(tx, tables, table) {
+  const owned = await ownedChildren(tx, tables, table);
+  const rows = await tx.all(`SELECT id FROM ${table} WHERE ${SITE_SCOPE}`, ...SITE_IDS);
+  return rows.map(row => String(row.id)).filter(row => !owned.has(row));
 }
 
 async function keptRegisters(tx, tables) {
@@ -1766,8 +1823,24 @@ async function keptRegisters(tx, tables) {
   };
   for (const table of Object.keys(registerChildren)) {
     const scope = await fixtureScope(tx, tables, table);
-    if (!scope) continue;
-    for (const id of await touchedParents(tx, tables, table, scope)) remember(table, id);
+    if (scope) {
+      for (const id of await touchedParents(tx, tables, table, scope)) remember(table, id);
+    }
+    // A head the seed is not removing holds its own references, so the fixpoint
+    // starts from it too.
+    for (const id of await unownedRows(tx, tables, table)) remember(table, id);
+  }
+  // A kept task also keeps the events a person wrote under it. The fixture
+  // events of that task are still rebuilt for the new day — they are the seed's
+  // and their logical key carries the day — but the rows the ledger does not own
+  // are held back: the database allocated their id and no key derived from the
+  // plan can name them again.
+  if (kept.get('tasks')?.size) {
+    const taskIds = [...kept.get('tasks')];
+    const owned = await ownedChildren(tx, tables, 'task_events');
+    const rows = await tx.all(`SELECT id FROM task_events
+      WHERE task_id IN (${taskIds.map(() => '?').join(', ')})`, ...taskIds);
+    for (const row of rows) if (!owned.has(String(row.id))) remember('task_events', row.id);
   }
   for (let changed = true; changed;) {
     changed = false;

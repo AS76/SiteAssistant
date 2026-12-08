@@ -569,6 +569,78 @@ test('an apply at a later reference day keeps the NCR number a user record alrea
   assert.notEqual(second.number, first.number);
 }));
 
+// P1 of round 3: `tasks` was not a register head, so the delete took a seeded
+// task and every event under it — including the event a person added. The event
+// is what keeps the task. Its record survives, and the fixture events of that
+// task are still rebuilt for the new day instead of being duplicated, because
+// `task_events` is keyed by (task_id, at, action) and the day moved.
+test('an apply at a later reference day keeps a seeded task that received a user event', t => withDemoEnvironment(async () => {
+  const db = await wbsDatabase(t, 'sqlite');
+  await provisionDemoFixture(db);
+  const password = randomBytes(24).toString('base64url');
+  const november = await northlineAt('2026-11-19', 'task-event-november');
+  await november.apply(db, { password });
+
+  const task = await db.get(`SELECT t.id, t.created_at FROM tasks t
+    WHERE t.site_id = (SELECT id FROM sites WHERE code = 'NL-IT-01')
+    ORDER BY t.id LIMIT 1`);
+  // Work resumed from a block is not an event the seed writes for this task, and
+  // the seed owns no id for it: only the ledger entry it records at insert time
+  // marks its own rows.
+  await db.run(`INSERT INTO task_events (task_id, at, actor, from_status, to_status, note, action)
+    VALUES (?, '2026-11-25T09:00:00.000Z', 'Synthetic person', 'blocked', 'in_progress',
+      'Synthetic event a person added', 'resume')`, task.id);
+  const userEvent = await db.get(`SELECT id FROM task_events
+    WHERE task_id = ? AND at = '2026-11-25T09:00:00.000Z'`, task.id);
+
+  const december = await northlineAt('2026-12-08', 'task-event-december');
+  const summary = await december.apply(db, { password });
+
+  assert.equal(Number((await db.get('SELECT COUNT(*) AS count FROM task_events WHERE id = ?', userEvent.id)).count), 1,
+    'the rebuild dropped an event a person added');
+  assert.ok((summary.kept?.tasks ?? []).includes(task.id), 'the summary did not report the kept task');
+  assert.equal((await db.get('SELECT created_at FROM tasks WHERE id = ?', task.id)).created_at, task.created_at,
+    'the kept task lost its previous dates');
+  // The fixture events of the kept task are rewritten for the new day rather
+  // than the task being left without them.
+  assert.equal(Number((await db.get(`SELECT COUNT(*) AS count FROM task_events
+    WHERE task_id = ? AND action = 'create'`, task.id)).count), 1,
+    'the kept task was left without the events the seed writes for it');
+  // The only row above the plan is the one a person added: the fixture events of
+  // the kept task were rebuilt, not duplicated by them.
+  assert.equal(Number((await db.get('SELECT COUNT(*) AS count FROM task_events')).count), EXPECTED.task_events + 1,
+    'the kept task ended up with two generations of fixture events');
+}));
+
+// P2 of round 3: a row a person created in a register is neither in the plan nor
+// in the ledger, so the fixpoint never examined it and the seeded place it names
+// went away under it: `FOREIGN KEY constraint failed`, and the whole rebuild
+// rolled back. The surviving rows of the register tables seed the fixpoint now.
+test('an apply at a later reference day keeps the seeded place a user NCR names', t => withDemoEnvironment(async () => {
+  const db = await wbsDatabase(t, 'sqlite');
+  await provisionDemoFixture(db);
+  const password = randomBytes(24).toString('base64url');
+  const november = await northlineAt('2026-11-19', 'ncr-place-november');
+  await november.apply(db, { password });
+  const site = await db.get("SELECT id FROM sites WHERE code = 'NL-IT-01'");
+  const editor = await db.get(`SELECT u.id, u.email FROM users u JOIN site_members m ON m.user_id = u.id
+    WHERE m.site_id = ? AND m.role = 'editor'`, site.id);
+  const place = await db.get('SELECT id, name FROM places WHERE site_id = ? ORDER BY id LIMIT 1', site.id);
+  const ncr = await createNcr(db, { site_id: site.id, title: 'Synthetic user nonconformance',
+    description: 'Synthetic description', severity: 'low', responsible_company_name: 'Synthetic company',
+    place_id: place.id }, editor);
+
+  const december = await northlineAt('2026-12-08', 'ncr-place-december');
+  const summary = await december.apply(db, { password });
+
+  assert.equal((await db.get('SELECT place_id FROM quality_ncrs WHERE id = ?', ncr.id))?.place_id, place.id,
+    'the rebuild dropped the NCR a person created');
+  assert.equal(Number((await db.get('SELECT COUNT(*) AS count FROM places WHERE id = ?', place.id)).count), 1,
+    'the rebuild deleted the seeded place a user record names');
+  assert.ok((summary.kept?.places ?? []).includes(place.id), 'the summary did not report the kept place');
+  assert.ok((summary.kept?.quality_ncrs ?? []).includes(ncr.id), 'the summary did not report the kept NCR');
+}));
+
 // The safety property behind the rebuild: a second apply at the day the stored
 // fixture already carries changes nothing at all, which is what keeps the demo
 // from rewriting identifiers on every deploy.

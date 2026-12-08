@@ -1,6 +1,9 @@
 // The ledger stores scalar primary keys as text and composite keys as JSON arrays.
 export const compositeKeys = {
   shipment_packages: ['shipment_id', 'package_id'],
+  // The attribution ledger has no id column: the declaration it records is keyed
+  // by the whole tuple.
+  task_assignment_links: ['site_id', 'task_id', 'field', 'version'],
   cost_impact_deviations: ['cost_impact_id', 'deviation_id'],
   deviation_links: ['deviation_id', 'entity_type', 'entity_id'],
   deviation_export_rows: ['export_id', 'deviation_id'],
