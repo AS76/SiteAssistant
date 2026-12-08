@@ -93,4 +93,4 @@ Use the [deployment checklist](../privacy-checklist/) to distinguish existing co
 - [EDPB — data controller or processor](https://www.edpb.europa.eu/sme/learn-the-basics/data-controller-or-data-processor_en)
 - [ICO — controllers and processors](https://ico.org.uk/for-organisations/uk-gdpr-guidance-and-resources/controllers-and-processors/controllers-and-processors/what-are-controllers-and-processors/)
 
-*Guidance reviewed on 20 November 2026. Technical baseline: commit `9085a5d`. Recheck actual product behaviour after significant software changes.*
+*Guidance; external sources reviewed on 20 November 2026. Technical baseline: commit `864629f` (manual review, 8 December 2026). Recheck actual product behaviour after significant software changes.*
