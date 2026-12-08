@@ -10,6 +10,8 @@
 import { createHash } from 'node:crypto';
 import process from 'node:process';
 import { stat } from 'node:fs/promises';
+import { demoReferenceDay } from './demo-reference-day.mjs';
+import { shiftFixtureDates } from './demo-fixture-dates.mjs';
 import { demoDatabaseIsSqlite, DEMO_SEED_MARKER, requireDemoAppEnv, requireDemoDatabase } from './demo-seed-environment.mjs';
 import { isDemoSandbox } from './demo-sandbox.mjs';
 import { openDb, closeDb } from './db.mjs';
@@ -23,7 +25,9 @@ import { buildDataset as northlineDataset, northlineSiteCodes } from './seed-nor
 
 const NS = '6d1f7c42-8f0e-4a4c-9d2b0f7a2c9d1e3f';
 const DEMO_RESET_APPLY_LOCK = [0x53414445, 0x52535441]; // SADE / RSTA
-const at = '2026-11-01T08:00:00.000Z';
+// The seed clock. Every row the seed writes with a fixed timestamp uses this, so it
+// has to travel with the reference day too; see the reassignment after ANCHOR_DELTA.
+let at = '2026-11-01T08:00:00.000Z';
 const id = name => {
   const hash = createHash('sha1').update(`${NS}:${name}`).digest('hex');
   return `${hash.slice(0, 8)}-${hash.slice(8, 12)}-5${hash.slice(13, 16)}-a${hash.slice(17, 20)}-${hash.slice(20, 32)}`;
@@ -43,11 +47,16 @@ const addMonths = (value, months) => {
   parsed.setUTCDate(Math.min(day, lastDay.getUTCDate()));
   return parsed.toISOString().slice(0, 10);
 };
+// Whole days between two ISO days. Noon UTC keeps a DST change from shifting the count.
+const dayDiff = (fromDay, toDay) => {
+  const noon = day => new Date(`${day}T12:00:00.000Z`).getTime();
+  return Math.round((noon(toDay) - noon(fromDay)) / 86_400_000);
+};
 
 const SITES = ['FITT-01', 'FITT-02', 'FITT-03', 'FITT-04', 'FITT-05'];
 
 // Fixed reference day: expiry examples and the eight-week stories never drift on reapply.
-const REFERENCE_DAY = '2026-11-15';
+const REFERENCE_DAY = demoReferenceDay('2026-11-15');
 const SITE_META = {
   'FITT-01': { name: 'Cantiere dimostrativo Borgo Nuvolario', location: 'Comune immaginario di Nuvolario, zona industriale', start: '2026-09-21', end: '2026-12-18', weeks: 8, diary: 40 },
   'FITT-02': { name: 'Cantiere dimostrativo Ponte dei Sogni Blu', location: 'Comune immaginario di Sognalba, piccolo fiume', start: '2026-09-21', end: '2027-03-26', weeks: 8, diary: 40 },
@@ -682,10 +691,30 @@ export function mediaPlan() {
 
 // A local WBS code is not a site identifier. These fixtures deliberately repeat C03.
 SITE_META['FITT-05'] = { name: 'Impianto di smistamento C03', location: 'Zona dimostrativa', start: '2026-11-02', end: '2026-11-27', weeks: 0, diary: 0 };
+// Move the whole dataset with the demo reference day. The site windows are written
+// against ORIGINAL_DEMO_ANCHOR, so shifting both ends by the same delta carries the
+// diary, task and certification dates with REFERENCE_DAY. With the env unset the
+// delta is 0 and each window is returned unchanged.
+const ORIGINAL_DEMO_ANCHOR = '2026-11-15';
+const ANCHOR_DELTA = dayDiff(ORIGINAL_DEMO_ANCHOR, REFERENCE_DAY);
+// Apply-time timestamps are outside the fixture walk (they are written by SQL, not
+// read from the plan), so they are translated here. A frozen November clock next to
+// December site windows is the same defect in another place.
+const shiftStamp = value => ANCHOR_DELTA ? `${date(ANCHOR_DELTA, value.slice(0, 10))}${value.slice(10)}` : value;
+if (ANCHOR_DELTA) at = shiftStamp(at);
 WBS['FITT-03'].push(['C03', 'C03 night work section', 0, null]);
 WBS['FITT-05'] = [['C03', 'Tratta C03 del secondo cantiere', 0, null]];
 for (const dataset of [PURCHASE_ORDERS, PACKAGES, SHIPMENTS, TYPES, ITEMS, EMPLOYEES, DEVIATIONS, DEVIATION_TEXTS,
   IMPACTS, HSE, HSE_ASSETS, HSE_INSPECTIONS, DIARY, TASK_TITLES, TASK_PROFILES]) dataset['FITT-05'] = [];
+
+// One pass moves every literal date fixture, site windows included, so a fixture
+// group added later cannot be left behind. workingDate() reads SITE_META[code].start
+// when it is called, so the diary and task dates follow this shift as well and must
+// not be shifted a second time. The offset tables (CERT_PLAN, DEVIATION_DAYS,
+// IMPACT_DEVIATIONS, HSE_INSPECTIONS day counts) are relative to REFERENCE_DAY and
+// contain no ISO strings, so they are not part of the walk.
+shiftFixtureDates([SITE_META, WBS, PURCHASE_ORDERS, PACKAGES, SHIPMENTS, TYPES, ITEMS, EMPLOYEES, DEVIATIONS,
+  DEVIATION_TEXTS, IMPACTS, HSE, HSE_ASSETS, HSE_INSPECTIONS, DIARY, TASK_TITLES, TASK_PROFILES], ANCHOR_DELTA);
 
 export function plan() {
   const total = dataset => SITES.reduce((sum, code) => sum + dataset[code].length, 0);
@@ -769,7 +798,7 @@ async function seedEvidence(db, siteId, bump) {
     }
     rows.forEach(() => bump('deviations'));
   }
-  const taskId = id(waiverTaskKey), declared = '2026-11-10T08:00:00.000Z', closed = '2026-11-11T08:00:00.000Z';
+  const taskId = id(waiverTaskKey), declared = shiftStamp('2026-11-10T08:00:00.000Z'), closed = shiftStamp('2026-11-11T08:00:00.000Z');
   const reason = 'Taratura dimostrativa registrata a mano durante la simulazione.';
   const task = await db.get('SELECT id FROM tasks WHERE id = ?', taskId);
   if (task) await requireRegistered(db, 'tasks', taskId);
@@ -942,8 +971,8 @@ function fittClassificationFixtures() {
     }
   }
   const task_id = id(waiverTaskKey);
-  add('task_events', { task_id, at: '2026-11-10T08:00:00.000Z', from_status: 'in_progress', to_status: 'to_verify', action: 'submit' });
-  add('task_events', { task_id, at: '2026-11-11T08:00:00.000Z', from_status: 'to_verify', to_status: 'closed', action: 'close' });
+  add('task_events', { task_id, at: shiftStamp('2026-11-10T08:00:00.000Z'), from_status: 'in_progress', to_status: 'to_verify', action: 'submit' });
+  add('task_events', { task_id, at: shiftStamp('2026-11-11T08:00:00.000Z'), from_status: 'to_verify', to_status: 'closed', action: 'close' });
   return tables;
 }
 

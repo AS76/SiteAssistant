@@ -1,5 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { hashPassword } from './auth.mjs';
+import { demoReferenceDay } from './demo-reference-day.mjs';
+import { shiftFixtureDates } from './demo-fixture-dates.mjs';
 import { stat } from 'node:fs/promises';
 import { requireDemoAppEnv, requireDemoDatabase } from './demo-seed-environment.mjs';
 import { clearNorthlineFixtures, compositeKeys, recordNorthlineFixtures } from './demo-seed-registry.mjs';
@@ -9,12 +11,17 @@ import { closeDb, openDb } from './db.mjs';
 
 // Set NORTHLINE_SEED_PASSWORD before the first apply to enable password login.
 // Otherwise each account receives a random password that is never printed.
-const REFERENCE_DAY = '2026-11-19';
+const REFERENCE_DAY = demoReferenceDay('2026-11-19');
 const at = (day, time = '16:00') => `${day}T${time}:00.000Z`;
 const addDays = (day, days) => {
   const date = new Date(at(day, '12:00'));
   date.setUTCDate(date.getUTCDate() + days);
   return date.toISOString().slice(0, 10);
+};
+// Whole days between two ISO days. Noon UTC keeps a DST change from shifting the count.
+const dayDiff = (fromDay, toDay) => {
+  const noon = day => new Date(at(day, '12:00')).getTime();
+  return Math.round((noon(toDay) - noon(fromDay)) / 86_400_000);
 };
 const id = (...parts) => {
   const hash = createHash('sha256').update(['siteassistant:northline:v1', ...parts].join(':')).digest('hex');
@@ -28,6 +35,17 @@ const SITES = [
   { code: 'NL-UK-01', jurisdiction: 'UK', contentLanguage: 'en', timeZone: 'Europe/London', start: '2026-09-14', finish: '2027-03-06',
     diaryStart: '2026-10-19', name: 'Northline Midlands — Intralogistics installation', location: 'Simulated site, Daventry, United Kingdom' },
 ];
+// Move the whole dataset with the demo reference day: the site window and the diary
+// start are written against ORIGINAL_NORTHLINE_ANCHOR, so shifting all three by the
+// same delta carries the diary and task dates with REFERENCE_DAY. With the env unset
+// the delta is 0 and every day is returned unchanged.
+const ORIGINAL_NORTHLINE_ANCHOR = '2026-11-19';
+const SITE_DELTA = dayDiff(ORIGINAL_NORTHLINE_ANCHOR, REFERENCE_DAY);
+for (const site of SITES) {
+  site.start = addDays(site.start, SITE_DELTA);
+  site.finish = addDays(site.finish, SITE_DELTA);
+  site.diaryStart = addDays(site.diaryStart, SITE_DELTA);
+}
 export const northlineSiteCodes = SITES.map(site => site.code);
 
 const ACCOUNTS = [
@@ -607,6 +625,15 @@ const INSPECTIONS = [
   ['ppe', 12, 'external', 'pass_with_notes', 'eye_protection', ['Sostituire gli occhiali con la lente graffiata.', 'Replace the glasses with the scratched lens.']],
   ['scaffolding', 14, 'external', 'fail', 'toe_boards', ['Accesso sospeso. Ripristinare il fissaggio e ricontrollare (DEV-05).', 'Access suspended. Reinstate and recheck the fixing (DEV-05).']],
 ];
+
+// One pass over the literal-date fixtures, matching the demo seed. The site window
+// is the source of every derived day: day() and stamp() read site.diaryStart and
+// site.start, and the offsets in these registers are relative to them or to
+// REFERENCE_DAY, so they follow the shift and must not be shifted twice. Today the
+// walk only sees offsets, but a literal date added to any of these registers moves
+// with the reference day instead of stranding the fixture in November.
+shiftFixtureDates([DOCUMENTS, CORRESPONDENCE, NCRS, WIRS, TASKS, DEVIATIONS, DIARY, NIGHTS, TRIALS, PEOPLE,
+  CERTIFICATES, TOOLS, HSE_EVENTS, INSPECTIONS, ASSETS, ASSET_MOVES, ASSET_REPLACEMENTS], SITE_DELTA);
 
 export function buildDataset() {
   const tables = new Map();
