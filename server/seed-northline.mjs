@@ -4,7 +4,8 @@ import { demoReferenceDay } from './demo-reference-day.mjs';
 import { shiftFixtureDates } from './demo-fixture-dates.mjs';
 import { stat } from 'node:fs/promises';
 import { requireDemoAppEnv, requireDemoDatabase } from './demo-seed-environment.mjs';
-import { clearNorthlineFixtures, compositeKeys, recordNorthlineFixtures } from './demo-seed-registry.mjs';
+import { clearNorthlineFixtures, compositeKeys, fixtureRecordId, northlineLedgerPrefix, recordIdValues,
+  recordNorthlineFixtures } from './demo-seed-registry.mjs';
 import { snapshotHash } from './correspondence.mjs';
 import { findTemplate } from './checklists.mjs';
 import { closeDb, openDb } from './db.mjs';
@@ -47,6 +48,10 @@ for (const site of SITES) {
   site.diaryStart = addDays(site.diaryStart, SITE_DELTA);
 }
 export const northlineSiteCodes = SITES.map(site => site.code);
+// The site ids hash the site code, never a day, so a reference-day change keeps
+// the scope of the fixture exactly where it was.
+const SITE_IDS = SITES.map(site => id(site.code));
+const SITE_SCOPE = `site_id IN (${SITE_IDS.map(() => '?').join(', ')})`;
 
 const ACCOUNTS = [
   ['owner.it', 'Direzione Tramagel', 'owner'], ['editor.it', 'Squadra Veltoluce', 'editor'],
@@ -1416,6 +1421,88 @@ function matchingKeys(table, rows) {
   return [condition, ...values];
 }
 
+// The cleanup must find a row the previous reference day wrote, and that row's
+// key may embed the day itself: asset_positions keys on (asset_id, valid_from)
+// and a task event is keyed by (task_id, at, action). Two things survive an
+// anchor change and are therefore what the delete is built on: the site the row
+// belongs to, and the ledger entry the seed wrote when it inserted the row (the
+// values as inserted, not as re-derived). Rows a person created in the demo are
+// in neither set, so the delete does not select them and they survive a rebuild.
+// That is all this file guarantees: it does not protect what those rows point at,
+// and it does not stop the apply from colliding with them — moving a seeded asset
+// leaves a second open position that the fixture's own insert breaks on. Both
+// belong to the retention work tracked on card cb546794.
+const keyColumns = table => compositeKeys[table] ?? ['id'];
+
+async function ledgerKeys(tx, table, scoped) {
+  // On a table that carries site_id the plain entry is safe to read as well: the
+  // site filter below keeps a key of another site from matching anything, and a
+  // row whose ownership marker is missing is still the seed's. A table without
+  // site_id reads only the ownership entries, because the plain ones describe
+  // the FITT fixtures too.
+  const names = scoped ? [table, northlineLedgerPrefix + table] : [northlineLedgerPrefix + table];
+  const recorded = await tx.all(`SELECT record_id FROM demo_seed_records
+    WHERE table_name IN (${names.map(() => '?').join(', ')})`, ...names);
+  return new Set(recorded.map(row => row.record_id));
+}
+
+function keyCondition(table, keys) {
+  const columns = keyColumns(table);
+  const tuples = [...keys].map(key => compositeKeys[table] ? recordIdValues(key) : [key]);
+  const condition = columns.length === 1
+    ? `${columns[0]} IN (${tuples.map(() => '?').join(', ')})`
+    : tuples.map(() => `(${columns.map(column => `${column} = ?`).join(' AND ')})`).join(' OR ');
+  return [condition, ...tuples.flat()];
+}
+
+// Scope of one table's fixtures, or null when there is nothing to remove. Sites
+// and users are shells the seed keeps: reset removes them by their stable id and
+// an apply never removes them at all.
+async function fixtureScope(tx, tables, table) {
+  if (table === 'sites' || table === 'users') return null;
+  if (table === 'task_events') {
+    // The database allocates the event id and the logical key carries the day,
+    // so ownership comes from the task, whose id does not move.
+    const owners = await ledgerKeys(tx, 'tasks', true);
+    for (const task of tables.get('tasks') ?? []) owners.add(task.id);
+    if (!owners.size) return null;
+    return [`task_id IN (SELECT id FROM tasks WHERE ${SITE_SCOPE}
+      AND id IN (${[...owners].map(() => '?').join(', ')}))`, ...SITE_IDS, ...owners];
+  }
+  const scoped = (tables.get(table) ?? []).some(row => row.site_id !== undefined);
+  const keys = await ledgerKeys(tx, table, scoped);
+  for (const row of tables.get(table) ?? []) keys.add(fixtureRecordId(table, row));
+  if (!keys.size) return null;
+  const [condition, ...values] = keyCondition(table, keys);
+  return scoped ? [`${SITE_SCOPE} AND (${condition})`, ...SITE_IDS, ...values] : [condition, ...values];
+}
+
+async function countFixtures(tx, tables, table) {
+  const scope = await fixtureScope(tx, tables, table);
+  if (!scope) return 0;
+  const [where, ...values] = scope;
+  return Number((await tx.get(`SELECT COUNT(*) AS count FROM ${table} WHERE ${where}`, ...values)).count);
+}
+
+async function deleteFixtures(tx, tables, table) {
+  const scope = await fixtureScope(tx, tables, table);
+  if (!scope) return 0;
+  const [where, ...values] = scope;
+  return Number((await tx.run(`DELETE FROM ${table} WHERE ${where}`, ...values)).rowCount);
+}
+
+// The site window is written by the seeds only — the site editor accepts no
+// start_date or end_date — so a stored window that differs from the planned one
+// says the rows on disk were built for another reference day.
+async function storedDayMoved(tx, sites) {
+  const stored = await tx.all(`SELECT id, start_date, end_date FROM sites WHERE id IN (${SITE_IDS.map(() => '?').join(', ')})`,
+    ...SITE_IDS);
+  return stored.some(row => {
+    const planned = sites.find(site => site.id === row.id);
+    return planned.start_date !== row.start_date || planned.end_date !== row.end_date;
+  });
+}
+
 export function plan() {
   return {
     sites: SITES.map(({ code, jurisdiction, timeZone }) => ({ code, jurisdiction, timeZone })),
@@ -1463,8 +1550,29 @@ export async function apply(db, { password = process.env.NORTHLINE_SEED_PASSWORD
   return db.transaction(async tx => {
     const insertedIds = new Map();
     await requireDemoDatabase(tx);
+    // The stored fixture belongs to the day it was built on. When
+    // DEMO_REFERENCE_DAY moved, keys that embed a day no longer match: inserting
+    // on top would leave a second open asset position (rejected by the partial
+    // unique index asset_positions_open) and a second copy of every task event.
+    // The seed therefore removes its own rows exactly as reset does, inside this
+    // transaction, and writes them again for the new day.
+    const rebuild = await storedDayMoved(tx, tables.get('sites'));
+    if (rebuild) {
+      await removeFixtures(tx, tables, { shells: false });
+      // The sites and their people are shells the rebuild keeps: clearing their
+      // ledger entries would make the next classification report them as
+      // unregistered and send an operator to reconcile what the seed owns.
+      await clearNorthlineFixtures(tx, { keep: ['sites', 'users'] });
+    }
     const counts = { sites: await insert(tx, 'sites', tables.get('sites')) };
     await lockSites(tx, tables.get('sites'));
+    if (rebuild) {
+      // Record the day the rows now carry, so the next apply is incremental again.
+      for (const site of tables.get('sites')) {
+        await tx.run('UPDATE sites SET start_date = ?, end_date = ? WHERE id = ?',
+          site.start_date, site.end_date, site.id);
+      }
+    }
     if (demoSandbox) {
       for (const site of tables.get('sites')) {
         await tx.run('UPDATE sites SET demo_sandbox = TRUE WHERE id = ? AND NOT demo_sandbox', site.id);
@@ -1555,40 +1663,52 @@ const documentRegisterTables = new Set(['documents', 'document_revisions', 'docu
 const qualityRegisterTables = new Set(['quality_ncr_counters', 'quality_ncr_responses', 'quality_ncr_events',
   'quality_ncrs', 'quality_wir_counters', 'quality_wir_events', 'quality_wirs']);
 
+// Removal in the foreign-key-safe order: children before parents, except the
+// append-only registers above, whose heads go first so their own cascades take
+// the history. Every table with a site_id is scoped to the two seeded sites,
+// which is the part that does not depend on the reference day; a child without
+// one is reached through the parent that owns it, or by the key the ledger
+// recorded. Shells (sites, users) are removed only by a reset.
+async function removeFixtures(tx, tables, { shells = true } = {}) {
+  const removed = {};
+  for (const table of ['quality_ncr_responses', 'quality_ncr_events', 'quality_wir_events']) {
+    removed[table] = await countFixtures(tx, tables, table);
+  }
+  for (const table of ['quality_wirs', 'quality_ncrs', 'quality_wir_counters', 'quality_ncr_counters']) {
+    removed[table] = await deleteFixtures(tx, tables, table);
+  }
+  for (const table of ['document_revisions', 'document_revision_events', 'document_events',
+    'correspondence_events', 'correspondence_snapshots']) {
+    removed[table] = await countFixtures(tx, tables, table);
+  }
+  for (const table of ['correspondence_transmittal_items', 'correspondence_recipients',
+    'correspondence', 'documents']) {
+    removed[table] = await deleteFixtures(tx, tables, table);
+  }
+  for (const [table, rows] of [...tables].reverse()) {
+    if (documentRegisterTables.has(table) || qualityRegisterTables.has(table)) continue;
+    if (!shells && (table === 'sites' || table === 'users')) continue;
+    if (table === 'users') {
+      const placeholders = rows.map(() => '?').join(', ');
+      const ids = rows.map(row => row.id);
+      removed.sessions = Number((await tx.run(`DELETE FROM sessions WHERE user_id IN (${placeholders})`, ...ids)).rowCount);
+      removed[table] = Number((await tx.run(`DELETE FROM users WHERE id IN (${placeholders})`, ...ids)).rowCount);
+      continue;
+    }
+    removed[table] = table === 'sites'
+      ? Number((await tx.run(`DELETE FROM sites WHERE id IN (${SITE_IDS.map(() => '?').join(', ')})`, ...SITE_IDS)).rowCount)
+      : await deleteFixtures(tx, tables, table);
+  }
+  return removed;
+}
+
 export async function reset(db) {
   requireDemoAppEnv();
   const tables = buildDataset();
   return db.transaction(async tx => {
     await requireDemoDatabase(tx);
     await lockSites(tx, tables.get('sites'));
-    const removed = {};
-    for (const table of ['quality_ncr_responses', 'quality_ncr_events', 'quality_wir_events']) {
-      const [where, ...values] = matchingKeys(table, tables.get(table));
-      removed[table] = Number((await tx.get(`SELECT COUNT(*) AS count FROM ${table} WHERE ${where}`, ...values)).count);
-    }
-    for (const table of ['quality_wirs', 'quality_ncrs', 'quality_wir_counters', 'quality_ncr_counters']) {
-      const [where, ...values] = matchingKeys(table, tables.get(table));
-      removed[table] = Number((await tx.run(`DELETE FROM ${table} WHERE ${where}`, ...values)).rowCount);
-    }
-    for (const table of ['document_revisions', 'document_revision_events', 'document_events',
-      'correspondence_events', 'correspondence_snapshots']) {
-      const [where, ...values] = matchingKeys(table, tables.get(table));
-      removed[table] = Number((await tx.get(`SELECT COUNT(*) AS count FROM ${table} WHERE ${where}`, ...values)).count);
-    }
-    for (const table of ['correspondence_transmittal_items', 'correspondence_recipients',
-      'correspondence', 'documents']) {
-      const [where, ...values] = matchingKeys(table, tables.get(table));
-      removed[table] = Number((await tx.run(`DELETE FROM ${table} WHERE ${where}`, ...values)).rowCount);
-    }
-    for (const [table, rows] of [...tables].reverse()) {
-      if (documentRegisterTables.has(table) || qualityRegisterTables.has(table)) continue;
-      const [where, ...values] = matchingKeys(table, rows);
-      if (table === 'users') {
-        const placeholders = rows.map(() => '?').join(', ');
-        removed.sessions = Number((await tx.run(`DELETE FROM sessions WHERE user_id IN (${placeholders})`, ...values)).rowCount);
-      }
-      removed[table] = Number((await tx.run(`DELETE FROM ${table} WHERE ${where}`, ...values)).rowCount);
-    }
+    const removed = await removeFixtures(tx, tables);
     await clearNorthlineFixtures(tx);
     return removed;
   });

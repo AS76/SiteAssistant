@@ -1,6 +1,6 @@
 import { provisionDemoFixture, withDemoEnvironment } from './helpers/demo-seed.mjs';
 import assert from 'node:assert/strict';
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 import { createLoginLimiter, login } from '../server/auth.mjs';
 import { certificationStatus } from '../server/certifications.mjs';
@@ -419,6 +419,155 @@ test('Northline place hierarchy forms four levels without orphans or cycles, and
   const reapplied = await apply(db, { password });
   assert.equal(reapplied.places, 0);
   assert.equal(reapplied.wbs_place_links, 0);
+}));
+
+// The module reads DEMO_REFERENCE_DAY when it is imported, so a test that needs
+// two anchors imports it twice with a distinct query instead of reloading a
+// process. The site ids and the fixture ids stay the same across the two builds
+// because they hash the site code, not a day.
+async function northlineAt(referenceDay, tag) {
+  const previous = process.env.DEMO_REFERENCE_DAY;
+  process.env.DEMO_REFERENCE_DAY = referenceDay;
+  try {
+    return await import(`../server/seed-northline.mjs?reference-day=${tag}`);
+  } finally {
+    if (previous === undefined) delete process.env.DEMO_REFERENCE_DAY;
+    else process.env.DEMO_REFERENCE_DAY = previous;
+  }
+}
+
+const shiftDay = (day, days) => {
+  const date = new Date(`${day}T12:00:00.000Z`);
+  date.setUTCDate(date.getUTCDate() + days);
+  return date.toISOString().slice(0, 10);
+};
+
+async function tableCounts(db) {
+  return Object.fromEntries(await Promise.all(Object.keys(EXPECTED).map(async table =>
+    [table, Number((await db.get(`SELECT COUNT(*) AS count FROM ${table}`)).count)])));
+}
+
+// PR #229 made the fixture dates follow DEMO_REFERENCE_DAY but left the cleanup
+// keyed on the dataset being written, so an anchor change stranded the rows the
+// previous day had created. asset_positions keys on (asset_id, valid_from): the
+// second open position then hit `asset_positions_open` and the apply rolled back,
+// which is what the hosted demo reported. The two tests below are the regression.
+test('an anchor change leaves the seeded shells registered in the ledger', t => withDemoEnvironment(async () => {
+  const db = await wbsDatabase(t, 'sqlite');
+  await provisionDemoFixture(db);
+  const password = randomBytes(24).toString('base64url');
+  const november = await northlineAt('2026-11-19', 'shell-ledger-november');
+  await november.apply(db, { password });
+  const { classifyUnregistered } = await import('../server/seed-demo.mjs');
+
+  const december = await northlineAt('2026-12-08', 'shell-ledger-december');
+  await december.apply(db, { password });
+
+  // The rebuild keeps the two sites and their people instead of rebuilding them.
+  // Their ledger entries have to survive with them, or the reconciliation report
+  // sends an operator after rows the seed wrote itself.
+  const report = await classifyUnregistered(db);
+  const unresolved = report.tables.filter(group => group.count !== 0)
+    .map(group => `${group.table}: ${group.count}`);
+  assert.deepEqual(unresolved, [], 'the rebuild left seeded rows unregistered');
+}));
+
+test('an apply at a later reference day replaces the stored fixture instead of colliding', t => withDemoEnvironment(async () => {
+  const db = await wbsDatabase(t, 'sqlite');
+  await provisionDemoFixture(db);
+  const password = randomBytes(24).toString('base64url');
+  const november = await northlineAt('2026-11-19', 'anchor-november');
+  assert.deepEqual(await november.apply(db, { password }), EXPECTED);
+  const before = await tableCounts(db);
+  const earliest = async table => (await db.get(`SELECT MIN(operational_date) AS first FROM ${table}`)).first;
+  const novemberDays = { diary: await earliest('diary'), work_days: await earliest('work_days') };
+
+  const december = await northlineAt('2026-12-08', 'anchor-december');
+  await december.apply(db, { password });
+
+  assert.deepEqual(await tableCounts(db), before, 'the anchor change changed a table count');
+  for (const table of ['asset_positions', 'assets', 'documents', 'quality_ncrs', 'work_days']) {
+    assert.equal(before[table], EXPECTED[table], `${table} count after the first apply`);
+  }
+  // The invariant the partial unique index enforces: one open position per asset.
+  assert.equal(Number((await db.get(`SELECT COUNT(*) AS count FROM (
+    SELECT asset_id FROM asset_positions WHERE valid_to IS NULL GROUP BY asset_id HAVING COUNT(*) > 1)`)).count),
+  0, 'an asset kept two open positions across the anchor change');
+  // The stored rows are rebuilt for the new day instead of surviving the move.
+  const moved = 19; // 2026-11-19 to 2026-12-08
+  for (const table of ['diary', 'work_days']) {
+    assert.equal(await earliest(table), shiftDay(novemberDays[table], moved), `${table} kept the old day`);
+  }
+  assert.equal((await db.get("SELECT start_date FROM sites WHERE code = 'NL-IT-01'")).start_date,
+    shiftDay('2026-09-07', moved), 'the site window kept the old day');
+  // Memberships are not fixture rows to replace. Counting them is not enough, because
+  // the apply recreates the seeded ones: the point is a visitor who was granted access.
+  const visitor = randomUUID();
+  const site = await db.get("SELECT id FROM sites WHERE code = 'NL-IT-01'");
+  await db.run("INSERT INTO users (id, email, name, password_algo, password_hash, created_at) VALUES (?, 'visitor@example.com', 'Synthetic visitor', 'scrypt', 'synthetic-visitor-not-a-login', '2026-11-01T08:00:00.000Z')", visitor);
+  await db.run("INSERT INTO site_members (site_id, user_id, role) VALUES (?, ?, 'demo_user')", site.id, visitor);
+  await december.apply(db, { password });
+  assert.equal(Number((await db.get('SELECT COUNT(*) AS count FROM site_members WHERE user_id = ?', visitor)).count),
+    1, 'the anchor change dropped a visitor membership');
+  await db.run('DELETE FROM site_members WHERE user_id = ?', visitor);
+  await db.run('DELETE FROM users WHERE id = ?', visitor);
+
+  // And the move has to converge: going back to the first day must give the same
+  // fixture the first apply produced, not a mixture of the two.
+  await november.apply(db, { password });
+  assert.deepEqual(await tableCounts(db), before, 'returning to the first day left a mixed fixture');
+  for (const table of ['diary', 'work_days']) {
+    assert.equal(await earliest(table), novemberDays[table], `${table} did not return to the first day`);
+  }
+
+  // The same scope must also clear rows a later day wrote, whatever day the
+  // module that runs the reset was built on: an operator whose checkout still
+  // has the default anchor can still reset the moved demo.
+  const cleared = await november.reset(db);
+  assert.equal(cleared.assets, EXPECTED.assets);
+  for (const table of ['asset_positions', 'assets', 'documents', 'quality_ncrs', 'work_days']) {
+    assert.equal(Number((await db.get(`SELECT COUNT(*) AS count FROM ${table}`)).count), 0, `${table} survived a reset`);
+  }
+}));
+
+// The safety property behind the rebuild: a second apply at the day the stored
+// fixture already carries changes nothing at all, which is what keeps the demo
+// from rewriting identifiers on every deploy.
+test('a second apply at the same reference day leaves the fixture untouched', t => withDemoEnvironment(async () => {
+  const db = await wbsDatabase(t, 'sqlite');
+  await provisionDemoFixture(db);
+  const password = randomBytes(24).toString('base64url');
+  await (await northlineAt('2026-11-19', 'idempotent-november')).apply(db, { password });
+  const december = await northlineAt('2026-12-08', 'idempotent-december');
+  await december.apply(db, { password });
+  const counts = await tableCounts(db);
+  assert.deepEqual(counts, EXPECTED, 'the rebuilt fixture does not match the plan');
+  const settled = await snapshot(db);
+
+  assert.ok(Object.values(await december.apply(db, { password })).every(count => count === 0),
+    'a second apply inserted rows at the day the fixture already carries');
+  assert.deepEqual(await snapshot(db), settled);
+  assert.deepEqual(await tableCounts(db), counts);
+}));
+
+// The reported failure was on PostgreSQL, where the driver hands a timestamp
+// column back as a Date: the ownership entry the ledger wrote for an asset
+// position then carries that readable form instead of the ISO instant. This
+// case keeps the rebuild path honest on that dialect, not only on SQLite.
+test('the reference day change also replaces the fixture on the PostgreSQL schema', t => withDemoEnvironment(async () => {
+  const db = await wbsDatabase(t, 'pg');
+  await provisionDemoFixture(db);
+  const password = randomBytes(24).toString('base64url');
+  const november = await northlineAt('2026-11-19', 'pg-anchor-november');
+  await november.apply(db, { password });
+  const before = await tableCounts(db);
+  const december = await northlineAt('2026-12-08', 'pg-anchor-december');
+  await december.apply(db, { password });
+
+  assert.deepEqual(await tableCounts(db), before);
+  assert.equal(Number((await db.get(`SELECT COUNT(*) AS count FROM (
+    SELECT asset_id FROM asset_positions WHERE valid_to IS NULL GROUP BY asset_id HAVING COUNT(*) > 1)`)).count),
+  0, 'an asset kept two open positions across the anchor change');
 }));
 
 test('Northline refuses apply and reset without explicit demo provisioning', async t => {

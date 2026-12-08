@@ -191,7 +191,7 @@ Northline provides two versioned reference sites for demos, user documentation a
    APP_ENV=demo node server/seed-northline.mjs --apply
    ```
 
-The command without flags previews counts without opening the database. Reapplying preserves existing fixture rows and adds missing ones. Both `--apply` and `--reset` require `APP_ENV=demo` and the database provisioning marker. Northline also refuses both operations when `NODE_ENV=production`. Its reset deletes the fixture sites and their generated rows, including the fixture memberships and sessions. Use a fresh demo database for a clean reference dataset.
+The command without flags previews counts without opening the database. Reapplying preserves existing fixture rows and adds missing ones; when `DEMO_REFERENCE_DAY` moved since those rows were written, the apply rebuilds the Northline fixture in the same transaction instead, because the keys of the asset positions and of the task events embed a day and inserting on top would duplicate them. Both `--apply` and `--reset` require `APP_ENV=demo` and the database provisioning marker. Northline also refuses both operations when `NODE_ENV=production`. Its reset deletes the fixture sites and the rows of those sites the seed owns, including the fixture memberships and sessions. Use a fresh demo database for a clean reference dataset.
 
 The same provisioning marker is required for the independent FITT fixtures (`APP_ENV=demo npm run seed:demo`) and their manual reset (`APP_ENV=demo npm run seed:demo:reset`). Migration 055 creates the marker table empty on every installation. Remove the marker from any demo database copy repurposed for another environment before using that copy.
 
