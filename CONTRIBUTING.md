@@ -89,5 +89,7 @@ request.
 ## Repository language
 
 Everything in the repository is in English, including documentation, new comments, commit messages
-and descriptions. The user manual in `docs-site/` is the only documented exception: it is published
-in Italian and English as a product choice.
+and descriptions. Two documented exceptions exist: the user manual in `docs-site/`, published in
+Italian and English as a product choice, and a small number of design notes that keep an Italian
+section for historical reasons — `docs/places-c01-gap-matrix.md`, and the superseded archive note at
+the top of `docs/development-handoff.md`.

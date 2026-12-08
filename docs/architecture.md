@@ -1,6 +1,6 @@
 # Architecture — SiteAssistant (current state)
 
-Status: **full application implemented and running** (migrations 001–045 and 047; 046 reserved, does not exist yet). Actual stack verified; no framework, no ORM. Document aligned with the code on 2026-11-22.
+Status: **full application implemented and running** (101 migrations covering 001–108; numbers 039, 041–044, 046 and 092 are reserved and absent in both dialects). Actual stack verified; no framework, no ORM. Document aligned with the code on 2026-12-08; the increment list further down stops at 047 and is not exhaustive — for later increments the migration files and the user manual are the reference.
 
 ## What it is
 
