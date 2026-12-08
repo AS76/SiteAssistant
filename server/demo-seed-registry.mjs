@@ -5,6 +5,8 @@ export const compositeKeys = {
   deviation_links: ['deviation_id', 'entity_type', 'entity_id'],
   deviation_export_rows: ['export_id', 'deviation_id'],
   site_members: ['site_id', 'user_id'],
+  asset_positions: ['asset_id', 'valid_from'],
+  asset_replacements: ['site_id', 'predecessor_id'],
 };
 
 // Northline rows have normal ledger entries plus ownership entries so the FITT
