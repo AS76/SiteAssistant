@@ -1427,7 +1427,11 @@ function matchingKeys(table, rows) {
 // anchor change and are therefore what the delete is built on: the site the row
 // belongs to, and the ledger entry the seed wrote when it inserted the row (the
 // values as inserted, not as re-derived). Rows a person created in the demo are
-// in neither set, so a reset still stops at them instead of erasing them.
+// in neither set, so the delete does not select them and they survive a rebuild.
+// That is all this file guarantees: it does not protect what those rows point at,
+// and it does not stop the apply from colliding with them — moving a seeded asset
+// leaves a second open position that the fixture's own insert breaks on. Both
+// belong to the retention work tracked on card cb546794.
 const keyColumns = table => compositeKeys[table] ?? ['id'];
 
 async function ledgerKeys(tx, table, scoped) {
