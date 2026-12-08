@@ -9,7 +9,7 @@ description: What the demo contains, which sites hold Italian or English data, a
 
 On your first visit, the **Demo data** notice explains that site data is fictional and that the dataset may be wiped without notice. **Send feedback on GitHub** opens the project's issue tracker in a new tab. Use **×** to dismiss the notice. Your browser remembers the choice on later visits if it can store site data.
 
-At the bottom of the page, **About the demo** opens the limits panel even after you dismiss the notice. Testers share the environment, and retention of data and changes is not guaranteed. The AI assistant uses fictional data, but requests count toward actual provider usage.
+At the bottom of the page, **About the demo** opens the limits panel even after you dismiss the notice. Testers share the environment, and retention of data and changes is not guaranteed: the panel warns that the demo dataset may be wiped and rebuilt without notice, including automatically. The AI assistant uses fictional data, but requests count toward actual provider usage.
 
 The panel lists four features outside the demo scope.
 
@@ -31,7 +31,7 @@ They are twin sites of the same fictional programme. Use them to try switching b
 
 ## What they contain
 
-The two pilot sites have tasks, diary, attendance, hours, progress, deviations, HSE, fitness, tools and logistics. They also carry the place hierarchy with its links to the project structure, assets with dated positions and replacements, the document register with revisions, the correspondence register, and the NCR and WIR quality registers. The data spans several weeks, with different statuses and due dates, to exercise filters, counters and views. The dates follow the demo's reference day: on the hosted installation the nightly reset keeps them near today's date, while without configuration they stay on November 2026.
+The two pilot sites have tasks, diary, attendance, hours, progress, deviations, HSE, fitness, tools and logistics. They also carry the place hierarchy with its links to the project structure, assets with dated positions and replacements, the document register with revisions, the correspondence register, and the NCR and WIR quality registers. The data spans several weeks, with different statuses and due dates, to exercise filters, counters and views. The dates follow the demo's reference day: on the hosted installation the nightly reset keeps them near today's date, while without configuration they stay on November 2026. Applying the seed with a different reference day makes the Northline sites rebuild their dataset in a single transaction, because the keys of the rows written earlier embed the day and no longer match: the fixture rows are removed and written again with the shifted dates. Records a person created in the demo stay in place, as do site memberships; but the rebuild does not protect the fixture rows those records point at: if a record depends on a seeded asset position, that link is lost.
 
 **Not represented** in this version: the weekly plan with commitments and PPC, the photo archive by location and notifications. The pilot records them as friction; it does not pretend they exist.
 
