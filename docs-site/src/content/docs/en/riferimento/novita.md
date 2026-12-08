@@ -38,8 +38,6 @@ This page collects the changes visible to those who use the application. It is n
 
 - **Site progress: duplicate rows no longer trade places.** When two rows share the same key, a reimport matches them by content, so reordering the file does not move values from one activity to another. If both change in the same file, the import reports them as ambiguous instead of guessing. See [Import a planning export](../../amministrazione/import-pianificazione/).
 
-## 5 December 2026
-
 - **Planning import from CSV too.** Besides xlsx, the import accepts CSV files with the same headers and aliases: one separator per file (comma, semicolon or tab), fields quoted when they contain separators or line breaks. Identities are unchanged, so a file re-exported as CSV updates existing rows instead of duplicating them. See [Import a planning export](../../amministrazione/import-pianificazione/).
 
 - **Reading the notice is recorded separately from accepting terms.** When the notice is published, the activation page shows an optional checkbox by which the person states they have read it. It is not consent and not acceptance of the terms of use: activation succeeds without ticking it and nothing is recorded when no notice is published. If ticked, a `privacy_notice_acknowledged` event keeps the address and context, without copying the text. See [Privacy and responsibility](../../amministrazione/privacy-responsabilita/).
