@@ -14,7 +14,7 @@ What it is for: reaching the views you use most with your thumb, without opening
 1. Open the application in your phone browser and sign in.
 2. Use the **bottom bar**: **Today**, **Tasks**, **Diary**, **Deviations**, **Progress** and **More**.
 3. **Today** is the first item and the opening screen; **Diary** and **Progress** are within thumb reach, not inside a menu.
-4. Tap **More** for the remaining views: **Time bookings**, **Overview**, **Sites**, **Project structure**, **Cost impacts**, **Tools**, **Fitness**, **HSE**, plus **Site attendance** and **Procurement** if you have the respective permissions.
+4. Tap **More** for the remaining views, including **Time bookings**, **Overview**, **Sites**, **Project structure**, **Cost impacts**, **Tools**, **Fitness**, **HSE**, **Places**, **Assets**, **Handover dossier**, **Areas**, **Registry** and **Import status**, plus **Site attendance**, **Procurement**, **Documents**, **Nonconformances (NCR)** and **Work inspection requests (WIR)** if you have the respective permissions.
 5. The active item is highlighted; when you are in a view opened from **More**, it is **More** that looks active.
 
 <Shot
@@ -36,7 +36,7 @@ Above the content the **header** stays: full-width site selector, then the **AI*
 
 What it is for: knowing what to do now without opening each module.
 
-Below **640 px** wide the application opens on **Today** when the address does not name a view; on the desktop, and on a direct link to a view, the first screen stays the one you asked for. **Today** is always available and composes only the modules you can access.
+Below **800 px** wide the application opens on **Today** when the address does not name a view; on the desktop, and on a direct link to a view, the first screen stays the one you asked for. **Today** is always available and composes only the modules you can access.
 
 The screen is organised in sections:
 
@@ -122,7 +122,7 @@ What it is for: reading a table row without horizontal scrolling.
 
 :::caution[If a card looks cut off]
 - Long values wrap inside the card: you do not need to rotate the phone.
-- If text leaves the screen, the page stays at its designed scale: pinch zoom is blocked (see **Zoom stays put**), so horizontal scrolling is not the answer — report the view and the phone width.
+- If text leaves the screen, horizontal scrolling is not the answer — report the view and the phone width.
 - Totals at the top of a view (for example in **Cost impacts**) refer to the filtered data, not to the whole site.
 :::
 
@@ -131,10 +131,10 @@ What it is for: reading a table row without horizontal scrolling.
 What it is for: hitting the right control first time, even with gloves on.
 
 1. The main buttons — **New task**, **Close shift**, **Refresh data**, **Column filters** — have a large touch area and sit on a row separate from the content. On a touch device controls are at least **44 px** tall: that covers buttons, small buttons, the **Board/List** selector, date fields, the **+** and **−** buttons of the hours booking stepper, **every dropdown menu** — filters, sorting, forms and settings — and the two controls you tap first, the **site selector** and the **Manual** link. Desktop sizes do not change.
-2. Date fields are tapped like buttons: below **520 px** wide the text in the field is **16 px**, the size under which the phone browser no longer zooms the page when you focus the field. The field shows the date in the browser language, with no repeated hint under it.
+2. Date fields are tapped like buttons: below **800 px** wide (and on every touch device) the text in the field is **16 px**, the size under which the phone browser no longer zooms the page when you focus the field. The field shows the date in the browser language, with no repeated hint under it.
 3. Dropdown menus are tall and full width: tap the menu and pick an item from the system list.
 4. In the task and deviation boards, status groups are an **accordion**: tap a status heading to open or close it; one group is open at a time.
-5. The **AI** button stays at the bottom right, above the content, and the same command is in the header: both open the same panel, closed with the ×.
+5. On a phone the **AI** button is in the header (the fixed bottom-right button only appears at **1180 px** and above): it opens the panel, which closes with the ×.
 
 <div class="shot-pair">
   <Shot
@@ -153,24 +153,26 @@ What it is for: hitting the right control first time, even with gloves on.
 
 :::caution[If a tap does not do what you expect]
 - In the board, a tap on a status heading opens or closes the group; a tap on a card opens the detail.
-- If the **AI** button covers a control, scroll the page slightly: the button stays fixed at the bottom right and the control becomes reachable again.
+- On a phone the **AI** button is in the header, not floating over the content: it does not cover the view's controls.
 - On very narrow screens the filter menus truncate their text: the selected value is what matters, not the label.
 - In the **HSE** view the two period fields, **From** and **To**, go one under the other at full width below **520 px**, each with its own label: they no longer share a half row. In HSE cards **Edit** and **Delete** stay on the same line, separated by a dot, with a tap area of at least **44 px**.
 - In **Deviations** the **To reconcile** panel is no longer at the top: below **520 px** it appears after the board or the list, so filters and deviations are reached straight away.
 :::
 
-## Zoom stays put
+<span id="zoom-stays-put"></span>
 
-What it is for: keeping the page at its designed scale while you work one-handed or with gloves on.
+## Zoom stays available
 
-The application **blocks two-finger zoom** and the browser's multi-touch gestures: pinching to zoom in or out does not change the page scale, which stays the one it is drawn at. Scrolling, dragging and tapping stay native to the phone, and turning the phone still adapts the page as before.
+What it is for: enlarging the page when you need to, without the application preventing it.
 
-This is deliberate: the page stays at the scale its controls are sized for, so cards, date fields and full-width buttons fill the available width.
+The application **does not block two-finger zoom** or the browser's multi-touch gestures: pinching to zoom in or out works as in the rest of the browser. Scrolling, dragging and tapping stay native to the phone, and turning the phone still adapts the page as before.
+
+The page is nevertheless drawn at a fixed scale: long text wraps inside the cards and fields are **16 px** on touch devices and below **800 px** wide, the size under which the phone browser no longer zooms the page when you focus a field. That is why horizontal scrolling is not needed.
 
 :::caution[If the page looks too big or too small]
-- The scale cannot be changed with your fingers and does not depend on an application setting: it is the one designed for the phone width.
+- Pinch zoom stays available by accessibility choice: it does not depend on an application setting.
 - Above **640 px** navigation returns to the top; above **1180 px** the fixed desktop rail appears.
-- If a block leaves the screen, report the view and the phone model: it is a layout defect, not a zoom question.
+- If at scale 1 a block leaves the screen, report the view and the phone model: it is a layout defect, not a zoom question.
 :::
 
 ## The remaining views
