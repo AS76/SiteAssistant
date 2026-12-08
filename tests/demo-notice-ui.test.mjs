@@ -164,16 +164,22 @@ test('the sign-in panel carries the same non-dismissible notice before the email
   assert.ok(localizer.includes("querySelectorAll('[data-login-text]')"), 'login texts are localized');
 });
 
+// The demo dataset is rebuilt by an operator script on a nightly schedule, so the
+// panel must not deny an automatic reset it cannot control. It states instead that
+// the dataset may be wiped and rebuilt without notice, and does not promise a cadence.
 for (const [language, resetPhrase, servicePhrase] of [
-  ['it', /non è attivo/i, /non è un servizio di produzione/i],
-  ['en', /not active/i, /not a production service/i],
+  ['it', /senza preavviso/i, /non è un servizio di produzione/i],
+  ['en', /without notice/i, /not a production service/i],
 ]) {
-  test(`${language}: the demo panel says the automatic reset is not active and data is not permanent`, () => {
+  test(`${language}: the demo panel says the dataset may be rebuilt without notice and is not permanent`, () => {
     const ui = demoUi({ language, values: new Map([[noticeKey, '1']]) });
     ui.run('showDemoInfo()');
     const { content } = ui.context.panel;
     const labels = messages[language];
     assert.match(labels.demoInfoReset, resetPhrase);
+    // The same ban as the banner strings: the panel may say the dataset is
+    // rebuilt without notice, but must not promise a cadence we do not control.
+    assert.doesNotMatch(labels.demoInfoReset, promisedReset);
     assert.match(labels.demoInfoService, servicePhrase);
     assert.ok(content.includes(labels.demoInfoService));
     assert.ok(content.includes(labels.demoInfoReset));
