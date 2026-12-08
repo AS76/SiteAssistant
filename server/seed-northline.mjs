@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { hashPassword } from './auth.mjs';
+import { demoReferenceDay } from './demo-reference-day.mjs';
 import { stat } from 'node:fs/promises';
 import { requireDemoAppEnv, requireDemoDatabase } from './demo-seed-environment.mjs';
 import { clearNorthlineFixtures, compositeKeys, recordNorthlineFixtures } from './demo-seed-registry.mjs';
@@ -9,7 +10,7 @@ import { closeDb, openDb } from './db.mjs';
 
 // Set NORTHLINE_SEED_PASSWORD before the first apply to enable password login.
 // Otherwise each account receives a random password that is never printed.
-const REFERENCE_DAY = '2026-11-19';
+const REFERENCE_DAY = demoReferenceDay('2026-11-19');
 const at = (day, time = '16:00') => `${day}T${time}:00.000Z`;
 const addDays = (day, days) => {
   const date = new Date(at(day, '12:00'));

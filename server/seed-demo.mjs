@@ -10,6 +10,7 @@
 import { createHash } from 'node:crypto';
 import process from 'node:process';
 import { stat } from 'node:fs/promises';
+import { demoReferenceDay } from './demo-reference-day.mjs';
 import { demoDatabaseIsSqlite, DEMO_SEED_MARKER, requireDemoAppEnv, requireDemoDatabase } from './demo-seed-environment.mjs';
 import { isDemoSandbox } from './demo-sandbox.mjs';
 import { openDb, closeDb } from './db.mjs';
@@ -47,7 +48,7 @@ const addMonths = (value, months) => {
 const SITES = ['FITT-01', 'FITT-02', 'FITT-03', 'FITT-04', 'FITT-05'];
 
 // Fixed reference day: expiry examples and the eight-week stories never drift on reapply.
-const REFERENCE_DAY = '2026-11-15';
+const REFERENCE_DAY = demoReferenceDay('2026-11-15');
 const SITE_META = {
   'FITT-01': { name: 'Cantiere dimostrativo Borgo Nuvolario', location: 'Comune immaginario di Nuvolario, zona industriale', start: '2026-09-21', end: '2026-12-18', weeks: 8, diary: 40 },
   'FITT-02': { name: 'Cantiere dimostrativo Ponte dei Sogni Blu', location: 'Comune immaginario di Sognalba, piccolo fiume', start: '2026-09-21', end: '2027-03-26', weeks: 8, diary: 40 },
