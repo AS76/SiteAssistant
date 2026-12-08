@@ -3,6 +3,7 @@ import { hashPassword } from './auth.mjs';
 import { stat } from 'node:fs/promises';
 import { requireDemoAppEnv, requireDemoDatabase } from './demo-seed-environment.mjs';
 import { clearNorthlineFixtures, compositeKeys, recordNorthlineFixtures } from './demo-seed-registry.mjs';
+import { snapshotHash } from './correspondence.mjs';
 import { findTemplate } from './checklists.mjs';
 import { closeDb, openDb } from './db.mjs';
 
@@ -101,6 +102,118 @@ const PLACES = [
   ['ZCT', 'zone', 'B02-PT', ['Zona collaudo integrato', 'Integrated testing zone']],
   ['TB1', 'room', 'ZCT', ['Banco collaudo 1', 'Test bench 1']],
   ['TB2', 'room', 'ZCT', ['Banco collaudo 2', 'Test bench 2']],
+];
+
+// Document register. The site office drafts every document (editor) and the
+// site lead issues it (owner), matching the register module: a never-issued
+// revision stays a draft with no file and no events, an issued revision always
+// carries the file row the module requires before issuing, and a later issue
+// supersedes the previous current revision. Entries: number, category, title,
+// revisions [label, draft day, issue day, note], withdrawal [day, reason].
+const DOCUMENTS = [
+  ['NL-DRW-01', 'drawing', ['Layout generale delle linee di trasporto', 'Conveyor lines general arrangement'], [
+    ['P.01', 0, 1, null],
+    ['P.02', 10, 11, ['Aggiornate le quote dopo il rilievo delle guide.', 'Heights updated after the guide survey.']],
+  ], null],
+  ['NL-DRW-02', 'drawing', ['Planimetria del magazzino automatico', 'Automated store layout plan'], [
+    ['P.01', 2, 2, null],
+  ], null],
+  ['NL-DRW-03', 'drawing', ['Schema funzionale del quadro Q01', 'Q01 panel functional diagram'], [
+    ['P.01', 3, 4, null],
+    ['P.02', 14, 16, ['Corretta la numerazione dei morsetti da 11 a 14.', 'Corrected the numbering of terminals 11 to 14.']],
+  ], null],
+  ['NL-PRC-01', 'procedure', ['Procedura di montaggio delle rulliere motorizzate', 'Powered roller installation procedure'], [
+    ['P.01', 0, 1, null],
+    ['P.02', 5, 6, ['Precisate le coppie di serraggio dei supporti.', 'Specified the bracket tightening torques.']],
+    ['P.03', 15, null, null],
+  ], null],
+  ['NL-PRC-02', 'procedure', ['Procedura di posa delle passerelle portacavi', 'Cable tray installation procedure'], [
+    ['P.01', 4, 5, null],
+  ], null],
+  ['NL-INS-01', 'instruction', ['Istruzioni per i lavori in quota', 'Work at height instructions'], [
+    ['P.01', 2, 2, null],
+  ], null],
+  ['NL-INS-02', 'instruction', ['Regole di accesso all’area di collaudo', 'Test bay access rules'], [
+    ['P.01', 2, 3, null],
+  ], [12, ['Sostituite dalle nuove regole di accesso diffuse dalla direzione.',
+    'Replaced by the new access rules circulated by the site office.']]],
+  ['NL-RPT-01', 'report', ['Rapporto delle prove a vuoto', 'No-load cycle test report'], [
+    ['P.01', 17, null, ['Bozza in attesa del completamento dei dieci cicli.', 'Draft awaiting completion of the ten cycles.']],
+  ], null],
+  ['NL-RPT-02', 'report', ['Verbale di rilievo dei montanti della campata A', 'Bay A uprights survey record'], [
+    ['P.01', 9, 10, null],
+  ], null],
+  ['NL-PLN-01', 'other', ['Piano di collaudo integrato', 'Integrated testing plan'], [
+    ['P.01', 7, 8, null],
+    ['P.02', 15, 16, ['Aggiornate le sequenze dopo i primi lotti di prova.', 'Sequences updated after the first trial batches.']],
+  ], null],
+];
+
+// RFI and correspondence. Every transmission records a channel, and the
+// snapshot written with it is what the register module would freeze. Entries:
+// kind, number, base day, direction, counterparty discipline, subject, body,
+// response required flag, due days, head revision [number, label], recipients
+// [kind, discipline], events [event, day offset, time, channel, note, effective
+// time] and, for transmittals, the issued items [number, label].
+const CORRESPONDENCE = [
+  ['rfi', 'NL-RFI-01', 5, 'outgoing', 'mechanical',
+    ['Conferma della quota di ingresso delle guide', 'Confirmation of the infeed guide height'],
+    ['Le quote rilevate sulle guide differiscono dal layout in revisione corrente. Si prega di confermare la quota di progetto.',
+     'The surveyed guide heights differ from the current revision layout. Please confirm the design height.'],
+    true, 7, ['NL-DRW-01', 'P.01'], [['to', 'mechanical']], [
+      ['recorded', 0, '09:00', null, null, null],
+      ['transmitted', 0, '09:30', 'portal', null, '09:00'],
+      ['answered', 3, '14:00', null, ['Registrata la conferma della quota di progetto.', 'The confirmation of the design height was recorded.'], null],
+    ], null],
+  ['rfi', 'NL-RFI-02', 11, 'outgoing', 'supplier',
+    ['Consegna dei carter residui', 'Delivery of the remaining guards'],
+    ['Riscontro parziale della fornitura: due carter mancanti. Si prega di confermare la data di consegna.',
+     'Partial delivery receipt: two guards are missing. Please confirm the delivery date.'],
+    true, 5, null, [['to', 'supplier']], [
+      ['recorded', 0, '09:00', null, null, null],
+      ['transmitted', 0, '09:30', 'email', null, '09:00'],
+      ['answered', 2, '11:00', null, ['Confermata la consegna dei due carter residui.', 'Delivery of the two remaining guards was confirmed.'], null],
+      ['closed', 4, '09:00', null, ['Fornitura completata e riscontro registrato.', 'Delivery completed and receipt recorded.'], null],
+    ], null],
+  ['rfi', 'NL-RFI-03', 14, 'incoming', 'controls',
+    ['Parametri di decelerazione della sequenza', 'Sequence deceleration parameters'],
+    ['Si richiede la conferma dei parametri prima delle prove a carico.', 'Confirmation of the parameters is requested before the loaded trials.'],
+    true, 7, ['NL-DRW-03', 'P.01'], [['to', 'controls']], [
+      ['recorded', 0, '09:00', null, null, null],
+    ], null],
+  ['transmittal', 'NL-TRA-01', 12, 'outgoing', 'mechanical',
+    ['Trasmissione degli elaborati di montaggio', 'Issue of the installation drawings'],
+    ['Si trasmettono gli elaborati in revisione corrente per il montaggio delle linee.',
+     'The current revision drawings for the line installation are enclosed.'],
+    false, null, null, [['to', 'mechanical'], ['cc', 'electrical']], [
+      ['recorded', 0, '09:00', null, null, null],
+      ['transmitted', 0, '16:00', 'handover', null, '15:30'],
+    ], [['NL-DRW-01', 'P.02'], ['NL-DRW-02', 'P.01']]],
+  ['notice', 'NL-NOT-01', 14, 'outgoing', 'mechanical',
+    ['Sospensione dell’accesso al ponteggio', 'Suspension of scaffold access'],
+    ['Accesso sospeso fino al ripristino della tavola fermapiede.', 'Access is suspended until the toe board has been reinstated.'],
+    false, null, null, [['to', 'mechanical'], ['cc', 'electrical']], [
+      ['recorded', 0, '09:00', null, null, null],
+      ['transmitted', 0, '09:30', 'portal', null, '09:00'],
+      ['closed', 4, '09:00', null, ['Accesso ripristinato dopo il controllo.', 'Access was reinstated after the check.'], null],
+    ], null],
+  ['instruction', 'NL-INS-01', 17, 'outgoing', 'electrical',
+    ['Correzione della numerazione delle morsettiere', 'Terminal block numbering correction'],
+    ['Si trasmette la numerazione corretta dei morsetti da 11 a 14 dello schema del quadro Q01.',
+     'The corrected numbering of terminals 11 to 14 on the Q01 panel diagram is enclosed.'],
+    true, 5, ['NL-DRW-03', 'P.02'], [['to', 'electrical']], [
+      ['recorded', 0, '09:00', null, null, null],
+      ['transmitted', 0, '09:30', 'pec', null, '09:15'],
+      ['answered', 1, '10:00', null, ['Numerazione applicata e controllata.', 'Numbering applied and checked.'], null],
+    ], null],
+  ['letter', 'NL-LET-01', 18, 'incoming', 'supplier',
+    ['Conferma dei termini di consegna', 'Confirmation of the delivery terms'],
+    ['Si trasmette la riconferma dei termini di consegna del lotto residuo.',
+     'The reconfirmation of the delivery terms for the remaining batch is enclosed.'],
+    false, null, null, [['to', 'supplier']], [
+      ['recorded', 0, '09:00', null, null, null],
+      ['cancelled', 1, '09:00', null, ['Ritirata: duplicata della precedente.', 'Withdrawn: duplicate of the previous letter.'], null],
+    ], null],
 ];
 
 // WBS code and the place where that item's work happens. A deliberate subset:
@@ -349,6 +462,7 @@ export function buildDataset() {
     addSafety(context);
     addLogistics(context);
     addPlaces(context);
+    addDocumentsAndCorrespondence(context);
   }
   return tables;
 }
@@ -648,6 +762,165 @@ function addPlaces({ site, key, local, owner, editor, wbsId, addSite }) {
   }
 }
 
+// The document and correspondence registers follow the modules: the file of a
+// revision lives in the shared attachments table as metadata only, exactly as
+// the diary rows above do, and states are derived from events, never stored.
+function addDocumentsAndCorrespondence({ site, key, day, owner, editor, local, company, addSite }) {
+  const draftAt = index => at(day(index), '10:00');
+  const issueAt = index => at(day(index), '15:00');
+  const fileSample = (number, label, title) => `${number} ${label}\n${local(title)}\n`;
+  const revisionIdFor = (number, label) => {
+    const documentIndex = DOCUMENTS.findIndex(entry => entry[0] === number);
+    const revisionIndex = DOCUMENTS[documentIndex][3].findIndex(revision => revision[0] === label);
+    return key('document-revision', documentIndex, revisionIndex);
+  };
+
+  for (const [documentIndex, [number, category, title, revisions, withdrawal]] of DOCUMENTS.entries()) {
+    const documentId = key('document', documentIndex);
+    // The last issued revision is current; a later draft does not move the
+    // pointer until it is issued. The head is written first with a null pointer
+    // because the reference to its own revisions would be circular on insert;
+    // apply sets the pointer once the revisions are in place.
+    const lastUpdatedAt = [withdrawal ? at(day(withdrawal[0]), '10:00') : null,
+      ...revisions.filter(([, , issued]) => issued !== null).map(([, , issued]) => issueAt(issued))]
+      .filter(value => value).sort().at(-1) ?? draftAt(revisions[0][1]);
+    addSite('documents', {
+      id: documentId, number, display_number: number, title: local(title), category, issuer: owner.name,
+      status: withdrawal ? 'withdrawn' : 'active', withdrawn_reason: withdrawal ? local(withdrawal[1]) : null,
+      withdrawn_at: withdrawal ? at(day(withdrawal[0]), '10:00') : null, withdrawn_by: withdrawal ? owner.id : null,
+      current_revision_id: null, created_at: draftAt(revisions[0][1]), created_by: editor.id,
+      updated_at: lastUpdatedAt,
+    });
+    const issued = [];
+    for (const [revisionIndex, [label, draftDay, issuedDay, note]] of revisions.entries()) {
+      const revisionId = key('document-revision', documentIndex, revisionIndex);
+      addSite('document_revisions', {
+        id: revisionId, document_id: documentId, seq: revisionIndex + 1, label, title: local(title),
+        note: note ? local(note) : null,
+        supersedes_revision_id: revisionIndex ? key('document-revision', documentIndex, revisionIndex - 1) : null,
+        created_at: draftAt(draftDay), created_by: editor.id,
+      });
+      if (issuedDay !== null) {
+        // The module refuses to issue a revision without a file (document
+        // revisions follow the attachment allowlist: text/plain carries a .txt
+        // name, the sample sits far below the 10 MiB limit). As with the diary
+        // samples above, the row records metadata only: no storage object is
+        // created for the demo.
+        const filename = `synthetic-${site.code}-${number}-${label}.txt`;
+        const sample = fileSample(number, label, title);
+        addSite('attachments', {
+          id: key('document-file', documentIndex, revisionIndex), entity_type: 'document_revision', entity_id: revisionId,
+          filename, mime: 'text/plain', size: Buffer.byteLength(sample),
+          content_sha256: createHash('sha256').update(sample).digest('hex'),
+          storage_locator: `synthetic/northline/${site.code}/documents/${filename}`,
+          uploaded_by: editor.id, created_at: draftAt(draftDay),
+        });
+        // Issuing records the evidence event; the previous current revision is
+        // superseded at the same moment, as the register module does.
+        const issueTime = issueAt(issuedDay);
+        addSite('document_revision_events', {
+          id: key('document-issue-event', documentIndex, revisionIndex), revision_id: revisionId,
+          event: 'issued', actor_id: owner.id, at: issueTime, note: note ? local(note) : null,
+        });
+        if (issued.length) {
+          addSite('document_revision_events', {
+            id: key('document-superseded-event', documentIndex, revisionIndex), revision_id: issued.at(-1),
+            event: 'superseded', actor_id: owner.id, at: issueTime,
+            note: local([`Sostituita dalla revisione ${label}.`, `Superseded by revision ${label}.`]),
+          });
+        }
+        issued.push(revisionId);
+      }
+    }
+    if (withdrawal) {
+      addSite('document_events', {
+        id: key('document-event', documentIndex), document_id: documentId, event: 'withdrawn',
+        actor_id: owner.id, at: at(day(withdrawal[0]), '10:00'), note: local(withdrawal[1]),
+      });
+    }
+  }
+
+  for (const [index, entry] of CORRESPONDENCE.entries()) {
+    const [kind, number, baseDay, direction, counterpartyDiscipline, subject, body, responseRequired,
+      dueDays, headRevision, recipientList, events, items] = entry;
+    const correspondenceId = key('correspondence', index);
+    const createdBy = ['notice', 'instruction'].includes(kind) ? owner : editor;
+    // Recipients name the companies already working on the site, drawn from the
+    // same company list the tasks and employees use.
+    const recipients = recipientList.map(([recipientKind, discipline], recipientIndex) => ({
+      kind: recipientKind, name: company(discipline), ordinal: recipientIndex + 1,
+      email: `${discipline}.office@northline.invalid`,
+    }));
+    const status = events.some(([event]) => event === 'cancelled') ? 'cancelled'
+      : events.some(([event]) => event === 'closed') ? 'closed'
+        : events.some(([event]) => event === 'answered') ? 'answered' : 'open';
+    const dueDate = responseRequired && dueDays ? addDays(day(baseDay), dueDays) : null;
+    // Every recorded act bumps the version; the item list of a transmittal is
+    // one recorded act of its own, exactly as through the module routes.
+    addSite('correspondence', {
+      id: correspondenceId, kind, number, display_number: number, subject: local(subject),
+      body: local(body), direction, counterparty: company(counterpartyDiscipline), status,
+      response_required: responseRequired, due_date: dueDate,
+      document_revision_id: headRevision ? revisionIdFor(...headRevision) : null, amends_correspondence_id: null,
+      version: events.length + (items ? 1 : 0), created_at: at(day(baseDay), '09:00'), created_by: createdBy.id,
+      updated_at: at(day(baseDay + events.at(-1)[1]), events.at(-1)[2]),
+    });
+    for (const recipient of recipients) {
+      addSite('correspondence_recipients', {
+        id: key('correspondence-recipient', index, recipient.ordinal), correspondence_id: correspondenceId,
+        kind: recipient.kind, name: recipient.name, email: recipient.email, ordinal: recipient.ordinal,
+      });
+    }
+    let version = 0;
+    const itemsRecorded = Boolean(items);
+    const eventRows = events.map(([event, dayOffset, time, channel, note, effective], eventIndex) => {
+      // Recording the item list of a transmittal is an act of its own between
+      // the creation and the transmission.
+      if (event === 'transmitted' && itemsRecorded) version += 1;
+      version += 1;
+      return {
+        id: key('correspondence-event', index, eventIndex), correspondence_id: correspondenceId,
+        event, channel,
+        actor_id: ['recorded', 'transmitted'].includes(event) ? createdBy.id
+          : event === 'answered' ? editor.id : owner.id,
+        recorded_at: at(day(baseDay + dayOffset), time),
+        effective_at: effective ? at(day(baseDay + dayOffset), effective) : null,
+        note: note ? local(note) : null, version,
+      };
+    });
+    for (const eventRow of eventRows) addSite('correspondence_events', eventRow);
+    if (items) {
+      for (const [itemIndex, [itemNumber, itemLabel]] of items.entries()) {
+        addSite('correspondence_transmittal_items', {
+          id: key('correspondence-item', index, itemIndex), correspondence_id: correspondenceId,
+          document_revision_id: revisionIdFor(itemNumber, itemLabel), document_number: itemNumber,
+          revision_label: itemLabel, ordinal: itemIndex + 1,
+        });
+      }
+    }
+    const transmitted = eventRows.find(eventRow => eventRow.event === 'transmitted');
+    if (transmitted) {
+      // The snapshot freezes what the module freezes at transmission: the head,
+      // its recipients, the attachment manifest (empty here) and the items.
+      const content = {
+        number, displayNumber: number, kind, subject: local(subject), body: local(body), direction,
+        counterparty: company(counterpartyDiscipline), responseRequired, dueDate,
+        documentRevisionId: headRevision ? revisionIdFor(...headRevision) : null,
+        items: (items ?? []).map(([itemNumber, itemLabel]) => ({
+          documentRevisionId: revisionIdFor(itemNumber, itemLabel), documentNumber: itemNumber,
+          revisionLabel: itemLabel,
+        })),
+      };
+      addSite('correspondence_snapshots', {
+        id: key('correspondence-snapshot', index), correspondence_id: correspondenceId,
+        event_id: transmitted.id, content: JSON.stringify(content), recipients: JSON.stringify(recipients),
+        attachments: '[]', snapshot_hash: snapshotHash(content, recipients, []),
+        created_at: transmitted.recorded_at, created_by: transmitted.actor_id,
+      });
+    }
+  }
+}
+
 // Keys also define the reset scope. Task events use their logical key because
 // the database allocates their integer primary key.
 const rowKeys = table => table === 'task_events' ? ['task_id', 'at', 'action'] : (compositeKeys[table] ?? ['id']);
@@ -731,9 +1004,29 @@ export async function apply(db, { password = process.env.NORTHLINE_SEED_PASSWORD
       }
       counts[table] = await insert(tx, table, rows);
     }
+    // Document heads are inserted with a null current pointer (their revisions
+    // are their own children, so the reference would be circular); the pointer
+    // is linked here. The deterministic ids make the update idempotent.
+    for (const site of SITES) {
+      for (const [documentIndex, [, , , revisions]] of DOCUMENTS.entries()) {
+        const current = revisions.map(([, , issued]) => issued !== null).lastIndexOf(true);
+        await tx.run('UPDATE documents SET current_revision_id = ? WHERE id = ?',
+          current >= 0 ? id(site.code, 'document-revision', documentIndex, current) : null,
+          id(site.code, 'document', documentIndex));
+      }
+    }
     return counts;
   });
 }
+
+// The document and correspondence registers are append-only evidence: their
+// revision and event rows refuse per-row deletion while the parent still
+// exists. The reset removes the correspondence and document heads first and
+// lets the declared cascades take the children; the counts of the cascade
+// children are taken beforehand so the report stays exact.
+const documentRegisterTables = new Set(['documents', 'document_revisions', 'document_revision_events',
+  'document_events', 'correspondence', 'correspondence_recipients', 'correspondence_events',
+  'correspondence_transmittal_items', 'correspondence_snapshots']);
 
 export async function reset(db) {
   requireDemoAppEnv();
@@ -742,7 +1035,18 @@ export async function reset(db) {
     await requireDemoDatabase(tx);
     await lockSites(tx, tables.get('sites'));
     const removed = {};
+    for (const table of ['document_revisions', 'document_revision_events', 'document_events',
+      'correspondence_events', 'correspondence_snapshots']) {
+      const [where, ...values] = matchingKeys(table, tables.get(table));
+      removed[table] = Number((await tx.get(`SELECT COUNT(*) AS count FROM ${table} WHERE ${where}`, ...values)).count);
+    }
+    for (const table of ['correspondence_transmittal_items', 'correspondence_recipients',
+      'correspondence', 'documents']) {
+      const [where, ...values] = matchingKeys(table, tables.get(table));
+      removed[table] = Number((await tx.run(`DELETE FROM ${table} WHERE ${where}`, ...values)).rowCount);
+    }
     for (const [table, rows] of [...tables].reverse()) {
+      if (documentRegisterTables.has(table)) continue;
       const [where, ...values] = matchingKeys(table, rows);
       if (table === 'users') {
         const placeholders = rows.map(() => '?').join(', ');

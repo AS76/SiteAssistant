@@ -11,7 +11,7 @@ import { apply, plan, reset } from '../server/seed-northline.mjs';
 import { wbsDatabase } from './helpers/wbs.mjs';
 
 const EXPECTED = {
-  sites: 2, users: 11, site_members: 18, project_structure: 48, tasks: 36, task_events: 88, diary: 88, attachments: 88,
+  sites: 2, users: 11, site_members: 18, project_structure: 48, tasks: 36, task_events: 88, diary: 88, attachments: 114,
   progress_types: 6, progress_type_steps: 10, site_progress_items: 24, site_progress_item_steps: 40, progress_entries: 72,
   employees: 28, work_days: 560, time_bookings: 120, employee_certifications: 32,
   deviations: 16, deviation_links: 4, cost_impacts: 2, cost_impact_deviations: 2,
@@ -19,6 +19,9 @@ const EXPECTED = {
   purchase_orders: 6, purchase_order_items: 8, packages: 8, package_items: 8,
   shipments: 4, shipment_packages: 4, shipment_receipts: 4,
   places: 46, wbs_place_links: 28,
+  documents: 20, document_revisions: 30, document_revision_events: 34, document_events: 2,
+  correspondence: 14, correspondence_recipients: 18, correspondence_events: 36,
+  correspondence_transmittal_items: 4, correspondence_snapshots: 10,
 };
 
 async function snapshot(db) {
@@ -134,9 +137,10 @@ test('Northline rows are coherent and reapply/reset preserve the five existing d
     assert.deepEqual(dates, weekdays);
     assert.equal(diary.length, 44);
     const attachments = await siteRows('attachments');
-    assert.deepEqual(attachments.map(row => row.entity_id).sort(), diary.map(row => row.id).sort());
+    assert.deepEqual(attachments.filter(row => row.entity_type === 'diary').map(row => row.entity_id).sort(),
+      diary.map(row => row.id).sort());
     for (const row of diary) {
-      const attachment = attachments.find(item => item.entity_id === row.id);
+      const attachment = attachments.find(item => item.entity_type === 'diary' && item.entity_id === row.id);
       const filename = `synthetic-${site.code}-${row.operational_date}-${row.shift}.txt`;
       const sample = `${filename}\n${row.actual}\n`;
       assert.equal(attachment.entity_type, 'diary');
