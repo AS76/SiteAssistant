@@ -78,7 +78,7 @@ test('site role assignments and permission overrides', async t => {
       ['delete', 'manage', 'read', 'verify', 'workforce_names', 'write']);
   });
 
-  await t.test('dated validity includes both boundary dates and excludes future or expired roles', async () => {
+  await t.test('valid_from is inclusive and valid_to is exclusive, and future or expired roles are excluded', async () => {
     const datedUser = randomUUID();
     await db.run(`INSERT INTO users (id, email, name, password_hash, password_algo, created_at)
       VALUES (?, 'dated@example.invalid', 'Dated user', 'synthetic', 'scrypt', ?)`, datedUser, at);
@@ -86,7 +86,12 @@ test('site role assignments and permission overrides', async t => {
       user_id: datedUser, role: 'viewer', valid_from: '2020-01-01', valid_to: '2020-12-31',
     }, ownerActor);
     await seedSpecialistAssignment(db, siteA, datedUser, 'quality', '2999-01-01');
-    assert.deepEqual(await effectivePermissions(db, siteA, datedUser, '2020-12-31'), ['read']);
+    // valid_from is inclusive: the first instant of the window is admitted.
+    assert.deepEqual(await effectivePermissions(db, siteA, datedUser, '2020-01-01'), ['read']);
+    // valid_to is exclusive: the boundary instant 2020-12-31T00:00:00.000Z is
+    // already outside the window, while the preceding millisecond is inside.
+    assert.deepEqual(await effectivePermissions(db, siteA, datedUser, '2020-12-31'), []);
+    assert.deepEqual(await effectivePermissions(db, siteA, datedUser, '2020-12-30T23:59:59.999Z'), ['read']);
     assert.deepEqual(await effectivePermissions(db, siteA, datedUser, '2021-01-01'), []);
     assert.deepEqual(await effectivePermissions(db, siteA, datedUser, '2999-01-01'), ['read', 'verify', 'workforce_names', 'write']);
   });
