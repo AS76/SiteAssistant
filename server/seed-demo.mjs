@@ -11,6 +11,7 @@ import { createHash } from 'node:crypto';
 import process from 'node:process';
 import { stat } from 'node:fs/promises';
 import { demoReferenceDay } from './demo-reference-day.mjs';
+import { shiftFixtureDates } from './demo-fixture-dates.mjs';
 import { demoDatabaseIsSqlite, DEMO_SEED_MARKER, requireDemoAppEnv, requireDemoDatabase } from './demo-seed-environment.mjs';
 import { isDemoSandbox } from './demo-sandbox.mjs';
 import { openDb, closeDb } from './db.mjs';
@@ -694,14 +695,19 @@ SITE_META['FITT-05'] = { name: 'Impianto di smistamento C03', location: 'Zona di
 // delta is 0 and each window is returned unchanged.
 const ORIGINAL_DEMO_ANCHOR = '2026-11-15';
 const ANCHOR_DELTA = dayDiff(ORIGINAL_DEMO_ANCHOR, REFERENCE_DAY);
-for (const meta of Object.values(SITE_META)) {
-  meta.start = date(ANCHOR_DELTA, meta.start);
-  meta.end = date(ANCHOR_DELTA, meta.end);
-}
 WBS['FITT-03'].push(['C03', 'C03 night work section', 0, null]);
 WBS['FITT-05'] = [['C03', 'Tratta C03 del secondo cantiere', 0, null]];
 for (const dataset of [PURCHASE_ORDERS, PACKAGES, SHIPMENTS, TYPES, ITEMS, EMPLOYEES, DEVIATIONS, DEVIATION_TEXTS,
   IMPACTS, HSE, HSE_ASSETS, HSE_INSPECTIONS, DIARY, TASK_TITLES, TASK_PROFILES]) dataset['FITT-05'] = [];
+
+// One pass moves every literal date fixture, site windows included, so a fixture
+// group added later cannot be left behind. workingDate() reads SITE_META[code].start
+// when it is called, so the diary and task dates follow this shift as well and must
+// not be shifted a second time. The offset tables (CERT_PLAN, DEVIATION_DAYS,
+// IMPACT_DEVIATIONS, HSE_INSPECTIONS day counts) are relative to REFERENCE_DAY and
+// contain no ISO strings, so they are not part of the walk.
+shiftFixtureDates([SITE_META, WBS, PURCHASE_ORDERS, PACKAGES, SHIPMENTS, TYPES, ITEMS, EMPLOYEES, DEVIATIONS,
+  DEVIATION_TEXTS, IMPACTS, HSE, HSE_ASSETS, HSE_INSPECTIONS, DIARY, TASK_TITLES, TASK_PROFILES], ANCHOR_DELTA);
 
 export function plan() {
   const total = dataset => SITES.reduce((sum, code) => sum + dataset[code].length, 0);

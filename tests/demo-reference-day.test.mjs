@@ -181,3 +181,136 @@ test('each anchor day leaves its own seed untouched', async () => {
     restore();
   }
 });
+
+// A fixture that keeps literal dates while the site windows move is the defect this
+// PR removes: a shipment still expected on 18 November looks weeks late when the
+// demo runs in December. The check below is a translation invariant, not a list of
+// known-good groups: build the dataset once at each seed's anchor day and once with
+// DEMO_REFERENCE_DAY set, then require every date-like value in the second build to
+// equal its anchor value plus the same number of whole days. Any fixture group that
+// is left behind fails by name, so a group added later cannot be forgotten.
+const DAY_MS = 86_400_000;
+const DATE_STRING = /^\d{4}-\d{2}-\d{2}(?:[T ].*)?$/;
+
+// Records that must stay on their literal day regardless of the reference day. Each
+// entry is a path in the scanned structures plus the reason it is exempt.
+const FIXED_DATES = [
+  // None of the plan, media-plan or Northline dataset fixtures is exempt: every date
+  // in them is story content and must travel with the reference day. The fixed demo
+  // clock (`at`, 2026-11-01T08:00:00.000Z) and the C03 night rows pinned by the C03
+  // browser regression are apply-time SQL, outside the structures scanned here.
+];
+
+// Dates that may sit outside the coarse two-year guard without being a defect. These
+// still move with the reference day; only the window assertion skips them.
+const WINDOW_EXEMPT = [
+  // An asset warranty deliberately runs two years past installation, so its end can
+  // fall just outside the two-year guard around the reference day.
+  { path: /^north\.dataset\.assets\[\d+\]\.warranty_end$/, reason: 'two-year warranty from installation' },
+];
+
+const dayIndex = day => Math.round(Date.parse(`${day.slice(0, 10)}T12:00:00.000Z`) / DAY_MS);
+const shiftStamp = (value, delta) => {
+  const moved = new Date(`${value.slice(0, 10)}T12:00:00.000Z`);
+  moved.setUTCDate(moved.getUTCDate() + delta);
+  return `${moved.toISOString().slice(0, 10)}${value.slice(10)}`;
+};
+
+function dateLeaves(value, path = '$', leaves = []) {
+  if (typeof value === 'string') {
+    if (DATE_STRING.test(value)) leaves.push({ path, value });
+    return leaves;
+  }
+  if (value instanceof Map) {
+    for (const [key, child] of value) dateLeaves(child, `${path}.${key}`, leaves);
+    return leaves;
+  }
+  if (Array.isArray(value)) {
+    value.forEach((child, index) => dateLeaves(child, `${path}[${index}]`, leaves));
+    return leaves;
+  }
+  if (value && typeof value === 'object') {
+    for (const [key, child] of Object.entries(value)) dateLeaves(child, `${path}.${key}`, leaves);
+  }
+  return leaves;
+}
+
+function assertWindow(leaves, reference, label) {
+  const day = dayIndex(reference);
+  const outside = leaves
+    .filter(leaf => !WINDOW_EXEMPT.some(entry => entry.path.test(leaf.path)))
+    .filter(leaf => Math.abs(dayIndex(leaf.value) - day) > 730);
+  assert.deepEqual(outside.map(leaf => `${leaf.path}=${leaf.value}`), [],
+    `${label}: dates more than two years from the reference day`);
+  assert.ok(leaves.some(leaf => Math.abs(dayIndex(leaf.value) - day) <= 60),
+    `${label}: no fixture date within sixty days of the reference day`);
+}
+
+test('every fixture date is the anchor dataset translated by the reference delta', async () => {
+  const reference = '2026-12-08';
+
+  async function build(tag, value) {
+    const restore = withEnv(value);
+    try {
+      const demo = await import(`../server/seed-demo.mjs?invariance=${tag}`);
+      const north = await import(`../server/seed-northline.mjs?invariance=${tag}`);
+      return {
+        demo: { plan: demo.plan(), media: demo.mediaPlan() },
+        north: { dataset: north.buildDataset(), plan: north.plan() },
+      };
+    } finally {
+      restore();
+    }
+  }
+
+  const anchor = await build('anchor', undefined);
+  const moved = await build('reference', reference);
+  const deltas = {
+    demo: dayIndex(reference) - dayIndex(DEMO_FALLBACK),
+    north: dayIndex(reference) - dayIndex(NORTHLINE_FALLBACK),
+  };
+
+  const problems = [];
+  for (const seed of ['demo', 'north']) {
+    const before = dateLeaves(anchor[seed], seed);
+    const after = dateLeaves(moved[seed], seed);
+    assert.equal(after.length, before.length, `${seed}: the shifted build has a different number of dates`);
+    before.forEach((leaf, index) => {
+      const shifted = after[index];
+      assert.equal(shifted.path, leaf.path, `${seed}: date paths differ between builds`);
+      if (FIXED_DATES.some(entry => entry.path === leaf.path)) return;
+      const expected = shiftStamp(leaf.value, deltas[seed]);
+      if (shifted.value !== expected) problems.push(`${leaf.path}: ${leaf.value} -> ${shifted.value}, expected ${expected}`);
+    });
+  }
+  assert.deepEqual(problems, [], `fixture dates left behind by the reference day:\n${problems.join('\n')}`);
+
+  // Coarse guard rails, one group per site: nothing may be years away from the demo
+  // day, and each site must show at least one date within two months of it.
+  const plan = moved.demo.plan;
+  for (const code of plan.SITES) {
+    const group = { site: plan.SITE_META[code] };
+    for (const [key, bySite] of Object.entries(plan)) {
+      if (bySite && typeof bySite === 'object' && !Array.isArray(bySite) && bySite[code]) group[key] = bySite[code];
+    }
+    group.media = moved.demo.media.filter(entry => entry.site === code);
+    assertWindow(dateLeaves(group, `demo.${code}`), reference, `demo.${code}`);
+  }
+
+  const sites = moved.north.dataset.get('sites') ?? [];
+  const codeById = new Map(sites.map(site => [site.id, site.code]));
+  const global = [];
+  for (const code of sites.map(site => site.code)) {
+    const group = [];
+    for (const [table, rows] of moved.north.dataset) {
+      for (const [index, row] of rows.entries()) {
+        if (row.site_id && codeById.get(row.site_id) === code) dateLeaves(row, `north.dataset.${table}[${index}]`, group);
+      }
+    }
+    assertWindow(group, reference, `north.${code}`);
+  }
+  for (const [table, rows] of moved.north.dataset) {
+    for (const [index, row] of rows.entries()) if (!row.site_id) dateLeaves(row, `north.dataset.${table}[${index}]`, global);
+  }
+  assertWindow(global, reference, 'north.unassigned');
+});

@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { hashPassword } from './auth.mjs';
 import { demoReferenceDay } from './demo-reference-day.mjs';
+import { shiftFixtureDates } from './demo-fixture-dates.mjs';
 import { stat } from 'node:fs/promises';
 import { requireDemoAppEnv, requireDemoDatabase } from './demo-seed-environment.mjs';
 import { clearNorthlineFixtures, compositeKeys, recordNorthlineFixtures } from './demo-seed-registry.mjs';
@@ -624,6 +625,15 @@ const INSPECTIONS = [
   ['ppe', 12, 'external', 'pass_with_notes', 'eye_protection', ['Sostituire gli occhiali con la lente graffiata.', 'Replace the glasses with the scratched lens.']],
   ['scaffolding', 14, 'external', 'fail', 'toe_boards', ['Accesso sospeso. Ripristinare il fissaggio e ricontrollare (DEV-05).', 'Access suspended. Reinstate and recheck the fixing (DEV-05).']],
 ];
+
+// One pass over the literal-date fixtures, matching the demo seed. The site window
+// is the source of every derived day: day() and stamp() read site.diaryStart and
+// site.start, and the offsets in these registers are relative to them or to
+// REFERENCE_DAY, so they follow the shift and must not be shifted twice. Today the
+// walk only sees offsets, but a literal date added to any of these registers moves
+// with the reference day instead of stranding the fixture in November.
+shiftFixtureDates([DOCUMENTS, CORRESPONDENCE, NCRS, WIRS, TASKS, DEVIATIONS, DIARY, NIGHTS, TRIALS, PEOPLE,
+  CERTIFICATES, TOOLS, HSE_EVENTS, INSPECTIONS, ASSETS, ASSET_MOVES, ASSET_REPLACEMENTS], SITE_DELTA);
 
 export function buildDataset() {
   const tables = new Map();
