@@ -1643,7 +1643,13 @@ export async function apply(db, { password = process.env.NORTHLINE_SEED_PASSWORD
         const [where, ...values] = matchingKeys(table, rows);
         const events = await tx.all(`SELECT task_id, at, action FROM task_events WHERE ${where}`, ...values);
         const existing = new Set(events.map(eventKey));
-        rows = rows.filter(row => !existing.has(eventKey(row)));
+        const present = rows.filter(row => existing.has(eventKey(row)));
+        const presentKeys = new Set(present.map(eventKey));
+        rows = rows.filter(row => !presentKeys.has(eventKey(row)));
+        // The stored events are filtered out before `insert`, so its early
+        // return never sees them: adopt the ones that already exist here, by
+        // the id they carry, or a restored database keeps them unregistered.
+        await registerExistingRows(tx, table, present);
       } else if (table === 'quality_ncrs') {
         // The head references its own responses: the circular pointer columns
         // go in as null and are linked below, once the responses are in place.

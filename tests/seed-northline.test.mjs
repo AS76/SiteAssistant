@@ -772,3 +772,15 @@ test('the Northline CLI backfills an already seeded SQLite database without chan
   }
   assert.deepEqual(business(await snapshot(fixture.db)), business(rows));
 }));
+
+test('a restored database adopts existing task events during apply', t => withDemoEnvironment(async () => {
+  const db = await wbsDatabase(t, 'sqlite');
+  await provisionDemoFixture(db);
+  const password = randomBytes(24).toString('base64url');
+  await apply(db, { password });
+  await db.run("DELETE FROM demo_seed_records WHERE table_name IN ('task_events', 'northline:task_events')");
+  const counts = await apply(db, { password });
+  assert.equal(counts.task_events, 0, 'no event is reinserted');
+  const events = (await classifyUnregistered(db)).tables.find(group => group.table === 'task_events');
+  assert.equal(events.anomalyCount, 0, 'the stored events are registered again');
+}));
