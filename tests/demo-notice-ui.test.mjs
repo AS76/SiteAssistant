@@ -177,6 +177,9 @@ for (const [language, resetPhrase, servicePhrase] of [
     const { content } = ui.context.panel;
     const labels = messages[language];
     assert.match(labels.demoInfoReset, resetPhrase);
+    // The same ban as the banner strings: the panel may say the dataset is
+    // rebuilt without notice, but must not promise a cadence we do not control.
+    assert.doesNotMatch(labels.demoInfoReset, promisedReset);
     assert.match(labels.demoInfoService, servicePhrase);
     assert.ok(content.includes(labels.demoInfoService));
     assert.ok(content.includes(labels.demoInfoReset));
