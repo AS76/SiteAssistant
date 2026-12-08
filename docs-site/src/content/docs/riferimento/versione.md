@@ -11,10 +11,10 @@ Alla data dell'**8 dicembre 2026**:
 
 | Voce | Valore |
 |---|---|
-| Commit applicativo all'ultima revisione della documentazione | `f42f182` |
+| Commit applicativo alla revisione documentale dell'8 dicembre 2026 | `f42f182` |
 | Asset statici | `siteassistant-v15-92` |
 | Schema database | `108` (nel repository; l'applicazione applica le migrazioni all'avvio) |
-| Documentazione aggiornata al commit (alla pubblicazione della release) | `f42f182` |
+| Documentazione aggiornata al commit (revisione dell'8 dicembre 2026) | `f42f182` |
 
 ## Come verificare
 

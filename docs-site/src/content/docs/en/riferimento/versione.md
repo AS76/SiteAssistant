@@ -11,10 +11,10 @@ As of **8 December 2026**:
 
 | Item | Value |
 |---|---|
-| Application commit at the latest documentation review | `f42f182` |
+| Application commit at the documentation review of 8 December 2026 | `f42f182` |
 | Static assets | `siteassistant-v15-92` |
 | Database schema | `108` (in the repository; the application applies migrations at start-up) |
-| Documentation updated to commit (at release publication) | `f42f182` |
+| Documentation updated to commit (review of 8 December 2026) | `f42f182` |
 
 ## How to verify
 
