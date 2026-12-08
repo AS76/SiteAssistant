@@ -216,6 +216,146 @@ const CORRESPONDENCE = [
     ], null],
 ];
 
+// NCR register. The timeline of each entry replays the same transitions the
+// module enforces: a draft may stay unissued, an issued head may collect a
+// response, its acceptance and the resolution verification belong to a
+// verifying member who is never the response author, and the verification
+// carries a note plus evidence. Entries: responsible company discipline,
+// severity, source, place or null, document reference or null, external
+// reference or null, title, description, creation [day, time, role], timeline
+// steps [event, day, time, role, payload] and evidence file [day, time, sample]
+// or null. Roles are 'o' (owner) and 'e' (editor).
+const NCRS = [
+  ['mechanical', 'medium', 'external', 'RBA', ['NL-DRW-02', 'P.01'], 'VIS-ASRS-114',
+    ['Quota della guida di ingresso fuori disegno', 'Infeed guide height does not match the drawing'],
+    ['Il rilievo della guida di ingresso della campata A differisce di 8 mm dalla quota riportata nel planimetria del magazzino.',
+     'The survey of the bay A infeed guide differs by 8 mm from the height shown on the store layout plan.'],
+    [5, '10:00', 'e'],
+    [['issued', 5, '11:00', 'o', null],
+     ['cancelled', 9, '09:30', 'o', ['Reclassificato: lo scostamento rientra nella tolleranza di posa dichiarata dal fornitore.',
+       'Reclassified: the deviation falls within the installation tolerance declared by the supplier.']]],
+    null],
+  ['mechanical', 'medium', 'client', 'DRV', null, null,
+    ['Supporti dei motoriduttori fuori allineamento', 'Geared motor brackets out of alignment'],
+    ['Due supporti della linea 2 presentano uno scostamento di 3 mm rispetto al piano di posa approvato.',
+     'Two brackets on line 2 deviate by 3 mm from the approved installation plan.'],
+    [9, '10:00', 'e'],
+    [['issued', 9, '16:00', 'e', null]],
+    null],
+  ['mechanical', 'high', 'audit', 'L1', null, 'AUD-SCF-07',
+    ['Fissaggio della tavola fermapiede mancante sul ponteggio', 'Missing toe board fixing on the access scaffold'],
+    ['Il controllo di sicurezza sul ponteggio di accesso alla linea 1 ha rilevato un fissaggio mancante della tavola fermapiede.',
+     'The safety check on the line 1 access scaffold found one toe board fixing missing.'],
+    [13, '09:00', 'e'],
+    [['issued', 13, '10:00', 'o', null],
+     ['response_recorded', 15, '11:00', 'e', {
+       disposition: 'repair',
+       note: ['Sostituito il fissaggio e ricontrollata la presa della tavola; si richiede l’accettazione.',
+         'The fixing was replaced and the board grip rechecked; acceptance is requested.']}]],
+    null],
+  ['electrical', 'medium', 'internal', 'QC1', ['NL-DRW-03', 'P.01'], null,
+    ['Etichette delle morsettiere 11-14 non conformi', 'Terminal labels 11 to 14 non-conforming'],
+    ['Le etichette dei morsetti da 11 a 14 del quadro Q01 non corrispondono alla numerazione dello schema funzionale.',
+     'Labels on terminals 11 to 14 of the Q01 panel do not match the numbering on the functional diagram.'],
+    [15, '08:30', 'e'],
+    [['issued', 15, '09:30', 'o', null],
+     ['response_recorded', 16, '10:00', 'e', {
+       disposition: 'rework',
+       note: ['Sostituite quattro etichette sul lato quadro; si richiede la verifica.',
+         'Four labels were replaced on the panel side and review is requested.']}],
+     ['response_rejected', 16, '15:00', 'o', ['La risposta non riporta il confronto con la distinta morseria aggiornata.',
+       'The response does not record the comparison with the updated terminal schedule.']],
+     ['response_recorded', 17, '10:00', 'e', {
+       disposition: 'rework',
+       note: ['Ricontrollate tutte le etichette con la distinta: numerazione da 11 a 14 confermata.',
+         'All labels were checked against the schedule; numbering 11 to 14 is confirmed.']}],
+     ['response_accepted', 17, '12:00', 'o', null],
+     ['resolution_verified', 18, '10:00', 'o', {
+       evidence: ['Ispezione a campione di otto morsetti: etichette conformi alla distinta aggiornata.',
+         'Sample inspection of eight terminals: labels conform to the updated schedule.']}],
+     ['closed', 19, '09:00', 'e', null]],
+    [18, '09:30', ['Verbale di ispezione a campione dei morsetti del quadro Q01.',
+      'Sample inspection record of the Q01 panel terminals.']]],
+  ['mechanical', 'medium', 'internal', 'L2', ['NL-PRC-01', 'P.02'], null,
+    ['Rulliera con rulli grippati', 'Roller section with seized rollers'],
+    ['Durante la prova di scorrimento della rulliera motorizzata della linea 2 tre rulli risultano grippati.',
+     'During the free-running check of the line 2 powered roller section, three rollers are seized.'],
+    [17, '09:00', 'o'],
+    [['issued', 17, '09:15', 'o', null],
+     ['response_recorded', 19, '10:00', 'e', {
+       disposition: 'replace',
+       note: ['Sostituiti i tre rulli grippati con unità dal magazzino ricambi; si richiede l’accettazione.',
+         'The three seized rollers were replaced with units from the spare parts store; acceptance is requested.']}],
+     ['response_accepted', 20, '09:00', 'o', null]],
+    null],
+  ['controls', 'low', 'internal', 'TB1', null, null,
+    ['Documentazione della prova a vuoto incompleta', 'Incomplete no-load test documentation'],
+    ['Mancano le registrazioni degli ultimi tre cicli previsti dal piano di collaudo integrato.',
+     'The records of the last three cycles required by the integrated testing plan are missing.'],
+    [18, '16:00', 'e'],
+    [],
+    null],
+];
+
+// WIR register. The inspection is a second act by another member: the
+// requester never inspects their own request, a failed outcome names the NCR
+// it raised and a cancelled request keeps its reason. Closing follows a passed
+// outcome. Entries: place (mandatory), asset or null, document reference or null,
+// ITP point or null, external reference or null, title, description, request
+// [day, time], then the follow-up acts: inspected [day, time, outcome, note],
+// closed [day, time], cancelled [day, time, note], the superseded WIR index, the
+// NCR index linked to a failed inspection, and the request evidence file
+// [day, time, sample] or null.
+const WIRS = [
+  ['L1', null, ['NL-PRC-02', 'P.01'], '6.1-02', null,
+    ['Ispezione della passerella portacavi della linea 1', 'Inspection of the line 1 cable tray'],
+    ['Controllo di posa e serraggio dei supporti della passerella portacavi della linea 1.',
+     'Checks of the fitting and tightening of the line 1 cable tray supports.'],
+    [6, '09:00'], [7, '11:00', 'passed',
+      ['Dodici metri posati e dodici supporti serrati alla coppia indicata dalla procedura.',
+       'Twelve metres installed and twelve supports torqued as the procedure requires.']],
+    [8, '09:00'], null, null, null, null],
+  ['RBA', null, null, '5.1-01', null,
+    ['Ispezione dei montanti della campata A', 'Inspection of the bay A uprights'],
+    ['Controllo di verticalità e completezza dei fissaggi degli otto montanti della campata A.',
+     'Check of plumb and completeness of the fixings of the eight bay A uprights.'],
+    [8, '09:30'], [9, '10:30', 'passed',
+      ['Otto montanti entro la tolleranza di verticalità e fissaggi completi.',
+       'Eight uprights within plumb tolerance and all fixings in place.']],
+    null, null, null, null, null],
+  ['MPS', null, null, '4.3-01', null,
+    ['Ispezione del nastro di trasferimento', 'Inspection of the transfer belt'],
+    ['Controllo di centratura e tensione del nastro di trasferimento prima del collegamento alla linea.',
+     'Check of the tracking and tension of the transfer belt before the connection to the line.'],
+    [10, '09:00'], null, null,
+    [11, '09:00', ['Richiesta ritirata: l’ispezione è riprogrammata dopo lo spostamento dell’unità alla linea 1.',
+      'Request withdrawn: the inspection is rescheduled after the relocation of the unit to line 1.']],
+    null, null, null],
+  ['L2', null, ['NL-PRC-01', 'P.02'], '4.1-03', null,
+    ['Ispezione delle rulliere motorizzate della linea 2', 'Inspection of the line 2 powered roller sections'],
+    ['Prova di scorrimento libera delle rulliere motorizzate della linea 2 secondo il piano di controllo.',
+     'Free-running check of the line 2 powered roller sections as required by the inspection and test plan.'],
+    [15, '09:00'], [17, '08:30', 'failed',
+      ['Tre rulli grippati durante la prova di scorrimento; sezione messa fuori servizio.',
+       'Three rollers seized during the free-running check and the section was taken out of service.']],
+    null, null, null, 4, null],
+  ['QC1', 'A09', ['NL-DRW-03', 'P.02'], '6.3-03', null,
+    ['Ispezione del cablaggio del quadro Q01', 'Inspection of the Q01 panel wiring'],
+    ['Controllo delle terminazioni e dell’identificazione dei cavi del quadro principale Q01.',
+     'Check of the terminations and cable identification of the Q01 main panel.'],
+    [18, '09:00'], null, null, null, null, null,
+    [18, '10:00', ['Riepilogo delle terminazioni completate sul quadro Q01.',
+      'Summary of the terminations completed on the Q01 panel.']]],
+  ['L2', null, null, '4.1-03', null,
+    ['Re-ispezione delle rulliere motorizzate della linea 2', 'Re-inspection of the line 2 powered roller sections'],
+    ['Ripetizione della prova di scorrimento dopo la sostituzione dei rulli grippati.',
+     'Repeat of the free-running check after replacement of the seized rollers.'],
+    [20, '14:00'], [22, '11:00', 'passed',
+      ['Sezione a scorrimento libero su dieci giri completi senza contatti laterali.',
+       'The section runs freely over ten complete revolutions without side contact.']],
+    null, null, 3, null, null],
+];
+
 // WBS code and the place where that item's work happens. A deliberate subset:
 // only part of the WBS tree carries an explicit place link.
 const WBS_PLACE_CODES = [
@@ -520,6 +660,8 @@ export function buildDataset() {
     addPlaces(context);
     addAssets(context);
     addDocumentsAndCorrespondence(context);
+    addNcrs(context);
+    addWirs(context);
   }
   return tables;
 }
@@ -1031,6 +1173,202 @@ function addDocumentsAndCorrespondence({ site, key, day, owner, editor, local, c
   }
 }
 
+// The NCR register replays the module's transitions onto deterministic rows.
+// The per-site counter is part of the fixture: one site row carries the highest
+// allocated number so a record created after the seed takes the next one. A
+// response is its own immutable row and its author is never the member who
+// accepts it or verifies the resolution; the verification carries a note and
+// at least one evidence file, kept as attachments metadata under the same
+// text/plain allowlist the register enforces.
+function addNcrs({ site, key, day, owner, editor, local, company, addSite }) {
+  const actor = role => role === 'o' ? owner : editor;
+  const revisionId = reference => {
+    const documentIndex = DOCUMENTS.findIndex(entry => entry[0] === reference[0]);
+    const revisionIndex = DOCUMENTS[documentIndex][3].findIndex(revision => revision[0] === reference[1]);
+    return key('document-revision', documentIndex, revisionIndex);
+  };
+  // Heads first, then the responses they point at, then the events: the row
+  // groups are flushed in this order so the apply loop, which inserts one
+  // table at a time in first-seen order, never writes a child before the row
+  // its foreign key names (the head's response pointers are linked after the
+  // inserts, like the document register links its current revision).
+  const heads = [], allResponses = [], allEvents = [], allFiles = [];
+  for (const [index, entry] of NCRS.entries()) {
+    const [discipline, severity, source, place, reference, external, title, description, created, timeline, evidence] = entry;
+    const ncrId = key('ncr', index);
+    const displayName = `NCR-${String(index + 1).padStart(4, '0')}`;
+    const createdBy = actor(created[2]);
+    const createdAt = at(day(created[0]), created[1]);
+    const responses = [];
+    const events = [];
+    let status = 'draft';
+    let currentResponseId = null;
+    let acceptedResponseId = null;
+    let acceptedById = null;
+    let acceptedAt = null;
+    let verifiedById = null;
+    let verifiedAt = null;
+    let evidenceNote = null;
+    let closedById = null;
+    let closedAt = null;
+    for (const [step, [event, stepDay, time, role, payload]] of timeline.entries()) {
+      const user = actor(role);
+      const when = at(day(stepDay), time);
+      let responseId = null;
+      if (event === 'issued') {
+        status = 'issued';
+      } else if (event === 'response_recorded') {
+        const seq = responses.length + 1;
+        responseId = key('ncr-response', index, seq);
+        responses.push({
+          id: responseId, ncr_id: ncrId, seq, disposition: payload.disposition,
+          note: local(payload.note), technical_authorization_ref: null,
+          response_by_id: user.id, response_at: when, created_at: when,
+        });
+        status = 'response_recorded';
+        currentResponseId = responseId;
+      } else if (event === 'response_rejected') {
+        // The refused response stays in history and the head returns to issued.
+        status = 'issued';
+        currentResponseId = null;
+        responseId = responses.at(-1).id;
+      } else if (event === 'response_accepted') {
+        status = 'response_accepted';
+        responseId = currentResponseId;
+        acceptedResponseId = currentResponseId;
+        acceptedById = user.id;
+        acceptedAt = when;
+      } else if (event === 'resolution_verified') {
+        status = 'resolution_verified';
+        responseId = acceptedResponseId;
+        verifiedById = user.id;
+        verifiedAt = when;
+        evidenceNote = local(payload.evidence);
+      } else if (event === 'closed') {
+        status = 'closed';
+        closedById = user.id;
+        closedAt = when;
+      } else if (event === 'cancelled') {
+        status = 'cancelled';
+      }
+      events.push({
+        id: key('ncr-event', index, step), ncr_id: ncrId, event, actor_id: user.id, at: when,
+        note: Array.isArray(payload) ? local(payload) : payload?.note ? local(payload.note) : null,
+        version: step + 2, response_id: responseId,
+      });
+    }
+    heads.push({
+      id: ncrId, number: index + 1, display_number: displayName, external_reference: external,
+      title: local(title), description: local(description), severity, source, status,
+      place_id: place ? key('place', place) : null, asset_id: null,
+      responsible_company_id: null, responsible_company_name: company(discipline),
+      document_revision_id: reference ? revisionId(reference) : null,
+      current_response_id: currentResponseId, accepted_response_id: acceptedResponseId,
+      accepted_by_id: acceptedById, accepted_at: acceptedAt,
+      resolution_verified_by_id: verifiedById, resolution_verified_at: verifiedAt,
+      resolution_evidence_note: evidenceNote, closed_by_id: closedById, closed_at: closedAt,
+      version: events.length + 1, created_at: createdAt, created_by: createdBy.id,
+      updated_at: events.at(-1)?.at ?? createdAt,
+    });
+    allResponses.push(...responses);
+    allEvents.push(...events);
+    if (evidence) {
+      const filename = `synthetic-${site.code}-${displayName}-evidence.txt`;
+      const sample = `${filename}\n${local(evidence[2])}\n`;
+      allFiles.push({
+        id: key('ncr-file', index), entity_type: 'quality_ncr', entity_id: ncrId,
+        filename, mime: 'text/plain', size: Buffer.byteLength(sample),
+        content_sha256: createHash('sha256').update(sample).digest('hex'),
+        storage_locator: `synthetic/northline/${site.code}/quality/${filename}`,
+        uploaded_by: editor.id, created_at: at(day(evidence[0]), evidence[1]),
+      });
+    }
+  }
+  for (const row of heads) addSite('quality_ncrs', row);
+  for (const row of allResponses) addSite('quality_ncr_responses', row);
+  for (const row of allEvents) addSite('quality_ncr_events', row);
+  for (const row of allFiles) addSite('attachments', row);
+  addSite('quality_ncr_counters', { last_number: NCRS.length });
+}
+
+// The WIR register mirrors wir.mjs: the requester and the inspector are two
+// members, a failed outcome names the NCR the inspection raised, a passed
+// outcome may be closed by the requester side and a cancelled request keeps
+// its reason. A re-inspection is a new request that supersedes the failed one.
+function addWirs({ site, key, day, owner, editor, local, addSite }) {
+  const revisionId = reference => {
+    const documentIndex = DOCUMENTS.findIndex(entry => entry[0] === reference[0]);
+    const revisionIndex = DOCUMENTS[documentIndex][3].findIndex(revision => revision[0] === reference[1]);
+    return key('document-revision', documentIndex, revisionIndex);
+  };
+  for (const [index, entry] of WIRS.entries()) {
+    const [place, asset, reference, itp, external, title, description, requested,
+      inspection, closing, cancellation, supersedes, linkedNcr, file] = entry;
+    const wirId = key('wir', index);
+    const displayName = `WIR-${String(index + 1).padStart(4, '0')}`;
+    const requestedAt = at(day(requested[0]), requested[1]);
+    let eventSlot = 0;
+    const eventRow = (event, actorId, at, note, version) => ({
+      id: key('wir-event', index, eventSlot++), wir_id: wirId, event, actor_id: actorId, at, note, version,
+    });
+    const events = [eventRow('requested', editor.id, requestedAt, null, 1)];
+    let status = 'requested';
+    let inspectorId = null;
+    let inspectedAt = null;
+    let outcomeNote = null;
+    let qualityNcrId = null;
+    let version = 1;
+    if (inspection) {
+      // The requester asks, another member inspects: the owner holds the
+      // verification capability the register requires.
+      const when = at(day(inspection[0]), inspection[1]);
+      version += 1;
+      status = inspection[2];
+      outcomeNote = local(inspection[3]);
+      inspectorId = owner.id;
+      inspectedAt = when;
+      qualityNcrId = linkedNcr === null ? null : key('ncr', linkedNcr);
+      events.push(eventRow('inspected', owner.id, when, outcomeNote, version));
+    }
+    if (cancellation) {
+      const when = at(day(cancellation[0]), cancellation[1]);
+      version += 1;
+      status = 'cancelled';
+      events.push(eventRow('cancelled', editor.id, when, local(cancellation[2]), version));
+    }
+    if (closing) {
+      const when = at(day(closing[0]), closing[1]);
+      version += 1;
+      status = 'closed';
+      events.push(eventRow('closed', editor.id, when, null, version));
+    }
+    addSite('quality_wirs', {
+      id: wirId, number: index + 1, display_number: displayName, external_reference: external,
+      title: local(title), description: local(description), place_id: key('place', place),
+      asset_id: asset ? key('asset', asset) : null,
+      document_revision_id: reference ? revisionId(reference) : null,
+      itp_point_code: itp, requested_by_id: editor.id, requested_at: requestedAt,
+      inspector_id: inspectorId, inspected_at: inspectedAt, outcome_note: outcomeNote,
+      quality_ncr_id: qualityNcrId,
+      supersedes_wir_id: supersedes === null ? null : key('wir', supersedes),
+      status, version, created_at: requestedAt, updated_at: events.at(-1).at,
+    });
+    for (const event of events) addSite('quality_wir_events', event);
+    if (file) {
+      const filename = `synthetic-${site.code}-${displayName}-request.txt`;
+      const sample = `${filename}\n${local(file[2])}\n`;
+      addSite('attachments', {
+        id: key('wir-file', index), entity_type: 'quality_wir', entity_id: wirId,
+        filename, mime: 'text/plain', size: Buffer.byteLength(sample),
+        content_sha256: createHash('sha256').update(sample).digest('hex'),
+        storage_locator: `synthetic/northline/${site.code}/quality/${filename}`,
+        uploaded_by: editor.id, created_at: at(day(file[0]), file[1]),
+      });
+    }
+  }
+  addSite('quality_wir_counters', { last_number: WIRS.length });
+}
+
 // Keys also define the reset scope. Task events use their logical key because
 // the database allocates their integer primary key.
 const rowKeys = table => table === 'task_events' ? ['task_id', 'at', 'action'] : (compositeKeys[table] ?? ['id']);
@@ -1111,6 +1449,10 @@ export async function apply(db, { password = process.env.NORTHLINE_SEED_PASSWORD
         const events = await tx.all(`SELECT task_id, at, action FROM task_events WHERE ${where}`, ...values);
         const existing = new Set(events.map(eventKey));
         rows = rows.filter(row => !existing.has(eventKey(row)));
+      } else if (table === 'quality_ncrs') {
+        // The head references its own responses: the circular pointer columns
+        // go in as null and are linked below, once the responses are in place.
+        rows = rows.map(row => ({ ...row, current_response_id: null, accepted_response_id: null }));
       }
       counts[table] = await insert(tx, table, rows);
     }
@@ -1129,6 +1471,16 @@ export async function apply(db, { password = process.env.NORTHLINE_SEED_PASSWORD
           id(site.code, 'document', documentIndex));
       }
     }
+    // The NCR heads go in with null response pointers (their referenced rows
+    // are their own children). The links are filled exactly once here; the
+    // guard keeps a response a user recorded on a seeded head in place,
+    // mirroring the document pointer above.
+    for (const row of tables.get('quality_ncrs')) {
+      if (row.current_response_id === null && row.accepted_response_id === null) continue;
+      await tx.run(`UPDATE quality_ncrs SET current_response_id = ?, accepted_response_id = ?
+        WHERE id = ? AND current_response_id IS NULL AND accepted_response_id IS NULL`,
+      row.current_response_id, row.accepted_response_id, row.id);
+    }
     return counts;
   });
 }
@@ -1142,6 +1494,14 @@ const documentRegisterTables = new Set(['documents', 'document_revisions', 'docu
   'document_events', 'correspondence', 'correspondence_recipients', 'correspondence_events',
   'correspondence_transmittal_items', 'correspondence_snapshots']);
 
+// The quality registers are append-only evidence with the same shape: NCR
+// responses and both event tables refuse per-row deletion while the head
+// exists, so the reset removes the heads and lets the declared cascades take
+// the children. The WIR heads go first because a failed inspection names its
+// NCR; the counters follow the heads they allocated.
+const qualityRegisterTables = new Set(['quality_ncr_counters', 'quality_ncr_responses', 'quality_ncr_events',
+  'quality_ncrs', 'quality_wir_counters', 'quality_wir_events', 'quality_wirs']);
+
 export async function reset(db) {
   requireDemoAppEnv();
   const tables = buildDataset();
@@ -1149,6 +1509,14 @@ export async function reset(db) {
     await requireDemoDatabase(tx);
     await lockSites(tx, tables.get('sites'));
     const removed = {};
+    for (const table of ['quality_ncr_responses', 'quality_ncr_events', 'quality_wir_events']) {
+      const [where, ...values] = matchingKeys(table, tables.get(table));
+      removed[table] = Number((await tx.get(`SELECT COUNT(*) AS count FROM ${table} WHERE ${where}`, ...values)).count);
+    }
+    for (const table of ['quality_wirs', 'quality_ncrs', 'quality_wir_counters', 'quality_ncr_counters']) {
+      const [where, ...values] = matchingKeys(table, tables.get(table));
+      removed[table] = Number((await tx.run(`DELETE FROM ${table} WHERE ${where}`, ...values)).rowCount);
+    }
     for (const table of ['document_revisions', 'document_revision_events', 'document_events',
       'correspondence_events', 'correspondence_snapshots']) {
       const [where, ...values] = matchingKeys(table, tables.get(table));
@@ -1160,7 +1528,7 @@ export async function reset(db) {
       removed[table] = Number((await tx.run(`DELETE FROM ${table} WHERE ${where}`, ...values)).rowCount);
     }
     for (const [table, rows] of [...tables].reverse()) {
-      if (documentRegisterTables.has(table)) continue;
+      if (documentRegisterTables.has(table) || qualityRegisterTables.has(table)) continue;
       const [where, ...values] = matchingKeys(table, rows);
       if (table === 'users') {
         const placeholders = rows.map(() => '?').join(', ');

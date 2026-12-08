@@ -7,6 +7,8 @@ export const compositeKeys = {
   site_members: ['site_id', 'user_id'],
   asset_positions: ['asset_id', 'valid_from'],
   asset_replacements: ['site_id', 'predecessor_id'],
+  quality_ncr_counters: ['site_id'],
+  quality_wir_counters: ['site_id'],
 };
 
 // Northline rows have normal ledger entries plus ownership entries so the FITT
