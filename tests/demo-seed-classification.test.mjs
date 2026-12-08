@@ -342,3 +342,41 @@ test('PostgreSQL classification observes a stable snapshot while the application
     t.after(fixture.close);
     await checkConcurrentWrite(fixture.db, fixture.db);
   }));
+
+// A global table has no site and no ledger ownership: its rows must stay in the
+// report but must not be counted as fixture defects. A ledger table keeps its
+// teeth, so a dataset row without an entry is still an anomaly.
+for (const driver of ['sqlite', 'pg']) {
+  const engine = driver === 'sqlite' ? 'SQLite' : isPg ? 'PostgreSQL' : 'PGlite';
+  test(`${engine} classification separates ledger ownership from global users`, t => withDemoEnvironment(async () => {
+    const fixture = driver === 'pg' && isPg ? await openTestDb() : null;
+    if (fixture) t.after(fixture.close);
+    const db = fixture?.db ?? await wbsDatabase(t, driver);
+    await provisionDemoFixture(db);
+    const [site] = buildDataset().get('sites');
+    await insert(db, 'sites', site);
+    await db.run('UPDATE sites SET demo_sandbox = TRUE WHERE id = ?', site.id);
+    const account = { id: randomUUID(), email: 'reporter@example.invalid', name: 'Synthetic reporter',
+      password_hash: 'unusable', password_algo: 'scrypt', created_at: stamp };
+    await insert(db, 'users', account);
+    await insert(db, 'site_members', { site_id: site.id, user_id: account.id, role: 'viewer' });
+
+    const report = await classifyUnregistered(db);
+    const sites = report.tables.find(group => group.table === 'sites');
+    assert.equal(sites.ownership, 'ledger');
+    assert.equal(sites.count, 1);
+    assert.equal(sites.anomalyCount, 1, 'an unregistered dataset site is an anomaly');
+    const users = report.tables.find(group => group.table === 'users');
+    assert.equal(users.ownership, 'global-untracked');
+    assert.equal(users.count, 1, 'the account stays visible');
+    assert.equal(users.anomalyCount, 0, 'a global account is not a fixture defect');
+
+    await recordNorthlineFixtures(db, 'sites', [site]);
+    const repaired = await classifyUnregistered(db);
+    assert.equal(repaired.tables.find(group => group.table === 'sites').anomalyCount, 0);
+    const visible = repaired.tables.find(group => group.table === 'users');
+    assert.equal(visible.count, 1);
+    assert.equal(visible.anomalyCount, 0);
+    assert.match(formatClassification(repaired), /users\s+\|\s+global-untracked\s+\|\s+\(global\)/);
+  }));
+}
