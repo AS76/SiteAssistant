@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { demoDatabaseIsSqlite, requireDemoAppEnv, requireDemoDatabase } from './demo-seed-environment.mjs';
-import { fixtureRecordId, inboundDemoReferences, northlineLedgerPrefix } from './demo-seed-registry.mjs';
+import { fixtureRecordId, inboundDemoReferences, ledgerOwnership, northlineLedgerPrefix } from './demo-seed-registry.mjs';
 
 export const logisticsTables = [
   'purchase_orders', 'purchase_order_items', 'packages', 'package_items',
@@ -246,16 +246,23 @@ export async function classifyFixtureRows(db, { tables, fitt, fittIds, northline
           block: node.block, links, outsideScopeParents: [...node.outsideScope].sort() });
       }
       unregistered.sort((a, b) => a.ref < b.ref ? -1 : 1);
-      groups.push({ table, count: unregistered.length, rows: unregistered });
+      // A global table has no site scope and its rows are not owned through the
+      // ledger (see `globalTables`). Its rows stay in the report, because the
+      // operator must still see who is in the demo, but they are not fixture
+      // defects: only a `ledger` table can report an anomaly. Every row of a
+      // ledger table that is missing an entry is still one.
+      const ownership = ledgerOwnership(table);
+      groups.push({ table, ownership, count: unregistered.length,
+        anomalyCount: ownership === 'ledger' ? unregistered.length : 0, rows: unregistered });
     }
     return { readOnly: true, reviewCutoff: cutoff, tables: groups };
   });
 }
 
 export function formatClassification(report) {
-  const header = ['table', 'site', 'origin', 'record reference', 'FK block', 'logistics key'];
-  const lines = report.tables.flatMap(({ table, rows }) => rows.map(row =>
-    [table, row.site == null ? '(global)' : JSON.stringify(row.site), row.origin, row.ref.slice(0, 12),
+  const header = ['table', 'ownership', 'site', 'origin', 'record reference', 'FK block', 'logistics key'];
+  const lines = report.tables.flatMap(({ table, ownership, rows }) => rows.map(row =>
+    [table, ownership ?? 'ledger', row.site == null ? '(global)' : JSON.stringify(row.site), row.origin, row.ref.slice(0, 12),
       row.block.slice(0, 12), row.fingerprint.businessKey ? JSON.stringify(row.fingerprint.businessKey) : '']));
   const widths = header.map((label, index) => lines.reduce((width, line) => Math.max(width, line[index].length), label.length));
   const table = [header, widths.map(width => '-'.repeat(width)), ...lines]

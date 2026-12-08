@@ -14,7 +14,7 @@ cmp "$REPORT_DIR/first.txt" "$REPORT_DIR/second.txt"
 
 For the PostgreSQL rehearsal, select `DB_DRIVER=pg` and supply the isolated copy through `DATABASE_URL`. The CLI opens the existing SQLite file read-only. Both modes skip schema initialization and migrations. Stdout contains a JSON object, a blank line, then a table with one row per finding. A successful exit means the report was generated. Inspect the counts to decide whether reconciliation is needed.
 
-The report covers the fixture tables of both seeds on sites with `demo_sandbox=true`. Child tables inherit scope from their owning parent. Global users appear with a null site when they have a sandbox membership or a current fixture identity. A row with a canonical `demo_seed_records` entry is registered. A Northline marker without its canonical entry is reported as a gap.
+The report covers the fixture tables of both seeds on sites with `demo_sandbox=true`. Child tables inherit scope from their owning parent. Global users appear with a null site when they have a sandbox membership or a current fixture identity. A row with a canonical `demo_seed_records` entry is registered. A Northline marker without its canonical entry is reported as a gap. Each table group carries `ownership` (`ledger` for a table the ledger owns, `global-untracked` for the global `users` table), the number of visible unregistered rows in `count`, and `anomalyCount`, the number of those rows that are fixture defects. Users stay visible in the report but are never counted as defects: the seed deletes its own accounts only by the deterministic fixture id, never by membership or existence. Every unregistered row of a `ledger` table is still an anomaly, so a missing ledger entry keeps its signal.
 
 - `legacy-seed` means that a row without ownership has a key emitted by the current generator. Logistics keys use the site and shipment or order numbers, with the package number, line number and other discriminator values where applicable. A receipt also compares quantity and creation timestamp because a shipment can have several receipts for a line. Other tables use deterministic seed identities, or fixture-specific keys for generated task events and deviation exports.
 - `undetermined` means that the current fixture key comparison found no match. The row can come from an application write or a removed fixture. Review its archived source before deciding.
@@ -23,6 +23,17 @@ The report covers the fixture tables of both seeds on sites with `demo_sandbox=t
 - Use the full `ref` to correlate findings with a private manifest. It is SHA-256 of the UTF-8 JSON array `[table, record_id]`, serialised without whitespace. The ledger uses the primary key as text. The composite key for `shipment_packages` is the JSON string of `[shipment_id, package_id]`, with both values converted to text. The formatter abbreviates hashes for reading. Keep the report and any database key mappings private.
 
 Classification takes a snapshot at the start of its database reads. A concurrent commit can appear in a subsequent report. Run the two-report comparison against an unchanged copy. The concurrency test pauses a database read, commits a shipment and its link through the application service, then verifies that the in-flight report matches the previous snapshot and the next report includes the new rows. The SQLite concurrency test uses WAL.
+
+## Adopt the seed's own pre-existing rows
+
+An apply registers the dataset rows it finds by their deterministic ledger key even when they already existed, because `INSERT ... ON CONFLICT DO NOTHING` returns only the new rows. The same backfill is available alone, for a database restored or partially reset before that rule existed:
+
+```sh
+env -u DATABASE_URL APP_ENV=demo DB_DRIVER=sqlite DATA_DIR="$DEMO_COPY" \
+  node server/seed-northline.mjs --register-existing
+```
+
+The command is idempotent, reports how many existing dataset rows it found per table, and writes ledger entries only: it never updates, reinserts or otherwise touches the rows, so append-only triggers and the audit trail stay silent. Identity is always the exact deterministic key, an `id` or the declared composite pair, never a business code, membership or mere existence. A site a person created with the seed's code is not adopted, and a real visitor's `(site_id, user_id)` pair is not a dataset pair. Users are global and stay untracked by design; the report lists them with `global-untracked` ownership. A non-shell dataset row that remains unregistered is still reported as an anomaly.
 
 ## Prepare an approved row manifest and backup
 

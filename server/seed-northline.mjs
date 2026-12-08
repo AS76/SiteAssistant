@@ -4,7 +4,7 @@ import { demoReferenceDay } from './demo-reference-day.mjs';
 import { shiftFixtureDates } from './demo-fixture-dates.mjs';
 import { stat } from 'node:fs/promises';
 import { requireDemoAppEnv, requireDemoDatabase } from './demo-seed-environment.mjs';
-import { clearNorthlineFixtures, compositeKeys, fixtureRecordId, northlineLedgerPrefix, recordIdValues,
+import { clearNorthlineFixtures, compositeKeys, fixtureRecordId, globalTables, northlineLedgerPrefix, recordIdValues,
   recordNorthlineFixtures } from './demo-seed-registry.mjs';
 import { snapshotHash } from './correspondence.mjs';
 import { findTemplate } from './checklists.mjs';
@@ -1526,14 +1526,54 @@ async function insert(tx, table, rows, insertedIds) {
   const primaryKey = (compositeKeys[table] ?? ['id']).join(', ');
   const inserted = await tx.all(`INSERT INTO ${table} (${columns.join(', ')})
     VALUES ${tuples.join(', ')}${conflict} RETURNING ${primaryKey}`, ...values);
-  await recordNorthlineFixtures(tx, table, inserted);
+  // A global table is not owned through the ledger: see `globalTables`.
+  if (!globalTables.has(table)) await recordNorthlineFixtures(tx, table, inserted);
   // Primary keys of the rows this apply actually inserted. The linking steps
   // below use them so they touch only fresh heads: a null pointer on an
   // existing row is not evidence that the seed still owns it.
   if (insertedIds) {
     insertedIds.set(table, new Set(inserted.map(row => row[(compositeKeys[table] ?? ['id'])[0]])));
   }
+  // The apply filters task events against the stored logical key before this
+  // call, so every event passed here is new and its database id is what the
+  // ledger records. Their RETURNING clause carries only that id.
+  if (table === 'task_events' || globalTables.has(table)) return inserted.length;
+  const returned = new Set(inserted.map(row => fixtureRecordId(table, row)));
+  await registerExistingRows(tx, table, rows.filter(row => !returned.has(fixtureRecordId(table, row))));
   return inserted.length;
+}
+
+// ON CONFLICT DO NOTHING hides the rows that already existed, so an earlier
+// apply, a partial reset or a restored database can leave seed-owned rows
+// without a ledger entry. Existence alone is not identity: a person can create
+// a site with the same code, and a real visitor is a member of a demo site.
+// Only the exact deterministic key of the dataset (`id`, or `compositeKeys`) is
+// adopted, and adoption writes ledger entries only. The existing rows are never
+// updated, reinserted or otherwise touched, so append-only triggers and the
+// audit trail stay silent.
+async function registerExistingRows(tx, table, rows) {
+  if (!rows.length || globalTables.has(table)) return 0;
+  // Task events allocate their integer id, so the deterministic key is the
+  // logical one; the row is fetched first and recorded by the id it carries.
+  const columns = table === 'task_events' ? ['id', ...rowKeys(table)] : rowKeys(table);
+  const [condition, ...values] = matchingKeys(table, rows);
+  const found = await tx.all(`SELECT ${columns.join(', ')} FROM ${table} WHERE ${condition}`, ...values);
+  await recordNorthlineFixtures(tx, table, found);
+  return found.length;
+}
+
+// Standing backfill for a database seeded before this rule existed. It adopts
+// the same rows an apply would, writes nothing but ledger entries, and is
+// idempotent: a second run finds the same rows and adds no duplicate key.
+export async function registerExisting(db) {
+  requireDemoAppEnv();
+  const tables = buildDataset();
+  return db.transaction(async tx => {
+    await requireDemoDatabase(tx);
+    const registered = {};
+    for (const [table, rows] of tables) registered[table] = await registerExistingRows(tx, table, rows);
+    return registered;
+  });
 }
 
 async function lockSites(tx, sites) {
@@ -1603,7 +1643,13 @@ export async function apply(db, { password = process.env.NORTHLINE_SEED_PASSWORD
         const [where, ...values] = matchingKeys(table, rows);
         const events = await tx.all(`SELECT task_id, at, action FROM task_events WHERE ${where}`, ...values);
         const existing = new Set(events.map(eventKey));
-        rows = rows.filter(row => !existing.has(eventKey(row)));
+        const present = rows.filter(row => existing.has(eventKey(row)));
+        const presentKeys = new Set(present.map(eventKey));
+        rows = rows.filter(row => !presentKeys.has(eventKey(row)));
+        // The stored events are filtered out before `insert`, so its early
+        // return never sees them: adopt the ones that already exist here, by
+        // the id they carry, or a restored database keeps them unregistered.
+        await registerExistingRows(tx, table, present);
       } else if (table === 'quality_ncrs') {
         // The head references its own responses: the circular pointer columns
         // go in as null and are linked below, once the responses are in place.
@@ -1719,8 +1765,8 @@ if (import.meta.main) {
   if (args.length === 0) {
     console.log(JSON.stringify({ dryRun: true, ...plan() }, null, 2));
   } else {
-    if (args.length !== 1 || !['--apply', '--reset'].includes(args[0])) {
-      throw new Error('Usage: node server/seed-northline.mjs [--apply | --reset]');
+    if (args.length !== 1 || !['--apply', '--reset', '--register-existing'].includes(args[0])) {
+      throw new Error('Usage: node server/seed-northline.mjs [--apply | --reset | --register-existing]');
     }
     if (process.env.NODE_ENV === 'production') throw new Error('Synthetic seed is disabled in production.');
     requireDemoAppEnv();
@@ -1732,7 +1778,9 @@ if (import.meta.main) {
     }
     const db = await openDb(undefined, { migrate: false, initializeSchema: false });
     try {
-      const result = args[0] === '--apply' ? { applied: true, inserted: await apply(db) } : { reset: true, removed: await reset(db) };
+      const result = args[0] === '--apply' ? { applied: true, inserted: await apply(db) }
+        : args[0] === '--reset' ? { reset: true, removed: await reset(db) }
+          : { registered: await registerExisting(db) };
       console.log(JSON.stringify(result, null, 2));
     } finally {
       await closeDb(db);
