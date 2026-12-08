@@ -2,3 +2,35 @@
 title: Luoghi
 description: La vista Luoghi del cantiere selezionato e i collegamenti con la struttura progetto.
 ---
+
+La vista **Luoghi** mostra l'albero dei luoghi del **cantiere selezionato**: la radice è il cantiere stesso e ogni luogo ha un tipo e un padre. Serve a dare una posizione agli [asset](../asset/) e a collegare i luoghi ai nodi della [struttura progetto](../wbs/).
+
+## L'albero
+
+A cosa serve: orientarsi nella struttura fisica del cantiere.
+
+1. Apri **Luoghi** dalla navigazione: a sinistra l'albero con il nome del cantiere in cima, a destra la scheda (**Seleziona un luogo per aprire la scheda.**).
+2. Apri e chiudi un ramo con il pulsante di espansione; ogni nodo mostra nome, **tipo** e **stato**.
+3. Filtra con **Tipo** (**Tutti i tipi**: **Edificio**, **Piano**, **Zona**, **Locale**), **Stato** (**Attivo** / **Archiviato** / **Tutti gli stati**) e, se il modulo WBS è attivo, **Filtra per nodo WBS** (**Tutti i nodi WBS**): mostra solo i luoghi collegati a quel nodo.
+
+I tipi seguono un ordine fisso — edificio, piano, zona, locale — e un luogo non può avere come padre un tipo uguale o inferiore al proprio; non può nemmeno essere spostato sotto sé stesso o un suo discendente.
+
+## La scheda del luogo
+
+A cosa serve: vedere percorso, dipendenze e storico di un singolo luogo.
+
+La scheda mostra il **Percorso del luogo** dal cantiere fino al luogo, tipo, stato, date di creazione e modifica, l'**ID** e le **Dipendenze**: **Figli diretti attivi** e **Asset con posizione corrente nel sottoalbero**. Seguono lo storico delle operazioni registrate (creazione, modifica, spostamento, archiviazione, con autore e ora) e le **evidenze** allegate.
+
+Se il cantiere ha una struttura progetto, la scheda mostra anche i **Nodi WBS collegati**: puoi **Collega** un nodo attivo con un motivo facoltativo e **Scollega** un collegamento attivo con un **Motivo dello scollegamento** obbligatorio; i collegamenti chiusi restano in **Collegamenti precedenti** con il periodo di validità.
+
+## Chi può modificare
+
+I comandi **Nuovo luogo**, **Rinomina**, **Sposta** e **Archivia** sono riservati a `owner` (e al ruolo dei visitatori della demo, `demo_user`); `editor` non li vede. Il nome è lungo al massimo 200 caratteri, il motivo 2000.
+
+**Archivia** è bloccato se il luogo ha figli diretti attivi o asset con posizione corrente: il modulo mostra **Prima di archiviare, risolvi le dipendenze indicate.** L'archiviazione non cancella nulla: il luogo resta leggibile con stato **Archiviato**.
+
+## Limiti
+
+- La vista richiede la connessione: offline mostra **I luoghi sono disponibili con una connessione.**
+- Il filtro per nodo WBS compare solo se il modulo **Struttura progetto** è attivo per te.
+- Non esiste l'eliminazione: si archivia soltanto.

@@ -2,3 +2,36 @@
 title: Asset
 description: La vista Asset del cantiere selezionato — attrezzature registrate e la loro posizione.
 ---
+
+La vista **Asset** è il **Registro asset** del cantiere selezionato: ogni attrezzatura registrata ha un **tag** univoco nel cantiere, uno stato operativo e una **Posizione corrente** in un [luogo](../luoghi/).
+
+## L'elenco e la scheda
+
+A cosa serve: trovare un'attrezzatura e leggerne la scheda.
+
+1. Filtra con **Cerca per tag o seriale**, **Stato** (**Tutti gli stati** più **Previsto**, **Installato**, **Sostituito**, **Dismesso**), **Luogo e discendenti** (**Tutti i luoghi**) e la casella **Includi asset archiviati**.
+2. Ogni riga mostra `tag · nome`, lo stato (con **Archiviato** se archiviato) e la posizione corrente come percorso del luogo, oppure **Nessuna posizione**. Se il filtro non dà risultati: **Nessun asset per i filtri selezionati.**
+3. Apri la **Scheda asset**: **Seriale**, **Produttore**, **Modello**, **Data di installazione**, **Data di messa in servizio**, **Garanzia** (**Inizio garanzia**, **Fine garanzia**, **Fornitore della garanzia**), **Posizione corrente**, **Ultimo stato operativo**, lo **Storico delle posizioni** (**Valida dal** / **Valida fino al**), le **Modifiche tracciate** (con **Autore**, **Data e ora effettive**, **Registrato il** e i campi modificati) e le evidenze. I campi vuoti mostrano **Non indicato**.
+
+## Stati e comandi
+
+| Stato | Comandi disponibili |
+| :-- | :-- |
+| **Previsto** | **Installa**, **Dismetti** |
+| **Installato** | **Trasferisci**, **Sostituisci**, **Dismetti** |
+| **Sostituito** | **Proponi passaggio del tag**, se esiste un successore senza proposta |
+| **Dismesso** | Nessuno: stato terminale |
+
+Le transizioni consentite sono `planned → installed | decommissioned` e `installed → replaced | decommissioned`; `replaced` e `decommissioned` sono terminali. Un asset **Installato** richiede la **Data di installazione** e un luogo (**Luogo (obbligatorio)**, **Seleziona un luogo.**); la fine della garanzia non può precedere l'inizio (**La garanzia deve terminare alla data di inizio o dopo.**); il tag è unico tra gli asset attivi del cantiere (**Il tag è già in uso nel registro di questo cantiere.**); dismettere un asset previsto richiede un motivo.
+
+## Posizione e sostituzione
+
+La posizione è un intervallo con **Valida dal**: **Trasferisci** chiude la posizione corrente e ne apre una nuova con motivo, e non può iniziare nel futuro. Solo gli asset previsti o installati possono avere una posizione corrente.
+
+**Sostituisci** passa da installato a sostituito collegando un successore (previsto o installato, non già collegato a un altro predecessore) con data e motivo: la sostituzione non può precedere l'installazione. **Proponi passaggio del tag** registra il tag del sostituito come proposta: viene applicato al successore quando il predecessore viene archiviato.
+
+## Chi può modificare e limiti
+
+- Scrivere richiede il ruolo `owner` o `editor` **e** il modulo **Scrittura asset** (`assets_write`), attivo per impostazione predefinita ma escludibile dall'owner per singolo membro: se manca, la modifica è disabilitata e il server risponde **La modifica degli asset è disabilitata per il tuo account in questo cantiere.**
+- Se la scheda è cambiata nel frattempo il salvataggio è rifiutato: **L’asset è stato modificato. Ricarica la scheda prima di salvare.**
+- La vista richiede la connessione: offline mostra **Il registro asset è disponibile con una connessione.**

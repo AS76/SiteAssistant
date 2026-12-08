@@ -2,3 +2,35 @@
 title: Places
 description: The Places view of the selected site and its links to the project structure.
 ---
+
+The **Places** view shows the place tree of the **selected site**: the root is the site itself and every place has a kind and a parent. It gives a location to [assets](../asset/) and links places to the nodes of the [project structure](../wbs/).
+
+## The tree
+
+What it is for: navigating the physical structure of the site.
+
+1. Open **Places** from the navigation: on the left the tree with the site name at the top, on the right the details panel (**Select a place to open its details.**).
+2. Expand and collapse a branch with the expand button; every node shows name, **kind** and **status**.
+3. Filter with **Kind** (**All types**: **Building**, **Floor**, **Zone**, **Room**), **Status** (**Active** / **Archived** / **All statuses**) and, if the WBS module is active, **Filter by WBS node** (**All WBS nodes**): it shows only the places linked to that node.
+
+Kinds follow a fixed order — building, floor, zone, room — and a place cannot have a parent of the same or a lower kind; it cannot be moved below itself or one of its descendants either.
+
+## The place details
+
+What it is for: reading the path, dependencies and history of a single place.
+
+The details show the **Place path** from the site down to the place, kind, status, creation and update dates, the **ID** and the **Dependencies**: **Active direct children** and **Assets currently located in the subtree**. Then the recorded **history** (create, update, move, archive, with author and time) and the attached **evidence**.
+
+If the site has a project structure, the details also show the **Linked WBS** nodes: you can **link** an active node with an optional reason and **unlink** an active link with a mandatory **Unlink reason**; closed links stay under **Previous links** with their validity period.
+
+## Who can edit
+
+The **New place**, **Rename**, **Move** and **Archive** actions are reserved to `owner` (and to the demo visitor role, `demo_user`); `editor` does not see them. The name is at most 200 characters, the reason 2000.
+
+**Archive** is blocked when the place has active direct children or assets currently located in it: the module shows **Resolve the listed dependencies before archiving.** Archiving deletes nothing: the place stays readable with status **Archived**.
+
+## Limits
+
+- The view requires a connection: offline it shows **Places are available when you are online.**
+- The WBS-node filter appears only if the **Project structure** module is active for you.
+- There is no deletion: you archive only.
