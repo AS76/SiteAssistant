@@ -678,7 +678,7 @@ function renderChrome() {
   const rail = window.matchMedia('(min-width: 1180px)').matches;
   const destinations = rail ? [] : visibleModules(headerNavItems(), currentModules());
   const more = !rail && !destinations.includes(view);
-  const navLabel = key => t(({ bookings: 'bookingsShort', diary: 'diaryNav', progress: rail ? 'progress' : 'progressShort' })[key] || key);
+  const navLabel = key => t(({ bookings: 'bookingsShort', diary: 'diaryNav', progress: rail ? 'progress' : 'progressShort', client_messages: 'clientMessages' })[key] || key);
   const navLink = key => {
     const active = view === key;
     return `<a href="#${key}"${active ? ' aria-current="page"' : ''}>${icon(key)}<span>${navLabel(key)}</span></a>`;
@@ -3440,7 +3440,7 @@ function renderWorkforcePresence(date) {
     ? coreTable(['coreEmployee', 'workforceCompany', 'shift', 'workforceStart', 'workforceFinish'],
       rows.map(row => [coreValue([row.firstName, row.lastName].filter(Boolean).join(' ') || null), coreValue(row.company),
         t(row.shift || 'coreUnknown'), coreValue(row.startTime), coreValue(row.finishTime)]))
-    : empty('noResults', 'noResultsHint'));
+    : empty('presenceEmpty', 'presenceEmptyHint'));
 }
 function renderBookings() {
   const days = coreData('workDays'), employees = coreData('employees'), items = coreData('progress');
