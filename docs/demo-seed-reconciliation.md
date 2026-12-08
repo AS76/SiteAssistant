@@ -66,7 +66,7 @@ For compensation, re-insert the captured rows with their original keys, values a
 
 Keep any row for which historical ownership or disposability remains uncertain. Leave the record and ledger unchanged. The FITT `--reset` and `--reset-apply` preflight refuses to proceed while the two Northline sandbox sites have unregistered logistics rows. This includes unknown origins. The preflight does not convert report blocks to ownership. Keep writers quiesced when verifying any reconciled reset on the copy.
 
-This option preserves the data and delays reset until all blocking rows receive an approved decision. Keep the classifications and record the missing evidence for each pending row. The separate Northline reset works from its generated fixture keys and clears its ownership entries. It is unsuitable for reconciling a historical manifest.
+This option preserves the data and delays reset until all blocking rows receive an approved decision. Keep the classifications and record the missing evidence for each pending row. The separate Northline reset removes the rows of the two seeded sites that the plan or the ownership ledger describes, then clears its ownership entries. It is unsuitable for reconciling a historical manifest.
 
 ## Verify the synthetic rehearsal
 
@@ -91,3 +91,5 @@ DEMO_REFERENCE_DAY=2026-12-08 APP_ENV=demo DB_DRIVER=pg DATABASE_URL=... \
 ```
 
 Omitting the variable keeps the historical fixture dates, which is what the test suite expects.
+
+Moving the day of an already seeded demo does not need a reset first: the next apply detects that the stored site window belongs to another day and rebuilds the Northline fixture inside its own transaction, then writes the new window. The rows a person created in the demo are left in place; only the rows the seed owns are replaced.
