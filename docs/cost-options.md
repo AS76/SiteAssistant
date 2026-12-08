@@ -1,6 +1,6 @@
 # Multi-user demo — cost assessment
 
-Status: **SUPERSEDED (2026-11-10).** Railway set aside: the operational DB is **Neon** (`eu-central-1`), the app runs on the Hostinger VPS. This document remains only as a historical cost comparison. See [architecture.md](architecture.md).
+Status: **SUPERSEDED (2026-11-10).** At that date Railway was set aside: the operational DB was **Neon** (`eu-central-1`) and the app ran on the Hostinger VPS. This document remains only as a historical cost comparison. **Note (2026-12-08):** the situation has since changed — the public demo now runs on Railway with its own PostgreSQL, as described in [architecture.md](architecture.md). The historical text below is left unchanged.
 
 ## Goal
 
