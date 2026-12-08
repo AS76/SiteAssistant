@@ -18,7 +18,7 @@ What it is for: putting work on site with someone who executes it and someone wh
 2. Fill in title, area and company.
 3. Choose **executor** and **reviewer** from the site member lists; for someone without an account, such as a subcontractor, choose **Another person…** and type the name. They must still be two different people.
 4. Choose the **type** — **Ordinary** or **Corrective** — the **priority** and, if needed, the **due date**.
-5. If the site has a **Project structure** (WBS), choose which node to link the task to; the default is **Unlinked**, and you can link it later from the card.
+5. If the site has a **Project structure** (WBS), choose which node to link the task to; the default is **WBS not linked**, and you can link it later from the card.
 6. Press **Save**: the task starts in status `todo` and appears in the **To do** column.
 
 | Field | Required | Notes |
@@ -31,7 +31,7 @@ What it is for: putting work on site with someone who executes it and someone wh
 | Type | No | **Ordinary** (default) or **Corrective** |
 | Priority | Yes | `normal`, `high`, `urgent` |
 | Due date | No | Date, pre-filled with today |
-| Project structure | No | A WBS node of the site; when left empty the card shows **Unlinked** |
+| Project structure | No | A WBS node of the site; when left empty the card shows **WBS not linked** |
 
 **The executor and the reviewer must be two different people**: the application rejects the assignment if they coincide.
 
@@ -125,7 +125,7 @@ For less frequent moves — or to read the history while you decide — open the
 
 What it is for: anchoring each task to the **Project structure** node it belongs to, so progress and planning speak about the same work line.
 
-1. The link is also chosen at creation, with the **Project structure** selector in the **New task** form; if you leave it empty the card shows **Unlinked**.
+1. The link is also chosen at creation, with the **Project structure** selector in the **New task** form; if you leave it empty the card shows **WBS not linked**.
 2. Open the task detail: the **Project structure** row shows the linked node, with its code and description.
 3. For owners and editors the same row offers **Link to WBS**: the list shows the site's nodes and preselects the current one.
 4. Pick the node and press **Save**: cards, detail, filters and linked views show the new link immediately.

@@ -103,7 +103,7 @@ This page collects the changes visible to those who use the application. It is n
 
 - **Quick status change from task cards.** On the board every card has a **⋯** button that opens the **Change status** menu: the dialog shows the current status and only the allowed moves, each with **Move to …**. When the move requires a note or a reason the usual dialog opens, otherwise the change is recorded straight away. Same permissions and same history as the detail. See [Tasks](../../moduli/attivita/#change-a-status-from-the-board).
 
-- **Tasks link to the project structure.** The **New task** form has a **Project structure** selector, and in the detail the **Project structure** row shows the linked node with a **Link to WBS** command for owners and editors. Cards, filters and linked views show the node, or **Unlinked** when there is no link. See [Tasks](../../moduli/attivita/#link-a-task-to-the-wbs) and [Project structure](../../moduli/wbs/).
+- **Tasks link to the project structure.** The **New task** form has a **Project structure** selector, and in the detail the **Project structure** row shows the linked node with a **Link to WBS** command for owners and editors. Cards, filters and linked views show the node, or **WBS not linked** when there is no link. See [Tasks](../../moduli/attivita/#link-a-task-to-the-wbs) and [Project structure](../../moduli/wbs/).
 
 - **The project structure becomes operational.** The **Project structure** view is no longer read-only: nodes can be created and edited (**Create node**, **Edit**), local changes stay separate from imported values, and an import is reconciled without losing the work already done. See [Project structure](../../moduli/wbs/).
 
