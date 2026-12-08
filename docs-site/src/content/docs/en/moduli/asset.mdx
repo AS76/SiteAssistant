@@ -2,3 +2,36 @@
 title: Assets
 description: The Assets view of the selected site — registered equipment and its location.
 ---
+
+The **Assets** view is the **Asset register** of the selected site: every registered piece of equipment has a **tag** that is unique within the site, an operational status and a **Current position** in a [place](../luoghi/).
+
+## The list and the details
+
+What it is for: finding a piece of equipment and reading its record.
+
+1. Filter with **Search by tag or serial number**, **Status** (**All statuses** plus **Planned**, **Installed**, **Replaced**, **Decommissioned**), **Place and descendants** (**All places**) and the **Include archived assets** checkbox.
+2. Each row shows `tag · name`, the status (with **Archived** if archived) and the current position as the place path, or **No position**. If the filters match nothing: **No assets match the selected filters.**
+3. Open the **Asset details**: **Serial number**, **Manufacturer**, **Model**, **Installation date**, **Commissioning date**, **Warranty** (**Warranty start**, **Warranty end**, **Warranty provider**), **Current position**, **Last operational status**, the **Position history** (**Valid from** / **Valid to**), the **Tracked changes** (with **Author**, **Effective date and time**, **Recorded at** and the changed fields) and any evidence. Empty fields show **Unspecified**.
+
+## Statuses and actions
+
+| Status | Available actions |
+| :-- | :-- |
+| **Planned** | **Install**, **Decommission** |
+| **Installed** | **Transfer**, **Replace**, **Decommission** |
+| **Replaced** | **Propose tag transfer**, if a successor exists without a proposal |
+| **Decommissioned** | None: terminal status |
+
+Allowed transitions are `planned → installed | decommissioned` and `installed → replaced | decommissioned`; `replaced` and `decommissioned` are terminal. An **Installed** asset requires the **Installation date** and a place (**Place (required)**, **Select a place.**); the warranty end cannot be before the warranty start (**Warranty must end on or after its start date.**); the tag is unique among the active assets of the site (**The tag is already in use in this site’s register.**); decommissioning a planned asset requires a reason.
+
+## Position and replacement
+
+A position is an interval with **Valid from**: **Transfer** closes the current position and opens a new one with a reason, and it cannot start in the future. Only planned or installed assets can have a current position.
+
+**Replace** moves from installed to replaced by linking a successor (planned or installed, not already linked to another predecessor) with an effective date and a reason: the replacement cannot predate the installation. **Propose tag transfer** records the replaced asset's tag as a proposal: it is applied to the successor when the predecessor is archived.
+
+## Who can edit, and limits
+
+- Writing requires the `owner` or `editor` role **and** the **Asset editing** module (`assets_write`), enabled by default but excludable by the owner per member: when it is missing, editing is disabled and the server answers **Asset editing is disabled for your account at this site.**
+- If the record changed in the meantime the save is refused: **The asset has changed. Reload its record before saving.**
+- The view requires a connection: offline it shows **The asset register is available when you are online.**
