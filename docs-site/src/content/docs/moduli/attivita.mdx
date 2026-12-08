@@ -88,20 +88,20 @@ A cosa serve: registrare il passaggio di stato con la persona, l'ora e la nota c
 
 1. Apri il dettaglio dell'attività dalla scheda o dalla riga.
 2. Guarda lo **stato corrente** e i pulsanti disponibili: cambiano con lo stato.
-3. Premi il pulsante del passaggio che devi fare — per esempio **Avvia**, **Sottoponi a verifica**, **Blocca**.
+3. Premi il pulsante del passaggio che devi fare — per esempio **Passa a In corso**, **Passa a Da verificare**, **Passa a Bloccata**. I pulsanti riportano la destinazione con la formula **Passa a**; fanno eccezione **Verifica**, **Respingi** e **Riprendi**, che hanno un nome proprio.
 4. Scrivi la **nota** o la **motivazione** richiesta dal passaggio.
 5. Conferma nel modulo, quando richiesto. La **Cronologia** nel dettaglio registra chi ha cambiato lo stato, quando e con quale nota.
 
 | Da | A | Cosa fai | Cosa serve |
 | :-- | :-- | :-- | :-- |
-| `todo` | `in_progress` | **Avvia** | — |
-| `todo` | `blocked` | **Blocca** | Motivazione |
-| `in_progress` | `to_verify` | **Sottoponi a verifica** | Nota di esecuzione |
-| `in_progress` | `blocked` | **Blocca** | Motivazione |
+| `todo` | `in_progress` | **Passa a In corso** | — |
+| `todo` | `blocked` | **Passa a Bloccata** | Motivazione |
+| `in_progress` | `to_verify` | **Passa a Da verificare** | Nota di esecuzione |
+| `in_progress` | `blocked` | **Passa a Bloccata** | Motivazione |
 | `to_verify` | `closed` | **Verifica** | Allegato e nota di verifica, oppure deroga motivata |
 | `to_verify` | `in_progress` | **Respingi** | Nota obbligatoria su cosa rifare |
-| `to_verify` | `blocked` | **Blocca** | Motivazione |
-| `closed` | `in_progress` | **Riapri** | Motivazione; solo il verificatore assegnato o un owner |
+| `to_verify` | `blocked` | **Passa a Bloccata** | Motivazione |
+| `closed` | `in_progress` | **Passa a In corso** | Motivazione; solo il verificatore assegnato o un owner |
 | `blocked` | Stato precedente al blocco | **Riprendi** | Passaggio immediato se lo stato precedente è disponibile |
 
 :::caution[Se il passaggio non è disponibile]

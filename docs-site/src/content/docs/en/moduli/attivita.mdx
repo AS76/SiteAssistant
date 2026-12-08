@@ -88,20 +88,20 @@ What it is for: recording the status change with the person, the time and the no
 
 1. Open the task detail from the card or the row.
 2. Look at the **current status** and the available buttons: they change with the status.
-3. Press the button for the move you need — for example **Start**, **Submit for review**, **Block**.
+3. Press the button for the move you need — for example **Move to In progress**, **Move to To verify**, **Move to Blocked**. The buttons name the destination with **Move to**; **Verify**, **Reject** and **Resume** are the exceptions and carry their own name.
 4. Write the **note** or **reason** the move requires.
 5. Confirm in the form when prompted. The task’s **History** records who changed the status, when and with which note.
 
 | From | To | What you do | What it requires |
 | :-- | :-- | :-- | :-- |
-| `todo` | `in_progress` | **Start** | — |
-| `todo` | `blocked` | **Block** | A reason |
-| `in_progress` | `to_verify` | **Submit for review** | An execution note |
-| `in_progress` | `blocked` | **Block** | A reason |
+| `todo` | `in_progress` | **Move to In progress** | — |
+| `todo` | `blocked` | **Move to Blocked** | A reason |
+| `in_progress` | `to_verify` | **Move to To verify** | An execution note |
+| `in_progress` | `blocked` | **Move to Blocked** | A reason |
 | `to_verify` | `closed` | **Verify** | An attachment and a verification note, or a waiver with a reason |
 | `to_verify` | `in_progress` | **Reject** | A required note explaining what to redo |
-| `to_verify` | `blocked` | **Block** | A reason |
-| `closed` | `in_progress` | **Reopen** | A reason; only the designated reviewer or an owner |
+| `to_verify` | `blocked` | **Move to Blocked** | A reason |
+| `closed` | `in_progress` | **Move to In progress** | A reason; only the designated reviewer or an owner |
 | `blocked` | Status before the block | **Resume** | Takes effect immediately if the previous status is available |
 
 :::caution[If the move is not available]
