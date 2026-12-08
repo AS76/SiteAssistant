@@ -5,6 +5,12 @@ description: Changes to SiteAssistant that change the product or how you use it.
 
 This page collects the changes visible to those who use the application. It is not a technical changelog: for that, see the commit history in the repository.
 
+## 8 December 2026
+
+- **Demo data: the Northline sites exercise the new registers.** The two pilot demo sites now also carry the place hierarchy with its links to the project structure, assets with dated positions and replacements, the document register with draft, issued and superseded revisions, the correspondence register with RFIs, transmittals and deadlines, and the NCR and WIR quality registers with full lifecycles: responses, verifications, passed and failed inspections. The pilot sites' module preset is **Full**, which also grants the strict modules such as documents and quality. See [Demo data](../../guida/dati-dimostrativi/).
+
+## 7 December 2026
+
 ## 7 December 2026
 
 - **NCR register: the nonconformance register.** The new `quality` module keeps the site's nonconformance reports, with a unique progressive number (shown as `NCR-0001`) and a lifecycle that keeps four facts apart: recording a response, accepting it, verifying the resolution and closing the report. Accepting a response is not verifying that the works were corrected, and closing an NCR is not contractual acceptance of the works. Responses are immutable and numbered: a rejection leaves them in history and the head returns to `issued`, so the corrected response takes the next sequence number. The author of a response cannot accept it, and the author of the accepted response cannot verify its resolution, which requires at least one evidence attachment and a note. The module is off by default: owners and editors write, and verification also belongs to whoever carries the `verify` capability. Attachments follow the rules of client message documents: 10 MiB and the same allowlist. The **Quality** view exposes the register: a list with status and severity filters, draft creation and editing, a detail view with immutable responses, accepting or rejecting, resolving with a note and at least one attachment, closing and cancelling, and attachments. See [NCR register](../../moduli/qualita/) and [REST API](../../riferimento/api/#ncr-register).

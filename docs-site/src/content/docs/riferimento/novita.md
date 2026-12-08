@@ -5,6 +5,12 @@ description: Le modifiche a SiteAssistant che cambiano il prodotto o il modo di 
 
 Questa pagina raccoglie le modifiche visibili a chi usa l'applicazione. Non è un changelog tecnico: per quello vale la cronologia dei commit nel repository.
 
+## 8 dicembre 2026
+
+- **Dati dimostrativi: i cantieri Northline esercitano i nuovi registri.** I due cantieri pilot della demo hanno ora anche la gerarchia dei luoghi con i collegamenti alla struttura progetto, gli asset con posizioni datate e sostituzioni, il registro documenti con revisioni in bozza, emesse e sostituite, il registro di corrispondenza con RFI, trasmettali e scadenze, e i registri qualità NCR e WIR con cicli di vita completi: risposte, verifiche, ispezioni superate e respinte. Il preset di accesso dei cantieri pilot è **Completo**, che concede anche i moduli severi come documenti e qualità. Vedi [Dati dimostrativi](../../guida/dati-dimostrativi/).
+
+## 7 dicembre 2026
+
 ## 7 dicembre 2026
 
 - **Registro NCR: il registro delle non conformità.** Il nuovo modulo `quality` tiene i rapporti di non conformità del cantiere, con numero unico progressivo (visibile come `NCR-0001`) e un ciclo di vita che tiene separati quattro fatti: registrare una risposta, accettarla, verificare la risoluzione e chiudere il rapporto. Accettare una risposta non è verificare che i lavori siano stati corretti, e chiudere un NCR non è un'accettazione contrattuale delle opere. Le risposte sono immutabili e numerate: un rifiuto le lascia in storia e la testa torna a `emesso`, così la risposta corretta prende la sequenza successiva. L'autore di una risposta non può accettarla, e l'autore della risposta accettata non può verificare la risoluzione, che richiede almeno un allegato di evidenza e una nota. Il modulo è spento per impostazione predefinita: scrivono owner ed editor, e la verifica spetta inoltre a chi vanta la capacità `verify`. Gli allegati seguono le regole dei documenti dei messaggi al cliente: 10 MiB e lo stesso elenco di tipi. La vista **Qualità** espone il registro: elenco con filtri per stato e gravità, creazione e modifica della bozza, dettaglio con risposte immutabili, accettazione o rifiuto, verifica con nota e almeno un allegato, chiusura e annullamento, allegati. Vedi [Registro NCR](../../moduli/qualita/) e [API REST](../../riferimento/api/#registro-ncr).
