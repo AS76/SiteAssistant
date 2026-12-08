@@ -314,3 +314,34 @@ test('every fixture date is the anchor dataset translated by the reference delta
   }
   assertWindow(global, reference, 'north.unassigned');
 });
+
+// The translation test above reads the plan. The seed also writes rows through SQL
+// with a fixed clock (created_at, updated_at, the waiver task and its events), which
+// the plan never contains — that is exactly where a frozen November timestamp
+// survived the first two fixes. Applying the seed once and comparing the stored
+// timestamps closes that gap without a second apply or any new helper.
+test('rows written by apply carry the translated clock, not the literal one', async t => {
+  const { wbsDatabase } = await import('./helpers/wbs.mjs');
+  const { provisionDemoFixture, withDemoEnvironment } = await import('./helpers/demo-seed.mjs');
+  const db = await wbsDatabase(t, 'sqlite');
+  const reference = '2026-12-08';
+  const restore = withEnv(reference);
+  try {
+    const demo = await import(`../server/seed-demo.mjs?clock=${Date.now()}`);
+    await provisionDemoFixture(db);
+    await withDemoEnvironment(() => demo.resetAndApply(db));
+    const sites = await db.all('SELECT MIN(created_at) AS first, MAX(created_at) AS last, COUNT(*) AS total FROM sites');
+    // The seed clock is 1 November: fourteen days before the anchor day, so the
+    // translated value keeps that offset instead of jumping onto the reference day.
+    const expected = '2026-11-24T08:00:00.000Z';
+    assert.ok(sites[0].total > 0, 'no sites were seeded');
+    assert.deepEqual([sites[0].first, sites[0].last], [expected, expected],
+      'site timestamps did not follow the reference day');
+    const waiver = await db.all("SELECT MAX(at) AS last, COUNT(*) AS total FROM task_events WHERE waiver");
+    assert.ok(waiver[0].total > 0, 'no waiver task event was seeded');
+    assert.equal(waiver[0].last.slice(0, 10), '2026-12-04',
+      'the waiver task event did not follow the reference day');
+  } finally {
+    restore();
+  }
+});
