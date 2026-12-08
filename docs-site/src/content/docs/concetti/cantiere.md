@@ -21,7 +21,9 @@ Nel diario il giorno operativo è l'etichetta **Giorno operativo** (**Operationa
 
 Ogni giorno operativo ha due turni, in orari locali del cantiere:
 
-- **Turno diurno** (`day`): dalle 06:00 alle 18:00;
-- **Turno notturno** (`night`): nel resto della giornata.
+- **Turno diurno** (`day`): dall'**ora di taglio** del cantiere alle 18:00 locali — con il valore predefinito 06:00, quindi 06:00–18:00;
+- **Turno notturno** (`night`): il resto della giornata, cioè dalle 18:00 all'ora di taglio del giorno successivo.
+
+Se il cantiere imposta un'ora di taglio diversa, il confine tra i turni si sposta con essa: con taglio alle 08:00, le 07:30 sono ancora turno notturno.
 
 Vale la regola **Un giorno operativo, due turni**: un contributo di diario per cantiere, giorno operativo e turno. Il turno notturno è associato al giorno che scegli, anche se termina dopo mezzanotte. Un secondo contributo per lo stesso cantiere, giorno e turno è rifiutato come duplicato. Vedi [Diario di cantiere](../../moduli/diario/).

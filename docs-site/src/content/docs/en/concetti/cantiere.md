@@ -21,7 +21,9 @@ In the diary the operational day is the label **Operational day**.
 
 Each operational day has two shifts, in the site's local time:
 
-- **Day shift** (`day`): from 06:00 to 18:00;
-- **Night shift** (`night`): the rest of the day.
+- **Day shift** (`day`): from the site **cutoff time** to 18:00 local — with the default 06:00, that is 06:00–18:00;
+- **Night shift** (`night`): the rest of the day, from 18:00 to the next day's cutoff.
+
+If the site sets a different cutoff, the boundary moves with it: with an 08:00 cutoff, 07:30 is still the night shift.
 
 The rule is **One operational day, two shifts**: one diary contribution per site, operational day and shift. The night shift belongs to the day you choose, even when it ends after midnight. A second contribution for the same site, day and shift is rejected as a duplicate. See [Site diary](../../moduli/diario/).
