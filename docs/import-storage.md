@@ -1,6 +1,6 @@
 # Import and document archive — complementary mode
 
-Status: **updated (2026-11-10).** iDrive e2 S3 storage active (`siteassistant` bucket); real import (mapping profiles) is not yet activated in production.
+Status: **updated (2026-12-08).** File originals live in an S3-compatible object store and there is no filesystem fallback: `server/http.mjs` always constructs `S3Storage`, and without `S3_ENDPOINT`, `S3_BUCKET`, `S3_ACCESS_KEY` and `S3_SECRET_KEY` every attachment operation fails with **503 `STORAGE_NOT_CONFIGURED`** (`server/s3.mjs`). The hosted demo sets no `S3_*` variable, so attachments are currently unavailable there and the interface reports the storage error instead of saving a file. Mapping profiles for the planning import are implemented (`server/planning-import.mjs`, `import_mappings`); whether a given instance has activated them is an operational decision, not a missing feature.
 
 ## Scope
 
@@ -15,7 +15,7 @@ The interface shows **imported status**, **internal data** and **date of the lat
 | Source system | Official identifiers, fields and statuses included in exports |
 | S3-compatible archive | File originals and versions, attachments and authorized derivatives |
 | PostgreSQL | Normalized records, provenance, document indexes, snapshots, relationships, notes and internal history |
-| Application (VPS + Neon) | Guided import, checks, Gantt and maps, cross-referenced views, access and internal operations |
+| Application | Guided import, checks, cross-referenced views, access and internal operations. The public demo runs on Railway with its own PostgreSQL; Gantt and maps are not implemented |
 | Acquisition connectors | Reading selected files from authorized sources; availability and permissions to be verified for each channel |
 
 ## File access: API and MCP

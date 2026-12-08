@@ -2,6 +2,8 @@
 
 **Derived** document. The authoritative sources are the cards of the `siteassistant` board; this file is their readable representation and must be updated when each increment is merged. In case of divergence, the card prevails.
 
+> **State note (2026-12-08).** Parts of this roadmap predate the merged increments and are kept only as the historical sequence. Where they disagree with the repository, the repository wins. In particular: the last published migration is **108**, not 056; Places (2a) and installed assets (2b) are **implemented**; quality registers (NCR, WIR), the document register, correspondence and client messages are **implemented**, although §8 below still lists them as "not yet specified"; country modules exist only in part (`docs/country-modules.md` §2). QR/inventory, Site Materials & Inventory, the Gantt and the layout viewers remain **specifications without implementation**.
+
 ## Product vision
 
 Direction confirmed by the owner on 27/11/2026, document `docs/product-vision.md`.
@@ -15,9 +17,9 @@ It serves to establish where a requirement lives and to prevent duplication betw
 | Order | Phase | Status | References |
 | --- | --- | --- | --- |
 | 1 | Inspection safety hardening (Phase 0) | **done**, in `main` with `d9beec3` | Phase 0 card; migration 056; criteria F0-01…F0-10 formalised in the comment on PR #62 |
-| 2 | Foundations | to be opened | depends on places/assets and people/companies |
-| 3 | Audit and inspections | backlog | cards C-03…C-13 |
-| 4 | Handover | backlog | Handover card |
+| 2 | Foundations | **done** | places/assets and people/companies merged |
+| 3 | Audit and inspections | **done** | cards C-03…C-13; HSE inspections C03–C05 |
+| 4 | Handover | **done** (core) | dossiers, attestations, releases, execution links, areas; commissioning and as-built remain partial |
 | 5 | Permit to Work | backlog, not active | Permit to Work card (separate design) |
 
 ## Functional flows
@@ -69,7 +71,7 @@ Quality and acceptance, document register, attention and escalation, measurement
 
 - **Single coordination**: Cleo, regardless of session or channel. Sessions do not operate as independent coordinators.
 - **Assignment**: each card has an operational owner identified before it starts.
-- **Migrations**: numbering reserved centrally; last published 056. A new migration takes the next number only after the previous one is merged.
+- **Migrations**: numbering reserved centrally; last published **108** on 2026-12-08. A new migration takes the next number only after the previous one is merged.
 - **Branches**: non-overlapping scopes; declare the files touched in the card or in the take-over comment.
 - **Merge order**: explicit dependencies in the card; whoever merges verifies that the prerequisites are already in `main`.
 - **Decisions**: every decision taken in a session must be written in the relevant card, so that other sessions see it.
@@ -78,7 +80,7 @@ Quality and acceptance, document register, attention and escalation, measurement
 
 | Topic | Who decides | Status |
 | --- | --- | --- |
-| Re-enabling the nightly demo reset | owner | retired on 30/11 (owner decision): the `demo-reset` Railway service is deleted; the manual `seed:demo:reset` script stays for local use |
+| Re-enabling the nightly demo reset | owner | **superseded on 2026-12-08**: a nightly reset runs again through the operations automation `demo-dataset-reset` (04:00 UTC, `seed-demo.mjs --reset-apply`). The 30/11 decision retired the Railway `demo-reset` service, not the need to refresh the demo dataset |
 | QR label: authoritative subject when `tools` and `hse_assets` describe the same object | owner | closed on 27/11: `tools` authoritative, explicit reconciliation with physical verification; open at the time of the `asset_id` increment (`docs/qr-identification-inventory.md` §14) |
 | `materials` module: *strict* visibility like `logistics` | owner | closed on 27/11: strict approved; five decisions remain in `docs/site-materials-inventory.md` §14 |
 | Mobile and rented containers: site location or tracked object in its own right | owner | `docs/site-materials-inventory.md` §14 |
