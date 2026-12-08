@@ -117,6 +117,62 @@ const COMPANIES = {
   supplier: ['Forniture Ramofuso — simulazione', 'Coilfen Supplies — simulation'],
 };
 
+// Equipment vendors stay fictional, matching the supplier style of each locale.
+const VENDORS = {
+  conveyor: ['Convogliatori Brondesta — simulazione', 'Rollfedcon Conveyors — simulation'],
+  drive: ['Azionamenti Sparveldo — simulazione', 'Torquehaven Drives — simulation'],
+  racking: ['Scaffalature Ferrosavo — simulazione', 'Beemwick Racking — simulation'],
+  crane: ['Elevatori Zamponera — simulazione', 'Craneholm Systems — simulation'],
+  panel: ['Elettroquadri Voltenna — simulazione', 'Panelbrooke Electrical — simulation'],
+  plc: ['Automazione Cernivel — simulazione', 'Lodestar Controls — simulation'],
+  scanner: ['Codifica Retlumen — simulazione', 'Scanzel Ident — simulation'],
+  bench: ['Collaudo Misuravo — simulazione', 'Testforge Benches — simulation'],
+  dispenser: ['Imballaggi Cartavel — simulazione', 'Palletwell Systems — simulation'],
+};
+
+// Installation day offsets follow the progress of each area's tasks rather than
+// day zero: conveyors appear once the frames are closed, drives as the motors are
+// fitted, and test benches when the commissioning cycles begin. The optional last
+// element restricts an asset to one jurisdiction (successor units on NL-IT-01).
+const ASSETS = [
+  ['A01', 'conveyor', 'RC-420', 'conveyor', 'L1', 7, null, ['Rulliera motorizzata 1', 'Powered roller conveyor 1']],
+  ['A02', 'conveyor', 'RC-420', 'conveyor', 'L1', 8, null, ['Rulliera motorizzata 2', 'Powered roller conveyor 2']],
+  ['A03', 'drive', 'GD-180', 'drive', 'DRV', 4, null, ['Motoriduttore 1', 'Geared drive unit 1']],
+  ['A04', 'drive', 'GD-180', 'drive', 'DRV', 5, null, ['Motoriduttore 2', 'Geared drive unit 2']],
+  ['A05', 'racking', 'RK-2400', 'racking', 'RBA', 4, 6, ['Scaffalatura campata A', 'Pallet racking bay A']],
+  ['A06', 'racking', 'RK-2400', 'racking', 'RBB', 9, null, ['Scaffalatura campata B', 'Pallet racking bay B']],
+  ['A07', 'crane', 'SC-450', 'stacker_crane', 'SCR', 15, null, ['Trasloelevatore 1', 'Stacker crane 1']],
+  ['A08', 'crane', 'SC-450', 'stacker_crane', 'SCR', 16, null, ['Trasloelevatore 2', 'Stacker crane 2']],
+  ['A09', 'panel', 'QP-630', 'electrical_panel', 'QC1', 7, null, ['Quadro principale Q01', 'Main electrical panel Q01']],
+  ['A10', 'plc', 'PC-1100', 'plc', 'QC1', 11, 13, ['Armadio PLC controllo linee', 'Line control PLC cabinet']],
+  ['A11', 'panel', 'QP-630', 'electrical_panel', 'QC2', 12, null, ['Quadro distribuzione Q02', 'Distribution panel Q02']],
+  ['A12', 'conveyor', 'BT-310', 'conveyor', 'MPS', 9, null, ['Nastro di trasferimento', 'Transfer belt conveyor']],
+  ['A13', 'dispenser', 'PD-75', 'pallet_dispenser', 'MPS', 12, null, ['Distributore pallet', 'Pallet dispenser']],
+  ['A14', 'conveyor', 'TX-220', 'conveyor', 'LB1', 13, null, ['Nastro telescopico baia 1', 'Loading bay 1 telescopic conveyor']],
+  ['A15', 'bench', 'TC-500', 'test_bench', 'TB1', 13, 15, ['Banco collaudo 1', 'Test bench 1']],
+  ['A16', 'drive', 'GD-180', 'drive', 'DRV', 36, null, ['Motoriduttore 2 sostitutivo', 'Replacement geared drive unit 2'], 'IT'],
+  ['A17', 'scanner', 'BC-90', 'barcode_reader', 'QC1', 13, null, ['Lettore codice ingresso linea', 'Line infeed barcode scanner']],
+  ['A18', 'scanner', 'BC-90', 'barcode_reader', 'L1', 33, null, ['Lettore codice ingresso linea sostitutivo', 'Replacement line infeed barcode scanner'], 'IT'],
+];
+
+const ASSET_INSTALL_REASON = ['Installazione iniziale dell’unità.', 'Initial installation of the unit.'];
+
+// Six units (three per site) receive a second dated position once their area progresses.
+const ASSET_MOVES = [
+  ['A12', 20, 'L1', ['Spostato alla linea 1 dopo l’allestimento in zona spedizioni.', 'Moved to line 1 after staging in the shipping zone.']],
+  ['A13', 24, 'LB2', ['Ricollocato alla baia di carico 2 per il flusso di spedizione.', 'Relocated to loading bay 2 for the shipping flow.']],
+  ['A17', 18, 'L1', ['Montaggio definitivo all’ingresso della linea dopo la prova a banco.', 'Final mounting at the line infeed after bench testing.']],
+];
+
+const ASSET_REPLACEMENT_REASON = ['Installato come unità sostitutiva.', 'Installed as the replacement unit.'];
+
+// Only NL-IT-01 records replacements: the register keeps the predecessor history
+// closed at the effective instant and installs the successor in the same place.
+const ASSET_REPLACEMENTS = [
+  ['A04', 'A16', 36, ['Sostituito per rumore di cuscinetti rilevato durante le prove.', 'Replaced for bearing noise found during the trials.']],
+  ['A17', 'A18', 33, ['Sostituito per letture incomplete durante le prove a carico.', 'Replaced for incomplete reads during the loaded flow tests.']],
+];
+
 // Each task carries its acceptance criterion in the creation event.
 const TASKS = [
   ['4.1', 'mechanical', 'closed', ['Allineare i telai della linea 1', 'Align the line 1 frames'],
@@ -349,6 +405,7 @@ export function buildDataset() {
     addSafety(context);
     addLogistics(context);
     addPlaces(context);
+    addAssets(context);
   }
   return tables;
 }
@@ -624,6 +681,17 @@ function addLogistics({ key, day, stamp, wbsId, local, company, add, addSite }) 
   }
 }
 
+// The recorded path mirrors the slice-one places chain from building down to the place.
+const PLACE_INDEX = new Map(PLACES.map(([code, kind, parent, names]) => [code, { kind, parent, names }]));
+const placePathFor = (code, key, local) => {
+  const recordedPath = [];
+  for (let node = code; node; node = PLACE_INDEX.get(node).parent) {
+    const { kind, names } = PLACE_INDEX.get(node);
+    recordedPath.unshift({ id: key('place', node), kind, name: local(names) });
+  }
+  return JSON.stringify(recordedPath);
+};
+
 function addPlaces({ site, key, local, owner, editor, wbsId, addSite }) {
   const placeId = code => key('place', code);
   const places = new Map();
@@ -636,15 +704,57 @@ function addPlaces({ site, key, local, owner, editor, wbsId, addSite }) {
   }
   for (const [wbsCode, placeCode] of WBS_PLACE_CODES) {
     const [, it, en] = WBS.find(([code]) => code === wbsCode);
-    const recordedPath = [];
-    for (let node = placeCode; node; node = places.get(node).parent) {
-      const { kind, name, id } = { ...places.get(node), id: placeId(node) };
-      recordedPath.unshift({ id, kind, name });
-    }
     addSite('wbs_place_links', { id: key('wbs-place', wbsCode, placeCode), wbs_id: wbsId(wbsCode),
       place_id: placeId(placeCode), version: 1, valid_from: at(site.start), valid_to: null, created_by: editor.id,
       ended_by: null, reason: `${local([it, en])} — ${local(['area di lavoro assegnata.', 'assigned work area.'])}`,
-      end_reason: null, provenance: 'explicit', recorded_path: JSON.stringify(recordedPath) });
+      end_reason: null, provenance: 'explicit', recorded_path: placePathFor(placeCode, key, local) });
+  }
+}
+
+function addAssets({ site, key, day, local, company, editor, addSite }) {
+  const assetId = code => key('asset', code);
+  const moves = new Map(ASSET_MOVES.map(([code, dayIndex, place, reason]) => [code, { dayIndex, place, reason }]));
+  const rows = ASSETS.filter(([, , , , , , , , only]) => !only || only === site.jurisdiction);
+  // A replacement is only recorded where both sides exist in the register (NL-IT-01).
+  const owned = new Set(rows.map(([code]) => code));
+  const replacedBy = new Map();
+  const replaces = new Map();
+  for (const [predecessor, successor, dayIndex, reason] of ASSET_REPLACEMENTS) {
+    if (!owned.has(predecessor) || !owned.has(successor)) continue;
+    replacedBy.set(predecessor, { successor, dayIndex, reason });
+    replaces.set(successor, { predecessor, dayIndex, reason });
+  }
+  const position = (code, place, from, to, reason) => addSite('asset_positions', {
+    asset_id: assetId(code), place_id: key('place', place), valid_from: from, valid_to: to,
+    created_by: editor.id, reason: local(reason), recorded_path: placePathFor(place, key, local),
+  });
+  for (const [index, [code, vendor, model, category, place, installed, commissioned, names]] of rows.entries()) {
+    const move = moves.get(code);
+    const superseded = replacedBy.get(code);
+    const successorOf = replaces.get(code);
+    const installFrom = at(day(installed), '08:00');
+    addSite('assets', {
+      id: assetId(code), tag: `NL-A-${code.slice(1)}`, name: local(names), category,
+      status: superseded ? 'replaced' : 'installed',
+      serial_number: `${model}-${site.jurisdiction}${String(101 + index).padStart(4, '0')}`,
+      manufacturer: local(VENDORS[vendor]), model, installed_on: day(installed),
+      commissioned_on: commissioned == null ? null : day(commissioned),
+      warranty_start: day(installed), warranty_end: addDays(day(installed), 730),
+      warranty_provider: company('supplier'), archived_at: null,
+      created_at: installFrom, updated_at: superseded ? at(day(superseded.dayIndex), '08:00') : installFrom,
+    });
+    // The initial position is dated at the installation; a later move or the
+    // replacement closes it exactly where the next record begins.
+    const moveFrom = move ? at(day(move.dayIndex), '08:00') : null;
+    const closeAt = moveFrom ?? (superseded ? at(day(superseded.dayIndex), '08:00') : null);
+    position(code, place, installFrom, closeAt, successorOf ? ASSET_REPLACEMENT_REASON : ASSET_INSTALL_REASON);
+    if (move) {
+      position(code, move.place, moveFrom, superseded ? at(day(superseded.dayIndex), '08:00') : null, move.reason);
+    }
+    if (superseded) {
+      addSite('asset_replacements', { predecessor_id: assetId(code), successor_id: assetId(superseded.successor),
+        effective_at: at(day(superseded.dayIndex), '08:00'), reason: local(superseded.reason) });
+    }
   }
 }
 
