@@ -44,6 +44,11 @@ const addMonths = (value, months) => {
   parsed.setUTCDate(Math.min(day, lastDay.getUTCDate()));
   return parsed.toISOString().slice(0, 10);
 };
+// Whole days between two ISO days. Noon UTC keeps a DST change from shifting the count.
+const dayDiff = (fromDay, toDay) => {
+  const noon = day => new Date(`${day}T12:00:00.000Z`).getTime();
+  return Math.round((noon(toDay) - noon(fromDay)) / 86_400_000);
+};
 
 const SITES = ['FITT-01', 'FITT-02', 'FITT-03', 'FITT-04', 'FITT-05'];
 
@@ -683,6 +688,16 @@ export function mediaPlan() {
 
 // A local WBS code is not a site identifier. These fixtures deliberately repeat C03.
 SITE_META['FITT-05'] = { name: 'Impianto di smistamento C03', location: 'Zona dimostrativa', start: '2026-11-02', end: '2026-11-27', weeks: 0, diary: 0 };
+// Move the whole dataset with the demo reference day. The site windows are written
+// against ORIGINAL_DEMO_ANCHOR, so shifting both ends by the same delta carries the
+// diary, task and certification dates with REFERENCE_DAY. With the env unset the
+// delta is 0 and each window is returned unchanged.
+const ORIGINAL_DEMO_ANCHOR = '2026-11-15';
+const ANCHOR_DELTA = dayDiff(ORIGINAL_DEMO_ANCHOR, REFERENCE_DAY);
+for (const meta of Object.values(SITE_META)) {
+  meta.start = date(ANCHOR_DELTA, meta.start);
+  meta.end = date(ANCHOR_DELTA, meta.end);
+}
 WBS['FITT-03'].push(['C03', 'C03 night work section', 0, null]);
 WBS['FITT-05'] = [['C03', 'Tratta C03 del secondo cantiere', 0, null]];
 for (const dataset of [PURCHASE_ORDERS, PACKAGES, SHIPMENTS, TYPES, ITEMS, EMPLOYEES, DEVIATIONS, DEVIATION_TEXTS,

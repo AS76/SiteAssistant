@@ -17,6 +17,11 @@ const addDays = (day, days) => {
   date.setUTCDate(date.getUTCDate() + days);
   return date.toISOString().slice(0, 10);
 };
+// Whole days between two ISO days. Noon UTC keeps a DST change from shifting the count.
+const dayDiff = (fromDay, toDay) => {
+  const noon = day => new Date(at(day, '12:00')).getTime();
+  return Math.round((noon(toDay) - noon(fromDay)) / 86_400_000);
+};
 const id = (...parts) => {
   const hash = createHash('sha256').update(['siteassistant:northline:v1', ...parts].join(':')).digest('hex');
   return `${hash.slice(0, 8)}-${hash.slice(8, 12)}-8${hash.slice(13, 16)}-a${hash.slice(17, 20)}-${hash.slice(20, 32)}`;
@@ -29,6 +34,17 @@ const SITES = [
   { code: 'NL-UK-01', jurisdiction: 'UK', contentLanguage: 'en', timeZone: 'Europe/London', start: '2026-09-14', finish: '2027-03-06',
     diaryStart: '2026-10-19', name: 'Northline Midlands — Intralogistics installation', location: 'Simulated site, Daventry, United Kingdom' },
 ];
+// Move the whole dataset with the demo reference day: the site window and the diary
+// start are written against ORIGINAL_NORTHLINE_ANCHOR, so shifting all three by the
+// same delta carries the diary and task dates with REFERENCE_DAY. With the env unset
+// the delta is 0 and every day is returned unchanged.
+const ORIGINAL_NORTHLINE_ANCHOR = '2026-11-19';
+const SITE_DELTA = dayDiff(ORIGINAL_NORTHLINE_ANCHOR, REFERENCE_DAY);
+for (const site of SITES) {
+  site.start = addDays(site.start, SITE_DELTA);
+  site.finish = addDays(site.finish, SITE_DELTA);
+  site.diaryStart = addDays(site.diaryStart, SITE_DELTA);
+}
 export const northlineSiteCodes = SITES.map(site => site.code);
 
 const ACCOUNTS = [
