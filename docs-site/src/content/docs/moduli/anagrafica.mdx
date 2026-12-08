@@ -3,7 +3,9 @@ title: Anagrafica
 description: La vista Anagrafica del cantiere selezionato — imprese e persone collegate. Inclusa nel preset standard; un cantiere con preset strict la vede solo se il modulo è concesso.
 ---
 
-La vista **Anagrafica** è il registro di **Persone**, **Imprese** e **Squadre** del cantiere selezionato. È un modulo a concessione esplicita: senza il modulo `registry` la voce non compare nella navigazione e un collegamento diretto mostra **Modulo non disponibile**.
+La vista **Anagrafica** è il registro di **Persone**, **Imprese** e **Squadre** del cantiere selezionato. L'accesso segue il preset del cantiere. Il preset standard include il modulo, quindi editor, verificatori e visualizzatori lo vedono salvo diniego esplicito del cantiere; con un preset strict va concesso. Dove non è disponibile, la voce non compare nella navigazione e un collegamento diretto mostra **Modulo non disponibile**.
+
+Negare il modulo sul preset standard nasconde le persone e le imprese al membro a cui si applica, quindi un cantiere che vuole quel risultato deve impostare il diniego.
 
 ## L'elenco
 
