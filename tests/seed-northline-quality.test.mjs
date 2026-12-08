@@ -407,3 +407,22 @@ test('every seeded member can open the registers the fixtures populate', t => wi
     }
   }
 }));
+
+// Sites seeded by an older dataset revision keep module_preset NULL, and NULL
+// falls back to the standard preset that excludes documents and quality. The
+// reapply must fill that gap without touching a preset somebody chose.
+test('reapply fills a missing module preset and leaves a chosen one alone', t => withDemoEnvironment(async () => {
+  const { db } = await seed(t);
+  const site = await db.get("SELECT id FROM sites WHERE code = 'NL-IT-01'");
+  assert.equal((await db.get('SELECT module_preset FROM sites WHERE id = ?', site.id)).module_preset, 'full');
+
+  await db.run('UPDATE sites SET module_preset = NULL WHERE id = ?', site.id);
+  await apply(db, { password: 'preset-test-password' });
+  assert.equal((await db.get('SELECT module_preset FROM sites WHERE id = ?', site.id)).module_preset, 'full',
+    'a NULL preset is filled on reapply');
+
+  await db.run("UPDATE sites SET module_preset = 'minimal' WHERE id = ?", site.id);
+  await apply(db, { password: 'preset-test-password' });
+  assert.equal((await db.get('SELECT module_preset FROM sites WHERE id = ?', site.id)).module_preset, 'minimal',
+    'an explicit preset survives reapply');
+}));

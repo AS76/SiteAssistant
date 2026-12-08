@@ -1443,6 +1443,14 @@ export async function apply(db, { password = process.env.NORTHLINE_SEED_PASSWORD
         await tx.run('UPDATE sites SET demo_sandbox = TRUE WHERE id = ? AND NOT demo_sandbox', site.id);
       }
     }
+    // A site that already existed before this dataset declared the preset keeps
+    // a NULL column, and NULL falls back to the standard preset that excludes
+    // the strict modules: the seeded editors would then be locked out of the
+    // documents and quality registers their own fixtures populate. Fill only
+    // the NULL case so an operator's explicit choice is never overwritten.
+    for (const site of tables.get('sites')) {
+      await tx.run("UPDATE sites SET module_preset = 'full' WHERE id = ? AND module_preset IS NULL", site.id);
+    }
     for (const [table, plannedRows] of tables) {
       if (table === 'sites') continue;
       let rows = plannedRows;
