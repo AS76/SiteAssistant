@@ -7,18 +7,18 @@ description: Quale applicazione è distribuita, quale documentazione la descrive
 
 Questa pagina rende confrontabili la documentazione che stai leggendo e l’applicazione disponibile sulla demo.
 
-Alla data del **24 novembre 2026**:
+Alla data dell'**8 dicembre 2026**:
 
 | Voce | Valore |
 |---|---|
-| Commit applicativo | `7c4a851` |
-| Asset statici | `siteassistant-v15-54` |
-| Schema database | `048` |
-| Documentazione aggiornata al commit | `7c4a851` |
+| Commit applicativo | `864629f` |
+| Asset statici | `siteassistant-v15-92` |
+| Schema database | `108` (nel repository; l'applicazione applica le migrazioni all'avvio) |
+| Documentazione aggiornata al commit | `864629f` |
 
 ## Come verificare
 
-- Aprire `<URL_DEMO>/sw.js` e cercare `siteassistant-v15-54`, dove `<URL_DEMO>` è l’indirizzo della demo fornito dall’operatore.
+- Aprire `<URL_DEMO>/sw.js` e cercare `siteassistant-v15-92`, dove `<URL_DEMO>` è l’indirizzo della demo fornito dall’operatore.
 - Aprire `<URL_API>/api/health`, dove `<URL_API>` è l’URL di base dell’API fornito dall’operatore insieme all’indirizzo della demo: deve rispondere `200` con `"status":"ok"` e `"auth_bypass":false`.
 - Aprire la pagina [API REST](../../riferimento/api/) per il contratto pubblico.
 
