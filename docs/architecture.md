@@ -107,7 +107,7 @@ A payload expires when its age from `created_at` strictly exceeds its window in 
 - **Backend (historical production)**: systemd `siteassistant-api` on the VPS, behind Traefik on a `api.<domain>` host. Restart = migrations applied to Neon.
 - **Database**: **Neon** (`eu-central-1`), TLS, for the VPS production; the Railway demo uses its own PostgreSQL; local PostgreSQL only for tests (`test:pg`).
 - **Frontend**: nginx container, `<domain>` host with basic auth.
-- **Files**: any S3-compatible store, reached through the same `S3_*` variables. The hosted demo uses a dedicated Railway bucket (`siteassistant-attachments`, region `ams`), separate from the backup bucket; the VPS deployment uses iDrive e2 with the `siteassistant` bucket.
+- **Files**: any S3-compatible store, reached through the same `S3_*` variables. The hosted demo uses a dedicated bucket in the provider's object storage, separate from the backup bucket, in a European region; the VPS deployment uses iDrive e2.
 - **Manual**: `docs-site/` (Astro+Starlight) → GitHub Pages (`as76.github.io/SiteAssistant`), rebuilt and published by the docs workflow on every change to `main`; the content itself is edited by hand.
 - **CI**: four workflows — `ci.yml` (jobs: SQLite/PGlite, real PostgreSQL, browser C03), `content-scan.yml`, `docs-freshness.yml` (weekly), `docs.yml`. All three `ci.yml` jobs must be green; the C03 fixture grants `workforce_names` explicitly to the roles that need named hours, and the viewer asserts the 403 denial.
 
