@@ -213,3 +213,4 @@ import './site-roles-ui.test.mjs';
 import './site-authorization-regression.test.mjs';
 import './authorization-characterization.test.mjs';
 import './auth-temporal-boundary.test.mjs';
+import './ui-labels.test.mjs';
