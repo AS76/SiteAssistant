@@ -2,3 +2,31 @@
 title: Aree
 description: La vista Aree del cantiere selezionato e lo stato di rilascio delle aree.
 ---
+
+La vista **Aree** (**Stato delle aree**) risponde, per ogni area registrata nei fascicoli di consegna pubblicati del cantiere selezionato, alla domanda che conta in campo: l'area si può usare ora, e con quali condizioni.
+
+## Come viene calcolato lo stato
+
+Lo stato efficace è **calcolato dal server a ogni richiesta**: non è memorizzato sul dispositivo e non è verificabile senza connessione. Offline la vista mostra **Senza connessione lo stato efficace non è verificabile. La vista non mostra uno stato memorizzato: riconnettiti per consultarlo.**
+
+1. Il pulsante **Aggiorna lo stato** ripete la lettura; sotto il titolo compare **Calcolato il** con l'ora del calcolo.
+2. Per ogni fascicolo viene letta l'ultima revisione pubblicata o sostituita: le bozze in corso non compaiono mai.
+3. Per ogni area della revisione — **Luoghi**, **Asset**, **Documenti**, **Evidenze** — una riga mostra fascicolo, numero di revisione e stato. Sopra l'elenco, **Aree visibili** conta le righe per stato, calcolate solo sulle aree che puoi vedere.
+4. Se non ci sono aree: **Nessuna area registrata nei fascicoli pubblicati di questo sito.**
+
+## I quattro stati
+
+| Stato | Quando capita |
+| :-- | :-- |
+| **Non rilasciata** | Nessuna decisione registrata, decisione revocata, base non verificabile, decisione che non rilascia, area fuori dal perimetro o assente dalla revisione rilasciata |
+| **Rilasciata con restrizioni** | Area compresa nel perimetro registrato nella decisione |
+| **Sospesa o scaduta** | Sospensione attiva oppure validità del rilascio scaduta |
+| **Rilasciata per uso definito** | Area della revisione rilasciata per l'uso definito |
+
+Ogni riga porta anche il motivo esatto del calcolo, per esempio **Il rilascio è stato revocato: l'area non è più utilizzabile.**, **La validità del rilascio è scaduta: l'area non è più utilizzabile.**, **Il rilascio è sospeso: l'area non è utilizzabile finché la sospensione è attiva.**, **Il server non può stabilire che il rilascio sia valido: l'area non è considerata rilasciata.**, **Il perimetro registrato nella decisione non comprende questa area.**
+
+## Le condizioni di utilizzo
+
+Le **Condizioni di utilizzo** della decisione — **Condizioni**, **Misure**, **Utenti destinatari**, **Validità**, **Azioni residue** e i motivi degli eventi di sospensione o revoca — sono visibili solo a `owner` ed `editor` (e al ruolo demo) oppure ai destinatari indicati dalla stessa decisione; per gli altri la scheda mostra **Condizioni, misure e motivazioni sono visibili solo ai ruoli autorizzati.** Lo stato, la scadenza e l'eventuale revoca non sono mai nascosti.
+
+Come nascono aree e decisioni di rilascio è descritto in [Fascicolo di consegna](../fascicolo-consegna/).

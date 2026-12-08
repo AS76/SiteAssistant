@@ -2,3 +2,26 @@
 title: "Percorso guidato: dalla pianificazione ai consuntivi"
 description: Un percorso passo dopo passo che collega pianificazione, avanzamento e consuntivi di un cantiere.
 ---
+
+SiteAssistant parte dai dati di pianificazione e li porta fino ai consuntivi. Il percorso è lo stesso per ogni cantiere; cambiano solo i dati.
+
+## 1. Importa il piano
+
+Carica l'export di pianificazione (file **xlsx** o **csv**, massimo **20 MiB**, un file per famiglia di dati) dalla **Panoramica** con **Importa export di pianificazione**: l'import è riservato a `owner` ed `editor` e parte sempre da un'**anteprima** — finché non confermi, nulla viene scritto. Le sei famiglie sono **Dipendenti**, **Presenze**, **Time Schedule** (diventa la struttura progetto), **Avanzamento**, **Deviazioni** e **Diario**. Dettagli e formati: [Importare un export di pianificazione](../../amministrazione/import-pianificazione/).
+
+## 2. Organizza il cantiere
+
+1. Leggi la [Struttura progetto (WBS)](../../moduli/wbs/) importata dal Time Schedule; se serve, aggiungi nodi nativi.
+2. Collega i [Luoghi](../../moduli/luoghi/) ai nodi WBS dalla scheda del luogo, con periodo di validità.
+3. Collega le [attività](../../moduli/attivita/) ai nodi WBS e, tramite l'[Anagrafica](../../moduli/anagrafica/), alle persone e alle imprese registrate.
+
+## 3. Esegui e registra i consuntivi
+
+1. Fai avanzare le **attività** attraverso gli stati fino alla verifica.
+2. Registra l'**avanzamento** sulle voci importate: dichiarazioni, completamento degli step, verifica. Vedi [Avanzamento di cantiere](../../moduli/avanzamento/).
+3. Prenota le ore sulle voci di avanzamento in [Prenotazioni ore](../../moduli/prenotazioni-ore/).
+4. Racconta ogni giorno operativo nel [Diario](../../moduli/diario/): piano del turno, consuntivo, impedimenti e prossimo passo, per turno diurno e notturno.
+
+## 4. Leggi il report
+
+Dal **Report del cantiere**, raggiungibile da [Panoramica](../../moduli/panoramica/) e da [Avanzamento](../../moduli/avanzamento/), leggi le tabelle dei progressi e delle deviazioni con i totali, esportale in CSV con i pulsanti dedicati e usa **Stampa PDF** (il PDF lo produce il browser). Le esportazioni e le stampe sono riepilogate in [Funzioni comuni](../funzioni-comuni/#esportazioni-e-stampa).

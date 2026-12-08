@@ -2,3 +2,31 @@
 title: Areas
 description: The Areas view of the selected site and the handover status of areas.
 ---
+
+The **Areas** view (**Area status**) answers, for every area recorded in the site's published handover dossiers, the question that matters in the field: can the area be used now, and under which conditions.
+
+## How the state is computed
+
+The effective state is **computed by the server on every request**: it is not stored on the device and cannot be verified without a connection. Offline the view shows **Without a connection the effective state cannot be verified. This view shows no stored state: reconnect to consult it.**
+
+1. The **Refresh the state** button repeats the read; under the title, **Computed at** shows the time of the calculation.
+2. For each dossier the latest published or superseded revision is read: drafts in progress never appear.
+3. For each area of the revision — **Places**, **Assets**, **Documents**, **Evidence** — one row shows dossier, revision number and state. Above the list, **Visible areas** counts the rows per state, computed only over the areas you can see.
+4. If there are no areas: **No area is recorded in the published dossiers of this site.**
+
+## The four states
+
+| State | When it happens |
+| :-- | :-- |
+| **Not released** | No decision recorded, decision revoked, basis unverifiable, decision that releases nothing, area outside the perimeter or missing from the released revision |
+| **Released with restrictions** | Area covered by the perimeter recorded in the decision |
+| **Suspended or expired** | Active suspension or expired validity of the release |
+| **Released for the defined use** | Area of the revision released for the defined use |
+
+Each row also carries the exact reason computed by the server, for example **The release has been revoked: the area is no longer usable.**, **The release validity has lapsed: the area is no longer usable.**, **The release is suspended: the area is not usable while the suspension is active.**, **The server cannot state that the release is valid: the area is not considered released.**, **The perimeter recorded in the decision does not cover this area.**
+
+## Conditions of use
+
+The decision's **Conditions of use** — **Conditions**, **Measures**, **Recipient users**, **Validity**, **Residual actions** and the reasons of suspension or revocation events — are visible only to `owner` and `editor` (and the demo role) or to the recipients named by the decision itself; for everyone else the card shows **Conditions, measures and reasons are visible only to authorised roles.** The state itself, the expiry and any revocation are never hidden.
+
+How areas and release decisions are created is described in [Handover dossier](../fascicolo-consegna/).

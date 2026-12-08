@@ -44,11 +44,6 @@ export default defineConfig({
         baseUrl: 'https://github.com/AS76/SiteAssistant/edit/main/docs-site/',
       },
       customCss: ['./src/styles/brand.css'],
-      // The remaining skeleton pages of the v2 information architecture
-      // (moduli/luoghi, moduli/asset, moduli/aree, moduli/anagrafica,
-      // concetti/cantiere, concetti/offline, guida/percorso-pianificazione)
-      // are intentionally not listed here yet: they enter the navigation
-      // when their content is written (next slices).
       sidebar: [
         { label: 'Benvenuto', translations: { en: 'Welcome' }, link: '/' },
         { label: 'Supporto', translations: { en: 'Support' }, slug: 'supporto' },
@@ -60,6 +55,7 @@ export default defineConfig({
             { label: 'Dati dimostrativi', translations: { en: 'Demo data' }, slug: 'guida/dati-dimostrativi' },
             { label: 'Funzioni comuni', translations: { en: 'Common features' }, slug: 'guida/funzioni-comuni' },
             { label: 'Guida rapida mobile', translations: { en: 'Mobile quick guide' }, slug: 'guida/mobile' },
+            { label: 'Percorso: dalla pianificazione ai consuntivi', translations: { en: 'Path: from planning to actuals' }, slug: 'guida/percorso-pianificazione' },
             { label: 'Assistente dati', translations: { en: 'Data assistant' }, slug: 'guida/assistente-ai' },
             { label: 'Impostazioni', translations: { en: 'Settings' }, slug: 'guida/impostazioni' },
           ],
@@ -68,6 +64,8 @@ export default defineConfig({
           label: 'Concetti di base',
           translations: { en: 'Basics' },
           items: [
+            { label: 'Cantiere e giorno operativo', translations: { en: 'Site and operational day' }, slug: 'concetti/cantiere' },
+            { label: 'Funzionamento offline e limiti', translations: { en: 'Offline behaviour and limits' }, slug: 'concetti/offline' },
             { label: 'Utenti, ruoli e accessi per modulo', translations: { en: 'Users, roles and module access' }, slug: 'concetti/utenti-ruoli' },
           ],
         },
@@ -91,7 +89,11 @@ export default defineConfig({
             { label: 'Prenotazioni ore', translations: { en: 'Time bookings' }, slug: 'moduli/prenotazioni-ore' },
             { label: 'Presenze in cantiere', translations: { en: 'Site attendance' }, slug: 'moduli/presenze' },
             { label: 'Struttura progetto (WBS)', translations: { en: 'Project structure (WBS)' }, slug: 'moduli/wbs' },
+            { label: 'Luoghi', translations: { en: 'Places' }, slug: 'moduli/luoghi' },
+            { label: 'Asset', translations: { en: 'Assets' }, slug: 'moduli/asset' },
             { label: 'Fascicolo di consegna', translations: { en: 'Handover dossier' }, slug: 'moduli/fascicolo-consegna' },
+            { label: 'Aree', translations: { en: 'Areas' }, slug: 'moduli/aree' },
+            { label: 'Anagrafica', translations: { en: 'Registry' }, slug: 'moduli/anagrafica' },
             { label: 'Corrispondenza', translations: { en: 'Correspondence' }, slug: 'moduli/corrispondenze' },
             { label: 'Registri qualità', translations: { en: 'Quality registers' }, slug: 'moduli/qualita' },
             { label: 'Impatti economici', translations: { en: 'Cost impacts' }, slug: 'moduli/impatti-economici' },
