@@ -11,7 +11,7 @@ import { apply, plan, reset } from '../server/seed-northline.mjs';
 import { wbsDatabase } from './helpers/wbs.mjs';
 
 const EXPECTED = {
-  sites: 2, users: 11, site_members: 18, project_structure: 48, tasks: 36, task_events: 88, diary: 88, attachments: 114,
+  sites: 2, users: 11, site_members: 18, project_structure: 48, tasks: 36, task_events: 88, diary: 88, attachments: 118,
   progress_types: 6, progress_type_steps: 10, site_progress_items: 24, site_progress_item_steps: 40, progress_entries: 72,
   employees: 28, work_days: 560, time_bookings: 120, employee_certifications: 32,
   deviations: 16, deviation_links: 4, cost_impacts: 2, cost_impact_deviations: 2,
@@ -23,6 +23,8 @@ const EXPECTED = {
   documents: 20, document_revisions: 30, document_revision_events: 34, document_events: 2,
   correspondence: 14, correspondence_recipients: 18, correspondence_events: 36,
   correspondence_transmittal_items: 4, correspondence_snapshots: 10,
+  quality_ncr_counters: 2, quality_ncrs: 12, quality_ncr_responses: 8, quality_ncr_events: 30,
+  quality_wir_counters: 2, quality_wirs: 12, quality_wir_events: 24,
 };
 
 async function snapshot(db) {
