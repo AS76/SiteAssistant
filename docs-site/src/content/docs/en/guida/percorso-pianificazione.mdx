@@ -2,3 +2,26 @@
 title: "Guided tour: from planning to actuals"
 description: A step-by-step path linking planning, progress and actuals of a site.
 ---
+
+SiteAssistant takes planning data all the way to actuals. The path is the same for every site; only the data changes.
+
+## 1. Import the plan
+
+Upload the planning export (an **xlsx** or **csv** file, at most **20 MiB**, one file per data family) from the **Overview** with **Import planning export**: the import is reserved to `owner` and `editor` and always starts with a **preview** — until you confirm, nothing is written. The six families are **Employees**, **Work days**, **Time Schedule** (becomes the project structure), **Site progress**, **Deviations** and **Daily log**. Details and formats: [Importing a planning export](../../amministrazione/import-pianificazione/).
+
+## 2. Organise the site
+
+1. Read the [Project structure (WBS)](../../moduli/wbs/) imported from the Time Schedule; add native nodes if needed.
+2. Link [Places](../../moduli/luoghi/) to WBS nodes from the place details, with a validity period.
+3. Link [tasks](../../moduli/attivita/) to WBS nodes and, through the [Registry](../../moduli/anagrafica/), to the registered people and companies.
+
+## 3. Execute and record actuals
+
+1. Move **tasks** through their statuses up to verification.
+2. Record **progress** on the imported items: declarations, step completion, verification. See [Site progress](../../moduli/avanzamento/).
+3. Book hours on progress items in [Time bookings](../../moduli/prenotazioni-ore/).
+4. Tell each operational day in the [Daily diary](../../moduli/diario/): shift plan, actual results, blockers and next step, for the day and night shifts.
+
+## 4. Read the report
+
+From the **Site report**, reachable from [Overview](../../moduli/panoramica/) and [Site progress](../../moduli/avanzamento/), read the progress and deviation tables with their totals, export them to CSV with the dedicated buttons and use **Print PDF** (the browser produces the PDF). Exports and printing are summarised in [Common features](../funzioni-comuni/#exports-and-printing).

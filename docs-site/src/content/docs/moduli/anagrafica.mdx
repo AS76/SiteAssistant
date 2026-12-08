@@ -2,3 +2,38 @@
 title: Anagrafica
 description: La vista Anagrafica del cantiere selezionato — imprese e persone collegate. Visibile solo se il modulo è concesso.
 ---
+
+La vista **Anagrafica** è il registro di **Persone**, **Imprese** e **Squadre** del cantiere selezionato. È un modulo a concessione esplicita: senza il modulo `registry` la voce non compare nella navigazione e un collegamento diretto mostra **Modulo non disponibile**.
+
+## L'elenco
+
+A cosa serve: trovare e creare le schede del registro.
+
+1. Scegli la raccolta nel selettore **Anagrafica**: **Persone**, **Imprese** o **Squadre**.
+2. **Cerca per nome** (massimo 200 caratteri) e spunta **Includi archiviati**; l'elenco mostra 25 schede per pagina, con **Indietro** e **Avanti**.
+3. Chi ha ruolo `owner` o `editor` vede il form di creazione con **Nome** e **Motivo** obbligatori e il pulsante **Aggiungi**.
+
+Una persona porta nome, cognome e lingua (`it` / `en`); una squadra indica l'impresa caposquadra.
+
+## La scheda
+
+La scheda di un record mostra i **Riferimenti attivi o pianificati** — affiliazioni, ruoli delle imprese, membri delle squadre, ruoli operativi, account collegati e le **Attività aperte** collegate (queste solo se hai accesso al modulo Attività) — e le **Ultime 20 modifiche** dello storico, con motivo e autore.
+
+**Archivia** è bloccato finché esistono riferimenti attivi o pianificati: **Prima dell’archiviazione occorre chiudere o riassegnare i riferimenti.** Se la scheda è cambiata nel frattempo il salvataggio è rifiutato: **La scheda è cambiata. Riaprila prima di salvare.**
+
+Le relazioni tra le schede (affiliazioni, ruoli delle imprese, membri delle squadre, ruoli operativi, deleghe) hanno un intervallo di validità e non possono sovrapporsi; si registrano tramite le API del registro e i flussi di collegamento descritti in [Attività e verifiche](../attivita/#collegare-le-assegnazioni-al-registro).
+
+## Account collegati e ponte occupazionale
+
+- Gli **Account collegati** collegano una persona a un account del cantiere. Solo un `owner` li crea: al massimo uno attivo per persona e uno per account, e il collegamento è vietato se renderebbe la stessa persona esecutore e verificatore della stessa attività.
+- Con il modulo **Nominativi e ore individuali** attivo, `owner` ed `editor` vedono anche il **Ponte occupazionale**: rivedi un valore importato e collegalo a una persona, un'impresa o una squadra; un nome uguale è solo un suggerimento.
+
+## Chi può cosa e limiti
+
+| Operazione | Ruoli |
+| :-- | :-- |
+| Leggere il registro | `owner`, `editor`, `verifier`, `viewer` |
+| Creare, modificare, archiviare persone, imprese, squadre | `owner`, `editor` |
+| Collegare account | `owner` |
+
+Ogni operazione richiede il modulo `registry` concesso per il membro. La vista è solo online: offline mostra **Per aprire l’anagrafica serve una connessione.**

@@ -2,3 +2,38 @@
 title: Registry
 description: The Registry view of the selected site — companies and people linked to it. Visible only when the module is granted.
 ---
+
+The **Registry** view is the register of **People**, **Companies** and **Crews** of the selected site. It is a strictly granted module: without the `registry` module the entry does not appear in the navigation and a direct link shows **Module unavailable**.
+
+## The list
+
+What it is for: finding and creating registry records.
+
+1. Choose the collection in the **Registry** selector: **People**, **Companies** or **Crews**.
+2. **Search by name** (at most 200 characters) and tick **Include archived records**; the list shows 25 records per page, with **Previous** and **Next**.
+3. `owner` and `editor` also see the creation form with **Name** and **Reason** required and the **Add** button.
+
+A person carries given name, family name and language (`it` / `en`); a crew names its lead company.
+
+## The record
+
+A record's page shows **Current or scheduled references** — affiliations, company roles, crew memberships, operational roles, linked accounts and the linked **Open tasks** (only if you have access to the Tasks module) — and the **Latest 20 changes** of the history, with reason and author.
+
+**Archive** is blocked while references are active or scheduled: **Close or reassign the references before archiving.** If the record changed in the meantime the save is refused: **The record changed. Open it again before saving.**
+
+Relations between records (affiliations, company roles, crew memberships, operational roles, delegations) have a validity interval and cannot overlap; they are recorded through the registry API and the linking flows described in [Tasks and reviews](../attivita/#link-assignments-to-the-registry).
+
+## Linked accounts and the workforce bridge
+
+- **Linked accounts** connect a person to a site account. Only an `owner` creates them: at most one active per person and one per account, and the link is forbidden when it would make the same person both executor and reviewer of the same task.
+- With the **Individual names and hours** module active, `owner` and `editor` also see the **Workforce bridge**: review an imported value and link it to a person, a company or a crew; a matching name is only a suggestion.
+
+## Who can do what, and limits
+
+| Operation | Roles |
+| :-- | :-- |
+| Read the registry | `owner`, `editor`, `verifier`, `viewer` |
+| Create, edit, archive people, companies, crews | `owner`, `editor` |
+| Link accounts | `owner` |
+
+Every operation requires the `registry` module granted to the member. The view is online only: offline it shows **Connect to the internet to open the registry.**
