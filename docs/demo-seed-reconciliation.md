@@ -71,3 +71,23 @@ This option preserves the data and delays reset until all blocking rows receive 
 ## Verify the synthetic rehearsal
 
 Run `node --test tests/demo-seed-classification.test.mjs` to cover SQLite and PGlite. Repeat with the repository's isolated PostgreSQL test configuration using `DB_DRIVER=pg` and `DATABASE_URL_TEST`. The synthetic fixture contains four unregistered shipments, eight unregistered packages out of thirteen, nine unregistered shipment links and six unregistered package items. It includes registered Northline rows and a protected non-demo site. The tests compare repeated snapshots, run the real SQLite CLI, exercise snapshot isolation with application writes on SQLite and real PostgreSQL, and check the data and ledger after adoption, removal, compensation and refusal.
+
+## Reference day of the synthetic dataset
+
+Both seed modules derive every date from a single reference day: `server/seed-demo.mjs` and `server/seed-northline.mjs` call `demoReferenceDay(fallback)` from `server/demo-reference-day.mjs`.
+
+Resolution order:
+
+1. `DEMO_REFERENCE_DAY`, if set to a real ISO calendar day (`YYYY-MM-DD`). Impossible days such as `2026-02-30` are rejected.
+2. Otherwise the fixed fallback baked into each module (`2026-11-15` and `2026-11-19`).
+
+The fallback stays fixed on purpose: the automated tests, including the browser regression suites, pin absolute diary dates, so an implicit "today" would make the suite time-dependent. The hosted demo does not rely on the fallback: the nightly reset (`demo-dataset-reset`) exports `DEMO_REFERENCE_DAY` with the current UTC date before running `seed-demo.mjs --reset-apply`, so the public dataset is refreshed around the current day without manual work.
+
+To reproduce a specific day in a self-hosted instance:
+
+```sh
+DEMO_REFERENCE_DAY=2026-12-08 APP_ENV=demo DB_DRIVER=pg DATABASE_URL=... \
+  node server/seed-demo.mjs --reset-apply
+```
+
+Omitting the variable keeps the historical fixture dates, which is what the test suite expects.
