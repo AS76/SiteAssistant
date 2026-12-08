@@ -73,6 +73,43 @@ const AREAS = {
   ASRS: ['Magazzino automatico', 'Automated store'], Q01: ['Quadro Q01', 'Panel Q01'], TEST: ['Area collaudo', 'Test bay'],
 };
 
+// Place codes are stable seed identifiers: the demo places schema carries no code
+// column, so the readable code drives the stable row id and the tests. Rows are
+// listed parents before children so a single INSERT satisfies immediate foreign
+// keys on both drivers. Italian names first, English second.
+const PLACES = [
+  ['B01', 'building', null, ['Edificio produzione', 'Production building']],
+  ['B01-PT', 'floor', 'B01', ['Piano terra — produzione', 'Ground floor — production']],
+  ['ZTR', 'zone', 'B01-PT', ['Zona linee di trasporto', 'Conveyor zone']],
+  ['L1', 'room', 'ZTR', ['Linea 1', 'Line 1']],
+  ['L2', 'room', 'ZTR', ['Linea 2', 'Line 2']],
+  ['DRV', 'room', 'ZTR', ['Locale azionamenti nastri', 'Belt drives room']],
+  ['ZAS', 'zone', 'B01-PT', ['Zona magazzino automatico', 'Automated store zone']],
+  ['RBA', 'room', 'ZAS', ['Campata montanti A', 'Rack bay A']],
+  ['RBB', 'room', 'ZAS', ['Campata montanti B', 'Rack bay B']],
+  ['SCR', 'room', 'ZAS', ['Locale trasloelevatori', 'Stacker crane room']],
+  ['ZSP', 'zone', 'B01-PT', ['Zona spedizioni e carico', 'Shipping and loading zone']],
+  ['LB1', 'room', 'ZSP', ['Baia di carico 1', 'Loading bay 1']],
+  ['LB2', 'room', 'ZSP', ['Baia di carico 2', 'Loading bay 2']],
+  ['MPS', 'room', 'ZSP', ['Magazzino imballi', 'Packaging store']],
+  ['B01-SP', 'floor', 'B01', ['Soppalco tecnico', 'Technical mezzanine']],
+  ['ZQT', 'zone', 'B01-SP', ['Zona quadri elettrici', 'Electrical panels zone']],
+  ['QC1', 'room', 'ZQT', ['Locale quadro Q01', 'Panel room Q01']],
+  ['QC2', 'room', 'ZQT', ['Locale quadro Q02', 'Panel room Q02']],
+  ['B02', 'building', null, ['Edificio collaudo', 'Commissioning building']],
+  ['B02-PT', 'floor', 'B02', ['Piano terra — collaudo', 'Ground floor — commissioning']],
+  ['ZCT', 'zone', 'B02-PT', ['Zona collaudo integrato', 'Integrated testing zone']],
+  ['TB1', 'room', 'ZCT', ['Banco collaudo 1', 'Test bench 1']],
+  ['TB2', 'room', 'ZCT', ['Banco collaudo 2', 'Test bench 2']],
+];
+
+// WBS code and the place where that item's work happens. A deliberate subset:
+// only part of the WBS tree carries an explicit place link.
+const WBS_PLACE_CODES = [
+  ['1', 'B01'], ['2', 'B01-PT'], ['3', 'B01-SP'], ['4', 'ZTR'], ['4.1', 'L1'], ['4.2', 'DRV'], ['4.3', 'L2'],
+  ['5', 'ZAS'], ['5.3', 'SCR'], ['6.1', 'L1'], ['6.3', 'QC1'], ['7.1', 'QC1'], ['8', 'ZCT'], ['8.2', 'TB2'],
+];
+
 const COMPANIES = {
   mechanical: ['Montaggi Tramagel — simulazione', 'Flintmere Mechanical — simulation'],
   electrical: ['Impianti Veltoluce — simulazione', 'Copperquill Electrical — simulation'],
@@ -311,6 +348,7 @@ export function buildDataset() {
     addDeviations(context);
     addSafety(context);
     addLogistics(context);
+    addPlaces(context);
   }
   return tables;
 }
@@ -583,6 +621,30 @@ function addLogistics({ key, day, stamp, wbsId, local, company, add, addSite }) 
     add('shipment_receipts', { id: key('receipt', index), shipment_id: shipmentId, purchase_order_item_id: lineId,
       quantity_received: partial ? 6 : quantity, created_at: stamp(arrived),
       note: partial ? local(['Sei carter su otto. Uno ammaccato, separato per controllo.', 'Six of eight guards. One dented and set aside for inspection.']) : null });
+  }
+}
+
+function addPlaces({ site, key, local, owner, editor, wbsId, addSite }) {
+  const placeId = code => key('place', code);
+  const places = new Map();
+  for (const [code, kind, parent, names] of PLACES) {
+    places.set(code, { kind, name: local(names), parent });
+  }
+  for (const [code, { kind, name, parent }] of places) {
+    addSite('places', { id: placeId(code), kind, name, parent_id: parent ? placeId(parent) : null,
+      archived_at: null, created_at: at(site.start), updated_at: at(site.start), created_by: owner.id });
+  }
+  for (const [wbsCode, placeCode] of WBS_PLACE_CODES) {
+    const [, it, en] = WBS.find(([code]) => code === wbsCode);
+    const recordedPath = [];
+    for (let node = placeCode; node; node = places.get(node).parent) {
+      const { kind, name, id } = { ...places.get(node), id: placeId(node) };
+      recordedPath.unshift({ id, kind, name });
+    }
+    addSite('wbs_place_links', { id: key('wbs-place', wbsCode, placeCode), wbs_id: wbsId(wbsCode),
+      place_id: placeId(placeCode), version: 1, valid_from: at(site.start), valid_to: null, created_by: editor.id,
+      ended_by: null, reason: `${local([it, en])} — ${local(['area di lavoro assegnata.', 'assigned work area.'])}`,
+      end_reason: null, provenance: 'explicit', recorded_path: JSON.stringify(recordedPath) });
   }
 }
 
