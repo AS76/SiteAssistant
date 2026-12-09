@@ -285,6 +285,18 @@ async function issuedRevisionBlocker(executor, userId) {
     table: 'document_revision_events', column: 'revision_id', parent: 'attachments', rows: Number(row.n) }] : [];
 }
 
+async function issuedDocumentBlocker(executor, userId) {
+  // Deleting the register head cascades to its revisions and their events.
+  // An issued revision is evidence even when someone else authored it.
+  const row = await executor.get(`SELECT COUNT(*) AS n
+    FROM documents d
+    JOIN document_revisions r ON r.document_id = d.id
+    JOIN document_revision_events e ON e.revision_id = r.id
+    WHERE d.created_by = ? AND e.event = 'issued'`, userId);
+  return Number(row.n) > 0 ? [{ constraint: 'document_revision_events.issued_document',
+    table: 'document_revision_events', column: 'revision_id', parent: 'documents', rows: Number(row.n) }] : [];
+}
+
 async function attachmentDomainBlockers(executor, userId) {
   const blockers = [];
   const count = async (sql, ...values) => Number((await executor.get(sql, ...values)).n);
@@ -378,6 +390,7 @@ export async function planErasure(executor, target, {
   }
   blockers.push(...await frozenAttachmentBlocker(executor, userId));
   blockers.push(...await issuedRevisionBlocker(executor, userId));
+  blockers.push(...await issuedDocumentBlocker(executor, userId));
   blockers.push(...await attachmentDomainBlockers(executor, userId));
   blockers.push(...await ownerBlocker(executor, userId));
   const invitationRecipients = Number((await executor.get(
@@ -466,6 +479,14 @@ export async function applyErasure(db, target, {
           await tx.run('UPDATE sites SET id = id WHERE id IN (SELECT site_id FROM site_members WHERE user_id = ?)',
             plan.userId);
           if ((await ownerBlocker(tx, plan.userId)).length) {
+            throw new RepositoryError(409, 'The erasure plan is blocked by integrity constraints. Resolve them before applying.',
+              'ERASURE_BLOCKED');
+          }
+        }
+        if (table === 'documents') {
+          await tx.run('UPDATE sites SET id = id WHERE id IN (SELECT site_id FROM documents WHERE created_by = ?)',
+            plan.userId);
+          if ((await issuedDocumentBlocker(tx, plan.userId)).length) {
             throw new RepositoryError(409, 'The erasure plan is blocked by integrity constraints. Resolve them before applying.',
               'ERASURE_BLOCKED');
           }
@@ -616,7 +637,9 @@ async function main(argv, env) {
       console.log(`Blocked references: ${result.blockers.length}`);
       console.log(`Authentication events retained: ${result.retained.authEvents} (append-only, ${result.retained.authEventsWindowDays}-day window)`);
     }
-    if (options.retryObjects && result.pending > 0) process.exitCode = 1;
+    if ((options.apply && result.attachmentObjects?.pending > 0) || (options.retryObjects && result.pending > 0)) {
+      process.exitCode = 1;
+    }
     return result;
   } finally {
     if (db.isOpen) await closeDb(db);

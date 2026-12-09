@@ -189,6 +189,24 @@ test('an attachment on an issued document revision blocks the erasure', async t 
   t.assert.strictEqual(await count(db, 'SELECT COUNT(*) AS n FROM users'), 2);
 });
 
+test('a document whose revision was issued by someone else blocks the erasure', async t => {
+  const { db, user } = await withUser(t);
+  const other = await createUser(db, { email: 'issuer@example.invalid', name: 'Issuer', password });
+  const site = await createSite(db, { code: 'TEST-ISSUED', name: 'Synthetic issued site' });
+  const now = new Date().toISOString(), documentId = randomUUID(), revisionId = randomUUID();
+  await db.run(`INSERT INTO documents (id, site_id, number, display_number, title, category, issuer,
+    created_at, created_by, updated_at) VALUES (?, ?, 'D-3', 'D-3', 'Synthetic document', 'other', 'Synthetic',
+    ?, ?, ?)`, documentId, site.id, now, user.id, now);
+  await db.run(`INSERT INTO document_revisions (id, document_id, site_id, seq, title, created_at, created_by)
+    VALUES (?, ?, ?, 1, 'Synthetic revision', ?, ?)`, revisionId, documentId, site.id, now, other.id);
+  await db.run(`INSERT INTO document_revision_events (id, revision_id, site_id, event, actor_id, at)
+    VALUES (?, ?, ?, 'issued', ?, ?)`, randomUUID(), revisionId, site.id, other.id, now);
+  const plan = await planErasure(db, email);
+  t.assert.strictEqual(plan.blockers.some(row => row.constraint === 'document_revision_events.issued_document'), true);
+  await assert.rejects(() => applyErasure(db, email, { forceWithWork: true }), { code: 'ERASURE_BLOCKED' });
+  t.assert.strictEqual(await count(db, 'SELECT COUNT(*) AS n FROM documents'), 1);
+});
+
 test('an attachment on a closed NCR blocks the erasure', async t => {
   const { db, user } = await withUser(t);
   const other = await createUser(db, { email: 'ncr-author@example.invalid', name: 'Author', password });
