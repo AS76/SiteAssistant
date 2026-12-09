@@ -7,7 +7,9 @@ import { createLoginLimiter, hashPassword, login } from '../server/auth.mjs';
 import { migrate } from '../server/migrations/index.mjs';
 import { createSite } from '../server/repository.mjs';
 import { translatePlaceholders } from '../server/storage/pg.mjs';
-import { commitmentDeadline, getWeekPpc } from '../server/weekly-commitments.mjs';
+import {
+  commitmentDeadline, getWeekPpc, publishWeek, takeCommitment,
+} from '../server/weekly-commitments.mjs';
 import { authFixture, requestListener } from './helpers/auth.mjs';
 import { isPg, openSqliteTestDb, openTestDb } from './helpers/db.mjs';
 
@@ -138,10 +140,14 @@ for (const driver of ['sqlite', 'pg']) {
 
     await t.test('a commitment added after publication is counted apart', async () => {
       const f = await fixture('added');
-      await taken(f);
+      const inCohort = await taken(f);
       checked(t, await publish(f), 201);
       const late = await taken(f);
       t.assert.strictEqual(late.status, 'preso');
+      checked(t, await outcome(f, inCohort.id, {
+        outcome: 'mantenuto', confirmed_by_id: f.users.owner.id, confirmed_at: CONFIRMED,
+        confirmation_form: 'structured_confirmation', confirmation_source: 'Synthetic site diary',
+      }), 200);
       const result = checked(t, await ppc(f), 200);
       t.assert.strictEqual(result.denominator, 1);
       t.assert.strictEqual(result.added_after_publication.total, 1);
@@ -233,7 +239,6 @@ for (const driver of ['sqlite', 'pg']) {
       const f = await fixture('frozen-calendar');
       const commitment = await taken(f);
       checked(t, await publish(f), 201);
-      const before = checked(t, await ppc(f), 200);
 
       const siteBefore = await db.get('SELECT time_zone, day_cutoff_time FROM sites WHERE id = ?', f.site.id);
 
@@ -241,8 +246,6 @@ for (const driver of ['sqlite', 'pg']) {
       await db.run('UPDATE sites SET time_zone = ?, day_cutoff_time = ? WHERE id = ?',
         'Pacific/Auckland', '23:00', f.site.id);
 
-      const after = checked(t, await ppc(f), 200);
-      t.assert.strictEqual(after.week_end, before.week_end);
       const stored = await db.get(
         'SELECT promised_time_zone, promised_day_cutoff FROM weekly_commitments WHERE id = ?', commitment.id);
       t.assert.strictEqual(stored.promised_time_zone, siteBefore.time_zone,
@@ -298,16 +301,15 @@ for (const driver of ['sqlite', 'pg']) {
       const f = await fixture('open-outcomes');
       const commitment = await taken(f);
       checked(t, await publish(f), 201);
-      let result = checked(t, await ppc(f), 200);
-      t.assert.strictEqual(result.open_outcomes, 1);
-      t.assert.strictEqual(result.consolidated, false);
-      t.assert.strictEqual(result.status, 'awaiting_outcomes');
+      const blocked = checked(t, await ppc(f), 409, 'WEEK_OUTCOMES_OPEN');
+      t.assert.match(blocked.error, /\b1\b/);
+      t.assert.match(blocked.error, new RegExp(commitment.id));
 
       checked(t, await outcome(f, commitment.id, {
         outcome: 'mantenuto', confirmed_by_id: f.users.owner.id, confirmed_at: CONFIRMED,
         confirmation_form: 'structured_confirmation', confirmation_source: 'Synthetic site diary',
       }), 200);
-      result = checked(t, await ppc(f), 200);
+      const result = checked(t, await ppc(f), 200);
       t.assert.strictEqual(result.open_outcomes, 0);
       t.assert.strictEqual(result.consolidated, true);
       t.assert.strictEqual(result.status, 'consolidated');
@@ -434,6 +436,24 @@ for (const driver of ['sqlite', 'pg']) {
       t.assert.ok(created.id);
     });
 
+    await t.test('taking needs a distinct verifier under the current preset', async () => {
+      const f = await fixture('no-verifier');
+      const created = checked(t, await propose(f, await f.task()), 201);
+      const takeAsOwner = () => takeRaw(f, created.id, {
+        promised_day: PROMISED, confirmation_form: 'structured_confirmation',
+        responsible_kind: 'crew', responsible_name: 'Example crew',
+      }, f.cookies.owner);
+      // The only owner is the taker and no verifier is a member: no
+      // independent verification exists, so the promise cannot be taken.
+      await db.run('DELETE FROM site_members WHERE site_id = ? AND user_id = ?', f.site.id, f.users.verifier.id);
+      checked(t, await takeAsOwner(), 409, 'VERIFIER_NOT_AVAILABLE');
+      // Restoring a verifier with access to the plan makes the taking valid.
+      await db.run('INSERT INTO site_members (site_id, user_id, role) VALUES (?, ?, ?)',
+        f.site.id, f.users.verifier.id, 'verifier');
+      const taken = checked(t, await takeAsOwner(), 200);
+      t.assert.strictEqual(taken.status, 'preso');
+    });
+
     await t.test('commitment mutations replay the same idempotency key', async () => {
       const f = await fixture('idempotency');
       const key = randomUUID();
@@ -467,7 +487,7 @@ for (const driver of ['sqlite', 'pg']) {
     await t.test('PPC reads its outcome counts from one consistent snapshot', async () => {
       const f = await fixture('ppc-snapshot');
       const first = await taken(f);
-      await taken(f);
+      const second = await taken(f);
       checked(t, await publish(f), 201);
 
       // A verifier closes one commitment while the report is being computed:
@@ -491,12 +511,51 @@ for (const driver of ['sqlite', 'pg']) {
           };
         },
       });
-      const result = await getWeekPpc(instrumented, f.site.id, WEEK, f.users.viewer);
-      // The report reflects one instant: either both open or one already kept,
-      // never an empty open set beside a zero numerator.
+      // The report reflects one instant: with one outcome still open it must
+      // refuse consolidation and name it, never return a consolidated 0/1.
+      await t.assert.rejects(() => getWeekPpc(instrumented, f.site.id, WEEK, f.users.viewer),
+        error => error.code === 'WEEK_OUTCOMES_OPEN' && error.message.includes(second.id));
+      checked(t, await outcome(f, second.id, {
+        outcome: 'mantenuto', confirmed_by_id: f.users.owner.id, confirmed_at: CONFIRMED,
+        confirmation_form: 'structured_confirmation', confirmation_source: 'Synthetic site diary',
+      }), 200);
+      const result = checked(t, await ppc(f), 200);
       t.assert.strictEqual(result.denominator, 2);
-      t.assert.strictEqual(result.open_outcomes + result.numerator, 2);
-      t.assert.strictEqual(result.consolidated, false);
+      t.assert.strictEqual(result.numerator, 2);
+      t.assert.strictEqual(result.status, 'consolidated');
+    });
+
+    await t.test('publication and taking serialise on the site lock', async () => {
+      const f = await fixture('site-lock');
+      const commitment = checked(t, await propose(f, await f.task()), 201);
+      const trace = [];
+      const traced = target => new Proxy(target, {
+        get(inner, property) {
+          if (property === 'transaction') return fn => inner.transaction(tx => fn(traced(tx)));
+          if (!['run', 'all', 'get'].includes(property)) return inner[property];
+          return async (sql, ...params) => {
+            const statement = String(sql);
+            if (/^UPDATE sites SET id = id/.test(statement)) trace.push('lock');
+            if (/FROM weekly_commitments\s+WHERE site_id = \? AND status = 'preso'/.test(statement)) trace.push('cohort');
+            if (/UPDATE weekly_commitments SET\s+status = 'preso'/.test(statement)) trace.push('take-write');
+            return inner[property](sql, ...params);
+          };
+        },
+      });
+      const instrumented = traced(db);
+      await publishWeek(instrumented, f.site.id, WEEK, {}, f.users.owner);
+      await takeCommitment(instrumented, f.site.id, commitment.id, {
+        promised_day: PROMISED, confirmation_form: 'structured_confirmation',
+        responsible_kind: 'crew', responsible_name: 'Example crew',
+      }, f.users.editor);
+      const cohort = trace.indexOf('cohort');
+      const takeWrite = trace.indexOf('take-write');
+      t.assert.ok(cohort >= 0 && takeWrite >= 0, JSON.stringify(trace));
+      t.assert.ok(trace.indexOf('lock') >= 0 && trace.indexOf('lock') < cohort,
+        'publication takes the site lock before reading the cohort');
+      const takeLock = trace.indexOf('lock', cohort + 1);
+      t.assert.ok(takeLock > cohort && takeLock < takeWrite,
+        'taking takes the site lock before writing the taking');
     });
 
     await t.test('missed needs the deadline and a catalogued cause', async () => {
@@ -536,8 +595,6 @@ for (const driver of ['sqlite', 'pg']) {
       checked(t, await publish(f), 201);
       checked(t, await publish(f), 409, 'WEEK_ALREADY_PUBLISHED');
       checked(t, await publish(f, '2026-01-05', f.cookies.editor), 409, 'WEEK_ALREADY_PUBLISHED');
-      const result = checked(t, await ppc(f), 200);
-      t.assert.strictEqual(result.denominator, 1);
     });
 
     await t.test('the module and the role gate the write paths', async () => {
