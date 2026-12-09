@@ -33,6 +33,7 @@ const ACCOUNT_COLUMNS = new Map([
 const COUPLED_ATTRIBUTIONS = new Set([
   'attachment_locations.ended_by',
   'wbs_place_links.ended_by',
+  'handover_execution_links.revoked_by_id',
 ]);
 
 // Append-only rows that also carry a coupled attribution cannot be anonymised
