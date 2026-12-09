@@ -7,14 +7,15 @@ description: Which application is deployed, which documentation describes it, an
 
 This page makes the documentation you are reading comparable with the application available on the demo.
 
-As of **8 December 2026**:
+As of **9 December 2026**, with the publication of the `v0.1.0-beta` release:
 
 | Item | Value |
 |---|---|
-| Application commit at the documentation review of 8 December 2026 | `f42f182` |
+| Published release | `v0.1.0-beta` |
+| Release application commit | `6abe52b` |
 | Static assets | `siteassistant-v15-92` |
 | Database schema | `108` (in the repository; the application applies migrations at start-up) |
-| Documentation updated to commit (review of 8 December 2026) | `f42f182` |
+| Documentation updated to commit | `6abe52b` (at release publication) |
 
 ## How to verify
 
