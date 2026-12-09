@@ -30,6 +30,13 @@ function localize(value, language) {
   return language === 'it' ? pair.it : pair.en;
 }
 
+// A localised pair must satisfy the same rule in both languages. Validating only the
+// Italian member would let an untranslated address or contact reach the English page.
+function localizedValid(value, validate) {
+  const pair = localized(value);
+  return pair ? validate(pair.it) && validate(pair.en) : validate(value);
+}
+
 function reservedDomain(domain) {
   return /(?:^|\.)(?:example|invalid|localhost|example\.(?:com|net|org))\.?$/i.test(domain);
 }
@@ -75,10 +82,8 @@ export function validatePrivacyNotice(config) {
   const hasContact = operator?.contact != null && operator.contact !== '';
   check('operator.name', localizedNonEmpty(operator?.name));
   // Address and contact may be localized pairs; an email address itself cannot be.
-  const addressValue = localized(operator?.address)?.it ?? operator?.address;
-  const contactValue = localized(operator?.contact)?.it ?? operator?.contact;
-  check('operator.address', hasAddress ? validControllerAddress(addressValue, publishRequested) : hasContact);
-  if (hasContact) check('operator.contact', validControllerContact(contactValue, publishRequested));
+  check('operator.address', hasAddress ? localizedValid(operator.address, value => validControllerAddress(value, publishRequested)) : hasContact);
+  if (hasContact) check('operator.contact', localizedValid(operator.contact, value => validControllerContact(value, publishRequested)));
   check('operator.privacyEmail', validEmail(operator?.privacyEmail, publishRequested));
   if (operator?.dpo != null && operator.dpo !== '') check('operator.dpo', localizedNonEmpty(operator.dpo));
 
@@ -212,6 +217,10 @@ function privacyPage(config, language, state) {
   ]);
   const retentionRows = Object.entries(config.retention).map(([category, { period, basis }]) =>
     `<tr><td>${escape(retentionLabels.get(category) ?? category)}</td><td>${escape(localize(period, language))}</td><td>${escape(localize(basis, language))}</td></tr>`).join('');
+  const dpo = localize(operator.dpo, language);
+  const dpoStatement = nonEmpty(dpo)
+    ? `<p><strong>${it ? 'Responsabile della protezione dei dati' : 'Data protection officer'}:</strong> ${escape(dpo)}</p>`
+    : '';
   return pageShell({
     language,
     title: it ? 'Informativa privacy' : 'Privacy notice',
@@ -220,11 +229,8 @@ function privacyPage(config, language, state) {
 ${noticeHeader(config, language, state)}
 <div class="note"><strong>${it ? 'Ambito' : 'Scope'}.</strong> ${it ? 'Questa informativa riguarda la demo pubblica SiteAssistant. Le installazioni self-hosted devono configurare il proprio gestore e le proprie informazioni; non ereditano automaticamente questa informativa.' : 'This notice covers the public SiteAssistant demo. Self-hosted installations must configure their own operator and information; they do not automatically inherit this notice.'}</div>
 <h2>${it ? 'Titolare del trattamento' : 'Data controller'}</h2>
-${(() => {
-  const dpo = localize(operator.dpo, language);
-  return nonEmpty(dpo) ? `<p><strong>${it ? 'Responsabile della protezione dei dati' : 'Data protection officer'}:</strong> ${escape(dpo)}</p>` : '';
-})()}
-<p>${escape(localize(operator.name, language))}<br>${addresses}<br>${it ? 'Contatto privacy' : 'Privacy contact'}: ${privacyEmailLink(operator.privacyEmail)}${operator.dpo ? `<br>${it ? 'DPO' : 'DPO'}: ${escape(operator.dpo)}` : ''}</p>
+${dpoStatement}
+<p>${escape(localize(operator.name, language))}<br>${addresses}<br>${it ? 'Contatto privacy' : 'Privacy contact'}: ${privacyEmailLink(operator.privacyEmail)}${dpo ? `<br>DPO: ${escape(dpo)}` : ''}</p>
 <h2>${it ? 'Quali dati trattiamo e perché' : 'What data we process and why'}</h2>
 <p>${it ? 'La demo tratta account e richieste di accesso, sessioni e metadati tecnici, dati operativi sintetici, contenuti inseriti volontariamente, allegati e registrazioni di audit. I dati di cantiere della demo sono fittizi; non inserire dati personali, riservati o reali.' : 'The demo processes accounts and access requests, sessions and technical metadata, synthetic operational records, voluntarily entered content, attachments and audit records. Demo site records are fictional; do not enter real, personal or confidential data.'}</p>
 <table><thead><tr><th>${it ? 'Categoria' : 'Category'}</th><th>${it ? 'Finalità' : 'Purpose'}</th></tr></thead><tbody>
@@ -283,7 +289,7 @@ ${it ? `<p>Questa pagina descrive cookie e memorizzazione locale della demo pubb
 <h2>${it ? 'Consenso' : 'Consent'}</h2>
 <p>${it ? 'Il cookie di sessione e le preferenze necessarie non richiedono un banner di consenso nella configurazione attuale. Se l’istanza introduce analytics, advertising o altri strumenti non necessari, deve aggiungere un meccanismo di blocco preventivo, scelta granulare e revoca.' : 'The session cookie and necessary preferences do not require a consent banner in the current configuration. If an instance introduces analytics, advertising or other non-essential tools, it must add prior blocking, granular choice and withdrawal.'}</p>
 <h2>${it ? 'Contatti' : 'Contact'}</h2>
-<p>${escape(config.operator.name)} · ${privacyEmailLink(config.operator.privacyEmail)}</p>
+<p>${escape(localize(config.operator.name, language))} · ${privacyEmailLink(config.operator.privacyEmail)}</p>
 <p class="small">${it ? 'Questa pagina descrive la configurazione tecnica; non è una dichiarazione di conformità GDPR o UK GDPR.' : 'This page describes the technical configuration; it is not a declaration of GDPR or UK GDPR compliance.'}</p>`
   });
 }

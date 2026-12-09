@@ -6,7 +6,7 @@ import { promisify } from 'node:util';
 import { createContext, runInContext } from 'node:vm';
 import { createServer } from '../server/http.mjs';
 import { messages } from '../app/i18n.mjs';
-import { loadPrivacyConfig, renderPrivacyPage, validatePrivacyNotice } from '../server/privacy.mjs';
+import { loadPrivacyConfig, renderCookiePage, renderPrivacyPage, validatePrivacyNotice } from '../server/privacy.mjs';
 import { requestListener } from './helpers/auth.mjs';
 
 const fixture = {
@@ -414,4 +414,63 @@ test('controller fields accept a language pair and the email stays a single addr
   assert.doesNotMatch(it, /Test Controller/);
   assert.match(en, /Test Controller/);
   assert.match(en, /No DPO/);
+});
+
+test('a half-translated controller address or contact is not publishable', () => {
+  const base = {
+    notice: { state: 'pending-legal-review', version: 'test', approvedBy: '', approvedAt: '', reviewRef: '' },
+    updatedAt: '2026-12-09',
+    operator: {
+      name: 'Titolare Prova',
+      address: { it: 'Indirizzo sintetico' },
+      contact: 'privacy@asassi.cloud',
+      privacyEmail: 'privacy@asassi.cloud',
+    },
+    purposes: [{ purpose: 'Scopo', legalBasis: 'Base' }],
+    legalBases: ['Base'],
+    services: [],
+    retention: { authEvents: { period: '90 giorni', basis: 'Sicurezza' } },
+    rights: 'Diritti',
+    complaintAuthority: 'Autorita',
+  };
+  // Only the Italian address exists: the English page would silently drop it.
+  const addressOnly = validatePrivacyNotice(base);
+  assert.equal(addressOnly.state, 'example');
+  assert.ok(addressOnly.missing.includes('operator.address'));
+
+  // Same for a contact pair that only carries Italian.
+  const contactOnly = validatePrivacyNotice({
+    ...base,
+    operator: { ...base.operator, address: 'Indirizzo sintetico', contact: { it: 'https://example.test/contatti' } },
+  });
+  assert.equal(contactOnly.state, 'example');
+  assert.ok(contactOnly.missing.includes('operator.contact'));
+});
+
+test('the cookie policy localises the controller name and never prints a raw pair', () => {
+  const config = {
+    notice: { state: 'pending-legal-review', version: 'test', approvedBy: '', approvedAt: '', reviewRef: '' },
+    updatedAt: '2026-12-09',
+    operator: {
+      name: { it: 'Titolare Prova', en: 'Test Controller' },
+      address: { it: 'Indirizzo sintetico', en: 'Synthetic address' },
+      contact: 'privacy@asassi.cloud',
+      privacyEmail: 'privacy@asassi.cloud',
+      dpo: { it: 'Nessun DPO', en: 'No DPO' },
+    },
+    purposes: [{ purpose: 'Scopo', legalBasis: 'Base' }],
+    legalBases: ['Base'],
+    services: [],
+    retention: { authEvents: { period: '90 giorni', basis: 'Sicurezza' } },
+    rights: 'Diritti',
+    complaintAuthority: 'Autorita',
+  };
+  assert.equal(validatePrivacyNotice(config).state, 'pending-legal-review');
+  for (const [language, name, dpo] of [['it', 'Titolare Prova', 'Nessun DPO'], ['en', 'Test Controller', 'No DPO']]) {
+    for (const page of [renderPrivacyPage(config, language), renderCookiePage(config, language)]) {
+      assert.match(page, new RegExp(name));
+      assert.doesNotMatch(page, /\[object Object\]/);
+    }
+    assert.match(renderPrivacyPage(config, language), new RegExp(dpo));
+  }
 });
