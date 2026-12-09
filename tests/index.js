@@ -182,6 +182,7 @@ import './demo-notice-ui.test.mjs';
 import './privacy.test.mjs';
 import './privacy-notice.test.mjs';
 import './retention-auth-events.test.mjs';
+import './erasure-request.test.mjs';
 import './demo-identity-hygiene.test.mjs';
 import './ux-76-dates.test.mjs';
 import './wbs-places.test.mjs';
