@@ -99,7 +99,14 @@ To reproduce a specific day in a self-hosted instance:
 ```sh
 DEMO_REFERENCE_DAY=2026-12-08 APP_ENV=demo DB_DRIVER=pg DATABASE_URL=... \
   node server/seed-demo.mjs --reset-apply
+DEMO_REFERENCE_DAY=2026-12-08 APP_ENV=demo DB_DRIVER=pg DATABASE_URL=... \
+  node server/seed-northline.mjs --apply
 ```
+
+The second step is not optional. `seed-demo --reset-apply` resets the shared demo dataset
+and reconciles it against its ledger; it does not apply the Northline site dataset. Running
+only the first step leaves the Northline sites empty or frozen at their previous day, which
+is exactly the incident this document was written about.
 
 Omitting the variable keeps the historical fixture dates, which is what the test suite expects.
 
