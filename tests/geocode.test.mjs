@@ -22,13 +22,28 @@ test('a query shorter than three characters never reaches the network', async ()
   assert.equal(calls, 0);
 });
 
-test('the user agent identifies the application and a contact', async () => {
+test('the default user agent identifies the application without personal data', async () => {
   let seen;
   const fetchImpl = async (url, options) => { seen = options.headers['User-Agent']; return answer()(); };
   await searchPlaces('Via Roma', { fetchImpl, provider: 'nominatim' });
   assert.match(seen, /^SiteAssistant\//);
-  assert.match(seen, /SiteAssistant/);
-  assert.match(seen, /@/);
+  assert.match(seen, /github\.com\/AS76\/SiteAssistant/);
+  assert.doesNotMatch(seen, /@/, 'this file is published: no contact address in the fallback');
+});
+
+test('a deployment can set the identifying user agent with a contact', async () => {
+  const previous = process.env.GEOCODE_USER_AGENT;
+  process.env.GEOCODE_USER_AGENT = 'SiteAssistant/0.1 (+https://siteassistant.asassi.cloud; demo@example.invalid)';
+  try {
+    const module = await import(`../server/geocode.mjs?ua=${Date.now()}`);
+    let seen;
+    const fetchImpl = async (url, options) => { seen = options.headers['User-Agent']; return answer()(); };
+    await module.searchPlaces('Via Roma', { fetchImpl, provider: 'nominatim' });
+    assert.match(seen, /demo@example\.invalid/);
+  } finally {
+    if (previous === undefined) delete process.env.GEOCODE_USER_AGENT;
+    else process.env.GEOCODE_USER_AGENT = previous;
+  }
 });
 
 test('two searches are spaced by at least one second', async () => {

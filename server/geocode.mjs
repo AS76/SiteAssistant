@@ -12,8 +12,9 @@
 // A Google Geocoding key can replace the provider; NOMINATIM_URL allows a
 // self-hosted instance, which is what the policy recommends for heavy use.
 const DEFAULT_NOMINATIM = 'https://nominatim.openstreetmap.org';
-const UA = process.env.GEOCODE_USER_AGENT
-  || 'SiteAssistant/0.1 (site management demo; +https://github.com/AS76/SiteAssistant; asassi@asassi.cloud)';
+// The fallback carries no personal contact: this file is published. Deployments set
+// GEOCODE_USER_AGENT with a contact address, which the policy asks for.
+const UA = process.env.GEOCODE_USER_AGENT || 'SiteAssistant/0.1 (+https://github.com/AS76/SiteAssistant)';
 const MIN_QUERY = 3;
 const MAX_QUERY = 160;
 const CACHE_TTL = 10 * 60 * 1000;
