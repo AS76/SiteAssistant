@@ -313,6 +313,22 @@ async function issuedDocumentBlocker(executor, userId) {
     table: 'document_revision_events', column: 'revision_id', parent: 'documents', rows: Number(row.n) }] : [];
 }
 
+async function handoverReferenceBlockers(executor, userId) {
+  const blockers = [];
+  const count = async (sql, ...values) => Number((await executor.get(sql, ...values)).n);
+  const places = await count(`SELECT COUNT(*) AS n FROM handover_revision_refs r
+    JOIN places p ON CAST(p.id AS TEXT) = r.ref_id
+    WHERE r.ref_kind = 'place' AND p.created_by = ?`, userId);
+  if (places) blockers.push({ constraint: 'handover_revision_refs.place', table: 'places',
+    column: 'created_by', parent: 'handover_revision_refs', rows: places });
+  const documents = await count(`SELECT COUNT(*) AS n FROM handover_revision_refs r
+    JOIN documents d ON CAST(d.id AS TEXT) = r.ref_id
+    WHERE r.ref_kind = 'document' AND d.created_by = ?`, userId);
+  if (documents) blockers.push({ constraint: 'handover_revision_refs.document', table: 'documents',
+    column: 'created_by', parent: 'handover_revision_refs', rows: documents });
+  return blockers;
+}
+
 async function attachmentDomainBlockers(executor, userId) {
   const blockers = [];
   const count = async (sql, ...values) => Number((await executor.get(sql, ...values)).n);
@@ -430,6 +446,7 @@ export async function planErasure(executor, target, {
   blockers.push(...await frozenAttachmentBlocker(executor, userId));
   blockers.push(...await issuedRevisionBlocker(executor, userId));
   blockers.push(...await issuedDocumentBlocker(executor, userId));
+  blockers.push(...await handoverReferenceBlockers(executor, userId));
   blockers.push(...await attachmentDomainBlockers(executor, userId));
   blockers.push(...await ownerBlocker(executor, userId));
   blockers.push(...await businessRecordBlockers(executor, userId));
@@ -527,7 +544,16 @@ export async function applyErasure(db, target, {
         if (table === 'documents') {
           await tx.run('UPDATE sites SET id = id WHERE id IN (SELECT site_id FROM documents WHERE created_by = ?)',
             plan.userId);
-          if ((await issuedDocumentBlocker(tx, plan.userId)).length) {
+          if ((await issuedDocumentBlocker(tx, plan.userId)).length ||
+              (await handoverReferenceBlockers(tx, plan.userId)).length) {
+            throw new RepositoryError(409, 'The erasure plan is blocked by integrity constraints. Resolve them before applying.',
+              'ERASURE_BLOCKED');
+          }
+        }
+        if (table === 'places') {
+          await tx.run('UPDATE sites SET id = id WHERE id IN (SELECT site_id FROM places WHERE created_by = ?)',
+            plan.userId);
+          if ((await handoverReferenceBlockers(tx, plan.userId)).length) {
             throw new RepositoryError(409, 'The erasure plan is blocked by integrity constraints. Resolve them before applying.',
               'ERASURE_BLOCKED');
           }

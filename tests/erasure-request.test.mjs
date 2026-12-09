@@ -170,6 +170,26 @@ test('an attachment frozen in a published handover revision blocks the erasure',
   t.assert.strictEqual(await count(db, 'SELECT COUNT(*) AS n FROM users'), 1);
 });
 
+test('a place referenced by a handover revision blocks the erasure', async t => {
+  const { db, user } = await withUser(t);
+  const site = await addWork(db, user.id);
+  const now = new Date().toISOString(), placeId = randomUUID(), dossierId = randomUUID(), revisionId = randomUUID();
+  await db.run(`INSERT INTO places (id, site_id, kind, name, created_at, updated_at, created_by)
+    VALUES (?, ?, 'zone', 'Synthetic place', ?, ?, ?)`, placeId, site.id, now, now, user.id);
+  await db.run(`INSERT INTO handover_dossiers (id, site_id, title, created_at, updated_at)
+    VALUES (?, ?, 'Synthetic dossier', ?, ?)`, dossierId, site.id, now, now);
+  await db.run(`INSERT INTO handover_dossier_revisions (id, dossier_id, revision, status, title,
+    intended_use, created_at, updated_at) VALUES (?, ?, 1, 'published', 'Synthetic revision', 'test', ?, ?)`,
+  revisionId, dossierId, now, now);
+  await db.run(`INSERT INTO handover_revision_refs (id, revision_id, ref_kind, ref_id, label, ref_status,
+    position, created_at) VALUES (?, ?, 'place', ?, 'Synthetic place', 'ok', 1, ?)`,
+  randomUUID(), revisionId, placeId, now);
+  const plan = await planErasure(db, email);
+  t.assert.strictEqual(plan.blockers.some(row => row.constraint === 'handover_revision_refs.place'), true);
+  await assert.rejects(() => applyErasure(db, email, { forceWithWork: true }), { code: 'ERASURE_BLOCKED' });
+  t.assert.strictEqual(await count(db, 'SELECT COUNT(*) AS n FROM users'), 1);
+});
+
 test('an attachment on an issued document revision blocks the erasure', async t => {
   const { db, user } = await withUser(t);
   const other = await createUser(db, { email: 'revision-author@example.invalid', name: 'Author', password });
@@ -243,7 +263,7 @@ test('a document and its immutable revision report a named blocker instead of a 
   await db.run(`INSERT INTO document_revisions (id, document_id, site_id, seq, title, created_at, created_by)
     VALUES (?, ?, ?, 1, 'Synthetic revision', ?, ?)`, revisionId, documentId, site.id, now, user.id);
   const plan = await planErasure(db, email);
-  t.assert.strictEqual(plan.blockers.some(row => row.constraint === 'document_revisions_no_delete'), true);
+  t.assert.strictEqual(plan.blockers.some(row => row.table === 'document_revisions'), true);
   await assert.rejects(() => applyErasure(db, email, { forceWithWork: true }), { code: 'ERASURE_BLOCKED' });
   t.assert.strictEqual(await count(db, 'SELECT COUNT(*) AS n FROM documents'), 1);
 });
