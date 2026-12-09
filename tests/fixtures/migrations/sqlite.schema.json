@@ -365,6 +365,24 @@
       }
     ]
   },
+  "index auth_event_investigations_open": {
+    "relation": "auth_event_investigations",
+    "sql": "CREATE INDEX auth_event_investigations_open\n  ON auth_event_investigations (auth_event_id) WHERE closed_at IS NULL",
+    "columns": [
+      {
+        "name": "auth_event_id",
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 1
+      },
+      {
+        "name": null,
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 0
+      }
+    ]
+  },
   "index auth_events_login_at": {
     "relation": "auth_events",
     "sql": "CREATE INDEX auth_events_login_at ON auth_events (created_at)\nWHERE event IN ('login.success', 'login.failure')",
@@ -5329,6 +5347,78 @@
       }
     ]
   },
+  "table auth_event_investigations": {
+    "relation": "auth_event_investigations",
+    "sql": "CREATE TABLE auth_event_investigations (\n  auth_event_id TEXT NOT NULL,\n  investigation_id TEXT NOT NULL,\n  opened_at TEXT NOT NULL,\n  closed_at TEXT,\n  note TEXT NOT NULL DEFAULT '',\n  PRIMARY KEY (auth_event_id, investigation_id)\n)",
+    "columns": [
+      {
+        "name": "auth_event_id",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 1,
+        "hidden": 0
+      },
+      {
+        "name": "investigation_id",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 2,
+        "hidden": 0
+      },
+      {
+        "name": "opened_at",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "closed_at",
+        "type": "TEXT",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "note",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": "''",
+        "pk": 0,
+        "hidden": 0
+      }
+    ],
+    "foreignKeys": [],
+    "implicitIndexes": [
+      {
+        "origin": "pk",
+        "columns": [
+          {
+            "name": "auth_event_id",
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 1
+          },
+          {
+            "name": "investigation_id",
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 1
+          },
+          {
+            "name": null,
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 0
+          }
+        ]
+      }
+    ]
+  },
   "table auth_events": {
     "relation": "auth_events",
     "sql": "CREATE TABLE auth_events (\n  id TEXT PRIMARY KEY NOT NULL,\n  user_id TEXT,\n  event TEXT NOT NULL,\n  outcome TEXT NOT NULL,\n  ip TEXT,\n  user_agent TEXT,\n  detail_json TEXT NOT NULL,\n  created_at TEXT NOT NULL\n)",
@@ -5418,6 +5508,38 @@
         ]
       }
     ]
+  },
+  "table auth_events_retention_window": {
+    "relation": "auth_events_retention_window",
+    "sql": "CREATE TABLE auth_events_retention_window (\n  id INTEGER PRIMARY KEY CHECK (id = 1),\n  cutoff_at TEXT NOT NULL,\n  opened_at TEXT NOT NULL\n)",
+    "columns": [
+      {
+        "name": "id",
+        "type": "INTEGER",
+        "required": 0,
+        "default_value": null,
+        "pk": 1,
+        "hidden": 0
+      },
+      {
+        "name": "cutoff_at",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "opened_at",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      }
+    ],
+    "foreignKeys": [],
+    "implicitIndexes": []
   },
   "table authorization_shadow_events": {
     "relation": "authorization_shadow_events",
@@ -27163,7 +27285,7 @@
   },
   "trigger auth_events_no_delete": {
     "relation": "auth_events",
-    "sql": "CREATE TRIGGER auth_events_no_delete BEFORE DELETE ON auth_events BEGIN SELECT RAISE(ABORT, 'auth_events is append-only'); END"
+    "sql": "CREATE TRIGGER auth_events_no_delete BEFORE DELETE ON auth_events\nWHEN COALESCE((SELECT cutoff_at FROM auth_events_retention_window WHERE id = 1),\n              '9999-12-31T23:59:59.999Z')\n       > strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-30 days')\n  OR OLD.created_at >= COALESCE((SELECT cutoff_at FROM auth_events_retention_window WHERE id = 1),\n                                '9999-12-31T23:59:59.999Z')\nBEGIN\n  SELECT RAISE(ABORT, 'auth_events is append-only');\nEND"
   },
   "trigger auth_events_no_update": {
     "relation": "auth_events",

@@ -73,4 +73,8 @@ export class SqliteStorage {
   get isOpen() {
     return this.#db.isOpen;
   }
+
+  get kind() {
+    return 'sqlite';
+  }
 }

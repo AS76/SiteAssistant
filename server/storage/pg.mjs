@@ -99,4 +99,6 @@ export class PgStorage {
   }
 
   get isOpen() { return this.#isOpen; }
+
+  get kind() { return 'pg'; }
 }

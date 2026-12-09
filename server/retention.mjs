@@ -4,11 +4,20 @@ export const DEFAULT_RETENTION = Object.freeze({
   expiredSessionsDays: 30,
   authEventsDays: 90,
   signupRequestsDays: 30,
-  expiredInvitationsDays: 7,
+  expiredInvitationsDays: 30,
   pendingSignupRequestsDays: 7,
   demoAccountInactiveDays: 30,
   demoAccountDeletionGraceDays: 60,
+  maxExpiredSessions: 10000,
+  maxAuthEvents: 100000,
+  maxSignupRequests: 5000,
+  maxExpiredInvitations: 5000,
+  maxAccountDisables: 100,
 });
+
+// The trigger-level floor in migration 109. Even a caller that writes the
+// retention window by hand cannot prune an event newer than this.
+export const AUTH_EVENTS_MIN_AGE_DAYS = 30;
 
 const positive = (value, fallback) => {
   const number = Number(value);
@@ -25,6 +34,11 @@ export function retentionPolicy(env = process.env) {
     demoAccountInactiveDays: positive(env.RETENTION_DEMO_ACCOUNT_INACTIVE_DAYS, DEFAULT_RETENTION.demoAccountInactiveDays),
     demoAccountDeletionGraceDays: positive(env.RETENTION_DEMO_ACCOUNT_DELETION_GRACE_DAYS,
       DEFAULT_RETENTION.demoAccountDeletionGraceDays),
+    maxExpiredSessions: positive(env.RETENTION_MAX_SESSIONS, DEFAULT_RETENTION.maxExpiredSessions),
+    maxAuthEvents: positive(env.RETENTION_MAX_AUTH_EVENTS, DEFAULT_RETENTION.maxAuthEvents),
+    maxSignupRequests: positive(env.RETENTION_MAX_SIGNUP_REQUESTS, DEFAULT_RETENTION.maxSignupRequests),
+    maxExpiredInvitations: positive(env.RETENTION_MAX_INVITATIONS, DEFAULT_RETENTION.maxExpiredInvitations),
+    maxAccountDisables: positive(env.RETENTION_MAX_ACCOUNT_DISABLES, DEFAULT_RETENTION.maxAccountDisables),
   };
 }
 
@@ -50,6 +64,15 @@ const demoActivity = `COALESCE((SELECT MAX(login.created_at) FROM auth_events lo
   WHERE login.user_id = u.id AND login.event = 'login.success'), u.created_at)`;
 const disabledDemoAccounts = `FROM users u
   WHERE u.demo_sandbox = TRUE AND u.disabled_at IS NOT NULL AND u.disabled_at < ?`;
+
+const openHold = `NOT EXISTS (
+  SELECT 1 FROM auth_event_investigations i
+   WHERE i.auth_event_id = auth_events.id AND i.closed_at IS NULL
+)`;
+const authEventsOlderThan = `FROM auth_events WHERE created_at < ? AND ${openHold}`;
+const heldAuthEvents = `FROM auth_events a
+  JOIN auth_event_investigations i ON i.auth_event_id = a.id
+  WHERE a.created_at < ? AND i.closed_at IS NULL`;
 
 // A site must never be left without an enabled owner, and "the only owner" is the
 // wrong test for that: two inactive owners would each see the other and both get
@@ -83,6 +106,44 @@ async function demoDisablePlan(executor, cutoff) {
   };
 }
 
+// Core pruning routine. It must run inside a transaction: the window row and the
+// DELETE have to share one unit of work, otherwise the trigger would refuse the
+// delete or the window could leak into another statement.
+async function pruneAuthEventsIn(tx, {
+  cutoff, now = new Date(), userId = null, driver = 'sqlite',
+}) {
+  const cutoffDate = new Date(cutoff);
+  const floor = new Date(now.getTime() - AUTH_EVENTS_MIN_AGE_DAYS * 86_400_000);
+  if (!Number.isFinite(cutoffDate.getTime())) throw new RepositoryError(400, 'Invalid retention cutoff.', 'RETENTION_CUTOFF_INVALID');
+  if (cutoffDate > floor) {
+    throw new RepositoryError(400,
+      `auth_events cannot be pruned newer than ${AUTH_EVENTS_MIN_AGE_DAYS} days.`,
+      'RETENTION_CUTOFF_TOO_RECENT');
+  }
+  const cutoffIso = cutoffDate.toISOString();
+  if (driver === 'pg') {
+    const row = await tx.get('SELECT purge_auth_events_before(?, ?) AS deleted', cutoffIso, userId);
+    return Number(row.deleted);
+  }
+  await tx.run(`INSERT INTO auth_events_retention_window (id, cutoff_at, opened_at)
+    VALUES (1, ?, ?) ON CONFLICT (id) DO UPDATE
+    SET cutoff_at = excluded.cutoff_at, opened_at = excluded.opened_at`,
+  cutoffIso, now.toISOString());
+  const scope = userId === null ? '' : ' AND user_id = ?';
+  const params = userId === null ? [cutoffIso] : [cutoffIso, userId];
+  const result = await tx.run(`DELETE FROM auth_events
+    WHERE created_at < ?${scope} AND NOT EXISTS (
+      SELECT 1 FROM auth_event_investigations i
+       WHERE i.auth_event_id = auth_events.id AND i.closed_at IS NULL
+    )`, ...params);
+  await tx.run('DELETE FROM auth_events_retention_window WHERE id = 1');
+  return Number(result.rowCount || 0);
+}
+
+export async function pruneAuthEvents(db, { cutoff, now = new Date(), userId = null } = {}) {
+  return db.transaction(tx => pruneAuthEventsIn(tx, { cutoff, now, userId, driver: db.kind || 'sqlite' }));
+}
+
 export async function planRetention(db, { now = new Date(), policy = DEFAULT_RETENTION } = {}) {
   const sessionCutoff = isoBefore(now, policy.expiredSessionsDays);
   const authCutoff = isoBefore(now, policy.authEventsDays);
@@ -95,7 +156,8 @@ export async function planRetention(db, { now = new Date(), policy = DEFAULT_RET
   const counts = {
     expiredSessions: Number((await db.get(`SELECT COUNT(*) AS total FROM sessions ${expiredSessions}`,
       sessionCutoff, sessionCutoff)).total),
-    authEvents: Number((await db.get('SELECT COUNT(*) AS total FROM auth_events WHERE created_at < ?', authCutoff)).total),
+    authEvents: Number((await db.get(`SELECT COUNT(*) AS total ${authEventsOlderThan}`, authCutoff)).total),
+    authEventsHeld: Number((await db.get(`SELECT COUNT(DISTINCT a.id) AS total ${heldAuthEvents}`, authCutoff)).total),
     closedSignupRequests: Number((await db.get(`SELECT COUNT(*) AS total FROM signup_requests ${closedSignupRequests}`,
       signupCutoff)).total),
     expiredInvitations: Number((await db.get(`SELECT COUNT(*) AS total FROM invitations ${expiredInvitations}`,
@@ -107,6 +169,17 @@ export async function planRetention(db, { now = new Date(), policy = DEFAULT_RET
     demoAccountsPendingDeletion: Number((await db.get(`SELECT COUNT(*) AS total ${disabledDemoAccounts}`,
       demoDeletionCutoff)).total),
   };
+  const limits = {
+    expiredSessions: policy.maxExpiredSessions,
+    authEvents: policy.maxAuthEvents,
+    closedSignupRequests: policy.maxSignupRequests,
+    pendingSignupRequests: policy.maxSignupRequests,
+    expiredInvitations: policy.maxExpiredInvitations,
+    demoAccountsToDisable: policy.maxAccountDisables,
+  };
+  const exceeded = Object.fromEntries(Object.entries(limits)
+    .filter(([step, limit]) => counts[step] > limit)
+    .map(([step, limit]) => [step, { planned: counts[step], limit }]));
   return {
     policy,
     cutoffs: {
@@ -119,55 +192,112 @@ export async function planRetention(db, { now = new Date(), policy = DEFAULT_RET
       demoAccountDeletion: demoDeletionCutoff,
     },
     counts,
-    // auth_events is protected by an append-only trigger in both drivers.
-    // Retention for this table requires an explicit schema/security decision.
+    limits,
+    exceeded,
+    // Deletion of a disabled account is never automatic: it is a request with
+    // its own referential-integrity gate. The job only counts candidates.
     blocked: {
-      authEvents: 'append-only trigger; no deletion in this procedure',
-      demoAccountDeletion: 'count only; no deletion in this procedure',
+      demoAccountDeletion: 'count only; definitive deletion requires an explicit account request',
     },
   };
 }
 
-export async function applyRetention(db, plan, { apply = false, now = new Date() } = {}) {
-  if (!apply) return { ...plan, applied: false };
+const planStep = (name, planned, exceeded) => ({
+  step: name,
+  planned,
+  deleted: 0,
+  applied: false,
+  skipped: exceeded ? 'threshold-exceeded' : 'dry-run',
+});
+
+export async function applyRetention(db, plan, { apply = false, now = new Date(), log = () => {} } = {}) {
+  if (!apply) {
+    const steps = Object.entries({
+      expiredSessions: plan.counts.expiredSessions,
+      authEvents: plan.counts.authEvents,
+      closedSignupRequests: plan.counts.closedSignupRequests,
+      pendingSignupRequests: plan.counts.pendingSignupRequests,
+      expiredInvitations: plan.counts.expiredInvitations,
+      demoAccountsToDisable: plan.counts.demoAccountsToDisable,
+    }).map(([step, planned]) => planStep(step, planned, plan.exceeded?.[step]));
+    for (const step of steps) log({ ...step, at: now.toISOString() });
+    return { ...plan, applied: false, steps, deleted: null, deactivated: null };
+  }
+
   const { cutoffs } = plan;
   const at = now.toISOString();
-  const applied = await db.transaction(async tx => {
-    const sessions = Number((await tx.run(`DELETE FROM sessions ${expiredSessions}`,
-      cutoffs.sessions, cutoffs.sessions)).rowCount || 0);
-    const invitations = Number((await tx.run(`DELETE FROM invitations ${expiredInvitations}`,
-      cutoffs.invitations)).rowCount || 0);
-    // Never bypass append-only auth_events from a retention job.
-    const authEvents = 0;
-    const closed = Number((await tx.run(`DELETE FROM signup_requests ${closedSignupRequests}`,
-      cutoffs.signupRequests)).rowCount || 0);
-    const pending = Number((await tx.run(`DELETE FROM signup_requests ${pendingSignupRequests}`,
-      cutoffs.pendingSignupRequests)).rowCount || 0);
-    // Disabling an account and revoking its sessions is one unit of work: the same
-    // transaction either keeps the account usable or cuts it off entirely. The
-    // candidate rule is recomputed here, so an owner who would leave a site without
-    // an enabled administrator cannot be disabled even if membership changed after
-    // the plan was computed.
-    const demoPlan = await demoDisablePlan(tx, cutoffs.demoAccountInactivity);
-    const disabled = demoPlan.disable.length === 0 ? [] : (await tx.all(
-      `UPDATE users SET disabled_at = ? WHERE id IN (${demoPlan.disable.map(() => '?').join(', ')})
-        AND demo_sandbox = TRUE AND disabled_at IS NULL RETURNING id`,
-      at, ...demoPlan.disable)).map(row => row.id);
-    const revoked = disabled.length === 0 ? 0 : Number((await tx.run(`UPDATE sessions SET revoked_at = ?
-      WHERE revoked_at IS NULL AND user_id IN (${disabled.map(() => '?').join(', ')})`,
-    at, ...disabled)).rowCount || 0);
-    return {
-      deleted: {
-        expiredSessions: sessions,
-        authEvents,
-        closedSignupRequests: closed,
-        expiredInvitations: invitations,
-        pendingSignupRequests: pending,
-      },
-      deactivated: { accounts: disabled.length, sessionsRevoked: revoked },
-    };
+  const steps = [];
+  const run = async (step, planned, action) => {
+    if (plan.exceeded?.[step]) {
+      const skipped = { step, planned, deleted: 0, applied: false, skipped: 'threshold-exceeded' };
+      steps.push(skipped);
+      log({ ...skipped, at });
+      return 0;
+    }
+    const result = await action();
+    const deleted = typeof result === 'number' ? result : result.deleted;
+    const logged = { step, planned, deleted, applied: true, skipped: null };
+    steps.push(logged);
+    log({ ...logged, at });
+    return result;
+  };
+
+  const sessions = await run('expiredSessions', plan.counts.expiredSessions,
+    async () => Number((await db.run(`DELETE FROM sessions ${expiredSessions}`,
+      cutoffs.sessions, cutoffs.sessions)).rowCount || 0));
+
+  const authEvents = await run('authEvents', plan.counts.authEvents,
+    () => pruneAuthEvents(db, { cutoff: cutoffs.authEvents, now }));
+
+  const invitations = await run('expiredInvitations', plan.counts.expiredInvitations,
+    async () => Number((await db.run(`DELETE FROM invitations ${expiredInvitations}`,
+      cutoffs.invitations)).rowCount || 0));
+
+  const closed = await run('closedSignupRequests', plan.counts.closedSignupRequests,
+    async () => Number((await db.run(`DELETE FROM signup_requests ${closedSignupRequests}`,
+      cutoffs.signupRequests)).rowCount || 0));
+
+  const pending = await run('pendingSignupRequests', plan.counts.pendingSignupRequests,
+    async () => Number((await db.run(`DELETE FROM signup_requests ${pendingSignupRequests}`,
+      cutoffs.pendingSignupRequests)).rowCount || 0));
+
+  // Disabling an account and revoking its sessions is one unit of work: the same
+  // transaction either keeps the account usable or cuts it off entirely. The
+  // candidate rule is recomputed here, so an owner who would leave a site without
+  // an enabled administrator cannot be disabled even if membership changed after
+  // the plan was computed.
+  const deactivated = await run('demoAccountsToDisable', plan.counts.demoAccountsToDisable, async () => {
+    const result = await db.transaction(async tx => {
+      const demoPlan = await demoDisablePlan(tx, cutoffs.demoAccountInactivity);
+      const disabled = demoPlan.disable.length === 0 ? [] : (await tx.all(
+        `UPDATE users SET disabled_at = ? WHERE id IN (${demoPlan.disable.map(() => '?').join(', ')})
+          AND demo_sandbox = TRUE AND disabled_at IS NULL RETURNING id`,
+        at, ...demoPlan.disable)).map(row => row.id);
+      const revoked = disabled.length === 0 ? 0 : Number((await tx.run(`UPDATE sessions SET revoked_at = ?
+        WHERE revoked_at IS NULL AND user_id IN (${disabled.map(() => '?').join(', ')})`,
+      at, ...disabled)).rowCount || 0);
+      return { accounts: disabled.length, sessionsRevoked: revoked };
+    });
+    return { ...result, deleted: result.accounts };
   });
-  return { ...plan, applied: true, ...applied };
+
+  return {
+    ...plan,
+    applied: true,
+    deleted: {
+      expiredSessions: sessions,
+      authEvents,
+      closedSignupRequests: closed,
+      expiredInvitations: invitations,
+      pendingSignupRequests: pending,
+    },
+    deactivated: {
+      accounts: deactivated.accounts ?? 0,
+      sessionsRevoked: deactivated.sessionsRevoked ?? 0,
+    },
+    steps,
+    skipped: steps.filter(step => step.skipped).map(step => step.step),
+  };
 }
 
 export function parseRetentionArgs(argv = []) {
@@ -184,8 +314,129 @@ export function printRetention(result) {
     policy: result.policy,
     cutoffs: result.cutoffs,
     counts: result.counts,
+    limits: result.limits || null,
+    exceeded: result.exceeded || null,
+    steps: result.steps || null,
     deleted: result.deleted || null,
     deactivated: result.deactivated || null,
     blocked: result.blocked || null,
   }));
+}
+
+// ---------------------------------------------------------------------------
+// Definitive deletion of a deactivated account
+// ---------------------------------------------------------------------------
+
+const SAFE_ACCOUNT_REFERENCES = new Set([
+  'sessions.user_id',
+  'webauthn_credentials.user_id',
+  'webauthn_challenges.user_id',
+  'password_resets.user_id',
+  'user_permissions.user_id',
+  'dashboard_layouts.owner_id',
+  'view_settings.owner_id',
+  'site_members.user_id',
+  'member_module_access.user_id',
+]);
+
+const IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+export class AccountDeletionBlockedError extends Error {
+  constructor(code, message, details = {}) {
+    super(message);
+    this.name = 'AccountDeletionBlockedError';
+    this.code = code;
+    this.status = 409;
+    this.details = details;
+  }
+}
+
+async function userForeignKeys(db) {
+  if (db.kind === 'pg') {
+    const rows = await db.all(`SELECT c.conrelid::regclass::text AS child, a.attname AS column
+      FROM pg_constraint c
+      JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = ANY(c.conkey)
+      WHERE c.contype = 'f' AND c.confrelid = 'users'::regclass`);
+    return rows.map(row => ({
+      table: String(row.child).split('.').pop().replace(/^"|"$/g, ''),
+      column: row.column,
+    }));
+  }
+  const tables = await db.all(`SELECT name FROM main.sqlite_schema
+    WHERE type = 'table' AND name NOT GLOB 'sqlite_*'`);
+  const references = [];
+  for (const { name } of tables) {
+    const rows = await db.all('SELECT * FROM pragma_foreign_key_list(?)', name);
+    for (const row of rows) {
+      if (row.table === 'users' && row.from) references.push({ table: name, column: row.from });
+    }
+  }
+  return references;
+}
+
+export async function accountDeletionBlockers(db, userId, { now = new Date(), policy = DEFAULT_RETENTION } = {}) {
+  const account = await db.get('SELECT id, email, disabled_at FROM users WHERE id = ?', userId);
+  if (!account) throw new AccountDeletionBlockedError('ACCOUNT_NOT_FOUND', 'Account not found.', { userId });
+  if (!account.disabled_at) {
+    throw new AccountDeletionBlockedError('ACCOUNT_NOT_DISABLED',
+      'Only a deactivated account can be deleted definitively.', { userId });
+  }
+  const references = await userForeignKeys(db);
+  const blocking = [];
+  const safe = [];
+  for (const reference of references) {
+    if (!IDENTIFIER.test(reference.table) || !IDENTIFIER.test(reference.column)) {
+      throw new AccountDeletionBlockedError('ACCOUNT_REFERENCE_UNSAFE',
+        'A foreign key to users has an unsupported identifier.', { reference });
+    }
+    const total = Number((await db.get(`SELECT COUNT(*) AS total FROM "${reference.table}"
+      WHERE "${reference.column}" = ?`, userId)).total);
+    if (total === 0) continue;
+    const entry = { ...reference, count: total };
+    (SAFE_ACCOUNT_REFERENCES.has(`${reference.table}.${reference.column}`) ? safe : blocking).push(entry);
+  }
+  const cutoff = isoBefore(now, policy.authEventsDays);
+  const authTotal = Number((await db.get('SELECT COUNT(*) AS total FROM auth_events WHERE user_id = ?', userId)).total);
+  const held = Number((await db.get(`SELECT COUNT(*) AS total FROM auth_events a
+    JOIN auth_event_investigations i ON i.auth_event_id = a.id
+    WHERE a.user_id = ? AND i.closed_at IS NULL`, userId)).total);
+  const recent = Number((await db.get(`SELECT COUNT(*) AS total FROM auth_events
+    WHERE user_id = ? AND created_at >= ?`, userId, cutoff)).total);
+  const eligible = Number((await db.get(`SELECT COUNT(*) AS total FROM auth_events
+    WHERE user_id = ? AND created_at < ? AND ${openHold}`, userId, cutoff)).total);
+  return {
+    account: { id: account.id, email: account.email, disabledAt: account.disabled_at },
+    cutoff,
+    blocking,
+    safe,
+    authEvents: { total: authTotal, recent, held, eligible },
+  };
+}
+
+export async function deleteDeactivatedAccount(db, userId, { now = new Date(), apply = false } = {}) {
+  const blockers = await accountDeletionBlockers(db, userId, { now });
+  if (blockers.blocking.length > 0 || blockers.authEvents.recent > 0 || blockers.authEvents.held > 0) {
+    throw new AccountDeletionBlockedError('ACCOUNT_DELETION_BLOCKED',
+      'The account is still referenced; nothing was deleted.', blockers);
+  }
+  if (!apply) return { applied: false, removed: null, ...blockers };
+
+  const removed = await db.transaction(async tx => {
+    const authEvents = await pruneAuthEventsIn(tx, {
+      cutoff: blockers.cutoff, now, userId, driver: db.kind || 'sqlite',
+    });
+    const deleted = { authEvents };
+    for (const reference of blockers.safe) {
+      const result = await tx.run(`DELETE FROM "${reference.table}" WHERE "${reference.column}" = ?`, userId);
+      deleted[`${reference.table}.${reference.column}`] = Number(result.rowCount || 0);
+    }
+    const account = await tx.run('DELETE FROM users WHERE id = ?', userId);
+    if (Number(account.rowCount || 0) !== 1) {
+      throw new AccountDeletionBlockedError('ACCOUNT_DELETION_FAILED',
+        'The account disappeared during deletion; the transaction was rolled back.', { userId });
+    }
+    deleted.account = 1;
+    return deleted;
+  });
+  return { applied: true, removed, ...blockers };
 }
