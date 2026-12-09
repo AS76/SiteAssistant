@@ -49,6 +49,9 @@ import {
 import { createMemberWorkforceLink, listMemberWorkforceLinks, removeMemberWorkforceLink } from './member-workforce-links.mjs';
 import { scheduleOverview, listBaselines, getBaseline, createBaseline, listFreezes, getFreeze, createFreeze,
   exportBaseline, exportFreeze } from './schedule-baselines.mjs';
+import {
+  createCommitment, takeCommitment, closeCommitment, publishWeek, getWeekPpc,
+} from './weekly-commitments.mjs';
 import { listSiteProgress, countSiteProgress, getSiteProgressItem, importSiteProgress, updateSiteProgressItem } from './site-progress.mjs';
 import {
   declareProgress, reconcileProgressDeclaration, listProgressDeclarations, listProgressDeclarationEvents,
@@ -1483,6 +1486,32 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
         });
         response.end(Buffer.from(file.body, 'utf8'));
         return;
+      }
+      // Weekly commitment cycle (phase one). The week routes are matched before
+      // the generic commitment routes, because both carry UUID-shaped ids.
+      const commitmentWeekPpc = /^\/api\/sites\/([^/]+)\/commitments\/weeks\/([^/]+)\/ppc$/.exec(path);
+      if (commitmentWeekPpc && method === 'GET') {
+        return json(response, 200, await getWeekPpc(db, commitmentWeekPpc[1], commitmentWeekPpc[2], user));
+      }
+      const commitmentWeekPublish = /^\/api\/sites\/([^/]+)\/commitments\/weeks\/([^/]+)\/publish$/.exec(path);
+      if (commitmentWeekPublish && method === 'POST') {
+        const input = await readJson(request);
+        assertBodySite(input, commitmentWeekPublish[1]);
+        return json(response, 201, await publishWeek(db, commitmentWeekPublish[1], commitmentWeekPublish[2], input, user));
+      }
+      const commitmentTake = /^\/api\/sites\/([^/]+)\/commitments\/([^/]+)\/take$/.exec(path);
+      if (commitmentTake && method === 'POST') {
+        return json(response, 200, await takeCommitment(db, commitmentTake[1], commitmentTake[2], await readJson(request), user));
+      }
+      const commitmentOutcome = /^\/api\/sites\/([^/]+)\/commitments\/([^/]+)\/outcome$/.exec(path);
+      if (commitmentOutcome && method === 'POST') {
+        return json(response, 200, await closeCommitment(db, commitmentOutcome[1], commitmentOutcome[2], await readJson(request), user));
+      }
+      const commitments = /^\/api\/sites\/([^/]+)\/commitments$/.exec(path);
+      if (commitments && method === 'POST') {
+        const input = await readJson(request);
+        assertBodySite(input, commitments[1]);
+        return json(response, 201, await createCommitment(db, commitments[1], input, user));
       }
       if (path === '/api/site-progress' && method === 'GET') {
         const siteId = url.searchParams.get('site_id');
