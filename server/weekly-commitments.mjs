@@ -139,10 +139,13 @@ function wallClockInstant(value, clock, timeZone) {
   const exact = candidates.find(candidate => Number.isFinite(wallAt(candidate)) && wallAt(candidate) === target);
   if (exact !== undefined) return exact;
   // The wall clock does not exist on that day: a daylight-saving jump skipped
-  // it. The operational day opens at the first instant after the gap, so return
-  // the earliest instant whose wall clock has reached the requested time rather
-  // than the candidate an hour past it.
-  let low = target - 6 * 3_600_000, high = target + 6 * 3_600_000;
+  // it. In a gap the two offset-derived candidates bracket the transition: one
+  // lands before it with a wall clock below the requested time, the other after
+  // it with a wall clock above. Binary search between them for the first instant
+  // whose wall clock has reached the requested time, whatever the site's offset.
+  let [low, high] = candidates;
+  if (wallAt(low) >= target) return low;
+  if (wallAt(high) < target) return high;
   for (let step = 0; step < 48; step++) {
     const middle = (low + high) / 2;
     if (wallAt(middle) >= target) high = middle; else low = middle;
@@ -559,20 +562,24 @@ export async function getWeekPpc(db, siteId, weekStart, user) {
   }
   const denominator = Number((await db.get(
     'SELECT count(*) AS total FROM weekly_commitment_snapshot_items WHERE snapshot_id = ?', snapshot.id))?.total ?? 0);
-  const numerator = Number((await db.get(`SELECT count(*) AS total
+  // One statement reads every cohort outcome, so the report cannot mix states
+  // that never coexisted: a closure committed between two separate queries
+  // would otherwise let a "consolidated" answer omit the very outcome that
+  // allowed consolidation.
+  const outcomes = await db.all(`SELECT c.status AS status, c.confirmation_admissible AS admissible,
+      COALESCE(c.status_reason_code, 'cancelled') AS reason
     FROM weekly_commitment_snapshot_items i
     JOIN weekly_commitments c ON c.id = i.commitment_id AND c.site_id = i.site_id
-    WHERE i.snapshot_id = ? AND c.status = 'mantenuto' AND c.confirmation_admissible = TRUE`, snapshot.id))?.total ?? 0);
-  const open = Number((await db.get(`SELECT count(*) AS total
-    FROM weekly_commitment_snapshot_items i
-    JOIN weekly_commitments c ON c.id = i.commitment_id AND c.site_id = i.site_id
-    WHERE i.snapshot_id = ? AND c.status = 'preso'`, snapshot.id))?.total ?? 0);
-  const cancellations = (await db.all(`SELECT COALESCE(c.status_reason_code, 'cancelled') AS reason, count(*) AS total
-    FROM weekly_commitment_snapshot_items i
-    JOIN weekly_commitments c ON c.id = i.commitment_id AND c.site_id = i.site_id
-    WHERE i.snapshot_id = ? AND c.status = 'annullato'
-    GROUP BY COALESCE(c.status_reason_code, 'cancelled') ORDER BY reason`, snapshot.id))
-    .map(row => ({ reason: row.reason, count: Number(row.total) }));
+    WHERE i.snapshot_id = ?`, snapshot.id);
+  let numerator = 0, open = 0;
+  const cancelCounts = new Map();
+  for (const row of outcomes) {
+    if (row.status === 'preso') open++;
+    else if (row.status === 'mantenuto' && (row.admissible === true || row.admissible === 1)) numerator++;
+    else if (row.status === 'annullato') cancelCounts.set(row.reason, (cancelCounts.get(row.reason) ?? 0) + 1);
+  }
+  const cancellations = [...cancelCounts.entries()].sort(([left], [right]) => left < right ? -1 : 1)
+    .map(([reason, count]) => ({ reason, count }));
   // Promises added during the week are manageable and closable, but they are
   // counted apart: the frozen cohort stays the denominator. Only a promise
   // actually taken after the publication is an addition: a proposal withdrawn
