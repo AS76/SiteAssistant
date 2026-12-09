@@ -258,7 +258,11 @@ node server/stats.mjs --from 2026-11-01 --to 2026-11-07
 
 The JSON report includes both dates in UTC and returns the number of successful accesses, distinct users, accesses on each day with activity, the last access per user within the range, and login failures. Password sign-ins, passkey sign-ins and first-time invitation activations each count once when they create a session. The command reads the configured database (`DATA_DIR` for SQLite or `DB_DRIVER=pg` and `DATABASE_URL` for PostgreSQL).
 
-The documented retention period for authentication activity is 180 days. The application does not automatically purge records.
+The documented retention period for authentication activity is 90 days. Migration 109 adds an
+age-bounded pruning window to the otherwise append-only `auth_events` table: only rows older than
+the cutoff and not held by an open investigation can be removed. The periodic job is
+`node scripts/retention-cleanup.mjs` (dry-run by default; `--apply --confirm` to write). The
+repository adds no scheduler; operations invokes the command from its existing schedule.
 
 ### Import payload retention
 
