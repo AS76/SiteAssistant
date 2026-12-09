@@ -268,7 +268,7 @@ async function frozenAttachmentBlocker(executor, userId) {
   const row = await executor.get(`SELECT COUNT(*) AS n
     FROM handover_revision_refs r
     JOIN handover_dossier_revisions revision ON revision.id = r.revision_id
-    JOIN attachments a ON a.id = r.ref_id
+    JOIN attachments a ON CAST(a.id AS TEXT) = r.ref_id
     WHERE a.uploaded_by = ? AND r.ref_kind IN ('document', 'evidence')
       AND revision.status IN ('published', 'superseded')`, userId);
   return Number(row.n) > 0 ? [{ constraint: 'handover_revision_refs.ref_id',
@@ -346,9 +346,10 @@ function storageFromEnv(env) {
 
 export async function applyErasure(db, target, {
   forceWithWork = false, now = new Date(), authEventsDays = AUTH_EVENTS_WINDOW_DAYS, storage, env = process.env,
+  dialect: providedDialect,
 } = {}) {
   const objectStorage = storage === undefined ? storageFromEnv(env) : storage;
-  const dialect = dialectOf(db);
+  const dialect = providedDialect ?? dialectOf(db);
   let locators = [];
   let result;
   try {
@@ -393,7 +394,7 @@ export async function applyErasure(db, target, {
               'ERASURE_BLOCKED');
           }
           await tx.run(`DELETE FROM handover_revision_refs
-            WHERE ref_id IN (SELECT id FROM attachments WHERE uploaded_by = ?)
+            WHERE ref_id IN (SELECT CAST(id AS TEXT) FROM attachments WHERE uploaded_by = ?)
               AND ref_kind IN ('document', 'evidence')
               AND revision_id IN (SELECT id FROM handover_dossier_revisions WHERE status = 'draft')`, plan.userId);
         }
