@@ -29,18 +29,23 @@ const readAll = async stream => {
 export async function materialiseAttachmentObjects({ storage, objects = attachmentObjects, persistedSha256 = new Map() }) {
   let created = 0;
   let existing = 0;
+  let skipped = 0;
   const drifted = [];
   for (const object of objects) {
     const body = Buffer.from(object.sample, 'utf8');
     const sha256 = createHash('sha256').update(body).digest('hex');
+    // Senza una riga in tabella l'oggetto sarebbe un orfano: succede con --reset, che
+    // cancella gli allegati prima di questo passaggio. Si carica solo cio' che esiste.
+    if (!persistedSha256.has(object.storageLocator)) {
+      skipped += 1;
+      continue;
+    }
     // La riga in tabella e' il contratto: se il fixture e' cambiato dopo il seeding
     // (apply usa ON CONFLICT DO NOTHING) i byte di oggi non corrispondono piu' alla
     // riga, e caricarli renderebbe il download incoerente con il suo sha256.
-    if (persistedSha256.has(object.storageLocator)) {
-      if (persistedSha256.get(object.storageLocator) !== sha256) {
-        drifted.push(object.storageLocator);
-        continue;
-      }
+    if (persistedSha256.get(object.storageLocator) !== sha256) {
+      drifted.push(object.storageLocator);
+      continue;
     }
     try {
       await storage.put(object.storageLocator, body, { mime: object.mime, sha256 });
@@ -60,7 +65,7 @@ export async function materialiseAttachmentObjects({ storage, objects = attachme
   if (drifted.length) {
     throw new Error(`Fixture rows drifted from the seed sample (${drifted.length}): ${drifted.slice(0, 3).join(', ')}`);
   }
-  return { created, existing };
+  return { created, existing, skipped };
 }
 
 // Set NORTHLINE_SEED_PASSWORD before the first apply to enable password login.
