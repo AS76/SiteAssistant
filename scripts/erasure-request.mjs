@@ -181,7 +181,8 @@ async function readSchema(executor, dialect) {
   return dialect === 'pg' ? pgSchema(executor) : sqliteSchema(executor);
 }
 
-const anyEquals = columns => `(${columns.map(column => `${quote(column)} = ?`).join(' OR ')})`;
+const anyEquals = (columns, { nullSafe = false } = {}) => `(${columns.map(column =>
+  nullSafe ? `COALESCE(${quote(column)} = ?, FALSE)` : `${quote(column)} = ?`).join(' OR ')})`;
 const valuesFor = (columns, userId) => columns.map(() => userId);
 
 async function planGroups(executor, userId, schema) {
@@ -221,11 +222,11 @@ async function planGroups(executor, userId, schema) {
     const excluded = [...accountColumns, ...attachmentColumns];
     const workDeleted = workColumns.length === 0 ? 0
       : Number((await executor.get(`SELECT COUNT(*) AS n FROM ${quote(entry.table)} WHERE ${anyEquals(workColumns)}
-          ${excluded.length ? `AND NOT ${anyEquals(excluded)}` : ''}`,
+          ${excluded.length ? `AND NOT ${anyEquals(excluded, { nullSafe: true })}` : ''}`,
       ...valuesFor(workColumns, userId), ...valuesFor(excluded, userId))).n);
     const anonymized = entry.anonymize.length === 0 ? 0
       : Number((await executor.get(`SELECT COUNT(*) AS n FROM ${quote(entry.table)} WHERE ${anyEquals(entry.anonymize)}
-          ${deleteColumns.length ? `AND NOT ${anyEquals(deleteColumns)}` : ''}`,
+          ${deleteColumns.length ? `AND NOT ${anyEquals(deleteColumns, { nullSafe: true })}` : ''}`,
       ...valuesFor(entry.anonymize, userId), ...valuesFor(deleteColumns, userId))).n);
     const blockedRows = entry.blocked.length === 0 ? 0
       : Number((await executor.get(`SELECT COUNT(*) AS n FROM ${quote(entry.table)} WHERE ${anyEquals(entry.blocked)}`,
@@ -249,7 +250,7 @@ async function countBlockers(executor, userId, schema, planned) {
       if (!schema.tables.has(reference.child)) continue;
       const child = byTable.get(reference.child);
       const childExclusion = child?.deleteColumns.length
-        ? `AND NOT (${child.deleteColumns.map(column => `c.${quote(column)} = ?`).join(' OR ')})`
+        ? `AND NOT (${child.deleteColumns.map(column => `COALESCE(c.${quote(column)} = ?, FALSE)`).join(' OR ')})`
         : '';
       const rows = Number((await executor.get(`SELECT COUNT(*) AS n FROM ${quote(reference.child)} c
         WHERE (${reference.childColumns.map(column => `c.${quote(column)}`).join(', ')})
@@ -284,6 +285,45 @@ async function issuedRevisionBlocker(executor, userId) {
     table: 'document_revision_events', column: 'revision_id', parent: 'attachments', rows: Number(row.n) }] : [];
 }
 
+async function attachmentDomainBlockers(executor, userId) {
+  const blockers = [];
+  const count = async (sql, ...values) => Number((await executor.get(sql, ...values)).n);
+  const message = await count(`SELECT COUNT(*) AS n FROM attachments a
+    JOIN client_messages m ON m.id = a.entity_id
+    WHERE a.uploaded_by = ? AND a.entity_type = 'client_message'
+      AND m.state NOT IN ('draft', 'rejected')`, userId);
+  if (message) blockers.push({ constraint: 'client_messages.state', table: 'attachments',
+    column: 'uploaded_by', parent: 'client_messages', rows: message });
+  const correspondence = await count(`SELECT COUNT(*) AS n FROM attachments a
+    JOIN correspondence c ON c.id = a.entity_id
+    WHERE a.uploaded_by = ? AND a.entity_type = 'correspondence'
+      AND (c.status IN ('closed', 'cancelled') OR EXISTS (
+        SELECT 1 FROM correspondence_events e WHERE e.correspondence_id = c.id AND e.event = 'transmitted'))`, userId);
+  if (correspondence) blockers.push({ constraint: 'correspondence_events.transmitted', table: 'attachments',
+    column: 'uploaded_by', parent: 'correspondence', rows: correspondence });
+  const ncr = await count(`SELECT COUNT(*) AS n FROM attachments a
+    JOIN quality_ncrs n ON n.id = a.entity_id
+    WHERE a.uploaded_by = ? AND a.entity_type = 'quality_ncr'
+      AND n.status IN ('resolution_verified', 'closed', 'cancelled')`, userId);
+  if (ncr) blockers.push({ constraint: 'quality_ncrs_evidence_frozen', table: 'attachments',
+    column: 'uploaded_by', parent: 'quality_ncrs', rows: ncr });
+  for (const [entityType, constraint] of [
+    ['quality_ncr_response', 'quality_ncr_responses_evidence_frozen'],
+    ['quality_ncr_event', 'quality_ncr_events_evidence_frozen'],
+  ]) {
+    const rows = await count(`SELECT COUNT(*) AS n FROM attachments
+      WHERE uploaded_by = ? AND entity_type = ?`, userId, entityType);
+    if (rows) blockers.push({ constraint, table: 'attachments', column: 'uploaded_by',
+      parent: entityType, rows });
+  }
+  const wir = await count(`SELECT COUNT(*) AS n FROM attachments a
+    JOIN quality_wirs w ON w.id = a.entity_id
+    WHERE a.uploaded_by = ? AND a.entity_type = 'quality_wir' AND w.status <> 'requested'`, userId);
+  if (wir) blockers.push({ constraint: 'quality_wirs_evidence_frozen', table: 'attachments',
+    column: 'uploaded_by', parent: 'quality_wirs', rows: wir });
+  return blockers;
+}
+
 async function ownerBlocker(executor, userId) {
   // A site must never be left without an enabled owner after the erasee's
   // membership rows are removed. Mirrors the retention safety rule.
@@ -303,6 +343,9 @@ function deletionOrder(planned, schema) {
   const dependsOn = new Map([...tables].map(table => [table, new Set()]));
   for (const reference of schema.references) {
     if (reference.childColumns.length === 0 || reference.childColumns.length !== reference.parentColumns.length) continue;
+    // The database removes or detaches these children itself; they must not
+    // create an ordering dependency, and a bidirectional FK pair would cycle.
+    if (['CASCADE', 'SET NULL'].includes(reference.onDelete)) continue;
     if (tables.has(reference.child) && tables.has(reference.parent) && reference.child !== reference.parent) {
       dependsOn.get(reference.parent).add(reference.child);
     }
@@ -335,6 +378,7 @@ export async function planErasure(executor, target, {
   }
   blockers.push(...await frozenAttachmentBlocker(executor, userId));
   blockers.push(...await issuedRevisionBlocker(executor, userId));
+  blockers.push(...await attachmentDomainBlockers(executor, userId));
   blockers.push(...await ownerBlocker(executor, userId));
   const invitationRecipients = Number((await executor.get(
     'SELECT COUNT(*) AS n FROM invitations WHERE lower(email) = ? AND created_by <> ?',
@@ -436,6 +480,10 @@ export async function applyErasure(db, target, {
               'ERASURE_BLOCKED');
           }
           if ((await issuedRevisionBlocker(tx, plan.userId)).length) {
+            throw new RepositoryError(409, 'The erasure plan is blocked by integrity constraints. Resolve them before applying.',
+              'ERASURE_BLOCKED');
+          }
+          if ((await attachmentDomainBlockers(tx, plan.userId)).length) {
             throw new RepositoryError(409, 'The erasure plan is blocked by integrity constraints. Resolve them before applying.',
               'ERASURE_BLOCKED');
           }

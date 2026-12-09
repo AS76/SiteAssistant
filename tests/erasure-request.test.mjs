@@ -189,6 +189,22 @@ test('an attachment on an issued document revision blocks the erasure', async t 
   t.assert.strictEqual(await count(db, 'SELECT COUNT(*) AS n FROM users'), 2);
 });
 
+test('an attachment on a closed NCR blocks the erasure', async t => {
+  const { db, user } = await withUser(t);
+  const other = await createUser(db, { email: 'ncr-author@example.invalid', name: 'Author', password });
+  const site = await createSite(db, { code: 'TEST-NCR', name: 'Synthetic NCR site' });
+  const now = new Date().toISOString(), ncrId = randomUUID();
+  await db.run(`INSERT INTO quality_ncrs (id, site_id, number, display_number, title, description,
+    severity, responsible_company_name, status, created_at, created_by, updated_at)
+    VALUES (?, ?, 1, 'NCR-1', 'Synthetic NCR', 'Synthetic description', 'low', 'Synthetic company',
+    'closed', ?, ?, ?)`, ncrId, site.id, now, other.id, now);
+  await addAttachment(db, site.id, user.id, { entityType: 'quality_ncr', entityId: ncrId });
+  const plan = await planErasure(db, email);
+  t.assert.strictEqual(plan.blockers.some(row => row.constraint === 'quality_ncrs_evidence_frozen'), true);
+  await assert.rejects(() => applyErasure(db, email, { forceWithWork: true }), { code: 'ERASURE_BLOCKED' });
+  t.assert.strictEqual(await count(db, 'SELECT COUNT(*) AS n FROM users'), 2);
+});
+
 test('the only owner of a site blocks the erasure until ownership moves', async t => {
   const { db, user } = await withUser(t);
   const site = await createSite(db, { code: 'TEST-OWNER', name: 'Synthetic owned site' });
@@ -197,6 +213,22 @@ test('the only owner of a site blocks the erasure until ownership moves', async 
   t.assert.strictEqual(plan.blockers.some(row => row.constraint === 'site_members_owner_required'), true);
   await assert.rejects(() => applyErasure(db, email), { code: 'ERASURE_BLOCKED' });
   t.assert.strictEqual(await count(db, 'SELECT COUNT(*) AS n FROM users'), 1);
+});
+
+test('a document and its revision delete without a foreign-key cycle', async t => {
+  const { db, user } = await withUser(t);
+  const site = await createSite(db, { code: 'TEST-CYCLE', name: 'Synthetic cycle site' });
+  const now = new Date().toISOString(), documentId = randomUUID(), revisionId = randomUUID();
+  await db.run(`INSERT INTO documents (id, site_id, number, display_number, title, category, issuer,
+    created_at, created_by, updated_at) VALUES (?, ?, 'D-2', 'D-2', 'Synthetic document', 'other', 'Synthetic',
+    ?, ?, ?)`, documentId, site.id, now, user.id, now);
+  await db.run(`INSERT INTO document_revisions (id, document_id, site_id, seq, title, created_at, created_by)
+    VALUES (?, ?, ?, 1, 'Synthetic revision', ?, ?)`, revisionId, documentId, site.id, now, user.id);
+  const plan = await planErasure(db, email);
+  t.assert.deepStrictEqual(plan.blockers, []);
+  await applyErasure(db, email, { forceWithWork: true });
+  t.assert.strictEqual(await count(db, 'SELECT COUNT(*) AS n FROM documents'), 0);
+  t.assert.strictEqual(await count(db, 'SELECT COUNT(*) AS n FROM document_revisions'), 0);
 });
 
 test('an invitation addressed to the subject is removed with the account', async t => {
