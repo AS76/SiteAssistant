@@ -33,7 +33,7 @@ test('the default user agent identifies the application without personal data', 
 
 test('a deployment can set the identifying user agent with a contact', async () => {
   const previous = process.env.GEOCODE_USER_AGENT;
-  process.env.GEOCODE_USER_AGENT = 'SiteAssistant/0.1 (+https://siteassistant.asassi.cloud; demo@example.invalid)';
+  process.env.GEOCODE_USER_AGENT = 'SiteAssistant/0.1 (+https://demo.example.invalid; demo@example.invalid)';
   try {
     const module = await import(`../server/geocode.mjs?ua=${Date.now()}`);
     let seen;
@@ -107,6 +107,14 @@ test('a 429 response pauses the provider instead of retrying', async () => {
   assert.deepEqual(await searchPlaces('via bloccata', { fetchImpl, provider: 'nominatim', now: c.now }), []);
   assert.deepEqual(await searchPlaces('altra via', { fetchImpl, provider: 'nominatim', now: c.now, sleep: async () => {} }), []);
   assert.equal(calls, 1);
+});
+
+test('an upstream request carries a deadline so a stall cannot hold the gate', async () => {
+  let signal;
+  const fetchImpl = async (url, options) => { signal = options.signal; return answer()(); };
+  await searchPlaces('Via Milano', { fetchImpl, provider: 'nominatim' });
+  assert.ok(signal instanceof AbortSignal, 'the request must carry an abort signal');
+  assert.equal(signal.aborted, false);
 });
 
 test('the provider can be pointed at a self-hosted instance', async () => {

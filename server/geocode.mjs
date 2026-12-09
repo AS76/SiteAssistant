@@ -21,6 +21,9 @@ const CACHE_TTL = 10 * 60 * 1000;
 const EMPTY_TTL = 60 * 1000;
 const MIN_INTERVAL_MS = 1000;
 const COOLDOWN_MS = 60 * 1000;
+// A stalled response must not hold the one-second gate for everyone: the request
+// is abandoned after this deadline and the caller gets an empty answer.
+const REQUEST_TIMEOUT_MS = 8000;
 const MAX_CACHE = 500;
 
 const cache = new Map();
@@ -84,7 +87,10 @@ async function nominatimSearch(text, { fetchImpl, now, sleep, minInterval, baseU
   return serialise(async () => {
     const url = `${baseUrl}/search?format=jsonv2&limit=6&addressdetails=0&accept-language=it&q=${encodeURIComponent(text)}`;
     try {
-      const response = await fetchImpl(url, { headers: { 'User-Agent': UA, Accept: 'application/json' } });
+      const response = await fetchImpl(url, {
+        headers: { 'User-Agent': UA, Accept: 'application/json' },
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      });
       if (response.status === 429 || response.status === 403) {
         cooldownUntil = now() + COOLDOWN_MS;
         return [];
