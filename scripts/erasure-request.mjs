@@ -1,0 +1,406 @@
+import { randomUUID } from 'node:crypto';
+import { pathToFileURL } from 'node:url';
+import { closeDb, openDb } from '../server/db.mjs';
+import { RepositoryError } from '../server/repository.mjs';
+import { PgStorage, SqliteStorage } from '../server/storage/index.mjs';
+import { S3Storage } from '../server/s3.mjs';
+
+// Authentication events are append-only. This procedure never touches them:
+// the 90-day baseline is enforced by the separate privileged retention job.
+export const AUTH_EVENTS_WINDOW_DAYS = 90;
+
+// Rows that exist only to let the account work: they are deleted even when no
+// business record exists, and they never require --force-with-work.
+const ACCOUNT_COLUMNS = new Map([
+  ['sessions', ['user_id']],
+  ['webauthn_credentials', ['user_id']],
+  ['webauthn_challenges', ['user_id']],
+  ['password_resets', ['user_id']],
+  ['user_permissions', ['user_id']],
+  ['site_members', ['user_id']],
+  ['member_module_access', ['user_id']],
+  ['view_settings', ['owner_id']],
+  ['dashboard_layouts', ['owner_id']],
+  ['site_role_assignments', ['user_id']],
+  ['site_permission_overrides', ['user_id']],
+  ['registry_account_links', ['account_id']],
+  ['invitations', ['created_by']],
+]);
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const quote = identifier => `"${String(identifier).replaceAll('"', '""')}"`;
+
+export function parseErasureArgs(argv = []) {
+  const options = { target: null, json: false, apply: false, forceWithWork: false, dryRun: false };
+  for (const arg of argv) {
+    if (arg === '--json') options.json = true;
+    else if (arg === '--apply') options.apply = true;
+    else if (arg === '--dry-run') options.dryRun = true;
+    else if (arg === '--force-with-work') options.forceWithWork = true;
+    else if (arg.startsWith('-')) throw new RepositoryError(400, 'Unknown erasure option.', 'INVALID_COMMAND');
+    else if (options.target !== null) throw new RepositoryError(400, 'Supply one email or user id.', 'INVALID_COMMAND');
+    else options.target = arg;
+  }
+  if (!options.target) throw new RepositoryError(400, 'Usage: erasure-request.mjs <email|user-id> [--dry-run] [--apply] [--json] [--force-with-work]', 'INVALID_COMMAND');
+  if (options.apply && options.dryRun) throw new RepositoryError(400, '--apply and --dry-run cannot be combined.', 'INVALID_COMMAND');
+  if (options.forceWithWork && !options.apply) throw new RepositoryError(400, '--force-with-work requires --apply.', 'INVALID_COMMAND');
+  return options;
+}
+
+function dialectOf(db) {
+  if (db instanceof PgStorage) return 'pg';
+  if (db instanceof SqliteStorage) return 'sqlite';
+  throw new RepositoryError(400, 'Erasure requires a supported database driver.', 'ERASURE_DRIVER');
+}
+
+async function resolveUser(executor, target) {
+  const value = typeof target === 'string' ? target.trim() : '';
+  const row = UUID.test(value)
+    ? await executor.get('SELECT id FROM users WHERE id = ?', value.toLowerCase())
+    : await executor.get('SELECT id FROM users WHERE lower(email) = ?', value.toLowerCase());
+  if (!row) throw new RepositoryError(404, 'User not found.', 'ERASURE_USER_NOT_FOUND');
+  return row.id;
+}
+
+async function sqliteSchema(executor) {
+  const tables = (await executor.all("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"))
+    .map(row => row.name);
+  const columns = new Map();
+  const primaryKeys = new Map();
+  const references = [];
+  for (const table of tables) {
+    const info = await executor.all(`PRAGMA table_info(${quote(table)})`);
+    columns.set(table, new Map(info.map(column => [column.name, { nullable: column.notnull === 0 }])));
+    const key = info.filter(column => column.pk > 0).sort((a, b) => a.pk - b.pk).map(column => column.name);
+    primaryKeys.set(table, key.length === 1 ? key[0] : null);
+    const foreignKeys = await executor.all(`PRAGMA foreign_key_list(${quote(table)})`);
+    const grouped = new Map();
+    for (const foreignKey of foreignKeys) {
+      if (!grouped.has(foreignKey.id)) grouped.set(foreignKey.id, []);
+      grouped.get(foreignKey.id).push(foreignKey);
+    }
+    for (const group of grouped.values()) {
+      group.sort((a, b) => a.seq - b.seq);
+      references.push({
+        constraint: `fk_${table}_${group.map(foreignKey => foreignKey.from).join('_')}`,
+        child: table,
+        childColumns: group.map(foreignKey => foreignKey.from),
+        parent: group[0].table,
+        parentColumns: group.map(foreignKey => foreignKey.to),
+      });
+    }
+  }
+  return { tables: new Set(tables), columns, primaryKeys, references };
+}
+
+async function pgSchema(executor) {
+  const rows = await executor.all(`
+    SELECT con.conname AS constraint_name,
+           child.relname AS child,
+           parent.relname AS parent,
+           child_column.attname AS child_column,
+           parent_column.attname AS parent_column,
+           child_column.attnotnull AS not_null,
+           key.ord AS ord
+    FROM pg_constraint con
+    JOIN pg_class child ON child.oid = con.conrelid
+    JOIN pg_class parent ON parent.oid = con.confrelid
+    JOIN LATERAL unnest(con.conkey, con.confkey) WITH ORDINALITY AS key(child_attnum, parent_attnum, ord) ON true
+    JOIN pg_attribute child_column ON child_column.attrelid = con.conrelid AND child_column.attnum = key.child_attnum
+    JOIN pg_attribute parent_column ON parent_column.attrelid = con.confrelid AND parent_column.attnum = key.parent_attnum
+    WHERE con.contype = 'f'
+      AND child.relnamespace = current_schema()::regnamespace
+      AND parent.relnamespace = current_schema()::regnamespace
+    ORDER BY con.conname, key.ord`);
+  const keyRows = await executor.all(`
+    SELECT table_name.relname AS table_name, column_name.attname AS column_name
+    FROM pg_constraint con
+    JOIN pg_class table_name ON table_name.oid = con.conrelid
+    JOIN LATERAL unnest(con.conkey) WITH ORDINALITY AS key(attnum, ord) ON true
+    JOIN pg_attribute column_name ON column_name.attrelid = con.conrelid AND column_name.attnum = key.attnum
+    WHERE con.contype = 'p' AND table_name.relnamespace = current_schema()::regnamespace
+    ORDER BY table_name.relname, key.ord`);
+  const columns = new Map();
+  const grouped = new Map();
+  for (const row of rows) {
+    if (!columns.has(row.child)) columns.set(row.child, new Map());
+    columns.get(row.child).set(row.child_column, { nullable: !row.not_null });
+    if (!grouped.has(row.constraint_name)) grouped.set(row.constraint_name, []);
+    grouped.get(row.constraint_name).push(row);
+  }
+  const keys = new Map();
+  for (const row of keyRows) {
+    if (!keys.has(row.table_name)) keys.set(row.table_name, []);
+    keys.get(row.table_name).push(row.column_name);
+  }
+  const primaryKeys = new Map([...keys].map(([table, names]) => [table, names.length === 1 ? names[0] : null]));
+  const references = [...grouped.entries()].map(([constraint, group]) => ({
+    constraint,
+    child: group[0].child,
+    childColumns: group.map(row => row.child_column),
+    parent: group[0].parent,
+    parentColumns: group.map(row => row.parent_column),
+  }));
+  const tables = new Set([...columns.keys(), ...primaryKeys.keys()]);
+  return { tables, columns, primaryKeys, references };
+}
+
+async function readSchema(executor, dialect) {
+  return dialect === 'pg' ? pgSchema(executor) : sqliteSchema(executor);
+}
+
+const anyEquals = columns => `(${columns.map(column => `${quote(column)} = ?`).join(' OR ')})`;
+const valuesFor = (columns, userId) => columns.map(() => userId);
+
+async function planGroups(executor, userId, schema) {
+  const groups = new Map();
+  const group = table => {
+    if (!groups.has(table)) {
+      groups.set(table, { table, account: [], deleteWork: [], anonymize: [], attachments: [] });
+    }
+    return groups.get(table);
+  };
+  const userReferences = schema.references.filter(reference =>
+    reference.parent === 'users' && reference.childColumns.length === 1 && reference.parentColumns.length === 1);
+  for (const reference of userReferences) {
+    const table = reference.child;
+    const column = reference.childColumns[0];
+    const target = group(table);
+    if (ACCOUNT_COLUMNS.get(table)?.includes(column)) target.account.push(column);
+    else if (table === 'attachments' && column === 'uploaded_by') target.attachments.push(column);
+    else if (schema.columns.get(table)?.get(column)?.nullable) target.anonymize.push(column);
+    else target.deleteWork.push(column);
+  }
+  const planned = [];
+  for (const entry of groups.values()) {
+    const accountColumns = [...new Set(entry.account)];
+    const workColumns = [...new Set(entry.deleteWork)];
+    const attachmentColumns = [...new Set(entry.attachments)];
+    const deleteColumns = [...new Set([...accountColumns, ...workColumns, ...attachmentColumns])];
+    const deleted = deleteColumns.length === 0 ? 0
+      : Number((await executor.get(`SELECT COUNT(*) AS n FROM ${quote(entry.table)} WHERE ${anyEquals(deleteColumns)}`,
+        ...valuesFor(deleteColumns, userId))).n);
+    const accountDeleted = accountColumns.length === 0 ? 0
+      : Number((await executor.get(`SELECT COUNT(*) AS n FROM ${quote(entry.table)} WHERE ${anyEquals(accountColumns)}`,
+        ...valuesFor(accountColumns, userId))).n);
+    const excluded = [...accountColumns, ...attachmentColumns];
+    const workDeleted = workColumns.length === 0 ? 0
+      : Number((await executor.get(`SELECT COUNT(*) AS n FROM ${quote(entry.table)} WHERE ${anyEquals(workColumns)}
+          ${excluded.length ? `AND NOT ${anyEquals(excluded)}` : ''}`,
+      ...valuesFor(workColumns, userId), ...valuesFor(excluded, userId))).n);
+    const anonymized = entry.anonymize.length === 0 ? 0
+      : Number((await executor.get(`SELECT COUNT(*) AS n FROM ${quote(entry.table)} WHERE ${anyEquals(entry.anonymize)}
+          ${deleteColumns.length ? `AND NOT ${anyEquals(deleteColumns)}` : ''}`,
+      ...valuesFor(entry.anonymize, userId), ...valuesFor(deleteColumns, userId))).n);
+    planned.push({ ...entry, deleteColumns, deleted, accountDeleted, workDeleted, anonymized });
+  }
+  return planned;
+}
+
+async function countBlockers(executor, userId, schema, planned) {
+  const byTable = new Map(planned.filter(entry => entry.deleted > 0 && entry.deleteColumns.length).map(entry => [entry.table, entry]));
+  const blockers = [];
+  for (const parent of byTable.values()) {
+    const parentQuery = columns => `SELECT ${columns.map(column => `p.${quote(column)}`).join(', ')}
+      FROM ${quote(parent.table)} p
+      WHERE (${parent.deleteColumns.map(column => `p.${quote(column)} = ?`).join(' OR ')})`;
+    for (const reference of schema.references) {
+      if (reference.parent !== parent.table || reference.childColumns.length === 0 ||
+          reference.childColumns.length !== reference.parentColumns.length) continue;
+      if (!schema.tables.has(reference.child)) continue;
+      const child = byTable.get(reference.child);
+      const childExclusion = child?.deleteColumns.length
+        ? `AND NOT (${child.deleteColumns.map(column => `c.${quote(column)} = ?`).join(' OR ')})`
+        : '';
+      const rows = Number((await executor.get(`SELECT COUNT(*) AS n FROM ${quote(reference.child)} c
+        WHERE (${reference.childColumns.map(column => `c.${quote(column)}`).join(', ')})
+          IN (${parentQuery(reference.parentColumns)}) ${childExclusion}`,
+      ...valuesFor(parent.deleteColumns, userId), ...valuesFor(child?.deleteColumns ?? [], userId))).n);
+      if (rows > 0) {
+        blockers.push({ constraint: reference.constraint, table: reference.child,
+          column: reference.childColumns[0], parent: parent.table, rows });
+      }
+    }
+  }
+  return blockers;
+}
+
+function deletionOrder(planned, schema) {
+  const tables = new Set(planned.filter(entry => entry.deleted > 0).map(entry => entry.table));
+  const dependsOn = new Map([...tables].map(table => [table, new Set()]));
+  for (const reference of schema.references) {
+    if (reference.childColumns.length === 0 || reference.childColumns.length !== reference.parentColumns.length) continue;
+    if (tables.has(reference.child) && tables.has(reference.parent) && reference.child !== reference.parent) {
+      dependsOn.get(reference.parent).add(reference.child);
+    }
+  }
+  const order = [];
+  while (order.length < tables.size) {
+    const ready = [...tables].filter(table => !order.includes(table) &&
+      [...dependsOn.get(table)].every(child => order.includes(child)));
+    if (ready.length === 0) throw new RepositoryError(409, 'The erasure plan has a circular reference.', 'ERASURE_CYCLE');
+    order.push(...ready);
+  }
+  return order;
+}
+
+export async function planErasure(executor, target, {
+  now = new Date(), authEventsDays = AUTH_EVENTS_WINDOW_DAYS, dialect,
+} = {}) {
+  const userId = await resolveUser(executor, target);
+  const schema = await readSchema(executor, dialect ?? dialectOf(executor));
+  const planned = await planGroups(executor, userId, schema);
+  const blockers = await countBlockers(executor, userId, schema, planned);
+  const cutoff = new Date(now.getTime() - authEventsDays * 86_400_000).toISOString();
+  const authEvents = Number((await executor.get('SELECT COUNT(*) AS n FROM auth_events WHERE user_id = ?', userId)).n);
+  const authEventsWithinWindow = Number((await executor.get('SELECT COUNT(*) AS n FROM auth_events WHERE user_id = ? AND created_at >= ?',
+    userId, cutoff)).n);
+  const attachments = planned.find(entry => entry.table === 'attachments' && entry.deleteColumns.length)
+    ?.deleted ?? 0;
+  const work = planned
+    .filter(entry => entry.table !== 'attachments' && (entry.workDeleted > 0 || entry.anonymized > 0))
+    .map(entry => ({ table: entry.table, deleted: entry.workDeleted, anonymized: entry.anonymized }));
+  const account = planned.filter(entry => entry.accountDeleted > 0)
+    .map(entry => ({ table: entry.table, rows: entry.accountDeleted }));
+  return {
+    dryRun: true,
+    applied: false,
+    userId,
+    account: [{ table: 'users', rows: 1 }, ...account],
+    work,
+    attachments,
+    requiresForceWithWork: work.length > 0 || attachments > 0,
+    blockers,
+    retained: {
+      authEvents,
+      authEventsWithinWindow,
+      authEventsWindowDays: authEventsDays,
+      note: 'Authentication events are append-only. The 90-day window is unchanged; older events are removed only by the separate privileged retention procedure.',
+    },
+  };
+}
+
+function storageFromEnv(env) {
+  if (!(env.S3_ENDPOINT && env.S3_BUCKET && env.S3_ACCESS_KEY && env.S3_SECRET_KEY)) return null;
+  return new S3Storage({ env });
+}
+
+export async function applyErasure(db, target, {
+  forceWithWork = false, now = new Date(), authEventsDays = AUTH_EVENTS_WINDOW_DAYS, storage, env = process.env,
+} = {}) {
+  const objectStorage = storage === undefined ? storageFromEnv(env) : storage;
+  const dialect = dialectOf(db);
+  let locators = [];
+  let result;
+  try {
+    result = await db.transaction(async tx => {
+      const plan = await planErasure(tx, target, { now, authEventsDays, dialect });
+      if (plan.requiresForceWithWork && !forceWithWork) {
+        throw new RepositoryError(409, 'The erasure plan contains work rows. Re-run with --force-with-work after reviewing the plan.',
+          'ERASURE_WORK_REQUIRES_FORCE');
+      }
+      if (plan.blockers.length) {
+        throw new RepositoryError(409, 'The erasure plan is blocked by integrity constraints. Resolve them before applying.',
+          'ERASURE_BLOCKED');
+      }
+      if (plan.attachments > 0 && !objectStorage) {
+        throw new RepositoryError(409, 'Attachment objects require configured object storage before the erasure can be applied.',
+          'ERASURE_STORAGE_REQUIRED');
+      }
+      if (plan.attachments > 0) {
+        locators = (await tx.all(`SELECT storage_locator FROM attachments WHERE uploaded_by = ?`, plan.userId))
+          .map(row => row.storage_locator);
+      }
+      const schema = await readSchema(tx, dialect);
+      const planned = await planGroups(tx, plan.userId, schema);
+      const deleted = {};
+      for (const table of deletionOrder(planned, schema)) {
+        const entry = planned.find(candidate => candidate.table === table);
+        const affected = await tx.run(`DELETE FROM ${quote(table)} WHERE ${anyEquals(entry.deleteColumns)}`,
+          ...valuesFor(entry.deleteColumns, plan.userId));
+        deleted[table] = Number(affected.rowCount || 0);
+      }
+      const anonymized = {};
+      for (const entry of planned) {
+        for (const column of entry.anonymize) {
+          const affected = await tx.run(`UPDATE ${quote(entry.table)} SET ${quote(column)} = NULL WHERE ${quote(column)} = ?`,
+            plan.userId);
+          anonymized[entry.table] = (anonymized[entry.table] ?? 0) + Number(affected.rowCount || 0);
+        }
+      }
+      const removedRows = await tx.run('DELETE FROM users WHERE id = ?', plan.userId);
+      if (Number(removedRows.rowCount || 0) !== 1) {
+        throw new RepositoryError(409, 'The account changed during the erasure.', 'ERASURE_CONFLICT');
+      }
+      const removed = { ...deleted, users: 1 };
+      const changed = Object.fromEntries(Object.entries(anonymized).filter(([, rows]) => rows > 0));
+      await tx.run(`INSERT INTO auth_events (id, user_id, event, outcome, detail_json, created_at)
+        VALUES (?, ?, 'account.erased', 'success', ?, ?)`, randomUUID(), plan.userId, JSON.stringify({
+        source: 'cli',
+        forced: forceWithWork,
+        deleted: removed,
+        anonymized: changed,
+        blockers: 0,
+      }), now.toISOString());
+      return { applied: true, dryRun: false, userId: plan.userId, deleted: removed, anonymized: changed,
+        attachments: plan.attachments, blockers: [], retained: plan.retained };
+    });
+  } catch (error) {
+    if (error instanceof RepositoryError) throw error;
+    // A driver message can name a row value. Keep the failure fixed and opaque.
+    throw new RepositoryError(409, 'The erasure could not be applied because a database constraint refused it.',
+      'ERASURE_BLOCKED');
+  }
+  if (locators.length) {
+    let objectsDeleted = 0;
+    for (const locator of locators) {
+      try { await objectStorage.delete(locator); objectsDeleted++; }
+      catch { /* Report the shortfall without echoing an object key. */ }
+    }
+    result.attachmentObjects = { selected: locators.length, deleted: objectsDeleted };
+  }
+  return result;
+}
+
+export function printErasure(result) {
+  console.log(JSON.stringify(result));
+}
+
+async function main(argv, env) {
+  const options = parseErasureArgs(argv);
+  const db = await openDb();
+  try {
+    const result = options.apply
+      ? await applyErasure(db, options.target, { forceWithWork: options.forceWithWork, env })
+      : { ...await planErasure(db, options.target), dryRun: true, applied: false };
+    if (options.json) printErasure(result);
+    else if (options.apply) {
+      console.log(`Erasure applied. Account rows removed: ${result.deleted.users ?? 1}.`);
+      if (result.attachmentObjects) {
+        console.log(`Attachment objects deleted: ${result.attachmentObjects.deleted}/${result.attachmentObjects.selected}.`);
+      }
+      console.log(`Authentication events retained: ${result.retained.authEvents} (append-only, ${result.retained.authEventsWindowDays}-day window).`);
+    } else {
+      console.log('Erasure plan (dry run, nothing written)');
+      console.log(`Account rows: 1`);
+      console.log(`Account data rows: ${result.account.reduce((total, row) => total + row.rows, 0)}`);
+      console.log(`Work rows: ${result.work.reduce((total, row) => total + row.deleted, 0)} (require --force-with-work)`);
+      console.log(`Attachments: ${result.attachments}`);
+      console.log(`Blocked references: ${result.blockers.length}`);
+      console.log(`Authentication events retained: ${result.retained.authEvents} (append-only, ${result.retained.authEventsWindowDays}-day window)`);
+    }
+    return result;
+  } finally {
+    if (db.isOpen) await closeDb(db);
+  }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  try {
+    await main(process.argv.slice(2), process.env);
+  } catch (error) {
+    // Fixed messages only: never echo the supplied email, an id or driver details.
+    console.error(error instanceof RepositoryError ? error.message : 'Erasure request failed.');
+    process.exitCode = 1;
+  }
+}
