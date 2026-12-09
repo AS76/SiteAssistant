@@ -604,5 +604,11 @@
     "file": "108_effective_site_members_boundary.sql",
     "sqlite": "dce05981f7b0ca0d476222e71c8903c311287245bc2da5767c8dee01ba422399",
     "pg": "97defea4ced16a67763f007f0e00ec3980bb86e584f6a7df315434dd94034446"
+  },
+  {
+    "version": "109",
+    "file": "109_weekly_commitments.sql",
+    "sqlite": "133f8e7f342fc1a7aa4b3ebf912826d2380660de9b9617d5b73a6f65e6d9bf0a",
+    "pg": "2fe1352e73eb7df7fc34fa76064cd47302bac73e02721ca6a2ba779d047aa6f4"
   }
 ]
