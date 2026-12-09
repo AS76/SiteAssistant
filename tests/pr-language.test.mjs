@@ -6,7 +6,7 @@ test('an Italian body is recognised', () => {
   const verdict = classify('fix: correggi il reset',
     'Il reset non cancellava le righe create da una persona, quindi la tabella restava piena. Ora il nodo viene percorso fino al punto fisso e le righe sono conservate, come deve essere.');
   assert.equal(verdict.italian, true);
-  assert.ok(verdict.italian > 0);
+  assert.ok(verdict.italianCount >= 4);
 });
 
 test('an English body is accepted', () => {

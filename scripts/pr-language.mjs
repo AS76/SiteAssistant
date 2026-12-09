@@ -51,7 +51,7 @@ export function score(text) {
 export function classify(title, body) {
   const counts = score(`${title || ''}\n${body || ''}`);
   const italian = counts.italian >= MIN_ITALIAN_SCORE && counts.italian > counts.english * RATIO;
-  return { ...counts, italian };
+  return { italian, italianCount: counts.italian, englishCount: counts.english };
 }
 
 const CORRECTION = `This pull request is written in Italian.
@@ -81,7 +81,7 @@ function main() {
     process.exit(2);
   }
   const verdict = classify(pull.title, pull.body);
-  const detail = `title+body: ${verdict.italian} Italian stopwords, ${verdict.english} English stopwords.`;
+  const detail = `title+body: ${verdict.italianCount} Italian stopwords, ${verdict.englishCount} English stopwords.`;
   if (verdict.italian) {
     console.error(`${CORRECTION}\n\nEvidence: ${detail}`);
     process.exit(1);
