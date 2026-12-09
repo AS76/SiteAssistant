@@ -1566,10 +1566,11 @@ async function storedDayMoved(tx, sites) {
   });
 }
 
-// Numero di oggetti che il seed dichiara per le righe di allegato. Serve ai test:
-// una riga senza oggetto dichiarato e' un allegato che la demo non potra' aprire.
-export function declaredAttachmentObjectCount() {
-  return attachmentObjects.length;
+// Locator degli oggetti che il seed dichiara per le righe di allegato. Serve ai test:
+// una riga senza oggetto, o un oggetto con il locator sbagliato, e' un allegato che la
+// demo non potra' aprire. Si confrontano gli insiemi, non i conteggi.
+export function declaredAttachmentLocators() {
+  return attachmentObjects.map(object => object.storageLocator);
 }
 
 export function plan() {
