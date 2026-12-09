@@ -3015,6 +3015,178 @@
     "definition": "FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE",
     "validated": true
   },
+  "constraint weekly_commitment_events.weekly_commitment_events_action_check": {
+    "definition": "CHECK ((action = ANY (ARRAY['proposed'::text, 'taken'::text, 'kept'::text, 'missed'::text, 'cancelled'::text, 'published'::text])))",
+    "validated": true
+  },
+  "constraint weekly_commitment_events.weekly_commitment_events_actor_id_fkey": {
+    "definition": "FOREIGN KEY (actor_id) REFERENCES users(id)",
+    "validated": true
+  },
+  "constraint weekly_commitment_events.weekly_commitment_events_check": {
+    "definition": "CHECK (((commitment_id IS NOT NULL) OR (snapshot_id IS NOT NULL)))",
+    "validated": true
+  },
+  "constraint weekly_commitment_events.weekly_commitment_events_commitment_id_fkey": {
+    "definition": "FOREIGN KEY (commitment_id) REFERENCES weekly_commitments(id)",
+    "validated": true
+  },
+  "constraint weekly_commitment_events.weekly_commitment_events_pkey": {
+    "definition": "PRIMARY KEY (id)",
+    "validated": true
+  },
+  "constraint weekly_commitment_events.weekly_commitment_events_recorded_by_id_fkey": {
+    "definition": "FOREIGN KEY (recorded_by_id) REFERENCES users(id)",
+    "validated": true
+  },
+  "constraint weekly_commitment_events.weekly_commitment_events_site_id_fkey": {
+    "definition": "FOREIGN KEY (site_id) REFERENCES sites(id)",
+    "validated": true
+  },
+  "constraint weekly_commitment_events.weekly_commitment_events_snapshot_id_fkey": {
+    "definition": "FOREIGN KEY (snapshot_id) REFERENCES weekly_commitment_snapshots(id)",
+    "validated": true
+  },
+  "constraint weekly_commitment_snapshot_items.weekly_commitment_snapshot_items_commitment_id_fkey": {
+    "definition": "FOREIGN KEY (commitment_id) REFERENCES weekly_commitments(id)",
+    "validated": true
+  },
+  "constraint weekly_commitment_snapshot_items.weekly_commitment_snapshot_items_pkey": {
+    "definition": "PRIMARY KEY (id)",
+    "validated": true
+  },
+  "constraint weekly_commitment_snapshot_items.weekly_commitment_snapshot_items_site_id_fkey": {
+    "definition": "FOREIGN KEY (site_id) REFERENCES sites(id)",
+    "validated": true
+  },
+  "constraint weekly_commitment_snapshot_items.weekly_commitment_snapshot_items_snapshot_id_commitment_id_key": {
+    "definition": "UNIQUE (snapshot_id, commitment_id)",
+    "validated": true
+  },
+  "constraint weekly_commitment_snapshot_items.weekly_commitment_snapshot_items_snapshot_id_site_id_fkey": {
+    "definition": "FOREIGN KEY (snapshot_id, site_id) REFERENCES weekly_commitment_snapshots(id, site_id)",
+    "validated": true
+  },
+  "constraint weekly_commitment_snapshot_items.weekly_commitment_snapshot_items_taken_by_id_fkey": {
+    "definition": "FOREIGN KEY (taken_by_id) REFERENCES users(id)",
+    "validated": true
+  },
+  "constraint weekly_commitment_snapshots.weekly_commitment_snapshots_id_site_id_key": {
+    "definition": "UNIQUE (id, site_id)",
+    "validated": true
+  },
+  "constraint weekly_commitment_snapshots.weekly_commitment_snapshots_item_count_check": {
+    "definition": "CHECK ((item_count >= 0))",
+    "validated": true
+  },
+  "constraint weekly_commitment_snapshots.weekly_commitment_snapshots_pkey": {
+    "definition": "PRIMARY KEY (id)",
+    "validated": true
+  },
+  "constraint weekly_commitment_snapshots.weekly_commitment_snapshots_published_by_id_fkey": {
+    "definition": "FOREIGN KEY (published_by_id) REFERENCES users(id)",
+    "validated": true
+  },
+  "constraint weekly_commitment_snapshots.weekly_commitment_snapshots_site_id_fkey": {
+    "definition": "FOREIGN KEY (site_id) REFERENCES sites(id)",
+    "validated": true
+  },
+  "constraint weekly_commitment_snapshots.weekly_commitment_snapshots_site_id_week_start_key": {
+    "definition": "UNIQUE (site_id, week_start)",
+    "validated": true
+  },
+  "constraint weekly_commitment_snapshots.weekly_commitment_snapshots_version_check": {
+    "definition": "CHECK ((version >= 1))",
+    "validated": true
+  },
+  "constraint weekly_commitment_snapshots.weekly_commitment_snapshots_week_start_check": {
+    "definition": "CHECK ((week_start ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'::text))",
+    "validated": true
+  },
+  "constraint weekly_commitments.weekly_commitments_check": {
+    "definition": "CHECK (((status <> 'preso'::text) OR ((taken_by_id IS NOT NULL) AND (taken_at IS NOT NULL) AND (promised_day IS NOT NULL))))",
+    "validated": true
+  },
+  "constraint weekly_commitments.weekly_commitments_check1": {
+    "definition": "CHECK (((status <> ALL (ARRAY['mantenuto'::text, 'mancato'::text])) OR ((closed_by_id IS NOT NULL) AND (closed_at IS NOT NULL))))",
+    "validated": true
+  },
+  "constraint weekly_commitments.weekly_commitments_check2": {
+    "definition": "CHECK (((status <> 'mantenuto'::text) OR ((confirmation_admissible = true) AND (confirmed_by_id IS NOT NULL) AND (confirmed_at IS NOT NULL))))",
+    "validated": true
+  },
+  "constraint weekly_commitments.weekly_commitments_check3": {
+    "definition": "CHECK (((status <> ALL (ARRAY['mancato'::text, 'annullato'::text])) OR ((status_reason_code IS NOT NULL) OR (status_reason_note IS NOT NULL))))",
+    "validated": true
+  },
+  "constraint weekly_commitments.weekly_commitments_check4": {
+    "definition": "CHECK (((responsible_kind IS NULL) = (responsible_name IS NULL)))",
+    "validated": true
+  },
+  "constraint weekly_commitments.weekly_commitments_closed_by_id_fkey": {
+    "definition": "FOREIGN KEY (closed_by_id) REFERENCES users(id)",
+    "validated": true
+  },
+  "constraint weekly_commitments.weekly_commitments_confirmation_form_check": {
+    "definition": "CHECK ((confirmation_form = ANY (ARRAY['structured_confirmation'::text, 'diary_entry'::text, 'attachment'::text])))",
+    "validated": true
+  },
+  "constraint weekly_commitments.weekly_commitments_confirmed_by_id_fkey": {
+    "definition": "FOREIGN KEY (confirmed_by_id) REFERENCES users(id)",
+    "validated": true
+  },
+  "constraint weekly_commitments.weekly_commitments_criterion_check": {
+    "definition": "CHECK ((length(TRIM(BOTH FROM criterion)) > 0))",
+    "validated": true
+  },
+  "constraint weekly_commitments.weekly_commitments_pkey": {
+    "definition": "PRIMARY KEY (id)",
+    "validated": true
+  },
+  "constraint weekly_commitments.weekly_commitments_promised_day_check": {
+    "definition": "CHECK (((promised_day IS NULL) OR (promised_day ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'::text)))",
+    "validated": true
+  },
+  "constraint weekly_commitments.weekly_commitments_proposed_by_id_fkey": {
+    "definition": "FOREIGN KEY (proposed_by_id) REFERENCES users(id)",
+    "validated": true
+  },
+  "constraint weekly_commitments.weekly_commitments_recorded_by_id_fkey": {
+    "definition": "FOREIGN KEY (recorded_by_id) REFERENCES users(id)",
+    "validated": true
+  },
+  "constraint weekly_commitments.weekly_commitments_responsible_kind_check": {
+    "definition": "CHECK ((responsible_kind = ANY (ARRAY['crew'::text, 'company'::text])))",
+    "validated": true
+  },
+  "constraint weekly_commitments.weekly_commitments_result_check": {
+    "definition": "CHECK ((length(TRIM(BOTH FROM result)) > 0))",
+    "validated": true
+  },
+  "constraint weekly_commitments.weekly_commitments_site_id_fkey": {
+    "definition": "FOREIGN KEY (site_id) REFERENCES sites(id)",
+    "validated": true
+  },
+  "constraint weekly_commitments.weekly_commitments_status_check": {
+    "definition": "CHECK ((status = ANY (ARRAY['proposto'::text, 'preso'::text, 'mantenuto'::text, 'mancato'::text, 'annullato'::text])))",
+    "validated": true
+  },
+  "constraint weekly_commitments.weekly_commitments_supersedes_id_fkey": {
+    "definition": "FOREIGN KEY (supersedes_id) REFERENCES weekly_commitments(id)",
+    "validated": true
+  },
+  "constraint weekly_commitments.weekly_commitments_taken_by_id_fkey": {
+    "definition": "FOREIGN KEY (taken_by_id) REFERENCES users(id)",
+    "validated": true
+  },
+  "constraint weekly_commitments.weekly_commitments_task_id_fkey": {
+    "definition": "FOREIGN KEY (task_id) REFERENCES tasks(id)",
+    "validated": true
+  },
+  "constraint weekly_commitments.weekly_commitments_version_check": {
+    "definition": "CHECK ((version >= 1))",
+    "validated": true
+  },
   "constraint work_days.work_days_employee_id_fkey": {
     "definition": "FOREIGN KEY (employee_id) REFERENCES employees(id)",
     "validated": true
@@ -3136,6 +3308,9 @@
   },
   "function schedule_provenance_append_only()": {
     "definition": "CREATE OR REPLACE FUNCTION schedule_provenance_append_only()\n RETURNS trigger\n LANGUAGE plpgsql\nAS $function$\nBEGIN RAISE EXCEPTION '% is append-only', TG_TABLE_NAME; END;\n$function$\n"
+  },
+  "function weekly_provenance_append_only()": {
+    "definition": "CREATE OR REPLACE FUNCTION weekly_provenance_append_only()\n RETURNS trigger\n LANGUAGE plpgsql\nAS $function$\nBEGIN RAISE EXCEPTION '% is append-only', TG_TABLE_NAME; END;\n$function$\n"
   },
   "index asset_positions_open": {
     "definition": "CREATE UNIQUE INDEX asset_positions_open ON asset_positions USING btree (asset_id) WHERE (valid_to IS NULL)",
@@ -4583,6 +4758,62 @@
   },
   "index webauthn_credentials_user": {
     "definition": "CREATE INDEX webauthn_credentials_user ON webauthn_credentials USING btree (user_id)",
+    "valid": true
+  },
+  "index weekly_commitment_events_commitment": {
+    "definition": "CREATE INDEX weekly_commitment_events_commitment ON weekly_commitment_events USING btree (commitment_id, at)",
+    "valid": true
+  },
+  "index weekly_commitment_events_pkey": {
+    "definition": "CREATE UNIQUE INDEX weekly_commitment_events_pkey ON weekly_commitment_events USING btree (id)",
+    "valid": true
+  },
+  "index weekly_commitment_events_site": {
+    "definition": "CREATE INDEX weekly_commitment_events_site ON weekly_commitment_events USING btree (site_id, at)",
+    "valid": true
+  },
+  "index weekly_commitment_snapshot_items_cohort": {
+    "definition": "CREATE INDEX weekly_commitment_snapshot_items_cohort ON weekly_commitment_snapshot_items USING btree (snapshot_id, commitment_id)",
+    "valid": true
+  },
+  "index weekly_commitment_snapshot_items_pkey": {
+    "definition": "CREATE UNIQUE INDEX weekly_commitment_snapshot_items_pkey ON weekly_commitment_snapshot_items USING btree (id)",
+    "valid": true
+  },
+  "index weekly_commitment_snapshot_items_snapshot_id_commitment_id_key": {
+    "definition": "CREATE UNIQUE INDEX weekly_commitment_snapshot_items_snapshot_id_commitment_id_key ON weekly_commitment_snapshot_items USING btree (snapshot_id, commitment_id)",
+    "valid": true
+  },
+  "index weekly_commitment_snapshots_id_site_id_key": {
+    "definition": "CREATE UNIQUE INDEX weekly_commitment_snapshots_id_site_id_key ON weekly_commitment_snapshots USING btree (id, site_id)",
+    "valid": true
+  },
+  "index weekly_commitment_snapshots_pkey": {
+    "definition": "CREATE UNIQUE INDEX weekly_commitment_snapshots_pkey ON weekly_commitment_snapshots USING btree (id)",
+    "valid": true
+  },
+  "index weekly_commitment_snapshots_site": {
+    "definition": "CREATE INDEX weekly_commitment_snapshots_site ON weekly_commitment_snapshots USING btree (site_id, week_start)",
+    "valid": true
+  },
+  "index weekly_commitment_snapshots_site_id_week_start_key": {
+    "definition": "CREATE UNIQUE INDEX weekly_commitment_snapshots_site_id_week_start_key ON weekly_commitment_snapshots USING btree (site_id, week_start)",
+    "valid": true
+  },
+  "index weekly_commitments_pkey": {
+    "definition": "CREATE UNIQUE INDEX weekly_commitments_pkey ON weekly_commitments USING btree (id)",
+    "valid": true
+  },
+  "index weekly_commitments_site_status": {
+    "definition": "CREATE INDEX weekly_commitments_site_status ON weekly_commitments USING btree (site_id, status)",
+    "valid": true
+  },
+  "index weekly_commitments_site_week": {
+    "definition": "CREATE INDEX weekly_commitments_site_week ON weekly_commitments USING btree (site_id, promised_day, status)",
+    "valid": true
+  },
+  "index weekly_commitments_task": {
+    "definition": "CREATE INDEX weekly_commitments_task ON weekly_commitments USING btree (task_id)",
     "valid": true
   },
   "index work_days_employee_date": {
@@ -16703,6 +16934,498 @@
       }
     ]
   },
+  "table weekly_commitment_events": {
+    "definition": null,
+    "columns": [
+      {
+        "name": "id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "site_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "commitment_id",
+        "type": "uuid",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "snapshot_id",
+        "type": "uuid",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "action",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "from_status",
+        "type": "text",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "to_status",
+        "type": "text",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "actor_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "recorded_by_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "at",
+        "type": "timestamp with time zone",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "reason_code",
+        "type": "text",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "reason_note",
+        "type": "text",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "source",
+        "type": "text",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      }
+    ]
+  },
+  "table weekly_commitment_snapshot_items": {
+    "definition": null,
+    "columns": [
+      {
+        "name": "id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "snapshot_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "site_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "commitment_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "task_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "taken_by_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "responsible_kind",
+        "type": "text",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "responsible_name",
+        "type": "text",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "result",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "criterion",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "confirmation_form",
+        "type": "text",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "promised_day",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "taken_at",
+        "type": "timestamp with time zone",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      }
+    ]
+  },
+  "table weekly_commitment_snapshots": {
+    "definition": null,
+    "columns": [
+      {
+        "name": "id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "site_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "week_start",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "version",
+        "type": "integer",
+        "required": true,
+        "default_value": "1",
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "published_by_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "published_at",
+        "type": "timestamp with time zone",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "item_count",
+        "type": "integer",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      }
+    ]
+  },
+  "table weekly_commitments": {
+    "definition": null,
+    "columns": [
+      {
+        "name": "id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "site_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "task_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "supersedes_id",
+        "type": "uuid",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "proposed_by_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "taken_by_id",
+        "type": "uuid",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "recorded_by_id",
+        "type": "uuid",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "responsible_kind",
+        "type": "text",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "responsible_name",
+        "type": "text",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "result",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "criterion",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "confirmation_form",
+        "type": "text",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "promised_day",
+        "type": "text",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "taken_at",
+        "type": "timestamp with time zone",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "status",
+        "type": "text",
+        "required": true,
+        "default_value": "'proposto'::text",
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "status_reason_code",
+        "type": "text",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "status_reason_note",
+        "type": "text",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "closed_by_id",
+        "type": "uuid",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "closed_at",
+        "type": "timestamp with time zone",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "confirmed_by_id",
+        "type": "uuid",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "confirmed_at",
+        "type": "timestamp with time zone",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "confirmation_source",
+        "type": "text",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "confirmation_admissible",
+        "type": "boolean",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "version",
+        "type": "integer",
+        "required": true,
+        "default_value": "1",
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "created_at",
+        "type": "timestamp with time zone",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "updated_at",
+        "type": "timestamp with time zone",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      }
+    ]
+  },
   "table work_days": {
     "definition": null,
     "columns": [
@@ -17382,6 +18105,38 @@
   },
   "trigger schedule_freezes.schedule_freezes_no_truncate": {
     "definition": "CREATE TRIGGER schedule_freezes_no_truncate BEFORE TRUNCATE ON schedule_freezes FOR EACH STATEMENT EXECUTE FUNCTION schedule_provenance_append_only()",
+    "enabled": "O"
+  },
+  "trigger weekly_commitment_events.weekly_commitment_events_no_mutation": {
+    "definition": "CREATE TRIGGER weekly_commitment_events_no_mutation BEFORE DELETE OR UPDATE ON weekly_commitment_events FOR EACH ROW EXECUTE FUNCTION weekly_provenance_append_only()",
+    "enabled": "O"
+  },
+  "trigger weekly_commitment_events.weekly_commitment_events_no_truncate": {
+    "definition": "CREATE TRIGGER weekly_commitment_events_no_truncate BEFORE TRUNCATE ON weekly_commitment_events FOR EACH STATEMENT EXECUTE FUNCTION weekly_provenance_append_only()",
+    "enabled": "O"
+  },
+  "trigger weekly_commitment_snapshot_items.weekly_commitment_snapshot_items_no_mutation": {
+    "definition": "CREATE TRIGGER weekly_commitment_snapshot_items_no_mutation BEFORE DELETE OR UPDATE ON weekly_commitment_snapshot_items FOR EACH ROW EXECUTE FUNCTION weekly_provenance_append_only()",
+    "enabled": "O"
+  },
+  "trigger weekly_commitment_snapshot_items.weekly_commitment_snapshot_items_no_truncate": {
+    "definition": "CREATE TRIGGER weekly_commitment_snapshot_items_no_truncate BEFORE TRUNCATE ON weekly_commitment_snapshot_items FOR EACH STATEMENT EXECUTE FUNCTION weekly_provenance_append_only()",
+    "enabled": "O"
+  },
+  "trigger weekly_commitment_snapshots.weekly_commitment_snapshots_no_mutation": {
+    "definition": "CREATE TRIGGER weekly_commitment_snapshots_no_mutation BEFORE DELETE OR UPDATE ON weekly_commitment_snapshots FOR EACH ROW EXECUTE FUNCTION weekly_provenance_append_only()",
+    "enabled": "O"
+  },
+  "trigger weekly_commitment_snapshots.weekly_commitment_snapshots_no_truncate": {
+    "definition": "CREATE TRIGGER weekly_commitment_snapshots_no_truncate BEFORE TRUNCATE ON weekly_commitment_snapshots FOR EACH STATEMENT EXECUTE FUNCTION weekly_provenance_append_only()",
+    "enabled": "O"
+  },
+  "trigger weekly_commitments.weekly_commitments_no_delete": {
+    "definition": "CREATE TRIGGER weekly_commitments_no_delete BEFORE DELETE ON weekly_commitments FOR EACH ROW EXECUTE FUNCTION weekly_provenance_append_only()",
+    "enabled": "O"
+  },
+  "trigger weekly_commitments.weekly_commitments_no_truncate": {
+    "definition": "CREATE TRIGGER weekly_commitments_no_truncate BEFORE TRUNCATE ON weekly_commitments FOR EACH STATEMENT EXECUTE FUNCTION weekly_provenance_append_only()",
     "enabled": "O"
   },
   "view accessible_site_members": {
