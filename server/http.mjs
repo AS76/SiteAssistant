@@ -159,6 +159,15 @@ function assertBodySite(input, siteId) {
   }
 }
 
+// A replayed commitment mutation must still be read by someone who can read the
+// site, even though the original authorization already ran in its transaction.
+function commitmentReplayScope(db, siteId, user) {
+  return async () => {
+    await requireRole(db, siteId, user);
+    await requireModule(db, siteId, user, 'tasks');
+  };
+}
+
 async function paginatedJson(response, url, db, list, count, filters, user) {
   const { limit, offset } = readPagination(url);
   const rows = await list(db, { ...filters, limit, offset }, user);
@@ -1492,23 +1501,57 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
       }
       const commitmentWeekPublish = /^\/api\/sites\/([^/]+)\/commitments\/weeks\/([^/]+)\/publish$/.exec(path);
       if (commitmentWeekPublish && method === 'POST') {
-        const input = await readJson(request);
-        assertBodySite(input, commitmentWeekPublish[1]);
-        return json(response, 201, await publishWeek(db, commitmentWeekPublish[1], commitmentWeekPublish[2], input, user));
+        const [, siteId, weekStart] = commitmentWeekPublish;
+        const { input, requestHash } = await readJson(request, { includeHash: true });
+        assertBodySite(input, siteId);
+        const result = await idempotentResponse(db, {
+          route: `POST /api/sites/${siteId}/commitments/weeks/${weekStart}/publish`,
+          key: request.headers['idempotency-key'],
+          requestHash: createHash('sha256').update(user.id).update(requestHash).digest('hex'),
+          status: 201,
+          authorizeReplay: commitmentReplayScope(db, siteId, user),
+        }, tx => publishWeek(tx, siteId, weekStart, input, user));
+        return json(response, result.status, result.body);
       }
       const commitmentTake = /^\/api\/sites\/([^/]+)\/commitments\/([^/]+)\/take$/.exec(path);
       if (commitmentTake && method === 'POST') {
-        return json(response, 200, await takeCommitment(db, commitmentTake[1], commitmentTake[2], await readJson(request), user));
+        const [, siteId, commitmentId] = commitmentTake;
+        const { input, requestHash } = await readJson(request, { includeHash: true });
+        const result = await idempotentResponse(db, {
+          route: `POST /api/sites/${siteId}/commitments/${commitmentId}/take`,
+          key: request.headers['idempotency-key'],
+          requestHash: createHash('sha256').update(user.id).update(requestHash).digest('hex'),
+          status: 200,
+          authorizeReplay: commitmentReplayScope(db, siteId, user),
+        }, tx => takeCommitment(tx, siteId, commitmentId, input, user));
+        return json(response, result.status, result.body);
       }
       const commitmentOutcome = /^\/api\/sites\/([^/]+)\/commitments\/([^/]+)\/outcome$/.exec(path);
       if (commitmentOutcome && method === 'POST') {
-        return json(response, 200, await closeCommitment(db, commitmentOutcome[1], commitmentOutcome[2], await readJson(request), user));
+        const [, siteId, commitmentId] = commitmentOutcome;
+        const { input, requestHash } = await readJson(request, { includeHash: true });
+        const result = await idempotentResponse(db, {
+          route: `POST /api/sites/${siteId}/commitments/${commitmentId}/outcome`,
+          key: request.headers['idempotency-key'],
+          requestHash: createHash('sha256').update(user.id).update(requestHash).digest('hex'),
+          status: 200,
+          authorizeReplay: commitmentReplayScope(db, siteId, user),
+        }, tx => closeCommitment(tx, siteId, commitmentId, input, user));
+        return json(response, result.status, result.body);
       }
       const commitments = /^\/api\/sites\/([^/]+)\/commitments$/.exec(path);
       if (commitments && method === 'POST') {
-        const input = await readJson(request);
-        assertBodySite(input, commitments[1]);
-        return json(response, 201, await createCommitment(db, commitments[1], input, user));
+        const siteId = commitments[1];
+        const { input, requestHash } = await readJson(request, { includeHash: true });
+        assertBodySite(input, siteId);
+        const result = await idempotentResponse(db, {
+          route: `POST /api/sites/${siteId}/commitments`,
+          key: request.headers['idempotency-key'],
+          requestHash: createHash('sha256').update(user.id).update(requestHash).digest('hex'),
+          status: 201,
+          authorizeReplay: commitmentReplayScope(db, siteId, user),
+        }, tx => createCommitment(tx, siteId, input, user));
+        return json(response, result.status, result.body);
       }
       if (path === '/api/site-progress' && method === 'GET') {
         const siteId = url.searchParams.get('site_id');
