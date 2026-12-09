@@ -1566,6 +1566,12 @@ async function storedDayMoved(tx, sites) {
   });
 }
 
+// Numero di oggetti che il seed dichiara per le righe di allegato. Serve ai test:
+// una riga senza oggetto dichiarato e' un allegato che la demo non potra' aprire.
+export function declaredAttachmentObjectCount() {
+  return attachmentObjects.length;
+}
+
 export function plan() {
   return {
     sites: SITES.map(({ code, jurisdiction, timeZone }) => ({ code, jurisdiction, timeZone })),
