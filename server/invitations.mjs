@@ -18,6 +18,20 @@ const metadata = 'id, email, created_at, expires_at, locale, delivery_status, de
 const pending = 'used_at IS NULL AND revoked_at IS NULL';
 const notFound = () => new RepositoryError(404, 'Pending invitation not found.', 'INVITATION_NOT_FOUND');
 const forbidden = () => new RepositoryError(403, 'Invitation management permission is required.', 'FORBIDDEN');
+const invitationsClosed = () => new RepositoryError(403,
+  'Creating invitations is suspended until the legal basis is defined. Set INVITATIONS_OPEN=1 to allow new invitations.',
+  'INVITATIONS_CLOSED');
+
+// A closed switch is the default. Read the environment at call time so a test
+// can open and close the gate without leaving process-wide state behind.
+export function invitationsOpen(env = process.env) {
+  const value = String(env.INVITATIONS_OPEN ?? '').trim().toLowerCase();
+  return value === '1' || value === 'true';
+}
+
+function assertInvitationsOpen() {
+  if (!invitationsOpen()) throw invitationsClosed();
+}
 
 const copy = {
   en: {
@@ -157,6 +171,7 @@ async function sendInvitation(db, id, token, url, mailer, actor, { retryFrom, co
 export async function createInvitation(db, email, actor, {
   mailer, publicUrl, locale, cantiere_id, role, demoSandbox = false, context,
 }) {
+  assertInvitationsOpen();
   const url = deliveryUrl(mailer, publicUrl);
   locale = normalizeLocale(locale);
   const invalidSite = () => new RepositoryError(400, 'Supply a site UUID and a valid role together.', 'INVITATION_SITE_INVALID');
@@ -285,6 +300,7 @@ export async function retryInvitation(db, value, { mailer, publicUrl }) {
 }
 
 export async function reissueInvitation(db, value, { mailer, publicUrl }) {
+  assertInvitationsOpen();
   const url = deliveryUrl(mailer, publicUrl);
   const [field, target] = invitationSelector(value);
   const current = await db.get(`SELECT id FROM invitations WHERE ${field} = ? AND ${pending}`, target);
