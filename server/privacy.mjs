@@ -273,6 +273,14 @@ export function noticeStatus(config) {
 
 export function privacyResponse(request, response, url, config) {
   const path = url.pathname;
+  const trailingSlash = /^(\/privacy|\/cookie-policy)\/$/.exec(path);
+  if (trailingSlash) {
+    // Normalise the trailing slash by redirecting to the canonical form; the query string
+    // (for example ?lang=it) must survive the redirect.
+    response.writeHead(308, { Location: trailingSlash[1] + url.search });
+    response.end();
+    return true;
+  }
   if (!['/privacy', '/cookie-policy'].includes(path)) return false;
   const language = languageFromRequest(request, url);
   const validation = validatePrivacyNotice(config);
