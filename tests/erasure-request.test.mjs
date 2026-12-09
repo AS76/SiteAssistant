@@ -233,7 +233,7 @@ test('the only owner of a site blocks the erasure until ownership moves', async 
   t.assert.strictEqual(await count(db, 'SELECT COUNT(*) AS n FROM users'), 1);
 });
 
-test('a document and its revision delete without a foreign-key cycle', async t => {
+test('a document and its immutable revision report a named blocker instead of a cycle', async t => {
   const { db, user } = await withUser(t);
   const site = await createSite(db, { code: 'TEST-CYCLE', name: 'Synthetic cycle site' });
   const now = new Date().toISOString(), documentId = randomUUID(), revisionId = randomUUID();
@@ -243,10 +243,9 @@ test('a document and its revision delete without a foreign-key cycle', async t =
   await db.run(`INSERT INTO document_revisions (id, document_id, site_id, seq, title, created_at, created_by)
     VALUES (?, ?, ?, 1, 'Synthetic revision', ?, ?)`, revisionId, documentId, site.id, now, user.id);
   const plan = await planErasure(db, email);
-  t.assert.deepStrictEqual(plan.blockers, []);
-  await applyErasure(db, email, { forceWithWork: true });
-  t.assert.strictEqual(await count(db, 'SELECT COUNT(*) AS n FROM documents'), 0);
-  t.assert.strictEqual(await count(db, 'SELECT COUNT(*) AS n FROM document_revisions'), 0);
+  t.assert.strictEqual(plan.blockers.some(row => row.constraint === 'document_revisions_no_delete'), true);
+  await assert.rejects(() => applyErasure(db, email, { forceWithWork: true }), { code: 'ERASURE_BLOCKED' });
+  t.assert.strictEqual(await count(db, 'SELECT COUNT(*) AS n FROM documents'), 1);
 });
 
 test('an invitation addressed to the subject is removed with the account', async t => {
