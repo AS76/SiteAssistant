@@ -20,24 +20,45 @@ const noteAttachmentObject = (sample, storageLocator, mime) => {
   attachmentObjects.push({ sample, storageLocator, mime });
 };
 
-export async function materialiseAttachmentObjects({ storage, objects = attachmentObjects }) {
+const readAll = async stream => {
+  const chunks = [];
+  for await (const chunk of stream) chunks.push(Buffer.from(chunk));
+  return Buffer.concat(chunks);
+};
+
+export async function materialiseAttachmentObjects({ storage, objects = attachmentObjects, persistedSha256 = new Map() }) {
   let created = 0;
   let existing = 0;
+  const drifted = [];
   for (const object of objects) {
     const body = Buffer.from(object.sample, 'utf8');
     const sha256 = createHash('sha256').update(body).digest('hex');
+    // La riga in tabella e' il contratto: se il fixture e' cambiato dopo il seeding
+    // (apply usa ON CONFLICT DO NOTHING) i byte di oggi non corrispondono piu' alla
+    // riga, e caricarli renderebbe il download incoerente con il suo sha256.
+    if (persistedSha256.has(object.storageLocator)) {
+      if (persistedSha256.get(object.storageLocator) !== sha256) {
+        drifted.push(object.storageLocator);
+        continue;
+      }
+    }
     try {
       await storage.put(object.storageLocator, body, { mime: object.mime, sha256 });
       created += 1;
     } catch (error) {
       // put usa if-none-match: 412 significa che l'oggetto esiste gia'.
       if (error?.code !== 'STORAGE_CONFLICT') throw error;
-      const current = await storage.head(object.storageLocator);
-      if (current?.sha256 && current.sha256 !== sha256) {
-        throw new Error(`Object already present with a different sha256: ${object.storageLocator}`);
+      // I metadati non bastano: un oggetto puo' non averli, o averli di un'altra
+      // versione. Si scarica e si ricalcola l'hash sui byte reali.
+      const stored = createHash('sha256').update(await readAll(await storage.get(object.storageLocator))).digest('hex');
+      if (stored !== sha256) {
+        throw new Error(`Object already present with different bytes: ${object.storageLocator}`);
       }
       existing += 1;
     }
+  }
+  if (drifted.length) {
+    throw new Error(`Fixture rows drifted from the seed sample (${drifted.length}): ${drifted.slice(0, 3).join(', ')}`);
   }
   return { created, existing };
 }
@@ -1824,7 +1845,10 @@ if (import.meta.main) {
       // Carica i byte dichiarati dalle fixture solo dopo che le righe esistono:
       // se lo storage non e' configurato, il comando fallisce invece di fingere.
       if (uploadAttachments) {
-        result.attachments = await materialiseAttachmentObjects({ storage: new S3Storage() });
+        const rows = await db.all(`SELECT storage_locator, content_sha256 FROM attachments
+          WHERE storage_locator LIKE 'synthetic/northline/%'`);
+        const persistedSha256 = new Map(rows.map(row => [row.storage_locator, row.content_sha256]));
+        result.attachments = await materialiseAttachmentObjects({ storage: new S3Storage(), persistedSha256 });
       }
       console.log(JSON.stringify(result, null, 2));
     } finally {
