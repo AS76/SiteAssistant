@@ -15,17 +15,20 @@
 import { readFileSync } from 'node:fs';
 
 // Words that carry no weight in English prose but appear constantly in Italian.
-const ITALIAN = ['che', 'della', 'degli', 'delle', 'sono', 'anche', 'più', 'nella', 'nelle',
-  'quindi', 'perché', 'così', 'quando', 'essere', 'stato', 'fatto', 'dopo', 'senza', 'ogni',
-  'già', 'questo', 'questa', 'questi', 'con', 'per', 'non', 'una', 'uno', 'del', 'dei',
-  'alla', 'alle', 'dal', 'dai', 'sul', 'sui', 'come', 'tra', 'fra', 'molto', 'solo',
-  'ancora', 'sempre', 'mai', 'adesso', 'allora', 'viene', 'vanno', 'deve', 'può'];
+const ITALIAN = ['il', 'lo', 'la', 'gli', 'le', 'che', 'della', 'dello', 'degli', 'delle',
+  'delle', 'sono', 'anche', 'più', 'nel', 'nella', 'nelle', 'sul', 'sulla', 'quindi',
+  'perché', 'così', 'quando', 'dove', 'essere', 'stato', 'fatto', 'dopo', 'prima', 'senza',
+  'ogni', 'già', 'questo', 'questa', 'questi', 'con', 'per', 'non', 'una', 'uno', 'del',
+  'dei', 'di', 'da', 'al', 'alla', 'alle', 'dal', 'dai', 'sui', 'come', 'tra', 'fra',
+  'molto', 'poco', 'tanto', 'solo', 'ancora', 'sempre', 'mai', 'adesso', 'allora', 'ora',
+  'viene', 'vanno', 'deve', 'può', 'cui', 'chi', 'si'];
 const ENGLISH = ['the', 'and', 'that', 'this', 'with', 'from', 'not', 'are', 'is', 'was',
   'were', 'been', 'have', 'has', 'had', 'when', 'after', 'without', 'every', 'already',
   'only', 'still', 'never', 'always', 'then', 'now', 'what', 'which', 'while', 'into',
   'about', 'than', 'their', 'there', 'they', 'will', 'would', 'should', 'must', 'its'];
 
 const MIN_ITALIAN_SCORE = 4;
+const MIN_TITLE_SCORE = 2;
 const RATIO = 1.5;
 
 // Code, commands and URLs are English by construction and say nothing about the prose.
@@ -48,10 +51,21 @@ export function score(text) {
   return { italian, english };
 }
 
+// A title is short: two Italian stopwords out of six words already say more than the
+// ratio can. The body keeps the stricter threshold, so a quotation cannot sink it.
 export function classify(title, body) {
-  const counts = score(`${title || ''}\n${body || ''}`);
-  const italian = counts.italian >= MIN_ITALIAN_SCORE && counts.italian > counts.english * RATIO;
-  return { italian, italianCount: counts.italian, englishCount: counts.english };
+  const inTitle = score(title || '');
+  const inBody = score(body || '');
+  const titleIsItalian = inTitle.italian >= MIN_TITLE_SCORE && inTitle.italian > inTitle.english;
+  const bodyIsItalian = inBody.italian >= MIN_ITALIAN_SCORE && inBody.italian > inBody.english * RATIO;
+  return {
+    italian: titleIsItalian || bodyIsItalian,
+    where: [titleIsItalian ? 'title' : null, bodyIsItalian ? 'body' : null].filter(Boolean).join(' and '),
+    title: inTitle,
+    body: inBody,
+    italianCount: inTitle.italian + inBody.italian,
+    englishCount: inTitle.english + inBody.english,
+  };
 }
 
 const CORRECTION = `This pull request is written in Italian.
@@ -81,7 +95,7 @@ function main() {
     process.exit(2);
   }
   const verdict = classify(pull.title, pull.body);
-  const detail = `title+body: ${verdict.italianCount} Italian stopwords, ${verdict.englishCount} English stopwords.`;
+  const detail = `Italian in the ${verdict.where}: title ${verdict.title.italian}/${verdict.title.english}, body ${verdict.body.italian}/${verdict.body.english} (Italian/English stopwords).`;
   if (verdict.italian) {
     console.error(`${CORRECTION}\n\nEvidence: ${detail}`);
     process.exit(1);
