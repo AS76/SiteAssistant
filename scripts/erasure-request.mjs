@@ -44,6 +44,21 @@ const BLOCKING_ATTRIBUTIONS = new Map([
   ['registry_history.actor_id', { constraint: 'registry_history_append_only' }],
   ['registry_authority_snapshots.actor_id', { constraint: 'registry_authority_snapshots_history' }],
   ['reconciliation_batches.decided_by', { constraint: 'reconciliation_batches_decision_history' }],
+  ['reconciliation_adoptions.changed_by', { constraint: 'reconciliation_adoptions_activation' }],
+  ['asset_positions.created_by', { constraint: 'asset_positions_history' }],
+  ['attachment_locations.linked_by', { constraint: 'attachment_locations_history' }],
+  ['wbs_place_links.created_by', { constraint: 'wbs_place_links_history' }],
+  ['inspection_findings.raised_by_id', { constraint: 'inspection_findings_history' }],
+  ['progress_declarations.declared_by', { constraint: 'progress_declarations_history' }],
+  ['registry_people.created_by', { constraint: 'registry_people_shared_record' }],
+  ['registry_companies.created_by', { constraint: 'registry_companies_shared_record' }],
+  ['registry_teams.created_by', { constraint: 'registry_teams_shared_record' }],
+  ['registry_affiliations.created_by', { constraint: 'registry_affiliations_shared_record' }],
+  ['registry_team_memberships.created_by', { constraint: 'registry_team_memberships_shared_record' }],
+  ['registry_account_links.created_by', { constraint: 'registry_account_links_shared_record' }],
+  ['registry_authority_roles.created_by', { constraint: 'registry_authority_roles_shared_record' }],
+  ['registry_authority_delegations.created_by', { constraint: 'registry_authority_delegations_shared_record' }],
+  ['registry_company_roles.created_by', { constraint: 'registry_company_roles_shared_record' }],
 ]);
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
