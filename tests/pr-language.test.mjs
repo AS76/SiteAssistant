@@ -45,3 +45,9 @@ test('a short English body with one Italian quotation is not flagged', () => {
 test('an empty body is not flagged', () => {
   assert.equal(classify('chore: bump dev dependency', '').italian, false);
 });
+
+test('an Italian title alone is flagged even with an English body', () => {
+  const verdict = classify('fix: correggi il reset dei cantieri',
+    'The reset now keeps the rows a person created and the rows they name.');
+  assert.equal(verdict.italian, true);
+});
