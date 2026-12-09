@@ -53,6 +53,13 @@ export const STATUSES = Object.freeze(['proposto', 'preso', 'mantenuto', 'mancat
 const fail = (status, message, code) => { throw new RepositoryError(status, message, code); };
 const notFound = () => fail(404, 'Commitment not found.', 'COMMITMENT_NOT_FOUND');
 
+// The write may run inside the caller's transaction (idempotent replay) or own
+// one. The transaction executor has no `transaction` of its own, so this never
+// nests a transaction on a driver that would not support it.
+function transact(db, fn) {
+  return typeof db.transaction === 'function' ? db.transaction(fn) : fn(db);
+}
+
 function object(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) {
     fail(400, 'Expected a JSON object.', 'VALIDATION_ERROR');
@@ -243,11 +250,18 @@ export async function createCommitment(db, siteId, input, user) {
   if (kind !== null && !['crew', 'company'].includes(kind)) {
     fail(400, 'responsible_kind must be crew or company.', 'VALIDATION_ERROR');
   }
-  return db.transaction(async tx => {
+  return transact(db, async tx => {
     await requireRole(tx, siteId, user, PROPOSE_ROLES);
     await requireModule(tx, siteId, user, MODULE);
     const task = await tx.get('SELECT id FROM tasks WHERE id = ? AND site_id = ?', taskId, siteId);
     if (!task) fail(404, 'Task not found on this site.', 'TASK_NOT_FOUND');
+    // Seeded demo tasks are rebuilt from scratch by the reference-day refresh,
+    // which deletes and re-inserts them. A commitment would block that rebuild
+    // through its foreign key, so a disposable fixture task cannot be promised
+    // until phase two integrates the commitment rows into the seed lifecycle.
+    const fixture = await tx.get(
+      `SELECT 1 AS found FROM demo_seed_records WHERE table_name = 'tasks' AND record_id = ?`, taskId);
+    if (fixture) fail(409, 'A disposable demo task cannot take a commitment.', 'TASK_NOT_PERSISTENT');
     const now = new Date().toISOString();
     const id = randomUUID();
     const site = await calendar(tx, siteId);
@@ -286,7 +300,7 @@ export async function takeCommitment(db, siteId, commitmentId, input, user) {
   if (kind !== null && !['crew', 'company'].includes(kind)) {
     fail(400, 'responsible_kind must be crew or company.', 'VALIDATION_ERROR');
   }
-  return db.transaction(async tx => {
+  return transact(db, async tx => {
     const actorRole = await memberRole(tx, siteId, user.id);
     if (!actorRole) fail(403, 'Insufficient site role.', 'FORBIDDEN');
     await requireModule(tx, siteId, user, MODULE);
@@ -320,13 +334,19 @@ export async function takeCommitment(db, siteId, commitmentId, input, user) {
       }
     }
     const now = new Date().toISOString();
+    // The applicable calendar is the one in force when the promise is taken,
+    // not the one stored when it was proposed: a site change in between must
+    // not leave the commitment on a calendar nobody agreed to.
+    const site = await calendar(tx, siteId);
     const written = await tx.run(`UPDATE weekly_commitments SET
       status = 'preso', taken_by_id = ?, recorded_by_id = ?, promised_day = ?, taken_at = ?,
+      promised_time_zone = ?, promised_day_cutoff = ?,
       confirmation_form = ?, responsible_kind = ?, responsible_name = ?,
       result = COALESCE(?, result), criterion = COALESCE(?, criterion),
       version = version + 1, updated_at = ?
       WHERE id = ? AND site_id = ? AND status = 'proposto' AND version = ?`,
-    takenById, user.id, promisedDay, now, form, kind, name, result, criterion, now,
+    takenById, user.id, promisedDay, now, site.time_zone, site.day_cutoff_time,
+    form, kind, name, result, criterion, now,
     commitmentId, siteId, current.version);
     if (Number(written.rowCount) !== 1) fail(409, 'The commitment was changed concurrently.', 'COMMITMENT_CONFLICT');
     await appendEvent(tx, {
@@ -347,7 +367,7 @@ export async function closeCommitment(db, siteId, commitmentId, input, user) {
   if (!OUTCOMES.includes(outcome)) {
     fail(400, 'outcome must be mantenuto, mancato or annullato.', 'VALIDATION_ERROR');
   }
-  return db.transaction(async tx => {
+  return transact(db, async tx => {
     await requireModule(tx, siteId, user, MODULE);
     const current = await loadCommitment(tx, siteId, commitmentId);
 
@@ -478,7 +498,7 @@ export async function publishWeek(db, siteId, weekStart, input, user) {
   siteId = validId(siteId, 'site_id');
   const week = weekKey(weekStart);
   const weekEnd = addDays(week, 7);
-  return db.transaction(async tx => {
+  return transact(db, async tx => {
     await requireRole(tx, siteId, user, PUBLISH_ROLES);
     await requireModule(tx, siteId, user, MODULE);
     const existing = await tx.get('SELECT id FROM weekly_commitment_snapshots WHERE site_id = ? AND week_start = ?', siteId, week);
