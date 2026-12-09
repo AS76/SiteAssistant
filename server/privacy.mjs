@@ -15,6 +15,21 @@ function readConfig(path) {
 
 function nonEmpty(value) { return typeof value === 'string' && value.trim().length > 0; }
 
+// A notice field may be a plain string or a pair for the two published languages.
+// Both members must be present: an English page with Italian prose is a defect, not a fallback.
+const localized = value => (value && typeof value === 'object' && !Array.isArray(value)
+  ? { it: value.it, en: value.en }
+  : null);
+function localizedNonEmpty(value) {
+  const pair = localized(value);
+  return pair ? nonEmpty(pair.it) && nonEmpty(pair.en) : nonEmpty(value);
+}
+function localize(value, language) {
+  const pair = localized(value);
+  if (!pair) return value;
+  return language === 'it' ? pair.it : pair.en;
+}
+
 function reservedDomain(domain) {
   return /(?:^|\.)(?:example|invalid|localhost|example\.(?:com|net|org))\.?$/i.test(domain);
 }
@@ -65,23 +80,23 @@ export function validatePrivacyNotice(config) {
 
   check('purposes', Array.isArray(purposes) && purposes.length > 0);
   if (Array.isArray(purposes)) {
-    check('purposes[].purpose', purposes.every(entry => nonEmpty(entry?.purpose)));
-    check('purposes[].legalBasis', purposes.every(entry => nonEmpty(entry?.legalBasis)));
+    check('purposes[].purpose', purposes.every(entry => localizedNonEmpty(entry?.purpose)));
+    check('purposes[].legalBasis', purposes.every(entry => localizedNonEmpty(entry?.legalBasis)));
   }
-  check('legalBases', Array.isArray(legalBases) && legalBases.length > 0 && legalBases.every(nonEmpty));
+  check('legalBases', Array.isArray(legalBases) && legalBases.length > 0 && legalBases.every(localizedNonEmpty));
   check('services', Array.isArray(services));
   if (Array.isArray(services)) {
     for (const field of ['name', 'purpose', 'role', 'location', 'transfer']) {
-      check(`services[].${field}`, services.every(service => nonEmpty(service?.[field])));
+      check(`services[].${field}`, services.every(service => localizedNonEmpty(service?.[field])));
     }
   }
 
   const categories = retention && typeof retention === 'object' && !Array.isArray(retention) ? Object.entries(retention) : [];
   check('retention', categories.length > 0 && categories.every(([category]) => nonEmpty(category)));
-  check('retention[].period', categories.every(([, entry]) => nonEmpty(entry?.period)));
-  check('retention[].basis', categories.every(([, entry]) => nonEmpty(entry?.basis)));
-  check('rights', nonEmpty(rights));
-  check('complaintAuthority', nonEmpty(complaintAuthority));
+  check('retention[].period', categories.every(([, entry]) => localizedNonEmpty(entry?.period)));
+  check('retention[].basis', categories.every(([, entry]) => localizedNonEmpty(entry?.basis)));
+  check('rights', localizedNonEmpty(rights));
+  check('complaintAuthority', localizedNonEmpty(complaintAuthority));
   check('notice.version', nonEmpty(notice?.version));
   check('updatedAt', validUpdateDate(updatedAt));
 
@@ -97,10 +112,19 @@ export function validatePrivacyNotice(config) {
 }
 
 export function loadPrivacyConfig({ env = process.env } = {}) {
-  const path = env.PRIVACY_CONFIG_FILE
-    ? resolve(env.PRIVACY_CONFIG_FILE)
-    : DEFAULT_PRIVACY_CONFIG;
-  const config = readConfig(path);
+  // The real controller configuration must stay outside the public repository. A hosted
+  // instance therefore supplies it inline through PRIVACY_CONFIG_JSON; a file path remains
+  // supported for local runs.
+  const inline = env.PRIVACY_CONFIG_JSON;
+  let config;
+  if (typeof inline === 'string' && inline.trim().length > 0) {
+    try { config = JSON.parse(inline); } catch { config = null; }
+  } else {
+    const path = env.PRIVACY_CONFIG_FILE
+      ? resolve(env.PRIVACY_CONFIG_FILE)
+      : DEFAULT_PRIVACY_CONFIG;
+    config = readConfig(path);
+  }
   const { state, reason } = validatePrivacyNotice(config);
   return { ...config, configured: state !== 'example', reason };
 }
@@ -164,11 +188,11 @@ function privacyPage(config, language, state) {
   const it = language === 'it';
   const operator = config.operator;
   const addresses = [operator.address, operator.contact].filter(nonEmpty).map(escape).join('<br>');
-  const legal = config.legalBases.map(basis => `<li>${escape(basis)}</li>`).join('');
+  const legal = config.legalBases.map(basis => `<li>${escape(localize(basis, language))}</li>`).join('');
   const purposeRows = config.purposes.map(({ purpose, legalBasis }) =>
-    `<tr><td>${escape(purpose)}</td><td>${escape(legalBasis)}</td></tr>`).join('');
+    `<tr><td>${escape(localize(purpose, language))}</td><td>${escape(localize(legalBasis, language))}</td></tr>`).join('');
   const serviceRows = config.services.map(({ name, purpose, role, location, transfer }) =>
-    `<tr><td>${escape(name)}</td><td>${escape(purpose)}</td><td>${escape(role)}</td><td>${escape(location)}</td><td>${escape(transfer)}</td></tr>`).join('');
+    `<tr><td>${escape(localize(name, language))}</td><td>${escape(localize(purpose, language))}</td><td>${escape(localize(role, language))}</td><td>${escape(localize(location, language))}</td><td>${escape(localize(transfer, language))}</td></tr>`).join('');
   const retentionLabels = new Map([
     ['activeSessions', it ? 'Sessioni attive' : 'Active sessions'],
     ['expiredSessions', it ? 'Sessioni scadute o revocate' : 'Expired or revoked sessions'],
@@ -176,9 +200,14 @@ function privacyPage(config, language, state) {
     ['signupRequests', it ? 'Richieste di accesso concluse' : 'Closed access requests'],
     ['applicationLogs', it ? 'Log applicativi' : 'Application logs'],
     ['backups', it ? 'Backup' : 'Backups'],
+    ['demoAccounts', it ? 'Account dimostrativi inattivi' : 'Inactive demonstration accounts'],
+    ['evaluatorWork', it ? 'Lavoro dei valutatori' : 'Evaluator work'],
+    ['attachments', it ? 'Allegati' : 'Attachments'],
+    ['rightsRequests', it ? 'Richieste di esercizio dei diritti' : 'Rights requests'],
+    ['invitations', it ? 'Inviti' : 'Invitations'],
   ]);
   const retentionRows = Object.entries(config.retention).map(([category, { period, basis }]) =>
-    `<tr><td>${escape(retentionLabels.get(category) ?? category)}</td><td>${escape(period)}</td><td>${escape(basis)}</td></tr>`).join('');
+    `<tr><td>${escape(retentionLabels.get(category) ?? category)}</td><td>${escape(localize(period, language))}</td><td>${escape(localize(basis, language))}</td></tr>`).join('');
   return pageShell({
     language,
     title: it ? 'Informativa privacy' : 'Privacy notice',
@@ -214,8 +243,8 @@ ${serviceRows ? `<table><thead><tr><th>${it ? 'Servizio' : 'Service'}</th><th>${
 <h2>${it ? 'Basi giuridiche' : 'Legal bases'}</h2><ul>${legal}</ul>
 <h2>${it ? 'Diritti e contatti' : 'Rights and contact'}</h2>
 <p>${it ? 'Puoi chiedere accesso, rettifica, cancellazione, limitazione, opposizione e portabilità nei limiti applicabili. Scrivi al contatto privacy indicato sopra; specifica la richiesta e l’account interessato. Risponderemo nei termini applicabili. Puoi proporre reclamo al Garante per la protezione dei dati personali o all’autorità di controllo competente. La demo usa dati sintetici; non inserire dati personali reali.' : 'You may request access, rectification, erasure, restriction, objection and portability within applicable limits. Write to the privacy contact above; state the request and the account concerned. We will respond within the applicable periods. You may lodge a complaint with the Italian data protection authority or the competent supervisory authority. The demo uses synthetic data; do not enter real personal data.'}</p>
-<p>${escape(config.rights)}</p>
-<p>${it ? 'Autorità di controllo' : 'Supervisory authority'}: ${escape(config.complaintAuthority)}</p>
+<p>${escape(localize(config.rights, language))}</p>
+<p>${it ? 'Autorità di controllo' : 'Supervisory authority'}: ${escape(localize(config.complaintAuthority, language))}</p>
 <h2>${it ? 'Modifiche' : 'Changes'}</h2>
 <p>${it ? 'La data in alto indica l’ultimo aggiornamento. Le modifiche sostanziali saranno comunicate con un avviso appropriato.' : 'The date above shows the last update. Material changes will be communicated with an appropriate notice.'}</p>
 <p class="small">${it ? 'Questa informativa descrive i trattamenti tecnici noti; non è una dichiarazione di conformità GDPR o UK GDPR.' : 'This notice describes known technical processing; it is not a declaration of GDPR or UK GDPR compliance.'}</p>`

@@ -6,7 +6,7 @@ import { promisify } from 'node:util';
 import { createContext, runInContext } from 'node:vm';
 import { createServer } from '../server/http.mjs';
 import { messages } from '../app/i18n.mjs';
-import { validatePrivacyNotice } from '../server/privacy.mjs';
+import { loadPrivacyConfig, renderPrivacyPage, validatePrivacyNotice } from '../server/privacy.mjs';
 import { requestListener } from './helpers/auth.mjs';
 
 const fixture = {
@@ -328,4 +328,63 @@ test('trailing slash on publishable notice routes redirects and renders the noti
       assert.ok(!final.body.includes('class="shell"'), 'not the SPA shell');
     }
   }
+});
+
+test('a bilingual notice renders each language without leaking the other', async () => {
+  const pair = value => ({ it: value + ' IT', en: value + ' EN' });
+  const config = {
+    notice: { state: 'pending-legal-review', version: 'test', approvedBy: '', approvedAt: '', reviewRef: '' },
+    updatedAt: '2026-12-09',
+    operator: { name: 'Titolare Prova', address: '', contact: 'privacy@asassi.cloud', privacyEmail: 'privacy@asassi.cloud', dpo: '' },
+    purposes: [{ purpose: pair('Scopo'), legalBasis: pair('Base') }],
+    legalBases: [pair('Base legale')],
+    services: [{ name: 'Fornitore', purpose: pair('Servizio'), role: pair('Ruolo'), location: pair('Luogo'), transfer: pair('Trasferimento') }],
+    retention: { authEvents: { period: pair('90 giorni'), basis: pair('Sicurezza') } },
+    rights: pair('Diritti'),
+    complaintAuthority: pair('Autorita'),
+  };
+  const it = renderPrivacyPage(config, 'it');
+  const en = renderPrivacyPage(config, 'en');
+  assert.match(it, /Scopo IT/);
+  assert.doesNotMatch(it, /Scopo EN/);
+  assert.match(en, /Scopo EN/);
+  assert.doesNotMatch(en, /Scopo IT/);
+  assert.match(it, /90 giorni IT/);
+  assert.match(en, /90 giorni EN/);
+});
+
+test('an incomplete bilingual pair is not publishable', async () => {
+  const config = {
+    notice: { state: 'pending-legal-review', version: 'test', approvedBy: '', approvedAt: '', reviewRef: '' },
+    updatedAt: '2026-12-09',
+    operator: { name: 'Titolare', address: '', contact: 'privacy@asassi.cloud', privacyEmail: 'privacy@asassi.cloud', dpo: '' },
+    purposes: [{ purpose: { it: 'Solo italiano' }, legalBasis: 'Base' }],
+    legalBases: ['Base'],
+    services: [],
+    retention: { authEvents: { period: '90 giorni', basis: 'Sicurezza' } },
+    rights: 'Diritti',
+    complaintAuthority: 'Autorita',
+  };
+  const validation = validatePrivacyNotice(config);
+  assert.equal(validation.state, 'example');
+  assert.ok(validation.missing.includes('purposes[].purpose'));
+});
+
+test('an inline configuration supplied by the host is loaded from the environment', async () => {
+  const config = {
+    notice: { state: 'pending-legal-review', version: 'test', approvedBy: '', approvedAt: '', reviewRef: '' },
+    updatedAt: '2026-12-09',
+    operator: { name: 'Titolare', address: '', contact: 'privacy@asassi.cloud', privacyEmail: 'privacy@asassi.cloud', dpo: '' },
+    purposes: [{ purpose: 'Scopo', legalBasis: 'Base' }],
+    legalBases: ['Base'],
+    services: [],
+    retention: { authEvents: { period: '90 giorni', basis: 'Sicurezza' } },
+    rights: 'Diritti',
+    complaintAuthority: 'Autorita',
+  };
+  const loaded = loadPrivacyConfig({ env: { PRIVACY_CONFIG_JSON: JSON.stringify(config) } });
+  assert.equal(loaded.configured, true);
+  assert.equal(validatePrivacyNotice(loaded).state, 'pending-legal-review');
+  const broken = loadPrivacyConfig({ env: { PRIVACY_CONFIG_JSON: '{ not json' } });
+  assert.equal(broken.configured, false);
 });
