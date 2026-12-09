@@ -7,7 +7,7 @@ import { createLoginLimiter, hashPassword, login } from '../server/auth.mjs';
 import { migrate } from '../server/migrations/index.mjs';
 import { createSite } from '../server/repository.mjs';
 import { translatePlaceholders } from '../server/storage/pg.mjs';
-import { commitmentDeadline } from '../server/weekly-commitments.mjs';
+import { commitmentDeadline, getWeekPpc } from '../server/weekly-commitments.mjs';
 import { authFixture, requestListener } from './helpers/auth.mjs';
 import { isPg, openSqliteTestDb, openTestDb } from './helpers/db.mjs';
 
@@ -363,6 +363,12 @@ for (const driver of ['sqlite', 'pg']) {
       // exist, and the day opens at 03:00 local (01:00Z), not 03:30 local.
       t.assert.strictEqual(commitmentDeadline('2026-03-28', { timeZone: 'Europe/Rome', cutoff: '02:30' }),
         '2026-03-29T01:00:00.000Z');
+      // The bracket must hold for any offset, not only for Europe: Auckland
+      // (+12/+13) and Los Angeles (-8/-7) sit at the extremes.
+      t.assert.strictEqual(commitmentDeadline('2026-09-26', { timeZone: 'Pacific/Auckland', cutoff: '02:30' }),
+        '2026-09-26T14:00:00.000Z');
+      t.assert.strictEqual(commitmentDeadline('2026-03-07', { timeZone: 'America/Los_Angeles', cutoff: '02:30' }),
+        '2026-03-08T10:00:00.000Z');
       const f = await fixture('dst-gap', { time_zone: 'Europe/Rome', day_cutoff_time: '02:30' });
       const created = checked(t, await propose(f, await f.task()), 201);
       const commitment = checked(t, await takeRaw(f, created.id, {
@@ -456,6 +462,41 @@ for (const driver of ['sqlite', 'pg']) {
         { 'idempotency-key': closeKey }), 200);
       t.assert.deepStrictEqual(closedReplay, closed);
       checked(t, await outcome(f, commitment.id, closeBody), 409, 'COMMITMENT_CONFLICT');
+    });
+
+    await t.test('PPC reads its outcome counts from one consistent snapshot', async () => {
+      const f = await fixture('ppc-snapshot');
+      const first = await taken(f);
+      await taken(f);
+      checked(t, await publish(f), 201);
+
+      // A verifier closes one commitment while the report is being computed:
+      // the hook fires as soon as the outcome rows have been read.
+      let closed = false;
+      const instrumented = new Proxy(db, {
+        get(target, property) {
+          if (property !== 'get' && property !== 'all') return target[property];
+          return async (sql, ...params) => {
+            const result = await target[property](sql, ...params);
+            if (!closed && /confirmation_admissible/i.test(String(sql))) {
+              closed = true;
+              const now = new Date().toISOString();
+              await target.run(`UPDATE weekly_commitments SET
+                status = 'mantenuto', confirmed_by_id = ?, confirmed_at = ?,
+                confirmation_form = 'structured_confirmation', confirmation_source = 'Interleaved',
+                confirmation_admissible = TRUE, closed_by_id = ?, closed_at = ?
+                WHERE id = ?`, f.users.owner.id, CONFIRMED, f.users.verifier.id, now, first.id);
+            }
+            return result;
+          };
+        },
+      });
+      const result = await getWeekPpc(instrumented, f.site.id, WEEK, f.users.viewer);
+      // The report reflects one instant: either both open or one already kept,
+      // never an empty open set beside a zero numerator.
+      t.assert.strictEqual(result.denominator, 2);
+      t.assert.strictEqual(result.open_outcomes + result.numerator, 2);
+      t.assert.strictEqual(result.consolidated, false);
     });
 
     await t.test('missed needs the deadline and a catalogued cause', async () => {
