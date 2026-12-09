@@ -4,6 +4,9 @@ on:
   push:
     branches: ['**']
   pull_request:
+    # 'edited' matters: the language job must re-read the text when an author corrects
+    # a title or body without touching the code.
+    types: [opened, synchronize, reopened, edited]
   workflow_dispatch:
 
 jobs:
