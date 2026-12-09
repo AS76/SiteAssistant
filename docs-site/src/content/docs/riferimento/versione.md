@@ -7,14 +7,15 @@ description: Quale applicazione è distribuita, quale documentazione la descrive
 
 Questa pagina rende confrontabili la documentazione che stai leggendo e l’applicazione disponibile sulla demo.
 
-Alla data dell'**8 dicembre 2026**:
+Alla data del **9 dicembre 2026**, con la pubblicazione della release `v0.1.0-beta`:
 
 | Voce | Valore |
 |---|---|
-| Commit applicativo alla revisione documentale dell'8 dicembre 2026 | `f42f182` |
+| Release pubblicata | `v0.1.0-beta` |
+| Commit applicativo della release | `6abe52b` |
 | Asset statici | `siteassistant-v15-92` |
 | Schema database | `108` (nel repository; l'applicazione applica le migrazioni all'avvio) |
-| Documentazione aggiornata al commit (revisione dell'8 dicembre 2026) | `f42f182` |
+| Documentazione aggiornata al commit | `6abe52b` (alla pubblicazione della release) |
 
 ## Come verificare
 

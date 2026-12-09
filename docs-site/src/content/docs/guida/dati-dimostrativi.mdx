@@ -18,7 +18,7 @@ Il pannello indica quattro funzioni fuori dal perimetro della demo.
 - Qualità e accettazione
 - Gerarchia dei luoghi
 
-Un visitatore della demo può caricare allegati ma non cancellarli: l'eliminazione resta riservata ai ruoli proprietario e redattore, per non distruggere il lavoro caricato da altri tester nello stesso ambiente.
+Un visitatore della demo può caricare allegati ma non cancellarli: l'eliminazione resta riservata ai ruoli proprietario e redattore, per non distruggere il lavoro caricato da altri tester nello stesso ambiente. La demo parte già con alcuni allegati di esempio sui cantieri Northline, così il registro documenti e le altre viste con allegati non sono vuoti al primo accesso.
 
 ## I cantieri
 
@@ -32,6 +32,8 @@ Sono due cantieri gemelli dello stesso programma fittizio. Servono a provare la 
 ## Che cosa contengono
 
 I due cantieri pilot hanno attività, diario, presenze, ore, avanzamento, deviazioni, HSE, idoneità, attrezzature e logistica. Hanno anche la gerarchia dei luoghi con i collegamenti alla struttura progetto, gli asset con posizioni datate e sostituzioni, il registro documenti con revisioni, il registro di corrispondenza e i registri qualità NCR e WIR. I dati sono distribuiti su più settimane, con stati e scadenze diversi, per provare filtri, contatori e viste. Le date seguono il giorno di riferimento della demo: nell'installazione ospitata il reset notturno le tiene vicine alla data odierna, mentre senza configurazione restano quelle di novembre 2026. Applicando il seed con un giorno di riferimento diverso, i cantieri Northline ricostruiscono il loro dataset in un'unica transazione, perché le chiavi delle righe scritte in precedenza incorporano il giorno e non bastano più per riconoscerle: le righe del dataset vengono rimosse e riscritte con le date spostate. I record creati da una persona nella demo restano al loro posto, così come le appartenenze ai cantieri; ma la ricostruzione non protegge le righe del dataset verso cui quei record puntano: se un record dipende da una posizione di asset seeded, quel legame si perde.
+
+Il reset notturno dell'installazione ospitata è in **due passi**: prima il reset del dataset demo condiviso, poi il ripristino dei cantieri Northline. Il secondo passo non è facoltativo: senza di esso i cantieri pilot restano vuoti o fermi al giorno precedente. La procedura operatore è documentata in `docs/demo-seed-reconciliation.md` del repository; questa pagina descrive solo il comportamento visibile. Le righe create da una persona nella demo non vengono cancellate dal reset, né quelle che le righe nominate proteggono.
 
 **Non sono rappresentati** in questa versione: il piano settimanale con impegni e PPC, l'archivio fotografico per luogo e le notifiche. Il pilot li annota come attrito, non li simula come se esistessero.
 
