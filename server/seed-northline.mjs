@@ -3,9 +3,9 @@ import { hashPassword } from './auth.mjs';
 import { demoReferenceDay } from './demo-reference-day.mjs';
 import { shiftFixtureDates } from './demo-fixture-dates.mjs';
 import { stat } from 'node:fs/promises';
-import { requireDemoAppEnv, requireDemoDatabase } from './demo-seed-environment.mjs';
-import { clearNorthlineFixtures, compositeKeys, fixtureRecordId, globalTables, northlineLedgerPrefix, recordIdValues,
-  recordNorthlineFixtures } from './demo-seed-registry.mjs';
+import { demoDatabaseIsSqlite, requireDemoAppEnv, requireDemoDatabase } from './demo-seed-environment.mjs';
+import { clearNorthlineFixtures, compositeKeys, fixtureRecordId, globalTables, groupDemoReferences,
+  inboundDemoReferences, northlineLedgerPrefix, recordIdValues, recordNorthlineFixtures } from './demo-seed-registry.mjs';
 import { snapshotHash } from './correspondence.mjs';
 import { findTemplate } from './checklists.mjs';
 import { closeDb, openDb } from './db.mjs';
@@ -1491,11 +1491,13 @@ function matchingKeys(table, rows) {
 // belongs to, and the ledger entry the seed wrote when it inserted the row (the
 // values as inserted, not as re-derived). Rows a person created in the demo are
 // in neither set, so the delete does not select them and they survive a rebuild.
-// That is all this file guarantees: it does not protect what those rows point at,
-// and it does not stop the apply from colliding with them — moving a seeded asset
-// leaves a second open position that the fixture's own insert breaks on. Both
-// belong to the retention work tracked on card cb546794.
+// That is what `fixtureScope` selects. It is not yet what the reset may remove:
+// this file also has to protect what those rows point at (see `removableKeys`).
+// What it still does not stop is the apply colliding with a person's row —
+// moving a seeded asset leaves a second open position that the fixture's own
+// insert breaks on — which belongs to the apply, not to the delete.
 const keyColumns = table => compositeKeys[table] ?? ['id'];
+const quoteName = name => '"' + name.replaceAll('"', '""') + '"';
 
 async function ledgerKeys(tx, table, scoped) {
   // On a table that carries site_id the plain entry is safe to read as well: the
@@ -1540,17 +1542,118 @@ async function fixtureScope(tx, tables, table) {
   return scoped ? [`${SITE_SCOPE} AND (${condition})`, ...SITE_IDS, ...values] : [condition, ...values];
 }
 
-async function countFixtures(tx, tables, table) {
+// The rows `fixtureScope` selects that the ledger actually records as the
+// seed's. Ownership has to be the ledger, not the scope: on `task_events` the
+// scope is the owning task, so it also catches the events a person recorded on
+// that task. A row the seed never wrote stays a survivor even when the scope
+// reaches it.
+async function fixtureKeys(tx, tables, table) {
   const scope = await fixtureScope(tx, tables, table);
-  if (!scope) return 0;
+  if (!scope) return new Set();
   const [where, ...values] = scope;
-  return Number((await tx.get(`SELECT COUNT(*) AS count FROM ${table} WHERE ${where}`, ...values)).count);
+  const columns = keyColumns(table);
+  const scoped = (tables.get(table) ?? []).some(row => row.site_id !== undefined);
+  const ledger = await ledgerKeys(tx, table, scoped);
+  const rows = await tx.all(`SELECT ${columns.join(', ')} FROM ${table} WHERE ${where}`, ...values);
+  return new Set(rows.map(row => fixtureRecordId(table, row)).filter(key => ledger.has(key)));
 }
 
-async function deleteFixtures(tx, tables, table) {
+// A number counter is state, not a copy: `last_number` is the only authority for
+// the next allocation, and a person's row may already hold the number it issued.
+// When a row of the register a counter numbers survives this reset, the counter
+// survives with it; removing it would let the next allocation reuse a number
+// that row already carries. The register is the table name the counter is named
+// after (`quality_ncr_counters` -> `quality_ncrs`), so a third register needs no
+// new list here.
+async function retainCounters(tx, pending) {
+  for (const [table, doomed] of pending) {
+    if (!doomed.size || !table.endsWith('_counters')) continue;
+    const base = table.slice(0, -'_counters'.length);
+    const register = [base, `${base}s`].find(name => pending.has(name));
+    if (!register) continue;
+    // `site_id` carries the counter's key, so it is read even when the register
+    // itself is keyed by another column.
+    const columns = [...new Set(['site_id', ...keyColumns(register)])];
+    const rows = await tx.all(`SELECT ${columns.join(', ')} FROM ${register}`);
+    const surviving = new Set(rows
+      .filter(row => !pending.get(register).has(fixtureRecordId(register, row)))
+      .map(row => row.site_id));
+    for (const key of [...doomed]) if (surviving.has(recordIdValues(key)[0])) doomed.delete(key);
+  }
+}
+
+// The rows the reset may remove: every fixture row no surviving row names,
+// walked up the foreign keys to a fixed point. A row a person created is in no
+// fixture scope, so it survives — and so must everything it points at, or the
+// delete either aborts the transaction on a foreign key or, under a declared
+// cascade, takes the person's row with it. The edges are read from the schema
+// (`pragma_foreign_key_list` on SQLite, `pg_constraint` on PostgreSQL), the same
+// way the seed-demo reset reads them; no table is named here by hand.
+//
+// The direction of the walk is what keeps the fixture dataset removable: a
+// survivor protects its parents, never its children, so a fixture row nobody
+// outside the plan names still goes, and a fixture-only rebuild removes exactly
+// what it removed before.
+async function removableKeys(tx, tables) {
+  const pending = new Map();
+  for (const table of tables.keys()) pending.set(table, await fixtureKeys(tx, tables, table));
+  const references = groupDemoReferences(await inboundDemoReferences(tx, await demoDatabaseIsSqlite(tx)));
+  const scopes = new Map();
+  let passes = 0;
+  for (let changed = true; changed;) {
+    if (++passes > 128) throw new Error('Demo reset retention did not reach a fixed point.');
+    changed = false;
+    for (const [parent, constraints] of references) {
+      const doomed = pending.get(parent);
+      if (!doomed?.size) continue;
+      if (!scopes.has(parent)) scopes.set(parent, await fixtureScope(tx, tables, parent));
+      const scope = scopes.get(parent);
+      if (!scope) continue;
+      const [where, ...values] = scope;
+      const parentColumns = keyColumns(parent);
+      for (const reference of constraints) {
+        // A child table outside the dataset is never removed, so every one of
+        // its rows is a survivor and naming it is enough: its own key is only
+        // read when the child is a table the reset is also deleting from.
+        const tracked = pending.has(reference.child);
+        const childColumns = tracked ? keyColumns(reference.child) : [];
+        const selected = [
+          ...parentColumns.map((column, index) => `parent.${quoteName(column)} AS p${index}`),
+          ...childColumns.map((column, index) => `child.${quoteName(column)} AS c${index}`),
+        ].join(', ');
+        const rows = await tx.all(`SELECT ${selected}
+          FROM ${reference.qualifiedChild} AS child
+          JOIN (SELECT * FROM ${quoteName(parent)} WHERE ${where}) AS parent ON ${reference.join}`, ...values);
+        for (const row of rows) {
+          const parentKey = fixtureRecordId(parent,
+            Object.fromEntries(parentColumns.map((column, index) => [column, row[`p${index}`]])));
+          if (!doomed.has(parentKey)) continue;
+          // A child that is leaving too does not protect its parent.
+          if (tracked && pending.get(reference.child).has(fixtureRecordId(reference.child,
+            Object.fromEntries(childColumns.map((column, index) => [column, row[`c${index}`]]))))) continue;
+          doomed.delete(parentKey);
+          changed = true;
+        }
+      }
+    }
+  }
+  await retainCounters(tx, pending);
+  return pending;
+}
+
+async function deleteFixtures(tx, tables, table, removable) {
   const scope = await fixtureScope(tx, tables, table);
   if (!scope) return 0;
-  const [where, ...values] = scope;
+  let [where, ...values] = scope;
+  const keys = removable?.get(table);
+  if (keys) {
+    // The selection already starts from the scope; narrowing it to the rows the
+    // retention walk cleared is what keeps a named row in place.
+    if (!keys.size) return 0;
+    const [condition, ...keyValues] = keyCondition(table, keys);
+    where = `(${where}) AND (${condition})`;
+    values = [...values, ...keyValues];
+  }
   return Number((await tx.run(`DELETE FROM ${table} WHERE ${where}`, ...values)).rowCount);
 }
 
@@ -1785,21 +1888,26 @@ const qualityRegisterTables = new Set(['quality_ncr_counters', 'quality_ncr_resp
 // which is the part that does not depend on the reference day; a child without
 // one is reached through the parent that owns it, or by the key the ledger
 // recorded. Shells (sites, users) are removed only by a reset.
+//
+// Before anything is removed, `removableKeys` decides per table which fixture
+// rows a surviving row names and must stay. The counts are then taken from the
+// table itself rather than from the selection, because the register children
+// follow a retained head instead of the declared cascade: reporting what the
+// scope selected would claim a deletion that did not happen.
+const countedTables = tables => [...tables.keys(), 'sessions'];
+const tableCount = async (tx, table) => Number((await tx.get(`SELECT COUNT(*) AS count FROM ${table}`)).count);
+
 async function removeFixtures(tx, tables, { shells = true } = {}) {
-  const removed = {};
-  for (const table of ['quality_ncr_responses', 'quality_ncr_events', 'quality_wir_events']) {
-    removed[table] = await countFixtures(tx, tables, table);
-  }
+  const removable = await removableKeys(tx, tables);
+  const counted = countedTables(tables);
+  const before = new Map();
+  for (const table of counted) before.set(table, await tableCount(tx, table));
   for (const table of ['quality_wirs', 'quality_ncrs', 'quality_wir_counters', 'quality_ncr_counters']) {
-    removed[table] = await deleteFixtures(tx, tables, table);
-  }
-  for (const table of ['document_revisions', 'document_revision_events', 'document_events',
-    'correspondence_events', 'correspondence_snapshots']) {
-    removed[table] = await countFixtures(tx, tables, table);
+    await deleteFixtures(tx, tables, table, removable);
   }
   for (const table of ['correspondence_transmittal_items', 'correspondence_recipients',
     'correspondence', 'documents']) {
-    removed[table] = await deleteFixtures(tx, tables, table);
+    await deleteFixtures(tx, tables, table, removable);
   }
   for (const [table, rows] of [...tables].reverse()) {
     if (documentRegisterTables.has(table) || qualityRegisterTables.has(table)) continue;
@@ -1807,14 +1915,18 @@ async function removeFixtures(tx, tables, { shells = true } = {}) {
     if (table === 'users') {
       const placeholders = rows.map(() => '?').join(', ');
       const ids = rows.map(row => row.id);
-      removed.sessions = Number((await tx.run(`DELETE FROM sessions WHERE user_id IN (${placeholders})`, ...ids)).rowCount);
-      removed[table] = Number((await tx.run(`DELETE FROM users WHERE id IN (${placeholders})`, ...ids)).rowCount);
+      await tx.run(`DELETE FROM sessions WHERE user_id IN (${placeholders})`, ...ids);
+      await tx.run(`DELETE FROM users WHERE id IN (${placeholders})`, ...ids);
       continue;
     }
-    removed[table] = table === 'sites'
-      ? Number((await tx.run(`DELETE FROM sites WHERE id IN (${SITE_IDS.map(() => '?').join(', ')})`, ...SITE_IDS)).rowCount)
-      : await deleteFixtures(tx, tables, table);
+    if (table === 'sites') {
+      await tx.run(`DELETE FROM sites WHERE id IN (${SITE_IDS.map(() => '?').join(', ')})`, ...SITE_IDS);
+      continue;
+    }
+    await deleteFixtures(tx, tables, table, removable);
   }
+  const removed = {};
+  for (const table of counted) removed[table] = before.get(table) - await tableCount(tx, table);
   return removed;
 }
 
