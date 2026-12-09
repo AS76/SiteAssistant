@@ -285,3 +285,47 @@ test('tracked notice configurations contain only synthetic controller details', 
     assert.equal((await requestWith(config)('/privacy')).status, 503);
   }
 });
+
+test('trailing slash on notice routes redirects to the canonical form and keeps the query string', async () => {
+  const unavailable = requestWith({ ...fixture, operator: { ...fixture.operator, name: '' } });
+  for (const route of routes) {
+    for (const language of ['it', 'en']) {
+      const redirect = await unavailable(`${route}/?lang=${language}`);
+      assert.equal(redirect.status, 308);
+      assert.equal(redirect.headers['location'], `${route}?lang=${language}`);
+      // Following the redirect must behave exactly like the canonical route: 503 with the explanation, never the SPA shell.
+      const final = await unavailable(redirect.headers['location']);
+      assert.equal(final.status, 503);
+      assert.equal(final.headers['cache-control'], 'no-store');
+      assert.equal(final.headers['x-robots-tag'], 'noindex');
+      const explanation = language === 'it'
+        ? /Informative non configurate/
+        : /Notices not configured/;
+      assert.match(final.body, explanation);
+      assert.ok(!final.body.includes('app.mjs'), 'not the SPA shell (script tag)');
+      assert.ok(!final.body.includes('class="shell"'), 'not the SPA shell (shell div)');
+    }
+    const plain = await unavailable(`${route}/`);
+    assert.equal(plain.status, 308);
+    assert.equal(plain.headers['location'], route);
+    const plainFinal = await unavailable(plain.headers['location']);
+    assert.equal(plainFinal.status, 503);
+  }
+});
+
+test('trailing slash on publishable notice routes redirects and renders the notice', async () => {
+  const publishable = requestWith(fixture);
+  for (const route of routes) {
+    for (const language of ['it', 'en']) {
+      const redirect = await publishable(`${route}/?lang=${language}`);
+      assert.equal(redirect.status, 308);
+      assert.equal(redirect.headers['location'], `${route}?lang=${language}`);
+      const final = await publishable(redirect.headers['location']);
+      assert.equal(final.status, 200);
+      assert.ok(final.body.includes(`<html lang="${language}">`));
+      assert.ok(final.body.includes(fixture.operator.name));
+      assert.ok(!final.body.includes('app.mjs'), 'not the SPA shell');
+      assert.ok(!final.body.includes('class="shell"'), 'not the SPA shell');
+    }
+  }
+});
