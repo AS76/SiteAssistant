@@ -610,5 +610,11 @@
     "file": "109_weekly_commitments.sql",
     "sqlite": "056e6a227dfe4e29bab936a29a2874012dd1b6e53a4f22b7458bc1e436c0d6d8",
     "pg": "b1dc885ab322c7659502044b2f366494789c83437048a00a03819284415a00b4"
+  },
+  {
+    "version": "110",
+    "file": "110_auth_events_retention.sql",
+    "sqlite": "09d1d695fae5612a70fc33e661b2598b6d695dbf0ce8688d8e7c42eb3073513b",
+    "pg": "225c96e071781e2bda2612f227106090aaa672a917ec48b2b57dd72fb59ef4a1"
   }
 ]
