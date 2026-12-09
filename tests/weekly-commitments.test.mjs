@@ -1,0 +1,615 @@
+import test from 'node:test';
+import { randomUUID } from 'node:crypto';
+import { PGlite } from '@electric-sql/pglite';
+
+import { createServer } from '../server/http.mjs';
+import { createLoginLimiter, hashPassword, login } from '../server/auth.mjs';
+import { migrate } from '../server/migrations/index.mjs';
+import { createSite } from '../server/repository.mjs';
+import { translatePlaceholders } from '../server/storage/pg.mjs';
+import {
+  commitmentDeadline, getWeekPpc, publishWeek, takeCommitment,
+} from '../server/weekly-commitments.mjs';
+import { authFixture, requestListener } from './helpers/auth.mjs';
+import { isPg, openSqliteTestDb, openTestDb } from './helpers/db.mjs';
+
+// A fixed past week: the deadline is behind the real clock, so "missed" is
+// admissible and the week is beyond its provisional phase. 2026-01-05 is a
+// Monday and 2026-01-08 the promised Thursday.
+const WEEK = '2026-01-05';
+const PROMISED = '2026-01-08';
+const CONFIRMED = '2026-01-07T10:00:00.000Z';
+
+async function pgliteDatabase() {
+  const pg = new PGlite();
+  const adapt = connection => ({
+    exec: sql => connection.exec(sql),
+    all: async (sql, ...values) => (await connection.query(translatePlaceholders(sql), values)).rows,
+    get: async (sql, ...values) => (await connection.query(translatePlaceholders(sql), values)).rows[0],
+    run: async (sql, ...values) => ({ rowCount: (await connection.query(translatePlaceholders(sql), values)).affectedRows }),
+    isUniqueViolation: error => error.code === '23505',
+  });
+  const db = { ...adapt(pg), transaction: fn => pg.transaction(tx => fn(adapt(tx))) };
+  await migrate(db, { driver: 'pg' });
+  return { db, close: () => pg.close() };
+}
+
+async function database(t, driver) {
+  const fixture = driver === 'sqlite' || isPg
+    ? await (driver === 'sqlite' ? openSqliteTestDb : openTestDb)(':memory:')
+    : await pgliteDatabase();
+  t.after(fixture.close);
+  return fixture.db;
+}
+
+function checked(t, response, status, code) {
+  t.assert.equal(response.status, status, JSON.stringify(response.body));
+  if (code) t.assert.equal(response.body.code, code);
+  return response.body;
+}
+
+for (const driver of ['sqlite', 'pg']) {
+  test(`weekly commitments and PPC ${driver === 'pg' && !isPg ? 'PGlite' : driver}`, async t => {
+    const db = await database(t, driver);
+    const server = createServer(db);
+    t.after(() => server.close());
+    const request = requestListener(server);
+    // One set of accounts for the whole run: the site fixtures below only add
+    // memberships, so the same cookies act on every synthetic site.
+    const auth = await authFixture(db);
+    // A separate account that is a member of no site here: it must never read
+    // or write another site's commitments.
+    const outsider = { id: randomUUID(), email: `outsider-${randomUUID()}@example.invalid`, name: 'Synthetic outsider' };
+    await db.run(`INSERT INTO users (id, email, name, password_hash, password_algo, created_at)
+      VALUES (?, ?, ?, ?, 'scrypt', ?)`, outsider.id, outsider.email, outsider.name,
+    await hashPassword('Synthetic-test-password!'), new Date().toISOString());
+    const outsiderLogin = await login(db, { email: outsider.email, password: 'Synthetic-test-password!' },
+      { limiter: createLoginLimiter() });
+    const outsiderCookie = `sa_session=${outsiderLogin.token}`;
+
+    // A site with the four fixture members, plus a task of that site. Each
+    // scenario builds its own site so its PPC cannot inherit another's rows.
+    const fixture = async (label = 'weekly', calendar = {}) => {
+      const site = await createSite(db, {
+        code: `WC-${randomUUID().slice(0, 8)}`, name: `Synthetic ${label} site`, ...calendar,
+      });
+      for (const role of ['owner', 'editor', 'verifier', 'viewer']) {
+        await db.run('INSERT INTO site_members (site_id, user_id, role) VALUES (?, ?, ?)',
+          site.id, auth.users[role].id, role);
+      }
+      const { users, cookies } = auth;
+      const taskRows = [];
+      const task = async (siteId = site.id, company = null, suffix = '') => {
+        const id = randomUUID();
+        await db.run(`INSERT INTO tasks (id, site_id, title, executor, verifier, status, created_at, company)
+          VALUES (?, ?, ?, 'Example executor', 'Example verifier', 'todo', ?, ?)`,
+        id, siteId, `Synthetic commitment task ${label}${suffix}`, new Date().toISOString(), company);
+        taskRows.push(id);
+        return id;
+      };
+      const base = `/api/sites/${site.id}/commitments`;
+      const send = (path, { method = 'GET', body, cookie = cookies.owner, headers } = {}) =>
+        request(`${base}${path}`, { method, body, cookie, headers });
+      return { site, users, cookies, task, send };
+    };
+
+    const propose = (f, taskId, extra = {}, cookie = f.cookies.editor) => f.send('', {
+      method: 'POST', cookie,
+      body: { task_id: taskId, result: 'Synthetic result delivered', criterion: 'Observable criterion met', ...extra },
+    });
+    const take = (f, id, extra = {}, cookie = f.cookies.editor, headers) => f.send(`/${id}/take`, {
+      method: 'POST', cookie,
+      headers,
+      body: {
+        promised_day: PROMISED, confirmation_form: 'structured_confirmation',
+        responsible_kind: 'crew', responsible_name: 'Example crew', ...extra,
+      },
+    });
+    const outcome = (f, id, body, cookie = f.cookies.verifier, headers) =>
+      f.send(`/${id}/outcome`, { method: 'POST', cookie, body, headers });
+    const takeRaw = (f, id, body, cookie = f.cookies.editor) => f.send(`/${id}/take`, { method: 'POST', cookie, body });
+    const publish = (f, week = WEEK, cookie = f.cookies.owner) => f.send(`/weeks/${week}/publish`, {
+      method: 'POST', cookie, body: {},
+    });
+    const ppc = (f, week = WEEK, cookie = f.cookies.viewer) => f.send(`/weeks/${week}/ppc`, { cookie });
+    const taken = async (f, extra = {}) => {
+      const created = checked(t, await propose(f, await f.task()), 201);
+      return checked(t, await take(f, created.id, extra), 200);
+    };
+
+    await t.test('deadline is the opening cutoff of the following operational day', () => {
+      t.assert.strictEqual(commitmentDeadline('2026-01-08', { timeZone: 'Europe/Rome', cutoff: '06:00' }),
+        '2026-01-09T05:00:00.000Z');
+      // The London calendar keeps its own deadline, one hour behind Rome in winter.
+      t.assert.strictEqual(commitmentDeadline('2026-01-08', { timeZone: 'Europe/London', cutoff: '06:00' }),
+        '2026-01-09T06:00:00.000Z');
+    });
+
+    await t.test('zero commitments: not applicable 0/0, never a false 100%', async () => {
+      const f = await fixture('empty');
+      const snapshot = checked(t, await publish(f), 201);
+      t.assert.strictEqual(snapshot.item_count, 0);
+      const result = checked(t, await ppc(f), 200);
+      t.assert.strictEqual(result.published, true);
+      t.assert.strictEqual(result.applicable, false);
+      t.assert.strictEqual(result.numerator, 0);
+      t.assert.strictEqual(result.denominator, 0);
+      t.assert.strictEqual(result.percentage, null);
+      t.assert.strictEqual(result.status, 'not_applicable');
+    });
+
+    await t.test('a commitment added after publication is counted apart', async () => {
+      const f = await fixture('added');
+      const inCohort = await taken(f);
+      checked(t, await publish(f), 201);
+      const late = await taken(f);
+      t.assert.strictEqual(late.status, 'preso');
+      checked(t, await outcome(f, inCohort.id, {
+        outcome: 'mantenuto', confirmed_by_id: f.users.owner.id, confirmed_at: CONFIRMED,
+        confirmation_form: 'structured_confirmation', confirmation_source: 'Synthetic site diary',
+      }), 200);
+      const result = checked(t, await ppc(f), 200);
+      t.assert.strictEqual(result.denominator, 1);
+      t.assert.strictEqual(result.added_after_publication.total, 1);
+      t.assert.strictEqual(result.added_after_publication.open, 1);
+    });
+
+    await t.test('withdrawn before publication is excluded; cancelled after publication stays at zero', async () => {
+      const f = await fixture('withdrawn');
+      // Withdrawn proposal: never part of the cohort.
+      const withdrawn = checked(t, await propose(f, await f.task()), 201);
+      checked(t, await outcome(f, withdrawn.id, {
+        outcome: 'annullato', reason_code: 'other', reason: 'Proposal superseded',
+      }, f.cookies.editor), 200);
+      const keptInCohort = await taken(f);
+      checked(t, await publish(f), 201);
+      // Cancelled after publication: the original stays in the denominator.
+      checked(t, await outcome(f, keptInCohort.id, {
+        outcome: 'annullato', reason_code: 'priority_change', reason: 'Crew moved to another front',
+      },
+        f.cookies.owner), 200);
+      const result = checked(t, await ppc(f), 200);
+      t.assert.strictEqual(result.denominator, 1);
+      t.assert.strictEqual(result.numerator, 0);
+      t.assert.deepStrictEqual(result.cancellations, [{ reason: 'priority_change', count: 1 }]);
+      t.assert.strictEqual(result.open_outcomes, 0);
+    });
+
+    await t.test('only an admissible, attributed and timely confirmation is kept', async () => {
+      const f = await fixture('confirmation');
+      const commitment = await taken(f);
+      checked(t, await publish(f), 201);
+
+      // Foreign proof: a user who is not a member of this site.
+      const foreign = randomUUID();
+      await db.run(`INSERT INTO users (id, email, name, password_hash, password_algo, created_at)
+        VALUES (?, ?, 'Synthetic foreign', 'x', 'scrypt', ?)`, foreign, `foreign-${randomUUID()}@example.invalid`, new Date().toISOString());
+      checked(t, await outcome(f, commitment.id, {
+        outcome: 'mantenuto', confirmed_by_id: foreign, confirmed_at: CONFIRMED,
+        confirmation_form: 'structured_confirmation', confirmation_source: 'Synthetic source',
+      }), 409, 'CONFIRMATION_NOT_ADMISSIBLE');
+
+      // Work finished after the excluded cutoff is worth zero even if verified later.
+      checked(t, await outcome(f, commitment.id, {
+        outcome: 'mantenuto', confirmed_by_id: f.users.owner.id, confirmed_at: '2026-01-09T05:00:00.000Z',
+        confirmation_form: 'structured_confirmation', confirmation_source: 'Synthetic site diary',
+      }), 409, 'CONFIRMATION_LATE');
+
+      // The verifier cannot declare execution themselves.
+      checked(t, await outcome(f, commitment.id, {
+        outcome: 'mantenuto', confirmed_by_id: f.users.verifier.id, confirmed_at: CONFIRMED,
+        confirmation_form: 'structured_confirmation',
+      }), 409, 'CONFIRMATION_NOT_ADMISSIBLE');
+
+      const kept = checked(t, await outcome(f, commitment.id, {
+        outcome: 'mantenuto', confirmed_by_id: f.users.owner.id, confirmed_at: CONFIRMED,
+        confirmation_form: 'structured_confirmation', confirmation_source: 'Synthetic site diary',
+      }), 200);
+      t.assert.strictEqual(kept.status, 'mantenuto');
+      t.assert.strictEqual(kept.confirmation_admissible, true);
+      t.assert.strictEqual(kept.deadline_at, '2026-01-09T05:00:00.000Z');
+
+      const result = checked(t, await ppc(f), 200);
+      t.assert.strictEqual(result.numerator, 1);
+      t.assert.strictEqual(result.denominator, 1);
+      t.assert.strictEqual(result.percentage, 100);
+    });
+
+    await t.test('who took the promise cannot close it, and a completion cannot be in the future', async () => {
+      const f = await fixture('closure-rules');
+      await publish(f);
+
+      // The verifier takes the promise itself, then tries to close it naming someone else.
+      const created = checked(t, await propose(f, await f.task()), 201);
+      const ownPromise = checked(t, await take(f, created.id, {}, f.cookies.verifier), 200);
+      checked(t, await outcome(f, ownPromise.id, {
+        outcome: 'mantenuto', confirmed_by_id: f.users.owner.id, confirmed_at: CONFIRMED,
+        confirmation_form: 'structured_confirmation',
+      }, f.cookies.verifier), 409, 'CONFIRMATION_NOT_ADMISSIBLE');
+
+      // A timestamp in the future is refused before the late check, so the reason is honest.
+      const other = await taken(f);
+      checked(t, await outcome(f, other.id, {
+        outcome: 'mantenuto', confirmed_by_id: f.users.owner.id, confirmed_at: '2030-01-01T00:00:00.000Z',
+        confirmation_form: 'structured_confirmation', confirmation_source: 'Synthetic site diary',
+      }), 409, 'CONFIRMATION_IN_FUTURE');
+    });
+
+    await t.test('changing the site calendar after publication does not move a published deadline', async () => {
+      const f = await fixture('frozen-calendar');
+      const commitment = await taken(f);
+      checked(t, await publish(f), 201);
+
+      const siteBefore = await db.get('SELECT time_zone, day_cutoff_time FROM sites WHERE id = ?', f.site.id);
+
+      // The operator moves the site to another time zone with a different cutoff.
+      await db.run('UPDATE sites SET time_zone = ?, day_cutoff_time = ? WHERE id = ?',
+        'Pacific/Auckland', '23:00', f.site.id);
+
+      const stored = await db.get(
+        'SELECT promised_time_zone, promised_day_cutoff FROM weekly_commitments WHERE id = ?', commitment.id);
+      t.assert.strictEqual(stored.promised_time_zone, siteBefore.time_zone,
+        'the promise keeps the calendar in force when it was taken');
+      t.assert.strictEqual(stored.promised_day_cutoff, siteBefore.day_cutoff_time);
+    });
+
+    await t.test('taking inherits the operational owner named by the proposal', async () => {
+      const f = await fixture('responsible');
+      const taskId = await f.task(f.site.id, 'Task company');
+      const created = checked(t, await propose(f, taskId, {
+        responsible_kind: 'crew', responsible_name: 'Proposal crew',
+      }), 201);
+      const row = checked(t, await takeRaw(f, created.id, {
+        promised_day: PROMISED, confirmation_form: 'structured_confirmation',
+      }), 200);
+      // The task's company must not replace the owner already fixed by the proposal.
+      t.assert.strictEqual(row.responsible_kind, 'crew');
+      t.assert.strictEqual(row.responsible_name, 'Proposal crew');
+    });
+
+    await t.test('a promise cancelled before publication is not an addition', async () => {
+      const f = await fixture('precancel');
+      const early = await taken(f);
+      checked(t, await outcome(f, early.id, {
+        outcome: 'annullato', reason_code: 'priority_change', reason: 'Replanned before publication',
+      }, f.cookies.verifier), 200);
+      checked(t, await publish(f), 201);
+      let result = checked(t, await ppc(f), 200);
+      t.assert.strictEqual(result.denominator, 0);
+      t.assert.strictEqual(result.added_after_publication.total, 0,
+        'a promise that never entered the plan was not added after publication');
+
+      await taken(f);
+      result = checked(t, await ppc(f), 200);
+      t.assert.strictEqual(result.added_after_publication.total, 1);
+    });
+
+    await t.test('an editor cannot cancel a taken promise; the verifier can', async () => {
+      const f = await fixture('cancel-role');
+      const commitment = await taken(f);
+      checked(t, await outcome(f, commitment.id, {
+        outcome: 'annullato', reason_code: 'priority_change', reason: 'Editor decision',
+      }, f.cookies.editor), 403, 'FORBIDDEN');
+      const cancelled = checked(t, await outcome(f, commitment.id, {
+        outcome: 'annullato', reason_code: 'priority_change', reason: 'Verified cancellation',
+      }, f.cookies.verifier), 200);
+      t.assert.strictEqual(cancelled.status, 'annullato');
+      t.assert.strictEqual(cancelled.status_reason_code, 'priority_change');
+    });
+
+    await t.test('an ended week with open outcomes is not consolidated', async () => {
+      const f = await fixture('open-outcomes');
+      const commitment = await taken(f);
+      checked(t, await publish(f), 201);
+      const blocked = checked(t, await ppc(f), 409, 'WEEK_OUTCOMES_OPEN');
+      t.assert.match(blocked.error, /\b1\b/);
+      t.assert.match(blocked.error, new RegExp(commitment.id));
+
+      checked(t, await outcome(f, commitment.id, {
+        outcome: 'mantenuto', confirmed_by_id: f.users.owner.id, confirmed_at: CONFIRMED,
+        confirmation_form: 'structured_confirmation', confirmation_source: 'Synthetic site diary',
+      }), 200);
+      const result = checked(t, await ppc(f), 200);
+      t.assert.strictEqual(result.open_outcomes, 0);
+      t.assert.strictEqual(result.consolidated, true);
+      t.assert.strictEqual(result.status, 'consolidated');
+    });
+
+    await t.test('confirmed_at must carry an explicit offset', async () => {
+      const f = await fixture('offset');
+      const commitment = await taken(f);
+      checked(t, await outcome(f, commitment.id, {
+        outcome: 'mantenuto', confirmed_by_id: f.users.owner.id,
+        confirmed_at: '2026-01-07T10:00:00',
+        confirmation_form: 'structured_confirmation', confirmation_source: 'Synthetic site diary',
+      }), 400, 'VALIDATION_ERROR');
+      checked(t, await outcome(f, commitment.id, {
+        outcome: 'mantenuto', confirmed_by_id: f.users.owner.id, confirmed_at: CONFIRMED,
+        confirmation_form: 'structured_confirmation', confirmation_source: 'Synthetic site diary',
+      }), 200);
+    });
+
+    await t.test('the confirmation form cannot be rewritten at closing', async () => {
+      const f = await fixture('form-lock');
+      const created = checked(t, await propose(f, await f.task()), 201);
+      const commitment = checked(t, await takeRaw(f, created.id, {
+        promised_day: PROMISED, confirmation_form: 'attachment',
+        responsible_kind: 'crew', responsible_name: 'Example crew',
+      }), 200);
+      checked(t, await outcome(f, commitment.id, {
+        outcome: 'mantenuto', confirmed_by_id: f.users.owner.id, confirmed_at: CONFIRMED,
+        confirmation_form: 'structured_confirmation', confirmation_source: 'Synthetic site diary',
+      }), 409, 'CONFIRMATION_FORM_LOCKED');
+      const kept = checked(t, await outcome(f, commitment.id, {
+        outcome: 'mantenuto', confirmed_by_id: f.users.owner.id, confirmed_at: CONFIRMED,
+        confirmation_source: 'Synthetic site diary',
+      }), 200);
+      t.assert.strictEqual(kept.confirmation_form, 'attachment');
+    });
+
+    await t.test('a kept outcome needs an attributable source', async () => {
+      const f = await fixture('source');
+      const commitment = await taken(f);
+      checked(t, await outcome(f, commitment.id, {
+        outcome: 'mantenuto', confirmed_by_id: f.users.owner.id, confirmed_at: CONFIRMED,
+        confirmation_form: 'structured_confirmation',
+      }), 400, 'VALIDATION_ERROR');
+      checked(t, await outcome(f, commitment.id, {
+        outcome: 'mantenuto', confirmed_by_id: f.users.owner.id, confirmed_at: CONFIRMED,
+        confirmation_form: 'structured_confirmation', confirmation_source: 'Diary entry 42',
+      }), 200);
+    });
+
+    await t.test('a cutoff inside the DST gap opens at the first instant after it', async () => {
+      // 2026-03-29 02:00 Europe/Rome jumps to 03:00: a 02:30 cutoff does not
+      // exist, and the day opens at 03:00 local (01:00Z), not 03:30 local.
+      t.assert.strictEqual(commitmentDeadline('2026-03-28', { timeZone: 'Europe/Rome', cutoff: '02:30' }),
+        '2026-03-29T01:00:00.000Z');
+      // The bracket must hold for any offset, not only for Europe: Auckland
+      // (+12/+13) and Los Angeles (-8/-7) sit at the extremes.
+      t.assert.strictEqual(commitmentDeadline('2026-09-26', { timeZone: 'Pacific/Auckland', cutoff: '02:30' }),
+        '2026-09-26T14:00:00.000Z');
+      t.assert.strictEqual(commitmentDeadline('2026-03-07', { timeZone: 'America/Los_Angeles', cutoff: '02:30' }),
+        '2026-03-08T10:00:00.000Z');
+      const f = await fixture('dst-gap', { time_zone: 'Europe/Rome', day_cutoff_time: '02:30' });
+      const created = checked(t, await propose(f, await f.task()), 201);
+      const commitment = checked(t, await takeRaw(f, created.id, {
+        promised_day: '2026-03-28', confirmation_form: 'structured_confirmation',
+        responsible_kind: 'crew', responsible_name: 'Example crew',
+      }), 200);
+      // 03:15 local is after the opening of the day and cannot be kept.
+      checked(t, await outcome(f, commitment.id, {
+        outcome: 'mantenuto', confirmed_by_id: f.users.owner.id,
+        confirmed_at: '2026-03-29T01:15:00.000Z',
+        confirmation_form: 'structured_confirmation', confirmation_source: 'Synthetic site diary',
+      }), 409, 'CONFIRMATION_LATE');
+    });
+
+    await t.test('a future completion is refused before the lateness check', async () => {
+      const f = await fixture('future');
+      // A deadline in 2099 does not make a completion in 2098 acceptable.
+      const created = checked(t, await propose(f, await f.task()), 201);
+      const far = checked(t, await takeRaw(f, created.id, {
+        promised_day: '2099-01-08', confirmation_form: 'structured_confirmation',
+        responsible_kind: 'crew', responsible_name: 'Example crew',
+      }), 200);
+      checked(t, await outcome(f, far.id, {
+        outcome: 'mantenuto', confirmed_by_id: f.users.owner.id,
+        confirmed_at: '2098-01-01T00:00:00.000Z',
+        confirmation_form: 'structured_confirmation', confirmation_source: 'Synthetic site diary',
+      }), 409, 'CONFIRMATION_IN_FUTURE');
+
+      // Future and late at once: the honest error is the future one.
+      const past = await taken(f);
+      checked(t, await outcome(f, past.id, {
+        outcome: 'mantenuto', confirmed_by_id: f.users.owner.id,
+        confirmed_at: '2098-01-01T00:00:00.000Z',
+        confirmation_form: 'structured_confirmation', confirmation_source: 'Synthetic site diary',
+      }), 409, 'CONFIRMATION_IN_FUTURE');
+    });
+
+    await t.test('taking captures the calendar in force at that moment', async () => {
+      const f = await fixture('take-calendar', { time_zone: 'Europe/Rome', day_cutoff_time: '08:00' });
+      const created = checked(t, await propose(f, await f.task()), 201);
+      // The proposal was written under the 08:00 cutoff; the site changes before
+      // the promise is taken, so the promise must use 06:00.
+      await db.run('UPDATE sites SET day_cutoff_time = ? WHERE id = ?', '06:00', f.site.id);
+      const commitment = checked(t, await take(f, created.id), 200);
+      const stored = await db.get(
+        'SELECT promised_day_cutoff FROM weekly_commitments WHERE id = ?', commitment.id);
+      t.assert.strictEqual(stored.promised_day_cutoff, '06:00');
+      // 07:00 local on the following day is 06:00Z, after the 06:00 opening.
+      checked(t, await outcome(f, commitment.id, {
+        outcome: 'mantenuto', confirmed_by_id: f.users.owner.id,
+        confirmed_at: '2026-01-09T06:00:00.000Z',
+        confirmation_form: 'structured_confirmation', confirmation_source: 'Synthetic site diary',
+      }), 409, 'CONFIRMATION_LATE');
+    });
+
+    await t.test('a disposable demo task cannot take a commitment', async () => {
+      const f = await fixture('demo-guard');
+      const taskId = await f.task();
+      await db.run(`INSERT INTO demo_seed_records (table_name, record_id) VALUES ('tasks', ?)`, taskId);
+      checked(t, await propose(f, taskId), 409, 'TASK_NOT_PERSISTENT');
+      // A task of the site that is not a disposable fixture still works.
+      const created = checked(t, await propose(f, await f.task()), 201);
+      t.assert.ok(created.id);
+    });
+
+    await t.test('taking needs a distinct verifier under the current preset', async () => {
+      const f = await fixture('no-verifier');
+      const created = checked(t, await propose(f, await f.task()), 201);
+      const takeAsOwner = () => takeRaw(f, created.id, {
+        promised_day: PROMISED, confirmation_form: 'structured_confirmation',
+        responsible_kind: 'crew', responsible_name: 'Example crew',
+      }, f.cookies.owner);
+      // The only owner is the taker and no verifier is a member: no
+      // independent verification exists, so the promise cannot be taken.
+      await db.run('DELETE FROM site_members WHERE site_id = ? AND user_id = ?', f.site.id, f.users.verifier.id);
+      checked(t, await takeAsOwner(), 409, 'VERIFIER_NOT_AVAILABLE');
+      // Restoring a verifier with access to the plan makes the taking valid.
+      await db.run('INSERT INTO site_members (site_id, user_id, role) VALUES (?, ?, ?)',
+        f.site.id, f.users.verifier.id, 'verifier');
+      const taken = checked(t, await takeAsOwner(), 200);
+      t.assert.strictEqual(taken.status, 'preso');
+    });
+
+    await t.test('commitment mutations replay the same idempotency key', async () => {
+      const f = await fixture('idempotency');
+      const key = randomUUID();
+      const body = {
+        task_id: await f.task(), result: 'Synthetic result delivered', criterion: 'Observable criterion met',
+      };
+      const create = (payload = body, idempotencyKey = key) => f.send('', {
+        method: 'POST', cookie: f.cookies.editor, body: payload,
+        headers: { 'idempotency-key': idempotencyKey },
+      });
+      const first = checked(t, await create(), 201);
+      const replay = checked(t, await create(), 201);
+      t.assert.strictEqual(replay.id, first.id);
+      t.assert.strictEqual((await db.all('SELECT * FROM weekly_commitments WHERE site_id = ?', f.site.id)).length, 1);
+      checked(t, await create({ ...body, result: 'Different result' }), 409, 'IDEMPOTENCY_KEY_REUSED');
+
+      const commitment = checked(t, await take(f, first.id), 200);
+      const closeKey = randomUUID();
+      const closeBody = {
+        outcome: 'mantenuto', confirmed_by_id: f.users.owner.id, confirmed_at: CONFIRMED,
+        confirmation_form: 'structured_confirmation', confirmation_source: 'Synthetic site diary',
+      };
+      const closed = checked(t, await outcome(f, commitment.id, closeBody, f.cookies.verifier,
+        { 'idempotency-key': closeKey }), 200);
+      const closedReplay = checked(t, await outcome(f, commitment.id, closeBody, f.cookies.verifier,
+        { 'idempotency-key': closeKey }), 200);
+      t.assert.deepStrictEqual(closedReplay, closed);
+      checked(t, await outcome(f, commitment.id, closeBody), 409, 'COMMITMENT_CONFLICT');
+    });
+
+    await t.test('PPC reads its outcome counts from one consistent snapshot', async () => {
+      const f = await fixture('ppc-snapshot');
+      const first = await taken(f);
+      const second = await taken(f);
+      checked(t, await publish(f), 201);
+
+      // A verifier closes one commitment while the report is being computed:
+      // the hook fires as soon as the outcome rows have been read.
+      let closed = false;
+      const instrumented = new Proxy(db, {
+        get(target, property) {
+          if (property !== 'get' && property !== 'all') return target[property];
+          return async (sql, ...params) => {
+            const result = await target[property](sql, ...params);
+            if (!closed && /confirmation_admissible/i.test(String(sql))) {
+              closed = true;
+              const now = new Date().toISOString();
+              await target.run(`UPDATE weekly_commitments SET
+                status = 'mantenuto', confirmed_by_id = ?, confirmed_at = ?,
+                confirmation_form = 'structured_confirmation', confirmation_source = 'Interleaved',
+                confirmation_admissible = TRUE, closed_by_id = ?, closed_at = ?
+                WHERE id = ?`, f.users.owner.id, CONFIRMED, f.users.verifier.id, now, first.id);
+            }
+            return result;
+          };
+        },
+      });
+      // The report reflects one instant: with one outcome still open it must
+      // refuse consolidation and name it, never return a consolidated 0/1.
+      await t.assert.rejects(() => getWeekPpc(instrumented, f.site.id, WEEK, f.users.viewer),
+        error => error.code === 'WEEK_OUTCOMES_OPEN' && error.message.includes(second.id));
+      checked(t, await outcome(f, second.id, {
+        outcome: 'mantenuto', confirmed_by_id: f.users.owner.id, confirmed_at: CONFIRMED,
+        confirmation_form: 'structured_confirmation', confirmation_source: 'Synthetic site diary',
+      }), 200);
+      const result = checked(t, await ppc(f), 200);
+      t.assert.strictEqual(result.denominator, 2);
+      t.assert.strictEqual(result.numerator, 2);
+      t.assert.strictEqual(result.status, 'consolidated');
+    });
+
+    await t.test('publication and taking serialise on the site lock', async () => {
+      const f = await fixture('site-lock');
+      const commitment = checked(t, await propose(f, await f.task()), 201);
+      const trace = [];
+      const traced = target => new Proxy(target, {
+        get(inner, property) {
+          if (property === 'transaction') return fn => inner.transaction(tx => fn(traced(tx)));
+          if (!['run', 'all', 'get'].includes(property)) return inner[property];
+          return async (sql, ...params) => {
+            const statement = String(sql);
+            if (/^UPDATE sites SET id = id/.test(statement)) trace.push('lock');
+            if (/FROM weekly_commitments\s+WHERE site_id = \? AND status = 'preso'/.test(statement)) trace.push('cohort');
+            if (/UPDATE weekly_commitments SET\s+status = 'preso'/.test(statement)) trace.push('take-write');
+            return inner[property](sql, ...params);
+          };
+        },
+      });
+      const instrumented = traced(db);
+      await publishWeek(instrumented, f.site.id, WEEK, {}, f.users.owner);
+      await takeCommitment(instrumented, f.site.id, commitment.id, {
+        promised_day: PROMISED, confirmation_form: 'structured_confirmation',
+        responsible_kind: 'crew', responsible_name: 'Example crew',
+      }, f.users.editor);
+      const cohort = trace.indexOf('cohort');
+      const takeWrite = trace.indexOf('take-write');
+      t.assert.ok(cohort >= 0 && takeWrite >= 0, JSON.stringify(trace));
+      t.assert.ok(trace.indexOf('lock') >= 0 && trace.indexOf('lock') < cohort,
+        'publication takes the site lock before reading the cohort');
+      const takeLock = trace.indexOf('lock', cohort + 1);
+      t.assert.ok(takeLock > cohort && takeLock < takeWrite,
+        'taking takes the site lock before writing the taking');
+    });
+
+    await t.test('missed needs the deadline and a catalogued cause', async () => {
+      const f = await fixture('missed');
+      const commitment = await taken(f);
+      checked(t, await publish(f), 201);
+      checked(t, await outcome(f, commitment.id, { outcome: 'mancato' }), 400, 'VALIDATION_ERROR');
+      checked(t, await outcome(f, commitment.id, { outcome: 'mancato', reason_code: 'other' }), 400, 'VALIDATION_ERROR');
+      const missed = checked(t, await outcome(f, commitment.id, {
+        outcome: 'mancato', reason_code: 'materials', reason_note: 'Delivery slipped',
+      }), 200);
+      t.assert.strictEqual(missed.status, 'mancato');
+      const result = checked(t, await ppc(f), 200);
+      t.assert.strictEqual(result.numerator, 0);
+      t.assert.strictEqual(result.denominator, 1);
+      t.assert.strictEqual(result.percentage, 0);
+    });
+
+    await t.test('a task of another site cannot be promised and leaves no aggregate effect', async () => {
+      const a = await fixture('isolation A');
+      const b = await fixture('isolation B');
+      // B's task, proposed on A: rejected, no link.
+      checked(t, await propose(a, await b.task()), 404, 'TASK_NOT_FOUND');
+      t.assert.strictEqual((await db.all('SELECT * FROM weekly_commitments WHERE site_id = ?', a.site.id)).length, 0);
+      // An account outside A cannot read A's week.
+      checked(t, await ppc(a, WEEK, outsiderCookie), 403, 'FORBIDDEN');
+      const snapshot = checked(t, await publish(a), 201);
+      t.assert.strictEqual(snapshot.item_count, 0);
+      const result = checked(t, await ppc(a), 200);
+      t.assert.strictEqual(result.denominator, 0);
+      t.assert.strictEqual(result.applicable, false);
+    });
+
+    await t.test('a second publication of the same week is a conflict', async () => {
+      const f = await fixture('double');
+      await taken(f);
+      checked(t, await publish(f), 201);
+      checked(t, await publish(f), 409, 'WEEK_ALREADY_PUBLISHED');
+      checked(t, await publish(f, '2026-01-05', f.cookies.editor), 409, 'WEEK_ALREADY_PUBLISHED');
+    });
+
+    await t.test('the module and the role gate the write paths', async () => {
+      const f = await fixture('gates');
+      const taskId = await f.task();
+      checked(t, await propose(f, taskId, {}, f.cookies.viewer), 403, 'FORBIDDEN');
+      // A viewer can read the week but cannot publish or close.
+      checked(t, await publish(f, WEEK, f.cookies.viewer), 403, 'FORBIDDEN');
+      // The editor loses the tasks module explicitly: the write is refused even
+      // with the right role, and no row is written.
+      await db.run(`INSERT INTO member_module_access (id, site_id, user_id, module, allowed, created_at, updated_at)
+        VALUES (?, ?, ?, 'tasks', FALSE, ?, ?)`,
+      randomUUID(), f.site.id, f.users.editor.id, new Date().toISOString(), new Date().toISOString());
+      checked(t, await propose(f, taskId), 403, 'MODULE_FORBIDDEN');
+      t.assert.strictEqual((await db.all('SELECT * FROM weekly_commitments WHERE site_id = ?', f.site.id)).length, 0);
+    });
+  });
+}

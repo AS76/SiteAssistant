@@ -49,6 +49,9 @@ import {
 import { createMemberWorkforceLink, listMemberWorkforceLinks, removeMemberWorkforceLink } from './member-workforce-links.mjs';
 import { scheduleOverview, listBaselines, getBaseline, createBaseline, listFreezes, getFreeze, createFreeze,
   exportBaseline, exportFreeze } from './schedule-baselines.mjs';
+import {
+  createCommitment, takeCommitment, closeCommitment, publishWeek, getWeekPpc,
+} from './weekly-commitments.mjs';
 import { listSiteProgress, countSiteProgress, getSiteProgressItem, importSiteProgress, updateSiteProgressItem } from './site-progress.mjs';
 import {
   declareProgress, reconcileProgressDeclaration, listProgressDeclarations, listProgressDeclarationEvents,
@@ -154,6 +157,15 @@ function assertBodySite(input, siteId) {
   if (typeof input.site_id !== 'string' || input.site_id.trim().toLowerCase() !== String(siteId).toLowerCase()) {
     throw new RepositoryError(400, 'site_id must match the site in the path.', 'VALIDATION_ERROR');
   }
+}
+
+// A replayed commitment mutation must still be read by someone who can read the
+// site, even though the original authorization already ran in its transaction.
+function commitmentReplayScope(db, siteId, user) {
+  return async () => {
+    await requireRole(db, siteId, user);
+    await requireModule(db, siteId, user, 'tasks');
+  };
 }
 
 async function paginatedJson(response, url, db, list, count, filters, user) {
@@ -1483,6 +1495,66 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
         });
         response.end(Buffer.from(file.body, 'utf8'));
         return;
+      }
+      // Weekly commitment cycle (phase one). The week routes are matched before
+      // the generic commitment routes, because both carry UUID-shaped ids.
+      const commitmentWeekPpc = /^\/api\/sites\/([^/]+)\/commitments\/weeks\/([^/]+)\/ppc$/.exec(path);
+      if (commitmentWeekPpc && method === 'GET') {
+        return json(response, 200, await getWeekPpc(db, commitmentWeekPpc[1], commitmentWeekPpc[2], user));
+      }
+      const commitmentWeekPublish = /^\/api\/sites\/([^/]+)\/commitments\/weeks\/([^/]+)\/publish$/.exec(path);
+      if (commitmentWeekPublish && method === 'POST') {
+        const [, siteId, weekStart] = commitmentWeekPublish;
+        const { input, requestHash } = await readJson(request, { includeHash: true });
+        assertBodySite(input, siteId);
+        const result = await idempotentResponse(db, {
+          route: `POST /api/sites/${siteId}/commitments/weeks/${weekStart}/publish`,
+          key: request.headers['idempotency-key'],
+          requestHash: createHash('sha256').update(user.id).update(requestHash).digest('hex'),
+          status: 201,
+          authorizeReplay: commitmentReplayScope(db, siteId, user),
+        }, tx => publishWeek(tx, siteId, weekStart, input, user));
+        return json(response, result.status, result.body);
+      }
+      const commitmentTake = /^\/api\/sites\/([^/]+)\/commitments\/([^/]+)\/take$/.exec(path);
+      if (commitmentTake && method === 'POST') {
+        const [, siteId, commitmentId] = commitmentTake;
+        const { input, requestHash } = await readJson(request, { includeHash: true });
+        const result = await idempotentResponse(db, {
+          route: `POST /api/sites/${siteId}/commitments/${commitmentId}/take`,
+          key: request.headers['idempotency-key'],
+          requestHash: createHash('sha256').update(user.id).update(requestHash).digest('hex'),
+          status: 200,
+          authorizeReplay: commitmentReplayScope(db, siteId, user),
+        }, tx => takeCommitment(tx, siteId, commitmentId, input, user));
+        return json(response, result.status, result.body);
+      }
+      const commitmentOutcome = /^\/api\/sites\/([^/]+)\/commitments\/([^/]+)\/outcome$/.exec(path);
+      if (commitmentOutcome && method === 'POST') {
+        const [, siteId, commitmentId] = commitmentOutcome;
+        const { input, requestHash } = await readJson(request, { includeHash: true });
+        const result = await idempotentResponse(db, {
+          route: `POST /api/sites/${siteId}/commitments/${commitmentId}/outcome`,
+          key: request.headers['idempotency-key'],
+          requestHash: createHash('sha256').update(user.id).update(requestHash).digest('hex'),
+          status: 200,
+          authorizeReplay: commitmentReplayScope(db, siteId, user),
+        }, tx => closeCommitment(tx, siteId, commitmentId, input, user));
+        return json(response, result.status, result.body);
+      }
+      const commitments = /^\/api\/sites\/([^/]+)\/commitments$/.exec(path);
+      if (commitments && method === 'POST') {
+        const siteId = commitments[1];
+        const { input, requestHash } = await readJson(request, { includeHash: true });
+        assertBodySite(input, siteId);
+        const result = await idempotentResponse(db, {
+          route: `POST /api/sites/${siteId}/commitments`,
+          key: request.headers['idempotency-key'],
+          requestHash: createHash('sha256').update(user.id).update(requestHash).digest('hex'),
+          status: 201,
+          authorizeReplay: commitmentReplayScope(db, siteId, user),
+        }, tx => createCommitment(tx, siteId, input, user));
+        return json(response, result.status, result.body);
       }
       if (path === '/api/site-progress' && method === 'GET') {
         const siteId = url.searchParams.get('site_id');
