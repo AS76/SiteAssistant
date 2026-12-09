@@ -32,12 +32,12 @@ async function addWork(db, userId) {
   return site;
 }
 
-async function addAttachment(db, siteId, userId) {
+async function addAttachment(db, siteId, userId, { entityType = 'task', entityId = randomUUID() } = {}) {
   const id = randomUUID();
   await db.run(`INSERT INTO attachments (id, site_id, entity_type, entity_id, filename, mime, size,
     content_sha256, storage_locator, manifest_version, uploaded_by, created_at)
-    VALUES (?, ?, 'task', ?, 'synthetic.txt', 'text/plain', 1, ?, ?, 'v1', ?, ?)`,
-  id, siteId, randomUUID(), 'a'.repeat(64), `synthetic/${id}.txt`, userId, new Date().toISOString());
+    VALUES (?, ?, ?, ?, 'synthetic.txt', 'text/plain', 1, ?, ?, 'v1', ?, ?)`,
+  id, siteId, entityType, entityId, 'a'.repeat(64), `synthetic/${id}.txt`, userId, new Date().toISOString());
   return id;
 }
 
@@ -167,6 +167,49 @@ test('an attachment frozen in a published handover revision blocks the erasure',
   const plan = await planErasure(db, email);
   t.assert.strictEqual(plan.blockers.some(row => row.constraint === 'handover_revision_refs.ref_id'), true);
   await assert.rejects(() => applyErasure(db, email, { forceWithWork: true }), { code: 'ERASURE_BLOCKED' });
+  t.assert.strictEqual(await count(db, 'SELECT COUNT(*) AS n FROM users'), 1);
+});
+
+test('an attachment on an issued document revision blocks the erasure', async t => {
+  const { db, user } = await withUser(t);
+  const other = await createUser(db, { email: 'revision-author@example.invalid', name: 'Author', password });
+  const site = await createSite(db, { code: 'TEST-DOCUMENT', name: 'Synthetic document site' });
+  const now = new Date().toISOString(), documentId = randomUUID(), revisionId = randomUUID();
+  await db.run(`INSERT INTO documents (id, site_id, number, display_number, title, category, issuer,
+    created_at, created_by, updated_at) VALUES (?, ?, 'D-1', 'D-1', 'Synthetic document', 'other', 'Synthetic',
+    ?, ?, ?)`, documentId, site.id, now, other.id, now);
+  await db.run(`INSERT INTO document_revisions (id, document_id, site_id, seq, title, created_at, created_by)
+    VALUES (?, ?, ?, 1, 'Synthetic revision', ?, ?)`, revisionId, documentId, site.id, now, other.id);
+  await db.run(`INSERT INTO document_revision_events (id, revision_id, site_id, event, actor_id, at)
+    VALUES (?, ?, ?, 'issued', ?, ?)`, randomUUID(), revisionId, site.id, other.id, now);
+  await addAttachment(db, site.id, user.id, { entityType: 'document_revision', entityId: revisionId });
+  const plan = await planErasure(db, email);
+  t.assert.strictEqual(plan.blockers.some(row => row.constraint === 'document_revision_events.issued'), true);
+  await assert.rejects(() => applyErasure(db, email, { forceWithWork: true }), { code: 'ERASURE_BLOCKED' });
+  t.assert.strictEqual(await count(db, 'SELECT COUNT(*) AS n FROM users'), 2);
+});
+
+test('the only owner of a site blocks the erasure until ownership moves', async t => {
+  const { db, user } = await withUser(t);
+  const site = await createSite(db, { code: 'TEST-OWNER', name: 'Synthetic owned site' });
+  await db.run(`INSERT INTO site_members (site_id, user_id, role) VALUES (?, ?, 'owner')`, site.id, user.id);
+  const plan = await planErasure(db, email);
+  t.assert.strictEqual(plan.blockers.some(row => row.constraint === 'site_members_owner_required'), true);
+  await assert.rejects(() => applyErasure(db, email), { code: 'ERASURE_BLOCKED' });
+  t.assert.strictEqual(await count(db, 'SELECT COUNT(*) AS n FROM users'), 1);
+});
+
+test('an invitation addressed to the subject is removed with the account', async t => {
+  const { db, user } = await withUser(t);
+  const inviter = await createUser(db, { email: 'inviter@example.invalid', name: 'Inviter', password });
+  const now = new Date().toISOString();
+  await db.run(`INSERT INTO invitations (id, email, token_hash, created_by, created_at, expires_at,
+    locale, site_role) VALUES (?, ?, ?, ?, ?, ?, 'en', NULL)`,
+  randomUUID(), email, `hash-${randomUUID()}`, inviter.id, now, new Date(Date.now() + 86_400_000).toISOString());
+  const plan = await planErasure(db, email);
+  t.assert.strictEqual(plan.invitationRecipients, 1);
+  await applyErasure(db, email);
+  t.assert.strictEqual(await count(db, 'SELECT COUNT(*) AS n FROM invitations'), 0);
   t.assert.strictEqual(await count(db, 'SELECT COUNT(*) AS n FROM users'), 1);
 });
 

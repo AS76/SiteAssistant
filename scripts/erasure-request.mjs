@@ -275,6 +275,29 @@ async function frozenAttachmentBlocker(executor, userId) {
     table: 'handover_revision_refs', column: 'ref_id', parent: 'attachments', rows: Number(row.n) }] : [];
 }
 
+async function issuedRevisionBlocker(executor, userId) {
+  const row = await executor.get(`SELECT COUNT(*) AS n
+    FROM attachments a
+    JOIN document_revision_events e ON e.revision_id = a.entity_id
+    WHERE a.uploaded_by = ? AND a.entity_type = 'document_revision' AND e.event = 'issued'`, userId);
+  return Number(row.n) > 0 ? [{ constraint: 'document_revision_events.issued',
+    table: 'document_revision_events', column: 'revision_id', parent: 'attachments', rows: Number(row.n) }] : [];
+}
+
+async function ownerBlocker(executor, userId) {
+  // A site must never be left without an enabled owner after the erasee's
+  // membership rows are removed. Mirrors the retention safety rule.
+  const row = await executor.get(`SELECT COUNT(DISTINCT m.site_id) AS n
+    FROM site_members m
+    WHERE m.user_id = ? AND m.role = 'owner'
+      AND NOT EXISTS (SELECT 1 FROM site_members other
+        JOIN users u ON u.id = other.user_id
+        WHERE other.site_id = m.site_id AND other.role = 'owner'
+          AND other.user_id <> m.user_id AND u.disabled_at IS NULL)`, userId);
+  return Number(row.n) > 0 ? [{ constraint: 'site_members_owner_required',
+    table: 'site_members', column: 'user_id', parent: 'sites', rows: Number(row.n) }] : [];
+}
+
 function deletionOrder(planned, schema) {
   const tables = new Set(planned.filter(entry => entry.deleted > 0).map(entry => entry.table));
   const dependsOn = new Map([...tables].map(table => [table, new Set()]));
@@ -298,6 +321,7 @@ export async function planErasure(executor, target, {
   now = new Date(), authEventsDays = AUTH_EVENTS_WINDOW_DAYS, dialect,
 } = {}) {
   const userId = await resolveUser(executor, target);
+  const account = await executor.get('SELECT email FROM users WHERE id = ?', userId);
   const schema = await readSchema(executor, dialect ?? dialectOf(executor));
   const planned = await planGroups(executor, userId, schema);
   const blockers = await countBlockers(executor, userId, schema, planned);
@@ -310,6 +334,11 @@ export async function planErasure(executor, target, {
     }
   }
   blockers.push(...await frozenAttachmentBlocker(executor, userId));
+  blockers.push(...await issuedRevisionBlocker(executor, userId));
+  blockers.push(...await ownerBlocker(executor, userId));
+  const invitationRecipients = Number((await executor.get(
+    'SELECT COUNT(*) AS n FROM invitations WHERE lower(email) = ? AND created_by <> ?',
+    account.email.toLowerCase(), userId)).n);
   const cutoff = new Date(now.getTime() - authEventsDays * 86_400_000).toISOString();
   const authEvents = Number((await executor.get('SELECT COUNT(*) AS n FROM auth_events WHERE user_id = ?', userId)).n);
   const authEventsWithinWindow = Number((await executor.get('SELECT COUNT(*) AS n FROM auth_events WHERE user_id = ? AND created_at >= ?',
@@ -319,13 +348,15 @@ export async function planErasure(executor, target, {
   const work = planned
     .filter(entry => entry.table !== 'attachments' && (entry.workDeleted > 0 || entry.anonymized > 0))
     .map(entry => ({ table: entry.table, deleted: entry.workDeleted, anonymized: entry.anonymized }));
-  const account = planned.filter(entry => entry.accountDeleted > 0)
+  const accountRows = planned.filter(entry => entry.accountDeleted > 0)
     .map(entry => ({ table: entry.table, rows: entry.accountDeleted }));
+  if (invitationRecipients > 0) accountRows.push({ table: 'invitations (recipient email)', rows: invitationRecipients });
   return {
     dryRun: true,
     applied: false,
     userId,
-    account: [{ table: 'users', rows: 1 }, ...account],
+    account: [{ table: 'users', rows: 1 }, ...accountRows],
+    invitationRecipients,
     work,
     attachments,
     requiresForceWithWork: work.length > 0 || attachments > 0,
@@ -381,9 +412,20 @@ export async function applyErasure(db, target, {
       }
       const schema = await readSchema(tx, dialect);
       const planned = await planGroups(tx, plan.userId, schema);
+      const account = await tx.get('SELECT email FROM users WHERE id = ?', plan.userId);
       const deleted = {};
-      for (const table of deletionOrder(planned, schema)) {
+      const order = deletionOrder(planned, schema);
+      if (plan.invitationRecipients > 0 && !order.includes('invitations')) order.push('invitations');
+      for (const table of order) {
         const entry = planned.find(candidate => candidate.table === table);
+        if (table === 'site_members') {
+          await tx.run('UPDATE sites SET id = id WHERE id IN (SELECT site_id FROM site_members WHERE user_id = ?)',
+            plan.userId);
+          if ((await ownerBlocker(tx, plan.userId)).length) {
+            throw new RepositoryError(409, 'The erasure plan is blocked by integrity constraints. Resolve them before applying.',
+              'ERASURE_BLOCKED');
+          }
+        }
         if (table === 'attachments') {
           // Serialize with dossier publication, then release draft references
           // and re-check the frozen ones inside the same transaction.
@@ -393,13 +435,20 @@ export async function applyErasure(db, target, {
             throw new RepositoryError(409, 'The erasure plan is blocked by integrity constraints. Resolve them before applying.',
               'ERASURE_BLOCKED');
           }
+          if ((await issuedRevisionBlocker(tx, plan.userId)).length) {
+            throw new RepositoryError(409, 'The erasure plan is blocked by integrity constraints. Resolve them before applying.',
+              'ERASURE_BLOCKED');
+          }
           await tx.run(`DELETE FROM handover_revision_refs
             WHERE ref_id IN (SELECT CAST(id AS TEXT) FROM attachments WHERE uploaded_by = ?)
               AND ref_kind IN ('document', 'evidence')
               AND revision_id IN (SELECT id FROM handover_dossier_revisions WHERE status = 'draft')`, plan.userId);
         }
-        const affected = await tx.run(`DELETE FROM ${quote(table)} WHERE ${anyEquals(entry.deleteColumns)}`,
-          ...valuesFor(entry.deleteColumns, plan.userId));
+        const affected = table === 'invitations'
+          ? await tx.run(`DELETE FROM invitations WHERE created_by = ? OR lower(email) = ?`,
+            plan.userId, account.email.toLowerCase())
+          : await tx.run(`DELETE FROM ${quote(table)} WHERE ${anyEquals(entry.deleteColumns)}`,
+            ...valuesFor(entry.deleteColumns, plan.userId));
         deleted[table] = Number(affected.rowCount || 0);
       }
       const anonymized = {};
