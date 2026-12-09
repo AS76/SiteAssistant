@@ -17321,6 +17321,22 @@
         "generated": ""
       },
       {
+        "name": "promised_time_zone",
+        "type": "text",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "promised_day_cutoff",
+        "type": "text",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
         "name": "taken_at",
         "type": "timestamp with time zone",
         "required": false,
