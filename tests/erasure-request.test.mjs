@@ -282,6 +282,17 @@ test('an invitation addressed to the subject is removed with the account', async
   t.assert.strictEqual(await count(db, 'SELECT COUNT(*) AS n FROM users'), 1);
 });
 
+test('a signup request matched by the subject email is removed with the account', async t => {
+  const { db } = await withUser(t);
+  const now = new Date().toISOString();
+  await db.run(`INSERT INTO signup_requests (id, email, decision_token_hash, status, requested_at)
+    VALUES (?, ?, ?, 'approved', ?)`, randomUUID(), email, `hash-${randomUUID()}`, now);
+  const plan = await planErasure(db, email);
+  t.assert.strictEqual(plan.signupRequests, 1);
+  await applyErasure(db, email);
+  t.assert.strictEqual(await count(db, 'SELECT COUNT(*) AS n FROM signup_requests'), 0);
+});
+
 test('a failed object deletion leaves a durable retry record', async t => {
   const { db, user } = await withUser(t);
   const site = await addWork(db, user.id);

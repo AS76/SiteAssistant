@@ -337,6 +337,17 @@ async function activeExecutionLinkBlocker(executor, userId) {
     column: 'created_by_id', parent: 'handover_execution_links', rows: Number(row.n) }] : [];
 }
 
+async function lockedAttestationRequirementBlocker(executor, userId) {
+  const row = await executor.get(`SELECT COUNT(*) AS n
+    FROM handover_attestation_requirements requirement
+    WHERE (requirement.created_by_id = ? OR requirement.updated_by_id = ?)
+      AND EXISTS (SELECT 1 FROM handover_attestations attestation
+        WHERE attestation.revision_id = requirement.revision_id)`, userId, userId);
+  return Number(row.n) > 0 ? [{ constraint: 'handover_attestation_requirements_locked',
+    table: 'handover_attestation_requirements', column: 'created_by_id', parent: 'handover_attestation_requirements',
+    rows: Number(row.n) }] : [];
+}
+
 async function attachmentDomainBlockers(executor, userId) {
   const blockers = [];
   const count = async (sql, ...values) => Number((await executor.get(sql, ...values)).n);
@@ -456,12 +467,15 @@ export async function planErasure(executor, target, {
   blockers.push(...await issuedDocumentBlocker(executor, userId));
   blockers.push(...await handoverReferenceBlockers(executor, userId));
   blockers.push(...await activeExecutionLinkBlocker(executor, userId));
+  blockers.push(...await lockedAttestationRequirementBlocker(executor, userId));
   blockers.push(...await attachmentDomainBlockers(executor, userId));
   blockers.push(...await ownerBlocker(executor, userId));
   blockers.push(...await businessRecordBlockers(executor, userId));
   const invitationRecipients = Number((await executor.get(
     'SELECT COUNT(*) AS n FROM invitations WHERE lower(email) = ? AND created_by <> ?',
     account.email.toLowerCase(), userId)).n);
+  const signupRequests = Number((await executor.get(
+    'SELECT COUNT(*) AS n FROM signup_requests WHERE lower(email) = ?', account.email.toLowerCase())).n);
   const cutoff = new Date(now.getTime() - authEventsDays * 86_400_000).toISOString();
   const authEvents = Number((await executor.get('SELECT COUNT(*) AS n FROM auth_events WHERE user_id = ?', userId)).n);
   const authEventsWithinWindow = Number((await executor.get('SELECT COUNT(*) AS n FROM auth_events WHERE user_id = ? AND created_at >= ?',
@@ -474,12 +488,14 @@ export async function planErasure(executor, target, {
   const accountRows = planned.filter(entry => entry.accountDeleted > 0)
     .map(entry => ({ table: entry.table, rows: entry.accountDeleted }));
   if (invitationRecipients > 0) accountRows.push({ table: 'invitations (recipient email)', rows: invitationRecipients });
+  if (signupRequests > 0) accountRows.push({ table: 'signup_requests (recipient email)', rows: signupRequests });
   return {
     dryRun: true,
     applied: false,
     userId,
     account: [{ table: 'users', rows: 1 }, ...accountRows],
     invitationRecipients,
+    signupRequests,
     work,
     attachments,
     requiresForceWithWork: work.length > 0 || attachments > 0,
@@ -520,8 +536,11 @@ export async function applyErasure(db, target, {
         UNION SELECT site_id FROM correspondence WHERE created_by = ?
         UNION SELECT site_id FROM quality_ncrs WHERE created_by = ?
         UNION SELECT site_id FROM quality_wirs WHERE requested_by_id = ?
-        UNION SELECT site_id FROM handover_execution_links WHERE created_by_id = ?)`,
-      plan.userId, plan.userId, plan.userId, plan.userId, plan.userId, plan.userId, plan.userId, plan.userId);
+        UNION SELECT site_id FROM handover_execution_links WHERE created_by_id = ?
+        UNION SELECT site_id FROM handover_attestation_requirements
+          WHERE created_by_id = ? OR updated_by_id = ?)`,
+      plan.userId, plan.userId, plan.userId, plan.userId, plan.userId, plan.userId, plan.userId,
+      plan.userId, plan.userId, plan.userId);
       plan = await planErasure(tx, target, { now, authEventsDays, dialect });
       if (plan.requiresForceWithWork && !forceWithWork) {
         throw new RepositoryError(409, 'The erasure plan contains work rows. Re-run with --force-with-work after reviewing the plan.',
@@ -572,6 +591,15 @@ export async function applyErasure(db, target, {
           await tx.run(`UPDATE sites SET id = id WHERE id IN
             (SELECT site_id FROM handover_execution_links WHERE created_by_id = ?)`, plan.userId);
           if ((await activeExecutionLinkBlocker(tx, plan.userId)).length) {
+            throw new RepositoryError(409, 'The erasure plan is blocked by integrity constraints. Resolve them before applying.',
+              'ERASURE_BLOCKED');
+          }
+        }
+        if (table === 'handover_attestation_requirements') {
+          await tx.run(`UPDATE sites SET id = id WHERE id IN
+            (SELECT site_id FROM handover_attestation_requirements WHERE created_by_id = ? OR updated_by_id = ?)`,
+          plan.userId, plan.userId);
+          if ((await lockedAttestationRequirementBlocker(tx, plan.userId)).length) {
             throw new RepositoryError(409, 'The erasure plan is blocked by integrity constraints. Resolve them before applying.',
               'ERASURE_BLOCKED');
           }
@@ -631,6 +659,11 @@ export async function applyErasure(db, target, {
           : await tx.run(`DELETE FROM ${quote(table)} WHERE ${anyEquals(entry.deleteColumns)}`,
             ...valuesFor(entry.deleteColumns, plan.userId));
         deleted[table] = Number(affected.rowCount || 0);
+      }
+      const removedSignupRequests = await tx.run('DELETE FROM signup_requests WHERE lower(email) = ?',
+        account.email.toLowerCase());
+      if (Number(removedSignupRequests.rowCount || 0) > 0) {
+        deleted.signup_requests = Number(removedSignupRequests.rowCount || 0);
       }
       const anonymized = {};
       for (const entry of planned) {
