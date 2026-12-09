@@ -175,7 +175,19 @@
     "definition": "FOREIGN KEY (site_id) REFERENCES sites(id)",
     "validated": true
   },
+  "constraint auth_event_investigations.auth_event_investigations_pkey": {
+    "definition": "PRIMARY KEY (auth_event_id, investigation_id)",
+    "validated": true
+  },
   "constraint auth_events.auth_events_pkey": {
+    "definition": "PRIMARY KEY (id)",
+    "validated": true
+  },
+  "constraint auth_events_retention_window.auth_events_retention_window_id_check": {
+    "definition": "CHECK ((id = 1))",
+    "validated": true
+  },
+  "constraint auth_events_retention_window.auth_events_retention_window_pkey": {
     "definition": "PRIMARY KEY (id)",
     "validated": true
   },
@@ -3256,7 +3268,7 @@
     "validated": true
   },
   "function auth_events_append_only()": {
-    "definition": "CREATE OR REPLACE FUNCTION auth_events_append_only()\n RETURNS trigger\n LANGUAGE plpgsql\nAS $function$\nBEGIN RAISE EXCEPTION 'auth_events is append-only'; END;\n$function$\n"
+    "definition": "CREATE OR REPLACE FUNCTION auth_events_append_only()\n RETURNS trigger\n LANGUAGE plpgsql\nAS $function$\nBEGIN\n  IF TG_OP = 'DELETE' AND EXISTS (\n    SELECT 1 FROM auth_events_retention_window w\n     WHERE w.id = 1\n       AND OLD.created_at < w.cutoff_at\n       AND w.cutoff_at <= now() - interval '30 days'\n  ) THEN\n    RETURN OLD;\n  END IF;\n  RAISE EXCEPTION 'auth_events is append-only';\nEND;\n$function$\n"
   },
   "function client_message_state_events_append_only()": {
     "definition": "CREATE OR REPLACE FUNCTION client_message_state_events_append_only()\n RETURNS trigger\n LANGUAGE plpgsql\nAS $function$\nBEGIN\n  IF TG_OP = 'DELETE' AND NOT EXISTS (SELECT 1 FROM client_messages WHERE id = OLD.message_id) THEN\n    RETURN OLD;\n  END IF;\n  RAISE EXCEPTION 'client_message_state_events is append-only';\nEND;\n$function$\n"
@@ -3287,6 +3299,9 @@
   },
   "function protect_deviation_identity()": {
     "definition": "CREATE OR REPLACE FUNCTION protect_deviation_identity()\n RETURNS trigger\n LANGUAGE plpgsql\nAS $function$\nBEGIN\n  IF OLD.source_id IS NOT NULL AND\n    (NEW.source_id IS DISTINCT FROM OLD.source_id OR NEW.source_system IS DISTINCT FROM OLD.source_system\n      OR NEW.site_id IS DISTINCT FROM OLD.site_id) THEN\n    RAISE EXCEPTION 'Deviation source identity is immutable';\n  END IF;\n  RETURN NEW;\nEND;\n$function$\n"
+  },
+  "function purge_auth_events_before(p_cutoff timestamp with time zone, p_user_id uuid)": {
+    "definition": "CREATE OR REPLACE FUNCTION purge_auth_events_before(p_cutoff timestamp with time zone, p_user_id uuid DEFAULT NULL::uuid)\n RETURNS bigint\n LANGUAGE plpgsql\nAS $function$\nDECLARE\n  deleted bigint;\nBEGIN\n  IF p_cutoff IS NULL OR p_cutoff > now() - interval '30 days' THEN\n    RAISE EXCEPTION 'auth_events cutoff must be at least 30 days old';\n  END IF;\n  PERFORM pg_advisory_xact_lock(1297371469);\n  INSERT INTO auth_events_retention_window (id, cutoff_at, opened_at)\n  VALUES (1, p_cutoff, now())\n  ON CONFLICT (id) DO UPDATE\n    SET cutoff_at = EXCLUDED.cutoff_at, opened_at = EXCLUDED.opened_at;\n  DELETE FROM auth_events a\n   WHERE a.created_at < p_cutoff\n     AND (p_user_id IS NULL OR a.user_id = p_user_id)\n     AND NOT EXISTS (\n       SELECT 1 FROM auth_event_investigations i\n        WHERE i.auth_event_id = a.id AND i.closed_at IS NULL\n     );\n  GET DIAGNOSTICS deleted = ROW_COUNT;\n  DELETE FROM auth_events_retention_window WHERE id = 1;\n  RETURN deleted;\nEND;\n$function$\n"
   },
   "function quality_ncr_events_append_only()": {
     "definition": "CREATE OR REPLACE FUNCTION quality_ncr_events_append_only()\n RETURNS trigger\n LANGUAGE plpgsql\nAS $function$\nBEGIN\n  IF TG_OP = 'DELETE' AND NOT EXISTS (SELECT 1 FROM quality_ncrs WHERE id = OLD.ncr_id) THEN\n    RETURN OLD;\n  END IF;\n  RAISE EXCEPTION 'quality_ncr_events is append-only';\nEND;\n$function$\n"
@@ -3412,12 +3427,24 @@
     "definition": "CREATE INDEX audit_events_site_entity ON audit_events USING btree (site_id, entity_type, entity_id, at, id)",
     "valid": true
   },
+  "index auth_event_investigations_open": {
+    "definition": "CREATE INDEX auth_event_investigations_open ON auth_event_investigations USING btree (auth_event_id) WHERE (closed_at IS NULL)",
+    "valid": true
+  },
+  "index auth_event_investigations_pkey": {
+    "definition": "CREATE UNIQUE INDEX auth_event_investigations_pkey ON auth_event_investigations USING btree (auth_event_id, investigation_id)",
+    "valid": true
+  },
   "index auth_events_login_at": {
     "definition": "CREATE INDEX auth_events_login_at ON auth_events USING btree (created_at) WHERE (event = ANY (ARRAY['login.success'::text, 'login.failure'::text]))",
     "valid": true
   },
   "index auth_events_pkey": {
     "definition": "CREATE UNIQUE INDEX auth_events_pkey ON auth_events USING btree (id)",
+    "valid": true
+  },
+  "index auth_events_retention_window_pkey": {
+    "definition": "CREATE UNIQUE INDEX auth_events_retention_window_pkey ON auth_events_retention_window USING btree (id)",
     "valid": true
   },
   "index authorization_shadow_events_pkey": {
@@ -5515,6 +5542,51 @@
       }
     ]
   },
+  "table auth_event_investigations": {
+    "definition": null,
+    "columns": [
+      {
+        "name": "auth_event_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "investigation_id",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "opened_at",
+        "type": "timestamp with time zone",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "closed_at",
+        "type": "timestamp with time zone",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "note",
+        "type": "text",
+        "required": true,
+        "default_value": "''::text",
+        "identity": "",
+        "generated": ""
+      }
+    ]
+  },
   "table auth_events": {
     "definition": null,
     "columns": [
@@ -5576,6 +5648,35 @@
       },
       {
         "name": "created_at",
+        "type": "timestamp with time zone",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      }
+    ]
+  },
+  "table auth_events_retention_window": {
+    "definition": null,
+    "columns": [
+      {
+        "name": "id",
+        "type": "smallint",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "cutoff_at",
+        "type": "timestamp with time zone",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "opened_at",
         "type": "timestamp with time zone",
         "required": true,
         "default_value": null,
