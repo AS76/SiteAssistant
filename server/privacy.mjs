@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 const supported = new Set(['it', 'en']);
+const noticeRoutes = new Set(['/privacy', '/cookie-policy']);
 const escape = value => String(value ?? '').replace(/[&<>"']/g, character =>
   ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
 
@@ -273,7 +274,13 @@ export function noticeStatus(config) {
 
 export function privacyResponse(request, response, url, config) {
   const path = url.pathname;
-  if (!['/privacy', '/cookie-policy'].includes(path)) return false;
+  const canonical = path.replace(/\/+$/, '') || '/';
+  if (canonical !== path && noticeRoutes.has(canonical)) {
+    response.writeHead(308, { Location: `${canonical}${url.search}`, 'Cache-Control': 'no-store' });
+    response.end();
+    return true;
+  }
+  if (!noticeRoutes.has(path)) return false;
   const language = languageFromRequest(request, url);
   const validation = validatePrivacyNotice(config);
   const page = path === '/privacy' ? privacyPage : cookiePage;

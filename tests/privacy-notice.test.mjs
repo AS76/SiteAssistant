@@ -91,6 +91,26 @@ test('incomplete configuration renders a neutral page without field keys or cont
   }
 });
 
+test('trailing slash on notice routes redirects to the canonical path and keeps the query string', async () => {
+  const request = requestWith({ ...fixture, notice: { ...fixture.notice, state: 'example' } });
+  for (const [route, canonical] of [['/privacy/', '/privacy'], ['/cookie-policy/', '/cookie-policy']]) {
+    for (const suffix of ['', '?lang=it', '?lang=en']) {
+      const language = suffix === '?lang=it' ? 'it' : 'en';
+      const label = `${route}${suffix}`;
+      const redirect = await request(`${route}${suffix}`);
+      assert.equal(redirect.status, 308, `${label}: redirect status`);
+      assert.equal(redirect.headers.location, `${canonical}${suffix}`, `${label}: canonical location`);
+
+      const response = await request(redirect.headers.location);
+      assert.equal(response.status, 503, `${label}: fail-closed status after redirect`);
+      assert.match(response.body, language === 'it'
+        ? /non sono ancora disponibili per questa installazione/
+        : /not available yet for this installation/);
+      assert.ok(!response.body.includes('src="app.mjs"'), `${label}: not the SPA shell`);
+    }
+  }
+});
+
 test('notice status endpoint reports availability without authentication', async () => {
   const incomplete = requestWith({ ...fixture, operator: { ...fixture.operator, name: '' } });
   let response = await incomplete('/api/notice-status');
