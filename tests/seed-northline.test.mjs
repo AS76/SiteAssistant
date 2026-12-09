@@ -9,6 +9,7 @@ import { test } from 'node:test';
 import { createLoginLimiter, login } from '../server/auth.mjs';
 import { certificationStatus } from '../server/certifications.mjs';
 import { operationalDate } from '../server/operational-day.mjs';
+import { materialiseAttachmentObjects } from '../server/seed-northline.mjs';
 import { compositeKeys, fixtureRecordId, northlineLedgerPrefix } from '../server/demo-seed-registry.mjs';
 import { apply as applyDemo, classifyUnregistered, reset as resetDemo, resetAndApply } from '../server/seed-demo.mjs';
 import { apply, buildDataset, plan, registerExisting, reset } from '../server/seed-northline.mjs';
@@ -784,3 +785,66 @@ test('a restored database adopts existing task events during apply', t => withDe
   const events = (await classifyUnregistered(db)).tables.find(group => group.table === 'task_events');
   assert.equal(events.anomalyCount, 0, 'the stored events are registered again');
 }));
+
+const attachmentStream = text => (async function* gen() { yield Buffer.from(text); })();
+
+test('attachment materialisation uploads the bytes the fixtures declare and verifies their hash', async () => {
+  const calls = [];
+  const objects = [
+    { sample: 'synthetic-NL-IT-01-2026-11-01-day.txt\nContenuto di prova.\n', storageLocator: 'synthetic/northline/NL-IT-01/diary/a.txt', mime: 'text/plain' },
+  ];
+  const expected = createHash('sha256').update(objects[0].sample).digest('hex');
+  const storage = {
+    async put(key, body, { mime, sha256 }) { calls.push({ key, text: body.toString('utf8'), mime, sha256 }); },
+    async get() { throw new Error('should not read an object that was just created'); },
+  };
+  const persistedSha256 = new Map([[objects[0].storageLocator, expected]]);
+  const result = await materialiseAttachmentObjects({ storage, objects, persistedSha256 });
+  assert.deepEqual(result, { created: 1, existing: 0, skipped: 0 });
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].sha256, expected);
+  assert.equal(calls[0].mime, 'text/plain');
+  assert.equal(calls[0].text, objects[0].sample);
+});
+
+test('attachment materialisation refuses a row whose stored checksum drifted from the fixture', async () => {
+  const objects = [{ sample: 'body\n', storageLocator: 'synthetic/northline/NL-IT-01/quality/x.txt', mime: 'text/plain' }];
+  const storage = { async put() { throw new Error('must not upload a drifted fixture'); }, async get() { return attachmentStream(''); } };
+  const persistedSha256 = new Map([['synthetic/northline/NL-IT-01/quality/x.txt', 'deadbeef']]);
+  await assert.rejects(
+    () => materialiseAttachmentObjects({ storage, objects, persistedSha256 }),
+    /drifted from the seed sample/);
+});
+
+test('attachment materialisation accepts an identical existing object and refuses different bytes', async () => {
+  const objects = [{ sample: 'body\n', storageLocator: 'synthetic/northline/NL-IT-01/quality/x.txt', mime: 'text/plain' }];
+  const conflict = code => Object.assign(new Error('storage'), { code });
+
+  const identical = {
+    async put() { throw conflict('STORAGE_CONFLICT'); },
+    async get() { return attachmentStream('body\n'); },
+  };
+  const present = new Map([[objects[0].storageLocator, createHash('sha256').update('body\n').digest('hex')]]);
+  assert.deepEqual(await materialiseAttachmentObjects({ storage: identical, objects, persistedSha256: present }),
+    { created: 0, existing: 1, skipped: 0 });
+
+  const different = {
+    async put() { throw conflict('STORAGE_CONFLICT'); },
+    async get() { return attachmentStream('other bytes\n'); },
+  };
+  await assert.rejects(() => materialiseAttachmentObjects({ storage: different, objects, persistedSha256: present }),
+    /different bytes/);
+
+  const broken = { async put() { throw conflict('STORAGE_UNAVAILABLE'); }, async get() { return attachmentStream(''); } };
+  await assert.rejects(() => materialiseAttachmentObjects({ storage: broken, objects, persistedSha256: present }),
+    /storage/);
+});
+
+test('attachment materialisation writes nothing when reset removed the rows', async () => {
+  const objects = [{ sample: 'body\n', storageLocator: 'synthetic/northline/NL-IT-01/quality/gone.txt', mime: 'text/plain' }];
+  let writes = 0;
+  const storage = { async put() { writes += 1; }, async get() { throw new Error('no read expected'); } };
+  const result = await materialiseAttachmentObjects({ storage, objects, persistedSha256: new Map() });
+  assert.deepEqual(result, { created: 0, existing: 0, skipped: 1 });
+  assert.equal(writes, 0);
+});
