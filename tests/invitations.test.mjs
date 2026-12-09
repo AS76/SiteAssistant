@@ -1,4 +1,5 @@
 import test from 'node:test';
+import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { runInNewContext } from 'node:vm';
 import { createServer } from '../server/http.mjs';
@@ -18,7 +19,19 @@ const password = 'Synthetic-chosen-password!';
 const publicUrl = 'https://invite.example.invalid';
 const invitations = '/api/admin/invitations';
 
+function useInvitationsOpen(t, open = true) {
+  const previous = process.env.INVITATIONS_OPEN;
+  if (open) process.env.INVITATIONS_OPEN = '1';
+  else delete process.env.INVITATIONS_OPEN;
+  t.after(() => {
+    if (previous === undefined) delete process.env.INVITATIONS_OPEN;
+    else process.env.INVITATIONS_OPEN = previous;
+  });
+}
+
 async function fixture(t, options = {}, db) {
+  const { invitationsOpen = true, ...serverOptions } = options;
+  useInvitationsOpen(t, invitationsOpen);
   if (!db) {
     const opened = await openTestDb();
     t.after(opened.close);
@@ -26,7 +39,7 @@ async function fixture(t, options = {}, db) {
   }
   const mail = [];
   const request = requestListener(createServer(db, {
-    mailer: async message => { mail.push(message); }, publicUrl, ...options,
+    mailer: async message => { mail.push(message); }, publicUrl, ...serverOptions,
   }));
   const post = (path, body, options = {}) => request(path, { method: 'POST', body, ...options });
   const login = (email, password) => post('/api/auth/login', { email, password });
@@ -58,6 +71,34 @@ async function issued(t, f, fields, options) {
   const url = link(message);
   return { id: response.body.id, response, message, token: url.searchParams.get('token'), url };
 }
+
+test('new invitations are refused with INVITATIONS_CLOSED while the switch is off', async t => {
+  const f = await fixture(t, { invitationsOpen: false });
+  const response = await f.invite('closed@example.invalid');
+  t.assert.strictEqual(response.status, 403);
+  t.assert.strictEqual(response.body.code, 'INVITATIONS_CLOSED');
+  t.assert.match(response.body.error, /INVITATIONS_OPEN/);
+  t.assert.strictEqual(f.mail.length, 0);
+  t.assert.deepStrictEqual(await f.db.all('SELECT id FROM invitations'), []);
+});
+
+test('revocation still works for an invitation created while the switch was open', async t => {
+  const f = await fixture(t);
+  const { id } = await issued(t, f);
+  delete process.env.INVITATIONS_OPEN;
+  t.assert.strictEqual((await f.revoke(id)).status, 200);
+});
+
+test('CLI reissue is refused with INVITATIONS_CLOSED because it inserts a new invitation', async t => {
+  const f = await fixture(t);
+  const { id } = await issued(t, f);
+  delete process.env.INVITATIONS_OPEN;
+  await assert.rejects(() => reissueInvitation(f.db, email, {
+    mailer: async () => {}, publicUrl,
+  }), { code: 'INVITATIONS_CLOSED' });
+  // The existing invitation is still pending and can be revoked.
+  t.assert.strictEqual((await f.revoke(id)).status, 200);
+});
 
 async function submitActivationPage(t, f, page, url, userAgent) {
   const script = page.body.match(/<script>([\s\S]+)<\/script>/)[1];

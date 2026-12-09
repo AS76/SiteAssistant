@@ -12,7 +12,17 @@ const password = 'Synthetic-chosen-password!';
 const adminEmail = 'receipt-admin@example.invalid';
 const messageId = '<synthetic-1790000000000@relay.example.invalid>';
 
+function useInvitationsOpen(t) {
+  const previous = process.env.INVITATIONS_OPEN;
+  process.env.INVITATIONS_OPEN = '1';
+  t.after(() => {
+    if (previous === undefined) delete process.env.INVITATIONS_OPEN;
+    else process.env.INVITATIONS_OPEN = previous;
+  });
+}
+
 async function fixture(t, mailer) {
+  useInvitationsOpen(t);
   const opened = await openTestDb();
   t.after(opened.close);
   const db = opened.db;
