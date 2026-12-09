@@ -30,10 +30,10 @@ const ACCOUNT_COLUMNS = new Map([
 // These nullable columns are coupled to other columns by a CHECK constraint:
 // clearing only the user reference would leave an invalid row. They are handled
 // as work rows (deleted whole) instead of being anonymised in place.
-const COUPLED_ATTRIBUTIONS = new Set([
-  'attachment_locations.ended_by',
-  'wbs_place_links.ended_by',
-  'handover_execution_links.revoked_by_id',
+const COUPLED_ATTRIBUTIONS = new Map([
+  ['attachment_locations.ended_by', { constraint: 'attachment_locations_end_check' }],
+  ['wbs_place_links.ended_by', { constraint: 'wbs_place_links_end_check' }],
+  ['handover_execution_links.revoked_by_id', { constraint: 'handover_execution_links_revocation_check' }],
 ]);
 
 // Append-only rows that also carry a coupled attribution cannot be anonymised
@@ -238,7 +238,7 @@ async function planGroups(executor, userId, schema) {
     else if (table === 'attachments' && column === 'uploaded_by') target.attachments.push(column);
     else if (BLOCKING_ATTRIBUTIONS.has(key)) target.blocked.push({ column, constraint: BLOCKING_ATTRIBUTIONS.get(key).constraint });
     else if (schema.appendOnly.has(table)) target.blocked.push({ column, constraint: schema.appendOnly.get(table) });
-    else if (COUPLED_ATTRIBUTIONS.has(key)) target.deleteWork.push(column);
+    else if (COUPLED_ATTRIBUTIONS.has(key)) target.blocked.push({ column, constraint: COUPLED_ATTRIBUTIONS.get(key).constraint });
     else if (schema.columns.get(table)?.get(column)?.nullable) target.anonymize.push(column);
     else target.deleteWork.push(column);
   }
