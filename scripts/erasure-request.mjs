@@ -40,6 +40,10 @@ const COUPLED_ATTRIBUTIONS = new Set([
 // and cannot be deleted. The plan reports them as integrity blockers.
 const BLOCKING_ATTRIBUTIONS = new Map([
   ['deviation_events.actor_id', { constraint: 'deviation_events_actor_source_check' }],
+  ['diary_entry_versions.author_id', { constraint: 'diary_entry_versions_history' }],
+  ['registry_history.actor_id', { constraint: 'registry_history_append_only' }],
+  ['registry_authority_snapshots.actor_id', { constraint: 'registry_authority_snapshots_history' }],
+  ['reconciliation_batches.decided_by', { constraint: 'reconciliation_batches_decision_history' }],
 ]);
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
