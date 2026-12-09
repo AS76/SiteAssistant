@@ -9,6 +9,38 @@ import { clearNorthlineFixtures, compositeKeys, fixtureRecordId, globalTables, n
 import { snapshotHash } from './correspondence.mjs';
 import { findTemplate } from './checklists.mjs';
 import { closeDb, openDb } from './db.mjs';
+import { S3Storage } from './s3.mjs';
+
+// Ogni allegato del seed dichiara i propri byte (filename + testo). Con
+// --upload-attachments quegli stessi byte vengono caricati sullo storage agli
+// stessi locator: l'allegato della demo diventa apribile, senza inventare
+// contenuti e senza toccare le righe gia' presenti.
+const attachmentObjects = [];
+const noteAttachmentObject = (sample, storageLocator, mime) => {
+  attachmentObjects.push({ sample, storageLocator, mime });
+};
+
+export async function materialiseAttachmentObjects({ storage, objects = attachmentObjects }) {
+  let created = 0;
+  let existing = 0;
+  for (const object of objects) {
+    const body = Buffer.from(object.sample, 'utf8');
+    const sha256 = createHash('sha256').update(body).digest('hex');
+    try {
+      await storage.put(object.storageLocator, body, { mime: object.mime, sha256 });
+      created += 1;
+    } catch (error) {
+      // put usa if-none-match: 412 significa che l'oggetto esiste gia'.
+      if (error?.code !== 'STORAGE_CONFLICT') throw error;
+      const current = await storage.head(object.storageLocator);
+      if (current?.sha256 && current.sha256 !== sha256) {
+        throw new Error(`Object already present with a different sha256: ${object.storageLocator}`);
+      }
+      existing += 1;
+    }
+  }
+  return { created, existing };
+}
 
 // Set NORTHLINE_SEED_PASSWORD before the first apply to enable password login.
 // Otherwise each account receives a random password that is never printed.
@@ -747,8 +779,10 @@ function addTasksAndDiary({ site, key, day, stamp, wbsId, owner, editor, verifie
       time_zone: site.timeZone, day_cutoff_time: '06:00', created_at: createdAt,
     });
     const filename = `synthetic-${site.code}-${date}-${shift}.txt`;
-    // Derive metadata from an in-memory sample. No file or storage object is created.
+    // Il contenuto e' derivato in memoria: con --upload-attachments quegli stessi
+    // byte vengono caricati allo stesso locator, cosi' la demo apre un file vero.
     const sample = `${filename}\n${local(actual)}\n`;
+    noteAttachmentObject(sample, `synthetic/northline/${site.code}/diary/${filename}`, 'text/plain');
     addSite('attachments', {
       id: key('diary-attachment', index, shift), entity_type: 'diary', entity_id: diaryId,
       filename, mime: 'text/plain', size: Buffer.byteLength(sample),
@@ -1097,6 +1131,7 @@ function addDocumentsAndCorrespondence({ site, key, day, owner, editor, local, c
         // created for the demo.
         const filename = `synthetic-${site.code}-${number}-${label}.txt`;
         const sample = fileSample(number, label, title);
+        noteAttachmentObject(sample, `synthetic/northline/${site.code}/documents/${filename}`, 'text/plain');
         addSite('attachments', {
           id: key('document-file', documentIndex, revisionIndex), entity_type: 'document_revision', entity_id: revisionId,
           filename, mime: 'text/plain', size: Buffer.byteLength(sample),
@@ -1312,6 +1347,7 @@ function addNcrs({ site, key, day, owner, editor, local, company, addSite }) {
     if (evidence) {
       const filename = `synthetic-${site.code}-${displayName}-evidence.txt`;
       const sample = `${filename}\n${local(evidence[2])}\n`;
+      noteAttachmentObject(sample, `synthetic/northline/${site.code}/quality/${filename}`, 'text/plain');
       allFiles.push({
         id: key('ncr-file', index), entity_type: 'quality_ncr', entity_id: ncrId,
         filename, mime: 'text/plain', size: Buffer.byteLength(sample),
@@ -1394,6 +1430,7 @@ function addWirs({ site, key, day, owner, editor, local, addSite }) {
     if (file) {
       const filename = `synthetic-${site.code}-${displayName}-request.txt`;
       const sample = `${filename}\n${local(file[2])}\n`;
+      noteAttachmentObject(sample, `synthetic/northline/${site.code}/quality/${filename}`, 'text/plain');
       addSite('attachments', {
         id: key('wir-file', index), entity_type: 'quality_wir', entity_id: wirId,
         filename, mime: 'text/plain', size: Buffer.byteLength(sample),
@@ -1765,8 +1802,11 @@ if (import.meta.main) {
   if (args.length === 0) {
     console.log(JSON.stringify({ dryRun: true, ...plan() }, null, 2));
   } else {
-    if (args.length !== 1 || !['--apply', '--reset', '--register-existing'].includes(args[0])) {
-      throw new Error('Usage: node server/seed-northline.mjs [--apply | --reset | --register-existing]');
+    const uploadAttachments = args.includes('--upload-attachments');
+    const action = args.filter(argument => argument !== '--upload-attachments')[0];
+    if (args.filter(argument => argument !== '--upload-attachments').length !== 1
+      || !['--apply', '--reset', '--register-existing'].includes(action)) {
+      throw new Error('Usage: node server/seed-northline.mjs [--apply | --reset | --register-existing] [--upload-attachments]');
     }
     if (process.env.NODE_ENV === 'production') throw new Error('Synthetic seed is disabled in production.');
     requireDemoAppEnv();
@@ -1778,9 +1818,14 @@ if (import.meta.main) {
     }
     const db = await openDb(undefined, { migrate: false, initializeSchema: false });
     try {
-      const result = args[0] === '--apply' ? { applied: true, inserted: await apply(db) }
-        : args[0] === '--reset' ? { reset: true, removed: await reset(db) }
+      const result = action === '--apply' ? { applied: true, inserted: await apply(db) }
+        : action === '--reset' ? { reset: true, removed: await reset(db) }
           : { registered: await registerExisting(db) };
+      // Carica i byte dichiarati dalle fixture solo dopo che le righe esistono:
+      // se lo storage non e' configurato, il comando fallisce invece di fingere.
+      if (uploadAttachments) {
+        result.attachments = await materialiseAttachmentObjects({ storage: new S3Storage() });
+      }
       console.log(JSON.stringify(result, null, 2));
     } finally {
       await closeDb(db);
