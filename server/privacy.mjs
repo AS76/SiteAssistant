@@ -73,10 +73,14 @@ export function validatePrivacyNotice(config) {
   // An email address or HTTPS contact form can replace the postal address.
   const hasAddress = operator?.address != null && operator.address !== '';
   const hasContact = operator?.contact != null && operator.contact !== '';
-  check('operator.name', nonEmpty(operator?.name));
-  check('operator.address', hasAddress ? validControllerAddress(operator.address, publishRequested) : hasContact);
-  if (hasContact) check('operator.contact', validControllerContact(operator.contact, publishRequested));
+  check('operator.name', localizedNonEmpty(operator?.name));
+  // Address and contact may be localized pairs; an email address itself cannot be.
+  const addressValue = localized(operator?.address)?.it ?? operator?.address;
+  const contactValue = localized(operator?.contact)?.it ?? operator?.contact;
+  check('operator.address', hasAddress ? validControllerAddress(addressValue, publishRequested) : hasContact);
+  if (hasContact) check('operator.contact', validControllerContact(contactValue, publishRequested));
   check('operator.privacyEmail', validEmail(operator?.privacyEmail, publishRequested));
+  if (operator?.dpo != null && operator.dpo !== '') check('operator.dpo', localizedNonEmpty(operator.dpo));
 
   check('purposes', Array.isArray(purposes) && purposes.length > 0);
   if (Array.isArray(purposes)) {
@@ -187,7 +191,7 @@ function privacyEmailLink(email) {
 function privacyPage(config, language, state) {
   const it = language === 'it';
   const operator = config.operator;
-  const addresses = [operator.address, operator.contact].filter(nonEmpty).map(escape).join('<br>');
+  const addresses = [localize(operator.address, language), localize(operator.contact, language)].filter(nonEmpty).map(escape).join('<br>');
   const legal = config.legalBases.map(basis => `<li>${escape(localize(basis, language))}</li>`).join('');
   const purposeRows = config.purposes.map(({ purpose, legalBasis }) =>
     `<tr><td>${escape(localize(purpose, language))}</td><td>${escape(localize(legalBasis, language))}</td></tr>`).join('');
@@ -216,7 +220,11 @@ function privacyPage(config, language, state) {
 ${noticeHeader(config, language, state)}
 <div class="note"><strong>${it ? 'Ambito' : 'Scope'}.</strong> ${it ? 'Questa informativa riguarda la demo pubblica SiteAssistant. Le installazioni self-hosted devono configurare il proprio gestore e le proprie informazioni; non ereditano automaticamente questa informativa.' : 'This notice covers the public SiteAssistant demo. Self-hosted installations must configure their own operator and information; they do not automatically inherit this notice.'}</div>
 <h2>${it ? 'Titolare del trattamento' : 'Data controller'}</h2>
-<p>${escape(operator.name)}<br>${addresses}<br>${it ? 'Contatto privacy' : 'Privacy contact'}: ${privacyEmailLink(operator.privacyEmail)}${operator.dpo ? `<br>${it ? 'DPO' : 'DPO'}: ${escape(operator.dpo)}` : ''}</p>
+${(() => {
+  const dpo = localize(operator.dpo, language);
+  return nonEmpty(dpo) ? `<p><strong>${it ? 'Responsabile della protezione dei dati' : 'Data protection officer'}:</strong> ${escape(dpo)}</p>` : '';
+})()}
+<p>${escape(localize(operator.name, language))}<br>${addresses}<br>${it ? 'Contatto privacy' : 'Privacy contact'}: ${privacyEmailLink(operator.privacyEmail)}${operator.dpo ? `<br>${it ? 'DPO' : 'DPO'}: ${escape(operator.dpo)}` : ''}</p>
 <h2>${it ? 'Quali dati trattiamo e perché' : 'What data we process and why'}</h2>
 <p>${it ? 'La demo tratta account e richieste di accesso, sessioni e metadati tecnici, dati operativi sintetici, contenuti inseriti volontariamente, allegati e registrazioni di audit. I dati di cantiere della demo sono fittizi; non inserire dati personali, riservati o reali.' : 'The demo processes accounts and access requests, sessions and technical metadata, synthetic operational records, voluntarily entered content, attachments and audit records. Demo site records are fictional; do not enter real, personal or confidential data.'}</p>
 <table><thead><tr><th>${it ? 'Categoria' : 'Category'}</th><th>${it ? 'Finalità' : 'Purpose'}</th></tr></thead><tbody>

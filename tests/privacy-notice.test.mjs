@@ -388,3 +388,30 @@ test('an inline configuration supplied by the host is loaded from the environmen
   const broken = loadPrivacyConfig({ env: { PRIVACY_CONFIG_JSON: '{ not json' } });
   assert.equal(broken.configured, false);
 });
+
+test('controller fields accept a language pair and the email stays a single address', async () => {
+  const config = {
+    notice: { state: 'pending-legal-review', version: 'test', approvedBy: '', approvedAt: '', reviewRef: '' },
+    updatedAt: '2026-12-09',
+    operator: {
+      name: { it: 'Titolare Prova', en: 'Test Controller' },
+      address: { it: 'Indirizzo IT', en: 'Address EN' },
+      contact: 'privacy@asassi.cloud',
+      privacyEmail: 'privacy@asassi.cloud',
+      dpo: { it: 'Nessun DPO', en: 'No DPO' },
+    },
+    purposes: [{ purpose: 'Scopo', legalBasis: 'Base' }],
+    legalBases: ['Base'],
+    services: [],
+    retention: { authEvents: { period: '90 giorni', basis: 'Sicurezza' } },
+    rights: 'Diritti',
+    complaintAuthority: 'Autorita',
+  };
+  assert.equal(validatePrivacyNotice(config).state, 'pending-legal-review');
+  const it = renderPrivacyPage(config, 'it');
+  const en = renderPrivacyPage(config, 'en');
+  assert.match(it, /Titolare Prova/);
+  assert.doesNotMatch(it, /Test Controller/);
+  assert.match(en, /Test Controller/);
+  assert.match(en, /No DPO/);
+});
