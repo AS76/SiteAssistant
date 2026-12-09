@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { createUser } from '../server/create-user.mjs';
 import { createSite } from '../server/repository.mjs';
-import { applyErasure, parseErasureArgs, planErasure } from '../scripts/erasure-request.mjs';
+import { applyErasure, parseErasureArgs, planErasure, retryObjectDeletions } from '../scripts/erasure-request.mjs';
 import { openTestDb } from './helpers/db.mjs';
 
 const password = 'Synthetic-password-123';
@@ -28,6 +28,15 @@ async function addWork(db, userId) {
   await db.run(`INSERT INTO planning_import_runs (id, site_id, family, created_by, created_at)
     VALUES (?, ?, 'synthetic', ?, ?)`, randomUUID(), site.id, userId, new Date().toISOString());
   return site;
+}
+
+async function addAttachment(db, siteId, userId) {
+  const id = randomUUID();
+  await db.run(`INSERT INTO attachments (id, site_id, entity_type, entity_id, filename, mime, size,
+    content_sha256, storage_locator, manifest_version, uploaded_by, created_at)
+    VALUES (?, ?, 'task', ?, 'synthetic.txt', 'text/plain', 1, ?, ?, 'v1', ?, ?)`,
+  id, siteId, randomUUID(), 'a'.repeat(64), `synthetic/${id}.txt`, userId, new Date().toISOString());
+  return id;
 }
 
 test('dry run reports the plan without writing', async t => {
@@ -114,7 +123,64 @@ test('an unknown subject is reported without echoing the supplied address', asyn
 });
 
 test('the command requires --apply and rejects force without it', () => {
-  assert.deepStrictEqual(parseErasureArgs([email]), { target: email, json: false, apply: false, forceWithWork: false, dryRun: false });
+  assert.deepStrictEqual(parseErasureArgs([email]), {
+    target: email, retryObjects: null, json: false, apply: false, forceWithWork: false, dryRun: false,
+  });
   assert.throws(() => parseErasureArgs([email, '--force-with-work']), { code: 'INVALID_COMMAND' });
   assert.throws(() => parseErasureArgs([email, '--apply', '--dry-run']), { code: 'INVALID_COMMAND' });
+});
+
+test('a cascading child is not reported as an integrity blocker', async t => {
+  const { db, user } = await withUser(t);
+  const site = await addWork(db, user.id);
+  const messageId = randomUUID();
+  const now = new Date().toISOString();
+  await db.run(`INSERT INTO client_messages (id, site_id, subject, body, locale, created_by,
+    created_at, updated_at, version)
+    VALUES (?, ?, 'Synthetic subject', 'Synthetic body', 'en', ?, ?, ?, 0)`,
+  messageId, site.id, user.id, now, now);
+  await db.run(`INSERT INTO client_message_recipients (id, message_id, email, ordinal)
+    VALUES (?, ?, 'recipient@example.invalid', 0)`, randomUUID(), messageId);
+  const plan = await planErasure(db, email);
+  t.assert.deepStrictEqual(plan.blockers, []);
+  await applyErasure(db, email, { forceWithWork: true });
+  t.assert.strictEqual((await db.get('SELECT COUNT(*) AS n FROM client_messages')).n, 0);
+  t.assert.strictEqual((await db.get('SELECT COUNT(*) AS n FROM client_message_recipients')).n, 0);
+});
+
+test('an attachment frozen in a published handover revision blocks the erasure', async t => {
+  const { db, user } = await withUser(t);
+  const site = await addWork(db, user.id);
+  const attachmentId = await addAttachment(db, site.id, user.id);
+  const now = new Date().toISOString();
+  const dossierId = randomUUID(), revisionId = randomUUID();
+  await db.run(`INSERT INTO handover_dossiers (id, site_id, title, created_at, updated_at)
+    VALUES (?, ?, 'Synthetic dossier', ?, ?)`, dossierId, site.id, now, now);
+  await db.run(`INSERT INTO handover_dossier_revisions (id, dossier_id, revision, status, title,
+    intended_use, created_at, updated_at) VALUES (?, ?, 1, 'published', 'Synthetic revision', 'test', ?, ?)`,
+  revisionId, dossierId, now, now);
+  await db.run(`INSERT INTO handover_revision_refs (id, revision_id, ref_kind, ref_id, label, ref_status,
+    position, created_at) VALUES (?, ?, 'evidence', ?, 'Synthetic evidence', 'ok', 1, ?)`,
+  randomUUID(), revisionId, attachmentId, now);
+  const plan = await planErasure(db, email);
+  t.assert.strictEqual(plan.blockers.some(row => row.constraint === 'handover_revision_refs.ref_id'), true);
+  await assert.rejects(() => applyErasure(db, email, { forceWithWork: true }), { code: 'ERASURE_BLOCKED' });
+  t.assert.strictEqual((await db.get('SELECT COUNT(*) AS n FROM users')).n, 1);
+});
+
+test('a failed object deletion leaves a durable retry record', async t => {
+  const { db, user } = await withUser(t);
+  const site = await addWork(db, user.id);
+  await addAttachment(db, site.id, user.id);
+  let fail = true;
+  const storage = { delete: async () => { if (fail) throw new Error('synthetic storage failure'); } };
+  const result = await applyErasure(db, email, { forceWithWork: true, storage });
+  t.assert.strictEqual(result.attachmentObjects.pending, 1);
+  t.assert.ok(result.objectEventId);
+  const pending = await db.get(`SELECT event FROM auth_events WHERE id = ?`, result.objectEventId);
+  t.assert.strictEqual(pending.event, 'account.erasure_objects_pending');
+  fail = false;
+  const retry = await retryObjectDeletions(db, result.objectEventId, { storage });
+  t.assert.deepStrictEqual({ selected: retry.selected, deleted: retry.deleted, pending: retry.pending },
+    { selected: 1, deleted: 1, pending: 0 });
 });

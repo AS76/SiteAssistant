@@ -27,21 +27,49 @@ const ACCOUNT_COLUMNS = new Map([
   ['invitations', ['created_by']],
 ]);
 
+// These nullable columns are coupled to other columns by a CHECK constraint:
+// clearing only the user reference would leave an invalid row. They are handled
+// as work rows (deleted whole) instead of being anonymised in place.
+const COUPLED_ATTRIBUTIONS = new Set([
+  'attachment_locations.ended_by',
+  'wbs_place_links.ended_by',
+]);
+
+// Append-only rows that also carry a coupled attribution cannot be anonymised
+// and cannot be deleted. The plan reports them as integrity blockers.
+const BLOCKING_ATTRIBUTIONS = new Map([
+  ['deviation_events.actor_id', { constraint: 'deviation_events_actor_source_check' }],
+]);
+
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const quote = identifier => `"${String(identifier).replaceAll('"', '""')}"`;
 
 export function parseErasureArgs(argv = []) {
-  const options = { target: null, json: false, apply: false, forceWithWork: false, dryRun: false };
-  for (const arg of argv) {
+  const options = { target: null, retryObjects: null, json: false, apply: false, forceWithWork: false, dryRun: false };
+  for (let index = 0; index < argv.length; index++) {
+    const arg = argv[index];
     if (arg === '--json') options.json = true;
     else if (arg === '--apply') options.apply = true;
     else if (arg === '--dry-run') options.dryRun = true;
     else if (arg === '--force-with-work') options.forceWithWork = true;
+    else if (arg === '--retry-objects') {
+      const value = argv[++index];
+      if (!value || value.startsWith('-')) throw new RepositoryError(400, '--retry-objects requires an event id.', 'INVALID_COMMAND');
+      options.retryObjects = value;
+    }
     else if (arg.startsWith('-')) throw new RepositoryError(400, 'Unknown erasure option.', 'INVALID_COMMAND');
     else if (options.target !== null) throw new RepositoryError(400, 'Supply one email or user id.', 'INVALID_COMMAND');
     else options.target = arg;
   }
-  if (!options.target) throw new RepositoryError(400, 'Usage: erasure-request.mjs <email|user-id> [--dry-run] [--apply] [--json] [--force-with-work]', 'INVALID_COMMAND');
+  if (options.retryObjects) {
+    if (options.target || options.apply || options.dryRun || options.forceWithWork) {
+      throw new RepositoryError(400, '--retry-objects cannot be combined with a target or an apply plan.', 'INVALID_COMMAND');
+    }
+    return options;
+  }
+  if (!options.target) throw new RepositoryError(400,
+    'Usage: erasure-request.mjs <email|user-id> [--dry-run] [--apply] [--json] [--force-with-work] | --retry-objects <event-id>',
+    'INVALID_COMMAND');
   if (options.apply && options.dryRun) throw new RepositoryError(400, '--apply and --dry-run cannot be combined.', 'INVALID_COMMAND');
   if (options.forceWithWork && !options.apply) throw new RepositoryError(400, '--force-with-work requires --apply.', 'INVALID_COMMAND');
   return options;
@@ -87,6 +115,7 @@ async function sqliteSchema(executor) {
         childColumns: group.map(foreignKey => foreignKey.from),
         parent: group[0].table,
         parentColumns: group.map(foreignKey => foreignKey.to),
+        onDelete: String(group[0].on_delete ?? 'NO ACTION').toUpperCase(),
       });
     }
   }
@@ -101,6 +130,7 @@ async function pgSchema(executor) {
            child_column.attname AS child_column,
            parent_column.attname AS parent_column,
            child_column.attnotnull AS not_null,
+           con.confdeltype AS delete_action,
            key.ord AS ord
     FROM pg_constraint con
     JOIN pg_class child ON child.oid = con.conrelid
@@ -140,6 +170,8 @@ async function pgSchema(executor) {
     childColumns: group.map(row => row.child_column),
     parent: group[0].parent,
     parentColumns: group.map(row => row.parent_column),
+    onDelete: { c: 'CASCADE', n: 'SET NULL', r: 'RESTRICT', a: 'NO ACTION', d: 'SET DEFAULT' }[group[0].delete_action]
+      ?? 'NO ACTION',
   }));
   const tables = new Set([...columns.keys(), ...primaryKeys.keys()]);
   return { tables, columns, primaryKeys, references };
@@ -156,7 +188,7 @@ async function planGroups(executor, userId, schema) {
   const groups = new Map();
   const group = table => {
     if (!groups.has(table)) {
-      groups.set(table, { table, account: [], deleteWork: [], anonymize: [], attachments: [] });
+      groups.set(table, { table, account: [], deleteWork: [], anonymize: [], attachments: [], blocked: [] });
     }
     return groups.get(table);
   };
@@ -166,8 +198,11 @@ async function planGroups(executor, userId, schema) {
     const table = reference.child;
     const column = reference.childColumns[0];
     const target = group(table);
+    const key = `${table}.${column}`;
     if (ACCOUNT_COLUMNS.get(table)?.includes(column)) target.account.push(column);
     else if (table === 'attachments' && column === 'uploaded_by') target.attachments.push(column);
+    else if (BLOCKING_ATTRIBUTIONS.has(key)) target.blocked.push(column);
+    else if (COUPLED_ATTRIBUTIONS.has(key)) target.deleteWork.push(column);
     else if (schema.columns.get(table)?.get(column)?.nullable) target.anonymize.push(column);
     else target.deleteWork.push(column);
   }
@@ -192,7 +227,10 @@ async function planGroups(executor, userId, schema) {
       : Number((await executor.get(`SELECT COUNT(*) AS n FROM ${quote(entry.table)} WHERE ${anyEquals(entry.anonymize)}
           ${deleteColumns.length ? `AND NOT ${anyEquals(deleteColumns)}` : ''}`,
       ...valuesFor(entry.anonymize, userId), ...valuesFor(deleteColumns, userId))).n);
-    planned.push({ ...entry, deleteColumns, deleted, accountDeleted, workDeleted, anonymized });
+    const blockedRows = entry.blocked.length === 0 ? 0
+      : Number((await executor.get(`SELECT COUNT(*) AS n FROM ${quote(entry.table)} WHERE ${anyEquals(entry.blocked)}`,
+        ...valuesFor(entry.blocked, userId))).n);
+    planned.push({ ...entry, deleteColumns, deleted, accountDeleted, workDeleted, anonymized, blockedRows });
   }
   return planned;
 }
@@ -207,6 +245,7 @@ async function countBlockers(executor, userId, schema, planned) {
     for (const reference of schema.references) {
       if (reference.parent !== parent.table || reference.childColumns.length === 0 ||
           reference.childColumns.length !== reference.parentColumns.length) continue;
+      if (['CASCADE', 'SET NULL'].includes(reference.onDelete)) continue;
       if (!schema.tables.has(reference.child)) continue;
       const child = byTable.get(reference.child);
       const childExclusion = child?.deleteColumns.length
@@ -223,6 +262,17 @@ async function countBlockers(executor, userId, schema, planned) {
     }
   }
   return blockers;
+}
+
+async function frozenAttachmentBlocker(executor, userId) {
+  const row = await executor.get(`SELECT COUNT(*) AS n
+    FROM handover_revision_refs r
+    JOIN handover_dossier_revisions revision ON revision.id = r.revision_id
+    JOIN attachments a ON a.id = r.ref_id
+    WHERE a.uploaded_by = ? AND r.ref_kind IN ('document', 'evidence')
+      AND revision.status IN ('published', 'superseded')`, userId);
+  return Number(row.n) > 0 ? [{ constraint: 'handover_revision_refs.ref_id',
+    table: 'handover_revision_refs', column: 'ref_id', parent: 'attachments', rows: Number(row.n) }] : [];
 }
 
 function deletionOrder(planned, schema) {
@@ -251,6 +301,15 @@ export async function planErasure(executor, target, {
   const schema = await readSchema(executor, dialect ?? dialectOf(executor));
   const planned = await planGroups(executor, userId, schema);
   const blockers = await countBlockers(executor, userId, schema, planned);
+  for (const entry of planned) {
+    for (const column of entry.blocked) {
+      if (entry.blockedRows > 0) blockers.push({
+        constraint: BLOCKING_ATTRIBUTIONS.get(`${entry.table}.${column}`).constraint,
+        table: entry.table, column, parent: 'users', rows: entry.blockedRows,
+      });
+    }
+  }
+  blockers.push(...await frozenAttachmentBlocker(executor, userId));
   const cutoff = new Date(now.getTime() - authEventsDays * 86_400_000).toISOString();
   const authEvents = Number((await executor.get('SELECT COUNT(*) AS n FROM auth_events WHERE user_id = ?', userId)).n);
   const authEventsWithinWindow = Number((await executor.get('SELECT COUNT(*) AS n FROM auth_events WHERE user_id = ? AND created_at >= ?',
@@ -311,11 +370,33 @@ export async function applyErasure(db, target, {
         locators = (await tx.all(`SELECT storage_locator FROM attachments WHERE uploaded_by = ?`, plan.userId))
           .map(row => row.storage_locator);
       }
+      const objectEventId = plan.attachments > 0 ? randomUUID() : null;
+      if (objectEventId) {
+        // Durable before the rows disappear: an append-only record of the keys
+        // still to delete lets a failed object deletion be retried later.
+        await tx.run(`INSERT INTO auth_events (id, user_id, event, outcome, detail_json, created_at)
+          VALUES (?, ?, 'account.erasure_objects_pending', 'pending', ?, ?)`, objectEventId, plan.userId,
+        JSON.stringify({ count: locators.length, locators }), now.toISOString());
+      }
       const schema = await readSchema(tx, dialect);
       const planned = await planGroups(tx, plan.userId, schema);
       const deleted = {};
       for (const table of deletionOrder(planned, schema)) {
         const entry = planned.find(candidate => candidate.table === table);
+        if (table === 'attachments') {
+          // Serialize with dossier publication, then release draft references
+          // and re-check the frozen ones inside the same transaction.
+          await tx.run('UPDATE sites SET id = id WHERE id IN (SELECT site_id FROM attachments WHERE uploaded_by = ?)',
+            plan.userId);
+          if ((await frozenAttachmentBlocker(tx, plan.userId)).length) {
+            throw new RepositoryError(409, 'The erasure plan is blocked by integrity constraints. Resolve them before applying.',
+              'ERASURE_BLOCKED');
+          }
+          await tx.run(`DELETE FROM handover_revision_refs
+            WHERE ref_id IN (SELECT id FROM attachments WHERE uploaded_by = ?)
+              AND ref_kind IN ('document', 'evidence')
+              AND revision_id IN (SELECT id FROM handover_dossier_revisions WHERE status = 'draft')`, plan.userId);
+        }
         const affected = await tx.run(`DELETE FROM ${quote(table)} WHERE ${anyEquals(entry.deleteColumns)}`,
           ...valuesFor(entry.deleteColumns, plan.userId));
         deleted[table] = Number(affected.rowCount || 0);
@@ -341,9 +422,11 @@ export async function applyErasure(db, target, {
         deleted: removed,
         anonymized: changed,
         blockers: 0,
+        ...(objectEventId ? { object_event_id: objectEventId } : {}),
       }), now.toISOString());
       return { applied: true, dryRun: false, userId: plan.userId, deleted: removed, anonymized: changed,
-        attachments: plan.attachments, blockers: [], retained: plan.retained };
+        attachments: plan.attachments, blockers: [], retained: plan.retained,
+        ...(objectEventId ? { objectEventId } : {}) };
     });
   } catch (error) {
     if (error instanceof RepositoryError) throw error;
@@ -357,9 +440,45 @@ export async function applyErasure(db, target, {
       try { await objectStorage.delete(locator); objectsDeleted++; }
       catch { /* Report the shortfall without echoing an object key. */ }
     }
-    result.attachmentObjects = { selected: locators.length, deleted: objectsDeleted };
+    const pending = locators.length - objectsDeleted;
+    try {
+      await db.run(`INSERT INTO auth_events (id, user_id, event, outcome, detail_json, created_at)
+        VALUES (?, ?, 'account.erasure_objects_deleted', ?, ?, ?)`, randomUUID(), result.userId,
+      pending === 0 ? 'success' : 'failure',
+      JSON.stringify({ pending_event_id: result.objectEventId, selected: locators.length, deleted: objectsDeleted, pending }),
+      new Date().toISOString());
+    } catch { /* The pending event remains the durable record. */ }
+    result.attachmentObjects = { selected: locators.length, deleted: objectsDeleted, pending,
+      eventId: result.objectEventId };
   }
   return result;
+}
+
+export async function retryObjectDeletions(db, eventId, { storage, env = process.env } = {}) {
+  if (!UUID.test(String(eventId ?? ''))) {
+    throw new RepositoryError(400, 'A pending object deletion event id is required.', 'INVALID_COMMAND');
+  }
+  const row = await db.get(`SELECT detail_json FROM auth_events
+    WHERE id = ? AND event = 'account.erasure_objects_pending'`, eventId);
+  if (!row) throw new RepositoryError(404, 'Pending object deletion record not found.', 'ERASURE_OBJECTS_NOT_FOUND');
+  const objectStorage = storage === undefined ? storageFromEnv(env) : storage;
+  if (!objectStorage) {
+    throw new RepositoryError(409, 'Object storage must be configured to retry object deletions.',
+      'ERASURE_STORAGE_REQUIRED');
+  }
+  const locators = JSON.parse(row.detail_json).locators;
+  let deleted = 0;
+  for (const locator of locators) {
+    try { await objectStorage.delete(locator); deleted++; }
+    catch { /* Keep going: one failed key must not stop the rest. */ }
+  }
+  const pending = locators.length - deleted;
+  await db.run(`INSERT INTO auth_events (id, user_id, event, outcome, detail_json, created_at)
+    VALUES (?, NULL, 'account.erasure_objects_deleted', ?, ?, ?)`, randomUUID(),
+  pending === 0 ? 'success' : 'failure',
+  JSON.stringify({ pending_event_id: eventId, selected: locators.length, deleted, pending }),
+  new Date().toISOString());
+  return { applied: pending === 0, eventId, selected: locators.length, deleted, pending };
 }
 
 export function printErasure(result) {
@@ -368,16 +487,26 @@ export function printErasure(result) {
 
 async function main(argv, env) {
   const options = parseErasureArgs(argv);
-  const db = await openDb();
+  // Inspection only: a dry run must not migrate or seed the database.
+  const db = await openDb(undefined, { migrate: false });
   try {
-    const result = options.apply
+    const result = options.retryObjects
+      ? await retryObjectDeletions(db, options.retryObjects, { env })
+      : options.apply
       ? await applyErasure(db, options.target, { forceWithWork: options.forceWithWork, env })
       : { ...await planErasure(db, options.target), dryRun: true, applied: false };
     if (options.json) printErasure(result);
+    else if (options.retryObjects) {
+      console.log(`Object deletions: ${result.deleted}/${result.selected}; pending: ${result.pending}.`);
+    }
     else if (options.apply) {
       console.log(`Erasure applied. Account rows removed: ${result.deleted.users ?? 1}.`);
       if (result.attachmentObjects) {
-        console.log(`Attachment objects deleted: ${result.attachmentObjects.deleted}/${result.attachmentObjects.selected}.`);
+        console.log(`Attachment objects deleted: ${result.attachmentObjects.deleted}/${result.attachmentObjects.selected}; pending: ${result.attachmentObjects.pending}.`);
+        if (result.attachmentObjects.pending > 0) {
+          console.log(`Retry with --retry-objects ${result.attachmentObjects.eventId}.`);
+          process.exitCode = 1;
+        }
       }
       console.log(`Authentication events retained: ${result.retained.authEvents} (append-only, ${result.retained.authEventsWindowDays}-day window).`);
     } else {
@@ -389,6 +518,7 @@ async function main(argv, env) {
       console.log(`Blocked references: ${result.blockers.length}`);
       console.log(`Authentication events retained: ${result.retained.authEvents} (append-only, ${result.retained.authEventsWindowDays}-day window)`);
     }
+    if (options.retryObjects && result.pending > 0) process.exitCode = 1;
     return result;
   } finally {
     if (db.isOpen) await closeDb(db);
