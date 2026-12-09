@@ -330,6 +330,13 @@ async function handoverReferenceBlockers(executor, userId) {
   return blockers;
 }
 
+async function activeExecutionLinkBlocker(executor, userId) {
+  const row = await executor.get(`SELECT COUNT(*) AS n FROM handover_execution_links
+    WHERE created_by_id = ? AND revoked_at IS NULL`, userId);
+  return Number(row.n) > 0 ? [{ constraint: 'handover_execution_links_active', table: 'handover_execution_links',
+    column: 'created_by_id', parent: 'handover_execution_links', rows: Number(row.n) }] : [];
+}
+
 async function attachmentDomainBlockers(executor, userId) {
   const blockers = [];
   const count = async (sql, ...values) => Number((await executor.get(sql, ...values)).n);
@@ -448,6 +455,7 @@ export async function planErasure(executor, target, {
   blockers.push(...await issuedRevisionBlocker(executor, userId));
   blockers.push(...await issuedDocumentBlocker(executor, userId));
   blockers.push(...await handoverReferenceBlockers(executor, userId));
+  blockers.push(...await activeExecutionLinkBlocker(executor, userId));
   blockers.push(...await attachmentDomainBlockers(executor, userId));
   blockers.push(...await ownerBlocker(executor, userId));
   blockers.push(...await businessRecordBlockers(executor, userId));
@@ -511,8 +519,9 @@ export async function applyErasure(db, target, {
         UNION SELECT site_id FROM client_messages WHERE created_by = ?
         UNION SELECT site_id FROM correspondence WHERE created_by = ?
         UNION SELECT site_id FROM quality_ncrs WHERE created_by = ?
-        UNION SELECT site_id FROM quality_wirs WHERE requested_by_id = ?)`,
-      plan.userId, plan.userId, plan.userId, plan.userId, plan.userId, plan.userId, plan.userId);
+        UNION SELECT site_id FROM quality_wirs WHERE requested_by_id = ?
+        UNION SELECT site_id FROM handover_execution_links WHERE created_by_id = ?)`,
+      plan.userId, plan.userId, plan.userId, plan.userId, plan.userId, plan.userId, plan.userId, plan.userId);
       plan = await planErasure(tx, target, { now, authEventsDays, dialect });
       if (plan.requiresForceWithWork && !forceWithWork) {
         throw new RepositoryError(409, 'The erasure plan contains work rows. Re-run with --force-with-work after reviewing the plan.',
@@ -555,6 +564,14 @@ export async function applyErasure(db, target, {
           await tx.run('UPDATE sites SET id = id WHERE id IN (SELECT site_id FROM places WHERE created_by = ?)',
             plan.userId);
           if ((await handoverReferenceBlockers(tx, plan.userId)).length) {
+            throw new RepositoryError(409, 'The erasure plan is blocked by integrity constraints. Resolve them before applying.',
+              'ERASURE_BLOCKED');
+          }
+        }
+        if (table === 'handover_execution_links') {
+          await tx.run(`UPDATE sites SET id = id WHERE id IN
+            (SELECT site_id FROM handover_execution_links WHERE created_by_id = ?)`, plan.userId);
+          if ((await activeExecutionLinkBlocker(tx, plan.userId)).length) {
             throw new RepositoryError(409, 'The erasure plan is blocked by integrity constraints. Resolve them before applying.',
               'ERASURE_BLOCKED');
           }
