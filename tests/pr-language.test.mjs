@@ -45,3 +45,9 @@ test('a short English body with one Italian quotation is not flagged', () => {
 test('an empty body is not flagged', () => {
   assert.equal(classify('chore: bump dev dependency', '').italian, false);
 });
+
+test('the body threshold is not crossed by a short Italian fragment', () => {
+  const verdict = classify('docs: fix the label',
+    'The label said che the field was optional, della form. It now says optional.');
+  assert.equal(verdict.italian, false);
+});
