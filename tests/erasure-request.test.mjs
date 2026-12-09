@@ -23,6 +23,8 @@ async function addSession(db, userId) {
   new Date(now.getTime() + 86_400_000).toISOString());
 }
 
+const count = async (db, sql) => Number((await db.get(sql)).n);
+
 async function addWork(db, userId) {
   const site = await createSite(db, { code: 'TEST-ERASURE', name: 'Synthetic erasure site' });
   await db.run(`INSERT INTO planning_import_runs (id, site_id, family, created_by, created_at)
@@ -50,9 +52,9 @@ test('dry run reports the plan without writing', async t => {
   t.assert.ok(plan.retained.authEventsWindowDays > 0);
   t.assert.match(plan.retained.note, /append-only/);
   t.assert.ok(!JSON.stringify(plan).includes(email));
-  t.assert.strictEqual((await db.get('SELECT COUNT(*) AS n FROM users')).n, 1);
-  t.assert.strictEqual((await db.get('SELECT COUNT(*) AS n FROM sessions')).n, 1);
-  t.assert.strictEqual((await db.get('SELECT COUNT(*) AS n FROM auth_events')).n, 0);
+  t.assert.strictEqual(await count(db, 'SELECT COUNT(*) AS n FROM users'), 1);
+  t.assert.strictEqual(await count(db, 'SELECT COUNT(*) AS n FROM sessions'), 1);
+  t.assert.strictEqual(await count(db, 'SELECT COUNT(*) AS n FROM auth_events'), 0);
 });
 
 test('apply removes an account without work and leaves the erasure audit event', async t => {
@@ -61,8 +63,8 @@ test('apply removes an account without work and leaves the erasure audit event',
   const result = await applyErasure(db, email);
   t.assert.strictEqual(result.applied, true);
   t.assert.strictEqual(result.deleted.users, 1);
-  t.assert.strictEqual((await db.get('SELECT COUNT(*) AS n FROM users')).n, 0);
-  t.assert.strictEqual((await db.get('SELECT COUNT(*) AS n FROM sessions')).n, 0);
+  t.assert.strictEqual(await count(db, 'SELECT COUNT(*) AS n FROM users'), 0);
+  t.assert.strictEqual(await count(db, 'SELECT COUNT(*) AS n FROM sessions'), 0);
   const events = await db.all("SELECT user_id, event, outcome, detail_json FROM auth_events WHERE event = 'account.erased'");
   t.assert.strictEqual(events.length, 1);
   t.assert.strictEqual(events[0].user_id, user.id);
@@ -84,9 +86,9 @@ test('apply refuses work rows without the explicit force option', async t => {
     t.assert.ok(!error.message.includes(email));
     return true;
   });
-  t.assert.strictEqual((await db.get('SELECT COUNT(*) AS n FROM users')).n, 1);
-  t.assert.strictEqual((await db.get('SELECT COUNT(*) AS n FROM planning_import_runs')).n, 1);
-  t.assert.strictEqual((await db.get('SELECT COUNT(*) AS n FROM auth_events')).n, 0);
+  t.assert.strictEqual(await count(db, 'SELECT COUNT(*) AS n FROM users'), 1);
+  t.assert.strictEqual(await count(db, 'SELECT COUNT(*) AS n FROM planning_import_runs'), 1);
+  t.assert.strictEqual(await count(db, 'SELECT COUNT(*) AS n FROM auth_events'), 0);
 });
 
 test('an integrity blocker is named with its constraint and row count', async t => {
@@ -110,7 +112,7 @@ test('an integrity blocker is named with its constraint and row count', async t 
     t.assert.strictEqual(error.code, 'ERASURE_BLOCKED');
     return true;
   });
-  t.assert.strictEqual((await db.get('SELECT COUNT(*) AS n FROM users')).n, 2);
+  t.assert.strictEqual(await count(db, 'SELECT COUNT(*) AS n FROM users'), 2);
 });
 
 test('an unknown subject is reported without echoing the supplied address', async t => {
@@ -144,8 +146,8 @@ test('a cascading child is not reported as an integrity blocker', async t => {
   const plan = await planErasure(db, email);
   t.assert.deepStrictEqual(plan.blockers, []);
   await applyErasure(db, email, { forceWithWork: true });
-  t.assert.strictEqual((await db.get('SELECT COUNT(*) AS n FROM client_messages')).n, 0);
-  t.assert.strictEqual((await db.get('SELECT COUNT(*) AS n FROM client_message_recipients')).n, 0);
+  t.assert.strictEqual(await count(db, 'SELECT COUNT(*) AS n FROM client_messages'), 0);
+  t.assert.strictEqual(await count(db, 'SELECT COUNT(*) AS n FROM client_message_recipients'), 0);
 });
 
 test('an attachment frozen in a published handover revision blocks the erasure', async t => {
@@ -165,7 +167,7 @@ test('an attachment frozen in a published handover revision blocks the erasure',
   const plan = await planErasure(db, email);
   t.assert.strictEqual(plan.blockers.some(row => row.constraint === 'handover_revision_refs.ref_id'), true);
   await assert.rejects(() => applyErasure(db, email, { forceWithWork: true }), { code: 'ERASURE_BLOCKED' });
-  t.assert.strictEqual((await db.get('SELECT COUNT(*) AS n FROM users')).n, 1);
+  t.assert.strictEqual(await count(db, 'SELECT COUNT(*) AS n FROM users'), 1);
 });
 
 test('a failed object deletion leaves a durable retry record', async t => {
