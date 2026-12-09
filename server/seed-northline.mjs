@@ -1547,13 +1547,28 @@ async function fixtureScope(tx, tables, table) {
 // scope is the owning task, so it also catches the events a person recorded on
 // that task. A row the seed never wrote stays a survivor even when the scope
 // reaches it.
+//
+// Entries written before timestamps were normalised carry a `Date.toString()`
+// value inside a composite key. `fixtureScope` already translates them back
+// through `recordIdValues`, and the comparison has to use the same canonical
+// form: otherwise the seed's own row looks unregistered and survives the
+// delete, while the apply re-inserts its key.
+const canonicalRecordId = recordId => {
+  if (!recordId.startsWith('[')) return recordId;
+  try {
+    return JSON.stringify(recordIdValues(recordId));
+  } catch {
+    return recordId;
+  }
+};
+
 async function fixtureKeys(tx, tables, table) {
   const scope = await fixtureScope(tx, tables, table);
   if (!scope) return new Set();
   const [where, ...values] = scope;
   const columns = keyColumns(table);
   const scoped = (tables.get(table) ?? []).some(row => row.site_id !== undefined);
-  const ledger = await ledgerKeys(tx, table, scoped);
+  const ledger = new Set([...await ledgerKeys(tx, table, scoped)].map(canonicalRecordId));
   const rows = await tx.all(`SELECT ${columns.join(', ')} FROM ${table} WHERE ${where}`, ...values);
   return new Set(rows.map(row => fixtureRecordId(table, row)).filter(key => ledger.has(key)));
 }

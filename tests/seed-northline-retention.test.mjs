@@ -239,6 +239,45 @@ test('with fixtures only the rebuild still restores the same rows, counts and da
   assert.deepEqual(await snapshot(db), anchor);
 });
 
+// Ledger entries written before the timestamp normalisation store a composite
+// key with a `Date.toString()` value. The scope already translates them back
+// (`recordIdValues`), but a membership check that compares the raw entry with
+// the ISO key a row produces now sees the seed's own row as unregistered: it
+// keeps the open asset position, and the insert for the new day then collides on
+// the `asset_positions_open` index. The rewrite below is the legacy shape.
+test('a readable timestamp in a ledger key does not keep the open positions alive', async t => {
+  const { db, password, site } = await seeded(t);
+  const iso = /^\d{4}-\d{2}-\d{2}T/;
+  const entries = await db.all(`SELECT record_id FROM demo_seed_records
+    WHERE table_name IN ('asset_positions', 'northline:asset_positions')`);
+  for (const { record_id: recordId } of entries) {
+    const values = JSON.parse(recordId);
+    const legacy = JSON.stringify(values.map(value => iso.test(value) ? new Date(value).toString() : value));
+    if (legacy !== recordId) {
+      await db.run('UPDATE demo_seed_records SET record_id = ? WHERE record_id = ?', legacy, recordId);
+    }
+  }
+  assert.ok(entries.some(({ record_id: recordId }) => JSON.parse(recordId).some(value => iso.test(value))),
+    'no composite ledger key carried a timestamp to rewrite');
+  assert.ok(await db.get(`SELECT 1 AS one FROM demo_seed_records
+    WHERE table_name = 'northline:asset_positions' AND record_id LIKE '% GMT%' LIMIT 1`),
+  'the ledger did not keep the legacy readable shape');
+
+  await rebuild(db, password, MOVED);
+
+  const positions = await db.all('SELECT asset_id, valid_from, valid_to FROM asset_positions ORDER BY asset_id, valid_from');
+  assert.equal(positions.length, 40, 'the rebuild left the previous day positions behind');
+  const open = positions.filter(position => position.valid_to === null);
+  assert.equal(new Set(open.map(position => position.asset_id)).size, open.length, 'an asset has two open positions');
+  // A clean apply on the same day is the reference: the legacy ledger entry must
+  // not change the outcome of the rebuild by a single row.
+  const clean = await seeded(t);
+  await rebuild(clean.db, clean.password, MOVED);
+  const expected = await clean.db.all('SELECT asset_id, valid_from, valid_to FROM asset_positions ORDER BY asset_id, valid_from');
+  assert.equal(clean.site, site);
+  assert.deepEqual(positions, expected);
+});
+
 // The reference graph is read with the other driver's catalogue (`pg_constraint`
 // instead of `pragma_foreign_key_list`) and the join is quoted the same way the
 // seed-demo reset quotes it, so the five cases are exercised once on PostgreSQL
