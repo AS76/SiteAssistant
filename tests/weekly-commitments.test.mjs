@@ -86,8 +86,8 @@ for (const driver of ['sqlite', 'pg']) {
         return id;
       };
       const base = `/api/sites/${site.id}/commitments`;
-      const send = (path, { method = 'GET', body, cookie = cookies.owner } = {}) =>
-        request(`${base}${path}`, { method, body, cookie });
+      const send = (path, { method = 'GET', body, cookie = cookies.owner, headers } = {}) =>
+        request(`${base}${path}`, { method, body, cookie, headers });
       return { site, users, cookies, task, send };
     };
 
@@ -95,14 +95,16 @@ for (const driver of ['sqlite', 'pg']) {
       method: 'POST', cookie,
       body: { task_id: taskId, result: 'Synthetic result delivered', criterion: 'Observable criterion met', ...extra },
     });
-    const take = (f, id, extra = {}, cookie = f.cookies.editor) => f.send(`/${id}/take`, {
+    const take = (f, id, extra = {}, cookie = f.cookies.editor, headers) => f.send(`/${id}/take`, {
       method: 'POST', cookie,
+      headers,
       body: {
         promised_day: PROMISED, confirmation_form: 'structured_confirmation',
         responsible_kind: 'crew', responsible_name: 'Example crew', ...extra,
       },
     });
-    const outcome = (f, id, body, cookie = f.cookies.verifier) => f.send(`/${id}/outcome`, { method: 'POST', cookie, body });
+    const outcome = (f, id, body, cookie = f.cookies.verifier, headers) =>
+      f.send(`/${id}/outcome`, { method: 'POST', cookie, body, headers });
     const takeRaw = (f, id, body, cookie = f.cookies.editor) => f.send(`/${id}/take`, { method: 'POST', cookie, body });
     const publish = (f, week = WEEK, cookie = f.cookies.owner) => f.send(`/weeks/${week}/publish`, {
       method: 'POST', cookie, body: {},
@@ -396,6 +398,64 @@ for (const driver of ['sqlite', 'pg']) {
         confirmed_at: '2098-01-01T00:00:00.000Z',
         confirmation_form: 'structured_confirmation', confirmation_source: 'Synthetic site diary',
       }), 409, 'CONFIRMATION_IN_FUTURE');
+    });
+
+    await t.test('taking captures the calendar in force at that moment', async () => {
+      const f = await fixture('take-calendar', { time_zone: 'Europe/Rome', day_cutoff_time: '08:00' });
+      const created = checked(t, await propose(f, await f.task()), 201);
+      // The proposal was written under the 08:00 cutoff; the site changes before
+      // the promise is taken, so the promise must use 06:00.
+      await db.run('UPDATE sites SET day_cutoff_time = ? WHERE id = ?', '06:00', f.site.id);
+      const commitment = checked(t, await take(f, created.id), 200);
+      const stored = await db.get(
+        'SELECT promised_day_cutoff FROM weekly_commitments WHERE id = ?', commitment.id);
+      t.assert.strictEqual(stored.promised_day_cutoff, '06:00');
+      // 07:00 local on the following day is 06:00Z, after the 06:00 opening.
+      checked(t, await outcome(f, commitment.id, {
+        outcome: 'mantenuto', confirmed_by_id: f.users.owner.id,
+        confirmed_at: '2026-01-09T06:00:00.000Z',
+        confirmation_form: 'structured_confirmation', confirmation_source: 'Synthetic site diary',
+      }), 409, 'CONFIRMATION_LATE');
+    });
+
+    await t.test('a disposable demo task cannot take a commitment', async () => {
+      const f = await fixture('demo-guard');
+      const taskId = await f.task();
+      await db.run(`INSERT INTO demo_seed_records (table_name, record_id) VALUES ('tasks', ?)`, taskId);
+      checked(t, await propose(f, taskId), 409, 'TASK_NOT_PERSISTENT');
+      // A task of the site that is not a disposable fixture still works.
+      const created = checked(t, await propose(f, await f.task()), 201);
+      t.assert.ok(created.id);
+    });
+
+    await t.test('commitment mutations replay the same idempotency key', async () => {
+      const f = await fixture('idempotency');
+      const key = randomUUID();
+      const body = {
+        task_id: await f.task(), result: 'Synthetic result delivered', criterion: 'Observable criterion met',
+      };
+      const create = (payload = body, idempotencyKey = key) => f.send('', {
+        method: 'POST', cookie: f.cookies.editor, body: payload,
+        headers: { 'idempotency-key': idempotencyKey },
+      });
+      const first = checked(t, await create(), 201);
+      const replay = checked(t, await create(), 201);
+      t.assert.strictEqual(replay.id, first.id);
+      t.assert.strictEqual((await db.all('SELECT * FROM weekly_commitments WHERE site_id = ?', f.site.id)).length, 1);
+      checked(t, await create({ ...body, result: 'Different result' }), 409, 'IDEMPOTENCY_KEY_REUSED');
+
+      const commitment = checked(t, await take(f, first.id), 200);
+      const closeKey = randomUUID();
+      const closeBody = {
+        outcome: 'mantenuto', confirmed_by_id: f.users.owner.id, confirmed_at: CONFIRMED,
+        confirmation_form: 'structured_confirmation', confirmation_source: 'Synthetic site diary',
+      };
+      const closed = checked(t, await outcome(f, commitment.id, closeBody, f.cookies.verifier,
+        { 'idempotency-key': closeKey }), 200);
+      const closedReplay = checked(t, await outcome(f, commitment.id, closeBody, f.cookies.verifier,
+        { 'idempotency-key': closeKey }), 200);
+      t.assert.deepStrictEqual(closedReplay, closed);
+      checked(t, await outcome(f, commitment.id, closeBody), 409, 'COMMITMENT_CONFLICT');
     });
 
     await t.test('missed needs the deadline and a catalogued cause', async () => {
