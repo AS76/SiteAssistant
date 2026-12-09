@@ -12,7 +12,7 @@
 // the demo data.
 
 import { randomUUID } from 'node:crypto';
-import { requireModule } from './module-access.mjs';
+import { moduleAllowed, requireModule } from './module-access.mjs';
 import { weekStart as mondayOf } from './operational-day.mjs';
 import { EDIT_ROLES, RepositoryError, requireRole } from './repository.mjs';
 
@@ -170,6 +170,19 @@ async function memberRole(db, siteId, userId) {
   return row?.role ?? null;
 }
 
+// Verification is a second act by someone other than the taker. If the current
+// memberships and module presets offer no such person, the promise cannot be
+// taken: no silent default and no automatic verifier.
+async function distinctVerifierAvailable(db, siteId, takerId) {
+  const candidates = await db.all(`SELECT m.user_id FROM accessible_site_members m
+    JOIN users u ON u.id = m.user_id AND u.disabled_at IS NULL
+    WHERE m.site_id = ? AND m.user_id <> ? AND m.role IN ('owner', 'verifier')`, siteId, takerId);
+  for (const candidate of candidates) {
+    if (await moduleAllowed(db, siteId, { id: candidate.user_id }, MODULE)) return true;
+  }
+  return false;
+}
+
 async function loadCommitment(db, siteId, commitmentId) {
   const row = await db.get(`SELECT * FROM weekly_commitments WHERE id = ? AND site_id = ?`, commitmentId, siteId);
   if (!row) notFound();
@@ -307,6 +320,10 @@ export async function takeCommitment(db, siteId, commitmentId, input, user) {
     const actorRole = await memberRole(tx, siteId, user.id);
     if (!actorRole) fail(403, 'Insufficient site role.', 'FORBIDDEN');
     await requireModule(tx, siteId, user, MODULE);
+    // Takings and publication share the site lock: a taking that overlaps a
+    // publication must either precede the frozen cohort or follow the
+    // published_at boundary, never fall in between and disappear from both.
+    await tx.run('UPDATE sites SET id = id WHERE id = ?', siteId);
     if (takenById !== user.id && !TRANSCRIBE_ROLES.includes(actorRole)) {
       fail(403, 'Only an editor may transcribe a taking.', 'FORBIDDEN');
     }
@@ -335,6 +352,10 @@ export async function takeCommitment(db, siteId, commitmentId, input, user) {
       } else {
         fail(400, 'responsible_kind and responsible_name are required to take a commitment.', 'VALIDATION_ERROR');
       }
+    }
+    if (!await distinctVerifierAvailable(tx, siteId, takenById)) {
+      fail(409, 'No site member other than the taker can verify this commitment; add an owner or verifier with access to the plan first.',
+        'VERIFIER_NOT_AVAILABLE');
     }
     const now = new Date().toISOString();
     // The applicable calendar is the one in force when the promise is taken,
@@ -504,6 +525,9 @@ export async function publishWeek(db, siteId, weekStart, input, user) {
   return transact(db, async tx => {
     await requireRole(tx, siteId, user, PUBLISH_ROLES);
     await requireModule(tx, siteId, user, MODULE);
+    // Serialise with takings (see takeCommitment): the cohort SELECT and the
+    // published_at boundary must be observed under the same site lock.
+    await tx.run('UPDATE sites SET id = id WHERE id = ?', siteId);
     const existing = await tx.get('SELECT id FROM weekly_commitment_snapshots WHERE site_id = ? AND week_start = ?', siteId, week);
     if (existing) fail(409, 'This week is already published.', 'WEEK_ALREADY_PUBLISHED');
     const cohort = await tx.all(`SELECT * FROM weekly_commitments
@@ -566,18 +590,21 @@ export async function getWeekPpc(db, siteId, weekStart, user) {
   // that never coexisted: a closure committed between two separate queries
   // would otherwise let a "consolidated" answer omit the very outcome that
   // allowed consolidation.
-  const outcomes = await db.all(`SELECT c.status AS status, c.confirmation_admissible AS admissible,
+  const outcomes = await db.all(`SELECT i.commitment_id AS commitment_id,
+      c.status AS status, c.confirmation_admissible AS admissible,
       COALESCE(c.status_reason_code, 'cancelled') AS reason
     FROM weekly_commitment_snapshot_items i
     JOIN weekly_commitments c ON c.id = i.commitment_id AND c.site_id = i.site_id
     WHERE i.snapshot_id = ?`, snapshot.id);
-  let numerator = 0, open = 0;
+  let numerator = 0;
+  const openIds = [];
   const cancelCounts = new Map();
   for (const row of outcomes) {
-    if (row.status === 'preso') open++;
+    if (row.status === 'preso') openIds.push(row.commitment_id);
     else if (row.status === 'mantenuto' && (row.admissible === true || row.admissible === 1)) numerator++;
     else if (row.status === 'annullato') cancelCounts.set(row.reason, (cancelCounts.get(row.reason) ?? 0) + 1);
   }
+  const open = openIds.length;
   const cancellations = [...cancelCounts.entries()].sort(([left], [right]) => left < right ? -1 : 1)
     .map(([reason, count]) => ({ reason, count }));
   // Promises added during the week are manageable and closable, but they are
@@ -595,14 +622,17 @@ export async function getWeekPpc(db, siteId, weekStart, user) {
   siteId, week, weekEnd, snapshot.published_at, snapshot.id);
   const addedTotal = Number(added?.total ?? 0);
   const applicable = denominator > 0;
-  // After the week, open outcomes keep the PPC provisional: a "consolidated"
-  // label would present a percentage that can still move.
-  const consolidated = applicable && !provisional && open === 0;
+  // Consolidation is blocked while the week is over and any outcome is still
+  // undecided: the caller receives the count and the identifiers to close.
+  if (!provisional && open > 0) {
+    fail(409, `Cannot consolidate the week: ${open} outcome(s) still open (${openIds.join(', ')}).`,
+      'WEEK_OUTCOMES_OPEN');
+  }
+  const consolidated = applicable && !provisional;
   return {
     site_id: siteId, week_start: week, week_end: weekEnd, published: true,
     snapshot_id: snapshot.id, version: Number(snapshot.version), published_at: snapshot.published_at,
-    status: !applicable ? 'not_applicable'
-      : provisional ? 'provisional' : consolidated ? 'consolidated' : 'awaiting_outcomes',
+    status: !applicable ? 'not_applicable' : provisional ? 'provisional' : 'consolidated',
     consolidated,
     applicable,
     numerator, denominator,
