@@ -217,3 +217,4 @@ import './auth-temporal-boundary.test.mjs';
 import './ui-labels.test.mjs';
 import './geocode.test.mjs';
 import './weekly-commitments.test.mjs';
+import './pr-language.test.mjs';

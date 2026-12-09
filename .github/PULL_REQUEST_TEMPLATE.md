@@ -1,20 +1,23 @@
-## Cosa cambia
+## What changes
 
-<!-- Una o due frasi sul comportamento nuovo o corretto. -->
+<!-- One or two sentences on the new or corrected behaviour. -->
 
-## Perché
+## Why
 
-<!-- Il problema che risolve. Se non c'è un problema, probabilmente non serve. -->
+<!-- The problem it solves. If there is no problem, it probably is not needed. -->
 
 Closes #
 
-## Come l'ho verificato
+## How I verified it
 
 - [ ] `node tests/index.js` — sqlite: __ pass / __ fail / __ skip
-- [ ] `node tests/index.js` con `DB_DRIVER=pg` — PostgreSQL reale: __ pass / __ fail / __ skip
+- [ ] `node tests/index.js` with `DB_DRIVER=pg` — real PostgreSQL: __ pass / __ fail / __ skip
 - [ ] `node tests/schema.test.mjs` — 9/9
-- [ ] Prova manuale dove serve (vista, endpoint, resa a schermo)
+- [ ] Manual check where needed (view, endpoint, on-screen rendering)
 
-## Rischi e reversibilità
+## Risks and reversibility
 
-<!-- Migrazioni? Cambi di schema? Effetti sui dati? Come si torna indietro. -->
+<!-- Migrations? Schema changes? Effects on data? How to go back. -->
+
+<!-- Write in English: CONTRIBUTING.md, "Repository language". The squash merge turns this
+     title into the commit subject and this body into its message. -->
