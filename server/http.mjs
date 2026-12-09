@@ -1001,8 +1001,11 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
         return json(response, 200, await progressCurve(db, { siteId: url.searchParams.get('site_id'), user,
           from: url.searchParams.get('from'), to: url.searchParams.get('to') }));
       }
-      if (path === '/api/location/search' && method === 'GET') {
-        const query = url.searchParams.get('q') || '';
+      // Address search is a POST so the typed address never lands in an access log
+      // or proxy URL. One request per explicit search: no autocomplete.
+      if (path === '/api/location/search' && method === 'POST') {
+        const input = await readJson(request);
+        const query = typeof input?.q === 'string' ? input.q : '';
         return json(response, 200, { results: await searchPlaces(query) });
       }
       if (path === '/api/assistant/usage' && method === 'GET') {
