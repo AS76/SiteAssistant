@@ -33,6 +33,8 @@ CREATE TABLE weekly_commitments (
   -- Promised operational day. The deadline is the opening cutoff of the
   -- following operational day and is never stored as a mutable column.
   promised_day TEXT NULL CHECK (promised_day IS NULL OR promised_day GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'),
+  promised_time_zone TEXT,
+  promised_day_cutoff TEXT,
   taken_at TEXT NULL,
   status TEXT NOT NULL DEFAULT 'proposto'
     CHECK (status IN ('proposto', 'preso', 'mantenuto', 'mancato', 'annullato')),

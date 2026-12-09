@@ -33,6 +33,10 @@ CREATE TABLE weekly_commitments (
   -- Promised operational day. The deadline is the opening cutoff of the
   -- following operational day and is never stored as a mutable column.
   promised_day TEXT NULL CHECK (promised_day IS NULL OR promised_day ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'),
+  -- The calendar in force when the promise was made. Freezing it means a later change
+  -- to the site time zone or cutoff cannot redefine whether that promise was kept.
+  promised_time_zone TEXT NULL,
+  promised_day_cutoff TEXT NULL,
   taken_at TIMESTAMPTZ NULL,
   status TEXT NOT NULL DEFAULT 'proposto'
     CHECK (status IN ('proposto', 'preso', 'mantenuto', 'mancato', 'annullato')),

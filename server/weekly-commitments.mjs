@@ -236,11 +236,14 @@ export async function createCommitment(db, siteId, input, user) {
     if (!task) fail(404, 'Task not found on this site.', 'TASK_NOT_FOUND');
     const now = new Date().toISOString();
     const id = randomUUID();
+    const site = await calendar(tx, siteId);
     await tx.run(`INSERT INTO weekly_commitments
       (id, site_id, task_id, proposed_by_id, recorded_by_id, responsible_kind, responsible_name,
-       result, criterion, promised_day, status, version, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'proposto', 1, ?, ?)`,
-    id, siteId, taskId, user.id, user.id, kind, name, result, criterion, promisedDay, now, now);
+       result, criterion, promised_day, promised_time_zone, promised_day_cutoff,
+       status, version, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'proposto', 1, ?, ?)`,
+    id, siteId, taskId, user.id, user.id, kind, name, result, criterion, promisedDay,
+    site.time_zone, site.day_cutoff_time, now, now);
     await appendEvent(tx, {
       siteId, commitmentId: id, action: 'proposed', toStatus: 'proposto',
       actorId: user.id, recordedById: user.id, at: now,
@@ -360,9 +363,10 @@ export async function closeCommitment(db, siteId, commitmentId, input, user) {
     if (current.status !== 'preso') {
       fail(409, 'Only a taken commitment can receive an outcome.', 'COMMITMENT_CONFLICT');
     }
-    const site = await calendar(tx, siteId);
+    // The calendar frozen with the promise, not the site's current one: changing the
+    // time zone or cutoff later must not redefine whether this promise was kept.
     const deadline = commitmentDeadline(current.promised_day, {
-      timeZone: site.time_zone, cutoff: site.day_cutoff_time,
+      timeZone: current.promised_time_zone, cutoff: current.promised_day_cutoff,
     });
     const now = new Date().toISOString();
 
@@ -398,9 +402,16 @@ export async function closeCommitment(db, siteId, commitmentId, input, user) {
     if (confirmedById === current.taken_by_id) {
       fail(409, 'The taker cannot verify their own promise.', 'CONFIRMATION_NOT_ADMISSIBLE');
     }
+    if (current.taken_by_id === user.id) {
+      fail(409, 'Whoever took the promise cannot close it, even by naming another confirmer.',
+        'CONFIRMATION_NOT_ADMISSIBLE');
+    }
     const confirmerRole = await memberRole(tx, siteId, confirmedById);
     if (!confirmerRole) {
       fail(409, 'The confirmation must come from a member of the site.', 'CONFIRMATION_NOT_ADMISSIBLE');
+    }
+    if (Date.parse(confirmedAt) > Date.parse(new Date().toISOString())) {
+      fail(409, 'A completion cannot be recorded in the future.', 'CONFIRMATION_IN_FUTURE');
     }
     if (Date.parse(confirmedAt) >= Date.parse(deadline)) {
       fail(409, 'Work completed after the excluded cutoff cannot be kept.', 'CONFIRMATION_LATE');
