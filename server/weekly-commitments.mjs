@@ -87,6 +87,12 @@ function day(value, field) {
 
 function instant(value, field) {
   const result = text(value, field, { required: true, max: 60 });
+  // An offset-less timestamp would be read in the server's time zone: the same
+  // payload would then pass or fail depending on where the process runs. Require
+  // an explicit Z or numeric offset.
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:\d{2})$/.test(result)) {
+    fail(400, `${field} must be an ISO instant with Z or a numeric offset.`, 'VALIDATION_ERROR');
+  }
   const parsed = Date.parse(result);
   if (!Number.isFinite(parsed)) fail(400, `${field} must be an ISO instant.`, 'VALIDATION_ERROR');
   return new Date(parsed).toISOString();
@@ -123,10 +129,18 @@ function wallClockInstant(value, clock, timeZone) {
   const before = offsetAt(target - DAY_MS);
   const after = offsetAt(target + DAY_MS);
   const candidates = [...new Set([target - before, target - after])].sort((left, right) => left - right);
-  for (const candidate of candidates) {
-    if (Number.isFinite(wallAt(candidate)) && wallAt(candidate) >= target) return candidate;
+  const exact = candidates.find(candidate => Number.isFinite(wallAt(candidate)) && wallAt(candidate) === target);
+  if (exact !== undefined) return exact;
+  // The wall clock does not exist on that day: a daylight-saving jump skipped
+  // it. The operational day opens at the first instant after the gap, so return
+  // the earliest instant whose wall clock has reached the requested time rather
+  // than the candidate an hour past it.
+  let low = target - 6 * 3_600_000, high = target + 6 * 3_600_000;
+  for (let step = 0; step < 48; step++) {
+    const middle = (low + high) / 2;
+    if (wallAt(middle) >= target) high = middle; else low = middle;
   }
-  return candidates[candidates.length - 1];
+  return high;
 }
 
 // The deadline is the opening cutoff of the operational day after the promised
@@ -290,7 +304,13 @@ export async function takeCommitment(db, siteId, commitmentId, input, user) {
     if (current.status !== 'proposto') {
       fail(409, 'Only a proposed commitment can be taken.', 'COMMITMENT_CONFLICT');
     }
-    if (kind === null) {
+    if (kind === null && current.responsible_kind !== null) {
+      // The proposal already named the operational owner: taking the promise
+      // without repeating the fields keeps that owner instead of falling back
+      // to the task's company.
+      kind = current.responsible_kind;
+      name = current.responsible_name;
+    } else if (kind === null) {
       const task = await tx.get('SELECT company FROM tasks WHERE id = ? AND site_id = ?', current.task_id, siteId);
       if (task?.company && task.company.trim()) {
         kind = 'company';
@@ -337,24 +357,32 @@ export async function closeCommitment(db, siteId, commitmentId, input, user) {
       // publication (after publication it stays in the cohort at zero).
       const actorRole = await memberRole(tx, siteId, user.id);
       if (!actorRole) fail(403, 'Insufficient site role.', 'FORBIDDEN');
+      // A proposal is withdrawn by its author or an editor. A taken promise is
+      // cancelled only by the owner or the verifier: an editor cannot zero its
+      // own promise without an independent verification.
       const allowed = current.status === 'proposto'
         ? (TRANSCRIBE_ROLES.includes(actorRole) || current.proposed_by_id === user.id)
-        : PUBLISH_ROLES.includes(actorRole);
+        : VERIFY_ROLES.includes(actorRole);
       if (!allowed) fail(403, 'Insufficient site role to cancel this commitment.', 'FORBIDDEN');
       if (!['proposto', 'preso'].includes(current.status)) {
         fail(409, 'Only a proposal or a taken commitment can be cancelled.', 'COMMITMENT_CONFLICT');
       }
-      const note = text(input.reason_note ?? input.reason, 'reason_note', { required: true, max: MAX_NOTE });
+      // The reason is structured: the PPC reports cancellations by code, so a
+      // free note alone would collapse every cancellation into one bucket.
+      const code = reasonCode(input.reason_code);
+      const note = text(input.reason_note ?? input.reason, 'reason_note',
+        { required: NOTE_REQUIRED_REASONS.has(code), max: MAX_NOTE });
       const now = new Date().toISOString();
       const written = await tx.run(`UPDATE weekly_commitments SET
-        status = 'annullato', status_reason_note = ?, closed_by_id = ?, closed_at = ?,
+        status = 'annullato', status_reason_code = ?, status_reason_note = ?,
+        closed_by_id = ?, closed_at = ?,
         version = version + 1, updated_at = ?
         WHERE id = ? AND site_id = ? AND status = ? AND version = ?`,
-      note, user.id, now, now, commitmentId, siteId, current.status, current.version);
+      code, note, user.id, now, now, commitmentId, siteId, current.status, current.version);
       if (Number(written.rowCount) !== 1) fail(409, 'The commitment was changed concurrently.', 'COMMITMENT_CONFLICT');
       await appendEvent(tx, {
         siteId, commitmentId, action: 'cancelled', fromStatus: current.status, toStatus: 'annullato',
-        actorId: user.id, recordedById: user.id, at: now, reasonNote: note,
+        actorId: user.id, recordedById: user.id, at: now, reasonCode: code, reasonNote: note,
       });
       return publicCommitment(await loadCommitment(tx, siteId, commitmentId));
     }
@@ -394,8 +422,15 @@ export async function closeCommitment(db, siteId, commitmentId, input, user) {
     // by someone other than the verifier (and other than the taker).
     const confirmedById = validId(input.confirmed_by_id, 'confirmed_by_id');
     const confirmedAt = instant(input.confirmed_at, 'confirmed_at');
-    const form = confirmationForm(input.confirmation_form ?? current.confirmation_form);
-    const source = text(input.confirmation_source, 'confirmation_source', { max: MAX_SOURCE });
+    // The form of the confirmation is part of the promise fixed when it was
+    // taken. Closing must not raise the numerator by rewriting an attachment
+    // into a structured confirmation.
+    const requestedForm = input.confirmation_form == null ? null : confirmationForm(input.confirmation_form);
+    if (requestedForm !== null && requestedForm !== current.confirmation_form) {
+      fail(409, 'The confirmation form was fixed when the promise was taken.', 'CONFIRMATION_FORM_LOCKED');
+    }
+    const form = current.confirmation_form;
+    if (!form) fail(409, 'The commitment has no confirmation form.', 'CONFIRMATION_NOT_ADMISSIBLE');
     if (confirmedById === user.id) {
       fail(409, 'The verifier cannot also declare execution.', 'CONFIRMATION_NOT_ADMISSIBLE');
     }
@@ -410,6 +445,10 @@ export async function closeCommitment(db, siteId, commitmentId, input, user) {
     if (!confirmerRole) {
       fail(409, 'The confirmation must come from a member of the site.', 'CONFIRMATION_NOT_ADMISSIBLE');
     }
+    // A form alone is not evidence: every kept outcome needs an attributable
+    // source to consult.
+    const source = text(input.confirmation_source, 'confirmation_source',
+      { required: true, max: MAX_SOURCE });
     if (Date.parse(confirmedAt) > Date.parse(new Date().toISOString())) {
       fail(409, 'A completion cannot be recorded in the future.', 'CONFIRMATION_IN_FUTURE');
     }
@@ -493,7 +532,7 @@ export async function getWeekPpc(db, siteId, weekStart, user) {
   if (!snapshot) {
     return {
       site_id: siteId, week_start: week, week_end: weekEnd, published: false,
-      status: 'no_plan', applicable: false, numerator: 0, denominator: 0, percentage: null,
+      status: 'no_plan', consolidated: false, applicable: false, numerator: 0, denominator: 0, percentage: null,
       open_outcomes: 0, cancellations: [], added_after_publication: { total: 0, open: 0, kept: 0 },
       provisional,
     };
@@ -515,21 +554,29 @@ export async function getWeekPpc(db, siteId, weekStart, user) {
     GROUP BY COALESCE(c.status_reason_code, 'cancelled') ORDER BY reason`, snapshot.id))
     .map(row => ({ reason: row.reason, count: Number(row.total) }));
   // Promises added during the week are manageable and closable, but they are
-  // counted apart: the frozen cohort stays the denominator.
+  // counted apart: the frozen cohort stays the denominator. Only a promise
+  // actually taken after the publication is an addition: a proposal withdrawn
+  // or a promise cancelled before the snapshot was never in the week's plan.
   const added = await db.get(`SELECT count(*) AS total,
       sum(CASE WHEN status = 'preso' THEN 1 ELSE 0 END) AS open,
       sum(CASE WHEN status = 'mantenuto' AND confirmation_admissible = TRUE THEN 1 ELSE 0 END) AS kept
     FROM weekly_commitments
     WHERE site_id = ? AND promised_day >= ? AND promised_day < ?
       AND status IN ('preso', 'mantenuto', 'mancato', 'annullato')
+      AND taken_at IS NOT NULL AND taken_at >= ?
       AND id NOT IN (SELECT commitment_id FROM weekly_commitment_snapshot_items WHERE snapshot_id = ?)`,
-  siteId, week, weekEnd, snapshot.id);
+  siteId, week, weekEnd, snapshot.published_at, snapshot.id);
   const addedTotal = Number(added?.total ?? 0);
   const applicable = denominator > 0;
+  // After the week, open outcomes keep the PPC provisional: a "consolidated"
+  // label would present a percentage that can still move.
+  const consolidated = applicable && !provisional && open === 0;
   return {
     site_id: siteId, week_start: week, week_end: weekEnd, published: true,
     snapshot_id: snapshot.id, version: Number(snapshot.version), published_at: snapshot.published_at,
-    status: applicable ? (provisional ? 'provisional' : 'consolidated') : 'not_applicable',
+    status: !applicable ? 'not_applicable'
+      : provisional ? 'provisional' : consolidated ? 'consolidated' : 'awaiting_outcomes',
+    consolidated,
     applicable,
     numerator, denominator,
     percentage: applicable ? Math.round(1000 * numerator / denominator) / 10 : null,
