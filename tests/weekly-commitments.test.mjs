@@ -200,6 +200,47 @@ for (const driver of ['sqlite', 'pg']) {
       t.assert.strictEqual(result.percentage, 100);
     });
 
+    await t.test('who took the promise cannot close it, and a completion cannot be in the future', async () => {
+      const f = await fixture('closure-rules');
+      await publish(f);
+
+      // The verifier takes the promise itself, then tries to close it naming someone else.
+      const created = checked(t, await propose(f, await f.task()), 201);
+      const ownPromise = checked(t, await take(f, created.id, {}, f.cookies.verifier), 200);
+      checked(t, await outcome(f, ownPromise.id, {
+        outcome: 'mantenuto', confirmed_by_id: f.users.owner.id, confirmed_at: CONFIRMED,
+        confirmation_form: 'structured_confirmation',
+      }, f.cookies.verifier), 409, 'CONFIRMATION_NOT_ADMISSIBLE');
+
+      // A timestamp in the future is refused before the late check, so the reason is honest.
+      const other = await taken(f);
+      checked(t, await outcome(f, other.id, {
+        outcome: 'mantenuto', confirmed_by_id: f.users.owner.id, confirmed_at: '2030-01-01T00:00:00.000Z',
+        confirmation_form: 'structured_confirmation',
+      }), 409, 'CONFIRMATION_IN_FUTURE');
+    });
+
+    await t.test('changing the site calendar after publication does not move a published deadline', async () => {
+      const f = await fixture('frozen-calendar');
+      const commitment = await taken(f);
+      checked(t, await publish(f), 201);
+      const before = checked(t, await ppc(f), 200);
+
+      const siteBefore = await db.get('SELECT time_zone, day_cutoff_time FROM sites WHERE id = ?', f.site.id);
+
+      // The operator moves the site to another time zone with a different cutoff.
+      await db.run('UPDATE sites SET time_zone = ?, day_cutoff_time = ? WHERE id = ?',
+        'Pacific/Auckland', '23:00', f.site.id);
+
+      const after = checked(t, await ppc(f), 200);
+      t.assert.strictEqual(after.week_end, before.week_end);
+      const stored = await db.get(
+        'SELECT promised_time_zone, promised_day_cutoff FROM weekly_commitments WHERE id = ?', commitment.id);
+      t.assert.strictEqual(stored.promised_time_zone, siteBefore.time_zone,
+        'the promise keeps the calendar in force when it was taken');
+      t.assert.strictEqual(stored.promised_day_cutoff, siteBefore.day_cutoff_time);
+    });
+
     await t.test('missed needs the deadline and a catalogued cause', async () => {
       const f = await fixture('missed');
       const commitment = await taken(f);

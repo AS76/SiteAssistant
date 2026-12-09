@@ -608,7 +608,7 @@
   {
     "version": "109",
     "file": "109_weekly_commitments.sql",
-    "sqlite": "133f8e7f342fc1a7aa4b3ebf912826d2380660de9b9617d5b73a6f65e6d9bf0a",
-    "pg": "2fe1352e73eb7df7fc34fa76064cd47302bac73e02721ca6a2ba779d047aa6f4"
+    "sqlite": "056e6a227dfe4e29bab936a29a2874012dd1b6e53a4f22b7458bc1e436c0d6d8",
+    "pg": "b1dc885ab322c7659502044b2f366494789c83437048a00a03819284415a00b4"
   }
 ]
