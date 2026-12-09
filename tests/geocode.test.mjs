@@ -70,6 +70,16 @@ test('concurrent searches are serialised, not fired together', async () => {
   assert.ok(startedAt[1] - startedAt[0] >= 1000, `chiamate ravvicinate: ${startedAt.join(', ')}`);
 });
 
+test('identical searches in flight share one request', async () => {
+  const c = clock(0);
+  let calls = 0;
+  const fetchImpl = async () => { calls += 1; return answer()(); };
+  const results = await Promise.all(Array.from({ length: 5 }, () =>
+    searchPlaces('Via Garibaldi', { fetchImpl, provider: 'nominatim', now: c.now, sleep: async ms => c.advance(ms) })));
+  assert.equal(calls, 1);
+  results.forEach(rows => assert.equal(rows.length, 1));
+});
+
 test('a repeated query is served from cache', async () => {
   const c = clock(0);
   let calls = 0;

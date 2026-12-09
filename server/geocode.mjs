@@ -24,6 +24,10 @@ const COOLDOWN_MS = 60 * 1000;
 const MAX_CACHE = 500;
 
 const cache = new Map();
+// One promise per key: callers asking for the same text while the first answer is
+// still on its way wait for that answer instead of queueing a duplicate request
+// behind the one-second gate.
+const inflight = new Map();
 let gate = Promise.resolve();
 let lastCallAt = 0;
 let cooldownUntil = 0;
@@ -42,6 +46,7 @@ function remember(key, value, ttl, at) {
 
 export function resetGeocodeState() {
   cache.clear();
+  inflight.clear();
   gate = Promise.resolve();
   lastCallAt = 0;
   cooldownUntil = 0;
@@ -109,19 +114,36 @@ export async function searchPlaces(query, {
 
   const active = providerFor(apiKey, provider);
   const key = `${active}:${text.toLowerCase()}`;
-  const hit = cache.get(key);
-  if (hit && now() - hit.at < hit.ttl) return hit.value;
+  const cached = () => {
+    const hit = cache.get(key);
+    return hit && now() - hit.at < hit.ttl ? hit.value : undefined;
+  };
+  const hit = cached();
+  if (hit !== undefined) return hit;
+  const pending = inflight.get(key);
+  if (pending) return pending;
 
-  let value = [];
+  const task = (async () => {
+    // Waiting for the gate can take a second: the answer may have arrived meanwhile.
+    const later = cached();
+    if (later !== undefined) return later;
+    let value = [];
+    try {
+      value = active === 'google'
+        ? await googleSearch(text, { fetchImpl, apiKey })
+        : await nominatimSearch(text, { fetchImpl, now, sleep, minInterval, baseUrl });
+    } catch {
+      value = [];
+    }
+    // An empty answer is cached only briefly: a misspelling may be retried, but a
+    // burst of identical failing queries must not reach the service again.
+    remember(key, value, value.length ? CACHE_TTL : EMPTY_TTL, now());
+    return value;
+  })();
+  inflight.set(key, task);
   try {
-    value = active === 'google'
-      ? await googleSearch(text, { fetchImpl, apiKey })
-      : await nominatimSearch(text, { fetchImpl, now, sleep, minInterval, baseUrl });
-  } catch {
-    value = [];
+    return await task;
+  } finally {
+    if (inflight.get(key) === task) inflight.delete(key);
   }
-  // An empty answer is cached only briefly: a misspelling may be retried, but a
-  // burst of identical failing queries must not reach the service again.
-  remember(key, value, value.length ? CACHE_TTL : EMPTY_TTL, now());
-  return value;
 }
