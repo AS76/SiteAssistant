@@ -692,10 +692,12 @@ export async function applyErasure(db, target, {
           anonymized[entry.table] = (anonymized[entry.table] ?? 0) + Number(affected.rowCount || 0);
         }
       }
-      const removedRows = await tx.run('DELETE FROM users WHERE id = ?', plan.userId);
-      if (Number(removedRows.rowCount || 0) !== 1) {
-        throw new RepositoryError(409, 'The account changed during the erasure.', 'ERASURE_CONFLICT');
-      }
+      // Record the erasure before the account goes away: auth_events is
+      // append-only and its user_id references users, so the event must be
+      // inserted while the account still exists. The foreign key's
+      // ON DELETE SET NULL then anonymises it together with the pending
+      // object event and every other event of the account, which is exactly
+      // the pure anonymisation the append-only exception allows.
       const removed = { ...deleted, users: 1 };
       const changed = Object.fromEntries(Object.entries(anonymized).filter(([, rows]) => rows > 0));
       await tx.run(`INSERT INTO auth_events (id, user_id, event, outcome, detail_json, created_at)
@@ -707,6 +709,10 @@ export async function applyErasure(db, target, {
         blockers: 0,
         ...(objectEventId ? { object_event_id: objectEventId } : {}),
       }), now.toISOString());
+      const removedRows = await tx.run('DELETE FROM users WHERE id = ?', plan.userId);
+      if (Number(removedRows.rowCount || 0) !== 1) {
+        throw new RepositoryError(409, 'The account changed during the erasure.', 'ERASURE_CONFLICT');
+      }
       return { applied: true, dryRun: false, userId: plan.userId, deleted: removed, anonymized: changed,
         attachments: deleted.attachments ?? plan.attachments, blockers: [], retained: plan.retained,
         ...(objectEventId ? { objectEventId } : {}) };

@@ -87,6 +87,7 @@ import './planning-import.test.mjs';
 import './csv.test.mjs';
 import './planning-import-retention.test.mjs';
 import './retention.test.mjs';
+import './retention-pg-transaction.test.mjs';
 import './import-mappings.test.mjs';
 import './offline.test.mjs';
 

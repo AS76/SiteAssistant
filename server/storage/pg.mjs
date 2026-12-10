@@ -12,6 +12,9 @@ const isUniqueViolation = error => error?.code === '23505';
 function executor(connection, { transactional = false } = {}) {
   const query = (sql, params) => connection.query(translatePlaceholders(sql), params);
   const base = {
+    // The dialect travels with every executor, including the transactional
+    // one: callers inside a transaction cannot rely on db.kind.
+    kind: 'pg',
     all: async (sql, ...params) => (await query(sql, params)).rows,
     get: async (sql, ...params) => (await query(sql, params)).rows[0],
     run: async (sql, ...params) => ({ rowCount: (await query(sql, params)).rowCount }),

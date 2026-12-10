@@ -57,7 +57,7 @@ test('dry run reports the plan without writing', async t => {
   t.assert.strictEqual(await count(db, 'SELECT COUNT(*) AS n FROM auth_events'), 0);
 });
 
-test('apply removes an account without work and leaves the erasure audit event', async t => {
+test('apply removes an account without work and leaves an anonymised erasure audit event', async t => {
   const { db, user } = await withUser(t);
   await addSession(db, user.id);
   const result = await applyErasure(db, email);
@@ -67,11 +67,16 @@ test('apply removes an account without work and leaves the erasure audit event',
   t.assert.strictEqual(await count(db, 'SELECT COUNT(*) AS n FROM sessions'), 0);
   const events = await db.all("SELECT user_id, event, outcome, detail_json FROM auth_events WHERE event = 'account.erased'");
   t.assert.strictEqual(events.length, 1);
-  t.assert.strictEqual(events[0].user_id, user.id);
+  // The account is gone, so the FK anonymises the event together with the rest.
+  t.assert.strictEqual(events[0].user_id, null);
   t.assert.strictEqual(events[0].outcome, 'success');
   const detail = JSON.parse(events[0].detail_json);
   t.assert.strictEqual(detail.source, 'cli');
+  t.assert.strictEqual(detail.forced, false);
+  t.assert.strictEqual(detail.deleted.users, 1);
   t.assert.strictEqual(detail.deleted.sessions, 1);
+  t.assert.deepStrictEqual(detail.anonymized, {});
+  t.assert.strictEqual(detail.blockers, 0);
   t.assert.ok(!events[0].detail_json.includes(email));
 });
 
@@ -302,8 +307,15 @@ test('a failed object deletion leaves a durable retry record', async t => {
   const result = await applyErasure(db, email, { forceWithWork: true, storage });
   t.assert.strictEqual(result.attachmentObjects.pending, 1);
   t.assert.ok(result.objectEventId);
-  const pending = await db.get(`SELECT event FROM auth_events WHERE id = ?`, result.objectEventId);
+  const pending = await db.get(`SELECT user_id, event FROM auth_events WHERE id = ?`, result.objectEventId);
   t.assert.strictEqual(pending.event, 'account.erasure_objects_pending');
+  // The pending object event is inserted before the account deletion, so the FK anonymises it too.
+  t.assert.strictEqual(pending.user_id, null);
+  const erased = await db.all("SELECT user_id FROM auth_events WHERE event = 'account.erased'");
+  t.assert.strictEqual(erased.length, 1);
+  t.assert.strictEqual(erased[0].user_id, null);
+  const detail = JSON.parse((await db.get("SELECT detail_json FROM auth_events WHERE event = 'account.erased'")).detail_json);
+  t.assert.strictEqual(detail.object_event_id, result.objectEventId);
   fail = false;
   const retry = await retryObjectDeletions(db, result.objectEventId, { storage });
   t.assert.deepStrictEqual({ selected: retry.selected, deleted: retry.deleted, pending: retry.pending },

@@ -362,8 +362,8 @@ export class AccountDeletionBlockedError extends Error {
   }
 }
 
-async function userForeignKeys(db) {
-  if (db.kind === 'pg') {
+async function userForeignKeys(db, driver = db.kind || 'sqlite') {
+  if (driver === 'pg') {
     const rows = await db.all(`SELECT c.conrelid::regclass::text AS child, a.attname AS column
       FROM pg_constraint c
       JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = ANY(c.conkey)
@@ -385,14 +385,14 @@ async function userForeignKeys(db) {
   return references;
 }
 
-export async function accountDeletionBlockers(db, userId, { now = new Date(), policy = retentionPolicy() } = {}) {
+export async function accountDeletionBlockers(db, userId, { now = new Date(), policy = retentionPolicy(), driver = db.kind || 'sqlite' } = {}) {
   const account = await db.get('SELECT id, email, disabled_at FROM users WHERE id = ?', userId);
   if (!account) throw new AccountDeletionBlockedError('ACCOUNT_NOT_FOUND', 'Account not found.', { userId });
   if (!account.disabled_at) {
     throw new AccountDeletionBlockedError('ACCOUNT_NOT_DISABLED',
       'Only a deactivated account can be deleted definitively.', { userId });
   }
-  const references = await userForeignKeys(db);
+  const references = await userForeignKeys(db, driver);
   const blocking = [];
   const safe = [];
   for (const reference of references) {
@@ -448,9 +448,12 @@ function assertDeletable(blockers, message) {
 }
 
 export async function deleteDeactivatedAccount(db, userId, { now = new Date(), apply = false, policy = retentionPolicy() } = {}) {
+  // The driver travels explicitly: a transactional executor (pg) drops the
+  // storage's kind, and the FK discovery has to follow the real dialect.
+  const driver = db.kind || 'sqlite';
   // Outer preflight: gives the dry-run the reference picture up front. It is
   // only a plan -- the checks below are recomputed inside the transaction.
-  const blockers = await accountDeletionBlockers(db, userId, { now, policy });
+  const blockers = await accountDeletionBlockers(db, userId, { now, policy, driver });
   assertDeletable(blockers, 'The account is still referenced; nothing was deleted.');
   if (!apply) return { applied: false, removed: null, ...blockers };
 
@@ -458,11 +461,11 @@ export async function deleteDeactivatedAccount(db, userId, { now = new Date(), a
     // Revalidate inside the transaction: an event inserted between the
     // preflight and here (e.g. a concurrent failed login on the disabled
     // account) must abort the deletion, not be left dangling.
-    const revalidated = await accountDeletionBlockers(tx, userId, { now, policy });
+    const revalidated = await accountDeletionBlockers(tx, userId, { now, policy, driver });
     assertDeletable(revalidated,
       'The account became referenced while the deletion was applied; nothing was deleted.');
     const authEvents = await pruneAuthEventsIn(tx, {
-      cutoff: revalidated.cutoff, now, userId, driver: db.kind || 'sqlite',
+      cutoff: revalidated.cutoff, now, userId, driver,
     });
     const deleted = { authEvents };
     for (const reference of revalidated.safe) {
