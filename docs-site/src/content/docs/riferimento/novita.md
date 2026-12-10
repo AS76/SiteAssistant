@@ -5,6 +5,10 @@ description: Le modifiche a SiteAssistant che cambiano il prodotto o il modo di 
 
 Questa pagina raccoglie le modifiche visibili a chi usa l'applicazione. Non è un changelog tecnico: per quello vale la cronologia dei commit nel repository.
 
+## 9 dicembre 2026
+
+- **Cantieri: ricerca indirizzi su richiesta.** Nel modulo di creazione cantiere la ricerca dell'ubicazione non suggerisce più mentre scrivi: parte quando premi **Cerca** accanto al campo oppure Invio. Ogni ricerca esplicita produce una sola richiesta al servizio di geocodifica, come richiede la policy di OpenStreetMap. Sotto il campo compare l'attribuzione © OpenStreetMap contributors. Se la ricerca non è disponibile puoi scrivere l'indirizzo a mano. Vedi [Cantieri](../../moduli/cantieri/).
+
 ## 8 dicembre 2026
 
 - **Dati dimostrativi: il dataset segue un giorno di riferimento.** Le date del dataset dimostrativo non sono più bloccate a metà novembre: le finestre dei cantieri, il diario, le attività e i timestamp registrati si spostano tutte dello stesso intervallo attorno a un giorno di riferimento, configurato con la variabile d'ambiente `DEMO_REFERENCE_DAY`. Nella demo ospitata il reset notturno lo porta alla data odierna, così i dati restano recenti senza lavoro manuale; senza la variabile il dataset resta ai valori predefiniti di novembre 2026, invariati byte per byte. Riapplicando il seed con un giorno di riferimento diverso i cantieri Northline ricostruiscono il proprio dataset con le date spostate, invece di fallire su righe non più riconoscibili; i record creati da una persona restano al loro posto, ma un record che dipende da una riga del dataset seeded può perdere quel legame. Gli identificativi non cambiano: riapplicare il seed aggiorna le stesse righe invece di inserirne di nuove. Vedi [Dati dimostrativi](../../guida/dati-dimostrativi/).
