@@ -5,6 +5,10 @@ description: Changes to SiteAssistant that change the product or how you use it.
 
 This page collects the changes visible to those who use the application. It is not a technical changelog: for that, see the commit history in the repository.
 
+## 9 December 2026
+
+- **Sites: address lookup on request.** In the new-site form, the location lookup no longer suggests addresses as you type: it runs when you press **Search** next to the field, or Enter. Each explicit search sends one request to the geocoding service, as the OpenStreetMap policy requires. An attribution line © OpenStreetMap contributors appears below the field. If the lookup is unavailable you can type the address by hand. See [Sites](../../moduli/cantieri/).
+
 ## 8 December 2026
 
 - **Demo data: the dataset follows a reference day.** The demo dataset's dates are no longer frozen in mid-November: the site windows, the diary, the tasks and the recorded timestamps all move by the same interval around a reference day, set with the `DEMO_REFERENCE_DAY` environment variable. On the hosted demo the nightly reset sets it to today's date, so the data stays recent without manual work; without the variable the dataset keeps its built-in November 2026 values, byte for byte unchanged. Re-applying the seed with a different reference day makes the Northline sites rebuild their dataset with the shifted dates, instead of failing on rows it can no longer recognise; records a person created stay in place, but a record that depends on a seeded fixture row can lose that link. Identifiers do not change: re-applying a seed updates the same rows instead of inserting new ones. See [Demo data](../../guida/dati-dimostrativi/).

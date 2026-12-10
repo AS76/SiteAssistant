@@ -1,5 +1,5 @@
 {
-  "code_commit": "9791ec2",
+  "code_commit": "72e7535",
   "reviewed_at": "2026-12-09",
-  "note": "Code commit the manual was last reviewed against; includes NCR UI #208, WIR server #212, WIR UI #213, the WIR attachment hint fix #215, the half-open validity boundary fix #219 and the Northline demo seed slices #222, #224, #226, #227 and #228. Then, up to 9791ec2: the Northline reset keeps rows a person created and the rows they name (#254, e5651e5). Coverage per commit: docs/sync/coverage-9791ec2.md. Updated by the docs automation."
+  "note": "Code commit the manual was last reviewed against; includes NCR UI #208, WIR server #212, WIR UI #213, the WIR attachment hint fix #215, the half-open validity boundary fix #219, the Northline demo seed slices #222, #224, #226, #227 and #228, the Northline reset fix #254 (e5651e5), the Nominatim usage-policy address lookup #256 (4bfa332, documented on request in Sites and What's new) and the weekly commitment cycle backend #251 (72e7535, no user-facing UI yet, not documented). Updated by the docs automation."
 }
