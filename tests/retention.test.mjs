@@ -9,6 +9,7 @@ import {
   planRetention, pruneAuthEvents, retentionPolicy,
 } from '../server/retention.mjs';
 import { runRetentionJob } from '../scripts/retention-cleanup.mjs';
+import { parseAccountDeletionArgs } from '../scripts/retention-account-delete.mjs';
 
 const daysAgo = days => new Date(Date.now() - days * 86400000).toISOString();
 
@@ -539,4 +540,112 @@ test('definitive account deletion removes only account-owned state and refuses r
   assert.equal(await db.get('SELECT id FROM users WHERE id = ?', 'delete-me'), undefined);
   assert.equal(await db.get('SELECT id FROM auth_events WHERE id = ?', 'delete-login'), undefined);
   assert.equal(await db.get('SELECT id FROM sessions WHERE id = ?', 'delete-session'), undefined);
+});
+
+test('definitive account deletion blocks audit events authored by the account', async t => {
+  const db = await temporaryDb(t);
+  const now = new Date('2026-06-15T12:00:00.000Z');
+  await insertAccount(db, 'audit-actor', { now, createdDaysAgo: 400, disabledDaysAgo: 10 });
+  await insertSite(db, 'site-audit', now);
+  await insertSession(db, 'audit-session', 'audit-actor', { now, createdDaysAgo: 10, expiresDaysAgo: -1 });
+  await insertLogin(db, 'audit-login', 'audit-actor', { now, daysAgo: 120 });
+  await db.run(`INSERT INTO audit_events (id, site_id, entity_type, entity_id, action, at, actor, changes)
+    VALUES (?, 'site-audit', 'task', 'entity-audit', 'create', ?, 'audit-actor', '{}')`,
+  'audit-event-1', at(now, 60));
+
+  await assert.rejects(() => deleteDeactivatedAccount(db, 'audit-actor', { now, apply: true }),
+    error => error instanceof AccountDeletionBlockedError &&
+      error.details.blocking.some(entry => entry.table === 'audit_events' && entry.column === 'actor' && entry.count === 1));
+  assert.equal((await db.get('SELECT COUNT(*) AS total FROM users WHERE id = ?', 'audit-actor')).total, 1);
+  assert.equal((await db.get('SELECT COUNT(*) AS total FROM audit_events WHERE actor = ?', 'audit-actor')).total, 1);
+});
+
+test('definitive account deletion honors the configured auth-event retention policy', async t => {
+  const db = await temporaryDb(t);
+  const now = new Date('2026-06-15T12:00:00.000Z');
+  const policy = retentionPolicy({ RETENTION_AUTH_EVENTS_DAYS: '40' });
+  await insertAccount(db, 'policy-delete', { now, createdDaysAgo: 400, disabledDaysAgo: 10 });
+  await insertLogin(db, 'policy-login', 'policy-delete', { now, daysAgo: 50 });
+
+  await assert.rejects(() => deleteDeactivatedAccount(db, 'policy-delete', { now, apply: true }),
+    error => error instanceof AccountDeletionBlockedError &&
+      error.details.authEvents.recent === 1);
+
+  const result = await deleteDeactivatedAccount(db, 'policy-delete', { now, apply: true, policy });
+  assert.equal(result.applied, true);
+  assert.equal(result.authEvents.eligible, 1);
+  assert.equal(result.removed.authEvents, 1);
+  assert.equal((await db.get('SELECT COUNT(*) AS total FROM auth_events WHERE id = ?', 'policy-login')).total, 0);
+  assert.equal((await db.get('SELECT COUNT(*) AS total FROM users WHERE id = ?', 'policy-delete')).total, 0);
+});
+
+test('definitive account deletion blocks shared views and removes only private ones', async t => {
+  const db = await temporaryDb(t);
+  const now = new Date('2026-06-15T12:00:00.000Z');
+  await insertAccount(db, 'view-owner', { now, createdDaysAgo: 400, disabledDaysAgo: 10 });
+  await insertSite(db, 'site-views', now);
+  const insertView = (id, ownerId, shared) => db.run(`INSERT INTO view_settings
+    (id, site_id, module, name, owner_id, shared, payload, created_at, updated_at)
+    VALUES (?, 'site-views', 'tasks', ?, ?, ${shared ? 'TRUE' : 'FALSE'}, '{}', ?, ?)`,
+  id, id, ownerId, at(now, 100), at(now, 100));
+  await insertView('view-private', 'view-owner', false);
+  await insertView('view-shared', 'view-owner', true);
+
+  await assert.rejects(() => deleteDeactivatedAccount(db, 'view-owner', { now, apply: true }),
+    error => error instanceof AccountDeletionBlockedError &&
+      error.details.blocking.some(entry => entry.table === 'view_settings' && entry.column === 'owner_id' && entry.count === 1) &&
+      error.details.safe.some(entry => entry.table === 'view_settings' && entry.column === 'owner_id'));
+  assert.equal((await db.get('SELECT COUNT(*) AS total FROM view_settings WHERE owner_id = ?', 'view-owner')).total, 2);
+  assert.equal((await db.get('SELECT COUNT(*) AS total FROM users WHERE id = ?', 'view-owner')).total, 1);
+
+  // With only a private view, the private view goes and the account is deleted.
+  await db.run('DELETE FROM view_settings WHERE id = ?', 'view-shared');
+  const result = await deleteDeactivatedAccount(db, 'view-owner', { now, apply: true });
+  assert.equal(result.applied, true);
+  assert.equal(result.removed['view_settings.owner_id'], 1);
+  assert.equal((await db.get('SELECT COUNT(*) AS total FROM view_settings WHERE owner_id = ?', 'view-owner')).total, 0);
+  assert.equal((await db.get('SELECT COUNT(*) AS total FROM users WHERE id = ?', 'view-owner')).total, 0);
+});
+
+test('demo deactivation is evaluated before auth-event pruning deletes the last login', async t => {
+  const db = await temporaryDb(t);
+  const now = new Date('2026-06-15T12:00:00.000Z');
+  await insertAccount(db, 'demo-last-login', { now, demo: true, createdDaysAgo: 200 });
+  await insertLogin(db, 'demo-login-40', 'demo-last-login', { now, daysAgo: 50 });
+
+  const policy = retentionPolicy({
+    RETENTION_AUTH_EVENTS_DAYS: '40',
+    RETENTION_DEMO_ACCOUNT_INACTIVE_DAYS: '90',
+  });
+  const plan = await planRetention(db, { now, policy });
+  // The plan excludes the account: the last login is 50 days old, well inside the 90-day window.
+  assert.equal(plan.counts.demoAccountsToDisable, 0);
+  assert.equal(plan.counts.authEvents, 1);
+
+  const applied = await applyRetention(db, plan, { apply: true, now });
+  assert.equal(applied.deactivated.accounts, 0);
+  assert.equal((await userRow(db, 'demo-last-login')).disabled_at, null);
+  // The event is older than the 40-day auth cutoff, so it is still pruned.
+  assert.equal(applied.deleted.authEvents, 1);
+  assert.equal((await db.get('SELECT COUNT(*) AS total FROM auth_events WHERE id = ?', 'demo-login-40')).total, 0);
+});
+
+test('account deletion CLI selects an account without --apply', () => {
+  assert.deepEqual(parseAccountDeletionArgs(['--dry-run', '--email', 'owner@example.invalid']),
+    { apply: false, email: 'owner@example.invalid' });
+  assert.deepEqual(parseAccountDeletionArgs(['owner@example.invalid']),
+    { apply: false, email: 'owner@example.invalid' });
+  assert.deepEqual(parseAccountDeletionArgs(['--apply', '--confirm', 'owner@example.invalid', '--email', 'owner@example.invalid']),
+    { apply: true, email: 'owner@example.invalid' });
+  assert.deepEqual(parseAccountDeletionArgs(['--apply', '--confirm', 'owner@example.invalid', 'owner@example.invalid']),
+    { apply: true, email: 'owner@example.invalid' });
+  assert.throws(() => parseAccountDeletionArgs(['--confirm', 'owner@example.invalid']), /only valid with --apply/);
+  assert.throws(() => parseAccountDeletionArgs([]), /An account is required/);
+  assert.throws(() => parseAccountDeletionArgs(['--apply', '--confirm', 'owner@example.invalid']), /An account is required/);
+  assert.throws(() => parseAccountDeletionArgs(['--apply', '--email', 'other@example.invalid', '--confirm', 'owner@example.invalid']), /--confirm email must match/);
+  assert.throws(() => parseAccountDeletionArgs(['--apply', '--email', 'owner@example.invalid']), /--apply requires --confirm/);
+  assert.throws(() => parseAccountDeletionArgs(['--email', 'owner@example.invalid', 'other@example.invalid']), /only be selected once/);
+  assert.throws(() => parseAccountDeletionArgs(['--apply', '--confirm', 'owner@example.invalid', '--dry-run']), /cannot be combined with --dry-run/);
+  assert.throws(() => parseAccountDeletionArgs(['owner@example.invalid', '--confirm', 'owner@example.invalid']), /only valid with --apply/);
+  assert.throws(() => parseAccountDeletionArgs(['--bogus', 'x@example.invalid']), /Unknown account deletion option/);
 });

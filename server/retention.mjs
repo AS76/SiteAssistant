@@ -246,26 +246,14 @@ export async function applyRetention(db, plan, { apply = false, now = new Date()
     async () => Number((await db.run(`DELETE FROM sessions ${expiredSessions}`,
       cutoffs.sessions, cutoffs.sessions)).rowCount || 0));
 
-  const authEvents = await run('authEvents', plan.counts.authEvents,
-    () => pruneAuthEvents(db, { cutoff: cutoffs.authEvents, now }));
-
-  const invitations = await run('expiredInvitations', plan.counts.expiredInvitations,
-    async () => Number((await db.run(`DELETE FROM invitations ${expiredInvitations}`,
-      cutoffs.invitations)).rowCount || 0));
-
-  const closed = await run('closedSignupRequests', plan.counts.closedSignupRequests,
-    async () => Number((await db.run(`DELETE FROM signup_requests ${closedSignupRequests}`,
-      cutoffs.signupRequests)).rowCount || 0));
-
-  const pending = await run('pendingSignupRequests', plan.counts.pendingSignupRequests,
-    async () => Number((await db.run(`DELETE FROM signup_requests ${pendingSignupRequests}`,
-      cutoffs.pendingSignupRequests)).rowCount || 0));
-
   // Disabling an account and revoking its sessions is one unit of work: the same
   // transaction either keeps the account usable or cuts it off entirely. The
   // candidate rule is recomputed here, so an owner who would leave a site without
   // an enabled administrator cannot be disabled even if membership changed after
-  // the plan was computed.
+  // the plan was computed. This step must run before auth-event pruning: the
+  // plan (and the re-computed rule) reads the last successful login from
+  // auth_events, and deleting those events would turn every account into a
+  // candidate anchored on its creation date.
   const deactivated = await run('demoAccountsToDisable', plan.counts.demoAccountsToDisable, async () => {
     const result = await db.transaction(async tx => {
       const demoPlan = await demoDisablePlan(tx, cutoffs.demoAccountInactivity);
@@ -280,6 +268,21 @@ export async function applyRetention(db, plan, { apply = false, now = new Date()
     });
     return { ...result, deleted: result.accounts };
   });
+
+  const authEvents = await run('authEvents', plan.counts.authEvents,
+    () => pruneAuthEvents(db, { cutoff: cutoffs.authEvents, now }));
+
+  const invitations = await run('expiredInvitations', plan.counts.expiredInvitations,
+    async () => Number((await db.run(`DELETE FROM invitations ${expiredInvitations}`,
+      cutoffs.invitations)).rowCount || 0));
+
+  const closed = await run('closedSignupRequests', plan.counts.closedSignupRequests,
+    async () => Number((await db.run(`DELETE FROM signup_requests ${closedSignupRequests}`,
+      cutoffs.signupRequests)).rowCount || 0));
+
+  const pending = await run('pendingSignupRequests', plan.counts.pendingSignupRequests,
+    async () => Number((await db.run(`DELETE FROM signup_requests ${pendingSignupRequests}`,
+      cutoffs.pendingSignupRequests)).rowCount || 0));
 
   return {
     ...plan,
@@ -374,7 +377,7 @@ async function userForeignKeys(db) {
   return references;
 }
 
-export async function accountDeletionBlockers(db, userId, { now = new Date(), policy = DEFAULT_RETENTION } = {}) {
+export async function accountDeletionBlockers(db, userId, { now = new Date(), policy = retentionPolicy() } = {}) {
   const account = await db.get('SELECT id, email, disabled_at FROM users WHERE id = ?', userId);
   if (!account) throw new AccountDeletionBlockedError('ACCOUNT_NOT_FOUND', 'Account not found.', { userId });
   if (!account.disabled_at) {
@@ -389,12 +392,28 @@ export async function accountDeletionBlockers(db, userId, { now = new Date(), po
       throw new AccountDeletionBlockedError('ACCOUNT_REFERENCE_UNSAFE',
         'A foreign key to users has an unsupported identifier.', { reference });
     }
+    if (reference.table === 'view_settings' && reference.column === 'owner_id') {
+      // A shared view is exposed to every site member: it is not account-owned
+      // state and must block deletion. Only private views may be removed.
+      const shared = Number((await db.get(`SELECT COUNT(*) AS total FROM "${reference.table}"
+        WHERE "${reference.column}" = ? AND shared = TRUE`, userId)).total);
+      if (shared > 0) blocking.push({ ...reference, count: shared });
+      const privateCount = Number((await db.get(`SELECT COUNT(*) AS total FROM "${reference.table}"
+        WHERE "${reference.column}" = ? AND shared = FALSE`, userId)).total);
+      if (privateCount > 0) safe.push({ ...reference, count: privateCount });
+      continue;
+    }
     const total = Number((await db.get(`SELECT COUNT(*) AS total FROM "${reference.table}"
       WHERE "${reference.column}" = ?`, userId)).total);
     if (total === 0) continue;
     const entry = { ...reference, count: total };
     (SAFE_ACCOUNT_REFERENCES.has(`${reference.table}.${reference.column}`) ? safe : blocking).push(entry);
   }
+  // audit_events.actor is a plain TEXT reference to users: it is invisible to
+  // the foreign-key discovery above, so it is checked explicitly. Deleting the
+  // account would leave events whose actor name later resolves to null.
+  const auditTotal = Number((await db.get('SELECT COUNT(*) AS total FROM audit_events WHERE actor = ?', userId)).total);
+  if (auditTotal > 0) blocking.push({ table: 'audit_events', column: 'actor', count: auditTotal });
   const cutoff = isoBefore(now, policy.authEventsDays);
   const authTotal = Number((await db.get('SELECT COUNT(*) AS total FROM auth_events WHERE user_id = ?', userId)).total);
   const held = Number((await db.get(`SELECT COUNT(*) AS total FROM auth_events a
@@ -413,8 +432,8 @@ export async function accountDeletionBlockers(db, userId, { now = new Date(), po
   };
 }
 
-export async function deleteDeactivatedAccount(db, userId, { now = new Date(), apply = false } = {}) {
-  const blockers = await accountDeletionBlockers(db, userId, { now });
+export async function deleteDeactivatedAccount(db, userId, { now = new Date(), apply = false, policy = retentionPolicy() } = {}) {
+  const blockers = await accountDeletionBlockers(db, userId, { now, policy });
   if (blockers.blocking.length > 0 || blockers.authEvents.recent > 0 || blockers.authEvents.held > 0) {
     throw new AccountDeletionBlockedError('ACCOUNT_DELETION_BLOCKED',
       'The account is still referenced; nothing was deleted.', blockers);
@@ -427,7 +446,8 @@ export async function deleteDeactivatedAccount(db, userId, { now = new Date(), a
     });
     const deleted = { authEvents };
     for (const reference of blockers.safe) {
-      const result = await tx.run(`DELETE FROM "${reference.table}" WHERE "${reference.column}" = ?`, userId);
+      const predicate = reference.table === 'view_settings' ? ' AND shared = FALSE' : '';
+      const result = await tx.run(`DELETE FROM "${reference.table}" WHERE "${reference.column}" = ?${predicate}`, userId);
       deleted[`${reference.table}.${reference.column}`] = Number(result.rowCount || 0);
     }
     const account = await tx.run('DELETE FROM users WHERE id = ?', userId);

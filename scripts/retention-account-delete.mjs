@@ -1,19 +1,46 @@
 import { pathToFileURL } from 'node:url';
 import { openDb, closeDb } from '../server/db.mjs';
-import { AccountDeletionBlockedError, deleteDeactivatedAccount } from '../server/retention.mjs';
+import { AccountDeletionBlockedError, deleteDeactivatedAccount, retentionPolicy } from '../server/retention.mjs';
 
 export function parseAccountDeletionArgs(argv) {
   const apply = argv.includes('--apply');
-  const index = argv.indexOf('--confirm');
-  const email = index >= 0 ? argv[index + 1] : null;
-  if (argv.some(arg => !['--apply', '--confirm', '--dry-run'].includes(arg) && arg !== email)) {
-    throw new Error('Unknown account deletion option.');
+  let selector = null;
+  let confirm = null;
+  const positional = [];
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === '--apply' || arg === '--dry-run') continue;
+    if (arg === '--email' || arg === '--confirm') {
+      const value = argv[i + 1];
+      if (!value || value.startsWith('--')) throw new Error(`${arg} requires an email.`);
+      if (arg === '--email') {
+        if (selector) throw new Error('An account can only be selected once.');
+        selector = value;
+      } else {
+        if (confirm) throw new Error('--confirm can only be used once.');
+        confirm = value;
+      }
+      i += 1;
+      continue;
+    }
+    if (arg.startsWith('--')) throw new Error('Unknown account deletion option.');
+    positional.push(arg);
   }
-  if (apply && (!email || argv.includes('--dry-run'))) {
-    throw new Error('--apply requires --confirm <email> and cannot be combined with --dry-run.');
+  if (positional.length > 1) throw new Error('Expected at most one account selector.');
+  if (positional.length === 1) {
+    if (selector) throw new Error('An account can only be selected once.');
+    selector = positional[0];
   }
-  if (!apply && email) throw new Error('--confirm is only valid with --apply.');
-  return { apply, email };
+  if (apply) {
+    if (argv.includes('--dry-run')) throw new Error('--apply cannot be combined with --dry-run.');
+    if (!confirm) throw new Error('--apply requires --confirm <email>.');
+    if (!selector) throw new Error('An account is required: pass --email <email> or an email as a positional argument.');
+    if (confirm !== selector) throw new Error('--confirm email must match the account selector.');
+  } else {
+    if (confirm) throw new Error('--confirm is only valid with --apply.');
+    if (!selector) throw new Error('An account is required: pass --email <email> or an email as a positional argument.');
+  }
+  return { apply, email: selector };
 }
 
 async function main() {
@@ -26,7 +53,7 @@ async function main() {
       process.exitCode = 1;
       return;
     }
-    const result = await deleteDeactivatedAccount(db, account.id, { apply: options.apply });
+    const result = await deleteDeactivatedAccount(db, account.id, { apply: options.apply, policy: retentionPolicy() });
     console.log(JSON.stringify({
       applied: result.applied,
       account: result.account,
