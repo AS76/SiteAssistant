@@ -183,6 +183,10 @@
     "definition": "PRIMARY KEY (id)",
     "validated": true
   },
+  "constraint auth_events.auth_events_user_id_fk": {
+    "definition": "FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL",
+    "validated": true
+  },
   "constraint auth_events_retention_window.auth_events_retention_window_id_check": {
     "definition": "CHECK ((id = 1))",
     "validated": true
@@ -3268,7 +3272,7 @@
     "validated": true
   },
   "function auth_events_append_only()": {
-    "definition": "CREATE OR REPLACE FUNCTION auth_events_append_only()\n RETURNS trigger\n LANGUAGE plpgsql\nAS $function$\nBEGIN\n  IF TG_OP = 'DELETE' AND EXISTS (\n    SELECT 1 FROM auth_events_retention_window w\n     WHERE w.id = 1\n       AND OLD.created_at < w.cutoff_at\n       AND w.cutoff_at <= now() - interval '30 days'\n  ) THEN\n    RETURN OLD;\n  END IF;\n  RAISE EXCEPTION 'auth_events is append-only';\nEND;\n$function$\n"
+    "definition": "CREATE OR REPLACE FUNCTION auth_events_append_only()\n RETURNS trigger\n LANGUAGE plpgsql\nAS $function$\nBEGIN\n  IF TG_OP = 'DELETE' AND EXISTS (\n    SELECT 1 FROM auth_events_retention_window w\n     WHERE w.id = 1\n       AND OLD.created_at < w.cutoff_at\n       AND w.cutoff_at <= now() - interval '30 days'\n  ) THEN\n    RETURN OLD;\n  END IF;\n  IF TG_OP = 'UPDATE' AND OLD.user_id IS NOT NULL AND NEW.user_id IS NULL AND\n    ROW(OLD.id, OLD.event, OLD.outcome, OLD.ip, OLD.user_agent, OLD.detail_json, OLD.created_at)\n    IS NOT DISTINCT FROM\n    ROW(NEW.id, NEW.event, NEW.outcome, NEW.ip, NEW.user_agent, NEW.detail_json, NEW.created_at)\n  THEN\n    RETURN NEW;\n  END IF;\n  RAISE EXCEPTION 'auth_events is append-only';\nEND;\n$function$\n"
   },
   "function client_message_state_events_append_only()": {
     "definition": "CREATE OR REPLACE FUNCTION client_message_state_events_append_only()\n RETURNS trigger\n LANGUAGE plpgsql\nAS $function$\nBEGIN\n  IF TG_OP = 'DELETE' AND NOT EXISTS (SELECT 1 FROM client_messages WHERE id = OLD.message_id) THEN\n    RETURN OLD;\n  END IF;\n  RAISE EXCEPTION 'client_message_state_events is append-only';\nEND;\n$function$\n"
