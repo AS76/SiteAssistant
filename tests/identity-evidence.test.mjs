@@ -355,8 +355,16 @@ test('synthetic evidence seed presents comparable and incomparable exports and a
   const account = await db.get("SELECT id, email FROM users WHERE email = 'demo-responsible@example.invalid'");
   assert.deepEqual(await db.all('SELECT user_id FROM user_permissions'), []);
   await changePermission(db, 'grant', INVITATION_PERMISSION, account.email);
-  const invitation = await createInvitation(db, 'reset-check@example.invalid', account.id,
-    { mailer: async () => {}, publicUrl: 'https://invite.example.invalid' });
+  const previousOpen = process.env.INVITATIONS_OPEN;
+  process.env.INVITATIONS_OPEN = '1';
+  let invitation;
+  try {
+    invitation = await createInvitation(db, 'reset-check@example.invalid', account.id,
+      { mailer: async () => {}, publicUrl: 'https://invite.example.invalid' });
+  } finally {
+    if (previousOpen === undefined) delete process.env.INVITATIONS_OPEN;
+    else process.env.INVITATIONS_OPEN = previousOpen;
+  }
   await changePermission(db, 'revoke', INVITATION_PERMISSION, account.email);
   await withDemoEnvironment(() => resetDemo(db));
   assert.deepEqual(await db.all('SELECT * FROM deviation_exports'), []);

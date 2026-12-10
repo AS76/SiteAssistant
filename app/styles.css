@@ -1267,3 +1267,8 @@ footer{font-size:11px}
 .wir-outcomes { border: 0; padding: 0; margin-block: .5rem; display: grid; gap: .35rem; }
 .wir-outcome { display: flex; gap: .4rem; align-items: baseline; }
 .wir-ncr-field { margin-block-start: .5rem; }
+
+/* Address search: explicit trigger, not autocomplete (OpenStreetMap policy). */
+.location-search-row { display: flex; gap: 8px; align-items: stretch; }
+.location-search-row input { flex: 1 1 auto; min-width: 0; }
+.location-search-row button { flex: 0 0 auto; align-self: stretch; }

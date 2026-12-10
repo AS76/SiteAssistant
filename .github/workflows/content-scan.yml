@@ -4,6 +4,9 @@ on:
   push:
     branches: ['**']
   pull_request:
+    # 'edited' matters: the language job must re-read the text when an author corrects
+    # a title or body without touching the code.
+    types: [opened, synchronize, reopened, edited]
   workflow_dispatch:
 
 jobs:
@@ -13,3 +16,21 @@ jobs:
       - uses: actions/checkout@v4
       - name: Secret e dati personali nei file tracciati
         run: sh scripts/content-scan.sh
+
+  # CONTRIBUTING.md, "Repository language": descriptions are in English. The squash merge
+  # makes the pull request title the commit subject, so title and body are both checked.
+  # This job lives here instead of in its own workflow: one more required check, not one
+  # more moving file.
+  pr-language:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Read the pull request
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+        run: gh api "repos/$REPO/pulls/$PR" > pr.json
+      - name: Reject an Italian title or body
+        run: node scripts/pr-language.mjs pr.json

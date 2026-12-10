@@ -982,7 +982,8 @@ export const messages = {
     dashEfficiencyCoverage: 'L’efficienza usa le prenotazioni app del periodo completo. Le ore sorgente coprono tutte le giornate disponibili; non dimostrano che tutte le ore siano state prenotate. Con registrazioni incomplete il rapporto è parziale.',
     kpiBookedHours: "Ore prenotate in app · ultime sei settimane",
     kpiOpenClaims: "Claim aperti",
-    locationHint: "Inizia a scrivere l'indirizzo e scegli un suggerimento",
+    locationHint: "Scrivi l'indirizzo e premi Cerca (o Invio)",
+    locationSearch: "Cerca",
     locationNoResult: "Nessun indirizzo trovato: puoi scriverlo a mano.",
     locationUnavailable: "Ricerca indirizzi non disponibile: scrivi a mano.",
 
@@ -2800,7 +2801,8 @@ export const messages = {
     dashEfficiencyCoverage: 'Efficiency uses app bookings for the full period. Source hours cover all available workdays; they do not prove that all hours were booked. With incomplete bookings the ratio is partial.',
     kpiBookedHours: "Hours booked in app · last six weeks",
     kpiOpenClaims: "Open claims",
-    locationHint: "Start typing the address and pick a suggestion",
+    locationHint: "Type the address, then press Search (or Enter)",
+    locationSearch: "Search",
     locationNoResult: "No address found: you can type it manually.",
     locationUnavailable: "Address lookup unavailable: type it manually.",
 

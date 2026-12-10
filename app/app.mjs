@@ -6282,13 +6282,16 @@ async function fillLocationSuggestions(input) {
 }
 function wireLocationLookup() {
   const input = document.querySelector('#field-location');
-  if (!input) return;
-  let timer;
-  input.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(() => { void fillLocationSuggestions(input); }, 400); });
+  const button = document.querySelector('#location-search');
+  if (!input || !button) return;
+  // One request per explicit search: the OpenStreetMap policy forbids autocomplete.
+  const run = () => { void fillLocationSuggestions(input); };
+  button.addEventListener('click', run);
+  input.addEventListener('keydown', event => { if (event.key === 'Enter') { event.preventDefault(); run(); } });
 }
 function showSiteForm() {
   if (offline) return toast(t('coreOnlineOnly'));
-  showModal(t('newSite'), `<form id="site-form"><div class="form-error" role="alert" tabindex="-1" hidden></div><div class="form-grid">${field('code', 'code', '', { required: true, max: 30, hint: 'codeHint' })}${field('name', 'name', '', { required: true, max: 120 })}<label class="field full" for="field-location"><span>${t('location')} <small>(${t('optional')})</small></span><input name="location" id="field-location" list="location-options" autocomplete="off" maxlength="160" placeholder="${t('locationHint')}"><datalist id="location-options"></datalist><small id="location-hint" class="note"></small></label>${siteConfigurationFields()}${field('startDate', 'start', today(), { type: 'date' })}${field('endDate', 'end', '', { type: 'date' })}</div>${formActions()}</form>`);
+  showModal(t('newSite'), `<form id="site-form"><div class="form-error" role="alert" tabindex="-1" hidden></div><div class="form-grid">${field('code', 'code', '', { required: true, max: 30, hint: 'codeHint' })}${field('name', 'name', '', { required: true, max: 120 })}<label class="field full" for="field-location"><span>${t('location')} <small>(${t('optional')})</small></span><div class="location-search-row"><input name="location" id="field-location" list="location-options" autocomplete="off" maxlength="160" placeholder="${t('locationHint')}"><button type="button" class="secondary" id="location-search">${esc(t('locationSearch'))}</button></div><datalist id="location-options"></datalist><small id="location-hint" class="note"></small><small class="note">© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap contributors</a></small></label>${siteConfigurationFields()}${field('startDate', 'start', today(), { type: 'date' })}${field('endDate', 'end', '', { type: 'date' })}</div>${formActions()}</form>`);
   wireLocationLookup();
 }
 function taskResponsibleFields() {

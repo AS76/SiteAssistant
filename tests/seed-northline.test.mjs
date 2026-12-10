@@ -9,7 +9,7 @@ import { test } from 'node:test';
 import { createLoginLimiter, login } from '../server/auth.mjs';
 import { certificationStatus } from '../server/certifications.mjs';
 import { operationalDate } from '../server/operational-day.mjs';
-import { materialiseAttachmentObjects } from '../server/seed-northline.mjs';
+import { declaredAttachmentLocators, materialiseAttachmentObjects } from '../server/seed-northline.mjs';
 import { compositeKeys, fixtureRecordId, northlineLedgerPrefix } from '../server/demo-seed-registry.mjs';
 import { apply as applyDemo, classifyUnregistered, reset as resetDemo, resetAndApply } from '../server/seed-demo.mjs';
 import { apply, buildDataset, plan, registerExisting, reset } from '../server/seed-northline.mjs';
@@ -847,4 +847,17 @@ test('attachment materialisation writes nothing when reset removed the rows', as
   const result = await materialiseAttachmentObjects({ storage, objects, persistedSha256: new Map() });
   assert.deepEqual(result, { created: 0, existing: 0, skipped: 1 });
   assert.equal(writes, 0);
+});
+
+test('every seeded attachment row declares exactly its own storage object', () => {
+  const before = declaredAttachmentLocators().length;
+  const dataset = buildDataset();
+  const declared = declaredAttachmentLocators().slice(before);
+  const rows = (dataset.get('attachments') ?? []).map(row => row.storage_locator);
+  assert.ok(rows.length > 0, 'the fixture must declare attachments');
+  assert.equal(declared.length, rows.length,
+    'each attachment row must declare one object, otherwise the demo shows a file that cannot open');
+  assert.equal(new Set(declared).size, declared.length, 'declared locators must be unique');
+  assert.deepEqual([...declared].sort(), [...rows].sort(),
+    'declared locators must match the attachment rows exactly, not merely in number');
 });
