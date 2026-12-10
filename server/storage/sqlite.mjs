@@ -10,6 +10,8 @@ export class SqliteStorage {
   constructor(path, { readOnly = false } = {}) {
     this.#db = new DatabaseSync(path, { readOnly });
     this.#executor = {
+      // Mirror pg: the dialect travels with the executor, transaction or not.
+      kind: 'sqlite',
       all: async (sql, ...params) => this.#db.prepare(sql).all(...params),
       get: async (sql, ...params) => this.#db.prepare(sql).get(...params),
       run: async (sql, ...params) => {
@@ -72,5 +74,9 @@ export class SqliteStorage {
 
   get isOpen() {
     return this.#db.isOpen;
+  }
+
+  get kind() {
+    return 'sqlite';
   }
 }

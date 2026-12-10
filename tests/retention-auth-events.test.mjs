@@ -45,6 +45,15 @@ test('dry-run is the default and can be requested explicitly', () => {
   assert.equal(parseMaintenanceOptions(['--dry-run'], { ...env, RETENTION_AUTH_EVENTS_DAYS: '30' }).days, 30);
 });
 
+test('a cutoff newer than the 30-day floor is refused before any query', async () => {
+  const client = mockClient();
+  await assert.rejects(
+    runMaintenance(client, { apply: false, expectedRole: 'maintenance', days: 1 }, now),
+    /at least 30 days/,
+  );
+  assert.equal(client.queries.length, 0);
+});
+
 const now = Date.parse('2026-04-01T00:00:00Z');
 const cutoff = '2026-01-01T00:00:00.000Z';
 const triggerSteps = [
@@ -52,7 +61,12 @@ const triggerSteps = [
   'LOCK TABLE app.auth_events IN SHARE ROW EXCLUSIVE MODE',
   'trigger',
   'ALTER TABLE app.auth_events DISABLE TRIGGER auth_events_no_mutation',
-  'DELETE FROM app.auth_events WHERE created_at < $1::timestamptz',
+  `DELETE FROM app.auth_events
+  WHERE created_at < $1::timestamptz
+    AND NOT EXISTS (
+      SELECT 1 FROM app.auth_event_investigations i
+       WHERE i.auth_event_id = app.auth_events.id AND i.closed_at IS NULL
+    )`,
   'ALTER TABLE app.auth_events ENABLE TRIGGER auth_events_no_mutation',
   'trigger',
 ];

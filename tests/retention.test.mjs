@@ -4,7 +4,12 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { openDb, closeDb } from '../server/db.mjs';
-import { applyRetention, parseRetentionArgs, planRetention, retentionPolicy } from '../server/retention.mjs';
+import {
+  AccountDeletionBlockedError, applyRetention, deleteDeactivatedAccount, parseRetentionArgs,
+  planRetention, pruneAuthEvents, retentionPolicy,
+} from '../server/retention.mjs';
+import { runRetentionJob } from '../scripts/retention-cleanup.mjs';
+import { parseAccountDeletionArgs } from '../scripts/retention-account-delete.mjs';
 
 const daysAgo = days => new Date(Date.now() - days * 86400000).toISOString();
 
@@ -97,20 +102,21 @@ test('retention is dry-run by default and deletes only eligible rows when applie
   const policy = retentionPolicy({});
   const plan = await planRetention(db, { policy });
   assert.deepEqual(plan.counts, {
-    expiredSessions: 1, authEvents: 1, closedSignupRequests: 1, expiredInvitations: 0, pendingSignupRequests: 0,
+    expiredSessions: 1, authEvents: 1, authEventsHeld: 0, closedSignupRequests: 1, expiredInvitations: 0,
+    pendingSignupRequests: 0,
     demoAccountsToDisable: 0, demoAccountsProtected: 0, demoAccountsPendingDeletion: 0,
   });
-  assert.match(plan.blocked.authEvents, /append-only/);
   const dry = await applyRetention(db, plan);
   assert.equal(dry.applied, false);
   assert.equal((await db.get('SELECT COUNT(*) AS total FROM sessions')).total, 2);
+  assert.equal((await db.get('SELECT COUNT(*) AS total FROM auth_events')).total, 2);
   const applied = await applyRetention(db, plan, { apply: true });
   assert.equal(applied.applied, true);
   assert.deepEqual(applied.deleted, {
-    expiredSessions: 1, authEvents: 0, closedSignupRequests: 1, expiredInvitations: 0, pendingSignupRequests: 0,
+    expiredSessions: 1, authEvents: 1, closedSignupRequests: 1, expiredInvitations: 0, pendingSignupRequests: 0,
   });
   assert.equal((await db.get('SELECT COUNT(*) AS total FROM sessions')).total, 1);
-  assert.equal((await db.get('SELECT COUNT(*) AS total FROM auth_events')).total, 2);
+  assert.equal((await db.get('SELECT COUNT(*) AS total FROM auth_events')).total, 1);
   assert.equal((await db.get('SELECT COUNT(*) AS total FROM signup_requests')).total, 1);
   assert.equal((await db.get('SELECT status FROM signup_requests')).status, 'pending');
 });
@@ -121,7 +127,7 @@ test('expired invitations and never-decided signup requests are purged after the
   const now = new Date('2026-06-15T12:00:00.000Z');
   await insertUser(db, userId);
   await insertInvitation(db, 'i-old-unused', {
-    createdBy: userId, email: 'unused@example.invalid', now, expiresDaysAgo: 8,
+    createdBy: userId, email: 'unused@example.invalid', now, expiresDaysAgo: 31,
   });
   await insertInvitation(db, 'i-recent-unused', {
     createdBy: userId, email: 'recent@example.invalid', now, expiresDaysAgo: 1,
@@ -129,13 +135,13 @@ test('expired invitations and never-decided signup requests are purged after the
   // The transport accepted the message (acceptance_state = 'accepted'), but nobody
   // ever used the invitation: it is an abandoned row, not history.
   await insertInvitation(db, 'i-sent-never-used', {
-    createdBy: userId, email: 'accepted@example.invalid', now, expiresDaysAgo: 9, acceptedDaysAgo: 9,
+    createdBy: userId, email: 'accepted@example.invalid', now, expiresDaysAgo: 32, acceptedDaysAgo: 32,
   });
   await insertInvitation(db, 'i-revoked', {
-    createdBy: userId, email: 'revoked@example.invalid', now, expiresDaysAgo: 9, revokedDaysAgo: 8,
+    createdBy: userId, email: 'revoked@example.invalid', now, expiresDaysAgo: 32, revokedDaysAgo: 8,
   });
   await insertInvitation(db, 'i-used', {
-    createdBy: userId, email: 'used@example.invalid', now, expiresDaysAgo: 9, usedDaysAgo: 10,
+    createdBy: userId, email: 'used@example.invalid', now, expiresDaysAgo: 32, usedDaysAgo: 10,
   });
   await insertSignupRequest(db, 's-pending-old', { now, status: 'pending', requestedDaysAgo: 8 });
   await insertSignupRequest(db, 's-pending-recent', { now, status: 'pending', requestedDaysAgo: 1 });
@@ -145,7 +151,7 @@ test('expired invitations and never-decided signup requests are purged after the
 
   const policy = retentionPolicy({});
   const plan = await planRetention(db, { now, policy });
-  assert.equal(plan.cutoffs.invitations, '2026-06-08T12:00:00.000Z');
+  assert.equal(plan.cutoffs.invitations, '2026-05-16T12:00:00.000Z');
   assert.equal(plan.cutoffs.pendingSignupRequests, '2026-06-08T12:00:00.000Z');
   assert.equal(plan.counts.expiredInvitations, 2);
   assert.equal(plan.counts.pendingSignupRequests, 1);
@@ -153,7 +159,7 @@ test('expired invitations and never-decided signup requests are purged after the
 
   const dry = await applyRetention(db, plan);
   assert.equal(dry.applied, false);
-  assert.equal(dry.deleted, undefined);
+  assert.equal(dry.deleted, null);
   assert.equal((await db.get('SELECT COUNT(*) AS total FROM invitations')).total, 5);
   assert.equal((await db.get('SELECT COUNT(*) AS total FROM signup_requests')).total, 4);
 
@@ -166,12 +172,12 @@ test('expired invitations and never-decided signup requests are purged after the
 });
 
 test('invitation and pending signup windows come from the environment with a safe default', async t => {
-  assert.equal(retentionPolicy({}).expiredInvitationsDays, 7);
+  assert.equal(retentionPolicy({}).expiredInvitationsDays, 30);
   assert.equal(retentionPolicy({}).pendingSignupRequestsDays, 7);
   assert.equal(retentionPolicy({ RETENTION_EXPIRED_INVITATIONS_DAYS: '3' }).expiredInvitationsDays, 3);
   assert.equal(retentionPolicy({ RETENTION_PENDING_SIGNUP_REQUESTS_DAYS: '2' }).pendingSignupRequestsDays, 2);
   for (const invalid of ['0', '-5', '1.5', 'abc', '']) {
-    assert.equal(retentionPolicy({ RETENTION_EXPIRED_INVITATIONS_DAYS: invalid }).expiredInvitationsDays, 7);
+    assert.equal(retentionPolicy({ RETENTION_EXPIRED_INVITATIONS_DAYS: invalid }).expiredInvitationsDays, 30);
     assert.equal(retentionPolicy({ RETENTION_PENDING_SIGNUP_REQUESTS_DAYS: invalid }).pendingSignupRequestsDays, 7);
   }
 
@@ -185,11 +191,12 @@ test('invitation and pending signup windows come from the environment with a saf
   assert.equal(plan.cutoffs.invitations, '2026-06-12T12:00:00.000Z');
   assert.equal(plan.cutoffs.pendingSignupRequests, '2026-06-13T12:00:00.000Z');
   assert.deepEqual(plan.counts, {
-    expiredSessions: 0, authEvents: 0, closedSignupRequests: 0, expiredInvitations: 0, pendingSignupRequests: 0,
+    expiredSessions: 0, authEvents: 0, authEventsHeld: 0, closedSignupRequests: 0, expiredInvitations: 0,
+    pendingSignupRequests: 0,
     demoAccountsToDisable: 0, demoAccountsProtected: 0, demoAccountsPendingDeletion: 0,
   });
   const defaulted = await planRetention(db, { now, policy: retentionPolicy({}) });
-  assert.equal(defaulted.cutoffs.invitations, '2026-06-08T12:00:00.000Z');
+  assert.equal(defaulted.cutoffs.invitations, '2026-05-16T12:00:00.000Z');
   assert.equal(defaulted.cutoffs.pendingSignupRequests, '2026-06-08T12:00:00.000Z');
 });
 
@@ -259,11 +266,11 @@ test('inactive demo accounts are disabled with their sessions revoked; active, n
   assert.equal(plan.counts.demoAccountsToDisable, 3);
   assert.equal(plan.counts.demoAccountsProtected, 1);
   assert.equal(plan.counts.demoAccountsPendingDeletion, 1);
-  assert.match(plan.blocked.demoAccountDeletion, /no deletion/);
+  assert.match(plan.blocked.demoAccountDeletion, /count only/);
 
   const dry = await applyRetention(db, plan);
   assert.equal(dry.applied, false);
-  assert.equal(dry.deactivated, undefined);
+  assert.equal(dry.deactivated, null);
   assert.equal((await userRow(db, 'demo-idle')).disabled_at, null);
   assert.equal((await db.get("SELECT revoked_at FROM sessions WHERE id = 'session-idle-live'")).revoked_at, null);
 
@@ -271,7 +278,7 @@ test('inactive demo accounts are disabled with their sessions revoked; active, n
   assert.equal(applied.applied, true);
   assert.deepEqual(applied.deactivated, { accounts: 3, sessionsRevoked: 3 });
   assert.deepEqual(applied.deleted, {
-    expiredSessions: 0, authEvents: 0, closedSignupRequests: 0, expiredInvitations: 0, pendingSignupRequests: 0,
+    expiredSessions: 0, authEvents: 2, closedSignupRequests: 0, expiredInvitations: 0, pendingSignupRequests: 0,
   });
 
   const disabledAt = async id => (await userRow(db, id)).disabled_at;
@@ -390,4 +397,353 @@ test('inactive owners who would leave a site without an enabled owner are all pr
   assert.equal(await disabled('demo-co-b'), false);
   assert.equal(await disabled('demo-half-active'), false);
   assert.equal(await disabled('demo-staffed'), true);
+});
+
+test('auth events pruning is age-bound and leaves open investigations untouched', async t => {
+  const db = await temporaryDb(t);
+  const now = new Date('2026-06-15T12:00:00.000Z');
+  await insertAccount(db, 'prune-user', { now });
+  await db.run(`INSERT INTO auth_events (id, user_id, event, outcome, detail_json, created_at) VALUES
+    (?, 'prune-user', 'login.success', 'success', '{}', ?),
+    (?, 'prune-user', 'login.success', 'success', '{}', ?),
+    (?, 'prune-user', 'login.success', 'success', '{}', ?),
+    (?, 'prune-user', 'login.success', 'success', '{}', ?)`,
+    'old-free', at(now, 120), 'old-held', at(now, 120), 'old-closed-hold', at(now, 120), 'young', at(now, 10));
+  await db.run(`INSERT INTO auth_event_investigations
+    (auth_event_id, investigation_id, opened_at, closed_at, note) VALUES
+    ('old-held', 'INV-OPEN', ?, NULL, 'open'),
+    ('old-closed-hold', 'INV-CLOSED', ?, ?, 'closed')`,
+  at(now, 100), at(now, 100), at(now, 50));
+
+  const deleted = await pruneAuthEvents(db, { cutoff: at(now, 90), now });
+  assert.equal(deleted, 2);
+  assert.deepEqual(ids(await db.all('SELECT id FROM auth_events')), ['old-held', 'young']);
+  // No window row survives the transaction, so a plain DELETE is still refused.
+  assert.equal((await db.get('SELECT COUNT(*) AS total FROM auth_events_retention_window')).total, 0);
+  await assert.rejects(() => db.run("DELETE FROM auth_events WHERE id = 'young'"), /append-only/);
+  await assert.rejects(() => pruneAuthEvents(db, { cutoff: at(now, 5), now }), /newer than 30 days/);
+
+  // Closing the investigation releases the row for the next, eligible run.
+  await db.run("UPDATE auth_event_investigations SET closed_at = ? WHERE investigation_id = 'INV-OPEN'", at(now, 1));
+  assert.equal(await pruneAuthEvents(db, { cutoff: at(now, 90), now }), 1);
+  assert.deepEqual(ids(await db.all('SELECT id FROM auth_events')), ['young']);
+});
+
+test('the periodic job logs every step, writes nothing in dry-run and is idempotent', async t => {
+  const db = await temporaryDb(t);
+  const userId = '00000000-0000-4000-8000-000000000003';
+  const now = new Date('2026-06-15T12:00:00.000Z');
+  await insertAccount(db, userId, { now, createdDaysAgo: 400 });
+  await insertSession(db, 'job-session', userId, { now, createdDaysAgo: 40, expiresDaysAgo: 40 });
+  await insertLogin(db, 'job-old-event', userId, { now, daysAgo: 120 });
+  await insertLogin(db, 'job-new-event', userId, { now, daysAgo: 10 });
+  await insertInvitation(db, 'job-invitation', {
+    createdBy: userId, email: 'job-invitation@example.invalid', now, expiresDaysAgo: 40,
+  });
+  await insertSignupRequest(db, 'job-signup', { now, status: 'approved', requestedDaysAgo: 60, decidedDaysAgo: 40 });
+
+  const dryLogs = [];
+  const dry = await runRetentionJob(db, { apply: false, now, log: entry => dryLogs.push(entry) });
+  assert.equal(dry.applied, false);
+  assert.deepEqual(dryLogs.map(entry => entry.step), [
+    'expiredSessions', 'authEvents', 'closedSignupRequests', 'pendingSignupRequests',
+    'expiredInvitations', 'demoAccountsToDisable',
+  ]);
+  assert.equal(dryLogs.find(entry => entry.step === 'authEvents').planned, 1);
+  assert.equal((await db.get('SELECT COUNT(*) AS total FROM sessions')).total, 1);
+  assert.equal((await db.get('SELECT COUNT(*) AS total FROM auth_events')).total, 2);
+  assert.equal((await db.get('SELECT COUNT(*) AS total FROM invitations')).total, 1);
+  assert.equal((await db.get('SELECT COUNT(*) AS total FROM signup_requests')).total, 1);
+
+  const applyLogs = [];
+  const applied = await runRetentionJob(db, { apply: true, now, log: entry => applyLogs.push(entry) });
+  assert.deepEqual(applied.deleted, {
+    expiredSessions: 1, authEvents: 1, closedSignupRequests: 1, expiredInvitations: 1, pendingSignupRequests: 0,
+  });
+  assert.equal(applyLogs.length, 6);
+  assert.equal((await db.get('SELECT COUNT(*) AS total FROM auth_events')).total, 1);
+
+  const secondLogs = [];
+  const second = await runRetentionJob(db, { apply: true, now, log: entry => secondLogs.push(entry) });
+  assert.deepEqual(second.deleted, {
+    expiredSessions: 0, authEvents: 0, closedSignupRequests: 0, expiredInvitations: 0, pendingSignupRequests: 0,
+  });
+  assert.equal(secondLogs.length, 6);
+  assert.equal((await db.get('SELECT COUNT(*) AS total FROM sessions')).total, 0);
+  assert.equal((await db.get('SELECT COUNT(*) AS total FROM auth_events')).total, 1);
+});
+
+test('a step above its declared threshold is skipped and nothing is deleted for it', async t => {
+  const db = await temporaryDb(t);
+  const userId = '00000000-0000-4000-8000-000000000004';
+  const now = new Date('2026-06-15T12:00:00.000Z');
+  await insertAccount(db, userId, { now, createdDaysAgo: 400 });
+  for (const id of ['threshold-a', 'threshold-b', 'threshold-c']) {
+    await insertSession(db, id, userId, { now, createdDaysAgo: 40, expiresDaysAgo: 40 });
+  }
+  const policy = retentionPolicy({ RETENTION_MAX_SESSIONS: '1' });
+  const plan = await planRetention(db, { now, policy });
+  assert.deepEqual(plan.exceeded.expiredSessions, { planned: 3, limit: 1 });
+
+  const logs = [];
+  const result = await applyRetention(db, plan, { apply: true, now, log: entry => logs.push(entry) });
+  assert.equal(result.deleted.expiredSessions, 0);
+  assert.deepEqual(result.skipped, ['expiredSessions']);
+  assert.deepEqual(logs.find(entry => entry.step === 'expiredSessions'), {
+    step: 'expiredSessions', planned: 3, deleted: 0, applied: false,
+    skipped: 'threshold-exceeded', at: now.toISOString(),
+  });
+  assert.equal((await db.get('SELECT COUNT(*) AS total FROM sessions')).total, 3);
+});
+
+test('definitive account deletion refuses user work and keeps the work intact', async t => {
+  const db = await temporaryDb(t);
+  const now = new Date('2026-06-15T12:00:00.000Z');
+  await insertAccount(db, 'work-owner', { now, createdDaysAgo: 400, disabledDaysAgo: 10 });
+  await insertSite(db, 'site-work', now);
+  await db.run(`INSERT INTO tasks (id, site_id, title, executor, verifier, area, status, created_at, verifier_id)
+    VALUES (?, 'site-work', 'Evaluator task', 'Field crew', 'Work owner', 'Zone A', 'closed', ?, 'work-owner')`,
+  'work-task', at(now, 20));
+  await insertSession(db, 'work-session', 'work-owner', { now, createdDaysAgo: 10, expiresDaysAgo: -1 });
+  await insertLogin(db, 'work-login', 'work-owner', { now, daysAgo: 120 });
+
+  await assert.rejects(() => deleteDeactivatedAccount(db, 'work-owner', { now, apply: true }),
+    error => error instanceof AccountDeletionBlockedError &&
+      error.code === 'ACCOUNT_DELETION_BLOCKED' &&
+      error.details.blocking.some(entry => entry.table === 'tasks' && entry.column === 'verifier_id' && entry.count === 1));
+  assert.equal((await db.get('SELECT COUNT(*) AS total FROM users WHERE id = ?', 'work-owner')).total, 1);
+  assert.equal((await db.get('SELECT COUNT(*) AS total FROM tasks WHERE id = ?', 'work-task')).total, 1);
+  assert.equal((await db.get('SELECT COUNT(*) AS total FROM auth_events WHERE id = ?', 'work-login')).total, 1);
+});
+
+test('definitive account deletion removes only account-owned state and refuses recent audit events', async t => {
+  const db = await temporaryDb(t);
+  const now = new Date('2026-06-15T12:00:00.000Z');
+  await insertAccount(db, 'recent-audit', { now, createdDaysAgo: 400, disabledDaysAgo: 10 });
+  await insertSession(db, 'recent-session', 'recent-audit', { now, createdDaysAgo: 10, expiresDaysAgo: -1 });
+  await insertLogin(db, 'recent-login', 'recent-audit', { now, daysAgo: 10 });
+  await assert.rejects(() => deleteDeactivatedAccount(db, 'recent-audit', { now, apply: true }),
+    error => error instanceof AccountDeletionBlockedError &&
+      error.details.authEvents.recent === 1);
+  assert.equal((await db.get('SELECT COUNT(*) AS total FROM users WHERE id = ?', 'recent-audit')).total, 1);
+
+  await insertAccount(db, 'delete-me', { now, createdDaysAgo: 400, disabledDaysAgo: 10 });
+  await insertSite(db, 'site-delete', now);
+  await insertSession(db, 'delete-session', 'delete-me', { now, createdDaysAgo: 10, expiresDaysAgo: -1 });
+  await insertLogin(db, 'delete-login', 'delete-me', { now, daysAgo: 120 });
+  await addMember(db, 'site-delete', 'delete-me', 'viewer');
+  const result = await deleteDeactivatedAccount(db, 'delete-me', { now, apply: true });
+  assert.equal(result.applied, true);
+  assert.equal(result.removed.authEvents, 1);
+  assert.equal(result.removed['sessions.user_id'], 1);
+  assert.equal(result.removed['site_members.user_id'], 1);
+  assert.equal(await db.get('SELECT id FROM users WHERE id = ?', 'delete-me'), undefined);
+  assert.equal(await db.get('SELECT id FROM auth_events WHERE id = ?', 'delete-login'), undefined);
+  assert.equal(await db.get('SELECT id FROM sessions WHERE id = ?', 'delete-session'), undefined);
+});
+
+test('definitive account deletion blocks audit events authored by the account', async t => {
+  const db = await temporaryDb(t);
+  const now = new Date('2026-06-15T12:00:00.000Z');
+  await insertAccount(db, 'audit-actor', { now, createdDaysAgo: 400, disabledDaysAgo: 10 });
+  await insertSite(db, 'site-audit', now);
+  await insertSession(db, 'audit-session', 'audit-actor', { now, createdDaysAgo: 10, expiresDaysAgo: -1 });
+  await insertLogin(db, 'audit-login', 'audit-actor', { now, daysAgo: 120 });
+  await db.run(`INSERT INTO audit_events (id, site_id, entity_type, entity_id, action, at, actor, changes)
+    VALUES (?, 'site-audit', 'task', 'entity-audit', 'create', ?, 'audit-actor', '{}')`,
+  'audit-event-1', at(now, 60));
+
+  await assert.rejects(() => deleteDeactivatedAccount(db, 'audit-actor', { now, apply: true }),
+    error => error instanceof AccountDeletionBlockedError &&
+      error.details.blocking.some(entry => entry.table === 'audit_events' && entry.column === 'actor' && entry.count === 1));
+  assert.equal((await db.get('SELECT COUNT(*) AS total FROM users WHERE id = ?', 'audit-actor')).total, 1);
+  assert.equal((await db.get('SELECT COUNT(*) AS total FROM audit_events WHERE actor = ?', 'audit-actor')).total, 1);
+});
+
+test('definitive account deletion revalidates inside the transaction and refuses a concurrently inserted event', async t => {
+  const db = await temporaryDb(t);
+  const now = new Date('2026-06-15T12:00:00.000Z');
+  await insertAccount(db, 'race-owner', { now, createdDaysAgo: 400, disabledDaysAgo: 10 });
+  await insertLogin(db, 'race-login', 'race-owner', { now, daysAgo: 120 });
+
+  // The outer preflight sees only the eligible event. Wrap the handle so that,
+  // just before the deletion transaction opens, another writer inserts a
+  // recent event on the same disabled account — the race the inner
+  // revalidation exists to close.
+  const raced = {
+    kind: 'sqlite',
+    all: (...args) => db.all(...args),
+    get: (...args) => db.get(...args),
+    run: (...args) => db.run(...args),
+    exec: (...args) => db.exec(...args),
+    transaction: async fn => {
+      await db.run(`INSERT INTO auth_events (id, user_id, event, outcome, detail_json, created_at)
+        VALUES (?, ?, 'login.failure', 'failure', '{}', ?)`,
+      'race-inserted', 'race-owner', at(now, 1));
+      return db.transaction(fn);
+    },
+  };
+
+  await assert.rejects(() => deleteDeactivatedAccount(raced, 'race-owner', { now, apply: true }),
+    error => error instanceof AccountDeletionBlockedError &&
+      error.code === 'ACCOUNT_DELETION_BLOCKED' &&
+      error.details.authEvents.recent === 1 &&
+      error.details.authEvents.total === 2);
+  // Rolled back: the account and both events are untouched, not pruned.
+  assert.equal((await db.get('SELECT COUNT(*) AS total FROM users WHERE id = ?', 'race-owner')).total, 1);
+  assert.equal((await db.get('SELECT COUNT(*) AS total FROM auth_events WHERE id = ?', 'race-login')).total, 1);
+  assert.equal((await db.get('SELECT COUNT(*) AS total FROM auth_events WHERE id = ?', 'race-inserted')).total, 1);
+});
+
+test('definitive account deletion honors the configured auth-event retention policy', async t => {
+  const db = await temporaryDb(t);
+  const now = new Date('2026-06-15T12:00:00.000Z');
+  const policy = retentionPolicy({ RETENTION_AUTH_EVENTS_DAYS: '40' });
+  await insertAccount(db, 'policy-delete', { now, createdDaysAgo: 400, disabledDaysAgo: 10 });
+  await insertLogin(db, 'policy-login', 'policy-delete', { now, daysAgo: 50 });
+
+  await assert.rejects(() => deleteDeactivatedAccount(db, 'policy-delete', { now, apply: true }),
+    error => error instanceof AccountDeletionBlockedError &&
+      error.details.authEvents.recent === 1);
+
+  const result = await deleteDeactivatedAccount(db, 'policy-delete', { now, apply: true, policy });
+  assert.equal(result.applied, true);
+  assert.equal(result.authEvents.eligible, 1);
+  assert.equal(result.removed.authEvents, 1);
+  assert.equal((await db.get('SELECT COUNT(*) AS total FROM auth_events WHERE id = ?', 'policy-login')).total, 0);
+  assert.equal((await db.get('SELECT COUNT(*) AS total FROM users WHERE id = ?', 'policy-delete')).total, 0);
+});
+
+test('definitive account deletion blocks shared views and removes only private ones', async t => {
+  const db = await temporaryDb(t);
+  const now = new Date('2026-06-15T12:00:00.000Z');
+  await insertAccount(db, 'view-owner', { now, createdDaysAgo: 400, disabledDaysAgo: 10 });
+  await insertSite(db, 'site-views', now);
+  const insertView = (id, ownerId, shared) => db.run(`INSERT INTO view_settings
+    (id, site_id, module, name, owner_id, shared, payload, created_at, updated_at)
+    VALUES (?, 'site-views', 'tasks', ?, ?, ${shared ? 'TRUE' : 'FALSE'}, '{}', ?, ?)`,
+  id, id, ownerId, at(now, 100), at(now, 100));
+  await insertView('view-private', 'view-owner', false);
+  await insertView('view-shared', 'view-owner', true);
+
+  await assert.rejects(() => deleteDeactivatedAccount(db, 'view-owner', { now, apply: true }),
+    error => error instanceof AccountDeletionBlockedError &&
+      error.details.blocking.some(entry => entry.table === 'view_settings' && entry.column === 'owner_id' && entry.count === 1) &&
+      error.details.safe.some(entry => entry.table === 'view_settings' && entry.column === 'owner_id'));
+  assert.equal((await db.get('SELECT COUNT(*) AS total FROM view_settings WHERE owner_id = ?', 'view-owner')).total, 2);
+  assert.equal((await db.get('SELECT COUNT(*) AS total FROM users WHERE id = ?', 'view-owner')).total, 1);
+
+  // With only a private view, the private view goes and the account is deleted.
+  await db.run('DELETE FROM view_settings WHERE id = ?', 'view-shared');
+  const result = await deleteDeactivatedAccount(db, 'view-owner', { now, apply: true });
+  assert.equal(result.applied, true);
+  assert.equal(result.removed['view_settings.owner_id'], 1);
+  assert.equal((await db.get('SELECT COUNT(*) AS total FROM view_settings WHERE owner_id = ?', 'view-owner')).total, 0);
+  assert.equal((await db.get('SELECT COUNT(*) AS total FROM users WHERE id = ?', 'view-owner')).total, 0);
+});
+
+test('demo deactivation is evaluated before auth-event pruning deletes the last login', async t => {
+  const db = await temporaryDb(t);
+  const now = new Date('2026-06-15T12:00:00.000Z');
+  await insertAccount(db, 'demo-last-login', { now, demo: true, createdDaysAgo: 200 });
+  await insertLogin(db, 'demo-login-40', 'demo-last-login', { now, daysAgo: 50 });
+
+  const policy = retentionPolicy({
+    RETENTION_AUTH_EVENTS_DAYS: '40',
+    RETENTION_DEMO_ACCOUNT_INACTIVE_DAYS: '90',
+  });
+  const plan = await planRetention(db, { now, policy });
+  // The plan excludes the account: the last login is 50 days old, well inside the 90-day window.
+  assert.equal(plan.counts.demoAccountsToDisable, 0);
+  assert.equal(plan.counts.authEvents, 1);
+
+  const applied = await applyRetention(db, plan, { apply: true, now });
+  assert.equal(applied.deactivated.accounts, 0);
+  assert.equal((await userRow(db, 'demo-last-login')).disabled_at, null);
+  // The event is older than the 40-day auth cutoff, so it is still pruned.
+  assert.equal(applied.deleted.authEvents, 1);
+  assert.equal((await db.get('SELECT COUNT(*) AS total FROM auth_events WHERE id = ?', 'demo-login-40')).total, 0);
+});
+
+test('account deletion CLI selects an account without --apply', () => {
+  assert.deepEqual(parseAccountDeletionArgs(['--dry-run', '--email', 'owner@example.invalid']),
+    { apply: false, email: 'owner@example.invalid' });
+  assert.deepEqual(parseAccountDeletionArgs(['owner@example.invalid']),
+    { apply: false, email: 'owner@example.invalid' });
+  assert.deepEqual(parseAccountDeletionArgs(['--apply', '--confirm', 'owner@example.invalid', '--email', 'owner@example.invalid']),
+    { apply: true, email: 'owner@example.invalid' });
+  assert.deepEqual(parseAccountDeletionArgs(['--apply', '--confirm', 'owner@example.invalid', 'owner@example.invalid']),
+    { apply: true, email: 'owner@example.invalid' });
+  assert.throws(() => parseAccountDeletionArgs(['--confirm', 'owner@example.invalid']), /only valid with --apply/);
+  assert.throws(() => parseAccountDeletionArgs([]), /An account is required/);
+  assert.throws(() => parseAccountDeletionArgs(['--apply', '--confirm', 'owner@example.invalid']), /An account is required/);
+  assert.throws(() => parseAccountDeletionArgs(['--apply', '--email', 'other@example.invalid', '--confirm', 'owner@example.invalid']), /--confirm email must match/);
+  assert.throws(() => parseAccountDeletionArgs(['--apply', '--email', 'owner@example.invalid']), /--apply requires --confirm/);
+  assert.throws(() => parseAccountDeletionArgs(['--email', 'owner@example.invalid', 'other@example.invalid']), /only be selected once/);
+  assert.throws(() => parseAccountDeletionArgs(['--apply', '--confirm', 'owner@example.invalid', '--dry-run']), /cannot be combined with --dry-run/);
+  assert.throws(() => parseAccountDeletionArgs(['owner@example.invalid', '--confirm', 'owner@example.invalid']), /only valid with --apply/);
+  assert.throws(() => parseAccountDeletionArgs(['--bogus', 'x@example.invalid']), /Unknown account deletion option/);
+});
+
+test('a step that grows between plan and apply is skipped and nothing is deleted for it', async t => {
+  const db = await temporaryDb(t);
+  const userId = '00000000-0000-4000-8000-000000000005';
+  const now = new Date('2026-06-15T12:00:00.000Z');
+  await insertAccount(db, userId, { now, createdDaysAgo: 400 });
+  for (const id of ['grow-a', 'grow-b']) {
+    await insertSession(db, id, userId, { now, createdDaysAgo: 40, expiresDaysAgo: 40 });
+  }
+  await insertSignupRequest(db, 'grow-signup', { now, status: 'approved', requestedDaysAgo: 60, decidedDaysAgo: 40 });
+  const policy = retentionPolicy({ RETENTION_MAX_SESSIONS: '2', RETENTION_MAX_SIGNUP_REQUESTS: '1' });
+  const plan = await planRetention(db, { now, policy });
+  assert.equal(plan.counts.expiredSessions, 2);
+  assert.equal(plan.counts.closedSignupRequests, 1);
+  assert.equal(plan.exceeded.expiredSessions, undefined);
+  assert.equal(plan.exceeded.closedSignupRequests, undefined);
+
+  // A new eligible row appears in each step between planning and applying.
+  await insertSession(db, 'grow-c', userId, { now, createdDaysAgo: 40, expiresDaysAgo: 40 });
+  await insertSignupRequest(db, 'grow-signup-2', { now, status: 'rejected', requestedDaysAgo: 60, decidedDaysAgo: 40 });
+
+  const logs = [];
+  const result = await applyRetention(db, plan, { apply: true, now, log: entry => logs.push(entry) });
+  assert.deepEqual(result.skipped, ['expiredSessions', 'closedSignupRequests']);
+  assert.equal(result.deleted.expiredSessions, 0);
+  assert.equal(result.deleted.closedSignupRequests, 0);
+  assert.equal((await db.get('SELECT COUNT(*) AS total FROM sessions')).total, 3);
+  assert.equal((await db.get('SELECT COUNT(*) AS total FROM signup_requests')).total, 2);
+  assert.deepEqual(logs.find(entry => entry.step === 'expiredSessions'), {
+    step: 'expiredSessions', planned: 2, deleted: 0, applied: false,
+    skipped: 'threshold-exceeded', at: now.toISOString(),
+  });
+  assert.deepEqual(logs.find(entry => entry.step === 'closedSignupRequests'), {
+    step: 'closedSignupRequests', planned: 1, deleted: 0, applied: false,
+    skipped: 'threshold-exceeded', at: now.toISOString(),
+  });
+});
+
+test('demo accounts added between plan and apply push the step over the limit and it is skipped', async t => {
+  const db = await temporaryDb(t);
+  const now = new Date('2026-06-15T12:00:00.000Z');
+  await insertAccount(db, 'demo-grow-a', { now, demo: true, createdDaysAgo: 400 });
+  await insertLogin(db, 'login-grow-a', 'demo-grow-a', { now, daysAgo: 40 });
+  const policy = retentionPolicy({ RETENTION_MAX_ACCOUNT_DISABLES: '1' });
+  const plan = await planRetention(db, { now, policy });
+  assert.equal(plan.counts.demoAccountsToDisable, 1);
+  assert.equal(plan.exceeded.demoAccountsToDisable, undefined);
+
+  // A second eligible demo account appears after the plan was computed.
+  await insertAccount(db, 'demo-grow-b', { now, demo: true, createdDaysAgo: 400 });
+  await insertLogin(db, 'login-grow-b', 'demo-grow-b', { now, daysAgo: 50 });
+
+  const logs = [];
+  const result = await applyRetention(db, plan, { apply: true, now, log: entry => logs.push(entry) });
+  assert.deepEqual(result.skipped, ['demoAccountsToDisable']);
+  assert.deepEqual(result.deactivated, { accounts: 0, sessionsRevoked: 0 });
+  assert.equal((await userRow(db, 'demo-grow-a')).disabled_at, null);
+  assert.equal((await userRow(db, 'demo-grow-b')).disabled_at, null);
+  assert.deepEqual(logs.find(entry => entry.step === 'demoAccountsToDisable'), {
+    step: 'demoAccountsToDisable', planned: 1, deleted: 0, applied: false,
+    skipped: 'threshold-exceeded', at: now.toISOString(),
+  });
 });

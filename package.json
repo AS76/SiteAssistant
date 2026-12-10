@@ -23,6 +23,8 @@
     "invitations": "node server/invitations-cli.mjs",
     "stats": "node server/stats.mjs",
     "retention": "node scripts/retention-planning-import.mjs",
+    "retention:cleanup": "node scripts/retention-cleanup.mjs",
+    "retention:account-delete": "node scripts/retention-account-delete.mjs",
     "migrations:manifest": "node scripts/migrations-manifest.mjs",
     "migrations:schema": "node scripts/migrations-schema.mjs"
   },

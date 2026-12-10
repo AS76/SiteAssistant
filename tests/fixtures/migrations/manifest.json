@@ -610,5 +610,23 @@
     "file": "109_weekly_commitments.sql",
     "sqlite": "056e6a227dfe4e29bab936a29a2874012dd1b6e53a4f22b7458bc1e436c0d6d8",
     "pg": "b1dc885ab322c7659502044b2f366494789c83437048a00a03819284415a00b4"
+  },
+  {
+    "version": "110",
+    "file": "110_auth_events_retention.sql",
+    "sqlite": "09d1d695fae5612a70fc33e661b2598b6d695dbf0ce8688d8e7c42eb3073513b",
+    "pg": "225c96e071781e2bda2612f227106090aaa672a917ec48b2b57dd72fb59ef4a1"
+  },
+  {
+    "version": "111",
+    "file": "111_auth_events_user_fk.sql",
+    "sqlite": "63d25d64c7a01663c53e2e3fc054d087cba862d8203e6f1cf23e7b16158960a3",
+    "pg": "04ae0667075600814ffc5f3caf5cf15d2136f90d600618a60326e4d866ef432e"
+  },
+  {
+    "version": "112",
+    "file": "112_auth_events_prune_pending.sql",
+    "sqlite": "e4846a686feef5cd9b7b78b15904dc6e2b9e45be8307cd6c7432bc4db764a835",
+    "pg": "f682a553eeae0c203e86f69b02d000a4f8cd6e67a2d57b00c0d3d44959350c7b"
   }
 ]

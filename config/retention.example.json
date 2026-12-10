@@ -1,5 +1,5 @@
 {
-  "note": "Proposal only. The cleanup script is manual, dry-run by default and has no scheduler.",
+  "note": "Dry-run by default. The job runs from the existing operations schedule; the repository adds no scheduler. Apply requires --confirm.",
   "expiredSessionsDays": 30,
   "authEventsDays": 90,
   "signupRequestsDays": 30,

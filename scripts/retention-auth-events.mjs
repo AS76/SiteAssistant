@@ -10,7 +10,12 @@ const triggerQuery = `
     AND tgtype = 27
     AND NOT tgisinternal
 `;
-const olderThan = 'FROM app.auth_events WHERE created_at < $1::timestamptz';
+const olderThan = `FROM app.auth_events
+  WHERE created_at < $1::timestamptz
+    AND NOT EXISTS (
+      SELECT 1 FROM app.auth_event_investigations i
+       WHERE i.auth_event_id = app.auth_events.id AND i.closed_at IS NULL
+    )`;
 
 class MaintenanceError extends Error {}
 
@@ -53,6 +58,9 @@ export async function runMaintenance(client, { apply, expectedRole, days }, now 
   const cutoffDate = new Date(now - days * 86_400_000);
   if (cutoffDate.getUTCFullYear() < 1 || !Number.isFinite(cutoffDate.getTime())) {
     throw new MaintenanceError('Retention cutoff is outside the supported date range.');
+  }
+  if (cutoffDate > new Date(now - 30 * 86_400_000)) {
+    throw new MaintenanceError('Retention cutoff must be at least 30 days old.');
   }
   const cutoff = cutoffDate.toISOString();
   const { rows: [{ database_user: databaseUser }] } = await client.query('SELECT current_user AS database_user');

@@ -3,6 +3,7 @@
  * Parameters use positional `?` placeholders. run() reports affected rows.
  *
  * @typedef {object} StorageExecutor
+ * @property {string} [kind] The dialect that owns the executor ('sqlite' | 'pg').
  * @property {(sql: string, ...params: any[]) => Promise<object[]>} all
  * @property {(sql: string, ...params: any[]) => Promise<object|undefined>} get
  * @property {(sql: string, ...params: any[]) => Promise<{rowCount: number, lastInsertRowid?: number|bigint}>} run
