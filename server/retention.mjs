@@ -233,36 +233,54 @@ export async function applyRetention(db, plan, { apply = false, now = new Date()
   const { cutoffs } = plan;
   const at = now.toISOString();
   const steps = [];
-  const run = async (step, planned, action) => {
-    if (plan.exceeded?.[step]) {
-      const skipped = { step, planned, deleted: 0, applied: false, skipped: 'threshold-exceeded' };
-      steps.push(skipped);
-      log({ ...skipped, at });
-      return 0;
-    }
-    const result = await action();
-    const deleted = typeof result === 'number' ? result : result.deleted;
-    const logged = { step, planned, deleted, applied: true, skipped: null };
+  // The plan counts are point-in-time: eligible rows can appear between the plan
+  // and the apply. Every step recounts its candidates inside the same transaction
+  // as the destructive work, so the declared limit binds the rows present at
+  // apply time rather than the plan-time snapshot. The skip log keeps the planned
+  // count, the same shape and the same reason as a plan-time skip.
+  const skip = (step, planned) => {
+    const entry = { step, planned, deleted: 0, applied: false, skipped: 'threshold-exceeded' };
+    steps.push(entry);
+    log({ ...entry, at });
+    return { skipped: true, deleted: 0, accounts: 0, sessionsRevoked: 0 };
+  };
+  const run = async (step, planned, limit, action) => {
+    if (plan.exceeded?.[step]) return skip(step, planned);
+    const result = await action(limit);
+    if (result.skipped) return skip(step, planned);
+    const logged = { step, planned, deleted: result.deleted, applied: true, skipped: null };
     steps.push(logged);
     log({ ...logged, at });
     return result;
   };
 
-  const sessions = await run('expiredSessions', plan.counts.expiredSessions,
-    async () => Number((await db.run(`DELETE FROM sessions ${expiredSessions}`,
-      cutoffs.sessions, cutoffs.sessions)).rowCount || 0));
+  // Each action recounts the eligible rows inside the transaction it runs the
+  // destructive work in. Returning { skipped: true } aborts the step with the
+  // threshold-exceeded reason, leaving the rows untouched.
+  const sessions = await run('expiredSessions', plan.counts.expiredSessions, plan.limits?.expiredSessions,
+    async limit => db.transaction(async tx => {
+      const total = Number((await tx.get(`SELECT COUNT(*) AS total FROM sessions ${expiredSessions}`,
+        cutoffs.sessions, cutoffs.sessions)).total);
+      if (total > limit) return { skipped: true, deleted: 0 };
+      return { skipped: false, deleted: Number((await tx.run(`DELETE FROM sessions ${expiredSessions}`,
+        cutoffs.sessions, cutoffs.sessions)).rowCount || 0) };
+    }));
 
   // Disabling an account and revoking its sessions is one unit of work: the same
   // transaction either keeps the account usable or cuts it off entirely. The
   // candidate rule is recomputed here, so an owner who would leave a site without
   // an enabled administrator cannot be disabled even if membership changed after
-  // the plan was computed. This step must run before auth-event pruning: the
+  // the plan was computed, and the declared limit is re-enforced against the
+  // recomputed candidates. This step must run before auth-event pruning: the
   // plan (and the re-computed rule) reads the last successful login from
   // auth_events, and deleting those events would turn every account into a
   // candidate anchored on its creation date.
-  const deactivated = await run('demoAccountsToDisable', plan.counts.demoAccountsToDisable, async () => {
-    const result = await db.transaction(async tx => {
+  const deactivated = await run('demoAccountsToDisable', plan.counts.demoAccountsToDisable, plan.limits?.demoAccountsToDisable,
+    async limit => db.transaction(async tx => {
       const demoPlan = await demoDisablePlan(tx, cutoffs.demoAccountInactivity);
+      if (demoPlan.disable.length > limit) {
+        return { skipped: true, deleted: 0, accounts: 0, sessionsRevoked: 0 };
+      }
       const disabled = demoPlan.disable.length === 0 ? [] : (await tx.all(
         `UPDATE users SET disabled_at = ? WHERE id IN (${demoPlan.disable.map(() => '?').join(', ')})
           AND demo_sandbox = TRUE AND disabled_at IS NULL RETURNING id`,
@@ -270,35 +288,55 @@ export async function applyRetention(db, plan, { apply = false, now = new Date()
       const revoked = disabled.length === 0 ? 0 : Number((await tx.run(`UPDATE sessions SET revoked_at = ?
         WHERE revoked_at IS NULL AND user_id IN (${disabled.map(() => '?').join(', ')})`,
       at, ...disabled)).rowCount || 0);
-      return { accounts: disabled.length, sessionsRevoked: revoked };
-    });
-    return { ...result, deleted: result.accounts };
-  });
+      return { skipped: false, accounts: disabled.length, sessionsRevoked: revoked, deleted: disabled.length };
+    }));
 
-  const authEvents = await run('authEvents', plan.counts.authEvents,
-    () => pruneAuthEvents(db, { cutoff: cutoffs.authEvents, now }));
+  const authEvents = await run('authEvents', plan.counts.authEvents, plan.limits?.authEvents,
+    async limit => db.transaction(async tx => {
+      const total = Number((await tx.get(`SELECT COUNT(*) AS total ${authEventsOlderThan}`,
+        cutoffs.authEvents)).total);
+      if (total > limit) return { skipped: true, deleted: 0 };
+      return { skipped: false, deleted: await pruneAuthEventsIn(tx, {
+        cutoff: cutoffs.authEvents, now, driver: db.kind || 'sqlite',
+      }) };
+    }));
 
-  const invitations = await run('expiredInvitations', plan.counts.expiredInvitations,
-    async () => Number((await db.run(`DELETE FROM invitations ${expiredInvitations}`,
-      cutoffs.invitations)).rowCount || 0));
+  const invitations = await run('expiredInvitations', plan.counts.expiredInvitations, plan.limits?.expiredInvitations,
+    async limit => db.transaction(async tx => {
+      const total = Number((await tx.get(`SELECT COUNT(*) AS total FROM invitations ${expiredInvitations}`,
+        cutoffs.invitations)).total);
+      if (total > limit) return { skipped: true, deleted: 0 };
+      return { skipped: false, deleted: Number((await tx.run(`DELETE FROM invitations ${expiredInvitations}`,
+        cutoffs.invitations)).rowCount || 0) };
+    }));
 
-  const closed = await run('closedSignupRequests', plan.counts.closedSignupRequests,
-    async () => Number((await db.run(`DELETE FROM signup_requests ${closedSignupRequests}`,
-      cutoffs.signupRequests)).rowCount || 0));
+  const closed = await run('closedSignupRequests', plan.counts.closedSignupRequests, plan.limits?.closedSignupRequests,
+    async limit => db.transaction(async tx => {
+      const total = Number((await tx.get(`SELECT COUNT(*) AS total FROM signup_requests ${closedSignupRequests}`,
+        cutoffs.signupRequests)).total);
+      if (total > limit) return { skipped: true, deleted: 0 };
+      return { skipped: false, deleted: Number((await tx.run(`DELETE FROM signup_requests ${closedSignupRequests}`,
+        cutoffs.signupRequests)).rowCount || 0) };
+    }));
 
-  const pending = await run('pendingSignupRequests', plan.counts.pendingSignupRequests,
-    async () => Number((await db.run(`DELETE FROM signup_requests ${pendingSignupRequests}`,
-      cutoffs.pendingSignupRequests)).rowCount || 0));
+  const pending = await run('pendingSignupRequests', plan.counts.pendingSignupRequests, plan.limits?.pendingSignupRequests,
+    async limit => db.transaction(async tx => {
+      const total = Number((await tx.get(`SELECT COUNT(*) AS total FROM signup_requests ${pendingSignupRequests}`,
+        cutoffs.pendingSignupRequests)).total);
+      if (total > limit) return { skipped: true, deleted: 0 };
+      return { skipped: false, deleted: Number((await tx.run(`DELETE FROM signup_requests ${pendingSignupRequests}`,
+        cutoffs.pendingSignupRequests)).rowCount || 0) };
+    }));
 
   return {
     ...plan,
     applied: true,
     deleted: {
-      expiredSessions: sessions,
-      authEvents,
-      closedSignupRequests: closed,
-      expiredInvitations: invitations,
-      pendingSignupRequests: pending,
+      expiredSessions: sessions.deleted,
+      authEvents: authEvents.deleted,
+      closedSignupRequests: closed.deleted,
+      expiredInvitations: invitations.deleted,
+      pendingSignupRequests: pending.deleted,
     },
     deactivated: {
       accounts: deactivated.accounts ?? 0,

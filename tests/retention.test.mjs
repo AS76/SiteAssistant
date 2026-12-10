@@ -684,3 +684,66 @@ test('account deletion CLI selects an account without --apply', () => {
   assert.throws(() => parseAccountDeletionArgs(['owner@example.invalid', '--confirm', 'owner@example.invalid']), /only valid with --apply/);
   assert.throws(() => parseAccountDeletionArgs(['--bogus', 'x@example.invalid']), /Unknown account deletion option/);
 });
+
+test('a step that grows between plan and apply is skipped and nothing is deleted for it', async t => {
+  const db = await temporaryDb(t);
+  const userId = '00000000-0000-4000-8000-000000000005';
+  const now = new Date('2026-06-15T12:00:00.000Z');
+  await insertAccount(db, userId, { now, createdDaysAgo: 400 });
+  for (const id of ['grow-a', 'grow-b']) {
+    await insertSession(db, id, userId, { now, createdDaysAgo: 40, expiresDaysAgo: 40 });
+  }
+  await insertSignupRequest(db, 'grow-signup', { now, status: 'approved', requestedDaysAgo: 60, decidedDaysAgo: 40 });
+  const policy = retentionPolicy({ RETENTION_MAX_SESSIONS: '2', RETENTION_MAX_SIGNUP_REQUESTS: '1' });
+  const plan = await planRetention(db, { now, policy });
+  assert.equal(plan.counts.expiredSessions, 2);
+  assert.equal(plan.counts.closedSignupRequests, 1);
+  assert.equal(plan.exceeded.expiredSessions, undefined);
+  assert.equal(plan.exceeded.closedSignupRequests, undefined);
+
+  // A new eligible row appears in each step between planning and applying.
+  await insertSession(db, 'grow-c', userId, { now, createdDaysAgo: 40, expiresDaysAgo: 40 });
+  await insertSignupRequest(db, 'grow-signup-2', { now, status: 'rejected', requestedDaysAgo: 60, decidedDaysAgo: 40 });
+
+  const logs = [];
+  const result = await applyRetention(db, plan, { apply: true, now, log: entry => logs.push(entry) });
+  assert.deepEqual(result.skipped, ['expiredSessions', 'closedSignupRequests']);
+  assert.equal(result.deleted.expiredSessions, 0);
+  assert.equal(result.deleted.closedSignupRequests, 0);
+  assert.equal((await db.get('SELECT COUNT(*) AS total FROM sessions')).total, 3);
+  assert.equal((await db.get('SELECT COUNT(*) AS total FROM signup_requests')).total, 2);
+  assert.deepEqual(logs.find(entry => entry.step === 'expiredSessions'), {
+    step: 'expiredSessions', planned: 2, deleted: 0, applied: false,
+    skipped: 'threshold-exceeded', at: now.toISOString(),
+  });
+  assert.deepEqual(logs.find(entry => entry.step === 'closedSignupRequests'), {
+    step: 'closedSignupRequests', planned: 1, deleted: 0, applied: false,
+    skipped: 'threshold-exceeded', at: now.toISOString(),
+  });
+});
+
+test('demo accounts added between plan and apply push the step over the limit and it is skipped', async t => {
+  const db = await temporaryDb(t);
+  const now = new Date('2026-06-15T12:00:00.000Z');
+  await insertAccount(db, 'demo-grow-a', { now, demo: true, createdDaysAgo: 400 });
+  await insertLogin(db, 'login-grow-a', 'demo-grow-a', { now, daysAgo: 40 });
+  const policy = retentionPolicy({ RETENTION_MAX_ACCOUNT_DISABLES: '1' });
+  const plan = await planRetention(db, { now, policy });
+  assert.equal(plan.counts.demoAccountsToDisable, 1);
+  assert.equal(plan.exceeded.demoAccountsToDisable, undefined);
+
+  // A second eligible demo account appears after the plan was computed.
+  await insertAccount(db, 'demo-grow-b', { now, demo: true, createdDaysAgo: 400 });
+  await insertLogin(db, 'login-grow-b', 'demo-grow-b', { now, daysAgo: 50 });
+
+  const logs = [];
+  const result = await applyRetention(db, plan, { apply: true, now, log: entry => logs.push(entry) });
+  assert.deepEqual(result.skipped, ['demoAccountsToDisable']);
+  assert.deepEqual(result.deactivated, { accounts: 0, sessionsRevoked: 0 });
+  assert.equal((await userRow(db, 'demo-grow-a')).disabled_at, null);
+  assert.equal((await userRow(db, 'demo-grow-b')).disabled_at, null);
+  assert.deepEqual(logs.find(entry => entry.step === 'demoAccountsToDisable'), {
+    step: 'demoAccountsToDisable', planned: 1, deleted: 0, applied: false,
+    skipped: 'threshold-exceeded', at: now.toISOString(),
+  });
+});
