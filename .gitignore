@@ -32,3 +32,6 @@ playwright-report/
 docs-site/dist/
 docs-site/.astro/
 .astro/
+
+# OpenCode CLI state — never tracked
+.openclaw/
