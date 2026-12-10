@@ -335,7 +335,7 @@ test('a bilingual notice renders each language without leaking the other', async
   const config = {
     notice: { state: 'pending-legal-review', version: 'test', approvedBy: '', approvedAt: '', reviewRef: '' },
     updatedAt: '2026-12-09',
-    operator: { name: 'Titolare Prova', address: '', contact: 'privacy@asassi.cloud', privacyEmail: 'privacy@asassi.cloud', dpo: '' },
+    operator: { name: 'Titolare Prova', address: '', contact: 'privacy@controller.test', privacyEmail: 'privacy@controller.test', dpo: '' },
     purposes: [{ purpose: pair('Scopo'), legalBasis: pair('Base') }],
     legalBases: [pair('Base legale')],
     services: [{ name: 'Fornitore', purpose: pair('Servizio'), role: pair('Ruolo'), location: pair('Luogo'), transfer: pair('Trasferimento') }],
@@ -357,7 +357,7 @@ test('an incomplete bilingual pair is not publishable', async () => {
   const config = {
     notice: { state: 'pending-legal-review', version: 'test', approvedBy: '', approvedAt: '', reviewRef: '' },
     updatedAt: '2026-12-09',
-    operator: { name: 'Titolare', address: '', contact: 'privacy@asassi.cloud', privacyEmail: 'privacy@asassi.cloud', dpo: '' },
+    operator: { name: 'Titolare', address: '', contact: 'privacy@controller.test', privacyEmail: 'privacy@controller.test', dpo: '' },
     purposes: [{ purpose: { it: 'Solo italiano' }, legalBasis: 'Base' }],
     legalBases: ['Base'],
     services: [],
@@ -374,7 +374,7 @@ test('an inline configuration supplied by the host is loaded from the environmen
   const config = {
     notice: { state: 'pending-legal-review', version: 'test', approvedBy: '', approvedAt: '', reviewRef: '' },
     updatedAt: '2026-12-09',
-    operator: { name: 'Titolare', address: '', contact: 'privacy@asassi.cloud', privacyEmail: 'privacy@asassi.cloud', dpo: '' },
+    operator: { name: 'Titolare', address: '', contact: 'privacy@controller.test', privacyEmail: 'privacy@controller.test', dpo: '' },
     purposes: [{ purpose: 'Scopo', legalBasis: 'Base' }],
     legalBases: ['Base'],
     services: [],
@@ -396,8 +396,8 @@ test('controller fields accept a language pair and the email stays a single addr
     operator: {
       name: { it: 'Titolare Prova', en: 'Test Controller' },
       address: { it: 'Indirizzo IT', en: 'Address EN' },
-      contact: 'privacy@asassi.cloud',
-      privacyEmail: 'privacy@asassi.cloud',
+      contact: 'privacy@controller.test',
+      privacyEmail: 'privacy@controller.test',
       dpo: { it: 'Nessun DPO', en: 'No DPO' },
     },
     purposes: [{ purpose: 'Scopo', legalBasis: 'Base' }],
@@ -423,8 +423,8 @@ test('a half-translated controller address or contact is not publishable', () =>
     operator: {
       name: 'Titolare Prova',
       address: { it: 'Indirizzo sintetico' },
-      contact: 'privacy@asassi.cloud',
-      privacyEmail: 'privacy@asassi.cloud',
+      contact: 'privacy@controller.test',
+      privacyEmail: 'privacy@controller.test',
     },
     purposes: [{ purpose: 'Scopo', legalBasis: 'Base' }],
     legalBases: ['Base'],
@@ -454,8 +454,8 @@ test('the cookie policy localises the controller name and never prints a raw pai
     operator: {
       name: { it: 'Titolare Prova', en: 'Test Controller' },
       address: { it: 'Indirizzo sintetico', en: 'Synthetic address' },
-      contact: 'privacy@asassi.cloud',
-      privacyEmail: 'privacy@asassi.cloud',
+      contact: 'privacy@controller.test',
+      privacyEmail: 'privacy@controller.test',
       dpo: { it: 'Nessun DPO', en: 'No DPO' },
     },
     purposes: [{ purpose: 'Scopo', legalBasis: 'Base' }],
