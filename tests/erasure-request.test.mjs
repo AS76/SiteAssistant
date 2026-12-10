@@ -41,6 +41,11 @@ async function addAttachment(db, siteId, userId, { entityType = 'task', entityId
   return id;
 }
 
+async function addAuthEvent(db, userId) {
+  await db.run(`INSERT INTO auth_events (id, user_id, event, outcome, detail_json, created_at)
+    VALUES (?, ?, 'login.success', 'success', '{}', ?)`, randomUUID(), userId, new Date().toISOString());
+}
+
 test('dry run reports the plan without writing', async t => {
   const { db, user } = await withUser(t);
   await addSession(db, user.id);
@@ -51,6 +56,7 @@ test('dry run reports the plan without writing', async t => {
   t.assert.deepStrictEqual(plan.account, [{ table: 'users', rows: 1 }, { table: 'sessions', rows: 1 }]);
   t.assert.ok(plan.retained.authEventsWindowDays > 0);
   t.assert.match(plan.retained.note, /append-only/);
+  t.assert.match(plan.retained.note, /anonymis/);
   t.assert.ok(!JSON.stringify(plan).includes(email));
   t.assert.strictEqual(await count(db, 'SELECT COUNT(*) AS n FROM users'), 1);
   t.assert.strictEqual(await count(db, 'SELECT COUNT(*) AS n FROM sessions'), 1);
@@ -305,7 +311,10 @@ test('a failed object deletion leaves a durable retry record', async t => {
   let fail = true;
   const storage = { delete: async () => { if (fail) throw new Error('synthetic storage failure'); } };
   const result = await applyErasure(db, email, { forceWithWork: true, storage });
-  t.assert.strictEqual(result.attachmentObjects.pending, 1);
+  t.assert.deepStrictEqual(
+    { selected: result.attachmentObjects.selected, deleted: result.attachmentObjects.deleted, pending: result.attachmentObjects.pending },
+    { selected: 1, deleted: 0, pending: 1 });
+  t.assert.strictEqual(result.attachmentObjects.recordWritten, true);
   t.assert.ok(result.objectEventId);
   const pending = await db.get(`SELECT user_id, event FROM auth_events WHERE id = ?`, result.objectEventId);
   t.assert.strictEqual(pending.event, 'account.erasure_objects_pending');
@@ -316,8 +325,55 @@ test('a failed object deletion leaves a durable retry record', async t => {
   t.assert.strictEqual(erased[0].user_id, null);
   const detail = JSON.parse((await db.get("SELECT detail_json FROM auth_events WHERE event = 'account.erased'")).detail_json);
   t.assert.strictEqual(detail.object_event_id, result.objectEventId);
+  const deletionRecord = await db.get("SELECT user_id, outcome, detail_json FROM auth_events WHERE event = 'account.erasure_objects_deleted'");
+  t.assert.strictEqual(deletionRecord.user_id, null);
+  t.assert.strictEqual(deletionRecord.outcome, 'failure');
+  t.assert.deepStrictEqual(JSON.parse(deletionRecord.detail_json), {
+    pending_event_id: result.objectEventId, selected: 1, deleted: 0, pending: 1,
+  });
   fail = false;
   const retry = await retryObjectDeletions(db, result.objectEventId, { storage });
   t.assert.deepStrictEqual({ selected: retry.selected, deleted: retry.deleted, pending: retry.pending },
     { selected: 1, deleted: 1, pending: 0 });
+});
+
+test('an account with an auth event plans clear and applies, anonymising the event', async t => {
+  const { db, user } = await withUser(t);
+  await addSession(db, user.id);
+  await addAuthEvent(db, user.id);
+  const plan = await planErasure(db, email);
+  t.assert.deepStrictEqual(plan.blockers, []);
+  t.assert.deepStrictEqual(plan.work, []);
+  t.assert.deepStrictEqual(plan.account, [{ table: 'users', rows: 1 }, { table: 'sessions', rows: 1 }]);
+  t.assert.strictEqual(plan.retained.authEvents, 1);
+  const result = await applyErasure(db, email);
+  t.assert.strictEqual(result.applied, true);
+  t.assert.strictEqual(result.retained.authEvents, 1);
+  t.assert.strictEqual(await count(db, 'SELECT COUNT(*) AS n FROM users'), 0);
+  const events = await db.all("SELECT user_id, event FROM auth_events WHERE event = 'login.success'");
+  t.assert.strictEqual(events.length, 1);
+  // The row survives with a null user reference: rows kept, no identity.
+  t.assert.strictEqual(events[0].user_id, null);
+});
+
+test('a failed post-commit deletion record is surfaced, not swallowed', async t => {
+  const { db, user } = await withUser(t);
+  const site = await addWork(db, user.id);
+  await addAttachment(db, site.id, user.id);
+  const storage = { delete: async () => {} };
+  const failingDb = {
+    transaction: fn => db.transaction(fn),
+    get: (...args) => db.get(...args),
+    all: (...args) => db.all(...args),
+    run: async (sql, ...params) => {
+      if (sql.includes('account.erasure_objects_deleted')) throw new Error('synthetic record failure');
+      return await db.run(sql, ...params);
+    },
+  };
+  const result = await applyErasure(failingDb, email, { forceWithWork: true, storage, dialect: 'sqlite' });
+  t.assert.deepStrictEqual(
+    { selected: result.attachmentObjects.selected, deleted: result.attachmentObjects.deleted, pending: result.attachmentObjects.pending },
+    { selected: 1, deleted: 1, pending: 0 });
+  t.assert.strictEqual(result.attachmentObjects.recordWritten, false);
+  t.assert.strictEqual(await count(db, "SELECT COUNT(*) AS n FROM auth_events WHERE event = 'account.erasure_objects_deleted'"), 0);
 });

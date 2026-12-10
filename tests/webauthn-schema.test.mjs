@@ -51,10 +51,13 @@ for (const driver of ['sqlite', 'pg']) {
     await db.run('DELETE FROM users WHERE id = ?', user);
     t.assert.equal((await db.all('SELECT * FROM webauthn_credentials')).length, 0);
     t.assert.equal((await db.all('SELECT * FROM auth_events')).length, 1);
-    t.assert.equal((await db.get('SELECT user_id FROM auth_events')).user_id, user);
+    // The FK anonymises the event together with the account: the row survives,
+    // with user_id set to NULL, never as a dangling reference.
+    t.assert.equal((await db.get('SELECT user_id FROM auth_events')).user_id, null);
     await db.run(`INSERT INTO auth_events (id, user_id, event, outcome, detail_json, created_at)
       VALUES (?, NULL, 'test', 'failure', '{}', ?)`, randomUUID(), at);
-    t.assert.equal((await db.all('SELECT * FROM auth_events WHERE user_id IS NULL')).length, 1);
+    // The anonymised event plus the intentionally anonymous one.
+    t.assert.equal((await db.all('SELECT * FROM auth_events WHERE user_id IS NULL')).length, 2);
     const sessions = await db.all('SELECT auth_method, assurance, last_seen_at, credential_id FROM sessions');
     t.assert.deepEqual(sessions, []);
     if (driver === 'pg') {

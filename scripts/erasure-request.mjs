@@ -232,6 +232,11 @@ async function planGroups(executor, userId, schema) {
   for (const reference of userReferences) {
     const table = reference.child;
     const column = reference.childColumns[0];
+    // auth_events.user_id is a users reference, but the FK anonymises the
+    // rows when the account is deleted: the FK ON DELETE SET NULL turns
+    // them into anonymous rows, so no pruning is needed and there is no
+    // blocker. Other append-only references stay blocked untouched.
+    if (table === 'auth_events' && column === 'user_id') continue;
     const target = group(table);
     const key = `${table}.${column}`;
     if (ACCOUNT_COLUMNS.get(table)?.includes(column)) target.account.push(column);
@@ -523,7 +528,7 @@ export async function planErasure(executor, target, {
       authEvents,
       authEventsWithinWindow,
       authEventsWindowDays: authEventsDays,
-      note: 'Authentication events are append-only. The 90-day window is unchanged; older events are removed only by the separate privileged retention procedure.',
+      note: 'Authentication events are append-only and are anonymised by the foreign key when the account is deleted: the rows survive with a null user reference, so no identity is retained. The 90-day window is unchanged; older events are removed only by the separate privileged retention procedure.',
     },
   };
 }
@@ -730,15 +735,21 @@ export async function applyErasure(db, target, {
       catch { /* Report the shortfall without echoing an object key. */ }
     }
     const pending = locators.length - objectsDeleted;
+    // The account is gone, so the event is written with a null user reference:
+    // same treatment as the pending event and as retryObjectDeletions. The
+    // pending event remains the durable record; whether this one landed is
+    // surfaced through recordWritten instead of swallowed silently.
+    let recordWritten = false;
     try {
       await db.run(`INSERT INTO auth_events (id, user_id, event, outcome, detail_json, created_at)
-        VALUES (?, ?, 'account.erasure_objects_deleted', ?, ?, ?)`, randomUUID(), result.userId,
+        VALUES (?, NULL, 'account.erasure_objects_deleted', ?, ?, ?)`, randomUUID(),
       pending === 0 ? 'success' : 'failure',
       JSON.stringify({ pending_event_id: result.objectEventId, selected: locators.length, deleted: objectsDeleted, pending }),
       new Date().toISOString());
+      recordWritten = true;
     } catch { /* The pending event remains the durable record. */ }
     result.attachmentObjects = { selected: locators.length, deleted: objectsDeleted, pending,
-      eventId: result.objectEventId };
+      eventId: result.objectEventId, recordWritten };
   }
   return result;
 }
@@ -792,12 +803,15 @@ async function main(argv, env) {
       console.log(`Erasure applied. Account rows removed: ${result.deleted.users ?? 1}.`);
       if (result.attachmentObjects) {
         console.log(`Attachment objects deleted: ${result.attachmentObjects.deleted}/${result.attachmentObjects.selected}; pending: ${result.attachmentObjects.pending}.`);
+        if (result.attachmentObjects.recordWritten === false) {
+          console.log('Note: the object-deletion record could not be written. The pending record remains the durable one; retry object deletions with the pending event id.');
+        }
         if (result.attachmentObjects.pending > 0) {
           console.log(`Retry with --retry-objects ${result.attachmentObjects.eventId}.`);
           process.exitCode = 1;
         }
       }
-      console.log(`Authentication events retained: ${result.retained.authEvents} (append-only, ${result.retained.authEventsWindowDays}-day window).`);
+      console.log(`Authentication events retained (anonymised, no identity): ${result.retained.authEvents} (append-only, ${result.retained.authEventsWindowDays}-day window).`);
     } else {
       console.log('Erasure plan (dry run, nothing written)');
       console.log(`Account rows: 1`);
@@ -805,7 +819,7 @@ async function main(argv, env) {
       console.log(`Work rows: ${result.work.reduce((total, row) => total + row.deleted, 0)} (require --force-with-work)`);
       console.log(`Attachments: ${result.attachments}`);
       console.log(`Blocked references: ${result.blockers.length}`);
-      console.log(`Authentication events retained: ${result.retained.authEvents} (append-only, ${result.retained.authEventsWindowDays}-day window)`);
+      console.log(`Authentication events retained (anonymised, no identity): ${result.retained.authEvents} (append-only, ${result.retained.authEventsWindowDays}-day window)`);
     }
     if ((options.apply && result.attachmentObjects?.pending > 0) || (options.retryObjects && result.pending > 0)) {
       process.exitCode = 1;
