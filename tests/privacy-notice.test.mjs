@@ -6,7 +6,7 @@ import { promisify } from 'node:util';
 import { createContext, runInContext } from 'node:vm';
 import { createServer } from '../server/http.mjs';
 import { messages } from '../app/i18n.mjs';
-import { validatePrivacyNotice } from '../server/privacy.mjs';
+import { loadPrivacyConfig, renderCookiePage, renderPrivacyPage, validatePrivacyNotice } from '../server/privacy.mjs';
 import { requestListener } from './helpers/auth.mjs';
 
 const fixture = {
@@ -327,5 +327,150 @@ test('trailing slash on publishable notice routes redirects and renders the noti
       assert.ok(!final.body.includes('app.mjs'), 'not the SPA shell');
       assert.ok(!final.body.includes('class="shell"'), 'not the SPA shell');
     }
+  }
+});
+
+test('a bilingual notice renders each language without leaking the other', async () => {
+  const pair = value => ({ it: value + ' IT', en: value + ' EN' });
+  const config = {
+    notice: { state: 'pending-legal-review', version: 'test', approvedBy: '', approvedAt: '', reviewRef: '' },
+    updatedAt: '2026-12-09',
+    operator: { name: 'Titolare Prova', address: '', contact: 'privacy@controller.test', privacyEmail: 'privacy@controller.test', dpo: '' },
+    purposes: [{ purpose: pair('Scopo'), legalBasis: pair('Base') }],
+    legalBases: [pair('Base legale')],
+    services: [{ name: 'Fornitore', purpose: pair('Servizio'), role: pair('Ruolo'), location: pair('Luogo'), transfer: pair('Trasferimento') }],
+    retention: { authEvents: { period: pair('90 giorni'), basis: pair('Sicurezza') } },
+    rights: pair('Diritti'),
+    complaintAuthority: pair('Autorita'),
+  };
+  const it = renderPrivacyPage(config, 'it');
+  const en = renderPrivacyPage(config, 'en');
+  assert.match(it, /Scopo IT/);
+  assert.doesNotMatch(it, /Scopo EN/);
+  assert.match(en, /Scopo EN/);
+  assert.doesNotMatch(en, /Scopo IT/);
+  assert.match(it, /90 giorni IT/);
+  assert.match(en, /90 giorni EN/);
+});
+
+test('an incomplete bilingual pair is not publishable', async () => {
+  const config = {
+    notice: { state: 'pending-legal-review', version: 'test', approvedBy: '', approvedAt: '', reviewRef: '' },
+    updatedAt: '2026-12-09',
+    operator: { name: 'Titolare', address: '', contact: 'privacy@controller.test', privacyEmail: 'privacy@controller.test', dpo: '' },
+    purposes: [{ purpose: { it: 'Solo italiano' }, legalBasis: 'Base' }],
+    legalBases: ['Base'],
+    services: [],
+    retention: { authEvents: { period: '90 giorni', basis: 'Sicurezza' } },
+    rights: 'Diritti',
+    complaintAuthority: 'Autorita',
+  };
+  const validation = validatePrivacyNotice(config);
+  assert.equal(validation.state, 'example');
+  assert.ok(validation.missing.includes('purposes[].purpose'));
+});
+
+test('an inline configuration supplied by the host is loaded from the environment', async () => {
+  const config = {
+    notice: { state: 'pending-legal-review', version: 'test', approvedBy: '', approvedAt: '', reviewRef: '' },
+    updatedAt: '2026-12-09',
+    operator: { name: 'Titolare', address: '', contact: 'privacy@controller.test', privacyEmail: 'privacy@controller.test', dpo: '' },
+    purposes: [{ purpose: 'Scopo', legalBasis: 'Base' }],
+    legalBases: ['Base'],
+    services: [],
+    retention: { authEvents: { period: '90 giorni', basis: 'Sicurezza' } },
+    rights: 'Diritti',
+    complaintAuthority: 'Autorita',
+  };
+  const loaded = loadPrivacyConfig({ env: { PRIVACY_CONFIG_JSON: JSON.stringify(config) } });
+  assert.equal(loaded.configured, true);
+  assert.equal(validatePrivacyNotice(loaded).state, 'pending-legal-review');
+  const broken = loadPrivacyConfig({ env: { PRIVACY_CONFIG_JSON: '{ not json' } });
+  assert.equal(broken.configured, false);
+});
+
+test('controller fields accept a language pair and the email stays a single address', async () => {
+  const config = {
+    notice: { state: 'pending-legal-review', version: 'test', approvedBy: '', approvedAt: '', reviewRef: '' },
+    updatedAt: '2026-12-09',
+    operator: {
+      name: { it: 'Titolare Prova', en: 'Test Controller' },
+      address: { it: 'Indirizzo IT', en: 'Address EN' },
+      contact: 'privacy@controller.test',
+      privacyEmail: 'privacy@controller.test',
+      dpo: { it: 'Nessun DPO', en: 'No DPO' },
+    },
+    purposes: [{ purpose: 'Scopo', legalBasis: 'Base' }],
+    legalBases: ['Base'],
+    services: [],
+    retention: { authEvents: { period: '90 giorni', basis: 'Sicurezza' } },
+    rights: 'Diritti',
+    complaintAuthority: 'Autorita',
+  };
+  assert.equal(validatePrivacyNotice(config).state, 'pending-legal-review');
+  const it = renderPrivacyPage(config, 'it');
+  const en = renderPrivacyPage(config, 'en');
+  assert.match(it, /Titolare Prova/);
+  assert.doesNotMatch(it, /Test Controller/);
+  assert.match(en, /Test Controller/);
+  assert.match(en, /No DPO/);
+});
+
+test('a half-translated controller address or contact is not publishable', () => {
+  const base = {
+    notice: { state: 'pending-legal-review', version: 'test', approvedBy: '', approvedAt: '', reviewRef: '' },
+    updatedAt: '2026-12-09',
+    operator: {
+      name: 'Titolare Prova',
+      address: { it: 'Indirizzo sintetico' },
+      contact: 'privacy@controller.test',
+      privacyEmail: 'privacy@controller.test',
+    },
+    purposes: [{ purpose: 'Scopo', legalBasis: 'Base' }],
+    legalBases: ['Base'],
+    services: [],
+    retention: { authEvents: { period: '90 giorni', basis: 'Sicurezza' } },
+    rights: 'Diritti',
+    complaintAuthority: 'Autorita',
+  };
+  // Only the Italian address exists: the English page would silently drop it.
+  const addressOnly = validatePrivacyNotice(base);
+  assert.equal(addressOnly.state, 'example');
+  assert.ok(addressOnly.missing.includes('operator.address'));
+
+  // Same for a contact pair that only carries Italian.
+  const contactOnly = validatePrivacyNotice({
+    ...base,
+    operator: { ...base.operator, address: 'Indirizzo sintetico', contact: { it: 'https://example.test/contatti' } },
+  });
+  assert.equal(contactOnly.state, 'example');
+  assert.ok(contactOnly.missing.includes('operator.contact'));
+});
+
+test('the cookie policy localises the controller name and never prints a raw pair', () => {
+  const config = {
+    notice: { state: 'pending-legal-review', version: 'test', approvedBy: '', approvedAt: '', reviewRef: '' },
+    updatedAt: '2026-12-09',
+    operator: {
+      name: { it: 'Titolare Prova', en: 'Test Controller' },
+      address: { it: 'Indirizzo sintetico', en: 'Synthetic address' },
+      contact: 'privacy@controller.test',
+      privacyEmail: 'privacy@controller.test',
+      dpo: { it: 'Nessun DPO', en: 'No DPO' },
+    },
+    purposes: [{ purpose: 'Scopo', legalBasis: 'Base' }],
+    legalBases: ['Base'],
+    services: [],
+    retention: { authEvents: { period: '90 giorni', basis: 'Sicurezza' } },
+    rights: 'Diritti',
+    complaintAuthority: 'Autorita',
+  };
+  assert.equal(validatePrivacyNotice(config).state, 'pending-legal-review');
+  for (const [language, name, dpo] of [['it', 'Titolare Prova', 'Nessun DPO'], ['en', 'Test Controller', 'No DPO']]) {
+    for (const page of [renderPrivacyPage(config, language), renderCookiePage(config, language)]) {
+      assert.match(page, new RegExp(name));
+      assert.doesNotMatch(page, /\[object Object\]/);
+    }
+    assert.match(renderPrivacyPage(config, language), new RegExp(dpo));
   }
 });
