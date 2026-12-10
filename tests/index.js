@@ -7,6 +7,7 @@ import './diary-retroactive.test.mjs';
 import './pg-storage.test.mjs';
 import './migrations.test.mjs';
 import './auth-events-user-fk-migration.test.mjs';
+import './auth-events-guard.test.mjs';
 import './db-open.test.mjs';
 import './physical-types.test.mjs';
 import './operational-day.test.mjs';

@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { createUser } from '../server/create-user.mjs';
 import { createSite } from '../server/repository.mjs';
 import { applyErasure, parseErasureArgs, planErasure, retryObjectDeletions } from '../scripts/erasure-request.mjs';
-import { openTestDb } from './helpers/db.mjs';
+import { openTestDb, isPg } from './helpers/db.mjs';
 
 const password = 'Synthetic-password-123';
 const email = 'erasure-target@example.invalid';
@@ -370,7 +370,7 @@ test('a failed post-commit deletion record is surfaced, not swallowed', async t 
       return await db.run(sql, ...params);
     },
   };
-  const result = await applyErasure(failingDb, email, { forceWithWork: true, storage, dialect: 'sqlite' });
+  const result = await applyErasure(failingDb, email, { forceWithWork: true, storage, dialect: isPg ? 'pg' : 'sqlite' });
   t.assert.deepStrictEqual(
     { selected: result.attachmentObjects.selected, deleted: result.attachmentObjects.deleted, pending: result.attachmentObjects.pending },
     { selected: 1, deleted: 1, pending: 0 });

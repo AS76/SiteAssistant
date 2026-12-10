@@ -1,0 +1,16 @@
+-- Parity with the PostgreSQL migration 112 (server/migrations/pg/112_auth_events_prune_pending.sql).
+--
+-- Migration 112 changes one eligibility rule: pruning must never delete an
+-- unresolved object-deletion record (event = 'account.erasure_objects_pending').
+-- That record is the durable proof that a failed object cleanup is still
+-- pending, and retryObjectDeletions() resolves its target through this exact
+-- event, so deleting it would drop the retry path (the same guarantee the
+-- PostgreSQL purge_auth_events_before() now applies at the function level).
+--
+-- The SQLite dialect has no pruning function: the pruning statement lives in
+-- server/retention.mjs (pruneAuthEventsIn), which applies this exclusion in
+-- its DELETE and in every plan/held/eligible query. This migration is a
+-- documented no-op, so the manifest pairs the two dialects at the same
+-- version without schema work; the enforcement point is the application
+-- query, mirroring the PostgreSQL 112 body exactly (copy 110's body, change
+-- only the eligibility).

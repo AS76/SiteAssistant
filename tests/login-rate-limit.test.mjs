@@ -41,7 +41,10 @@ test('ten failures return generic 401, followed by 429 before the account lookup
     t.assert.deepEqual(wrong.body, invalid);
     t.assert.equal(wrong.headers['retry-after'], undefined);
   }
-  t.assert.equal(lookup.mock.callCount(), 10);
+  // The central guard in recordAuthEvent performs one indexed lookup per
+  // failure event, so ten rejected logins cost ten account lookups and ten
+  // guard lookups.
+  t.assert.equal(lookup.mock.callCount(), 20);
   const blocked = await login(incorrect);
   t.assert.equal(blocked.status, 429);
   t.assert.deepEqual(blocked.body, {
@@ -52,7 +55,10 @@ test('ten failures return generic 401, followed by 429 before the account lookup
   t.assert.equal(correctWhileBlocked.status, 429);
   t.assert.deepEqual(correctWhileBlocked.body, blocked.body);
   t.assert.equal(correctWhileBlocked.headers['set-cookie'], undefined);
-  t.assert.equal(lookup.mock.callCount(), 10);
+  // The two blocked logins perform no account lookup (the limiter aborts
+  // before verifyLogin runs) but each records a failure event, which costs
+  // one guard lookup.
+  t.assert.equal(lookup.mock.callCount(), 22);
   const [account] = await db.all('SELECT id FROM users WHERE email = ?', email);
   const failures = await db.all("SELECT user_id, detail_json FROM auth_events WHERE event = 'login.failure'");
   t.assert.equal(failures.filter(row => row.user_id === account.id && JSON.parse(row.detail_json).reason === 'rate_limited').length, 2);
@@ -105,7 +111,9 @@ test('simultaneous requests for one account across IPs cannot admit an eleventh 
   const lookup = t.mock.method(db, 'get');
   const results = await Promise.all(Array.from({ length: 12 }, (_, index) => login(incorrect, email, `192.0.2.${index + 1}`)));
   t.assert.deepEqual(results.map(result => result.status).sort(), [...Array(10).fill(401), 429, 429]);
-  t.assert.equal(lookup.mock.callCount(), 10);
+  // Each of the ten rejected logins costs one account lookup and one guard
+  // lookup; the two blocked logins cost one guard lookup each.
+  t.assert.equal(lookup.mock.callCount(), 22);
 });
 
 test('passkey options keep their own request limit without consuming password failures', async t => {

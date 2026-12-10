@@ -69,10 +69,16 @@ const openHold = `NOT EXISTS (
   SELECT 1 FROM auth_event_investigations i
    WHERE i.auth_event_id = auth_events.id AND i.closed_at IS NULL
 )`;
-const authEventsOlderThan = `FROM auth_events WHERE created_at < ? AND ${openHold}`;
+// Unresolved object-deletion records are the durable proof that an object
+// cleanup still failed, and they must survive pruning at any age: the retry
+// path (retryObjectDeletions) resolves its target through this exact event.
+// The exclusion is applied to every pruning query, never as a separate
+// exception class, so the dry-run plan and the applied DELETE cannot drift.
+const pruningEligible = `event <> 'account.erasure_objects_pending' AND ${openHold}`;
+const authEventsOlderThan = `FROM auth_events WHERE created_at < ? AND ${pruningEligible}`;
 const heldAuthEvents = `FROM auth_events a
   JOIN auth_event_investigations i ON i.auth_event_id = a.id
-  WHERE a.created_at < ? AND i.closed_at IS NULL`;
+  WHERE a.created_at < ? AND a.event <> 'account.erasure_objects_pending' AND i.closed_at IS NULL`;
 
 // A site must never be left without an enabled owner, and "the only owner" is the
 // wrong test for that: two inactive owners would each see the other and both get
@@ -132,7 +138,7 @@ async function pruneAuthEventsIn(tx, {
   const scope = userId === null ? '' : ' AND user_id = ?';
   const params = userId === null ? [cutoffIso] : [cutoffIso, userId];
   const result = await tx.run(`DELETE FROM auth_events
-    WHERE created_at < ?${scope} AND NOT EXISTS (
+    WHERE created_at < ?${scope} AND event <> 'account.erasure_objects_pending' AND NOT EXISTS (
       SELECT 1 FROM auth_event_investigations i
        WHERE i.auth_event_id = auth_events.id AND i.closed_at IS NULL
     )`, ...params);
@@ -431,7 +437,7 @@ export async function accountDeletionBlockers(db, userId, { now = new Date(), po
   const recent = Number((await db.get(`SELECT COUNT(*) AS total FROM auth_events
     WHERE user_id = ? AND created_at >= ?`, userId, cutoff)).total);
   const eligible = Number((await db.get(`SELECT COUNT(*) AS total FROM auth_events
-    WHERE user_id = ? AND created_at < ? AND ${openHold}`, userId, cutoff)).total);
+    WHERE user_id = ? AND created_at < ? AND event <> 'account.erasure_objects_pending' AND ${openHold}`, userId, cutoff)).total);
   return {
     account: { id: account.id, email: account.email, disabledAt: account.disabled_at },
     cutoff,
