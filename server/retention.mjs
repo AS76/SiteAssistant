@@ -344,6 +344,14 @@ const SAFE_ACCOUNT_REFERENCES = new Set([
 
 const IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
+// auth_events is discovered as a foreign key of users by pragma/pg_constraint
+// after migration 111, but it is handled by the explicit recent/held/eligible
+// checks below and by the retention pruner, never by the generic blocking loop:
+// qualifying events are pruned inside the deletion transaction, and only the
+// recent or held ones block. Treating every event as a blocking reference
+// would make deletion impossible for any account with history.
+const FK_LOOKUP_SKIP = new Set(['auth_events.user_id']);
+
 export class AccountDeletionBlockedError extends Error {
   constructor(code, message, details = {}) {
     super(message);
@@ -392,6 +400,7 @@ export async function accountDeletionBlockers(db, userId, { now = new Date(), po
       throw new AccountDeletionBlockedError('ACCOUNT_REFERENCE_UNSAFE',
         'A foreign key to users has an unsupported identifier.', { reference });
     }
+    if (FK_LOOKUP_SKIP.has(`${reference.table}.${reference.column}`)) continue;
     if (reference.table === 'view_settings' && reference.column === 'owner_id') {
       // A shared view is exposed to every site member: it is not account-owned
       // state and must block deletion. Only private views may be removed.
@@ -432,20 +441,31 @@ export async function accountDeletionBlockers(db, userId, { now = new Date(), po
   };
 }
 
-export async function deleteDeactivatedAccount(db, userId, { now = new Date(), apply = false, policy = retentionPolicy() } = {}) {
-  const blockers = await accountDeletionBlockers(db, userId, { now, policy });
+function assertDeletable(blockers, message) {
   if (blockers.blocking.length > 0 || blockers.authEvents.recent > 0 || blockers.authEvents.held > 0) {
-    throw new AccountDeletionBlockedError('ACCOUNT_DELETION_BLOCKED',
-      'The account is still referenced; nothing was deleted.', blockers);
+    throw new AccountDeletionBlockedError('ACCOUNT_DELETION_BLOCKED', message, blockers);
   }
+}
+
+export async function deleteDeactivatedAccount(db, userId, { now = new Date(), apply = false, policy = retentionPolicy() } = {}) {
+  // Outer preflight: gives the dry-run the reference picture up front. It is
+  // only a plan -- the checks below are recomputed inside the transaction.
+  const blockers = await accountDeletionBlockers(db, userId, { now, policy });
+  assertDeletable(blockers, 'The account is still referenced; nothing was deleted.');
   if (!apply) return { applied: false, removed: null, ...blockers };
 
-  const removed = await db.transaction(async tx => {
+  const { deleted, revalidated } = await db.transaction(async tx => {
+    // Revalidate inside the transaction: an event inserted between the
+    // preflight and here (e.g. a concurrent failed login on the disabled
+    // account) must abort the deletion, not be left dangling.
+    const revalidated = await accountDeletionBlockers(tx, userId, { now, policy });
+    assertDeletable(revalidated,
+      'The account became referenced while the deletion was applied; nothing was deleted.');
     const authEvents = await pruneAuthEventsIn(tx, {
-      cutoff: blockers.cutoff, now, userId, driver: db.kind || 'sqlite',
+      cutoff: revalidated.cutoff, now, userId, driver: db.kind || 'sqlite',
     });
     const deleted = { authEvents };
-    for (const reference of blockers.safe) {
+    for (const reference of revalidated.safe) {
       const predicate = reference.table === 'view_settings' ? ' AND shared = FALSE' : '';
       const result = await tx.run(`DELETE FROM "${reference.table}" WHERE "${reference.column}" = ?${predicate}`, userId);
       deleted[`${reference.table}.${reference.column}`] = Number(result.rowCount || 0);
@@ -456,7 +476,7 @@ export async function deleteDeactivatedAccount(db, userId, { now = new Date(), a
         'The account disappeared during deletion; the transaction was rolled back.', { userId });
     }
     deleted.account = 1;
-    return deleted;
+    return { deleted, revalidated };
   });
-  return { applied: true, removed, ...blockers };
+  return { applied: true, removed: deleted, ...revalidated };
 }

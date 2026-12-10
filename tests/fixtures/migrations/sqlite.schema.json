@@ -5421,7 +5421,7 @@
   },
   "table auth_events": {
     "relation": "auth_events",
-    "sql": "CREATE TABLE auth_events (\n  id TEXT PRIMARY KEY NOT NULL,\n  user_id TEXT,\n  event TEXT NOT NULL,\n  outcome TEXT NOT NULL,\n  ip TEXT,\n  user_agent TEXT,\n  detail_json TEXT NOT NULL,\n  created_at TEXT NOT NULL\n)",
+    "sql": "CREATE TABLE \"auth_events\" (\n  id TEXT PRIMARY KEY NOT NULL,\n  user_id TEXT REFERENCES users(id) ON DELETE SET NULL,\n  event TEXT NOT NULL,\n  outcome TEXT NOT NULL,\n  ip TEXT,\n  user_agent TEXT,\n  detail_json TEXT NOT NULL,\n  created_at TEXT NOT NULL\n)",
     "columns": [
       {
         "name": "id",
@@ -5488,7 +5488,18 @@
         "hidden": 0
       }
     ],
-    "foreignKeys": [],
+    "foreignKeys": [
+      {
+        "id": 0,
+        "seq": 0,
+        "table": "users",
+        "from": "user_id",
+        "to": "id",
+        "on_update": "NO ACTION",
+        "on_delete": "SET NULL",
+        "match": "NONE"
+      }
+    ],
     "implicitIndexes": [
       {
         "origin": "pk",
@@ -27289,7 +27300,7 @@
   },
   "trigger auth_events_no_update": {
     "relation": "auth_events",
-    "sql": "CREATE TRIGGER auth_events_no_update BEFORE UPDATE ON auth_events BEGIN SELECT RAISE(ABORT, 'auth_events is append-only'); END"
+    "sql": "CREATE TRIGGER auth_events_no_update BEFORE UPDATE ON auth_events\nWHEN NOT (OLD.user_id IS NOT NULL AND NEW.user_id IS NULL\n  AND OLD.id IS NEW.id\n  AND OLD.event IS NEW.event\n  AND OLD.outcome IS NEW.outcome\n  AND OLD.ip IS NEW.ip\n  AND OLD.user_agent IS NEW.user_agent\n  AND OLD.detail_json IS NEW.detail_json\n  AND OLD.created_at IS NEW.created_at)\nBEGIN SELECT RAISE(ABORT, 'auth_events is append-only'); END"
   },
   "trigger client_message_state_events_no_delete": {
     "relation": "client_message_state_events",

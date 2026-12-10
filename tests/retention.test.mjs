@@ -560,6 +560,41 @@ test('definitive account deletion blocks audit events authored by the account', 
   assert.equal((await db.get('SELECT COUNT(*) AS total FROM audit_events WHERE actor = ?', 'audit-actor')).total, 1);
 });
 
+test('definitive account deletion revalidates inside the transaction and refuses a concurrently inserted event', async t => {
+  const db = await temporaryDb(t);
+  const now = new Date('2026-06-15T12:00:00.000Z');
+  await insertAccount(db, 'race-owner', { now, createdDaysAgo: 400, disabledDaysAgo: 10 });
+  await insertLogin(db, 'race-login', 'race-owner', { now, daysAgo: 120 });
+
+  // The outer preflight sees only the eligible event. Wrap the handle so that,
+  // just before the deletion transaction opens, another writer inserts a
+  // recent event on the same disabled account — the race the inner
+  // revalidation exists to close.
+  const raced = {
+    kind: 'sqlite',
+    all: (...args) => db.all(...args),
+    get: (...args) => db.get(...args),
+    run: (...args) => db.run(...args),
+    exec: (...args) => db.exec(...args),
+    transaction: async fn => {
+      await db.run(`INSERT INTO auth_events (id, user_id, event, outcome, detail_json, created_at)
+        VALUES (?, ?, 'login.failure', 'failure', '{}', ?)`,
+      'race-inserted', 'race-owner', at(now, 1));
+      return db.transaction(fn);
+    },
+  };
+
+  await assert.rejects(() => deleteDeactivatedAccount(raced, 'race-owner', { now, apply: true }),
+    error => error instanceof AccountDeletionBlockedError &&
+      error.code === 'ACCOUNT_DELETION_BLOCKED' &&
+      error.details.authEvents.recent === 1 &&
+      error.details.authEvents.total === 2);
+  // Rolled back: the account and both events are untouched, not pruned.
+  assert.equal((await db.get('SELECT COUNT(*) AS total FROM users WHERE id = ?', 'race-owner')).total, 1);
+  assert.equal((await db.get('SELECT COUNT(*) AS total FROM auth_events WHERE id = ?', 'race-login')).total, 1);
+  assert.equal((await db.get('SELECT COUNT(*) AS total FROM auth_events WHERE id = ?', 'race-inserted')).total, 1);
+});
+
 test('definitive account deletion honors the configured auth-event retention policy', async t => {
   const db = await temporaryDb(t);
   const now = new Date('2026-06-15T12:00:00.000Z');

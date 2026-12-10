@@ -616,5 +616,11 @@
     "file": "110_auth_events_retention.sql",
     "sqlite": "09d1d695fae5612a70fc33e661b2598b6d695dbf0ce8688d8e7c42eb3073513b",
     "pg": "225c96e071781e2bda2612f227106090aaa672a917ec48b2b57dd72fb59ef4a1"
+  },
+  {
+    "version": "111",
+    "file": "111_auth_events_user_fk.sql",
+    "sqlite": "63d25d64c7a01663c53e2e3fc054d087cba862d8203e6f1cf23e7b16158960a3",
+    "pg": "04ae0667075600814ffc5f3caf5cf15d2136f90d600618a60326e4d866ef432e"
   }
 ]
