@@ -22,7 +22,17 @@ const stamp = '2026-01-01T12:00:00.000Z';
 const invitationPath = '/api/admin/invitations';
 const taskInput = siteId => ({ siteId, title: 'Synthetic test task', executor: 'Crew A', verifier: 'Crew B' });
 
+function useInvitationsOpen(t) {
+  const previous = process.env.INVITATIONS_OPEN;
+  process.env.INVITATIONS_OPEN = '1';
+  t.after(() => {
+    if (previous === undefined) delete process.env.INVITATIONS_OPEN;
+    else process.env.INVITATIONS_OPEN = previous;
+  });
+}
+
 async function fixture(t, driver = 'sqlite') {
+  useInvitationsOpen(t);
   const db = await database(t, driver);
   const site = await createSite(db, { code: 'TEST-SANDBOX', name: 'Synthetic sandbox' }, { demoSandbox: true });
   const outside = await createSite(db, { code: 'TEST-OTHER', name: 'Synthetic restricted site' });
