@@ -33,8 +33,8 @@ import {
 } from './quality-wir-ui.mjs';
 import { openDb, enqueue, listOps, replayOps, removeOp, getMirror, setMirror, purgeScope, quarantineScope, overlayPending, scopeFor, registerSync, withSyncLock, confirmedCreation, reviseTaskLocation, taskLocationNeedsReview, reviseAttachmentProvenance, attachmentProvenanceNeedsReview, canReplayOp } from './offline.mjs';
 
-const api = createApi({ baseUrl: new URL(document.querySelector('meta[name=siteassistant-api-base]')?.content || DEFAULT_BASE_URL, location.href).href, onUnauthorized: () => clearSession(true) });
-const freshApi = createApi({ baseUrl: api.baseUrl, fresh: true, onUnauthorized: () => clearSession(true) });
+const api = createApi({ baseUrl: new URL(document.querySelector('meta[name=siteassistant-api-base]')?.content || DEFAULT_BASE_URL, location.href).href, onUnauthorized: () => { if (session) sessionExpiredNotice = true; clearSession(true); } });
+const freshApi = createApi({ baseUrl: api.baseUrl, fresh: true, onUnauthorized: () => { if (session) sessionExpiredNotice = true; clearSession(true); } });
 // Display preferences live in this browser: currency and number formatting for money fields.
 const PREF_KEY = 'siteassistant-prefs';
 let prefs = (() => {
@@ -58,9 +58,16 @@ const accountChannel = typeof BroadcastChannel === 'function' ? new BroadcastCha
 const accountLock = run => navigator.locks ? withSyncLock(run) : run();
 const logoutKey = `logout:${api.baseUrl}`;
 let logoutPending = false;
+// Set when the server rejects a live session with 401: the login screen shows
+// the session-expired notice and keeps pending offline operations visible
+// without discarding them.
 const $ = selector => document.querySelector(selector);
 const esc = value => String(value ?? '').replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
 let session = null;
+// Set when the server rejects a live session with 401: the login screen shows
+// the session-expired notice and keeps pending offline operations visible
+// without discarding them.
+let sessionExpiredNotice = false;
 const LANGUAGE_KEY = 'sa-language';
 let deviceLanguage, language = 'it', loginLanguage, pendingLanguage;
 function interfaceLanguage({ profile, sharedDemo, chosen, pending } = {}) {
@@ -286,7 +293,18 @@ const errorKeys = {
   QUALITY_WIR_REVISION_NOT_FOUND: 'wirErrorReference', QUALITY_WIR_REVISION_NOT_ISSUED: 'wirErrorRevisionNotIssued',
   QUALITY_WIR_SUPERSEDES_NOT_FOUND: 'wirErrorReference', QUALITY_WIR_NCR_INVALID: 'wirErrorReference',
   QUALITY_WIR_FORBIDDEN: 'wirErrorForbidden' };
-function errorMessage(error) { if (error.code === 'PASSWORD_CHANGE_REQUIRED') return t('passwordChangeNotice'); if (error.code === 'MODULE_FORBIDDEN') return t('moduleUnavailable'); if (error.code === 'PAGINATION_LIMIT') return t('paginationLimit'); return t(({ 401: error.code === 'INVALID_CREDENTIALS' ? 'invalidCredentials' : 'authRequired', 403: 'forbidden', 429: 'rateLimited' })[error.status] || errorKeys[error.code] || (error.message in messages[language] ? error.message : 'apiError')); }
+// A version/concurrency conflict says the record changed between read and write,
+// not what the error meant. Codes that carry a business meaning keep their own
+// message via errorKeys; anything else stale-version-shaped gets the shared
+// version-conflict copy, instead of falling through to the generic apiError.
+const versionConflictPattern = /^(?:STALE_VERSION|VERSION_MISMATCH|VERSION_CONFLICT|CONCURRENT_MODIFICATION|CONFLICT)$/;
+function isVersionConflict(error) {
+  const code = error?.code;
+  if (typeof code !== 'string' || !code) return false;
+  if (errorKeys[code]) return false;
+  return versionConflictPattern.test(code) || code.endsWith('_CONFLICT');
+}
+function errorMessage(error) { if (error.code === 'PASSWORD_CHANGE_REQUIRED') return t('passwordChangeNotice'); if (error.code === 'MODULE_FORBIDDEN') return t('moduleUnavailable'); if (error.code === 'PAGINATION_LIMIT') return t('paginationLimit'); const statusKey = ({ 401: error.code === 'INVALID_CREDENTIALS' ? 'invalidCredentials' : 'authRequired', 403: 'forbidden', 429: 'rateLimited' })[error.status]; if (statusKey) return t(statusKey); if (isVersionConflict(error)) return t('versionConflict'); return t(errorKeys[error.code] || (error.message in messages[language] ? error.message : 'apiError')); }
 const wbsPlaceErrorMessage = error => wbsPlaceErrorKeys[error.code] ? t(wbsPlaceErrorKeys[error.code]) : errorMessage(error);
 function clearSession(invalidate = false) {
   reportPrintIntent = null; lastReport = null;
@@ -298,7 +316,7 @@ function clearSession(invalidate = false) {
   correspondenceCache.clear(); correspondenceLoading.clear();
   qualityCache.clear(); qualityLoading.clear();
   wirCache.clear(); wirLoading.clear(); wirPlacesCache.clear(); wirNcrCache.clear();
-  session = null; pendingLanguage = undefined; language = interfaceLanguage(); actor = ''; siteId = undefined; loadError = null; offlineScope = undefined; pendingOps = [];
+  session = null; pendingLanguage = undefined; language = interfaceLanguage(); actor = ''; siteId = undefined; loadError = null; offlineScope = undefined; if (!sessionExpiredNotice) pendingOps = [];
   state = { sites: [], tasks: [], diary: [], attachments: [] };
   filters = { search: '', status: '', person: '', priority: '', kind: '' };
   closeModal();
@@ -367,6 +385,9 @@ async function persistState() {
   });
 }
 async function refreshPending() {
+  // Session expiry: keep the queue we know about instead of replacing it with
+  // an empty list (which would drop the badge on the login screen).
+  if (sessionExpiredNotice && pendingOps.length) { state = overlayPending(state, pendingOps); return; }
   pendingOps = storageReady && offlineScope ? await listOps(offlineScope) : [];
   state = overlayPending(state, pendingOps);
 }
@@ -419,7 +440,7 @@ async function loadData({ signedIn = false } = {}) {
       }
       let active = storageReady ? await getMirror('active') : null;
       try {
-        session = await freshApi.me(); actor = session.user.name; offline = false;
+        session = await freshApi.me(); actor = session.user.name; offline = false; sessionExpiredNotice = false;
         if (pendingLanguage?.userId !== session.user.id) pendingLanguage = undefined;
         const chosen = signedIn ? loginLanguage : null;
         loginLanguage = undefined;
@@ -544,10 +565,13 @@ function offlineOperationError(op) {
 let offlineBannerMarkup;
 function renderOffline() {
   const banner = $('#offline-banner');
-  const review = pendingOps.filter(op => attachmentProvenanceNeedsReview(op) || op.status === 'failed' || op.status === 'uncertain');
+  // Without a live session the queue cannot be replayed or discarded: keep the
+  // pending badge visible and hide the actions that would discard operations.
+  const signedIn = Boolean(session);
+  const review = signedIn ? pendingOps.filter(op => attachmentProvenanceNeedsReview(op) || op.status === 'failed' || op.status === 'uncertain') : [];
   const state = offlineBannerState({ offline, storageError, swUnavailable, pending: pendingOps.length });
   banner.hidden = !state.visible;
-  const markup = `${state.offline ? `<strong>${t('offlineNotice')}</strong> ` : ''}${state.storage ? `<strong>${t('offlineStorageUnavailable')}</strong> ` : ''}${state.serviceWorker ? `<strong>${t('offlineSwUnavailable')}</strong> ` : ''}${state.pending ? `<span>${state.pending} ${t('syncPending')}</span> ${button('syncNow', 'sync-now')}` : ''}${review.length ? `<ul>${review.map(offlineOperationError).join('')}</ul>` : ''}`;
+  const markup = `${state.offline ? `<strong>${t('offlineNotice')}</strong> ` : ''}${state.storage ? `<strong>${t('offlineStorageUnavailable')}</strong> ` : ''}${state.serviceWorker ? `<strong>${t('offlineSwUnavailable')}</strong> ` : ''}${state.pending ? `<span>${state.pending} ${t('syncPending')}</span>${signedIn ? ` ${button('syncNow', 'sync-now')}` : ''}` : ''}${review.length ? `<ul>${review.map(offlineOperationError).join('')}</ul>` : ''}`;
   if (markup !== offlineBannerMarkup) banner.innerHTML = offlineBannerMarkup = markup;
 }
 async function retryOfflineAttachment(form) {
@@ -670,6 +694,11 @@ function renderChrome() {
   };
   renderOffline();
   const accountReady = Boolean(session && !session.password_change_required);
+  // While the app loads behind an active session, the top bar chrome is reserved in
+  // a visibility-hidden form so the bar keeps its height and the content below it
+  // does not shift. The compact bar shows only with no session present.
+  const appChromeLoading = Boolean(session) && loading;
+  document.querySelector('.topbar').classList.toggle('chrome-loading', appChromeLoading);
   document.documentElement.lang = language;
   if (document.documentElement.dataset) document.documentElement.dataset.lang = language;
   document.title = `SiteAssistant · ${t(session ? view : 'login')}`;
@@ -689,9 +718,9 @@ function renderChrome() {
   nav.innerHTML = rail ? desktopNavigation(navLink) : destinations.map(navLink).join('')
     + `<button type="button" class="nav-more${more ? ' active' : ''}" data-command="more-nav" aria-haspopup="dialog">${icon('more')}<span>${t('more')}</span></button>`;
   if (rail) bindDesktopNavigation();
-  nav.hidden = !accountReady;
+  nav.hidden = !accountReady && !appChromeLoading;
   $('#skip').textContent = t('skip');
-  $('.site-control').hidden = !accountReady;
+  $('.site-control').hidden = !accountReady && !appChromeLoading;
   $('#site-label').textContent = t('site');
   $('#settings-button').title = t('settingsTitle');
   $('#settings-button').hidden = Boolean(session?.password_change_required);
@@ -711,7 +740,7 @@ function renderChrome() {
   $('#topbar-code').hidden = !site?.code;
   $('#site-location').textContent = site?.location || '';
   $('#site-location').hidden = !site?.location;
-  $('#operational-context').hidden = !site;
+  $('#operational-context').hidden = !site && !appChromeLoading;
   if (site) {
     const { date, shift } = operationalDay();
     const dateParts = new Intl.DateTimeFormat(language === 'it' ? 'it-IT' : 'en-GB', {
@@ -5118,7 +5147,7 @@ async function passkeyLogin(discoverable) {
     await accountLock(async () => {
       await flushLogout();
       await runPasskey(api, 'login', discoverable ? { discoverable: true } : { email: email.value.trim() });
-      await forgetActive(); clearSession(); accountChannel?.postMessage('changed');
+      sessionExpiredNotice = false; await forgetActive(); clearSession(); accountChannel?.postMessage('changed');
     });
     await loadData({ signedIn: true }); await syncQueue();
   } catch (error) { if (form.isConnected) passkeyFormError(form, error); }
@@ -6032,6 +6061,7 @@ function render() {
     const passkeys = supportsPasskeys();
     $('#main').innerHTML = `<section class="panel"><div class="panel-body">
       <h1 data-login-text="login"></h1>
+      ${sessionExpiredNotice ? `<p class="session-expired-notice" role="status" data-login-text="authRequired"></p>` : ''}
       <p class="note demo-login-notice" role="note">
         <strong data-login-text="demoNoticeTitle"></strong>
         <span data-login-text="demoNoticeText"></span>
@@ -7350,7 +7380,7 @@ document.addEventListener('submit', async event => {
     if (['hse-form', 'hse-delete-form'].includes(form.id)) { await submitHse(form, data); return; }
     if (['cert-form', 'cert-delete-form'].includes(form.id)) { await submitCertification(form, data); return; }
     if (form.id === 'login-form') {
-      await accountLock(async () => { await flushLogout(); await api.login(data); clearDeviceLock(); await forgetActive(); clearSession(); accountChannel?.postMessage('changed'); });
+      await accountLock(async () => { await flushLogout(); await api.login(data); clearDeviceLock(); sessionExpiredNotice = false; await forgetActive(); clearSession(); accountChannel?.postMessage('changed'); });
       await loadData({ signedIn: true }); await syncQueue(); return;
     }
     if (form.id === 'password-form') {

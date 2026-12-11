@@ -145,7 +145,7 @@ test('the login form localizes the 429 and keeps the submit button locked until 
   };
   let form, submitForm, tick, now = 0, language = 'it', calls = 0;
   const context = createContext({
-    view: 'overview', session: null, loading: false, loadError: null, siteId: null, modalVersion: 0,
+    view: 'overview', session: null, loading: false, loadError: null, siteId: null, modalVersion: 0, sessionExpiredNotice: false,
     document: { body: { classList: { toggle() {} } }, addEventListener(_type, handler) { submitForm = handler; } },
     $: selector => selector === '#main' ? main : form,
     Date: { now: () => now }, setTimeout: next => { tick = next; }, clearTimeout: () => { tick = undefined; },

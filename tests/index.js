@@ -222,3 +222,4 @@ import './ui-labels.test.mjs';
 import './geocode.test.mjs';
 import './weekly-commitments.test.mjs';
 import './pr-language.test.mjs';
+import './rr-a-fixes.test.mjs';

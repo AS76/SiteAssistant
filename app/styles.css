@@ -48,6 +48,14 @@ html{-webkit-text-size-adjust:100%;text-size-adjust:100%}button,input,select,tex
   padding-inline: 16px; border-bottom: 1px solid var(--rule); background: var(--paper);
 }
 .topbar-brand { grid-area: brand; display: flex; align-items: center; padding-block: 10px; }
+
+/* 40px+ tap targets on compact chrome controls. */
+.topbar-brand .brand, .sidebar .brand { min-height: 44px; }
+#logout { min-width: 44px; min-height: 44px; }
+#demo-feedback { display: inline-flex; align-items: center; min-height: 44px; padding-inline: 8px; }
+.topbar-actions button, .manual-link { min-height: 44px; }
+.more-nav a { min-height: 44px; }
+.shell footer a.text-button, .shell footer button.text-button { min-height: 44px; }
 .topbar-actions { grid-area: actions; display: flex; flex-wrap: wrap; justify-content: end; align-items: center; }
 .topbar-actions button, .manual-link {
   border: 0; border-radius: var(--radius); background: transparent; color: var(--ink-2);
@@ -83,6 +91,19 @@ html{-webkit-text-size-adjust:100%;text-size-adjust:100%}button,input,select,tex
   min-width: 0; padding-bottom: 8px; font-size: 12.5px; color: var(--ink-2);
 }
 .operational-label { font-size: 11px; font-weight: 700; letter-spacing: .075em; text-transform: uppercase; }
+/* While the app loads behind an active session, the top bar chrome is reserved in a
+   visibility-hidden invisibility so the bar keeps its height and the content below it
+   does not shift; the rows reveal when the data lands. */
+/* Reserve the top bar while the app loads behind an active session: the chrome rows
+   stay in the layout with their visibility off, so the bar does not grow and push
+   the content below it. */
+.topbar.chrome-loading { min-height: 178px; }
+.topbar.chrome-loading .site-control,
+.topbar.chrome-loading #operational-context { visibility: hidden; }
+@media (min-width: 640px) and (max-width: 1179px) {
+  .topbar.chrome-loading { min-height: 199px; }
+  .topbar.chrome-loading .topbar-navigation { visibility: hidden; min-height: 48px; }
+}
 .operational-context time { white-space: nowrap; }
 .operational-context time b { font: 600 20px/1 var(--serif); color: var(--ink); }
 #operational-shift { font-weight: 600; }
@@ -116,6 +137,11 @@ html{-webkit-text-size-adjust:100%;text-size-adjust:100%}button,input,select,tex
 .demo-login-notice {
   margin: 0 0 18px; padding: 10px 12px; border: 1px solid var(--rule); border-radius: 8px;
   background: var(--surface-2); color: var(--ink-2); line-height: 1.5;
+}
+.session-expired-notice {
+  margin: 0 0 18px; padding: 12px; border: 1px solid var(--brick); border-radius: 8px;
+  background: var(--brick-tint); color: var(--brick-deep); font-size: 13.5px; font-weight: 600; line-height: 1.5;
+  overflow-wrap: anywhere;
 }
 .demo-login-notice strong { display: block; color: var(--ink); font-weight: 650; margin-bottom: 2px; }
 .demo-login-notice span { display: inline; overflow-wrap: anywhere; }
@@ -514,6 +540,10 @@ footer{font-size:11px}
 .detail-tabs button{border:0;background:none;padding:10px 12px;font-weight:600;color:var(--muted);border-bottom:2px solid transparent;border-radius:0}
 .detail-tabs button.selected{color:var(--green);border-bottom-color:var(--green)}
 .wbs-progress{background:var(--pale);color:var(--green)}
+/* Reserve the demo banner area and the loading skeleton area so the content
+   that replaces them does not shift the layout. */
+#demo-banner { min-height: 44px; }
+#main[aria-busy="true"] .skeleton-list { min-height: 90px; }
 .skeleton-list{display:grid;gap:10px;margin:18px 0}
 .skeleton-list span{display:block;height:18px;border-radius:6px;background:linear-gradient(90deg,#eef2f1 25%,#f7faf9 37%,#eef2f1 63%);background-size:400% 100%;animation:skeleton 1.4s ease infinite}
 @keyframes skeleton{0%{background-position:100% 50%}100%{background-position:0 50%}}

@@ -370,7 +370,7 @@ test('mobile navigation starts with Today and desktop keeps every group plus Tod
     const node = () => ({ innerHTML: '', setAttribute() {}, insertAdjacentHTML() {}, querySelectorAll: () => [], append(child) { child.parentElement = this; } });
     context.$ = selector => nodes[selector] ??= node();
     context.window = { matchMedia: query => ({ matches: query.includes('1180') ? width >= 1180 : width < 640 }) };
-    context.document = { documentElement: {} }; context.sessionStorage = { getItem: () => null };
+    context.document = { documentElement: {}, querySelector: () => ({ classList: { toggle() {} } }) }; context.sessionStorage = { getItem: () => null };
     Object.assign(context, { language: 'it', loading: false, renderOffline() {}, currentSite: () => undefined, icon: () => '', navGroups, visibleModules });
     runInNewContext(section('const NAV_ITEMS =', 'const coreCache =') + section('const DEMO_NOTICE_KEY', 'function dueMarkup('), context);
     context.renderChrome();
