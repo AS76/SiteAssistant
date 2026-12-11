@@ -32,7 +32,7 @@ function navigation({ width = 1440, height = 1000, view = 'overview', saved, mod
   const context = {
     view, language: 'it', loading: false, actor: '', siteId: 'site-1', state: { sites: [] }, session: { user: {} },
     window: { innerHeight: height, matchMedia: query => ({ matches: query.includes('1180') ? width >= 1180 : width < 640 }) },
-    document: { documentElement: {} }, sessionStorage: { getItem: () => null },
+    document: { documentElement: {}, querySelector: () => ({ classList: { toggle() {} } }) }, sessionStorage: { getItem: () => null },
     localStorage: {
       getItem(key) { reads.push(key); if (blocked) throw new Error('Storage unavailable'); return values.get(key) ?? null; },
       setItem(key, value) { if (blocked) throw new Error('Storage unavailable'); writes.push([key, value]); values.set(key, value); },

@@ -86,7 +86,7 @@ function section(start, end) { return source.slice(source.indexOf(start), source
 test('login renders password fallback and both passkey choices in IT and EN', () => {
   for (const language of ['it', 'en']) {
     const main = { setAttribute() {} };
-    const context = createContext({ session: null, loadError: null, view: 'overview', loginRetryUntil: 0, document: { body: { classList: { toggle() {} } } }, loading: false, renderChrome() {}, renderOffline() {}, $: () => main,
+    const context = createContext({ session: null, loadError: null, view: 'overview', loginRetryUntil: 0, sessionExpiredNotice: false, document: { body: { classList: { toggle() {} } } }, loading: false, renderChrome() {}, renderOffline() {}, $: () => main,
       t: key => { assert.ok(messages[language][key], key); return messages[language][key]; },
       button: (key, command) => `<button data-command="${command}">${messages[language][key]}</button>`, supportsPasskeys: () => true });
     runInContext(section('function render() {', 'function showModal('), context);

@@ -420,6 +420,7 @@ test('offline queue shows a provenance form and routes retry for pending and fai
     const context = {
       offlineBannerState, attachmentProvenanceNeedsReview, taskLocationNeedsReview,
       offline: true, storageError: false, swUnavailable: false, offlineScope: scope, swRegistration: {}, syncRun: null,
+      session: { user: { name: 'Test' } },
       pendingOps: [pending, failed, current], $: () => banner,
       t(key) { assert.ok(Object.hasOwn(messages[language], key), key); return messages[language][key]; },
       document: { addEventListener(type, handler) { assert.equal(type, 'submit'); submitForm = handler; } },

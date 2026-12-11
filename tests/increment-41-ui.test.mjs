@@ -36,7 +36,7 @@ function ui({ language = 'it', width = 1440, tasks = [], diary = [], reconciliat
   const context = createContext({
     supportsPasskeys: () => false, validDate, language, prefs: { currency: 'EUR', separators: language, decimals: 0 }, formatDisplayNumber, formatDateInput, counts, PRIORITIES, DEVIATION_STATUSES, groupDeviationRows, filterSortRecords, flattenWbs,
     HSE_TYPES, HSE_SEVERITIES, filterHseEvents, hseCounts, expiringPanelState, progressStatusListMarkup, state: { sites: [{ id: 'site-1', code: 'SYN-01', name: 'Synthetic site with a long name' }], diary },
-    siteId: 'site-1', actor: 'Synthetic user', loading: false, offline: false, view: 'overview',
+    siteId: 'site-1', actor: 'Synthetic user', loading: false, offline: false, view: 'overview', sessionExpiredNotice: false,
     session: { user: { id: 'user-1' }, roles: [{ site_id: 'site-1', role: 'owner' }] },
     t: key => {
       const label = messages[language][key] ?? evidenceLabels[key]?.[language === 'it' ? 0 : 1];
@@ -50,7 +50,7 @@ function ui({ language = 'it', width = 1440, tasks = [], diary = [], reconciliat
       matches: query.includes('1180') ? (query.startsWith('(min-width') ? width >= 1180 : width < 1180) : width <= 520,
     }) },
     syncBadge: () => '', icon: () => '', taskRow: () => '', renderOffline() {}, render() {},
-    document: { documentElement: {} }, sessionStorage: { getItem: () => null }, localStorage: { getItem: () => '1' },
+    document: { documentElement: {}, querySelector: () => ({ classList: { toggle() {} } }) }, sessionStorage: { getItem: () => null }, localStorage: { getItem: () => '1' },
     visibleModules: items => items, moduleVisible: () => true, currentModules: () => [], headerNavItems: () => ['bookings'], canWriteTask: () => true, canAttachDiary: () => true,
     desktopNavigation: link => link('bookings'), bindDesktopNavigation() {}, $: node,
   });
