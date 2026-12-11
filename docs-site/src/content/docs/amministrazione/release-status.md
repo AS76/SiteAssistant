@@ -7,34 +7,38 @@ description: Candidato al rilascio, tag preservati, controlli necessari e limiti
 
 ## Fonte di verità
 
-- **Candidato release**: `v0.1.0-beta.2` — nuovo tag proposto, **non creato** (owner-gate)
-- **Commit applicativo del candidato**: `127e8fefbd1d8d37b97ecc5aad105e2385fccc23` (merge PR #266, 2026-12-11T13:44:07Z)
-- **Release pubblicata precedente**: `v0.1.0-beta` → `6abe52b` (2026-12-09T16:06:56Z) — **preservata, non rinominata o repubblicata**
+- **Candidato release**: `v0.1.0-beta.2` — nuovo tag proposto (owner-gate; non creato)
+- **Commit applicativo del candidato**: `345d33ea` (merge PR #269, 2026-12-11T15:55:22Z) — PR #266/267/268/269 tutti merged
+- **Release pubblicata precedente**: `v0.1.0-beta` → `6abe52b` (2026-12-09T16:06:56Z) — **preservata integralmente**
 
 ## Controlli
 
 | Check | Esito |
 |---|---|
-| CI post-merge (Test SQLite/PGlite + PostgreSQL reale) | **success** (run 48794972311) |
-| Codex review (PR head ae16a65c) | **clean** — has_unresolved_findings: false |
-| Tree equivalence (head → merge) | **verificata** — entrambi tree=`a15717bb9cae980ac6948e70ea775ea92e7d5a52` |
-| Railway deploy | **SUCCESS** — commitHash=`127e8fe` (2026-12-11T13:44:40Z) |
+| CI post-merge (Test SQLite/PGlite + PostgreSQL reale) | **success** (post-merge a 345d33ea) |
+| Codex review (PR head f28ef6cb) | **clean** — has_unresolved_findings: false |
+| Tree equivalence (head → merge) | **verificata** — entrambe `fbfa8a05b82657adace692569e24b240e1a8948c` (PR #269) |
+| Railway deploy | **SUCCESS** — commitHash=`345d33ea` |
 | Health live | **ok** — `{"status":"ok","auth_bypass":false}` |
+| SW update cycle (real) | **verificato** — v15-92 → v15-94 in ~2.5s; coda offline preserved; op IndexedDB intatte |
 
-## Limiti noti — dichiarati
+## Limiti noti — dichiarati (accettati dal owner per la beta)
 
-1. **Service worker cache**: `siteassistant-v15-92` invariata; `app.mjs` precachato cache-first → visitatori ricorrenti potrebbero restare sul bundle pre-fix; bump `VERSION` in un follow-up (fuori perimetro).
-2. **CLS**: 0.5211 (down da 0.9225) ma sopra la soglia "poor" di 0.25; residuo shift dal FOOTER/banner.
-3. **Conflitto 401 via SW** (`offline-access-denied`) → logout senza banner e badge azzerato; 401 live (primo `/api/auth/me`) → banner esatto sì.
-4. **PG flake**: 2 test concorrenti `POST /api/tasks` marginali sotto carico runner; 10/10 isolamento, CI verdi recente.
-5. **Task demo residuo**: `12a0ff04` "Centrare il nastro di trasferimento" resta `in_progress` sul server demo (effetto collaterale sync test). No transizioni `in_progress→todo` disponibili; da segnalare a chi cura il seed demo.
+1. **Service worker cache**: `siteassistant-v15-94` ✓ — visitatori ricorrenti ricevono i fix via bump SW.
+2. **CLS**: 0.4009 (post-revert) — migliorato da 0.9225 ma sopra soglia "poor" 0.25; accettato dal owner come UX-improvement. Residuo dal FOOTER/banner.
+3. **Upload toast**: server-confirmed path OK ("Allegato registrato"); uncertain path OK ("Esito non confermato"); evidência upload non idempotente silenzioso (nessun falso positivo); accettato dal owner.
+4. **iOS/Android fisici**: non verificati — accettato dal owner (solo emulazione Chromium).
+5. **PG flake**: 2 test concorrenti marginali sotto carico runner; 10/10 isolamento; non bloccante per beta.
+6. **Runtime version endpoint**: assente — accettato dal owner; identity via asset hashes.
+7. **Conflitto 401 via SW**: ora verificato OK (banner esatto + badge preserved + ops intatte).
 
-## Decisioni owner richieste (NON richieste ancora)
+## Decisioni owner (2026-12-11)
 
-- Conferma tag `v0.1.0-beta.2` su `127e8fe` (nuovo tag — non retag)
-- Accettare lacune FIX 2 (SW 401) e FIX 3 (CLS >0.25) come UX-improvement
-- Decisioni privacy #35, retention scheduler, iDrive lifecycle
+- Accettazione residui UX (CLS, toast, iOS/Android, PG flake, assenza endpoint version) — **accettati**
+- Demo tasks 12a0ff04 / 773d0c20 / 0e654dcf / b0a4f56e — stati conservati nelle evidenze private; ripristino via normale ciclo seed demo
+- Privacy #35 — separata da decisione tecnica di distribuzione del software open source
+- Tag v0.1.0-beta.2 — NEW tag su `345d33ea` + docs commit (da pubblicare come pre-release) — pending conferma esplicita owner
 
 ## Stato
 
-**RELEASE CANDIDATE**, non RELEASE READY. Stato finale, non promozione.
+**RELEASE CANDIDATE** — non RELEASE READY fino a pubblicazione del tag. Stato finale del mandato di stabilizzazione.
