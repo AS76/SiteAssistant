@@ -561,5 +561,7 @@ test('Renaissance briefing strings are complete and distinct in Italian and Engl
   assert.equal(messages.en.todayBlockOpen, 'Open blocker');
   assert.equal(messages.it.todayHandover, 'Passaggio di turno');
   assert.equal(messages.en.todayHandover, 'Shift handover');
+  assert.equal(messages.it.todayKpiDeviations, 'Deviazioni in gestione');
+  assert.equal(messages.en.todayKpiDeviations, 'Deviations in management');
   assert.notEqual(messages.it.todayHandoverFrom, messages.en.todayHandoverFrom);
 });
