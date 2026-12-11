@@ -9,7 +9,7 @@ description: I trattamenti documentati dal progetto SiteAssistant per l'installa
 
 | Trattamento | Finalità | Dati personali | Base giuridica | Retention | Misure principali |
 | --- | --- | --- | --- | --- | --- |
-| Registro accessi alla demo | Sapere chi entra nella demo, quando, quanto spesso e con quali fallimenti; sicurezza del servizio | Identificativo utente, data e ora, indirizzo IP troncato, user-agent, classe di motivo del fallimento | Dichiarata dal titolare dell'installazione demo come finalità di sicurezza del servizio (vedi sotto) | 180 giorni, senza cancellazione automatica | IP troncato all'ingest; nessuna password né token; nessun tracker nel browser |
+| Registro accessi alla demo | Sapere chi entra nella demo, quando, quanto spesso e con quali fallimenti; sicurezza del servizio | Identificativo utente, data e ora, indirizzo IP troncato, user-agent, classe di motivo del fallimento | Dichiarata dal titolare dell'installazione demo come finalità di sicurezza del servizio (vedi sotto) | 90 giorni con minimo 30 a livello di trigger DB; pruning manuale via `retention-cleanup`; nessun scheduler | IP troncato all'ingest; nessuna password né token; nessun tracker nel browser |
 
 ## Registro accessi alla demo
 
@@ -43,9 +43,9 @@ La troncatura è una riduzione, non un'anonimizzazione. Un hash non salato dell'
 
 ### Retention e cancellazione
 
-- **180 giorni** è il periodo di conservazione dichiarato per il registro.
-- **Nessuna cancellazione automatica sui dati reali** senza l'approvazione del Product Owner: l'eventuale cancellazione resta un'operazione manuale e approvata.
-- Nella versione documentata il software non esegue un purge automatico del registro.
+- **90 giorni** è il periodo di conservazione dichiarato per il registro (default `RETENTION_AUTH_EVENTS_DAYS`), con **minimo 30 giorni** a livello di trigger DB che non può essere aggirato; è fisso per schermo e non modificabile da un job locale.
+- Il pruning è manuale e su richiesta: `retention-cleanup` rimuove gli eventi più vecchi della soglia, interrotta quando un'indagine aperta protegge l'evento. Senza `--apply` la procedura è solo un'anteprima.
+- Gli eventi **non vengono cancellati** automaticamente: restano per la finestra dichiarata; dopo di essa il job li elimina, ma è manuale e non automatico nel repository — nessun scheduler.
 
 ### Base giuridica
 
@@ -73,4 +73,4 @@ Il percorso con cui una persona entra nella demo è descritto in [Accesso e acco
 
 ### Stato e data
 
-Voce documentata il **26 novembre 2026** sulla versione in `main` (commit `1601a2d`). Le voci successive dell'inventario si aggiungono con la stessa struttura: finalità, dati, base giuridica, retention, misure e riferimenti verificabili.
+Revisione aggiornata il 2026-12-11 contro `main` (commit `219683a1`). Le voci successive dell'inventario si aggiungono con la stessa struttura: finalità, dati, base giuridica, retention, misure e riferimenti verificabili.

@@ -58,4 +58,4 @@ Do not label a gap “compliant because it is the customer's responsibility”: 
 - [United Kingdom](../privacy-uk/)
 - [Data assistant](../../guida/assistente-ai/)
 
-*Project methodology, 20 November 2026; baseline `9085a5d`. Seek jurisdiction-specific professional advice where needed.*
+*Project methodology, 20 November 2026; baseline `9085a5d`; reviewed 2026-12-11 against `219683a1`. Seek jurisdiction-specific professional advice where needed.*
