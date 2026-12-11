@@ -18,7 +18,7 @@ description: Release candidate, preserved tags, required checks, and known limit
 | Post-merge CI (Test SQLite/PGlite + PostgreSQL reale) | **success** (run 48794972311) |
 | Codex review (PR head ae16a65c) | **clean** — has_unresolved_findings: false |
 | Tree equivalence (head → merge) | **verified** — both tree=`a15717bb9cae980ac6948e70ea775ea92e7d5a52` |
-| Railway deploy | **SUCCESS** — `6f3cebaa-31b4-4a9c-b2e1-9b99157771a5`, commitHash=`127e8fe` (2026-12-11T13:44:40Z) |
+| Railway deploy | **SUCCESS** — commitHash=`127e8fe` (2026-12-11T13:44:40Z) |
 | Health live | **ok** — `{"status":"ok","auth_bypass":false}` |
 
 ## Known limitations — declared
