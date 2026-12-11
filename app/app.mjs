@@ -7492,8 +7492,16 @@ document.addEventListener('submit', async event => {
           payload.location = { placeId: data.placeId || null, assetId: data.assetId || null };
         }
       }
-      await writeOperation('create_attachment', payload);
-      message = 'attachmentSaved';
+      const result = await writeOperation('create_attachment', payload);
+      // Only a server-confirmed operation reports success. A locally registered or
+      // still-pending operation keeps the sync badge and shows no positive toast;
+      // an outcome the server did not confirm reports the unconfirmed copy.
+      const current = pendingOps.find(item => item.id === result?.id);
+      if (current) {
+        if (current.status === 'uncertain') message = 'syncUncertain';
+      } else {
+        message = 'attachmentSaved';
+      }
     }
     const sameModal = version === modalVersion;
     if (sameModal) closeModal();
@@ -7503,7 +7511,7 @@ document.addEventListener('submit', async event => {
       if (form.dataset.entityType === 'deviation') await showCoreDetail('deviations', form.dataset.entityId);
       if (form.dataset.entityType === 'task') await showDetail(form.dataset.entityId);
     }
-    toast(t(message));
+    if (message) toast(t(message));
   } catch (error) {
     if (form.id === 'login-form' && error.status === 429 && error.retryAfter) {
       loginRetryUntil = Math.max(loginRetryUntil, Date.now() + error.retryAfter * 1000);
@@ -7706,7 +7714,7 @@ navigator.serviceWorker?.addEventListener('message', event => {
   if (event.data?.scope !== offlineScope) return;
   if (event.data.type === 'offline-synced') void loadData();
   if (event.data.type === 'offline-access-denied') {
-    if (event.data.status === 401) clearSession(true);
+    if (event.data.status === 401) { if (session) sessionExpiredNotice = true; clearSession(true); }
     else if (event.data.code === 'MODULE_FORBIDDEN') { wbsCache.clear(); void loadData(); }
     else { void accountLock(forgetActive).catch(() => { storageError = true; }); state = { sites: [], tasks: [], diary: [], attachments: [] }; loadError = { status: 403 }; render(); }
   }
