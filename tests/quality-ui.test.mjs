@@ -513,7 +513,7 @@ test('the view fetches nothing when the quality module is off', () => {
 
 test('the shell ships the module and the version was bumped', () => {
   assert.match(swSource, /'\.\/quality-ui\.mjs'/);
-  assert.match(swSource, /siteassistant-v15-93/);
+  assert.match(swSource, /siteassistant-v15-94/);
 });
 
 test('formatting helpers do not invent an instant', () => {
