@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { runInNewContext } from 'node:vm';
-import { formatDisplayNumber, groupBookings, weeklyBookingHours, filterSortRecords } from '../app/domain.mjs';
+import { formatDisplayNumber, groupBookings, weeklyBookingHours, filterSortRecords, deviationManagementCount, deviationStatusLabelKey } from '../app/domain.mjs';
 import { messages } from '../app/i18n.mjs';
 import { DASHBOARD_WIDGETS } from '../app/dashboard-layout.mjs';
 
@@ -141,6 +141,7 @@ async function ui({ days = [day], bookings = [booking], language = 'it', canBook
     coreFilters: { bookings: { date: '' } }, permissions: () => ({ book: canBook }),
     dateLabel: date => date, empty: key => messages[language][key],
     formatDisplayNumber, groupBookings, weeklyBookingHours, filterSortRecords, DASHBOARD_WIDGETS,
+    deviationManagementCount, deviationStatusLabelKey,
     localOverviewWidgets: () => ({}), money: value => String(value), earnedValueSummary: () => '',
     donut: () => '', sectionBars: () => '',
   };

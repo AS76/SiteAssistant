@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { createContext, runInContext } from 'node:vm';
-import { formatDisplayNumber, DEVIATION_STATUSES, groupDeviationRows, filterSortRecords, validDate } from '../app/domain.mjs';
+import { formatDisplayNumber, DEVIATION_STATUSES, DEVIATION_MANAGEMENT_FILTER, isDeviationInManagement, deviationManagementCount, deviationStatusLabelKey, groupDeviationRows, filterSortRecords, validDate } from '../app/domain.mjs';
 import { messages } from '../app/i18n.mjs';
 
 const source = await readFile(new URL('../app/app.mjs', import.meta.url), 'utf8');
@@ -46,6 +46,7 @@ test('unknown deviation statuses add only one conditional fifth group without lo
 function deviationUi({ language = 'it', width = 1440, rows = knownRows(), layout = 'board' } = {}, render = 'renderDeviations()') {
   const context = createContext({
     window: { matchMedia: () => ({ matches: width <= 520 }) }, formatDisplayNumber, language, DEVIATION_STATUSES, groupDeviationRows, filterSortRecords,
+    DEVIATION_MANAGEMENT_FILTER, isDeviationInManagement, deviationManagementCount, deviationStatusLabelKey,
     messages, validDate, siteId: 'site-1', session: { roles: [{ site_id: 'site-1', role: 'owner' }] }, offline: false,
     coreData: () => rows, coreFilters: { deviations: { status: '', priority: '' } },
     deviationView: layout, compactNavigation: () => width < 800,
@@ -75,12 +76,12 @@ function deviationUi({ language = 'it', width = 1440, rows = knownRows(), layout
 }
 
 for (const language of ['it', 'en']) {
-  const labels = language === 'it' ? ['Aperte', 'In corso', 'Da chiudere', 'Chiuse'] : ['Open', 'In progress', 'To close', 'Closed'];
+  const labels = language === 'it' ? ['Da avviare', 'In corso', 'Da chiudere', 'Chiuse'] : ['To start', 'In progress', 'To close', 'Closed'];
   const notation = (glyph, label) => `<span class="notebook-state"><span aria-hidden="true">${glyph}</span> ${label}</span>`;
   const groupHeader = index => `${notation(['○', '▶', '◆', '✓'][index], labels[index])}<span class="count num">${[2, 1, 1, 2][index]}</span>`;
   const statusNotation = status => notation({
     open: '○', approved: '○', in_progress: '▶', work_completed: '◆', rejected: '▲', closed: '✓',
-  }[status], messages[language][status === 'closed' ? 'notebookClosed' : status]);
+  }[status], messages[language][status === 'open' ? deviationStatusLabelKey(status) : status === 'closed' ? 'notebookClosed' : status]);
   const sourceLabels = [
     ['internal', language === 'it' ? 'Inserimento manuale' : 'Manual entry'],
     ['other', language === 'it' ? 'Altro' : 'Other'],

@@ -1,4 +1,4 @@
-import { formatDisplayNumber, formatDateInput, parseDateInput, initialView, todayActions, todayBlockedTaskMeta, recentActions, defaultViewState, sanitizeViewState, viewStatePayload, lightTaskRows, transitionNeedsDialog, TASK_COLUMNS, REPORT_PROGRESS_COLUMNS, REPORT_DEVIATION_COLUMNS, reportProgressRows, reportDeviationRows, offlineBannerState, STATUSES, PRIORITIES, today, validDate, allowedTransitions, transitionRequirements, counts, csvCell, taskPayload, diaryPayload, transitionPayload, DEVIATION_STATUSES, groupDeviationRows, IMPACT_STATUSES, IMPACT_RESULTS, TOOL_STATUSES, TASK_KINDS, taskKindLabelKey, impactTransitions, corePermissions, filterSortRecords, impactTotals, groupBookings, weeklyBookingHours, flattenWbs, navGroups, visibleModules, toolCompanies, filterTools, toolStatusLabelKey, filterCertifications, certificationCounts, CERT_CATEGORIES, CERT_STATUSES, certCategoryLabelKey, certStatusLabelKey, HSE_TYPES, HSE_MANUAL_TYPES, HSE_SEVERITIES, filterHseEvents, hseCounts } from './domain.mjs';
+import { formatDisplayNumber, formatDateInput, parseDateInput, initialView, todayActions, todayBlockedTaskMeta, recentActions, defaultViewState, sanitizeViewState, viewStatePayload, lightTaskRows, transitionNeedsDialog, TASK_COLUMNS, REPORT_PROGRESS_COLUMNS, REPORT_DEVIATION_COLUMNS, reportProgressRows, reportDeviationRows, offlineBannerState, STATUSES, PRIORITIES, today, validDate, allowedTransitions, transitionRequirements, counts, csvCell, taskPayload, diaryPayload, transitionPayload, DEVIATION_STATUSES, groupDeviationRows, DEVIATION_MANAGEMENT_FILTER, isDeviationInManagement, deviationManagementCount, deviationStatusLabelKey, IMPACT_STATUSES, IMPACT_RESULTS, TOOL_STATUSES, TASK_KINDS, taskKindLabelKey, impactTransitions, corePermissions, filterSortRecords, impactTotals, groupBookings, weeklyBookingHours, flattenWbs, navGroups, visibleModules, toolCompanies, filterTools, toolStatusLabelKey, filterCertifications, certificationCounts, CERT_CATEGORIES, CERT_STATUSES, certCategoryLabelKey, certStatusLabelKey, HSE_TYPES, HSE_MANUAL_TYPES, HSE_SEVERITIES, filterHseEvents, hseCounts } from './domain.mjs';
 import { createApi, DEFAULT_BASE_URL } from './api.mjs';
 import { supportsPasskeys, runPasskey } from './webauthn-client.mjs';
 import { messages, deviationRegistryErrorKeys, taskReconciliationErrorKeys, toolReconciliationErrorKeys, wbsPlaceErrorKeys } from './i18n.mjs';
@@ -1005,7 +1005,7 @@ function renderToday() {
   const deviationRows = offline ? state.todayResources?.[siteId]?.deviations
     : resources.find(({ name }) => name === 'deviations')?.entry?.data;
   if (moduleVisible('deviations') && Array.isArray(deviationRows)) {
-    kpis.push(['todayKpiDeviations', deviationRows.filter(row => ['open', 'approved', 'in_progress', 'work_completed'].includes(row.status)).length]);
+    kpis.push(['todayKpiDeviations', deviationManagementCount(deviationRows)]);
   }
   const kpiStrip = kpis.length ? `<ul class="today-kpis" aria-label="${esc(t('today'))}">${kpis.map(([key, value]) =>
     `<li><span class="today-kpi-label">${t(key)}</span><strong class="num">${value}</strong></li>`).join('')}</ul>` : '';
@@ -1321,8 +1321,10 @@ function renderOverviewWidgets(target, widgets, data, failed = false) {
   const kpis = {};
   let hoursDetail = '';
   if (data) {
-    const total = data.deviations.reduce((sum, row) => sum + row.count, 0);
-    kpis.kpi_open_deviations = data.deviations.filter(row => !['closed', 'rejected'].includes(row.status)).reduce((sum, row) => sum + row.count, 0);
+    const total = (Array.isArray(data.deviations) ? data.deviations : []).reduce((sum, row) => sum + row.count, 0);
+    // The KPI and the list filter share this count: a grouped payload missing a
+    // management bucket stays "not available" instead of reading as zero.
+    kpis.kpi_open_deviations = deviationManagementCount(data.deviations, { requireAllStatuses: true });
     const number = value => formatDisplayNumber(value, { kind: 'hours', language });
     const coverage = data.hoursCoverage;
     const weeks = weeklyBookingHours(data.hours, data.workDays || []);
@@ -1343,7 +1345,7 @@ function renderOverviewWidgets(target, widgets, data, failed = false) {
     kpis.kpi_settled_claims = money(data.claims.settled);
     const maxHours = Math.max(1, ...weeks.map(row => row.appBookedHours));
     content.deviations_by_status = panel('dashDeviations', `<div class="dash-donut">${donut(data.deviations, total)}
-      <ul class="donut-legend">${data.deviations.map(row => `<li><i style="background:${STATUS_COLORS[row.status] || '#94a3a3'}"></i>${esc(t(row.status))}<strong>${row.count}</strong></li>`).join('')}</ul></div>`);
+      <ul class="donut-legend">${data.deviations.map(row => `<li><i style="background:${STATUS_COLORS[row.status] || '#94a3a3'}"></i>${esc(t(deviationStatusLabelKey(row.status)))}<strong>${row.count}</strong></li>`).join('')}</ul></div>`);
     content.progress_by_section = panel('dashProgress', data.progress.length ? sectionBars(data.progress) : `<p class="note">${t('noResults')}</p>`);
     const weeklyChart = weeks.length ? `<ul class="mini-bars weekly-hours">${weeks.map(row => `<li><span class="bar-label">${esc(row.week)}</span><span class="bar-track"><span class="bar-actual" style="width:${(row.appBookedHours / maxHours * 100).toFixed(1)}%"></span></span><span class="bar-value"><span>${t('coreAppBookedHours')}: ${number(row.appBookedHours)}</span>${row.sourceWorkTime == null ? '' : `<span>${t('coreSourceWorkTime')}: ${number(row.sourceWorkTime)}</span>`}</span></li>`).join('')}</ul>` : `<p class="note">${t('noResults')}</p>`;
     content.hours_by_week = panel('dashHours', weeklyChart + hoursDetail);
@@ -1355,7 +1357,14 @@ function renderOverviewWidgets(target, widgets, data, failed = false) {
     const claim = { kpi_open_claims: 'open', kpi_settled_claims: 'settled' }[widget.id];
     const coverage = data?.claims.coverage?.[claim];
     const detail = coverage ? `<small>${esc(t('dashClaimCoverage').replace('{known}', coverage.known).replace('{total}', coverage.total))}</small>` : '';
-    return `<div class="kpi-card" data-widget="${widget.id}"><span>${t(widget.label)}</span><strong>${data ? esc(String(kpis[widget.id])) : esc(t(failed ? 'apiError' : 'loading'))}</strong>${widget.id === 'kpi_booked_hours' ? hoursDetail : detail}</div>`;
+    const value = data ? (kpis[widget.id] == null ? t('coreUnknown') : String(kpis[widget.id])) : t(failed ? 'apiError' : 'loading');
+    const body = `<span>${t(widget.label)}</span><strong>${esc(value)}</strong>${widget.id === 'kpi_booked_hours' ? hoursDetail : detail}`;
+    if (widget.id !== 'kpi_open_deviations') return `<div class="kpi-card" data-widget="${widget.id}">${body}</div>`;
+    // REN-03: the deviation KPI opens the list with the same rule, and states
+    // the definition next to the figure instead of leaving it implicit.
+    return `<div class="kpi-card kpi-card-linked" data-widget="${widget.id}">
+      <button type="button" class="kpi-card-main" data-command="deviation-management">${body}</button>
+      <details class="kpi-definition"><summary>${t('deviationsInManagementHow')}</summary><p>${t('deviationsInManagementDefinition')}</p></details></div>`;
   }).join('');
   const panels = chosen.filter(widget => widget.kind === 'panel').map(widget => `<div data-widget="${widget.id}">${content[widget.id] || panel(widget.label, unavailable)}</div>`).join('');
   target.innerHTML = (cards ? `<div class="kpi-row">${cards}</div>` : '') + (panels ? `<div class="dash-grid">${panels}</div>` : '');
@@ -3385,10 +3394,10 @@ const deviationGlyphs = {
 };
 function deviationState(status) {
   const glyph = Object.hasOwn(deviationGlyphs, status) ? deviationGlyphs[status] : '○';
-  return notebookState(status, [glyph, status === 'closed' ? 'notebookClosed' : status || 'coreUnknown']);
+  return notebookState(status, [glyph, status === 'closed' ? 'notebookClosed' : deviationStatusLabelKey(status) || 'coreUnknown']);
 }
 // Column controls still match the original status label, including for imported records.
-const deviationStatusCell = status => `<span data-column-text="${esc(t(status || 'coreUnknown'))}">${deviationState(status)}</span>`;
+const deviationStatusCell = status => `<span data-column-text="${esc(t(deviationStatusLabelKey(status) || 'coreUnknown'))}">${deviationState(status)}</span>`;
 const deviationCode = value => `<span class="notebook-meta num">${coreValue(value)}</span>`;
 const RECONCILIATION_KINDS = ['closed_without_date', 'close_before_approval'];
 const reconciliationColumns = ['coreReference', 'title', 'reconciliationOfficial', 'reconciliationDays', 'reconciliationReason'];
@@ -3442,20 +3451,29 @@ function renderDeviationSummary(count, columnFilters = []) {
     ...columnFilters,
   ].filter(Boolean).map(esc);
   $('#deviation-summary').innerHTML = [
-    status && deviationState(status === '__unknown' ? null : status),
+    status === DEVIATION_MANAGEMENT_FILTER
+      ? `<span class="notebook-state">${esc(t('deviationFilterInManagement'))}</span>`
+      : status && deviationState(status === '__unknown' ? null : status),
     ...active,
     notebookCount(count, 'deviationCountOne', 'deviationCount'),
   ].filter(Boolean).join(' · ');
 }
 function renderDeviations() {
   const all = coreData('deviations'), { status, priority, withoutOwner, absent } = coreFilters.deviations;
+  const management = status === DEVIATION_MANAGEMENT_FILTER;
   const priorities = [...new Set(all.map(row => row.priority).filter(value => value != null))].sort();
-  let html = `<div class="notebook-tools"><div class="toolbar core-toolbar">${coreSelect('status', 'status', [...DEVIATION_STATUSES.map(value => [value, t(value)]), ['__unknown', t('coreUnknown')]], status, 'allStatuses')}${coreSelect('priority', 'priority', priorities.map(value => [value, t(value)]), priority, 'allPriorities')}<div class="view-toggle">${['board', 'list'].map(value => button(value, 'deviation-view', `data-value="${value}" aria-pressed="${deviationView === value}"`)).join('')}</div></div>`;
-  const source = deviationView === 'list'
+  const statusOptions = [...DEVIATION_STATUSES.map(value => [value, t(deviationStatusLabelKey(value))]),
+    [DEVIATION_MANAGEMENT_FILTER, t('deviationFilterInManagement')], ['__unknown', t('coreUnknown')]];
+  let html = `<div class="notebook-tools"><div class="toolbar core-toolbar">${coreSelect('status', 'status', statusOptions, status, 'allStatuses')}${coreSelect('priority', 'priority', priorities.map(value => [value, t(value)]), priority, 'allPriorities')}<div class="view-toggle">${['board', 'list'].map(value => button(value, 'deviation-view', `data-value="${value}" aria-pressed="${deviationView === value}"`)).join('')}</div></div>`;
+  const scoped = deviationView === 'list'
     ? all.filter(row => (!withoutOwner || !row.internalOwnerId) && (!absent || row.absence === true)) : all;
-  const visible = filterSortRecords(source, { status: status === '__unknown' ? null : status, priority },
+  // REN-03: the management scope is a client filter over the same records the
+  // KPI counted, so the two screens cannot drift apart.
+  const source = management ? scoped.filter(isDeviationInManagement) : scoped;
+  const visible = filterSortRecords(source, { status: management ? '' : status === '__unknown' ? null : status, priority },
     [{ key: 'creationDate', descending: true }, { key: 'deviationNo' }]);
   renderDeviationSummary(visible.length);
+  if (management) html += `<p class="note" id="deviation-management-definition">${t('deviationsInManagementDefinition')}</p>`;
   if (deviationView === 'list') {
     html += `<div class="toolbar core-toolbar">
       ${button('evidenceWithoutOwner', 'deviation-filter', `data-key="withoutOwner" aria-pressed="${Boolean(withoutOwner)}"`, withoutOwner ? 'selected' : '')}
@@ -4224,7 +4242,7 @@ function renderHseFinding(finding, inspectionId, access) {
   const supersedes = supersedesId ? t('hseFindingSupersedes').replace('{revision}', String(revision - 1)) : '';
   const linked = [
     task && ['hseFindingLinkedTask', [task.title, t(taskKindLabelKey(task.kind)), t(STATUSES.includes(task.status) ? task.status : 'coreUnknown'), task.dueDate && dateLabel(task.dueDate)]],
-    deviation && ['hseFindingLinkedDeviation', [deviation.deviationNo, deviation.title, t(DEVIATION_STATUSES.includes(deviation.status) ? deviation.status : 'coreUnknown')]],
+    deviation && ['hseFindingLinkedDeviation', [deviation.deviationNo, deviation.title, t(DEVIATION_STATUSES.includes(deviation.status) ? deviationStatusLabelKey(deviation.status) : 'coreUnknown')]],
     hseEvent && ['hseFindingLinkedEvent', [hseEvent.eventNo, t(HSE_TYPES.includes(hseEvent.type) ? `hseType_${hseEvent.type}` : 'coreUnknown'),
       t(findingSeverityLabelKey(hseEvent.severity)), hseEvent.occurredOn && dateLabel(hseEvent.occurredOn)]],
   ].filter(Boolean);
@@ -7145,6 +7163,14 @@ document.addEventListener('click', event => {
     'reconciliation-filter': () => { reconciliationFilter = reconciliationFilter === target.dataset.kind ? '' : target.dataset.kind; render(); },
     'evidence-export': showEvidenceExport,
     'evidence-download': () => downloadEvidence(target.dataset.format),
+    'deviation-management': () => {
+      if (!moduleVisible('deviations')) return;
+      // A fresh entry: no leftover status, priority or Today selection, so the
+      // list shows exactly the rows the KPI counted.
+      coreFilters.deviations = { status: DEVIATION_MANAGEMENT_FILTER, priority: '' };
+      deviationView = 'list';
+      go('deviations');
+    },
     'deviation-filter': () => {
       const key = target.dataset.key;
       coreFilters.deviations[key] = !coreFilters.deviations[key]; render();
