@@ -97,7 +97,7 @@ html{-webkit-text-size-adjust:100%;text-size-adjust:100%}button,input,select,tex
 /* Reserve the top bar while the app loads behind an active session: the chrome rows
    stay in the layout with their visibility off, so the bar does not grow and push
    the content below it. */
-.topbar.chrome-loading { min-height: 178px; }
+.topbar.chrome-loading { min-height: 170px; }
 .topbar.chrome-loading .site-control,
 .topbar.chrome-loading #operational-context { visibility: hidden; }
 @media (min-width: 640px) and (max-width: 1179px) {
@@ -105,7 +105,7 @@ html{-webkit-text-size-adjust:100%;text-size-adjust:100%}button,input,select,tex
   .topbar.chrome-loading .topbar-navigation { visibility: hidden; min-height: 48px; }
 }
 .operational-context time { white-space: nowrap; }
-.operational-context time b { font: 600 20px/1 var(--serif); color: var(--ink); }
+.operational-context time b { display: inline-block; min-height: 20px; min-width: 2ch; font: 600 20px/1 var(--serif); color: var(--ink); }
 #operational-shift { font-weight: 600; }
 .actor-control { display: flex; align-items: baseline; gap: 6px; min-width: 0; margin-inline-start: auto; }
 #actor-name { display: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -542,7 +542,7 @@ footer{font-size:11px}
 .wbs-progress{background:var(--pale);color:var(--green)}
 /* Reserve the demo banner area and the loading skeleton area so the content
    that replaces them does not shift the layout. */
-#demo-banner { min-height: 44px; }
+#demo-banner { min-height: 64px; }
 #main[aria-busy="true"] .skeleton-list { min-height: 90px; }
 .skeleton-list{display:grid;gap:10px;margin:18px 0}
 .skeleton-list span{display:block;height:18px;border-radius:6px;background:linear-gradient(90deg,#eef2f1 25%,#f7faf9 37%,#eef2f1 63%);background-size:400% 100%;animation:skeleton 1.4s ease infinite}
