@@ -5,6 +5,11 @@ description: Changes to SiteAssistant that change the product or how you use it.
 
 This page collects the changes visible to those who use the application. It is not a technical changelog: for that, see the commit history in the repository.
 
+## 11 December 2026
+
+- **Expired session and version conflicts: clear messages, queue kept.** If your session expires or is revoked while you work, the application takes you back to the sign-in form with a notice saying so, and offline operations waiting to sync stay queued instead of being discarded. If a record was changed by someone else in the meantime, the message asks you to reload and try again, instead of the generic sync error. See [Access and account](../../guida/accesso/#how-long-the-session-lasts).
+- **Mobile: steadier screen and larger controls.** The top bar, the demo banner and the loading placeholder reserve their space before data arrives, so content does not shift on first load. The brand, sign-out, navigation and footer controls are at least 44 px high and wide. After an attachment, the message distinguishes a recorded attachment, an unconfirmed outcome and an operation still pending on the device. See [Mobile quick guide](../../guida/mobile/).
+
 ## 9 December 2026
 
 - **Sites: address lookup on request.** In the new-site form, the location lookup no longer suggests addresses as you type: it runs when you press **Search** next to the field, or Enter. Each explicit search sends one request to the geocoding service, as the OpenStreetMap policy requires. An attribution line © OpenStreetMap contributors appears below the field. If the lookup is unavailable you can type the address by hand. See [Sites](../../moduli/cantieri/).
