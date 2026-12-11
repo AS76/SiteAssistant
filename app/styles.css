@@ -795,6 +795,42 @@ footer{font-size:11px}
 .today-next-note { padding-top: 8px; border-top: 1px solid var(--rule); }
 .today-next .notebook-actions { margin-top: 4px; }
 .today-next .notebook-primary { width: 100%; }
+/* Today briefing: the blocker card opens the day, the KPI strip stays below it. */
+.today-block {
+  display: grid; gap: 8px; padding: 14px;
+  border: 1px solid var(--rule-2); border-left: 3px solid var(--brick);
+  border-radius: var(--radius); background: var(--brick-tint);
+}
+.today-block-head { display: grid; gap: 3px; }
+.today-block .notebook-state { color: var(--brick); }
+.today-block-title { font: 600 var(--card-title-size)/1.25 var(--serif); overflow-wrap: anywhere; }
+.today-block-due { display: flex; flex-wrap: wrap; align-items: baseline; gap: 3px 8px; font-size: 13px; color: var(--ink-2); }
+.today-block-due time.overdue { color: var(--ink); font-weight: 600; text-decoration: underline dotted; }
+.today-block-reason { font-size: 13px; color: var(--ink); overflow-wrap: anywhere; }
+.today-block .notebook-primary { width: 100%; }
+.today-kpis { display: flex; flex-wrap: wrap; gap: 8px; }
+.today-kpis > li {
+  display: grid; gap: 1px; flex: 1 1 140px; min-width: 0; padding: 8px 10px;
+  border: 1px solid var(--rule); border-radius: var(--radius); background: var(--surface);
+}
+.today-kpi-label { font-size: 11px; font-weight: 700; letter-spacing: .075em; text-transform: uppercase; color: var(--ink-2); }
+.today-kpis strong { font: 600 20px/1.1 var(--serif); }
+.today-handover { display: grid; }
+.today-handover .today-list { padding-inline: 12px; border: 1px solid var(--rule); border-radius: var(--radius); background: var(--surface); }
+.today-verify-note { margin: 8px 0; }
+.origin-banner {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px;
+  padding: 10px 12px; border: 1px solid var(--rule); border-left: 3px solid var(--brick);
+  border-radius: var(--radius); background: var(--surface-2);
+}
+.origin-banner p { margin: 0; font-size: 13px; color: var(--ink-2); }
+.origin-banner .notebook-actions { margin-inline-start: auto; }
+.origin-banner button { min-height: 44px; }
+@media (max-width: 520px) {
+  .today-kpis > li { flex-basis: calc(50% - 4px); }
+  .origin-banner .notebook-actions { width: 100%; }
+  .origin-banner button { flex: 1 1 auto; justify-content: center; }
+}
 .today-list :is(.today-review-actions, .today-review-note) { margin: 0 0 8px 64px; }
 .today-list > li + li { border-top: 1px solid var(--rule); }
 .notebook .today-row {
