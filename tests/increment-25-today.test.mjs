@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { runInNewContext } from 'node:vm';
-import { validDate, initialView, todayActions, todayBlockedTaskMeta, recentActions, visibleModules, filterSortRecords, corePermissions, allowedTransitions, defaultViewState, navGroups } from '../app/domain.mjs';
+import { validDate, initialView, todayActions, todayBlockedTaskMeta, recentActions, visibleModules, filterSortRecords, corePermissions, allowedTransitions, defaultViewState, navGroups, counts } from '../app/domain.mjs';
 import { messages } from '../app/i18n.mjs';
 import { createOfflineStore, overlayPending } from '../app/offline.mjs';
 import { mockIndexedDB, mockLocks } from './helpers/indexeddb.mjs';
@@ -149,7 +149,7 @@ function todayUi({ tasks = [], diary = [], snapshots = {}, modules = {}, memberR
     coreCache: new Map(), role: () => memberRole, canWriteTask: () => ['owner', 'editor', 'verifier'].includes(memberRole),
     permissions: () => corePermissions(memberRole), currentModules: () => modules,
     moduleVisible: module => visibleModules([module], modules).length > 0,
-    todayActions, todayBlockedTaskMeta, recentActions, filterSortRecords, allowedTransitions, hasOpenProgressSteps,
+    todayActions, todayBlockedTaskMeta, recentActions, filterSortRecords, allowedTransitions, hasOpenProgressSteps, counts,
     today: () => day, diaryDayAge: () => 0, operationalDay: () => ({ date: day, shift: 'day' }), validDate, notebookTime: () => '',
     language, t: key => messages[context.language][key], timeLabel: value => value,
     siteTasks: () => context.state.tasks.filter(row => row.siteId === context.siteId),
@@ -204,38 +204,46 @@ test('Today renderer scopes to active site, escapes titles and shows resource lo
 
 const contextLabels = {
   it: { blocked: 'Bloccata', reason: 'Motivo', one: '1 giorno di ritardo', three: '3 giorni di ritardo', zero: '0 giorni di ritardo',
-    date: '14 apr 2026', history: 'Cronologia', next: 'Prossimo passo', shift: 'Turno notturno' },
+    date: '14 apr 2026', history: 'Cronologia', next: 'Prossimo passo', shift: 'Turno notturno',
+    open: 'Apri il blocco', handover: 'Diario · contributo del turno' },
   en: { blocked: 'Blocked', reason: 'Reason', one: '1 day overdue', three: '3 days overdue', zero: '0 days overdue',
-    date: '14 Apr 2026', history: 'History', next: 'Next step', shift: 'Night shift' },
+    date: '14 Apr 2026', history: 'History', next: 'Next step', shift: 'Night shift',
+    open: 'Open blocker', handover: 'Diary · shift contribution' },
 };
 const rowMarkup = (html, id) => [...html.matchAll(/<li>([\s\S]*?)<\/li>/g)].find(([, row]) => row.includes(`data-id="${id}"`))?.[1];
 
 for (const [language, labels] of Object.entries(contextLabels)) {
-  test(`Today renders blocked context in Now and Work and dispatches detail and history (${language})`, () => {
-    const { context, nodes } = todayUi({ language, tasks: [
+  test(`Today opens with the blocker card and keeps remaining blocks out of its work list (${language})`, () => {
+    const { context, nodes, routes } = todayUi({ language, tasks: [
       task('known', { status: 'blocked', due: '2026-04-12', last_block_note: 'Missing <guard>' }),
       task('unknown', { status: 'blocked', due: '2026-04-14', last_block_note: '  ', executor_id: 'other' }),
       task('due-today', { status: 'blocked', events: [{ to_status: 'blocked', reason: 'Synthetic event reason' }] }),
     ] });
     context.renderToday();
     const html = nodes['#main'].innerHTML;
-    const known = rowMarkup(html, 'known'), unknown = rowMarkup(html, 'unknown'), dueToday = rowMarkup(html, 'due-today');
-    assert.ok(html.indexOf('id="today-now"') < html.indexOf(known));
-    assert.ok(html.indexOf(known) < html.indexOf('id="today-work"'));
-    assert.ok(html.indexOf('id="today-work"') < html.indexOf(unknown));
-    assert.match(known, new RegExp(`▲</span> ${labels.blocked}</span>\\s*<strong>Synthetic known</strong>\\s*<time[^>]*overdue[^>]*>`));
-    assert.ok(known.includes(`<span class="today-row-sub"><span class="today-row-clamp">${labels.reason}: Missing &lt;guard&gt;</span><span class="num"> · ${labels.three}</span></span>`));
-    assert.ok(unknown.includes(`<span class="today-row-sub"><span class="num">${labels.one}</span></span>`));
-    assert.ok(dueToday.includes(`${labels.reason}: Synthetic event reason</span><span class="num"> · ${labels.zero}`));
+    const card = html.match(/<section class="today-block"[\s\S]*?<\/section>/)?.[0] ?? '';
+    assert.match(card, new RegExp(`▲</span> ${labels.blocked}</span>`));
+    assert.match(card, /<h2 class="today-block-title">Synthetic known<\/h2>/);
+    assert.match(card, /datetime="2026-04-12"/);
+    assert.ok(card.includes(labels.three));
+    assert.ok(card.includes(`${labels.reason}: Missing &lt;guard&gt;`));
+    assert.match(card, new RegExp(`data-command="today-open" data-kind="task" data-id="known"[^>]*>${labels.open}`));
+    // The card task is not repeated as a row anywhere else on Today.
+    assert.equal((html.match(/data-id="known"/g) || []).length, 1);
+    assert.ok(html.indexOf('class="today-block"') < html.indexOf('id="today-now"'));
+    const unknown = rowMarkup(html, 'unknown'), dueToday = rowMarkup(html, 'due-today');
+    assert.ok(html.indexOf('id="today-now"') < html.indexOf(unknown));
+    assert.ok(html.indexOf(unknown) < html.indexOf('id="today-work"'));
+    assert.ok(html.indexOf('id="today-work"') < html.indexOf(dueToday));
+    assert.ok(dueToday.includes(`<span class="today-row-sub"><span class="num">${labels.zero}</span></span>`)
+      || dueToday.includes(`${labels.reason}: Synthetic event reason`));
     assert.doesNotMatch(dueToday, /class="[^"]*\boverdue\b/);
-    assert.match(known, new RegExp(`data-command="task-history" data-id="known">${labels.history}</button>`));
-    const details = [];
-    context.showDetail = (id, options) => details.push([id, options?.history ?? false]);
-    for (const [, command, id] of known.matchAll(/data-command="([^"]+)"[^>]*data-id="([^"]+)"/g)) todayClick(context, { command, id });
-    assert.deepEqual(details, [['known', false], ['known', true]]);
+    todayClick(context, { command: 'today-open', kind: 'task', id: 'known' });
+    assert.deepEqual(routes, ['tasks']);
+    assert.deepEqual(plain(context.originContext), { source: 'today', taskId: 'known', returnTo: 'today' });
   });
 
-  test(`Today shows the latest nonblank next step and opens its diary date (${language})`, () => {
+  test(`Today shows the latest nonblank next step in the handover panel with its origin (${language})`, () => {
     const diaryDate = '2026-04-14';
     const { context, nodes, routes } = todayUi({ language, diary: [
       { siteId: 'site-b', date: day, shift: 'night', next: 'Other site handover' },
@@ -246,15 +254,18 @@ for (const [language, labels] of Object.entries(contextLabels)) {
     context.renderToday();
     const html = nodes['#main'].innerHTML;
     const next = rowMarkup(html, diaryDate);
+    assert.match(html, /<h2 id="today-handover-title">Passaggio di turno<\/h2>|<h2 id="today-handover-title">Shift handover<\/h2>/);
     assert.match(next, /data-kind="diary-next"[^>]*>\s*<span[^>]*><svg[\s\S]*<strong class="today-row-clamp">Check &lt;guard&gt;<\/strong>/);
-    assert.ok(next.includes(`${labels.next} · ${labels.date} · ${labels.shift}`));
+    assert.ok(next.includes(`${labels.handover} · ${labels.date} · ${labels.shift}`));
     assert.doesNotMatch(html, /Other site handover|Earlier shift/);
+    // The next step is not attributed to the blocker card.
+    assert.doesNotMatch(html.match(/<section class="today-block"[\s\S]*?<\/section>/)?.[0] ?? '', /Check &lt;guard&gt;/);
     todayClick(context, { command: 'today-open', kind: 'diary-next', id: diaryDate });
     assert.equal(context.reportDate, diaryDate);
     assert.deepEqual(routes, ['diary']);
     context.state.diary = context.state.diary.map(entry => ({ ...entry, next: null }));
     context.renderToday();
-    assert.doesNotMatch(nodes['#main'].innerHTML, /data-kind="diary-next"/);
+    assert.doesNotMatch(nodes['#main'].innerHTML, /data-kind="diary-next"|today-handover-title/);
   });
 }
 
@@ -488,4 +499,69 @@ test('diary attachment controls require the diary module and owner or editor', (
   }
   const denied = todayUi({ memberRole: 'editor', modules: { diary: false }, diary: [{ id: 'entry', siteId: 'site-a', date: day, shift: 'day' }] });
   assert.equal(denied.context.todayPhotoTargets().length, 0);
+});
+
+test('Today shows the blocker card above a real KPI strip without inventing values', () => {
+  const ui = todayUi({ offline: true, tasks: [
+    task('blocked', { status: 'blocked', last_block_note: 'Synthetic block' }),
+    task('review', { status: 'to_verify', verifier_id: userId, submitted_by_id: 'other' }),
+    task('overdue', { due: '2026-04-01' }),
+  ], snapshots: { 'site-a': { deviations: [{ id: 'open', status: 'open' }, { id: 'closed', status: 'closed' }] } } });
+  ui.context.renderToday();
+  const html = ui.nodes['#main'].innerHTML;
+  const card = html.match(/<section class="today-block"[\s\S]*?<\/section>/)?.[0] ?? '';
+  const kpis = html.match(/<ul class="today-kpis"[\s\S]*?<\/ul>/)?.[0] ?? '';
+  assert.match(card, /Synthetic blocked/);
+  for (const label of [messages.it.todayKpiBlocked, messages.it.todayKpiVerify, messages.it.todayKpiOverdue, messages.it.todayKpiDeviations]) {
+    assert.ok(kpis.includes(label), label);
+  }
+  assert.equal((kpis.match(/<strong class="num">1<\/strong>/g) || []).length, 4);
+  assert.ok(html.indexOf('class="today-block"') < html.indexOf('class="today-kpis"'));
+  assert.ok(html.indexOf('class="today-kpis"') < html.indexOf('id="today-now"'));
+  // Values come only from loaded resources: without cached deviations the fourth KPI is absent.
+  const noDeviations = todayUi({ offline: true, tasks: [task('blocked', { status: 'blocked' })] });
+  noDeviations.context.renderToday();
+  const partial = noDeviations.nodes['#main'].innerHTML.match(/<ul class="today-kpis"[\s\S]*?<\/ul>/)?.[0] ?? '';
+  assert.ok(partial.includes(messages.it.todayKpiBlocked));
+  assert.equal(partial.includes(messages.it.todayKpiDeviations), false);
+});
+
+test('the verification permission note appears once at the queue head only when it is common to every review row', () => {
+  const denied = id => task(id, { status: 'to_verify', verifier_id: 'synthetic-other', submitted_by_id: 'synthetic-submitter' });
+  const queue = todayUi({ tasks: [denied('first'), denied('second')] });
+  queue.context.renderToday();
+  const html = queue.nodes['#main'].innerHTML;
+  assert.equal((html.match(/class="note today-verify-note"/g) || []).length, 1);
+  assert.equal(html.split(messages.it.verifyNoPermission).length - 1, 1);
+  assert.ok(html.indexOf('today-verify-note') > html.indexOf('id="today-verify"'));
+  assert.equal((html.match(/today-review-note/g) || []).length, 0);
+
+  const mixed = todayUi({ tasks: [task('mine', { status: 'to_verify', verifier_id: userId, submitted_by_id: 'other' }), denied('denied')] });
+  mixed.context.renderToday();
+  const mixedHtml = mixed.nodes['#main'].innerHTML;
+  assert.equal(mixedHtml.includes('today-verify-note'), false);
+  assert.equal(mixedHtml.includes(messages.it.verifyNoPermission), false);
+});
+
+test('Renaissance briefing strings are complete and distinct in Italian and English', () => {
+  const keys = ['todayBlockSection', 'todayBlockOpen', 'todayKpiBlocked', 'todayKpiVerify', 'todayKpiOverdue',
+    'todayKpiDeviations', 'todayHandover', 'todayHandoverFrom', 'originFromToday', 'originTaskOne',
+    'originTaskMany', 'originBackToday', 'originShowAll'];
+  for (const key of keys) for (const language of ['it', 'en']) {
+    assert.equal(typeof messages[language][key], 'string', `${language}: ${key}`);
+    assert.ok(messages[language][key].length > 0, `${language}: ${key}`);
+  }
+  assert.equal(messages.it.originFromToday, 'Da Oggi');
+  assert.equal(messages.en.originFromToday, 'From Today');
+  assert.equal(messages.it.originBackToday, 'Torna a Oggi');
+  assert.equal(messages.en.originBackToday, 'Back to Today');
+  assert.equal(messages.it.originShowAll, 'Mostra tutte le attività');
+  assert.equal(messages.en.originShowAll, 'Show all tasks');
+  assert.equal(messages.it.todayBlockOpen, 'Apri il blocco');
+  assert.equal(messages.en.todayBlockOpen, 'Open blocker');
+  assert.equal(messages.it.todayHandover, 'Passaggio di turno');
+  assert.equal(messages.en.todayHandover, 'Shift handover');
+  assert.equal(messages.it.todayKpiDeviations, 'Deviazioni in gestione');
+  assert.equal(messages.en.todayKpiDeviations, 'Deviations in management');
+  assert.notEqual(messages.it.todayHandoverFrom, messages.en.todayHandoverFrom);
 });

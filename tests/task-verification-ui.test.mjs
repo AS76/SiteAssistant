@@ -194,15 +194,19 @@ for (const [language, copy] of Object.entries(labels)) {
     }
   });
 
-  test(`Today provides review and resume actions, updates the queue and retains one primary action (${language})`, async () => {
+  test(`Today provides review and resume actions, updates the queue and retains one primary action in Now (${language})`, async () => {
     const queued = { ...task, id: 'synthetic-review', title: 'Synthetic verification' };
     const denied = { ...task, id: 'synthetic-denied', title: 'Synthetic denied', verifier_id: 'synthetic-other' };
     const blocked = { ...task, id: 'synthetic-blocked', title: 'Synthetic hold', status: 'blocked', blocked_from: 'to_verify', due: '2026-04-16' };
     const ui = reviewUi(language, { tasks: [task, queued, denied, blocked] });
     ui.context.renderToday();
-    assert.equal((ui.main.innerHTML.match(/class="notebook-primary"/g) || []).length, 1);
+    // The blocker card owns its own primary action; Now keeps exactly one.
+    assert.equal((ui.main.innerHTML.match(/<section class="today-block"[\s\S]*?class="notebook-primary"/g) || []).length, 1);
+    const [, now] = ui.main.innerHTML.match(/aria-labelledby="today-now">([\s\S]*?)<\/section>/);
+    assert.equal((now.match(/class="notebook-primary"/g) || []).length, 1);
     const [, review] = ui.main.innerHTML.match(/<section aria-labelledby="today-verify">([\s\S]*?)<\/section>/);
-    assert.ok(review.includes(copy.denied));
+    // The permission note describes the whole queue, and here it is not common.
+    assert.equal(review.includes(copy.denied), false);
     assert.ok(review.includes(`datetime="${blocked.due}"`));
     assert.equal(review.includes(messages[language].todayLateDays.replace('{days}', '0')), false);
     const actions = buttons(review);

@@ -85,6 +85,10 @@ let filters = { search: '', status: '', person: '', priority: '', kind: '' };
 let taskView = 'board';
 let taskSort = defaultViewState().sort, taskColumns = [...TASK_COLUMNS];
 let selectedViewId = '', savedViewsCache = null;
+// A task opened from Today is a contextual selection, not a user filter. It is
+// in-memory only: a reload, a site switch or the menu always start from the
+// general list or the active saved view.
+let originContext = null;
 let wbsView = 'tree', wbsLoad = null;
 const wbsCache = new Map();
 let wbsPlaceFilter = '', linkedPlaceToOpen;
@@ -308,6 +312,7 @@ function errorMessage(error) { if (error.code === 'PASSWORD_CHANGE_REQUIRED') re
 const wbsPlaceErrorMessage = error => wbsPlaceErrorKeys[error.code] ? t(wbsPlaceErrorKeys[error.code]) : errorMessage(error);
 function clearSession(invalidate = false) {
   reportPrintIntent = null; lastReport = null;
+  originContext = null;
   resetSavedViews();
   overviewCache.clear();
   siteRolesCache.clear();
@@ -900,8 +905,26 @@ function todayReviewActions(item, primary = false) {
   const actions = item.canVerify
     ? taskActionButton(item.id, 'closed', t('taskVerify'), { ...options, primary }) + taskActionButton(item.id, 'in_progress', t('taskReject'), options)
     : item.canResume ? taskActionButton(item.id, 'to_verify', t('taskResume'), { ...options, resume: true }) : '';
-  return actions ? `<div class="notebook-actions today-review-actions">${actions}</div>`
-    : item.reviewDenied ? `<p class="note today-review-note">${t('verifyNoPermission')}</p>` : '';
+  return actions ? `<div class="notebook-actions today-review-actions">${actions}</div>` : '';
+}
+function todayBlockCard(task, day) {
+  const { blockNote, overdueDays } = todayBlockedTaskMeta(task, day);
+  const hasDue = validDate(task.due);
+  const delay = hasDue && overdueDays > 0 ? t(overdueDays === 1 ? 'todayLateDay' : 'todayLateDays').replace('{days}', overdueDays) : '';
+  const context = [
+    task.area || t('noArea'),
+    task.wbsCode || (task.wbsId ? t('poWbsUnavailable') : t('wbsUnassigned')),
+    task.company || t('coreUnknown'),
+  ].map(esc).join(' · ');
+  return `<section class="today-block" aria-label="${esc(t('todayBlockSection'))}">
+    <div class="today-block-head">${notebookState('blocked')}<h2 class="today-block-title">${esc(task.title)}</h2></div>
+    <p class="notebook-meta">${context}</p>
+    <p class="today-block-due">${hasDue
+      ? `<span>${t('due')}</span> <time class="num${task.due < day ? ' overdue' : ''}" datetime="${esc(task.due)}">${esc(dateLabel(task.due))}</time>`
+      : `<span class="num">${t('noDue')}</span>`}${delay ? `<span class="num">· ${esc(delay)}</span>` : ''}</p>
+    ${blockNote ? `<p class="today-block-reason">${esc(t('todayBlockReason').replace('{text}', () => blockNote))}</p>` : ''}
+    <div class="notebook-actions">${button('todayBlockOpen', 'today-open', `data-kind="task" data-id="${esc(task.id)}"`, 'notebook-primary')}</div>
+  </section>`;
 }
 function todayBlockedRow(item, actions) {
   const { blockNote, overdueDays, hasDue, dueTodayOrPast } = item.block;
@@ -950,28 +973,63 @@ function renderToday() {
     [{ key: 'due' }, { key: 'title' }, { key: 'id' }]).map(task => todayTaskItem(task, day)) : [];
   const review = tasks.filter(item => item.inVerification);
   const verify = review.filter(item => item.status === 'to_verify');
-  const work = tasks.filter(item => item.status !== 'to_verify' && !item.inVerification && validDate(item.due) && item.due <= day);
+  // The most urgent blocker becomes the dedicated card at the top of Today and
+  // is not repeated in Today's work.
+  const blockedTask = tasksVisible ? filterSortRecords(siteTasks().filter(task => task.status === 'blocked'), {},
+    [{ key: 'due' }, { key: 'title' }, { key: 'id' }])[0] ?? null : null;
+  const work = tasks.filter(item => item.status !== 'to_verify' && !item.inVerification
+    && validDate(item.due) && item.due <= day && item.id !== blockedTask?.id);
   const upcomingProgress = moduleVisible('progress') ? todayResource('progress').filter(hasOpenProgressSteps).map(item => ({
     kind: 'progress', id: item.id, title: item.description, due: progressPlannedDay(item), meta: [t('todayOpenSteps')],
   })).filter(item => item.due > day) : [];
   const upcoming = filterSortRecords([
-    ...tasks.filter(item => !item.inVerification && validDate(item.due) && item.due > day), ...upcomingProgress,
+    ...tasks.filter(item => !item.inVerification && validDate(item.due) && item.due > day && item.id !== blockedTask?.id), ...upcomingProgress,
   ], {}, [{ key: 'due' }, { key: 'title' }]).map(item => ({ ...item, status: 'upcoming' }));
-  const other = currentTodayActions(day).filter(item => item.meta.label !== 'todayDiaryMissing').map(item => ({
+  const todayRows = currentTodayActions(day).filter(item => item.meta.label !== 'todayDiaryMissing');
+  // The diary next step lives in its own handover panel and is never attributed
+  // to the blocker card or duplicated in Today's work.
+  const diaryNext = todayRows.find(item => item.kind === 'diary-next') || null;
+  const other = todayRows.filter(item => item.kind !== 'diary-next').map(item => ({
     kind: item.kind, id: item.id, title: item.title || t('journalToday'),
     status: item.meta.status,
     meta: [t(item.meta.label), item.meta.status && !Object.hasOwn(notebookStates, item.meta.status) && t(item.meta.status),
       item.meta.date && dateLabel(item.meta.date), item.meta.shift && t(item.meta.shift)],
   }));
   const now = verify.find(item => item.canVerify) || work.find(item => item.status !== 'blocked') || verify[0] || work[0] || other[0] || review[0];
-  const nowIsContextRow = now?.status === 'blocked' || now?.kind === 'diary-next';
+  const nowIsContextRow = now?.status === 'blocked';
+  const kpis = [];
+  if (tasksVisible) {
+    const taskCounts = counts(siteTasks(), day);
+    kpis.push(['todayKpiBlocked', taskCounts.blocked], ['todayKpiVerify', taskCounts.review], ['todayKpiOverdue', taskCounts.overdue]);
+  }
+  const deviationRows = offline ? state.todayResources?.[siteId]?.deviations
+    : resources.find(({ name }) => name === 'deviations')?.entry?.data;
+  if (moduleVisible('deviations') && Array.isArray(deviationRows)) {
+    kpis.push(['todayKpiDeviations', deviationRows.filter(row => ['open', 'approved', 'in_progress', 'work_completed'].includes(row.status)).length]);
+  }
+  const kpiStrip = kpis.length ? `<ul class="today-kpis" aria-label="${esc(t('today'))}">${kpis.map(([key, value]) =>
+    `<li><span class="today-kpi-label">${t(key)}</span><strong class="num">${value}</strong></li>`).join('')}</ul>` : '';
+  const handoverMeta = diaryNext ? [t('todayHandoverFrom'), diaryNext.meta.date && dateLabel(diaryNext.meta.date),
+    diaryNext.meta.shift && t(diaryNext.meta.shift)].filter(Boolean).join(' · ') : '';
+  const handover = diaryNext ? `<section class="today-handover" aria-labelledby="today-handover-title">
+    <div class="notebook-section-head"><h2 id="today-handover-title">${t('todayHandover')}</h2></div>
+    <ul class="today-list"><li><button type="button" class="today-row today-row-diary-next" data-command="today-open" data-kind="diary-next" data-id="${esc(diaryNext.id)}">
+      <span class="today-row-mark" aria-hidden="true">${icon('diary-next')}</span><span class="today-row-main"><strong class="today-row-clamp">${esc(diaryNext.title)}</strong>
+      <span class="notebook-meta">${esc(handoverMeta)}</span></span>
+    </button></li></ul></section>` : '';
+  const verifyRows = review.filter(item => item !== now);
+  // The permission note is a property of the whole review set: show it once, and
+  // only when every displayed review row carries the same limitation.
+  const shownReview = [now, ...verifyRows].filter(item => item?.inVerification);
+  const verifyNote = verifyRows.length && shownReview.every(item => item.reviewDenied)
+    ? `<p class="note today-verify-note">${t('verifyNoPermission')}</p>` : '';
   const recent = tasksVisible ? recentActions({ tasks: siteTasks() }).map(item => ({
     ...item, kind: 'recent', status: 'closed', time: item.date,
     meta: [item.date ? timeLabel(item.date) : t('todayClosureUnknown')],
   })) : [];
-  const section = (id, title, rows) => rows.length ? `<section aria-labelledby="${id}">
+  const section = (id, title, rows, head = '') => rows.length ? `<section aria-labelledby="${id}">
     <div class="notebook-section-head"><h2 id="${id}">${t(title)}</h2><span class="num">${rows.length}</span></div>
-    <ul class="today-list">${rows.map(item => notebookRow(item, false, id === 'today-verify' ? todayReviewActions(item) : '')).join('')}</ul></section>` : '';
+    ${head}<ul class="today-list">${rows.map(item => notebookRow(item, false, id === 'today-verify' ? todayReviewActions(item) : '')).join('')}</ul></section>` : '';
   const openDiary = diaryVisible ? button('openDiary', 'today-diary') : '';
   const primary = now && !now.canVerify ? button('details', 'today-open', `data-id="${esc(now.id)}" data-kind="${now.kind}"`, 'notebook-primary') : '';
   const quick = (label, action, enabled) => button(label, 'today-quick', `data-action="${action}"${enabled ? '' : ' disabled'}`);
@@ -984,6 +1042,8 @@ function renderToday() {
   $('#main').innerHTML = `<div class="notebook today-content">
     <header class="notebook-page-head"><div><h1>${t('today')}</h1><time class="notebook-meta num" datetime="${day}">${esc(dateLabel(day))}</time></div>
       ${now && openDiary ? `<div class="notebook-actions">${openDiary}</div>` : ''}</header>
+    ${blockedTask ? todayBlockCard(blockedTask, day) : ''}
+    ${kpiStrip}
     <section class="today-section" aria-labelledby="today-now">
       <div class="notebook-section-head"><h2 id="today-now">${t('todayNow')}</h2></div>
       ${nowIsContextRow ? `<ul class="today-list">${notebookRow(now, false, todayReviewActions(now))}</ul>` : now ? `<article class="today-next">
@@ -996,7 +1056,8 @@ function renderToday() {
         <div class="notebook-actions">${openDiary}${tasksVisible ? `<button type="button" data-command="today-see-upcoming">${t('todaySeeUpcoming')} <span aria-hidden="true">→</span></button>` : ''}</div>
       </div>`}
     </section>
-    ${section('today-verify', 'to_verify', review.filter(item => item !== now))}
+    ${handover}
+    ${section('today-verify', 'to_verify', verifyRows, verifyNote)}
     ${section('today-work', 'todayWork', [...work, ...other].filter(item => item !== now))}
     ${tasksVisible || upcoming.length ? `<section id="today-upcoming" class="today-upcoming" aria-labelledby="today-upcoming-title">
       <div class="notebook-section-head"><h2 id="today-upcoming-title" tabindex="-1">${t('todayUpcoming')}</h2><span>${t('todayOutsideDay')}</span></div>
@@ -1020,13 +1081,21 @@ function openTodayAction(control) {
     target = currentTodayActions().find(row => row.id === id && row.kind === kind)?.target;
   }
   if (!target || !moduleVisible(target.view)) return;
-  if (target.view === 'deviations') { void showCoreDetail('deviations', id); return; }
-  if (target.view === 'tasks') { resetSavedViews(); filters = { ...filters, ...target.filters }; taskView = 'list'; }
-  else if (target.view === 'diary') reportDate = target.date;
-  else coreFilters[target.view] = { ...Object.fromEntries(Object.keys(coreFilters[target.view]).map(key => [key, ''])), ...target.filters };
+  if (target.view === 'deviations') { originContext = null; void showCoreDetail('deviations', id); return; }
+  if (target.view === 'tasks') {
+    // Keep user filters and the active saved view untouched: the origin context
+    // carries the point selection for the tasks list.
+    originContext = { source: 'today', taskId: id, returnTo: 'today' };
+    taskView = 'list';
+  } else {
+    originContext = null;
+    if (target.view === 'diary') reportDate = target.date;
+    else coreFilters[target.view] = { ...Object.fromEntries(Object.keys(coreFilters[target.view]).map(key => [key, ''])), ...target.filters };
+  }
   go(target.view);
 }
 function runTodayQuick(action) {
+  originContext = null;
   if (action === 'verify' && canTransitionTask()) {
     resetSavedViews(); filters = { ...filters, status: 'to_verify', kind: 'ordinary', closable: true }; taskView = 'light'; go('tasks');
   } else if (action === 'diary' && moduleVisible('diary') && canWriteTask()) {
@@ -1522,6 +1591,10 @@ async function submitSiteRole(form) {
   }
 }
 function filteredTasks() {
+  // A point selection coming from Today wins over user filters without
+  // overwriting them: the banner explains the context and offers the way out.
+  const origin = typeof originContext === 'object' && originContext ? originContext : null;
+  if (origin?.source === 'today' && origin.taskId) return siteTasks().filter(task => task.id === origin.taskId);
   const needle = filters.search.trim().toLocaleLowerCase();
   return siteTasks().filter(task => (!filters.id || task.id === filters.id)
     && (!filters.closable || canCloseTodayTask(task))
@@ -1532,6 +1605,22 @@ function filteredTasks() {
     && (!filters.priority || task.priority === filters.priority)
     && (!filters.kind || (task.kind ?? 'ordinary') === filters.kind)
     && (!needle || `${task.title} ${task.area} ${task.company}`.toLocaleLowerCase().includes(needle)));
+}
+const originSelection = () => {
+  const origin = typeof originContext === 'object' && originContext ? originContext : null;
+  return origin?.source === 'today' && origin.taskId ? origin : null;
+};
+function originBannerMarkup() {
+  const origin = originSelection();
+  if (!origin) return '';
+  const count = filteredTasks().length;
+  const label = count === 1 ? t('originTaskOne') : t('originTaskMany').replace('{count}', count);
+  return `<section class="origin-banner" aria-label="${esc(t('originFromToday'))}">
+    <p><strong>${t('originFromToday')}</strong> · <span class="num">${esc(label)}</span></p>
+    <div class="notebook-actions">
+      <button type="button" data-command="origin-back">${t('originBackToday')}</button>
+      <button type="button" data-command="origin-clear">${t('originShowAll')}</button>
+    </div></section>`;
 }
 const currentViewState = () => viewStatePayload({ filters, sort: taskSort, columns: taskColumns, layout: taskView });
 const selectedSavedView = () => savedViewsCache?.data?.find(item => item.id === selectedViewId);
@@ -1649,6 +1738,7 @@ function renderTasks() {
       <div><h1>${t('tasksTitle')}</h1><p id="task-summary" class="notebook-meta num" role="status"></p></div>
       ${canWriteTask() ? `<div class="notebook-actions">${button('newTask', 'new-task', '', 'notebook-primary')}</div>` : ''}
     </header>
+    ${originBannerMarkup()}
     <div class="notebook-tools">
       <div class="toolbar">
         <input class="search" id="filter-search" maxlength="512" aria-label="${t('search')}" placeholder="${t('search')}" value="${esc(filters.search)}">
@@ -1727,17 +1817,18 @@ function renderTaskResults() {
     }
   }
   const taskWarning = task => task.status === 'to_verify' ? warnings.get(task.wbsId) ?? '' : '';
-  const active = [
+  const origin = originSelection();
+  const active = origin ? [] : [
     filters.search?.trim(),
     filters.person,
     filters.priority && t(filters.priority),
     filters.kind && t(taskKindLabelKey(filters.kind)),
     filters.waiver && t('evidenceWaiverView'),
   ].filter(Boolean).map(esc);
-  const scope = filters.openVerification ? 'progressVerificationFilter' : filters.id || filters.closable ? 'todayFiltered' : '';
+  const scope = origin ? '' : filters.openVerification ? 'progressVerificationFilter' : filters.id || filters.closable ? 'todayFiltered' : '';
   if (scope) active.push(t(scope));
   $('#task-summary').innerHTML = [
-    notebookState(filters.status),
+    origin ? '' : notebookState(filters.status),
     ...active,
     notebookCount(tasks.length, 'resultCountOne', 'resultCount'),
     `<strong class="num">${siteTasks().length - counts(siteTasks()).closed}</strong> ${t('nonClosed')}`,
@@ -3429,6 +3520,8 @@ function progressVerificationWarning(row, linkToTasks = true) {
 function openProgressVerifications(wbsId) {
   if (!wbsId || !moduleVisible('tasks')) return;
   closeModal();
+  // The verification scope is an explicit list, never the point selection from Today.
+  originContext = null;
   resetSavedViews();
   filters = { ...filters, wbsId, openVerification: true };
   taskView = 'list';
@@ -6168,6 +6261,16 @@ function render() {
   ({ today: renderToday, report: renderReport, reporting: renderReporting, overview: renderOverview, sites: renderSites, tasks: renderTasks, diary: renderDiary, wbs: renderWbs, documents: renderDocuments, correspondence: renderCorrespondence, quality: renderQuality, wirs: renderWirs, deviations: renderCore, progress: renderCore, bookings: renderCore, workforce_presence: renderCore, impacts: renderCore, tools: renderCore, certifications: renderCore, hse: renderCore, logistics: renderCore })[view]();
 }
 function go(next) { if (location.hash !== `#${next}`) location.hash = next; else { view = next; render(); } }
+// Menu navigation is always a fresh entry into a destination: it never inherits
+// a contextual selection opened from Today, and a click on the current hash must
+// still take effect.
+function navigateFromMenu(next) {
+  originContext = null;
+  if (next !== 'tasks') return;
+  const saved = selectedSavedView();
+  if (saved) applyViewState(saved.payload);
+  go('tasks');
+}
 function selectSite(id) {
   reportPrintIntent = null;
   if (!state.sites.some(site => site.id === id)) return;
@@ -6177,7 +6280,7 @@ function selectSite(id) {
   // The place filter is site-specific: keep it across a site switch and the
   // register asks the new site for a place it does not have.
   wirFilters = { ...wirFilters, placeId: '' };
-  resetSavedViews(); closeModal();
+  resetSavedViews(); originContext = null; closeModal();
   siteId = id; reportDate = operationalDay().date;
   filters = { search: '', status: '', person: '', priority: '', kind: '' }; render();
   if (!offline) void loadData();
@@ -6962,6 +7065,16 @@ function exportCsv() {
   download('\ufeff' + rows.map(row => row.map(csvCell).join(',')).join('\r\n'), 'text/csv;charset=utf-8', `siteassistant-tasks-${today()}.csv`); toast(t('csvDone'));
 }
 document.addEventListener('click', event => {
+  const navAnchor = event.target.closest?.('#navigation a, .more-nav a');
+  const navHref = navAnchor?.getAttribute?.('href') || '';
+  if (navHref.startsWith('#')) {
+    const next = navHref.slice(1);
+    if (next === 'tasks') {
+      event.preventDefault?.();
+      navigateFromMenu('tasks');
+    } else originContext = null;
+    return;
+  }
   const target = event.target.closest('[data-command]'); if (!target) return;
   const command = target.dataset.command, id = target.dataset.id;
   const commands = {
@@ -6981,6 +7094,8 @@ document.addEventListener('click', event => {
       coreCache.get(siteId)?.delete(name); render();
     },
     'today-photo-target': () => openTodayPhoto(target.dataset.entityType, id),
+    'origin-back': () => { originContext = null; go('today'); },
+    'origin-clear': () => { originContext = null; render(); },
     'today-clear-filter': () => { if (view === 'tasks') filters = { search: '', status: '', person: '', priority: '', kind: '' }; else if (coreFilters[view]) delete coreFilters[view].id; render(); },
     'sync-now': () => { offline = !navigator.onLine; void syncQueue(); },
     'discard-op': async () => { await accountLock(async () => { await removeOp(id); }); await refreshPending(); render(); },
@@ -7695,7 +7810,7 @@ $('#language').addEventListener('click', () => {
 });
 window.addEventListener('resize', updateDeviationBoardScroll);
 window.matchMedia('(max-width: 520px)').addEventListener('change', () => { if (view === 'deviations') render(); });
-window.addEventListener('hashchange', () => { const next = location.hash.slice(1); view = initialView({ width: window.innerWidth, hash: next ? `#${next}` : '#overview' }); if (view !== 'report') reportPrintIntent = null; closeModal(); render(); $('#main').focus(); });
+window.addEventListener('hashchange', () => { const next = location.hash.slice(1); view = initialView({ width: window.innerWidth, hash: next ? `#${next}` : '#overview' }); if (view !== 'tasks') originContext = null; if (view !== 'report') reportPrintIntent = null; closeModal(); render(); $('#main').focus(); });
 window.addEventListener('offline', () => { offline = true; renderOffline(); if (moduleResources[view] || ['today', 'places', 'assets', 'registry', 'documents', 'correspondence', 'quality', 'wirs'].includes(view)) { closeModal(); render(); } void loadAssistantUsage(); });
 for (const breakpoint of ['(width < 640px)', '(min-width: 1180px)']) {
   window.matchMedia(breakpoint).addEventListener('change', renderChrome);
