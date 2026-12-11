@@ -7,7 +7,7 @@ import { formatDisplayNumber, DEVIATION_STATUSES, DEVIATION_MANAGEMENT_STATUSES,
 import { messages } from '../app/i18n.mjs';
 import { DASHBOARD_WIDGETS } from '../app/dashboard-layout.mjs';
 
-// REN-03 fixture: the verified shape of site b25c14ab on 2026-12-11.
+// REN-03 fixture: a synthetic counting scenario.
 const fixture = () => [
   ...Array.from({ length: 2 }, (_, index) => ({ id: `open-${index}`, deviationNo: `SYN-O${index}`, title: `Synthetic open ${index}`, status: 'open', creationDate: `2026-11-0${index + 1}T08:00:00Z` })),
   ...Array.from({ length: 2 }, (_, index) => ({ id: `approved-${index}`, deviationNo: `SYN-A${index}`, title: `Synthetic approved ${index}`, status: 'approved', creationDate: `2026-11-1${index}T08:00:00Z` })),
