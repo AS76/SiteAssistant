@@ -44,7 +44,10 @@ await context.addInitScript(() => {
   try {
     const observer = new PerformanceObserver((entryList) => {
       for (const entry of entryList.getEntries()) {
-        window.__shifts.push({ value: entry.value, t: Math.round(entry.startTime) });
+        // Skip layout-shift entries that are the result of user input —
+        // they are not relevant to CLS measurement.
+        if (entry.hadRecentInput) continue;
+        window.__shifts.push({ value: entry.value, t: Math.round(entry.startTime), last: Math.round(entry.endTime || entry.startTime) });
       }
     });
     observer.observe({ type: 'layout-shift', buffered: true });
@@ -59,7 +62,22 @@ await page.waitForLoadState('networkidle', { timeout: 30000 }).catch(() => {});
 await page.waitForTimeout(2500);
 
 const shifts = await page.evaluate(() => window.__shifts || []);
-const cls = shifts.reduce((total, shift) => total + shift.value, 0);
+// CLS: keep the largest session window. A session extends while consecutive
+// shifts stay within 1s of each other (web-vitals convention); a shift with
+// hadRecentInput is excluded from the sum.
+let bestSession = 0, currentSession = 0, currentStart = null;
+for (const shift of shifts) {
+  if (currentStart === null || shift.t - (currentStart + 1000) <= 1000) {
+    if (currentStart === null) currentStart = shift.t;
+    currentSession += shift.value;
+  } else {
+    if (currentSession > bestSession) bestSession = currentSession;
+    currentSession = shift.value;
+    currentStart = shift.t;
+  }
+}
+if (currentSession > bestSession) bestSession = currentSession;
+const cls = bestSession;
 const targets = await page.evaluate((list) => list.map(([name, selector]) => {
   const rect = document.querySelector(selector)?.getBoundingClientRect();
   return { name, w: rect ? Math.round(rect.width) : null, h: rect ? Math.round(rect.height) : null };

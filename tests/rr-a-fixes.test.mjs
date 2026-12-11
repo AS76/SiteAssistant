@@ -148,3 +148,26 @@ test('the version-conflict copy is present in both languages', () => {
   assert.equal(messages.it.versionConflict, 'Il record è cambiato tra la lettura e la scrittura. Ricarica e riprova.');
   assert.equal(messages.en.versionConflict, 'Record changed by another client. Reload and retry.');
 });
+
+test('session expiry during queue replay keeps the pendingOps badge', async () => {
+  const { readFile, writeFile } = await import('node:fs/promises');
+  const { runInNewContext } = await import('node:vm');
+  const source = await readFile(new URL('../app/app.mjs', import.meta.url), 'utf8');
+  const start = source.indexOf('async function refreshPending()');
+  const end = source.indexOf('async function loadPages(');
+  const fragment = source.slice(start, end);
+  let pendingOps = [{ id: 'op-1', status: 'pending' }, { id: 'op-2', status: 'failed', error: { code: 'INTERNAL' } }];
+  const calls = [];
+  const context = {
+    sessionExpiredNotice: true,
+    pendingOps,
+    storageReady: true,
+    offlineScope: undefined,
+    state: { sites: [], tasks: [], diary: [], attachments: [] },
+    listOps: async scope => { calls.push(['listOps', scope]); return []; },
+    overlayPending: (state, ops) => ({ ...state, pendingOps: ops === undefined ? [] : ops, pendingCount: (ops ?? []).length }),
+  };
+  const result = await runInNewContext(fragment + 'refreshPending();', context);
+  assert.deepEqual(context.pendingOps.length, 2, 'pendingOps must be preserved on the session-expiry path');
+  assert.equal(calls.length, 0, 'listOps must not be called on the session-expiry path');
+});

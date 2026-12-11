@@ -385,6 +385,9 @@ async function persistState() {
   });
 }
 async function refreshPending() {
+  // Session expiry: keep the queue we know about instead of replacing it with
+  // an empty list (which would drop the badge on the login screen).
+  if (sessionExpiredNotice && pendingOps.length) { state = overlayPending(state, pendingOps); return; }
   pendingOps = storageReady && offlineScope ? await listOps(offlineScope) : [];
   state = overlayPending(state, pendingOps);
 }
