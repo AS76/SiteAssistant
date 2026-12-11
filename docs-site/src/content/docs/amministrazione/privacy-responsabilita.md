@@ -75,7 +75,7 @@ Quando l'informativa è pubblicata, la pagina di attivazione mostra anche una ca
 
 La creazione di nuovi inviti è **sospesa per impostazione predefinita**: `POST /api/admin/invitations` risponde `403` con il codice `INVITATIONS_CLOSED`. È possibile riaprirla attivando la variabile ambiente `INVITATIONS_OPEN` con il valore `1` o `true`. Revoca, elenco, retry e attivazione degli inviti esistenti non sono bloccati.
 
-Per un'interessata o un interessato, la cancellazione dell'account è un'operazione manuale e su richiesta: `scripts/erasure-request.mjs` accetta un indirizzo email o un user id, con `--dry-run` come valore predefinito (calcola conteggi e blocchi di integrità, senza scrivere nulla) ed `--apply` per eseguire la cancellazione in una singola transazione. Senza `--confirm` non scrive nulla; `--apply` non si combina con `--dry-run`. Gli eventi di autenticazione restano append-only e non vengono mai eliminati.
+Per un'interessata o un interessato, la cancellazione dell'account è un'operazione manuale e su richiesta: `scripts/erasure-request.mjs` accetta un indirizzo email o un user id. Senza `--apply` il comando calcola i conteggi e i blocchi di integrità (conteggi account e lavoro, conteggi allegati, eventuale rimozione degli oggetti allegati) senza scrivere nulla; `--dry-run` è implicito. Con `--apply` esegue la cancellazione in una singola transazione: `--apply` non si combina con `--dry-run`, e `--force-with-work` richiede `--apply`. Gli eventi di autenticazione restano append-only e non vengono mai eliminati.
 
 ## Capacità del prodotto e obblighi dell'organizzazione
 

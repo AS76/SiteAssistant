@@ -75,7 +75,7 @@ When the notice is published, the activation page also shows an **optional** che
 
 Creating new invitations is **suspended by default**: `POST /api/admin/invitations` returns `403` with the code `INVITATIONS_CLOSED`. It can be re-opened by setting the `INVITATIONS_OPEN` environment variable to `1` or `true`. Revoking, listing, retrying and activating existing invitations are not gated.
 
-For a person, deleting the account is a manual on-demand operation: `scripts/erasure-request.mjs` accepts an email address or a user id, with `--dry-run` as the default (it plans counts and integrity blockers, without writing anything) and `--apply` to perform the deletion in a single transaction. Without `--confirm` it writes nothing; `--apply` cannot be combined with `--dry-run`. Authentication events remain append-only and are never deleted.
+For a person, deleting the account is a manual on-demand operation: `scripts/erasure-request.mjs` accepts an email address or a user id. Without `--apply` the command plans counts and integrity blockers (account rows, work rows that require `--force-with-work`, attachment counts, pending-object deletions) without writing anything; `--dry-run` is implicit. With `--apply` it performs the deletion in a single transaction: `--apply` cannot be combined with `--dry-run`, and `--force-with-work` requires `--apply`. Authentication events remain append-only and are never deleted.
 
 ## Product capabilities are not legal compliance
 
