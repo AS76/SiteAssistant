@@ -43,9 +43,15 @@ function originUi({ tasks = [], view = 'today', hash = '#today', filters = blank
     operationalDay: () => ({ date: day, shift: 'day' }), reportDate: '', offline: true,
     wbsCache: new Map(), documentsCache: new Map(), documentsLoading: new Map(),
     correspondenceCache: new Map(), correspondenceLoading: new Map(),
+    qualityCache: new Map(), qualityLoading: new Map(),
     wirCache: new Map(), wirLoading: new Map(), wirPlacesCache: new Map(), wirNcrCache: new Map(),
     wirFilters: { status: '', placeId: '' },
     showCoreDetail() {}, coreFilters: { deviations: { status: '', priority: '' }, progress: { wbsId: '' } },
+    // Session boundary dependencies: clearSession must drop the origin context too.
+    reportPrintIntent: null, lastReport: null, overviewCache: new Map(), siteRolesCache: new Map(),
+    pendingLanguage: undefined, language: 'it', interfaceLanguage: () => 'it', actor: '', loadError: null,
+    offlineScope: undefined, sessionExpiredNotice: false, pendingOps: [], session: { user: { id: 'synthetic' } },
+    loading: false, storageError: false, accountLock: async run => run(), forgetActive: async () => {},
     document: { addEventListener: (type, listener) => { handlers[type] = listener; } },
   };
   for (const [, name] of source.matchAll(/(?:async )?function (\w+)\(/g)) {
@@ -55,6 +61,8 @@ function originUi({ tasks = [], view = 'today', hash = '#today', filters = blank
     slice('let originContext = null;', 'let wbsView'),
     slice('function filteredTasks()', 'const currentViewState ='),
     slice('function openTodayAction(', 'function runTodayQuick('),
+    slice('function openProgressVerifications(', 'function summaryFilters('),
+    slice('function clearSession(', 'async function forgetActive('),
     slice('function navigateFromMenu(', 'function selectSite('),
     slice('function selectSite(', 'function showModal('),
     slice("document.addEventListener('click',", "document.addEventListener('submit',"),
@@ -186,4 +194,24 @@ test('changing site drops the origin context so no previous-site row survives', 
   ui.context.selectSite('site-b');
   assert.equal(ui.origin(), null);
   assert.deepEqual(plain(ui.context.filters), blankFilters());
+});
+
+test('opening progress verifications clears the Today context so the WBS scope applies', () => {
+  const ui = originUi({ tasks: [task('today-task'), task('verification', { status: 'to_verify', wbsId: 'w1', due: null })] });
+  ui.context.openTodayAction({ dataset: { kind: 'task', id: 'today-task' } });
+  assert.equal(ui.origin().source, 'today');
+  ui.context.openProgressVerifications('w1');
+  assert.equal(ui.origin(), null);
+  assert.deepEqual(plain(ui.context.filters), { ...blankFilters(), wbsId: 'w1', openVerification: true });
+  assert.deepEqual(plain(ui.context.filteredTasks().map(row => row.id)), ['verification']);
+});
+
+test('clearing the session drops the Today context before another account signs in', () => {
+  const ui = originUi({ tasks: [task('today-task')] });
+  ui.context.openTodayAction({ dataset: { kind: 'task', id: 'today-task' } });
+  assert.ok(ui.origin());
+  ui.context.clearSession();
+  assert.equal(ui.origin(), null);
+  assert.deepEqual(plain(ui.context.filters), blankFilters());
+  assert.equal(ui.context.session, null);
 });

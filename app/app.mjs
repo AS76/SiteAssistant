@@ -312,6 +312,7 @@ function errorMessage(error) { if (error.code === 'PASSWORD_CHANGE_REQUIRED') re
 const wbsPlaceErrorMessage = error => wbsPlaceErrorKeys[error.code] ? t(wbsPlaceErrorKeys[error.code]) : errorMessage(error);
 function clearSession(invalidate = false) {
   reportPrintIntent = null; lastReport = null;
+  originContext = null;
   resetSavedViews();
   overviewCache.clear();
   siteRolesCache.clear();
@@ -3519,6 +3520,8 @@ function progressVerificationWarning(row, linkToTasks = true) {
 function openProgressVerifications(wbsId) {
   if (!wbsId || !moduleVisible('tasks')) return;
   closeModal();
+  // The verification scope is an explicit list, never the point selection from Today.
+  originContext = null;
   resetSavedViews();
   filters = { ...filters, wbsId, openVerification: true };
   taskView = 'list';
