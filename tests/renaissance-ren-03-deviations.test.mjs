@@ -208,6 +208,32 @@ test('REN-03 KPI card shows the management total, its definition and no false ze
   assert.equal(cardValue(render(null)), messages.it.loading);
 });
 
+test('REN-03 KPI definition is visible at first render, still collapsible, in IT and EN', () => {
+  const render = language => {
+    const t = key => messages[language][key] ?? key;
+    const context = createContext({
+      language, t, esc: value => String(value ?? ''), formatDisplayNumber,
+      DASHBOARD_WIDGETS, deviationManagementCount, deviationStatusLabelKey,
+      STATUS_COLORS: { open: '#000' }, weeklyBookingHours: () => [], money: () => '0',
+      earnedValueSummary: () => '', donut: () => '', sectionBars: () => '',
+      dateLabel: value => value, localOverviewWidgets: () => ({}),
+    });
+    runInContext(section('function renderOverviewWidgets(', 'async function readOverviewLayout('), context);
+    const target = { innerHTML: '', setAttribute() {} };
+    const data = { deviations: statusCounts(fixture()), progress: [], hours: [], workDays: [], claims: { open: 0, settled: 0, coverage: {} } };
+    context.renderOverviewWidgets(target, ['kpi_open_deviations'], data, false);
+    return target.innerHTML;
+  };
+  for (const language of ['it', 'en']) {
+    const html = render(language);
+    // The definition shows without a click; the element stays a <details>, so it can collapse again.
+    assert.match(html, /<details class="kpi-definition" open><summary>/);
+    assert.ok(html.includes(`<summary>${messages[language].deviationsInManagementHow}</summary>`));
+    assert.ok(html.includes(`<p>${messages[language].deviationsInManagementDefinition}</p>`));
+    assert.ok(html.includes(messages[language].kpiOpenDeviations));
+  }
+});
+
 test('REN-03 labels and definition are complete, distinct and mixed-language free in IT/EN', () => {
   const keys = ['kpiOpenDeviations', 'deviationsInManagementHow', 'deviationsInManagementDefinition',
     'deviationStatusOpen', 'deviationFilterInManagement', 'deviationsGroupOpen'];

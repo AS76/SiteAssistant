@@ -1364,7 +1364,7 @@ function renderOverviewWidgets(target, widgets, data, failed = false) {
     // the definition next to the figure instead of leaving it implicit.
     return `<div class="kpi-card kpi-card-linked" data-widget="${widget.id}">
       <button type="button" class="kpi-card-main" data-command="deviation-management">${body}</button>
-      <details class="kpi-definition"><summary>${t('deviationsInManagementHow')}</summary><p>${t('deviationsInManagementDefinition')}</p></details></div>`;
+      <details class="kpi-definition" open><summary>${t('deviationsInManagementHow')}</summary><p>${t('deviationsInManagementDefinition')}</p></details></div>`;
   }).join('');
   const panels = chosen.filter(widget => widget.kind === 'panel').map(widget => `<div data-widget="${widget.id}">${content[widget.id] || panel(widget.label, unavailable)}</div>`).join('');
   target.innerHTML = (cards ? `<div class="kpi-row">${cards}</div>` : '') + (panels ? `<div class="dash-grid">${panels}</div>` : '');
