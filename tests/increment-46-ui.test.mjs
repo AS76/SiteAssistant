@@ -36,7 +36,7 @@ function ui({ role = 'editor', language = 'it', files = [], entityType = 'hse_in
   const row = { id: inspectionId, performedOn: '2026-11-15', performedBy: 'Synthetic inspector', mode: 'internal', outcome: 'pass', items: [] };
   const context = createContext({
     ...domain, messages, language, api, state: { attachments: files }, siteId: 'synthetic-site', reportDate: '2026-11-15',
-    session: { user: { id: 'synthetic-user' } }, modalVersion: 0, offlineScope: 'synthetic-scope', storageReady: false, offline: false, errorMessage: error => messages[language][error.message] || error.message,
+    session: { user: { id: 'synthetic-user' } }, modalVersion: 0, offlineScope: 'synthetic-scope', storageReady: false, offline: false, pendingOps: [], errorMessage: error => messages[language][error.message] || error.message,
     navigator: { onLine: true }, permissions: () => domain.corePermissions(currentRole),
     t(key) { if (!Object.hasOwn(messages[language], key)) missingKeys.push(key); return messages[language][key] ?? key; },
     $: selector => selector === '#attachment-form' ? form : null,
