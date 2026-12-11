@@ -293,6 +293,24 @@ export function csvCell(value) {
 }
 
 export const DEVIATION_STATUSES = ['open', 'approved', 'in_progress', 'work_completed', 'closed', 'rejected'];
+// REN-03: one counting rule for "in management" (open, approved, in progress,
+// work completed), shared by the overview KPI, the Today KPI and the list
+// filter. It never rewrites the official status of a record.
+export const DEVIATION_MANAGEMENT_STATUSES = Object.freeze(['open', 'approved', 'in_progress', 'work_completed']);
+// Client-side filter value: no schema or API field, only a presentation scope.
+export const DEVIATION_MANAGEMENT_FILTER = 'not_closed';
+export const isDeviationInManagement = row => DEVIATION_MANAGEMENT_STATUSES.includes(row?.status);
+// A row without an explicit count (a record) weighs one, so records and grouped
+// counters go through the same function. A grouped payload that misses one
+// management bucket would undercount: it returns null instead of a false zero.
+export function deviationManagementCount(rows, { requireAllStatuses = false } = {}) {
+  if (!Array.isArray(rows)) return null;
+  if (requireAllStatuses && !DEVIATION_MANAGEMENT_STATUSES.every(status => rows.some(row => row?.status === status))) return null;
+  return rows.filter(isDeviationInManagement).reduce((sum, row) => sum + (Number.isFinite(row?.count) ? row.count : 1), 0);
+}
+// "open" is a deviation still to start, not the generic task state: the module
+// keeps its own label instead of inheriting the task wording.
+export const deviationStatusLabelKey = status => status === 'open' ? 'deviationStatusOpen' : status;
 // Presentation groups preserve each record and its precise official status.
 export function groupDeviationRows(records = []) {
   const groups = [

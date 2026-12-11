@@ -9,6 +9,7 @@ import { report } from '../server/report.mjs';
 import { createServer } from '../server/http.mjs';
 import { createApi } from '../app/api.mjs';
 import { messages } from '../app/i18n.mjs';
+import { deviationStatusLabelKey } from '../app/domain.mjs';
 import { authFixture, requestListener } from './helpers/auth.mjs';
 import { wbsDatabase } from './helpers/wbs.mjs';
 
@@ -142,7 +143,7 @@ test('UI renders filters, detail references, empty state, escaped text and bound
     synthetic({ deviation_no: 'SYN-002', closed_date: at(1), approved_date: at(2) })]);
   for (const language of ['it', 'en']) {
     const t = key => { assert.ok(messages[language][key], `${language}: ${key}`); return messages[language][key]; };
-    const context = createContext({ data, reconciliationFilter: '', reconciliationOpen: true, t, esc,
+    const context = createContext({ data, reconciliationFilter: '', reconciliationOpen: true, t, esc, deviationStatusLabelKey,
       coreData: () => data, coreValue: value => esc(value ?? t('coreUnknown')), coreNumber: value => value == null ? t('coreUnknown') : String(value),
       coreStatus: value => esc(t(value || 'coreUnknown')) });
     runInContext(source.slice(source.indexOf('function coreTable('), source.indexOf('function progressBar(')), context);
