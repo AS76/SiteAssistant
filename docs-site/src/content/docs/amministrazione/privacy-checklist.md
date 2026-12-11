@@ -58,4 +58,4 @@ Non classificare una lacuna come “conforme perché è responsabilità dell'ute
 - [Riferimenti UK](../privacy-uk/)
 - [Guida all'assistente dati](../../guida/assistente-ai/)
 
-*Metodologia di progetto, versione del 20 novembre 2026; riferimento tecnico `9085a5d`. Consultare un professionista privacy/legale per l'applicazione a specifici trattamenti e ordinamenti.*
+*Metodologia di progetto, versione del 20 novembre 2026; riferimento tecnico `9085a5d`; revisione del 2026-12-11 per la baseline `219683a1`. Consultare un professionista privacy/legale per l'applicazione a specifici trattamenti e ordinamenti.*

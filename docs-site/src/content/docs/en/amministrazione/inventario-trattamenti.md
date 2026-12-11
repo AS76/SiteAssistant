@@ -9,7 +9,7 @@ description: The processing activities the SiteAssistant project documents for i
 
 | Activity | Purpose | Personal data | Legal basis | Retention | Main measures |
 | --- | --- | --- | --- | --- | --- |
-| Demo access log | Knowing who enters the demo, when, how often and with which failures; service security | User identifier, date and time, truncated IP address, user agent, failure reason class | Declared by the demo installation's controller as a service security purpose (see below) | 180 days, with no automatic deletion | IP truncated at ingest; no password or token; no browser tracker |
+| Demo access log | Knowing who enters the demo, when, how often and with which failures; service security | User identifier, date and time, truncated IP address, user agent, failure reason class | Declared by the demo installation's controller as a service security purpose (see below) | 90 days with a 30-day floor at the database trigger level; manual pruning via `retention-cleanup`; no scheduler | IP truncated at ingest; no password or token; no browser tracker |
 
 ## Demo access log
 
@@ -43,9 +43,9 @@ Truncation is a reduction, not anonymisation. An unsalted hash of the address wo
 
 ### Retention and deletion
 
-- **180 days** is the declared retention period for the log.
-- **No automatic deletion of real data** without the Product Owner's approval: any deletion remains a manual, approved operation.
-- In the documented version the software does not run an automatic purge of the log.
+- **90 days** is the declared retention period for the log (default `RETENTION_AUTH_EVENTS_DAYS`), with a **30-day floor** at the trigger DB level that cannot be bypassed; it is fixed at the schema level.
+- Pruning is manual and on-demand: `retention-cleanup` removes events older than the threshold, interrupted when an open investigation protects the event. Without `--apply` the procedure is only a preview.
+- Events are **not deleted automatically**: they remain for the declared window; after it, the job removes them, but this is manual and not automatic in the repository — no scheduler.
 
 ### Legal basis
 
@@ -73,4 +73,4 @@ How a person signs in to the demo is described in [Sign in and account](../../gu
 
 ### Status and date
 
-Entry documented on **26 November 2026** against the version in `main` (commit `1601a2d`). Later inventory entries are added with the same structure: purpose, data, legal basis, retention, measures and verifiable references.
+Review updated 2026-12-11 against `main` (commit `219683a1`). Later inventory entries are added with the same structure: purpose, data, legal basis, retention, measures and verifiable references.

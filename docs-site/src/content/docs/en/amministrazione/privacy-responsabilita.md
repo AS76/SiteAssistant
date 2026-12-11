@@ -55,7 +55,7 @@ The deploying organisation must identify the suppliers it actually uses, their l
 
 ## Notice status
 
-The text of the notice pages is not written in the code: it comes from a configuration the organisation supplies to the installation, in the file named by `PRIVACY_CONFIG_FILE` and kept outside the repository.
+The text of the notice pages is not written in the code: it comes from a configuration the organisation supplies to the installation. The inline configuration is passed through the `PRIVACY_CONFIG_JSON` environment variable (preferred for hosted installations); a file path remains supported with `PRIVACY_CONFIG_FILE` for local runs. The configuration must stay outside the repository.
 
 The configuration declares a status, and the status decides what the site may show.
 
@@ -71,13 +71,19 @@ The invitation email and the activation page can show a link to a published noti
 
 When the notice is published, the activation page also shows an **optional** checkbox by which the person states they have read it. That acknowledgement **is not consent and is not acceptance of the terms of use**: activation succeeds without ticking it, and nothing is recorded when no notice is published. When it is ticked, the installation writes a `privacy_notice_acknowledged` event in the authentication event log, with the notice address and the context (`activation`), without copying the notice text or adding personal data.
 
+## Invitations and single-account erasure
+
+Creating new invitations is **suspended by default**: `POST /api/admin/invitations` returns `403` with the code `INVITATIONS_CLOSED`. It can be re-opened by setting the `INVITATIONS_OPEN` environment variable to `1` or `true`. Revoking, listing, retrying and activating existing invitations are not gated.
+
+For a person, deleting the account is a manual on-demand operation: `scripts/erasure-request.mjs` accepts an email address or a user id. Without `--apply` the command plans counts and integrity blockers (account rows, work rows that require `--force-with-work`, attachment counts, pending-object deletions) without writing anything; `--dry-run` is implicit. With `--apply` it performs the deletion in a single transaction: `--apply` cannot be combined with `--dry-run`, and `--force-with-work` requires `--apply`. Authentication events remain append-only and are never deleted.
+
 ## Product capabilities are not legal compliance
 
 Per-site roles and per-module access are useful technical controls. They do **not** replace the organisation's determination of who may lawfully view each category of information. An `owner` can access **every module on their site** regardless of module-access switches; those switches do not restrict an owner. The reviewed version has no field-level permissions and no complete workflow for handling individuals' data protection requests.
 
 Deleting a visible record does not necessarily remove the same information from histories, audit logs, exports, backups or devices. **There is not currently a comprehensive automatic retention, personal-data erasure or person-specific export facility.** Where such capabilities are needed, the organisation must implement and test appropriate procedures or technical changes, or limit the data it processes until the requirements are met.
 
-Retention cleanup is a manual, on-demand procedure, not a scheduled process: it covers expired sessions (30 days), signup requests already decided (30 days), expired invitations that were never used and never revoked (7 days), signup requests still pending (7 days) and inactive demo accounts (30 days). Inactive demo accounts are disabled, and their active sessions are revoked in the same operation; an account is excluded and counted separately when disabling it would leave a site without any enabled owner, including the case where every owner of that site is inactive. After a further 60 days from being disabled, accounts become candidates for permanent deletion, but the procedure only counts them: no account is ever removed. The periods can be changed with `RETENTION_EXPIRED_SESSIONS_DAYS`, `RETENTION_SIGNUP_REQUESTS_DAYS`, `RETENTION_EXPIRED_INVITATIONS_DAYS`, `RETENTION_PENDING_SIGNUP_REQUESTS_DAYS`, `RETENTION_DEMO_ACCOUNT_INACTIVE_DAYS` and `RETENTION_DEMO_ACCOUNT_DELETION_GRACE_DAYS`; authentication events remain excluded because an append-only register protects them. Without the confirmation option the procedure is only a preview and changes nothing.
+Retention cleanup is a manual, on-demand procedure, not a scheduled process: it covers expired sessions (30 days), signup requests already decided (30 days), expired invitations that were never used and never revoked (30 days), signup requests still pending (7 days) and inactive demo accounts (30 days). Inactive demo accounts are disabled, and their active sessions are revoked in the same operation; an account is excluded and counted separately when disabling it would leave a site without any enabled owner, including the case where every owner of that site is inactive. After a further 60 days from being disabled, accounts become candidates for permanent deletion, but the procedure only counts them: no account is ever removed. Authentication events are **included** in the cleanup: the `retention-cleanup` job applies a 90-day window on `auth_events` (with a 30-day floor at the database trigger level, not changeable), interrupted when an open investigation protects the event. The periods can be changed with `RETENTION_EXPIRED_SESSIONS_DAYS`, `RETENTION_SIGNUP_REQUESTS_DAYS`, `RETENTION_EXPIRED_INVITATIONS_DAYS`, `RETENTION_PENDING_SIGNUP_REQUESTS_DAYS`, `RETENTION_DEMO_ACCOUNT_INACTIVE_DAYS` and `RETENTION_DEMO_ACCOUNT_DELETION_GRACE_DAYS`; authentication events use `RETENTION_AUTH_EVENTS_DAYS` (default 90, with a 30-day floor at the schema level). Without the confirmation option the procedure is only a preview and changes nothing.
 
 Use the [deployment checklist](../privacy-checklist/) to distinguish existing controls from decisions and outstanding work.
 
@@ -93,4 +99,4 @@ Use the [deployment checklist](../privacy-checklist/) to distinguish existing co
 - [EDPB — data controller or processor](https://www.edpb.europa.eu/sme/learn-the-basics/data-controller-or-data-processor_en)
 - [ICO — controllers and processors](https://ico.org.uk/for-organisations/uk-gdpr-guidance-and-resources/controllers-and-processors/controllers-and-processors/what-are-controllers-and-processors/)
 
-*Guidance; external sources reviewed on 20 November 2026. Technical baseline: commit `864629f` (code state at the review of 8 December 2026). Recheck actual product behaviour after significant software changes.*
+*Guidance; external sources reviewed on 20 November 2026. Technical baseline: commit `219683a1` (code state at the review of 2026-12-11). Recheck actual product behaviour after significant software changes.*
