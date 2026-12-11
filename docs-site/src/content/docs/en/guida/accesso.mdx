@@ -124,4 +124,4 @@ Access requests, resets and password changes are rate-limited: after **10 attemp
 - The session lasts **7 days** and is remembered by the browser with a secure cookie.
 - The **Sign out** button closes the session on the server immediately.
 - Closing the browser without signing out does **not** close the session: it stays valid until it expires or you sign out.
-- If the session expires or is revoked, the application takes you back to the sign-in form.
+- If the session expires or is revoked, the application takes you back to the sign-in form with the message "Sign in to continue. Your session may have expired.". Offline operations not yet synchronised are not discarded: they stay queued on the device, and the **Sync now** button becomes available again after you sign in.
