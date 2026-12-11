@@ -5,6 +5,11 @@ description: Le modifiche a SiteAssistant che cambiano il prodotto o il modo di 
 
 Questa pagina raccoglie le modifiche visibili a chi usa l'applicazione. Non è un changelog tecnico: per quello vale la cronologia dei commit nel repository.
 
+## 11 dicembre 2026
+
+- **Sessione scaduta e conflitti di versione: messaggi chiari, coda preservata.** Se la sessione scade o viene revocata mentre lavori, l'applicazione torna al modulo di accesso con un avviso che lo dice, e le operazioni offline in attesa restano in coda invece di essere scartate. Se un record è stato cambiato da un'altra persona nel frattempo, il messaggio ti invita a ricaricare e riprovare, invece del generico errore di sincronizzazione. Vedi [Accesso e account](../../guida/accesso/#quanto-dura-la-sessione).
+- **Mobile: schermata più stabile e comandi più grandi.** Barra superiore, avviso demo e segnaposto di caricamento riservano il loro spazio prima che arrivino i dati, così i contenuti non si spostano al primo caricamento. I comandi di marchio, uscita, navigazione e piè di pagina sono alti e larghi almeno 44 px. Dopo un allegato, il messaggio distingue tra allegato registrato, esito non confermato e operazione ancora in attesa sul dispositivo. Vedi [Guida rapida mobile](../../guida/mobile/).
+
 ## 9 dicembre 2026
 
 - **Cantieri: ricerca indirizzi su richiesta.** Nel modulo di creazione cantiere la ricerca dell'ubicazione non suggerisce più mentre scrivi: parte quando premi **Cerca** accanto al campo oppure Invio. Ogni ricerca esplicita produce una sola richiesta al servizio di geocodifica, come richiede la policy di OpenStreetMap. Sotto il campo compare l'attribuzione © OpenStreetMap contributors. Se la ricerca non è disponibile puoi scrivere l'indirizzo a mano. Vedi [Cantieri](../../moduli/cantieri/).

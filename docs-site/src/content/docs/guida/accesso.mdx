@@ -124,4 +124,4 @@ Richieste di accesso, reset e cambio password sono limitati: dopo **10 tentativi
 - La sessione dura **7 giorni** e viene ricordata dal browser con un cookie sicuro.
 - Il pulsante **Esci** chiude subito la sessione sul server.
 - Chiudere il browser senza uscire **non** chiude la sessione: resta valida fino alla scadenza o al prossimo logout.
-- Se la sessione scade o viene revocata, l'applicazione ti riporta al modulo di accesso.
+- Se la sessione scade o viene revocata, l'applicazione ti riporta al modulo di accesso con il messaggio «Accedi per continuare. La sessione potrebbe essere scaduta.». Le operazioni offline non ancora sincronizzate non vengono scartate: restano in coda sul dispositivo e il pulsante **Sincronizza** torna disponibile dopo il nuovo accesso.
