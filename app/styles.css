@@ -97,7 +97,7 @@ html{-webkit-text-size-adjust:100%;text-size-adjust:100%}button,input,select,tex
 /* Reserve the top bar while the app loads behind an active session: the chrome rows
    stay in the layout with their visibility off, so the bar does not grow and push
    the content below it. */
-.topbar.chrome-loading { min-height: 170px; }
+.topbar.chrome-loading { min-height: 178px; }
 .topbar.chrome-loading .site-control,
 .topbar.chrome-loading #operational-context { visibility: hidden; }
 @media (min-width: 640px) and (max-width: 1179px) {

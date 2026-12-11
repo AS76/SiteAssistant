@@ -113,7 +113,7 @@ test('public UI shows the notice links only when the status endpoint says they a
   const start = source.indexOf('let noticeAvailability, noticeStatusLoaded = false;');
   const end = source.indexOf('function renderChrome()');
   assert.ok(start >= 0 && end > start);
-  const links = { '#privacy-link': { style: { visibility: 'hidden' } }, '#cookie-link': { style: { visibility: 'hidden' } } };
+  const links = { '#privacy-link': { hidden: true }, '#cookie-link': { hidden: true } };
   let reply = { privacy: true, cookie: true };
   const context = createContext({
     api: { baseUrl: 'https://api.example.invalid' },
@@ -123,21 +123,21 @@ test('public UI shows the notice links only when the status endpoint says they a
   runInContext(source.slice(start, end), context);
 
   await runInContext('loadNoticeStatus()', context);
-  assert.equal(links['#privacy-link'].style.visibility, 'visible');
-  assert.equal(links['#cookie-link'].style.visibility, 'visible');
+  assert.equal(links['#privacy-link'].hidden, false);
+  assert.equal(links['#cookie-link'].hidden, false);
 
   reply = { privacy: false, cookie: false };
   await runInContext('loadNoticeStatus()', context);
-  assert.equal(links['#privacy-link'].style.visibility, 'hidden');
-  assert.equal(links['#cookie-link'].style.visibility, 'hidden');
+  assert.equal(links['#privacy-link'].hidden, true);
+  assert.equal(links['#cookie-link'].hidden, true);
 
   context.fetch = async () => { throw new Error('offline'); };
   await runInContext('loadNoticeStatus()', context);
-  assert.equal(links['#privacy-link'].style.visibility, 'hidden');
-  assert.equal(links['#cookie-link'].style.visibility, 'hidden');
+  assert.equal(links['#privacy-link'].hidden, true);
+  assert.equal(links['#cookie-link'].hidden, true);
 
-  assert.ok(source.includes("privacy.style = privacy.style || {}"));
-  assert.ok(source.includes("visibility = noticeAvailability?.privacy === true ? 'visible' : 'hidden'"));
+  assert.ok(source.includes('privacy.hidden = noticeAvailability?.privacy !== true'));
+  assert.ok(source.includes("cookie.hidden = noticeAvailability?.cookie !== true"));
 });
 
 test('access-request UI hides its email form on unavailable status or fetch errors and reopens it when publishable', async () => {
@@ -147,7 +147,7 @@ test('access-request UI hides its email form on unavailable status or fetch erro
   const formStart = source.indexOf('function emailFormContent(');
   const formEnd = source.indexOf('async function fillLocationSuggestions', formStart);
   assert.ok(statusStart >= 0 && statusEnd > statusStart && formStart >= 0 && formEnd > formStart);
-  const links = { '#privacy-link': { style: { visibility: 'hidden' } }, '#cookie-link': { style: { visibility: 'hidden' } } };
+  const links = { '#privacy-link': { hidden: true }, '#cookie-link': { hidden: true } };
   const modals = [];
   let reply = { privacy: true, cookie: true };
   let fail = false;

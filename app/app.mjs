@@ -662,10 +662,8 @@ function demoLanguageLegend() {
 let noticeAvailability, noticeStatusLoaded = false;
 function applyNoticeLinks() {
   const privacy = $('#privacy-link'), cookie = $('#cookie-link');
-  // Reserve the layout from the first render: the footer keeps its 2×44px
-  // space even while the links are hidden, so revealing them does not shift.
-  if (privacy) { privacy.style = privacy.style || {}; privacy.style.visibility = noticeAvailability?.privacy === true ? 'visible' : 'hidden'; }
-  if (cookie) { cookie.style = cookie.style || {}; cookie.style.visibility = noticeAvailability?.cookie === true ? 'visible' : 'hidden'; }
+  if (privacy) privacy.hidden = noticeAvailability?.privacy !== true;
+  if (cookie) cookie.hidden = noticeAvailability?.cookie !== true;
 }
 async function loadNoticeStatus() {
   noticeStatusLoaded = true;
