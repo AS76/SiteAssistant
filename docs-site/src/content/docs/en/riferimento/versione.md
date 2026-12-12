@@ -12,7 +12,7 @@ With the `v0.1.1` stable release (tag created on 2026-12-12):
 | Item | Value |
 |---|---|
 | Release | `v0.1.1` (stable patch) |
-| Release application commit | `43d4f9d3` (slice 1 #279, slice 2 #282, checkbox fix #283) |
+| Release application commit | `e7ff44cf` (v0.1.0 `43d4f9d3` + Today fix #286 + SW #287) |
 | Static assets | `siteassistant-v15-101` |
 | Database schema | `112` (in the repository; the application applies migrations at start-up) |
 | Documentation version | aligned to commit `e7ff44cf` |
