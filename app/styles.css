@@ -2373,8 +2373,8 @@ html[data-session="none"] .shell main:has(> .cover) { padding-top: 0; }
 .kpi-ribbon > li:last-child { border-right: 0; }
 .kpi-ribbon strong { display: block; font: 600 18px/1.15 var(--mono); font-variant-numeric: tabular-nums; color: var(--ink); }
 .kpi-ribbon span.kpi-ribbon-label {
-  display: block; margin-top: 2px; font-size: 10.5px; font-weight: 700;
-  letter-spacing: .04em; text-transform: uppercase; color: var(--ink-2); white-space: nowrap;
+  display: block; margin-top: 2px; font-size: 11px; font-weight: 700;
+  letter-spacing: .04em; text-transform: uppercase; color: var(--ink-2); white-space: normal; overflow-wrap: anywhere;
 }
 @media (max-width: 359px) {
   .kpi-ribbon { grid-template-columns: repeat(2, minmax(0, 1fr)); }

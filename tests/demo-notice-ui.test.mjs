@@ -22,29 +22,32 @@ test('the pre-hero notices are gone; the authenticated shell shows a compact Dem
 });
 
 test('the demo pill opens the complete Demo dialog (notes, language, GitHub feedback)', async () => {
-  const start = source.indexOf('function showDemoInfo()');
-  const end = source.indexOf('// The legal pages', start);
-  assert.ok(start >= 0 && end > start);
-  const dialogSource = source.slice(start, end);
-  const context = createContext({
-    language: 'it',
-    t: key => messages.it[key],
-    esc: String,
-    showModal(title, content) { context.panel = { title, content }; },
-  });
-  runInContext(dialogSource, context);
-  runInContext('showDemoInfo()', context);
-  const { title, content } = context.panel;
-  const labels = messages.it;
-  assert.equal(title, labels.demoInfoTitle);
-  // Every legal note from the old banner survives in the dialog, plus the feedback link.
-  for (const key of ['demoInfoEnvironment', 'demoInfoService', 'demoInfoAssistant', 'demoInfoReset', 'demoInfoRetention', 'demoLanguageNote']) {
-    assert.ok(content.includes(`<p>${labels[key]}</p>`), key);
+  for (const language of ['it', 'en']) {
+    const start = source.indexOf('function showDemoInfo()');
+    const end = source.indexOf('// The legal pages', start);
+    assert.ok(start >= 0 && end > start);
+    const dialogSource = source.slice(start, end);
+    const labels = messages[language];
+    const context = createContext({
+      language,
+      t: key => labels[key],
+      esc: String,
+      showModal(title, content) { context.panel = { title, content }; },
+    });
+    runInContext(dialogSource, context);
+    runInContext('showDemoInfo()', context);
+    const { title, content } = context.panel;
+    assert.equal(title, labels.demoInfoTitle);
+    // Every legal note from the old banner survives in the dialog, plus the
+    // bilingual demo-language sentence and the feedback link.
+    for (const key of ['demoInfoEnvironment', 'demoInfoService', 'demoInfoAssistant', 'demoInfoReset', 'demoInfoRetention', 'demoLanguageNote']) {
+      assert.ok(content.includes(`<p>${labels[key]}</p>`), key);
+    }
+    const limitKeys = ['demoInfoLogistics', 'demoInfoCountryModules', 'demoInfoQualityAcceptance', 'demoInfoLocationHierarchy'];
+    assert.deepEqual([...content.matchAll(/<li>(.*?)<\/li>/g)].map(match => match[1]), limitKeys.map(key => labels[key]));
+    assert.ok(content.includes('https://github.com/AS76/SiteAssistant/issues'));
+    assert.ok(content.includes(`<h3>${labels.demoInfoLimits}</h3>`));
   }
-  const limitKeys = ['demoInfoLogistics', 'demoInfoCountryModules', 'demoInfoQualityAcceptance', 'demoInfoLocationHierarchy'];
-  assert.deepEqual([...content.matchAll(/<li>(.*?)<\/li>/g)].map(match => match[1]), limitKeys.map(key => labels[key]));
-  assert.ok(content.includes('https://github.com/AS76/SiteAssistant/issues'));
-  assert.ok(content.includes(`<h3>${labels.demoInfoLimits}</h3>`));
 });
 
 test('the demo dialog strings exist in both languages and IT/EN key parity holds', () => {
