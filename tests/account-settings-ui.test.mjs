@@ -49,6 +49,9 @@ function renderSettings(language, session, siteId = 'owner-site', jurisdiction =
       assert.equal(title, labels.settingsTitle);
       html = content;
     },
+    // The settings dialog paints the legal notice badges after opening; that
+    // probe has its own suite (tests/privacy-notice.test.mjs).
+    renderNoticeStates: () => {}, loadNoticeProbe: async () => {},
   });
   runInContext(settingsSource, context);
   assert.deepEqual(misses, []);
@@ -105,7 +108,10 @@ for (const language of ['it', 'en']) {
 
   test(`${language}: Settings shows only preferences without a session`, () => {
     const html = renderSettings(language, null);
-    assert.ok(html.startsWith('<form id="settings-form">'));
+    // Without a session the dialog opens on the public legal section; the only
+    // remaining interactive controls are the preferences.
+    assert.ok(html.includes('<form id="settings-form">'));
+    assert.match(html, /class="privacy-data"/);
     assert.doesNotMatch(html, /account-summary|data-command="(?:change-password|passkey-security)"/);
     assertPreferences(html);
   });
