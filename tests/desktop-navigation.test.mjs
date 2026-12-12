@@ -309,3 +309,11 @@ test('secondary registers resolve their status palettes to the industrial tokens
   const phone = /@media \(max-width: 800px\) \{[\s\S]*?\.core-table tr, \.mobile-card-table tr \{[\s\S]*?background: var\(--surface\)/.exec(css);
   assert.ok(phone, 'phone table cards keep the shared surface');
 });
+
+test('toolbar checkboxes keep their intrinsic box instead of the field min-width', () => {
+  const at = css.lastIndexOf('.toolbar input[type="checkbox"]');
+  assert.ok(at >= 0, 'toolbar checkbox rule must exist');
+  const body = css.slice(at, css.indexOf('}', at));
+  assert.match(body, /min-width:\s*0/);
+  assert.match(body, /inline-size:\s*16px/);
+});

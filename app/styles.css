@@ -2130,6 +2130,14 @@ html[data-session="none"] .shell main:has(> .cover) { padding-top: 0; }
 .core-toolbar label:has(> input[type="checkbox"]),
 .view-checkbox { min-height: 44px; }
 .core-toolbar label:has(> input[type="checkbox"]) { display: inline-flex; align-items: center; gap: 8px; }
+
+/* A checkbox inside a toolbar keeps its intrinsic box: the text-field
+   min-width must not stretch it into a 120px empty gap. */
+.toolbar input[type="checkbox"], .toolbar input[type="radio"],
+.core-toolbar input[type="checkbox"], .core-toolbar input[type="radio"] {
+  inline-size: 16px; block-size: 16px; min-width: 0; min-height: 0;
+  padding: 0; flex: none;
+}
 .hse-actions button { min-width: 44px; min-height: 44px; }
 
 /* Inside the amber priority block the status chip keeps the amber signal. */
