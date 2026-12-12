@@ -40,7 +40,7 @@ Below **800 px** wide the application opens on **Today** when the address does n
 
 The screen is organised in sections:
 
-1. **Now** highlights the first item to look at. When that item is a blocked task or a diary next step, it appears as a row you can tap.
+1. **Now** highlights the first item to look at. When there is a blocked task, a blocker card at the top shows it with an **Open blocker** button; a strip of indicators shows **Blocker**, **To verify**, **Overdue** and **Deviations in management**, where you are allowed to see them.
 2. **To verify** includes tasks awaiting review and tasks that were blocked during review.
 3. **Today's work**: the tasks and progress items for the day.
 4. **Upcoming**: what is due after the operational day, kept separate from current work.
@@ -48,9 +48,10 @@ The screen is organised in sections:
 6. **Latest actions**: the last three closed tasks, with their closing date.
 7. **Connection notice**: when you are offline the line **Offline · data saved on this device** appears, with the number of changes **pending sync** and the **Sync now** button.
 
-- A **Blocked** row shows the title, the due date or **No due date**, and the most recent recorded **Reason**, if available. If the task is due on or before the operational day, the row also shows how many days overdue it is. A task due today shows **0 days overdue**. Tap the row to open the task details or **History** to see its status changes.
-- The **Next step** row shows the text from the most recent **Diary** contribution for the selected site with a next step. If newer contributions leave the field blank, the row uses an earlier contribution. The row also shows its operational day and shift. Tap it to open the **Diary** on that day.
+- The blocker card shows the status, title, area, WBS and company, the due date or **No due date**, the days overdue and the most recent recorded **Reason**, if available. A blocked task does not appear again in **Today's work**. If the task is due on or before the operational day, the row also shows how many days overdue it is. A task due today shows **0 days overdue**. Tap the row to open the task details or **History** to see its status changes.
+- The **Shift handover** panel shows the text from the most recent **Diary** contribution for the selected site with a next step. If newer contributions leave the field blank, the row uses an earlier contribution. The row also shows its operational day and shift. Tap it to open the **Diary** on that day.
 - Other rows open the corresponding view for the record, either a filtered list in **Tasks**, **Site progress** or **Deviations**, or the **Diary** on the given day. Use **Clear filters** to remove the selection from a list.
+- Opening a task from **Today** shows only that task in **Tasks**, with a **From Today** banner. **Back to Today** returns to the Today screen; **Show all tasks** removes the selection without changing the filters you already set. The selection does not survive a reload, a site change or a new opening from the menu.
 
 From **Now** or **To verify**, use **Verify** to confirm closure, or **Reject** to explain what needs redoing in the required note and return the task to **In progress**. After saving, you stay on **Today** and the list updates. You can act before the due date. If a task awaiting review is visible to you and you cannot verify or reject it, the card shows a permissions message.
 

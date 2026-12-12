@@ -12,7 +12,7 @@ The **Deviations** view shows the official data imported for the selected site. 
 What it is for: knowing which deviations are open, who follows them and what has already been closed.
 
 1. Open **Deviations** from the navigation.
-2. Filter by **Status** and **Priority**. The menus include every value present in the data, plus “All statuses” and “All priorities”.
+2. Filter by **Status** and **Priority**. The menus include every value present in the data, plus “All statuses” and “All priorities”. The **Status** menu also offers **In management**: it shows the open, approved, in progress and work completed deviations, the same ones the Overview indicator counts.
 3. Choose the representation: **Board** for the groups by status, **List** for the table.
 4. Open a card or a row for the detail.
 5. In the detail use the **Data** and **References** tabs: the first gathers status, priority, description and amounts, the second the links.
@@ -24,18 +24,20 @@ What it is for: knowing which deviations are open, who follows them and what has
 
 The **board** groups deviations into four status groups:
 
-- **Open** — status `open` or `approved`;
+- **To start** — status `open` or `approved`;
 - **In progress** — status `in_progress`;
 - **To close** — work completed, status `work_completed`;
 - **Closed** — status `closed` or `rejected`.
 
-The grouping is presentational only: every card still shows its exact official status, for example **Approved** inside **Open** or **Rejected** inside **Closed**. Each group shows how many deviations it holds; an empty group says “No deviations”.
+The grouping is presentational only: every card still shows its exact official status, for example **Approved** inside **To start** or **Rejected** inside **Closed**. The name “To start” is presentational only: the official `open` status is called **Open** in cards, filters and the Overview chart. Each group shows how many deviations it holds; an empty group says “No deviations”.
 
 Deviations with an unrecognised status stay outside the four groups and appear separately, under **Unmapped status**. When the board is wider than the window, the hint **scroll ↔** appears below it and the edge fades on the side where more content is available; the hint disappears once every group is visible. On a phone the groups are an accordion, one open at a time.
 
 **Priority** also appears with its translated label in the interface language — **Low**, **Medium**, **Normal**, **High**, **Urgent** — on cards, in the list, in the detail and in the **Priority** filter; a value not in the list stays as it is in the imported data. Switching to IT changes the cards and menus together.
 
 In the **list** the columns are reference, title, status, priority, assignee, created and closed; headers sort the table.
+
+The **Deviations in management** indicator on the [Overview](../panoramica/) opens this view with the **In management** filter already set, and the definition appears above the list: the rows shown are the ones the figure counts. The filter is a presentational selection only; it does not change the official status of any deviation.
 
 :::caution[If a deviation is missing]
 - Check the **Status** and **Priority** filters: an active filter narrows the list without warning.

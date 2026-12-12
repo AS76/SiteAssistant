@@ -1,5 +1,5 @@
 {
-  "code_commit": "345d33ea",
-  "reviewed_at": "2026-12-11",
-  "note": "Code commit the manual was last reviewed against. Covers the code commits after the previous baseline 219683a1 on main: 127e8fef (#266, 409 version-conflict copy, session expiry keeps the offline queue, layout reservation, tap targets), ddf672f6 (#268, SW offline-access-denied handling, upload toast distinction, CLS tweaks) and 345d33ea (#269, revert of the regressive CLS tweaks from #268, SW v15-94). Updated: guida/accesso (IT/EN, session expiry), riferimento/novita (IT/EN, 11 December entry). Mobile guide and other sections not changed: the 44 px tap-target rule and the upload toast are not described in them beyond what the existing pages already say."
+  "code_commit": "6a4fe91a",
+  "reviewed_at": "2026-12-12",
+  "note": "Code commit the manual was last reviewed against. Covers the app/server/database commits after the previous baseline 345d33ea on main: a933200a (#273, Today briefing and contextual task origin, REN-01/REN-02), 0688f26a (#274, deviation counters, management filter and board label, REN-03) and 6a4fe91a (#275, deviation KPI definition shown by default). Updated: moduli/deviazioni, moduli/panoramica, guida/mobile (IT/EN) and riferimento/novita (IT/EN, 12 December entry)."
 }

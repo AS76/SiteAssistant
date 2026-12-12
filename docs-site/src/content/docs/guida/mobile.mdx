@@ -40,7 +40,7 @@ Sotto gli **800 px** di larghezza l'applicazione si apre su **Oggi** quando l'in
 
 La schermata è organizzata in sezioni:
 
-1. **Adesso**: mette in evidenza la prima voce da consultare. Se in cima c'è un'attività bloccata o il prossimo passo del diario, li mostra come righe selezionabili.
+1. **Adesso**: mette in evidenza la prima voce da consultare. Se c'è un'attività bloccata, la scheda in cima mostra il blocco con il pulsante **Apri il blocco**; una riga di indicatori mostra **Blocco**, **Da verificare**, **Scadute** e **Deviazioni in gestione**, quando li puoi vedere.
 2. **Da verificare** comprende le attività in attesa di controllo e quelle bloccate durante la verifica.
 3. **Lavoro di oggi**: le attività e le voci di avanzamento del giorno.
 4. **In arrivo**: ciò che scade dopo il giorno operativo, separato dal lavoro di adesso.
@@ -48,9 +48,10 @@ La schermata è organizzata in sezioni:
 6. **Ultime azioni**: le ultime tre attività chiuse, con la data di chiusura.
 7. **Avviso di connessione**: se sei offline compare la riga **Offline · dati salvati su questo dispositivo**, con il numero di modifiche **in attesa di sync** e il pulsante **Sincronizza**.
 
-- Una riga **Bloccata** mostra il titolo, la scadenza o **Senza scadenza**, e il **Motivo** più recente se registrato. Per una scadenza entro il giorno operativo mostra anche i giorni di ritardo. Un'attività che scade oggi mostra **0 giorni di ritardo**. Tocca la riga per aprire il dettaglio o **Cronologia** per vedere i passaggi di stato.
-- La riga **Prossimo passo** riprende il testo dall'ultimo contributo del **Diario** del cantiere selezionato che contiene un prossimo passo. Se i contributi più recenti hanno il campo vuoto, la riga riprende un contributo precedente. La riga mostra il giorno operativo e il turno. Toccala per aprire il **Diario** su quel giorno.
+- La scheda del blocco mostra stato, titolo, area, WBS e impresa, la scadenza o **Senza scadenza**, i giorni di ritardo e il **Motivo** più recente se registrato. L'attività bloccata non si ripete in **Lavoro di oggi**. Per una scadenza entro il giorno operativo mostra anche i giorni di ritardo. Un'attività che scade oggi mostra **0 giorni di ritardo**. Tocca la riga per aprire il dettaglio o **Cronologia** per vedere i passaggi di stato.
+- Il **Passaggio di turno** riprende il testo dall'ultimo contributo del **Diario** del cantiere selezionato che contiene un prossimo passo. Se i contributi più recenti hanno il campo vuoto, la riga riprende un contributo precedente. La riga mostra il giorno operativo e il turno. Toccala per aprire il **Diario** su quel giorno.
 - Le altre righe aprono la vista di destinazione sul record: **Attività**, **Avanzamento** o **Deviazioni** in elenco filtrato, oppure **Diario** nel giorno indicato. Usa **Azzera filtri** per togliere la selezione dagli elenchi.
+- Aprendo un'attività da **Oggi**, **Attività** mostra solo quella con il banner **Da Oggi**. **Torna a Oggi** riporta alla schermata; **Mostra tutte le attività** toglie la selezione senza cambiare i filtri già impostati. La selezione non sopravvive a un ricaricamento, al cambio di cantiere o a una nuova apertura dal menu.
 
 Da **Adesso** o **Da verificare**, usa **Verifica** per confermare la chiusura oppure **Respingi** per spiegare nella nota obbligatoria cosa rifare e riportare l’attività **In corso**. Dopo il salvataggio resti in **Oggi**, con l’elenco aggiornato. Puoi intervenire anche prima della scadenza. Se non puoi verificare o respingere un’attività visibile in attesa di controllo, la scheda mostra un avviso sui permessi.
 

@@ -5,6 +5,12 @@ description: Le modifiche a SiteAssistant che cambiano il prodotto o il modo di 
 
 Questa pagina raccoglie le modifiche visibili a chi usa l'applicazione. Non è un changelog tecnico: per quello vale la cronologia dei commit nel repository.
 
+## 12 dicembre 2026
+
+- **Oggi: il blocco in cima, indicatori e passaggio di turno.** L'attività bloccata più urgente ha una scheda dedicata in cima a **Oggi**, con stato, area, WBS e impresa, scadenza e giorni di ritardo, motivo se registrato e il pulsante **Apri il blocco**. Sotto compare una riga di indicatori (**Blocco**, **Da verificare**, **Scadute**, **Deviazioni in gestione**) per quelli che puoi vedere. Il prossimo passo del diario ha ora una sezione propria, **Passaggio di turno**, con giorno e turno di origine. Vedi [Guida rapida mobile](../../guida/mobile/#la-schermata-oggi).
+- **Da Oggi ad Attività senza perdere i filtri.** Aprire un'attività da **Oggi** mostra solo quella, con il banner **Da Oggi** e i pulsanti **Torna a Oggi** e **Mostra tutte le attività**. I filtri e la vista salvata restano come li avevi lasciati. La selezione si annulla con un ricaricamento, un cambio di cantiere o una nuova apertura dal menu. Vedi [Guida rapida mobile](../../guida/mobile/#la-schermata-oggi).
+- **Deviazioni in gestione: un numero che si può aprire.** L'indicatore della Panoramica conta le deviazioni aperte, approvate, in corso e con lavoro completato, con la stessa regola usata in **Oggi**. Il numero apre l'elenco con il filtro **In gestione**, e la definizione compare accanto al valore. La bacheca mostra ora **Da avviare** al posto di **Aperte** (stato ufficiale `open`, etichetta **Aperta**); lo stato delle schede non cambia. Se i dati sono incompleti l'indicatore dice **Non disponibile** invece di zero. Vedi [Deviazioni](../../moduli/deviazioni/#consultare-le-deviazioni) e [Panoramica](../../moduli/panoramica/#gli-indicatori).
+
 ## 11 dicembre 2026
 
 - **Sessione scaduta e conflitti di versione: messaggi chiari, coda preservata.** Se la sessione scade o viene revocata mentre lavori, l'applicazione torna al modulo di accesso con un avviso che lo dice, e le operazioni offline in attesa restano in coda invece di essere scartate. Se un record è stato cambiato da un'altra persona nel frattempo, il messaggio ti invita a ricaricare e riprovare, invece del generico errore di sincronizzazione. Vedi [Accesso e account](../../guida/accesso/#quanto-dura-la-sessione).

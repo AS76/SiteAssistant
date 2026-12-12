@@ -5,6 +5,12 @@ description: Changes to SiteAssistant that change the product or how you use it.
 
 This page collects the changes visible to those who use the application. It is not a technical changelog: for that, see the commit history in the repository.
 
+## 12 December 2026
+
+- **Today: the blocker at the top, indicators and shift handover.** The most urgent blocked task has a dedicated card at the top of **Today**, with status, area, WBS and company, due date and days overdue, the reason if recorded, and an **Open blocker** button. Below it a strip of indicators (**Blocker**, **To verify**, **Overdue**, **Deviations in management**) shows the ones you can see. The diary's next step now has its own **Shift handover** panel, with the day and shift it comes from. See [Mobile quick guide](../../guida/mobile/#the-today-screen).
+- **From Today to Tasks without losing your filters.** Opening a task from **Today** shows only that task, with a **From Today** banner and the buttons **Back to Today** and **Show all tasks**. Your filters and saved view stay as you left them. The selection is cleared by a reload, a site change or a new opening from the menu. See [Mobile quick guide](../../guida/mobile/#the-today-screen).
+- **Deviations in management: a figure you can open.** The Overview indicator counts open, approved, in progress and work completed deviations, with the same rule used in **Today**. The figure opens the list with the **In management** filter, and the definition appears next to the value. The board now shows **To start** instead of **Open** (official status `open`, label **Open** in cards); the status of each record does not change. If the data are incomplete the indicator shows **Not available** instead of zero. See [Deviations](../../moduli/deviazioni/#consulting-deviations) and [Overview](../../moduli/panoramica/#the-indicators).
+
 ## 11 December 2026
 
 - **Expired session and version conflicts: clear messages, queue kept.** If your session expires or is revoked while you work, the application takes you back to the sign-in form with a notice saying so, and offline operations waiting to sync stay queued instead of being discarded. If a record was changed by someone else in the meantime, the message asks you to reload and try again, instead of the generic sync error. See [Access and account](../../guida/accesso/#how-long-the-session-lasts).
