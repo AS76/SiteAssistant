@@ -54,7 +54,7 @@ export function conditionsResponse(request, response, url) {
   }
   if (path !== '/condizioni') return false;
   const language = languageFromRequest(request, url);
-  response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Vary': 'Accept-Language', 'Cache-Control': 'no-store' });
+  response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Vary': 'Accept-Language', 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex' });
   response.end(renderConditionsPage(language));
   return true;
 }
