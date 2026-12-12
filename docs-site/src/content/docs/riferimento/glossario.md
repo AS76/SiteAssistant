@@ -51,3 +51,16 @@ description: Terminologia italiana e inglese usata in SiteAssistant.
 | Appartenenza | Membership | Legame utente-cantiere con un ruolo |
 
 La terminologia inglese è quella usata dall'interfaccia quando si seleziona **EN**; i valori tecnici (`todo`, `in_progress`, `to_verify`, `closed`, `blocked`) restano identici in entrambe le lingue.
+
+
+## Etichette di gruppo e stati del singolo record
+
+| Livello | Etichetta | Cosa significa |
+| :-- | :-- | :-- |
+| Indicatore / KPI | Deviazioni in gestione | aperte + approvate + in corso + lavoro completato |
+| Colonna o gruppo della bacheca | Da avviare | aggregato di `open` + `approved`; non è uno stato |
+| Stato del singolo record | Aperta | solo lo stato `open` |
+| Stato del singolo record | Approvato / In corso / Lavoro completato / Chiusa / Respinta | il singolo stato del record |
+| Colonna del report Avanzamento | Aperte | tutte le deviazioni non chiuse e non respinte, **incluso lo stato mancante** |
+
+**Deviazioni in gestione**, **Da avviare** e **Aperta** non sono intercambiabili: la prima è un indicatore, la seconda un gruppo, la terza uno stato del singolo record.

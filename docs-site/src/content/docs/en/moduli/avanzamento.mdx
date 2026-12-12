@@ -146,6 +146,8 @@ Work produced uses the planned hours of the items or, when an item has none, tho
 
 Deviations are grouped by **PLC area**, because imported data has no zone or section; those without an area go under **Senza sezione** (no section). **Closed / rejected** adds the `closed` and `rejected` statuses: rejected is terminal. A deviation with a missing status stays among the open ones.
 
+The **Open** column in the report counts every deviation that is not closed and not rejected, including one with a missing status. It is not the same definition as **Deviations in management**, which counts only open, approved, in progress and work completed. On a site with no missing statuses the two numbers coincide; do not compare them as if they were the same label.
+
 The **Inconsistent timelines** section repeats in the report the checks of the **To reconcile** panel in the Deviations view: deviations closed without a date and closed before approval. It shows the count of each check and a table with the first ten findings, saying how many there are in total. It is a read: no date is corrected. Deviations have no internal status, so the report does not compare statuses. See [Deviations](../deviazioni/#to-reconcile).
 
 The generation date and time are shown in **UTC**, on the printed copy too. Printing uses A4 portrait, without navigation or buttons.
