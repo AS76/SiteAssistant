@@ -280,3 +280,32 @@ test('manual link follows the current module and language and aligns with the to
   assert.equal(ui.context.$('#manual-link').href, 'https://as76.github.io/SiteAssistant/en/');
   assert.match(css, /\.manual-link\s*\{[^}]*display: inline-flex[^}]*align-items: center/);
 });
+
+test('sortable table headers keep columnheader semantics and sort through an inner button', () => {
+  // REN-07: the cell stays a header; the control is a native button inside it.
+  assert.match(source, /sortButton\.className = 'th-sort'/);
+  assert.doesNotMatch(source, /th\.setAttribute\('role', 'button'\)/);
+  assert.doesNotMatch(source, /th\.setAttribute\('tabindex', '0'\)/);
+  assert.match(css, /\.core-table th\.sortable \.th-sort\s*\{[^}]*min-height: 44px/);
+  assert.match(css, /\.core-table th\[data-sort="asc"\] \.th-sort::after\s*\{[^}]*content: "▲"/);
+});
+
+test('secondary registers resolve their status palettes to the industrial tokens', () => {
+  for (const [selector, token] of [
+    ['.badge.cert-status-expired', '--critical-bg'],
+    ['.badge.cert-status-expiring', '--amber-bg'],
+    ['.badge.core-status-in_use', '--action-tint'],
+    ['.badge.core-status-high', '--amber-bg'],
+    ['.badge.wir-status-failed', '--critical-bg'],
+    ['.badge.correspondence-due-overdue', '--amber-bg'],
+    ['.badge.quality-severity-critical', '--critical-bg'],
+  ]) {
+    const at = css.lastIndexOf(selector);
+    assert.ok(at >= 0, `${selector} must exist`);
+    const body = css.slice(at, css.indexOf('}', at));
+    assert.match(body, new RegExp(`background:\\s*var\\(${token}\\)`), `${selector} must use ${token}`);
+  }
+  // Phones: every register card sits on the mineral surface, not on legacy white.
+  const phone = /@media \(max-width: 800px\) \{[\s\S]*?\.core-table tr, \.mobile-card-table tr \{[\s\S]*?background: var\(--surface\)/.exec(css);
+  assert.ok(phone, 'phone table cards keep the shared surface');
+});

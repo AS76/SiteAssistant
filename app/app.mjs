@@ -890,7 +890,10 @@ const notebookStates = {
   blocked: ['▲', 'blocked'], closed: ['✓', 'notebookClosed'], upcoming: ['→', 'todayUpcoming'],
 };
 function notebookState(status, state = Object.hasOwn(notebookStates, status) ? notebookStates[status] : null) {
-  return state ? `<span class="notebook-state"><span aria-hidden="true">${state[0]}</span> ${esc(t(state[1]))}</span>` : '';
+  // The data tone travels with the word and the glyph: colour is a third channel,
+  // never the only one.
+  const tone = esc(status || 'unknown');
+  return state ? `<span class="notebook-state notebook-state-${tone}"><span aria-hidden="true">${state[0]}</span> ${esc(t(state[1]))}</span>` : '';
 }
 const notebookSync = entity => entity.syncStatus ? `<span class="notebook-meta">${t(entity.syncStatus === 'failed' ? 'syncFailed' : 'syncPending')}</span>` : '';
 const notebookPriority = priority => priority !== 'normal' ? `<span class="notebook-meta">${esc(t(priority))}</span>` : '';
@@ -3361,8 +3364,15 @@ function enhanceCoreTables() {
     const headers = [...table.querySelectorAll('thead th')];
     headers.forEach((th, index) => {
       th.classList.add('sortable');
-      th.setAttribute('tabindex', '0');
-      th.setAttribute('role', 'button');
+      // A column header stays a columnheader: sorting lives on a button inside
+      // the cell, so screen readers keep the table semantics and Enter/Space
+      // keep working through the native control.
+      const label = th.textContent.trim();
+      const sortButton = document.createElement('button');
+      sortButton.type = 'button';
+      sortButton.className = 'th-sort';
+      sortButton.innerHTML = `<span>${esc(label)}</span>`;
+      th.replaceChildren(sortButton);
       const toggle = () => {
         const current = table.dataset.sortColumn === String(index) ? table.dataset.sortDirection : null;
         const direction = current === 'asc' ? 'desc' : 'asc';
@@ -3378,8 +3388,7 @@ function enhanceCoreTables() {
         }).forEach(row => body.append(row));
         applyColumnFilters(table);
       };
-      th.addEventListener('click', toggle);
-      th.addEventListener('keydown', event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); toggle(); } });
+      sortButton.addEventListener('click', toggle);
     });
     if (columnFiltersOn && window.matchMedia('(min-width: 801px)').matches) {
       const row = document.createElement('tr');

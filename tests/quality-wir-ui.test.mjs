@@ -485,7 +485,8 @@ test('the WIR entry is gated by the strict quality module', () => {
 
 test('the shell ships the module, the browser allowlist names it and the version was bumped', () => {
   assert.match(swSource, /'\.\/quality-wir-ui\.mjs'/);
-  assert.match(swSource, /siteassistant-v15-98/);
+  const swVersion = Number(/const VERSION = 'siteassistant-v15-(\d+)'/.exec(swSource)?.[1]);
+  assert.ok(swVersion >= 99, `cache version ${swVersion}`);
   assert.match(browserSource, /'quality-wir-ui\.mjs'/);
 });
 
