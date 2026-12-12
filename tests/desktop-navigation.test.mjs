@@ -317,3 +317,10 @@ test('toolbar checkboxes keep their intrinsic box instead of the field min-width
   assert.match(body, /min-width:\s*0/);
   assert.match(body, /inline-size:\s*16px/);
 });
+
+test('the upcoming Today date column leaves room for a full date', () => {
+  const at = css.lastIndexOf('.today-upcoming .today-row');
+  assert.ok(at >= 0, 'upcoming Today row rule must exist');
+  const body = css.slice(at, css.indexOf('}', at));
+  assert.match(body, /grid-template-columns:\s*88px\s+minmax\(0, 1fr\)/);
+});
