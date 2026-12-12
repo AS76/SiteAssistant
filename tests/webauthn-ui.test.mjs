@@ -88,6 +88,7 @@ test('login renders password fallback and both passkey choices in IT and EN', ()
     const main = { setAttribute() {} };
     const context = createContext({ session: null, loadError: null, view: 'overview', loginRetryUntil: 0, sessionExpiredNotice: false, document: { body: { classList: { toggle() {} } } }, loading: false, renderChrome() {}, renderOffline() {}, $: () => main,
       t: key => { assert.ok(messages[language][key], key); return messages[language][key]; },
+      esc: String,
       button: (key, command) => `<button data-command="${command}">${messages[language][key]}</button>`, supportsPasskeys: () => true });
     runInContext(section('function render() {', 'function showModal('), context);
     runInContext('render()', context);

@@ -82,6 +82,7 @@ function loginUi({ flag, language = 'it', loadError = { status: 401 } }) {
     language,
     messages,
     t: key => messages[language][key],
+    esc: String,
     button: () => '',
     supportsPasskeys: () => false,
     localizeLogin() {

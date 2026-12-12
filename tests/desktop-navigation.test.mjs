@@ -188,21 +188,29 @@ test('the site selector follows the session at the desktop login viewport', () =
   assert.equal(siteControl.hidden, true);
 });
 
-test('shell tokens use the notebook palette and the base focus ring uses ink', () => {
+test('shell tokens use the industrial palette and the base focus ring uses the review blue', () => {
   const live = Object.fromEntries([.../:root\s*\{([^}]+)\}/.exec(css)[1].matchAll(/(--[a-z0-9-]+)\s*:\s*([^;]+);/g)]
     .map(match => [match[1], match[2].trim()]));
   assert.deepEqual(Object.values(live).filter(value => value.startsWith('#')), [
-    '#FAF6EC', '#FFFCF5', '#F2ECDD', '#E9E1CE', '#1E1A15', '#544E46', '#8B8378',
-    '#E3DAC8', '#CFC3AC', '#8E2E24', '#6E211A', '#F7EAE4',
+    '#F5F4ED', '#EFEFE5', '#FCFBF7', '#EAEBE2', '#DFE4DC', '#202D26', '#212F27', '#354639',
+    '#F6F7EE', '#D6E0D3', '#18271F', '#46584C', '#55665B', '#C3C9BA', '#6B7D72', '#526053',
+    '#255D45', '#1E4D3B', '#E4F1EA', '#FFFFFF', '#27382C', '#F7F8EF', '#FFC866', '#FFD076', '#FBF3E4',
+    '#8C421C', '#462A1A', '#204B83', '#EAF0FA', '#8B2420', '#FDECEA', '#204B83', '#FFC866',
   ]);
   assert.equal(live['--shadow'], 'none');
-  assert.match(css, /button:focus-visible,a:focus-visible[^}]+outline:\s*2px solid var\(--ink-2\)/);
+  assert.equal(live['--radius-sm'], '3px');
+  assert.equal(live['--radius-md'], '5px');
+  assert.equal(live['--radius-lg'], '8px');
+  assert.match(live['--sans'], /^"IBM Plex Sans"/);
+  assert.match(live['--serif'], /^"IBM Plex Sans"/);
+  assert.match(live['--mono'], /^"IBM Plex Mono"/);
+  assert.match(css, /button:focus-visible,a:focus-visible[^}]+outline:\s*2px solid var\(--focus-light\)/);
   assert.match(css, /@media \(width < 640px\) \{\s*#navigation \{[^}]*position: fixed;[^}]*min-height: 56px/);
   assert.match(css, /@media \(min-width: 640px\)[\s\S]*?\.topbar-navigation #navigation \{ display: flex;/);
-  assert.match(css, /@media \(min-width: 1180px\) \{\s*\.sidebar \{[^}]*width: 216px/);
+  assert.match(css, /@media \(min-width: 1180px\) \{\s*\.sidebar \{[^}]*width: 224px/);
 });
 
-test('exported tokens agree with the live block and the notebook palette keeps its contrast', async () => {
+test('exported tokens agree with the live block and the industrial palette clears AA', async () => {
   const tokens = JSON.parse(await readFile(new URL('../docs/design-system.tokens.json', import.meta.url), 'utf8')).tokens;
   const live = Object.fromEntries([.../:root\s*\{([^}]+)\}/.exec(css)[1].matchAll(/(--[a-z0-9-]+)\s*:\s*([^;]+);/g)]
     .map(match => [match[1], match[2].trim()]));
@@ -223,19 +231,39 @@ test('exported tokens agree with the live block and the notebook palette keeps i
     const [light, dark] = [luminance(foreground), luminance(background)].sort((a, b) => b - a);
     return (light + 0.05) / (dark + 0.05);
   };
-  // Body and secondary text must clear WCAG AA on both surfaces; the strongest ink is the page title colour.
-  for (const surface of ['--paper', '--surface']) {
+  // Body and secondary text clear AA on both mineral surfaces; ink-3 is now a
+  // readable metadata ink instead of the old sub-4.5 decorative grey.
+  for (const surface of ['--bg-canvas', '--surface']) {
     assert.ok(contrast(resolve('--ink'), resolve(surface)) >= 7, `ink on ${surface}`);
     assert.ok(contrast(resolve('--ink-2'), resolve(surface)) >= 4.5, `ink-2 on ${surface}`);
+    assert.ok(contrast(resolve('--ink-3'), resolve(surface)) >= 4.5, `ink-3 on ${surface}`);
   }
-  // The single brand fill carries ivory text, and brick itself stays readable on paper.
-  assert.ok(contrast(resolve('--paper'), resolve('--brick')) >= 4.5);
-  assert.ok(contrast(resolve('--brick'), resolve('--paper')) >= 4.5);
-  // Decorative ink only: never the sole carrier of a state or a label.
-  assert.ok(contrast(resolve('--ink-3'), resolve('--paper')) < 4.5);
+  // Action, hero CTA and each semantic state pair.
+  assert.ok(contrast(resolve('--on-action'), resolve('--action')) >= 4.5);
+  assert.ok(contrast(resolve('--on-hero-cta'), resolve('--hero-cta')) >= 4.5);
+  assert.ok(contrast(resolve('--review'), resolve('--review-bg')) >= 4.5);
+  assert.ok(contrast(resolve('--critical'), resolve('--critical-bg')) >= 4.5);
+  assert.ok(contrast(resolve('--amber-border'), resolve('--amber-bg')) >= 4.5);
+  assert.ok(contrast(resolve('--amber-ink'), resolve('--amber-bg')) >= 4.5);
+  assert.ok(contrast(resolve('--on-dark'), resolve('--shell-dark-2')) >= 4.5);
+  // Non-text indicators: control borders and the focus ring.
+  assert.ok(contrast(resolve('--rule-2'), resolve('--surface')) >= 3);
+  assert.ok(contrast(resolve('--focus-light'), resolve('--amber-bg')) >= 3);
   const stateLabel = /\.notebook-state\s*\{([^}]*)\}/.exec(css)[1];
   assert.match(stateLabel, /color:\s*var\(--ink-2\)/);
   assert.doesNotMatch(stateLabel, /--ink-3/);
+});
+
+test('service worker precaches every self-hosted IBM Plex face used by the industrial shell', async () => {
+  const worker = await readFile(new URL('../app/sw.js', import.meta.url), 'utf8');
+  for (const family of ['sans', 'mono']) {
+    const weights = family === 'sans' ? ['400', '500', '600', '700'] : ['400', '500', '600'];
+    for (const weight of weights) for (const subset of ['latin', 'latin-ext']) {
+      assert.ok(worker.includes(`./assets/fonts/plex-${family}-${weight}-${subset}.woff2`), `plex-${family}-${weight}-${subset}.woff2`);
+    }
+  }
+  const version = Number(/const VERSION = 'siteassistant-v15-(\d+)'/.exec(worker)?.[1]);
+  assert.ok(version >= 98, `cache version ${version} must follow the font precache`);
 });
 
 test('sidebar exposes a thin visible scrollbar', () => {

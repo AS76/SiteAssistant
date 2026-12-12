@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light">
-  <meta name="theme-color" content="#FAF6EC">
+  <meta name="theme-color" content="#F5F4ED">
   <meta name="description" content="SiteAssistant — sites, tasks and daily log.">
   <meta name="siteassistant-api-base" content="/">
   <title>SiteAssistant</title>
@@ -18,11 +18,8 @@
   <a class="skip" href="#main" id="skip">Skip to content</a>
   <aside class="sidebar">
     <a href="#overview" class="brand">
-      <svg class="brand-mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true">
-        <rect x="1.6" y="1.6" width="20.8" height="20.8" rx="2.2"/>
-        <path d="M6.2 7.4h8.2M6.2 11.4h11.6M6.2 15.4h6.4"/>
-      </svg>
-      SiteAssistant
+      <span class="brand-mark" aria-hidden="true">S</span>
+      <span class="brand-name">SiteAssistant</span>
     </a>
     <div class="rail-navigation"></div>
   </aside>
@@ -30,17 +27,15 @@
     <header class="topbar">
       <div class="topbar-brand">
         <a href="#overview" class="brand">
-          <svg class="brand-mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true">
-            <rect x="1.6" y="1.6" width="20.8" height="20.8" rx="2.2"/>
-            <path d="M6.2 7.4h8.2M6.2 11.4h11.6M6.2 15.4h6.4"/>
-          </svg>
-          SiteAssistant
+          <span class="brand-mark" aria-hidden="true">S</span>
+          <span class="brand-name">SiteAssistant</span>
         </a>
       </div>
       <div class="topbar-actions">
         <button id="ai-top" class="ai-top text-button" type="button" data-command="ai-open" aria-label="Assistente AI" aria-expanded="false" aria-controls="ai-panel" hidden>AI</button>
-        <button id="settings-button" class="text-button" type="button" data-command="open-settings" aria-label="Settings" title="Settings">⚙</button>
+        <button id="settings-button" class="text-button" type="button" data-command="open-settings" aria-label="Settings" title="Settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1.03 1.56V21a2 2 0 1 1-4 0v-.09a1.7 1.7 0 0 0-1.11-1.56 1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-1.56-1.03H3a2 2 0 1 1 0-4h.09A1.7 1.7 0 0 0 4.65 8.86a1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.7 1.7 0 0 0 1.87.34H9a1.7 1.7 0 0 0 1.03-1.56V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1.03 1.56 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.7 1.7 0 0 0-.34 1.87V9c.2.64.78 1.08 1.45 1.09H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.51 1.01Z"/></svg></button>
         <a id="manual-link" class="manual-link" href="https://as76.github.io/SiteAssistant/en/guida/accesso/" target="_blank" rel="noopener noreferrer">Manual</a>
+        <a id="login-link" class="manual-link" href="#login-panel" hidden></a>
         <button id="language" class="language" type="button" aria-label="Passa all’italiano" lang="it">IT</button>
       </div>
       <div class="site-control" hidden>
