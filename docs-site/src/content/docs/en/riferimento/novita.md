@@ -14,6 +14,7 @@ This page collects the changes visible to those who use the application. It is n
 - **Look: an industrial visual system.** IBM Plex typography, flat surfaces, and statuses always shown with a symbol and a word. The Tasks, Deviations, Diary, Progress and Settings tables follow the same language. Sortable headers are buttons, usable from the keyboard too.
 - **Deviations in the narrow menu.** Below 640 px the navigation item shows **Dev.**; the view stays the same.
 - **Booked hours: source detail.** The **Hours booked in app · last six weeks** indicator has a **Hours detail and source coverage** panel that shows how the figure is made up.
+- **Tables on phones: labelled cards.** On phones the Tasks, Documents, Non-conformities (NCR), Work inspection requests (WIR) and Correspondence tables become cards: each field carries its label. In **Tasks** the header sorts the list, and the sort menu stays in step with it. Dialogues no longer open under the bottom bar.
 
 ## 11 December 2026
 

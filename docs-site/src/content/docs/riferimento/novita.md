@@ -14,6 +14,7 @@ Questa pagina raccoglie le modifiche visibili a chi usa l'applicazione. Non è u
 - **Aspetto: sistema visivo industriale.** Tipografia IBM Plex, superfici piatte e stati sempre indicati con simbolo e parola. Le tabelle di Attività, Deviazioni, Diario, Avanzamento e Impostazioni seguono lo stesso linguaggio. Le intestazioni ordinabili sono pulsanti, utilizzabili anche da tastiera.
 - **Deviazioni nel menu stretto.** Sotto 640 px la voce di navigazione mostra **Deviaz.**; la vista resta la stessa.
 - **Ore prenotate: dettaglio della fonte.** L'indicatore **Ore prenotate in app · ultime sei settimane** ha il riquadro **Dettaglio ore e copertura della fonte**, che mostra come è composto il dato.
+- **Tabelle su telefono: schede con etichette.** Su telefono le tabelle di Attività, Documenti, Non conformità (NCR), Richieste di ispezione (WIR) e Corrispondenza diventano schede: ogni campo porta la sua etichetta. In **Attività** l'intestazione ordina l'elenco, e il menu di ordinamento resta allineato. Le finestre di dialogo non finiscono sotto la barra in basso.
 
 ## 11 dicembre 2026
 
