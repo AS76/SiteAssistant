@@ -8,6 +8,7 @@
 // transmission, and the snapshot written with a transmission is immutable.
 
 import { formatDateInput } from './domain.mjs';
+import { statusGlyphMarkup } from './status-glyphs.mjs';
 
 export const correspondenceWriteRoles = Object.freeze(['owner', 'editor']);
 // Matches the server's MAX_LIMIT: past this page the UI says the list is bounded.
@@ -339,7 +340,7 @@ export function canDeleteAttachment(row) {
 function statusBadgeMarkup(row, ctx) {
   const { t, esc } = context(ctx);
   const status = normalizeCorrespondence(row)?.status ?? 'open';
-  return `<span class="badge correspondence-status correspondence-status-${esc(status)}">${esc(t(statusKey(status)))}</span>`;
+  return `<span class="badge correspondence-status correspondence-status-${esc(status)}">${statusGlyphMarkup(status)}${esc(t(statusKey(status)))}</span>`;
 }
 
 export function dueBadgeMarkup(row, ctx = {}) {
@@ -348,7 +349,7 @@ export function dueBadgeMarkup(row, ctx = {}) {
   if (!correspondence?.overdue && !correspondence?.dueSoon) return '';
   const flag = correspondence.overdue ? 'overdue' : 'dueSoon';
   const key = correspondence.overdue ? 'correspondenceDueOverdue' : 'correspondenceDueSoon';
-  return `<span class="badge correspondence-due correspondence-due-${flag}">${esc(t(key))}</span>`;
+  return `<span class="badge correspondence-due correspondence-due-${flag}">${statusGlyphMarkup(flag)}${esc(t(key))}</span>`;
 }
 
 export function correspondenceRecipientRowMarkup(kind = 'to', ctx = {}) {
@@ -392,20 +393,21 @@ export function correspondenceFiltersMarkup(filters = {}, ctx = {}) {
 }
 
 // One list row: number, kind, subject, direction, counterparty, state and the
-// due flag. Every user value is escaped, including the hostile ones.
+// due flag. Every user value is escaped, including the hostile ones, and every
+// cell keeps its column label for the phone card layout.
 export function correspondenceRow(row, ctx = {}) {
   const { t, esc } = context(ctx);
   const correspondence = normalizeCorrespondence(row);
   if (!correspondence) return '';
   const number = correspondence.displayNumber || correspondence.number || '';
   return `<tr class="correspondence-row" data-correspondence-id="${esc(correspondence.id)}">
-    <td><button type="button" data-command="correspondence-open" data-id="${esc(correspondence.id)}">${esc(number || '—')}</button></td>
-    <td>${esc(t(kindLabelKey(correspondence.kind)))}</td>
-    <td>${esc(correspondence.subject || '—')}</td>
-    <td>${esc(t(directionKey(correspondence.direction)))}</td>
-    <td>${esc(correspondence.counterparty || '—')}</td>
-    <td>${statusBadgeMarkup(correspondence, ctx)}</td>
-    <td>${dueBadgeMarkup(correspondence, ctx)}</td>
+    <td data-label="${esc(t('correspondenceNumber'))}"><button type="button" data-command="correspondence-open" data-id="${esc(correspondence.id)}">${esc(number || '—')}</button></td>
+    <td data-label="${esc(t('correspondenceKind'))}">${esc(t(kindLabelKey(correspondence.kind)))}</td>
+    <td data-label="${esc(t('correspondenceSubject'))}">${esc(correspondence.subject || '—')}</td>
+    <td data-label="${esc(t('correspondenceDirection'))}">${esc(t(directionKey(correspondence.direction)))}</td>
+    <td data-label="${esc(t('correspondenceCounterparty'))}">${esc(correspondence.counterparty || '—')}</td>
+    <td data-label="${esc(t('correspondenceStatus'))}">${statusBadgeMarkup(correspondence, ctx)}</td>
+    <td data-label="${esc(t('correspondenceDue'))}">${dueBadgeMarkup(correspondence, ctx)}</td>
   </tr>`;
 }
 
@@ -419,7 +421,7 @@ export function correspondenceListMarkup(rows, ctx = {}) {
   // partial register as complete.
   const limitNotice = list.length >= CORRESPONDENCE_LIST_LIMIT
     ? `<p class="note correspondence-limit" role="status">${esc(fill(t('correspondenceLimitNotice'), { count: CORRESPONDENCE_LIST_LIMIT }))}</p>` : '';
-  return `${limitNotice}<div class="table-scroll"><table class="correspondence-table">
+  return `${limitNotice}<div class="table-scroll mobile-card-wrap"><table class="correspondence-table mobile-card-table">
     <thead><tr>
       <th scope="col">${esc(t('correspondenceNumber'))}</th>
       <th scope="col">${esc(t('correspondenceKind'))}</th>
