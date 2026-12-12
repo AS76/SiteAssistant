@@ -1,5 +1,5 @@
 {
-  "code_commit": "43d4f9d3",
+  "code_commit": "e7ff44cf",
   "reviewed_at": "2026-12-12",
-  "note": "Code commit the manual was reviewed against for the v0.1.0 Renaissance release: slice 1 (18f50f8c/#279), slice 2 (81a16f14/#282), checkbox fix (0d5b565e/#283) and mobile table/sort fixes (43d4f9d3/#284). Updated: manual screenshots IT/EN (2026-11 and 2026-12), guida/funzioni-comuni, guida/mobile, riferimento/novita, riferimento/versione and amministrazione/release-status."
+  "note": "Code commit the manual was reviewed against for v0.1.1: v0.1.0 Renaissance baseline 43d4f9d3 plus the Today date-column fix (8435a61a/#286) and service worker v15-101 (e7ff44cf/#287). Screenshots refreshed for the v0.1.0 visual release; release-status and demo-version pages aligned to v0.1.1."
 }
