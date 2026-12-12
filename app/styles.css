@@ -862,9 +862,6 @@ button.kpi-card-link:hover .kpi-foot strong{text-decoration:underline}
 #modal.notebook-detail .detail-tabs button[aria-selected="true"] { border-bottom-color: var(--ink); color: var(--ink); }
 #modal.notebook-detail .detail-tabs button:hover { background: var(--surface-2); }
 
-  display: grid; gap: 8px; padding: 14px; border: 1px solid var(--rule);
-  border-top: 0; border-radius: 0 0 var(--radius) var(--radius); background: var(--surface);
-}
 /* Today briefing: the blocker card opens the day, the KPI strip stays below it. */
 .today-block {
   display: grid; gap: 8px; padding: 14px;
