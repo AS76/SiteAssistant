@@ -87,6 +87,7 @@ test('login renders password fallback and both passkey choices in IT and EN', ()
   for (const language of ['it', 'en']) {
     const main = { setAttribute() {} };
     const context = createContext({ session: null, loadError: null, view: 'overview', loginRetryUntil: 0, sessionExpiredNotice: false, document: { body: { classList: { toggle() {} } } }, loading: false, renderChrome() {}, renderOffline() {}, $: () => main,
+      language, dateLabel: value => value, operationalDay: () => ({ date: '2026-12-12', shift: 'day' }),
       t: key => { assert.ok(messages[language][key], key); return messages[language][key]; },
       esc: String,
       button: (key, command) => `<button data-command="${command}">${messages[language][key]}</button>`, supportsPasskeys: () => true });

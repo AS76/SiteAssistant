@@ -17,10 +17,12 @@ function section(start, end) {
 // Every string the public cover shows, split as the review described it: hero,
 // briefing preview (the monitor) and the access panel aside.
 const COVER_TEXT = {
-  hero: ['heroEyebrow', 'heroTitleA', 'heroTitleB', 'heroLede', 'heroCta', 'heroExplore', 'heroNote'],
+  hero: ['invitePill', 'heroTitleA', 'heroTitleB', 'heroLede', 'heroCta', 'heroExplore',
+    'heroAccessNote', 'heroStripNote', 'heroStripAccess'],
   preview: ['heroDemoSite', 'heroDemoCode', 'heroDemoBlocked', 'heroDemoTask', 'heroDemoMeta',
     'heroMetricBlocked', 'heroMetricVerify', 'heroMetricManaged', 'heroHandover', 'heroHandoverText'],
   aside: ['loginAsideLine', 'loginAsideNote'],
+  login: ['loginAccessNote', 'privacy', 'cookiePolicy', 'termsOfUse'],
 };
 const COVER_LABELS = ['heroPreview', 'login'];
 
@@ -28,7 +30,7 @@ const COVER_LABELS = ['heroPreview', 'login'];
 // that markup so the real template wiring is what the localizer receives.
 function coverMain() {
   let html = '';
-  const texts = new Map(), labels = new Map();
+  const texts = new Map(), labels = new Map(), hrefs = new Map();
   return {
     clientMessagesDirty: false, clientMessagesScope: '',
     setAttribute() {}, focus() {},
@@ -36,7 +38,7 @@ function coverMain() {
     get innerHTML() { return html; },
     set innerHTML(value) {
       html = value;
-      texts.clear(); labels.clear();
+      texts.clear(); labels.clear(); hrefs.clear();
       for (const match of value.matchAll(/<[^>]*\sdata-login-text="([^"]+)"[^>]*>([^<]*)</g)) {
         texts.set(match[1], { dataset: { loginText: match[1] }, textContent: match[2] });
       }
@@ -47,10 +49,14 @@ function coverMain() {
           setAttribute(name, next) { this.attributes[name] = next; },
         });
       }
+      for (const match of value.matchAll(/<[^>]*\sdata-login-href="([^"]+)"[^>]*>/g)) {
+        hrefs.set(match[1], { dataset: { loginHref: match[1] }, href: /href="([^"]*)"/.exec(match[0])?.[1] });
+      }
     },
     querySelectorAll(selector) {
       if (selector === '[data-login-text]') return [...texts.values()];
       if (selector === '[data-login-aria]') return [...labels.values()];
+      if (selector === '[data-login-href]') return [...hrefs.values()];
       throw new Error(`unexpected selector: ${selector}`);
     },
     text(key) { return texts.get(key)?.textContent; },
@@ -72,6 +78,17 @@ function loginForm({ email = '', password = '' } = {}) {
     })[selector],
   };
 }
+
+test('the cover never offers a public sign-up path: invitation access only', () => {
+  const template = section('if (!session && (!loadError || loadError.status === 401)) {', 'if (typeof localizeLogin');
+  assert.doesNotMatch(template, /request-access|Richiedi accesso|Registrati|Sign up|sign up/i);
+  assert.match(template, /id="login-panel"/);
+  assert.match(template, /hero-strip/);
+  assert.match(template, /login-legal-links/);
+  // The access note and the login note state the invitation-only rule in words.
+  assert.match(template, /data-login-text="heroAccessNote"/);
+  assert.match(template, /data-login-text="loginAccessNote"/);
+});
 
 // Runs the real cover renderer, localizer, language switch and the in-page
 // access-panel handlers against a synthetic DOM.
@@ -95,6 +112,7 @@ function coverUi({ language = 'it', hash = '', view = 'today', width = 390, valu
     location,
     localStorage: { setItem() {}, getItem: () => null },
     setTimeout: () => 0, clearTimeout() {}, Date: { now: () => 0 },
+    operationalDay: () => ({ date: '2026-12-12', shift: 'day' }), dateLabel: value => value,
     $: selector => ({ '#main': main, '#login-form': form, '#login-panel': panel, '#language': languageButton,
       '#modal': { open: false } })[selector],
     t: key => messages[context.language][key],

@@ -99,7 +99,7 @@ const wbsCache = new Map();
 let wbsPlaceFilter = '', linkedPlaceToOpen;
 let reportDate = operationalDay(new Date(), null).date;
 let reportPrintIntent = null, lastReport = null;
-let assistantUsageLoad = 0;
+let assistantUsageLoad = 0, assistantUsageState = null;
 const evidenceLabels = {
   evidenceExport: ['Esporta registro delle prove', 'Export evidence register'],
   evidenceCsv: ['Scarica CSV', 'Download CSV'],
@@ -369,8 +369,13 @@ async function logout() {
           for (const key of await caches.keys()) if (key.startsWith('siteassistant-v') && key.includes('-data-')) await caches.delete(key);
         }
         clearSession(); setDeviceLock(scope); accountChannel?.postMessage('changed');
+        // Keep the queued work, but remember that the server session must still
+        // be revoked as soon as the network returns. The intent is persisted so
+        // an offline reload cannot leave the cookie alive on the server.
+        logoutPending = true;
+        if (storageReady) await setMirror(logoutKey, true);
         if (navigator.onLine) {
-          try { await api.logout(); clearDeviceLock(); } catch { /* offline-equivalent: keep local lock */ }
+          try { await flushLogout(); clearDeviceLock(); } catch { /* keep the local lock and retry when the network returns */ }
         }
         toast(t('deviceLocked'));
         return;
@@ -622,7 +627,6 @@ function heading(title, subtitle, actions = '') {
   return `<div class="page-heading"><div><div class="eyebrow">${esc(currentSite()?.code || '')}<span class="eyebrow-site-name"> · ${esc(currentSite()?.name || '')}</span></div><h1>${t(title)}</h1><p>${t(subtitle)}</p></div><div class="heading-actions">${actions}</div></div>`;
 }
 function empty(title, subtitle, action = '') { return `<div class="empty"><strong>${t(title)}</strong>${t(subtitle)}${action ? `<div style="margin-top:16px">${action}</div>` : ''}</div>`; }
-const DEMO_NOTICE_KEY = 'sa-demo-notice-dismissed';
 const DEVICE_LOCK_KEY = 'sa-device-locked';
 function deviceLocked() {
   try { return localStorage.getItem(DEVICE_LOCK_KEY); } catch { return null; }
@@ -632,28 +636,6 @@ function setDeviceLock(scope) {
 }
 function clearDeviceLock() {
   try { localStorage.removeItem(DEVICE_LOCK_KEY); } catch { /* storage unavailable */ }
-}
-function initDemoNotice() {
-  const banner = $('#demo-banner');
-  try { banner.hidden = localStorage.getItem(DEMO_NOTICE_KEY) === '1'; }
-  catch { banner.hidden = false; }
-  renderDemoNotice();
-}
-function renderDemoNotice() {
-  const info = $('#demo-info');
-  info.textContent = t('demoInfoTitle');
-  info.hidden = false;
-  if ($('#demo-banner').hidden) return;
-  $('#demo-notice-title').textContent = t('demoNoticeTitle');
-  $('#demo-notice-text').textContent = t('demoNoticeText');
-  $('#demo-notice-wipe').textContent = t('demoNoticeWipe');
-  $('#demo-feedback').textContent = t('demoNoticeFeedback');
-  $('#dismiss-demo-notice').setAttribute('aria-label', t('demoNoticeDismiss'));
-}
-function dismissDemoNotice() {
-  $('#demo-banner').hidden = true;
-  try { localStorage.setItem(DEMO_NOTICE_KEY, '1'); } catch { /* storage unavailable */ }
-  $('#main').focus({ preventScroll: true });
 }
 function showDemoInfo() {
   showModal(t('demoInfoTitle'), `<div class="demo-info">
@@ -669,17 +651,52 @@ function showDemoInfo() {
     <p>${esc(t('demoInfoAssistant'))}</p>
     <p>${esc(t('demoInfoReset'))}</p>
     <p>${esc(t('demoInfoRetention'))}</p>
+    <p>${esc(t('demoLanguageNote'))}</p>
+    <p><a href="https://github.com/AS76/SiteAssistant/issues" target="_blank" rel="noopener noreferrer">${esc(t('demoNoticeFeedback'))} <span aria-hidden="true">→</span></a></p>
   </div>`);
 }
-function demoLanguageLegend() {
-  return `<p class="note demo-language-note" role="note" aria-label="${esc(t('demoLanguageLabel'))}">${esc(t('demoLanguageNote'))}</p>`;
+// The legal pages answer 200 with a pending-legal-review banner, 503 when not
+// configured, or 200 clean when published (see server/privacy.mjs). The state
+// badge in Impostazioni derives from the same public contract instead of a
+// dedicated API: same origin, no credentials needed.
+const LEGAL_PAGES = [['privacy', '/privacy'], ['cookie', '/cookie-policy']];
+let noticeProbe = null;
+async function probeNoticeState(path) {
+  try {
+    const response = await fetch(`${path}?lang=${language}`, { credentials: 'include', cache: 'no-store' });
+    if (response.status === 503) return 'not-configured';
+    if (!response.ok) return 'unknown';
+    const robots = response.headers.get('x-robots-tag') || '';
+    return robots.toLowerCase().includes('noindex') ? 'in-review' : 'published';
+  } catch {
+    return 'unknown';
+  }
+}
+function renderNoticeStates() {
+  if (typeof document === 'undefined') return;
+  const slots = document.querySelectorAll('[data-notice-state]');
+  if (!slots.length) return;
+  for (const slot of slots) {
+    const state = noticeProbe?.[slot.dataset.noticeState];
+    slot.dataset.state = state || 'unknown';
+    slot.textContent = t(state === 'not-configured' ? 'noticeStateNotConfigured'
+      : state === 'in-review' ? 'noticeStateInReview'
+        : state === 'published' ? 'noticeStatePublished'
+          : state === 'loading' ? 'noticeStateLoading' : 'noticeStateUnknown');
+    const hint = slot.parentElement?.querySelector(`[data-notice-hint="${slot.dataset.noticeState}"]`);
+    if (hint) hint.textContent = t(state === 'not-configured' ? 'noticeStateNotConfiguredHint'
+      : state === 'in-review' ? 'noticeStateInReviewHint'
+        : state === 'published' ? 'noticeStatePublishedHint' : 'noticeStateUnknown');
+  }
+}
+async function loadNoticeProbe() {
+  noticeProbe = Object.fromEntries(LEGAL_PAGES.map(([key, path]) => [key, 'loading']));
+  renderNoticeStates();
+  const entries = await Promise.all(LEGAL_PAGES.map(async ([key, path]) => [key, await probeNoticeState(path)]));
+  noticeProbe = Object.fromEntries(entries);
+  renderNoticeStates();
 }
 let noticeAvailability, noticeStatusLoaded = false;
-function applyNoticeLinks() {
-  const privacy = $('#privacy-link'), cookie = $('#cookie-link');
-  if (privacy) privacy.hidden = noticeAvailability?.privacy !== true;
-  if (cookie) cookie.hidden = noticeAvailability?.cookie !== true;
-}
 async function loadNoticeStatus() {
   noticeStatusLoaded = true;
   try {
@@ -689,7 +706,6 @@ async function loadNoticeStatus() {
   } catch {
     noticeAvailability = { privacy: false, cookie: false };
   }
-  applyNoticeLinks();
 }
 function renderChrome() {
   const manualPages = {
@@ -752,12 +768,23 @@ function renderChrome() {
     loginLink.textContent = t('login');
     loginLink.href = '#login-panel';
   }
+  // The legal footer is permanent in every state of the pages: the links are
+  // never hidden, regardless of what /api/notice-status says.
+  const termsHref = language === 'en' ? t('termsUrlEn') : t('termsUrl');
   $('#privacy-link').textContent = t('privacy');
   $('#privacy-link').href = `/privacy?lang=${language}`;
   $('#cookie-link').textContent = t('cookiePolicy');
   $('#cookie-link').href = `/cookie-policy?lang=${language}`;
-  applyNoticeLinks();
-  if (!noticeStatusLoaded) void loadNoticeStatus();
+  $('#terms-link').textContent = t('termsOfUse');
+  $('#terms-link').href = termsHref;
+  $('#controller-name').textContent = t('controllerName');
+  $('#legal-docs-nav').setAttribute('aria-label', t('legalDocsLabel'));
+  const demoPill = $('#demo-pill');
+  if (demoPill) {
+    demoPill.hidden = !accountReady;
+    demoPill.setAttribute('aria-label', t('demoInfoTitle'));
+    demoPill.setAttribute('aria-haspopup', 'dialog');
+  }
   $('#site-select').innerHTML = state.sites.map(site => `<option value="${esc(site.id)}" ${site.id === siteId ? 'selected' : ''}>${esc(site.name)}</option>`).join('');
   const site = currentSite();
   $('#site-select').title = site?.name || '';
@@ -785,28 +812,17 @@ function renderChrome() {
     $('#language').insertAdjacentHTML('beforebegin', '<button type="button" id="logout" data-command="logout"></button>');
     logoutButton = $('#logout');
   }
-  let passwordBanner = $('#password-banner');
-  if (!passwordBanner) {
-    $('#demo-banner').insertAdjacentHTML('afterend', '<section id="password-banner" class="demo-banner"></section>');
-    passwordBanner = $('#password-banner');
+  const passwordBanner = $('#password-banner');
+  if (passwordBanner) {
+    passwordBanner.hidden = !session?.password_change_required;
+    passwordBanner.innerHTML = passwordBanner.hidden ? ''
+      : `<h1>${t('passwordChangeNotice')}</h1> ${button('changePassword', 'change-password', offline ? 'disabled' : '')}`;
   }
-  passwordBanner.hidden = !session?.password_change_required;
-  passwordBanner.innerHTML = passwordBanner.hidden ? ''
-    : `<h1>${t('passwordChangeNotice')}</h1> ${button('changePassword', 'change-password', offline ? 'disabled' : '')}`;
   logoutButton.hidden = !session; logoutButton.textContent = t('logout');
   $('#site-select').disabled = loading || !state.sites.length;
   $('#language').textContent = language === 'it' ? 'EN' : 'IT';
   $('#language').setAttribute('aria-label', language === 'it' ? 'Switch to English' : 'Passa all’italiano');
   $('#language').lang = language === 'it' ? 'en' : 'it';
-  renderDemoNotice();
-  let loginLegend = $('#login-demo-language');
-  if (!loginLegend) {
-    $('#demo-banner').insertAdjacentHTML('afterend', '<div id="login-demo-language" class="demo-banner"></div>');
-    loginLegend = $('#login-demo-language');
-  }
-  loginLegend.hidden = Boolean(session);
-  loginLegend.innerHTML = !session ? demoLanguageLegend() : '';
-  $('#footer-note').textContent = t('footer');
 }
 let aiScope = null, aiMessages = [], aiBusy = false, aiError = null;
 const aiNoticedSites = new Set();
@@ -1018,8 +1034,6 @@ function renderToday() {
     meta: [t(item.meta.label), item.meta.status && !Object.hasOwn(notebookStates, item.meta.status) && t(item.meta.status),
       item.meta.date && dateLabel(item.meta.date), item.meta.shift && t(item.meta.shift)],
   }));
-  const now = verify.find(item => item.canVerify) || work.find(item => item.status !== 'blocked') || verify[0] || work[0] || other[0] || review[0];
-  const nowIsContextRow = now?.status === 'blocked';
   const kpis = [];
   if (tasksVisible) {
     const taskCounts = counts(siteTasks(), day);
@@ -1030,21 +1044,17 @@ function renderToday() {
   if (moduleVisible('deviations') && Array.isArray(deviationRows)) {
     kpis.push(['todayKpiDeviations', deviationManagementCount(deviationRows)]);
   }
-  const kpiStrip = kpis.length ? `<ul class="today-kpis" aria-label="${esc(t('today'))}">${kpis.map(([key, value]) =>
-    `<li><span class="today-kpi-label">${t(key)}</span><strong class="num">${value}</strong></li>`).join('')}</ul>` : '';
-  const handoverMeta = diaryNext ? [t('todayHandoverFrom'), diaryNext.meta.date && dateLabel(diaryNext.meta.date),
-    diaryNext.meta.shift && t(diaryNext.meta.shift)].filter(Boolean).join(' · ') : '';
-  const handover = diaryNext ? `<section class="today-handover" aria-labelledby="today-handover-title">
-    <div class="notebook-section-head"><h2 id="today-handover-title">${t('todayHandover')}</h2></div>
-    <ul class="today-list"><li><button type="button" class="today-row today-row-diary-next" data-command="today-open" data-kind="diary-next" data-id="${esc(diaryNext.id)}">
-      <span class="today-row-mark" aria-hidden="true">${icon('diary-next')}</span><span class="today-row-main"><strong class="today-row-clamp">${esc(diaryNext.title)}</strong>
-      <span class="notebook-meta">${esc(handoverMeta)}</span></span>
-    </button></li></ul></section>` : '';
-  const verifyRows = review.filter(item => item !== now);
+  const ribbonKeys = { todayKpiBlocked: 'todayRibbonBlocked', todayKpiVerify: 'todayRibbonVerify', todayKpiOverdue: 'todayRibbonOverdue', todayKpiDeviations: 'todayRibbonDeviations' };
+  const kpiStrip = kpis.length ? `<ul class="kpi-ribbon" aria-label="${esc(t('today'))}">${kpis.map(([key, value]) =>
+    `<li><span class="kpi-ribbon-label">${esc(t(ribbonKeys[key] || key))}</span><strong class="num">${value}</strong></li>`).join('')}</ul>` : '';
+  const handover = diaryNext ? `<section class="handover-card" aria-labelledby="today-handover-title">
+    <div class="handover-head"><span class="handover-label" id="today-handover-title"><svg class="icon icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 16l-4-4 4-4M17 8l4 4-4 4M3 12h18"/></svg>${esc(t('todayHandover'))}</span>
+      <span class="handover-source">${esc([t('todayHandoverFrom'), diaryNext.meta.date && dateLabel(diaryNext.meta.date), diaryNext.meta.shift && t(diaryNext.meta.shift)].filter(Boolean).join(' · '))}</span></div>
+    <p class="handover-text"><button type="button" class="today-row-diary-next handover-open" data-command="today-open" data-kind="diary-next" data-id="${esc(diaryNext.id)}">${esc(diaryNext.title)}</button></p></section>` : '';
+  const verifyRows = review;
   // The permission note is a property of the whole review set: show it once, and
   // only when every displayed review row carries the same limitation.
-  const shownReview = [now, ...verifyRows].filter(item => item?.inVerification);
-  const verifyNote = verifyRows.length && shownReview.every(item => item.reviewDenied)
+  const verifyNote = verifyRows.length && verifyRows.every(item => item.reviewDenied)
     ? `<p class="note today-verify-note">${t('verifyNoPermission')}</p>` : '';
   const recent = tasksVisible ? recentActions({ tasks: siteTasks() }).map(item => ({
     ...item, kind: 'recent', status: 'closed', time: item.date,
@@ -1052,9 +1062,19 @@ function renderToday() {
   })) : [];
   const section = (id, title, rows, head = '') => rows.length ? `<section aria-labelledby="${id}">
     <div class="notebook-section-head"><h2 id="${id}">${t(title)}</h2><span class="num">${rows.length}</span></div>
-    ${head}<ul class="today-list">${rows.map(item => notebookRow(item, false, id === 'today-verify' ? todayReviewActions(item) : '')).join('')}</ul></section>` : '';
+    ${head}<ul class="today-list">${rows.map(item => notebookRow(item, false, '')).join('')}</ul></section>` : '';
+  const verifyCard = item => `<article class="verify-card">
+    <div class="verify-card-top">${notebookState(item.status)}${item.time ? notebookTime(item.time) : (item.due ? `<time class="verify-time num" datetime="${esc(item.due)}">${esc(dateLabel(item.due))}</time>` : '')}</div>
+    <h3>${esc(item.title)}</h3>
+    <p class="verify-meta">${esc(item.meta.filter(Boolean).join(' · '))}</p>
+    <div class="verify-actions">${todayReviewActions(item, true)}${button('todayVerifyOpen', 'today-open', `data-kind="task" data-id="${esc(item.id)}"`, 'small verify-detail')}</div>
+  </article>`;
+  const workRows = [...work, ...other];
+  const workRow = item => (item.status === 'blocked' && item.block)
+    ? todayBlockedRow(item, '')
+    : `<li class="work-row"><button type="button" class="work-row-main" data-command="today-open" data-kind="${esc(item.kind)}" data-id="${esc(item.id)}"><strong>${esc(item.title)}</strong><span>${esc(item.meta.filter(Boolean).join(' · '))}</span></button>${item.status ? notebookState(item.status) : ''}</li>`;
+  const nothingAtAll = !blockedTask && !verifyRows.length && !workRows.length && !diaryNext;
   const openDiary = diaryVisible ? button('openDiary', 'today-diary') : '';
-  const primary = now && !now.canVerify ? button('details', 'today-open', `data-id="${esc(now.id)}" data-kind="${now.kind}"`, 'notebook-primary') : '';
   const quick = (label, action, enabled) => button(label, 'today-quick', `data-action="${action}"${enabled ? '' : ' disabled'}`);
   const quickActions = [
     tasksVisible && verify.length && canTransitionTask() ? quick('todayVerificationList', 'verify', true) : '',
@@ -1063,31 +1083,33 @@ function renderToday() {
     moduleVisible('progress') ? quick('todayOpenProgress', 'progress', true) : '',
   ].join('');
   $('#main').innerHTML = `<div class="notebook today-content">
-    <header class="notebook-page-head"><div><h1>${t('today')}</h1><time class="notebook-meta num" datetime="${day}">${esc(dateLabel(day))}</time></div>
-      ${now && openDiary ? `<div class="notebook-actions">${openDiary}</div>` : ''}</header>
-    ${blockedTask ? todayBlockCard(blockedTask, day) : ''}
-    ${kpiStrip}
-    <section class="today-section" aria-labelledby="today-now">
-      <div class="notebook-section-head"><h2 id="today-now">${t('todayNow')}</h2></div>
-      ${nowIsContextRow ? `<ul class="today-list">${notebookRow(now, false, todayReviewActions(now))}</ul>` : now ? `<article class="today-next">
-        <div class="today-next-top">${notebookState(now.status)}${notebookTime(now.time)}</div>
-        <h3>${esc(now.title)}</h3><p class="notebook-meta">${esc(now.meta.filter(Boolean).join(' · '))}</p>
-        ${now.note ? `<p class="today-next-note prewrap">${esc(now.note)}</p>` : ''}
-        ${todayReviewActions(now, true)}${primary ? `<div class="notebook-actions">${primary}</div>` : ''}
-      </article>` : `<div class="today-empty">${icon('today')}<h3>${t(incomplete ? 'todayIncompleteTitle' : 'todayEmptyTitle')}</h3>
+    <header class="notebook-page-head today-head"><div><h1>${t('today')}</h1><time class="num" datetime="${day}">${esc(dateLabel(day))} · ${esc(t(operationalDay().shift))}</time></div>
+      ${openDiary ? `<div class="notebook-actions">${openDiary}</div>` : ''}</header>
+    <div class="today-grid">
+      ${nothingAtAll ? `<div class="today-empty">${icon('today')}<h3>${t(incomplete ? 'todayIncompleteTitle' : 'todayEmptyTitle')}</h3>
         <p class="notebook-meta">${t(incomplete ? 'todayIncomplete' : 'todayEmpty')}</p>
         <div class="notebook-actions">${openDiary}${tasksVisible ? `<button type="button" data-command="today-see-upcoming">${t('todaySeeUpcoming')} <span aria-hidden="true">→</span></button>` : ''}</div>
-      </div>`}
-    </section>
-    ${handover}
-    ${section('today-verify', 'to_verify', verifyRows, verifyNote)}
-    ${section('today-work', 'todayWork', [...work, ...other].filter(item => item !== now))}
+      </div>` : `
+        ${blockedTask ? `<div class="today-blocker-area">${todayBlockCard(blockedTask, day)}</div>` : ''}
+        <div class="today-aside-area">
+          ${kpiStrip}
+          ${handover}
+        </div>
+        <section class="today-verify-area" aria-labelledby="today-verify-heading">
+          <div class="queue-head"><h2 id="today-verify-heading">${t('todayVerifyQueue')}</h2><span class="queue-count num">${verifyRows.length}</span></div>
+          ${verifyNote}
+          ${verifyRows.length ? `<div class="verify-rail" role="region" aria-label="${esc(t('todayVerifyQueue'))}">${verifyRows.map(verifyCard).join('')}</div>` : `<p class="notebook-meta">${esc(t('todayVerifyEmpty'))}</p>`}
+        </section>
+        <section class="today-work-area" aria-labelledby="today-work-heading">
+          <div class="queue-head"><h2 id="today-work-heading">${t('todayWork')}</h2><span class="queue-count num">${workRows.length}</span></div>
+          ${workRows.length ? `<ul class="work-list">${workRows.map(workRow).join('')}</ul>` : `<p class="notebook-meta">${esc(t('todayWorkEmpty'))}</p>`}
+        </section>`}
+      ${quickActions ? `<section class="quick-actions-card today-quick-area" aria-labelledby="today-quick-title"><h2 id="today-quick-title">${t('todayQuick')}</h2><div class="quick-actions-grid">${quickActions}</div></section>` : ''}
+    </div>
     ${tasksVisible || upcoming.length ? `<section id="today-upcoming" class="today-upcoming" aria-labelledby="today-upcoming-title">
       <div class="notebook-section-head"><h2 id="today-upcoming-title" tabindex="-1">${t('todayUpcoming')}</h2><span>${t('todayOutsideDay')}</span></div>
       ${upcoming.length ? `<ul class="today-list">${upcoming.map(item => notebookRow(item, true)).join('')}</ul>`
         : `<p class="notebook-meta">${t('todayUpcomingEmpty')}</p>`}</section>` : ''}
-    ${quickActions ? `<section aria-labelledby="today-quick"><div class="notebook-section-head"><h2 id="today-quick">${t('todayQuick')}</h2></div>
-      <div class="notebook-actions today-quick">${quickActions}</div></section>` : ''}
     ${section('today-recent', 'todayRecent', recent)}
     ${resourceStates ? `<div class="today-resource-states">${resourceStates}</div>` : ''}
     ${offline ? `<p class="notebook-meta" role="status"><strong class="num">${pendingOps.length}</strong> ${t('todayQueued')}</p>` : ''}
@@ -1142,52 +1164,66 @@ function renderOverview() {
     button('layoutCustomize', 'layout-open') + button('reportPrint', 'open-report')
     + (canImport() ? button('importOpen', 'import-open') : '')
     + (canWriteTask() ? button('newTask', 'new-task', '', 'primary') : ''))
-    + demoLanguageLegend()
     + `<div class="date-caption">${t('today')} · ${new Intl.DateTimeFormat(language === 'it' ? 'it-IT' : 'en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }).format(new Date())}</div>`
-    + (role() === 'owner' ? `<section class="panel assistant-usage" id="assistant-usage" aria-labelledby="assistant-usage-title">
-      <div class="panel-header"><h2 id="assistant-usage-title">${t('aiUsageTitle')}</h2></div>
-      <div class="panel-body" id="assistant-usage-body" aria-live="polite"><p role="status">${t('loading')}</p></div>
-    </section>` : '')
     + `<div id="overview-widgets" aria-live="polite" aria-busy="true"><p role="status">${t('loading')}</p></div>`;
   void loadOverviewDashboard();
-  void loadAssistantUsage();
 }
 
+// The overview renders twice (layout first, figures later). The usage result is kept
+// outside the DOM so the second render can paint it instead of resetting to "Loading".
+function assistantUsageBodyHtml() {
+  const state = assistantUsageState;
+  if (!state || state.siteId !== siteId) return `<p role="status">${t('loading')}</p>`;
+  if (state.error || !state.usage) return esc(t('aiUsageUnavailable'));
+  const usage = state.usage;
+  const stateLabel = {
+    normal: ['aiUsageNormal', ''], warning: ['aiUsageWarning', 'high'],
+    critical: ['aiUsageCritical', 'urgent'], blocked: ['aiUsageBlocked', 'urgent'],
+  }[usage.status] || ['aiUsageNormal', ''];
+  const usd = (value, maximumFractionDigits = 2) => formatDisplayNumber(value, {
+    kind: 'money', language, currency: 'USD', currencyDisplay: 'code', maximumFractionDigits, roundingMode: 'trunc',
+  });
+  const month = new Intl.DateTimeFormat(language, { month: 'long', year: 'numeric', timeZone: 'UTC' })
+    .format(new Date(`${usage.month}-01T00:00:00Z`));
+  const amount = usage.estimated_cost_usd;
+  const total = amount == null ? t('aiUsageAmountUnknown') : usd(amount, amount < 0.01 ? 9 : 2);
+  const thresholds = t('aiUsageThresholds').replace(/\{(warning|critical|blocked)\}/g,
+    (_, key) => usd(usage.thresholds_usd[key]));
+  return `<div class="assistant-usage-summary"><span>${esc(month)}</span>
+    <strong>${esc(total)}</strong> <span class="badge ${stateLabel[1]}">${t(stateLabel[0])}</span></div>
+    <p class="note">${esc(thresholds)}</p>${usage.unpriced_requests
+    ? `<p class="note">${esc(t('aiUsageIncomplete').replace('{count}', usage.unpriced_requests))}</p>` : ''}`;
+}
+function applyAssistantUsage() {
+  const body = $('#assistant-usage-body');
+  if (!body) return;
+  if (assistantUsageState?.error === 403) {
+    const section = body.closest?.('aside, section');
+    if (section) section.hidden = true;
+    return;
+  }
+  body.innerHTML = assistantUsageBodyHtml();
+}
 async function loadAssistantUsage() {
-  const target = $('#assistant-usage-body'), selected = siteId, user = session?.user.id;
-  if (!target || !selected || role() !== 'owner') return;
+  const selected = siteId, user = session?.user.id;
+  if (!selected || role() !== 'owner') return;
   const load = ++assistantUsageLoad;
   const current = () => load === assistantUsageLoad && view === 'overview' && siteId === selected
-    && session?.user.id === user && role() === 'owner' && target.isConnected;
+    && session?.user.id === user && role() === 'owner' && Boolean($('#assistant-usage-body'));
   if (offline) {
-    target.textContent = t('aiUsageUnavailable');
+    assistantUsageState = { siteId: selected, error: 'offline' };
+    applyAssistantUsage();
     return;
   }
   try {
     const usage = await freshApi.assistantUsage(selected);
     if (!current()) return;
-    const stateLabel = {
-      normal: ['aiUsageNormal', ''], warning: ['aiUsageWarning', 'high'],
-      critical: ['aiUsageCritical', 'urgent'], blocked: ['aiUsageBlocked', 'urgent'],
-    }[usage.status];
-    const usd = (value, maximumFractionDigits = 2) => formatDisplayNumber(value, {
-      kind: 'money', language, currency: 'USD', currencyDisplay: 'code', maximumFractionDigits, roundingMode: 'trunc',
-    });
-    const month = new Intl.DateTimeFormat(language, { month: 'long', year: 'numeric', timeZone: 'UTC' })
-      .format(new Date(`${usage.month}-01T00:00:00Z`));
-    const amount = usage.estimated_cost_usd;
-    const total = amount == null ? t('aiUsageAmountUnknown') : usd(amount, amount < 0.01 ? 9 : 2);
-    const thresholds = t('aiUsageThresholds').replace(/\{(warning|critical|blocked)\}/g,
-      (_, key) => usd(usage.thresholds_usd[key]));
-    target.innerHTML = `<div class="assistant-usage-summary"><span>${esc(month)}</span>
-      <strong>${esc(total)}</strong> <span class="badge ${stateLabel[1]}">${t(stateLabel[0])}</span></div>
-      <p class="note">${esc(thresholds)}</p>${usage.unpriced_requests
-      ? `<p class="note">${esc(t('aiUsageIncomplete').replace('{count}', usage.unpriced_requests))}</p>` : ''}`;
+    assistantUsageState = { siteId: selected, usage };
   } catch (error) {
     if (!current()) return;
-    if (error.status === 403) target.closest('section').hidden = true;
-    else target.textContent = t('aiUsageUnavailable');
+    assistantUsageState = { siteId: selected, error: error.status ?? 'unavailable' };
   }
+  applyAssistantUsage();
 }
 
 function localOverviewWidgets() {
@@ -1198,12 +1234,10 @@ function localOverviewWidgets() {
   }).slice(0, 5);
   const diaryDate = operationalDay().date;
   const lastEntry = state.diary.filter(item => item.siteId === siteId && item.date === diaryDate).at(-1);
-  const diaryLink = moduleVisible('diary') && lastEntry
-    ? `<a class="subtitle" href="#diary" data-command="go-diary">${t('openDiary')} →</a>` : '';
   return {
-    priority_work: `<section class="panel"><div class="panel-header"><h2>${t('priorityWork')}</h2><a class="subtitle" href="#tasks">${t('seeAll')} →</a></div>${attention.length ? attention.map(taskRow).join('') : empty('noTasks', 'noTasksHint')}</section>`,
-    daily_pulse: `<section class="panel"><div class="panel-header"><h2>${t('dailyPulse')}</h2></div><div class="panel-body"><div class="metrics">${['execution', 'review', 'closed', 'overdue'].map(key => `<div class="metric ${key === 'overdue' ? 'alert' : key === 'closed' ? 'complete' : key}"><div class="metric-top">${t(key)}${icon(key)}</div><strong data-metric="${key}">${count[key]}</strong><small>${t(`${key}Hint`)}</small></div>`).join('')}</div><div class="progress-label"><span>${t('verifiedProgress')}</span><strong>${count.closed} / ${total}</strong></div><div class="progress-track"><span style="width:${total ? count.closed / total * 100 : 0}%"></span></div><p class="note">${total - count.closed} ${t('nonClosed')}</p><div class="summary-stack">${!count.blocked && !count.review ? `<p class="note">${t('pulseClear')}</p>` : `<div class="summary-line"><strong>${count.blocked} ${t('blockedPlural')}</strong><p>${count.review} ${t('reviewPlural')}</p></div>`}${count.review ? `<div class="summary-line"><strong>${t('workingRule')}</strong><p>${t('workingRuleNote')}</p></div>` : ''}</div></div></section>`,
-    journal_today: `<section class="panel"><div class="panel-header"><h2>${t('journalToday')}</h2>${!lastEntry && moduleVisible('diary') ? button('draft', 'go-diary') : ''}</div><div class="panel-body"><p class="notebook-meta">${t('reportDate')} <time datetime="${esc(diaryDate)}">${esc(dateLabel(diaryDate))}</time></p><p class="subtitle prewrap">${lastEntry ? esc(lastEntry.actual) : t('noDiary')}</p>${syncBadge(lastEntry)}${diaryLink}</div></section>`,
+    priority_work: `<section class="panel"><div class="panel-header"><h2>${t('priorityWork')}</h2><a class="panel-link" href="#tasks">${t('seeAll')} →</a></div>${attention.length ? attention.map(taskRow).join('') : empty('noTasks', 'noTasksHint')}</section>`,
+    daily_pulse: `<section class="panel"><div class="panel-header"><h2>${t('dailyPulse')}</h2><a class="panel-link" href="#today">${t('today')} →</a></div><div class="panel-body"><div class="metrics">${['execution', 'review', 'closed', 'overdue'].map(key => `<div class="metric ${key === 'overdue' ? 'alert' : key === 'closed' ? 'complete' : key}"><div class="metric-top">${t(key)}${icon(key)}</div><strong data-metric="${key}">${count[key]}</strong><small>${t(`${key}Hint`)}</small></div>`).join('')}</div><div class="progress-label"><span>${t('verifiedProgress')}</span><strong>${count.closed} / ${total}</strong></div><div class="progress-track"><span style="width:${total ? count.closed / total * 100 : 0}%"></span></div><p class="note">${total - count.closed} ${t('nonClosed')}</p><div class="summary-stack">${!count.blocked && !count.review ? `<p class="note">${t('pulseClear')}</p>` : `<div class="summary-line"><strong>${count.blocked} ${t('blockedPlural')}</strong><p>${count.review} ${t('reviewPlural')}</p></div>`}${count.review ? `<div class="summary-line"><strong>${t('workingRule')}</strong><p>${t('workingRuleNote')}</p></div>` : ''}</div></div></section>`,
+    journal_today: `<section class="panel"><div class="panel-header"><h2>${t('journalToday')}</h2>${lastEntry && moduleVisible('diary') ? `<a class="panel-link" href="#diary" data-command="go-diary">${t('openDiary')} →</a>` : ''}</div><div class="panel-body"><p class="notebook-meta">${t('reportDate')} <time datetime="${esc(diaryDate)}">${esc(dateLabel(diaryDate))}</time></p><p class="notebook-meta prewrap diary-today-text">${lastEntry ? esc(lastEntry.actual) : t('noDiary')}</p>${syncBadge(lastEntry)}${!lastEntry && moduleVisible('diary') ? button('draft', 'go-diary') : ''}</div></section>`,
   };
 }
 
@@ -1339,7 +1373,7 @@ function sectionBars(rows) {
 }
 function renderOverviewWidgets(target, widgets, data, failed = false) {
   const content = localOverviewWidgets();
-  const panel = (label, body) => `<section class="panel"><div class="panel-header"><h2>${t(label)}</h2></div><div class="panel-body">${body}</div></section>`;
+  const panel = (label, body, link = '') => `<section class="panel"><div class="panel-header"><h2>${t(label)}</h2>${link}</div><div class="panel-body">${body}</div></section>`;
   const unavailable = `<p class="note" role="status">${t(failed ? 'apiError' : 'loading')}</p>`;
   const kpis = {};
   let hoursDetail = '';
@@ -1366,12 +1400,16 @@ function renderOverviewWidgets(target, widgets, data, failed = false) {
       <p>${source}</p></div>`;
     kpis.kpi_open_claims = money(data.claims.open);
     kpis.kpi_settled_claims = money(data.claims.settled);
-    const maxHours = Math.max(1, ...weeks.map(row => row.appBookedHours));
+    const maxHours = Math.max(1, ...weeks.map(row => Math.max(row.appBookedHours, row.sourceWorkTime ?? 0)));
+    const panelLink = (href, label) => `<a class="panel-link" href="#${href}">${esc(t(label))}</a>`;
     content.deviations_by_status = panel('dashDeviations', `<div class="dash-donut">${donut(data.deviations, total)}
-      <ul class="donut-legend">${data.deviations.map(row => `<li><i style="background:${STATUS_COLORS[row.status] || 'var(--ink-3)'}"></i>${esc(t(deviationStatusLabelKey(row.status)))}<strong>${row.count}</strong></li>`).join('')}</ul></div>`);
-    content.progress_by_section = panel('dashProgress', data.progress.length ? sectionBars(data.progress) : `<p class="note">${t('noResults')}</p>`);
-    const weeklyChart = weeks.length ? `<ul class="mini-bars weekly-hours">${weeks.map(row => `<li><span class="bar-label">${esc(row.week)}</span><span class="bar-track"><span class="bar-actual" style="width:${(row.appBookedHours / maxHours * 100).toFixed(1)}%"></span></span><span class="bar-value"><span>${t('coreAppBookedHours')}: ${number(row.appBookedHours)}</span>${row.sourceWorkTime == null ? '' : `<span>${t('coreSourceWorkTime')}: ${number(row.sourceWorkTime)}</span>`}</span></li>`).join('')}</ul>` : `<p class="note">${t('noResults')}</p>`;
-    content.hours_by_week = panel('dashHours', weeklyChart + hoursDetail);
+      <ul class="donut-legend">${data.deviations.map(row => `<li><i style="background:${STATUS_COLORS[row.status] || 'var(--ink-3)'}"></i>${esc(t(deviationStatusLabelKey(row.status)))}<strong>${row.count}</strong></li>`).join('')}</ul></div>`, panelLink('deviations', 'board'));
+    content.progress_by_section = panel('dashProgress', data.progress.length ? sectionBars(data.progress) : `<p class="note">${t('noResults')}</p>`, panelLink('progress', 'details'));
+    const coverageLine = coverage?.workDays
+      ? `<p class="weekly-foot">${esc(t('coverageLine').replace('{known}', coverage.sourceWorkDays ?? 0).replace('{total}', coverage.workDays))}</p>` : '';
+    const weeklyChart = weeks.length ? `<div class="weekly-legend"><span><i class="swatch" style="background:var(--action)"></i>${esc(t('coreAppBookedHours'))}</span><span><i class="swatch" style="background:var(--review)"></i>${esc(t('coreSourceWorkTime'))}</span></div>
+      <ul class="weekly-list">${weeks.map(row => `<li class="weekly-item"><div class="weekly-top"><span class="num">${esc(row.week)}</span><span class="weekly-values"><span>${esc(t('coreAppBookedHours'))}: ${number(row.appBookedHours)} h</span>${row.sourceWorkTime == null ? '' : `<span>${esc(t('coreSourceWorkTime'))}: ${number(row.sourceWorkTime)} h</span>`}</span></div><div class="weekly-bars"><span class="bar-track bar-track-sm"><span class="bar-fill" style="width:${(row.appBookedHours / maxHours * 100).toFixed(1)}%"></span></span><span class="bar-track bar-track-sm"><span class="bar-fill bar-fill-worked" style="width:${((row.sourceWorkTime ?? 0) / maxHours * 100).toFixed(1)}%"></span></span></div></li>`).join('')}</ul>${coverageLine}` : `<p class="note">${t('noResults')}</p>`;
+    content.hours_by_week = panel('dashHours', weeklyChart + hoursDetail, panelLink('bookings', 'bookings'));
     content.earned_value = panel('earnedValueTitle', earnedValueSummary(data.earnedValue)
       + `<p class="note">${t('dashEfficiencyCoverage')}</p><p class="note">${source}</p>`);
   }
@@ -1379,20 +1417,41 @@ function renderOverviewWidgets(target, widgets, data, failed = false) {
   const cards = chosen.filter(widget => widget.kind === 'kpi').map(widget => {
     const claim = { kpi_open_claims: 'open', kpi_settled_claims: 'settled' }[widget.id];
     const coverage = data?.claims.coverage?.[claim];
-    const detail = coverage ? `<small>${esc(t('dashClaimCoverage').replace('{known}', coverage.known).replace('{total}', coverage.total))}</small>` : '';
+    const detail = coverage ? `<p class="kpi-foot">${esc(t('dashClaimCoverage').replace('{known}', coverage.known).replace('{total}', coverage.total))}</p>` : '';
     const value = data ? (kpis[widget.id] == null ? t('coreUnknown') : String(kpis[widget.id])) : t(failed ? 'apiError' : 'loading');
+    if (widget.id === 'kpi_open_deviations') {
+      // REN-03: the deviation KPI opens the list with the same rule, and states
+      // the definition next to the figure instead of leaving it implicit.
+      return `<button type="button" class="kpi-card kpi-card-link" data-widget="${widget.id}" data-command="deviation-management">
+        <span class="kpi-label">${esc(t(widget.label))}</span>
+        <strong class="kpi-val">${esc(value)}</strong>
+        <span class="kpi-formula">${esc(t('deviationsInManagementDefinition'))}</span>
+        <span class="kpi-foot"><strong>${esc(t('kpiOpenDeviationsLink'))}</strong></span>
+      </button>`;
+    }
     const hoursSource = widget.id === 'kpi_booked_hours'
-      ? `<details class="kpi-definition"><summary>${t('kpiHoursDetail')}</summary>${hoursDetail}</details>` : detail;
-    const body = `<span>${t(widget.label)}</span><strong>${esc(value)}</strong>${hoursSource}`;
-    if (widget.id !== 'kpi_open_deviations') return `<div class="kpi-card" data-widget="${widget.id}">${body}</div>`;
-    // REN-03: the deviation KPI opens the list with the same rule, and states
-    // the definition next to the figure instead of leaving it implicit.
-    return `<div class="kpi-card kpi-card-linked" data-widget="${widget.id}">
-      <button type="button" class="kpi-card-main" data-command="deviation-management">${body}</button>
-      <details class="kpi-definition" open><summary>${t('deviationsInManagementHow')}</summary><p>${t('deviationsInManagementDefinition')}</p></details></div>`;
+      ? `<details class="kpi-definition"><summary>${esc(t('kpiHoursDetail'))}</summary>${hoursDetail}</details>` : detail;
+    const muted = value === t('coreUnknown') || value === t('apiError') || value === t('loading');
+    return `<div class="kpi-card" data-widget="${widget.id}"><span class="kpi-label">${esc(t(widget.label))}</span><strong class="kpi-val${muted ? ' kpi-val-muted' : ''}">${esc(value)}</strong>${hoursSource}</div>`;
   }).join('');
-  const panels = chosen.filter(widget => widget.kind === 'panel').map(widget => `<div data-widget="${widget.id}">${content[widget.id] || panel(widget.label, unavailable)}</div>`).join('');
-  target.innerHTML = (cards ? `<div class="kpi-row">${cards}</div>` : '') + (panels ? `<div class="dash-grid">${panels}</div>` : '');
+  const panelEntries = chosen.filter(widget => widget.kind === 'panel')
+    .map(widget => [widget.id, `<div data-widget="${widget.id}">${content[widget.id] || panel(widget.label, `<p class="note" role="status">${t(failed ? 'apiError' : 'loading')}</p>`)}</div>`]);
+  // The saved layout order decides the sequence inside each column: partition the
+  // ordered entries by column membership instead of re-sorting them by a fixed list.
+  const PRIMARY = ['progress_by_section', 'deviations_by_status', 'earned_value', 'hours_by_week'];
+  const ASIDE = ['priority_work', 'daily_pulse', 'journal_today'];
+  const primaryHtml = panelEntries.filter(([id]) => PRIMARY.includes(id)).map(([, html]) => html).join('');
+  const asideHtml = panelEntries.filter(([id]) => ASIDE.includes(id)).map(([, html]) => html).join('');
+  const owner = role() === 'owner';
+  const usageState = owner && assistantUsageState?.siteId === siteId ? assistantUsageState : null;
+  const assistantHidden = usageState?.error === 403;
+  const assistant = owner && !assistantHidden ? `<aside class="assistant-cost-compact assistant-usage" id="assistant-usage" aria-labelledby="assistant-usage-title">
+      <div class="assistant-cost-top"><h2 id="assistant-usage-title">${esc(t('aiUsageTitle'))}</h2></div>
+      <div class="panel-body assistant-cost-body" id="assistant-usage-body" aria-live="polite">${assistantUsageBodyHtml()}</div>
+    </aside>` : '';
+  target.innerHTML = (cards ? `<div class="kpi-strip-4">${cards}</div>` : '')
+    + `<div class="overview-workspace"><div class="overview-primary">${primaryHtml}</div><aside class="overview-aside" aria-label="${esc(t('overviewAside'))}">${asideHtml}${assistant}</aside></div>`;
+  if (owner && !target.dataset.assistantRequested) { target.dataset.assistantRequested = '1'; void loadAssistantUsage(); }
 }
 
 async function readOverviewLayout(selected) {
@@ -5287,6 +5346,10 @@ function localizeLogin(form) {
   main.querySelectorAll('[data-login-aria]').forEach(element => {
     element.setAttribute('aria-label', t(element.dataset.loginAria));
   });
+  main.querySelectorAll('[data-login-href]').forEach(element => {
+    const terms = language === 'en' ? t('termsUrlEn') : t('termsUrl');
+    element.href = { privacy: `/privacy?lang=${language}`, cookie: `/cookie-policy?lang=${language}`, terms }[element.dataset.loginHref] || element.href;
+  });
   if (!form) return;
   form.querySelector('.password-toggle').setAttribute('aria-label',
     t(form.elements.password.type === 'password' ? 'showPassword' : 'hidePassword'));
@@ -5476,6 +5539,26 @@ function showSettingsForm() {
     <div class="form-error" role="alert" tabindex="-1" hidden></div>
     <div class="form-grid"><label class="field">${t('modulePresetLabel')}<select name="preset" ${offline ? 'disabled' : ''}>${['minimal', 'standard', 'full'].map(preset => `<option value="${preset}" ${(site.module_preset ?? 'standard') === preset ? 'selected' : ''}>${t(`modulePreset_${preset}`)}</option>`).join('')}</select></label></div>
     <div class="form-actions"><button type="submit" class="primary" ${offline ? 'disabled' : ''}>${t('modulePresetSave')}</button></div></form>` : '';
+  const termsHref = language === 'en' ? t('termsUrlEn') : t('termsUrl');
+  const privacyData = `<section class="privacy-data" aria-labelledby="privacy-data-heading">
+    <h3 id="privacy-data-heading">${t('privacyData')}</h3>
+    <p class="note">${t('privacyDataIntro')}</p>
+    <p class="note">${esc(t('privacyControllerNote'))}</p>
+    <div class="privacy-data-links">
+      <a href="/privacy?lang=${language}">${t('privacyNoticeAcknowledge')}</a>
+      <a href="/cookie-policy?lang=${language}">Cookie Policy</a>
+      <a href="${esc(termsHref)}" target="_blank" rel="noopener noreferrer">${t('termsAccept')}</a>
+      <a href="/privacy?lang=${language}#rights">${t('privacyRightsCta')}</a>
+    </div>
+    <ul class="privacy-state-list" aria-label="${esc(t('legalPagesStatusLabel'))}">
+      ${[['privacy', t('privacyNoticeAcknowledge'), '/privacy'], ['cookie', 'Cookie Policy', '/cookie-policy']].map(([key, label, path]) => `<li class="privacy-state-row">
+        <span>${esc(label)} <small class="num">${esc(path)}?lang=${language}</small></span>
+        <span class="badge notice-state" data-notice-state="${key}" data-state="loading">${esc(t('noticeStateLoading'))}</span>
+        <small class="notice-state-hint" data-notice-hint="${key}"></small>
+      </li>`).join('')}
+    </ul>
+    <p class="note privacy-semantics">${t('privacySemanticsNote')}</p>
+  </section>`;
   const assistantSettings = site && role() ? `<section aria-labelledby="ai-settings-heading">
     <h3 id="ai-settings-heading">${t('aiSettings')} · ${esc(site.name)}</h3>
     ${role() === 'owner' ? `<form id="site-assistant-form" data-site="${esc(site.id)}">
@@ -5486,10 +5569,12 @@ function showSettingsForm() {
       </div><div class="form-actions"><button type="submit" class="primary" ${offline ? 'disabled' : ''}>${t('aiSettingsSave')}</button></div></form>`
     : `<p>${t(site.assistant_enabled === true ? 'aiEnabled' : 'aiDisabled')}</p>`}
     </section>` : '';
-  showModal(t('settingsTitle'), `${account}${siteSettings}${accessPreset}${assistantSettings}<form id="settings-form"><p class="note">${t('settingsHint')}</p><div class="form-grid">
+  showModal(t('settingsTitle'), `${account}${siteSettings}${accessPreset}${assistantSettings}${privacyData}<form id="settings-form"><p class="note">${t('settingsHint')}</p><div class="form-grid">
     <label class="field">${t('settingsCurrency')}<select name="currency">${['EUR', 'USD', 'GBP', 'CHF'].map(code => `<option value="${code}" ${prefs.currency === code ? 'selected' : ''}>${code}</option>`).join('')}</select></label>
     <label class="field">${t('settingsSeparators')}<select name="separators"><option value="auto" ${prefs.separators === 'auto' ? 'selected' : ''}>${t('settingsSeparatorsAuto')}</option><option value="it" ${prefs.separators === 'it' ? 'selected' : ''}>1.234,56 (IT)</option><option value="en" ${prefs.separators === 'en' ? 'selected' : ''}>1,234.56 (EN)</option></select></label>
     </div>${formActions()}</form>`);
+  renderNoticeStates();
+  void loadNoticeProbe();
 }
 
 async function showImportForm() {
@@ -6272,17 +6357,29 @@ function render() {
   if (session?.password_change_required) { $('#main').innerHTML = ''; return; }
   if (!session && (!loadError || loadError.status === 401)) {
     const passkeys = supportsPasskeys();
+    const termsHref = language === 'en' ? t('termsUrlEn') : t('termsUrl');
+    const { date, shift } = operationalDay();
     $('#main').innerHTML = `<div class="cover">
+      <div class="hero-frame">
       <section class="hero" aria-labelledby="cover-title">
         <div class="hero-copy">
-          <p class="eyebrow" data-login-text="heroEyebrow">${esc(t('heroEyebrow'))}</p>
+          <p class="invite-pill"><span class="invite-dot" aria-hidden="true"></span><span data-login-text="invitePill">${esc(t('invitePill'))}</span></p>
           <h1 id="cover-title"><span data-login-text="heroTitleA">${esc(t('heroTitleA'))}</span> <span data-login-text="heroTitleB">${esc(t('heroTitleB'))}</span></h1>
           <p class="hero-lede" data-login-text="heroLede">${esc(t('heroLede'))}</p>
-          <a class="hero-cta" href="#login-panel" data-login-text="heroCta">${esc(t('heroCta'))}</a>
-          <div class="hero-links"><a class="hero-link" href="#login-panel"><span data-login-text="heroExplore">${esc(t('heroExplore'))}</span> <span aria-hidden="true">→</span></a></div>
+          <div class="hero-actions">
+            <a class="hero-cta" href="#login-panel" data-login-text="heroCta">${esc(t('heroCta'))}</a>
+            <a class="hero-secondary" href="#login-panel"><span data-login-text="heroExplore">${esc(t('heroExplore'))}</span> <span aria-hidden="true">→</span></a>
+          </div>
+          <p class="hero-access-note" data-login-text="heroAccessNote">${esc(t('heroAccessNote'))}</p>
         </div>
         <aside class="monitor" aria-label="${esc(t('heroPreview'))}" data-login-aria="heroPreview">
-          <div class="monitor-head"><h2 data-login-text="heroDemoSite">${esc(t('heroDemoSite'))}</h2><span class="monitor-code" data-login-text="heroDemoCode">${esc(t('heroDemoCode'))}</span></div>
+          <div class="monitor-head">
+            <div>
+              <h2 data-login-text="heroDemoSite">${esc(t('heroDemoSite'))}</h2>
+              <span class="monitor-shift-sub num">${esc(dateLabel(date))} · ${esc(t(shift))}</span>
+            </div>
+            <span class="monitor-code" data-login-text="heroDemoCode">${esc(t('heroDemoCode'))}</span>
+          </div>
           <div class="monitor-task">
             <span class="monitor-state"><span aria-hidden="true">▲</span> <span data-login-text="heroDemoBlocked">${esc(t('heroDemoBlocked'))}</span></span>
             <h3 data-login-text="heroDemoTask">${esc(t('heroDemoTask'))}</h3>
@@ -6296,7 +6393,11 @@ function render() {
           <div class="monitor-shift"><strong data-login-text="heroHandover">${esc(t('heroHandover'))}</strong><span data-login-text="heroHandoverText">${esc(t('heroHandoverText'))}</span></div>
         </aside>
       </section>
-      <p class="hero-note" data-login-text="heroNote">${esc(t('heroNote'))}</p>
+      <div class="hero-strip">
+        <span data-login-text="heroStripNote">${esc(t('heroStripNote'))}</span>
+        <span class="hero-strip-access"><a href="https://github.com/AS76/SiteAssistant/issues" target="_blank" rel="noopener noreferrer" data-login-text="demoNoticeFeedback">${esc(t('demoNoticeFeedback'))}</a> · <span data-login-text="heroStripAccess">${esc(t('heroStripAccess'))}</span></span>
+      </div>
+      </div>
       <section class="login-block" id="login-panel" aria-label="${esc(t('login'))}" data-login-aria="login">
         <div class="login-aside">
           <span class="brand"><span class="brand-mark" aria-hidden="true">S</span>SiteAssistant</span>
@@ -6327,7 +6428,13 @@ function render() {
             ${button('passkeyDiscoverable', 'passkey-discoverable', `data-login-text="passkeyDiscoverable" ${passkeys ? '' : 'disabled'}`)}
             ${passkeys ? '' : '<p class="note" data-login-text="passkeyUnsupported"></p>'}
           </form>
-          <div class="heading-actions">${button('requestAccess', 'request-access', 'data-login-text="requestAccess"')}${button('forgotPassword', 'forgot-password', 'data-login-text="forgotPassword"')}</div>
+          <p class="hero-access-note login-access-note" data-login-text="loginAccessNote">${esc(t('loginAccessNote'))}</p>
+          <div class="heading-actions">${button('forgotPassword', 'forgot-password', 'data-login-text="forgotPassword"')}</div>
+          <nav class="login-legal-links" aria-label="${esc(t('legalDocsLabel'))}">
+            <a href="/privacy?lang=${language}" data-login-href="privacy" data-login-text="privacy">${esc(t('privacy'))}</a>
+            <a href="/cookie-policy?lang=${language}" data-login-href="cookie" data-login-text="cookiePolicy">${esc(t('cookiePolicy'))}</a>
+            <a href="${esc(termsHref)}" data-login-href="terms" data-login-text="termsOfUse">${esc(t('termsOfUse'))}</a>
+          </nav>
         </div></div>
       </section>
     </div>`;
@@ -7426,7 +7533,6 @@ document.addEventListener('click', event => {
       });
       modal.querySelectorAll('[data-detail-panel]').forEach(section => { section.hidden = section.dataset.detailPanel !== panel; });
     },
-    'dismiss-demo-notice': dismissDemoNotice,
     'open-demo-info': showDemoInfo,
     'toggle-password': () => {
       const input = document.querySelector('#login-form [name=password]') || document.querySelector('form [name=password]');
@@ -8001,7 +8107,6 @@ navigator.serviceWorker?.addEventListener('message', event => {
 });
 setInterval(() => { if (pendingOps.some(canReplayOp) && navigator.onLine) void syncQueue(); }, 30000);
 async function start() {
-  initDemoNotice();
   initLanguage();
   render();
   try { await openDb(); storageReady = true; } catch { storageError = true; }

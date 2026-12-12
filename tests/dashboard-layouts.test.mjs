@@ -1,7 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { createContext, runInContext } from 'node:vm';
 import { DASHBOARD_WIDGETS, DEFAULT_DASHBOARD_WIDGETS, defaultDashboardLayout, validDashboardWidgets } from '../app/dashboard-layout.mjs';
+import { formatDisplayNumber } from '../app/domain.mjs';
 import { messages } from '../app/i18n.mjs';
 import { createApi, ApiError } from '../app/api.mjs';
 import { createSite } from '../server/repository.mjs';
@@ -197,4 +200,83 @@ test('dashboard layout API client sends authenticated GET, PUT and DELETE and pr
   const failing = createApi({ fetchImpl: async () => Response.json({ error: 'Invalid synthetic layout', code: 'LAYOUT_INVALID' }, { status: 400 }) });
   await assert.rejects(() => failing.saveDashboardLayout('synthetic', ['unknown']), error => error instanceof ApiError
     && error.status === 400 && error.code === 'LAYOUT_INVALID');
+});
+
+// The overview renderer is executed with synthetic widgets and a DOM sink: no bootstrap.
+const appSource = await readFile(new URL('../app/app.mjs', import.meta.url), 'utf8');
+function appSection(start, end) {
+  const from = appSource.indexOf(start), to = appSource.indexOf(end, from);
+  assert.ok(from >= 0 && to > from, `source section ${start}`);
+  return appSource.slice(from, to);
+}
+const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, character =>
+  ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
+const localPanels = {
+  progress_by_section: '<div id="local-progress">progress</div>',
+  deviations_by_status: '<div id="local-deviations">deviations</div>',
+  earned_value: '<div id="local-earned">earned</div>',
+  hours_by_week: '<div id="local-hours">hours</div>',
+  priority_work: '<div id="local-priority">priority</div>',
+  daily_pulse: '<div id="local-pulse">pulse</div>',
+  journal_today: '<div id="local-journal">journal</div>',
+};
+function overviewContext(overrides = {}) {
+  const context = createContext({
+    language: 'it',
+    t: key => messages.it[key] ?? key,
+    esc: escapeHtml,
+    DASHBOARD_WIDGETS,
+    formatDisplayNumber,
+    localOverviewWidgets: () => localPanels,
+    money: () => '0', earnedValueSummary: () => '', donut: () => '', sectionBars: () => '',
+    weeklyBookingHours: () => [], deviationManagementCount: () => 0, deviationStatusLabelKey: key => key,
+    dateLabel: value => value,
+    role: () => undefined, loadAssistantUsage: () => {},
+    assistantUsageState: null, assistantUsageLoad: 0,
+    siteId: 'site-a', session: { user: { id: 'synthetic-owner' } }, view: 'overview', offline: false,
+    document: { body: { contains: () => true } },
+    ...overrides,
+  });
+  runInContext(appSection('function renderOverviewWidgets(', 'async function readOverviewLayout('), context);
+  return context;
+}
+
+test('overview keeps the saved panel order inside each column instead of re-sorting it', () => {
+  const context = overviewContext();
+  const target = { innerHTML: '', dataset: {}, setAttribute() {} };
+  // A saved swap that the fixed column lists would silently undo.
+  context.renderOverviewWidgets(target,
+    ['hours_by_week', 'progress_by_section', 'journal_today', 'daily_pulse', 'priority_work'], null);
+  const html = target.innerHTML;
+  const at = id => html.indexOf(`data-widget="${id}"`);
+  assert.ok(at('hours_by_week') > 0 && at('progress_by_section') > 0);
+  assert.ok(at('hours_by_week') < at('progress_by_section'), 'saved order wins in the primary column');
+  assert.ok(at('journal_today') < at('daily_pulse') && at('daily_pulse') < at('priority_work'),
+    'saved order wins in the aside column');
+  // The column partition itself is unchanged: primary blocks stay before the aside.
+  assert.ok(at('progress_by_section') < at('journal_today'));
+});
+
+test('assistant cost panel leaves Loading after both overview renders', async () => {
+  const usage = { month: '2026-11', estimated_cost_usd: 1.5, requests: 2, unpriced_requests: 0,
+    status: 'normal', thresholds_usd: { warning: 10, critical: 18, blocked: 25 } };
+  const aside = { hidden: false };
+  const body = { innerHTML: '', isConnected: true, closest: () => aside };
+  const target = { innerHTML: '', dataset: {}, setAttribute() {} };
+  const context = overviewContext({
+    role: () => 'owner',
+    assistantUsageState: null,
+    freshApi: { assistantUsage: async () => usage },
+    $: selector => selector === '#assistant-usage-body' ? body : null,
+  });
+  runInContext(appSection('function assistantUsageBodyHtml(', 'function localOverviewWidgets('), context);
+  context.renderOverviewWidgets(target, ['journal_today'], null);
+  assert.ok(target.innerHTML.includes(`<p role="status">${messages.it.loading}</p>`), 'first render starts on Loading');
+  await context.loadAssistantUsage();
+  // The figures render replaces the whole workspace: the cached result must survive it.
+  context.renderOverviewWidgets(target, ['journal_today'], null);
+  assert.equal(target.innerHTML.includes(messages.it.loading), false, 'the second render keeps the usage');
+  assert.match(target.innerHTML, /assistant-usage-summary/);
+  assert.ok(target.innerHTML.includes(messages.it.aiUsageNormal));
+  assert.equal(aside.hidden, false);
 });

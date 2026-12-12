@@ -108,36 +108,80 @@ test('notice status endpoint reports availability without authentication', async
   assert.deepEqual(response.body, { privacy: false, cookie: false });
 });
 
-test('public UI shows the notice links only when the status endpoint says they are publishable', async () => {
+test('public UI never hides the legal footer links, in any notice state', async () => {
   const source = await readFile(new URL('../app/app.mjs', import.meta.url), 'utf8');
-  const start = source.indexOf('let noticeAvailability, noticeStatusLoaded = false;');
-  const end = source.indexOf('function renderChrome()');
+  const shell = await readFile(new URL('../app/index.html', import.meta.url), 'utf8');
+  // Rev2: the footer is permanent; the links stay visible whether the pages are
+  // published, pending review or not configured.
+  assert.match(shell, /<a id="privacy-link"[^>]*href="\/privacy"/);
+  assert.match(shell, /<a id="cookie-link"[^>]*href="\/cookie-policy"/);
+  assert.match(shell, /<a id="terms-link"[^>]*href="https:\/\/as76\.github\.io\/SiteAssistant\/amministrazione\/condizioni-demo\//);
+  assert.doesNotMatch(source, /privacy\.hidden = noticeAvailability/);
+  assert.doesNotMatch(source, /cookie\.hidden = noticeAvailability/);
+  assert.doesNotMatch(source, /applyNoticeLinks/);
+});
+
+test('client assets contain no committed controller identity, contact or notice version', async () => {
+  for (const file of ['../app/i18n.mjs', '../app/app.mjs', '../app/index.html']) {
+    const text = await readFile(new URL(file, import.meta.url), 'utf8');
+    for (const forbidden of ['Andrea Sassi', 'privacy@asassi.cloud', 'Informativa v2026', 'Privacy notice v2026']) {
+      assert.equal(text.includes(forbidden), false, `${file} must not hard-code ${forbidden}`);
+    }
+    assert.doesNotMatch(text, /mailto:/, `${file} must not hard-code a mailto contact`);
+  }
+  // The footer points to the installation's legal page instead of the identity.
+  const shell = await readFile(new URL('../app/index.html', import.meta.url), 'utf8');
+  assert.match(shell, /<span id="controller-name">Titolare e contatti nell’informativa privacy<\/span>/);
+  assert.doesNotMatch(shell, /id="privacy-mail"|id="notice-version"/);
+  const source = await readFile(new URL('../app/app.mjs', import.meta.url), 'utf8');
+  assert.match(source, /\$\('#controller-name'\)\.textContent = t\('controllerName'\)/);
+  assert.match(source, /\$\('#privacy-link'\)\.href = `\/privacy\?lang=\$\{language\}`/);
+  assert.match(messages.it.controllerName, /informativa privacy/);
+  assert.match(messages.en.controllerName, /privacy notice/);
+  for (const language of ['it', 'en']) {
+    assert.doesNotMatch(messages[language].privacyControllerNote, /@/);
+    assert.doesNotMatch(messages[language].noticeStateNotConfiguredHint, /@/);
+  }
+});
+
+test('settings derives the three legal page states from the public pages themselves', async () => {
+  const source = await readFile(new URL('../app/app.mjs', import.meta.url), 'utf8');
+  const start = source.indexOf('const LEGAL_PAGES');
+  const end = source.indexOf('let noticeAvailability');
   assert.ok(start >= 0 && end > start);
-  const links = { '#privacy-link': { hidden: true }, '#cookie-link': { hidden: true } };
-  let reply = { privacy: true, cookie: true };
+  const replies = [];
   const context = createContext({
-    api: { baseUrl: 'https://api.example.invalid' },
-    fetch: async () => ({ ok: true, json: async () => reply }),
-    $: selector => links[selector],
+    fetch: async url => {
+      const reply = replies.shift();
+      if (reply instanceof Error) throw reply;
+      return reply;
+    },
+    language: 'it',
   });
   runInContext(source.slice(start, end), context);
 
-  await runInContext('loadNoticeStatus()', context);
-  assert.equal(links['#privacy-link'].hidden, false);
-  assert.equal(links['#cookie-link'].hidden, false);
+  replies.push({ status: 503, ok: false, headers: { get: () => '' } });
+  replies.push({ status: 503, ok: false, headers: { get: () => '' } });
+  await runInContext('loadNoticeProbe()', context);
+  assert.equal(runInContext('noticeProbe.privacy', context), 'not-configured');
+  assert.equal(runInContext('noticeProbe.cookie', context), 'not-configured');
 
-  reply = { privacy: false, cookie: false };
-  await runInContext('loadNoticeStatus()', context);
-  assert.equal(links['#privacy-link'].hidden, true);
-  assert.equal(links['#cookie-link'].hidden, true);
+  replies.push({ status: 200, ok: true, headers: { get: () => 'noindex' } });
+  replies.push({ status: 200, ok: true, headers: { get: () => 'noindex' } });
+  await runInContext('loadNoticeProbe()', context);
+  assert.equal(runInContext('noticeProbe.privacy', context), 'in-review');
+  assert.equal(runInContext('noticeProbe.cookie', context), 'in-review');
 
-  context.fetch = async () => { throw new Error('offline'); };
-  await runInContext('loadNoticeStatus()', context);
-  assert.equal(links['#privacy-link'].hidden, true);
-  assert.equal(links['#cookie-link'].hidden, true);
+  replies.push({ status: 200, ok: true, headers: { get: () => null } });
+  replies.push({ status: 200, ok: true, headers: { get: () => null } });
+  await runInContext('loadNoticeProbe()', context);
+  assert.equal(runInContext('noticeProbe.privacy', context), 'published');
+  assert.equal(runInContext('noticeProbe.cookie', context), 'published');
 
-  assert.ok(source.includes('privacy.hidden = noticeAvailability?.privacy !== true'));
-  assert.ok(source.includes("cookie.hidden = noticeAvailability?.cookie !== true"));
+  replies.push(new Error('offline'), new Error('offline'));
+  await runInContext('loadNoticeProbe()', context);
+  assert.equal(runInContext('noticeProbe.privacy', context), 'unknown');
+  assert.equal(runInContext('noticeProbe.cookie', context), 'unknown');
 });
 
 test('access-request UI hides its email form on unavailable status or fetch errors and reopens it when publishable', async () => {
@@ -255,7 +299,7 @@ test('Italian and English notices expose the same sections and configured conten
       assert.equal(response.status, 200);
       assert.equal(response.headers['x-robots-tag'], 'noindex');
       assert.ok(response.body.includes(`<html lang="${language}">`));
-      assert.deepEqual([...response.body.matchAll(/<h2>(.*?)<\/h2>/g)].map(match => match[1]), sections.map(pair => pair[index]));
+      assert.deepEqual([...response.body.matchAll(/<h2[^>]*>(.*?)<\/h2>/g)].map(match => match[1]), sections.map(pair => pair[index]));
       assert.ok(response.body.includes(fixture.operator.name));
       if (language === 'it') assert.match(response.body, /Informativa in attesa di revisione legale\. Il testo non è definitivo\./);
       if (route === '/privacy') {
