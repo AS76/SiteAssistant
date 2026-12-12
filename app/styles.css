@@ -90,7 +90,7 @@ html{-webkit-text-size-adjust:100%;text-size-adjust:100%}button,input,select,tex
 }
 .topbar-row-top {
   display: flex; align-items: center; justify-content: space-between; gap: 6px;
-  min-height: 58px; padding: 2px var(--shell-gutter);
+  min-height: 48px; padding: 2px var(--shell-gutter);
 }
 .topbar-brand { display: flex; align-items: center; min-width: 0; }
 
@@ -1726,6 +1726,7 @@ html[data-session="none"] .topbar {
 }
 html[data-session="none"] .sidebar { display: none; }
 html[data-session="none"] .shell { margin-left: 0; }
+html[data-session="none"] .topbar-row-top { min-height: 58px; }
 html[data-session="none"] .topbar {
   grid-template-columns: minmax(0, 1fr) auto;
   grid-template-areas: "brand actions";
