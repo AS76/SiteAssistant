@@ -715,7 +715,7 @@ async function loadNoticeStatus() {
   }
   const contact = $('#contact-link');
   if (contact) contact.href = contactHref();
-  if (typeof document !== 'undefined') {
+  if (typeof document !== 'undefined' && typeof document.querySelectorAll === 'function') {
     for (const element of document.querySelectorAll('[data-login-href="contact"]')) element.href = contactHref();
   }
 }
