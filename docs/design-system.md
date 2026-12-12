@@ -150,6 +150,6 @@ What must never disappear on mobile: offline/sync state, status badge with text,
 
 ## Approved exceptions
 
-- **Module surfaces not yet migrated (2026-12-12):** the secondary modules outside this slice keep some historical component radii and module-specific badge palettes while the redesign proceeds module by module. They inherit the new palette through the aliases and the global controls.
+- **Operational modules migrated (2026-12-12, slice 2):** Tasks, Deviations, Diary, Progress, Settings and the secondary registers (WIR/NCR, HSE, documents, correspondence, tools, places, handover, import status) now resolve surfaces, tables, badges, toolbars and record cards to these tokens. Earlier module rules survive only where they describe layout; the semantic badge palettes are overridden by the shared badge layer. The print report and the hero grid texture stay as declared below.
 - **Hero grid texture (2026-12-12):** the dark monitor keeps the 25px repeating grid from the approved reference; it is a texture inside an isolated panel, never a gradient on a content surface.
 - **Legacy print rules (2026-12-12):** the printable report keeps its A4 black/white overrides, including `currentColor` bars, so it remains legible on paper.

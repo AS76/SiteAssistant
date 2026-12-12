@@ -77,11 +77,12 @@ function deviationUi({ language = 'it', width = 1440, rows = knownRows(), layout
 
 for (const language of ['it', 'en']) {
   const labels = language === 'it' ? ['Da avviare', 'In corso', 'Da chiudere', 'Chiuse'] : ['To start', 'In progress', 'To close', 'Closed'];
-  const notation = (glyph, label) => `<span class="notebook-state"><span aria-hidden="true">${glyph}</span> ${label}</span>`;
-  const groupHeader = index => `${notation(['○', '▶', '◆', '✓'][index], labels[index])}<span class="count num">${[2, 1, 1, 2][index]}</span>`;
+  const notation = (glyph, label, tone) => `<span class="notebook-state notebook-state-${tone}"><span aria-hidden="true">${glyph}</span> ${label}</span>`;
+  const groupHeader = index => `${notation(['○', '▶', '◆', '✓'][index], labels[index],
+    ['deviationsGroupOpen', 'deviationsGroupInProgress', 'deviationsGroupToClose', 'deviationsGroupClosed'][index])}<span class="count num">${[2, 1, 1, 2][index]}</span>`;
   const statusNotation = status => notation({
     open: '○', approved: '○', in_progress: '▶', work_completed: '◆', rejected: '▲', closed: '✓',
-  }[status], messages[language][status === 'open' ? deviationStatusLabelKey(status) : status === 'closed' ? 'notebookClosed' : status]);
+  }[status], messages[language][status === 'open' ? deviationStatusLabelKey(status) : status === 'closed' ? 'notebookClosed' : status], status);
   const sourceLabels = [
     ['internal', language === 'it' ? 'Inserimento manuale' : 'Manual entry'],
     ['other', language === 'it' ? 'Altro' : 'Other'],
@@ -155,7 +156,7 @@ test('unknown deviation rows appear in a fifth column or disclosure only when pr
     assert.equal((html.match(width === 390 ? /<details class="board-status"/g : /<section class="core-column"/g) || []).length, 5);
     assert.equal((html.match(/data-id="unknown"/g) || []).length, 1);
     assert.match(html, /Stato non mappato/);
-    assert.match(html, /notebook-state"><span aria-hidden="true">○<\/span> Non disponibile<\/span>/);
+    assert.match(html, /notebook-state notebook-state-unknown"><span aria-hidden="true">○<\/span> Non disponibile<\/span>/);
   }
 });
 
