@@ -145,6 +145,8 @@ Il lavoro prodotto usa le ore pianificate delle voci o, quando la voce non ne ha
 
 Le deviazioni sono raggruppate per **area PLC**, perché i dati importati non hanno zona né sezione; quelle senza area finiscono in **Senza sezione**. **Chiuse / respinte** somma gli stati `closed` e `rejected`: respinta è uno stato finale. Una deviazione con stato mancante resta tra le aperte.
 
+La colonna **Aperte** del report conta tutte le deviazioni non chiuse e non respinte, comprese quelle con stato mancante. Non è la stessa definizione di **Deviazioni in gestione**, che conta solo aperte, approvate, in corso e lavoro completato. Su un cantiere senza stati mancanti i due numeri coincidono; non vanno confrontati come se fossero la stessa etichetta.
+
 La sezione **Cronologie incoerenti** ripete nel report i controlli del pannello **Da riconciliare** della vista Deviazioni: deviazioni chiuse senza data e chiuse prima dell'approvazione. Mostra il conteggio di ciascun controllo e una tabella con le prime dieci segnalazioni, con l'indicazione di quante sono in tutto. È una lettura: nessuna data viene corretta. Le deviazioni non hanno uno stato interno, quindi il report non confronta gli stati. Vedi [Deviazioni](../deviazioni/#da-riconciliare).
 
 Data e ora di generazione sono indicate in **UTC**, anche sulla copia stampata. La stampa usa un formato A4 verticale, senza navigazione e senza pulsanti.

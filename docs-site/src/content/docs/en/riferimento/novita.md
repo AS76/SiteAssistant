@@ -5,6 +5,12 @@ description: Changes to SiteAssistant that change the product or how you use it.
 
 This page collects the changes visible to those who use the application. It is not a technical changelog: for that, see the commit history in the repository.
 
+## 12 December 2026
+
+- **Today: the blocker opens the briefing.** The **Blocked** card comes before indicators and lists, with due date, days overdue, reason and **Open blocker**. The Diary next step has its own **Shift handover** panel, with day and shift.
+- **Tasks: the Today selection is temporary.** Opening a task from **Today** shows one row with **From Today**; **Back to Today** returns to the briefing, **Show all tasks** opens the full list. The selection is not a filter and does not become a saved view.
+- **Deviations: a count that explains itself.** The **Deviations in management** indicator counts open, approved, in progress and work completed, with the definition visible. The **To start** column groups open and approved; the **Open** filter remains the `open` status only.
+
 ## 11 December 2026
 
 - **Expired session and version conflicts: clear messages, queue kept.** If your session expires or is revoked while you work, the application takes you back to the sign-in form with a notice saying so, and offline operations waiting to sync stay queued instead of being discarded. If a record was changed by someone else in the meantime, the message asks you to reload and try again, instead of the generic sync error. See [Access and account](../../guida/accesso/#how-long-the-session-lasts).

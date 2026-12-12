@@ -12,24 +12,24 @@ The **Deviations** view shows the official data imported for the selected site. 
 What it is for: knowing which deviations are open, who follows them and what has already been closed.
 
 1. Open **Deviations** from the navigation.
-2. Filter by **Status** and **Priority**. The menus include every value present in the data, plus “All statuses” and “All priorities”.
+2. Filter by **Status** and **Priority**. The **Status** menu also includes **In management** (see [below](#deviations-in-management)); **Open** shows only the `open` status, while **Approved** is a separate filter. The menus include every value present in the data, plus “All statuses” and “All priorities”.
 3. Choose the representation: **Board** for the groups by status, **List** for the table.
 4. Open a card or a row for the detail.
 5. In the detail use the **Data** and **References** tabs: the first gathers status, priority, description and amounts, the second the links.
 
 <Shot
-  src="/images/2026-11/en/deviations-desktop.png"
+  src="/images/2026-12/en/deviations-desktop.png"
   alt="Deviations board with the Status and Priority filters and deviation cards with code, title, status, priority and team"
-  caption="The deviation board with the Status and Priority filters: one card per deviation. The Board/List selector switches to the table." width="1440" height="900" />
+  caption="The deviation board with the Status and Priority filters: one card per deviation. The Board/List selector switches to the table." width="1348" height="936" />
 
-The **board** groups deviations into four status groups:
+The **board** groups deviations into four status columns:
 
-- **Open** — status `open` or `approved`;
+- **To start** — status `open` or `approved`;
 - **In progress** — status `in_progress`;
 - **To close** — work completed, status `work_completed`;
 - **Closed** — status `closed` or `rejected`.
 
-The grouping is presentational only: every card still shows its exact official status, for example **Approved** inside **Open** or **Rejected** inside **Closed**. Each group shows how many deviations it holds; an empty group says “No deviations”.
+The grouping is presentational only: every card still shows its exact official status, for example **Approved** inside **To start** or **Rejected** inside **Closed**. Each group shows how many deviations it holds; an empty group says “No deviations”.
 
 Deviations with an unrecognised status stay outside the four groups and appear separately, under **Unmapped status**. When the board is wider than the window, the hint **scroll ↔** appears below it and the edge fades on the side where more content is available; the hint disappears once every group is visible. On a phone the groups are an accordion, one open at a time.
 
@@ -43,6 +43,23 @@ In the **list** the columns are reference, title, status, priority, assignee, cr
 - If the status is not one of the expected ones, the card appears under **Unmapped status**: the export needs fixing.
 - The view requires a connection: offline it shows a message instead of the data.
 :::
+
+## Deviations in management
+
+The **Deviations in management** count includes deviations that are open, approved, in progress or with work completed. Closed and rejected deviations are not counted.
+
+Definition, as shown in the app: **In management = open + approved + in progress + work completed.**
+
+- On **Overview** the indicator has a **How it is counted** section with the same formula. Clicking the indicator opens **Deviations** with the **In management** filter and the same list.
+- In the **Status** menu the **In management** entry applies the same filter; the formula appears under the menu.
+- The **Deviations by status** chart on Overview also counts closed deviations, so its total can be higher than the indicator.
+- The filter set from the indicator stays active if you go back to the page from the menu in the same session. For the default view choose **All statuses** and the **Board** view.
+
+<Shot
+  src="/images/2026-12/en/deviations-in-management-desktop.png"
+  alt="Deviations view filtered In management, with the formula under the filter and the list rows"
+  caption="The In management filter and the same counting rule as the indicator."
+  width="1348" height="936" />
 
 ## To reconcile
 

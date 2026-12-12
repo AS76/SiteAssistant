@@ -40,19 +40,18 @@ Below **800 px** wide the application opens on **Today** when the address does n
 
 The screen is organised in sections:
 
-1. **Now** highlights the first item to look at. When that item is a blocked task or a diary next step, it appears as a row you can tap.
-2. **To verify** includes tasks awaiting review and tasks that were blocked during review.
-3. **Today's work**: the tasks and progress items for the day.
-4. **Upcoming**: what is due after the operational day, kept separate from current work.
-5. **Quick actions**: **Verification list**, **Write diary**, **Take photo**, **Open progress**. They land on the right view within one or two taps and follow permissions: a command you cannot use is disabled.
-6. **Latest actions**: the last three closed tasks, with their closing date.
-7. **Connection notice**: when you are offline the line **Offline · data saved on this device** appears, with the number of changes **pending sync** and the **Sync now** button.
+1. **Blocker** — if a task is blocked, it is the first thing you see: a **Blocked** card with title, area, company, due date, days overdue, the latest recorded **Reason** and the **Open blocker** button, which opens the task. Without blockers, the card says so.
+2. **Today indicators** — a strip with **Blocker**, **To verify**, **Overdue** and **Deviations in management**. For deviations see [Deviations](../../moduli/deviazioni/#deviations-in-management).
+3. **Now** — the first item to check, with the matching action.
+4. **Shift handover** — the next step from the latest **Diary** entry of the site, with operational day and shift. It is not attributed to the blocker.
+5. **To verify** — tasks awaiting review and tasks blocked during review. The permissions note appears once, at the top of the queue.
+6. **Today's work**, **Upcoming**, **Quick actions**, **Latest actions**, **Connection notice** — the sections described below.
 
-- A **Blocked** row shows the title, the due date or **No due date**, and the most recent recorded **Reason**, if available. If the task is due on or before the operational day, the row also shows how many days overdue it is. A task due today shows **0 days overdue**. Tap the row to open the task details or **History** to see its status changes.
-- The **Next step** row shows the text from the most recent **Diary** contribution for the selected site with a next step. If newer contributions leave the field blank, the row uses an earlier contribution. The row also shows its operational day and shift. Tap it to open the **Diary** on that day.
-- Other rows open the corresponding view for the record, either a filtered list in **Tasks**, **Site progress** or **Deviations**, or the **Diary** on the given day. Use **Clear filters** to remove the selection from a list.
+- The **Blocked** card shows the due date (or **No due date**), the days overdue and the latest **Reason**, if recorded.
+- The **Shift handover** panel shows the text from the most recent **Diary** entry of the selected site that contains a next step. If the newest entries have the field empty, it shows an earlier entry. It shows the operational day and shift; tap it to open the **Diary** on that day.
+- Other rows open the corresponding view for the record, either a filtered list in **Tasks**, **Site progress** or **Deviations**, or the **Diary** on the given day. The selection opened from **Today** is temporary and is cleared with **Show all tasks** or by choosing **Tasks** from the menu.
 
-From **Now** or **To verify**, use **Verify** to confirm closure, or **Reject** to explain what needs redoing in the required note and return the task to **In progress**. After saving, you stay on **Today** and the list updates. You can act before the due date. If a task awaiting review is visible to you and you cannot verify or reject it, the card shows a permissions message.
+From **Now** or **To verify**, use **Verify** to confirm closure, or **Reject** to explain what needs redoing in the required note and return the task to **In progress**. After saving, you stay on **Today** and the list updates. You can act before the due date. If a task awaiting review is visible to you and you cannot verify or reject it, the note at the top of **To verify** explains why.
 
 If a task was blocked while it was **To verify**, **Resume** returns it to that status immediately when the button is available. See [Tasks and verification](../../moduli/attivita/#the-review).
 
@@ -71,24 +70,24 @@ What it is for: opening the application and knowing where to start, without read
 On a phone the first screen is **Today** (on desktop it stays the Overview).
 
 <Shot
-  src="/images/2026-11/en/today-mobile.png"
+  src="/images/2026-12/en/today-mobile.png"
   alt="Today screen on a phone: the dominant Now action first, then To verify and Today's work; the bottom bar with Today, Tasks, Diary, Deviations, Progress and More"
   caption="In this example, Now shows the first action, followed by verifications and the day's work."
-  width="780" height="1688" compact
+  width="390" height="844" compact
 />
 
-1. **Now** shows the first item and the action it supports. For a blocked task or a diary next step, tap the row itself. If there are no items, the screen offers the diary or the available views.
-2. **To verify** — the other tasks awaiting review or blocked during review.
-3. **Today's work** — the tasks and progress items for the day; **Upcoming** keeps separate what is due after the operational day.
-4. **Quick actions** — **Verification list**, **Write diary**, **Take photo**, **Open progress**.
-5. **Latest actions** — the three tasks closed most recently.
-6. **Connection notice** — when you are offline the line **Offline · data saved on this device** appears with the number of changes **pending sync**; the list stays the last loaded one and the view says so.
+1. **Blocker** and **Now** — the blocker comes first, if there is one (tap **Open blocker** for the detail); then the item to check.
+2. **Today indicators** — **Blocker**, **To verify**, **Overdue**, **Deviations in management**.
+3. **Shift handover** — the Diary next step, with day and shift; tap the panel to open the Diary.
+4. **To verify** — tasks awaiting review or blocked during review.
+5. **Today's work** — the tasks and progress items for the day; **Upcoming** keeps separate what is due after the operational day.
+6. **Quick actions** and **Latest actions** — unchanged.
 
 <Shot
-  src="/images/2026-11/en/today-actions-mobile.png"
+  src="/images/2026-12/en/today-actions-mobile.png"
   alt="Today screen scrolled down: three Quick actions (Write diary, Take photo, Open progress) and the Upcoming section"
   caption="Quick actions and the upcoming work, scrolling Today down."
-  width="780" height="1688" compact
+  width="390" height="3428" compact
 />
 
 :::note[Why one dominant action]
@@ -144,10 +143,10 @@ What it is for: hitting the right control first time, even with gloves on.
     width="780" height="1688" compact
   />
   <Shot
-    src="/images/2026-11/en/deviations-mobile.png"
+    src="/images/2026-12/en/deviations-mobile.png"
     alt="Deviations on a phone: status and priority filters, the Board and List selector, accordion board groups and the AI button above the content"
     caption="Deviations: the board is a status accordion; the AI button stays above the cards."
-    width="780" height="1688" compact
+    width="390" height="844" compact
   />
 </div>
 

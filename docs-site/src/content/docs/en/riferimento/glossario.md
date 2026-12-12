@@ -51,3 +51,16 @@ description: Italian and English terminology used in SiteAssistant.
 | Appartenenza | Membership | User-site link with a role |
 
 The English terminology is what the interface uses when **EN** is selected; the technical values (`todo`, `in_progress`, `to_verify`, `closed`, `blocked`) stay identical in both languages.
+
+
+## Group labels and individual record statuses
+
+| Level | Label | Meaning |
+| :-- | :-- | :-- |
+| Indicator / KPI | Deviations in management | open + approved + in progress + work completed |
+| Board column or group | To start | aggregate of `open` + `approved`; it is not a status |
+| Individual record status | Open | only the `open` status |
+| Individual record status | Approved / In progress / Work completed / Closed / Rejected | the individual record status |
+| Progress report column | Open | all deviations not closed and not rejected, **including a missing status** |
+
+**Deviations in management**, **To start** and **Open** are not interchangeable: the first is an indicator, the second a group, the third a status of the individual record.

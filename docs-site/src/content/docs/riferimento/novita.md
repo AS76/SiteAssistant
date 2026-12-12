@@ -5,6 +5,12 @@ description: Le modifiche a SiteAssistant che cambiano il prodotto o il modo di 
 
 Questa pagina raccoglie le modifiche visibili a chi usa l'applicazione. Non è un changelog tecnico: per quello vale la cronologia dei commit nel repository.
 
+## 12 dicembre 2026
+
+- **Oggi: il blocco apre il briefing.** La card **Bloccata** arriva prima degli indicatori e delle liste, con scadenza, giorni di ritardo, motivo e **Apri il blocco**. Il prossimo passo del Diario ha il riquadro **Passaggio di turno**, con giorno e turno.
+- **Attività: la selezione da Oggi è temporanea.** Aprendo un'attività da **Oggi** vedi una sola riga con **Da Oggi**; **Torna a Oggi** riporta al briefing, **Mostra tutte le attività** riapre l'elenco completo. La selezione non è un filtro e non diventa una vista salvata.
+- **Deviazioni: un conteggio che si spiega.** L'indicatore **Deviazioni in gestione** conta aperte, approvate, in corso e con lavoro completato, con la definizione visibile. La colonna **Da avviare** raggruppa open e approved; il filtro **Aperta** resta il solo stato `open`.
+
 ## 11 dicembre 2026
 
 - **Sessione scaduta e conflitti di versione: messaggi chiari, coda preservata.** Se la sessione scade o viene revocata mentre lavori, l'applicazione torna al modulo di accesso con un avviso che lo dice, e le operazioni offline in attesa restano in coda invece di essere scartate. Se un record è stato cambiato da un'altra persona nel frattempo, il messaggio ti invita a ricaricare e riprovare, invece del generico errore di sincronizzazione. Vedi [Accesso e account](../../guida/accesso/#quanto-dura-la-sessione).
