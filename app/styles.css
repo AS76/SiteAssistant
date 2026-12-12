@@ -926,6 +926,9 @@ footer{font-size:11px}
 @media (min-width: 640px) {
   .notebook { --page-title-size: 34px; gap: 28px; }
   .notebook .today-row { grid-template-columns: 56px minmax(0, 1fr) auto auto; column-gap: 12px; }
+  /* Upcoming rows carry a full date, not just a time: 56px let the date run
+     into the title. The extra column keeps "13 dic 2026" clear of the copy. */
+  .today-upcoming .today-row { grid-template-columns: 88px minmax(0, 1fr) auto auto; }
   .today-row .notebook-state { grid-column: 3; grid-row: 1; align-self: center; }
   .today-row-mark { grid-column: 4; }
   .notebook .today-history { margin-inline-start: 68px; }
