@@ -94,8 +94,8 @@ html{-webkit-text-size-adjust:100%;text-size-adjust:100%}button,input,select,tex
 }
 .topbar-brand { display: flex; align-items: center; min-width: 0; }
 
-/* 40px+ tap targets on compact chrome controls. */
-.topbar-brand .brand, .sidebar .brand { min-height: 44px; }
+/* 44px tap targets on compact chrome controls. */
+.topbar-brand .brand, .sidebar .brand { min-height: 44px; min-width: 44px; justify-content: center; }
 #logout { min-width: 44px; min-height: 44px; }
 #demo-feedback { display: inline-flex; align-items: center; min-height: 44px; padding-inline: 8px; }
 .topbar-actions button, .manual-link { min-height: 44px; }
@@ -2226,9 +2226,9 @@ html[data-session="none"] .shell main:has(> .cover) { padding-top: 0; }
    Panoramica, Oggi, legal footer (2026-12-12)
    ========================================================================== */
 
-/* Panel header link: 26px target on desktop, action-green, never full-width. */
+/* Panel header link: 44px tap target in every viewport, action-green, never full-width. */
 .panel-link {
-  display: inline-flex; align-items: center; min-height: 26px; padding: 2px 4px;
+  display: inline-flex; align-items: center; min-height: 44px; padding: 6px 4px;
   font-size: 12.5px; font-weight: 600; color: var(--action);
   text-decoration: none; white-space: nowrap;
 }
@@ -2291,6 +2291,7 @@ html[data-session="none"] .shell main:has(> .cover) { padding-top: 0; }
   font-weight: 600; color: var(--ink);
 }
 .hero-strip-access { white-space: nowrap; }
+.hero-strip-access a, .demo-info a { display: inline-flex; align-items: center; min-height: 44px; padding: 4px 2px; }
 .monitor-head > div { min-width: 0; }
 .monitor-shift-sub { display: block; margin-top: 3px; font-size: 12px; color: var(--on-dark-muted); }
 .monitor-code { padding: 3px 7px; border: 1px solid var(--rule-dark); border-radius: var(--radius-sm); }
