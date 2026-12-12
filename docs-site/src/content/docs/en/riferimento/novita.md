@@ -7,6 +7,7 @@ This page collects the changes visible to those who use the application. It is n
 
 ## 12 December 2026
 
+- **New industrial look, same flows.** The interface now uses IBM Plex Sans for text and IBM Plex Mono for codes, dates and figures; the palette is graphite and cream, with amber for priorities and green for actions. On desktop the navigation is a side rail; on a phone it is a bottom bar. Tables, filters, cards, dialogs and states share the same components; status badges always show a glyph and a word, never colour alone. Table sorting is a button inside the header, reachable from the keyboard. Permissions, flows and data do not change.
 - **Today: the blocker opens the briefing.** The **Blocked** card comes before indicators and lists, with due date, days overdue, reason and **Open blocker**. The Diary next step has its own **Shift handover** panel, with day and shift.
 - **Tasks: the Today selection is temporary.** Opening a task from **Today** shows one row with **From Today**; **Back to Today** returns to the briefing, **Show all tasks** opens the full list. The selection is not a filter and does not become a saved view.
 - **Deviations: a count that explains itself.** The **Deviations in management** indicator counts open, approved, in progress and work completed, with the definition visible. The **To start** column groups open and approved; the **Open** filter remains the `open` status only.

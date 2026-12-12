@@ -7,22 +7,22 @@ description: Quale applicazione è distribuita, quale documentazione la descrive
 
 Questa pagina rende confrontabili la documentazione che stai leggendo e l’applicazione disponibile sulla demo.
 
-Con il candidato release `v0.1.0-beta.2` (nuovo tag proposto — **in attesa di approvazione owner** per la pubblicazione):
+Con la release stabile `v0.1.0` (tag creato il 2026-12-12):
 
 | Voce | Valore |
 |---|---|
-| Candidato release | `v0.1.0-beta.2` (nuovo tag proposto) |
-| Commit applicativo del candidato | `345d33ea` (PR #269 merged, 2026-12-11) |
-| Asset statici | `siteassistant-v15-94` (aggiornato via bump SW in PR #269) |
+| Release | `v0.1.0` (tag stabile) |
+| Commit applicativo della release | `43d4f9d3` (slice 1 #279, slice 2 #282, fix checkbox #283, slice 4 #284) |
+| Asset statici | `siteassistant-v15-100` |
 | Schema database | `112` (nel repository; l'applicazione applica le migrazioni all'avvio) |
-| Documentazione versione | candidata al commit `345d33ea` (PR #269 merged) |
-| Release pubblicata precedente | `v0.1.0-beta` (`6abe52b`, 2026-12-09) |
+| Documentazione versione | allineata al commit `43d4f9d3` |
+| Release pubblicata precedente | `v0.1.0-beta.3` (`74460acd`, 2026-12-12) |
 
-> La release `v0.1.0-beta` (`6abe52b`) è preservata integralmente. La release `v0.1.0-beta.2` sarà un **nuovo** tag su `345d33ea`, non un retag. Conferma owner richiesta prima della pubblicazione.
+> La release `v0.1.0-beta.3` (`74460acd`) è preservata integralmente. `v0.1.0` è un **nuovo** tag su `43d4f9d3`, non un retag. La verifica Max e l'aggiornamento degli screenshot sono completati.
 
 ## Come verificare
 
-- Aprire `<URL_DEMO>/sw.js` e cercare `siteassistant-v15-94`, dove `<URL_DEMO>` è l’indirizzo della demo fornito dall’operatore.
+- Aprire `<URL_DEMO>/sw.js` e cercare `siteassistant-v15-100`, dove `<URL_DEMO>` è l’indirizzo della demo fornito dall’operatore.
 - Aprire `<URL_API>/api/health`, dove `<URL_API>` è l’URL di base dell’API fornito dall’operatore insieme all’indirizzo della demo: deve rispondere `200` con `"status":"ok"` e `"auth_bypass":false`.
 - Aprire la pagina [API REST](../../riferimento/api/) per il contratto pubblico.
 - Aprire la pagina [Stato della release](../../amministrazione/release-status/) per la situazione corrente e i limiti noti.

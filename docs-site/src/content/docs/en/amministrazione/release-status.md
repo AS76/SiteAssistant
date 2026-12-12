@@ -1,44 +1,36 @@
 ---
 title: Release status
-description: Release candidate, preserved tags, required checks, and known limits.
+description: Stable release candidate, preserved tags, required checks, and known limits.
 ---
 
 # Release status
 
 ## Source of truth
 
-- **Release candidate**: `v0.1.0-beta.2` — proposed new tag (owner-gate; not created)
-- **Candidate application commit**: `345d33ea` (PR #269 merged, 2026-12-11T15:55:22Z) — PRs #266/267/268/269 all merged
-- **Previously published release**: `v0.1.0-beta` → `6abe52b` (2026-12-09T16:06:56Z) — **preserved entirely**
+- **Stable release published**: `v0.1.0` — tag created on 2026-12-12
+- **Release application commit**: `43d4f9d3` — slice 1 (#279), slice 2 (#282), checkbox fix (#283), slice 4 (#284)
+- **Previously published release**: `v0.1.0-beta.3` → `74460acd` (2026-12-12) — **preserved entirely**
 
 ## Checks
 
 | Check | Outcome |
 |---|---|
-| Post-merge CI (Test SQLite/PGlite + PostgreSQL reale) | **success** (post-merge at 345d33ea) |
-| Codex review (PR head f28ef6cb) | **clean** — has_unresolved_findings: false |
-| Tree equivalence (head → merge) | **verified** — both `fbfa8a05b82657adace692569e24b240e1a8948c` (PR #269) |
-| Railway deploy | **SUCCESS** — commitHash=`345d33ea` |
-| Health live | **ok** — `{"status":"ok","auth_bypass":false}` |
-| SW update cycle (real) | **verified** — v15-92 → v15-94 in ~2.5s; offline queue preserved; IndexedDB ops intact |
+| CI on #279, #282, #283 and #284 (SQLite/PGlite, real PostgreSQL, C03 browser, scan, pr-language, Changes) | **success** |
+| Codex review on #279, #282, #283 and #284 | **clean** — no unresolved findings |
+| Local tests | **3232 tests, 3194 passed, 0 failed, 38 skipped**; `test:schema` 9/9 |
+| Railway deploy | **SUCCESS** — the demo serves `siteassistant-v15-100` with the slice 2 CSS, the checkbox fix and the mobile table fixes |
+| Live health | **ok** — `{"status":"ok","auth_bypass":false}` |
+| Max independent desktop/mobile verification | **PASS** — 4 mobile defects closed on deploy `v15-100`; cosmetic residuals declared |
+| Manual screenshots | **updated** — 64 IT/EN PNGs, build and link check green |
 
-## Known limitations — declared (accepted by owner for beta)
+## Known limitations — to declare in the release
 
-1. **Service worker cache**: `siteassistant-v15-94` ✓ — repeat visitors receive the fixes via SW bump.
-2. **CLS**: 0.4009 (post-revert) — improved from 0.9225 but above the "poor" 0.25 threshold; accepted by owner as UX-improvement. Residual shift from FOOTER/banner.
-3. **Upload toast**: server-confirmed OK ("Attachment recorded"); uncertain OK ("Unconfirmed outcome"); evidence upload not idempotent silent (no false positive); accepted by owner.
-4. **iOS/Android physical devices**: not verified — accepted by owner (only Chromium emulation).
-5. **PG flake**: 2 concurrent `POST /api/tasks` marginal under runner load; 10/10 isolation; not blocking for beta.
-6. **Runtime version endpoint**: absent — accepted by owner; identity via asset hashes.
-7. **401 conflict via SW**: now verified OK (exact banner + badge preserved + ops intact).
-
-## Owner decisions (2026-12-11)
-
-- Acceptance of UX residuals (CLS, toast, iOS/Android, PG flake, absent runtime endpoint) — **accepted**
-- Demo tasks 12a0ff04 / 773d0c20 / 0e654dcf / b0a4f56e — states preserved in private evidence; revert via normal seed demo cycle
-- Privacy #35 — separate from the open-source software distribution decision
-- v0.1.0-beta.2 tag — NEW tag on `345d33ea` (docs commit final target) — pending explicit owner confirmation
+1. **Physical iOS/Android devices**: not verified; verification uses Chromium with mobile viewports.
+2. **Safari**: not verified in this release.
+3. **Measured contrast**: the palette follows the AA/AAA specification, but a full instrumented audit was not run.
+4. **Residual badges**: in Site progress and Overview a few source/level chips still lack a glyph (e.g. "Undeclared", "Normal"); they are cosmetic and do not change the reading.
+5. **Sorting on phones**: tables become cards and header sorting is unavailable; use the menus above the table.
 
 ## Status
 
-**RELEASE CANDIDATE** — not RELEASE READY until tag published. Final state of the stabilization mandate.
+**RELEASE READY** — `v0.1.0` published; Max verification passed, screenshots updated. The declared limits above remain.

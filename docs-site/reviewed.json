@@ -1,5 +1,5 @@
 {
-  "code_commit": "6a4fe91a",
+  "code_commit": "43d4f9d3",
   "reviewed_at": "2026-12-12",
-  "note": "Code commit the manual was last reviewed against. Covers the app/server/database commits after the previous baseline 345d33ea on main: a933200a (#273, Today briefing and contextual task origin, REN-01/REN-02), 0688f26a (#274, deviation counters, management filter and board label, REN-03) and 6a4fe91a (#275, deviation KPI definition shown by default). Updated: moduli/deviazioni, moduli/panoramica, guida/mobile (IT/EN) and riferimento/novita (IT/EN, 12 December entry)."
+  "note": "Code commit the manual was reviewed against for the v0.1.0 Renaissance release: slice 1 (18f50f8c/#279), slice 2 (81a16f14/#282), checkbox fix (0d5b565e/#283) and mobile table/sort fixes (43d4f9d3/#284). Updated: manual screenshots IT/EN (2026-11 and 2026-12), guida/funzioni-comuni, guida/mobile, riferimento/novita, riferimento/versione and amministrazione/release-status."
 }
