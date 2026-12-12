@@ -1669,7 +1669,9 @@ dialog::backdrop { background: rgba(24, 39, 31, 0.48); }
 .kpi-row { gap: 12px; }
 .kpi-card { padding: 14px 16px; gap: 4px; min-width: 0; }
 .kpi-card span { color: var(--ink-2); font-size: 11.5px; letter-spacing: .06em; }
-.kpi-card strong {
+/* Only the card figure carries the numeric scale: panel/definition text inside a
+   KPI card must keep its own type size. */
+.kpi-card > strong {
   font: 600 var(--text-kpi)/1.1 var(--mono); font-variant-numeric: tabular-nums;
   letter-spacing: -.01em; white-space: normal; overflow-wrap: anywhere; min-width: 0;
 }
@@ -1768,7 +1770,7 @@ html[data-session="none"] .shell main:has(> .cover) { padding-top: 0; }
 }
 .hero-cta {
   display: inline-flex; align-items: center; justify-content: center;
-  min-height: 48px; padding: 10px 18px; margin-top: 24px;
+  min-height: 48px; padding: 10px 18px;
   border: 1px solid var(--hero-cta); border-radius: var(--radius-sm);
   background: var(--hero-cta); color: var(--on-hero-cta);
   font-weight: 700; font-size: 15px; text-decoration: none;
@@ -2240,6 +2242,16 @@ html[data-session="none"] .shell main:has(> .cover) { padding-top: 0; }
 }
 .panel-link:hover { text-decoration: underline; }
 
+/* The deviation KPI is one whole-card button (data-command="deviation-management"),
+   so the card itself is the tap target and stays above 44px; only its action line
+   needs the 12px type, on a single row, with the arrow never wrapping. */
+button.kpi-card-link { min-height: 44px; }
+.kpi-card .kpi-foot { display: block; font-size: 12px; line-height: 1.35; letter-spacing: 0; }
+.kpi-card .kpi-foot strong {
+  font: 700 12px/1.35 var(--sans); letter-spacing: 0;
+  white-space: nowrap; overflow-wrap: normal;
+}
+
 /* Panoramica panels adopt the Rev2 compact rhythm. */
 .overview-workspace .panel { border-radius: var(--radius-md); box-shadow: none; }
 .overview-workspace .panel-header { padding: 8px 14px; background: var(--surface-2); border-bottom: 1px solid var(--rule); }
@@ -2316,6 +2328,22 @@ html[data-session="none"] .shell main:has(> .cover) { padding-top: 0; }
   html[data-session="none"] .topbar-brand .brand-name { display: none; }
   .mast-link { padding: 6px 8px; }
   .hero-strip-access { white-space: normal; }
+  /* At 320 the shift monitor must be entirely visible in the first 844px:
+     tighten the hero rhythm and the monitor spacing without dropping any copy. */
+  .cover .hero { gap: 16px; padding-top: 20px; padding-bottom: 16px; }
+  .invite-pill { margin-bottom: 10px; padding: 4px 8px; }
+  .hero h1 { margin-bottom: 10px; }
+  .hero-lede { font-size: 15px; line-height: 1.4; }
+  .hero-actions { margin-top: 14px; gap: 8px 12px; }
+  .hero .hero-access-note { margin-top: 8px; margin-bottom: 0; }
+  .monitor { padding: 14px; }
+  .monitor-head { gap: 3px; padding-bottom: 8px; }
+  .monitor-head h2 { font-size: 19px; }
+  .monitor-task { margin: 12px 0; padding: 10px 12px; }
+  .monitor-task h3 { font-size: 17px; }
+  .monitor-metrics li { padding: 6px 8px; }
+  .monitor-metrics strong { font-size: 18px; }
+  .monitor-shift { margin-top: 8px; padding-top: 8px; }
 }
 
 /* ---------- Global permanent legal footer ---------- */
