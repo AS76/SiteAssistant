@@ -12,6 +12,10 @@ Questa pagina raccoglie le modifiche visibili a chi usa l'applicazione. Non è u
 - **Oggi: il blocco apre il briefing.** La card **Bloccata** arriva prima degli indicatori e delle liste, con scadenza, giorni di ritardo, motivo e **Apri il blocco**. Il prossimo passo del Diario ha il riquadro **Passaggio di turno**, con giorno e turno.
 - **Attività: la selezione da Oggi è temporanea.** Aprendo un'attività da **Oggi** vedi una sola riga con **Da Oggi**; **Torna a Oggi** riporta al briefing, **Mostra tutte le attività** riapre l'elenco completo. La selezione non è un filtro e non diventa una vista salvata.
 - **Deviazioni: un conteggio che si spiega.** L'indicatore **Deviazioni in gestione** conta aperte, approvate, in corso e con lavoro completato, con la definizione visibile. La colonna **Da avviare** raggruppa open e approved; il filtro **Aperta** resta il solo stato `open`.
+- **Accesso: la copertina pubblica.** Senza sessione la prima pagina presenta l'applicazione con un'anteprima del briefing su dati sintetici. **Apri la demo** porta al modulo di accesso senza perdere quanto già digitato. Vedi [Accesso e account](../../guida/accesso/#la-pagina-di-copertina).
+- **Deviazioni nel menu stretto.** Sotto 640 px la voce di navigazione mostra **Deviaz.**; la vista resta la stessa.
+- **Ore prenotate: dettaglio della fonte.** L'indicatore **Ore prenotate in app · ultime sei settimane** ha il riquadro **Dettaglio ore e copertura della fonte**, che mostra come è composto il dato.
+- **Tabelle su telefono: schede con etichette.** Su telefono le tabelle di Attività, Documenti, Non conformità (NCR), Richieste di ispezione (WIR) e Corrispondenza diventano schede: ogni campo porta la sua etichetta. In **Attività** l'intestazione ordina l'elenco, e il menu di ordinamento resta allineato. Le finestre di dialogo non finiscono sotto la barra in basso.
 
 ## 11 dicembre 2026
 
