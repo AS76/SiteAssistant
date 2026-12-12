@@ -205,6 +205,11 @@ html{-webkit-text-size-adjust:100%;text-size-adjust:100%}button,input,select,tex
     display: flex; min-height: 56px; padding-bottom: env(safe-area-inset-bottom);
     border-top: 1px solid var(--rule-2); background: var(--surface);
   }
+  /* Phone chrome: the visible label leaves; the select keeps its accessible name. */
+  #site-label {
+    position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+    overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0;
+  }
   /* Phone chrome: the location sub-line goes. */
   #site-location { display: none; }
   #navigation :is(a, .nav-more) {
@@ -541,6 +546,7 @@ button.kpi-card-link:hover .kpi-foot strong{text-decoration:underline}
 .kpi-foot strong{color:var(--action);font-weight:700;white-space:nowrap}
 .kpi-card .kpi-definition{margin-top:auto;font-size:12px;color:var(--ink-2)}
 .kpi-card .kpi-definition summary{cursor:pointer}
+.kpi-card .kpi-definition summary{min-height:44px;display:inline-flex;align-items:center}
 .kpi-card .kpi-definition p{margin:6px 0 0}
 .kpi-loading{grid-column:1/-1;color:var(--ink-2);font-size:12px}
 
@@ -586,7 +592,7 @@ button.kpi-card-link:hover .kpi-foot strong{text-decoration:underline}
 .earned-index-partial strong { opacity: .65; }
 .earned-caveat { border-left: 3px solid #d8a466; padding-left: 10px; }
 .earned-help { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
-.earned-help summary { cursor: pointer; font-size: 12px; font-weight: 600; color: var(--green); }
+.earned-help summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; font-size: 12px; font-weight: 600; color: var(--green); }
 .earned-help p { margin: 8px 0 0; font-size: 12px; color: var(--muted); }
 @media(max-width:800px){.dash-donut{flex-direction:column}}
 
@@ -2228,7 +2234,7 @@ html[data-session="none"] .shell main:has(> .cover) { padding-top: 0; }
 
 /* Panel header link: 44px tap target in every viewport, action-green, never full-width. */
 .panel-link {
-  display: inline-flex; align-items: center; min-height: 44px; padding: 6px 4px;
+  display: inline-flex; align-items: center; min-width: 44px; min-height: 44px; padding: 6px 4px;
   font-size: 12.5px; font-weight: 600; color: var(--action);
   text-decoration: none; white-space: nowrap;
 }
