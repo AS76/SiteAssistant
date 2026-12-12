@@ -63,6 +63,11 @@ let logoutPending = false;
 // without discarding them.
 const $ = selector => document.querySelector(selector);
 const esc = value => String(value ?? '').replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
+// The public cover's access panel is an in-page target, not a route. The router
+// ignores its fragment, so a deep link keeps the default destination (Today on
+// mobile) and the sign-in form instead of being rewritten to the overview.
+const LOGIN_PANEL_HASH = '#login-panel';
+const routeHash = hash => (hash === LOGIN_PANEL_HASH ? '' : hash);
 let session = null;
 // Set when the server rejects a live session with 401: the login screen shows
 // the session-expired notice and keeps pending offline operations visible
@@ -80,7 +85,7 @@ function initLanguage() {
   language = interfaceLanguage();
 }
 let state = { sites: [], tasks: [], diary: [], attachments: [] }, siteId, actor = '', loading = true, loadError = null, toastTimer, modalVersion = 0;
-let view = initialView({ width: window.innerWidth, hash: location.hash });
+let view = initialView({ width: window.innerWidth, hash: routeHash(location.hash) });
 let filters = { search: '', status: '', person: '', priority: '', kind: '' };
 let taskView = 'board';
 let taskSort = defaultViewState().sort, taskColumns = [...TASK_COLUMNS];
@@ -5231,14 +5236,51 @@ function passkeyFormError(form, error) {
 }
 
 function localizeLogin(form) {
-  $('#main').querySelectorAll('[data-login-text]').forEach(element => {
+  const main = $('#main');
+  main.querySelectorAll('[data-login-text]').forEach(element => {
     element.textContent = t(element.dataset.loginText);
   });
+  // The cover labels that assistive technology reads follow the same switch.
+  main.querySelectorAll('[data-login-aria]').forEach(element => {
+    element.setAttribute('aria-label', t(element.dataset.loginAria));
+  });
+  if (!form) return;
   form.querySelector('.password-toggle').setAttribute('aria-label',
     t(form.elements.password.type === 'password' ? 'showPassword' : 'hidePassword'));
   const error = form.querySelector('.form-error');
   if (!error.hidden) error.textContent = error.localizedMessage();
   updateLoginRetry(form);
+}
+
+// The cover CTA and the topbar link target the access panel in place: the panel
+// is not a route, so the fragment never reaches the router, which would re-render
+// the public cover and discard the credentials already typed.
+function scrollToLoginPanel() {
+  const panel = $('#login-panel');
+  if (!panel) return false;
+  panel.scrollIntoView({ block: 'start' });
+  const email = panel.querySelector('#login-form [name=email]');
+  // An empty field takes focus so keyboard users land in the form; a value the
+  // user already typed keeps the focus where it is and is never touched.
+  if (email && !email.value) email.focus({ preventScroll: true });
+  return true;
+}
+
+function handleCoverLinkClick(event) {
+  const link = event.target?.closest?.(`a[href="${LOGIN_PANEL_HASH}"]`);
+  if (!link) return;
+  event.preventDefault();
+  scrollToLoginPanel();
+}
+
+function handleRouteChange() {
+  // Arriving on the access panel keeps the current view and the form as typed.
+  if (location.hash === LOGIN_PANEL_HASH) { scrollToLoginPanel(); return; }
+  const next = location.hash.slice(1);
+  view = initialView({ width: window.innerWidth, hash: next ? `#${next}` : '#overview' });
+  if (view !== 'tasks') originContext = null;
+  if (view !== 'report') reportPrintIntent = null;
+  closeModal(); render(); $('#main').focus();
 }
 
 let loginRetryUntil = 0, loginRetryTimer;
@@ -6190,33 +6232,33 @@ function render() {
     $('#main').innerHTML = `<div class="cover">
       <section class="hero" aria-labelledby="cover-title">
         <div class="hero-copy">
-          <p class="eyebrow">${esc(t('heroEyebrow'))}</p>
-          <h1 id="cover-title"><span>${esc(t('heroTitleA'))}</span> <span>${esc(t('heroTitleB'))}</span></h1>
-          <p class="hero-lede">${esc(t('heroLede'))}</p>
-          <a class="hero-cta" href="#login-panel">${esc(t('heroCta'))}</a>
-          <div class="hero-links"><a class="hero-link" href="#login-panel">${esc(t('heroExplore'))} <span aria-hidden="true">→</span></a></div>
+          <p class="eyebrow" data-login-text="heroEyebrow">${esc(t('heroEyebrow'))}</p>
+          <h1 id="cover-title"><span data-login-text="heroTitleA">${esc(t('heroTitleA'))}</span> <span data-login-text="heroTitleB">${esc(t('heroTitleB'))}</span></h1>
+          <p class="hero-lede" data-login-text="heroLede">${esc(t('heroLede'))}</p>
+          <a class="hero-cta" href="#login-panel" data-login-text="heroCta">${esc(t('heroCta'))}</a>
+          <div class="hero-links"><a class="hero-link" href="#login-panel"><span data-login-text="heroExplore">${esc(t('heroExplore'))}</span> <span aria-hidden="true">→</span></a></div>
         </div>
-        <aside class="monitor" aria-label="${esc(t('heroPreview'))}">
-          <div class="monitor-head"><h2>${esc(t('heroDemoSite'))}</h2><span class="monitor-code">${esc(t('heroDemoCode'))}</span></div>
+        <aside class="monitor" aria-label="${esc(t('heroPreview'))}" data-login-aria="heroPreview">
+          <div class="monitor-head"><h2 data-login-text="heroDemoSite">${esc(t('heroDemoSite'))}</h2><span class="monitor-code" data-login-text="heroDemoCode">${esc(t('heroDemoCode'))}</span></div>
           <div class="monitor-task">
-            <span class="monitor-state">▲ ${esc(t('heroDemoBlocked'))}</span>
-            <h3>${esc(t('heroDemoTask'))}</h3>
-            <p>${esc(t('heroDemoMeta'))}</p>
+            <span class="monitor-state"><span aria-hidden="true">▲</span> <span data-login-text="heroDemoBlocked">${esc(t('heroDemoBlocked'))}</span></span>
+            <h3 data-login-text="heroDemoTask">${esc(t('heroDemoTask'))}</h3>
+            <p data-login-text="heroDemoMeta">${esc(t('heroDemoMeta'))}</p>
           </div>
           <ul class="monitor-metrics">
-            <li><strong>01</strong><span>${esc(t('heroMetricBlocked'))}</span></li>
-            <li><strong>03</strong><span>${esc(t('heroMetricVerify'))}</span></li>
-            <li><strong>12</strong><span>${esc(t('heroMetricManaged'))}</span></li>
+            <li><strong>01</strong><span data-login-text="heroMetricBlocked">${esc(t('heroMetricBlocked'))}</span></li>
+            <li><strong>03</strong><span data-login-text="heroMetricVerify">${esc(t('heroMetricVerify'))}</span></li>
+            <li><strong>12</strong><span data-login-text="heroMetricManaged">${esc(t('heroMetricManaged'))}</span></li>
           </ul>
-          <div class="monitor-shift"><strong>${esc(t('heroHandover'))}</strong>${esc(t('heroHandoverText'))}</div>
+          <div class="monitor-shift"><strong data-login-text="heroHandover">${esc(t('heroHandover'))}</strong><span data-login-text="heroHandoverText">${esc(t('heroHandoverText'))}</span></div>
         </aside>
       </section>
-      <p class="hero-note">${esc(t('heroNote'))}</p>
-      <section class="login-block" id="login-panel" aria-label="${esc(t('login'))}">
+      <p class="hero-note" data-login-text="heroNote">${esc(t('heroNote'))}</p>
+      <section class="login-block" id="login-panel" aria-label="${esc(t('login'))}" data-login-aria="login">
         <div class="login-aside">
           <span class="brand"><span class="brand-mark" aria-hidden="true">S</span>SiteAssistant</span>
-          <p class="login-aside-line">${esc(t('loginAsideLine'))}</p>
-          <p>${esc(t('loginAsideNote'))}</p>
+          <p class="login-aside-line" data-login-text="loginAsideLine">${esc(t('loginAsideLine'))}</p>
+          <p data-login-text="loginAsideNote">${esc(t('loginAsideNote'))}</p>
         </div>
         <div class="panel login-card"><div class="panel-body">
           <h2 data-login-text="login"></h2>
@@ -7886,7 +7928,8 @@ $('#language').addEventListener('click', () => {
 });
 window.addEventListener('resize', updateDeviationBoardScroll);
 window.matchMedia('(max-width: 520px)').addEventListener('change', () => { if (view === 'deviations') render(); });
-window.addEventListener('hashchange', () => { const next = location.hash.slice(1); view = initialView({ width: window.innerWidth, hash: next ? `#${next}` : '#overview' }); if (view !== 'tasks') originContext = null; if (view !== 'report') reportPrintIntent = null; closeModal(); render(); $('#main').focus(); });
+document.addEventListener('click', handleCoverLinkClick);
+window.addEventListener('hashchange', handleRouteChange);
 window.addEventListener('offline', () => { offline = true; renderOffline(); if (moduleResources[view] || ['today', 'places', 'assets', 'registry', 'documents', 'correspondence', 'quality', 'wirs'].includes(view)) { closeModal(); render(); } void loadAssistantUsage(); });
 for (const breakpoint of ['(width < 640px)', '(min-width: 1180px)']) {
   window.matchMedia(breakpoint).addEventListener('change', renderChrome);
@@ -7934,6 +7977,8 @@ async function start() {
       toast(t('invitationActivated'));
     }
   } catch { /* The session works without browser storage. */ }
+  // A deep link straight to the access panel lands on the cover with the panel in view.
+  if (location.hash === LOGIN_PANEL_HASH) scrollToLoginPanel();
   if (pendingOps.length) { await registerSync(swRegistration); await syncQueue(); }
 }
 Object.assign(errorKeys, toolReconciliationErrorKeys);

@@ -172,7 +172,9 @@ test('browser back from the contextual list returns to Today and drops the conte
     closeModal() {}, render() {}, $: () => ({ focus() {} }),
   };
   const listener = source.split('\n').find(line => line.startsWith("window.addEventListener('hashchange'"));
-  runInNewContext(`${listener}\nglobalThis.originState = () => originContext;\nglobalThis.viewState = () => view;`, context);
+  runInNewContext(`${slice('const LOGIN_PANEL_HASH', 'let session = null;')}\n`
+    + `${slice('function scrollToLoginPanel', 'let loginRetryUntil')}\n${listener}\n`
+    + 'globalThis.originState = () => originContext;\nglobalThis.viewState = () => view;', context);
   listeners.hashchange();
   assert.equal(context.originState(), null);
   assert.equal(context.viewState(), 'today');

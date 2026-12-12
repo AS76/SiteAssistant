@@ -1743,6 +1743,8 @@ html[data-session="none"] .topbar-actions .manual-link:hover {
 }
 html[data-session="none"] .shell main:has(> .cover) { padding-top: 0; }
 .cover { display: block; margin: 0 calc(-1 * var(--shell-gutter)); background: var(--bg-hero); }
+/* The sticky masthead must not cover the access panel when the cover CTA scrolls to it. */
+#login-panel { scroll-margin-top: 5.5rem; }
 .cover .hero {
   display: grid; grid-template-columns: minmax(0, 1fr) minmax(340px, .88fr);
   align-items: center; gap: clamp(20px, 5vw, 72px);
