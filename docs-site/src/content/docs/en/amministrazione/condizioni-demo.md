@@ -5,7 +5,7 @@ description: "Terms for using the hosted SiteAssistant demo: purpose, allowed us
 
 > **Document status.** Draft pending legal review (Lex) and controller approval before publication. It is separate from the [privacy notice](../privacy-demo-informativa/) and does not assert invented legal bases: legal points are pending Lex and the controller.
 
-- **Last updated:** 2026-12-05.
+- **Last updated:** 2026-12-12.
 
 ## 1. Purpose of the demo
 
@@ -20,30 +20,29 @@ The hosted SiteAssistant demo exists solely to **evaluate the product** before a
 ## 3. Service limits
 
 - SiteAssistant is a **working demo, not a production-ready product**: features may change or be removed without notice.
-- No warranty of availability, continuity or preservation of data entered for testing.
 - Offline support is limited to **tasks and the site diary**; other modules require a connection.
 - The HSE register and other modules do not replace mandatory procedures, certifications or the organisation's professional judgement.
 
 ## 4. Responsibilities
 
 - The user is responsible for what they enter in the demo and for complying with these terms.
-- The controller is not liable for loss of data entered for testing in the demo.
+- No data entered for testing is guaranteed to be preserved: the demo may be reset or rebuilt without notice.
 
-## 5. Acceptance, notice and consent
+## 5. Notice, terms and consent
 
-- Using the demo requires **accepting these terms**: acceptance establishes the relationship for providing the demo service.
-- **Acknowledging the privacy notice** is an action **separate from accepting** these terms and **separate from consent**: the notice does not require consent and acknowledging it is not a condition of use.
+- These terms are **descriptive**: there is no acceptance checkbox and no acceptance is recorded; activating an account does not constitute acceptance of these terms.
+- **Acknowledging the privacy notice** is an action **separate from consent**: the notice does not require consent and acknowledging it is not a condition of use.
 - The **AI assistant is currently disabled** on the hosted demo: no data is sent to AI providers. If it were reactivated, its use would be described in the [privacy notice](../privacy-demo-informativa/).
 
 ## 6. Access and suspension
 
-- Access is **by invitation or request**, approval not guaranteed (see the [privacy notice](../privacy-demo-informativa/)).
+- Access is **by personal invitation**: there is no public form to request an account (see the [privacy notice](../privacy-demo-informativa/)).
 - The controller may **suspend or revoke access at any time**, without notice, in case of breach of these terms or for security reasons.
 - Inactive demo accounts are deactivated after 30 days from last access.
 
 ## 7. Applicable law
 
-- **Italian law**, confirmed by the controller, with Italian courts.
+- **Italian law**, confirmed by the controller.
 - Any **mandatory applicable rules** (for example on liability and consumer protection) remain applicable regardless of the chosen law.
 
 ## 8. Changes

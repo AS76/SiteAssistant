@@ -141,8 +141,8 @@ test('password client retains the session on wrong current password but clears e
   code = 'AUTH_REQUIRED';
   await t.assert.rejects(() => api.changePassword({}));
   t.assert.strictEqual(cleared, 1);
-  for (const method of ['requestAccess', 'forgotPassword']) await t.assert.rejects(() => api[method]({ email: 'synthetic@example.invalid' }));
-  t.assert.deepStrictEqual(calls.slice(2).map(call => new URL(call.url).pathname), ['/api/auth/request', '/api/auth/forgot']);
+  for (const method of ['forgotPassword']) await t.assert.rejects(() => api[method]({ email: 'synthetic@example.invalid' }));
+  t.assert.deepStrictEqual(calls.slice(2).map(call => new URL(call.url).pathname), ['/api/auth/forgot']);
 });
 
 test('re-authentication client keeps the session on a wrong password but clears a real expiry', async t => {

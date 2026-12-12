@@ -1,15 +1,24 @@
-import { randomBytes, randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
+import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { hashPassword, tokenHash, verifyPassword } from './auth.mjs';
 import { DEMO_ROLE, RepositoryError } from './repository.mjs';
-import { deliver, signupNotifyEmail, welcomeEmail, resetEmail } from './auth-mail.mjs';
+import { deliver, signupNotifyEmail, welcomeEmail, resetEmail, MailNotConfiguredError } from './auth-mail.mjs';
 import { recordAuthEvent } from './auth-events.mjs';
 import { isDemoSandbox } from './demo-sandbox.mjs';
 
 export const RESET_TTL = 30 * 60 * 1000;
 export const RESET_PATH = '/api/auth/reset';
 export const DECISION_TTL = 72 * 60 * 60 * 1000;
-const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789';
-export const temporaryPassword = () => Array.from({ length: 16 }, () => alphabet[randomInt(alphabet.length)]).join('');
+// A closed switch is the default. Read the environment at call time so a test
+// can open and close the gate without leaving process-wide state behind.
+// Independent of PRIVACY_NOTICE_URL and of notice.state on purpose: the
+// invite-only policy closes the public door no matter what the notice says.
+export function accessRequestsOpen(env = process.env) {
+  const value = String(env.ACCESS_REQUESTS_OPEN ?? '').trim().toLowerCase();
+  return value === '1' || value === 'true';
+}
+const accessRequestsClosed = () => new RepositoryError(403,
+  'Invite-only access: the public form is closed.',
+  'ACCESS_REQUESTS_CLOSED');
 const invalid = message => new RepositoryError(400, message, 'VALIDATION_ERROR');
 const gone = () => new RepositoryError(410, 'This decision link is invalid, expired or has already been used.', 'LINK_EXPIRED');
 const credentials = () => new RepositoryError(401, 'Invalid current password.', 'INVALID_CREDENTIALS');
@@ -19,6 +28,7 @@ export function normalizeEmail(value) {
   return email;
 }
 export async function requestSignup(db, email, { mailer, ownerEmail, publicUrl, language = null }) {
+  if (!accessRequestsOpen()) throw accessRequestsClosed();
   await db.transaction(async tx => {
     // Disabled identities are also reserved: self-service cannot reactivate them.
     if (await tx.get('SELECT id FROM users WHERE lower(email) = ?', email)) return;
@@ -45,7 +55,8 @@ export async function readSignupRequest(db, token, at = new Date()) {
   return row;
 }
 
-export async function decideSignup(db, token, decision, { mailer, demoSandbox = isDemoSandbox() }) {
+export async function decideSignup(db, token, decision, { mailer, demoSandbox = isDemoSandbox(), publicUrl } = {}) {
+  if (!accessRequestsOpen()) throw accessRequestsClosed();
   if (!['approve', 'reject'].includes(decision)) throw invalid('Decision must be approve or reject.');
   if (typeof token !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(token)) throw gone();
   return await db.transaction(async tx => {
@@ -57,7 +68,10 @@ export async function decideSignup(db, token, decision, { mailer, demoSandbox = 
     decision === 'approve' ? 'approved' : 'rejected', at.toISOString(), row.id, cutoff);
     if (!result.rowCount) throw gone();
     if (decision === 'approve') {
-      const password = temporaryPassword();
+      // No password is ever emailed. The account starts with an unusable hash;
+      // the recipient sets one through a one-time link, same as password recovery.
+      if (typeof publicUrl !== 'string' || !publicUrl) throw new MailNotConfiguredError();
+      const password = randomBytes(32).toString('base64url');
       const user = await tx.get(`INSERT INTO users
         (id, email, name, password_hash, password_algo, created_at, password_change_required, demo_sandbox)
         VALUES (?, ?, ?, ?, 'scrypt', ?, true, ?) ON CONFLICT DO NOTHING RETURNING id`,
@@ -73,7 +87,14 @@ export async function decideSignup(db, token, decision, { mailer, demoSandbox = 
       await recordAuthEvent(tx, 'signup.approved', {
         userId: user.id, at: at.toISOString(), detail: { sites_assigned: sitesAssigned },
       });
-      await deliver(mailer, { to: row.email, ...welcomeEmail({ password, language: row.language }) });
+      const setToken = randomBytes(32).toString('base64url');
+      await tx.run(`INSERT INTO password_resets (user_id, token_hash, expires_at) VALUES (?, ?, ?)
+        ON CONFLICT (user_id) DO UPDATE SET token_hash = excluded.token_hash, expires_at = excluded.expires_at`,
+      user.id, tokenHash(setToken), new Date(at.getTime() + RESET_TTL).toISOString());
+      const setPasswordUrl = new URL(RESET_PATH, publicUrl);
+      setPasswordUrl.searchParams.set('token', setToken);
+      if (row.language === 'it') setPasswordUrl.searchParams.set('lang', 'it');
+      await deliver(mailer, { to: row.email, ...welcomeEmail({ setPasswordUrl: setPasswordUrl.href, language: row.language }) });
     }
     return decision;
   });

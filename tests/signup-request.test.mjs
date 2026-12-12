@@ -28,6 +28,12 @@ async function fixture(t, state) {
   t.after(database.close);
   const mail = [];
   const mailer = async message => { mail.push(message); };
+  const previous = process.env.ACCESS_REQUESTS_OPEN;
+  process.env.ACCESS_REQUESTS_OPEN = '1';
+  t.after(() => {
+    if (previous === undefined) delete process.env.ACCESS_REQUESTS_OPEN;
+    else process.env.ACCESS_REQUESTS_OPEN = previous;
+  });
   const request = requestListener(createServer(database.db, {
     mailer, ownerEmail, publicUrl: 'https://app.example.invalid', privacyConfig: privacyConfig(state),
   }));
@@ -45,13 +51,13 @@ test('non-publishable notice rejects localized signup requests before rows and e
   const italian = await post('it');
   t.assert.strictEqual(italian.status, 503);
   t.assert.deepStrictEqual(italian.body, {
-    error: "Le richieste di accesso sono temporaneamente sospese: l'informativa privacy non è ancora pubblicata su questa installazione.",
+    error: "Il modulo per aprire un account è temporaneamente sospeso: l'informativa privacy non è ancora pubblicata su questa installazione.",
     code: 'PRIVACY_NOTICE_UNAVAILABLE',
   });
   const english = await post('en');
   t.assert.strictEqual(english.status, 503);
   t.assert.deepStrictEqual(english.body, {
-    error: 'Access requests are temporarily suspended: the privacy notice is not published yet on this installation.',
+    error: 'The form to open an account is temporarily suspended: the privacy notice is not published yet on this installation.',
     code: 'PRIVACY_NOTICE_UNAVAILABLE',
   });
   t.assert.deepStrictEqual(await f.db.all('SELECT * FROM signup_requests'), []);

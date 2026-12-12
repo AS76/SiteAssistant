@@ -52,6 +52,8 @@ function renderSettings(language, session, siteId = 'owner-site', jurisdiction =
     // The settings dialog paints the legal notice badges after opening; that
     // probe has its own suite (tests/privacy-notice.test.mjs).
     renderNoticeStates: () => {}, loadNoticeProbe: async () => {},
+    contactHref: () => '/privacy?lang=it',
+    legalLinksHtml: () => '<nav class="settings-legal-links"></nav>',
   });
   runInContext(settingsSource, context);
   assert.deepEqual(misses, []);

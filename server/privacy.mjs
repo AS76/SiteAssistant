@@ -150,7 +150,8 @@ export function languageFromRequest(request, url) {
   return 'en';
 }
 
-function pageShell({ language, title, body }) {
+// Exported so the descriptive conditions page renders in the same shell.
+export function pageShell({ language, title, body }) {
   return `<!doctype html>
 <html lang="${language}">
 <head>
@@ -232,7 +233,7 @@ ${noticeHeader(config, language, state)}
 ${dpoStatement}
 <p>${escape(localize(operator.name, language))}<br>${addresses}<br>${it ? 'Contatto privacy' : 'Privacy contact'}: ${privacyEmailLink(operator.privacyEmail)}${dpo ? `<br>DPO: ${escape(dpo)}` : ''}</p>
 <h2>${it ? 'Quali dati trattiamo e perché' : 'What data we process and why'}</h2>
-<p>${it ? 'La demo tratta account e richieste di accesso, sessioni e metadati tecnici, dati operativi sintetici, contenuti inseriti volontariamente, allegati e registrazioni di audit. I dati di cantiere della demo sono fittizi; non inserire dati personali, riservati o reali.' : 'The demo processes accounts and access requests, sessions and technical metadata, synthetic operational records, voluntarily entered content, attachments and audit records. Demo site records are fictional; do not enter real, personal or confidential data.'}</p>
+<p>${it ? 'La demo tratta account e inviti, sessioni e metadati tecnici, dati operativi sintetici, contenuti inseriti volontariamente, allegati e registrazioni di audit. I dati di cantiere della demo sono fittizi; non inserire dati personali, riservati o reali.' : 'The demo processes accounts and invitations, sessions and technical metadata, synthetic operational records, voluntarily entered content, attachments and audit records. Demo site records are fictional; do not enter real, personal or confidential data.'}</p>
 <table><thead><tr><th>${it ? 'Categoria' : 'Category'}</th><th>${it ? 'Finalità' : 'Purpose'}</th></tr></thead><tbody>
 <tr><td>${it ? 'Account e accesso' : 'Account and access'}</td><td>${it ? 'Creare e gestire l’account, autenticare, inviare email transazionali, prevenire abusi.' : 'Create and manage the account, authenticate, send transactional email, prevent abuse.'}</td></tr>
 <tr><td>${it ? 'Sessioni e sicurezza' : 'Sessions and security'}</td><td>${it ? 'Mantenere la sessione, revocarla, applicare limiti e registrare eventi di autenticazione.' : 'Maintain and revoke the session, apply limits and record authentication events.'}</td></tr>
@@ -311,7 +312,11 @@ export function renderCookiePage(config, language) {
 export function noticeStatus(config) {
   const { complete, state } = validatePrivacyNotice(config);
   const publishable = complete && (state === 'pending-legal-review' || state === 'approved');
-  return { privacy: publishable, cookie: publishable };
+  // The controller contact is published only with a validated, publishable
+  // notice; otherwise the link falls back to the notice route itself.
+  const contact = publishable && typeof config?.operator?.privacyEmail === 'string' && config.operator.privacyEmail.trim()
+    ? config.operator.privacyEmail.trim() : null;
+  return { privacy: publishable, cookie: publishable, contact };
 }
 
 export function privacyResponse(request, response, url, config) {

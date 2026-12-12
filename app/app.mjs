@@ -299,7 +299,7 @@ const errorKeys = {
   TASK_CLOSURE_EVIDENCE_REQUIRED: 'taskEvidenceRequired', TASK_ACCEPTANCE_EVIDENCE_REQUIRED: 'evidenceAcceptanceMissing',
   DEVIATION_OWNER_INVALID: 'evidenceOwnerError', DEVIATION_IDENTITY_UNRESOLVED: 'evidenceIdentityError',
   DEVIATION_EXPORT_META_INVALID: 'evidenceImportError', DEVIATION_EXPORT_INVALID: 'evidenceImportError',
-  DEVIATION_EXPORT_CHECKSUM_MISMATCH: 'evidenceImportError', SHIPMENT_NOT_FOUND: 'shpNotFound', SHIPMENT_DUPLICATE_NUMBER: 'shpDuplicateNumber', SHIPMENT_PACKAGE_NOT_FOUND: 'shpPackageUnavailable', SHIPMENT_PACKAGE_SITE_MISMATCH: 'shpPackageUnavailable', SHIPMENT_PACKAGE_TAKEN: 'shpPackageTaken', SHIPMENT_STATUS_CONFLICT: 'shpStatusConflict', SHIPMENT_ITEM_NOT_FOUND: 'shpItemNotFound', PACKAGE_NOT_FOUND: 'pkgNotFound', PACKAGE_ITEM_NOT_FOUND: 'poItemNotFound', PACKAGE_DUPLICATE_NUMBER: 'pkgDuplicateNumber', PACKAGE_QUANTITY_EXCEEDED: 'pkgQuantityExceeded', PACKAGE_STATUS_CONFLICT: 'pkgStatusConflict', PO_STATUS_CONFLICT: 'poStatusConflict', PO_DUPLICATE_NUMBER: 'poDuplicateNumber', PO_DUPLICATE_LINE: 'poDuplicateLine', PO_NOT_FOUND: 'poNotFound', PO_ITEM_NOT_FOUND: 'poItemNotFound', HSE_INVALID: 'hseInvalid', HSE_FORBIDDEN: 'forbidden', HSE_NOT_FOUND: 'hseNotFound', MODULE_FORBIDDEN: 'moduleUnavailable', ACCESS_INVALID: 'accessInvalid', LAYOUT_INVALID: 'layoutInvalid', MAP_INVALID: 'importMappingInvalid', PREVIEW_MISMATCH: 'importPreviewStale', PREVIEW_EXPIRED: 'importPreviewStale', VIEW_NAME_TAKEN: 'viewNameTaken', VIEW_NOT_FOUND: 'viewNotFound', VIEW_FORBIDDEN: 'forbidden', VIEW_INVALID: 'viewInvalid', TOOL_NOT_FOUND: 'toolNotFound', TOOL_FORBIDDEN: 'forbidden', TOOL_INVALID: 'toolInvalid', VALIDATION_ERROR: 'invalidData', TIME_BOOKING_NOT_FOUND: 'coreRecordGone', WORK_DAY_NOT_FOUND: 'coreRecordGone', SITE_PROGRESS_ITEM_NOT_FOUND: 'coreRecordGone', DEVIATION_NOT_FOUND: 'coreRecordGone', COST_IMPACT_NOT_FOUND: 'coreRecordGone', TIME_BOOKING_DUPLICATE: 'coreDuplicateBooking', TIME_BOOKING_SITE_MISMATCH: 'coreSiteMismatch', COST_IMPACT_CONFLICT: 'coreImpactConflict', SHARED_DEMO_PREFERENCE: 'sharedDemoPreference', MAIL_NOT_CONFIGURED: 'mailUnavailable', MAIL_UNAVAILABLE: 'mailUnavailable', PRIVACY_NOTICE_UNAVAILABLE: 'signupPrivacyUnavailable', DUPLICATE_SITE_CODE: 'duplicateCode', DUPLICATE_DIARY: 'duplicateDiary', SEPARATE_PEOPLE_REQUIRED: 'separatePeople', INVALID_TRANSITION: 'actionDenied', VERIFIER_REQUIRED: 'verifierRequired', NOTE_REQUIRED: 'noteRequired', REASON_REQUIRED: 'reasonRequired', PROGRESS_DECLARATION_CONFLICT: 'progressDeclarationConflict', PROGRESS_DECLARATION_OUTSIDE_PERIMETER: 'progressDeclarationOutsidePerimeter', PROGRESS_DECLARATION_SELF_VERIFY: 'progressDeclarationSelfVerify', PROGRESS_DECLARATION_ITEM_RETIRED: 'progressDeclarationItemRetired', PROGRESS_DECLARATION_NOT_FOUND: 'progressDeclarationNotFound', ROLE_FORBIDDEN: 'forbidden', DOCUMENT_REVISION_FILE_REQUIRED: 'documentsErrorFileRequired', DOCUMENT_REVISION_ALREADY_ISSUED: 'documentsErrorAlreadyIssued', DOCUMENT_REVISION_OUT_OF_ORDER: 'documentsErrorOutOfOrder', DOCUMENT_WITHDRAWN: 'documentsErrorWithdrawn', DOCUMENT_REVISION_FROZEN: 'documentsErrorFrozen', DOCUMENT_NUMBER_EXISTS: 'documentsErrorNumberExists', CORRESPONDENCE_CONFLICT: 'correspondenceErrorConflict', CORRESPONDENCE_LOCKED: 'correspondenceErrorLocked', CORRESPONDENCE_ALREADY_TRANSMITTED: 'correspondenceErrorAlreadyTransmitted', CORRESPONDENCE_INVALID_TRANSITION: 'correspondenceErrorInvalidTransition', CORRESPONDENCE_NOT_ANSWERABLE: 'correspondenceErrorNotAnswerable', CORRESPONDENCE_ITEMS_REQUIRED: 'correspondenceErrorItemsRequired', CORRESPONDENCE_RECIPIENT_REQUIRED: 'correspondenceErrorRecipientRequired', CORRESPONDENCE_REVISION_NOT_ISSUED: 'correspondenceErrorRevisionNotIssued', CORRESPONDENCE_NOT_TRANSMITTAL: 'correspondenceErrorNotTransmittal', CORRESPONDENCE_NUMBER_EXISTS: 'correspondenceErrorNumberExists', QUALITY_NCR_CONFLICT: 'qualityErrorConflict', QUALITY_NCR_TRANSITION: 'qualityErrorTransition', QUALITY_NCR_SELF_ACCEPT: 'qualityErrorSelfAccept', QUALITY_NCR_SELF_VERIFY: 'qualityErrorSelfVerify', QUALITY_NCR_EVIDENCE_REQUIRED: 'qualityErrorEvidenceRequired', QUALITY_NCR_EVIDENCE_FROZEN: 'qualityErrorEvidenceFrozen', QUALITY_NCR_NOT_FOUND: 'qualityErrorNotFound', QUALITY_NCR_LOCKED: 'qualityErrorLocked', QUALITY_NCR_INCOMPLETE: 'qualityErrorIncomplete', QUALITY_NCR_PLACE_NOT_FOUND: 'qualityErrorReference', QUALITY_NCR_ASSET_NOT_FOUND: 'qualityErrorReference', QUALITY_NCR_COMPANY_NOT_FOUND: 'qualityErrorReference', QUALITY_NCR_REVISION_NOT_FOUND: 'qualityErrorReference', QUALITY_NCR_REVISION_NOT_ISSUED: 'qualityErrorRevisionNotIssued', QUALITY_NCR_NUMBER_EXISTS: 'qualityErrorNumberExists', QUALITY_NCR_FORBIDDEN: 'qualityErrorForbidden',
+  DEVIATION_EXPORT_CHECKSUM_MISMATCH: 'evidenceImportError', SHIPMENT_NOT_FOUND: 'shpNotFound', SHIPMENT_DUPLICATE_NUMBER: 'shpDuplicateNumber', SHIPMENT_PACKAGE_NOT_FOUND: 'shpPackageUnavailable', SHIPMENT_PACKAGE_SITE_MISMATCH: 'shpPackageUnavailable', SHIPMENT_PACKAGE_TAKEN: 'shpPackageTaken', SHIPMENT_STATUS_CONFLICT: 'shpStatusConflict', SHIPMENT_ITEM_NOT_FOUND: 'shpItemNotFound', PACKAGE_NOT_FOUND: 'pkgNotFound', PACKAGE_ITEM_NOT_FOUND: 'poItemNotFound', PACKAGE_DUPLICATE_NUMBER: 'pkgDuplicateNumber', PACKAGE_QUANTITY_EXCEEDED: 'pkgQuantityExceeded', PACKAGE_STATUS_CONFLICT: 'pkgStatusConflict', PO_STATUS_CONFLICT: 'poStatusConflict', PO_DUPLICATE_NUMBER: 'poDuplicateNumber', PO_DUPLICATE_LINE: 'poDuplicateLine', PO_NOT_FOUND: 'poNotFound', PO_ITEM_NOT_FOUND: 'poItemNotFound', HSE_INVALID: 'hseInvalid', HSE_FORBIDDEN: 'forbidden', HSE_NOT_FOUND: 'hseNotFound', MODULE_FORBIDDEN: 'moduleUnavailable', ACCESS_INVALID: 'accessInvalid', LAYOUT_INVALID: 'layoutInvalid', MAP_INVALID: 'importMappingInvalid', PREVIEW_MISMATCH: 'importPreviewStale', PREVIEW_EXPIRED: 'importPreviewStale', VIEW_NAME_TAKEN: 'viewNameTaken', VIEW_NOT_FOUND: 'viewNotFound', VIEW_FORBIDDEN: 'forbidden', VIEW_INVALID: 'viewInvalid', TOOL_NOT_FOUND: 'toolNotFound', TOOL_FORBIDDEN: 'forbidden', TOOL_INVALID: 'toolInvalid', VALIDATION_ERROR: 'invalidData', TIME_BOOKING_NOT_FOUND: 'coreRecordGone', WORK_DAY_NOT_FOUND: 'coreRecordGone', SITE_PROGRESS_ITEM_NOT_FOUND: 'coreRecordGone', DEVIATION_NOT_FOUND: 'coreRecordGone', COST_IMPACT_NOT_FOUND: 'coreRecordGone', TIME_BOOKING_DUPLICATE: 'coreDuplicateBooking', TIME_BOOKING_SITE_MISMATCH: 'coreSiteMismatch', COST_IMPACT_CONFLICT: 'coreImpactConflict', SHARED_DEMO_PREFERENCE: 'sharedDemoPreference', MAIL_NOT_CONFIGURED: 'mailUnavailable', MAIL_UNAVAILABLE: 'mailUnavailable', ACCESS_REQUESTS_CLOSED: 'accessRequestsClosed', PRIVACY_NOTICE_UNAVAILABLE: 'signupPrivacyUnavailable', DUPLICATE_SITE_CODE: 'duplicateCode', DUPLICATE_DIARY: 'duplicateDiary', SEPARATE_PEOPLE_REQUIRED: 'separatePeople', INVALID_TRANSITION: 'actionDenied', VERIFIER_REQUIRED: 'verifierRequired', NOTE_REQUIRED: 'noteRequired', REASON_REQUIRED: 'reasonRequired', PROGRESS_DECLARATION_CONFLICT: 'progressDeclarationConflict', PROGRESS_DECLARATION_OUTSIDE_PERIMETER: 'progressDeclarationOutsidePerimeter', PROGRESS_DECLARATION_SELF_VERIFY: 'progressDeclarationSelfVerify', PROGRESS_DECLARATION_ITEM_RETIRED: 'progressDeclarationItemRetired', PROGRESS_DECLARATION_NOT_FOUND: 'progressDeclarationNotFound', ROLE_FORBIDDEN: 'forbidden', DOCUMENT_REVISION_FILE_REQUIRED: 'documentsErrorFileRequired', DOCUMENT_REVISION_ALREADY_ISSUED: 'documentsErrorAlreadyIssued', DOCUMENT_REVISION_OUT_OF_ORDER: 'documentsErrorOutOfOrder', DOCUMENT_WITHDRAWN: 'documentsErrorWithdrawn', DOCUMENT_REVISION_FROZEN: 'documentsErrorFrozen', DOCUMENT_NUMBER_EXISTS: 'documentsErrorNumberExists', CORRESPONDENCE_CONFLICT: 'correspondenceErrorConflict', CORRESPONDENCE_LOCKED: 'correspondenceErrorLocked', CORRESPONDENCE_ALREADY_TRANSMITTED: 'correspondenceErrorAlreadyTransmitted', CORRESPONDENCE_INVALID_TRANSITION: 'correspondenceErrorInvalidTransition', CORRESPONDENCE_NOT_ANSWERABLE: 'correspondenceErrorNotAnswerable', CORRESPONDENCE_ITEMS_REQUIRED: 'correspondenceErrorItemsRequired', CORRESPONDENCE_RECIPIENT_REQUIRED: 'correspondenceErrorRecipientRequired', CORRESPONDENCE_REVISION_NOT_ISSUED: 'correspondenceErrorRevisionNotIssued', CORRESPONDENCE_NOT_TRANSMITTAL: 'correspondenceErrorNotTransmittal', CORRESPONDENCE_NUMBER_EXISTS: 'correspondenceErrorNumberExists', QUALITY_NCR_CONFLICT: 'qualityErrorConflict', QUALITY_NCR_TRANSITION: 'qualityErrorTransition', QUALITY_NCR_SELF_ACCEPT: 'qualityErrorSelfAccept', QUALITY_NCR_SELF_VERIFY: 'qualityErrorSelfVerify', QUALITY_NCR_EVIDENCE_REQUIRED: 'qualityErrorEvidenceRequired', QUALITY_NCR_EVIDENCE_FROZEN: 'qualityErrorEvidenceFrozen', QUALITY_NCR_NOT_FOUND: 'qualityErrorNotFound', QUALITY_NCR_LOCKED: 'qualityErrorLocked', QUALITY_NCR_INCOMPLETE: 'qualityErrorIncomplete', QUALITY_NCR_PLACE_NOT_FOUND: 'qualityErrorReference', QUALITY_NCR_ASSET_NOT_FOUND: 'qualityErrorReference', QUALITY_NCR_COMPANY_NOT_FOUND: 'qualityErrorReference', QUALITY_NCR_REVISION_NOT_FOUND: 'qualityErrorReference', QUALITY_NCR_REVISION_NOT_ISSUED: 'qualityErrorRevisionNotIssued', QUALITY_NCR_NUMBER_EXISTS: 'qualityErrorNumberExists', QUALITY_NCR_FORBIDDEN: 'qualityErrorForbidden',
   QUALITY_WIR_CONFLICT: 'wirErrorConflict', QUALITY_WIR_TRANSITION: 'wirErrorTransition',
   QUALITY_WIR_SELF_INSPECT: 'wirErrorSelfInspect', QUALITY_WIR_EVIDENCE_FROZEN: 'wirErrorEvidenceFrozen',
   QUALITY_WIR_NOT_FOUND: 'wirErrorNotFound', QUALITY_WIR_NUMBER_EXISTS: 'wirErrorNumberExists',
@@ -696,16 +696,33 @@ async function loadNoticeProbe() {
   noticeProbe = Object.fromEntries(entries);
   renderNoticeStates();
 }
-let noticeAvailability, noticeStatusLoaded = false;
+// The footer legal links are always visible; they point at real routes and
+// must never be auto-hidden. The status endpoint is read only to learn the
+// validated controller contact for the mailto link, with a link to /privacy
+// as the fallback when the notice is not publishable.
+let noticeAvailability = null, noticeStatusLoaded = false;
+function contactHref() {
+  const contact = noticeAvailability?.contact;
+  return typeof contact === 'string' && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(contact) ? `mailto:${contact}` : `/privacy?lang=${language}`;
+}
 async function loadNoticeStatus() {
   noticeStatusLoaded = true;
   try {
     const response = await fetch(`${api.baseUrl}/api/notice-status`, { credentials: 'include' });
-    if (!response.ok) throw new Error('notice status unavailable');
-    noticeAvailability = await response.json();
+    noticeAvailability = response.ok ? await response.json() : null;
   } catch {
-    noticeAvailability = { privacy: false, cookie: false };
+    noticeAvailability = null;
   }
+  const contact = $('#contact-link');
+  if (contact) contact.href = contactHref();
+  if (typeof document !== 'undefined') {
+    for (const element of document.querySelectorAll('[data-login-href="contact"]')) element.href = contactHref();
+  }
+}
+function legalLinksHtml() {
+  const privacy = `/privacy?lang=${language}`, cookie = `/cookie-policy?lang=${language}`;
+  const conditions = `/condizioni?lang=${language}`;
+  return `<nav class="settings-legal-links" aria-label="${esc(t('legalSection'))}"><a href="${privacy}">${esc(t('privacy'))}</a><a href="${cookie}">${esc(t('cookiePolicy'))}</a><a href="${conditions}">${esc(t('conditions'))}</a><a href="${esc(contactHref())}">${esc(t('controllerContact'))}</a></nav>`;
 }
 function renderChrome() {
   const manualPages = {
@@ -770,13 +787,15 @@ function renderChrome() {
   }
   // The legal footer is permanent in every state of the pages: the links are
   // never hidden, regardless of what /api/notice-status says.
-  const termsHref = language === 'en' ? t('termsUrlEn') : t('termsUrl');
   $('#privacy-link').textContent = t('privacy');
   $('#privacy-link').href = `/privacy?lang=${language}`;
   $('#cookie-link').textContent = t('cookiePolicy');
   $('#cookie-link').href = `/cookie-policy?lang=${language}`;
-  $('#terms-link').textContent = t('termsOfUse');
-  $('#terms-link').href = termsHref;
+  $('#conditions-link').textContent = t('conditions');
+  $('#conditions-link').href = `/condizioni?lang=${language}`;
+  $('#contact-link').textContent = t('controllerContact');
+  $('#contact-link').href = contactHref();
+  if (!noticeStatusLoaded) void loadNoticeStatus();
   $('#controller-name').textContent = t('controllerName');
   $('#legal-docs-nav').setAttribute('aria-label', t('legalDocsLabel'));
   const demoPill = $('#demo-pill');
@@ -5347,8 +5366,7 @@ function localizeLogin(form) {
     element.setAttribute('aria-label', t(element.dataset.loginAria));
   });
   main.querySelectorAll('[data-login-href]').forEach(element => {
-    const terms = language === 'en' ? t('termsUrlEn') : t('termsUrl');
-    element.href = { privacy: `/privacy?lang=${language}`, cookie: `/cookie-policy?lang=${language}`, terms }[element.dataset.loginHref] || element.href;
+    element.href = { privacy: `/privacy?lang=${language}`, cookie: `/cookie-policy?lang=${language}`, conditions: `/condizioni?lang=${language}`, contact: contactHref() }[element.dataset.loginHref] || element.href;
   });
   if (!form) return;
   form.querySelector('.password-toggle').setAttribute('aria-label',
@@ -5539,7 +5557,6 @@ function showSettingsForm() {
     <div class="form-error" role="alert" tabindex="-1" hidden></div>
     <div class="form-grid"><label class="field">${t('modulePresetLabel')}<select name="preset" ${offline ? 'disabled' : ''}>${['minimal', 'standard', 'full'].map(preset => `<option value="${preset}" ${(site.module_preset ?? 'standard') === preset ? 'selected' : ''}>${t(`modulePreset_${preset}`)}</option>`).join('')}</select></label></div>
     <div class="form-actions"><button type="submit" class="primary" ${offline ? 'disabled' : ''}>${t('modulePresetSave')}</button></div></form>` : '';
-  const termsHref = language === 'en' ? t('termsUrlEn') : t('termsUrl');
   const privacyData = `<section class="privacy-data" aria-labelledby="privacy-data-heading">
     <h3 id="privacy-data-heading">${t('privacyData')}</h3>
     <p class="note">${t('privacyDataIntro')}</p>
@@ -5547,7 +5564,8 @@ function showSettingsForm() {
     <div class="privacy-data-links">
       <a href="/privacy?lang=${language}">${t('privacyNoticeAcknowledge')}</a>
       <a href="/cookie-policy?lang=${language}">Cookie Policy</a>
-      <a href="${esc(termsHref)}" target="_blank" rel="noopener noreferrer">${t('termsAccept')}</a>
+      <a href="/condizioni?lang=${language}">${t('conditions')}</a>
+      <a href="${esc(contactHref())}">${t('controllerContact')}</a>
       <a href="/privacy?lang=${language}#rights">${t('privacyRightsCta')}</a>
     </div>
     <ul class="privacy-state-list" aria-label="${esc(t('legalPagesStatusLabel'))}">
@@ -5572,7 +5590,8 @@ function showSettingsForm() {
   showModal(t('settingsTitle'), `${account}${siteSettings}${accessPreset}${assistantSettings}${privacyData}<form id="settings-form"><p class="note">${t('settingsHint')}</p><div class="form-grid">
     <label class="field">${t('settingsCurrency')}<select name="currency">${['EUR', 'USD', 'GBP', 'CHF'].map(code => `<option value="${code}" ${prefs.currency === code ? 'selected' : ''}>${code}</option>`).join('')}</select></label>
     <label class="field">${t('settingsSeparators')}<select name="separators"><option value="auto" ${prefs.separators === 'auto' ? 'selected' : ''}>${t('settingsSeparatorsAuto')}</option><option value="it" ${prefs.separators === 'it' ? 'selected' : ''}>1.234,56 (IT)</option><option value="en" ${prefs.separators === 'en' ? 'selected' : ''}>1,234.56 (EN)</option></select></label>
-    </div>${formActions()}</form>`);
+    </div>${formActions()}</form>`
+    + `<section class="settings-legal" aria-labelledby="settings-legal-heading"><h3 id="settings-legal-heading">${t('legalSection')}</h3>${legalLinksHtml()}</section>`);
   renderNoticeStates();
   void loadNoticeProbe();
 }
@@ -6357,7 +6376,6 @@ function render() {
   if (session?.password_change_required) { $('#main').innerHTML = ''; return; }
   if (!session && (!loadError || loadError.status === 401)) {
     const passkeys = supportsPasskeys();
-    const termsHref = language === 'en' ? t('termsUrlEn') : t('termsUrl');
     const { date, shift } = operationalDay();
     $('#main').innerHTML = `<div class="cover">
       <div class="hero-frame">
@@ -6433,7 +6451,8 @@ function render() {
           <nav class="login-legal-links" aria-label="${esc(t('legalDocsLabel'))}">
             <a href="/privacy?lang=${language}" data-login-href="privacy" data-login-text="privacy">${esc(t('privacy'))}</a>
             <a href="/cookie-policy?lang=${language}" data-login-href="cookie" data-login-text="cookiePolicy">${esc(t('cookiePolicy'))}</a>
-            <a href="${esc(termsHref)}" data-login-href="terms" data-login-text="termsOfUse">${esc(t('termsOfUse'))}</a>
+            <a href="/condizioni?lang=${language}" data-login-href="conditions" data-login-text="conditions">${esc(t('conditions'))}</a>
+            <a href="${esc(contactHref())}" data-login-href="contact" data-login-text="controllerContact">${esc(t('controllerContact'))}</a>
           </nav>
         </div></div>
       </section>
@@ -6649,17 +6668,11 @@ function formError(form, error, format = errorMessage) {
 function showPasswordForm() {
   showModal(t('changePassword'), `<form id="password-form"><div class="form-error" role="alert" tabindex="-1" hidden></div><p>${t('passwordPolicy')}</p><div class="form-grid">${['current_password', 'new_password', 'confirm_password'].map((name, index) => `<label class="field">${t(['currentPassword', 'newPassword', 'confirmPassword'][index])}<input name="${name}" type="password" autocomplete="${index ? 'new-password' : 'current-password'}" required maxlength="1024" ${index ? 'minlength="12"' : ''}></label>`).join('')}</div>${formActions()}</form>`);
 }
-function emailFormContent(kind, privacyPublishable = false) {
-  if (kind === 'request' && !privacyPublishable) return `<p class="note" role="status">${esc(t('signupPrivacyUnavailable'))}</p>`;
-  return `<form id="${kind}-form"><div class="form-error" role="alert" tabindex="-1" hidden></div><label class="field">${t('email')}<input name="email" type="email" autocomplete="email" required maxlength="254"></label>${formActions()}</form>`;
+function emailFormContent() {
+  return `<form id="forgot-form"><div class="form-error" role="alert" tabindex="-1" hidden></div><label class="field">${t('email')}<input name="email" type="email" autocomplete="email" required maxlength="254"></label>${formActions()}</form>`;
 }
-async function showEmailForm(kind) {
-  const title = t(kind === 'request' ? 'requestAccess' : 'forgotPassword');
-  if (kind !== 'request') { showModal(title, emailFormContent(kind)); return; }
-  showModal(title, `<p role="status">${esc(t('loading'))}</p>`);
-  const version = modalVersion;
-  await loadNoticeStatus();
-  if (version === modalVersion) showModal(title, emailFormContent(kind, noticeAvailability?.privacy === true));
+function showEmailForm() {
+  showModal(t('forgotPassword'), emailFormContent());
 }
 async function fillLocationSuggestions(input) {
   const query = input.value.trim();
@@ -7493,7 +7506,7 @@ document.addEventListener('click', event => {
     },
     'wbs-expand': () => { document.querySelectorAll('.wbs-tree details').forEach(node => { node.open = true; }); },
     'wbs-collapse': () => { document.querySelectorAll('.wbs-tree details').forEach(node => { node.open = false; }); },
-    'change-password': showPasswordForm, 'request-access': () => showEmailForm('request'), 'forgot-password': () => showEmailForm('forgot'),
+    'change-password': showPasswordForm, 'forgot-password': () => showEmailForm(),
     logout, 'new-site': showSiteForm, 'new-task': showTaskForm, reload: loadData,
     'site-roles-retry': () => loadSiteRoles(siteId, { reload: true }),
     'site-role-assign': showSiteRoleForm,
@@ -7650,7 +7663,7 @@ document.addEventListener('submit', async event => {
     void askAssistant(text);
     return;
   }
-  if (!['deviation-owner-form', 'deviation-attribution-form', 'deviation-import-form', 'task-acceptance-form', 'wbs-form', 'task-wbs-form', 'saved-view-form', 'site-form', 'task-form', 'entry-form', 'diary-correction-form', 'transition-form', 'login-form', 'password-form', 'request-form', 'forgot-form', 'attachment-form', 'booking-form', 'booking-delete-form', 'impact-transition-form', 'progress-steps-form', 'progress-type-form', 'progress-hours-form', 'progress-declaration-form', 'progress-declaration-reconcile-form', 'tool-form', 'tool-delete-form', 'cert-form', 'cert-delete-form', 'hse-asset-form', 'hse-form', 'hse-delete-form', 'import-form', 'settings-form', 'site-settings-form', 'site-preset-form', 'site-assistant-form', 'shp-form', 'shp-status-form', 'shp-receipt-form', 'pkg-form', 'pkg-close-form', 'po-form', 'po-item-form', 'po-status-form'].includes(form.id)) return;
+  if (!['deviation-owner-form', 'deviation-attribution-form', 'deviation-import-form', 'task-acceptance-form', 'wbs-form', 'task-wbs-form', 'saved-view-form', 'site-form', 'task-form', 'entry-form', 'diary-correction-form', 'transition-form', 'login-form', 'password-form', 'forgot-form', 'attachment-form', 'booking-form', 'booking-delete-form', 'impact-transition-form', 'progress-steps-form', 'progress-type-form', 'progress-hours-form', 'progress-declaration-form', 'progress-declaration-reconcile-form', 'tool-form', 'tool-delete-form', 'cert-form', 'cert-delete-form', 'hse-asset-form', 'hse-form', 'hse-delete-form', 'import-form', 'settings-form', 'site-settings-form', 'site-preset-form', 'site-assistant-form', 'shp-form', 'shp-status-form', 'shp-receipt-form', 'pkg-form', 'pkg-close-form', 'po-form', 'po-item-form', 'po-status-form'].includes(form.id)) return;
   event.preventDefault();
   if (form.dataset.saving) return;
   if (form.id === 'login-form' && loginRetryUntil > Date.now()) return;
@@ -7775,8 +7788,8 @@ document.addEventListener('submit', async event => {
       if (version === modalVersion) closeModal();
       await loadData(); await syncQueue(); toast(t('passwordChanged')); return;
     }
-    if (['request-form', 'forgot-form'].includes(form.id)) {
-      await (form.id === 'request-form' ? api.requestAccess({ ...data, language }) : api.forgotPassword({ ...data, language }));
+    if (form.id === 'forgot-form') {
+      await api.forgotPassword({ ...data, language });
       if (version === modalVersion) closeModal();
       toast(t('emailAccepted')); return;
     }

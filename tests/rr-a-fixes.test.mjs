@@ -85,6 +85,7 @@ function loginUi({ flag, language = 'it', loadError = { status: 401 } }) {
     esc: String,
     button: () => '',
     supportsPasskeys: () => false,
+    contactHref: () => '/privacy?lang=it',
     // The renaissance hero shows the operational day and formats its date.
     dateLabel: value => value,
     operationalDay: () => ({ date: '2026-12-12', shift: 'day' }),
