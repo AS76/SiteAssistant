@@ -2,173 +2,154 @@
 
 Stable reference for UI, UX and handoff. Source of the values: `app/styles.css` (`:root`). The values are exported in [`design-system.tokens.json`](design-system.tokens.json).
 
-**Direction:** «Quaderno di cantiere» — warm paper, ink and brick; Source Serif 4 for headings, Source Sans 3 for interface text.
+**Direction:** «Tavola di cantiere» — industrial, flat, mineral and graphite; IBM Plex Sans for interface and headings, IBM Plex Mono for codes and figures.
 
 **Main rule:** no colour, font or radius outside these tokens. Exceptions are declared and approved, never introduced silently.
 
 ## 1. Tokens
 
+### 1.1 Surfaces and ink
+
 | Token | Value | Use |
 |---|---|---|
-| `--paper` | `#FAF6EC` | Page background |
-| `--surface` | `#FFFCF5` | Cards, panels, dialogs |
-| `--surface-2` | `#F2ECDD` | Secondary surfaces, selected rows, demo banners |
-| `--surface-3` | `#E9E1CE` | Subtle bands and separators |
-| `--ink` | `#1E1A15` | Primary text, headings, values |
-| `--ink-2` | `#544E46` | Secondary text, labels, quiet actions |
-| `--ink-3` | `#8B8378` | Tertiary metadata; only at ≥12px, never essential text |
-| `--rule` | `#E3DAC8` | Borders, separators, tables |
-| `--rule-2` | `#CFC3AC` | Stronger borders and controls |
-| `--brick` | `#8E2E24` | Dominant action, active navigation, emphasis |
-| `--brick-deep` | `#6E211A` | Hover/pressed dominant action |
-| `--brick-tint` | `#F7EAE4` | Site code, light emphasis |
-| `--radius` | `3px` | Notebook surfaces and notebook controls |
-| `--sans` | Source Sans 3 + system fallback | Interface text |
-| `--serif` | Source Serif 4 + Georgia fallback | Headings, brand, page titles |
-| `--mono` | IBM Plex Mono + fallback | Codes, IDs, timestamps, numeric tables |
+| `--bg-canvas` | `#F5F4ED` | Page background (alias `--paper`) |
+| `--bg-hero` | `#EFEFE5` | Public cover band |
+| `--surface` | `#FCFBF7` | Cards, panels, dialogs, inputs |
+| `--surface-2` | `#EAEBE2` | Table headers, demo/offline banners, row hover, selected rows |
+| `--surface-3` | `#DFE4DC` | Subtle bands, secondary hover, neutral pills |
+| `--shell-dark` | `#202D26` | Desktop rail (≥1180px), cover masthead, login aside (alias `--sidebar`) |
+| `--shell-dark-2` | `#212F27` | Hero monitor and dark technical panels |
+| `--shell-dark-elev` | `#354639` | Evidence card inside a dark panel |
+| `--on-dark` | `#F6F7EE` | Primary text on dark surfaces |
+| `--on-dark-muted` | `#D6E0D3` | Secondary text on dark surfaces |
+| `--ink` | `#18271F` | Primary text, headings, KPI values |
+| `--ink-2` | `#46584C` | Secondary text, labels, quiet actions (alias `--muted`) |
+| `--ink-3` | `#55665B` | Tertiary metadata and placeholders at ≥12px; now AA on both mineral surfaces |
+| `--rule` | `#C3C9BA` | Panel borders, dividers, table rows (alias `--line`) |
+| `--rule-2` | `#6B7D72` | Form controls, secondary buttons, non-text indicators |
+| `--rule-dark` | `#526053` | Borders on `--shell-dark` / `--shell-dark-2` |
 
-Historical aliases are kept so modules not yet rewritten inherit the new palette:
+### 1.2 Semantic colours and focus
 
-| Alias | Value |
-|---|---|
-| `--muted` | `var(--ink-2)` |
-| `--line` | `var(--rule)` |
-| `--green` | `var(--ink-2)` |
-| `--pale` | `var(--surface-2)` |
-| `--orange` | `var(--ink-2)` |
-| `--sidebar` | `var(--surface-2)` |
-| `--shadow` | `none` |
-
-**Contrast, calculated on the token values:** ink on paper **16.03:1**; ink-2 on paper **7.62:1**; ink-3 on paper **3.47:1** (large text or non-essential metadata only); paper on brick **7.58:1**; surface on brick **7.99:1**.
-
-### Known gaps
-
-- `--ink-3` is below 4.5:1: use it for metadata at 12px or larger, never for an instruction or a required value.
-- Legacy module cards and forms still use their historical component radii (8/9/12px) and semantic badge colours; they are not tokens. The notebook surfaces use `--radius: 3px`.
-- Do not add a new hex value for a state: use word + glyph + existing token.
-
-## 2. Typography
-
-Families: **Source Sans 3** (interface and body), **Source Serif 4** (headings and brand), **IBM Plex Mono** (codes, IDs, timestamps).
-
-| Role | Size / weight | Notes |
+| Token | Value | Use |
 |---|---|---|
-| Body | 15px / 1.5 | Application base |
-| Notebook page title | 32px / 600, serif | `--page-title-size`, line-height 1.05 |
-| Standard page H1 | 30px / 650 | Existing module headings; 26px at ≤800px |
-| Brand | 19px / 600, serif | Sidebar and topbar |
-| Panel H2 | 15px / 650 | Panel header |
-| Section heading | 12.5px / 700, uppercase | Notebook section head; ink-2 rule below |
-| Eyebrow | 10px / 750, uppercase | Context only, not a heading |
-| KPI | 35px / 620 | Numeric value |
-| Table label | 11px / 600 | Header |
-| Table cell | 12px | Minimum for tabular data |
-| Badge / state | 11px / 600 | Short labels only |
+| `--action` | `#255D45` | Primary action, active selection (alias `--green`, `--brick`) |
+| `--action-deep` | `#1E4D3B` | Hover/pressed primary action |
+| `--action-tint` | `#E4F1EA` | `In corso`, `Verificata`, selection tint |
+| `--on-action` | `#FFFFFF` | Text on the primary action |
+| `--hero-cta` | `#27382C` | Primary CTA on the public cover |
+| `--on-hero-cta` | `#F7F8EF` | Text on the cover CTA |
+| `--amber` | `#FFC866` | Priority signal on dark: active rail item, brand monogram, `DEMO` |
+| `--amber-signal` | `#FFD076` | Priority border inside the dark monitor |
+| `--amber-bg` | `#FBF3E4` | Priority block and attention notices |
+| `--amber-border` | `#8C421C` | 4px left border and priority tag on light (alias `--orange`) |
+| `--amber-ink` | `#462A1A` | Text inside the amber block |
+| `--review` | `#204B83` | `Da verificare`, verification context, focus ring on light |
+| `--review-bg` | `#EAF0FA` | Verification badge and informational notes |
+| `--critical` | `#8B2420` | Blocker errors, destructive confirmation, `Bloccata` |
+| `--critical-bg` | `#FDECEA` | Critical badge and error banner |
+| `--focus-light` | `#204B83` | `outline` on light surfaces |
+| `--focus-dark` | `#FFC866` | `outline` on rail, masthead and monitor |
 
-Do not introduce new weights or scales. For secondary hierarchy use `--ink-2`, not new sizes. Body text never goes below 12px; tabular data never below 12px.
+Historical aliases kept for incremental migration: `--paper`, `--muted`, `--line`, `--green`, `--pale`, `--orange`, `--brick`, `--brick-deep`, `--brick-tint`, `--sidebar`, `--shadow: none`.
 
-## 3. Shape and spacing
+**Contrast, calculated on the token values:** ink on canvas **13.99:1**; ink on hero **13.45:1**; ink-2 on canvas **6.90:1**; ink-3 on canvas **5.54:1**; white on action **7.69:1**; cover text on cover CTA **11.63:1**; review on review-bg **7.66:1**; critical on critical-bg **7.74:1**; amber-border on amber-bg **6.54:1**; amber-ink on amber-bg **11.55:1**; on-dark on shell-dark-2 **12.97:1**. Control border `--rule-2` on surface **4.22:1**, above the 3:1 non-text threshold.
 
-- **`--radius: 3px`** for notebook surfaces and notebook controls.
-- Legacy components still use 8px inputs/buttons, 9–12px cards and 15px dialogs until they are rewritten.
-- Main padding: `var(--shell-gutter)` — 16px below 640px, 24px at ≥640px, up to 38px on wide screens.
-- Notebook width: max 900px, centered; record tables may use the full width.
-- Touch target: minimum **44×44px** on pointer coarse; primary notebook action **48px**.
-- Focus: `outline: 2px solid var(--ink-2); outline-offset: 2px` on every interactive element, including `summary`. Never `outline: none` without a replacement.
+### 1.3 Type, space and shape
 
-## 4. Components
+- **Families:** IBM Plex Sans (interface and headings), IBM Plex Mono with `tabular-nums` (codes, dates, hours, money, counters). Both are self-hosted in `app/assets/fonts/`; no external font is loaded and the CSP is unchanged.
+- **Scale:** hero `clamp(36px, 6.2vw, 76px)/0.98` 700 `-0.05em`; page `clamp(26px, 3vw, 34px)/1.08` 700 `-0.03em`; KPI `clamp(24px, 2.4vw, 32px)/1.1` 600 mono; section `19px/1.25` 700; subhead `11.5px/1.3` 700 uppercase `0.07em`; body `15px/1.5`; meta `12.5px/1.4`; badge `11.5px/1.2` 700. No operational label below 11px; table cells at least 13px desktop.
+- **Spacing:** 4px scale — 4, 8, 12, 16, 20, 24, 32, 48.
+- **Gutters:** `16px` below 640px, `24px` at 640–1179px, `clamp(24px, 2.4vw, 36px)` at ≥1180px.
+- **Radii:** `--radius-sm: 3px` (badges, buttons, inputs, inline items), `--radius-md: 5px` (panels, cards, tables, monitor), `--radius-lg: 8px` (dialogs and overlays only; full-screen dialogs at ≤620px use 0). `--radius: 3px` remains the compatibility alias.
+- **Elevation:** `--shadow: none` on base planes. Only overlays use `--shadow-overlay: 0 18px 42px rgba(24, 39, 31, 0.16)`.
+- **Focus:** `outline: 2px solid var(--focus-light); outline-offset: 2px` on light; `var(--focus-dark)` on rail, masthead, monitor and login aside. Never `outline: none` without a replacement.
 
-### Button
-- **Primary:** `--brick` background, `--surface` text, `--brick` border; hover `--brick-deep`.
+## 2. Components
+
+### Shell and navigation
+- Desktop rail ≥1180px: 224px, `--shell-dark`, brand monogram `S` in an amber square, `Oggi` first, then three `<details class="nav-group">` sections. Active item: amber text, amber left border 3px, `rgba(255,200,102,.12)` background, minimum 44px.
+- Context topbar: `--surface`, 1px `--rule` bottom border. Site selector with a mono code pill; operational day with shift; actor and effective role; compact AI, settings (monoline SVG, no emoji), manual, language and sign-out.
+- Mobile (<640px): fixed bottom bar 56px plus safe area, active item marked by a 2px `--action` top border. Labels stay on one line at 320px.
+- Public cover uses the dark masthead (`html[data-session="none"]`) and the industrial hero.
+
+### Buttons
+- **Primary:** `--action` background and border, `#FFFFFF` text; hover `--action-deep`; minimum 48px on primary CTAs.
 - **Secondary:** `--surface`, `--rule-2` border, `--ink` text; hover `--surface-2`.
-- **Danger:** existing component red (`#a73c37` text, `#e5c4c1` border). It is not a token: use only for destructive actions that are already planned.
-- **Disabled:** opacity 0.5, `cursor: not-allowed`.
-- **Loading:** label replaced or spinner, `aria-busy="true"`, disabled.
-- One dominant action per view. Secondary actions stay text or outline.
+- **Danger:** `--critical` text and border on `--critical-bg`.
+- **Disabled:** opacity 0.5, `cursor: not-allowed`. One dominant action per view.
 
 ### Badge and state
-- Base: 11px, padding 4px 8px, 5px radius, weight 600.
-- Status uses **word + glyph**: `○ da fare`, `▶ in corso`, `◆ da verificare`, `▲ bloccata`, `✓ chiusa`, `→ in arrivo`.
-- Colour is never the only channel.
-- Legacy status variants still exist for modules not yet rewritten; do not replicate their hex values elsewhere.
+- Base: 11.5px, 700, 3px radius, 1px border. Every state carries glyph + word: `○ Da fare`, `▶ In corso`, `◆ Da verificare`, `▲ Bloccata`, `✓ Chiusa`, `→ In arrivo`.
+- Amber is for priority/attention; critical red for blockers and destructive outcomes; review blue for verification; green for positive operational states. Colour is never the only channel.
+- Orthogonal states stay separate: record status, source/completeness, permission and offline sync.
 
-### Panel / Card
-- 1px `--rule` border, notebook radius 3px (legacy 12px), no shadow.
-- Header with H2 and actions.
-- Error state: inline message, `--rule-2` border, Retry button.
+### Panel, card and list
+- 1px `--rule` border, `--radius-md`, `--surface`, no shadow. Header band `--surface-2`.
+- Operational row: minimum 56px, 1px `--rule` separator, `--surface-2` hover.
+- Priority block: `--amber-bg`, 1px `--rule`, 4px `--amber-border` left, title 18–22px, one primary CTA `Apri il blocco` at 48px.
 
 ### Table
-- Header 11px on `--surface-2`; cells 12px; bottom border `--rule`.
-- On mobile: stacked cards or contained horizontal scroll. Never 9 columns at 9px.
+- Header 11.5px, uppercase, `--surface-2`; cells 13px; numbers mono and tabular.
+- Below 800px tables collapse into cards through `data-label`; only the owner permission matrix and print reports scroll horizontally.
+- Sorting uses `<th scope="col" aria-sort>` with a `<button class="th-sort">` child, never `role="button"` on the cell.
 
 ### Form
-- Visible label above the field; asterisk + text for required fields, not colour alone.
-- Error below the field, with icon and text; `role="alert"` for submit errors.
-- Notebook fields use `--radius: 3px`; legacy fields keep 8px.
+- Visible label above the field; help text in `--ink-2`. Controls use `--rule-2`, `--radius-sm`, minimum 44px, and 16px text on phones to prevent iOS zoom.
+- Errors sit under the field or in a `role="alert"` banner, with text and `aria-invalid` where applicable; the user's input is preserved.
 
-### Empty state
-- Centred, generous padding, strong title, `--ink-2` text, a single primary action.
-- Always distinguish **empty** from **loading** and from **error**.
+### Empty, loading, error, offline
+- **Empty:** shared `.empty` with a 28px glyph, 18px bold title, causal text in `--ink-2`, at most one primary action.
+- **Loading:** `aria-busy="true"`, skeleton bars on `--surface-2` with reserved height; animation disabled under `prefers-reduced-motion`.
+- **Error:** critical banner with explicit 404 / 403 / 409 / 401 / network wording and a working retry.
+- **Offline:** persistent banner under the topbar: `▲ Modalità offline`, `▶ N modifiche in coda`, `◆ Esito non confermato`, review context in `--review-bg`.
 
 ### Dialog
-- `--surface` background, `--rule` border, notebook radius 3px (legacy 15px), focus trap, Esc to close, initial focus on the safe action.
-- Confirmation for destructive actions; otherwise a toast with Undo for 8–10 s.
+- `--surface`, `--rule-2` border, `--radius-lg`, `--shadow-overlay`, backdrop `rgba(24,39,31,.48)`.
+- Stable header with title and 44×44 close button across loading and loaded states; focus returns to the trigger; unsaved-draft guard preserved.
 
-## 5. Responsive
+## 3. Responsive
 
 | Breakpoint | Behaviour |
 |---|---|
-| ≥ 1180px | Fixed rail 216px; hide topbar brand and topbar navigation; show actor name; site control max 420px |
-| 640–1179px | Topbar with brand/actions, site + operational day, horizontal navigation; no rail |
-| < 640px | Bottom navigation 56px + safe area; topbar brand/actions; site selector on its own row; page title 26px |
-| ≤ 520px | Legacy module grids collapse; tables become cards; filters wrap; two-column KPI |
+| ≥ 1180px | Fixed rail 224px; topbar shows site, operational day, actor/actions; actor name visible |
+| 640–1179px | Topbar with brand/actions, site + operational day, horizontal navigation |
+| < 640px | Bottom bar 56px + safe area; topbar brand/actions; site selector full width; KPI grid 2 columns |
+| ≤ 520px | Module grids collapse; tables become cards; filters wrap; page title 26px |
+| 320px | No horizontal page scroll; 6 bottom slots at 10.5px labels; 24–26px page title; KPI 2 columns |
 
 What must never disappear on mobile: offline/sync state, status badge with text, the role's primary action, the record identifier, the reason for a block or a rejection.
 
-## 6. Accessibility — non-negotiable rules
+## 4. Accessibility — non-negotiable rules
 
 1. AA contrast: 4.5:1 for normal text, 3:1 for large text and graphic indicators.
 2. Never communicate a state with colour alone: text, icon or shape is required.
-3. Touch target ≥ 44×44 on pointer coarse; no font below 12px for tabular data.
+3. Touch target ≥ 44×44 on pointer coarse; primary CTA 48px; no tabular data below 13px.
 4. Visible focus on every interactive element; tab order = DOM order.
 5. Errors and confirmations announced (`role="alert"`, `aria-live`), not only visual.
 6. Photos: descriptive alt (what, where, when), not the file name.
 7. Destructive actions: explicit confirmation or undo; never silent.
-8. Viewport zoom must not be disabled; if a legacy rule blocks it, it is a known defect, not a design rule.
+8. Viewport zoom must not be disabled.
 
-## 7. What not to do
+## 5. What not to do
 
-- Introduce new hex values, gradients, fonts or radii without a token proposal.
-- Use `--ink-3` for small essential text.
+- Introduce new hex values, gradients, fonts or radii outside `:root`.
+- Use `--ink-3` as the only carrier of essential text.
+- Use `role="button"` on `<th>`.
+- Reuse red/amber for decoration: they mean block or attention.
 - Replace labels with icons only on touch.
 - Hide filters or records without an alternative path.
-- Use relative dates only in audit contexts.
-- Drop the focus ring, or remove it without a replacement.
 
-## 8. Maintenance
+## 6. Maintenance
 
 1. The value is born in `app/styles.css` (`:root`).
 2. `design-system.tokens.json` is regenerated from the same block.
-3. Pixel updates this document for semantics and usage; Codex implements values and consistency tests.
-4. A test/CI should fail if CSS and JSON diverge. The automated check is Codex's responsibility; meanwhile this is the manual verification, run from the repository root:
-
-```sh
-python3 - <<'PY'
-import re, json, sys
-css = open('app/styles.css').read()
-body = re.search(r':root\{(.*?)\}', css, re.S).group(1)
-live = {n: v.strip() for n, v in re.findall(r'(--[a-z0-9-]+)\s*:\s*([^;]+);', body)}
-doc = json.load(open('docs/design-system.tokens.json'))['tokens']
-if live != doc:
-    diff = {k: (live.get(k), doc.get(k)) for k in set(live) | set(doc) if live.get(k) != doc.get(k)}
-    print('Token drift:', diff)
-    sys.exit(1)
-print('Token OK:', len(live))
-PY
-```
-
+3. Pixel owns semantics and usage; Codex implements values and consistency tests.
+4. `tests/desktop-navigation.test.mjs` fails if CSS and JSON diverge or if a contrast pair drops below its threshold. The same suite checks the token values.
 5. Every exception must be written in the "Approved exceptions" section with reason and date.
 
 ## Approved exceptions
 
-- **Legacy module surfaces (2026-11-21):** cards and forms outside Oggi, Diario, Attività and Deviazioni keep their historical radii and semantic badge colours while the redesign proceeds module by module. They inherit the new palette through the aliases.
+- **Operational modules migrated (2026-12-12, slice 2):** Tasks, Deviations, Diary, Progress, Settings and the secondary registers (WIR/NCR, HSE, documents, correspondence, tools, places, handover, import status) now resolve surfaces, tables, badges, toolbars and record cards to these tokens. Earlier module rules survive only where they describe layout; the semantic badge palettes are overridden by the shared badge layer. The print report and the hero grid texture stay as declared below.
+- **Hero grid texture (2026-12-12):** the dark monitor keeps the 25px repeating grid from the approved reference; it is a texture inside an isolated panel, never a gradient on a content surface.
+- **Legacy print rules (2026-12-12):** the printable report keeps its A4 black/white overrides, including `currentColor` bars, so it remains legible on paper.

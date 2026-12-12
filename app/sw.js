@@ -1,7 +1,7 @@
 import { createApi } from './api.mjs';
 import { getMirror, replayOps, SYNC_TAG } from './offline.mjs';
 
-const VERSION = 'siteassistant-v15-97';
+const VERSION = 'siteassistant-v15-99';
 const SHELL = `${VERSION}-shell`;
 const DATA = `${VERSION}-data-`;
 const shellUrls = [
@@ -12,6 +12,13 @@ const shellUrls = [
   './domain.mjs', './hse-permissions.mjs', './dashboard-layout.mjs', './certifications-expiring-ui.mjs', './i18n.mjs', './language.mjs', './offline.mjs', './manifest.webmanifest', './assets/logo.svg',
   './assets/fonts/SourceSans3-normal-300-700-37.woff2', './assets/fonts/SourceSans3-italic-400-30.woff2',
   './assets/fonts/SourceSerif4-normal-400-11.woff2', './assets/fonts/SourceSerif4-italic-400-5.woff2',
+  './assets/fonts/plex-sans-400-latin.woff2', './assets/fonts/plex-sans-400-latin-ext.woff2',
+  './assets/fonts/plex-sans-500-latin.woff2', './assets/fonts/plex-sans-500-latin-ext.woff2',
+  './assets/fonts/plex-sans-600-latin.woff2', './assets/fonts/plex-sans-600-latin-ext.woff2',
+  './assets/fonts/plex-sans-700-latin.woff2', './assets/fonts/plex-sans-700-latin-ext.woff2',
+  './assets/fonts/plex-mono-400-latin.woff2', './assets/fonts/plex-mono-400-latin-ext.woff2',
+  './assets/fonts/plex-mono-500-latin.woff2', './assets/fonts/plex-mono-500-latin-ext.woff2',
+  './assets/fonts/plex-mono-600-latin.woff2', './assets/fonts/plex-mono-600-latin-ext.woff2',
 ].map(path => new URL(path, self.registration.scope).href);
 self.addEventListener('install', event => {
   event.waitUntil((async () => {

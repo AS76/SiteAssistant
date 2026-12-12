@@ -513,7 +513,8 @@ test('the view fetches nothing when the quality module is off', () => {
 
 test('the shell ships the module and the version was bumped', () => {
   assert.match(swSource, /'\.\/quality-ui\.mjs'/);
-  assert.match(swSource, /siteassistant-v15-97/);
+  const swVersion = Number(/const VERSION = 'siteassistant-v15-(\d+)'/.exec(swSource)?.[1]);
+  assert.ok(swVersion >= 99, `cache version ${swVersion}`);
 });
 
 test('formatting helpers do not invent an instant', () => {

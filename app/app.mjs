@@ -63,6 +63,11 @@ let logoutPending = false;
 // without discarding them.
 const $ = selector => document.querySelector(selector);
 const esc = value => String(value ?? '').replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
+// The public cover's access panel is an in-page target, not a route. The router
+// ignores its fragment, so a deep link keeps the default destination (Today on
+// mobile) and the sign-in form instead of being rewritten to the overview.
+const LOGIN_PANEL_HASH = '#login-panel';
+const routeHash = hash => (hash === LOGIN_PANEL_HASH ? '' : hash);
 let session = null;
 // Set when the server rejects a live session with 401: the login screen shows
 // the session-expired notice and keeps pending offline operations visible
@@ -80,7 +85,7 @@ function initLanguage() {
   language = interfaceLanguage();
 }
 let state = { sites: [], tasks: [], diary: [], attachments: [] }, siteId, actor = '', loading = true, loadError = null, toastTimer, modalVersion = 0;
-let view = initialView({ width: window.innerWidth, hash: location.hash });
+let view = initialView({ width: window.innerWidth, hash: routeHash(location.hash) });
 let filters = { search: '', status: '', person: '', priority: '', kind: '' };
 let taskView = 'board';
 let taskSort = defaultViewState().sort, taskColumns = [...TASK_COLUMNS];
@@ -236,10 +241,15 @@ const paths = {
   execution:'<path d="m8 5 11 7-11 7V5Z"/>',review:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',closed:'<circle cx="12" cy="12" r="9"/><path d="m7 12 3 3 7-7"/>',overdue:'<path d="m12 3 10 18H2L12 3Zm0 6v5m0 3h.01"/>',
 };
 const icon = key => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[key] || paths.tasks}</svg>`;
-const badge = (status, label = t(status)) => `<span class="badge ${esc(status)}">${esc(label)}</span>`;
+const badgeGlyphs = {
+  todo: '○', open: '○', draft: '○', in_progress: '▶', work_completed: '◆', to_verify: '◆',
+  blocked: '▲', rejected: '▲', closed: '✓', approved: '◆', available: '✓', in_use: '▶',
+  maintenance: '▲', urgent: '▲', high: '▲', retired: '◇', cancelled: '◇',
+};
+const badge = (status, label = t(status)) => `<span class="badge ${esc(status)}">${badgeGlyphs[status] ? `<span class="badge-glyph" aria-hidden="true">${badgeGlyphs[status]}</span> ` : ''}${esc(label)}</span>`;
 const taskStatusLabel = status => t(status === 'closed' ? 'notebookClosed' : status);
 const formalAcceptanceLabel = task => t(taskFormalAcceptance(task) === 'accepted' ? 'evidenceAccepted' : 'evidenceAcceptanceNotRecorded');
-const priorityBadge = priority => priority !== 'normal' ? `<span class="badge ${esc(priority)}">${esc(t(priority))}</span>` : '';
+const priorityBadge = priority => priority !== 'normal' ? `<span class="badge ${esc(priority)}"><span class="badge-glyph" aria-hidden="true">${priority === 'urgent' ? '▲' : '◆'}</span> ${esc(t(priority))}</span>` : '';
 const button = (key, command, extra = '', css = '') => `<button type="button" class="${css}" data-command="${command}" ${extra}>${t(key)}</button>`;
 const assignmentKind = kind => t({ person: 'taskAssignmentPerson', team: 'taskAssignmentTeam', company: 'company' }[kind]);
 const assignmentName = target => `${esc(target.name)} · ${esc(assignmentKind(target.kind))}`;
@@ -576,7 +586,7 @@ function renderOffline() {
   const review = signedIn ? pendingOps.filter(op => attachmentProvenanceNeedsReview(op) || op.status === 'failed' || op.status === 'uncertain') : [];
   const state = offlineBannerState({ offline, storageError, swUnavailable, pending: pendingOps.length });
   banner.hidden = !state.visible;
-  const markup = `${state.offline ? `<strong>${t('offlineNotice')}</strong> ` : ''}${state.storage ? `<strong>${t('offlineStorageUnavailable')}</strong> ` : ''}${state.serviceWorker ? `<strong>${t('offlineSwUnavailable')}</strong> ` : ''}${state.pending ? `<span>${state.pending} ${t('syncPending')}</span>${signedIn ? ` ${button('syncNow', 'sync-now')}` : ''}` : ''}${review.length ? `<ul>${review.map(offlineOperationError).join('')}</ul>` : ''}`;
+  const markup = `${state.offline ? `<strong><span aria-hidden="true">▲</span> ${t('offlineNotice')}</strong> ` : ''}${state.storage ? `<strong><span aria-hidden="true">▲</span> ${t('offlineStorageUnavailable')}</strong> ` : ''}${state.serviceWorker ? `<strong><span aria-hidden="true">▲</span> ${t('offlineSwUnavailable')}</strong> ` : ''}${state.pending ? `<span><span aria-hidden="true">▶</span> ${state.pending} ${t('syncPending')}</span>${signedIn ? ` ${button('syncNow', 'sync-now')}` : ''}` : ''}${review.length ? `<ul>${review.map(offlineOperationError).join('')}</ul>` : ''}`;
   if (markup !== offlineBannerMarkup) banner.innerHTML = offlineBannerMarkup = markup;
 }
 async function retryOfflineAttachment(form) {
@@ -705,14 +715,18 @@ function renderChrome() {
   const appChromeLoading = Boolean(session) && loading;
   document.querySelector('.topbar').classList.toggle('chrome-loading', appChromeLoading);
   document.documentElement.lang = language;
-  if (document.documentElement.dataset) document.documentElement.dataset.lang = language;
+  if (document.documentElement.dataset) {
+    document.documentElement.dataset.lang = language;
+    // The public cover uses the dark masthead; the authenticated shell keeps the mineral topbar.
+    document.documentElement.dataset.session = session && !session.password_change_required ? 'active' : 'none';
+  }
   document.title = `SiteAssistant · ${t(session ? view : 'login')}`;
   renderAssistantChrome();
   const nav = $('#navigation');
   const rail = window.matchMedia('(min-width: 1180px)').matches;
   const destinations = rail ? [] : visibleModules(headerNavItems(), currentModules());
   const more = !rail && !destinations.includes(view);
-  const navLabel = key => t(({ bookings: 'bookingsShort', diary: 'diaryNav', progress: rail ? 'progress' : 'progressShort', client_messages: 'clientMessages' })[key] || key);
+  const navLabel = key => t(({ bookings: 'bookingsShort', diary: 'diaryNav', deviations: (window.innerWidth || 0) < 640 ? 'deviationsShort' : 'deviations', progress: rail ? 'progress' : 'progressShort', client_messages: 'clientMessages' })[key] || key);
   const navLink = key => {
     const active = view === key;
     return `<a href="#${key}"${active ? ' aria-current="page"' : ''}>${icon(key)}<span>${navLabel(key)}</span></a>`;
@@ -728,10 +742,16 @@ function renderChrome() {
   $('.site-control').hidden = !accountReady && !appChromeLoading;
   $('#site-label').textContent = t('site');
   $('#settings-button').title = t('settingsTitle');
-  $('#settings-button').hidden = Boolean(session?.password_change_required);
+  $('#settings-button').hidden = Boolean(session?.password_change_required) || !session;
   $('#settings-button').setAttribute('aria-label', t('settingsTitle'));
   $('#manual-link').textContent = t('manual');
   $('#manual-link').href = `https://as76.github.io/SiteAssistant/${language === 'en' ? 'en/' : ''}${session ? manualPages[view] || '' : 'guida/accesso/'}`;
+  const loginLink = $('#login-link');
+  if (loginLink) {
+    loginLink.hidden = Boolean(session);
+    loginLink.textContent = t('login');
+    loginLink.href = '#login-panel';
+  }
   $('#privacy-link').textContent = t('privacy');
   $('#privacy-link').href = `/privacy?lang=${language}`;
   $('#cookie-link').textContent = t('cookiePolicy');
@@ -870,7 +890,10 @@ const notebookStates = {
   blocked: ['▲', 'blocked'], closed: ['✓', 'notebookClosed'], upcoming: ['→', 'todayUpcoming'],
 };
 function notebookState(status, state = Object.hasOwn(notebookStates, status) ? notebookStates[status] : null) {
-  return state ? `<span class="notebook-state"><span aria-hidden="true">${state[0]}</span> ${esc(t(state[1]))}</span>` : '';
+  // The data tone travels with the word and the glyph: colour is a third channel,
+  // never the only one.
+  const tone = esc(status || 'unknown');
+  return state ? `<span class="notebook-state notebook-state-${tone}"><span aria-hidden="true">${state[0]}</span> ${esc(t(state[1]))}</span>` : '';
 }
 const notebookSync = entity => entity.syncStatus ? `<span class="notebook-meta">${t(entity.syncStatus === 'failed' ? 'syncFailed' : 'syncPending')}</span>` : '';
 const notebookPriority = priority => priority !== 'normal' ? `<span class="notebook-meta">${esc(t(priority))}</span>` : '';
@@ -1297,18 +1320,18 @@ function earnedValueSummary(value) {
     + (value.items_without_hours ? `<p class="note">${t('earnedValueMissingHours')}: ${coreNumber(value.items_without_hours, 'count')}</p>` : '')
     + `<details class="earned-help"><summary>${t('earnedValueHowTo')}</summary><p>${t('earnedValueFormula')}</p></details>`;
 }
-const STATUS_COLORS = { open: '#b96027', approved: '#3b69a0', in_progress: '#126c57',
-  work_completed: '#6b8f86', closed: '#377348', rejected: '#a73c37' };
+const STATUS_COLORS = { open: 'var(--amber-border)', approved: 'var(--review)', in_progress: 'var(--action)',
+  work_completed: 'var(--ink-3)', closed: 'var(--ink)', rejected: 'var(--critical)' };
 function donut(data, total) {
   const radius = 54, circumference = 2 * Math.PI * radius;
   let offset = 0;
   const arcs = data.filter(row => row.count > 0).map(row => {
     const fraction = total ? row.count / total : 0;
-    const segment = `<circle r="${radius}" cx="70" cy="70" fill="transparent" stroke="${STATUS_COLORS[row.status] || '#94a3a3'}" stroke-width="18" stroke-dasharray="${(fraction * circumference).toFixed(2)} ${circumference.toFixed(2)}" stroke-dashoffset="${(-offset * circumference).toFixed(2)}" transform="rotate(-90 70 70)"></circle>`;
+    const segment = `<circle r="${radius}" cx="70" cy="70" fill="transparent" stroke="${STATUS_COLORS[row.status] || 'var(--ink-3)'}" stroke-width="18" stroke-dasharray="${(fraction * circumference).toFixed(2)} ${circumference.toFixed(2)}" stroke-dashoffset="${(-offset * circumference).toFixed(2)}" transform="rotate(-90 70 70)"></circle>`;
     offset += fraction;
     return segment;
   }).join('');
-  return `<svg class="donut" viewBox="0 0 140 140" role="img" aria-label="${t('dashDeviations')}"><circle r="${radius}" cx="70" cy="70" fill="transparent" stroke="#edf1ef" stroke-width="18"></circle>${arcs}<text x="70" y="68" text-anchor="middle" class="donut-value">${total}</text></svg>`;
+  return `<svg class="donut" viewBox="0 0 140 140" role="img" aria-label="${t('dashDeviations')}"><circle r="${radius}" cx="70" cy="70" fill="transparent" stroke="var(--surface-3)" stroke-width="18"></circle>${arcs}<text x="70" y="68" text-anchor="middle" class="donut-value">${total}</text></svg>`;
 }
 function sectionBars(rows) {
   const max = Math.max(1, ...rows.map(row => Math.max(row.actual ?? 0, row.planned ?? 0)));
@@ -1345,7 +1368,7 @@ function renderOverviewWidgets(target, widgets, data, failed = false) {
     kpis.kpi_settled_claims = money(data.claims.settled);
     const maxHours = Math.max(1, ...weeks.map(row => row.appBookedHours));
     content.deviations_by_status = panel('dashDeviations', `<div class="dash-donut">${donut(data.deviations, total)}
-      <ul class="donut-legend">${data.deviations.map(row => `<li><i style="background:${STATUS_COLORS[row.status] || '#94a3a3'}"></i>${esc(t(deviationStatusLabelKey(row.status)))}<strong>${row.count}</strong></li>`).join('')}</ul></div>`);
+      <ul class="donut-legend">${data.deviations.map(row => `<li><i style="background:${STATUS_COLORS[row.status] || 'var(--ink-3)'}"></i>${esc(t(deviationStatusLabelKey(row.status)))}<strong>${row.count}</strong></li>`).join('')}</ul></div>`);
     content.progress_by_section = panel('dashProgress', data.progress.length ? sectionBars(data.progress) : `<p class="note">${t('noResults')}</p>`);
     const weeklyChart = weeks.length ? `<ul class="mini-bars weekly-hours">${weeks.map(row => `<li><span class="bar-label">${esc(row.week)}</span><span class="bar-track"><span class="bar-actual" style="width:${(row.appBookedHours / maxHours * 100).toFixed(1)}%"></span></span><span class="bar-value"><span>${t('coreAppBookedHours')}: ${number(row.appBookedHours)}</span>${row.sourceWorkTime == null ? '' : `<span>${t('coreSourceWorkTime')}: ${number(row.sourceWorkTime)}</span>`}</span></li>`).join('')}</ul>` : `<p class="note">${t('noResults')}</p>`;
     content.hours_by_week = panel('dashHours', weeklyChart + hoursDetail);
@@ -1358,7 +1381,9 @@ function renderOverviewWidgets(target, widgets, data, failed = false) {
     const coverage = data?.claims.coverage?.[claim];
     const detail = coverage ? `<small>${esc(t('dashClaimCoverage').replace('{known}', coverage.known).replace('{total}', coverage.total))}</small>` : '';
     const value = data ? (kpis[widget.id] == null ? t('coreUnknown') : String(kpis[widget.id])) : t(failed ? 'apiError' : 'loading');
-    const body = `<span>${t(widget.label)}</span><strong>${esc(value)}</strong>${widget.id === 'kpi_booked_hours' ? hoursDetail : detail}`;
+    const hoursSource = widget.id === 'kpi_booked_hours'
+      ? `<details class="kpi-definition"><summary>${t('kpiHoursDetail')}</summary>${hoursDetail}</details>` : detail;
+    const body = `<span>${t(widget.label)}</span><strong>${esc(value)}</strong>${hoursSource}`;
     if (widget.id !== 'kpi_open_deviations') return `<div class="kpi-card" data-widget="${widget.id}">${body}</div>`;
     // REN-03: the deviation KPI opens the list with the same rule, and states
     // the definition next to the figure instead of leaving it implicit.
@@ -1459,7 +1484,7 @@ async function submitDashboardLayout(form, reset = false) {
 function renderSites() {
   $('#main').innerHTML = heading('sitesTitle', 'sitesSub', canCreateSite() ? button('newSite', 'new-site', '', 'primary') : '') + `<div class="site-grid">${state.sites.map(site => {
     const tasks = state.tasks.filter(task => task.siteId === site.id), count = counts(tasks);
-    return `<article class="site-card ${site.id === siteId ? 'selected' : ''}"><span class="site-code">${esc(site.code)}</span><h2>${esc(site.name)}</h2><p>${esc(site.location || '—')}</p>${site.jurisdiction ? `<p class="note">${esc(t('siteJurisdiction'))} · ${esc(siteJurisdictionLabel(site))}</p>` : ''}<div class="site-counts"><span><strong>${tasks.length}</strong>${t('tasks')}</span><span><strong>${tasks.length - count.closed}</strong>${t('nonClosed')}</span></div>
+    return `<article class="site-card ${site.id === siteId ? 'selected' : ''}"><span class="site-code">${esc(site.code)}</span><h2>${esc(site.name)}</h2><p>${esc(site.location || '—')}</p>${site.content_language ? `<p class="note">${esc(t(site.content_language === 'en' ? 'siteDataEn' : 'siteDataIt'))}</p>` : ''}${site.jurisdiction ? `<p class="note">${esc(t('siteJurisdiction'))} · ${esc(siteJurisdictionLabel(site))}</p>` : ''}<div class="site-counts"><span><strong>${tasks.length}</strong>${t('tasks')}</span><span><strong>${tasks.length - count.closed}</strong>${t('nonClosed')}</span></div>
       <div class="progress-track" aria-hidden="true"><span style="width:${tasks.length ? count.closed / tasks.length * 100 : 0}%"></span></div><p>${site.start ? dateLabel(site.start) : '—'} → ${site.end ? dateLabel(site.end) : '—'}</p>${button(site.id === siteId ? 'selected' : 'openSite', 'select-site', `data-id="${esc(site.id)}"`, site.id === siteId ? 'small' : 'primary small')}</article>`;
   }).join('')}</div>`;
   if (siteId && !offline && moduleVisible('tasks') && moduleVisible('deviations')) {
@@ -3339,8 +3364,15 @@ function enhanceCoreTables() {
     const headers = [...table.querySelectorAll('thead th')];
     headers.forEach((th, index) => {
       th.classList.add('sortable');
-      th.setAttribute('tabindex', '0');
-      th.setAttribute('role', 'button');
+      // A column header stays a columnheader: sorting lives on a button inside
+      // the cell, so screen readers keep the table semantics and Enter/Space
+      // keep working through the native control.
+      const label = th.textContent.trim();
+      const sortButton = document.createElement('button');
+      sortButton.type = 'button';
+      sortButton.className = 'th-sort';
+      sortButton.innerHTML = `<span>${esc(label)}</span>`;
+      th.replaceChildren(sortButton);
       const toggle = () => {
         const current = table.dataset.sortColumn === String(index) ? table.dataset.sortDirection : null;
         const direction = current === 'asc' ? 'desc' : 'asc';
@@ -3356,8 +3388,7 @@ function enhanceCoreTables() {
         }).forEach(row => body.append(row));
         applyColumnFilters(table);
       };
-      th.addEventListener('click', toggle);
-      th.addEventListener('keydown', event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); toggle(); } });
+      sortButton.addEventListener('click', toggle);
     });
     if (columnFiltersOn && window.matchMedia('(min-width: 801px)').matches) {
       const row = document.createElement('tr');
@@ -5214,14 +5245,51 @@ function passkeyFormError(form, error) {
 }
 
 function localizeLogin(form) {
-  $('#main').querySelectorAll('[data-login-text]').forEach(element => {
+  const main = $('#main');
+  main.querySelectorAll('[data-login-text]').forEach(element => {
     element.textContent = t(element.dataset.loginText);
   });
+  // The cover labels that assistive technology reads follow the same switch.
+  main.querySelectorAll('[data-login-aria]').forEach(element => {
+    element.setAttribute('aria-label', t(element.dataset.loginAria));
+  });
+  if (!form) return;
   form.querySelector('.password-toggle').setAttribute('aria-label',
     t(form.elements.password.type === 'password' ? 'showPassword' : 'hidePassword'));
   const error = form.querySelector('.form-error');
   if (!error.hidden) error.textContent = error.localizedMessage();
   updateLoginRetry(form);
+}
+
+// The cover CTA and the topbar link target the access panel in place: the panel
+// is not a route, so the fragment never reaches the router, which would re-render
+// the public cover and discard the credentials already typed.
+function scrollToLoginPanel() {
+  const panel = $('#login-panel');
+  if (!panel) return false;
+  panel.scrollIntoView({ block: 'start' });
+  const email = panel.querySelector('#login-form [name=email]');
+  // An empty field takes focus so keyboard users land in the form; a value the
+  // user already typed keeps the focus where it is and is never touched.
+  if (email && !email.value) email.focus({ preventScroll: true });
+  return true;
+}
+
+function handleCoverLinkClick(event) {
+  const link = event.target?.closest?.(`a[href="${LOGIN_PANEL_HASH}"]`);
+  if (!link) return;
+  event.preventDefault();
+  scrollToLoginPanel();
+}
+
+function handleRouteChange() {
+  // Arriving on the access panel keeps the current view and the form as typed.
+  if (location.hash === LOGIN_PANEL_HASH) { scrollToLoginPanel(); return; }
+  const next = location.hash.slice(1);
+  view = initialView({ width: window.innerWidth, hash: next ? `#${next}` : '#overview' });
+  if (view !== 'tasks') originContext = null;
+  if (view !== 'report') reportPrintIntent = null;
+  closeModal(); render(); $('#main').focus();
 }
 
 let loginRetryUntil = 0, loginRetryTimer;
@@ -6170,32 +6238,65 @@ function render() {
   if (session?.password_change_required) { $('#main').innerHTML = ''; return; }
   if (!session && (!loadError || loadError.status === 401)) {
     const passkeys = supportsPasskeys();
-    $('#main').innerHTML = `<section class="panel"><div class="panel-body">
-      <h1 data-login-text="login"></h1>
-      ${sessionExpiredNotice ? `<p class="session-expired-notice" role="status" data-login-text="authRequired"></p>` : ''}
-      <p class="note demo-login-notice" role="note">
-        <strong data-login-text="demoNoticeTitle"></strong>
-        <span data-login-text="demoNoticeText"></span>
-        <span data-login-text="demoNoticeWipe"></span>
-      </p>
-      <form id="login-form">
-        <div class="form-error" role="alert" tabindex="-1" hidden></div>
-        <div id="login-rate-limit" class="form-error" role="alert" tabindex="-1" hidden></div>
-        <div class="form-grid">
-          <label class="field"><span data-login-text="email"></span><input name="email" type="email" autocomplete="username" required></label>
-          <label class="field"><span data-login-text="password"></span><span class="password-row">
-            <input name="password" type="password" autocomplete="current-password" required maxlength="1024">
-            <button type="button" class="text-button password-toggle" data-command="toggle-password">◉</button>
-          </span></label>
+    $('#main').innerHTML = `<div class="cover">
+      <section class="hero" aria-labelledby="cover-title">
+        <div class="hero-copy">
+          <p class="eyebrow" data-login-text="heroEyebrow">${esc(t('heroEyebrow'))}</p>
+          <h1 id="cover-title"><span data-login-text="heroTitleA">${esc(t('heroTitleA'))}</span> <span data-login-text="heroTitleB">${esc(t('heroTitleB'))}</span></h1>
+          <p class="hero-lede" data-login-text="heroLede">${esc(t('heroLede'))}</p>
+          <a class="hero-cta" href="#login-panel" data-login-text="heroCta">${esc(t('heroCta'))}</a>
+          <div class="hero-links"><a class="hero-link" href="#login-panel"><span data-login-text="heroExplore">${esc(t('heroExplore'))}</span> <span aria-hidden="true">→</span></a></div>
         </div>
-        <div class="form-actions">
-          <button type="submit" class="primary"></button>${button('passkeyLogin', 'passkey-login', `data-login-text="passkeyLogin" ${passkeys ? '' : 'disabled'}`)}
+        <aside class="monitor" aria-label="${esc(t('heroPreview'))}" data-login-aria="heroPreview">
+          <div class="monitor-head"><h2 data-login-text="heroDemoSite">${esc(t('heroDemoSite'))}</h2><span class="monitor-code" data-login-text="heroDemoCode">${esc(t('heroDemoCode'))}</span></div>
+          <div class="monitor-task">
+            <span class="monitor-state"><span aria-hidden="true">▲</span> <span data-login-text="heroDemoBlocked">${esc(t('heroDemoBlocked'))}</span></span>
+            <h3 data-login-text="heroDemoTask">${esc(t('heroDemoTask'))}</h3>
+            <p data-login-text="heroDemoMeta">${esc(t('heroDemoMeta'))}</p>
+          </div>
+          <ul class="monitor-metrics">
+            <li><strong>01</strong><span data-login-text="heroMetricBlocked">${esc(t('heroMetricBlocked'))}</span></li>
+            <li><strong>03</strong><span data-login-text="heroMetricVerify">${esc(t('heroMetricVerify'))}</span></li>
+            <li><strong>12</strong><span data-login-text="heroMetricManaged">${esc(t('heroMetricManaged'))}</span></li>
+          </ul>
+          <div class="monitor-shift"><strong data-login-text="heroHandover">${esc(t('heroHandover'))}</strong><span data-login-text="heroHandoverText">${esc(t('heroHandoverText'))}</span></div>
+        </aside>
+      </section>
+      <p class="hero-note" data-login-text="heroNote">${esc(t('heroNote'))}</p>
+      <section class="login-block" id="login-panel" aria-label="${esc(t('login'))}" data-login-aria="login">
+        <div class="login-aside">
+          <span class="brand"><span class="brand-mark" aria-hidden="true">S</span>SiteAssistant</span>
+          <p class="login-aside-line" data-login-text="loginAsideLine">${esc(t('loginAsideLine'))}</p>
+          <p data-login-text="loginAsideNote">${esc(t('loginAsideNote'))}</p>
         </div>
-        ${button('passkeyDiscoverable', 'passkey-discoverable', `data-login-text="passkeyDiscoverable" ${passkeys ? '' : 'disabled'}`)}
-        ${passkeys ? '' : '<p class="note" data-login-text="passkeyUnsupported"></p>'}
-      </form>
-      <div class="heading-actions">${button('requestAccess', 'request-access', 'data-login-text="requestAccess"')}${button('forgotPassword', 'forgot-password', 'data-login-text="forgotPassword"')}</div>
-    </div></section>`;
+        <div class="panel login-card"><div class="panel-body">
+          <h2 data-login-text="login"></h2>
+          ${sessionExpiredNotice ? `<p class="session-expired-notice" role="status" data-login-text="authRequired"></p>` : ''}
+          <p class="note demo-login-notice" role="note">
+            <strong data-login-text="demoNoticeTitle"></strong>
+            <span data-login-text="demoNoticeText"></span>
+            <span data-login-text="demoNoticeWipe"></span>
+          </p>
+          <form id="login-form">
+            <div class="form-error" role="alert" tabindex="-1" hidden></div>
+            <div id="login-rate-limit" class="form-error" role="alert" tabindex="-1" hidden></div>
+            <div class="form-grid">
+              <label class="field"><span data-login-text="email"></span><input name="email" type="email" autocomplete="username" required></label>
+              <label class="field"><span data-login-text="password"></span><span class="password-row">
+                <input name="password" type="password" autocomplete="current-password" required maxlength="1024">
+                <button type="button" class="text-button password-toggle" data-command="toggle-password">◉</button>
+              </span></label>
+            </div>
+            <div class="form-actions">
+              <button type="submit" class="primary"></button>${button('passkeyLogin', 'passkey-login', `data-login-text="passkeyLogin" ${passkeys ? '' : 'disabled'}`)}
+            </div>
+            ${button('passkeyDiscoverable', 'passkey-discoverable', `data-login-text="passkeyDiscoverable" ${passkeys ? '' : 'disabled'}`)}
+            ${passkeys ? '' : '<p class="note" data-login-text="passkeyUnsupported"></p>'}
+          </form>
+          <div class="heading-actions">${button('requestAccess', 'request-access', 'data-login-text="requestAccess"')}${button('forgotPassword', 'forgot-password', 'data-login-text="forgotPassword"')}</div>
+        </div></div>
+      </section>
+    </div>`;
     if (typeof localizeLogin === 'function') localizeLogin($('#login-form'));
     else if (typeof updateLoginRetry === 'function') updateLoginRetry($('#login-form'));
     return;
@@ -7836,7 +7937,8 @@ $('#language').addEventListener('click', () => {
 });
 window.addEventListener('resize', updateDeviationBoardScroll);
 window.matchMedia('(max-width: 520px)').addEventListener('change', () => { if (view === 'deviations') render(); });
-window.addEventListener('hashchange', () => { const next = location.hash.slice(1); view = initialView({ width: window.innerWidth, hash: next ? `#${next}` : '#overview' }); if (view !== 'tasks') originContext = null; if (view !== 'report') reportPrintIntent = null; closeModal(); render(); $('#main').focus(); });
+document.addEventListener('click', handleCoverLinkClick);
+window.addEventListener('hashchange', handleRouteChange);
 window.addEventListener('offline', () => { offline = true; renderOffline(); if (moduleResources[view] || ['today', 'places', 'assets', 'registry', 'documents', 'correspondence', 'quality', 'wirs'].includes(view)) { closeModal(); render(); } void loadAssistantUsage(); });
 for (const breakpoint of ['(width < 640px)', '(min-width: 1180px)']) {
   window.matchMedia(breakpoint).addEventListener('change', renderChrome);
@@ -7884,6 +7986,8 @@ async function start() {
       toast(t('invitationActivated'));
     }
   } catch { /* The session works without browser storage. */ }
+  // A deep link straight to the access panel lands on the cover with the panel in view.
+  if (location.hash === LOGIN_PANEL_HASH) scrollToLoginPanel();
   if (pendingOps.length) { await registerSync(swRegistration); await syncQueue(); }
 }
 Object.assign(errorKeys, toolReconciliationErrorKeys);

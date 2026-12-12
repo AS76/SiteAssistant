@@ -356,16 +356,24 @@ test('existing offline mirror reloads Today with cached resources and a derived 
 
 test('actual bootstrap and hash listener preserve hash-free mobile default and allow returning to Overview', () => {
   const listeners = {}, location = { hash: '' };
-  let renders = 0;
+  let renders = 0, scrolled = 0;
   const context = { initialView, location, window: { innerWidth: 390, addEventListener: (event, fn) => { listeners[event] = fn; } },
-    closeModal() {}, render: () => renders++, $: () => ({ focus() {} }) };
+    closeModal() {}, render: () => renders++, $: selector => selector === '#login-panel'
+      ? { scrollIntoView() { scrolled++; }, querySelector: () => null } : { focus() {} } };
   const bootstrap = source.split('\n').find(line => line.startsWith('let view ='));
   const listener = source.split('\n').find(line => line.startsWith("window.addEventListener('hashchange'"));
-  runInNewContext(`${bootstrap}\nlet reportPrintIntent = null;\n${listener}\nglobalThis.getView = () => view;`, context);
+  runInNewContext(`${section('const LOGIN_PANEL_HASH', 'let session = null;')}\n${bootstrap}\n`
+    + `${section('function scrollToLoginPanel', 'let loginRetryUntil')}\nlet reportPrintIntent = null;\n${listener}\n`
+    + 'globalThis.getView = () => view; globalThis.getRouteHash = () => routeHash;', context);
   assert.equal(context.getView(), 'today'); assert.equal(location.hash, '');
   location.hash = '#overview'; listeners.hashchange(); assert.equal(context.getView(), 'overview');
   location.hash = '#today'; listeners.hashchange(); assert.equal(context.getView(), 'today');
   location.hash = ''; listeners.hashchange(); assert.equal(context.getView(), 'overview'); assert.equal(renders, 3);
+  // The cover's access panel is not a destination: a deep link keeps the default
+  // viewport destination and a hashchange only scrolls, never reroutes.
+  assert.equal(context.getRouteHash()('#login-panel'), '');
+  location.hash = '#login-panel'; listeners.hashchange();
+  assert.equal(context.getView(), 'overview'); assert.equal(renders, 3); assert.equal(scrolled, 1);
 });
 
 test('every Today label and metadata key is translated in Italian and English', () => {
