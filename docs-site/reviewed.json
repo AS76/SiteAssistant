@@ -1,5 +1,5 @@
 {
-  "code_commit": "6a4fe91a",
+  "code_commit": "226d82b2",
   "reviewed_at": "2026-12-12",
-  "note": "Code commit the manual was last reviewed against. Covers the app/server/database commits after the previous baseline 345d33ea on main: a933200a (#273, Today briefing and contextual task origin, REN-01/REN-02), 0688f26a (#274, deviation counters, management filter and board label, REN-03) and 6a4fe91a (#275, deviation KPI definition shown by default). Updated: moduli/deviazioni, moduli/panoramica, guida/mobile (IT/EN) and riferimento/novita (IT/EN, 12 December entry)."
+  "note": "Code commit the manual was last reviewed against. Covers the only app/server/database commit after the previous baseline 6a4fe91a on main: 226d82b2 (#276, service worker cache version bump in app/sw.js and two UI test assertions). No user-facing behaviour or documented feature changed, so no manual pages were updated. Commits 74460acd (#278) and 16d517bb (#280) touch docs-site/ only and are excluded from the baseline."
 }
