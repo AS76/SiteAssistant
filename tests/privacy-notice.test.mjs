@@ -121,6 +121,29 @@ test('public UI never hides the legal footer links, in any notice state', async 
   assert.doesNotMatch(source, /applyNoticeLinks/);
 });
 
+test('client assets contain no committed controller identity, contact or notice version', async () => {
+  for (const file of ['../app/i18n.mjs', '../app/app.mjs', '../app/index.html']) {
+    const text = await readFile(new URL(file, import.meta.url), 'utf8');
+    for (const forbidden of ['Andrea Sassi', 'privacy@asassi.cloud', 'Informativa v2026', 'Privacy notice v2026']) {
+      assert.equal(text.includes(forbidden), false, `${file} must not hard-code ${forbidden}`);
+    }
+    assert.doesNotMatch(text, /mailto:/, `${file} must not hard-code a mailto contact`);
+  }
+  // The footer points to the installation's legal page instead of the identity.
+  const shell = await readFile(new URL('../app/index.html', import.meta.url), 'utf8');
+  assert.match(shell, /<span id="controller-name">Titolare e contatti nell’informativa privacy<\/span>/);
+  assert.doesNotMatch(shell, /id="privacy-mail"|id="notice-version"/);
+  const source = await readFile(new URL('../app/app.mjs', import.meta.url), 'utf8');
+  assert.match(source, /\$\('#controller-name'\)\.textContent = t\('controllerName'\)/);
+  assert.match(source, /\$\('#privacy-link'\)\.href = `\/privacy\?lang=\$\{language\}`/);
+  assert.match(messages.it.controllerName, /informativa privacy/);
+  assert.match(messages.en.controllerName, /privacy notice/);
+  for (const language of ['it', 'en']) {
+    assert.doesNotMatch(messages[language].privacyControllerNote, /@/);
+    assert.doesNotMatch(messages[language].noticeStateNotConfiguredHint, /@/);
+  }
+});
+
 test('settings derives the three legal page states from the public pages themselves', async () => {
   const source = await readFile(new URL('../app/app.mjs', import.meta.url), 'utf8');
   const start = source.indexOf('const LEGAL_PAGES');
@@ -276,7 +299,7 @@ test('Italian and English notices expose the same sections and configured conten
       assert.equal(response.status, 200);
       assert.equal(response.headers['x-robots-tag'], 'noindex');
       assert.ok(response.body.includes(`<html lang="${language}">`));
-      assert.deepEqual([...response.body.matchAll(/<h2>(.*?)<\/h2>/g)].map(match => match[1]), sections.map(pair => pair[index]));
+      assert.deepEqual([...response.body.matchAll(/<h2[^>]*>(.*?)<\/h2>/g)].map(match => match[1]), sections.map(pair => pair[index]));
       assert.ok(response.body.includes(fixture.operator.name));
       if (language === 'it') assert.match(response.body, /Informativa in attesa di revisione legale\. Il testo non è definitivo\./);
       if (route === '/privacy') {

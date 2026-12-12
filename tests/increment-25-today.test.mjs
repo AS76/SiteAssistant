@@ -576,3 +576,50 @@ test('Renaissance briefing strings are complete and distinct in Italian and Engl
   assert.equal(messages.en.todayKpiDeviations, 'Deviations in management');
   assert.notEqual(messages.it.todayHandoverFrom, messages.en.todayHandoverFrom);
 });
+
+test('every verification card keeps its detail control even without transition rights', () => {
+  const cases = [
+    ['verifier', { verifier_id: userId, submitted_by_id: 'other' }, true],
+    // The executor who submitted the task cannot verify their own work.
+    ['editor', { executor_id: userId, submitted_by_id: userId, verifier_id: 'other' }, false],
+    ['editor', { verifier_id: 'other', submitted_by_id: 'other' }, false],
+    ['viewer', { verifier_id: 'other', submitted_by_id: 'other' }, false],
+  ];
+  for (const [memberRole, fields, canVerify] of cases) {
+    const label = `${memberRole}${fields.executor_id ? ' executor' : ''}`;
+    const { context, nodes, routes } = todayUi({ memberRole, tasks: [
+      task('review', { status: 'to_verify', due: day, ...fields }),
+    ] });
+    context.renderToday();
+    const html = nodes['#main'].innerHTML;
+    const card = html.match(/<article class="verify-card">[\s\S]*?<\/article>/)?.[0] ?? '';
+    assert.match(card, /data-command="today-open" data-kind="task" data-id="review"/, label);
+    assert.ok(card.includes(messages.it.todayVerifyOpen), label);
+    if (canVerify) assert.match(card, /data-command="transition"/, label);
+    else assert.doesNotMatch(card, /data-command="transition"/, label);
+    todayClick(context, { command: 'today-open', kind: 'task', id: 'review' });
+    assert.deepEqual(routes, ['tasks'], label);
+  }
+});
+
+test('quick actions stay on Today when the briefing has only upcoming work', () => {
+  const { context, nodes } = todayUi({ tasks: [task('future', { due: '2026-04-16' })] });
+  context.renderToday();
+  const html = nodes['#main'].innerHTML;
+  assert.ok(html.includes(messages.it.todayEmptyTitle) || html.includes(messages.it.todayIncompleteTitle));
+  assert.doesNotMatch(html, /id="today-work-heading"|id="today-verify-heading"/);
+  assert.match(html, /id="today-quick-title"/);
+  assert.equal((html.match(/data-command="today-quick"/g) || []).length, 3);
+  assert.match(html, /data-action="photo"[^>]*disabled/);
+  assert.match(html, /id="today-upcoming"[\s\S]*data-id="future"/);
+});
+
+test('quick actions in the empty state respect writer permissions', () => {
+  const { context, nodes } = todayUi({ memberRole: 'viewer', tasks: [task('future', { due: '2026-04-16' })] });
+  context.renderToday();
+  const html = nodes['#main'].innerHTML;
+  assert.equal((html.match(/data-command="today-quick"/g) || []).length, 3);
+  assert.match(html, /data-action="diary"[^>]*disabled/);
+  assert.match(html, /data-action="photo"[^>]*disabled/);
+  assert.match(html, /data-action="progress"(?![^>]*disabled)/);
+});

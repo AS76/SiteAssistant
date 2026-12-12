@@ -99,7 +99,7 @@ const wbsCache = new Map();
 let wbsPlaceFilter = '', linkedPlaceToOpen;
 let reportDate = operationalDay(new Date(), null).date;
 let reportPrintIntent = null, lastReport = null;
-let assistantUsageLoad = 0;
+let assistantUsageLoad = 0, assistantUsageState = null;
 const evidenceLabels = {
   evidenceExport: ['Esporta registro delle prove', 'Export evidence register'],
   evidenceCsv: ['Scarica CSV', 'Download CSV'],
@@ -777,9 +777,7 @@ function renderChrome() {
   $('#cookie-link').href = `/cookie-policy?lang=${language}`;
   $('#terms-link').textContent = t('termsOfUse');
   $('#terms-link').href = termsHref;
-  $('#privacy-mail').textContent = 'privacy@asassi.cloud';
   $('#controller-name').textContent = t('controllerName');
-  $('#notice-version').textContent = t('noticeVersion');
   $('#legal-docs-nav').setAttribute('aria-label', t('legalDocsLabel'));
   const demoPill = $('#demo-pill');
   if (demoPill) {
@@ -1069,7 +1067,7 @@ function renderToday() {
     <div class="verify-card-top">${notebookState(item.status)}${item.time ? notebookTime(item.time) : (item.due ? `<time class="verify-time num" datetime="${esc(item.due)}">${esc(dateLabel(item.due))}</time>` : '')}</div>
     <h3>${esc(item.title)}</h3>
     <p class="verify-meta">${esc(item.meta.filter(Boolean).join(' · '))}</p>
-    <div class="verify-actions">${todayReviewActions(item, true)}</div>
+    <div class="verify-actions">${todayReviewActions(item, true)}${button('todayVerifyOpen', 'today-open', `data-kind="task" data-id="${esc(item.id)}"`, 'small verify-detail')}</div>
   </article>`;
   const workRows = [...work, ...other];
   const workRow = item => (item.status === 'blocked' && item.block)
@@ -1087,26 +1085,27 @@ function renderToday() {
   $('#main').innerHTML = `<div class="notebook today-content">
     <header class="notebook-page-head today-head"><div><h1>${t('today')}</h1><time class="num" datetime="${day}">${esc(dateLabel(day))} · ${esc(t(operationalDay().shift))}</time></div>
       ${openDiary ? `<div class="notebook-actions">${openDiary}</div>` : ''}</header>
-    ${nothingAtAll ? `<div class="today-empty">${icon('today')}<h3>${t(incomplete ? 'todayIncompleteTitle' : 'todayEmptyTitle')}</h3>
-      <p class="notebook-meta">${t(incomplete ? 'todayIncomplete' : 'todayEmpty')}</p>
-      <div class="notebook-actions">${openDiary}${tasksVisible ? `<button type="button" data-command="today-see-upcoming">${t('todaySeeUpcoming')} <span aria-hidden="true">→</span></button>` : ''}</div>
-    </div>` : `<div class="today-grid">
-      ${blockedTask ? `<div class="today-blocker-area">${todayBlockCard(blockedTask, day)}</div>` : ''}
-      <div class="today-aside-area">
-        ${kpiStrip}
-        ${handover}
-      </div>
-      <section class="today-verify-area" aria-labelledby="today-verify-heading">
-        <div class="queue-head"><h2 id="today-verify-heading">${t('todayVerifyQueue')}</h2><span class="queue-count num">${verifyRows.length}</span></div>
-        ${verifyNote}
-        ${verifyRows.length ? `<div class="verify-rail" role="region" aria-label="${esc(t('todayVerifyQueue'))}">${verifyRows.map(verifyCard).join('')}</div>` : `<p class="notebook-meta">${esc(t('todayVerifyEmpty'))}</p>`}
-      </section>
-      <section class="today-work-area" aria-labelledby="today-work-heading">
-        <div class="queue-head"><h2 id="today-work-heading">${t('todayWork')}</h2><span class="queue-count num">${workRows.length}</span></div>
-        ${workRows.length ? `<ul class="work-list">${workRows.map(workRow).join('')}</ul>` : `<p class="notebook-meta">${esc(t('todayWorkEmpty'))}</p>`}
-      </section>
+    <div class="today-grid">
+      ${nothingAtAll ? `<div class="today-empty">${icon('today')}<h3>${t(incomplete ? 'todayIncompleteTitle' : 'todayEmptyTitle')}</h3>
+        <p class="notebook-meta">${t(incomplete ? 'todayIncomplete' : 'todayEmpty')}</p>
+        <div class="notebook-actions">${openDiary}${tasksVisible ? `<button type="button" data-command="today-see-upcoming">${t('todaySeeUpcoming')} <span aria-hidden="true">→</span></button>` : ''}</div>
+      </div>` : `
+        ${blockedTask ? `<div class="today-blocker-area">${todayBlockCard(blockedTask, day)}</div>` : ''}
+        <div class="today-aside-area">
+          ${kpiStrip}
+          ${handover}
+        </div>
+        <section class="today-verify-area" aria-labelledby="today-verify-heading">
+          <div class="queue-head"><h2 id="today-verify-heading">${t('todayVerifyQueue')}</h2><span class="queue-count num">${verifyRows.length}</span></div>
+          ${verifyNote}
+          ${verifyRows.length ? `<div class="verify-rail" role="region" aria-label="${esc(t('todayVerifyQueue'))}">${verifyRows.map(verifyCard).join('')}</div>` : `<p class="notebook-meta">${esc(t('todayVerifyEmpty'))}</p>`}
+        </section>
+        <section class="today-work-area" aria-labelledby="today-work-heading">
+          <div class="queue-head"><h2 id="today-work-heading">${t('todayWork')}</h2><span class="queue-count num">${workRows.length}</span></div>
+          ${workRows.length ? `<ul class="work-list">${workRows.map(workRow).join('')}</ul>` : `<p class="notebook-meta">${esc(t('todayWorkEmpty'))}</p>`}
+        </section>`}
       ${quickActions ? `<section class="quick-actions-card today-quick-area" aria-labelledby="today-quick-title"><h2 id="today-quick-title">${t('todayQuick')}</h2><div class="quick-actions-grid">${quickActions}</div></section>` : ''}
-    </div>`}
+    </div>
     ${tasksVisible || upcoming.length ? `<section id="today-upcoming" class="today-upcoming" aria-labelledby="today-upcoming-title">
       <div class="notebook-section-head"><h2 id="today-upcoming-title" tabindex="-1">${t('todayUpcoming')}</h2><span>${t('todayOutsideDay')}</span></div>
       ${upcoming.length ? `<ul class="today-list">${upcoming.map(item => notebookRow(item, true)).join('')}</ul>`
@@ -1170,41 +1169,61 @@ function renderOverview() {
   void loadOverviewDashboard();
 }
 
+// The overview renders twice (layout first, figures later). The usage result is kept
+// outside the DOM so the second render can paint it instead of resetting to "Loading".
+function assistantUsageBodyHtml() {
+  const state = assistantUsageState;
+  if (!state || state.siteId !== siteId) return `<p role="status">${t('loading')}</p>`;
+  if (state.error || !state.usage) return esc(t('aiUsageUnavailable'));
+  const usage = state.usage;
+  const stateLabel = {
+    normal: ['aiUsageNormal', ''], warning: ['aiUsageWarning', 'high'],
+    critical: ['aiUsageCritical', 'urgent'], blocked: ['aiUsageBlocked', 'urgent'],
+  }[usage.status] || ['aiUsageNormal', ''];
+  const usd = (value, maximumFractionDigits = 2) => formatDisplayNumber(value, {
+    kind: 'money', language, currency: 'USD', currencyDisplay: 'code', maximumFractionDigits, roundingMode: 'trunc',
+  });
+  const month = new Intl.DateTimeFormat(language, { month: 'long', year: 'numeric', timeZone: 'UTC' })
+    .format(new Date(`${usage.month}-01T00:00:00Z`));
+  const amount = usage.estimated_cost_usd;
+  const total = amount == null ? t('aiUsageAmountUnknown') : usd(amount, amount < 0.01 ? 9 : 2);
+  const thresholds = t('aiUsageThresholds').replace(/\{(warning|critical|blocked)\}/g,
+    (_, key) => usd(usage.thresholds_usd[key]));
+  return `<div class="assistant-usage-summary"><span>${esc(month)}</span>
+    <strong>${esc(total)}</strong> <span class="badge ${stateLabel[1]}">${t(stateLabel[0])}</span></div>
+    <p class="note">${esc(thresholds)}</p>${usage.unpriced_requests
+    ? `<p class="note">${esc(t('aiUsageIncomplete').replace('{count}', usage.unpriced_requests))}</p>` : ''}`;
+}
+function applyAssistantUsage() {
+  const body = $('#assistant-usage-body');
+  if (!body) return;
+  if (assistantUsageState?.error === 403) {
+    const section = body.closest?.('aside, section');
+    if (section) section.hidden = true;
+    return;
+  }
+  body.innerHTML = assistantUsageBodyHtml();
+}
 async function loadAssistantUsage() {
-  const target = $('#assistant-usage-body'), selected = siteId, user = session?.user.id;
-  if (!target || !selected || role() !== 'owner') return;
+  const selected = siteId, user = session?.user.id;
+  if (!selected || role() !== 'owner') return;
   const load = ++assistantUsageLoad;
   const current = () => load === assistantUsageLoad && view === 'overview' && siteId === selected
-    && session?.user.id === user && role() === 'owner' && target.isConnected;
+    && session?.user.id === user && role() === 'owner' && Boolean($('#assistant-usage-body'));
   if (offline) {
-    target.textContent = t('aiUsageUnavailable');
+    assistantUsageState = { siteId: selected, error: 'offline' };
+    applyAssistantUsage();
     return;
   }
   try {
     const usage = await freshApi.assistantUsage(selected);
     if (!current()) return;
-    const stateLabel = {
-      normal: ['aiUsageNormal', ''], warning: ['aiUsageWarning', 'high'],
-      critical: ['aiUsageCritical', 'urgent'], blocked: ['aiUsageBlocked', 'urgent'],
-    }[usage.status];
-    const usd = (value, maximumFractionDigits = 2) => formatDisplayNumber(value, {
-      kind: 'money', language, currency: 'USD', currencyDisplay: 'code', maximumFractionDigits, roundingMode: 'trunc',
-    });
-    const month = new Intl.DateTimeFormat(language, { month: 'long', year: 'numeric', timeZone: 'UTC' })
-      .format(new Date(`${usage.month}-01T00:00:00Z`));
-    const amount = usage.estimated_cost_usd;
-    const total = amount == null ? t('aiUsageAmountUnknown') : usd(amount, amount < 0.01 ? 9 : 2);
-    const thresholds = t('aiUsageThresholds').replace(/\{(warning|critical|blocked)\}/g,
-      (_, key) => usd(usage.thresholds_usd[key]));
-    target.innerHTML = `<div class="assistant-usage-summary"><span>${esc(month)}</span>
-      <strong>${esc(total)}</strong> <span class="badge ${stateLabel[1]}">${t(stateLabel[0])}</span></div>
-      <p class="note">${esc(thresholds)}</p>${usage.unpriced_requests
-      ? `<p class="note">${esc(t('aiUsageIncomplete').replace('{count}', usage.unpriced_requests))}</p>` : ''}`;
+    assistantUsageState = { siteId: selected, usage };
   } catch (error) {
     if (!current()) return;
-    if (error.status === 403) target.closest('section').hidden = true;
-    else target.textContent = t('aiUsageUnavailable');
+    assistantUsageState = { siteId: selected, error: error.status ?? 'unavailable' };
   }
+  applyAssistantUsage();
 }
 
 function localOverviewWidgets() {
@@ -1417,15 +1436,18 @@ function renderOverviewWidgets(target, widgets, data, failed = false) {
   }).join('');
   const panelEntries = chosen.filter(widget => widget.kind === 'panel')
     .map(widget => [widget.id, `<div data-widget="${widget.id}">${content[widget.id] || panel(widget.label, `<p class="note" role="status">${t(failed ? 'apiError' : 'loading')}</p>`)}</div>`]);
-  const byId = new Map(panelEntries);
+  // The saved layout order decides the sequence inside each column: partition the
+  // ordered entries by column membership instead of re-sorting them by a fixed list.
   const PRIMARY = ['progress_by_section', 'deviations_by_status', 'earned_value', 'hours_by_week'];
   const ASIDE = ['priority_work', 'daily_pulse', 'journal_today'];
-  const primaryHtml = PRIMARY.filter(id => byId.has(id)).map(id => byId.get(id)).join('');
-  const asideHtml = ASIDE.filter(id => byId.has(id)).map(id => byId.get(id)).join('');
+  const primaryHtml = panelEntries.filter(([id]) => PRIMARY.includes(id)).map(([, html]) => html).join('');
+  const asideHtml = panelEntries.filter(([id]) => ASIDE.includes(id)).map(([, html]) => html).join('');
   const owner = role() === 'owner';
-  const assistant = owner ? `<aside class="assistant-cost-compact assistant-usage" id="assistant-usage" aria-labelledby="assistant-usage-title">
+  const usageState = owner && assistantUsageState?.siteId === siteId ? assistantUsageState : null;
+  const assistantHidden = usageState?.error === 403;
+  const assistant = owner && !assistantHidden ? `<aside class="assistant-cost-compact assistant-usage" id="assistant-usage" aria-labelledby="assistant-usage-title">
       <div class="assistant-cost-top"><h2 id="assistant-usage-title">${esc(t('aiUsageTitle'))}</h2></div>
-      <div class="panel-body assistant-cost-body" id="assistant-usage-body" aria-live="polite"><p role="status">${t('loading')}</p></div>
+      <div class="panel-body assistant-cost-body" id="assistant-usage-body" aria-live="polite">${assistantUsageBodyHtml()}</div>
     </aside>` : '';
   target.innerHTML = (cards ? `<div class="kpi-strip-4">${cards}</div>` : '')
     + `<div class="overview-workspace"><div class="overview-primary">${primaryHtml}</div><aside class="overview-aside" aria-label="${esc(t('overviewAside'))}">${asideHtml}${assistant}</aside></div>`;
@@ -5526,8 +5548,7 @@ function showSettingsForm() {
       <a href="/privacy?lang=${language}">${t('privacyNoticeAcknowledge')}</a>
       <a href="/cookie-policy?lang=${language}">Cookie Policy</a>
       <a href="${esc(termsHref)}" target="_blank" rel="noopener noreferrer">${t('termsAccept')}</a>
-      <a href="mailto:privacy@asassi.cloud?subject=${encodeURIComponent(language === 'en' ? 'Privacy rights' : 'Esercizio diritti privacy')}">${t('privacyRightsCta')}</a>
-      <a href="mailto:privacy@asassi.cloud">privacy@asassi.cloud</a>
+      <a href="/privacy?lang=${language}#rights">${t('privacyRightsCta')}</a>
     </div>
     <ul class="privacy-state-list" aria-label="${esc(t('legalPagesStatusLabel'))}">
       ${[['privacy', t('privacyNoticeAcknowledge'), '/privacy'], ['cookie', 'Cookie Policy', '/cookie-policy']].map(([key, label, path]) => `<li class="privacy-state-row">
@@ -6413,7 +6434,6 @@ function render() {
             <a href="/privacy?lang=${language}" data-login-href="privacy" data-login-text="privacy">${esc(t('privacy'))}</a>
             <a href="/cookie-policy?lang=${language}" data-login-href="cookie" data-login-text="cookiePolicy">${esc(t('cookiePolicy'))}</a>
             <a href="${esc(termsHref)}" data-login-href="terms" data-login-text="termsOfUse">${esc(t('termsOfUse'))}</a>
-            <a href="mailto:privacy@asassi.cloud">privacy@asassi.cloud</a>
           </nav>
         </div></div>
       </section>

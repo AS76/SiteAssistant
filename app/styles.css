@@ -2452,6 +2452,7 @@ html[data-session="none"] .shell main:has(> .cover) { padding-top: 0; }
   .today-verify-area { grid-area: verify; }
   .today-work-area { grid-area: work; }
   .today-quick-area { grid-area: quick; }
+  .today-grid > .today-empty { grid-column: 1 / -1; }
   .verify-rail { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); overflow: visible; margin-inline: 0; padding: 2px 1px; }
   .verify-card { flex: none; }
   .kpi-ribbon { grid-template-columns: repeat(2, minmax(0, 1fr)); }
