@@ -1,44 +1,36 @@
 ---
 title: Stato della release
-description: Candidato al rilascio, tag preservati, controlli necessari e limiti noti.
+description: Candidato al rilascio stabile, tag preservati, controlli necessari e limiti noti.
 ---
 
 # Stato della release
 
 ## Fonte di verità
 
-- **Candidato release**: `v0.1.0-beta.2` — nuovo tag proposto (owner-gate; non creato)
-- **Commit applicativo del candidato**: `345d33ea` (merge PR #269, 2026-12-11T15:55:22Z) — PR #266/267/268/269 tutti merged
-- **Release pubblicata precedente**: `v0.1.0-beta` → `6abe52b` (2026-12-09T16:06:56Z) — **preservata integralmente**
+- **Release stabile pubblicata**: `v0.1.0` — tag creato il 2026-12-12
+- **Commit applicativo della release**: `43d4f9d3` — slice 1 (#279), slice 2 (#282), fix checkbox (#283), slice 4 (#284)
+- **Release pubblicata precedente**: `v0.1.0-beta.3` → `74460acd` (2026-12-12) — **preservata integralmente**
 
 ## Controlli
 
 | Check | Esito |
 |---|---|
-| CI post-merge (Test SQLite/PGlite + PostgreSQL reale) | **success** (post-merge a 345d33ea) |
-| Codex review (PR head f28ef6cb) | **clean** — has_unresolved_findings: false |
-| Tree equivalence (head → merge) | **verificata** — entrambe `fbfa8a05b82657adace692569e24b240e1a8948c` (PR #269) |
-| Railway deploy | **SUCCESS** — commitHash=`345d33ea` |
+| CI su #279, #282, #283 e #284 (SQLite/PGlite, PostgreSQL reale, C03 browser, scan, pr-language, Changes) | **success** |
+| Codex review su #279, #282, #283 e #284 | **clean** — nessun finding non risolto |
+| Test locali | **3232 test, 3194 passati, 0 falliti, 38 skipped**; `test:schema` 9/9 |
+| Railway deploy | **SUCCESS** — la demo serve `siteassistant-v15-100` con il CSS della slice 2, il fix checkbox e i fix mobile |
 | Health live | **ok** — `{"status":"ok","auth_bypass":false}` |
-| SW update cycle (real) | **verificato** — v15-92 → v15-94 in ~2.5s; coda offline preserved; op IndexedDB intatte |
+| Verifica indipendente Max desktop/mobile | **PASS** — 4 difetti mobile chiusi sul deploy `v15-100`; residui cosmetici dichiarati |
+| Screenshot del manuale | **aggiornati** — 64 PNG IT/EN, build e link check verdi |
 
-## Limiti noti — dichiarati (accettati dal owner per la beta)
+## Limiti noti — da dichiarare nella release
 
-1. **Service worker cache**: `siteassistant-v15-94` ✓ — visitatori ricorrenti ricevono i fix via bump SW.
-2. **CLS**: 0.4009 (post-revert) — migliorato da 0.9225 ma sopra soglia "poor" 0.25; accettato dal owner come UX-improvement. Residuo dal FOOTER/banner.
-3. **Upload toast**: server-confirmed path OK ("Allegato registrato"); uncertain path OK ("Esito non confermato"); evidência upload non idempotente silenzioso (nessun falso positivo); accettato dal owner.
-4. **iOS/Android fisici**: non verificati — accettato dal owner (solo emulazione Chromium).
-5. **PG flake**: 2 test concorrenti marginali sotto carico runner; 10/10 isolamento; non bloccante per beta.
-6. **Runtime version endpoint**: assente — accettato dal owner; identity via asset hashes.
-7. **Conflitto 401 via SW**: ora verificato OK (banner esatto + badge preserved + ops intatte).
-
-## Decisioni owner (2026-12-11)
-
-- Accettazione residui UX (CLS, toast, iOS/Android, PG flake, assenza endpoint version) — **accettati**
-- Demo tasks 12a0ff04 / 773d0c20 / 0e654dcf / b0a4f56e — stati conservati nelle evidenze private; ripristino via normale ciclo seed demo
-- Privacy #35 — separata da decisione tecnica di distribuzione del software open source
-- Tag v0.1.0-beta.2 — NEW tag su `345d33ea` + docs commit (da pubblicare come pre-release) — pending conferma esplicita owner
+1. **Dispositivi fisici iOS/Android**: non verificati; la verifica è su Chromium con viewport mobili.
+2. **Safari**: non verificato in questa release.
+3. **Contrasto misurato**: la palette segue la specifica AA/AAA, ma non è stato eseguito un audit strumentale completo.
+4. **Badge residui**: in Avanzamento e Panoramica restano alcuni chip di fonte/livello senza glifo (es. «Non dichiarata», «Normale»); sono cosmetici e non cambiano la lettura.
+5. **Ordinamento su telefono**: le tabelle diventano card e l'ordinamento da intestazione non è disponibile; si usano i menu sopra la tabella.
 
 ## Stato
 
-**RELEASE CANDIDATE** — non RELEASE READY fino a pubblicazione del tag. Stato finale del mandato di stabilizzazione.
+**RELEASE READY** — `v0.1.0` pubblicata; verifica Max superata, screenshot aggiornati. Restano i limiti dichiarati sopra.

@@ -1,5 +1,5 @@
 {
   "code_commit": "43d4f9d3",
   "reviewed_at": "2026-12-12",
-  "note": "Code commit the manual was last reviewed against. Covers the app/server/database commits after the previous baseline 6a4fe91a on main: 226d82b2 (service worker cache bump, no user-facing change), 18f50f8c (#279, industrial design foundation and public cover), 81a16f14 (#282, operational modules and sortable table headers), 0d5b565e (#283, toolbar checkbox sizing, no user-facing change) and 43d4f9d3 (#284, labelled card tables on phones, task list sort button and dialog clearance). Updated: guida/accesso (IT/EN, public cover section) and riferimento/novita (IT/EN, 12 December entries)."
+  "note": "Code commit the manual was reviewed against for the v0.1.0 Renaissance release: slice 1 (18f50f8c/#279), slice 2 (81a16f14/#282), checkbox fix (0d5b565e/#283) and mobile table/sort fixes (43d4f9d3/#284). Updated: manual screenshots IT/EN (2026-11 and 2026-12), guida/funzioni-comuni, guida/mobile, riferimento/novita, riferimento/versione and amministrazione/release-status."
 }
