@@ -85,6 +85,9 @@ function loginUi({ flag, language = 'it', loadError = { status: 401 } }) {
     esc: String,
     button: () => '',
     supportsPasskeys: () => false,
+    // The renaissance hero shows the operational day and formats its date.
+    dateLabel: value => value,
+    operationalDay: () => ({ date: '2026-12-12', shift: 'day' }),
     localizeLogin() {
       for (const element of main.querySelectorAll('[data-login-text]')) {
         element.textContent = messages[language][element.dataset.loginText] ?? '';
@@ -139,7 +142,9 @@ test('tap-target min-heights are declared in the stylesheet', () => {
   assert.match(stylesheet, /#demo-feedback \{[^}]*min-height: 44px/);
   assert.match(stylesheet, /\.topbar-actions button, \.manual-link \{ min-height: 44px/);
   assert.match(stylesheet, /\.more-nav a \{ min-height: 44px/);
-  assert.match(stylesheet, /\.shell footer a\.text-button, \.shell footer button\.text-button \{ min-height: 44px/);
+  // The renaissance legal footer carries plain links: the 44px target moved
+  // from the old .text-button controls to .site-footer-links a.
+  assert.match(stylesheet, /\.site-footer-links a \{[^}]*min-height: 44px/);
 });
 
 test('the version-conflict copy is present in both languages', () => {
