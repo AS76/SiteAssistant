@@ -6,6 +6,8 @@
 // once issued; a withdrawn document stays readable and accepts no revision.
 // The interface therefore never offers to edit or delete a revision.
 
+import { statusGlyphMarkup } from './status-glyphs.mjs';
+
 export const documentWriteRoles = Object.freeze(['owner', 'editor']);
 // Matches the server's MAX_LIMIT: past this page the UI says the list is bounded.
 export const DOCUMENT_LIST_LIMIT = 500;
@@ -171,17 +173,18 @@ export function revisionLabelText(revision, t = key => key) {
 export function documentBadgeMarkup(document, ctx = {}) {
   const { t, esc } = context(ctx);
   const status = normalizeDocument(document)?.status ?? 'active';
-  return `<span class="badge document-status document-status-${esc(status)}">${esc(t(documentStatusKey(status)))}</span>`;
+  return `<span class="badge document-status document-status-${esc(status)}">${statusGlyphMarkup(status)}${esc(t(documentStatusKey(status)))}</span>`;
 }
 
 export function revisionBadgeMarkup(revision, ctx = {}) {
   const { t, esc } = context(ctx);
   const state = normalizeRevision(revision)?.state ?? 'draft';
-  return `<span class="badge document-revision-state document-state-${esc(revisionTone(state))}">${esc(t(revisionStateKey(state)))}</span>`;
+  return `<span class="badge document-revision-state document-state-${esc(revisionTone(state))}">${statusGlyphMarkup(state)}${esc(t(revisionStateKey(state)))}</span>`;
 }
 
 // One list row: number, title, category, issuer, current revision and state,
-// document status. Every user value is escaped, including the hostile ones.
+// document status. Every user value is escaped, including the hostile ones, and
+// every cell keeps its column label for the phone card layout.
 export function documentRow(row, ctx = {}) {
   const { t, esc, language } = context(ctx);
   const document = normalizeDocument(row);
@@ -189,13 +192,13 @@ export function documentRow(row, ctx = {}) {
   const current = document.currentRevision;
   const number = document.displayNumber || document.number || '';
   return `<tr class="document-row" data-document-id="${esc(document.id)}">
-    <td><button type="button" data-command="document-open" data-id="${esc(document.id)}">${esc(number || '—')}</button></td>
-    <td>${esc(document.title || '—')}</td>
-    <td>${esc(t(categoryLabelKey(document.category)))}</td>
-    <td>${esc(document.issuer || '—')}</td>
-    <td>${current ? esc(revisionLabelText(current, t)) : `<span class="note">${esc(t('documentsNoCurrentRevision'))}</span>`}
+    <td data-label="${esc(t('documentsNumber'))}"><button type="button" data-command="document-open" data-id="${esc(document.id)}">${esc(number || '—')}</button></td>
+    <td data-label="${esc(t('documentsTitleField'))}">${esc(document.title || '—')}</td>
+    <td data-label="${esc(t('documentsCategory'))}">${esc(t(categoryLabelKey(document.category)))}</td>
+    <td data-label="${esc(t('documentsIssuer'))}">${esc(document.issuer || '—')}</td>
+    <td data-label="${esc(t('documentsCurrentRevision'))}">${current ? esc(revisionLabelText(current, t)) : `<span class="note">${esc(t('documentsNoCurrentRevision'))}</span>`}
       ${current ? revisionBadgeMarkup(current, ctx) : ''}</td>
-    <td>${documentBadgeMarkup(document, ctx)}${document.status === 'withdrawn' && document.withdrawnAt
+    <td data-label="${esc(t('documentsStatus'))}">${documentBadgeMarkup(document, ctx)}${document.status === 'withdrawn' && document.withdrawnAt
       ? `<div class="note">${esc(formatDocumentDate(document.withdrawnAt, language))}</div>` : ''}</td>
   </tr>`;
 }
@@ -210,7 +213,7 @@ export function documentListMarkup(rows, ctx = {}) {
   // partial register as complete.
   const limitNotice = documents.length >= DOCUMENT_LIST_LIMIT
     ? `<p class="note documents-limit" role="status">${esc(fill(t('documentsLimitNotice'), { count: DOCUMENT_LIST_LIMIT }))}</p>` : '';
-  return `${limitNotice}<div class="table-scroll"><table class="documents-table">
+  return `${limitNotice}<div class="table-scroll mobile-card-wrap"><table class="documents-table mobile-card-table">
     <thead><tr>
       <th scope="col">${esc(t('documentsNumber'))}</th>
       <th scope="col">${esc(t('documentsTitleField'))}</th>

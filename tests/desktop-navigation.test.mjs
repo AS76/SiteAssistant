@@ -286,8 +286,8 @@ test('sortable table headers keep columnheader semantics and sort through an inn
   assert.match(source, /sortButton\.className = 'th-sort'/);
   assert.doesNotMatch(source, /th\.setAttribute\('role', 'button'\)/);
   assert.doesNotMatch(source, /th\.setAttribute\('tabindex', '0'\)/);
-  assert.match(css, /\.core-table th\.sortable \.th-sort\s*\{[^}]*min-height: 44px/);
-  assert.match(css, /\.core-table th\[data-sort="asc"\] \.th-sort::after\s*\{[^}]*content: "▲"/);
+  assert.match(css, /\.core-table th\.sortable \.th-sort[^{]*\{[^}]*min-height: 44px/);
+  assert.match(css, /\.core-table th\[data-sort="asc"\] \.th-sort::after[^{]*\{[^}]*content: "▲"/);
 });
 
 test('secondary registers resolve their status palettes to the industrial tokens', () => {

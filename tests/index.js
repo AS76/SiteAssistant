@@ -226,3 +226,4 @@ import './weekly-commitments.test.mjs';
 import './pr-language.test.mjs';
 import './rr-a-fixes.test.mjs';
 import './public-cover.test.mjs';
+import './mobile-tables-sort-ui.test.mjs';

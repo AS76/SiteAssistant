@@ -11,6 +11,8 @@
 // The attachment freeze follows the server, which refuses a change from 'closed'
 // and 'cancelled' only: it does not hide an upload the server would accept.
 
+import { statusGlyphMarkup } from './status-glyphs.mjs';
+
 export const qualityWriteRoles = Object.freeze(['owner', 'editor']);
 // The verification capability is decided by the server (the S1 'verify' grant
 // that a site manager may hold), so the control is offered to those roles and a
@@ -316,13 +318,13 @@ export function canDeleteNcrAttachment(row) {
 function statusBadgeMarkup(row, ctx) {
   const { t, esc } = context(ctx);
   const status = normalizeQualityNcr(row)?.status ?? 'draft';
-  return `<span class="badge quality-status quality-status-${esc(status)}">${esc(t(qualityStatusKey(status)))}</span>`;
+  return `<span class="badge quality-status quality-status-${esc(status)}">${statusGlyphMarkup(status)}${esc(t(qualityStatusKey(status)))}</span>`;
 }
 
 export function severityBadgeMarkup(row, ctx = {}) {
   const { t, esc } = context(ctx);
   const severity = normalizeQualityNcr(row)?.severity;
-  return `<span class="badge quality-severity quality-severity-${esc(severity || 'unknown')}">${esc(t(qualitySeverityKey(severity)))}</span>`;
+  return `<span class="badge quality-severity quality-severity-${esc(severity || 'unknown')}">${statusGlyphMarkup(severity)}${esc(t(qualitySeverityKey(severity)))}</span>`;
 }
 
 export function qualityNcrFiltersMarkup(filters = {}, ctx = {}) {
@@ -342,19 +344,20 @@ export function qualityNcrFiltersMarkup(filters = {}, ctx = {}) {
 }
 
 // One list row: number, title, severity, status, responsible company and when it
-// was recorded. Every user value is escaped, including the hostile ones.
+// was recorded. Every user value is escaped, including the hostile ones, and
+// every cell keeps its column label for the phone card layout.
 export function qualityNcrRow(row, ctx = {}) {
   const { t, esc, language } = context(ctx);
   const ncr = normalizeQualityNcr(row);
   if (!ncr) return '';
   const number = ncr.displayNumber || (ncr.number ? `NCR-${String(ncr.number).padStart(4, '0')}` : '');
   return `<tr class="quality-row" data-quality-id="${esc(ncr.id)}">
-    <td><button type="button" data-command="quality-open" data-id="${esc(ncr.id)}">${esc(number || '—')}</button></td>
-    <td>${esc(ncr.title || '—')}</td>
-    <td>${severityBadgeMarkup(ncr, ctx)}</td>
-    <td>${statusBadgeMarkup(ncr, ctx)}</td>
-    <td>${esc(ncr.responsibleCompanyName || '—')}</td>
-    <td>${esc(formatQualityInstant(ncr.createdAt, language))}</td>
+    <td data-label="${esc(t('qualityNumber'))}"><button type="button" data-command="quality-open" data-id="${esc(ncr.id)}">${esc(number || '—')}</button></td>
+    <td data-label="${esc(t('qualityTitleField'))}">${esc(ncr.title || '—')}</td>
+    <td data-label="${esc(t('qualitySeverity'))}">${severityBadgeMarkup(ncr, ctx)}</td>
+    <td data-label="${esc(t('qualityStatus'))}">${statusBadgeMarkup(ncr, ctx)}</td>
+    <td data-label="${esc(t('qualityCompany'))}">${esc(ncr.responsibleCompanyName || '—')}</td>
+    <td data-label="${esc(t('qualityCreatedAt'))}">${esc(formatQualityInstant(ncr.createdAt, language))}</td>
   </tr>`;
 }
 
@@ -368,7 +371,7 @@ export function qualityNcrListMarkup(rows, ctx = {}) {
   // partial register as complete.
   const limitNotice = list.length >= QUALITY_NCR_LIST_LIMIT
     ? `<p class="note quality-limit" role="status">${esc(fill(t('qualityLimitNotice'), { count: QUALITY_NCR_LIST_LIMIT }))}</p>` : '';
-  return `${limitNotice}<div class="table-scroll"><table class="quality-table">
+  return `${limitNotice}<div class="table-scroll mobile-card-wrap"><table class="quality-table mobile-card-table">
     <thead><tr>
       <th scope="col">${esc(t('qualityNumber'))}</th>
       <th scope="col">${esc(t('qualityTitleField'))}</th>
