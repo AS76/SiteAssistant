@@ -179,6 +179,7 @@ test('REN-03 KPI card shows the management total, its definition and no false ze
     STATUS_COLORS: { open: '#000' }, weeklyBookingHours: () => [], money: () => '0',
     earnedValueSummary: () => '', donut: () => '', sectionBars: () => '',
     dateLabel: value => value, localOverviewWidgets: () => ({}),
+    role: () => undefined, loadAssistantUsage: () => {},
   });
   runInContext(section('function renderOverviewWidgets(', 'async function readOverviewLayout('), context);
   const render = (data, failed = false) => {
@@ -192,13 +193,13 @@ test('REN-03 KPI card shows the management total, its definition and no false ze
   const counters = deviations => deviations.filter(row => DEVIATION_STATUSES.includes(row.status));
   const kpi = deviations => render(data(counters(deviations)));
 
-  const cardValue = html => html.match(/data-command="deviation-management">[\s\S]*?<strong>([^<]*)<\/strong>/)?.[1];
+  const cardValue = html => html.match(/data-command="deviation-management">[\s\S]*?<strong[^>]*>([^<]*)<\/strong>/)?.[1];
   const full = kpi(statusCounts(fixture()));
   assert.ok(full.includes(messages.it.kpiOpenDeviations));
-  assert.match(full, /<button type="button" class="kpi-card-main" data-command="deviation-management">/);
+  assert.match(full, /<button type="button" class="kpi-card kpi-card-link" data-widget="kpi_open_deviations" data-command="deviation-management">/);
   assert.equal(cardValue(full), '7');
   assert.ok(full.includes(messages.it.deviationsInManagementDefinition));
-  assert.ok(full.includes(messages.it.deviationsInManagementHow));
+  assert.ok(full.includes(messages.it.kpiOpenDeviationsLink));
 
   // A genuinely empty site is zero; missing or partial payloads are "not available".
   assert.equal(cardValue(kpi(statusCounts([]))), '0');
@@ -208,7 +209,7 @@ test('REN-03 KPI card shows the management total, its definition and no false ze
   assert.equal(cardValue(render(null)), messages.it.loading);
 });
 
-test('REN-03 KPI definition is visible at first render, still collapsible, in IT and EN', () => {
+test('REN-03 KPI definition is visible at first render in IT and EN', () => {
   const render = language => {
     const t = key => messages[language][key] ?? key;
     const context = createContext({
@@ -217,6 +218,7 @@ test('REN-03 KPI definition is visible at first render, still collapsible, in IT
       STATUS_COLORS: { open: '#000' }, weeklyBookingHours: () => [], money: () => '0',
       earnedValueSummary: () => '', donut: () => '', sectionBars: () => '',
       dateLabel: value => value, localOverviewWidgets: () => ({}),
+      role: () => undefined, loadAssistantUsage: () => {},
     });
     runInContext(section('function renderOverviewWidgets(', 'async function readOverviewLayout('), context);
     const target = { innerHTML: '', setAttribute() {} };
@@ -226,10 +228,9 @@ test('REN-03 KPI definition is visible at first render, still collapsible, in IT
   };
   for (const language of ['it', 'en']) {
     const html = render(language);
-    // The definition shows without a click; the element stays a <details>, so it can collapse again.
-    assert.match(html, /<details class="kpi-definition" open><summary>/);
-    assert.ok(html.includes(`<summary>${messages[language].deviationsInManagementHow}</summary>`));
-    assert.ok(html.includes(`<p>${messages[language].deviationsInManagementDefinition}</p>`));
+    // The definition is printed with the figure and the link opens the same filter.
+    assert.ok(html.includes(`<span class="kpi-formula">${messages[language].deviationsInManagementDefinition}</span>`));
+    assert.ok(html.includes(`<span class="kpi-foot"><strong>${messages[language].kpiOpenDeviationsLink}</strong></span>`));
     assert.ok(html.includes(messages[language].kpiOpenDeviations));
   }
 });

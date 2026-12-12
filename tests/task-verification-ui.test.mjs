@@ -202,9 +202,16 @@ for (const [language, copy] of Object.entries(labels)) {
     ui.context.renderToday();
     // The blocker card owns its own primary action; Now keeps exactly one.
     assert.equal((ui.main.innerHTML.match(/<section class="today-block"[\s\S]*?class="notebook-primary"/g) || []).length, 1);
-    const [, now] = ui.main.innerHTML.match(/aria-labelledby="today-now">([\s\S]*?)<\/section>/);
-    assert.equal((now.match(/class="notebook-primary"/g) || []).length, 1);
-    const [, review] = ui.main.innerHTML.match(/<section aria-labelledby="today-verify">([\s\S]*?)<\/section>/);
+    const verifyArea = ui.main.innerHTML.match(/<section class="today-verify-area"[\s\S]*?<\/section>/)?.[0];
+    assert.ok(verifyArea, 'verification queue present');
+    // Every verifiable card carries exactly one primary action; the queue can
+    // hold several independent reviews, so the old single-primary rule applies
+    // per card instead of across the whole screen.
+    const verifiable = [...verifyArea.matchAll(/<article class="verify-card">([\s\S]*?)<\/article>/g)]
+      .map(match => match[1]).filter(card => card.includes('data-to="closed"'));
+    assert.ok(verifiable.length >= 1, 'verifiable review cards');
+    for (const card of verifiable) assert.equal((card.match(/class="notebook-primary"/g) || []).length, 1);
+    const review = verifyArea;
     // The permission note describes the whole queue, and here it is not common.
     assert.equal(review.includes(copy.denied), false);
     assert.ok(review.includes(`datetime="${blocked.due}"`));

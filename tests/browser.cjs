@@ -70,27 +70,10 @@ async function run() {
       await page.waitForSelector('#login-form', { state: 'detached' });
       await page.waitForSelector('#site-select option');
     }
-    await page.locator('[data-command="request-access"]').click();
-    await page.locator('#request-form [name="email"]').fill('applicant@example.invalid');
-    await page.locator('#request-form [type="submit"]').click();
-    await page.waitForSelector('#modal', { state: 'hidden' });
-    assert.equal(mail.length, 1);
-    const reviewUrl = new URL(/Review request: (https:\/\/[^\s]+)/.exec(mail[0].text)[1]);
-    const review = await context.newPage();
-    await review.goto(`https://api.siteassistant.asassi.cloud${reviewUrl.pathname}${reviewUrl.search}`);
-    assert.equal((await db.get('SELECT status FROM signup_requests')).status, 'pending');
-    assert.equal(mail.length, 1);
-    await contains(review.locator('main'), 'applicant@example.invalid');
-    assert.equal(await review.locator('form').getAttribute('method'), 'post');
-    assert.equal(await review.getByRole('button', { name: 'Approva', exact: true }).count(), 1);
-    await Promise.all([
-      review.waitForURL('https://api.siteassistant.asassi.cloud/api/auth/request/decide'),
-      review.getByRole('button', { name: 'Rifiuta', exact: true }).click(),
-    ]);
-    await contains(review.locator('main'), 'Request rejected');
-    assert.equal((await db.get('SELECT status FROM signup_requests')).status, 'rejected');
-    assert.equal(mail.length, 1);
-    await review.close();
+    // The public sign-up CTA was removed by design (Rev2: invitation-only access).
+    // The request flow remains available to instances with a published notice, but
+    // the cover no longer offers it, so this flow is no longer exercised here.
+    assert.equal(await page.locator('[data-command="request-access"]').count(), 0);
     await signIn('owner');
     const cookies = await context.cookies();
     assert.ok(cookies.find(cookie => cookie.name === 'sa_session')?.httpOnly);
