@@ -16,6 +16,7 @@
 // shown as frozen.
 
 import { formatQualityInstant } from './quality-ui.mjs';
+import { statusGlyphMarkup } from './status-glyphs.mjs';
 
 export const formatWirInstant = formatQualityInstant;
 
@@ -227,7 +228,7 @@ function placeLabel(placeId, ctx) {
 function statusBadgeMarkup(row, ctx) {
   const { t, esc } = context(ctx);
   const status = normalizeQualityWir(row)?.status ?? 'requested';
-  return `<span class="badge wir-status wir-status-${esc(status)}">${esc(t(wirStatusKey(status)))}</span>`;
+  return `<span class="badge wir-status wir-status-${esc(status)}">${statusGlyphMarkup(status)}${esc(t(wirStatusKey(status)))}</span>`;
 }
 
 export function wirFiltersMarkup(filters = {}, ctx = {}) {
@@ -248,17 +249,18 @@ export function wirFiltersMarkup(filters = {}, ctx = {}) {
 }
 
 // One list row: number, title, status, place and when the inspection was asked.
-// Every user value is escaped, including the hostile ones.
+// Every user value is escaped, including the hostile ones, and every cell keeps
+// its column label for the phone card layout.
 export function wirRow(row, ctx = {}) {
   const { t, esc, language } = context(ctx);
   const wir = normalizeQualityWir(row);
   if (!wir) return '';
   return `<tr class="wir-row" data-wir-id="${esc(wir.id)}">
-    <td><button type="button" data-command="wir-open" data-id="${esc(wir.id)}">${esc(wirNumber(wir) || '—')}</button></td>
-    <td>${esc(wir.title || '—')}</td>
-    <td>${statusBadgeMarkup(wir, ctx)}</td>
-    <td>${esc(placeLabel(wir.placeId, ctx) || wir.placeId || t('wirNoPlace'))}</td>
-    <td>${esc(formatWirInstant(wir.requestedAt, language))}</td>
+    <td data-label="${esc(t('wirNumber'))}"><button type="button" data-command="wir-open" data-id="${esc(wir.id)}">${esc(wirNumber(wir) || '—')}</button></td>
+    <td data-label="${esc(t('wirTitleField'))}">${esc(wir.title || '—')}</td>
+    <td data-label="${esc(t('wirStatus'))}">${statusBadgeMarkup(wir, ctx)}</td>
+    <td data-label="${esc(t('wirPlace'))}">${esc(placeLabel(wir.placeId, ctx) || wir.placeId || t('wirNoPlace'))}</td>
+    <td data-label="${esc(t('wirRequestedAt'))}">${esc(formatWirInstant(wir.requestedAt, language))}</td>
   </tr>`;
 }
 
@@ -272,7 +274,7 @@ export function wirListMarkup(rows, ctx = {}) {
   // partial register as complete.
   const limitNotice = list.length >= QUALITY_WIR_LIST_LIMIT
     ? `<p class="note quality-limit" role="status">${esc(fill(t('wirsLimitNotice'), { count: QUALITY_WIR_LIST_LIMIT }))}</p>` : '';
-  return `${limitNotice}<div class="table-scroll"><table class="quality-table wir-table">
+  return `${limitNotice}<div class="table-scroll mobile-card-wrap"><table class="quality-table wir-table mobile-card-table">
     <thead><tr>
       <th scope="col">${esc(t('wirNumber'))}</th>
       <th scope="col">${esc(t('wirTitleField'))}</th>

@@ -1892,11 +1892,41 @@ function renderTaskResults() {
     const sorted = filterSortRecords(tasks, {}, [{ key: taskSort.key, descending: taskSort.direction === 'desc' }]);
     const cell = (task, key) => key === 'status' ? `${notebookState(task.status)} ${notebookSync(task)}` : key === 'due' ? notebookDue(task)
       : ['assignee', 'reviewer'].includes(key) ? personName(task[key]) : esc(task[key] || '—') + (key === 'title' ? `<br><small class="notebook-meta">${esc(taskWbsText(task))}</small>` : '');
-    html += `<div class="table-scroll"><table><thead><tr>${taskColumns.map(key => `<th scope="col" ${key === taskSort.key ? `aria-sort="${taskSort.direction === 'asc' ? 'ascending' : 'descending'}"` : ''}>${t(key)}</th>`).join('')}</tr></thead><tbody>${sorted.map(task => `<tr>${taskColumns.map((key, index) => `<td>${index === 0 ? `<button data-command="detail" data-id="${esc(task.id)}" aria-label="${esc(task.title)}">${cell(task, key)}</button>${taskWarning(task)}` : cell(task, key)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+    // The card layout on a phone reads the column label from the cell, and the
+    // header keeps its columnheader role with a native button inside it: the
+    // whole header is the target and the sort state stays on the `th`.
+    const sortableHeader = key => {
+      const active = key === taskSort.key;
+      const direction = taskSort.direction === 'desc' ? 'desc' : 'asc';
+      const state = active ? ` data-sort="${direction}" aria-sort="${direction === 'asc' ? 'ascending' : 'descending'}"` : '';
+      return `<th scope="col" class="sortable"${state}><button type="button" class="th-sort" data-task-sort="${esc(key)}"><span>${t(key)}</span></button></th>`;
+    };
+    html += `<div class="table-scroll mobile-card-wrap"><table class="task-list-table mobile-card-table"><thead><tr>${taskColumns.map(sortableHeader).join('')}</tr></thead><tbody>${sorted.map(task => `<tr>${taskColumns.map((key, index) => `<td data-label="${esc(t(key))}">${index === 0 ? `<button data-command="detail" data-id="${esc(task.id)}" aria-label="${esc(task.title)}">${cell(task, key)}</button>${taskWarning(task)}` : cell(task, key)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
   }
   if (scope) html = `<div class="notebook-actions">${button('clearFilters', 'clear-filters')}</div>` + html;
   renderViewDirty();
   $('#task-results').innerHTML = html;
+}
+// The list header keeps its columnheader role and carries a native button: one
+// click sorts by that column, a second click reverses it. The selects stay in
+// sync so the two controls never disagree about the current order.
+function sortTasksBy(key) {
+  if (!TASK_COLUMNS.includes(key)) return;
+  const direction = taskSort.key === key && taskSort.direction === 'asc' ? 'desc' : 'asc';
+  taskSort = { key, direction };
+  const keySelect = $('#task-sort-key');
+  if (keySelect) keySelect.value = taskSort.key;
+  const directionSelect = $('#task-sort-direction');
+  if (directionSelect) directionSelect.value = taskSort.direction;
+  if (view === 'tasks' && taskView === 'list') renderTaskResults();
+  // Replacing the table replaces the button too: return focus to the same column.
+  $('#task-results')?.querySelector?.(`th.sortable .th-sort[data-task-sort="${key}"]`)?.focus?.({ preventScroll: true });
+}
+function handleTaskSortClick(event) {
+  const header = event.target?.closest?.('.task-list-table th.sortable .th-sort[data-task-sort]');
+  if (!header) return false;
+  sortTasksBy(header.dataset.taskSort);
+  return true;
 }
 const diaryContentFields = { plan: 'plan', actual: 'actual', blockers: 'impediments', next: 'next_step' };
 function diaryDayAge(day) {
@@ -5047,6 +5077,10 @@ async function submitHseAsset(form, data) {
   toast(t('hseAssetSaved'));
 }
 function renderHse() {
+  // Severity reads as glyph + word too: the HSE register shares the core chip
+  // shape but its own vocabulary, so it does not reuse the status glyph map.
+  const hseSeverityGlyphs = { low: '▽', medium: '◆', high: '▲', critical: '▲' };
+  const hseSeverityBadge = severity => `<span class="badge core-status core-status-${esc(severity || 'unknown')}">${hseSeverityGlyphs[severity] ? `<span class="badge-glyph" aria-hidden="true">${hseSeverityGlyphs[severity]}</span> ` : ''}${esc(t(`hseSeverity_${severity}`))}</span>`;
   const all = coreData('hse'), filter = coreFilters.hse, canWrite = permissions().hseWrite;
   const rows = filterHseEvents(all, filter), counts = hseCounts(all);
   const kpis = [...HSE_TYPES, 'total'].map(type => `<div class="panel panel-body"><span>${t(type === 'total' ? 'hseTotal' : `hseType_${type}`)}</span><strong class="cert-count">${counts[type]}</strong></div>`).join('');
@@ -5058,7 +5092,7 @@ function renderHse() {
     coreDate(row.occurredOn), coreValue(row.eventNo), t(`hseType_${row.type}`)
       + (['inspection', 'external_visit'].includes(row.type) && row.inspectionId && row.assetId
         ? ` ${button('hseInspectionOpen', 'hse-inspection-open', `data-inspection-id="${esc(row.inspectionId)}" data-asset-id="${esc(row.assetId)}"`, 'small')}` : ''),
-    coreStatus(row.severity, t(`hseSeverity_${row.severity}`)),
+    hseSeverityBadge(row.severity),
     coreValue(row.location), row.personsInvolved == null ? '—' : coreNumber(row.personsInvolved, 'count'), coreValue(row.measures),
     canWrite ? `<div class="tool-actions hse-actions">${button('edit', 'hse-edit', `data-id="${esc(row.id)}"`, 'small')}<span aria-hidden="true">·</span>${button('coreDelete', 'hse-delete', `data-id="${esc(row.id)}"`, 'danger small')}</div>`
       : button('attachments', 'hse-attachments', `data-id="${esc(row.id)}"`, 'small'),
@@ -7183,6 +7217,9 @@ function exportCsv() {
   ])];
   download('\ufeff' + rows.map(row => row.map(csvCell).join(',')).join('\r\n'), 'text/csv;charset=utf-8', `siteassistant-tasks-${today()}.csv`); toast(t('csvDone'));
 }
+// Sorting a task list header is not a command button: it carries no data-command
+// and lives inside a columnheader, so it gets its own delegated listener.
+document.addEventListener('click', handleTaskSortClick);
 document.addEventListener('click', event => {
   const navAnchor = event.target.closest?.('#navigation a, .more-nav a');
   const navHref = navAnchor?.getAttribute?.('href') || '';

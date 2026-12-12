@@ -1553,6 +1553,17 @@ dialog::backdrop { background: rgba(24, 39, 31, 0.48); }
 @media (max-width: 620px) {
   dialog:not(.hse-inspection-modal) { border-radius: 0; }
 }
+/* Phones: the navigation bar is fixed to the bottom of the viewport. A dialog is
+   a sheet above it, never behind it, so the last row of a long body ("Aggiungi
+   foto o PDF", "Annulla/Salva") stays fully visible and tappable. The inspection
+   modal owns the whole visual viewport and keeps its own footer clearance. */
+@media (max-width: 800px) {
+  dialog:modal:not(.hse-inspection-modal) {
+    --dialog-clearance: calc(56px + env(safe-area-inset-bottom));
+    max-height: calc(100dvh - var(--dialog-clearance) - 12px);
+    margin-block: 6px calc(var(--dialog-clearance) + 6px);
+  }
+}
 
 /* Feedback: loading, empty, offline, review context. */
 .skeleton-list span {
@@ -1940,17 +1951,17 @@ html[data-session="none"] .shell main:has(> .cover) { padding-top: 0; }
 .core-table tr[data-command="pkg-open"]:hover,
 .core-table tr[data-command="shp-open"]:hover { background: var(--surface-2); }
 .core-table td .badge, .documents-table td .badge, .correspondence-table td .badge, .quality-table td .badge { vertical-align: middle; }
-.core-table th.sortable { padding: 0; }
-.core-table th.sortable .th-sort {
+.core-table th.sortable, .task-list-table th.sortable { padding: 0; }
+.core-table th.sortable .th-sort, .task-list-table th.sortable .th-sort {
   display: flex; align-items: center; justify-content: space-between; gap: 8px;
   width: 100%; min-height: 44px; padding: 10px 12px;
   border: 0; border-radius: 0; background: transparent; color: var(--ink-2);
   font: inherit; letter-spacing: inherit; text-transform: inherit; text-align: start;
 }
-.core-table th.sortable .th-sort:hover { background: var(--surface-3); color: var(--ink); }
-.core-table th.sortable .th-sort::after { content: "↕"; font-family: var(--mono); font-size: 11px; color: var(--ink-3); }
-.core-table th[data-sort="asc"] .th-sort::after { content: "▲"; color: var(--ink); }
-.core-table th[data-sort="desc"] .th-sort::after { content: "▼"; color: var(--ink); }
+.core-table th.sortable .th-sort:hover, .task-list-table th.sortable .th-sort:hover { background: var(--surface-3); color: var(--ink); }
+.core-table th.sortable .th-sort::after, .task-list-table th.sortable .th-sort::after { content: "↕"; font-family: var(--mono); font-size: 11px; color: var(--ink-3); }
+.core-table th[data-sort="asc"] .th-sort::after, .task-list-table th[data-sort="asc"] .th-sort::after { content: "▲"; color: var(--ink); }
+.core-table th[data-sort="desc"] .th-sort::after, .task-list-table th[data-sort="desc"] .th-sort::after { content: "▼"; color: var(--ink); }
 
 /* Semantic status palette. The literal colours of the legacy module badges
    now resolve to the tokens; the older rules stay for their shape only. */
