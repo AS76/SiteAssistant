@@ -144,6 +144,9 @@ async function ui({ days = [day], bookings = [booking], language = 'it', canBook
     deviationManagementCount, deviationStatusLabelKey,
     localOverviewWidgets: () => ({}), money: value => String(value), earnedValueSummary: () => '',
     donut: () => '', sectionBars: () => '',
+    // The overview renderer also paints the owner-only assistant usage aside;
+    // these two module globals are stubbed here so the figures stay testable.
+    role: () => undefined, loadAssistantUsage: () => {},
   };
   runInNewContext([
     section('const esc =', 'let session ='), section('const button =', 'function toast('),
@@ -223,7 +226,7 @@ test('overview uses the same displayed weeks for graph, KPI and outside-window h
       workDays: 7, sourceWorkDays: 7, sourceWorkTime: 56, knownSourceWorkTime: 56 },
   });
   assert.match(target.innerHTML, /Ore prenotate in app: 0[,.]0/);
-  assert.match(target.innerHTML, new RegExp(`${messages.it.kpiBookedHours}[\\s\\S]*?<strong>0[,.]0 h</strong>`));
+  assert.match(target.innerHTML, new RegExp(`${messages.it.kpiBookedHours}[\\s\\S]*?<strong[^>]*>0[,.]0 h</strong>`));
   assert.match(target.innerHTML, new RegExp(`${messages.it.dashOutsideWindow}[\\s\\S]*?<strong>8[,.]0 h</strong>`));
 });
 
