@@ -369,8 +369,13 @@ async function logout() {
           for (const key of await caches.keys()) if (key.startsWith('siteassistant-v') && key.includes('-data-')) await caches.delete(key);
         }
         clearSession(); setDeviceLock(scope); accountChannel?.postMessage('changed');
+        // Keep the queued work, but remember that the server session must still
+        // be revoked as soon as the network returns. The intent is persisted so
+        // an offline reload cannot leave the cookie alive on the server.
+        logoutPending = true;
+        if (storageReady) await setMirror(logoutKey, true);
         if (navigator.onLine) {
-          try { await api.logout(); clearDeviceLock(); } catch { /* offline-equivalent: keep local lock */ }
+          try { await flushLogout(); clearDeviceLock(); } catch { /* keep the local lock and retry when the network returns */ }
         }
         toast(t('deviceLocked'));
         return;
