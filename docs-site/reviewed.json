@@ -1,5 +1,5 @@
 {
-  "code_commit": "226d82b2",
+  "code_commit": "0d5b565e",
   "reviewed_at": "2026-12-12",
-  "note": "Code commit the manual was last reviewed against. Covers the only app/server/database commit after the previous baseline 6a4fe91a on main: 226d82b2 (#276, service worker cache version bump in app/sw.js and two UI test assertions). No user-facing behaviour or documented feature changed, so no manual pages were updated. Commits 74460acd (#278) and 16d517bb (#280) touch docs-site/ only and are excluded from the baseline."
+  "note": "Code commit the manual was last reviewed against. Covers the app/server/database commits after the previous baseline 6a4fe91a on main: 226d82b2 (service worker cache bump, no user-facing change), 18f50f8c (#279, industrial design foundation and public cover), 81a16f14 (#282, operational modules and sortable table headers) and 0d5b565e (#283, toolbar checkbox sizing, no user-facing change). Updated: guida/accesso (IT/EN, public cover section) and riferimento/novita (IT/EN, 12 December entries)."
 }
