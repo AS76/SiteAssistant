@@ -50,10 +50,19 @@ test('REN-03 counting rule: a missing or incomplete payload is not a false zero'
 });
 
 const source = await readFile(new URL('../app/app.mjs', import.meta.url), 'utf8');
+const css = await readFile(new URL('../app/styles.css', import.meta.url), 'utf8');
 function section(start, end) {
   const from = source.indexOf(start), to = source.indexOf(end, from);
   assert.ok(from >= 0 && to > from, `source section ${start}`);
   return source.slice(from, to);
+}
+// Reads one flat CSS rule by its exact selector; these rules have no nested braces.
+function rule(selector) {
+  const start = css.indexOf(`${selector} {`);
+  assert.ok(start >= 0, `missing rule: ${selector}`);
+  const end = css.indexOf('}', start);
+  assert.ok(end > start, `unterminated rule: ${selector}`);
+  return css.slice(start + selector.length + 2, end);
 }
 
 // Runs the real deviation renderers with a synthetic site, without a browser.
@@ -255,4 +264,18 @@ test('REN-03 labels and definition are complete, distinct and mixed-language fre
   for (const language of ['it', 'en']) {
     for (const key of Object.keys(messages.it)) assert.equal(typeof messages[language][key], 'string', `${language}: ${key}`);
   }
+});
+
+test('REN-03 KPI card keeps the numeric scale on the figure and the action on one 12px row', () => {
+  // The value typography must target the figure only: as a descendant rule it
+  // also hit the action <strong>, giving "Apri elenco →" a 30px line that wrapped
+  // the arrow and grew the card from ~137px to 191px at 1348.
+  assert.match(rule('.kpi-card > strong'), /font: 600 var\(--text-kpi\)\/1\.1 var\(--mono\)/);
+  assert.equal(css.includes('.kpi-card strong {'), false, 'the KPI value rule must not leak to nested strong elements');
+  // The action line is a single 12px row; the whole card is the button target.
+  assert.match(rule('.kpi-card .kpi-foot'), /font-size: 12px;/);
+  const foot = rule('.kpi-card .kpi-foot strong');
+  assert.match(foot, /font: 700 12px\/1\.35 var\(--sans\)/);
+  assert.match(foot, /white-space: nowrap;/);
+  assert.match(rule('button.kpi-card-link'), /min-height: 44px;/);
 });
