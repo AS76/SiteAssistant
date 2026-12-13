@@ -24,7 +24,7 @@ for (const driver of ['sqlite', 'pg']) test(`site registry (${driver})`, async t
   const other = await createSite(db, { code: 'EXAMPLE-B', name: 'Example site B' });
   const { users, cookies } = await authFixture(db, site);
   await db.run("INSERT INTO site_members (site_id, user_id, role) VALUES (?, ?, 'owner')", other.id, users.owner.id);
-  const request = requestListener(createServer(db, { authBypassUser: users.owner.email, production: false }));
+  const request = requestListener(createServer(db, { authBypassUser: users.owner.email, allowAuthBypass: true, production: false }));
   const send = (path, { method = 'GET', body, role = 'owner', siteId = site.id, key } = {}) =>
     request(`/api/sites/${siteId}/${path}`, { method, body, cookie: cookies[role],
       headers: key ? { 'idempotency-key': key } : {} });

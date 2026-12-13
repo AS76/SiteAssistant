@@ -43,11 +43,19 @@ export async function verifyPassword(password, encoded) {
   return timingSafeEqual(actual, Buffer.from(parts[5], 'hex'));
 }
 
-export function assertAuthBypassAllowed(authBypassUser = process.env.AUTH_BYPASS_USER || '', production = false) {
+// The bypass is a local-development tool with two independent gates: an explicit
+// opt-in (`ALLOW_AUTH_BYPASS=1`) and an environment that is not protected. The
+// protected-environment check runs first, because the opt-in cannot unlock it.
+export function assertAuthBypassAllowed(authBypassUser = process.env.AUTH_BYPASS_USER || '', production = false,
+  allowAuthBypass = process.env.ALLOW_AUTH_BYPASS === '1') {
+  if (!authBypassUser.trim()) return;
   const environmentNames = [process.env.NODE_ENV, process.env.APP_ENV, process.env.RAILWAY_ENVIRONMENT_NAME, process.env.RAILWAY_ENVIRONMENT];
-  if (authBypassUser.trim() && (production || environmentNames.some(name =>
-    ['production', 'demo', 'staging'].includes(name?.trim().toLowerCase())))) {
+  if (production || environmentNames.some(name =>
+    ['production', 'demo', 'staging'].includes(name?.trim().toLowerCase()))) {
     throw new Error('AUTH_BYPASS_USER is disabled in production, demo and staging.');
+  }
+  if (allowAuthBypass !== true) {
+    throw new Error('AUTH_BYPASS_USER requires the explicit opt-in ALLOW_AUTH_BYPASS=1.');
   }
 }
 

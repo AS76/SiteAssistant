@@ -22,7 +22,7 @@ for (const driver of ['sqlite', 'pg']) test(`company operational roles (${driver
   t.mock.timers.enable({ apis: ['Date'], now: new Date(now) });
   const site = await createSite(db, { code: 'EXAMPLE-ROLES', name: 'Example operational roles site' });
   const { users, cookies } = await authFixture(db, site);
-  const request = requestListener(createServer(db, { authBypassUser: users.owner.email, production: false }));
+  const request = requestListener(createServer(db, { authBypassUser: users.owner.email, allowAuthBypass: true, production: false }));
   const send = (path, { method = 'GET', body, role = 'owner' } = {}) =>
     request(`/api/sites/${site.id}/${path}`, { method, body, cookie: cookies[role] });
   const create = async (path, body) =>
