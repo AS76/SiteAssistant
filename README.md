@@ -353,6 +353,10 @@ Please read **[CONTRIBUTING.md](CONTRIBUTING.md)**. Use [GitHub Issues](https://
 
 SiteAssistant is an **independent project** and is not affiliated with, endorsed by or supplied by any industrial automation, ERP or project-management vendor.
 
+## Security
+
+Security issues are handled privately. Please read [SECURITY.md](SECURITY.md) and do not open a public issue for vulnerabilities.
+
 ## License
 
 SiteAssistant is licensed under the **GNU Affero General Public License v3.0 only** (`AGPL-3.0-only`).
