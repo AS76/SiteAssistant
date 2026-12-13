@@ -1,16 +1,26 @@
 import test from 'node:test';
 import { randomUUID, randomBytes } from 'node:crypto';
 import { createWebAuthn } from '../server/webauthn.mjs';
-import { tokenHash } from '../server/auth.mjs';
+import { createSession, tokenHash } from '../server/auth.mjs';
 import { openTestDb } from './helpers/db.mjs';
 import { authFixture, requestListener } from './helpers/auth.mjs';
 import { createServer } from '../server/http.mjs';
 
-async function fixture(t) {
+async function fixture(t, overrides = {}) {
   const database = await openTestDb(); t.after(database.close);
   const db = database.db;
   const { users, cookies } = await authFixture(db);
   let at = Date.now(), valid = true;
+  // Direct API callers receive the authenticated user row, which carries the
+  // issuing session: enrollment is bound to it and needs fresh proof.
+  for (const role of Object.keys(users)) {
+    users[role].session_id = (await db.get('SELECT id FROM sessions WHERE user_id = ?', users[role].id)).id;
+  }
+  const markFreshSession = (sessionId, ms = at) => db.run('UPDATE sessions SET reauthenticated_at = ? WHERE id = ?',
+    new Date(ms).toISOString(), sessionId);
+  const markFresh = (role = 'owner', ms = at) => markFreshSession(users[role].session_id, ms);
+  const clearFresh = (role = 'owner') => db.run('UPDATE sessions SET reauthenticated_at = NULL WHERE id = ?', users[role].session_id);
+  await markFresh();
   const credentialId = Buffer.from(randomUUID()).toString('base64url');
   const options = {
     registrationOptions: async opts => ({ challenge: randomBytes(32).toString('base64url'), user: { id: Buffer.from(opts.userID).toString('base64url') },
@@ -33,13 +43,29 @@ async function fixture(t) {
       return { verified: valid, authenticationInfo: { newCounter: 1, userVerified: true, credentialBackedUp: true } };
     },
   };
-  const api = createWebAuthn(db, options);
+  const api = createWebAuthn(db, Object.assign(options, overrides));
   let current;
   const registration = async () => {
     current = await api.registrationOptions(users.owner);
     return api.registrationVerify(users.owner, { challenge_id: current.challenge_id, response: { id: credentialId } });
   };
-  return { db, users, cookies, api, options, credentialId, registration,
+  // A second ordinary session for the same account: the registration challenge
+  // must not move between sessions even when the account holder is the same.
+  const newSession = async (user, role) => {
+    const result = await createSession(db, user, { at: new Date(at), method: 'password' });
+    const session = await db.get('SELECT id FROM sessions WHERE token_hash = ?', tokenHash(result.token));
+    return { ...user, session_id: session.id, token: result.token, cookie: `sa_session=${result.token}` };
+  };
+  // A second synthetic credential for the account, cloned from an enrolled one.
+  const addCredential = async from => {
+    const id = randomUUID();
+    await db.run(`INSERT INTO webauthn_credentials
+      (id, user_id, credential_id, public_key, sign_count, transports, name, backup_eligible, backup_state, user_verified, created_at)
+      SELECT ?, user_id, ?, public_key, sign_count, transports, name, backup_eligible, backup_state, user_verified, created_at
+      FROM webauthn_credentials WHERE id = ?`, id, `second-${id}`, from);
+    return id;
+  };
+  return { db, users, cookies, api, options, credentialId, registration, newSession, addCredential, markFresh, markFreshSession, clearFresh,
     setCurrent: value => { current = value; }, setValid: value => { valid = value; }, advance: ms => { at += ms; } };
 }
 
@@ -52,7 +78,8 @@ test('registration stores hashed challenges, stable user handle, excludes creden
   t.assert.equal(a.authenticatorSelection.userVerification, 'required');
   t.assert.equal(a.attestation, 'none');
   const row = await f.db.get('SELECT * FROM webauthn_challenges WHERE id = ?', a.challenge_id);
-  t.assert.equal(row.challenge_hash, tokenHash(a.challenge));
+  // The digest is prefixed with the issuing session so the challenge is session-bound.
+  t.assert.equal(row.challenge_hash, `session:${f.users.owner.session_id}:${tokenHash(a.challenge)}`);
   t.assert.equal(Object.values(row).includes(a.challenge), false);
   t.assert.equal(Date.parse(row.expires_at) - Date.parse(row.created_at), 300000);
   await f.registration();
@@ -66,6 +93,7 @@ test('expired and replayed challenges fail and audit failures', async t => {
   const a = await f.api.registrationOptions(f.users.owner);
   f.advance(300000);
   await t.assert.rejects(() => f.api.registrationVerify(f.users.owner, { challenge_id: a.challenge_id, response: { id: f.credentialId } }), { code: 'INVALID_CREDENTIALS' });
+  await f.markFresh();
   await f.registration();
   const used = await f.db.get("SELECT * FROM webauthn_challenges WHERE used_at IS NOT NULL");
   await t.assert.rejects(() => f.api.registrationVerify(f.users.owner, { challenge_id: used.id, response: { id: f.credentialId } }), { code: 'INVALID_CREDENTIALS' });
@@ -86,7 +114,7 @@ test('login known, unknown and discoverable options; verified sessions have pass
   const context = { ip: '2001:db8:beef::1234', userAgent: 'Synthetic passkey agent' };
   const result = await f.api.loginVerify(input, context);
   t.assert.equal(result.assurance, 'passkey');
-  t.assert.deepEqual(result.user, { ...f.users.owner, language: 'it', shared_demo: true });
+  t.assert.deepEqual(result.user, { id: f.users.owner.id, email: f.users.owner.email, name: f.users.owner.name, language: 'it', shared_demo: true });
   const session = await f.db.get('SELECT * FROM sessions WHERE token_hash = ?', tokenHash(result.token));
   t.assert.equal(session.assurance, 'passkey'); t.assert.equal(session.auth_method, 'webauthn');
   t.assert.equal(session.ip, '2001:db8:beef::/48');
@@ -203,4 +231,84 @@ test('registration verification rejects a session revoked while the challenge is
   await f.db.run('UPDATE sessions SET revoked_at = ? WHERE id = ?', new Date().toISOString(), session.id);
   await t.assert.rejects(() => f.api.registrationVerify(user, { challenge_id: options.challenge_id, response: { id: f.credentialId } }), { code: 'AUTH_REQUIRED' });
   t.assert.equal((await f.api.credentials(user)).length, 0);
+});
+
+test('enrollment requires fresh proof for options and verification, and creates nothing otherwise', async t => {
+  const f = await fixture(t);
+  await f.clearFresh();
+  await t.assert.rejects(() => f.api.registrationOptions(f.users.owner), { code: 'REAUTHENTICATION_REQUIRED', status: 403 });
+  t.assert.equal((await f.db.all("SELECT * FROM webauthn_challenges WHERE kind = 'registration'")).length, 0);
+  await f.markFresh();
+  const options = await f.api.registrationOptions(f.users.owner); f.setCurrent(options);
+  await f.clearFresh();
+  const input = { challenge_id: options.challenge_id, response: { id: f.credentialId } };
+  await t.assert.rejects(() => f.api.registrationVerify(f.users.owner, input), { code: 'REAUTHENTICATION_REQUIRED', status: 403 });
+  t.assert.equal((await f.api.credentials(f.users.owner)).length, 0);
+  // The refused attempt does not burn the challenge: it stays usable once the
+  // account holder confirms the password again.
+  t.assert.equal((await f.db.get('SELECT used_at FROM webauthn_challenges WHERE id = ?', options.challenge_id)).used_at, null);
+  t.assert.equal((await f.db.get("SELECT * FROM auth_events WHERE event = 'webauthn.registration'")).outcome, 'failure');
+  await f.markFresh();
+  await f.api.registrationVerify(f.users.owner, input);
+  t.assert.equal((await f.api.credentials(f.users.owner)).length, 1);
+});
+
+test('fresh proof expires after the configured window', async t => {
+  const f = await fixture(t, { freshProofMs: 60000 });
+  const options = await f.api.registrationOptions(f.users.owner); f.setCurrent(options);
+  f.advance(60001);
+  await t.assert.rejects(() => f.api.registrationVerify(f.users.owner, { challenge_id: options.challenge_id, response: { id: f.credentialId } }),
+    { code: 'REAUTHENTICATION_REQUIRED' });
+  t.assert.equal((await f.api.credentials(f.users.owner)).length, 0);
+  // The challenge itself is still inside its five-minute lifetime.
+  t.assert.equal((await f.db.get('SELECT used_at FROM webauthn_challenges WHERE id = ?', options.challenge_id)).used_at, null);
+});
+
+test('a registration challenge cannot be consumed from another session of the same user', async t => {
+  const f = await fixture(t);
+  const other = await f.newSession(f.users.owner);
+  await f.markFreshSession(other.session_id);
+  const options = await f.api.registrationOptions(f.users.owner); f.setCurrent(options);
+  const input = { challenge_id: options.challenge_id, response: { id: f.credentialId } };
+  await t.assert.rejects(() => f.api.registrationVerify(other, input), { code: 'INVALID_CREDENTIALS' });
+  t.assert.equal((await f.api.credentials(f.users.owner)).length, 0);
+  t.assert.ok((await f.db.get('SELECT used_at FROM webauthn_challenges WHERE id = ?', options.challenge_id)).used_at);
+  await t.assert.rejects(() => f.api.registrationVerify(f.users.owner, input), { code: 'INVALID_CREDENTIALS' });
+  t.assert.equal((await f.api.credentials(f.users.owner)).length, 0);
+});
+
+test('credential deletion requires fresh proof; renaming does not', async t => {
+  const f = await fixture(t); const first = await f.registration(); await f.addCredential(first.id);
+  await f.clearFresh();
+  await f.api.manageCredential(f.users.owner, first.id, { name: 'Renamed without reauthentication' });
+  await t.assert.rejects(() => f.api.manageCredential(f.users.owner, first.id, null), { code: 'REAUTHENTICATION_REQUIRED', status: 403 });
+  t.assert.equal((await f.api.credentials(f.users.owner)).length, 2);
+  await f.markFresh();
+  await f.api.manageCredential(f.users.owner, first.id, null);
+  t.assert.equal((await f.api.credentials(f.users.owner)).length, 1);
+});
+
+test('HTTP enrollment and deletion refuse a stale reauthentication and accept a fresh one', async t => {
+  const f = await fixture(t);
+  const request = requestListener(createServer(f.db, { webauthn: f.options }));
+  const password = 'Synthetic-test-password!';
+  await f.clearFresh();
+  const refused = await request('/api/auth/webauthn/register/options', { method: 'POST', cookie: f.cookies.owner, body: {} });
+  t.assert.equal(refused.status, 403); t.assert.equal(refused.body.code, 'REAUTHENTICATION_REQUIRED');
+  t.assert.equal((await f.db.all("SELECT * FROM webauthn_challenges WHERE kind = 'registration'")).length, 0);
+  t.assert.equal((await request('/api/auth/reauthenticate', { method: 'POST', cookie: f.cookies.owner, body: { password: 'wrong-password' } })).status, 401);
+  t.assert.equal((await request('/api/auth/webauthn/register/options', { method: 'POST', cookie: f.cookies.owner, body: {} })).status, 403);
+  t.assert.equal((await request('/api/auth/reauthenticate', { method: 'POST', cookie: f.cookies.owner, body: { password } })).status, 200);
+  const options = await request('/api/auth/webauthn/register/options', { method: 'POST', cookie: f.cookies.owner, body: {} });
+  t.assert.equal(options.status, 200); f.setCurrent(options.body);
+  const enrolled = await request('/api/auth/webauthn/register/verify', { method: 'POST', cookie: f.cookies.owner,
+    body: { challenge_id: options.body.challenge_id, response: { id: f.credentialId } } });
+  t.assert.equal(enrolled.status, 200);
+  const [credential] = await f.api.credentials(f.users.owner); await f.addCredential(credential.id);
+  await f.clearFresh();
+  t.assert.equal((await request(`/api/auth/credentials/${credential.id}`, { method: 'DELETE', cookie: f.cookies.owner })).status, 403);
+  t.assert.equal((await f.api.credentials(f.users.owner)).length, 2);
+  t.assert.equal((await request('/api/auth/reauthenticate', { method: 'POST', cookie: f.cookies.owner, body: { password } })).status, 200);
+  t.assert.equal((await request(`/api/auth/credentials/${credential.id}`, { method: 'DELETE', cookie: f.cookies.owner })).status, 200);
+  t.assert.equal((await f.api.credentials(f.users.owner)).length, 1);
 });
