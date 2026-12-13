@@ -341,14 +341,11 @@ test('password change validates credentials/policy, clears flag, rotates the cur
   const f = await fixture(t); const user = await f.user();
   await f.db.run('UPDATE users SET password_change_required = true');
   const current = await f.login(), other = await f.login();
-  const sessionBy = cookie => f.db.get('SELECT token_hash, revoked_at, reauthenticated_at FROM sessions WHERE token_hash = ?',
-    tokenHash(cookie.slice('sa_session='.length)));
-  const snapshot = () => f.db.all('SELECT token_hash, revoked_at, reauthenticated_at FROM sessions WHERE user_id = ? ORDER BY token_hash', user.id);
+  // Sessions are compared by identity and hash, never by re-hashing a cookie.
+  const snapshot = () => f.db.all(`SELECT id, token_hash, expires_at, revoked_at, reauthenticated_at
+    FROM sessions WHERE user_id = ? ORDER BY id`, user.id);
   await f.db.run('INSERT INTO password_resets (user_id, token_hash, expires_at) VALUES (?, ?, ?)',
     user.id, tokenHash('Synthetic-unused-reset'), new Date(Date.now() + 60000).toISOString());
-  const sessionOf = cookie => f.db.get(`SELECT id, expires_at FROM sessions WHERE token_hash = ?`,
-    tokenHash(cookie.slice('sa_session='.length)));
-  const original = await sessionOf(current);
   const before = await snapshot();
   t.assert.strictEqual((await f.post('password', { current_password: 'Wrong', new_password: newPassword }, current)).body.code, 'INVALID_CREDENTIALS');
   t.assert.strictEqual((await f.post('password', { current_password: 'Wrong', new_password: newPassword }, current)).status, 401);
@@ -364,19 +361,28 @@ test('password change validates credentials/policy, clears flag, rotates the cur
   t.assert.match(rotated, /^sa_session=[A-Za-z0-9_-]{43}$/);
   t.assert.notStrictEqual(rotated, current);
   // The bearer sent with the change is dead at once; the rotated one keeps working.
-  t.assert.strictEqual(await sessionBy(current), undefined);
   t.assert.strictEqual((await f.request('/api/auth/me', { cookie: current })).status, 401);
   const me = await f.request('/api/auth/me', { cookie: rotated });
   t.assert.strictEqual(me.status, 200); t.assert.strictEqual(me.body.password_change_required, false);
-  // The other session is revoked and the reset grant is consumed.
   t.assert.strictEqual((await f.request('/api/auth/me', { cookie: other })).status, 401);
-  t.assert.ok((await sessionBy(other)).revoked_at);
-  // The same session row continues under the new bearer, reauthenticated by the change.
-  const rotatedRow = await sessionBy(rotated);
-  t.assert.strictEqual(rotatedRow.token_hash, tokenHash(rotated.slice('sa_session='.length)));
-  t.assert.strictEqual(rotatedRow.revoked_at, null);
-  t.assert.ok(rotatedRow.reauthenticated_at);
-  t.assert.deepStrictEqual(await sessionOf(rotated), original);
+  // Exactly one session row changed its bearer: the current one, now reauthenticated
+  // at the change instant, still unrevoked and with its original expiry. The other
+  // session is revoked and keeps its old hash.
+  const after = await snapshot();
+  t.assert.strictEqual(after.length, before.length);
+  const changedRows = after.filter(row => row.token_hash !== before.find(old => old.id === row.id).token_hash);
+  t.assert.strictEqual(changedRows.length, 1);
+  const rotatedSession = changedRows[0];
+  const original = before.find(row => row.id === rotatedSession.id);
+  t.assert.strictEqual(rotatedSession.revoked_at, null);
+  t.assert.ok(rotatedSession.reauthenticated_at);
+  t.assert.strictEqual(rotatedSession.expires_at, original.expires_at);
+  const others = after.filter(row => row.id !== rotatedSession.id);
+  t.assert.strictEqual(others.length, 1);
+  const otherBefore = before.find(row => row.id === others[0].id);
+  t.assert.strictEqual(otherBefore.revoked_at, null);
+  t.assert.ok(others[0].revoked_at);
+  t.assert.strictEqual(others[0].token_hash, otherBefore.token_hash);
   t.assert.deepStrictEqual(await f.db.all('SELECT * FROM password_resets'), []);
   t.assert.strictEqual((await f.post('login', { email, password: oldPassword })).status, 401);
   const fresh = await f.login(newPassword);
