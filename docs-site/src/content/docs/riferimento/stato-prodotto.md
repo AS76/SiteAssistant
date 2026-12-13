@@ -8,7 +8,7 @@ Questa pagina descrive la versione attualmente pubblicata. È deliberatamente es
 ## Disponibile nell'interfaccia
 
 - Accesso con email e password, sessioni che durano 7 giorni.
-- Richiesta autonoma di accesso e reset password, con approvazione da parte di un owner.
+- Accesso su invito personale e reset password.
 - Ruoli per cantiere: `owner`, `editor`, `verifier`, `viewer`.
 - Preset accessi modulo per cantiere: **Minimo**, **Standard** o **Completo**, scelti dal proprietario in **Impostazioni**. Il preset definisce solo gli accessi predefiniti dei membri senza decisione esplicita nella tabella [Accessi per modulo](../../concetti/utenti-ruoli/#accessi-per-modulo).
 - Creazione di cantieri riservata agli owner; codice univoco.

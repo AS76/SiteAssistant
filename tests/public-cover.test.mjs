@@ -32,7 +32,7 @@ const COVER_TEXT = {
   preview: ['heroDemoSite', 'heroDemoCode', 'heroDemoBlocked', 'heroDemoTask', 'heroDemoMeta',
     'heroMetricBlocked', 'heroMetricVerify', 'heroMetricManaged', 'heroHandover', 'heroHandoverText'],
   aside: ['loginAsideLine', 'loginAsideNote'],
-  login: ['loginAccessNote', 'privacy', 'cookiePolicy', 'termsOfUse'],
+  login: ['loginAccessNote', 'privacy', 'cookiePolicy', 'conditions', 'controllerContact'],
 };
 const COVER_LABELS = ['heroPreview', 'login'];
 
@@ -113,7 +113,7 @@ function coverUi({ language = 'it', hash = '', view = 'today', width = 390, valu
     LANGUAGE_KEY: languageKey, language, loginLanguage: undefined, deviceLanguage: undefined,
     session: null, sessionExpiredNotice: false, loading: false, loadError: null, view, siteId: null,
     state: { sites: [], tasks: [], diary: [], attachments: [] }, originContext: undefined, reportPrintIntent: undefined,
-    LOGIN_PANEL_HASH: '#login-panel', initialView,
+    LOGIN_PANEL_HASH: '#login-panel', contactHref: () => '/privacy?lang=it', initialView,
     window: { innerWidth: width },
     document: {
       body: { classList: { toggle() {} } }, documentElement,

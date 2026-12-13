@@ -153,13 +153,17 @@ async function session(env, viewport, { mobile = false, loseInspectionResponse =
         loseInspectionResponse = false;
         return route.abort('failed');
       }
+      // Read the body once and hand the same bytes to the page. Reading
+      // response.json() first disposes the body, so a later fulfill({response})
+      // can fail on slower runners with "Fetch response has been disposed".
+      const body = await response.body();
       const mediaType = response.headers()['content-type']?.split(';', 1)[0].trim().toLowerCase();
       if (request.method() === 'GET' && response.ok() &&
           (mediaType === 'application/json' || mediaType?.endsWith('+json'))) {
         reads.push({ pathname: url.pathname, query: url.searchParams.toString(),
-          hash: new URL(page.url()).hash, body: await response.json() });
+          hash: new URL(page.url()).hash, body: JSON.parse(body.toString('utf8')) });
       }
-      return route.fulfill({ response });
+      return route.fulfill({ status: response.status(), headers: response.headers(), body });
     }
     if (url.origin !== ORIGIN) return route.abort('blockedbyclient');
     const file = url.pathname === '/' ? 'index.html' : decodeURIComponent(url.pathname.slice(1));

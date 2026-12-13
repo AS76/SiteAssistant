@@ -3,7 +3,7 @@
 Le stesse immagini valgono per IT e EN. Percorsi in `docs-site/public/images/...`; didascalie = alt già in pagina (IT).
 
 ## guida/accesso.mdx
-  - /images/2026-11/login-desktop.png | didascalia: Modulo di accesso di SiteAssistant con i campi Email e Password, il pulsante Accedi e i collegamenti Richiedi accesso e Password dimenticata
+  - /images/2026-11/login-desktop.png | didascalia: Modulo di accesso di SiteAssistant con i campi Email e Password, il pulsante Accedi e il collegamento Password dimenticata
 ## guida/assistente-ai.mdx
   - /images/2026-11/assistant-desktop.png | didascalia: Pannello Assistente dati aperto sulla vista Diario, con il suggerimento «Cosa è stato registrato ieri in diario?», il campo Chiedi sui dati del cantiere e il pulsante Invia
 ## guida/funzioni-comuni.mdx

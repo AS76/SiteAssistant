@@ -80,8 +80,8 @@ A cosa serve: aprire una sessione con la tua email e la tua password.
 
 <Shot
   src="/images/2026-11/login-desktop.png"
-  alt="Modulo di accesso di SiteAssistant con i campi Email e Password, il pulsante Accedi e i collegamenti Richiedi accesso e Password dimenticata"
-  caption="Si entra con le credenziali assegnate; chi non le ha può chiedere l'accesso o recuperare la password dallo stesso schermo." width="1440" height="900" />
+  alt="Modulo di accesso di SiteAssistant con i campi Email e Password, il pulsante Accedi e il collegamento Password dimenticata"
+  caption="Si entra con le credenziali ricevute su invito personale; senza invito non è possibile accedere. Il recupero password vale per gli account già attivati." width="1440" height="1400" />
 
 L'email non distingue maiuscole e minuscole: `Mario.Rossi@example.com` e `mario.rossi@example.com` sono lo stesso account.
 
@@ -95,29 +95,24 @@ Nella schermata di accesso della demo, in alto, una nota indica quali cantieri h
 
 ## Se non hai ancora un account
 
-A cosa serve: ottenere un account quando nessuno ti ha invitato.
+A cosa serve: capire come si ottiene un account.
 
-Dal modulo di accesso puoi premere **Richiedi accesso**:
+Non esiste un modulo pubblico per richiedere un account: l'accesso avviene **su invito personale** di chi amministra l'applicazione. Se non hai ricevuto nessun invito, chiedi un invito all'amministratore; non c'è nessun altro modo per ottenere le credenziali. L'invito arriva via email con un link monouso valido **72 ore**: si apre e si sceglie la password, come descritto in [Se ti hanno invitato](#se-ti-hanno-invitato).
 
-1. Inserisci la tua email.
-2. La richiesta arriva a chi amministra l'applicazione, che può **approvarla** o **rifiutarla**.
-3. Se viene approvata, ricevi via email una **password temporanea**.
-4. Al primo accesso l'applicazione ti invita a **cambiare la password**. Il pulsante **Cambia la password** è anche nelle **Impostazioni**, sezione **Il tuo account**.
+Se in passato avevi inviato una richiesta e un amministratore la approva manualmente, l'email di approvazione non contiene mai una password: arriva **un link monouso per impostare la password**, valido **30 minuti**, come per il recupero. Nessuno ti chiederà mai la password via email.
 
-La richiesta non crea l'account da sola: serve l'approvazione di un amministratore. Il link di revisione che riceve l'amministratore scade dopo **72 ore** e vale una sola volta: se è scaduto, la richiesta va ripetuta. Se l'informativa privacy dell'installazione non è ancora pubblicabile, il pulsante **Richiedi accesso** non apre il modulo email: al suo posto compare una nota che segnala che le richieste sono temporaneamente sospese; la richiesta torna disponibile senza alcuna configurazione aggiuntiva appena l'informativa è pubblicata.
-
-:::caution[Se la richiesta non arriva]
-La richiesta resta in attesa: non crea l'account finché un amministratore non la approva. Se l'email di approvazione non arriva, chiedi all'amministratore di controllare la richiesta e ripeti l'invio solo se è scaduta.
+:::caution[Se l'invito non arriva]
+Controlla la casella di posta e chiedi all'amministratore di verificare lo stato dell'invito. Se il link è scaduto, già usato o revocato, fatti inviare un nuovo invito: non esiste un altro modo per ottenere un account.
 :::
 
 ## Password dimenticata o da cambiare
 
 - **Password dimenticata.** Dalla pagina di accesso, seleziona **Password dimenticata** e inserisci la tua email. Se l'account esiste, ricevi un link monouso che scade dopo **30 minuti**. La password resta valida fino alla conferma della nuova. Alla conferma si chiudono tutte le sessioni.
-- **Cambiare la password.** Dopo l'accesso con una password temporanea, premi **Cambia la password** per sbloccare il cantiere. Serve una connessione e una nuova password diversa da quella attuale, di almeno **12 caratteri**. Le altre sessioni vengono chiuse. Dopo lo sblocco trovi lo stesso comando in **Impostazioni → Il tuo account**.
+- **Cambiare la password.** Se l'applicazione ti invita a cambiare la password, premi **Cambia la password** per sbloccare il cantiere. Serve una connessione e una nuova password diversa da quella attuale, di almeno **12 caratteri**. Le altre sessioni vengono chiuse. Dopo lo sblocco trovi lo stesso comando in **Impostazioni → Il tuo account**.
 
 Se il servizio email non è attivo, queste operazioni non sono disponibili: l'applicazione lo segnala con un messaggio e ti invita a riprovare.
 
-Richieste di accesso, reset e cambio password sono limitati: dopo **10 tentativi** nella stessa finestra di **15 minuti** l'operazione viene sospesa per qualche minuto.
+Reset e cambio password sono limitati: dopo **10 tentativi** nella stessa finestra di **15 minuti** l'operazione viene sospesa per qualche minuto.
 
 ## Quanto dura la sessione
 

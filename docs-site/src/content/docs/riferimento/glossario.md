@@ -45,7 +45,7 @@ description: Terminologia italiana e inglese usata in SiteAssistant.
 | Impatto economico | Cost impact | Richiesta interna collegata a una o più deviazioni, con importo e esito |
 | Esito | Result | Chiusura di un impatto economico: `settled`, `dropped` o `rejected` |
 | Allegato | Attachment | File collegato ad attività, diario, cantiere o evento HSE |
-| Richiesta di accesso | Access request | Richiesta autonoma di un account, approvata da un owner |
+| Invito personale | Personal invitation | Invito monouso con cui chi amministra l'applicazione apre un account |
 | Ruolo di cantiere | Site role | `owner`, `editor`, `verifier`, `viewer` |
 | Evidenza | Evidence | Nota testuale che accompagna la sottomissione |
 | Appartenenza | Membership | Legame utente-cantiere con un ruolo |

@@ -9,7 +9,7 @@ Baseline: `main` at `6abe52b` (+ one local test commit `672c0f3`).
 | --- | --- | --- | --- |
 | Sessions | `sessions` | `revoked_at`, else `expires_at` | 30 days after expiry/revocation |
 | Authentication events | `auth_events` | `created_at` | 90 days |
-| Access requests (self-service signup) | `signup_requests` | `decided_at` for concluded rows; `requested_at` for pending rows | 30 days after conclusion (7 days for pending) |
+| Legacy self-service signup rows (closed by default) | `signup_requests` | `decided_at` for concluded rows; `requested_at` for pending rows | 30 days after conclusion (7 days for pending) |
 | Invitations | `invitations` | `expires_at` | 30 days after expiry; only rows never used and never revoked |
 | Accounts | `users` | successful `login.success` event, else `created_at`; `disabled_at` for deactivation | disable demo accounts after 30 days of inactivity; definitive deletion only on request, after deactivation |
 
@@ -65,8 +65,8 @@ for that step.
 | --- | --- | --- |
 | expired sessions | `DELETE FROM sessions ...` | 10 000 (`RETENTION_MAX_SESSIONS`) |
 | auth events | `pruneAuthEvents()` | 100 000 (`RETENTION_MAX_AUTH_EVENTS`) |
-| concluded access requests | `DELETE FROM signup_requests ...` | 5 000 (`RETENTION_MAX_SIGNUP_REQUESTS`) |
-| pending access requests | `DELETE FROM signup_requests ...` | 5 000 (`RETENTION_MAX_SIGNUP_REQUESTS`) |
+| concluded signup rows | `DELETE FROM signup_requests ...` | 5 000 (`RETENTION_MAX_SIGNUP_REQUESTS`) |
+| pending signup rows | `DELETE FROM signup_requests ...` | 5 000 (`RETENTION_MAX_SIGNUP_REQUESTS`) |
 | expired invitations | `DELETE FROM invitations ...` | 5 000 (`RETENTION_MAX_INVITATIONS`) |
 | inactive demo accounts | `UPDATE users SET disabled_at ...` | 100 (`RETENTION_MAX_ACCOUNT_DISABLES`) |
 

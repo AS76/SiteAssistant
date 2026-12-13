@@ -26,7 +26,7 @@ Questa informativa riguarda **soltanto la demo pubblica ospitata**, il cui titol
 
 | Finalità | Base giuridica |
 | --- | --- |
-| Invitare una persona a provare la demo (email di invito, gestione dell'invito) prima di un'eventuale accettazione | Art. 6, par. 1, lett. f) GDPR — legittimo interesse a far valutare il servizio a contatti specifici, con bilanciamento documentato (LIA interno): solo email ed esito, informativa inclusa nell'invito, nessun marketing, opposizione semplice scrivendo all'indirizzo di contatto del titolare, eliminazione degli inviti non utilizzati |
+| Invitare una persona a provare la demo (email di invito, gestione dell'invito) prima di un'eventuale accettazione | Art. 6, par. 1, lett. f) GDPR — legittimo interesse a far valutare il servizio a contatti specifici, con bilanciamento documentato (LIA interno): solo email ed esito, informativa inclusa nell'invito, nessun marketing, opposizione semplice scrivendo a privacy@asassi.cloud, eliminazione degli inviti non utilizzati |
 | Erogare la demo a chi ha accettato le condizioni d'uso (account, autenticazione, sessioni, cantieri dimostrativi, email transazionali) | Art. 6, par. 1, lett. b) GDPR — necessari all'esecuzione delle condizioni d'uso accettate |
 | Sicurezza, audit, prevenzione abusi (log, rate limiting) | Art. 6, par. 1, lett. f) GDPR — interesse legittimo alla sicurezza e integrità del servizio: log solo per sicurezza e diagnostica, accesso limitato |
 | Registrare la presa visione di questa informativa (minima e versionata: identificativo, data/ora, versione, canale) | Art. 6, par. 1, lett. f) GDPR — legittimo interesse a documentare la conformità (accountability, art. 5, par. 2): dati minimi, nessuna profilazione; non è consenso e non è condizione d'uso |
@@ -39,7 +39,7 @@ L'**assistente AI è attualmente disattivato** sulla demo ospitata: nessun dato 
 ## 3. Quali dati personali trattiamo
 
 - **Dati di account:** indirizzo email (obbligatorio), nome visualizzato (all'attivazione coincide con l'indirizzo email; non è richiesto in fase di registrazione e non è modificabile dall'utente nell'interfaccia attuale), credenziali di accesso (conservate solo come hash), data di creazione account, flag account demo.
-- **Dati di invito e richieste di accesso:** email del destinatario, identità di chi invita, lingua preferita, eventuale cantiere e ruolo, scadenza, esito dell'invio e della decisione, hash del token di invito.
+- **Dati di invito:** email del destinatario, identità di chi invita, lingua preferita, eventuale cantiere e ruolo, scadenza, esito dell'invio, hash del token di invito.
 - **Dati di navigazione e di sicurezza:** indirizzo IP, user-agent, timestamp di accesso, esito dei tentativi di login, registri di audit delle operazioni (attore, data, valori modificati).
 - **Assistente AI:** disattivato sulla demo ospitata, quindi nessun dato viene inviato a un provider AI (vedi § 5).
 - **Dati tecnici locali:** sul tuo dispositivo la PWA conserva in cache gli ultimi dati visualizzati e le eventuali modifiche in coda offline, che restano sul dispositivo e vengono sincronizzate al ritorno della connessione.
@@ -49,7 +49,7 @@ L'**assistente AI è attualmente disattivato** sulla demo ospitata: nessun dato 
 - Il **fornitore di hosting e database** dell'istanza demo (infrastruttura cloud con server in regione UE — Amsterdam), che tratta i dati come responsabile del trattamento.
 - Il **fornitore del servizio di posta elettronica** usato per inviti, notifiche e corrispondenza relativa ai diritti.
 - Nessun **provider AI** riceve dati: l'assistente è disattivato sulla demo ospitata (vedi § 5).
-- Il **gestore della casella di posta del titolare**, che amministra le richieste di accesso e le richieste dei diritti.
+- Il **gestore della casella di posta del titolare**, che amministra gli inviti e le richieste dei diritti.
 
 Non vendiamo né cediamo dati a terzi per finalità proprie. Non effettuiamo profilazione.
 
@@ -63,11 +63,11 @@ I dati personali sono conservati **per il tempo necessario alle finalità descri
 
 ## 7. I tuoi diritti
 
-Puoi esercitare i diritti di **accesso** (art. 15), **rettifica** (art. 16), **cancellazione** (art. 17), **limitazione** (art. 18), **opposizione** (art. 21) e, ove applicabile, **portabilità** (art. 20), e revocare in ogni momento l'eventuale consenso prestato. Per esercitarli scrivi a **indirizzo di contatto del titolare**: risponderemo entro **un mese** (prorogabile di due mesi per richieste complesse, con preavviso). Hai anche il diritto di **proporre reclamo al Garante per la protezione dei dati personali** (www.garanteprivacy.it). Vedi la [procedura per i diritti](../privacy-demo-diritti/).
+Puoi esercitare i diritti di **accesso** (art. 15), **rettifica** (art. 16), **cancellazione** (art. 17), **limitazione** (art. 18), **opposizione** (art. 21) e, ove applicabile, **portabilità** (art. 20), e revocare in ogni momento l'eventuale consenso prestato. Per esercitarli scrivi a **privacy@asassi.cloud**: risponderemo entro **un mese** (prorogabile di due mesi per richieste complesse, con preavviso). Hai anche il diritto di **proporre reclamo al Garante per la protezione dei dati personali** (www.garanteprivacy.it). Vedi la [procedura per i diritti](../privacy-demo-diritti/).
 
 ## 8. Natura del conferimento
 
-L'email è **necessaria** per richiedere l'accesso e ricevere l'invito: senza di essa non possiamo creare l'account demo. Il nome visualizzato coincide inizialmente con l'indirizzo email; non è richiesto in fase di registrazione e non è modificabile dall'utente nell'interfaccia attuale. Non fornire dati di terzi senza averne titolo.
+L'email è **necessaria** per ricevere l'invito: senza di essa non possiamo creare l'account demo. Il nome visualizzato coincide inizialmente con l'indirizzo email; non è richiesto in fase di registrazione e non è modificabile dall'utente nell'interfaccia attuale. Non fornire dati di terzi senza averne titolo.
 
 ## 9. Decisioni automatizzate e cookie
 
@@ -75,7 +75,7 @@ Sulla demo ospitata l'**assistente AI è disattivato**: non vengono prese decisi
 
 ## 10. Utenti invitati direttamente (art. 14 GDPR)
 
-Se sei stato **invitato** a provare la demo, il tuo indirizzo email non è stato fornito da te ma da chi ha creato l'invito: in questo caso ti informiamo ai sensi dell'**art. 14 GDPR** al primo contatto e comunque entro un mese. L'email di invito contiene il link a questa informativa, prima che tu inserisca qualsiasi dato. La base giuridica del trattamento della tua email prima di un'eventuale accettazione è il legittimo interesse (art. 6, par. 1, lett. f) GDPR), come descritto nella sezione 2; dall'accettazione, i trattamenti del servizio demo rientrano nell'art. 6, par. 1, lett. b) GDPR. Puoi opporti in qualsiasi momento scrivendo all'indirizzo di contatto del titolare. Le finalità sono quelle descritte nella sezione 2. Per le categorie di dati, i destinatari e la conservazione vedi le sezioni 3, 4 e 6. L'origine dei dati è l'invitante. Puoi esercitare i tuoi diritti scrivendo all'indirizzo di contatto del titolare e proporre reclamo al Garante (www.garanteprivacy.it).
+Se sei stato **invitato** a provare la demo, il tuo indirizzo email non è stato fornito da te ma da chi ha creato l'invito: in questo caso ti informiamo ai sensi dell'**art. 14 GDPR** al primo contatto e comunque entro un mese. L'email di invito contiene il link a questa informativa, prima che tu inserisca qualsiasi dato. La base giuridica del trattamento della tua email prima di un'eventuale accettazione è il legittimo interesse (art. 6, par. 1, lett. f) GDPR), come descritto nella sezione 2; dall'accettazione, i trattamenti del servizio demo rientrano nell'art. 6, par. 1, lett. b) GDPR. Puoi opporti in qualsiasi momento scrivendo a privacy@asassi.cloud. Le finalità sono quelle descritte nella sezione 2. Per le categorie di dati, i destinatari e la conservazione vedi le sezioni 3, 4 e 6. L'origine dei dati è l'invitante. Puoi esercitare i tuoi diritti scrivendo a privacy@asassi.cloud e proporre reclamo al Garante (www.garanteprivacy.it).
 
 ## 11. Utenti già registrati e dati pregressi
 

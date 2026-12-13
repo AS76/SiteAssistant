@@ -90,7 +90,8 @@ test('login renders password fallback and both passkey choices in IT and EN', ()
       language, dateLabel: value => value, operationalDay: () => ({ date: '2026-12-12', shift: 'day' }),
       t: key => { assert.ok(messages[language][key], key); return messages[language][key]; },
       esc: String,
-      button: (key, command) => `<button data-command="${command}">${messages[language][key]}</button>`, supportsPasskeys: () => true });
+      button: (key, command) => `<button data-command="${command}">${messages[language][key]}</button>`, supportsPasskeys: () => true,
+      contactHref: () => '/privacy?lang=it' });
     runInContext(section('function render() {', 'function showModal('), context);
     runInContext('render()', context);
     assert.match(main.innerHTML, /autocomplete="current-password" required/);

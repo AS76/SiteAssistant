@@ -74,6 +74,7 @@ async function run() {
     // The request flow remains available to instances with a published notice, but
     // the cover no longer offers it, so this flow is no longer exercised here.
     assert.equal(await page.locator('[data-command="request-access"]').count(), 0);
+    await contains(page.locator('.login-access-note'), 'invito');
     await signIn('owner');
     const cookies = await context.cookies();
     assert.ok(cookies.find(cookie => cookie.name === 'sa_session')?.httpOnly);
@@ -480,7 +481,7 @@ async function run() {
     await page.waitForSelector('#task-results');
     assert.equal(await page.locator('#password-banner').isVisible(), false);
     assert.deepEqual(errors, []);
-    console.log('PASS: personal overview widgets/ordering/reset/site scoping/empty states/error fallback/mobile, WBS tree/flat/synthetic parents/site switching/error recovery, API loading/creation, transitions/events, login/logout, HttpOnly cookie, independent session verification, blocked state, CSV, diary uniqueness, escaping, IT/EN, reload, mobile, network error recovery, signup request/rejection, forgot password, blocking temporary password screen and password change.');
+    console.log('PASS: personal overview widgets/ordering/reset/site scoping/empty states/error fallback/mobile, WBS tree/flat/synthetic parents/site switching/error recovery, API loading/creation, transitions/events, login/logout, HttpOnly cookie, independent session verification, blocked state, CSV, diary uniqueness, escaping, IT/EN, reload, mobile, network error recovery, invite-only sign-in screen, forgot password, blocking password screen and password change.');
   } finally {
     if (browser) await browser.close();
     if (server.listening) await new Promise(resolve => server.close(resolve));

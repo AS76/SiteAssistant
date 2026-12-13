@@ -1,7 +1,7 @@
 import { createApi } from './api.mjs';
 import { getMirror, replayOps, SYNC_TAG } from './offline.mjs';
 
-const VERSION = 'siteassistant-v15-109';
+const VERSION = 'siteassistant-v15-111';
 const SHELL = `${VERSION}-shell`;
 const DATA = `${VERSION}-data-`;
 const shellUrls = [
@@ -65,8 +65,10 @@ self.addEventListener('fetch', event => {
   if (request.method !== 'GET') return;
   const url = new URL(request.url);
   // Server-rendered pages must reach the network: the activation route and the
-  // privacy/Cookie notices are answered by the server, not by the cached shell.
-  if (url.pathname === '/attiva' || url.pathname === '/privacy' || url.pathname === '/cookie-policy') return;
+  // privacy/Cookie notices and the descriptive Conditions page are answered by
+  // the server, not by the cached shell.
+  if (['/attiva', '/privacy', '/cookie-policy', '/condizioni']
+    .some(path => url.pathname === path || url.pathname === `${path}/`)) return;
   if (shellUrls.includes(url.href) || (request.mode === 'navigate' && url.origin === self.location.origin && url.pathname.startsWith(new URL(self.registration.scope).pathname) && !url.pathname.includes('/api/'))) {
     event.respondWith((async () => {
       const cache = await caches.open(SHELL);

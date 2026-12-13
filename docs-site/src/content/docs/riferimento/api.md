@@ -14,12 +14,12 @@ L'API è un servizio HTTP che il frontend chiama direttamente. Non esistono toke
 | Metodo | Percorso | Accesso | Note |
 | :-- | :-- | :-- | :-- |
 | GET | `/api/health` | nessuno | Stato del servizio |
-| GET | `/api/notice-status` | nessuno | `Cache-Control: no-store`; `{ "privacy": bool, "cookie": bool }`: l'informativa privacy e cookie sono pubblicabili |
+| GET | `/api/notice-status` | nessuno | `Cache-Control: no-store`; `{ "privacy": bool, "cookie": bool, "contact": string \| null }`: l'informativa privacy e cookie sono pubblicabili; `contact` è il contatto del titolare, solo se pubblicabile |
 | POST | `/api/auth/login` | nessuno | `{ email, password }`; imposta il cookie |
 | GET | `/api/auth/me` | autenticato | Utente e ruoli per cantiere |
 | POST | `/api/auth/logout` | autenticato | Revoca la sessione |
-| POST | `/api/auth/request` | nessuno | Richiesta di accesso `{ email }` |
-| GET/POST | `/api/auth/request/decide` | owner (via link email) | Approva o rifiuta una richiesta |
+| POST | `/api/auth/request` | nessuno | Chiuso per impostazione predefinita (`403 ACCESS_REQUESTS_CLOSED`); con `ACCESS_REQUESTS_OPEN=1` crea una richiesta di apertura account `{ email }` |
+| GET/POST | `/api/auth/request/decide` | owner (via link email) | Chiuso per impostazione predefinita (`403 ACCESS_REQUESTS_CLOSED`); con `ACCESS_REQUESTS_OPEN=1` approva o rifiuta una richiesta |
 | POST | `/api/auth/password` | autenticato | Cambio password |
 | POST | `/api/auth/forgot` | nessuno | Reset password `{ email }` |
 | POST | `/api/admin/invitations` | `invitations.manage` | `{ email, locale?, cantiere_id?, role? }` → `201` con metadati dell’invito e stato di invio |
@@ -29,7 +29,7 @@ L'API è un servizio HTTP che il frontend chiama direttamente. Non esistono toke
 
 `POST /api/auth/login` conta solo gli accessi con password falliti per la stessa email e lo stesso indirizzo di rete, in una finestra mobile di **15 minuti**. Un accesso con password riuscito azzera il conteggio. Dopo **10 fallimenti** nella finestra, la richiesta successiva riceve `429 RATE_LIMITED`. Il tempo restante prima di riprovare è espresso in secondi nell'intestazione `Retry-After` e nel campo numerico `retry_after` del corpo JSON. L'accesso con passkey ha un limite separato basato sul numero di richieste.
 
-`POST /api/auth/request` e `POST /api/auth/forgot` rispondono sempre `202 accepted`, anche quando l'email non corrisponde a un account: la risposta non rivela mai se l'indirizzo esiste. Eccezione: quando l'informativa privacy non è pubblicabile, `POST /api/auth/request` risponde `503 PRIVACY_NOTICE_UNAVAILABLE` prima di creare la richiesta o inviare email. Il link di revisione inviato all'owner scade dopo **72 ore** e vale una sola volta. Richieste di accesso, reset e cambio password sono limitati per indirizzo di rete e indirizzo email. Se il servizio email non è configurato, la risposta è `503` con codice `MAIL_NOT_CONFIGURED`.
+L'accesso è **su invito personale** e non esiste un modulo pubblico: `POST /api/auth/request` risponde `403` con codice `ACCESS_REQUESTS_CLOSED` per impostazione predefinita, prima di creare righe o inviare email, e `GET`/`POST /api/auth/request/decide` risponde `403` con lo stesso codice: nessuna richiesta in sospeso può essere approvata o rifiutata. La variabile ambiente `ACCESS_REQUESTS_OPEN` con valore `1` o `true` riattiva esplicitamente il flusso legacy: solo in quel caso `POST /api/auth/request` e `POST /api/auth/forgot` rispondono `202 accepted`, anche quando l'email non corrisponde a un account, e la risposta non rivela mai se l'indirizzo esiste. Eccezione: con il flusso riattivato e l'informativa privacy non pubblicabile, `POST /api/auth/request` risponde `503 PRIVACY_NOTICE_UNAVAILABLE` prima di creare la richiesta o inviare email. Con il flusso riattivato, il link di revisione inviato all'owner scade dopo **72 ore** e vale una sola volta; approvando, l'applicant riceve **un link monouso per impostare la password** (30 minuti), mai una password in chiaro. Reset e cambio password sono limitati per indirizzo di rete e indirizzo email. Se il servizio email non è configurato, la risposta è `503` con codice `MAIL_NOT_CONFIGURED`.
 
 Un invito vale **72 ore** e si usa una volta sola. `locale` accetta `it` o `en` ignorando maiuscole e spazi ai bordi. Se omessa o vuota vale `en`. L'account nasce senza cantieri. Per assegnarne uno, invia insieme l'UUID `cantiere_id` e uno dei quattro ruoli di cantiere in `role`. L'invitante deve essere owner del cantiere. SiteAssistant verifica di nuovo l'autorità all'attivazione e crea l'account senza appartenenza se nel frattempo è venuta meno.
 
@@ -782,7 +782,7 @@ Per ripetere `POST` e `PUT` dopo una risposta persa, inviare lo stesso `Idempote
 
 ## Limiti di richiesta e paginazione
 
-Il limite generale per le richieste a `/api/` usa una finestra mobile di un minuto con **600 richieste per utente autenticato** e **60 per indirizzo di rete** per le richieste anonime. Login, password dimenticata, cambio password, richiesta di accesso e rotte di invito usano i propri limiti. Oltre il limite la risposta è `429 RATE_LIMITED` con l'intestazione `Retry-After` in secondi. Per il limite generale, `X-RateLimit-Remaining` indica quante richieste restano nella finestra. I valori si cambiano con le variabili `RATE_LIMIT_USER_PER_MIN` e `RATE_LIMIT_ANON_PER_MIN`.
+Il limite generale per le richieste a `/api/` usa una finestra mobile di un minuto con **600 richieste per utente autenticato** e **60 per indirizzo di rete** per le richieste anonime. Login, password dimenticata, cambio password e rotte di invito usano i propri limiti. Oltre il limite la risposta è `429 RATE_LIMITED` con l'intestazione `Retry-After` in secondi. Per il limite generale, `X-RateLimit-Remaining` indica quante richieste restano nella finestra. I valori si cambiano con le variabili `RATE_LIMIT_USER_PER_MIN` e `RATE_LIMIT_ANON_PER_MIN`.
 
 Le liste di **attività**, **diario**, **deviazioni**, **avanzamento di cantiere**, **prenotazioni ore** e **registro di audit** accettano `limit` (default **50**, massimo **200**) e `offset` (default 0). Valori non interi o fuori intervallo sono rifiutati con `400 VALIDATION_ERROR`. La risposta resta un array; il totale, il limite applicato e l'offset arrivano nelle intestazioni `X-Total-Count`, `X-Limit` e `X-Offset`. L'applicazione chiede 200 righe per le viste che caricano l'elenco intero, quindi nessuna vista perde record.
 

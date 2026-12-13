@@ -4,8 +4,8 @@ import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { promisify } from 'node:util';
 import { createContext, runInContext } from 'node:vm';
-import { createServer } from '../server/http.mjs';
 import { messages } from '../app/i18n.mjs';
+import { createServer } from '../server/http.mjs';
 import { loadPrivacyConfig, renderCookiePage, renderPrivacyPage, validatePrivacyNotice } from '../server/privacy.mjs';
 import { requestListener } from './helpers/auth.mjs';
 
@@ -95,27 +95,29 @@ test('notice status endpoint reports availability without authentication', async
   const incomplete = requestWith({ ...fixture, operator: { ...fixture.operator, name: '' } });
   let response = await incomplete('/api/notice-status');
   assert.equal(response.status, 200);
-  assert.deepEqual(response.body, { privacy: false, cookie: false });
+  assert.deepEqual(response.body, { privacy: false, cookie: false, contact: null });
 
   for (const state of ['pending-legal-review', 'approved']) {
     response = await requestWith({ ...fixture, notice: { ...fixture.notice, state } })('/api/notice-status');
     assert.equal(response.status, 200);
-    assert.deepEqual(response.body, { privacy: true, cookie: true }, state);
+    assert.deepEqual(response.body, { privacy: true, cookie: true, contact: fixture.operator.privacyEmail }, state);
   }
 
   // A complete configuration that is not publishable stays unavailable.
   response = await requestWith({ ...fixture, notice: { ...fixture.notice, state: 'example' } })('/api/notice-status');
-  assert.deepEqual(response.body, { privacy: false, cookie: false });
+  assert.deepEqual(response.body, { privacy: false, cookie: false, contact: null });
 });
 
 test('public UI never hides the legal footer links, in any notice state', async () => {
   const source = await readFile(new URL('../app/app.mjs', import.meta.url), 'utf8');
   const shell = await readFile(new URL('../app/index.html', import.meta.url), 'utf8');
   // Rev2: the footer is permanent; the links stay visible whether the pages are
-  // published, pending review or not configured.
+  // published, pending review or not configured. The Conditions link points at
+  // the descriptive /condizioni page, never at an external placeholder.
   assert.match(shell, /<a id="privacy-link"[^>]*href="\/privacy"/);
   assert.match(shell, /<a id="cookie-link"[^>]*href="\/cookie-policy"/);
-  assert.match(shell, /<a id="terms-link"[^>]*href="https:\/\/as76\.github\.io\/SiteAssistant\/amministrazione\/condizioni-demo\//);
+  assert.match(shell, /<a id="conditions-link"[^>]*href="\/condizioni/);
+  assert.match(shell, /<a id="contact-link"[^>]*href="\/privacy/);
   assert.doesNotMatch(source, /privacy\.hidden = noticeAvailability/);
   assert.doesNotMatch(source, /cookie\.hidden = noticeAvailability/);
   assert.doesNotMatch(source, /applyNoticeLinks/);
@@ -127,7 +129,9 @@ test('client assets contain no committed controller identity, contact or notice 
     for (const forbidden of ['Andrea Sassi', 'privacy@asassi.cloud', 'Informativa v2026', 'Privacy notice v2026']) {
       assert.equal(text.includes(forbidden), false, `${file} must not hard-code ${forbidden}`);
     }
-    assert.doesNotMatch(text, /mailto:/, `${file} must not hard-code a mailto contact`);
+    // A mailto built at runtime from the validated notice contact is fine; a
+    // hard-coded address is not.
+    assert.doesNotMatch(text, /mailto:(?!\$\{)/, `${file} must not hard-code a mailto contact`);
   }
   // The footer points to the installation's legal page instead of the identity.
   const shell = await readFile(new URL('../app/index.html', import.meta.url), 'utf8');
@@ -184,62 +188,54 @@ test('settings derives the three legal page states from the public pages themsel
   assert.equal(runInContext('noticeProbe.cookie', context), 'unknown');
 });
 
-test('access-request UI hides its email form on unavailable status or fetch errors and reopens it when publishable', async () => {
+test('footer legal links never hide; the controller contact follows the validated notice contact', async () => {
   const source = await readFile(new URL('../app/app.mjs', import.meta.url), 'utf8');
-  const statusStart = source.indexOf('let noticeAvailability, noticeStatusLoaded = false;');
-  const statusEnd = source.indexOf('function renderChrome()');
-  const formStart = source.indexOf('function emailFormContent(');
-  const formEnd = source.indexOf('async function fillLocationSuggestions', formStart);
-  assert.ok(statusStart >= 0 && statusEnd > statusStart && formStart >= 0 && formEnd > formStart);
-  const links = { '#privacy-link': { hidden: true }, '#cookie-link': { hidden: true } };
-  const modals = [];
-  let reply = { privacy: true, cookie: true };
-  let fail = false;
+  const start = source.indexOf('// The footer legal links');
+  const end = source.indexOf('function legalLinksHtml');
+  assert.ok(start >= 0 && end > start);
+  const links = { '#contact-link': { hidden: true, href: '' } };
+  let reply = { privacy: true, cookie: true, contact: 'privacy@controller.test' };
   const context = createContext({
     api: { baseUrl: 'https://api.example.invalid' },
-    fetch: async () => {
-      if (fail) throw new Error('offline');
-      return { ok: true, json: async () => reply };
-    },
+    fetch: async () => ({ ok: true, json: async () => reply }),
     $: selector => links[selector],
-    modalVersion: 0,
     language: 'it',
-    t: key => messages[context.language][key],
-    esc: value => String(value ?? '').replace(/[&<>"']/g, character =>
-      ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]),
-    formActions: () => '<div class="form-actions"></div>',
-    showModal: (title, content) => { modals.push({ title, content }); context.modalVersion++; },
   });
-  runInContext(source.slice(statusStart, statusEnd), context);
-  runInContext(source.slice(formStart, formEnd), context);
+  runInContext(source.slice(start, end), context);
 
-  await runInContext("showEmailForm('request')", context);
-  assert.match(modals.at(-1).content, /<form id="request-form">/);
-  assert.match(modals.at(-1).content, /type="email"/);
+  await runInContext('loadNoticeStatus()', context);
+  assert.equal(links['#contact-link'].href, 'mailto:privacy@controller.test');
 
-  reply = { privacy: false, cookie: false };
-  await runInContext("showEmailForm('request')", context);
-  assert.ok(!modals.at(-1).content.includes('<form'));
-  assert.ok(!modals.at(-1).content.includes('type="email"'));
-  assert.ok(modals.at(-1).content.includes('Le richieste di accesso sono temporaneamente sospese: l&#39;informativa privacy non è ancora pubblicata su questa installazione.'));
+  reply = { privacy: false, cookie: false, contact: null };
+  await runInContext('loadNoticeStatus()', context);
+  assert.equal(links['#contact-link'].href, '/privacy?lang=it');
 
-  context.language = 'en';
-  await runInContext("showEmailForm('request')", context);
-  assert.ok(modals.at(-1).content.includes('Access requests are temporarily suspended: the privacy notice is not published yet on this installation.'));
+  context.fetch = async () => { throw new Error('offline'); };
+  await runInContext('loadNoticeStatus()', context);
+  assert.equal(links['#contact-link'].href, '/privacy?lang=it');
 
-  fail = true;
-  await runInContext("showEmailForm('request')", context);
-  assert.ok(!modals.at(-1).content.includes('<form'));
-  assert.ok(modals.at(-1).content.includes('Access requests are temporarily suspended: the privacy notice is not published yet on this installation.'));
+  assert.ok(!source.includes('privacy.hidden ='));
+  assert.ok(!source.includes('cookie.hidden ='));
+});
 
-  fail = false;
-  reply = { privacy: true, cookie: true };
-  await runInContext("showEmailForm('request')", context);
-  assert.match(modals.at(-1).content, /<form id="request-form">/);
-
-  reply = { privacy: false, cookie: false };
-  await runInContext("showEmailForm('forgot')", context);
-  assert.match(modals.at(-1).content, /<form id="forgot-form">/);
+test('the public access-request UI is absent; the sign-in screen states invite-only access', async () => {
+  const source = await readFile(new URL('../app/app.mjs', import.meta.url), 'utf8');
+  const html = await readFile(new URL('../app/index.html', import.meta.url), 'utf8');
+  const i18n = await readFile(new URL('../app/i18n.mjs', import.meta.url), 'utf8');
+  for (const forbidden of ['request-access', 'requestAccess', 'request-form', 'api.requestAccess']) {
+    assert.ok(!source.includes(forbidden), `app.mjs must not reference ${forbidden}`);
+  }
+  assert.ok(!i18n.includes('requestAccess'));
+  for (const [name, page] of [['index.html', html], ['app.mjs', source], ['i18n.mjs', i18n]]) {
+    assert.ok(!/richiedi accesso/i.test(page), `${name} must not contain the public request CTA`);
+    assert.ok(!/request access/i.test(page), `${name} must not contain the public request CTA`);
+  }
+  assert.match(source, /data-login-text="loginAccessNote"/);
+  assert.match(messages.it.loginAccessNote, /invito/i);
+  assert.match(messages.en.loginAccessNote, /invitation/i);
+  // The forgot-password flow survives.
+  assert.match(source, /button\('forgotPassword', 'forgot-password'/);
+  assert.match(source, /<form id="forgot-form">/);
 });
 
 test('reserved privacy and controller contacts are rejected above example', () => {
@@ -312,7 +308,7 @@ test('Italian and English notices expose the same sections and configured conten
   }
 });
 
-test('tracked notice configurations contain only synthetic controller details', async () => {
+test('tracked notice configurations stay in the example state and are not publishable', async () => {
   const root = new URL('../', import.meta.url);
   const files = ['config/privacy.demo.json', 'config/privacy.example.json'];
   const { stdout: tracked } = await promisify(execFile)('git', ['ls-files', '-z', '--', 'config/*privacy*.json'], { cwd: root });
@@ -516,5 +512,22 @@ test('the cookie policy localises the controller name and never prints a raw pai
       assert.doesNotMatch(page, /\[object Object\]/);
     }
     assert.match(renderPrivacyPage(config, language), new RegExp(dpo));
+  }
+});
+
+test('AI disclosure follows the per-instance switch instead of being unconditional', () => {
+  const previous = process.env.ASSISTANT_INSTANCE_DISABLED;
+  try {
+    process.env.ASSISTANT_INSTANCE_DISABLED = '1';
+    const disabled = renderPrivacyPage(fixture, 'it');
+    assert.match(disabled, /disattivato a livello dell’intera istanza demo/);
+    assert.doesNotMatch(disabled, /L’assistente è disattivato per impostazione predefinita/);
+    process.env.ASSISTANT_INSTANCE_DISABLED = '0';
+    const enabled = renderPrivacyPage(fixture, 'it');
+    assert.match(enabled, /L’assistente è disattivato per impostazione predefinita/);
+    assert.doesNotMatch(enabled, /disattivato a livello dell’intera istanza demo/);
+  } finally {
+    if (previous === undefined) delete process.env.ASSISTANT_INSTANCE_DISABLED;
+    else process.env.ASSISTANT_INSTANCE_DISABLED = previous;
   }
 });

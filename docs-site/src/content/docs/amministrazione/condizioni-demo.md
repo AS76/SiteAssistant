@@ -5,7 +5,7 @@ description: "Condizioni per l'utilizzo della demo ospitata di SiteAssistant: fi
 
 > **Stato del documento.** Bozza in attesa di revisione legale (Lex) e approvazione del titolare prima della pubblicazione. È separata dall'[informativa privacy](../privacy-demo-informativa/) e non contiene basi giuridiche inventate: i punti legali sono in attesa di Lex e del titolare.
 
-- **Ultimo aggiornamento:** 2026-12-05.
+- **Ultimo aggiornamento:** 2026-12-12.
 
 ## 1. Scopo della demo
 
@@ -20,30 +20,29 @@ La demo ospitata di SiteAssistant serve esclusivamente a **valutare il prodotto*
 ## 3. Limiti del servizio
 
 - SiteAssistant è un **working demo, non un prodotto production-ready**: le funzionalità possono cambiare o essere rimosse senza preavviso.
-- Nessuna garanzia di disponibilità, continuità o conservazione dei dati inseriti a scopo di prova.
 - Il funzionamento offline è limitato ad **attività e diario di cantiere**; gli altri moduli richiedono la connessione.
 - Il registro HSE e gli altri moduli non sostituiscono le procedure obbligatorie, le certificazioni o il giudizio professionale dell'organizzazione.
 
 ## 4. Responsabilità
 
 - L'utente è responsabile di ciò che inserisce nella demo e del rispetto delle presenti condizioni.
-- Il titolare non è responsabile per la perdita di dati inseriti a scopo di prova nella demo.
+- Nessun dato inserito a scopo di prova è garantito conservato: la demo può essere azzerata o ricostruita senza preavviso.
 
-## 5. Accettazione, informativa e consenso
+## 5. Informativa, condizioni e consenso
 
-- L'uso della demo richiede l'**accettazione delle presenti condizioni**: è l'accettazione che costituisce il rapporto per l'erogazione del servizio demo.
-- La **presa visione dell'informativa privacy** è un'azione **distinta dall'accettazione** di queste condizioni e **distinta dal consenso**: l'informativa non richiede consenso e la sua presa visione non è una condizione d'uso.
+- Le presenti condizioni sono **descrittive**: non esiste una casella di accettazione e nessuna accettazione viene registrata; l'attivazione di un account non costituisce accettazione delle condizioni.
+- La **presa visione dell'informativa privacy** è un'azione **distinta dal consenso**: l'informativa non richiede consenso e la sua presa visione non è una condizione d'uso.
 - L'**assistente AI è attualmente disattivato** sulla demo ospitata: nessun dato viene inviato a provider AI. Se venisse riattivato, il suo uso sarebbe descritto nell'[informativa privacy](../privacy-demo-informativa/).
 
 ## 6. Accesso e sospensione
 
-- L'accesso è **su invito o richiesta**, con approvazione non garantita (vedi [informativa privacy](../privacy-demo-informativa/)).
+- L'accesso è **su invito personale**: non esiste un modulo pubblico per richiedere un account (vedi [informativa privacy](../privacy-demo-informativa/)).
 - Il titolare può **sospendere o revocare l'accesso in qualsiasi momento**, senza preavviso, in caso di violazione delle presenti condizioni o per motivi di sicurezza.
 - Gli account demo inattivi vengono disattivati dopo 30 giorni dall'ultimo accesso.
 
 ## 7. Legge applicabile
 
-- **Legge italiana**, confermata dal titolare, con foro italiano.
+- **Legge italiana**, confermata dal titolare.
 - Restano in ogni caso applicabili le **norme inderogabili** eventualmente applicabili (ad esempio in materia di responsabilità e tutela del consumatore), a prescindere dalla legge scelta.
 
 ## 8. Modifiche

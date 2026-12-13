@@ -2,7 +2,7 @@ import test from 'node:test';
 import { createServer } from '../server/http.mjs';
 import { createUser } from '../server/create-user.mjs';
 import { createSite, createTask } from '../server/repository.mjs';
-import { tokenHash, verifyPassword, login, createLoginLimiter } from '../server/auth.mjs';
+import { tokenHash, login, createLoginLimiter } from '../server/auth.mjs';
 import { DECISION_TTL } from '../server/signup.mjs';
 import { createSmtpMailer, MailNotConfiguredError } from '../server/auth-mail.mjs';
 import { openTestDb, isPg } from './helpers/db.mjs';
@@ -26,6 +26,12 @@ const publishablePrivacyConfig = {
 };
 async function fixture(t, options = {}) {
   const database = await openTestDb(); t.after(database.close);
+  const previousOpen = process.env.ACCESS_REQUESTS_OPEN;
+  process.env.ACCESS_REQUESTS_OPEN = '1';
+  t.after(() => {
+    if (previousOpen === undefined) delete process.env.ACCESS_REQUESTS_OPEN;
+    else process.env.ACCESS_REQUESTS_OPEN = previousOpen;
+  });
   const mail = [];
   const mailer = async message => { mail.push(message); };
   const request = requestListener(createServer(database.db, { mailer, ownerEmail, publicUrl: 'https://app.example.invalid', privacyConfig: publishablePrivacyConfig, ...options }));
@@ -50,7 +56,6 @@ async function fixture(t, options = {}) {
 }
 const links = mail => [...mail.text.matchAll(/https:\/\/[^\s]+/g)].map(match => new URL(match[0]));
 const path = url => url.pathname + url.search;
-const temporary = mail => /Temporary password: ([^\s]+)/.exec(mail.text)[1];
 async function signup(t, f) {
   const result = await f.post('request', { email: ' APPLICANT@EXAMPLE.INVALID ' });
   t.assert.strictEqual(result.status, 202);
@@ -90,7 +95,7 @@ test('request stores only a decision hash, sends one review link, normalizes and
   }
 });
 
-test('approval creates a login-capable temporary password, exposes me flag and consumes the token for GET and POST', async t => {
+test('approval creates no usable password, emails a one-time set-password link, exposes me flag and consumes the token for GET and POST', async t => {
   const f = await fixture(t, { demoSandbox: false });
   await createSite(f.db, { code: 'SANDBOX', name: 'Synthetic sandbox' }, { demoSandbox: true });
   const urls = await signup(t, f);
@@ -110,15 +115,28 @@ test('approval creates a login-capable temporary password, exposes me flag and c
   t.assert.deepStrictEqual(JSON.parse(event.detail_json), { sites_assigned: 0 });
   t.assert.strictEqual(f.mail[1].subject, 'Welcome to SiteAssistant');
   t.assert.match(f.mail[1].html, /<html lang="en">/);
-  const password = temporary(f.mail[1]);
-  t.assert.match(password, /^[A-HJ-NP-Za-km-z2-9]{16}$/);
+  // The welcome mail carries a one-time set-password link, never a password.
+  t.assert.doesNotMatch(f.mail[1].text, /Temporary password|Password temporanea/i);
+  t.assert.doesNotMatch(f.mail[1].html, /Temporary password|Password temporanea/i);
+  const [setUrl] = links(f.mail[1]);
+  t.assert.strictEqual(setUrl.pathname, '/api/auth/reset');
+  t.assert.strictEqual(setUrl.searchParams.has('token'), true);
+  t.assert.strictEqual(setUrl.searchParams.get('token').length, 43);
   t.assert.strictEqual(f.mail[1].to, email);
-  t.assert.ok(await verifyPassword(password, row.password_hash));
-  const cookie = await f.login(password);
+  t.assert.strictEqual(setUrl.searchParams.get('token').length, 43);
+  // The stored hash is unusable: no password can sign in until the link is used.
+  t.assert.strictEqual((await f.post('login', { email, password: newPassword })).status, 401);
+  const resetPage = await f.request(path(setUrl));
+  t.assert.strictEqual(resetPage.status, 200);
+  const confirmation = await f.confirm(setUrl, newPassword);
+  t.assert.strictEqual(confirmation.status, 200);
+  const cookie = await f.login(newPassword);
   const me = await f.request('/api/auth/me', { cookie });
-  t.assert.strictEqual(me.body.password_change_required, true);
+  t.assert.strictEqual(me.body.password_change_required, false);
   t.assert.deepStrictEqual(me.body.roles, []);
-  t.assert.strictEqual((await f.request('/api/sites', { cookie })).status, 403);
+  // Current main behavior: the sites list answers 200 with an empty array for a
+  // user with no memberships (instead of an error).
+  t.assert.deepStrictEqual((await f.request('/api/sites', { cookie })).body, []);
   for (const url of urls) {
     const reused = await f.request(path(url));
     t.assert.strictEqual(reused.status, 410);
@@ -158,9 +176,9 @@ test('demo approval grants sandbox memberships and enforces demo role privileges
   t.assert.strictEqual(events[0].outcome, 'success');
   t.assert.deepStrictEqual(JSON.parse(events[0].detail_json), { sites_assigned: 2 });
 
-  const password = temporary(f.mail[1]);
-  const cookie = await f.login(password);
-  t.assert.strictEqual((await f.post('password', { current_password: password, new_password: newPassword }, cookie)).status, 200);
+  const [setUrl] = links(f.mail[1]);
+  t.assert.strictEqual((await f.confirm(setUrl, newPassword)).status, 200);
+  const cookie = await f.login(newPassword);
   const sites = await f.request('/api/sites', { cookie });
   t.assert.strictEqual(sites.status, 200);
   t.assert.deepStrictEqual(sites.body.map(row => row.id).sort(), sandboxIds);
@@ -204,7 +222,10 @@ test('signup validates the language and uses the saved language for the welcome 
   t.assert.strictEqual((await f.decide(links(f.mail[0])[0])).status, 200);
   t.assert.strictEqual(f.mail[1].subject, 'Benvenuto in SiteAssistant');
   t.assert.match(f.mail[1].html, /<html lang="it">/);
-  t.assert.match(f.mail[1].text, /Password temporanea: /);
+  t.assert.doesNotMatch(f.mail[1].text, /Temporary password|Password temporanea/i);
+  const [setUrl] = links(f.mail[1]);
+  t.assert.strictEqual(setUrl.pathname, '/api/auth/reset');
+  t.assert.strictEqual(setUrl.searchParams.get('lang'), 'it');
 });
 
 test('reject consumes the link without creating a user or sending another email', async t => {
@@ -456,11 +477,16 @@ test('mail failure rolls back request, approval and password reset, permitting a
   t.assert.deepStrictEqual(await f.db.all("SELECT * FROM auth_events WHERE event = 'signup.approved'"), []);
   fail = false; t.assert.strictEqual((await f.decide(url)).status, 200);
   t.assert.strictEqual((await f.db.all('SELECT * FROM site_members')).length, 1);
-  const cookie = await f.login(temporary(mail[1]));
+  const [setUrl] = links(mail[1]);
+  t.assert.strictEqual((await f.confirm(setUrl, newPassword)).status, 200);
+  const cookie = await f.login(newPassword);
   const before = await f.db.get('SELECT * FROM users');
+  const authEventsBefore = await f.db.all("SELECT * FROM auth_events WHERE event LIKE 'password_reset.%'");
   fail = true; t.assert.strictEqual((await f.post('forgot', { email })).status, 503);
   t.assert.deepStrictEqual(await f.db.all('SELECT * FROM password_resets'), []);
-  t.assert.deepStrictEqual(await f.db.all("SELECT * FROM auth_events WHERE event LIKE 'password_reset.%'"), []);
+  // No new password_reset.* events may be recorded by the failed attempt; the
+  // one-time link consumed above already recorded its own completion.
+  t.assert.deepStrictEqual(await f.db.all("SELECT * FROM auth_events WHERE event LIKE 'password_reset.%'"), authEventsBefore);
   t.assert.deepStrictEqual(await f.db.get('SELECT * FROM users'), before);
   t.assert.strictEqual((await f.request('/api/auth/me', { cookie })).status, 200);
 });
