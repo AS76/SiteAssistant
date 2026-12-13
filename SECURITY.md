@@ -5,9 +5,10 @@ receive security fixes and how to report a vulnerability privately.
 
 ## Supported versions
 
-Only the current state of the `main` branch is supported. There are no
-maintained release branches and no versioned releases yet: fixes land on
-`main`, and older commits are not patched.
+Only the current state of the `main` branch is supported. Version tags and
+GitHub releases are snapshots for reference; they are not maintained branches
+and do not receive security fixes. Fixes land on `main`, and older commits are
+not patched.
 
 ## Reporting a vulnerability
 
