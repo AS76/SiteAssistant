@@ -7,6 +7,7 @@ import { DECISION_TTL } from '../server/signup.mjs';
 import { createSmtpMailer, MailNotConfiguredError } from '../server/auth-mail.mjs';
 import { openTestDb, isPg } from './helpers/db.mjs';
 import { requestListener } from './helpers/auth.mjs';
+import { NOTICE_URL, approvedPrivacyConfig, useNoticeUrl } from './helpers/privacy.mjs';
 import { withDemoEnvironment } from './helpers/demo-seed.mjs';
 
 const email = 'applicant@example.invalid';
@@ -14,18 +15,12 @@ const ownerEmail = 'owner@example.invalid';
 const accepted = { status: 'accepted' };
 const oldPassword = 'Synthetic-old-password!';
 const newPassword = 'Synthetic-new-password!';
-// Existing signup scenarios exercise the publishable flow, now explicitly gated by privacy status.
-const publishablePrivacyConfig = {
-  notice: { state: 'pending-legal-review', version: '1.0-test' },
-  updatedAt: '2026-11-25',
-  operator: { name: 'Synthetic Controller', address: 'Fictional postal address', privacyEmail: 'privacy@controller.test' },
-  purposes: [{ purpose: 'Manage synthetic accounts', legalBasis: 'Synthetic contract basis' }],
-  legalBases: ['Synthetic contract basis'], services: [],
-  retention: { signupRequests: { period: '30 days', basis: 'Synthetic review window' } },
-  rights: 'Synthetic rights description', complaintAuthority: 'Fictional supervisory authority',
-};
+// Existing signup scenarios exercise the onboarding flow, which requires an
+// approved notice published over HTTPS.
+const publishablePrivacyConfig = approvedPrivacyConfig();
 async function fixture(t, options = {}) {
   const database = await openTestDb(); t.after(database.close);
+  useNoticeUrl(t, NOTICE_URL);
   const previousOpen = process.env.ACCESS_REQUESTS_OPEN;
   process.env.ACCESS_REQUESTS_OPEN = '1';
   t.after(() => {

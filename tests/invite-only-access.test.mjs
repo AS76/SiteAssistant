@@ -8,6 +8,7 @@ import { changePermission, INVITATION_PERMISSION } from '../server/admin.mjs';
 import { createUser } from '../server/create-user.mjs';
 import { openTestDb } from './helpers/db.mjs';
 import { requestListener } from './helpers/auth.mjs';
+import { NOTICE_URL, approvedPrivacyConfig, privacyConfigIn, useNoticeUrl } from './helpers/privacy.mjs';
 
 const publicUrl = 'https://invite.example.invalid';
 const ownerEmail = 'owner@example.invalid';
@@ -17,20 +18,7 @@ const adminEmail = 'administrator@example.invalid';
 const adminPassword = 'Synthetic-admin-password!';
 const chosenPassword = 'Synthetic-chosen-password!';
 
-const privacyConfig = state => ({
-  notice: {
-    state, version: '1.0-test', approvedBy: 'Synthetic reviewer',
-    approvedAt: '2026-11-24', reviewRef: 'TEST-INVITE-ONLY',
-  },
-  updatedAt: '2026-11-25',
-  operator: { name: 'Synthetic Controller', address: 'Fictional postal address', privacyEmail: 'privacy@controller.test' },
-  purposes: [{ purpose: 'Manage synthetic accounts', legalBasis: 'Synthetic contract basis' }],
-  legalBases: ['Synthetic contract basis'],
-  services: [],
-  retention: { signupRequests: { period: '30 days', basis: 'Synthetic review window' } },
-  rights: 'Synthetic rights description',
-  complaintAuthority: 'Fictional supervisory authority',
-});
+const privacyConfig = state => privacyConfigIn(state);
 
 function useEnv(t, values) {
   const previous = {};
@@ -48,11 +36,14 @@ function useEnv(t, values) {
 }
 
 // ACCESS_REQUESTS_OPEN is deliberately absent here: the closed state is the default.
-async function fixture(t, { state = 'approved', mailer } = {}) {
+// New onboarding also needs an approved notice published over HTTPS, so the default
+// fixture carries one unless a test asks otherwise.
+async function fixture(t, { state = 'approved', mailer, noticeUrl = NOTICE_URL } = {}) {
   const opened = await openTestDb();
   t.after(opened.close);
   const db = opened.db;
   useEnv(t, { ACCESS_REQUESTS_OPEN: undefined });
+  useNoticeUrl(t, noticeUrl);
   const mail = [];
   const capturedMailer = mailer ?? (async message => { mail.push(message); });
   const request = requestListener(createServer(db, {
@@ -71,18 +62,21 @@ async function seedPendingRequest(t) {
   return f;
 }
 
-async function invitationFixture(t, { privacyUrl, state = 'example' } = {}) {
+async function invitationFixture(t, { noticeUrl = NOTICE_URL, state = 'approved', config = privacyConfig(state) } = {}) {
   const opened = await openTestDb();
   t.after(opened.close);
   const db = opened.db;
-  useEnv(t, { ACCESS_REQUESTS_OPEN: undefined, INVITATIONS_OPEN: '1', PRIVACY_NOTICE_URL: privacyUrl });
+  useEnv(t, { ACCESS_REQUESTS_OPEN: undefined, INVITATIONS_OPEN: '1' });
+  useNoticeUrl(t, noticeUrl);
   const mail = [];
   const request = requestListener(createServer(db, {
-    mailer: async message => { mail.push(message); }, publicUrl, privacyConfig: privacyConfig(state),
+    mailer: async message => { mail.push(message); }, publicUrl, privacyConfig: config,
   }));
   const admin = await createUser(db, { email: adminEmail, name: 'Synthetic administrator', password: adminPassword });
   await changePermission(db, 'grant', INVITATION_PERMISSION, adminEmail);
-  return { db, admin, mail, request };
+  const cookie = (await request('/api/auth/login', { method: 'POST', body: { email: adminEmail, password: adminPassword } }))
+    .headers['set-cookie'].split(';')[0];
+  return { db, admin, mail, request, cookie };
 }
 
 async function createToken(t, f, address = inviteeEmail) {
@@ -128,36 +122,112 @@ test('T2 notice pending + flag closed: notice pages 200 with review banner; no p
   assert.equal(blocked.headers['cache-control'], 'no-store');
 });
 
-test('T3 notice unavailable + flag closed: pages 503; a valid invitation still works', async t => {
-  const f = await invitationFixture(t, { state: 'example' });
+test('T3 notice unavailable + flag closed: pages 503; invitation and activation are blocked', async t => {
+  const f = await invitationFixture(t, { state: 'example', noticeUrl: null });
   const privacy = await f.request('/privacy');
   const cookie = await f.request('/cookie-policy');
   assert.equal(privacy.status, 503);
   assert.equal(cookie.status, 503);
   const token = await createToken(t, f);
+  const mailed = f.mail.length;
+  const page = await f.request(`/attiva?token=${token}`);
+  assert.equal(page.status, 503);
+  assert.match(page.body, /data-code="PRIVACY_NOTICE_UNAVAILABLE"/);
+  assert.match(page.body, /until the privacy notice is approved/);
+  assert.doesNotMatch(page.body, /<form/);
+  const json = await activation(f, token);
+  assert.equal(json.status, 503);
+  assert.equal(json.body.code, 'PRIVACY_NOTICE_UNAVAILABLE');
+  const form = await f.request('/api/auth/activate', {
+    method: 'POST',
+    headers: { 'content-type': 'application/x-www-form-urlencoded', 'sec-fetch-site': 'same-origin' },
+    rawBody: new URLSearchParams({ token, password: chosenPassword, confirmation: chosenPassword }).toString(),
+  });
+  assert.equal(form.status, 503);
+  assert.match(form.body, /data-code="PRIVACY_NOTICE_UNAVAILABLE"/);
+  assert.doesNotMatch(form.body, /<form/);
+  assert.deepEqual(await f.db.all('SELECT id FROM users WHERE lower(email) = ?', inviteeEmail), []);
+  assert.deepEqual(await f.db.all('SELECT id FROM sessions WHERE user_id IN (SELECT id FROM users WHERE lower(email) = ?)', inviteeEmail), []);
+  const [row] = await f.db.all('SELECT used_at, revoked_at FROM invitations');
+  assert.deepEqual({ ...row }, { used_at: null, revoked_at: null });
+  assert.equal(f.mail.length, mailed);
+});
+
+test('T4 approved notice + HTTPS URL: activation works and acknowledgement is recorded, never a password in the mail', async t => {
+  const f = await invitationFixture(t, { noticeUrl: 'https://invite.example.invalid/privacy', state: 'approved' });
+  const token = await createToken(t, f);
+  const mail = f.mail.at(-1);
+  assert.doesNotMatch(mail.text, /Temporary password|Password temporanea/i);
+  assert.doesNotMatch(mail.html, /Temporary password|Password temporanea/i);
+  assert.match(mail.text, /\/attiva\?token=/);
+  const events = () => f.db.all("SELECT * FROM auth_events WHERE event = 'privacy_notice_acknowledged'");
   const page = await f.request(`/attiva?token=${token}`);
   assert.equal(page.status, 200);
   assert.match(page.body, /<form/);
-  const activated = await activation(f, token);
+  const activated = await activation(f, token, { noticeAcknowledged: true });
   assert.equal(activated.status, 200);
+  const recorded = await events();
+  assert.equal(recorded.length, 1);
+  assert.equal(JSON.parse(recorded[0].detail_json).notice_url, 'https://invite.example.invalid/privacy');
 });
 
-test('T4 valid invitation: activation works; acknowledgement only recorded when the notice URL is configured; no password in the mail', async t => {
-  for (const privacyUrl of [undefined, 'https://invite.example.invalid/privacy']) {
-    const f = await invitationFixture(t, { privacyUrl, state: 'approved' });
+test('T4b approved notice without a usable HTTPS URL blocks every activation path and keeps the token unused', async t => {
+  for (const noticeUrl of [null, 'http://invite.example.invalid/privacy', 'not a url']) {
+    const f = await invitationFixture(t, { noticeUrl, state: 'approved' });
     const token = await createToken(t, f);
-    const mail = f.mail.at(-1);
-    assert.doesNotMatch(mail.text, /Temporary password|Password temporanea/i);
-    assert.doesNotMatch(mail.html, /Temporary password|Password temporanea/i);
-    assert.match(mail.text, /\/attiva\?token=/);
-    const events = () => f.db.all("SELECT * FROM auth_events WHERE event = 'privacy_notice_acknowledged'");
-    const activated = await activation(f, token, { noticeAcknowledged: true });
-    assert.equal(activated.status, 200, privacyUrl);
-    assert.equal((await events()).length, privacyUrl ? 1 : 0, privacyUrl);
-    if (privacyUrl) {
-      const [event] = await events();
-      assert.equal(JSON.parse(event.detail_json).notice_url, privacyUrl);
-    }
+    const mailed = f.mail.length;
+    const page = await f.request(`/attiva?token=${token}`);
+    assert.equal(page.status, 503, String(noticeUrl));
+    assert.match(page.body, /data-code="PRIVACY_NOTICE_UNAVAILABLE"/, String(noticeUrl));
+    assert.doesNotMatch(page.body, /<form/, String(noticeUrl));
+    const json = await activation(f, token, { noticeAcknowledged: true });
+    assert.equal(json.status, 503, String(noticeUrl));
+    assert.equal(json.body.code, 'PRIVACY_NOTICE_UNAVAILABLE', String(noticeUrl));
+    assert.deepEqual(await f.db.all('SELECT id FROM users WHERE lower(email) = ?', inviteeEmail), [], String(noticeUrl));
+    assert.deepEqual(await f.db.all('SELECT id FROM sessions WHERE user_id IN (SELECT id FROM users WHERE lower(email) = ?)', inviteeEmail), [], String(noticeUrl));
+    assert.equal((await f.db.get('SELECT used_at FROM invitations')).used_at, null, String(noticeUrl));
+    assert.deepEqual(await f.db.all("SELECT id FROM auth_events WHERE event = 'privacy_notice_acknowledged'"), [], String(noticeUrl));
+    assert.equal(f.mail.length, mailed, String(noticeUrl));
+  }
+});
+
+test('T4c invitation creation requires an approved notice published over HTTPS', async t => {
+  const blocked = [
+    ['example', 'example', NOTICE_URL],
+    ['pending-legal-review', 'pending-legal-review', NOTICE_URL],
+    ['approved without PRIVACY_NOTICE_URL', 'approved', null],
+    ['approved with a non-HTTPS URL', 'approved', 'http://invite.example.invalid/privacy'],
+  ];
+  for (const [label, state, noticeUrl] of blocked) {
+    const f = await invitationFixture(t, { state, noticeUrl });
+    const response = await f.request('/api/admin/invitations', { method: 'POST', body: { email: inviteeEmail }, cookie: f.cookie });
+    assert.equal(response.status, 503, label);
+    assert.equal(response.body.code, 'PRIVACY_NOTICE_UNAVAILABLE', label);
+    assert.deepEqual(await f.db.all('SELECT id FROM invitations'), [], label);
+    assert.equal(f.mail.length, 0, label);
+  }
+  const f = await invitationFixture(t, { state: 'approved', noticeUrl: NOTICE_URL });
+  const response = await f.request('/api/admin/invitations', { method: 'POST', body: { email: inviteeEmail }, cookie: f.cookie });
+  assert.equal(response.status, 201);
+  assert.equal((await f.db.all('SELECT id FROM invitations')).length, 1);
+  assert.equal(f.mail.length, 1);
+});
+
+test('T4d access requests need an approved notice and an HTTPS URL, not just a publishable one', async t => {
+  const blocked = [
+    ['pending-legal-review', 'pending-legal-review', NOTICE_URL],
+    ['approved without PRIVACY_NOTICE_URL', 'approved', null],
+    ['approved with a non-HTTPS URL', 'approved', 'http://invite.example.invalid/privacy'],
+  ];
+  for (const [label, state, noticeUrl] of blocked) {
+    const f = await invitationFixture(t, { state, noticeUrl });
+    useEnv(t, { ACCESS_REQUESTS_OPEN: '1' });
+    const response = await f.request('/api/auth/request', { method: 'POST', body: { email } });
+    assert.equal(response.status, 503, label);
+    assert.equal(response.body.code, 'PRIVACY_NOTICE_UNAVAILABLE', label);
+    const requests = await f.db.all('SELECT id FROM signup_requests');
+    assert.deepEqual(requests, [], label);
+    assert.equal(f.mail.length, 0, label);
   }
 });
 
@@ -196,6 +266,7 @@ test('T6 password reset for an existing account mails a one-time link valid for 
 
 test('T7 POST /api/admin/invitations with INVITATIONS_OPEN=0 answers 403 INVITATIONS_CLOSED', async t => {
   useEnv(t, { INVITATIONS_OPEN: '0' });
+  useNoticeUrl(t, NOTICE_URL);
   const opened = await openTestDb();
   t.after(opened.close);
   const db = opened.db;

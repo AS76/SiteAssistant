@@ -11,6 +11,7 @@ import { createSmtpMailer } from '../server/auth-mail.mjs';
 import { createSite } from '../server/repository.mjs';
 import { openTestDb } from './helpers/db.mjs';
 import { requestListener } from './helpers/auth.mjs';
+import { NOTICE_URL, approvedPrivacyConfig, useNoticeUrl } from './helpers/privacy.mjs';
 import { database } from './helpers/procurement.mjs';
 
 const email = 'invitee@example.invalid';
@@ -30,8 +31,11 @@ function useInvitationsOpen(t, open = true) {
 }
 
 async function fixture(t, options = {}, db) {
-  const { invitationsOpen = true, ...serverOptions } = options;
+  const { invitationsOpen = true, noticeUrl = NOTICE_URL, ...serverOptions } = options;
   useInvitationsOpen(t, invitationsOpen);
+  // `noticeUrl: null` leaves the environment to the caller, which is how one
+  // test exercises the absence of a published notice.
+  if (noticeUrl !== null) useNoticeUrl(t, noticeUrl);
   if (!db) {
     const opened = await openTestDb();
     t.after(opened.close);
@@ -39,7 +43,8 @@ async function fixture(t, options = {}, db) {
   }
   const mail = [];
   const request = requestListener(createServer(db, {
-    mailer: async message => { mail.push(message); }, publicUrl, ...serverOptions,
+    mailer: async message => { mail.push(message); }, publicUrl,
+    privacyConfig: approvedPrivacyConfig(), ...serverOptions,
   }));
   const post = (path, body, options = {}) => request(path, { method: 'POST', body, ...options });
   const login = (email, password) => post('/api/auth/login', { email, password });
@@ -580,7 +585,7 @@ test('acknowledging the notice is recorded apart from acceptance, and only with 
   try {
     // With a configured notice, ticking the box writes one informative event.
     process.env.PRIVACY_NOTICE_URL = 'https://example.invalid/notice';
-    const withNotice = await fixture(t);
+    const withNotice = await fixture(t, { noticeUrl: null });
     const first = await issued(t, withNotice, { locale: 'it' });
     t.assert.strictEqual((await post(withNotice.request, first.token, { notice_acknowledged: '1' })).status, 303);
     const recorded = await withNotice.db.all("SELECT * FROM auth_events WHERE event = 'privacy_notice_acknowledged'");
@@ -598,12 +603,21 @@ test('acknowledging the notice is recorded apart from acceptance, and only with 
     t.assert.strictEqual((await post(withNotice.request, skippedToken)).status, 303);
     t.assert.strictEqual((await withNotice.db.all("SELECT 1 FROM auth_events WHERE event = 'privacy_notice_acknowledged'")).length, 1);
 
-    // Without a published notice nothing is recorded even if the field is posted.
+    // Without a published notice no activation happens at all, so nothing is
+    // recorded even if the field is posted and the invitation stays pending. The
+    // invitation is seeded through the domain function, which is not the gate.
     delete process.env.PRIVACY_NOTICE_URL;
-    const withoutNotice = await fixture(t);
-    const second = await issued(t, withoutNotice, { locale: 'it' });
-    t.assert.strictEqual((await post(withoutNotice.request, second.token, { notice_acknowledged: '1' })).status, 303);
+    const withoutNotice = await fixture(t, { noticeUrl: null });
+    await createInvitation(withoutNotice.db, 'unpublished@example.invalid', withoutNotice.admin.id, {
+      mailer: async message => { withoutNotice.mail.push(message); }, publicUrl, locale: 'it',
+    });
+    const secondToken = link(withoutNotice.mail.at(-1)).searchParams.get('token');
+    const blocked = await post(withoutNotice.request, secondToken, { notice_acknowledged: '1' });
+    t.assert.strictEqual(blocked.status, 503);
+    t.assert.match(blocked.body.toString('utf8'), /data-code="PRIVACY_NOTICE_UNAVAILABLE"/);
     t.assert.strictEqual((await withoutNotice.db.all("SELECT 1 FROM auth_events WHERE event = 'privacy_notice_acknowledged'")).length, 0);
+    t.assert.deepStrictEqual(await withoutNotice.db.all('SELECT id FROM users WHERE lower(email) = ?', 'unpublished@example.invalid'), []);
+    t.assert.strictEqual((await withoutNotice.db.get('SELECT used_at FROM invitations WHERE token_hash IS NOT NULL')).used_at, null);
   } finally {
     if (previous === undefined) delete process.env.PRIVACY_NOTICE_URL;
     else process.env.PRIVACY_NOTICE_URL = previous;

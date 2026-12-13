@@ -7,6 +7,7 @@ import { tokenHash } from '../server/auth.mjs';
 import { createUser } from '../server/create-user.mjs';
 import { openTestDb } from './helpers/db.mjs';
 import { requestListener } from './helpers/auth.mjs';
+import { NOTICE_URL, approvedPrivacyConfig, useNoticeUrl } from './helpers/privacy.mjs';
 
 const publicUrl = 'https://invite.example.invalid';
 const legacyOrigins = ['https://siteassistant.asassi.cloud', 'https://api.siteassistant.asassi.cloud'];
@@ -36,7 +37,7 @@ test('createServer accepts a missing PUBLIC_URL, keeps login working and emits n
   await createUser(db, {
     email: 'owner@example.invalid', name: 'Synthetic owner', password: 'Synthetic-test-password!',
   });
-  const request = requestListener(createServer(db, { publicUrl: '', storage: {} }));
+  const request = requestListener(createServer(db, { publicUrl: '', storage: {}, privacyConfig: approvedPrivacyConfig() }));
   for (const origin of legacyOrigins) {
     const preflight = await request('/api/tasks', { method: 'OPTIONS', headers: { origin } });
     t.assert.strictEqual(preflight.status, 204);
@@ -66,6 +67,7 @@ test('no server module falls back to the legacy public hosts', t => {
 });
 
 test('activation pages distinguish an unavailable token from a public URL mismatch', async t => {
+  useNoticeUrl(t, NOTICE_URL);
   const opened = await openTestDb();
   t.after(opened.close);
   const { db } = opened;
@@ -77,7 +79,7 @@ test('activation pages distinguish an unavailable token from a public URL mismat
   await db.run(`INSERT INTO invitations (id, email, token_hash, created_by, created_at, expires_at, delivery_status)
     VALUES (?, ?, ?, ?, ?, ?, 'sent')`, randomUUID(), 'invitee@example.invalid', tokenHash(validToken), administrator.id,
   now.toISOString(), new Date(now.getTime() + 3600000).toISOString());
-  const request = requestListener(createServer(db, { publicUrl, storage: {} }));
+  const request = requestListener(createServer(db, { publicUrl, storage: {}, privacyConfig: approvedPrivacyConfig() }));
   const headers = { host: new URL(publicUrl).host, 'x-forwarded-proto': 'https' };
 
   const unavailable = await request(`/attiva?token=${'U'.repeat(43)}`, { headers });
@@ -100,6 +102,7 @@ test('activation pages distinguish an unavailable token from a public URL mismat
 });
 
 test('activation POST rejects a form when no public origin is configured', async t => {
+  useNoticeUrl(t, NOTICE_URL);
   const opened = await openTestDb();
   t.after(opened.close);
   const { db } = opened;
@@ -111,7 +114,7 @@ test('activation POST rejects a form when no public origin is configured', async
   await db.run(`INSERT INTO invitations (id, email, token_hash, created_by, created_at, expires_at, delivery_status)
     VALUES (?, ?, ?, ?, ?, ?, 'sent')`, randomUUID(), 'invitee@example.invalid', tokenHash(token), administrator.id,
   now.toISOString(), new Date(now.getTime() + 3600000).toISOString());
-  const request = requestListener(createServer(db, { publicUrl: '', storage: {} }));
+  const request = requestListener(createServer(db, { publicUrl: '', storage: {}, privacyConfig: approvedPrivacyConfig() }));
   const result = await request('/api/auth/activate', {
     method: 'POST',
     headers: { 'content-type': 'application/x-www-form-urlencoded', origin: legacyOrigins[0] },
@@ -125,6 +128,7 @@ test('activation POST rejects a form when no public origin is configured', async
 });
 
 test('activation POST rejects a same-origin form when no public origin is configured', async t => {
+  useNoticeUrl(t, NOTICE_URL);
   const opened = await openTestDb();
   t.after(opened.close);
   const { db } = opened;
@@ -136,7 +140,7 @@ test('activation POST rejects a same-origin form when no public origin is config
   await db.run(`INSERT INTO invitations (id, email, token_hash, created_by, created_at, expires_at, delivery_status)
     VALUES (?, ?, ?, ?, ?, ?, 'sent')`, randomUUID(), 'invitee@example.invalid', tokenHash(token), administrator.id,
   now.toISOString(), new Date(now.getTime() + 3600000).toISOString());
-  const request = requestListener(createServer(db, { publicUrl: '', storage: {} }));
+  const request = requestListener(createServer(db, { publicUrl: '', storage: {}, privacyConfig: approvedPrivacyConfig() }));
   const result = await request('/api/auth/activate', {
     method: 'POST',
     headers: {
@@ -157,6 +161,7 @@ test('activation POST rejects a same-origin form when no public origin is config
 });
 
 test('activation POST rejects a JSON body when no public origin is configured', async t => {
+  useNoticeUrl(t, NOTICE_URL);
   const opened = await openTestDb();
   t.after(opened.close);
   const { db } = opened;
@@ -168,7 +173,7 @@ test('activation POST rejects a JSON body when no public origin is configured', 
   await db.run(`INSERT INTO invitations (id, email, token_hash, created_by, created_at, expires_at, delivery_status)
     VALUES (?, ?, ?, ?, ?, ?, 'sent')`, randomUUID(), 'invitee@example.invalid', tokenHash(token), administrator.id,
   now.toISOString(), new Date(now.getTime() + 3600000).toISOString());
-  const request = requestListener(createServer(db, { publicUrl: '', storage: {} }));
+  const request = requestListener(createServer(db, { publicUrl: '', storage: {}, privacyConfig: approvedPrivacyConfig() }));
   const result = await request('/api/auth/activate', {
     method: 'POST',
     body: { token, password: 'Synthetic-chosen-password!', confirmation: 'Synthetic-chosen-password!' },
