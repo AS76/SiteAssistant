@@ -418,6 +418,93 @@ test('CORS credentials use the configured origin, deny the legacy origin and pre
     undefined);
 });
 
+test('cookie-authenticated auth writes reject unapproved origins and cross-site requests', async t => {
+  const origin = 'https://app.example.invalid';
+  const { db, request, cookies, users } = await fixture(t, { publicUrl: origin });
+  const login = (headers) => request('/api/auth/login', {
+    method: 'POST', headers, body: { email: users.owner.email, password: 'Synthetic-test-password!' },
+  });
+  const sessions = () => db.get('SELECT count(*) AS count FROM sessions');
+  const before = await sessions();
+  // A browser that answers another origin, another site or another scheme is refused
+  // before the credentials are read: no cookie and no session are created.
+  for (const headers of [{ origin: 'https://evil.example' }, { 'sec-fetch-site': 'cross-site' },
+    { origin, 'sec-fetch-site': 'same-site' }, { origin: 'http://app.example.invalid' }]) {
+    const denied = await login(headers);
+    t.assert.strictEqual(denied.status, 403);
+    t.assert.strictEqual(denied.body.code, 'FORBIDDEN');
+    t.assert.strictEqual(denied.headers['set-cookie'], undefined);
+    t.assert.strictEqual((await sessions()).count, before.count);
+  }
+
+  const ownerSession = () => db.get('SELECT revoked_at, reauthenticated_at FROM sessions WHERE token_hash = ?',
+    tokenHash(cookies.owner.slice('sa_session='.length)));
+  for (const headers of [{ origin: 'https://evil.example' }, { 'sec-fetch-site': 'cross-site' }]) {
+    const logout = await request('/api/auth/logout', { method: 'POST', cookie: cookies.owner, headers });
+    t.assert.strictEqual(logout.status, 403);
+    t.assert.strictEqual(logout.body.code, 'FORBIDDEN');
+    t.assert.strictEqual(logout.headers['set-cookie'], undefined);
+    const stepUp = await request('/api/auth/reauthenticate', {
+      method: 'POST', cookie: cookies.owner, headers, body: { password: 'Synthetic-test-password!' },
+    });
+    t.assert.strictEqual(stepUp.status, 403);
+    t.assert.strictEqual(stepUp.body.code, 'FORBIDDEN');
+  }
+  const untouched = await ownerSession();
+  t.assert.strictEqual(untouched.revoked_at, null);
+  t.assert.strictEqual(untouched.reauthenticated_at, null);
+  t.assert.deepStrictEqual(await db.all("SELECT * FROM auth_events WHERE event LIKE 'reauthentication.%'"), []);
+
+  const ownerHash = await db.get('SELECT password_hash FROM users WHERE id = ?', users.owner.id);
+  const change = await request('/api/auth/password', {
+    method: 'POST', cookie: cookies.owner, headers: { origin: 'https://evil.example' },
+    body: { current_password: 'Synthetic-test-password!', new_password: 'Different-synthetic-password' },
+  });
+  t.assert.strictEqual(change.status, 403);
+  t.assert.strictEqual(change.body.code, 'FORBIDDEN');
+  t.assert.deepStrictEqual(await db.get('SELECT password_hash FROM users WHERE id = ?', users.owner.id), ownerHash);
+
+  // The configured origin, with the browser's own declaration, keeps working.
+  const approved = await login({ origin, 'sec-fetch-site': 'same-origin' });
+  t.assert.strictEqual(approved.status, 200);
+  t.assert.match(approved.headers['set-cookie'], /^sa_session=/);
+  const approvedCookie = approved.headers['set-cookie'].split(';')[0];
+  t.assert.strictEqual((await request('/api/auth/reauthenticate', {
+    method: 'POST', cookie: approvedCookie, headers: { origin, 'sec-fetch-site': 'same-origin' },
+    body: { password: 'Synthetic-test-password!' },
+  })).status, 200);
+  const changed = await request('/api/auth/password', {
+    method: 'POST', cookie: approvedCookie, headers: { origin, 'sec-fetch-site': 'same-origin' },
+    body: { current_password: 'Synthetic-test-password!', new_password: 'Different-synthetic-password' },
+  });
+  t.assert.strictEqual(changed.status, 200);
+  const logout = await request('/api/auth/logout', {
+    method: 'POST', cookie: approvedCookie, headers: { origin, 'sec-fetch-site': 'same-origin' },
+  });
+  t.assert.strictEqual(logout.status, 200);
+  t.assert.match(logout.headers['set-cookie'], /Max-Age=0/);
+
+  // Without the configured public origin no browser origin can be approved.
+  const unconfigured = await fixture(t, {});
+  for (const headers of [{ origin }, { origin: 'https://evil.example' }]) {
+    const denied = await unconfigured.request('/api/auth/login', {
+      method: 'POST', headers, body: { email: unconfigured.users.owner.email, password: 'Synthetic-test-password!' },
+    });
+    t.assert.strictEqual(denied.status, 403);
+    t.assert.strictEqual(denied.headers['set-cookie'], undefined);
+  }
+
+  // Non-browser clients send neither header and keep working, here and after the change.
+  const apiLogin = await request('/api/auth/login', {
+    method: 'POST', body: { email: users.editor.email, password: 'Synthetic-test-password!' },
+  });
+  t.assert.strictEqual(apiLogin.status, 200);
+  const apiCookie = apiLogin.headers['set-cookie'].split(';')[0];
+  t.assert.strictEqual((await request('/api/auth/logout', { method: 'POST', cookie: apiCookie })).status, 200);
+  // The origin gate never touches read-only routes of the same session.
+  t.assert.strictEqual((await request('/api/auth/me', { cookie: cookies.verifier, headers: { origin: 'https://evil.example' } })).status, 200);
+});
+
 test('seed is guarded, repeatable and explicit reset preserves migration ledger', async t => {
   const database = await openTestDb(); t.after(database.close); const { db } = database;
   const ledger = await db.all('SELECT * FROM schema_migrations ORDER BY version');

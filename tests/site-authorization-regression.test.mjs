@@ -114,7 +114,7 @@ test('site-filtered task and diary reads retain legacy access and reject assignm
     assert.deepEqual(await list(db, { siteId }, assignedUser), []);
   }
   for (const [user, status] of [[legacyUser, 200], [assignedUser, 403]]) {
-    const request = requestListener(createServer(db, { authBypassUser: user.email }));
+    const request = requestListener(createServer(db, { authBypassUser: user.email, allowAuthBypass: true }));
     for (const collection of ['tasks', 'diary']) {
       const response = await request(`/api/${collection}?site_id=${siteId}`);
       assert.equal(response.status, status, `${collection} (${status}): ${JSON.stringify(response.body)}`);

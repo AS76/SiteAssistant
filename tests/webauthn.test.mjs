@@ -124,7 +124,7 @@ test('credentials are scoped, rename validated, last credential deletion refused
 
 test('routes require real sessions, validate input and set login cookie only on success', async t => {
   const f = await fixture(t);
-  const request = requestListener(createServer(f.db, { webauthn: f.options, authBypassUser: f.users.owner.email }));
+  const request = requestListener(createServer(f.db, { webauthn: f.options, authBypassUser: f.users.owner.email, allowAuthBypass: true }));
   for (const [path, method] of [['/api/auth/webauthn/register/options', 'POST'], ['/api/auth/webauthn/register/verify', 'POST'], ['/api/auth/credentials', 'GET'], [`/api/auth/credentials/${randomUUID()}`, 'PATCH'], [`/api/auth/credentials/${randomUUID()}`, 'DELETE']]) {
     t.assert.equal((await request(path, { method, body: {} })).status, 401);
   }
