@@ -2,6 +2,9 @@ import { openDb, closeDb } from './db.mjs';
 import { createServer } from './http.mjs';
 import { assertAuthBypassAllowed } from './auth.mjs';
 
+// Entry point: validate the port, open storage, then hand both to the HTTP layer
+// in server/http.mjs. Comment-only change: the negative control for the CI
+// documentation-only classifier, which must treat this file as code.
 const rawPort = process.env.PORT ?? '8787';
 if (!/^\d+$/.test(rawPort) || Number(rawPort) > 65535) {
   throw new Error('PORT must be an integer between 0 and 65535.');
