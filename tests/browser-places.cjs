@@ -28,6 +28,7 @@ async function setup() {
   await withDemoEnvironment(() => apply(db));
   const site = await db.get("SELECT * FROM sites WHERE code = 'FITT-03'");
   const server = createServer(db, { authBypassUser: '', production: false, staticDir: null,
+    publicUrl: ORIGIN,
     mailer: async () => { throw new Error('Unexpected mail'); }, storage: {} });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');

@@ -8,6 +8,9 @@ import { createSite, getTask, transitionTask } from '../server/repository.mjs';
 import { isPg, openTestDb } from './helpers/db.mjs';
 import { createTaskResponse } from '../server/idempotency.mjs';
 
+// Cross-origin access is granted only to the explicitly configured origin.
+const corsOrigin = 'https://app.example.invalid';
+
 // Exercise the actual HTTP request listener with byte streams, without opening
 // a socket. Socket-based end-to-end coverage remains in server.test.mjs.
 async function fixture(t, { race = false } = {}) {
@@ -36,7 +39,7 @@ async function fixture(t, { race = false } = {}) {
       isUniqueViolation: error => db.isUniqueViolation(error),
     };
   }
-  const server = createServer(storage);
+  const server = createServer(storage, { publicUrl: corsOrigin });
   const input = { siteId: site.id, title: 'Example task', executor: 'Example executor', verifier: 'Example verifier' };
   function post(path, body, { key, raw = JSON.stringify(body), chunks, headers = {}, as = 'owner' } = {}) {
     const request = Readable.from(chunks ?? [Buffer.from(raw)]);
@@ -256,10 +259,10 @@ test('HTTP 5a preserves to/actor payloads, serializes events and returns stable 
   }
 });
 
-test('task POST permits the idempotency header for the existing allowed origin', async t => {
+test('task POST permits the idempotency header for the configured origin', async t => {
   const { post, input } = await fixture(t);
   const result = await post('/api/tasks', input, {
-    key: 'example-cors', headers: { origin: 'https://siteassistant.asassi.cloud' },
+    key: 'example-cors', headers: { origin: corsOrigin },
   });
   t.assert.strictEqual(result.status, 201);
   t.assert.match(result.headers['access-control-allow-headers'], /Idempotency-Key/i);

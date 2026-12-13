@@ -33,7 +33,9 @@ async function run() {
     const source = await wbsSource(db, site, [{ wbs_code: 'C03', level: 0, description: 'Synthetic source C03' }]);
     await importWbs(db, site.id, owner);
     const c03 = await db.get("SELECT * FROM project_structure WHERE site_id = ? AND wbs_code = 'C03'", site.id);
-    server = createServer(db); server.listen(0, '127.0.0.1'); await once(server, 'listening');
+    // The page is served at the legacy frontend origin, so that origin is the
+    // explicitly configured public origin for this fixture.
+    server = createServer(db, { publicUrl: 'https://siteassistant.asassi.cloud' }); server.listen(0, '127.0.0.1'); await once(server, 'listening');
     browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || '/usr/bin/chromium', headless: true, args: ['--no-sandbox', '--disable-dev-shm-usage'] });
     let flows = 0;
     for (const width of [1440, 390]) {
