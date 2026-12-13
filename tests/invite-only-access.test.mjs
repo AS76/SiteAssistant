@@ -381,6 +381,53 @@ test('T12 notice approved + flag closed: request 403; decide blocked; no mail', 
   assert.deepEqual(await f.db.all('SELECT id FROM users'), []);
 });
 
+test('T12b a pending request collected under an approved notice cannot be approved once the HTTPS notice URL is gone; reject still closes it', async t => {
+  const f = await seedPendingRequest(t);
+  const token = new URL(/https:\/\/[^\s]+/.exec(f.mail[0].text)[0]).searchParams.get('token');
+  // Same server, same pending row: only the published notice disappears.
+  useEnv(t, { ACCESS_REQUESTS_OPEN: '1', PRIVACY_NOTICE_URL: undefined });
+  const decide = decision => f.request('/api/auth/request/decide', {
+    method: 'POST', rawBody: new URLSearchParams({ token, decision }).toString(),
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+  });
+  const approved = await decide('approve');
+  assert.equal(approved.status, 503);
+  assert.match(approved.body, /PRIVACY_NOTICE_UNAVAILABLE/);
+  assert.doesNotMatch(approved.body, /<form/);
+  assert.equal((await f.db.get('SELECT status FROM signup_requests')).status, 'pending');
+  assert.deepEqual(await f.db.all('SELECT id FROM users'), []);
+  assert.deepEqual(await f.db.all('SELECT id FROM sessions'), []);
+  assert.equal(f.mail.length, 1);
+  // Rejection creates nothing and stays a legitimate safety action.
+  const rejected = await decide('reject');
+  assert.equal(rejected.status, 200);
+  assert.match(rejected.body, /Request rejected/);
+  assert.equal((await f.db.get('SELECT status FROM signup_requests')).status, 'rejected');
+  assert.deepEqual(await f.db.all('SELECT id FROM users'), []);
+  assert.deepEqual(await f.db.all('SELECT id FROM sessions'), []);
+  assert.equal(f.mail.length, 1);
+});
+
+test('T12c a second server with a non-approved notice cannot approve a request pending on the same database', async t => {
+  const f = await seedPendingRequest(t);
+  const token = new URL(/https:\/\/[^\s]+/.exec(f.mail[0].text)[0]).searchParams.get('token');
+  useEnv(t, { ACCESS_REQUESTS_OPEN: '1' });
+  const request = requestListener(createServer(f.db, {
+    mailer: async message => { f.mail.push(message); }, ownerEmail, publicUrl,
+    privacyConfig: privacyConfig('pending-legal-review'),
+  }));
+  const approved = await request('/api/auth/request/decide', {
+    method: 'POST', rawBody: new URLSearchParams({ token, decision: 'approve' }).toString(),
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+  });
+  assert.equal(approved.status, 503);
+  assert.match(approved.body, /PRIVACY_NOTICE_UNAVAILABLE/);
+  assert.equal((await f.db.get('SELECT status FROM signup_requests')).status, 'pending');
+  assert.deepEqual(await f.db.all('SELECT id FROM users'), []);
+  assert.deepEqual(await f.db.all('SELECT id FROM sessions'), []);
+  assert.equal(f.mail.length, 1);
+});
+
 test('T13 password recovery answers 202 for existing and nonexistent accounts alike', async t => {
   const f = await fixture(t, { state: 'approved' });
   await createUser(f.db, { email, name: 'Synthetic applicant', password: chosenPassword });

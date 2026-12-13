@@ -575,7 +575,16 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
           return html(response, 200, 'Esamina la richiesta e scegli se approvarla o rifiutarla.', { email: row.email, requested_at: row.requested_at, token });
         }
         const form = await readForm(request);
-        const decision = await decideSignup(db, form.get('token'), form.get('decision'), { mailer, demoSandbox, publicUrl });
+        const requested = form.get('decision');
+        // Approval creates the account and sends mail, so it needs the same
+        // approved notice as the rest of onboarding: a request collected while
+        // the notice was approved cannot be approved after it stops being one.
+        // Rejection stays available because it creates nothing and only closes
+        // the request.
+        if (requested === 'approve' && !onboardingNotice(privacyConfig).approved) {
+          return html(response, 503, 'Il modulo per aprire un account è temporaneamente sospeso: l\'informativa privacy non è ancora pubblicata su questa installazione. The form to open an account is temporarily suspended: the privacy notice is not published yet on this installation. (PRIVACY_NOTICE_UNAVAILABLE)');
+        }
+        const decision = await decideSignup(db, form.get('token'), requested, { mailer, demoSandbox, publicUrl });
         return html(response, 200, decision === 'approve' ? 'Request approved. A one-time link to choose a password has been emailed to the applicant.' : 'Request rejected. No account was created.');
       }
       if (path === RESET_PATH && ['GET', 'POST'].includes(method)) {
