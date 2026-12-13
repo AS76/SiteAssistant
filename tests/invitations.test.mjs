@@ -100,6 +100,38 @@ test('CLI reissue is refused with INVITATIONS_CLOSED because it inserts a new in
   t.assert.strictEqual((await f.revoke(id)).status, 200);
 });
 
+test('invitation creation fails closed when PUBLIC_URL is missing', async t => {
+  const f = await fixture(t, { publicUrl: '' });
+  const response = await f.invite(email);
+  t.assert.strictEqual(response.status, 503);
+  t.assert.strictEqual(response.body.code, 'PUBLIC_URL_MISSING');
+  t.assert.strictEqual(f.mail.length, 0);
+  t.assert.deepStrictEqual(await f.db.all('SELECT id FROM invitations'), []);
+  const mailer = async message => { f.mail.push(message); };
+  await assert.rejects(() => createInvitation(f.db, email, f.admin.id, { mailer, publicUrl: '' }),
+    { code: 'PUBLIC_URL_MISSING', status: 503 });
+  await assert.rejects(() => createInvitation(f.db, email, f.admin.id, { mailer, publicUrl: undefined }),
+    { code: 'PUBLIC_URL_MISSING', status: 503 });
+  t.assert.strictEqual(f.mail.length, 0);
+  t.assert.deepStrictEqual(await f.db.all('SELECT id FROM invitations'), []);
+});
+
+test('retrying or reissuing an invitation fails closed when PUBLIC_URL is missing', async t => {
+  const f = await fixture(t);
+  const { id } = await issued(t, f);
+  const sent = f.mail.length;
+  const mailer = async message => { f.mail.push(message); };
+  for (const publicUrl of ['', '   ', undefined]) {
+    await assert.rejects(() => retryInvitation(f.db, id, { mailer, publicUrl }),
+      { code: 'PUBLIC_URL_MISSING', status: 503 });
+    await assert.rejects(() => reissueInvitation(f.db, id, { mailer, publicUrl }),
+      { code: 'PUBLIC_URL_MISSING', status: 503 });
+  }
+  t.assert.strictEqual(f.mail.length, sent);
+  const rows = await f.db.all('SELECT id, delivery_attempts FROM invitations');
+  t.assert.deepStrictEqual(rows.map(row => [row.id, row.delivery_attempts]), [[id, 1]]);
+});
+
 async function submitActivationPage(t, f, page, url, userAgent) {
   const script = page.body.match(/<script>([\s\S]+)<\/script>/)[1];
   const hash = createHash('sha256').update(script).digest('base64');

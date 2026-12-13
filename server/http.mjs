@@ -317,11 +317,11 @@ function serveActivationPage(response, status, page) {
   response.end(activationPage(page));
 }
 
-const defaultPublicUrl = 'https://api.siteassistant.asassi.cloud';
-
 export function resolvePublicUrl(value) {
+  // No default: a public origin is configuration, not a guess. Callers that
+  // need it fail closed when it is absent (see requirePublicUrl in signup.mjs).
   if (value === undefined || value === null || (typeof value === 'string' && !value.trim())) {
-    return { url: defaultPublicUrl, state: 'missing' };
+    return { url: null, state: 'missing' };
   }
   if (typeof value !== 'string') return { url: null, state: 'invalid' };
   const url = value.trim();
@@ -400,11 +400,13 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
   if (resolvedPublicUrl.state === 'invalid') {
     throw new TypeError('PUBLIC_URL must be an HTTPS origin without a path, query or fragment.');
   }
-  if (resolvedPublicUrl.state === 'missing' && process.env.NODE_ENV === 'production') {
-    console.error(`PUBLIC_URL is not configured; using legacy fallback host ${defaultPublicUrl}. Invitation links will point to the wrong place.`);
+  if (resolvedPublicUrl.state === 'missing' && production) {
+    console.error('PUBLIC_URL is not configured; invitation, access-request, password-reset and mail links are disabled and fail closed.');
   }
   publicUrl = resolvedPublicUrl.url;
-  const publicOrigin = new URL(publicUrl).origin;
+  // A missing PUBLIC_URL is accepted so login and sessions keep working; every
+  // flow that needs an absolute public link checks publicUrl and fails closed.
+  const publicOrigin = publicUrl === null ? null : new URL(publicUrl).origin;
   assertAuthBypassAllowed(authBypassUser, production);
   const clientIp = createClientIpResolver(trustedProxyIps);
   const passkeys = createWebAuthn(db, webauthn);
@@ -425,7 +427,9 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
     if (isSecureRequest(request, { production })) response.setHeader('Strict-Transport-Security', 'max-age=31536000');
     response.setHeader('Vary', 'Origin');
     response.setHeader('Cache-Control', 'no-store');
-    if (request.headers.origin === 'https://siteassistant.asassi.cloud') {
+    // CORS is granted only to the configured public origin. There is no legacy
+    // special case: an absent or different origin receives no allow header.
+    if (publicOrigin !== null && request.headers.origin === publicOrigin) {
       response.setHeader('Access-Control-Allow-Origin', request.headers.origin);
       response.setHeader('Access-Control-Allow-Credentials', 'true');
       response.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, PUT, DELETE, OPTIONS');
@@ -479,8 +483,8 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
         } catch (error) {
           if (!['INVITATION_UNAVAILABLE', 'RATE_LIMITED'].includes(error.code)) throw error;
           if (error.retryAfter) response.setHeader('Retry-After', String(error.retryAfter));
-          const code = token && error.code === 'INVITATION_UNAVAILABLE' && !isPublicOrigin(request, publicOrigin, production)
-            ? 'PUBLIC_URL_MISMATCH' : error.code;
+          const code = token && error.code === 'INVITATION_UNAVAILABLE' && publicOrigin !== null
+            && !isPublicOrigin(request, publicOrigin, production) ? 'PUBLIC_URL_MISMATCH' : error.code;
           return serveActivationPage(response, error.status, { locale: error.locale ?? locale, code });
         }
       }
@@ -603,7 +607,7 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
           activateLimiter.attempt(ip);
           if (isForm && (request.headers['sec-fetch-site']
             ? request.headers['sec-fetch-site'] !== 'same-origin'
-            : request.headers.origin !== new URL(publicUrl).origin)) {
+            : publicOrigin === null || request.headers.origin !== publicOrigin)) {
             throw new RepositoryError(403, invitationMessage(locale, 'FORBIDDEN'), 'FORBIDDEN');
           }
           const input = isForm ? Object.fromEntries(await readForm(request, 25000)) : await readJson(request);
