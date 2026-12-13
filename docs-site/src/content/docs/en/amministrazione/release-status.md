@@ -1,27 +1,27 @@
 ---
 title: Release status
-description: Stable release candidate, preserved tags, required checks, and known limits.
+description: Published stable release, preserved tags, required checks, and known limits.
 ---
 
 # Release status
 
 ## Source of truth
 
-- **Stable release published**: `v0.1.1` — patch for the Today date-column fix, 2026-12-12
-- **Release application commit**: `e7ff44cf` — v0.1.0 (`43d4f9d3`) + Today fix (#286) + service worker (#287)
-- **Previous release**: `v0.1.0` → `43d4f9d3` (2026-12-12) — **preserved entirely**
+- **Stable release published**: `v0.2.0` — Renaissance visual refresh, 2026-12-12
+- **Release application commit**: `e3132a15` — v0.1.1 (`e7ff44cf`) + Rev2 refresh (#290) + blocking polish (#292)
+- **Previous release**: `v0.1.1` → `e7ff44cf` (2026-12-12) — **preserved entirely**
 
 ## Checks
 
 | Check | Outcome |
 |---|---|
-| CI on #279, #282, #283, #284, #286 and #287 (SQLite/PGlite, real PostgreSQL, C03 browser, scan, pr-language, Changes) | **success** |
-| Codex review on #279, #282, #283, #284, #286 and #287 | **clean** — no unresolved findings |
-| Local tests | **3232 tests, 3194 passed, 0 failed, 38 skipped**; `test:schema` 9/9 |
-| Railway deploy | **SUCCESS** — the demo serves `siteassistant-v15-101` with the slice 2 CSS, the mobile fixes and the Today date column |
+| CI on #290 and #292 (SQLite/PGlite, real PostgreSQL, C03 browser, scan, pr-language, Changes) | **success** |
+| Codex review on #290 and #292 | **clean** — no unresolved findings |
+| Local tests | **3236 tests, 3198 passed, 0 failed**; `test:schema` 9/9; C03 online/offline PASS |
+| Railway deploy | **SUCCESS** — the demo serves `siteassistant-v15-109` with the Rev2 refresh and the KPI/cover polish |
 | Live health | **ok** — `{"status":"ok","auth_bypass":false}` |
-| Max independent desktop/mobile verification | **PASS** — 4 mobile defects closed and Today date column verified on `v15-101` |
-| Manual screenshots | **updated** — 64 IT/EN PNGs, build and link check green |
+| Max independent desktop/mobile verification | **PASS** — Overview KPI card and 320 cover closed on `v15-109`; desktop/mobile screenshots and beta.2 comparison |
+| Manual screenshots | **Max verification set** — 20 screenshots on `v15-109`; the full manual refresh was not run in this release |
 
 ## Known limitations — to declare in the release
 
@@ -30,7 +30,10 @@ description: Stable release candidate, preserved tags, required checks, and know
 3. **Measured contrast**: the palette follows the AA/AAA specification, but a full instrumented audit was not run.
 4. **Residual badges**: in Site progress and Overview a few source/level chips still lack a glyph (e.g. "Undeclared", "Normal"); they are cosmetic and do not change the reading.
 5. **Sorting on phones**: tables become cards and header sorting is unavailable; use the menus above the table.
+6. **Overview**: the page remains taller than the Rev2 board (2115 px at 1440); density is a follow-up, not a release blocker.
+7. **Privacy/Cookie**: `/privacy` and `/cookie-policy` return a neutral 503 until the notice is configured; links stay visible.
+8. **Authenticated EN**: not verified with the available demo credentials; the EN cover is verified.
 
 ## Status
 
-**RELEASE READY** — `v0.1.1` published; Max verification passed, screenshots updated. The declared limits above remain.
+**RELEASE READY** — `v0.2.0` published; Max verification passed, verification screenshots available. The declared limits above remain.

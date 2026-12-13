@@ -6,6 +6,16 @@ import { initialView } from '../app/domain.mjs';
 import { messages } from '../app/i18n.mjs';
 
 const source = await readFile(new URL('../app/app.mjs', import.meta.url), 'utf8');
+const css = await readFile(new URL('../app/styles.css', import.meta.url), 'utf8');
+
+// Reads one flat CSS rule by its exact selector; these rules have no nested braces.
+function rule(selector) {
+  const start = css.indexOf(`${selector} {`);
+  assert.ok(start >= 0, `missing rule: ${selector}`);
+  const end = css.indexOf('}', start);
+  assert.ok(end > start, `unterminated rule: ${selector}`);
+  return css.slice(start + selector.length + 2, end);
+}
 
 function section(start, end) {
   const from = source.indexOf(start);
@@ -17,10 +27,12 @@ function section(start, end) {
 // Every string the public cover shows, split as the review described it: hero,
 // briefing preview (the monitor) and the access panel aside.
 const COVER_TEXT = {
-  hero: ['heroEyebrow', 'heroTitleA', 'heroTitleB', 'heroLede', 'heroCta', 'heroExplore', 'heroNote'],
+  hero: ['invitePill', 'heroTitleA', 'heroTitleB', 'heroLede', 'heroCta', 'heroExplore',
+    'heroAccessNote', 'heroStripNote', 'heroStripAccess'],
   preview: ['heroDemoSite', 'heroDemoCode', 'heroDemoBlocked', 'heroDemoTask', 'heroDemoMeta',
     'heroMetricBlocked', 'heroMetricVerify', 'heroMetricManaged', 'heroHandover', 'heroHandoverText'],
   aside: ['loginAsideLine', 'loginAsideNote'],
+  login: ['loginAccessNote', 'privacy', 'cookiePolicy', 'conditions', 'controllerContact'],
 };
 const COVER_LABELS = ['heroPreview', 'login'];
 
@@ -28,7 +40,7 @@ const COVER_LABELS = ['heroPreview', 'login'];
 // that markup so the real template wiring is what the localizer receives.
 function coverMain() {
   let html = '';
-  const texts = new Map(), labels = new Map();
+  const texts = new Map(), labels = new Map(), hrefs = new Map();
   return {
     clientMessagesDirty: false, clientMessagesScope: '',
     setAttribute() {}, focus() {},
@@ -36,7 +48,7 @@ function coverMain() {
     get innerHTML() { return html; },
     set innerHTML(value) {
       html = value;
-      texts.clear(); labels.clear();
+      texts.clear(); labels.clear(); hrefs.clear();
       for (const match of value.matchAll(/<[^>]*\sdata-login-text="([^"]+)"[^>]*>([^<]*)</g)) {
         texts.set(match[1], { dataset: { loginText: match[1] }, textContent: match[2] });
       }
@@ -47,10 +59,14 @@ function coverMain() {
           setAttribute(name, next) { this.attributes[name] = next; },
         });
       }
+      for (const match of value.matchAll(/<[^>]*\sdata-login-href="([^"]+)"[^>]*>/g)) {
+        hrefs.set(match[1], { dataset: { loginHref: match[1] }, href: /href="([^"]*)"/.exec(match[0])?.[1] });
+      }
     },
     querySelectorAll(selector) {
       if (selector === '[data-login-text]') return [...texts.values()];
       if (selector === '[data-login-aria]') return [...labels.values()];
+      if (selector === '[data-login-href]') return [...hrefs.values()];
       throw new Error(`unexpected selector: ${selector}`);
     },
     text(key) { return texts.get(key)?.textContent; },
@@ -73,6 +89,17 @@ function loginForm({ email = '', password = '' } = {}) {
   };
 }
 
+test('the cover never offers a public sign-up path: invitation access only', () => {
+  const template = section('if (!session && (!loadError || loadError.status === 401)) {', 'if (typeof localizeLogin');
+  assert.doesNotMatch(template, /request-access|Richiedi accesso|Registrati|Sign up|sign up/i);
+  assert.match(template, /id="login-panel"/);
+  assert.match(template, /hero-strip/);
+  assert.match(template, /login-legal-links/);
+  // The access note and the login note state the invitation-only rule in words.
+  assert.match(template, /data-login-text="heroAccessNote"/);
+  assert.match(template, /data-login-text="loginAccessNote"/);
+});
+
 // Runs the real cover renderer, localizer, language switch and the in-page
 // access-panel handlers against a synthetic DOM.
 function coverUi({ language = 'it', hash = '', view = 'today', width = 390, values = {} } = {}) {
@@ -86,7 +113,7 @@ function coverUi({ language = 'it', hash = '', view = 'today', width = 390, valu
     LANGUAGE_KEY: languageKey, language, loginLanguage: undefined, deviceLanguage: undefined,
     session: null, sessionExpiredNotice: false, loading: false, loadError: null, view, siteId: null,
     state: { sites: [], tasks: [], diary: [], attachments: [] }, originContext: undefined, reportPrintIntent: undefined,
-    LOGIN_PANEL_HASH: '#login-panel', initialView,
+    LOGIN_PANEL_HASH: '#login-panel', contactHref: () => '/privacy?lang=it', initialView,
     window: { innerWidth: width },
     document: {
       body: { classList: { toggle() {} } }, documentElement,
@@ -95,6 +122,7 @@ function coverUi({ language = 'it', hash = '', view = 'today', width = 390, valu
     location,
     localStorage: { setItem() {}, getItem: () => null },
     setTimeout: () => 0, clearTimeout() {}, Date: { now: () => 0 },
+    operationalDay: () => ({ date: '2026-12-12', shift: 'day' }), dateLabel: value => value,
     $: selector => ({ '#main': main, '#login-form': form, '#login-panel': panel, '#language': languageButton,
       '#modal': { open: false } })[selector],
     t: key => messages[context.language][key],
@@ -240,4 +268,45 @@ test('a deep link to the access panel keeps the default destination for the view
   assert.equal(initialView({ width: 390, hash: context.__routeHash('#login-panel') }), 'today');
   assert.equal(initialView({ width: 1440, hash: context.__routeHash('#login-panel') }), 'overview');
   assert.equal(initialView({ width: 1440, hash: context.__routeHash('#deviations') }), 'deviations');
+});
+
+// The cover CSS is split across legacy and Rev2 sections; this picks the Rev2
+// narrow block that carries the compact 320 layout, brace-matched so the
+// assertions below cannot accidentally read a neighbouring media query.
+function mediaBlock(query, from) {
+  const start = css.indexOf(`@media ${query} {`, from);
+  assert.ok(start >= 0, `missing media query: ${query}`);
+  let depth = 0;
+  for (let index = start; index < css.length; index++) {
+    if (css[index] === '{') depth++;
+    else if (css[index] === '}' && --depth === 0) return css.slice(start, index + 1);
+  }
+  assert.fail(`unterminated media query: ${query}`);
+}
+
+test('at 320 the shift monitor stays inside the first 844px and the hero keeps one spacing step', () => {
+  // The CTA used to carry its own margin-top on top of .hero-actions: at 320 that
+  // double gap alone pushed the monitor below the fold.
+  assert.doesNotMatch(rule('.hero-cta'), /margin-top/);
+  assert.match(rule('.hero-actions'), /margin-top: 24px;/);
+
+  const narrow = mediaBlock('(max-width: 375px)', css.indexOf('Public cover — masthead'));
+  // One compact rhythm for the hero: same copy, tighter gaps and paddings.
+  assert.match(narrow, /\.cover \.hero \{ gap: 16px; padding-top: 20px; padding-bottom: 16px; \}/);
+  assert.match(narrow, /\.invite-pill \{ margin-bottom: 10px; padding: 4px 8px; \}/);
+  assert.match(narrow, /\.hero h1 \{ margin-bottom: 10px; \}/);
+  assert.match(narrow, /\.hero-lede \{ font-size: 15px; line-height: 1\.4; \}/);
+  assert.match(narrow, /\.hero-actions \{ margin-top: 14px; gap: 8px 12px; \}/);
+  assert.match(narrow, /\.hero \.hero-access-note \{ margin-top: 8px; margin-bottom: 0; \}/);
+  // The monitor keeps every block (head, task, metrics, handover) and only
+  // reduces its internal spacing, so it ends above 844 instead of at 968.
+  for (const declaration of [
+    '.monitor { padding: 14px; }',
+    '.monitor-head { gap: 3px; padding-bottom: 8px; }',
+    '.monitor-task { margin: 12px 0; padding: 10px 12px; }',
+    '.monitor-metrics li { padding: 6px 8px; }',
+    '.monitor-shift { margin-top: 8px; padding-top: 8px; }',
+  ]) assert.ok(narrow.includes(declaration), declaration);
+  // Nothing of the approved composition is hidden to gain the height.
+  assert.doesNotMatch(narrow, /\.(hero|monitor|invite-pill|hero-access-note)[^{]*\{[^}]*display: none/);
 });

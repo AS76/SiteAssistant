@@ -41,6 +41,14 @@ export function assistantApiKey(env = process.env) {
   return assistantProviderConfig({ env }).key;
 }
 
+// Per-instance kill switch for the demo deployment: disables the assistant for every role
+// and every site on this instance, regardless of the per-site assistant_enabled toggle.
+// Keys and the per-site toggle are untouched: other instances keep the assistant available.
+export function assistantInstanceDisabled(env = process.env) {
+  const value = trimmed(env.ASSISTANT_INSTANCE_DISABLED).toLowerCase();
+  return value === '1' || value === 'true';
+}
+
 // Optional provider-routing policy for OpenAI-compatible gateways. OpenRouter uses
 // this to enforce ZDR and a provider allowlist per request; direct providers ignore it.
 function validProvider(parsed) {
@@ -786,10 +794,13 @@ function citationsFrom(calls, results) {
 }
 
 export async function chat(db, { siteId, user, messages, view, language = 'it' },
-  { fetchImpl = fetch, apiKey, baseUrl, model = DEFAULT_MODEL, provider = DEFAULT_PROVIDER, now = new Date() } = {}) {
+  { fetchImpl = fetch, apiKey, baseUrl, model = DEFAULT_MODEL, provider = DEFAULT_PROVIDER, now = new Date(), env = process.env } = {}) {
   if (!user?.id) fail('UNAUTHENTICATED', 'Authentication required.', 401);
   await requireRole(db, siteId, user);
   const site = await getSite(db, siteId);
+  // Instance kill switch: checked before any budget read, provider configuration or fetch,
+  // so it holds for every role (including owner) and every assistant_enabled=true site.
+  if (assistantInstanceDisabled(env)) fail('ASSISTANT_DISABLED', 'Assistente disattivato su questa istanza demo.', 409);
   if (!site.assistant_enabled) fail('ASSISTANT_DISABLED', 'Assistente disattivato per questo cantiere.', 409);
   await assertAssistantBudget(db, siteId);
   const destination = assistantProviderConfig({ apiKey, baseUrl });

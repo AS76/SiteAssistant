@@ -57,7 +57,7 @@ The roles panel may show assignments recorded in **shadow mode** (labelled "Reco
 
 An account can be created in three ways:
 
-1. **Self-service request.** From the sign-in form anyone can press **Request access** and enter their email; an owner approves it and the user receives a temporary password (see [Sign in and account](../../guida/accesso/)).
+1. **Personal invitation.** Access is granted by whoever administers the application: there is no public form to request an account. The recipient activates the account from the single-use invitation link and chooses their own password (see [Sign in and account](../../guida/accesso/)).
 2. **Email invitation.** Someone with `invitations.manage` sends a single-use link. The account starts with zero sites by default. A site owner can assign a role later or include it in the invitation if they also have invitation permission.
 3. **Administrator creation.** Whoever manages the server can create accounts and immediately assign them to a site with the `create-user` CLI:
 

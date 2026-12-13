@@ -50,10 +50,19 @@ test('REN-03 counting rule: a missing or incomplete payload is not a false zero'
 });
 
 const source = await readFile(new URL('../app/app.mjs', import.meta.url), 'utf8');
+const css = await readFile(new URL('../app/styles.css', import.meta.url), 'utf8');
 function section(start, end) {
   const from = source.indexOf(start), to = source.indexOf(end, from);
   assert.ok(from >= 0 && to > from, `source section ${start}`);
   return source.slice(from, to);
+}
+// Reads one flat CSS rule by its exact selector; these rules have no nested braces.
+function rule(selector) {
+  const start = css.indexOf(`${selector} {`);
+  assert.ok(start >= 0, `missing rule: ${selector}`);
+  const end = css.indexOf('}', start);
+  assert.ok(end > start, `unterminated rule: ${selector}`);
+  return css.slice(start + selector.length + 2, end);
 }
 
 // Runs the real deviation renderers with a synthetic site, without a browser.
@@ -179,6 +188,7 @@ test('REN-03 KPI card shows the management total, its definition and no false ze
     STATUS_COLORS: { open: '#000' }, weeklyBookingHours: () => [], money: () => '0',
     earnedValueSummary: () => '', donut: () => '', sectionBars: () => '',
     dateLabel: value => value, localOverviewWidgets: () => ({}),
+    role: () => undefined, loadAssistantUsage: () => {},
   });
   runInContext(section('function renderOverviewWidgets(', 'async function readOverviewLayout('), context);
   const render = (data, failed = false) => {
@@ -192,13 +202,13 @@ test('REN-03 KPI card shows the management total, its definition and no false ze
   const counters = deviations => deviations.filter(row => DEVIATION_STATUSES.includes(row.status));
   const kpi = deviations => render(data(counters(deviations)));
 
-  const cardValue = html => html.match(/data-command="deviation-management">[\s\S]*?<strong>([^<]*)<\/strong>/)?.[1];
+  const cardValue = html => html.match(/data-command="deviation-management">[\s\S]*?<strong[^>]*>([^<]*)<\/strong>/)?.[1];
   const full = kpi(statusCounts(fixture()));
   assert.ok(full.includes(messages.it.kpiOpenDeviations));
-  assert.match(full, /<button type="button" class="kpi-card-main" data-command="deviation-management">/);
+  assert.match(full, /<button type="button" class="kpi-card kpi-card-link" data-widget="kpi_open_deviations" data-command="deviation-management">/);
   assert.equal(cardValue(full), '7');
   assert.ok(full.includes(messages.it.deviationsInManagementDefinition));
-  assert.ok(full.includes(messages.it.deviationsInManagementHow));
+  assert.ok(full.includes(messages.it.kpiOpenDeviationsLink));
 
   // A genuinely empty site is zero; missing or partial payloads are "not available".
   assert.equal(cardValue(kpi(statusCounts([]))), '0');
@@ -208,7 +218,7 @@ test('REN-03 KPI card shows the management total, its definition and no false ze
   assert.equal(cardValue(render(null)), messages.it.loading);
 });
 
-test('REN-03 KPI definition is visible at first render, still collapsible, in IT and EN', () => {
+test('REN-03 KPI definition is visible at first render in IT and EN', () => {
   const render = language => {
     const t = key => messages[language][key] ?? key;
     const context = createContext({
@@ -217,6 +227,7 @@ test('REN-03 KPI definition is visible at first render, still collapsible, in IT
       STATUS_COLORS: { open: '#000' }, weeklyBookingHours: () => [], money: () => '0',
       earnedValueSummary: () => '', donut: () => '', sectionBars: () => '',
       dateLabel: value => value, localOverviewWidgets: () => ({}),
+      role: () => undefined, loadAssistantUsage: () => {},
     });
     runInContext(section('function renderOverviewWidgets(', 'async function readOverviewLayout('), context);
     const target = { innerHTML: '', setAttribute() {} };
@@ -226,10 +237,9 @@ test('REN-03 KPI definition is visible at first render, still collapsible, in IT
   };
   for (const language of ['it', 'en']) {
     const html = render(language);
-    // The definition shows without a click; the element stays a <details>, so it can collapse again.
-    assert.match(html, /<details class="kpi-definition" open><summary>/);
-    assert.ok(html.includes(`<summary>${messages[language].deviationsInManagementHow}</summary>`));
-    assert.ok(html.includes(`<p>${messages[language].deviationsInManagementDefinition}</p>`));
+    // The definition is printed with the figure and the link opens the same filter.
+    assert.ok(html.includes(`<span class="kpi-formula">${messages[language].deviationsInManagementDefinition}</span>`));
+    assert.ok(html.includes(`<span class="kpi-foot"><strong>${messages[language].kpiOpenDeviationsLink}</strong></span>`));
     assert.ok(html.includes(messages[language].kpiOpenDeviations));
   }
 });
@@ -254,4 +264,18 @@ test('REN-03 labels and definition are complete, distinct and mixed-language fre
   for (const language of ['it', 'en']) {
     for (const key of Object.keys(messages.it)) assert.equal(typeof messages[language][key], 'string', `${language}: ${key}`);
   }
+});
+
+test('REN-03 KPI card keeps the numeric scale on the figure and the action on one 12px row', () => {
+  // The value typography must target the figure only: as a descendant rule it
+  // also hit the action <strong>, giving "Apri elenco →" a 30px line that wrapped
+  // the arrow and grew the card from ~137px to 191px at 1348.
+  assert.match(rule('.kpi-card > strong'), /font: 600 var\(--text-kpi\)\/1\.1 var\(--mono\)/);
+  assert.equal(css.includes('.kpi-card strong {'), false, 'the KPI value rule must not leak to nested strong elements');
+  // The action line is a single 12px row; the whole card is the button target.
+  assert.match(rule('.kpi-card .kpi-foot'), /font-size: 12px;/);
+  const foot = rule('.kpi-card .kpi-foot strong');
+  assert.match(foot, /font: 700 12px\/1\.35 var\(--sans\)/);
+  assert.match(foot, /white-space: nowrap;/);
+  assert.match(rule('button.kpi-card-link'), /min-height: 44px;/);
 });

@@ -150,6 +150,9 @@ test('the login form localizes the 429 and keeps the submit button locked until 
     $: selector => selector === '#main' ? main : form,
     Date: { now: () => now }, setTimeout: next => { tick = next; }, clearTimeout: () => { tick = undefined; },
     t: key => messages[language][key], esc: String, button: () => '', supportsPasskeys: () => false, renderChrome() {},
+    contactHref: () => '/privacy?lang=it',
+    get language() { return language; },
+    dateLabel: value => value, operationalDay: () => ({ date: '2026-12-12', shift: 'day' }),
     dateFormData: () => ({ email, password }), accountLock: run => run(), flushLogout: async () => {},
     api: createApi({ fetchImpl: async () => {
       calls++;

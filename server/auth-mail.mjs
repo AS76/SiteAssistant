@@ -48,11 +48,14 @@ function template(subject, content, text, language = 'en') {
 export function signupNotifyEmail({ email, reviewUrl }) {
   return template('SiteAssistant access request', `<p>Access requested for <strong>${escapeHtml(email)}</strong>.</p><p>This link expires in 72 hours. Review the request before approving or rejecting it:</p><p><a style="color:#126c57" href="${escapeHtml(reviewUrl)}">Review request</a></p>`, `SiteAssistant access request\nEmail: ${email}\nLink expires in 72 hours. Review the request before approving or rejecting it.\nReview request: ${reviewUrl}`);
 }
-export function welcomeEmail({ password, language }) {
+// Never sends a password. The recipient chooses one through a one-time link,
+// which is the same mechanism as password recovery and expires after 30 minutes.
+export function welcomeEmail({ setPasswordUrl, language }) {
+  const link = escapeHtml(setPasswordUrl);
   if (language === 'it') return template('Benvenuto in SiteAssistant',
-    `<p>La tua richiesta di accesso è stata approvata.</p><p>Password temporanea: <strong>${escapeHtml(password)}</strong></p><p>Accedi e usa l’avviso per cambiare la password.</p>`,
-    `La tua richiesta di accesso a SiteAssistant è stata approvata.\nPassword temporanea: ${password}\nAccedi e usa l’avviso per cambiare la password.`, 'it');
-  return template('Welcome to SiteAssistant', `<p>Your access request has been approved.</p><p>Temporary password: <strong>${escapeHtml(password)}</strong></p><p>Sign in and change this password using the password banner.</p>`, `Your SiteAssistant access request has been approved.\nTemporary password: ${password}\nSign in and change this password using the password banner.`);
+    `<p>La tua richiesta è stata approvata.</p><p>Scegli la tua password con questo link monouso, che scade dopo 30 minuti.</p><p><a href="${link}">Imposta la password</a></p><p>Nessuno ti chiederà mai la password via email.</p>`,
+    `La tua richiesta a SiteAssistant è stata approvata.\nImposta la tua password con questo link monouso, che scade dopo 30 minuti:\n${setPasswordUrl}\nNessuno ti chiederà mai la password via email.`, 'it');
+  return template('Welcome to SiteAssistant', `<p>Your request has been approved.</p><p>Choose your password with this one-time link, which expires in 30 minutes:</p><p><a href="${link}">Set your password</a></p><p>Nobody will ever ask for your password by email.</p>`, `Your SiteAssistant request has been approved.\nChoose your password with this one-time link, which expires in 30 minutes:\n${setPasswordUrl}\nNobody will ever ask for your password by email.`);
 }
 export function resetEmail({ resetUrl, language }) {
   const link = escapeHtml(resetUrl);

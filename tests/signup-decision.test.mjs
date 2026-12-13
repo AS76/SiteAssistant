@@ -36,6 +36,12 @@ async function fixture(t, driver) {
   const db = await database(t, driver);
   const mail = [];
   const mailer = async message => { mail.push(message); };
+  const previous = process.env.ACCESS_REQUESTS_OPEN;
+  process.env.ACCESS_REQUESTS_OPEN = '1';
+  t.after(() => {
+    if (previous === undefined) delete process.env.ACCESS_REQUESTS_OPEN;
+    else process.env.ACCESS_REQUESTS_OPEN = previous;
+  });
   await requestSignup(db, email, {
     mailer,
     ownerEmail: 'owner@example.invalid',
@@ -56,7 +62,7 @@ for (const driver of ['sqlite', 'pg']) {
       const second = await createSite(db, { code: 'SANDBOX-2', name: 'Synthetic sandbox 2' }, { demoSandbox: true });
       await createSite(db, { code: 'STANDARD', name: 'Synthetic standard site' });
 
-      t.assert.strictEqual(await decideSignup(db, token, 'approve', { mailer, demoSandbox }), 'approve');
+      t.assert.strictEqual(await decideSignup(db, token, 'approve', { mailer, demoSandbox, publicUrl: 'https://app.example.invalid' }), 'approve');
 
       const user = await db.get('SELECT id, demo_sandbox FROM users WHERE email = ?', email);
       t.assert.ok(user);
@@ -78,7 +84,7 @@ for (const driver of ['sqlite', 'pg']) {
   test(`signup rejection records the decision without creating an account (${driver})`, async t => {
     const { db, token, mail, mailer } = await fixture(t, driver);
 
-    t.assert.strictEqual(await decideSignup(db, token, 'reject', { mailer, demoSandbox: true }), 'reject');
+    t.assert.strictEqual(await decideSignup(db, token, 'reject', { mailer, demoSandbox: true, publicUrl: 'https://app.example.invalid' }), 'reject');
 
     t.assert.deepStrictEqual(await db.all('SELECT id FROM users'), []);
     t.assert.strictEqual((await db.get('SELECT status FROM signup_requests WHERE email = ?', email)).status, 'rejected');
@@ -90,7 +96,7 @@ for (const driver of ['sqlite', 'pg']) {
     await createSite(db, { code: 'SANDBOX', name: 'Synthetic sandbox' }, { demoSandbox: true });
     const failing = async () => { throw new Error('synthetic transport failure'); };
 
-    await t.assert.rejects(() => decideSignup(db, token, 'approve', { mailer: failing, demoSandbox: true }), {
+    await t.assert.rejects(() => decideSignup(db, token, 'approve', { mailer: failing, demoSandbox: true, publicUrl: 'https://app.example.invalid' }), {
       code: 'MAIL_UNAVAILABLE',
     });
 
@@ -105,7 +111,7 @@ for (const driver of ['sqlite', 'pg']) {
   test(`a second signup decision returns LINK_EXPIRED without duplicate effects (${driver})`, async t => {
     const { db, token, mail, mailer } = await fixture(t, driver);
     await createSite(db, { code: 'SANDBOX', name: 'Synthetic sandbox' }, { demoSandbox: true });
-    const options = { mailer, demoSandbox: true };
+    const options = { mailer, demoSandbox: true, publicUrl: 'https://app.example.invalid' };
     t.assert.strictEqual(await decideSignup(db, token, 'approve', options), 'approve');
     const decision = await db.get('SELECT status, decided_at FROM signup_requests WHERE email = ?', email);
 
@@ -123,7 +129,7 @@ for (const driver of ['sqlite', 'pg']) {
     const expiredAt = new Date(Date.now() - DECISION_TTL - 1000).toISOString();
     await db.run('UPDATE signup_requests SET requested_at = ? WHERE email = ?', expiredAt, email);
 
-    await t.assert.rejects(() => decideSignup(db, token, 'approve', { mailer, demoSandbox: true }), {
+    await t.assert.rejects(() => decideSignup(db, token, 'approve', { mailer, demoSandbox: true, publicUrl: 'https://app.example.invalid' }), {
       code: 'LINK_EXPIRED', status: 410,
     });
 

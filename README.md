@@ -30,7 +30,7 @@ The primary focus is industrial automation and intralogistics, although some wor
 
 **[Read the demo access guide](https://as76.github.io/SiteAssistant/en/guida/accesso/)**
 
-Access to the hosted demo is **by invitation**. The deployment is intentionally incomplete compared with the current milestone, so its address is not published in this repository; it is shared on request with evaluators and testers. If you would like to try it, ask the maintainers for an invitation. The hosted application uses **fictional operational data**, including two Northline pilot sites:
+Access to the hosted demo is **by invitation**. The deployment is intentionally incomplete compared with the current milestone, so its address is not published in this repository. Access is by personal invitation only; there is no public form to request an account. The hosted application uses **fictional operational data**, including two Northline pilot sites:
 
 | Site | Demonstration scenario | Record language |
 | --- | --- | --- |
@@ -39,17 +39,15 @@ Access to the hosted demo is **by invitation**. The deployment is intentionally 
 
 The interface can be switched between Italian and English independently of the language of imported or entered records.
 
-### Request access
+### Access by invitation
 
-The public demo does not provide unrestricted, immediate account creation.
+The public demo does not provide unrestricted, immediate account creation, and there is no public form to request an account. Access is by personal invitation.
 
-1. Open the demo address provided to you; the [demo access guide](https://as76.github.io/SiteAssistant/en/guida/accesso/) explains sign-in and account requests.
-2. Select **Request access** on the sign-in screen and enter your email address.
-3. An administrator reviews the request and may approve or reject it.
-4. If approved, you receive a temporary password by email.
-5. Sign in and change that password.
+1. Use the personal invitation you received; the [demo access guide](https://as76.github.io/SiteAssistant/en/guida/accesso/) explains sign-in and activation. There is no public request form.
+2. Open the invitation link within 72 hours and choose your own password.
+3. Sign in with your email and password, or with a passkey if you register one.
 
-**Account approval and site access are separate steps.** Approval of an access request creates an account. A site owner can then assign access to existing demonstration sites. An invitation can grant a site membership at activation. Access requests are not guaranteed to be approved.
+**Invitation and site access are separate steps.** An invitation can grant a site membership at activation. A site owner can also assign access to existing demonstration sites. Invitations are not guaranteed to be granted.
 
 For password recovery, passkeys and sessions, see **[Sign in and account](https://as76.github.io/SiteAssistant/en/guida/accesso/)**.
 
@@ -115,7 +113,7 @@ The HSE register's structured fields are not designed to collect names or medica
 ### Procurement and administration
 
 - **Procurement:** purchase orders, line items, packages, shipments and receipts; the module is optional and access-controlled.
-- **Authentication:** email/password sessions, optional WebAuthn passkeys, administrator-approved access requests and password recovery.
+- **Authentication:** email/password sessions, optional WebAuthn passkeys, access by personal invitation and password recovery.
 - **Imports:** planning exports with preview, confirmation and per-site column mapping.
 - **API:** paginated REST endpoints with authorisation and rate limits.
 - **Data assistant:** read-only answers grounded in site records, with record citations.

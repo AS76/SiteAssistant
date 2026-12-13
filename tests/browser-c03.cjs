@@ -13,6 +13,16 @@ const CREW = 'Synthetic night crew';
 const SECTION = 'C03 night work section';
 const IMPEDIMENT = 'C03 access impediment';
 const DAY = '2026-11-18T12:00:00.000Z';
+// The page clock is pinned to DAY so the scenario stays reproducible. The API
+// runs in this same process, so its clock must be pinned too: with the real wall
+// clock the diary age rules see a stale draft and reject the replay as a late
+// entry. Date.now() keeps the real clock, so the wait loops still work.
+function freezeServerDay() {
+  const RealDate = Date;
+  globalThis.Date = class extends RealDate {
+    constructor(...args) { super(...(args.length ? args : [DAY])); }
+  };
+}
 const appRoot = path.resolve(__dirname, '../app');
 
 async function hasText(locator, value) {
@@ -51,8 +61,10 @@ async function signIn(page, role, site) {
   const select = page.getByRole('combobox', { name: 'Cantiere', exact: true });
   const label = page.locator('label[for=site-select]');
   assert.equal(await select.getAttribute('id'), 'site-select');
-  assert.ok(await label.isVisible());
-  await label.click();
+  // The phone chrome hides the visual label and keeps it associated for the
+  // accessible name; focus the select directly instead of clicking a clipped label.
+  assert.equal(await label.count(), 1);
+  await select.focus();
   assert.ok(await select.evaluate(node => node === document.activeElement));
   assert.ok((await select.boundingBox()).height >= 44);
 }
@@ -141,13 +153,17 @@ async function session(env, viewport, { mobile = false, loseInspectionResponse =
         loseInspectionResponse = false;
         return route.abort('failed');
       }
+      // Read the body once and hand the same bytes to the page. Reading
+      // response.json() first disposes the body, so a later fulfill({response})
+      // can fail on slower runners with "Fetch response has been disposed".
+      const body = await response.body();
       const mediaType = response.headers()['content-type']?.split(';', 1)[0].trim().toLowerCase();
       if (request.method() === 'GET' && response.ok() &&
           (mediaType === 'application/json' || mediaType?.endsWith('+json'))) {
         reads.push({ pathname: url.pathname, query: url.searchParams.toString(),
-          hash: new URL(page.url()).hash, body: await response.json() });
+          hash: new URL(page.url()).hash, body: JSON.parse(body.toString('utf8')) });
       }
-      return route.fulfill({ response });
+      return route.fulfill({ status: response.status(), headers: response.headers(), body });
     }
     if (url.origin !== ORIGIN) return route.abort('blockedbyclient');
     const file = url.pathname === '/' ? 'index.html' : decodeURIComponent(url.pathname.slice(1));
@@ -1065,10 +1081,14 @@ async function offline(env) {
     });
     await page.locator('#logout').click();
     await page.locator('#login-form').waitFor();
+    // Sign-out with queued work locks the device instead of discarding the queue:
+    // the local session state is gone, the operation stays under its own scope and
+    // only the original identity can recover it after signing in again.
     assert.deepEqual(await page.evaluate(async scope => {
       const { getMirror, listOps } = await import('/offline.mjs');
-      return [(await getMirror(`state:${scope}`)) ?? null, (await getMirror('active')) ?? null, (await listOps(scope)).length];
-    }, scope), [null, null, 0]);
+      return [(await getMirror(`state:${scope}`)) ?? null, (await getMirror('active')) ?? null,
+        (await listOps(scope)).map(op => op.payload.title), localStorage.getItem('sa-device-locked')];
+    }, scope), [null, null, ['Discarded at sign-out'], scope]);
     const revocation = page.waitForResponse(response => new URL(response.url()).pathname === '/api/auth/logout');
     await s.setOffline(false);
     assert.equal((await revocation).status(), 200);
@@ -1076,7 +1096,7 @@ async function offline(env) {
     await page.locator('#login-form').waitFor();
     assert.equal((await env.db.get("SELECT count(*) AS count FROM tasks WHERE title = 'Discarded at sign-out'")).count, 0);
     s.check();
-    console.log('PASS offline: C03 diary replays once, sign-out purges IndexedDB and reconnect revokes the session');
+    console.log('PASS offline: C03 diary replays once, sign-out locks the device and keeps the queued operation, reconnect revokes the session');
   } finally { await s.context.close(); }
 }
 
@@ -1085,6 +1105,7 @@ async function run() {
   assert.ok(args.length <= 1 && (!args.length || ['--case=online', '--case=offline'].includes(args[0])),
     'Usage: node tests/browser-c03.cjs [--case=online|--case=offline]');
   const selected = args[0]?.slice('--case='.length) || 'online';
+  if (selected === 'offline') freezeServerDay();
   const env = await setup();
   try { await ({ online, offline })[selected](env); }
   finally {

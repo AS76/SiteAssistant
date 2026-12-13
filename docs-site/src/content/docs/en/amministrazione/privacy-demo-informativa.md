@@ -26,7 +26,7 @@ This notice covers **only the publicly hosted demo**, whose controller is the op
 
 | Purpose | Legal basis |
 | --- | --- |
-| Inviting a person to try the demo (invitation email, invitation management) before any acceptance | Art. 6(1)(f) GDPR — legitimate interest in letting specific contacts evaluate the service, with documented balancing (internal LIA): email and outcome only, notice included in the invitation, no marketing, simple objection by emailing the controller's contact address, unused invitations deleted |
+| Inviting a person to try the demo (invitation email, invitation management) before any acceptance | Art. 6(1)(f) GDPR — legitimate interest in letting specific contacts evaluate the service, with documented balancing (internal LIA): email and outcome only, notice included in the invitation, no marketing, simple objection by emailing privacy@asassi.cloud, unused invitations deleted |
 | Providing the demo to those who accepted the terms of use (account, authentication, sessions, demo sites, transactional emails) | Art. 6(1)(b) GDPR — necessary for performing the accepted terms of use |
 | Security, audit, abuse prevention (logs, rate limiting) | Art. 6(1)(f) GDPR — legitimate interest in the security and integrity of the service: logs only for security and diagnostics, restricted access |
 | Recording acknowledgment of this notice (minimal and versioned: identifier, date/time, version, channel) | Art. 6(1)(f) GDPR — legitimate interest in documenting compliance (accountability, Art. 5(2)): minimal data, no profiling; not consent and not a condition of use |
@@ -39,7 +39,7 @@ The **AI assistant is currently disabled** on the hosted demo: no data is sent t
 ## 3. What personal data we process
 
 - **Account data:** email address (required), display name (at activation it equals the email address; it is not requested at registration and is not editable by the user in the current interface), sign-in credentials (stored only as a hash), account creation date, demo-account flag.
-- **Invitation and access-request data:** recipient email, identity of the inviter, preferred language, optional site and role, expiry, delivery and decision outcome, invitation token hash.
+- **Invitation data:** recipient email, identity of the inviter, preferred language, optional site and role, expiry, delivery outcome, invitation token hash.
 - **Browsing and security data:** IP address, user-agent, access timestamps, login attempt outcomes, audit logs of operations (actor, date, modified values).
 - **AI assistant:** disabled on the hosted demo, so no data is sent to an AI provider (see § 5).
 - **Local technical data:** on your device the PWA caches the last viewed data and any queued offline changes; these stay on your device and are synchronised when connectivity returns.
@@ -49,7 +49,7 @@ The **AI assistant is currently disabled** on the hosted demo: no data is sent t
 - The **hosting and database provider** of the demo instance (cloud infrastructure with servers in an EU region — Amsterdam), acting as processor.
 - The **email service provider** used for invitations, notifications and rights-related correspondence.
 - No **AI provider** receives data: the assistant is disabled on the hosted demo (see § 5).
-- The **manager of the controller's mailbox**, who handles access requests and data-rights requests.
+- The **manager of the controller's mailbox**, who handles invitations and data-rights requests.
 
 We do not sell or disclose data to third parties for their own purposes. We do not profile.
 
@@ -63,11 +63,11 @@ Personal data is kept **for as long as necessary for the purposes described in s
 
 ## 7. Your rights
 
-You may exercise the rights of **access** (Art. 15), **rectification** (Art. 16), **erasure** (Art. 17), **restriction** (Art. 18), **objection** (Art. 21) and, where applicable, **portability** (Art. 20), and withdraw any consent given at any time. To exercise them, email the **controller's contact address**: we will respond within **one month** (extendable by two months for complex requests, with notice). You also have the right to **lodge a complaint with the supervisory authority** — in Italy, the Garante per la protezione dei dati personali (www.garanteprivacy.it). See the [data-rights procedure](../privacy-demo-diritti/).
+You may exercise the rights of **access** (Art. 15), **rectification** (Art. 16), **erasure** (Art. 17), **restriction** (Art. 18), **objection** (Art. 21) and, where applicable, **portability** (Art. 20), and withdraw any consent given at any time. To exercise them, email **privacy@asassi.cloud**: we will respond within **one month** (extendable by two months for complex requests, with notice). You also have the right to **lodge a complaint with the supervisory authority** — in Italy, the Garante per la protezione dei dati personali (www.garanteprivacy.it). See the [data-rights procedure](../privacy-demo-diritti/).
 
 ## 8. Nature of providing data
 
-The email address is **required** to request access and receive an invitation: without it we cannot create a demo account. The display name initially equals the email address; it is not requested at registration and is not editable by the user in the current interface. Do not provide third-party data without entitlement.
+The email address is **required** to receive an invitation: without it we cannot create a demo account. The display name initially equals the email address; it is not requested at registration and is not editable by the user in the current interface. Do not provide third-party data without entitlement.
 
 ## 9. Automated decisions and cookies
 
@@ -75,7 +75,7 @@ On the hosted demo the **AI assistant is disabled**: no automated decisions with
 
 ## 10. Directly invited users (Art. 14 GDPR)
 
-If you were **invited** to try the demo, your email address was not provided by you but by whoever created the invitation: in this case we inform you under **Art. 14 GDPR** at first contact and in any case within one month. The invitation email contains a link to this notice, before you enter any data. The legal basis for processing your email before any acceptance is legitimate interest (Art. 6(1)(f) GDPR), as described in section 2; upon acceptance, demo service processing falls under Art. 6(1)(b) GDPR. You can object at any time by emailing the controller's contact address. The purposes are those described in section 2. For data categories, recipients and retention see sections 3, 4 and 6. The source of the data is the inviter. You can exercise your rights by emailing the controller's contact address and lodge a complaint with the Garante (www.garanteprivacy.it).
+If you were **invited** to try the demo, your email address was not provided by you but by whoever created the invitation: in this case we inform you under **Art. 14 GDPR** at first contact and in any case within one month. The invitation email contains a link to this notice, before you enter any data. The legal basis for processing your email before any acceptance is legitimate interest (Art. 6(1)(f) GDPR), as described in section 2; upon acceptance, demo service processing falls under Art. 6(1)(b) GDPR. You can object at any time by emailing privacy@asassi.cloud. The purposes are those described in section 2. For data categories, recipients and retention see sections 3, 4 and 6. The source of the data is the inviter. You can exercise your rights by emailing privacy@asassi.cloud and lodge a complaint with the Garante (www.garanteprivacy.it).
 
 ## 11. Already-registered users and legacy data
 

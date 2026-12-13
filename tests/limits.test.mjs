@@ -94,11 +94,13 @@ test('HTTP limiter: anonymous bursts, authenticated user buckets, expiry and aut
   t.assert.ok(keys.includes(`user:${auth.users.owner.id}`));
   t.assert.ok(keys.includes('ip:127.0.0.1'));
 
-  // All four routes reach their own validation/limiter even when general buckets are full.
+  // The closed request gate and the other auth routes answer before the general
+  // bucket; the legacy request flow is covered by its own invite-only suite.
   for (const path of ['/api/auth/login', '/api/auth/forgot', '/api/auth/request', '/api/auth/password']) {
     const before = keys.length;
     const result = await as('owner', path, { method: 'POST', body: {} });
-    t.assert.strictEqual(result.status, 400, path);
+    t.assert.strictEqual(result.status, path === '/api/auth/request' ? 403 : 400, path);
+    if (path === '/api/auth/request') t.assert.strictEqual(result.body.code, 'ACCESS_REQUESTS_CLOSED');
     t.assert.strictEqual(result.headers['x-ratelimit-remaining'], undefined);
     t.assert.strictEqual(keys.length, before);
   }
@@ -107,7 +109,8 @@ test('HTTP limiter: anonymous bursts, authenticated user buckets, expiry and aut
   } });
   t.assert.strictEqual(loggedIn.status, 200);
   t.assert.ok(loggedIn.headers['set-cookie']);
-  // The exemption is exact: the public signup decision route still has the general limiter.
+  // The exemption is exact: the decision route is not rate-limit exempt, so
+  // the exhausted general bucket still answers 429 before the closed gate.
   t.assert.strictEqual((await request('/api/auth/request/decide?token=invalid')).status, 429);
   at = 61001;
   t.assert.strictEqual((await request()).status, 200);

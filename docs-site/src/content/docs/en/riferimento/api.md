@@ -14,12 +14,12 @@ The API is an HTTP service that the frontend calls directly. There are no API to
 | Method | Path | Access | Notes |
 | :-- | :-- | :-- | :-- |
 | GET | `/api/health` | none | Service status |
-| GET | `/api/notice-status` | none | `Cache-Control: no-store`; `{ "privacy": bool, "cookie": bool }`: whether the privacy and cookie notices are publishable |
+| GET | `/api/notice-status` | none | `Cache-Control: no-store`; `{ "privacy": bool, "cookie": bool, "contact": string \| null }`: whether the privacy and cookie notices are publishable; `contact` is the controller contact, only when publishable |
 | POST | `/api/auth/login` | none | `{ email, password }`; sets the cookie |
 | GET | `/api/auth/me` | authenticated | User and per-site roles |
 | POST | `/api/auth/logout` | authenticated | Revokes the session |
-| POST | `/api/auth/request` | none | Access request `{ email }` |
-| GET/POST | `/api/auth/request/decide` | owner (via email link) | Approve or reject a request |
+| POST | `/api/auth/request` | none | Closed by default (`403 ACCESS_REQUESTS_CLOSED`); with `ACCESS_REQUESTS_OPEN=1` opens a `{ email }` access request |
+| GET/POST | `/api/auth/request/decide` | owner (via email link) | Closed by default (`403 ACCESS_REQUESTS_CLOSED`); with `ACCESS_REQUESTS_OPEN=1` approves or rejects a request |
 | POST | `/api/auth/password` | authenticated | Change password |
 | POST | `/api/auth/forgot` | none | Reset password `{ email }` |
 | POST | `/api/admin/invitations` | `invitations.manage` | `{ email, locale?, cantiere_id?, role? }` → `201` with invitation and delivery metadata |
@@ -29,7 +29,7 @@ The API is an HTTP service that the frontend calls directly. There are no API to
 
 `POST /api/auth/login` counts failed password sign-ins for the same email and network address over a rolling **15-minute** window. A successful password sign-in clears the count. After **10 failures** within the window, the next request receives `429 RATE_LIMITED`. The `Retry-After` header and the numeric `retry_after` field in the JSON body both give the remaining wait in seconds. Passkey sign-in has a separate limit based on the number of requests.
 
-`POST /api/auth/request` and `POST /api/auth/forgot` always answer `202 accepted`, even when the email does not match an account: the response never reveals whether the address exists. Exception: while the privacy notice is not publishable, `POST /api/auth/request` answers `503 PRIVACY_NOTICE_UNAVAILABLE` before creating a request or sending email. The review link emailed to the owner expires after **72 hours** and can be used once. Access requests, resets and password changes are rate-limited per network address and email address. If the email service is not configured, the response is `503` with code `MAIL_NOT_CONFIGURED`.
+Access is **by personal invitation** and there is no public form: `POST /api/auth/request` answers `403` with code `ACCESS_REQUESTS_CLOSED` by default, before creating a row or sending email, and `GET`/`POST /api/auth/request/decide` answers `403` with the same code: no pending request can be approved or rejected. The environment variable `ACCESS_REQUESTS_OPEN` set to `1` or `true` explicitly re-enables the legacy flow: only then `POST /api/auth/request` and `POST /api/auth/forgot` answer `202 accepted`, even when the email does not match an account, and the response never reveals whether the address exists. Exception: with the legacy flow enabled and the privacy notice not publishable, `POST /api/auth/request` answers `503 PRIVACY_NOTICE_UNAVAILABLE` before creating a request or sending email. With the legacy flow enabled, the review link emailed to the owner expires after **72 hours** and can be used once; on approval the applicant receives **a single-use link to set their password** (30 minutes), never a password in clear text. Resets and password changes are rate-limited per network address and email address. If the email service is not configured, the response is `503` with code `MAIL_NOT_CONFIGURED`.
 
 An invitation expires after **72 hours** and works once. `locale` accepts `it` or `en` after trimming whitespace and converting to lowercase. It defaults to `en` when omitted or blank. Accounts start with zero sites. To assign one, supply both the site UUID as `cantiere_id` and a site role as `role`. The inviter must own that site. SiteAssistant checks the inviter's authority again at activation and creates the account without membership if that authority has been lost.
 

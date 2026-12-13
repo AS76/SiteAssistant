@@ -57,7 +57,7 @@ Il pannello dei ruoli può mostrare assegnazioni registrate in **modalità shado
 
 Un account può nascere in tre modi:
 
-1. **Richiesta autonoma.** Dal modulo di accesso, chiunque può premere **Richiedi accesso** e inserire la propria email; un owner la approva e l'utente riceve una password temporanea (vedi [Accesso e account](../../guida/accesso/)).
+1. **Invito personale.** L'accesso avviene su invito di chi amministra l'applicazione: non esiste un modulo pubblico per richiedere un account. Chi riceve l'invito attiva l'account dal link monouso e sceglie la propria password (vedi [Accesso e account](../../guida/accesso/)).
 2. **Invito via email.** Chi ha il permesso `invitations.manage` invia un link monouso. Per impostazione predefinita l'account nasce senza cantieri. L'owner del cantiere può assegnare un ruolo successivamente oppure includerlo nell'invito se ha anche il permesso di invito.
 3. **Creazione dall'amministratore.** Chi gestisce il server può creare account e assegnarli subito a un cantiere con la CLI `create-user`:
 

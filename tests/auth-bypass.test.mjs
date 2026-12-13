@@ -142,12 +142,15 @@ test('excluded auth endpoints never use bypass and normal login and logout still
     t.assert.strictEqual(result.status, 401);
     t.assert.strictEqual(result.body.code, 'AUTH_REQUIRED');
   }
-  for (const path of ['/api/auth/forgot', '/api/auth/request']) {
-    const result = await request(path, { method: 'POST', body: {} });
-    t.assert.strictEqual(result.status, 400);
-    t.assert.strictEqual(result.body.code, 'VALIDATION_ERROR');
-  }
-  t.assert.strictEqual((await request('/api/auth/request/decide')).status, 410);
+  const forgot = await request('/api/auth/forgot', { method: 'POST', body: {} });
+  t.assert.strictEqual(forgot.status, 400);
+  t.assert.strictEqual(forgot.body.code, 'VALIDATION_ERROR');
+  // The public request flow is closed by default; the closed gate runs before
+  // body validation and before the legacy decision token check.
+  const closedRequest = await request('/api/auth/request', { method: 'POST', body: {} });
+  t.assert.strictEqual(closedRequest.status, 403);
+  t.assert.strictEqual(closedRequest.body.code, 'ACCESS_REQUESTS_CLOSED');
+  t.assert.strictEqual((await request('/api/auth/request/decide')).status, 403);
   const invalid = await request('/api/auth/login', { method: 'POST',
     body: { email: users.viewer.email, password: 'Wrong' } });
   t.assert.strictEqual(invalid.status, 401);

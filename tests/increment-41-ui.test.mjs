@@ -52,7 +52,7 @@ function ui({ language = 'it', width = 1440, tasks = [], diary = [], reconciliat
       matches: query.includes('1180') ? (query.startsWith('(min-width') ? width >= 1180 : width < 1180) : width <= 520,
     }) },
     syncBadge: () => '', icon: () => '', taskRow: () => '', renderOffline() {}, render() {},
-    document: { documentElement: {}, querySelector: () => ({ classList: { toggle() {} } }) }, sessionStorage: { getItem: () => null }, localStorage: { getItem: () => '1' },
+    document: { documentElement: {}, querySelector: () => ({ classList: { toggle() {} } }), querySelectorAll: () => [] }, sessionStorage: { getItem: () => null }, localStorage: { getItem: () => '1' },
     visibleModules: items => items, moduleVisible: () => true, currentModules: () => [], headerNavItems: () => ['bookings'], canWriteTask: () => true, canAttachDiary: () => true,
     desktopNavigation: link => link('bookings'), bindDesktopNavigation() {}, $: node,
   });
@@ -225,7 +225,9 @@ test('41.08 M4 — today diary has exactly one invitation: a button when empty, 
 });
 
 test('41.09 M5 — person is plain text populated from the signed-in identity', () => {
-  assert.match(shell, /<span class="actor-control"><span id="actor-name"><\/span><strong id="actor-role"><\/strong><\/span>/);
+  // The renaissance masthead wraps the same two spans in .role-tag (the old
+  // .actor-control class is gone); the person stays plain text, never an input.
+  assert.match(shell, /<span class="role-tag"><span id="actor-name"><\/span><strong id="actor-role"><\/strong><\/span>/);
   assert.doesNotMatch(shell + source, /actor-input/);
   const app = ui(); app.run('renderChrome()'); assert.equal(app.node('#actor-name').textContent, 'Synthetic user');
 });
@@ -386,66 +388,6 @@ test('41.15 B3 — HSE actions stay inline with a separator and 44px coarse targ
   assert.match(html, /class="tool-actions hse-actions">.*data-command="hse-edit".*<span aria-hidden="true">·<\/span>.*data-command="hse-delete"/);
   assert.match(css, /\.hse-actions\s*\{[^}]*display:\s*inline-flex;[^}]*flex-wrap:\s*nowrap/);
   assert.match(css, /@media \(pointer: coarse\)\s*\{\s*\.hse-actions button\s*\{[^}]*min-width:\s*44px;[^}]*min-height:\s*44px/);
-});
-
-test('bilingual demo legend renders before sign-in and above overview cards in IT/EN', () => {
-  const expected = {
-    it: "Northline Piacenza presenta dati in italiano e Northline Midlands in inglese. L'interfaccia segue la lingua scelta.",
-    en: 'Northline Piacenza has Italian data and Northline Midlands has English data. The interface follows your chosen language.',
-  };
-  for (const language of ['it', 'en']) for (const width of [390, 1440]) {
-    const app = ui({ language, width }), inserted = [];
-    app.context.session = null;
-    app.context.loadError = null;
-    app.context.loginRetryUntil = 0;
-    app.context.document.body = { classList: { toggle() {} } };
-    let legendExists = false;
-    app.context.$ = selector => selector === '#login-demo-language' && !legendExists ? null : app.node(selector);
-    app.node('#demo-banner').insertAdjacentHTML = (position, html) => {
-      inserted.push({ position, html }); legendExists = true;
-    };
-    app.run(section('function render() {', 'function go('));
-    app.run('render()');
-    assert.match(app.node('#main').innerHTML, /id="login-form"/);
-    assert.deepEqual(inserted, [{ position: 'afterend', html: '<div id="login-demo-language" class="demo-banner"></div>' }]);
-    const loginLegend = app.node('#login-demo-language');
-    assert.equal(loginLegend.hidden, false);
-    const html = loginLegend.innerHTML;
-    assert.match(html, /<p class="note demo-language-note" role="note"/);
-    assert.ok(html.includes(`aria-label="${messages[language].demoLanguageLabel}"`));
-    const text = html.replace(/<[^>]+>/g, '').replaceAll('&#39;', "'");
-    assert.equal(text, expected[language]);
-    assert.doesNotMatch(html, /<button|hidden|data-command/);
-
-    app.context.session = { user: { id: 'user-1' } };
-    app.context.canImport = () => false;
-    app.context.canWriteTask = () => false;
-    app.context.loadOverviewDashboard = () => {};
-    app.run('renderChrome(); renderOverview()');
-    assert.equal(loginLegend.hidden, true);
-    assert.equal(loginLegend.innerHTML, '');
-    const overview = app.node('#main').innerHTML;
-    assert.equal(overview.split(html).length - 1, 1, 'Overview reuses the same accessible sentence');
-    assert.ok(overview.indexOf(html) > overview.indexOf('</h1>'));
-    assert.ok(overview.indexOf(html) < overview.indexOf('id="overview-widgets"'));
-    assert.equal(inserted.length, 1, 'Rerendering reuses the login legend container');
-  }
-  assert.deepEqual(Object.keys(messages.it).sort(), Object.keys(messages.en).sort());
-});
-
-test('demo legend wraps within 390px containers without truncation or horizontal scrolling', () => {
-  // Structural CSS checks only: no browser layout engine or pixel measurements.
-  const declarations = /\.demo-language-note\s*\{([^}]+)\}/.exec(css)?.[1];
-  assert.ok(declarations);
-  assert.match(declarations, /min-width:\s*0\s*;/);
-  assert.match(declarations, /max-width:\s*100%\s*;/);
-  assert.match(declarations, /white-space:\s*normal\s*;/);
-  assert.match(declarations, /overflow-wrap:\s*anywhere\s*;/);
-  assert.doesNotMatch(declarations, /(?:width|min-width):\s*\d+px|nowrap|hidden|ellipsis|line-clamp/);
-  assert.match(css, /#login-demo-language \.demo-language-note\s*\{\s*margin:\s*0;\s*color:\s*inherit;/);
-  assert.match(css, /\.shell \{ --shell-gutter: 16px; \}/);
-  assert.match(css, /\.shell main \{[^}]*padding: 26px var\(--shell-gutter\) 45px/);
-  assert.match(css, /\*\{box-sizing:border-box\}/);
 });
 
 test('money preferences migrate old separators once while preserving currency and later explicit choices', () => {

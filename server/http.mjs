@@ -13,7 +13,8 @@ import { createWebAuthn } from './webauthn.mjs';
 import { sendMail, MailNotConfiguredError, MailDeliveryError } from './auth-mail.mjs';
 import { createStaticHandler } from './static-dev.mjs';
 import { languageFromRequest, loadPrivacyConfig, noticeStatus, privacyResponse } from './privacy.mjs';
-import { normalizeEmail, requestSignup, readSignupRequest, decideSignup, changePassword, forgotPassword, decisionPage, RESET_PATH, readPasswordReset, confirmPasswordReset, resetPage } from './signup.mjs';
+import { normalizeEmail, requestSignup, readSignupRequest, decideSignup, changePassword, forgotPassword, decisionPage, RESET_PATH, readPasswordReset, confirmPasswordReset, resetPage, accessRequestsOpen } from './signup.mjs';
+import { conditionsResponse } from './conditions.mjs';
 import { ACTIVATION_PATH, activationPage, activationScriptHash, activateInvitation, createInvitation, invitationMessage, readInvitation, revokeInvitation } from './invitations.mjs';
 import { canManageInvitations } from './admin.mjs';
 import { createTaskResponse, hasTaskLocation, idempotentResponse } from './idempotency.mjs';
@@ -463,6 +464,7 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
         return json(response, 200, noticeStatus(privacyConfig));
       }
       if (!path.startsWith('/api/') && privacyResponse(request, response, url, privacyConfig)) return;
+      if (!path.startsWith('/api/') && conditionsResponse(request, response, url)) return;
       const authContext = { ip, userAgent: request.headers['user-agent'] || '' };
       const revoke = /^\/api\/admin\/invitations\/([^/]+)\/revoke$/.exec(path);
       if (path === ACTIVATION_PATH && method === 'GET') {
@@ -527,14 +529,17 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
       if (isDecision) {
         response.setHeader('Referrer-Policy', 'no-referrer');
         response.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'");
+        if (!accessRequestsOpen()) {
+          return html(response, 403, 'Invite-only access: the public form is closed. Accesso su invito personale: il modulo pubblico è chiuso. (ACCESS_REQUESTS_CLOSED)');
+        }
         if (method === 'GET') {
           const token = url.searchParams.get('token');
           const row = await readSignupRequest(db, token);
-          return html(response, 200, 'Esamina la richiesta di accesso e scegli se approvarla o rifiutarla.', { email: row.email, requested_at: row.requested_at, token });
+          return html(response, 200, 'Esamina la richiesta e scegli se approvarla o rifiutarla.', { email: row.email, requested_at: row.requested_at, token });
         }
         const form = await readForm(request);
-        const decision = await decideSignup(db, form.get('token'), form.get('decision'), { mailer, demoSandbox });
-        return html(response, 200, decision === 'approve' ? 'Request approved. A temporary password has been emailed to the applicant.' : 'Request rejected. No account was created.');
+        const decision = await decideSignup(db, form.get('token'), form.get('decision'), { mailer, demoSandbox, publicUrl });
+        return html(response, 200, decision === 'approve' ? 'Request approved. A one-time link to choose a password has been emailed to the applicant.' : 'Request rejected. No account was created.');
       }
       if (path === RESET_PATH && ['GET', 'POST'].includes(method)) {
         response.setHeader('Referrer-Policy', 'no-referrer');
@@ -556,6 +561,10 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
         }
         response.writeHead(status, { 'Content-Type': 'text/html; charset=utf-8' });
         return response.end(resetPage(language, state, token));
+      }
+      if (path === '/api/auth/request' && method === 'POST' && !accessRequestsOpen()) {
+        const language = languageFromRequest(request, url);
+        return json(response, 403, { error: messages[language].accessRequestsClosed, code: 'ACCESS_REQUESTS_CLOSED' });
       }
       if (['/api/auth/request', '/api/auth/forgot'].includes(path) && method === 'POST') {
         const input = await readJson(request);
@@ -635,7 +644,7 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
         (path === '/api/auth/me' && method === 'GET') ||
         (path === '/api/auth/me/preferences' && method === 'PATCH') ||
         (['/api/auth/password', '/api/auth/logout'].includes(path) && method === 'POST')
-      )) throw new RepositoryError(403, 'Change the temporary password to continue.', 'PASSWORD_CHANGE_REQUIRED');
+      )) throw new RepositoryError(403, 'Change your password to continue.', 'PASSWORD_CHANGE_REQUIRED');
       if (path.startsWith('/api/auth/webauthn/register/') || path === '/api/auth/credentials' || path.startsWith('/api/auth/credentials/')) {
         const sessionUser = await authenticate(db, request.headers.cookie, authContext);
         if (path === '/api/auth/webauthn/register/options' && method === 'POST') {

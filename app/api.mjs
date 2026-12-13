@@ -320,7 +320,6 @@ export function createApi({ baseUrl = DEFAULT_BASE_URL, fetchImpl = globalThis.f
     reauthenticate: input => request('/api/auth/reauthenticate', input),
     updatePreferences: input => request('/api/auth/me/preferences', input, { method: 'PATCH' }),
     changePassword: input => request('/api/auth/password', input),
-    requestAccess: input => request('/api/auth/request', input),
     forgotPassword: input => request('/api/auth/forgot', input),
     listModuleAccess: siteId => request(`/api/member-access${query({ site_id: siteId })}`),
     saveModuleAccess: input => request('/api/member-access', input, { method: 'PUT' }),

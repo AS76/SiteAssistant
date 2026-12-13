@@ -7,15 +7,17 @@ This page collects the changes visible to those who use the application. It is n
 
 ## 12 December 2026
 
+- **v0.2.0 release: the “site table” direction reaches the whole app.** A public cover with invitation-only access, a compact authenticated shell, an Overview with KPIs at the top and assistant cost at the bottom, a mobile Today with blocker, ribbon and verification queue above the bar, and secondary modules, dialogs and forms in the same language. A permanent legal footer and Settings → Privacy and data; no controller identity is hard-coded in the assets. The service worker moves to `v15-109`.
+- **Access is by personal invitation; the public form is closed.** There is no public form to open an account any more: access is by personal invitation. `POST /api/auth/request` and `GET`/`POST /api/auth/request/decide` answer `403 ACCESS_REQUESTS_CLOSED` by default, regardless of the notice status; the environment variable `ACCESS_REQUESTS_OPEN=1` explicitly re-enables the legacy flow. With the legacy flow, approval sends **a single-use link to set the password** (30 minutes), never a password in clear text. The sign-in screen states this, and the footer links Privacy, Cookie Policy, Terms of use and the controller contact, in Italian and in English; the same links are in Settings. The new **Terms of use** page (`/condizioni`) describes demo usage and records no acceptance. The service worker moves to `v15-111`, with the legal pages and `/condizioni/` always served from the network. See [Sign in and account](../../guida/accesso/) and [Privacy and responsibility](../../amministrazione/privacy-responsabilita/).
 - **Today: readable date column.** In **Upcoming** rows the full date no longer overlaps the title: the column reserves enough room for `13 Dec 2026`. The service worker moves to `v15-101` so returning visitors receive the fix.
 - **New industrial look, same flows.** The interface now uses IBM Plex Sans for text and IBM Plex Mono for codes, dates and figures; the palette is graphite and cream, with amber for priorities and green for actions. On desktop the navigation is a side rail; on a phone it is a bottom bar. Tables, filters, cards, dialogs and states share the same components; status badges always show a glyph and a word, never colour alone. Table sorting is a button inside the header, reachable from the keyboard. Permissions, flows and data do not change.
 - **Today: the blocker opens the briefing.** The **Blocked** card comes before indicators and lists, with due date, days overdue, reason and **Open blocker**. The Diary next step has its own **Shift handover** panel, with day and shift.
 - **Tasks: the Today selection is temporary.** Opening a task from **Today** shows one row with **From Today**; **Back to Today** returns to the briefing, **Show all tasks** opens the full list. The selection is not a filter and does not become a saved view.
 - **Deviations: a count that explains itself.** The **Deviations in management** indicator counts open, approved, in progress and work completed, with the definition visible. The **To start** column groups open and approved; the **Open** filter remains the `open` status only.
-- **Sign-in: the public cover.** Without a session the first page presents the application with a preview of the briefing on synthetic data. **Open the demo** leads to the sign-in form without losing anything already typed. See [Sign-in and account](../../guida/accesso/#the-public-cover).
-- **Deviations in the narrow menu.** Below 640 px the navigation item shows **Dev.**; the view stays the same.
-- **Booked hours: source detail.** The **Hours booked in app · last six weeks** indicator has a **Hours detail and source coverage** panel that shows how the figure is made up.
-- **Tables on phones: labelled cards.** On phones the Tasks, Documents, Non-conformities (NCR), Work inspection requests (WIR) and Correspondence tables become cards: each field carries its label. In **Tasks** the header sorts the list, and the sort menu stays in step with it. Dialogues no longer open under the bottom bar.
+- **Public cover.** Both actions on the public cover lead to sign-in. See [The public cover](../../guida/accesso/#the-public-cover).
+- **Deviations.** The narrow menu uses **Dev.** for the same view.
+- **Booked hours.** Open **Hours detail and source coverage** to see how the app calculates the hours booked over the last six weeks.
+- **Tables on phones.** Tasks, Documents, Non-conformities (NCR), Work inspection requests (WIR) and Correspondence display rows as cards with labelled fields. In Tasks, the sort menu follows the column you select.
 
 ## 11 December 2026
 
@@ -74,9 +76,9 @@ This page collects the changes visible to those who use the application. It is n
 
 ## 4 December 2026
 
-- **Access request suspended without a publishable notice.** If this installation's privacy notice is not publishable yet, **Request access** shows a note instead of the email field and no request is created or sent. Once the notice becomes publishable, the request flow is available again on its own. See [Access and accounts](../../guida/accesso/#if-you-do-not-have-an-account-yet).
+- **The public form is closed by default.** Access is by personal invitation: `POST /api/auth/request` answers `403 ACCESS_REQUESTS_CLOSED` and no decision on pending requests can be taken. Whoever administers the application opens accounts with invitations. See [Sign in and account](../../guida/accesso/#if-you-do-not-have-an-account-yet).
 
-- **Privacy and Cookie links hidden when the notice is not publishable.** With a missing or incomplete notice configuration, the notice pages answer `503` with a neutral message and the public interface does not expose the Privacy and Cookie links, instead of showing non-compliant pages. See [Privacy and responsibility](../../amministrazione/privacy-responsabilita/).
+- **Privacy and Cookie links always visible.** The footer links Privacy, Cookie Policy, Terms of use and the controller contact, in Italian and in English, regardless of the notice status: the notice pages may answer `503` with a neutral message until the configuration is publishable, but the links stay visible. See [Privacy and responsibility](../../amministrazione/privacy-responsabilita/).
 
 - **Retention cleanup extended to expired invitations and pending requests.** The manual retention cleanup now also deletes expired invitations that were never used or revoked, and signup requests still pending, each after 7 days by default, configurable with `RETENTION_EXPIRED_INVITATIONS_DAYS` and `RETENTION_PENDING_SIGNUP_REQUESTS_DAYS`. See [Privacy and responsibility](../../amministrazione/privacy-responsabilita/).
 
@@ -121,7 +123,7 @@ This page collects the changes visible to those who use the application. It is n
 
 - **New look.** The interface changes palette and type — paper, ink and brick, **Source Sans 3** for text and **Source Serif 4** for headings — and redesigns **Today** and **Diary**; **Tasks** and **Deviations** follow the same style. Navigation is a side rail above **1180 px**, a top bar between **640** and **1179 px**, and the six-item bottom bar below **640 px**. See [Mobile quick guide](../../guida/mobile/#the-bottom-bar) and [Diary](../../moduli/diario/).
 
-- **Account and password in Settings.** The gear now opens a **Your account** section with name, email and user type for the selected site, plus the **Change password** and **Security** buttons. Anyone arriving from a temporary password finds the password change here too, without having to look for the banner at the top. See [Settings](../../guida/impostazioni/#your-account) and [Sign in and account](../../guida/accesso/#forgotten-or-temporary-password).
+- **Account and password in Settings.** The gear now opens a **Your account** section with name, email and user type for the selected site, plus the **Change password** and **Security** buttons. Anyone asked to change the password finds the password change here too, without having to look for the banner at the top. See [Settings](../../guida/impostazioni/#your-account) and [Sign in and account](../../guida/accesso/#forgotten-password-or-password-change).
 
 ## 19 November 2026
 
@@ -278,8 +280,8 @@ This page collects the changes visible to those who use the application. It is n
 ## 9 November 2026
 
 - **Project structure (WBS).** New read-only view with the tree and the flat table of the imported Time Schedule. See [Project structure](../../moduli/wbs/).
-- **Self-service access request.** From the sign-in form you can press **Request access** and **Forgot password**; approval happens by an owner via email. See [Sign in and account](../../guida/accesso/).
-- **Change password.** If you are using a temporary password, the application invites you to change it. See [Sign in and account](../../guida/accesso/).
+- **Access by personal invitation.** The sign-in form offers **Sign in** and **Forgot password**: there is no public form to open an account; the invitation arrives by email and carries a single-use link. See [Sign in and account](../../guida/accesso/).
+- **Change password.** If the application asks you to change the password, it invites you to change it. See [Sign in and account](../../guida/accesso/).
 - **Restricted verification and reopening.** Only the designated reviewer or an owner can close or reopen a task. Whoever executed the work can never verify it. See [Tasks and reviews](../../moduli/attivita/).
 - **Sign-in with per-site roles.** Sign-in with email and password, sessions lasting 7 days, roles `owner`, `editor`, `verifier`, `viewer`. See [Users and roles](../../concetti/utenti-ruoli/).
 - **Operational day.** The diary is organised by site, operational day and shift. See [Site diary](../../moduli/diario/).

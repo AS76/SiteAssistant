@@ -7,22 +7,22 @@ description: Quale applicazione è distribuita, quale documentazione la descrive
 
 Questa pagina rende confrontabili la documentazione che stai leggendo e l’applicazione disponibile sulla demo.
 
-Con la release stabile `v0.1.1` (tag creato il 2026-12-12):
+Con la release stabile `v0.2.0` (tag creato il 2026-12-12):
 
 | Voce | Valore |
 |---|---|
-| Release | `v0.1.1` (patch stabile) |
-| Commit applicativo della release | `e7ff44cf` (v0.1.0 `43d4f9d3` + fix Oggi #286 + SW #287) |
-| Asset statici | `siteassistant-v15-101` |
+| Release | `v0.2.0` (release stabile) |
+| Commit applicativo della release | `e3132a15` (v0.1.1 `e7ff44cf` + refresh Rev2 #290 + polish #292) |
+| Asset statici | `siteassistant-v15-109` |
 | Schema database | `112` (nel repository; l'applicazione applica le migrazioni all'avvio) |
-| Documentazione versione | allineata al commit `e7ff44cf` |
-| Release pubblicata precedente | `v0.1.0` (`43d4f9d3`, 2026-12-12) |
+| Documentazione versione | allineata al commit `e3132a15` |
+| Release pubblicata precedente | `v0.1.1` (`e7ff44cf`, 2026-12-12) |
 
-> La release `v0.1.0` (`43d4f9d3`) è preservata integralmente. `v0.1.1` è un **nuovo** tag sul commit del fix Oggi, non un retag.
+> La release `v0.1.1` (`e7ff44cf`) è preservata integralmente. `v0.2.0` è un **nuovo** tag sul commit del refresh Rev2, non un retag.
 
 ## Come verificare
 
-- Aprire `<URL_DEMO>/sw.js` e cercare `siteassistant-v15-101`, dove `<URL_DEMO>` è l’indirizzo della demo fornito dall’operatore.
+- Aprire `<URL_DEMO>/sw.js` e cercare `siteassistant-v15-109`, dove `<URL_DEMO>` è l’indirizzo della demo fornito dall’operatore.
 - Aprire `<URL_API>/api/health`, dove `<URL_API>` è l’URL di base dell’API fornito dall’operatore insieme all’indirizzo della demo: deve rispondere `200` con `"status":"ok"` e `"auth_bypass":false`.
 - Aprire la pagina [API REST](../../riferimento/api/) per il contratto pubblico.
 - Aprire la pagina [Stato della release](../../amministrazione/release-status/) per la situazione corrente e i limiti noti.
