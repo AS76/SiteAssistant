@@ -605,11 +605,18 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
         let locale;
         try {
           activateLimiter.attempt(ip);
-          // Without a configured public origin the form path is closed outright: a missing
-          // origin must never be shadowed by a browser-supplied Sec-Fetch-Site header.
-          if (isForm && (publicOrigin === null || (request.headers['sec-fetch-site']
+          // Without a configured public origin activation is closed outright, for the form and
+          // the JSON path alike: no public origin means no activation. A missing origin must
+          // never be shadowed by a browser-supplied Sec-Fetch-Site header, nor skipped by a
+          // JSON client that sends no origin at all. Nothing is read before this check.
+          if (publicOrigin === null) {
+            if (isForm) throw new RepositoryError(403, invitationMessage(locale, 'FORBIDDEN'), 'FORBIDDEN');
+            throw new RepositoryError(503, 'Activation is unavailable: this installation has no public URL configured.',
+              'PUBLIC_URL_MISSING');
+          }
+          if (isForm && (request.headers['sec-fetch-site']
             ? request.headers['sec-fetch-site'] !== 'same-origin'
-            : request.headers.origin !== publicOrigin))) {
+            : request.headers.origin !== publicOrigin)) {
             throw new RepositoryError(403, invitationMessage(locale, 'FORBIDDEN'), 'FORBIDDEN');
           }
           const input = isForm ? Object.fromEntries(await readForm(request, 25000)) : await readJson(request);

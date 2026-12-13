@@ -155,3 +155,31 @@ test('activation POST rejects a same-origin form when no public origin is config
   t.assert.deepStrictEqual(await db.all('SELECT id FROM users WHERE lower(email) = ?', 'invitee@example.invalid'), []);
   t.assert.deepStrictEqual(await db.all('SELECT id FROM sessions'), []);
 });
+
+test('activation POST rejects a JSON body when no public origin is configured', async t => {
+  const opened = await openTestDb();
+  t.after(opened.close);
+  const { db } = opened;
+  const administrator = await createUser(db, {
+    email: 'administrator@example.invalid', name: 'Synthetic administrator', password: 'Synthetic-test-password!',
+  });
+  const token = 'V'.repeat(43);
+  const now = new Date();
+  await db.run(`INSERT INTO invitations (id, email, token_hash, created_by, created_at, expires_at, delivery_status)
+    VALUES (?, ?, ?, ?, ?, ?, 'sent')`, randomUUID(), 'invitee@example.invalid', tokenHash(token), administrator.id,
+  now.toISOString(), new Date(now.getTime() + 3600000).toISOString());
+  const request = requestListener(createServer(db, { publicUrl: '', storage: {} }));
+  const result = await request('/api/auth/activate', {
+    method: 'POST',
+    body: { token, password: 'Synthetic-chosen-password!', confirmation: 'Synthetic-chosen-password!' },
+  });
+  // The JSON path fails closed too: a valid token must not activate without a public origin.
+  t.assert.strictEqual(result.status, 503);
+  t.assert.strictEqual(result.body.code, 'PUBLIC_URL_MISSING');
+  t.assert.match(result.body.error, /no public URL configured/);
+  t.assert.strictEqual(result.headers['set-cookie'], undefined);
+  t.assert.deepStrictEqual(await db.all('SELECT id FROM users WHERE lower(email) = ?', 'invitee@example.invalid'), []);
+  t.assert.deepStrictEqual(await db.all('SELECT id FROM sessions'), []);
+  const invitation = await db.get('SELECT used_at FROM invitations WHERE token_hash = ?', tokenHash(token));
+  t.assert.strictEqual(invitation.used_at, null);
+});
