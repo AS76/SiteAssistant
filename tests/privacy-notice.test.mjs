@@ -514,3 +514,20 @@ test('the cookie policy localises the controller name and never prints a raw pai
     assert.match(renderPrivacyPage(config, language), new RegExp(dpo));
   }
 });
+
+test('AI disclosure follows the per-instance switch instead of being unconditional', () => {
+  const previous = process.env.ASSISTANT_INSTANCE_DISABLED;
+  try {
+    process.env.ASSISTANT_INSTANCE_DISABLED = '1';
+    const disabled = renderPrivacyPage(fixture, 'it');
+    assert.match(disabled, /disattivato a livello dell’intera istanza demo/);
+    assert.doesNotMatch(disabled, /L’assistente è disattivato per impostazione predefinita/);
+    process.env.ASSISTANT_INSTANCE_DISABLED = '0';
+    const enabled = renderPrivacyPage(fixture, 'it');
+    assert.match(enabled, /L’assistente è disattivato per impostazione predefinita/);
+    assert.doesNotMatch(enabled, /disattivato a livello dell’intera istanza demo/);
+  } finally {
+    if (previous === undefined) delete process.env.ASSISTANT_INSTANCE_DISABLED;
+    else process.env.ASSISTANT_INSTANCE_DISABLED = previous;
+  }
+});
