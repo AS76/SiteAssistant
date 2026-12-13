@@ -257,6 +257,32 @@ test('history mode inspects merge diffs and names the merge commit', (t) => {
   assert.ok(!result.output.includes(FAKE_GITHUB_TOKEN), 'the report must not print the token value');
 });
 
+test('history mode reports a hash-shaped file name as a file, not as a commit', (t) => {
+  const repo = createRepo(t);
+  // Exactly 40 lowercase hexadecimal characters: the shape of a commit hash.
+  const hashShapedName = 'a'.repeat(40);
+  writeFileSync(join(repo, hashShapedName), 'value: ' + FAKE_GITHUB_TOKEN + '\n');
+  commitAll(repo, 'add a hash-shaped file name');
+  const commit = runGit(repo, ['rev-parse', 'HEAD']).trim();
+
+  // Control: the file is tracked, so the default mode must also block.
+  const current = runScan(repo);
+  assert.equal(current.status, 1, current.output);
+  assert.ok(current.output.includes(hashShapedName), 'the report must name the hash-shaped file');
+
+  // A name that looks like a commit must be reported as a file, attributed to the
+  // commit that touched it, never consumed as the current commit.
+  const result = runScan(repo, ['--history']);
+  assert.equal(result.status, 1, result.output);
+  assert.ok(result.output.includes(hashShapedName), 'the report must name the hash-shaped file');
+  assert.ok(result.output.includes(commit), 'the report must name the commit');
+  assert.ok(
+    result.output.includes('possible secret in commit ' + commit + ', file: ' + hashShapedName),
+    'the report must attribute the hash-shaped file to the commit: ' + result.output,
+  );
+  assert.ok(!result.output.includes(FAKE_GITHUB_TOKEN), 'the report must not print the token value');
+});
+
 test('running outside a Git work tree fails closed', (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'content-scan-nogit-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));

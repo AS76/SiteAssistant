@@ -91,10 +91,18 @@ a finding. A `trap` removes the temporary files.
 
 ## History mode
 
-`--history` runs `git log --all --diff-merges=on --format='%H' --name-only
--G<patterns>`. It prints commit hashes and file names, never the patch, so the
-matching content stays out of the output. Limits:
+`--history` runs `git log --all --diff-merges=on --format='__COMMIT__%H' --name-only
+-G<patterns>`. It prints commits and file names, never the patch, so the matching
+content stays out of the output. Commit records carry an explicit marker: a line
+starting with `__COMMIT__` is the current commit and every other non-empty line is a
+file name. The shape of a name is never used to decide what it is, so a tracked file
+named exactly 40 hexadecimal characters — the shape of a commit hash — is reported as
+a file, attributed to the commit that touched it. Limits:
 
+- one theoretical collision remains: a file literally named `__COMMIT__<40 hex>` is
+  indistinguishable from a commit record and would be consumed as one. No marker can
+  rule this out on its own, and the alternative — escaping file names — would break
+  the plain-text report; the case is recorded here rather than claimed impossible;
 - only secret patterns are checked; tax code, IBAN and data-file rules apply to the
   current tree, not to history;
 - `git log` selects commits, not files: the file list is every file the commit
@@ -128,9 +136,11 @@ temporary Git repositories, invokes the real scanner through `sh`, and checks bo
 directions: a clean tree passes, a planted secret fails, and the report names the
 file without printing the value. The regression cases cover a file name with a
 space, a non-ASCII file name, a loopback credential URL inside quoted source, an
-unborn `HEAD` with a secret on a retained ref, and a secret introduced in a merge
-conflict resolution. The test source assembles every fake secret at runtime, so the
-test file passes the scan it exercises.
+unborn `HEAD` with a secret on a retained ref, a secret introduced in a merge
+conflict resolution, and a tracked file whose name is exactly 40 hexadecimal
+characters: history mode must report that name as a file, attributed to its commit,
+and the default mode must also block. The test source assembles every fake secret at
+runtime, so the test file passes the scan it exercises.
 
 Run the checks locally:
 

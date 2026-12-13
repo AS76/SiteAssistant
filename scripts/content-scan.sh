@@ -170,11 +170,19 @@ check_data_file() {
 }
 
 # --history: commits whose diff adds or removes a secret pattern. `git log -G`
-# reports commit hashes and touched file names; `--patch` is never used, so the
-# matching content stays out of the output. `--diff-merges=on` is required because
+# reports commits and touched file names; `--patch` is never used, so the matching
+# content stays out of the output. `--diff-merges=on` is required because
 # `git log -G` skips merge diffs by default, which would hide a secret introduced
 # while resolving a conflict. Tax code, IBAN and data-file rules are not applied to
 # history: they are about the current tree.
+#
+# Commit records carry an explicit marker instead of being recognised by the shape
+# of their own value: a tracked file named exactly 40 hexadecimal characters would
+# otherwise be read as a commit and never reported. Every non-empty line that does
+# not start with the marker is a file name. A file literally named
+# `__COMMIT__<40 hex>` remains indistinguishable from a commit record.
+history_marker='__COMMIT__'
+
 scan_history() {
   # HEAD alone is not the question: an unborn HEAD (an orphan branch) can coexist
   # with other refs that still carry commits, and a secret there is still a secret.
@@ -194,7 +202,7 @@ scan_history() {
     return 0
   fi
   grep_status=0
-  git log --all --diff-merges=on --format='%H' --name-only -G"$history_pattern" -- >"$tmp" 2>/dev/null || grep_status=$?
+  git log --all --diff-merges=on --format="${history_marker}%H" --name-only -G"$history_pattern" -- >"$tmp" 2>/dev/null || grep_status=$?
   if [ "$grep_status" -ne 0 ]; then
     echo 'Content scan: history scan failed; refusing to report clean.' >&2
     exit 2
@@ -203,13 +211,11 @@ scan_history() {
   while IFS= read -r line; do
     [ -n "$line" ] || continue
     case $line in
-      *[!0-9a-f]*) report "possible secret in commit ${commit:-unknown}, file: $line" ;;
+      "$history_marker"*)
+        commit=${line#"$history_marker"}
+        ;;
       *)
-        if [ "${#line}" -eq 40 ]; then
-          commit=$line
-        else
-          report "possible secret in commit ${commit:-unknown}, file: $line"
-        fi
+        report "possible secret in commit ${commit:-unknown}, file: $line"
         ;;
     esac
   done <"$tmp"
