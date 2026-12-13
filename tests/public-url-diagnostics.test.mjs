@@ -123,3 +123,35 @@ test('activation POST rejects a form when no public origin is configured', async
   t.assert.match(result.body.toString('utf8'), /Open the invitation link to activate your account/);
   t.assert.deepStrictEqual(await db.all('SELECT id FROM users WHERE lower(email) = ?', 'invitee@example.invalid'), []);
 });
+
+test('activation POST rejects a same-origin form when no public origin is configured', async t => {
+  const opened = await openTestDb();
+  t.after(opened.close);
+  const { db } = opened;
+  const administrator = await createUser(db, {
+    email: 'administrator@example.invalid', name: 'Synthetic administrator', password: 'Synthetic-test-password!',
+  });
+  const token = 'V'.repeat(43);
+  const now = new Date();
+  await db.run(`INSERT INTO invitations (id, email, token_hash, created_by, created_at, expires_at, delivery_status)
+    VALUES (?, ?, ?, ?, ?, ?, 'sent')`, randomUUID(), 'invitee@example.invalid', tokenHash(token), administrator.id,
+  now.toISOString(), new Date(now.getTime() + 3600000).toISOString());
+  const request = requestListener(createServer(db, { publicUrl: '', storage: {} }));
+  const result = await request('/api/auth/activate', {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/x-www-form-urlencoded',
+      'sec-fetch-site': 'same-origin',
+      origin: legacyOrigins[0],
+    },
+    rawBody: new URLSearchParams({
+      token, password: 'Synthetic-chosen-password!', confirmation: 'Synthetic-chosen-password!',
+    }).toString(),
+  });
+  // A missing public origin fails closed even when the browser claims a same-origin request.
+  t.assert.strictEqual(result.status, 403);
+  t.assert.match(result.body.toString('utf8'), /Open the invitation link to activate your account/);
+  t.assert.strictEqual(result.headers['set-cookie'], undefined);
+  t.assert.deepStrictEqual(await db.all('SELECT id FROM users WHERE lower(email) = ?', 'invitee@example.invalid'), []);
+  t.assert.deepStrictEqual(await db.all('SELECT id FROM sessions'), []);
+});

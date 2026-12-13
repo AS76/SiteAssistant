@@ -605,9 +605,11 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
         let locale;
         try {
           activateLimiter.attempt(ip);
-          if (isForm && (request.headers['sec-fetch-site']
+          // Without a configured public origin the form path is closed outright: a missing
+          // origin must never be shadowed by a browser-supplied Sec-Fetch-Site header.
+          if (isForm && (publicOrigin === null || (request.headers['sec-fetch-site']
             ? request.headers['sec-fetch-site'] !== 'same-origin'
-            : publicOrigin === null || request.headers.origin !== publicOrigin)) {
+            : request.headers.origin !== publicOrigin))) {
             throw new RepositoryError(403, invitationMessage(locale, 'FORBIDDEN'), 'FORBIDDEN');
           }
           const input = isForm ? Object.fromEntries(await readForm(request, 25000)) : await readJson(request);
