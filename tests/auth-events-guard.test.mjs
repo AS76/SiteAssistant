@@ -174,15 +174,22 @@ test('a webauthn failure after the account is deleted is audited with NULL, not 
     verifyAuthentication: async () => ({ verified: true, authenticationInfo: { newCounter: 1, userVerified: true, credentialBackedUp: true } }),
   });
   await insertUser(db, userId);
-  const user = { id: userId, email: `${userId}@example.invalid`, name: 'Guard' };
+  // Enrollment needs a live session with fresh proof; the race below removes both.
+  const sessionId = randomUUID();
+  await db.run(`INSERT INTO sessions (id, user_id, token_hash, created_at, expires_at, reauthenticated_at)
+    VALUES (?, ?, ?, ?, ?, ?)`, sessionId, userId, `synthetic-${sessionId}`, daysAgo(0),
+  new Date(Date.now() + 3_600_000).toISOString(), daysAgo(0));
+  const user = { id: userId, email: `${userId}@example.invalid`, name: 'Guard', session_id: sessionId };
   const options = await api.registrationOptions(user);
   current = options;
-  // A concurrent deletion between the options and the verify: the challenge
-  // and the credentials cascade with the account, so verification must fail.
+  // A concurrent deletion between the options and the verify: the challenge,
+  // the session and the credentials cascade with the account, so verification
+  // must fail and the audit row must land without the vanished reference.
+  await db.run('DELETE FROM sessions WHERE id = ?', sessionId);
   await db.run('DELETE FROM users WHERE id = ?', userId);
   await assert.rejects(
     api.registrationVerify(user, { challenge_id: current.challenge_id, response: { id: credentialId } }),
-    { code: 'INVALID_CREDENTIALS' });
+    { code: 'AUTH_REQUIRED' });
   const events = await db.all('SELECT user_id, event, outcome FROM auth_events WHERE event = \'webauthn.registration\'');
   t.assert.strictEqual(events.length, 1);
   t.assert.strictEqual(events[0].outcome, 'failure');

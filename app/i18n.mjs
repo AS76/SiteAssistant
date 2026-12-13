@@ -326,6 +326,10 @@ export const messages = {
     passkeyLastCredential: "Impossibile eliminare l’ultima passkey.",
     passkeyInvalid: "Verifica passkey non riuscita. Riprova o usa la password.",
     passkeyNotFound: "La passkey non esiste più. Aggiorna l’elenco.",
+    passkeyReauthRequired: "Per aggiungere o eliminare una passkey conferma la password.",
+    passkeyReauthPassword: "Password attuale",
+    passkeyReauthSubmit: "Conferma e riprova",
+    passkeyReauthFailed: "Password non corretta. Riprova.",
 
     reporting: 'Stato importazioni',
     reportingSub: 'Monitor trasversale delle importazioni · ultimo bundle completo per ambito.',
@@ -2215,6 +2219,10 @@ export const messages = {
     passkeyLastCredential: "The last passkey cannot be deleted.",
     passkeyInvalid: "Passkey verification failed. Try again or use your password.",
     passkeyNotFound: "This passkey no longer exists. Refresh the list.",
+    passkeyReauthRequired: "Confirm your password to add or remove a passkey.",
+    passkeyReauthPassword: "Current password",
+    passkeyReauthSubmit: "Confirm and retry",
+    passkeyReauthFailed: "Incorrect password. Try again.",
 
     reporting: 'Import status',
     reportingSub: 'Cross-project import monitor · latest complete bundle per scope.',

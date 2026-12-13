@@ -5349,7 +5349,7 @@ const fileToBase64 = file => new Promise((resolve, reject) => {
   reader.readAsDataURL(file);
 });
 function passkeyError(error) {
-  const key = { WEBAUTHN_NOT_CONFIGURED: 'passkeyNotConfigured', LAST_CREDENTIAL: 'passkeyLastCredential', INVALID_CREDENTIALS: 'passkeyInvalid', NOT_FOUND: 'passkeyNotFound' }[error.code];
+  const key = { WEBAUTHN_NOT_CONFIGURED: 'passkeyNotConfigured', LAST_CREDENTIAL: 'passkeyLastCredential', INVALID_CREDENTIALS: 'passkeyInvalid', NOT_FOUND: 'passkeyNotFound', REAUTHENTICATION_REQUIRED: 'passkeyReauthRequired', REAUTHENTICATION_FAILED: 'passkeyReauthFailed' }[error.code];
   if (key) return t(key);
   if (error.message?.startsWith('passkey')) return t(error.message);
   // Preserve unknown server failures, including their diagnostic code.
@@ -5486,12 +5486,33 @@ async function submitPasskeyForm(event) {
   const name = form.elements.name?.value.trim();
   controls.forEach(control => { control.disabled = true; });
   try {
-    if (action === 'register') await runPasskey(api, 'register');
+    if (action === 'reauth') {
+      // The password is sent only to the step-up route, then the rejected
+      // action is retried once with the freshly confirmed session.
+      await api.reauthenticate({ password: form.elements.password?.value || '' });
+      if (form.dataset.retry === 'register') await runPasskey(api, 'register');
+      else await api.deleteCredential(form.dataset.id);
+    } else if (action === 'register') await runPasskey(api, 'register');
     else if (action === 'rename') await api.renameCredential(form.dataset.id, name);
     else await api.deleteCredential(form.dataset.id);
     if (version === modalVersion && session?.user.id === user && panel.isConnected) await showPasskeySecurity();
-  } catch (error) { if (version === modalVersion && panel.isConnected) passkeyFormError(form, error); }
+  } catch (error) {
+    if (version !== modalVersion || !panel.isConnected) return;
+    // Enrollment and removal need a recent confirmation: ask for it in place
+    // instead of leaving the control failing with a raw server error.
+    if (error?.code === 'REAUTHENTICATION_REQUIRED' && ['register', 'delete'].includes(action)) {
+      panel.innerHTML = passkeyReauthContent(action, form.dataset.id);
+      // The replaced content is the new baseline: Escape must still close the panel.
+      $('#modal').initialFormState = modalFormState();
+      panel.querySelector('input[name=password]')?.focus();
+    } else passkeyFormError(form, error);
+  }
   finally { delete panel.dataset.saving; controls.forEach(control => { control.disabled = false; }); }
+}
+// Fresh proof is required to enroll or remove an authenticator; the password
+// form keeps the rejected action and retries it after the step-up.
+function passkeyReauthContent(action, id) {
+  return `<form data-passkey-action="reauth" data-retry="${esc(action)}"${id ? ` data-id="${esc(id)}"` : ''}><div class="form-error" role="alert" tabindex="-1" hidden></div><p>${esc(t('passkeyReauthRequired'))}</p><label class="field">${esc(t('passkeyReauthPassword'))}<input name="password" type="password" autocomplete="current-password" required maxlength="1024"></label><div class="heading-actions"><button type="submit" class="primary">${esc(t('passkeyReauthSubmit'))}</button>${button('close', 'close-modal')}</div></form>`;
 }
 
 
