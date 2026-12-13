@@ -2,7 +2,7 @@
 // returning visitors replace the cached shell instead of running a mix of old
 // and new assets. This suite exercises the real worker source in a vm with a
 // mocked Cache API: it proves an installation on top of the shipped v15-109
-// shell deletes the old caches and serves the v15-110 shell.
+// shell deletes the old caches and serves the v15-111 shell.
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';

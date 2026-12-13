@@ -12,7 +12,7 @@ export function renderConditionsPage(language) {
     title: it ? 'Condizioni d’uso della demo' : 'Demo terms of use',
     body: `<a class="back" href="/">← SiteAssistant</a>
 <h1>${it ? 'Condizioni d’uso della demo' : 'Demo terms of use'}</h1>
-<p class="meta">${it ? 'Ultimo aggiornamento' : 'Last updated'}: <time datetime="2026-12-12">2026-12-12</time></p>
+<p class="meta">${it ? 'Ultimo aggiornamento' : 'Last updated'}: <time datetime="2026-12-13">2026-12-13</time></p>
 <div class="note"><strong>${it ? 'Documento descrittivo.' : 'Descriptive document.'}</strong> ${it ? 'Queste condizioni descrivono come usare la demo ospitata. Non richiedono alcuna accettazione: non esiste una casella da spuntare e nessuna accettazione viene registrata. Il testo è in attesa di revisione legale.' : 'These terms describe how to use the hosted demo. They do not require any acceptance: there is no checkbox to tick and no acceptance is recorded. The text is pending legal review.'}</div>
 <h2>${it ? 'Scopo della demo' : 'Purpose of the demo'}</h2>
 <p>${it ? 'La demo ospitata di SiteAssistant serve esclusivamente a valutare il prodotto prima di un’eventuale adozione. Non è un servizio di produzione e non è offerta per l’uso operativo reale di cantieri.' : 'The hosted SiteAssistant demo exists solely to evaluate the product before any adoption. It is not a production service and it is not offered for the real operational use of construction sites.'}</p>
@@ -27,6 +27,7 @@ export function renderConditionsPage(language) {
 <li>${it ? 'SiteAssistant in demo non è production-ready: funzionalità possono cambiare o essere rimosse senza preavviso.' : 'SiteAssistant in demo is not production-ready: features may change or be removed without notice.'}</li>
 <li>${it ? 'La demo non è un servizio di produzione: può essere modificata, sospesa o interrotta.' : 'The demo is not a production service: it may be changed, suspended or interrupted.'}</li>
 <li>${it ? 'Il funzionamento offline è limitato ad attività e diario di cantiere; gli altri moduli richiedono la connessione.' : 'Offline operation is limited to tasks and the site diary; other modules require a connection.'}</li>
+<li>${it ? 'Sull’istanza demo l’assistente AI è disattivato a livello di istanza e non può essere attivato dai proprietari dei cantieri.' : 'On the demo instance the AI assistant is disabled at instance level and cannot be enabled by site owners.'}</li>
 </ul>
 <h2>${it ? 'Accesso' : 'Access'}</h2>
 <ul>

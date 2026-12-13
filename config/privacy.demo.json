@@ -10,7 +10,7 @@
   "operator": {
     "name": "Demo Operator (synthetic)",
     "address": "Demo site, fictional jurisdiction",
-    "privacyEmail": "privacy@asassi.cloud",
+    "privacyEmail": "privacy@example.invalid",
     "dpo": ""
   },
   "purposes": [

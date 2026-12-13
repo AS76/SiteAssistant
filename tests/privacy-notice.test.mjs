@@ -314,8 +314,8 @@ test('tracked notice configurations stay in the example state and are not publis
   const { stdout: tracked } = await promisify(execFile)('git', ['ls-files', '-z', '--', 'config/*privacy*.json'], { cwd: root });
   assert.deepEqual(tracked.split('\0').filter(Boolean), files);
   const operators = [
-    { name: 'Demo Operator (synthetic)', address: 'Demo site, fictional jurisdiction', privacyEmail: 'privacy@asassi.cloud', dpo: '' },
-    { name: '', address: '', contact: '', privacyEmail: 'privacy@asassi.cloud', dpo: '' },
+    { name: 'Demo Operator (synthetic)', address: 'Demo site, fictional jurisdiction', privacyEmail: 'privacy@example.invalid', dpo: '' },
+    { name: '', address: '', contact: '', privacyEmail: '', dpo: '' },
   ];
   for (const [index, file] of files.entries()) {
     const config = JSON.parse(await readFile(new URL(file, root), 'utf8'));
