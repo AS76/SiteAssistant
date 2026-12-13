@@ -1138,7 +1138,10 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
       }
       if (path === '/api/auth/password' && method === 'POST') {
         passwordLimiter.attempt(ip, user.id);
-        await changePassword(db, user, await readJson(request));
+        const result = await changePassword(db, user, await readJson(request));
+        // The session bearer rotates with the password: the browser replaces the
+        // cookie it sent, and that old value is already invalid on the server.
+        response.setHeader('Set-Cookie', sessionCookie(result.token, { production, secure: isSecureRequest(request, { production }) }));
         return json(response, 200, { status: 'ok' });
       }
       if (path === '/api/auth/me/preferences' && method === 'PATCH') {
