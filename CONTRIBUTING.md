@@ -43,9 +43,10 @@ Mandatory for:
 - changes another session must be able to review while I work.
 
 Everything else — fixes, wording, interface, tests — also goes through a pull request. Direct pushes
-to `main` are not accepted. `main` is protected and four checks are required: `Test (SQLite e PGlite)`,
-`Test (PostgreSQL reale)`, `C03 browser regression`, `scan`. The branch must be aligned with `main`
-(`strict`) and the history must be linear: no force push, no deletion. The administrative bypass
+to `main` are not accepted. `main` is protected and six checks are required: `Test (SQLite e PGlite)`,
+`Test (PostgreSQL reale)`, `C03 browser regression`, `scan`, `codex-review`, `pr-language`. The branch
+must be aligned with `main` (`strict`) and the history must be linear: no force push, no deletion.
+The administrative bypass
 exists only for documented emergencies and is still exercised through a pull request, with the reason
 motivated in the merge message.
 
