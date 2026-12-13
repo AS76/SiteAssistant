@@ -23,9 +23,10 @@ jobs:
     outputs:
       code: ${{ steps.diff.outputs.code }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
+          persist-credentials: false
       - id: diff
         name: Classify the change
         shell: bash
@@ -49,13 +50,15 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         if: needs.changes.outputs.code != 'false'
         with:
           node-version: '24'
       - if: needs.changes.outputs.code != 'false'
-        run: npm ci || npm install --no-audit --no-fund
+        run: npm ci
       - if: needs.changes.outputs.code != 'false'
         run: npm install --no-save --package-lock=false playwright@1.65.1
       - if: needs.changes.outputs.code != 'false'
@@ -70,17 +73,18 @@ jobs:
     needs: changes
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
-      - uses: actions/setup-node@v4
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         if: needs.changes.outputs.code != 'false'
         with:
           node-version: '24'
       - if: needs.changes.outputs.code != 'false'
         run: node tests/check-discovery.mjs
       - if: needs.changes.outputs.code != 'false'
-        run: npm ci || npm install --no-audit --no-fund
+        run: npm ci
       # The suite is split across shards and the shards run together, so a
       # machine with more cores finishes sooner. test-shard needs an explicit
       # file list: with a directory argument each shard ran the whole suite.
@@ -129,17 +133,18 @@ jobs:
       SA_TEST_DB: siteassistant_test
       DATABASE_URL_TEST: postgres://postgres:postgres@127.0.0.1:5432/siteassistant_test
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
-      - uses: actions/setup-node@v4
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         if: needs.changes.outputs.code != 'false'
         with:
           node-version: '24'
       - if: needs.changes.outputs.code != 'false'
         run: node tests/check-discovery.mjs
       - if: needs.changes.outputs.code != 'false'
-        run: npm ci || npm install --no-audit --no-fund
+        run: npm ci
       # The schema-style tests create and drop many tables in one database. On a
       # 2-core runner PostgreSQL 16 runs out of the default lock table
       # ("out of shared memory") before the suite ends. Raise the server lock

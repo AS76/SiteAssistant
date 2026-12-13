@@ -230,3 +230,4 @@ import './rr-a-fixes.test.mjs';
 import './public-cover.test.mjs';
 import './mobile-tables-sort-ui.test.mjs';
 import './service-worker-upgrade.test.mjs';
+import './workflow-policy.test.mjs';
