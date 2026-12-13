@@ -77,6 +77,7 @@ import './xlsx.test.mjs';
 import './xlsx-write.test.mjs';
 import './import-template.test.mjs';
 import './assistant.test.mjs';
+import './assistant-instance-disabled.test.mjs';
 import './assistant-toggle.test.mjs';
 import './assistant-suggestions.test.mjs';
 import './assistant-usage.test.mjs';
