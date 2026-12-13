@@ -18,48 +18,48 @@
     { "purpose": "Protect a fictional account", "legalBasis": "Synthetic legitimate interest example" }
   ],
   "legalBases": [
-    "Art. 6(1)(b) GDPR — esecuzione del contratto o misure precontrattuali: creazione e gestione dell’account, autenticazione, email transazionali, preferenze necessarie al servizio.",
-    "Art. 6(1)(f) GDPR — legittimo interesse: sicurezza, prevenzione di abusi, integrità operativa e log tecnici nella misura necessaria, con bilanciamento rispetto ai diritti degli interessati.",
-    "Art. 6(1)(c) GDPR — obbligo legale: solo quando e nella misura in cui un obbligo specifico sia applicabile al titolare; non è usato come base generale.",
-    "Assistente AI — valutazione specifica da completare prima dell’attivazione: la base dipende dalla finalità e dal contesto; non viene usato un consenso generico e l’accettazione dell’informativa non costituisce consenso."
+    "Art. 6(1)(b) GDPR — contract or pre-contractual steps: account creation and management, authentication, transactional email and service preferences.",
+    "Art. 6(1)(f) GDPR — legitimate interest: security, abuse prevention, operational integrity and technical logs, balanced against data-subject rights.",
+    "Art. 6(1)(c) GDPR — legal obligation: only where a specific obligation applies; not used as a general basis.",
+    "AI assistant — a separate assessment is required before activation; this example does not claim a provider, a safeguard or a legal basis."
   ],
   "rights": "Synthetic rights section for the example installation.",
   "complaintAuthority": "Fictional supervisory authority",
   "services": [
     {
       "name": "Railway",
-      "purpose": "Hosting dell’applicazione e database PostgreSQL della demo",
+      "purpose": "Demo application hosting and PostgreSQL database",
       "role": "Example processor",
       "location": "Regione dichiarata ams (Europa); contratto, subfornitori e trasferimenti da verificare",
-      "transfer": "None declared (synthetic example)"
+      "transfer": "Synthetic example; verify the actual transfer"
     },
     {
       "name": "Hostinger / relay SMTP",
-      "purpose": "Invio delle email transazionali di accesso, benvenuto e reset",
+      "purpose": "Access, welcome and reset transactional email",
       "role": "Example processor",
-      "location": "Localizzazione e contratto da verificare",
-      "transfer": "None declared (synthetic example)"
+      "location": "Synthetic example; verify location and contract",
+      "transfer": "Synthetic example; verify the actual transfer"
     },
     {
-      "name": "OpenRouter / Together",
-      "purpose": "Assistente AI, se configurato; provider e modello soggetti a policy ZDR e senza addestramento nella configurazione della demo",
+      "name": "AI inference provider (example)",
+      "purpose": "AI assistant, only if an instance enables it; this sample does not name or claim a provider",
       "role": "Example processor",
-      "location": "Endpoint e paese effettivo da verificare; possibile trasferimento fuori dallo SEE",
-      "transfer": "Fictional transfer outside the EEA (synthetic example)"
+      "location": "Synthetic example; actual endpoint and country must be verified before activation",
+      "transfer": "Synthetic example; actual transfer must be assessed before activation"
     },
     {
-      "name": "Nominatim / OpenStreetMap; Google Maps se configurato",
-      "purpose": "Ricerca indirizzi, quando usata",
+      "name": "Nominatim / OpenStreetMap; Google Maps if configured",
+      "purpose": "Address search, when used",
       "role": "Example recipient",
-      "location": "Servizio esterno; localizzazione e garanzie da verificare",
-      "transfer": "None declared (synthetic example)"
+      "location": "Synthetic example; verify location and safeguards",
+      "transfer": "Synthetic example; verify the actual transfer"
     },
     {
       "name": "GitHub Pages",
-      "purpose": "Pubblicazione della manualistica; non riceve dati operativi dell’account",
+      "purpose": "Manual publication; does not receive account operational data",
       "role": "Example recipient",
-      "location": "Globale",
-      "transfer": "None declared (synthetic example)"
+      "location": "Global",
+      "transfer": "Synthetic example; verify the actual transfer"
     }
   ],
   "retention": {
