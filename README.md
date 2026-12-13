@@ -8,7 +8,7 @@ It is **not an ERP or a replacement for project scheduling software**. It connec
 
 ![SiteAssistant desktop overview showing site indicators, deviations, progress and recorded hours](docs-site/public/images/2026-11/en/overview-desktop.png)
 
-**[Demo access guide](https://as76.github.io/SiteAssistant/en/guida/accesso/)** · **[English user manual](https://as76.github.io/SiteAssistant/en/)** · **[Manuale italiano](https://as76.github.io/SiteAssistant/)** · **[Report an issue](https://github.com/AS76/SiteAssistant/issues)**
+**[English user manual](https://as76.github.io/SiteAssistant/en/)** · **[Manuale italiano](https://as76.github.io/SiteAssistant/)** · **[Report an issue](https://github.com/AS76/SiteAssistant/issues)**
 
 ## Why SiteAssistant exists
 
@@ -26,44 +26,9 @@ SiteAssistant comes from direct experience managing industrial automation and in
 
 The primary focus is industrial automation and intralogistics, although some workflows may apply to other installation environments.
 
-## Try the demo
+## Hosted evaluation status
 
-**[Read the demo access guide](https://as76.github.io/SiteAssistant/en/guida/accesso/)**
-
-Access to the hosted demo is **by invitation**. The deployment is intentionally incomplete compared with the current milestone, so its address is not published in this repository. Access is by personal invitation only; there is no public form to request an account. The hosted application uses **fictional operational data**, including two Northline pilot sites:
-
-| Site | Demonstration scenario | Record language |
-| --- | --- | --- |
-| `NL-IT-01` | Northline Piacenza — intralogistics plant | Italian |
-| `NL-UK-01` | Northline Midlands — intralogistics installation | English |
-
-The interface can be switched between Italian and English independently of the language of imported or entered records.
-
-### Access by invitation
-
-The public demo does not provide unrestricted, immediate account creation, and there is no public form to request an account. Access is by personal invitation.
-
-1. Use the personal invitation you received; the [demo access guide](https://as76.github.io/SiteAssistant/en/guida/accesso/) explains sign-in and activation. There is no public request form.
-2. Open the invitation link within 72 hours and choose your own password.
-3. Sign in with your email and password, or with a passkey if you register one.
-
-**Invitation and site access are separate steps.** An invitation can grant a site membership at activation. A site owner can also assign access to existing demonstration sites. Invitations are not guaranteed to be granted.
-
-For password recovery, passkeys and sessions, see **[Sign in and account](https://as76.github.io/SiteAssistant/en/guida/accesso/)**.
-
-### Demo invitations and roles
-
-Set `APP_ENV=demo` on an instance backed by a dedicated demo database. Migration 051 marks its existing sites as sandbox sites and changes existing `owner` memberships for accounts flagged `shared_demo` to `demo_user`. Accounts with individual logins can be converted explicitly with `npm run admin -- demo-user <email>`. Use `npm run admin -- demo-site <site-code>` to designate a synthetic site individually, then `npm run admin -- demo-user <email> <site-code>` to assign access there. New accounts can also be provisioned with `npm run create-user -- --email <email> --name <name> --site <site-code> --role demo_user`.
-
-Invitations for sandbox sites default to `demo_user`. An invitation on the demo instance may omit the site so the recipient can create their first sandbox site. The `owner` role requires an explicit choice. Demo users can work in the assigned sandbox sites and create new ones. Membership administration, global permissions, site settings and promotion of centrally configured source runs are reserved for administrators.
-
-**Italiano.** Impostare `APP_ENV=demo` sull’istanza con database dedicato alla demo. La migrazione 051 converte a `demo_user` le appartenenze `owner` degli account contrassegnati come `shared_demo`. Per gli account individuali usare `npm run admin -- demo-user <email>`. Gli inviti alla demo usano `demo_user` per impostazione predefinita e possono consentire al destinatario di creare il primo cantiere. Il ruolo consente di provare i moduli dei cantieri sandbox assegnati. La gestione degli utenti, dei permessi e delle impostazioni resta riservata agli amministratori.
-
-### Demo data and privacy
-
-Site records, people, companies and documents in the demonstration datasets are synthetic. However, the hosted service may process **real account, access-request, session and security-log data**; those are distinct from the fictional site records.
-
-**Do not put real project information, confidential documents, personal or health records, contractual terms, or third-party credentials into the demo.** It is for evaluation and feedback, not production operations. See [Demo data](https://as76.github.io/SiteAssistant/en/guida/dati-dimostrativi/) and the applicable service privacy information.
+Public promotion of the hosted evaluation environment is paused pending completion of the privacy review. SiteAssistant is not ready for production use. Do not submit real project information, confidential documents, personal or health records, contractual terms, or third-party credentials to an evaluation instance.
 
 ## What is inside
 
