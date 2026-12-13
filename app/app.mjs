@@ -703,7 +703,11 @@ async function loadNoticeProbe() {
 let noticeAvailability = null, noticeStatusLoaded = false;
 function contactHref() {
   const contact = noticeAvailability?.contact;
-  return typeof contact === 'string' && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(contact) ? `mailto:${contact}` : `/privacy?lang=${language}`;
+  if (typeof contact === 'string' && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(contact)) {
+    const [local, domain] = contact.split('@');
+    return `mailto:${encodeURIComponent(local)}@${domain}`;
+  }
+  return `/privacy?lang=${language}`;
 }
 async function loadNoticeStatus() {
   noticeStatusLoaded = true;
