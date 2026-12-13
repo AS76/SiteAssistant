@@ -2,12 +2,24 @@ import { randomUUID } from 'node:crypto';
 import { closeDb, openDb } from './db.mjs';
 import { sendMail, MailNotConfiguredError } from './auth-mail.mjs';
 import { listInvitations, reissueInvitation, retryInvitation, revokeInvitation } from './invitations.mjs';
+import { loadPrivacyConfig, onboardingNotice } from './privacy.mjs';
 import { RepositoryError } from './repository.mjs';
+
+// retry and reissue send mail to an invitee, so they belong to onboarding and
+// need the same approved, HTTPS-published notice as the HTTP flow. list and
+// revoke stay available: revoke is a safety action, not onboarding.
+function requireOnboardingNotice() {
+  if (!onboardingNotice(loadPrivacyConfig()).approved) {
+    throw new RepositoryError(503,
+      'Invitation mail is unavailable: the privacy notice is not approved or not published at an HTTPS address.',
+      'PRIVACY_NOTICE_UNAVAILABLE');
+  }
+}
 
 const actions = {
   list: db => listInvitations(db),
-  retry: retryInvitation,
-  reissue: reissueInvitation,
+  retry: (db, target, options) => { requireOnboardingNotice(); return retryInvitation(db, target, options); },
+  reissue: (db, target, options) => { requireOnboardingNotice(); return reissueInvitation(db, target, options); },
   revoke: (db, target) => revokeInvitation(db, target, null),
 };
 

@@ -2,28 +2,13 @@ import test from 'node:test';
 import { createServer } from '../server/http.mjs';
 import { openTestDb } from './helpers/db.mjs';
 import { requestListener } from './helpers/auth.mjs';
+import { approvedPrivacyConfig, privacyConfigIn, useNoticeUrl } from './helpers/privacy.mjs';
 
 const email = 'applicant@example.invalid';
 const ownerEmail = 'owner@example.invalid';
+const httpsNotice = 'https://app.example.invalid/privacy';
 
-function privacyConfig(state) {
-  return {
-    notice: {
-      state, version: '1.0-test', approvedBy: 'Synthetic reviewer',
-      approvedAt: '2026-11-24', reviewRef: 'TEST-SIGNUP-GATE',
-    },
-    updatedAt: '2026-11-25',
-    operator: { name: 'Synthetic Controller', address: 'Fictional postal address', privacyEmail: 'privacy@controller.test' },
-    purposes: [{ purpose: 'Manage synthetic accounts', legalBasis: 'Synthetic contract basis' }],
-    legalBases: ['Synthetic contract basis'],
-    services: [],
-    retention: { signupRequests: { period: '30 days', basis: 'Synthetic review window' } },
-    rights: 'Synthetic rights description',
-    complaintAuthority: 'Fictional supervisory authority',
-  };
-}
-
-async function fixture(t, state) {
+async function fixture(t, { config, noticeUrl = null } = {}) {
   const database = await openTestDb();
   t.after(database.close);
   const mail = [];
@@ -34,14 +19,15 @@ async function fixture(t, state) {
     if (previous === undefined) delete process.env.ACCESS_REQUESTS_OPEN;
     else process.env.ACCESS_REQUESTS_OPEN = previous;
   });
+  useNoticeUrl(t, noticeUrl);
   const request = requestListener(createServer(database.db, {
-    mailer, ownerEmail, publicUrl: 'https://app.example.invalid', privacyConfig: privacyConfig(state),
+    mailer, ownerEmail, publicUrl: 'https://app.example.invalid', privacyConfig: config,
   }));
   return { db: database.db, mail, mailer, request };
 }
 
 test('non-publishable notice rejects localized signup requests before rows and every mailer call', async t => {
-  const f = await fixture(t, 'example');
+  const f = await fixture(t, { config: privacyConfigIn('example') });
   let preflightCalls = 0;
   f.mailer.assertConfigured = () => { preflightCalls++; };
   const post = language => f.request('/api/auth/request', {
@@ -65,20 +51,38 @@ test('non-publishable notice rejects localized signup requests before rows and e
   t.assert.strictEqual(preflightCalls, 0);
 });
 
-test('pending-review and approved notices preserve signup creation and one mail delivery', async t => {
-  for (const state of ['pending-legal-review', 'approved']) {
-    const f = await fixture(t, state);
-    const response = await f.request('/api/auth/request', {
-      method: 'POST', body: { email: ' APPLICANT@EXAMPLE.INVALID ', language: 'it' },
-    });
-    t.assert.strictEqual(response.status, 202, state);
-    t.assert.deepStrictEqual(response.body, { status: 'accepted' }, state);
-    const rows = await f.db.all('SELECT email, status, language FROM signup_requests');
-    t.assert.strictEqual(rows.length, 1, state);
-    t.assert.strictEqual(rows[0].email, email, state);
-    t.assert.strictEqual(rows[0].status, 'pending', state);
-    t.assert.strictEqual(rows[0].language, 'it', state);
-    t.assert.strictEqual(f.mail.length, 1, state);
-    t.assert.strictEqual(f.mail[0].to, ownerEmail, state);
+test('only an approved notice published over HTTPS opens new access requests', async t => {
+  const blocked = [
+    ['pending-legal-review', 'pending-legal-review is publishable, not approval', httpsNotice],
+    ['approved without PRIVACY_NOTICE_URL', 'approved', null],
+    ['approved with a non-HTTPS URL', 'approved', 'http://app.example.invalid/privacy'],
+    ['approved with an unparsable URL', 'approved', 'not a url'],
+  ];
+  for (const [label, state, noticeUrl] of blocked) {
+    const f = await fixture(t, { config: privacyConfigIn(state), noticeUrl });
+    let preflightCalls = 0;
+    f.mailer.assertConfigured = () => { preflightCalls++; };
+    const response = await f.request('/api/auth/request', { method: 'POST', body: { email, language: 'it' } });
+    t.assert.strictEqual(response.status, 503, label);
+    t.assert.strictEqual(response.body.code, 'PRIVACY_NOTICE_UNAVAILABLE', label);
+    t.assert.deepStrictEqual(await f.db.all('SELECT * FROM signup_requests'), [], label);
+    t.assert.strictEqual(f.mail.length, 0, label);
+    t.assert.strictEqual(preflightCalls, 0, label);
   }
+});
+
+test('an approved notice with an HTTPS URL preserves access request creation and one mail delivery', async t => {
+  const f = await fixture(t, { config: approvedPrivacyConfig(), noticeUrl: httpsNotice });
+  const response = await f.request('/api/auth/request', {
+    method: 'POST', body: { email: ' APPLICANT@EXAMPLE.INVALID ', language: 'it' },
+  });
+  t.assert.strictEqual(response.status, 202);
+  t.assert.deepStrictEqual(response.body, { status: 'accepted' });
+  const rows = await f.db.all('SELECT email, status, language FROM signup_requests');
+  t.assert.strictEqual(rows.length, 1);
+  t.assert.strictEqual(rows[0].email, email);
+  t.assert.strictEqual(rows[0].status, 'pending');
+  t.assert.strictEqual(rows[0].language, 'it');
+  t.assert.strictEqual(f.mail.length, 1);
+  t.assert.strictEqual(f.mail[0].to, ownerEmail);
 });

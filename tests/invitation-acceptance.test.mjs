@@ -6,6 +6,7 @@ import { createUser } from '../server/create-user.mjs';
 import { MailDeliveryError, MailOutcomeUnknownError, MailRejectedError } from '../server/auth-mail.mjs';
 import { openTestDb } from './helpers/db.mjs';
 import { requestListener } from './helpers/auth.mjs';
+import { NOTICE_URL, approvedPrivacyConfig, useNoticeUrl } from './helpers/privacy.mjs';
 
 const publicUrl = 'https://invite.example.invalid';
 const password = 'Synthetic-chosen-password!';
@@ -23,12 +24,13 @@ function useInvitationsOpen(t) {
 
 async function fixture(t, mailer) {
   useInvitationsOpen(t);
+  useNoticeUrl(t, NOTICE_URL);
   const opened = await openTestDb();
   t.after(opened.close);
   const db = opened.db;
   const admin = await createUser(db, { email: adminEmail, name: 'Synthetic admin', password });
   await changePermission(db, 'grant', INVITATION_PERMISSION, adminEmail);
-  const request = requestListener(createServer(db, { mailer, publicUrl }));
+  const request = requestListener(createServer(db, { mailer, publicUrl, privacyConfig: approvedPrivacyConfig() }));
   const cookie = (await request('/api/auth/login', { method: 'POST', body: { email: adminEmail, password } }))
     .headers['set-cookie'].split(';')[0];
   return {

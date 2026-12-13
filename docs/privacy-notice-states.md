@@ -58,6 +58,37 @@ source tree, injected at deploy time, so the controller's personal data is never
 installation inherits nothing from the demo: if it does not provide its own configuration, its state is
 `example` and it publishes no notice.
 
+## Onboarding gate
+
+Publishing a notice and opening onboarding are different decisions. The notice pages answer from
+`validatePrivacyNotice()`; onboarding answers from `onboardingNotice(config, env)` in
+`server/privacy.mjs`, which is stricter on purpose.
+
+| Notice condition | `/privacy`, `/cookie-policy` | Access request, invitation create/reissue/retry, activation |
+| --- | --- | --- |
+| `example` or incomplete | 503, not configured | 503 `PRIVACY_NOTICE_UNAVAILABLE` |
+| `pending-legal-review` | 200, review banner, `noindex` | 503 `PRIVACY_NOTICE_UNAVAILABLE` |
+| `approved` without `PRIVACY_NOTICE_URL` | 200 | 503 `PRIVACY_NOTICE_UNAVAILABLE` |
+| `approved` with a non-HTTPS or unparsable URL | 200 | 503 `PRIVACY_NOTICE_UNAVAILABLE` |
+| `approved`, versioned, HTTPS `PRIVACY_NOTICE_URL` | 200 | Allowed |
+
+`onboardingNotice` returns `approved: true` only when the notice is complete, its state is exactly
+`approved`, `notice.version` is non-empty, and `PRIVACY_NOTICE_URL` parses as an `https:` URL. The
+result also carries the accepted `url`, the configured `version` and the validation `state`, so callers
+do not reinterpret the configuration themselves.
+
+The gate is applied at the entry points that collect identity data or send mail: the access request,
+invitation creation over HTTP, the `retry` and `reissue` commands of the invitation CLI, and both
+activation paths (`GET /attiva` and `POST /api/auth/activate`). A blocked request answers 503 before
+the body or the token is read, so it creates no row, sends no mail and leaves the invitation unused; the
+activation page shows the IT/EN explanation and never the password form. `list` and `revoke` in the CLI
+remain available, because revoke is a safety action and not onboarding.
+
+Existing users are not affected: login, password recovery and password reset keep working under the
+existing policy, whatever the notice state. Nothing here approves a notice. Approval is a human act
+recorded in `approvedBy`, `approvedAt` and `reviewRef`; this gate only refuses to collect new data or
+send onboarding mail while that approval and its public HTTPS address are missing.
+
 ## What this does not do
 
 - It does not make a notice legally correct. Approval is a human act, recorded in `approvedBy`,
@@ -73,6 +104,10 @@ installation inherits nothing from the demo: if it does not provide its own conf
 - missing-field reporting: names listed, no values echoed;
 - reserved-domain contact rejected above `example`;
 - `pending-legal-review` renders the banner and sets `X-Robots-Tag: noindex`;
+- onboarding is blocked with 503 `PRIVACY_NOTICE_UNAVAILABLE` for `example`, `pending-legal-review`,
+  `approved` without `PRIVACY_NOTICE_URL` and `approved` with a non-HTTPS URL, leaving no row, no mail
+  and an unused invitation token;
+- onboarding proceeds only with a complete, approved, versioned notice and an HTTPS notice URL;
 - `approved` renders version and update date, no banner;
 - Italian and English are generated from the same configuration and expose the same sections;
 - no personal data of the demo controller appears in any committed file.

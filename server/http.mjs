@@ -12,7 +12,7 @@ import { recordLoginFailure } from './auth-events.mjs';
 import { createWebAuthn } from './webauthn.mjs';
 import { sendMail, MailNotConfiguredError, MailDeliveryError } from './auth-mail.mjs';
 import { createStaticHandler } from './static-dev.mjs';
-import { languageFromRequest, loadPrivacyConfig, noticeStatus, privacyResponse } from './privacy.mjs';
+import { languageFromRequest, loadPrivacyConfig, noticeStatus, onboardingNotice, privacyResponse } from './privacy.mjs';
 import { normalizeEmail, requestSignup, readSignupRequest, decideSignup, changePassword, forgotPassword, decisionPage, RESET_PATH, readPasswordReset, confirmPasswordReset, resetPage, accessRequestsOpen } from './signup.mjs';
 import { conditionsResponse } from './conditions.mjs';
 import { ACTIVATION_PATH, activationPage, activationScriptHash, activateInvitation, createInvitation, invitationMessage, readInvitation, revokeInvitation } from './invitations.mjs';
@@ -497,6 +497,14 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
       const authContext = { ip, userAgent: request.headers['user-agent'] || '' };
       const revoke = /^\/api\/admin\/invitations\/([^/]+)\/revoke$/.exec(path);
       if (path === ACTIVATION_PATH && method === 'GET') {
+        // No approved notice means no onboarding: answer before the token is
+        // read, so a valid invitation is neither validated nor consumed and the
+        // password form is never shown.
+        if (!onboardingNotice(privacyConfig).approved) {
+          return serveActivationPage(response, 503, {
+            locale: languageFromRequest(request, url), code: 'PRIVACY_NOTICE_UNAVAILABLE',
+          });
+        }
         const token = url.searchParams.get('token');
         let locale;
         try {
@@ -567,7 +575,16 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
           return html(response, 200, 'Esamina la richiesta e scegli se approvarla o rifiutarla.', { email: row.email, requested_at: row.requested_at, token });
         }
         const form = await readForm(request);
-        const decision = await decideSignup(db, form.get('token'), form.get('decision'), { mailer, demoSandbox, publicUrl });
+        const requested = form.get('decision');
+        // Approval creates the account and sends mail, so it needs the same
+        // approved notice as the rest of onboarding: a request collected while
+        // the notice was approved cannot be approved after it stops being one.
+        // Rejection stays available because it creates nothing and only closes
+        // the request.
+        if (requested === 'approve' && !onboardingNotice(privacyConfig).approved) {
+          return html(response, 503, 'Il modulo per aprire un account è temporaneamente sospeso: l\'informativa privacy non è ancora pubblicata su questa installazione. The form to open an account is temporarily suspended: the privacy notice is not published yet on this installation. (PRIVACY_NOTICE_UNAVAILABLE)');
+        }
+        const decision = await decideSignup(db, form.get('token'), requested, { mailer, demoSandbox, publicUrl });
         return html(response, 200, decision === 'approve' ? 'Request approved. A one-time link to choose a password has been emailed to the applicant.' : 'Request rejected. No account was created.');
       }
       if (path === RESET_PATH && ['GET', 'POST'].includes(method)) {
@@ -603,7 +620,7 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
           throw new RepositoryError(400, 'Language must be it, en or null.', 'VALIDATION_ERROR');
         }
         (signup ? requestLimiter : forgotLimiter).attempt(ip, email);
-        if (signup && noticeStatus(privacyConfig).privacy !== true) {
+        if (signup && !onboardingNotice(privacyConfig).approved) {
           const language = input.language ?? languageFromRequest(request, url);
           const message = messages[language].signupPrivacyUnavailable;
           return json(response, 503, { error: message, code: 'PRIVACY_NOTICE_UNAVAILABLE' });
@@ -630,6 +647,14 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
         let locale;
         try {
           activateLimiter.attempt(ip);
+          // Onboarding requires an approved notice served over HTTPS. The check
+          // runs before the body, the token and the invitation are read, so a
+          // blocked activation consumes nothing and creates no account.
+          if (!onboardingNotice(privacyConfig).approved) {
+            locale = languageFromRequest(request, url);
+            if (isForm) return serveActivationPage(response, 503, { locale, code: 'PRIVACY_NOTICE_UNAVAILABLE' });
+            throw new RepositoryError(503, invitationMessage(locale, 'PRIVACY_NOTICE_UNAVAILABLE'), 'PRIVACY_NOTICE_UNAVAILABLE');
+          }
           // Without a configured public origin activation is closed outright, for the form and
           // the JSON path alike: no public origin means no activation. A missing origin must
           // never be shadowed by a browser-supplied Sec-Fetch-Site header, nor skipped by a
@@ -711,6 +736,14 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
           return json(response, 200, await revokeInvitation(db, revoke[1], user.id, revokeLimiter.attemptAccount));
         }
         inviteLimiter.attempt(ip);
+        // No approved notice, no new invitation. The gate runs before the body is
+        // read and before createInvitation, so no row and no mail are produced.
+        if (!onboardingNotice(privacyConfig).approved) {
+          return json(response, 503, {
+            error: 'Invitations are unavailable: the privacy notice is not approved or not published at an HTTPS address.',
+            code: 'PRIVACY_NOTICE_UNAVAILABLE',
+          });
+        }
         const input = await readJson(request);
         const email = normalizeEmail(input?.email);
         inviteLimiter.attemptAccount(email);

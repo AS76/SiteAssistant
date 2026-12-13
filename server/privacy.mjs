@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { privacyNoticeUrl } from './privacy-notice.mjs';
 
 const supported = new Set(['it', 'en']);
 export const instanceAssistantDisabled = (env = process.env) => {
@@ -122,6 +123,33 @@ export function validatePrivacyNotice(config) {
     return { state: 'pending-legal-review', complete: true, missing, reason: 'missing-approval' };
   }
   return { state: requested, complete: true, missing, reason: null };
+}
+
+// Onboarding gate: access requests, invitation creation, retry and reissue, and
+// account activation collect identity data and send mail. They are allowed only
+// when the configured notice is complete, explicitly approved, versioned and
+// published at an HTTPS address. `pending-legal-review` is publishable for the
+// notice page but is not approval, so it never opens onboarding. This is a
+// technical precondition, not a legal approval: the controller still owns the
+// text and the approval.
+export function onboardingNotice(config, env = process.env) {
+  const { state, complete } = validatePrivacyNotice(config);
+  const version = typeof config?.notice?.version === 'string' ? config.notice.version.trim() : '';
+  const candidate = privacyNoticeUrl(env);
+  let url = '';
+  if (candidate) {
+    try {
+      const parsed = new URL(candidate);
+      // A published notice link must be plain HTTPS: no embedded credentials.
+      if (parsed.protocol === 'https:' && !parsed.username && !parsed.password) url = parsed.href;
+    } catch { url = ''; }
+  }
+  return {
+    approved: complete === true && state === 'approved' && version.length > 0 && url !== '',
+    url,
+    version,
+    state,
+  };
 }
 
 export function loadPrivacyConfig({ env = process.env } = {}) {

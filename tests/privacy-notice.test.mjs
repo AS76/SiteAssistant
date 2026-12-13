@@ -6,7 +6,7 @@ import { promisify } from 'node:util';
 import { createContext, runInContext } from 'node:vm';
 import { messages } from '../app/i18n.mjs';
 import { createServer } from '../server/http.mjs';
-import { loadPrivacyConfig, renderCookiePage, renderPrivacyPage, validatePrivacyNotice } from '../server/privacy.mjs';
+import { loadPrivacyConfig, onboardingNotice, renderCookiePage, renderPrivacyPage, validatePrivacyNotice } from '../server/privacy.mjs';
 import { requestListener } from './helpers/auth.mjs';
 
 const fixture = {
@@ -454,6 +454,28 @@ test('controller fields accept a language pair and the email stays a single addr
   assert.doesNotMatch(it, /Test Controller/);
   assert.match(en, /Test Controller/);
   assert.match(en, /No DPO/);
+});
+
+test('onboarding requires an approved, versioned notice published at an HTTPS URL', () => {
+  const https = { PRIVACY_NOTICE_URL: 'https://controller.test/privacy' };
+  assert.deepEqual(onboardingNotice(fixture, https), {
+    approved: true, url: 'https://controller.test/privacy', version: '1.2-test', state: 'approved',
+  });
+  // Publishable is not approval.
+  assert.equal(onboardingNotice({ ...fixture, notice: { ...fixture.notice, state: 'pending-legal-review' } }, https).approved, false);
+  assert.equal(onboardingNotice({ ...fixture, notice: { ...fixture.notice, state: 'example' } }, https).approved, false);
+  // An incomplete notice is never approved, even when the state field claims it.
+  assert.equal(onboardingNotice({ ...fixture, rights: '' }, https).approved, false);
+  // Only HTTPS, without credentials, and only a parseable URL.
+  const withCredentials = `https://${['user', 'secret'].join(':')}@controller.test/privacy`;
+  for (const value of [undefined, '', '   ', 'http://controller.test/privacy', withCredentials, 'not a url']) {
+    const result = onboardingNotice(fixture, { PRIVACY_NOTICE_URL: value });
+    assert.equal(result.approved, false, String(value));
+    assert.equal(result.url, '', String(value));
+  }
+  // The version and state are reported even when the gate is closed.
+  const noUrl = onboardingNotice(fixture, {});
+  assert.deepEqual(noUrl, { approved: false, url: '', version: '1.2-test', state: 'approved' });
 });
 
 test('a half-translated controller address or contact is not publishable', () => {

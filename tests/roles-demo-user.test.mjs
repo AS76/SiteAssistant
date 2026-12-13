@@ -13,6 +13,7 @@ import { createSite, createTask } from '../server/repository.mjs';
 import { apply as applyDemo, reset as resetDemo } from '../server/seed-demo.mjs';
 import { scopeFor } from '../app/offline.mjs';
 import { authFixture, requestListener } from './helpers/auth.mjs';
+import { NOTICE_URL, approvedPrivacyConfig, useNoticeUrl } from './helpers/privacy.mjs';
 import { database } from './helpers/procurement.mjs';
 import { MemoryObjectStorage, taskEvidenceInput } from './helpers/object-storage.mjs';
 import { assertUpgrade } from './helpers/migrations.mjs';
@@ -33,6 +34,7 @@ function useInvitationsOpen(t) {
 
 async function fixture(t, driver = 'sqlite') {
   useInvitationsOpen(t);
+  useNoticeUrl(t, NOTICE_URL);
   const db = await database(t, driver);
   const site = await createSite(db, { code: 'TEST-SANDBOX', name: 'Synthetic sandbox' }, { demoSandbox: true });
   const outside = await createSite(db, { code: 'TEST-OTHER', name: 'Synthetic restricted site' });
@@ -42,6 +44,7 @@ async function fixture(t, driver = 'sqlite') {
   const request = requestListener(createServer(db, {
     demoSandbox: true, storage, publicUrl: 'https://demo.example.invalid',
     mailer: async message => { mail.push(message); },
+    privacyConfig: approvedPrivacyConfig(),
     reporting: async ({ scopeIds }) => ({ scopeIds }),
     reportingGlobalOwnerIds: demo.id,
   }));

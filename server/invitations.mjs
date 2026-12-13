@@ -41,6 +41,7 @@ const copy = {
     acknowledge: 'I confirm I have read the privacy notice.',
     javascript: 'Enable JavaScript to activate your account.',
     INVITATION_UNAVAILABLE: 'Ask your administrator for a new invitation.',
+    PRIVACY_NOTICE_UNAVAILABLE: 'Activation is unavailable until the privacy notice is approved and published. Ask your administrator for a new invitation once it is available.',
     PUBLIC_URL_MISMATCH: 'This link was built on a different address than the one configured for this installation. Ask for a new invitation.',
     INVITATION_PASSWORD_INVALID: 'Enter the same password in both fields, using 12 to 1024 characters.',
     FORBIDDEN: 'Open the invitation link to activate your account.',
@@ -55,6 +56,7 @@ const copy = {
     acknowledge: 'Dichiaro di aver preso visione dell’informativa privacy.',
     javascript: 'Attiva JavaScript per attivare il tuo account.',
     INVITATION_UNAVAILABLE: 'Chiedi un nuovo invito all’amministratore.',
+    PRIVACY_NOTICE_UNAVAILABLE: 'L’attivazione non è disponibile finché l’informativa privacy non è approvata e pubblicata. Chiedi un nuovo invito all’amministratore quando sarà disponibile.',
     PUBLIC_URL_MISMATCH: 'Questo link è stato creato su un indirizzo diverso da quello configurato per questa installazione. Chiedi un nuovo invito.',
     INVITATION_PASSWORD_INVALID: 'Inserisci la stessa password in entrambi i campi, usando da 12 a 1024 caratteri.',
     FORBIDDEN: 'Apri il link di invito per attivare l’account.',
@@ -369,6 +371,6 @@ export function activationPage({ locale = 'en', code, showForm = false } = {}) {
     <html lang="${locale}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
     <title>SiteAssistant | ${strings.title}</title>
     <style>body{background:#d1e7c0;color:#142c30;font:1rem system-ui;padding:1rem}main{max-width:32rem;margin:auto;background:white;padding:1.25rem;border-radius:.75rem}label{display:block;margin:1rem 0}input,button{box-sizing:border-box;min-height:44px;padding:.5rem;font:inherit}input[type=password]{display:block;width:100%}button{background:#126c57;color:white;border:0;border-radius:.5rem;padding-inline:1rem}</style>
-    </head><body><main><p>SiteAssistant</p><h1>${strings.heading}</h1>
+    </head><body><main data-code="${escapeAttribute(code ?? '')}"><p>SiteAssistant</p><h1>${strings.heading}</h1>
     <p role="alert" data-fallback="${strings.INTERNAL_ERROR}">${code ? invitationMessage(locale, code) : ''}</p>${notice}${form}</main></body></html>`;
 }
