@@ -8,12 +8,16 @@ import { createServer } from '../server/http.mjs';
 import { openTestDb } from './helpers/db.mjs';
 import { MemoryObjectStorage, syntheticProvenance } from './helpers/object-storage.mjs';
 
+// The browser origin is configuration, never a built-in host: the server allows
+// cross-origin access only for this explicitly configured origin.
+const appOrigin = 'https://app.example.invalid';
+
 async function fixture(t) {
   const storage = await openTestDb();
   const bootstrap = await createSite(storage.db, { code: 'BOOTSTRAP', name: 'Synthetic bootstrap' });
   const { users, cookies } = await authFixture(storage.db, bootstrap);
   let cookie = cookies.owner;
-  const server = createServer(storage.db, { storage: new MemoryObjectStorage() });
+  const server = createServer(storage.db, { storage: new MemoryObjectStorage(), publicUrl: appOrigin });
   t.after(async () => { await new Promise(resolve => server.close(resolve)); await storage.close(); });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
@@ -74,9 +78,9 @@ test('API client round-trip: sites, tasks, transitions/events and diary against 
   await assert.rejects(api.createSite({ code: site.code, name: 'Duplicate' }), error => error instanceof ApiError && error.code === 'DUPLICATE_SITE_CODE');
 });
 
-test('CORS permits the frontend origin on preflight, reads, writes and errors only', async t => {
+test('CORS permits the configured origin on preflight, reads, writes and errors only', async t => {
   const { baseUrl, cookie } = await fixture(t);
-  const origin = 'https://siteassistant.asassi.cloud';
+  const origin = appOrigin;
   const preflight = await fetch(`${baseUrl}/api/sites`, { method: 'OPTIONS', headers: { Origin: origin, 'Access-Control-Request-Method': 'POST', 'Access-Control-Request-Headers': 'content-type' } });
   assert.equal(preflight.status, 204);
   assert.equal(await preflight.text(), '');

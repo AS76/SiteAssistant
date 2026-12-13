@@ -492,6 +492,42 @@ test('mail failure rolls back request, approval and password reset, permitting a
 });
 
 
+test('access requests, signup decisions and password resets fail closed when PUBLIC_URL is missing', async t => {
+  const f = await fixture(t, { publicUrl: '' });
+  const missing = await f.post('request', { email });
+  t.assert.strictEqual(missing.status, 503);
+  t.assert.strictEqual(missing.body.code, 'PUBLIC_URL_MISSING');
+  t.assert.match(missing.body.error, /PUBLIC_URL/);
+  t.assert.strictEqual(f.mail.length, 0);
+  t.assert.deepStrictEqual(await f.db.all('SELECT * FROM signup_requests'), []);
+
+  // A pending request created while PUBLIC_URL was configured still cannot be
+  // decided while it is missing: no user, no mail and the row stays pending.
+  const configured = requestListener(createServer(f.db, {
+    mailer: async message => { f.mail.push(message); }, ownerEmail, publicUrl: 'https://app.example.invalid',
+    privacyConfig: publishablePrivacyConfig,
+  }));
+  t.assert.strictEqual((await configured('/api/auth/request', { method: 'POST', body: { email } })).status, 202);
+  const [review] = links(f.mail.at(-1));
+  const sent = f.mail.length;
+  const decision = await f.request('/api/auth/request/decide', {
+    method: 'POST',
+    rawBody: new URLSearchParams({ token: review.searchParams.get('token'), decision: 'approve' }).toString(),
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+  });
+  t.assert.strictEqual(decision.status, 503);
+  t.assert.strictEqual(f.mail.length, sent);
+  t.assert.strictEqual((await f.db.get('SELECT status FROM signup_requests')).status, 'pending');
+  t.assert.deepStrictEqual(await f.db.all('SELECT * FROM users'), []);
+
+  await f.user();
+  const forgot = await f.post('forgot', { email });
+  t.assert.strictEqual(forgot.status, 503);
+  t.assert.strictEqual(forgot.body.code, 'PUBLIC_URL_MISSING');
+  t.assert.strictEqual(f.mail.length, sent);
+  t.assert.deepStrictEqual(await f.db.all('SELECT * FROM password_resets'), []);
+});
+
 test('a login already verifying an old password cannot create a session after reset', async t => {
   const f = await fixture(t); const user = await f.user();
   let release, captured;

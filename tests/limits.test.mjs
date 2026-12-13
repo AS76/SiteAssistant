@@ -13,6 +13,9 @@ import { authFixture, requestListener } from './helpers/auth.mjs';
 import { isPg, openTestDb, openSqliteTestDb } from './helpers/db.mjs';
 import { wbsDatabase } from './helpers/wbs.mjs';
 
+// Cross-origin access is granted only to the explicitly configured origin.
+const corsOrigin = 'https://app.example.invalid';
+
 test('sliding limiter: remaining, per-key isolation, retry seconds, expiry and reset', t => {
   let at = 0;
   const limiter = createRateLimiter({ windowMs: 60000, max: 2, now: () => at });
@@ -153,7 +156,7 @@ for (const driver of ['sqlite', 'pg']) test(`Pagination ${driver}: five lists, f
   for (const current of [site, other]) {
     await saveModuleAccess(db, { siteId: current.id, memberId: auth.users.viewer.id, module: 'workforce_names', allowed: true }, auth.users.owner);
   }
-  const api = requestListener(createServer(db));
+  const api = requestListener(createServer(db, { publicUrl: corsOrigin }));
   const as = path => api(path, { cookie: auth.cookies.viewer });
   const at = '2026-01-01T08:00:00.000Z';
   const wbsId = randomUUID(), workDayId = randomUUID();
@@ -240,7 +243,7 @@ for (const driver of ['sqlite', 'pg']) test(`Pagination ${driver}: five lists, f
   t.assert.strictEqual(sites.body.length, 2);
   t.assert.strictEqual(sites.headers['x-total-count'], undefined);
   const cors = await api(`/api/tasks?site_id=${site.id}`, {
-    cookie: auth.cookies.viewer, headers: { origin: 'https://siteassistant.asassi.cloud' },
+    cookie: auth.cookies.viewer, headers: { origin: corsOrigin },
   });
   for (const header of ['X-Total-Count', 'X-Limit', 'X-Offset', 'X-RateLimit-Remaining', 'Retry-After']) {
     t.assert.ok(cors.headers['access-control-expose-headers'].split(', ').includes(header));

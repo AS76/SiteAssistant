@@ -18,7 +18,9 @@ async function run() {
   const { seed } = await import('../server/seed.mjs');
   const db = await openDb(':memory:', { driver: 'sqlite' });
   const mail = [];
-  const server = createServer(db, { mailer: async message => { mail.push(message); }, ownerEmail: 'owner@example.invalid', publicUrl: 'https://app.example.invalid' });
+  const server = createServer(db, { mailer: async message => { mail.push(message); }, ownerEmail: 'owner@example.invalid',
+    // The page below is served from this origin, so it is the configured public origin.
+    publicUrl: 'https://siteassistant.asassi.cloud' });
   let browser;
   try {
     await seed(db);

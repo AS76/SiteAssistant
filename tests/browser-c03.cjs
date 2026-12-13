@@ -103,6 +103,8 @@ async function setup() {
     assert.equal(task.status, 'blocked');
     assert.equal(task.wbs_id, progress.wbs_id);
     server = createServer(db, { authBypassUser: '', production: false, staticDir: null,
+      // The app shell is served at ORIGIN and calls the API at API_ORIGIN.
+      publicUrl: ORIGIN,
       mailer: async () => { throw new Error('Unexpected mail in synthetic browser test'); },
       storage: new MemoryObjectStorage() });
     server.listen(0, '127.0.0.1');

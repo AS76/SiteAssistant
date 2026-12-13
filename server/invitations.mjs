@@ -5,7 +5,7 @@ import { deliver, invitationEmail, MailNotConfiguredError, MailOutcomeUnknownErr
 import { privacyNoticeUrl } from './privacy-notice.mjs';
 import { canManageInvitations, INVITATION_PERMISSION } from './admin.mjs';
 import { DEMO_ROLE, RepositoryError, ROLES } from './repository.mjs';
-import { normalizeEmail } from './signup.mjs';
+import { normalizeEmail, requirePublicUrl } from './signup.mjs';
 
 export const ACTIVATION_PATH = '/attiva';
 const escapeAttribute = value => String(value).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -88,6 +88,7 @@ function normalizeLocale(value) {
 }
 
 function deliveryUrl(mailer, publicUrl) {
+  requirePublicUrl(publicUrl);
   if (typeof mailer !== 'function') throw new MailNotConfiguredError();
   mailer.assertConfigured?.();
   const url = new URL(ACTIVATION_PATH, publicUrl);

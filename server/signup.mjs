@@ -1,7 +1,7 @@
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { hashPassword, tokenHash, verifyPassword } from './auth.mjs';
 import { DEMO_ROLE, RepositoryError } from './repository.mjs';
-import { deliver, signupNotifyEmail, welcomeEmail, resetEmail, MailNotConfiguredError } from './auth-mail.mjs';
+import { deliver, signupNotifyEmail, welcomeEmail, resetEmail } from './auth-mail.mjs';
 import { recordAuthEvent } from './auth-events.mjs';
 import { isDemoSandbox } from './demo-sandbox.mjs';
 
@@ -19,6 +19,16 @@ export function accessRequestsOpen(env = process.env) {
 const accessRequestsClosed = () => new RepositoryError(403,
   'Invite-only access: the public form is closed.',
   'ACCESS_REQUESTS_CLOSED');
+// Every outbound link below is absolute. Without a configured public origin no
+// link can be built, so the flow stops before any write or mail instead of
+// falling back to a legacy host.
+const publicUrlMissing = () => new RepositoryError(503,
+  'Public links are unavailable: PUBLIC_URL is not configured on this installation.',
+  'PUBLIC_URL_MISSING');
+export function requirePublicUrl(publicUrl) {
+  if (typeof publicUrl !== 'string' || !publicUrl.trim()) throw publicUrlMissing();
+  return publicUrl;
+}
 const invalid = message => new RepositoryError(400, message, 'VALIDATION_ERROR');
 const gone = () => new RepositoryError(410, 'This decision link is invalid, expired or has already been used.', 'LINK_EXPIRED');
 const credentials = () => new RepositoryError(401, 'Invalid current password.', 'INVALID_CREDENTIALS');
@@ -29,6 +39,7 @@ export function normalizeEmail(value) {
 }
 export async function requestSignup(db, email, { mailer, ownerEmail, publicUrl, language = null }) {
   if (!accessRequestsOpen()) throw accessRequestsClosed();
+  requirePublicUrl(publicUrl);
   await db.transaction(async tx => {
     // Disabled identities are also reserved: self-service cannot reactivate them.
     if (await tx.get('SELECT id FROM users WHERE lower(email) = ?', email)) return;
@@ -59,6 +70,7 @@ export async function decideSignup(db, token, decision, { mailer, demoSandbox = 
   if (!accessRequestsOpen()) throw accessRequestsClosed();
   if (!['approve', 'reject'].includes(decision)) throw invalid('Decision must be approve or reject.');
   if (typeof token !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(token)) throw gone();
+  requirePublicUrl(publicUrl);
   return await db.transaction(async tx => {
     const at = new Date(), cutoff = new Date(at.getTime() - DECISION_TTL).toISOString();
     const row = await readSignupRequest(tx, token, at);
@@ -70,7 +82,6 @@ export async function decideSignup(db, token, decision, { mailer, demoSandbox = 
     if (decision === 'approve') {
       // No password is ever emailed. The account starts with an unusable hash;
       // the recipient sets one through a one-time link, same as password recovery.
-      if (typeof publicUrl !== 'string' || !publicUrl) throw new MailNotConfiguredError();
       const password = randomBytes(32).toString('base64url');
       const user = await tx.get(`INSERT INTO users
         (id, email, name, password_hash, password_algo, created_at, password_change_required, demo_sandbox)
@@ -126,6 +137,7 @@ async function auditReset(tx, userId, event, at) {
 }
 
 export async function forgotPassword(db, email, { mailer, publicUrl, language }) {
+  requirePublicUrl(publicUrl);
   await db.transaction(async tx => {
     const user = await tx.get('UPDATE users SET id = id WHERE lower(email) = ? AND disabled_at IS NULL RETURNING id', email);
     if (!user) return;

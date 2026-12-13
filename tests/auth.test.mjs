@@ -387,17 +387,35 @@ test('owners manage members, assignments validate site roles and constraints rej
   }
 });
 
-test('CORS credentials use the existing exact origin and preflight needs no session', async t => {
-  const { request } = await fixture(t);
-  const origin = 'https://siteassistant.asassi.cloud';
-  const result = await request('/api/tasks', { method: 'OPTIONS', headers: { origin } });
+test('CORS credentials use the configured origin, deny the legacy origin and preflight needs no session', async t => {
+  const origin = 'https://app.example.invalid';
+  const legacy = 'https://siteassistant.asassi.cloud';
+  const { request } = await fixture(t, { publicUrl: origin });
+  const result = await request('/api/tasks', {
+    method: 'OPTIONS',
+    headers: { origin, 'access-control-request-method': 'POST', 'access-control-request-headers': 'content-type' },
+  });
   t.assert.strictEqual(result.status, 204);
   t.assert.strictEqual(result.headers['access-control-allow-credentials'], 'true');
   t.assert.strictEqual(result.headers['access-control-allow-origin'], origin);
+  t.assert.strictEqual(result.headers.vary, 'Origin');
   for (const header of ['Authorization', 'Cookie', 'Idempotency-Key']) t.assert.ok(result.headers['access-control-allow-headers'].includes(header));
-  const denied = await request('/api/tasks', { headers: { origin: 'https://other.example' } });
-  t.assert.strictEqual(denied.headers['access-control-allow-origin'], undefined);
-  t.assert.strictEqual(denied.status, 401);
+  // The legacy host is not special-cased: it is allowed only when it is the configured origin.
+  for (const denied of [legacy, 'https://other.example']) {
+    const response = await request('/api/tasks', { headers: { origin: denied } });
+    t.assert.strictEqual(response.headers['access-control-allow-origin'], undefined);
+    t.assert.strictEqual(response.headers['access-control-allow-credentials'], undefined);
+  }
+  t.assert.strictEqual((await request('/api/tasks', { headers: { origin: legacy } })).status, 401);
+
+  const configuredLegacy = await fixture(t, { publicUrl: legacy });
+  const allowed = await configuredLegacy.request('/api/tasks', { method: 'OPTIONS', headers: { origin: legacy } });
+  t.assert.strictEqual(allowed.status, 204);
+  t.assert.strictEqual(allowed.headers['access-control-allow-origin'], legacy);
+  t.assert.strictEqual(allowed.headers['access-control-allow-credentials'], 'true');
+  t.assert.strictEqual(
+    (await configuredLegacy.request('/api/tasks', { method: 'OPTIONS', headers: { origin } })).headers['access-control-allow-origin'],
+    undefined);
 });
 
 test('seed is guarded, repeatable and explicit reset preserves migration ledger', async t => {
