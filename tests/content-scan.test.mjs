@@ -15,7 +15,9 @@ const FAKE_GITHUB_TOKEN = 'ghp_' + 'A'.repeat(36);
 const FAKE_PEM_HEADER = '-----BEGIN ' + 'RSA PRIVATE KEY' + '-----';
 const FAKE_JWT = 'eyJ' + 'A'.repeat(20) + '.' + 'B'.repeat(20) + '.' + 'C'.repeat(20);
 const FAKE_CREDENTIAL_URL = 'https://' + 'user' + ':' + 'pass' + '@example.com';
+const FAKE_LOOPBACK_URL = 'postgres' + '://' + 'user' + ':' + 'pass' + '@' + 'localhost';
 const FAKE_CSV_NAME = 'fixture' + '.csv';
+const ACCENTED_NAME = 'caffè.txt';
 
 // HOME points inside the temporary directory so a developer's global Git
 // configuration cannot change the result; the system configuration is skipped.
@@ -134,6 +136,29 @@ test('a file name with a space does not break the scan', (t) => {
   assert.ok(result.output.includes('leaked token.txt'), 'the report must name the file with its space');
 });
 
+test('a clean tracked file with a non-ASCII name is scanned, not quoted', (t) => {
+  const repo = createRepo(t);
+  writeFileSync(join(repo, 'README.txt'), 'A repository with no secrets.\n');
+  writeFileSync(join(repo, ACCENTED_NAME), 'A clean note with an accent in its name.\n');
+  commitAll(repo, 'add a non-ASCII file name');
+
+  // Without `core.quotepath=false` the path arrives octal-quoted, `grep` cannot
+  // open it and a legitimate file blocks the run.
+  const result = runScan(repo);
+  assert.equal(result.status, 0, result.output);
+  assert.match(result.stdout, /clean \(2 files\)/);
+});
+
+test('a loopback credential URL in quoted source is a placeholder, not a finding', (t) => {
+  const repo = createRepo(t);
+  writeFileSync(join(repo, 'config.js'), "const url = '" + FAKE_LOOPBACK_URL + "';\n");
+  commitAll(repo, 'add a local connection string');
+
+  const result = runScan(repo);
+  assert.equal(result.status, 0, result.output);
+  assert.match(result.stdout, /clean/i);
+});
+
 test('staged mode detects a staged secret and fails', (t) => {
   const repo = createRepo(t);
   writeFileSync(join(repo, 'clean.txt'), 'clean\n');
@@ -171,6 +196,64 @@ test('history mode finds a secret removed from the tree and prints commit and fi
   assert.equal(result.status, 1, result.output);
   assert.ok(result.output.includes(leakedCommit), 'the report must name the commit');
   assert.ok(result.output.includes('leaked.txt'), 'the report must name the file');
+  assert.ok(!result.output.includes(FAKE_GITHUB_TOKEN), 'the report must not print the token value');
+});
+
+test('history mode scans retained refs when HEAD is unborn', (t) => {
+  const repo = createRepo(t);
+  writeFileSync(join(repo, 'leaked.txt'), FAKE_GITHUB_TOKEN + '\n');
+  commitAll(repo, 'add a leaked file');
+  const leakedCommit = runGit(repo, ['rev-parse', 'HEAD']).trim();
+
+  // An orphan branch leaves HEAD unborn while the previous branch keeps its
+  // commit: the secret is still reachable from a ref and must not be missed.
+  runGit(repo, ['checkout', '-q', '--orphan', 'unrelated-start']);
+  runGit(repo, ['rm', '-q', '-rf', '--', '.']);
+  assert.equal(runGit(repo, ['rev-list', '--all', '--count']).trim(), '1');
+  const unborn = spawnSync('git', ['rev-parse', '--verify', '--quiet', 'HEAD'], {
+    cwd: repo,
+    encoding: 'utf8',
+    env: testEnv(repo),
+  });
+  assert.notEqual(unborn.status, 0, 'HEAD must be unborn before the history run');
+
+  const result = runScan(repo, ['--history']);
+  assert.equal(result.status, 1, result.output);
+  assert.ok(result.output.includes(leakedCommit), 'the report must name the commit on the retained ref');
+  assert.ok(result.output.includes('leaked.txt'), 'the report must name the file');
+  assert.ok(!result.output.includes(FAKE_GITHUB_TOKEN), 'the report must not print the token value');
+});
+
+test('history mode inspects merge diffs and names the merge commit', (t) => {
+  const repo = createRepo(t);
+  const mainBranch = runGit(repo, ['symbolic-ref', '--short', 'HEAD']).trim();
+  writeFileSync(join(repo, 'f.txt'), 'base\n');
+  commitAll(repo, 'base');
+
+  runGit(repo, ['checkout', '-q', '-b', 'side']);
+  writeFileSync(join(repo, 'f.txt'), 'side\n');
+  commitAll(repo, 'side change');
+
+  runGit(repo, ['checkout', '-q', mainBranch]);
+  writeFileSync(join(repo, 'f.txt'), 'main\n');
+  commitAll(repo, 'main change');
+
+  // The merge must conflict, so the resolution is a real merge diff.
+  const merge = spawnSync('git', ['merge', 'side'], { cwd: repo, encoding: 'utf8', env: testEnv(repo) });
+  assert.notEqual(merge.status, 0, 'the merge is expected to conflict');
+
+  writeFileSync(join(repo, 'f.txt'), 'resolved\nvalue: ' + FAKE_GITHUB_TOKEN + '\n');
+  commitAll(repo, 'resolve the conflict');
+  const mergeCommit = runGit(repo, ['rev-parse', 'HEAD']).trim();
+  const parents = runGit(repo, ['rev-list', '--parents', '-n', '1', mergeCommit]).trim().split(/\s+/);
+  assert.equal(parents.length, 3, 'the commit must be a merge with two parents');
+
+  // Without `--diff-merges=on` the secret exists only in the merge diff and
+  // `git log -G` reports nothing.
+  const result = runScan(repo, ['--history']);
+  assert.equal(result.status, 1, result.output);
+  assert.ok(result.output.includes(mergeCommit), 'the report must name the merge commit');
+  assert.ok(result.output.includes('f.txt'), 'the report must name the file');
   assert.ok(!result.output.includes(FAKE_GITHUB_TOKEN), 'the report must not print the token value');
 });
 

@@ -31,9 +31,11 @@ Secrets, matched by shape and case-sensitive:
 - Stripe secret and test keys beginning with `sk_live_` and `sk_test_`;
 - JWT-shaped tokens: three base64url segments, the first beginning with `eyJ`,
   each at least ten characters;
-- URLs that carry a user name and a password before the host. Credentials pointing
-  at a loopback host (`localhost`, `127.0.0.1`, `0.0.0.0`, `::1`) are treated as
-  local test placeholders and are not reported.
+- URLs that carry a user name and a password before the host. The host is matched
+  up to the hostname only, so a URL inside a quoted string (`'postgres://…@localhost'`)
+  is still recognised and a trailing quote or semicolon never joins the host.
+  Credentials pointing at a loopback host (`localhost`, `127.0.0.1`, `0.0.0.0`,
+  `::1`) are treated as local test placeholders and are not reported.
 
 Personal data, matched only for tracked and staged files:
 
@@ -76,23 +78,34 @@ Content scan: blocked. Remove the reported content, not just from the commit mes
 | not inside a Git work tree | exit 2 |
 | `git ls-files` or `git diff --cached` fails | exit 2 |
 | `grep` exits 2 on a file | treated as a finding, exit 1 |
+| `git rev-list --all --count` fails or is not a number | exit 2 |
 | `git log` history scan fails | exit 2 |
 | finding | exit 1 |
 
 The file list is written to a temporary file and read line by line with
 `while IFS= read -r f; do … done < "$tmp"`, so a file name with a space cannot
-split into two names or hide a finding. A `trap` removes the temporary files.
+split into two names or hide a finding. Both listing commands run with
+`core.quotepath=false`: Git otherwise quotes a non-ASCII name with octal escapes,
+and `grep` would receive a path that does not exist, turning a legitimate file into
+a finding. A `trap` removes the temporary files.
 
 ## History mode
 
-`--history` runs `git log --all --format='%H' --name-only -G<patterns>`. It prints
-commit hashes and file names, never the patch, so the matching content stays out
-of the output. Limits:
+`--history` runs `git log --all --diff-merges=on --format='%H' --name-only
+-G<patterns>`. It prints commit hashes and file names, never the patch, so the
+matching content stays out of the output. Limits:
 
 - only secret patterns are checked; tax code, IBAN and data-file rules apply to the
   current tree, not to history;
 - `git log` selects commits, not files: the file list is every file the commit
   touched, and the report does not say which of them carried the match;
+- `--diff-merges=on` is deliberate: without it `git log -G` skips merge diffs, and a
+  secret introduced while resolving a conflict would only be visible in the merge
+  commit. A merge diff is compared against each parent, so the same commit and file
+  can be reported twice;
+- refs, not `HEAD`, decide what is scanned: the guard is `git rev-list --all --count`,
+  so an unborn `HEAD` on an orphan branch does not hide commits retained on other
+  branches. When no ref holds a commit the mode returns clean;
 - the loopback exception for credential URLs is not applied in history mode, so a
   throwaway local connection string committed in the past is reported;
 - unreachable objects and reflog entries are not scanned: `--all` covers refs, not
@@ -113,8 +126,11 @@ The harness itself is covered by `tests/content-scan.test.mjs`, which is importe
 `tests/index.js` and therefore runs in the main `npm test` matrix. It builds
 temporary Git repositories, invokes the real scanner through `sh`, and checks both
 directions: a clean tree passes, a planted secret fails, and the report names the
-file without printing the value. The test source assembles every fake secret at
-runtime, so the test file passes the scan it exercises.
+file without printing the value. The regression cases cover a file name with a
+space, a non-ASCII file name, a loopback credential URL inside quoted source, an
+unborn `HEAD` with a secret on a retained ref, and a secret introduced in a merge
+conflict resolution. The test source assembles every fake secret at runtime, so the
+test file passes the scan it exercises.
 
 Run the checks locally:
 
@@ -138,5 +154,8 @@ git diff --check
   documentation example is still a token and must be removed rather than allow-listed;
 - the loopback exception is a deliberate blind spot for disposable local test
   credentials;
+- `--history` needs a `git` that understands `--diff-merges` (2.31 or later). On an
+  older `git` the history command fails and the run exits 2 rather than reporting a
+  clean history;
 - a finding blocks the commit or the pull request; the fix is to remove the content
   from the tree and, when it was committed, rotate the credential.

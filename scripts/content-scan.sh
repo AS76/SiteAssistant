@@ -74,8 +74,11 @@ stripe='sk_live_[A-Za-z0-9]{16,}|sk_test_[A-Za-z0-9]{16,}'
 jwt='eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}'
 secret_pattern="$pem|$aws|$github_classic|$github_fine_grained|$gitlab|$slack|$google_api|$openai|$stripe|$jwt"
 
-# URL that carries a user name and a password before the host.
-credential_url='[A-Za-z][A-Za-z0-9+.-]*://[^/[:space:]@]+:[^/[:space:]@]+@[^/[:space:]]+'
+# URL that carries a user name and a password before the host. The host part ends
+# at the hostname, not at a source delimiter: in `'postgres://user:pass@localhost'`
+# the trailing quote and semicolon must not become part of the host, otherwise the
+# loopback exception below cannot match.
+credential_url='[A-Za-z][A-Za-z0-9+.-]*://[^/[:space:]@]+:[^/[:space:]@]+@(\[[0-9A-Fa-f:]+\]|[A-Za-z0-9._-]+)'
 # Loopback hosts hold throwaway local test credentials, not secrets: the CI
 # connection string for the throwaway test database is an example.
 loopback_host='@(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])([:/]|$)'
@@ -168,14 +171,30 @@ check_data_file() {
 
 # --history: commits whose diff adds or removes a secret pattern. `git log -G`
 # reports commit hashes and touched file names; `--patch` is never used, so the
-# matching content stays out of the output. Tax code, IBAN and data-file rules
-# are not applied to history: they are about the current tree.
+# matching content stays out of the output. `--diff-merges=on` is required because
+# `git log -G` skips merge diffs by default, which would hide a secret introduced
+# while resolving a conflict. Tax code, IBAN and data-file rules are not applied to
+# history: they are about the current tree.
 scan_history() {
-  if ! git rev-parse --verify --quiet HEAD >/dev/null 2>&1; then
+  # HEAD alone is not the question: an unborn HEAD (an orphan branch) can coexist
+  # with other refs that still carry commits, and a secret there is still a secret.
+  grep_status=0
+  ref_commits=$(git rev-list --all --count 2>/dev/null) || grep_status=$?
+  if [ "$grep_status" -ne 0 ]; then
+    echo 'Content scan: cannot read the commit graph; refusing to report clean.' >&2
+    exit 2
+  fi
+  case $ref_commits in
+    '' | *[!0-9]*)
+      echo 'Content scan: cannot read the commit graph; refusing to report clean.' >&2
+      exit 2
+      ;;
+  esac
+  if [ "$ref_commits" -eq 0 ]; then
     return 0
   fi
   grep_status=0
-  git log --all --format='%H' --name-only -G"$history_pattern" -- >"$tmp" 2>/dev/null || grep_status=$?
+  git log --all --diff-merges=on --format='%H' --name-only -G"$history_pattern" -- >"$tmp" 2>/dev/null || grep_status=$?
   if [ "$grep_status" -ne 0 ]; then
     echo 'Content scan: history scan failed; refusing to report clean.' >&2
     exit 2
@@ -222,13 +241,14 @@ if [ "$mode" = history ]; then
 fi
 
 # The file list goes to a temporary file: iterating it line by line keeps names
-# with spaces intact.
+# with spaces intact. `core.quotepath=false` keeps non-ASCII names unquoted: the
+# default octal quoting would hand `grep` a path that does not exist.
 list_status=0
 if [ "$mode" = staged ]; then
-  git diff --cached --name-only --diff-filter=ACMR >"$tmp" 2>/dev/null || list_status=$?
+  git -c core.quotepath=false diff --cached --name-only --diff-filter=ACMR >"$tmp" 2>/dev/null || list_status=$?
   list_failed='git diff --cached failed'
 else
-  git ls-files >"$tmp" 2>/dev/null || list_status=$?
+  git -c core.quotepath=false ls-files >"$tmp" 2>/dev/null || list_status=$?
   list_failed='git ls-files failed'
 fi
 if [ "$list_status" -ne 0 ]; then
