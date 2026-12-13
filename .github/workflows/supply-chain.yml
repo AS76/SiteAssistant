@@ -9,6 +9,35 @@ permissions:
   contents: read
 
 jobs:
+  # Decides whether the SBOM has to be regenerated. Fail-closed: only a pull
+  # request that confidently changes no dependency file may skip it, and a
+  # failed, empty or partial classification runs the SBOM rather than skipping.
+  # The lockfiles of both workspaces count as dependency files.
+  dependency-changes:
+    name: SBOM needed
+    runs-on: ubuntu-latest
+    outputs:
+      deps: ${{ steps.diff.outputs.deps }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: diff
+        name: Classify the change
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" != "pull_request" ]; then echo "deps=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          base="${{ github.event.pull_request.base.sha }}"
+          if ! changed="$(git diff --name-only "$base"...HEAD)"; then echo "deps=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          if [ -z "$changed" ]; then echo "deps=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          if printf '%s\n' "$changed" | grep -qE '(^|/)(package\.json|package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|yarn\.lock)$|^\.github/workflows/supply-chain\.yml$'; then
+            echo "deps=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "deps=false" >> "$GITHUB_OUTPUT"
+            echo "No dependency file changed: SBOM generation skipped."
+          fi
+
   # Runs only on pull requests: the action needs the pull request refs to
   # compare the dependency changes against the base. The review is advisory
   # when it finds nothing, and blocks the merge when a change introduces a
@@ -27,10 +56,14 @@ jobs:
           fail-on-severity: high
 
   # Produces a CycloneDX software bill of materials from the lockfile on every
-  # push to main and every pull request, and keeps it as an artifact so the
-  # dependency surface of any commit can be audited later.
+  # push to main and on pull requests that touch a dependency file or this
+  # workflow, then keeps it as an artifact so the dependency surface of any
+  # commit can be audited later.
   sbom:
     name: SBOM (CycloneDX)
+    needs: dependency-changes
+    # Fail-closed: a missing output (classification failed) keeps the SBOM running.
+    if: always() && needs.dependency-changes.outputs.deps != 'false'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
