@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 const supported = new Set(['it', 'en']);
-const instanceAssistantDisabled = (env = process.env) => {
+export const instanceAssistantDisabled = (env = process.env) => {
   const value = String(env.ASSISTANT_INSTANCE_DISABLED ?? '').trim().toLowerCase();
   return value === '1' || value === 'true';
 };

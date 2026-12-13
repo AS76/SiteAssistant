@@ -1,4 +1,4 @@
-import { languageFromRequest, pageShell } from './privacy.mjs';
+import { instanceAssistantDisabled, languageFromRequest, pageShell } from './privacy.mjs';
 
 // Descriptive terms of use for the hosted demo. They exist so the footer can
 // link to a real page instead of a placeholder. They are not a contract and
@@ -7,6 +7,7 @@ import { languageFromRequest, pageShell } from './privacy.mjs';
 // page itself. Do not invent legal substance here.
 export function renderConditionsPage(language) {
   const it = language === 'it';
+  const instanceOff = instanceAssistantDisabled();
   return pageShell({
     language,
     title: it ? 'Condizioni d’uso della demo' : 'Demo terms of use',
@@ -27,7 +28,7 @@ export function renderConditionsPage(language) {
 <li>${it ? 'SiteAssistant in demo non è production-ready: funzionalità possono cambiare o essere rimosse senza preavviso.' : 'SiteAssistant in demo is not production-ready: features may change or be removed without notice.'}</li>
 <li>${it ? 'La demo non è un servizio di produzione: può essere modificata, sospesa o interrotta.' : 'The demo is not a production service: it may be changed, suspended or interrupted.'}</li>
 <li>${it ? 'Il funzionamento offline è limitato ad attività e diario di cantiere; gli altri moduli richiedono la connessione.' : 'Offline operation is limited to tasks and the site diary; other modules require a connection.'}</li>
-<li>${it ? 'Sull’istanza demo l’assistente AI è disattivato a livello di istanza e non può essere attivato dai proprietari dei cantieri.' : 'On the demo instance the AI assistant is disabled at instance level and cannot be enabled by site owners.'}</li>
+<li>${it ? (instanceOff ? 'Sull’istanza demo l’assistente AI è disattivato a livello di istanza e non può essere attivato dai proprietari dei cantieri.' : 'L’assistente AI è disattivato per impostazione predefinita; un proprietario di cantiere può attivarlo e l’informativa va aggiornata prima dell’attivazione.') : (instanceOff ? 'On the demo instance the AI assistant is disabled at instance level and cannot be enabled by site owners.' : 'The AI assistant is disabled by default; a site owner can enable it and the notice must be updated before activation.')}</li>
 </ul>
 <h2>${it ? 'Accesso' : 'Access'}</h2>
 <ul>
