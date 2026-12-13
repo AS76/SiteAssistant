@@ -15,7 +15,9 @@ value, not a legal claim — and must still be unrevoked and unexpired. Without 
 both actions answer 403 `REAUTHENTICATION_REQUIRED` and create no challenge and
 no credential. The window is re-checked inside the registration write
 transaction. Reading credentials, renaming one, and normal passkey login are
-unchanged and need no recent reauthentication.
+unchanged and need no recent reauthentication. The PWA asks for the current
+password in the passkey panel when the server refuses and retries the same
+action once.
 
 The client must retain `challenge_id` separately from the browser options.
 The browser credential response does **not** contain this identifier. Send the

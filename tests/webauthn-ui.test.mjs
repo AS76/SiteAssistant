@@ -131,6 +131,63 @@ test('every new passkey translation is present in both languages', () => {
   for (const key of keys) { assert.ok(messages.it[key]); assert.ok(messages.en[key]); }
 });
 
+test('stale reauthentication asks for the password and retries the rejected action', async () => {
+  for (const [action, retried] of [['register', ['register']], ['delete', ['delete', 'synthetic-id']]]) {
+    const calls = [], controls = [{ disabled: false }];
+    let password, confirmed = false, errors = 0;
+    const panel = { dataset: {}, isConnected: true, innerHTML: '', querySelectorAll: () => controls,
+      querySelector: selector => { assert.equal(selector, 'input[name=password]'); return { focus() {} }; } };
+    const form = { dataset: { passkeyAction: action, id: 'synthetic-id' }, elements: {}, closest: () => panel };
+    const context = createContext({ document: { addEventListener() {} }, confirm: () => true, t: key => messages.en[key], modalVersion: 1,
+      session: { user: { id: 'synthetic-user' } }, $: () => ({ initialFormState: '' }), modalFormState: () => 'reauth',
+      esc: String, button: (key, command) => `<button type="button" data-command="${command}">${messages.en[key]}</button>`,
+      api: {
+        reauthenticate: async input => { password = input.password; confirmed = true; },
+        deleteCredential: async id => {
+          if (!confirmed) throw Object.assign(new Error('Reauthenticate before managing passkeys.'), { code: 'REAUTHENTICATION_REQUIRED', status: 403 });
+          calls.push(['delete', id]);
+        },
+      },
+      runPasskey: async () => {
+        if (!confirmed) throw Object.assign(new Error('Reauthenticate before managing passkeys.'), { code: 'REAUTHENTICATION_REQUIRED', status: 403 });
+        calls.push(['register']);
+      },
+      showPasskeySecurity: async () => calls.push(['reload']),
+      passkeyFormError: () => { errors++; } });
+    runInContext(section('async function submitPasskeyForm(event) {', 'function showSettingsForm()'), context);
+    await context.submitPasskeyForm({ target: form, preventDefault() {} });
+    assert.equal(errors, 0, 'the refusal renders the password form, not a raw error');
+    assert.ok(panel.innerHTML.includes(messages.en.passkeyReauthRequired));
+    assert.ok(panel.innerHTML.includes(`data-passkey-action="reauth" data-retry="${action}" data-id="synthetic-id"`));
+    assert.ok(panel.innerHTML.includes('autocomplete="current-password" required'));
+    assert.deepEqual(calls, []);
+    const reauth = { dataset: { passkeyAction: 'reauth', retry: action, id: 'synthetic-id' },
+      elements: { password: { value: 'Synthetic-test-password!' } }, closest: () => panel };
+    await context.submitPasskeyForm({ target: reauth, preventDefault() {} });
+    assert.equal(password, 'Synthetic-test-password!');
+    assert.deepEqual(calls, [...[retried], ['reload']]);
+    assert.equal(controls[0].disabled, false);
+    assert.equal(panel.dataset.saving, undefined);
+  }
+});
+
+test('a failed password confirmation stays in the passkey panel', async () => {
+  let shown;
+  const controls = [{ disabled: false }];
+  const panel = { dataset: {}, isConnected: true, innerHTML: '', querySelectorAll: () => controls };
+  const form = { dataset: { passkeyAction: 'reauth', retry: 'delete', id: 'synthetic-id' },
+    elements: { password: { value: 'wrong' } }, closest: () => panel, querySelector: () => ({ focus() {} }) };
+  const context = createContext({ document: { addEventListener() {} }, t: key => messages.en[key], modalVersion: 1,
+    session: { user: { id: 'synthetic-user' } }, esc: String,
+    api: { reauthenticate: async () => { throw Object.assign(new Error('Password confirmation failed.'), { code: 'REAUTHENTICATION_FAILED', status: 401 }); } },
+    showPasskeySecurity: async () => { throw new Error('must not reload'); },
+    passkeyFormError: (_form, error) => { shown = error.code; } });
+  runInContext(section('async function submitPasskeyForm(event) {', 'function showSettingsForm()'), context);
+  await context.submitPasskeyForm({ target: form, preventDefault() {} });
+  assert.equal(shown, 'REAUTHENTICATION_FAILED');
+  assert.equal(controls[0].disabled, false);
+});
+
 test('passkey login validates email only, reuses session loading, and restores controls after errors', async () => {
   const submit = { disabled: false }, passkey = { disabled: false }, notice = { hidden: true };
   const controls = [submit, passkey], calls = [];
