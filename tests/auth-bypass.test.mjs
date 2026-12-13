@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { openTestDb } from './helpers/db.mjs';
 import { authFixture, requestListener } from './helpers/auth.mjs';
 import { createServer } from '../server/http.mjs';
+import { assertAuthBypassAllowed } from '../server/auth.mjs';
 import { createSite } from '../server/repository.mjs';
 import { createRateLimiter } from '../server/limits.mjs';
 
@@ -13,20 +14,27 @@ async function fixture(t, options = {}) {
   const site = await createSite(db, { code: 'BYPASS', name: 'Synthetic bypass site' });
   const auth = await authFixture(db, site);
   const warnings = t.mock.method(console, 'warn', () => {});
-  const request = requestListener(createServer(db, { authBypassUser: auth.users.viewer.email, ...options }));
+  const request = requestListener(createServer(db, { authBypassUser: auth.users.viewer.email, allowAuthBypass: true, ...options }));
   return { db, site, request, warnings, ...auth };
 }
 
-test('the server rejects bypass configuration in protected environments', t => {
+test('the bypass needs an explicit opt-in and stays unavailable in protected environments', t => {
   const keys = ['NODE_ENV', 'APP_ENV', 'RAILWAY_ENVIRONMENT_NAME', 'RAILWAY_ENVIRONMENT'];
-  const options = { authBypassUser: 'viewer@example.invalid' };
+  const options = { authBypassUser: 'viewer@example.invalid', allowAuthBypass: true };
+  t.assert.throws(() => assertAuthBypassAllowed('viewer@example.invalid', false, false), /ALLOW_AUTH_BYPASS=1/);
+  t.assert.throws(() => createServer({}, { authBypassUser: 'viewer@example.invalid', allowAuthBypass: false }), /ALLOW_AUTH_BYPASS=1/);
+  t.assert.doesNotThrow(() => assertAuthBypassAllowed('viewer@example.invalid', false, true));
+  t.assert.doesNotThrow(() => createServer({}, { authBypassUser: 'viewer@example.invalid', allowAuthBypass: true }));
+  // The opt-in never unlocks a protected environment.
   t.assert.throws(() => createServer({}, { ...options, production: true }), /AUTH_BYPASS_USER is disabled/);
+  t.assert.throws(() => assertAuthBypassAllowed('viewer@example.invalid', true, true), /AUTH_BYPASS_USER is disabled/);
   for (const key of keys) {
     const previous = process.env[key];
     try {
       for (const name of ['production', ' DEMO ', 'Staging']) {
         process.env[key] = name;
         t.assert.throws(() => createServer({}, options), /AUTH_BYPASS_USER is disabled/);
+        t.assert.throws(() => assertAuthBypassAllowed('viewer@example.invalid', false, true), /AUTH_BYPASS_USER is disabled/);
         t.assert.doesNotThrow(() => createServer({}, { authBypassUser: '   ' }));
       }
     } finally {
@@ -66,19 +74,49 @@ test('absent, empty and whitespace environment values retain AUTH_REQUIRED', asy
   t.assert.strictEqual(warnings.mock.callCount(), 0);
 });
 
-test('server reads AUTH_BYPASS_USER from the environment at creation', async t => {
+test('server reads AUTH_BYPASS_USER and ALLOW_AUTH_BYPASS from the environment at creation', async t => {
   const { db, users } = await fixture(t, { authBypassUser: '' });
-  const previous = process.env.AUTH_BYPASS_USER;
+  const previous = process.env.AUTH_BYPASS_USER, previousAllow = process.env.ALLOW_AUTH_BYPASS;
   let request;
   try {
     process.env.AUTH_BYPASS_USER = users.viewer.email;
+    process.env.ALLOW_AUTH_BYPASS = '1';
     request = requestListener(createServer(db));
   } finally {
     if (previous === undefined) delete process.env.AUTH_BYPASS_USER;
     else process.env.AUTH_BYPASS_USER = previous;
+    if (previousAllow === undefined) delete process.env.ALLOW_AUTH_BYPASS;
+    else process.env.ALLOW_AUTH_BYPASS = previousAllow;
   }
   t.assert.strictEqual((await request('/api/sites')).status, 200);
   t.assert.deepStrictEqual((await request('/api/health')).body, { status: 'ok', auth_bypass: true });
+});
+
+test('a bypass user without the environment opt-in stops server construction', t => {
+  const previousUser = process.env.AUTH_BYPASS_USER, previousAllow = process.env.ALLOW_AUTH_BYPASS;
+  t.after(() => {
+    if (previousUser === undefined) delete process.env.AUTH_BYPASS_USER;
+    else process.env.AUTH_BYPASS_USER = previousUser;
+    if (previousAllow === undefined) delete process.env.ALLOW_AUTH_BYPASS;
+    else process.env.ALLOW_AUTH_BYPASS = previousAllow;
+  });
+  process.env.AUTH_BYPASS_USER = 'viewer@example.invalid';
+  for (const value of [undefined, '', '0', 'true', 'yes']) {
+    if (value === undefined) delete process.env.ALLOW_AUTH_BYPASS;
+    else process.env.ALLOW_AUTH_BYPASS = value;
+    t.assert.throws(() => createServer({}), /ALLOW_AUTH_BYPASS=1/);
+    t.assert.throws(() => assertAuthBypassAllowed(), /ALLOW_AUTH_BYPASS=1/);
+  }
+  process.env.ALLOW_AUTH_BYPASS = '1';
+  t.assert.doesNotThrow(() => assertAuthBypassAllowed());
+  t.assert.doesNotThrow(() => createServer({}));
+  // An empty bypass user never needs the opt-in: production behaviour is unchanged.
+  for (const value of [undefined, '', '   ']) {
+    if (value === undefined) delete process.env.AUTH_BYPASS_USER;
+    else process.env.AUTH_BYPASS_USER = value;
+    t.assert.doesNotThrow(() => createServer({}));
+    t.assert.doesNotThrow(() => createServer({}, { production: true }));
+  }
 });
 
 test('unknown configured email fails closed while health reports configuration', async t => {

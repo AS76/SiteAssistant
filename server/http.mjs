@@ -233,6 +233,11 @@ const reconciliationHttpErrorKeys = {
   INVALID_JSON: 'invalidData', VALIDATION_ERROR: 'invalidData', RATE_LIMITED: 'rateLimited',
 };
 const rateLimitExempt = new Set(['/api/auth/login', '/api/auth/forgot', '/api/auth/password', '/api/auth/request', activatePath, invitationsPath]);
+// The four cookie-authenticated auth writes. Reads, public forms and the rest of
+// the API keep their existing checks.
+const sameOriginAuthWrites = new Set([
+  '/api/auth/login', '/api/auth/logout', '/api/auth/password', '/api/auth/reauthenticate',
+]);
 const authBypassExcluded = new Set([
   '/api/auth/login', '/api/auth/logout', '/api/auth/forgot', '/api/auth/request',
   '/api/auth/request/decide', '/api/auth/password', '/api/auth/me', '/api/auth/me/preferences', '/api/health', RESET_PATH, activatePath,
@@ -348,6 +353,22 @@ function isPublicOrigin(request, publicOrigin, production) {
   }
 }
 
+// Cookie-authenticated auth writes must come from this installation. A browser
+// declares where it comes from in `Sec-Fetch-Site` and `Origin`; a value that
+// disagrees with the configured public origin is refused before anything is
+// read or written. Clients that send neither header (API scripts,
+// server-to-server calls, existing fixtures) keep working unchanged.
+function assertSameOriginAuthWrite(request, publicOrigin) {
+  const forbidden = () => new RepositoryError(403, 'Cookie-authenticated writes must come from the same origin.', 'FORBIDDEN');
+  const fetchSite = request.headers['sec-fetch-site'];
+  if (typeof fetchSite === 'string' && fetchSite.trim() && fetchSite !== 'same-origin') throw forbidden();
+  const origin = request.headers.origin;
+  // No Origin header at all means no browser context to validate.
+  if (origin === undefined) return;
+  // An installation without a public origin cannot approve any browser origin.
+  if (publicOrigin === null || origin !== publicOrigin) throw forbidden();
+}
+
 // The caller owns the connection and closes it after the HTTP server stops.
 // The task and diary lists historically read `siteId`; every other list reads
 // `site_id`. Accept both and refuse unknown parameters, so a mistyped filter is
@@ -380,6 +401,7 @@ function createAuthRequestLimiter({ ipMax = 50 } = {}) {
 
 export function createServer(db, { limiter = createLoginLimiter(), production = process.env.NODE_ENV === 'production',
   authBypassUser = process.env.AUTH_BYPASS_USER || '',
+  allowAuthBypass = process.env.ALLOW_AUTH_BYPASS === '1',
   privacyConfig = loadPrivacyConfig(),
   trustedProxyIps = process.env.TRUSTED_PROXY_IPS || '',
   mailer = sendMail, ownerEmail = process.env.OWNER_EMAIL,
@@ -407,7 +429,7 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
   // A missing PUBLIC_URL is accepted so login and sessions keep working; every
   // flow that needs an absolute public link checks publicUrl and fails closed.
   const publicOrigin = publicUrl === null ? null : new URL(publicUrl).origin;
-  assertAuthBypassAllowed(authBypassUser, production);
+  assertAuthBypassAllowed(authBypassUser, production, allowAuthBypass);
   const clientIp = createClientIpResolver(trustedProxyIps);
   const passkeys = createWebAuthn(db, webauthn);
   const passkeyLimiter = createAuthRequestLimiter();
@@ -462,6 +484,9 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
       const taskAssignmentDetail = /^\/api\/tasks\/[^/]+$/.test(path) && url.searchParams.get('include') === 'assignment_history';
       const deviationRegistryDetail = /^\/api\/deviations\/[^/]+$/.test(path) && url.searchParams.get('include') === 'registry_history';
       const method = request.method;
+      // Origin gate for cookie-authenticated auth writes: before the body is read,
+      // before authentication and before any session or password mutation.
+      if (method === 'POST' && sameOriginAuthWrites.has(path)) assertSameOriginAuthWrite(request, publicOrigin);
       const ip = clientIp(request);
       if (path === '/api/notice-status' && method === 'GET') {
         response.setHeader('Cache-Control', 'no-store');

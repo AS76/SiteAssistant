@@ -323,7 +323,7 @@ test('activation rejects a short password and the accepted password works at log
 });
 
 test('a site owner and a bypass identity cannot administer invitations with no email disclosure', async t => {
-  const f = await fixture(t, { authBypassUser: adminEmail });
+  const f = await fixture(t, { authBypassUser: adminEmail, allowAuthBypass: true });
   const { id } = await issued(t, f);
   const site = await createSite(f.db, { code: 'SYNTHETIC-INVITE', name: 'Synthetic site' });
   const ownerEmail = 'site-owner@example.invalid';
