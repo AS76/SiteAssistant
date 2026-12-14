@@ -32,7 +32,7 @@
     "migrations:schema": "node scripts/migrations-schema.mjs"
   },
   "devDependencies": {
-    "@electric-sql/pglite": "0.5.15"
+    "@electric-sql/pglite": "0.6.3"
   },
   "dependencies": {
     "@simplewebauthn/server": "^14.2.0",

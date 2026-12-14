@@ -313,6 +313,8 @@ npm run migrations:schema -- sqlite
 
 The manifest records each version, filename and SHA-256 for both dialects in version order. Only CRLF is normalized to LF before hashing. The SQLite snapshot comes from Node 24's bundled SQLite on a newly migrated database. PGlite checks migration execution and the common table, view and column layout with SQLite.
 
+`@electric-sql/pglite` 0.6.3 embeds PostgreSQL 19.0. Treat PGlite as a fast test-development engine, not as a PostgreSQL 16 oracle: it checks migration execution and the common table, view and column layout with SQLite, plus the inspection-table subset against `pg16.schema.json`. It does not prove full catalogue parity with PostgreSQL 16. The real `postgres:16` CI job and `npm run test:pg` remain authoritative; the exact PostgreSQL 16 catalogue comparison is skipped without a real PostgreSQL 16 database.
+
 Generate the PostgreSQL snapshot against an isolated, already running PostgreSQL **16** test database. Set `DATABASE_URL_TEST` to that database in the shell and set `SA_TEST_DB` if its name differs from `siteassistant_test`.
 
 ```sh
