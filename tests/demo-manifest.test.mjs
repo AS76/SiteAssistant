@@ -385,6 +385,85 @@ test('text is preserved exactly: numeric-looking and JSON-looking strings', asyn
   });
 });
 
+test('JSON/JSONB columns preserve JSON scalar types', async t => {
+  await t.test('canonicalScalar keeps JSON scalar types for json/jsonb columns', () => {
+    // A JSON column parses its stored text and keeps JSON scalar types:
+    // numbers as numbers, booleans as booleans, strings as strings.
+    assert.deepEqual(canonicalScalar('{"quantity":1,"recorded_late":false}', 'json'),
+      { quantity: 1, recorded_late: false });
+    assert.deepEqual(canonicalScalar('{"quantity":1,"recorded_late":false}', 'jsonb'),
+      { quantity: 1, recorded_late: false });
+    // The same document already parsed by the driver canonicalises alike.
+    assert.deepEqual(canonicalScalar({ quantity: 1, recorded_late: false }, 'jsonb'),
+      { quantity: 1, recorded_late: false });
+    // No SQL numeric/boolean/date normalisation: JSON scalars keep their type.
+    assert.equal(canonicalScalar('1', 'json'), 1);
+    assert.equal(canonicalScalar('"1"', 'json'), '1');
+    assert.equal(canonicalScalar('true', 'json'), true);
+    assert.equal(canonicalScalar('null', 'json'), null);
+    assert.equal(canonicalScalar(1, 'json'), 1);
+    assert.equal(canonicalScalar(true, 'json'), true);
+    // A type change inside the document changes the canonical value.
+    assert.notDeepEqual(canonicalScalar('{"quantity":1,"recorded_late":false}', 'json'),
+      canonicalScalar('{"quantity":"1","recorded_late":"0"}', 'json'));
+    // Key order does not matter: object keys canonicalise in sorted order.
+    assert.deepEqual(canonicalScalar('{"recorded_late":false,"quantity":1}', 'json'),
+      canonicalScalar('{"quantity":1,"recorded_late":false}', 'json'));
+    // Text that is not valid JSON stays the exact text.
+    assert.equal(canonicalScalar('not json', 'json'), 'not json');
+    assert.equal(canonicalScalar('{"unterminated', 'jsonb'), '{"unterminated');
+    // Non-JSON columns are untouched by the JSON rules.
+    assert.equal(canonicalScalar('{"quantity":1}', 'text'), '{"quantity":1}');
+    assert.equal(canonicalScalar('{"quantity":1}', 'numeric'), '{"quantity":1}');
+  });
+
+  await t.test('fixture snapshots fail verify on type changes and verify on key reorder', async () => {
+    const sqlite = await sqliteDemo(t);
+    await seedDemo(sqlite);
+    await sqlite.exec('CREATE TABLE json_snapshot_probe (id TEXT PRIMARY KEY, snapshot JSON)');
+    await sqlite.run("INSERT INTO json_snapshot_probe (id, snapshot) VALUES (?, ?)",
+      'probe-1', '{"quantity":1,"recorded_late":false}');
+    const sqliteManifest = await buildManifestDemo(sqlite, OPTIONS);
+    assert.equal((await verifyManifestDemo(sqlite, sqliteManifest)).ok, true);
+
+    const pg = await wbsDatabase(t, 'pg');
+    await seedDemo(pg);
+    await pg.exec('CREATE TABLE json_snapshot_probe (id TEXT PRIMARY KEY, snapshot JSONB)');
+    await pg.run("INSERT INTO json_snapshot_probe (id, snapshot) VALUES (?, ?)",
+      'probe-1', '{"quantity":1,"recorded_late":false}');
+    const pgManifest = await buildManifestDemo(pg, OPTIONS);
+    assert.equal((await verifyManifestDemo(pg, pgManifest)).ok, true);
+
+    // The same stored snapshot hashes identically on both dialects.
+    assert.deepEqual(pgManifest.tables.json_snapshot_probe, sqliteManifest.tables.json_snapshot_probe,
+      'the JSON fixture must hash identically on SQLite and PostgreSQL');
+
+    // Same values, different JSON types: a different stored snapshot, so the
+    // row hash changes and verification fails.
+    await sqlite.run("UPDATE json_snapshot_probe SET snapshot = ? WHERE id = ?",
+      '{"quantity":"1","recorded_late":"0"}', 'probe-1');
+    let result = await verifyManifestDemo(sqlite, sqliteManifest);
+    assert.equal(result.ok, false);
+    assert.ok(result.differences.some(d =>
+      d.table === 'json_snapshot_probe' && d.key === '["probe-1"]' && d.reason === 'row-hash'));
+
+    await pg.run("UPDATE json_snapshot_probe SET snapshot = ? WHERE id = ?",
+      '{"quantity":"1","recorded_late":"0"}', 'probe-1');
+    result = await verifyManifestDemo(pg, pgManifest);
+    assert.equal(result.ok, false);
+    assert.ok(result.differences.some(d =>
+      d.table === 'json_snapshot_probe' && d.key === '["probe-1"]' && d.reason === 'row-hash'));
+
+    // Key order changes with the same values still verify: stable keys.
+    await sqlite.run("UPDATE json_snapshot_probe SET snapshot = ? WHERE id = ?",
+      '{"recorded_late":false,"quantity":1}', 'probe-1');
+    await pg.run("UPDATE json_snapshot_probe SET snapshot = ? WHERE id = ?",
+      '{"recorded_late":false,"quantity":1}', 'probe-1');
+    assert.equal((await verifyManifestDemo(sqlite, sqliteManifest)).ok, true);
+    assert.equal((await verifyManifestDemo(pg, pgManifest)).ok, true);
+  });
+});
+
 test('verify validates the recorded manifest and recomputes its digests', async t => {
   const db = await sqliteDemo(t);
   await seedDemo(db);

@@ -55,9 +55,14 @@
 // numeric strings canonicalise exactly, without a round trip through a binary
 // floating-point number, so '12000.0000000000001' never collapses onto
 // '12000' while '1.50' still normalises to '1.5' and a number expands to the
-// same plain-decimal form. canonicalJson() serialises
-// the normalised value with sorted object keys and no whitespace, so equal
-// content always produces identical bytes.
+// same plain-decimal form. A JSON/JSONB column (declared type `json` or
+// `jsonb`) canonicalises as the JSON document it holds, never through the SQL
+// scalar rules: numbers stay numbers, booleans stay booleans, strings stay
+// strings and null stays null, so `{"quantity":1,"recorded_late":false}` and
+// `{"quantity":"1","recorded_late":"0"}` are different stored snapshots that
+// can never hash alike, while object keys still canonicalise in sorted order.
+// canonicalJson() serialises the normalised value with sorted object keys and
+// no whitespace, so equal content always produces identical bytes.
 import { createHash } from 'node:crypto';
 import { demoDatabaseIsSqlite, requireDemoDatabase } from './demo-seed-environment.mjs';
 
@@ -112,6 +117,12 @@ const TEMPORAL_TYPES = new Set([
   'time with time zone',
   'time without time zone',
 ]);
+
+// Declared column types that hold JSON documents (`json`, `jsonb`). A JSON
+// column canonicalises as the document it holds, not as its container: the
+// driver may return the stored text (SQLite keeps the snapshot as TEXT) or
+// the parsed value (PostgreSQL JSON/JSONB), and the two must hash alike.
+const JSON_TYPE = /\bjsonb?\b/i;
 
 // Canonical decimal text for a plain decimal string, without any round trip
 // through a binary floating-point number: sign, leading zeros and trailing
@@ -206,8 +217,44 @@ function canonicalString(value, columnType) {
   return value;
 }
 
+// Canonical JSON value with JSON scalar types preserved exactly: numbers as
+// numbers, booleans as booleans, strings as strings, null as null, and
+// arrays/objects canonicalised recursively with sorted keys. The SQL
+// numeric/boolean/date normalisation never applies to JSON scalars: inside a
+// JSON document `1` is a number and `"1"` is a string, and the two are
+// different stored values that must hash differently.
+function canonicalJsonValue(value) {
+  if (value === null) return null;
+  if (typeof value === 'boolean' || typeof value === 'number' || typeof value === 'string') return value;
+  if (Array.isArray(value)) return value.map(canonicalJsonValue);
+  if (typeof value === 'object') {
+    const object = {};
+    for (const key of Object.keys(value).sort()) object[key] = canonicalJsonValue(value[key]);
+    return object;
+  }
+  return String(value);
+}
+
+// A JSON/JSONB column canonicalises as the JSON document it holds. The driver
+// may return the stored text (SQLite) or the parsed value (PostgreSQL): text
+// is parsed first, a parsed value is canonicalised as it is, and text that is
+// not valid JSON is preserved exactly, like any other text column, so a
+// container-level change stays visible.
+function canonicalJsonColumn(value) {
+  if (typeof value === 'string') {
+    try {
+      return canonicalJsonValue(JSON.parse(value));
+    } catch {
+      return value;
+    }
+  }
+  if (value !== null && typeof value === 'object') return canonicalJsonValue(value);
+  return value;
+}
+
 export function canonicalScalar(value, columnType = null) {
   if (value === null || value === undefined) return null;
+  if (JSON_TYPE.test(columnType ?? '')) return canonicalJsonColumn(value);
   if (value instanceof Date) {
     // A SQL DATE column holds a calendar day: hash the day, not the full
     // instant, so PostgreSQL's Date and SQLite's date-only text agree.
