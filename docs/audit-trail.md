@@ -41,6 +41,28 @@ cannot reconstruct what was on screen. Reading the module is a separate right:
 a reader who cannot read the WBS module cannot read WBS events, in filtered and
 unfiltered listings alike.
 
+## Authentication activity and its pruning exception
+
+`auth_events` records authentication activity — sign-in successes and failures,
+passkey events, session and account lifecycle — and is a separate table from
+`audit_events`. The privacy notice declares a 90-day retention for it, so
+migration 110 gives the otherwise append-only table one narrow pruning path:
+rows older than a cutoff that is itself at least 30 days old may be deleted,
+and rows held by an open investigation are excluded.
+
+One event is excluded from every pruning path at any age:
+`account.erasure_objects_pending`. It is the durable record that an object
+cleanup for an account erasure failed and is still pending; the retry path
+(`retryObjectDeletions`) resolves its target through that row, so deleting it
+would drop the retry handle. The SQLite query, the PostgreSQL function
+(migration 112) and the privileged maintenance script
+(`scripts/retention-auth-events.mjs`) apply the same predicate, and the dry-run
+count uses the same clause as the applied DELETE.
+
+This is an exception, not a promise: authentication evidence outside that
+pending record is still pruned after 90 days, and this page does not claim that
+all evidence is retained forever.
+
 ## Covered entities
 
 `hse_event`, `certification`, `tool`, `site`, `hse_asset`, `hse_inspection`,
