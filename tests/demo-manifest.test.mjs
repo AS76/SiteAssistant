@@ -16,6 +16,7 @@ const INITIAL_ENV = Object.fromEntries(ENV_KEYS.map(key => [key, process.env[key
 
 import { openDb, closeDb } from '../server/db.mjs';
 import { FORMAT_VERSION, buildManifest, canonicalJson, canonicalScalar, verifyManifest } from '../server/demo-manifest.mjs';
+import { SqliteStorage } from '../server/storage/sqlite.mjs';
 import { provisionDemoFixture } from './helpers/demo-seed.mjs';
 import { wbsDatabase } from './helpers/wbs.mjs';
 
@@ -305,6 +306,23 @@ test('text is preserved exactly: numeric-looking and JSON-looking strings', asyn
     assert.equal(canonicalScalar('9007199254740993', 'bigint'), '9007199254740993');
   });
 
+  await t.test('timestamp fractions beyond milliseconds survive verbatim', () => {
+    // More than three fractional-second digits must not round through Date:
+    // neighbouring microseconds stay different canonical values instead of
+    // collapsing onto the same millisecond rendering.
+    assert.equal(canonicalScalar('2026-12-08T08:30:00.123001Z'), '2026-12-08T08:30:00.123001Z');
+    assert.equal(canonicalScalar('2026-12-08T08:30:00.123999Z'), '2026-12-08T08:30:00.123999Z');
+    assert.notEqual(canonicalScalar('2026-12-08T08:30:00.123001Z'), canonicalScalar('2026-12-08T08:30:00.123999Z'));
+    // An explicit offset still normalises to UTC with the fraction preserved,
+    // and a no-offset value is UTC, never the process-local zone.
+    assert.equal(canonicalScalar('2026-12-08T09:30:00.123001+01:00'), '2026-12-08T08:30:00.123001Z');
+    assert.equal(canonicalScalar('2026-12-08 08:30:00.123001'), '2026-12-08T08:30:00.123001Z');
+    // Trailing zeros trim; millisecond precision keeps its padded form.
+    assert.equal(canonicalScalar('2026-12-08T08:30:00.1234500Z'), '2026-12-08T08:30:00.12345Z');
+    assert.equal(canonicalScalar('2026-12-08T08:30:00.1Z'), '2026-12-08T08:30:00.100Z');
+    assert.equal(canonicalScalar('2026-12-08T08:30:00Z'), '2026-12-08T08:30:00.000Z');
+  });
+
   await t.test('a SQL DATE column hashes its calendar day, not the instant', () => {
     assert.equal(canonicalScalar(new Date('2026-12-08T00:00:00.000Z'), 'date'), '2026-12-08');
     assert.equal(canonicalScalar(new Date('2026-12-08T00:00:00.000Z'), 'date'), canonicalScalar('2026-12-08', 'date'));
@@ -446,6 +464,80 @@ test('a no-offset timestamp verifies identically under any process time zone', a
   const result = await withEnv({ TZ: 'America/New_York' }, () => verifyManifestDemo(db, manifest));
   assert.equal(result.ok, true,
     `verification must not depend on the process time zone: ${JSON.stringify(result.differences)}`);
+});
+
+test('sub-millisecond fractions stay distinct row digests and verify under any TZ', async t => {
+  const db = await sqliteDemo(t);
+  await seedDemo(db);
+  const task = await db.get('SELECT id FROM tasks ORDER BY id LIMIT 1');
+  const first = '2026-12-08T08:30:00.123001Z';
+  const second = '2026-12-08T08:30:00.123999Z';
+
+  await db.run('UPDATE tasks SET created_at = ? WHERE id = ?', first, task.id);
+  const manifest = await withEnv({ TZ: 'UTC' }, () => buildManifestDemo(db, OPTIONS));
+  // The unchanged value verifies identically under another process time zone.
+  const sameTz = await withEnv({ TZ: 'America/New_York' }, () => verifyManifestDemo(db, manifest));
+  assert.equal(sameTz.ok, true,
+    `unchanged rows must verify under any TZ: ${JSON.stringify(sameTz.differences)}`);
+
+  // The neighbouring microsecond is a different instant: the row digest must
+  // change, where the old Date round trip collapsed both onto '...00.123Z'.
+  await db.run('UPDATE tasks SET created_at = ? WHERE id = ?', second, task.id);
+  const changed = await verifyManifestDemo(db, manifest);
+  assert.equal(changed.ok, false);
+  assert.ok(changed.differences.some(d =>
+    d.table === 'tasks' && d.key === `["${task.id}"]` && d.reason === 'row-hash'));
+
+  // Each value builds and verifies a valid manifest of its own, keeping its
+  // exact fraction in the row digest.
+  const rebuilt = await buildManifestDemo(db, OPTIONS);
+  assert.equal((await verifyManifestDemo(db, rebuilt)).ok, true);
+  const rowDigest = (source, key) =>
+    source.tables.tasks.rows.find(row => canonicalJson(row.key) === `["${key}"]`).sha256;
+  assert.notEqual(rowDigest(manifest, task.id), rowDigest(rebuilt, task.id));
+});
+
+test('buildManifest reads every covered table in one consistent snapshot', async t => {
+  // A file-backed database so two connections can race: one builds the
+  // manifest while the other commits between the first and the last table
+  // read. Probe tables at the two ends of the discovery order make a mixed
+  // read visible in the manifest itself.
+  const path = await tempSqlitePath(t);
+  const seeded = await openDb(path, { driver: 'sqlite' });
+  await seedDemo(seeded);
+  await seeded.exec('CREATE TABLE aaa_snapshot_probe (value TEXT)');
+  await seeded.exec("INSERT INTO aaa_snapshot_probe (value) VALUES ('before')");
+  await seeded.exec('CREATE TABLE zzz_snapshot_probe (value TEXT)');
+  await seeded.exec("INSERT INTO zzz_snapshot_probe (value) VALUES ('before')");
+  const before = await buildManifestDemo(seeded, OPTIONS);
+  await closeDb(seeded);
+
+  const reader = new SqliteStorage(path);
+  const writer = new SqliteStorage(path);
+  t.after(() => { reader.close(); writer.close(); });
+  // The writer waits for the commit for up to a minute: SQLite refuses to
+  // commit while the reader's transaction holds its shared lock, so the
+  // commit either lands before the first read or after the last one, never
+  // between two table reads.
+  await writer.exec('PRAGMA busy_timeout = 60000');
+
+  const reading = buildManifestDemo(reader, OPTIONS);
+  const writing = writer.transaction(async tx => {
+    await tx.run("UPDATE aaa_snapshot_probe SET value = 'after'");
+    await tx.run("UPDATE zzz_snapshot_probe SET value = 'after'");
+  });
+  const raced = await reading;
+  await writing;
+
+  const after = await buildManifestDemo(reader, OPTIONS);
+  const racedJson = canonicalJson(raced.tables);
+  const beforeJson = canonicalJson(before.tables);
+  const afterJson = canonicalJson(after.tables);
+  assert.notEqual(beforeJson, afterJson, 'the probe change must be visible between the two states');
+  // The snapshot guarantee: the raced manifest is exactly the pre-commit or
+  // exactly the post-commit state, never a mix of the two probe tables.
+  assert.ok(racedJson === beforeJson || racedJson === afterJson,
+    'a commit racing the build must never split the manifest into mixed states');
 });
 
 test('SQLite date-only text and PostgreSQL DATE columns hash alike (PGlite)', async t => {

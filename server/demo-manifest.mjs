@@ -6,7 +6,10 @@
 // plus a single aggregate digest over the canonical metadata and every digest.
 // verifyManifest(db, expected) rebuilds the manifest from the database and
 // compares it, returning `{ ok, differences }` without ever exposing row
-// values. The module performs reads only: no writes, no network.
+// values. Every covered-table read happens inside one read transaction, so
+// the manifest is a single consistent snapshot: a commit that lands while it
+// is being built can never mix pre- and post-commit rows into it. The module
+// performs reads only: no writes, no network.
 //
 // Scope. Tables are discovered from the live schema (sqlite_master + PRAGMA
 // table_info on SQLite, information_schema on PostgreSQL for the configured
@@ -24,7 +27,8 @@
 // Canonicalisation. canonicalScalar() normalises each value so the two
 // dialects and the same logical value in different encodings hash alike:
 // booleans and numbers to canonical decimal strings ('1'/'0' for booleans),
-// timestamps to ISO UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`), null unchanged.
+// timestamps to ISO UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`, with sub-millisecond
+// fractions preserved verbatim), null unchanged.
 // Text is preserved exactly: a column that stores text holds text, so a
 // value like '001' or '{"a":1}' hashes as the text it is, never as the
 // number or structure it looks like, and any change to that text changes the
@@ -33,7 +37,10 @@
 // BIGINT arrive as text) normalises as a number, and a string that is a real
 // ISO timestamp normalises to UTC, because seeds store timestamps as TEXT on
 // SQLite and as timestamp types on PostgreSQL while the driver may render
-// either as a string. A date-only string (`YYYY-MM-DD`) is left untouched.
+// either as a string. Fractional seconds beyond milliseconds never round
+// through Date: the whole-second instant is converted and the original
+// fraction is appended exactly, so distinct sub-millisecond values stay
+// distinct. A date-only string (`YYYY-MM-DD`) is left untouched.
 // Three further rules keep the two engines and any process time zone
 // deterministic: a timestamp with no explicit offset is parsed as UTC, never
 // in the process-local zone; a SQL DATE column hashes its calendar day
@@ -72,9 +79,11 @@ const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
 // A timestamp carries a date and a time; a date alone (YYYY-MM-DD) is left as
 // it is. Offsets and the space separator are accepted and normalised to UTC.
 const TIMESTAMP_STRING = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:?\d{2})?$/;
-// An explicit offset (`Z` or `±HH[:]MM`) ends the timestamp; without one the
-// value is a UTC timestamp and must never be read through the process zone.
-const TIMESTAMP_OFFSET = /(?:Z|[+-]\d{2}:?\d{2})$/;
+// The same grammar with capture groups, used by the precision-preserving
+// canonicalisation. An explicit offset (`Z` or `±HH[:]MM`) ends the
+// timestamp; without one the value is a UTC timestamp and must never be read
+// through the process zone.
+const TIMESTAMP_PARTS = /^(\d{4}-\d{2}-\d{2})[T ](\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,9}))?(Z|[+-]\d{2}:?\d{2})?$/;
 // Declared column types whose string values are numbers the driver rendered
 // as text (PostgreSQL NUMERIC and BIGINT, and their SQLite affinities).
 const NUMERIC_TYPE = /\b(?:tinyint|smallint|mediumint|int|integer|bigint|serial|numeric|decimal|real|float|double)\b/i;
@@ -122,6 +131,28 @@ function canonicalNumberString(source) {
   return number.toString();
 }
 
+// Canonical UTC text for a timestamp string, without losing fractional
+// precision. Date parsing keeps only millisecond fractions, so routing the
+// whole string through Date collapses '2026-12-08T08:30:00.123001Z' and
+// '...123999Z' onto the same '...123Z'. Split the components out instead,
+// convert the whole-second UTC instant through Date (offset included; no
+// offset means UTC, never the process-local zone), and append the original
+// fraction exactly: up to three digits keep the millisecond rendering
+// (padded), more digits survive verbatim with only trailing zeros trimmed,
+// so every distinct sub-millisecond value stays distinct. Returns null when
+// the instant is not real, keeping the previous fall-through behaviour.
+function canonicalTimestampString(text) {
+  const normalized = text.includes('T') ? text : text.replace(' ', 'T');
+  const match = TIMESTAMP_PARTS.exec(normalized);
+  if (!match) return null;
+  const [, day, hour, minute, second, fraction = '', offset = ''] = match;
+  const instant = new Date(`${day}T${hour}:${minute}:${second}${offset || 'Z'}`);
+  if (Number.isNaN(instant.getTime())) return null;
+  const trimmed = fraction.replace(/0+$/, '');
+  const digits = trimmed.length <= 3 ? trimmed.padEnd(3, '0') : trimmed;
+  return `${instant.toISOString().slice(0, 19)}.${digits}Z`;
+}
+
 function canonicalString(value, columnType) {
   // Text is preserved exactly: numeric-looking and JSON-looking strings keep
   // their exact bytes, so '001' and '1' (or '{"a":1}' and a parsed object)
@@ -129,12 +160,8 @@ function canonicalString(value, columnType) {
   // only so the dialects hash alike, never to reinterpret text.
   if (NUMERIC_TYPE.test(columnType ?? '')) return canonicalNumberString(value);
   if (TIMESTAMP_STRING.test(value)) {
-    const normalized = value.includes('T') ? value : value.replace(' ', 'T');
-    // No explicit offset means UTC, never the process-local zone: the same
-    // unchanged row must verify identically under every TZ.
-    const utc = TIMESTAMP_OFFSET.test(normalized) ? normalized : `${normalized}Z`;
-    const parsed = new Date(utc);
-    if (!Number.isNaN(parsed.getTime())) return parsed.toISOString();
+    const canonical = canonicalTimestampString(value);
+    if (canonical !== null) return canonical;
   }
   return value;
 }
@@ -220,6 +247,24 @@ async function tableSchema(db, sqlite, table) {
   };
 }
 
+// Every covered-table read happens inside one read transaction, so the
+// manifest always describes a single consistent snapshot: a commit that lands
+// while the manifest is being built can never leak a mix of pre- and
+// post-commit rows into it. SQLite: BEGIN..COMMIT on the storage's one
+// connection — the first read pins the shared lock and the snapshot until
+// COMMIT. PostgreSQL: REPEATABLE READ, READ ONLY on a dedicated connection —
+// every statement sees the snapshot fixed at the first read, and no schema
+// initialisation or migration can run. Nothing is written; the transaction is
+// rolled back on error and is never held after the manifest is built.
+async function readSnapshot(db, sqlite, fn) {
+  if (sqlite) return db.transaction(fn);
+  return db.transaction(async tx => {
+    // SET TRANSACTION must be the first statement of the transaction.
+    await tx.exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY');
+    return fn(tx);
+  });
+}
+
 export async function buildManifest(db, { dataset = 'demo', seedVersion = null, referenceDay = null } = {}) {
   await requireDemoDatabase(db, { readOnly: true });
   if (typeof dataset !== 'string' || !dataset.trim()) throw new Error('The manifest dataset must be a non-empty string.');
@@ -229,33 +274,36 @@ export async function buildManifest(db, { dataset = 'demo', seedVersion = null, 
   if (referenceDay !== null && referenceDay !== undefined) assertReferenceDay(referenceDay);
 
   const sqlite = await demoDatabaseIsSqlite(db);
-  const tables = {};
-  for (const table of await discoverTables(db, sqlite)) {
-    const { columns, keyColumns, types } = await tableSchema(db, sqlite, table);
-    const hashed = columns.filter(column => !EXCLUDED_COLUMNS.includes(column));
-    if (keyColumns.some(column => EXCLUDED_COLUMNS.includes(column))) {
-      throw new Error(`Excluded column participates in the primary key of ${table}: refusing to cover it.`);
+  const tables = await readSnapshot(db, sqlite, async read => {
+    const built = {};
+    for (const table of await discoverTables(read, sqlite)) {
+      const { columns, keyColumns, types } = await tableSchema(read, sqlite, table);
+      const hashed = columns.filter(column => !EXCLUDED_COLUMNS.includes(column));
+      if (keyColumns.some(column => EXCLUDED_COLUMNS.includes(column))) {
+        throw new Error(`Excluded column participates in the primary key of ${table}: refusing to cover it.`);
+      }
+      const rows = await read.all(`SELECT ${hashed.map(quoteIdentifier).join(', ')} FROM ${quoteIdentifier(table)}`);
+      const entries = rows.map(row => {
+        const canonical = {};
+        for (const column of hashed) canonical[column] = canonicalScalar(row[column], types[column]);
+        const json = serialize(canonical);
+        // Primary key values form the row key; a table without one falls back to
+        // its own digest, which is a stable canonical order and a unique key per
+        // content. Duplicate rows share one key and one digest: their
+        // multiplicity is guarded by the multiset comparison in verifyManifest,
+        // not by `count` alone.
+        const key = keyColumns.length ? keyColumns.map(column => row[column]) : sha256(json);
+        return { key, sha256: sha256(json) };
+      });
+      entries.sort((a, b) => {
+        const left = canonicalJson(a.key);
+        const right = canonicalJson(b.key);
+        return left < right ? -1 : left > right ? 1 : 0;
+      });
+      built[table] = { count: entries.length, sha256: sha256(canonicalJson(entries)), rows: entries };
     }
-    const rows = await db.all(`SELECT ${hashed.map(quoteIdentifier).join(', ')} FROM ${quoteIdentifier(table)}`);
-    const entries = rows.map(row => {
-      const canonical = {};
-      for (const column of hashed) canonical[column] = canonicalScalar(row[column], types[column]);
-      const json = serialize(canonical);
-      // Primary key values form the row key; a table without one falls back to
-      // its own digest, which is a stable canonical order and a unique key per
-      // content. Duplicate rows share one key and one digest: their
-      // multiplicity is guarded by the multiset comparison in verifyManifest,
-      // not by `count` alone.
-      const key = keyColumns.length ? keyColumns.map(column => row[column]) : sha256(json);
-      return { key, sha256: sha256(json) };
-    });
-    entries.sort((a, b) => {
-      const left = canonicalJson(a.key);
-      const right = canonicalJson(b.key);
-      return left < right ? -1 : left > right ? 1 : 0;
-    });
-    tables[table] = { count: entries.length, sha256: sha256(canonicalJson(entries)), rows: entries };
-  }
+    return built;
+  });
   const aggregate_sha256 = sha256(canonicalJson({
     format_version: FORMAT_VERSION,
     dataset,
