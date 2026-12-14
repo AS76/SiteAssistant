@@ -55,12 +55,22 @@
 // numeric strings canonicalise exactly, without a round trip through a binary
 // floating-point number, so '12000.0000000000001' never collapses onto
 // '12000' while '1.50' still normalises to '1.5' and a number expands to the
-// same plain-decimal form. A JSON/JSONB column (declared type `json` or
-// `jsonb`) canonicalises as the JSON document it holds, never through the SQL
-// scalar rules: numbers stay numbers, booleans stay booleans, strings stay
-// strings and null stays null, so `{"quantity":1,"recorded_late":false}` and
+// same plain-decimal form. A JSON column — declared type `json`/`jsonb`, or
+// on SQLite a column named in a json_valid(<column>) CHECK constraint
+// (detected from the table's own sqlite_master.sql entry, so
+// diary_entry_versions.snapshot, TEXT with that guard on SQLite and JSONB on
+// PostgreSQL, is covered from the real migration schema) — canonicalises as
+// the JSON document it holds, never through the SQL scalar rules: numbers
+// stay numbers, booleans stay booleans, strings stay strings and null stays
+// null, so `{"quantity":1,"recorded_late":false}` and
 // `{"quantity":"1","recorded_late":"0"}` are different stored snapshots that
-// can never hash alike, while object keys still canonicalise in sorted order.
+// can never hash alike, while object keys still canonicalise in sorted
+// order. The canonicaliser is dialect-aware because each driver hands a JSON
+// column over differently: SQLite returns the stored text, which is parsed
+// as JSON (text that is not valid JSON stays exact text); PostgreSQL returns
+// the already parsed value, where a string is already a JSON string scalar
+// and is never parsed again, so the JSON string "1" never collapses onto the
+// JSON number 1, nor "true" onto true.
 // canonicalJson() serialises the normalised value with sorted object keys and
 // no whitespace, so equal content always produces identical bytes.
 import { createHash } from 'node:crypto';
@@ -123,6 +133,13 @@ const TEMPORAL_TYPES = new Set([
 // driver may return the stored text (SQLite keeps the snapshot as TEXT) or
 // the parsed value (PostgreSQL JSON/JSONB), and the two must hash alike.
 const JSON_TYPE = /\bjsonb?\b/i;
+
+// A json_valid(<column>) CHECK constraint in a SQLite CREATE TABLE marks a
+// column that stores a JSON document even though its declared type is TEXT
+// (diary_entry_versions.snapshot is declared exactly that way in migration
+// 045). sqlite_master.sql keeps the original statement text, so the manifest
+// detects these columns from the real schema, never from a table name.
+const JSON_VALID_COLUMN = /\bjson_valid\s*\(\s*(?:"([A-Za-z_][A-Za-z0-9_$]*)"|`([A-Za-z_][A-Za-z0-9_$]*)`|([A-Za-z_][A-Za-z0-9_$]*))\s*\)/gi;
 
 // Canonical decimal text for a plain decimal string, without any round trip
 // through a binary floating-point number: sign, leading zeros and trailing
@@ -235,26 +252,38 @@ function canonicalJsonValue(value) {
   return String(value);
 }
 
-// A JSON/JSONB column canonicalises as the JSON document it holds. The driver
-// may return the stored text (SQLite) or the parsed value (PostgreSQL): text
-// is parsed first, a parsed value is canonicalised as it is, and text that is
-// not valid JSON is preserved exactly, like any other text column, so a
-// container-level change stays visible.
-function canonicalJsonColumn(value) {
-  if (typeof value === 'string') {
-    try {
-      return canonicalJsonValue(JSON.parse(value));
-    } catch {
-      return value;
+// A JSON column canonicalises as the JSON document it holds, and how the
+// value reaches the canonicaliser depends on the dialect. SQLite hands over
+// the stored text, which is parsed as JSON first; text that is not valid JSON
+// is preserved exactly, like any other text column, so a container-level
+// change stays visible. PostgreSQL hands over the parsed value already: a
+// string is a JSON string scalar and must never be parsed again, or the JSON
+// string "1" would collapse onto the JSON number 1 (and "true" onto true).
+function canonicalJsonColumn(value, sqlite) {
+  if (sqlite) {
+    if (typeof value === 'string') {
+      try {
+        return canonicalJsonValue(JSON.parse(value));
+      } catch {
+        return value;
+      }
     }
+    if (value !== null && typeof value === 'object') return canonicalJsonValue(value);
+    return value;
   }
-  if (value !== null && typeof value === 'object') return canonicalJsonValue(value);
-  return value;
+  return canonicalJsonValue(value);
 }
 
-export function canonicalScalar(value, columnType = null) {
+// Canonical scalar value for one covered column. `columnType` is the declared
+// type (PostgreSQL data_type, or the SQLite declared type with json_valid
+// columns marked 'json'). `options.sqlite` selects how a JSON column value is
+// interpreted: true (the default) is the SQLite contract, where a string is
+// the stored JSON text and is parsed; false is the PostgreSQL contract, where
+// the driver already parsed the document and a string is a JSON string
+// scalar, never re-parsed.
+export function canonicalScalar(value, columnType = null, { sqlite = true } = {}) {
   if (value === null || value === undefined) return null;
-  if (JSON_TYPE.test(columnType ?? '')) return canonicalJsonColumn(value);
+  if (JSON_TYPE.test(columnType ?? '')) return canonicalJsonColumn(value, sqlite);
   if (value instanceof Date) {
     // A SQL DATE column holds a calendar day: hash the day, not the full
     // instant, so PostgreSQL's Date and SQLite's date-only text agree.
@@ -340,10 +369,20 @@ async function tableSchema(db, sqlite, table) {
   if (sqlite) {
     const info = await db.all(`PRAGMA table_info(${quoteIdentifier(table)})`);
     const keyColumns = info.filter(column => column.pk > 0).sort((a, b) => a.pk - b.pk).map(column => column.name);
+    // SQLite keeps the original CREATE TABLE text in sqlite_master.sql: a
+    // column named in a json_valid(...) CHECK constraint holds a JSON
+    // document regardless of its declared type (diary_entry_versions.snapshot
+    // is TEXT with exactly that guard, where PostgreSQL declares JSONB).
+    // Detect it from the real schema so the same stored snapshot hashes alike
+    // on both engines.
+    const master = await db.get(
+      `SELECT sql FROM main.sqlite_master WHERE type = 'table' AND name = ?`, table);
+    const jsonColumns = new Set(
+      [...(master?.sql ?? '').matchAll(JSON_VALID_COLUMN)].map(match => match[1] ?? match[2] ?? match[3]));
     return {
       columns: info.map(column => column.name),
       keyColumns,
-      types: Object.fromEntries(info.map(column => [column.name, column.type])),
+      types: Object.fromEntries(info.map(column => [column.name, jsonColumns.has(column.name) ? 'json' : column.type])),
     };
   }
   const columns = (await db.all(`SELECT column_name, data_type FROM information_schema.columns
@@ -407,7 +446,7 @@ export async function buildManifest(db, { dataset = 'demo', seedVersion = null, 
       const rows = await read.all(`SELECT ${selectList} FROM ${quoteIdentifier(table)}`);
       const entries = rows.map(row => {
         const canonical = {};
-        for (const column of hashed) canonical[column] = canonicalScalar(row[column], types[column]);
+        for (const column of hashed) canonical[column] = canonicalScalar(row[column], types[column], { sqlite });
         const json = serialize(canonical);
         // Primary key values form the row key; a table without one falls back to
         // its own digest, which is a stable canonical order and a unique key per
