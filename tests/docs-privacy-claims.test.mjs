@@ -7,7 +7,7 @@
 //
 // Everything is read from the checkout: no network, no build, no fixture. The
 // controller's personal data is deliberately absent from this file; only
-// placeholder addresses from reserved domains (example.com, example.invalid) are
+// placeholder addresses from reserved domains (example.com and any .invalid host) are
 // used in the checks.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -285,7 +285,8 @@ test('docs claims: the corrected pages carry no address outside a reserved domai
     '.env.example',
   ]) {
     for (const address of read(file).match(mail) ?? []) {
-      assert.match(address, /@example\.(?:com|invalid)$/, `${file} contains a non-placeholder address`);
+      assert.match(address, /@(?:(?:[A-Za-z0-9-]+\.)*invalid|example\.(?:com|net|org))$/,
+        `${file} contains a non-placeholder address`);
     }
   }
 });

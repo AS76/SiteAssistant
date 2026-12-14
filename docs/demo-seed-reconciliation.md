@@ -24,7 +24,7 @@ cmp "$REPORT_DIR/first.txt" "$REPORT_DIR/second.txt"
 
 For the PostgreSQL rehearsal, select `DB_DRIVER=pg` and supply the isolated copy through `DATABASE_URL`. The CLI opens the existing SQLite file read-only. Both modes skip schema initialization and migrations. Stdout contains a JSON object, a blank line, then a table with one row per finding. A successful exit means the report was generated. Inspect the counts to decide whether reconciliation is needed.
 
-The report covers the fixture tables of both seeds on sites with `demo_sandbox=true`. Child tables inherit scope from their owning parent. Global users appear with a null site when they have a sandbox membership or a current fixture identity. A row with a canonical `demo_seed_records` entry is registered. A Northline marker without its canonical entry is reported as a gap. Each table group carries `ownership` (`ledger` for a table the ledger owns, `global-untracked` for the global `users` table), the number of visible unregistered rows in `count`, and `anomalyCount`, the number of those rows that are fixture defects. Users stay visible in the report but are never counted as defects: the seed deletes its own accounts only by the deterministic fixture id, never by membership or existence. Every unregistered row of a `ledger` table is still an anomaly, so a missing ledger entry keeps its signal.
+The report covers the fixture tables of both seeds on sites with `demo_sandbox=true`. Child tables inherit scope from their owning parent. Global users appear with a null site when they have a sandbox membership or a current fixture identity. A row with a canonical `demo_seed_records` entry is registered. A Northline marker without its canonical entry is reported as a gap. Each table group carries `ownership` (`ledger` for a table the ledger owns, `global-untracked` for the global `users` table), the number of visible unregistered rows in `count`, and `anomalyCount`, the number of those rows that are fixture defects. Users stay visible in the report but are never counted as defects: the seed removes only the evidence account, by the deterministic fixture id, never by membership or existence. The five deterministic FITT owners are recorded in the ledger under the same kind of id so a reapply recognises them, but reset never deletes them: they are usable login accounts. Every unregistered row of a `ledger` table is still an anomaly, so a missing ledger entry keeps its signal.
 
 - `legacy-seed` means that a row without ownership has a key emitted by the current generator. Logistics keys use the site and shipment or order numbers, with the package number, line number and other discriminator values where applicable. A receipt also compares quantity and creation timestamp because a shipment can have several receipts for a line. Other tables use deterministic seed identities, or fixture-specific keys for generated task events and deviation exports.
 - `undetermined` means that the current fixture key comparison found no match. The row can come from an application write or a removed fixture. Review its archived source before deciding.
@@ -43,7 +43,7 @@ env -u DATABASE_URL APP_ENV=demo DB_DRIVER=sqlite DATA_DIR="$DEMO_COPY" \
   node server/seed-northline.mjs --register-existing
 ```
 
-The command is idempotent, reports how many existing dataset rows it found per table, and writes ledger entries only: it never updates, reinserts or otherwise touches the rows, so append-only triggers and the audit trail stay silent. Identity is always the exact deterministic key, an `id` or the declared composite pair, never a business code, membership or mere existence. A site a person created with the seed's code is not adopted, and a real visitor's `(site_id, user_id)` pair is not a dataset pair. Users are global and stay untracked by design; the report lists them with `global-untracked` ownership. A non-shell dataset row that remains unregistered is still reported as an anomaly.
+The command is idempotent, reports how many existing dataset rows it found per table, and writes ledger entries only: it never updates, reinserts or otherwise touches the rows, so append-only triggers and the audit trail stay silent. Identity is always the exact deterministic key, an `id` or the declared composite pair, never a business code, membership or mere existence. A site a person created with the seed's code is not adopted, and a real visitor's `(site_id, user_id)` pair is not a dataset pair. Northline users are global and stay untracked by design, and the report lists unrecorded accounts with `global-untracked` ownership; the FITT fixture accounts are recorded by deterministic id but still never removed except the evidence account. A non-shell dataset row that remains unregistered is still reported as an anomaly.
 
 ## Prepare an approved row manifest and backup
 
@@ -178,7 +178,34 @@ Preconditions and behaviour:
   writes.
 - **Attachments.** Off by default. `--upload-attachments` uses the Northline materialisation
   contract; without the `S3_*` variables it fails with `STORAGE_NOT_CONFIGURED` and keeps the
-  committed rows, so no object is written. FITT accounts and media remain H4-3 and H4-4.
+  committed rows, so no object is written. FITT media remains H4-4: only Northline declares
+  attachment bytes.
+
+### Deterministic FITT owner accounts (H4-3)
+
+The FITT apply provisions exactly one synthetic owner for each of the five sites (`FITT-01`
+through `FITT-05`), inside the per-site loop and regardless of whether the base seed
+(`server/seed.mjs`) ever ran:
+
+- the user id is the seed's deterministic `id()` value for `<site>:owner-account`;
+- the email is `<site-code>@fitt.invalid` (for example `fitt-01@fitt.invalid`) and the name is
+  `Synthetic owner FITT-0N`, so every address stays on a synthetic `.invalid` domain;
+- the password is `scrypt`, hashed with `hashPassword` from `server/auth.mjs`;
+- the account holds one `site_members` row on its own site with role `owner`.
+
+`DEMO_FITT_PASSWORD` is optional. A non-empty value gives the five owners that known password;
+when the variable is absent each apply draws an unprinted random password, so the seed stays
+runnable without configuration. Either way the manifest is reproducible, because
+`users.password_hash` is excluded from it.
+
+The accounts are global users. The ledger records them (and their memberships) under their
+deterministic ids so a reapply recognises the rows, and `ON CONFLICT DO NOTHING` makes a second
+apply idempotent; a rebuild therefore never leaves a site with two owners. `reset` and
+`reset-apply` never delete them, or any person-created account: only the evidence account
+(`demo-responsible@example.invalid`, role `editor`, which keeps its separate evidence-export
+purpose) is removed by its deterministic id, and only when no other row references it. Because
+each site has its own owner, the reference-site role copy skips the owner accounts instead of
+replicating FITT-01's owner to the other four sites.
 
 ## Canonical synthetic-demo manifest
 

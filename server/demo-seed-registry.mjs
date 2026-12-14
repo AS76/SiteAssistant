@@ -17,13 +17,14 @@ export const northlineLedgerPrefix = 'northline:';
 
 // Some tables are global: they carry no site_id, and their rows are not removed
 // by scope. `users` is the only one today. It is also the one global table the
-// demo classification can see, and it is deliberately left out of the ledger:
-// the seed deletes its own accounts by the deterministic fixture id only, never
-// by membership or by existence, so an account a person created can never be
-// adopted or removed as a side effect. The report keeps those rows visible under
-// an explicit `global-untracked` ownership instead of counting them as fixture
-// defects, while a missing ledger entry still surfaces as an anomaly on every
-// other table.
+// demo classification can see. Northline accounts and every person-created
+// account stay out of the ledger; the FITT fixture accounts (the evidence account
+// and the five deterministic site owners) are recorded under their deterministic
+// ids only. The seed still deletes only the evidence account by that id: the
+// owner accounts are usable logins and are always retained. The report keeps
+// unrecorded rows visible under an explicit `global-untracked` ownership instead
+// of counting them as fixture defects, while a missing ledger entry still
+// surfaces as an anomaly on every other table.
 export const globalTables = new Set(['users']);
 export const ledgerOwnership = table => globalTables.has(table) ? 'global-untracked' : 'ledger';
 

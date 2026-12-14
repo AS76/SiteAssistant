@@ -6,12 +6,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { openDb, closeDb } from '../server/db.mjs';
+import { verifyPassword } from '../server/auth.mjs';
 import {
   assertEmptyDemoDatabase,
   openPostgresForInspection,
   resolveSqlitePath,
 } from '../server/demo-provisioning.mjs';
 import { SqliteStorage } from '../server/storage/sqlite.mjs';
+import { checkHygiene } from '../scripts/demo-identity-hygiene.mjs';
 import { wbsDatabase } from './helpers/wbs.mjs';
 
 // The rebuild command is exercised as the CLI, like the other demo commands: the
@@ -25,19 +27,44 @@ const REFERENCE_DAY = '2026-12-08';
 const SEED_PASSWORD = 'synthetic-demo-password';
 const MARKER = 'siteassistant-demo-v1';
 
-// Counts of the complete synthetic demo: FITT (five sites, one evidence owner)
-// followed by Northline (two sites, eleven users). They are pinned so a silent
-// change in either generator or in the apply order fails here.
+// Counts of the complete synthetic demo: FITT (five sites, five deterministic
+// owners and one evidence editor) followed by Northline (two sites, eleven users).
+// They are pinned so a silent change in either generator or in the apply order
+// fails here.
 const EXPECTED = {
   sites: 7,
-  users: 12,
-  site_members: 19,
+  users: 17,
+  site_members: 24,
   tasks: 82,
   diary: 249,
   attachments: 118,
-  demo_seed_records: 6758,
+  demo_seed_records: 6768,
   demo_sandbox_sites: 7,
 };
+
+const FITT_SITES = ['FITT-01', 'FITT-02', 'FITT-03', 'FITT-04', 'FITT-05'];
+
+const fittOwners = db => db.all(`SELECT s.code AS site_code, u.id AS user_id, u.email, u.name,
+  u.password_algo, u.disabled_at, m.role
+  FROM site_members m JOIN users u ON u.id = m.user_id JOIN sites s ON s.id = m.site_id
+  WHERE s.code LIKE 'FITT-%' AND m.role = 'owner' ORDER BY s.code, u.id`);
+
+// The invariant H4-3 exists for: five FITT sites, one enabled synthetic owner each.
+async function assertOneSyntheticOwnerPerSite(db) {
+  const owners = await fittOwners(db);
+  assert.deepEqual(owners.map(row => row.site_code), FITT_SITES, 'each FITT site has exactly one owner');
+  for (const [index, owner] of owners.entries()) {
+    const code = FITT_SITES[index];
+    assert.equal(owner.email, `${code.toLowerCase()}@fitt.invalid`);
+    assert.ok(owner.email.endsWith('.invalid'), `${code}: the owner must use a synthetic .invalid domain`);
+    assert.equal(owner.name, `Synthetic owner ${code}`);
+    assert.equal(owner.password_algo, 'scrypt');
+    assert.equal(owner.disabled_at, null, `${code}: the owner must be enabled`);
+    assert.equal(owner.role, 'owner');
+  }
+  assert.equal(new Set(owners.map(owner => owner.user_id)).size, FITT_SITES.length, 'owner ids are distinct');
+  return owners;
+}
 
 const BASE_ENV = {
   APP_ENV: 'demo',
@@ -190,6 +217,19 @@ test('SQLite rebuild from a missing file', async t => {
     });
   });
 
+  await t.test('the rebuild provisions one deterministic synthetic owner per FITT site', async () => {
+    await readOnly(path, async db => {
+      const owners = await assertOneSyntheticOwnerPerSite(db);
+      // The file did not exist before this rebuild and the command never calls
+      // server/seed.mjs: the accounts exist without the base seed or any
+      // pre-existing user, and the two are counted in the totals.
+      assert.equal(Number((await db.get('SELECT COUNT(*) AS count FROM users')).count), EXPECTED.users);
+      assert.equal(Number((await db.get('SELECT COUNT(*) AS count FROM site_members')).count), EXPECTED.site_members);
+      const ledgerUsers = Number((await db.get("SELECT COUNT(*) AS count FROM demo_seed_records WHERE table_name = 'users'")).count);
+      assert.equal(ledgerUsers, owners.length + 1, 'the five owners and the evidence account are ledger entries');
+    });
+  });
+
   await t.test('the manifest carries the recorded metadata and covers the seeded tables', async () => {
     assert.equal(await exists(manifestPath), true);
     const manifest = JSON.parse(await readFile(manifestPath, 'utf8'));
@@ -233,6 +273,95 @@ test('two independent rebuilds with the same reference day agree on the aggregat
   assert.deepEqual(secondReport.totals, firstReport.totals);
   // The manifest document itself is canonical: same inputs, same bytes.
   assert.equal(await readFile(secondManifest, 'utf8'), await readFile(firstManifest, 'utf8'));
+  // The owner accounts carry the same deterministic identity in both rebuilds,
+  // so a rebuild neither duplicates nor renames them.
+  assert.deepEqual(await readOnly(secondPath, fittOwners), await readOnly(firstPath, fittOwners));
+});
+
+test('reapplying the FITT seed never duplicates a FITT owner', async t => {
+  const directory = await tempDirectory(t);
+  const path = join(directory, 'demo.db');
+  const build = cli(['--json'], { path });
+  assert.equal(build.status, 0, build.stderr);
+  const before = await readOnly(path, fittOwners);
+  assert.equal(before.length, FITT_SITES.length);
+
+  const reapply = spawnSync(process.execPath, [join(REPO_ROOT, 'server', 'seed-demo.mjs'), '--apply'], {
+    cwd: REPO_ROOT, env: { ...process.env, ...BASE_ENV, DATA_DIR: path }, encoding: 'utf8',
+  });
+  assert.equal(reapply.status, 0, reapply.stderr);
+  assert.deepEqual(await readOnly(path, fittOwners), before, 'the five deterministic owners are unchanged');
+  assert.deepEqual(await tableCounts(path, ['users', 'site_members']),
+    { users: EXPECTED.users, site_members: EXPECTED.site_members });
+
+  // An explicit second membership insert for the same deterministic account is a
+  // primary-key conflict: the seed's pair cannot become two owners.
+  const db = new SqliteStorage(path);
+  t.after(() => db.close());
+  const owner = before[0];
+  const attempt = await db.run(`INSERT INTO site_members (site_id, user_id, role)
+    SELECT id, ?, 'owner' FROM sites WHERE code = ? ON CONFLICT (site_id, user_id) DO NOTHING`,
+  owner.user_id, owner.site_code);
+  assert.equal(Number(attempt.rowCount), 0);
+  assert.equal(Number((await db.get(`SELECT COUNT(*) AS count FROM site_members
+    WHERE user_id = ? AND role = 'owner'`, owner.user_id)).count), 1);
+});
+
+test('DEMO_FITT_PASSWORD gives the five owners a usable password', async t => {
+  const directory = await tempDirectory(t);
+  const path = join(directory, 'demo.db');
+  const password = 'Synthetic-fitt-owner-passphrase!';
+  const build = cli(['--json'], { path, env: { DEMO_FITT_PASSWORD: password } });
+  assert.equal(build.status, 0, build.stderr);
+  await readOnly(path, async db => {
+    const owners = await fittOwners(db);
+    assert.equal(owners.length, FITT_SITES.length);
+    for (const owner of owners) {
+      const { password_hash: hash } = await db.get('SELECT password_hash FROM users WHERE id = ?', owner.user_id);
+      // A real scrypt hash, not the 'unusable' marker of the evidence account.
+      assert.equal(await verifyPassword(password, hash), true, `${owner.email} must accept DEMO_FITT_PASSWORD`);
+      assert.equal(await verifyPassword('not-the-demo-password', hash), false);
+    }
+  });
+});
+
+test('the rebuilt demo leaves the synthetic-owner invariant with real teeth', async t => {
+  const directory = await tempDirectory(t);
+  const path = join(directory, 'demo.db');
+  const build = cli(['--json'], { path });
+  assert.equal(build.status, 0, build.stderr);
+
+  const audit = () => readOnly(path, async db => {
+    const sites = await db.all('SELECT id, code FROM sites WHERE demo_sandbox = TRUE ORDER BY code');
+    const rows = await db.all(`SELECT u.email, u.disabled_at, m.role, s.code AS site_code
+      FROM users u JOIN site_members m ON m.user_id = u.id JOIN sites s ON s.id = m.site_id
+      WHERE s.demo_sandbox = TRUE`);
+    return checkHygiene(rows, sites.map(site => site.code));
+  });
+  // Positive: every sandbox site has an active synthetic owner and every member
+  // address is synthetic.
+  assert.deepEqual(await audit(), { nonSyntheticSites: [], missingOwnerSites: [] });
+
+  const db = new SqliteStorage(path);
+  t.after(() => db.close());
+  const owner = (await readOnly(path, fittOwners))[0];
+
+  // Negative: removing the owner is reported for that site, not ignored.
+  await db.run('DELETE FROM site_members WHERE role = \'owner\' AND user_id = ?', owner.user_id);
+  assert.deepEqual(await audit(), { nonSyntheticSites: [], missingOwnerSites: [owner.site_code] });
+  await db.run(`INSERT INTO site_members (site_id, user_id, role)
+    SELECT id, ?, 'owner' FROM sites WHERE code = ?`, owner.user_id, owner.site_code);
+  assert.deepEqual(await audit(), { nonSyntheticSites: [], missingOwnerSites: [] });
+
+  // Negative: an owner on a real-looking domain is a violation even though a
+  // synthetic owner still exists on the site.
+  const realDomain = randomUUID();
+  await db.run(`INSERT INTO users (id, email, name, password_hash, password_algo, created_at)
+    VALUES (?, 'person@example.com', 'Synthetic real-domain owner', 'unusable', 'scrypt', ?)`,
+  realDomain, '2026-11-01T08:00:00.000Z');
+  await db.run(`INSERT INTO site_members (site_id, user_id, role)
+    SELECT id, ?, 'owner' FROM sites WHERE code = 'FITT-02'`, realDomain);
+  assert.deepEqual(await audit(), { nonSyntheticSites: ['FITT-02'], missingOwnerSites: [] });
 });
 
 test('an existing file without tables is migrated and seeded', async t => {
