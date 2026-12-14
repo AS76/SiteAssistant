@@ -73,4 +73,4 @@ How a person signs in to the demo is described in [Sign in and account](../../gu
 
 ### Status and date
 
-Review updated 2026-12-11 against `main` (commit `219683a1`). Later inventory entries are added with the same structure: purpose, data, legal basis, retention, measures and verifiable references.
+Review updated 2026-12-14 against `main` (commit `95f5debf`). Later inventory entries are added with the same structure: purpose, data, legal basis, retention, measures and verifiable references.

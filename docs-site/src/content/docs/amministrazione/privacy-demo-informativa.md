@@ -59,7 +59,7 @@ I dati personali sono trattati anche da fornitori che agiscono come responsabili
 
 ## 6. Quanto a lungo conserviamo i dati
 
-I dati personali sono conservati **per il tempo necessario alle finalità descritte nella sezione 2**. Gli account demo inattivi vengono **disattivati dopo 30 giorni dall'ultimo accesso**; la cancellazione definitiva degli account non è attiva. Quando il processo di scadenza sarà implementato, qui saranno indicati i periodi o i criteri di conservazione. Le modifiche sostanziali comportano un aggiornamento di questa informativa.
+I dati personali sono conservati **per il tempo necessario alle finalità descritte nella sezione 2**. Gli account demo inattivi da 30 giorni possono essere disattivati dalla procedura di conservazione, quando il gestore la esegue manualmente; non è pianificata. Non è attiva una cancellazione automatica degli account. Quando il processo di scadenza sarà implementato, qui saranno indicati i periodi o i criteri di conservazione. Le modifiche sostanziali comportano un aggiornamento di questa informativa.
 
 ## 7. I tuoi diritti
 
@@ -79,7 +79,7 @@ Se sei stato **invitato** a provare la demo, il tuo indirizzo email non è stato
 
 ## 11. Utenti già registrati e dati pregressi
 
-Gli utenti già registrati prima della pubblicazione di questa informativa ricevono una comunicazione con richiesta di **presa visione**. La presa visione è essa stessa un trattamento registrato in forma **minimale e versionata** (data, versione del testo, canale), con finalità di trasparenza ai sensi degli artt. 12-14 GDPR e base giuridica il legittimo interesse a documentare la conformità (**art. 6, par. 1, lett. f) GDPR**, art. 5, par. 2): **non è consenso** e non è una condizione per continuare a usare la demo. I dati pregressi restano soggetti alle stesse finalità e basi descritte sopra.
+Per gli account già esistenti il software non prevede una richiesta di presa visione. Se il gestore informa gli utenti con un'altra procedura, quella comunicazione non viene registrata automaticamente. La presa visione registrata dal software riguarda l'attivazione di un invito e include versione e canale dell'informativa mostrata. La presa visione è essa stessa un trattamento registrato in forma **minimale e versionata** (data, versione del testo, canale), con finalità di trasparenza ai sensi degli artt. 12-14 GDPR e base giuridica il legittimo interesse a documentare la conformità (**art. 6, par. 1, lett. f) GDPR**, art. 5, par. 2): **non è consenso** e non è una condizione per continuare a usare la demo. I dati pregressi restano soggetti alle stesse finalità e basi descritte sopra.
 
 ## 12. Modifiche a questa informativa
 

@@ -31,7 +31,7 @@ Questi ruoli si valutano in base alle attività effettive, non semplicemente al 
 - **Inviti:** email del destinatario, identità dell'invitante, lingua, eventuali cantiere e ruolo, esiti di invio e registrazioni di audit. Il database conserva l'hash del token. Il link scade dopo 72 ore, mentre i record e l'audit seguono la politica di conservazione dell'installazione.
 - **Dati di cantiere:** attività, diario, WBS, avanzamento, deviazioni, HSE, impatti economici e report. I campi liberi possono contenere dati personali anche quando non sono previsti come tali.
 - **Dati potenzialmente sanitari:** certificazioni, visite, esiti di idoneità, note o fotografie che rivelino condizioni di salute. Anche un'informazione sintetica di idoneità può richiedere tutele particolari.
-- **Copie e metadati:** allegati, esportazioni, backup, dati memorizzati nel browser e operazioni accodate offline. Le sessioni conservano anche indirizzo IP, user-agent e metadati di autenticazione; i registri di audit possono contenere attore, data, valori precedenti e successivi dei record modificati o eliminati e accessi agli allegati HSE. Le copie offline della PWA includono elenchi e metadati degli allegati, **non** i relativi file binari.
+- **Copie e metadati:** allegati, esportazioni, backup, dati memorizzati nel browser e operazioni accodate offline. Le sessioni conservano anche indirizzo IP, user-agent e metadati di autenticazione; i registri di audit possono contenere attore, data, valori precedenti e successivi dei record modificati o eliminati e accessi agli allegati HSE. Le copie offline della PWA includono elenchi e metadati degli allegati, **non** i relativi file binari. Fa eccezione un allegato caricato offline e non ancora sincronizzato: il file resta nel database locale del browser (IndexedDB) fino alla sincronizzazione, allo scarto o alla quarantena, senza cifratura locale.
 
 Limitare i campi inseriti, gli allegati e le persone autorizzate. Evitare diagnosi, referti e dettagli sanitari nelle note operative salvo che il loro trattamento sia realmente necessario e lecito.
 
@@ -47,11 +47,24 @@ Il database applicativo è **SQLite per impostazione predefinita**, con PostgreS
 | Allegati | Richiedono storage oggetti compatibile S3 configurato; nella versione esaminata non c'è un'alternativa automatica su disco. |
 | Invio email | Inviti e recupero password usano il servizio email configurato. Per gli inviti il servizio riceve l'indirizzo del destinatario e il link monouso; nessuna email contiene una password. |
 | Assistente AI | Funzione opzionale: senza chiave del provider non risponde. Se abilitata, invia domande e risultati delle interrogazioni al servizio LLM. La chiave si legge da `ASSISTANT_API_KEY`; la variabile storica `DEEPSEEK_API_KEY` è letta solo come ripiego quando la prima manca. Con `ASSISTANT_API_KEY` la `ASSISTANT_BASE_URL` è obbligatoria e la richiesta fallisce senza inviare nulla se manca; l'endpoint predefinito **DeepSeek** resta solo per le installazioni con `DEEPSEEK_API_KEY`. Un endpoint compatibile può essere configurato, anche auto-ospitato. L'assistente può essere disattivato dal server e, per singolo cantiere, dalla configurazione del cantiere. `ASSISTANT_PROVIDER_JSON` è un oggetto JSON opzionale per il routing del provider compatibile: viene validato con una whitelist, non può sovrascrivere i parametri della richiesta e, se malformato, l'assistente fallisce chiuso. Non è usato dai provider diretti che non lo supportano. |
-| Ricerca indirizzi | Quando viene utilizzata, interroga per impostazione predefinita il servizio pubblico **Nominatim** (basato sui dati OpenStreetMap). Con `GOOGLE_MAPS_API_KEY` tenta Google Maps, ma in assenza di risultati o in caso di errore può ricorrere a Nominatim. La versione esaminata non offre un interruttore applicativo dedicato per disattivare tutte le ricerche esterne. |
+| Ricerca indirizzi | Quando viene utilizzata, interroga per impostazione predefinita il servizio pubblico **Nominatim** (dati OpenStreetMap). Con `GOOGLE_MAPS_API_KEY` usa **Google Maps** senza ripiego su Nominatim; `GEOCODE_PROVIDER=nominatim` forza Nominatim anche con la chiave. Un errore o un risultato vuoto non viene inoltrato a un altro servizio. La versione esaminata non offre un interruttore applicativo dedicato per disattivare tutte le ricerche esterne. |
 | Reporting | Può usare un database separato opzionale. |
 | Uso offline | Con operazioni in coda, l’uscita esegue un blocco locale: rimuove copia e cache, mette in quarantena le operazioni e tenta il logout server se online. Le operazioni restano recuperabili solo dopo l’accesso con l’identità originale. Offline non è possibile revocare il cookie HttpOnly: la sessione server resta valida fino al ritorno della connessione. Non è implementata una cifratura locale. |
 
 Il soggetto che effettua l'installazione deve censire i fornitori effettivi, localizzazioni, contratti, accessi e trasferimenti. La configurazione della demo pubblica non è una configurazione obbligatoria per le altre installazioni.
+
+### Variabili di configurazione che riguardano la privacy
+
+Le variabili non impostate o vuote valgono come assenti. L'elenco completo dei valori di esempio è in `.env.example` nel repository.
+
+| Variabile | Valore quando non è impostata | Effetto |
+| --- | --- | --- |
+| `INVITATIONS_OPEN` | chiuso | `1` o `true` consente di creare nuovi inviti |
+| `ACCESS_REQUESTS_OPEN` | chiuso | `1` o `true` riapre il modulo pubblico di richiesta di accesso; richiede un'informativa approvata e pubblicata |
+| `ASSISTANT_INSTANCE_DISABLED` | spento | `1` o `true` disattiva l'assistente per l'intera istanza |
+| `GEOCODE_PROVIDER` | Google se `GOOGLE_MAPS_API_KEY` è impostata, altrimenti Nominatim | `nominatim` forza Nominatim; `google` richiede la chiave |
+| `GOOGLE_MAPS_API_KEY` · `NOMINATIM_URL` | non impostata · istanza pubblica di Nominatim | fornitore della ricerca indirizzi |
+| `PRIVACY_CONFIG_JSON` · `PRIVACY_CONFIG_FILE` | non impostata | configurazione dell'informativa; va tenuta fuori dal repository |
 
 ## Stato dell'informativa
 
@@ -77,7 +90,7 @@ La creazione di nuovi inviti è **sospesa per impostazione predefinita**: `POST 
 
 Il modulo pubblico per aprire un account è **chiuso per impostazione predefinita**: `POST /api/auth/request` risponde `403` con il codice `ACCESS_REQUESTS_CLOSED` e nessuna decisione su richieste in sospeso può essere presa. L'accesso avviene su invito personale. È possibile riaprire il flusso legacy attivando la variabile ambiente `ACCESS_REQUESTS_OPEN` con il valore `1` o `true`; in quel caso resta valida la regola sull'informativa descritta sopra e l'approvazione invia un link monouso per impostare la password, mai una password in chiaro.
 
-Per un'interessata o un interessato, la cancellazione dell'account è un'operazione manuale e su richiesta: `scripts/erasure-request.mjs` accetta un indirizzo email o un user id. Senza `--apply` il comando calcola i conteggi e i blocchi di integrità (conteggi account e lavoro, conteggi allegati, eventuale rimozione degli oggetti allegati) senza scrivere nulla; `--dry-run` è implicito. Con `--apply` esegue la cancellazione in una singola transazione: `--apply` non si combina con `--dry-run`, e `--force-with-work` richiede `--apply`. Gli eventi di autenticazione restano append-only e non vengono mai eliminati.
+Per un'interessata o un interessato, la cancellazione dell'account è un'operazione manuale e su richiesta: `scripts/erasure-request.mjs` accetta un indirizzo email o un user id. Senza `--apply` il comando calcola i conteggi e i blocchi di integrità (conteggi account e lavoro, conteggi allegati, eventuale rimozione degli oggetti allegati) senza scrivere nulla; `--dry-run` è implicito. Con `--apply` esegue la cancellazione in una singola transazione: `--apply` non si combina con `--dry-run`, e `--force-with-work` richiede `--apply`. Gli eventi di autenticazione restano append-only: il comando di cancellazione non li elimina. Possono essere rimossi solo dalla manutenzione privilegiata di conservazione, oltre il periodo configurato (minimo 30 giorni).
 
 ## Capacità del prodotto e obblighi dell'organizzazione
 
@@ -101,4 +114,4 @@ La [checklist di adozione](../privacy-checklist/) aiuta a distinguere i controll
 - [EDPB — titolare e responsabile del trattamento](https://www.edpb.europa.eu/sme/learn-the-basics/data-controller-or-data-processor_en)
 - [ICO — controller e processor nel UK GDPR](https://ico.org.uk/for-organisations/uk-gdpr-guidance-and-resources/controllers-and-processors/controllers-and-processors/what-are-controllers-and-processors/)
 
-*Documento di orientamento; revisione delle fonti esterne: 20 novembre 2026. Versione tecnica di riferimento: commit `219683a1` (stato del codice alla revisione del 2026-12-11). Le capacità descritte dovranno essere verificate di nuovo dopo ogni modifica rilevante del software.*
+*Documento di orientamento; revisione delle fonti esterne: 20 novembre 2026. Versione tecnica di riferimento: commit `95f5debf` (verifica del 2026-12-14). Le capacità descritte dovranno essere verificate di nuovo dopo ogni modifica rilevante del software.*

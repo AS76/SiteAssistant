@@ -7,7 +7,7 @@ import Shot from '../../../../components/Shot.astro';
 
 **Public promotion of the hosted demo is paused pending completion of the privacy review.** This guide is for already authorised users and is not an invitation to request a new account.
 
-You sign in to SiteAssistant with your **email** and **password**, or with a **passkey** if you have registered one. There is no public registration: the first step is always an invitation from whoever administers the application.
+You sign in to SiteAssistant with your **email** and **password**, or with a **passkey** if you have registered one. By default there is no public registration: the first step is always an invitation from whoever administers the application.
 
 ## The public cover
 
@@ -124,7 +124,7 @@ Resets and password changes are rate-limited: after **10 attempts** in the same 
 
 ## How long the session lasts
 
-- The session lasts **7 days** and is remembered by the browser with a secure cookie.
+- The session lasts **7 days**. The browser keeps the session cookie; on a production installation (`NODE_ENV=production`) the cookie is marked `Secure`.
 - The **Sign out** button closes the session on the server immediately.
 - Closing the browser without signing out does **not** close the session: it stays valid until it expires or you sign out.
 - If the session expires or is revoked, the application takes you back to the sign-in form with the message "Sign in to continue. Your session may have expired.". Offline operations not yet synchronised are not discarded: they stay queued on the device, and the **Sync now** button becomes available again after you sign in.

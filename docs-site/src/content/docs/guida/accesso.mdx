@@ -7,7 +7,7 @@ import Shot from '../../../components/Shot.astro';
 
 **La promozione pubblica della demo è sospesa fino al completamento della verifica privacy.** Questa guida è destinata agli utenti già autorizzati e non invita a richiedere nuovi account.
 
-Entri in SiteAssistant con la tua **email** e la tua **password**, oppure con una **passkey** se ne hai registrata una. Non esiste una registrazione pubblica: il primo passo è sempre un invito di chi amministra l'applicazione.
+Entri in SiteAssistant con la tua **email** e la tua **password**, oppure con una **passkey** se ne hai registrata una. Per impostazione predefinita non esiste una registrazione pubblica: il primo passo è sempre un invito di chi amministra l'applicazione.
 
 ## La pagina di copertina
 
@@ -124,7 +124,7 @@ Reset e cambio password sono limitati: dopo **10 tentativi** nella stessa finest
 
 ## Quanto dura la sessione
 
-- La sessione dura **7 giorni** e viene ricordata dal browser con un cookie sicuro.
+- La sessione dura **7 giorni**. Il browser conserva il cookie di sessione; su un'installazione in produzione (`NODE_ENV=production`) il cookie è marcato `Secure`.
 - Il pulsante **Esci** chiude subito la sessione sul server.
 - Chiudere il browser senza uscire **non** chiude la sessione: resta valida fino alla scadenza o al prossimo logout.
 - Se la sessione scade o viene revocata, l'applicazione ti riporta al modulo di accesso con il messaggio «Accedi per continuare. La sessione potrebbe essere scaduta.». Le operazioni offline non ancora sincronizzate non vengono scartate: restano in coda sul dispositivo e il pulsante **Sincronizza** torna disponibile dopo il nuovo accesso.

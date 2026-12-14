@@ -34,7 +34,7 @@ All data-rights requests (Arts. 15–21 GDPR) must be sent to **privacy@asassi.c
 
 ## 5. Already-registered users: acknowledgment, not consent
 
-- Users already registered receive the notice with a request to **acknowledge** it. Acknowledgment is itself a processing recorded in a **minimal, versioned** way (date, version of the text, channel), with transparency purposes under Art. 12 GDPR and legal basis **Art. 6(1)(f) GDPR** (legitimate interest in transparency and accountability, with documented balancing): **it is not consent** and is not a condition for use.
+- For existing accounts the software does not require an acknowledgement; the operator decides on and documents any separate communication. An acknowledgement recorded by the software is itself a processing recorded in a **minimal, versioned** way (date, version of the text, channel), with transparency purposes under Art. 12 GDPR and legal basis **Art. 6(1)(f) GDPR** (legitimate interest in transparency and accountability, with documented balancing): **it is not consent** and is not a condition for use.
 - The distinction between acknowledgment and consent must be clear in the interface and in the texts.
 
 ## 6. Complaint to the authority
