@@ -34,8 +34,15 @@
 // ISO timestamp normalises to UTC, because seeds store timestamps as TEXT on
 // SQLite and as timestamp types on PostgreSQL while the driver may render
 // either as a string. A date-only string (`YYYY-MM-DD`) is left untouched.
-// canonicalJson() serialises the normalised value with sorted object keys and
-// no whitespace, so equal content always produces identical bytes.
+// Three further rules keep the two engines and any process time zone
+// deterministic: a timestamp with no explicit offset is parsed as UTC, never
+// in the process-local zone; a SQL DATE column hashes its calendar day
+// (`YYYY-MM-DD`), whether the driver returned a Date or date-only text; and
+// numeric strings canonicalise exactly, without a round trip through a binary
+// floating-point number, so '12000.0000000000001' never collapses onto
+// '12000' while '1.50' still normalises to '1.5'. canonicalJson() serialises
+// the normalised value with sorted object keys and no whitespace, so equal
+// content always produces identical bytes.
 import { createHash } from 'node:crypto';
 import { demoDatabaseIsSqlite, requireDemoDatabase } from './demo-seed-environment.mjs';
 
@@ -65,19 +72,52 @@ const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
 // A timestamp carries a date and a time; a date alone (YYYY-MM-DD) is left as
 // it is. Offsets and the space separator are accepted and normalised to UTC.
 const TIMESTAMP_STRING = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:?\d{2})?$/;
+// An explicit offset (`Z` or `±HH[:]MM`) ends the timestamp; without one the
+// value is a UTC timestamp and must never be read through the process zone.
+const TIMESTAMP_OFFSET = /(?:Z|[+-]\d{2}:?\d{2})$/;
 // Declared column types whose string values are numbers the driver rendered
 // as text (PostgreSQL NUMERIC and BIGINT, and their SQLite affinities).
 const NUMERIC_TYPE = /\b(?:tinyint|smallint|mediumint|int|integer|bigint|serial|numeric|decimal|real|float|double)\b/i;
+// A SQL DATE column holds a calendar day. PostgreSQL and PGlite hand the day
+// over as a Date at midnight; SQLite keeps date-only text.
+const DATE_TYPE = /\bdate\b/i;
+
+// Canonical decimal text for a plain decimal string, without any round trip
+// through a binary floating-point number: sign, leading zeros and trailing
+// fractional zeros are normalised away and every significant digit survives,
+// so '1.50' becomes '1.5', '0007' becomes '7' and '.5' becomes '0.5', while
+// '12000.0000000000001' keeps its exact digits and never collapses onto
+// '12000'. Returns null for anything else (exponents, non-decimal text),
+// which keeps the previous behaviour.
+function canonicalDecimalText(text) {
+  const match = /^([+-]?)(\d*)(?:\.(\d*))?$/.exec(text.trim());
+  if (!match) return null;
+  const integer = match[2] ?? '';
+  const fraction = match[3] ?? '';
+  if (!integer && !fraction) return null;
+  const digits = (integer + fraction).replace(/^0+/, '');
+  if (!digits) return '0';
+  const whole = integer.replace(/^0+/, '') || '0';
+  const part = fraction.replace(/0+$/, '');
+  return `${match[1] === '-' ? '-' : ''}${whole}${part ? `.${part}` : ''}`;
+}
 
 // Canonical decimal string for a number, whatever representation the driver
-// returned: 1.5, "1.50" and "1.5e0" all become "1.5". Values beyond the safe
-// integer range keep their source representation instead of rounding.
+// returned: 1.5, "1.50" and "1.5e0" all become "1.5". Plain decimal strings
+// canonicalise exactly (canonicalDecimalText); number values and strings
+// beyond the safe integer range keep their source representation instead of
+// rounding.
 function canonicalNumberString(source) {
-  const number = typeof source === 'number' ? source : Number(source);
-  if (!Number.isFinite(number)) return String(source);
-  if (Math.abs(number) >= Number.MAX_SAFE_INTEGER) {
-    return typeof source === 'number' ? String(source) : source;
+  if (typeof source === 'string') {
+    const exact = canonicalDecimalText(source);
+    if (exact !== null) return exact;
+    const number = Number(source);
+    if (!Number.isFinite(number) || Math.abs(number) >= Number.MAX_SAFE_INTEGER) return source;
+    if (Number.isInteger(number)) return String(number);
+    return number.toString();
   }
+  const number = source;
+  if (!Number.isFinite(number) || Math.abs(number) >= Number.MAX_SAFE_INTEGER) return String(number);
   if (Number.isInteger(number)) return String(number);
   return number.toString();
 }
@@ -89,7 +129,11 @@ function canonicalString(value, columnType) {
   // only so the dialects hash alike, never to reinterpret text.
   if (NUMERIC_TYPE.test(columnType ?? '')) return canonicalNumberString(value);
   if (TIMESTAMP_STRING.test(value)) {
-    const parsed = new Date(value.includes('T') ? value : value.replace(' ', 'T'));
+    const normalized = value.includes('T') ? value : value.replace(' ', 'T');
+    // No explicit offset means UTC, never the process-local zone: the same
+    // unchanged row must verify identically under every TZ.
+    const utc = TIMESTAMP_OFFSET.test(normalized) ? normalized : `${normalized}Z`;
+    const parsed = new Date(utc);
     if (!Number.isNaN(parsed.getTime())) return parsed.toISOString();
   }
   return value;
@@ -97,7 +141,12 @@ function canonicalString(value, columnType) {
 
 export function canonicalScalar(value, columnType = null) {
   if (value === null || value === undefined) return null;
-  if (value instanceof Date) return value.toISOString();
+  if (value instanceof Date) {
+    // A SQL DATE column holds a calendar day: hash the day, not the full
+    // instant, so PostgreSQL's Date and SQLite's date-only text agree.
+    if (DATE_TYPE.test(columnType ?? '')) return value.toISOString().slice(0, 10);
+    return value.toISOString();
+  }
   if (typeof value === 'boolean') return value ? '1' : '0';
   if (typeof value === 'bigint') return value.toString();
   if (typeof value === 'number') return canonicalNumberString(value);
@@ -194,8 +243,9 @@ export async function buildManifest(db, { dataset = 'demo', seedVersion = null, 
       const json = serialize(canonical);
       // Primary key values form the row key; a table without one falls back to
       // its own digest, which is a stable canonical order and a unique key per
-      // content. Duplicate rows collapse to one key with one digest: their
-      // multiplicity is still guarded by `count`.
+      // content. Duplicate rows share one key and one digest: their
+      // multiplicity is guarded by the multiset comparison in verifyManifest,
+      // not by `count` alone.
       const key = keyColumns.length ? keyColumns.map(column => row[column]) : sha256(json);
       return { key, sha256: sha256(json) };
     });
@@ -242,6 +292,21 @@ function rowMap(rows = []) {
     map.set(canonicalJson(row.key), row);
   }
   return map;
+}
+
+// How many well-formed rows each key names. rowMap collapses duplicates into
+// one entry per key; the multiplicity this returns keeps the multiset of a
+// table, which a table without a primary key needs because two identical
+// rows share their digest key.
+function rowMultiplicity(rows = []) {
+  const counts = new Map();
+  for (const row of rows) {
+    if (!row || typeof row !== 'object' || Array.isArray(row)
+        || row.key === undefined || row.key === null || typeof row.sha256 !== 'string') continue;
+    const key = canonicalJson(row.key);
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  return counts;
 }
 
 // The aggregate digest buildManifest computes, recomputed from recorded
@@ -333,6 +398,20 @@ export async function verifyManifest(db, expected) {
       } else {
         differences.push({ table, key, reason: 'extra-row', actual: actualRow.sha256 });
       }
+    }
+    // A Map keyed by row key collapses duplicates: for a table without a
+    // primary key two identical rows share their digest key, so a change of
+    // row multiplicity alone (a,a,b -> a,b,b) looks equal in the comparison
+    // above and keeps the same `count`. Compare how many rows each key names
+    // and report a multiplicity-only change; a key present on one side only
+    // is already reported as missing-row or extra-row above.
+    const expectedMultiplicity = rowMultiplicity(rows ?? []);
+    const actualMultiplicity = rowMultiplicity(have.rows ?? []);
+    for (const key of [...new Set([...expectedMultiplicity.keys(), ...actualMultiplicity.keys()])].sort()) {
+      const expectedCount = expectedMultiplicity.get(key) ?? 0;
+      const actualCount = actualMultiplicity.get(key) ?? 0;
+      if (expectedCount === actualCount || expectedCount === 0 || actualCount === 0) continue;
+      differences.push({ table, key, reason: 'row-multiset', expected: expectedCount, actual: actualCount });
     }
   }
   // The recorded metadata and rows must hash to the recorded aggregate.

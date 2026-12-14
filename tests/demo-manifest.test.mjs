@@ -11,7 +11,7 @@ import test from 'node:test';
 // environment change is scoped with withEnv() and restored in `finally`. The
 // final test below asserts that none of the keys this suite touches survives
 // it.
-const ENV_KEYS = ['APP_ENV', 'NODE_ENV', 'DEMO_REFERENCE_DAY', 'DATA_DIR', 'DB_DRIVER', 'NORTHLINE_SEED_PASSWORD'];
+const ENV_KEYS = ['APP_ENV', 'NODE_ENV', 'DEMO_REFERENCE_DAY', 'DATA_DIR', 'DB_DRIVER', 'NORTHLINE_SEED_PASSWORD', 'TZ'];
 const INITIAL_ENV = Object.fromEntries(ENV_KEYS.map(key => [key, process.env[key]]));
 
 import { openDb, closeDb } from '../server/db.mjs';
@@ -283,6 +283,36 @@ test('text is preserved exactly: numeric-looking and JSON-looking strings', asyn
     assert.notEqual(canonicalJson('[1,2]'), canonicalJson([1, 2]));
   });
 
+  await t.test('high-precision decimal strings keep every significant digit', () => {
+    // No round trip through a binary floating-point number: the digits that a
+    // JS number cannot represent survive verbatim, so distinct values can
+    // never collide.
+    assert.equal(canonicalScalar('12000.0000000000001', 'numeric'), '12000.0000000000001');
+    assert.notEqual(canonicalScalar('12000.0000000000001', 'numeric'), canonicalScalar('12000', 'numeric'));
+    assert.equal(canonicalScalar('12000.0000000000000', 'numeric'), canonicalScalar('12000', 'numeric'));
+    // Equivalent encodings still normalise together.
+    assert.equal(canonicalScalar('1.50', 'numeric'), '1.5');
+    assert.equal(canonicalScalar('1.50', 'numeric'), canonicalScalar('1.5', 'numeric'));
+    assert.equal(canonicalScalar('1.5e0', 'numeric'), '1.5');
+    assert.equal(canonicalScalar('0007', 'numeric'), '7');
+    assert.equal(canonicalScalar('.5', 'numeric'), '0.5');
+    assert.equal(canonicalScalar('-0.00', 'numeric'), '0');
+    assert.equal(canonicalScalar('0.0000012300', 'numeric'), '0.00000123');
+    // Strings outside the plain-decimal form keep the previous behaviour.
+    assert.equal(canonicalScalar('1e21', 'numeric'), '1e21');
+    assert.equal(canonicalScalar('1.5', 'numeric'), canonicalScalar(1.5, 'numeric'));
+    // Values beyond the safe integer range are never rounded.
+    assert.equal(canonicalScalar('9007199254740993', 'bigint'), '9007199254740993');
+  });
+
+  await t.test('a SQL DATE column hashes its calendar day, not the instant', () => {
+    assert.equal(canonicalScalar(new Date('2026-12-08T00:00:00.000Z'), 'date'), '2026-12-08');
+    assert.equal(canonicalScalar(new Date('2026-12-08T00:00:00.000Z'), 'date'), canonicalScalar('2026-12-08', 'date'));
+    // Timestamp columns keep the full ISO UTC instant.
+    assert.equal(canonicalScalar(new Date('2026-12-08T10:30:00.000Z'), 'timestamp'), '2026-12-08T10:30:00.000Z');
+    assert.equal(canonicalScalar(new Date('2026-12-08T10:30:00.000Z'), 'timestamp with time zone'), '2026-12-08T10:30:00.000Z');
+  });
+
   await t.test('a text change from \'001\' to \'1\' changes the digest and fails verify', async () => {
     const db = await sqliteDemo(t);
     await seedDemo(db);
@@ -372,6 +402,66 @@ test('SQLite integer and PostgreSQL boolean demo_sandbox columns hash alike (PGl
     assert.deepEqual(pgManifest.tables[table], sqliteManifest.tables[table],
       `${table} must hash identically on SQLite and PostgreSQL`);
   }
+});
+
+test('a table without a primary key fails when row multiplicities change', async t => {
+  const db = await sqliteDemo(t);
+  await seedDemo(db);
+  await db.run('CREATE TABLE samples (value TEXT)');
+  await db.run("INSERT INTO samples (value) VALUES ('a'), ('a'), ('b')");
+  const manifest = await buildManifestDemo(db, OPTIONS);
+  assert.equal((await verifyManifestDemo(db, manifest)).ok, true);
+
+  // a,a,b -> a,b,b: the same distinct rows and the same row count, but the
+  // multiset changed, so verification must fail with row-multiset only.
+  await db.run('DELETE FROM samples');
+  await db.run("INSERT INTO samples (value) VALUES ('a'), ('b'), ('b')");
+  const result = await verifyManifestDemo(db, manifest);
+  assert.equal(result.ok, false);
+  const multiplicityDiffs = result.differences.filter(d => d.table === 'samples');
+  assert.ok(multiplicityDiffs.length > 0, 'the multiplicity change must be reported');
+  assert.ok(multiplicityDiffs.every(d => d.reason === 'row-multiset'),
+    `expected only row-multiset differences, got ${JSON.stringify(multiplicityDiffs)}`);
+  assert.ok(multiplicityDiffs.some(d => d.expected === 2 && d.actual === 1));
+
+  // A content change on the same table still gets the detailed diagnostics.
+  await db.run('DELETE FROM samples');
+  await db.run("INSERT INTO samples (value) VALUES ('a'), ('a'), ('c')");
+  const contentResult = await verifyManifestDemo(db, manifest);
+  assert.equal(contentResult.ok, false);
+  assert.ok(contentResult.differences.some(d => d.table === 'samples' && d.reason === 'missing-row'));
+  assert.ok(contentResult.differences.some(d => d.table === 'samples' && d.reason === 'extra-row'));
+});
+
+test('a no-offset timestamp verifies identically under any process time zone', async t => {
+  const db = await sqliteDemo(t);
+  await seedDemo(db);
+  // A covered row whose timestamp carries no explicit offset: the value is a
+  // UTC instant, never a process-local reading.
+  const task = await db.get('SELECT id FROM tasks ORDER BY id LIMIT 1');
+  await db.run('UPDATE tasks SET created_at = ? WHERE id = ?', '2026-12-08 08:30:00', task.id);
+  const manifest = await withEnv({ TZ: 'UTC' }, () => buildManifestDemo(db, OPTIONS));
+  assert.equal((await withEnv({ TZ: 'UTC' }, () => verifyManifestDemo(db, manifest))).ok, true);
+  // The unchanged database verifies under a different process time zone.
+  const result = await withEnv({ TZ: 'America/New_York' }, () => verifyManifestDemo(db, manifest));
+  assert.equal(result.ok, true,
+    `verification must not depend on the process time zone: ${JSON.stringify(result.differences)}`);
+});
+
+test('SQLite date-only text and PostgreSQL DATE columns hash alike (PGlite)', async t => {
+  const sqlite = await sqliteDemo(t);
+  await seedDemo(sqlite);
+  const sqliteManifest = await buildManifestDemo(sqlite, OPTIONS);
+
+  const pg = await wbsDatabase(t, 'pg');
+  await seedDemo(pg);
+  const pgManifest = await buildManifestDemo(pg, OPTIONS);
+
+  // issued_on and expires_on are DATE on PostgreSQL (the driver returns Date
+  // objects at midnight) and TEXT with date-only strings on SQLite: the
+  // canonical form is the calendar day for both engines.
+  assert.deepEqual(pgManifest.tables.employee_certifications, sqliteManifest.tables.employee_certifications,
+    'employee_certifications must hash identically on SQLite and PostgreSQL');
 });
 
 test('withEnv saves, sets and restores each key, including absent ones', async () => {
