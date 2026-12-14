@@ -183,6 +183,7 @@ import './seed-northline-retention.test.mjs';
 import './demo-reference-day.test.mjs';
 import './demo-seed-classification.test.mjs';
 import './demo-seed-safety.test.mjs';
+import './demo-manifest.test.mjs';
 
 import './demo-notice-ui.test.mjs';
 import './privacy.test.mjs';

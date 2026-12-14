@@ -111,3 +111,71 @@ is exactly the incident this document was written about.
 Omitting the variable keeps the historical fixture dates, which is what the test suite expects.
 
 Moving the day of an already seeded demo does not need a reset first: the next apply detects that the stored site window belongs to another day and rebuilds the Northline fixture inside its own transaction, then writes the new window. The rows a person created in the demo are left in place; only the rows the seed owns are replaced.
+
+## Canonical synthetic-demo manifest
+
+`server/demo-manifest.mjs` records the synthetic demo as a canonical, reproducible manifest, and `scripts/demo-manifest.mjs` verifies a database against one. The contract is same-engine reproducibility: two independent rebuilds on the same dialect and seed version produce one identical `aggregate_sha256`, and the H4-1 rebuild will use the same dialect as the manifest it is checked against. Cross-engine agreement is useful evidence, not a hash contract: verification compares the recorded dialect first, so a manifest built on the other engine fails with one `dialect` difference and is never reported as a content mismatch. The manifest is the evidence artifact for the future empty-database rebuild gate (H4-1), not yet a rebuild command, and it is not a legal or retention claim. It is also not the ownership ledger: the ledger says who owns a row, the manifest pins what the covered database contains.
+
+Record a manifest from a provisioned demo database:
+
+```sh
+APP_ENV=demo DEMO_REFERENCE_DAY=2026-12-08 DATA_DIR="$DEMO_DB" \
+  node scripts/demo-manifest.mjs --write demo-manifest.json
+```
+
+Verify a database against it (exit 0 on a match, 1 on differences):
+
+```sh
+APP_ENV=demo DATA_DIR="$DEMO_DB" \
+  node scripts/demo-manifest.mjs --verify demo-manifest.json
+```
+
+Both modes are read-only, require `APP_ENV=demo` and the `demo_seed_environment` provisioning marker, and select the database like the other demo scripts (`DATA_DIR` for SQLite, `DB_DRIVER=pg` and `DATABASE_URL` for PostgreSQL). `--json` emits the machine report instead of the human summary. Run the manifest against the freshly seeded state: the verification is deliberately strict, and runtime traffic that lands in a covered table is a difference, not a pass.
+
+### Format
+
+The manifest is canonical JSON: sorted object keys, no whitespace, numbers encoded as canonical strings. It carries `format_version` (1), `dialect` (`sqlite` or `pg`), `dataset`, `seed_version` (the seed checkout revision, or null), `reference_day`, one entry per covered table, and `aggregate_sha256`.
+
+```json
+{
+  "format_version": "1",
+  "dialect": "sqlite",
+  "dataset": "demo",
+  "seed_version": "<git revision>",
+  "reference_day": "2026-12-08",
+  "tables": {
+    "tasks": {
+      "count": "82",
+      "sha256": "<table digest>",
+      "rows": [
+        { "key": ["00bfe6cd-…"], "sha256": "<row digest>" }
+      ]
+    }
+  },
+  "aggregate_sha256": "<aggregate digest>"
+}
+```
+
+A row digest is SHA-256 of the canonical JSON of the row's covered columns. Values are normalised so the same engine hashes the same logical value deterministically: booleans and numbers to canonical decimal strings (`'1'`/`'0'` for booleans), timestamps to ISO UTC, null unchanged — kept as best-effort cross-engine alignment, never as a cross-engine guarantee. Text is preserved exactly: a value like `'001'` or `'{"a":1}'` hashes as the text it is, never as the number or structure it looks like, and a change of that text changes the row digest. Two deliberate exceptions, both kept so the dialects stay close: a string the driver returns for a numeric column (PostgreSQL `NUMERIC` and `BIGINT` arrive as text) normalises as a number, and a string that is a real ISO timestamp normalises to UTC, because seeds store timestamps as `TEXT` on SQLite and as timestamp types on PostgreSQL while the driver may render either as a string. Fractional seconds beyond milliseconds never round through `Date`: the whole-second instant is converted and the original fraction is appended exactly, so distinct sub-millisecond values (`…00.123001Z` and `…00.123999Z`) stay distinct row digests instead of collapsing onto the same millisecond rendering. A date-only string stays untouched. Three further rules keep each engine's reads deterministic: a timestamp with no explicit offset is parsed as UTC, never in the process-local zone, so the same unchanged database verifies identically under every `TZ`; a SQL `DATE` column hashes its calendar day (`YYYY-MM-DD`); and numeric strings canonicalise exactly, without a round trip through a binary floating-point number, so `'12000.0000000000001'` never collapses onto `'12000'` while `'1.50'` and `'1.5'` still normalise together. Numbers and decimal strings share one plain-decimal form: an exponent expands digit-exactly, so a JavaScript `1e-7` and the PostgreSQL `NUMERIC` text `'0.0000001'` both canonicalise to `'0.0000001'`. On PostgreSQL the manifest SELECT reads date/time/timestamp columns as lossless text instead of the driver's parsed form — `date` as `YYYY-MM-DD`, timestamps as an explicit UTC instant with full microsecond precision — because `pg.mjs` parses `timestamptz` through `Date`, which keeps only milliseconds and would collapse `…00.123001Z` and `…00.123999Z` onto one digest. JSON columns — declared type `json` or `jsonb`, or on SQLite a column named in a `json_valid(<column>)` CHECK constraint, detected from the table's own `sqlite_master.sql` entry (migration 045 declares `diary_entry_versions.snapshot` as `TEXT` with exactly that guard, where PostgreSQL declares `JSONB`) — are never parsed into JavaScript: `JSON.parse` rounds large integers and conflates JSON scalar types. SQLite hashes the stored JSON text exactly (the seed writes canonical text; same-engine reproducibility is what matters); PostgreSQL selects the column as `column::text` and hashes that text — `jsonb`'s text form is canonical per engine, `json`'s stored text is stable for same-engine verification. This detects a JSON change, including a large-integer change like `9007199254740992` → `9007199254740993`, on the same engine, while cross-engine text and key-order differences (SQLite keeps the stored key order; PostgreSQL `jsonb` canonicalises it) stay documented best-effort, not gate failures. Time-only values (`TIME` on PostgreSQL, `TEXT` on SQLite) follow the same rule: the dialect-native text is hashed. Rows are ordered by their primary key values (canonical JSON array); a table without a primary key falls back to ordering by the row digest itself, which is its key. The table digest is SHA-256 of its ordered row fingerprints. The aggregate digest is SHA-256 of the canonical JSON of the format version, dialect, dataset, seed version, reference day and every table name, count, digest and row fingerprint, so any change anywhere moves the aggregate.
+
+### Scope and exclusions
+
+Tables are discovered from the live schema (`sqlite_master` plus `PRAGMA table_info` on SQLite, `information_schema` on PostgreSQL for the configured schema) and every table is covered except:
+
+- `schema_migrations` — migration bookkeeping, applied per environment;
+- `sessions` — runtime login state;
+- `auth_events` — runtime authentication and security log;
+- `form_templates`, `form_template_codes`, `form_template_items` — the HSE form catalogue, seeded by `openDb` with wall-clock timestamps;
+- `demo_seed_environment` — the provisioning marker, enforced separately before every build and verify.
+
+One column is excluded from hashing: `users.password_hash`. The seed derives it from a random salt on every build, so no two builds can agree on it, and a manifest has no business carrying password material.
+
+Because coverage is whole-table, verification fails on scope and completeness as well as on tampering: an extra table, a row nobody seeded (for example a non-demo site) or a deleted row all change a digest. Tables outside the exclusion list that the seeds leave empty are pinned at count 0.
+
+### Snapshot semantics
+
+`buildManifest` reads every covered table inside one read transaction, so the manifest is always a single consistent snapshot. On SQLite the storage's one connection runs `BEGIN`…`COMMIT`: the first read pins the shared lock and the snapshot, and a concurrent commit cannot land between two table reads. On PostgreSQL the build runs `REPEATABLE READ, READ ONLY` on a dedicated connection: every statement sees the snapshot fixed at the first read, and no schema initialisation or migration can run. Nothing is ever written; the transaction is rolled back on error and is never held after the manifest is built. `verifyManifest` inherits the same guarantee because it rebuilds through `buildManifest`. The suite demonstrates it with two SQLite connections racing a commit against a build: the raced manifest equals exactly the pre-commit or exactly the post-commit state, never a mix of the two.
+
+### Verification semantics
+
+`verifyManifest(db, expected)` first validates the recorded document and checks its self-consistency: every table entry must carry an ordered array of `{ key, sha256 }` fingerprints that hashes to the recorded table digest, and the recorded metadata and rows must hash to the recorded `aggregate_sha256`. It compares the recorded dialect first: a manifest built on the other engine — or a legacy manifest without a `dialect` — fails with that one `dialect` difference and no content comparison, because the two engines' JSON text forms can legitimately differ. It then rebuilds the manifest from the database with the metadata of the expected document and compares row fingerprints, not only table digests. Differences carry a table, the row key where applicable, a reason and expected/actual digests or counts only — row contents and secrets are never printed. Reasons: `dialect`, `extra-table`, `missing-table`, `count`, `row-hash`, `missing-row`, `extra-row`, `row-multiset`, `aggregate`, plus the document-integrity reasons `table-shape`, `row-list`, `row-shape`, `table-hash` (recorded rows do not hash to the recorded table digest) and `tables`. For a table without a primary key two identical rows share their digest key, so verification compares the multiplicity of each key as well: a change like `a,a,b` → `a,b,b` fails with `row-multiset` even though the distinct rows and the row count are unchanged. A corrupted row digest, a shortened fingerprint list or a removed list fails even when the table and aggregate strings were left untouched. A changed `tasks.title` is reported as `tasks <key> row-hash`; a deleted `diary` row as `diary count` plus `diary <key> missing-row`; a change that touches only `password_hash` still verifies. Two independent builds from the same inputs and the same dialect produce identical manifests, and the suite proves it: `node --test --test-concurrency=1 tests/demo-manifest.test.mjs`.
