@@ -1,6 +1,7 @@
 import { openDb, closeDb } from './db.mjs';
 import { createServer } from './http.mjs';
 import { assertAuthBypassAllowed } from './auth.mjs';
+import { assertDemoRuntimeBoundary } from './demo-seed-environment.mjs';
 
 const rawPort = process.env.PORT ?? '8787';
 if (!/^\d+$/.test(rawPort) || Number(rawPort) > 65535) {
@@ -9,6 +10,13 @@ if (!/^\d+$/.test(rawPort) || Number(rawPort) > 65535) {
 
 assertAuthBypassAllowed();
 const db = await openDb();
+try {
+  await assertDemoRuntimeBoundary(db);
+} catch (error) {
+  console.error('Refusing to start:', error.message);
+  await closeDb(db);
+  process.exit(1);
+}
 const server = createServer(db);
 let closing;
 const closeConnection = () => closing ??= (async () => {
