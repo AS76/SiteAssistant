@@ -40,10 +40,60 @@ export function confirmPhrase(argv) {
   return phrase;
 }
 
+// Read-only boundary check over sandbox memberships. rows carry email,
+// disabled_at, role and site_code for members of sandbox sites; sandboxSites
+// is the list of every sandbox site code. Returns the site codes that host a
+// non-synthetic member and the sandbox sites without an active synthetic
+// owner, sorted for deterministic output. Never touches the database.
+export function checkHygiene(rows, sandboxSites) {
+  const sandbox = new Set(sandboxSites);
+  const nonSynthetic = new Set();
+  const owned = new Set();
+  for (const row of rows) {
+    if (!sandbox.has(row.site_code)) continue;
+    if (!isSyntheticEmail(row.email)) nonSynthetic.add(row.site_code);
+    if (row.role === 'owner' && row.disabled_at == null && isSyntheticEmail(row.email)) owned.add(row.site_code);
+  }
+  return {
+    nonSyntheticSites: [...nonSynthetic].sort(),
+    missingOwnerSites: [...sandbox].filter(code => !owned.has(code)).sort(),
+  };
+}
+
 function masked(label) { return label; }
 
 async function main() {
   const args = process.argv.slice(2);
+  if (args.includes('--check')) {
+    // Read-only boundary audit: prints site codes and violation categories
+    // only, never emails or user identifiers, and never writes.
+    const db = await openDb(undefined, { migrate: false });
+    try {
+      const sandboxSites = await db.all('SELECT id, code FROM sites WHERE demo_sandbox = TRUE ORDER BY code');
+      const rows = await db.all(`SELECT u.email, u.disabled_at, m.role, s.code AS site_code
+        FROM users u JOIN site_members m ON m.user_id = u.id JOIN sites s ON s.id = m.site_id
+        WHERE s.demo_sandbox = TRUE ORDER BY s.code, u.id`);
+      const { nonSyntheticSites, missingOwnerSites } = checkHygiene(rows, sandboxSites.map(site => site.code));
+      let violations = 0;
+      for (const siteCode of nonSyntheticSites) {
+        console.log(`non-synthetic-member: ${siteCode}`);
+        violations += 1;
+      }
+      for (const siteCode of missingOwnerSites) {
+        console.log(`missing-active-synthetic-owner: ${siteCode}`);
+        violations += 1;
+      }
+      if (violations) {
+        console.log(`Demo identity hygiene: ${violations} violation(s).`);
+        process.exitCode = 1;
+      } else {
+        console.log('Demo identity hygiene: clean.');
+      }
+      return;
+    } finally {
+      await closeDb(db);
+    }
+  }
   const apply = args.includes('--apply');
   if (apply && confirmPhrase(args) !== 'demo-identity-hygiene') {
     throw new Error('Apply requires --confirm demo-identity-hygiene.');

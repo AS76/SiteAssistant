@@ -2,6 +2,16 @@
 
 Use this procedure for the Northline logistics data in a provisioned demo database. Run the rehearsal on an isolated, migrated synthetic copy. The classifier requires `APP_ENV=demo`, an existing database and the provisioning marker from migration 055. It performs reads in one SQLite snapshot or one PostgreSQL repeatable-read, read-only transaction.
 
+## Runtime boundary before serving the demo
+
+A database that carries the `demo_seed_environment` provisioning marker holds synthetic demo data. The server enforces the boundary at startup: a marked database is refused under `NODE_ENV=production` and is served only with `APP_ENV=demo`. Before exposing a demo, audit the synthetic-account boundary:
+
+```sh
+node scripts/demo-identity-hygiene.mjs --check
+```
+
+The check is read-only and prints site codes and violation categories only — never emails or user identifiers. It exits 1 when a sandbox site has a non-synthetic member or lacks an active synthetic owner, and 0 on a clean dataset. It never deletes or modifies rows; the existing dry-run and `--apply --confirm demo-identity-hygiene` behaviour is unchanged.
+
 ## Inspect the snapshot
 
 ```sh

@@ -177,6 +177,8 @@ The command without flags previews counts without opening the database. Reapplyi
 
 The same provisioning marker is required for the independent FITT fixtures (`APP_ENV=demo npm run seed:demo`) and their manual reset (`APP_ENV=demo npm run seed:demo:reset`). Migration 055 creates the marker table empty on every installation. Remove the marker from any demo database copy repurposed for another environment before using that copy. The canonical manifest is the evidence artifact of the rebuild — it is not a legal or retention claim, and `npm run demo:manifest` can still record or verify one against an already provisioned database.
 
+**Runtime boundary.** A database that carries the `demo_seed_environment` marker holds synthetic demo data: the server refuses to start against it with `NODE_ENV=production`, and it is served only with `APP_ENV=demo`. Before exposing a demo, run `node scripts/demo-identity-hygiene.mjs --check`: the read-only audit reports sandbox sites with a non-synthetic member or without an active synthetic owner, prints site codes and violation categories only — never emails or user identifiers — and exits 0 only on a clean dataset.
+
 FITT provisioning refuses the legacy 054 ledger if it already contains records. That version could claim pre-existing records and omitted some dependent keys. Use a newly provisioned demo database, or preserve the old one and reconcile ownership from a trusted backup before provisioning. Apply leaves pre-existing site shells intact. Reset preserves site shells, copied login memberships and fixture users referenced by other records. References from other records can block a reset, which then rolls back in full.
 
 ### Database and deployment

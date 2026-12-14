@@ -4,6 +4,32 @@ export function requireDemoAppEnv() {
   if (process.env.APP_ENV !== 'demo') throw new Error('Demo seed operation requires APP_ENV=demo.');
 }
 
+// Runtime boundary: a database that carries the demo provisioning marker holds
+// synthetic demo data and must only be served as a demo, never in production.
+// Read-only and fail-closed: it never writes, migrates or seeds, and an
+// unexpected query error propagates. Error messages never carry URLs or
+// credentials.
+export async function assertDemoRuntimeBoundary(db, env = process.env) {
+  let row;
+  try {
+    row = await db.get('SELECT marker FROM demo_seed_environment WHERE singleton = 1');
+  } catch (error) {
+    if (error.code === '42P01' ||
+        (error.code === 'ERR_SQLITE_ERROR' && error.message === 'no such table: demo_seed_environment')) return;
+    throw error;
+  }
+  if (!row) return;
+  if (row.marker !== DEMO_SEED_MARKER) {
+    throw new Error('Invalid demo database marker.');
+  }
+  if (env.NODE_ENV === 'production') {
+    throw new Error('Marked demo database cannot be served in production.');
+  }
+  if (env.APP_ENV !== 'demo') {
+    throw new Error('Marked demo database requires APP_ENV=demo.');
+  }
+}
+
 export async function requireDemoDatabase(db, { readOnly = false } = {}) {
   requireDemoAppEnv();
   let row;
