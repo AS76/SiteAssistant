@@ -87,13 +87,15 @@ export async function ownModuleAccess(db, user) {
     WHERE m.user_id = ? ORDER BY m.site_id`, user.id);
   const bySite = new Map();
   for (const row of rows) {
-    const modules = bySite.get(row.site_id) ?? {};
-    for (const module of MODULES) {
-      const decision = row.module === module ? row : undefined;
-      modules[module] = allModules(row.role) || alwaysAllowed.has(module) ||
-        (decision ? moduleGranted(module, decision.allowed) : presetAllows(row.module_preset, module));
+    // The join returns one row per explicit decision: the preset map is built
+    // once per site, then each decision is applied on top of it.
+    let modules = bySite.get(row.site_id);
+    if (!modules) {
+      modules = Object.fromEntries(MODULES.map(module => [module,
+        allModules(row.role) || alwaysAllowed.has(module) || presetAllows(row.module_preset, module)]));
+      bySite.set(row.site_id, modules);
     }
-    bySite.set(row.site_id, modules);
+    if (row.module) modules[row.module] = moduleGranted(row.module, row.allowed);
   }
   return Object.fromEntries(bySite);
 }

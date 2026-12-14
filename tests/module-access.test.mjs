@@ -275,7 +275,10 @@ test('member module access: repository and HTTP', async t => {
 
   await t.test('the member matrix is owner-only; a member reads only the own modules from the session', async () => {
     const f = await fixture();
+    // Two explicit decisions on the same site: one denial the preset would grant
+    // and one grant the preset would deny. Both must survive in the session map.
     await save(f, 'tasks', false, 'viewer');
+    await save(f, 'logistics', true, 'viewer');
     const ownerMatrix = await get(`/api/member-access?site_id=${f.site.id}`, 'owner');
     assert.equal(ownerMatrix.status, 200); assert.equal(ownerMatrix.body.members.length, 4);
     for (const role of ['editor', 'verifier', 'viewer']) {
@@ -293,7 +296,7 @@ test('member module access: repository and HTTP', async t => {
     assert.deepEqual(Object.keys(own.body.modules[f.site.id]), MODULES);
     assert.equal(own.body.modules[f.site.id].tasks, false);
     assert.equal(own.body.modules[f.site.id].diary, true);
-    assert.equal(own.body.modules[f.site.id].logistics, false);
+    assert.equal(own.body.modules[f.site.id].logistics, true);
     for (const email of ['owner', 'editor', 'verifier']) assert.equal(JSON.stringify(own.body).includes(`${email}@example.invalid`), false);
   });
 

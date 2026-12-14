@@ -168,7 +168,10 @@ for (const driver of ['sqlite', 'pg']) test(`purchase orders ${driver === 'pg' ?
     const f = await fixture({ grants: false }), order = await f.create(), item = await f.add(order.id);
     for (const role of ['editor', 'verifier', 'viewer']) {
       t.assert.strictEqual(await moduleAllowed(db, f.site.id, users[role], 'logistics'), false);
-      const matrix = await listModuleAccess(db, { siteId: f.site.id }, users[role]);
+      // The matrix is owner-only: a non-owner cannot read it, and the owner read
+      // agrees with the effective decision above.
+      await t.assert.rejects(() => listModuleAccess(db, { siteId: f.site.id }, users[role]), error(403, 'FORBIDDEN'));
+      const matrix = await listModuleAccess(db, { siteId: f.site.id }, users.owner);
       t.assert.strictEqual(matrix.members.find(member => member.role === role).modules.logistics, false);
       await t.assert.rejects(() => f.list({}, users[role]), error(403, 'MODULE_FORBIDDEN'));
       await t.assert.rejects(() => f.get(order.id, users[role]), error(403, 'MODULE_FORBIDDEN'));
