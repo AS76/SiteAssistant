@@ -192,3 +192,45 @@ jobs:
           done
           for pid in "${pids[@]}"; do wait "$pid" || status=1; done
           exit $status
+
+  # The H4-1b evidence: the demo rebuild test that is skipped by default runs
+  # here against a real PostgreSQL database of its own. The database is dedicated
+  # to this job so the rebuild can refuse a target that is not empty; the test
+  # applies the migrations the way an operator must, then the command inspects
+  # that already migrated schema without creating it.
+  demo-rebuild-pg:
+    # If the classifier fails, run the job rather than silently reporting success.
+    if: always()
+    name: Demo rebuild (PostgreSQL reale)
+    needs: changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: siteassistant_demo_rebuild
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DEMO_REBUILD_PG_URL: postgres://postgres:postgres@127.0.0.1:5432/siteassistant_demo_rebuild
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        if: needs.changes.outputs.code != 'false'
+        with:
+          node-version: '24'
+      - if: needs.changes.outputs.code != 'false'
+        run: node tests/check-discovery.mjs
+      - if: needs.changes.outputs.code != 'false'
+        run: npm ci
+      - if: needs.changes.outputs.code != 'false'
+        name: Run the demo rebuild test on real PostgreSQL
+        run: node --test tests/demo-rebuild.test.mjs
