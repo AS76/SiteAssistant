@@ -499,8 +499,11 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
       if (path === ACTIVATION_PATH && method === 'GET') {
         // No approved notice means no onboarding: answer before the token is
         // read, so a valid invitation is neither validated nor consumed and the
-        // password form is never shown.
-        if (!onboardingNotice(privacyConfig).approved) {
+        // password form is never shown. One read of the gate feeds both the
+        // decision and the version the page displays and the acknowledgement
+        // will be bound to.
+        const notice = onboardingNotice(privacyConfig);
+        if (!notice.approved) {
           return serveActivationPage(response, 503, {
             locale: languageFromRequest(request, url), code: 'PRIVACY_NOTICE_UNAVAILABLE',
           });
@@ -512,7 +515,7 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
           const invitation = await readInvitation(db, token);
           locale = invitation.locale;
           invitePageLimiter.attemptAccount(invitation.email);
-          return serveActivationPage(response, 200, { locale, showForm: true });
+          return serveActivationPage(response, 200, { locale, showForm: true, noticeVersion: notice.version });
         } catch (error) {
           if (!['INVITATION_UNAVAILABLE', 'RATE_LIMITED'].includes(error.code)) throw error;
           if (error.retryAfter) response.setHeader('Retry-After', String(error.retryAfter));
@@ -673,13 +676,27 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
             throw new RepositoryError(403, invitationMessage(locale, 'FORBIDDEN'), 'FORBIDDEN');
           }
           const input = isForm ? Object.fromEntries(await readForm(request, 25000)) : await readJson(request);
+          // The acknowledgement is bound to the version the invitation page
+          // displayed. If the notice changed between the GET and this POST, the
+          // person confirmed a text that is no longer current: refuse before the
+          // token is read, so the invitation stays unused and a reload shows the
+          // new version. A refusal is not an acknowledgement, so no event exists.
+          const submittedVersion = isForm ? input?.notice_version : input?.noticeVersion;
+          const noticeAcknowledged = isForm ? input?.notice_acknowledged === '1' : input?.noticeAcknowledged === true;
+          if (noticeAcknowledged && submittedVersion !== notice.version) {
+            const code = 'PRIVACY_NOTICE_CHANGED';
+            // The token has not been read yet, so the invitation locale is still
+            // unknown: answer in the language the request asked for.
+            locale = locale ?? languageFromRequest(request, url);
+            throw new RepositoryError(409, invitationMessage(locale, code), code);
+          }
           const invitation = await readInvitation(db, input?.token);
           locale = invitation.locale;
           activateLimiter.attemptAccount(invitation.email);
           const result = await activateInvitation(db, invitation, input.password, isForm ? input.confirmation : input.password, {
             ...authContext,
-            noticeAcknowledged: isForm ? input.notice_acknowledged === '1' : input.noticeAcknowledged === true,
-            noticeVersion: notice.version,
+            noticeAcknowledged,
+            noticeVersion: submittedVersion,
           });
           response.setHeader('Set-Cookie', sessionCookie(result.token, { production, secure: isSecureRequest(request, { production }) }));
           if (!isForm) return json(response, 200, { user: result.user });

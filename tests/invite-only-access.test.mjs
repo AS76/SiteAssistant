@@ -164,17 +164,56 @@ test('T4 approved notice + HTTPS URL: activation works and acknowledgement is re
   const page = await f.request(`/attiva?token=${token}`);
   assert.equal(page.status, 200);
   assert.match(page.body, /<form/);
-  const activated = await activation(f, token, { noticeAcknowledged: true });
+  const activated = await activation(f, token, {
+    noticeAcknowledged: true, noticeVersion: approvedPrivacyConfig().notice.version,
+  });
   assert.equal(activated.status, 200);
   const recorded = await events();
   assert.equal(recorded.length, 1);
   const detail = JSON.parse(recorded[0].detail_json);
   assert.equal(detail.notice_url, 'https://invite.example.invalid/privacy');
-  // The version recorded is the one the activation page displayed: the approved
-  // notice version, not a client-supplied value.
+  // The version recorded is the one the activation page displayed and the
+  // recipient sent back: the approved notice version, bound to the form.
   assert.equal(detail.notice_version, approvedPrivacyConfig().notice.version);
   assert.equal(detail.notice_version, '1.0-synthetic');
   assert.equal(detail.source, 'activation');
+});
+
+test('T4e the form carries the displayed notice version, a stale or missing acknowledgement is refused and consumes no invitation', async t => {
+  const f = await invitationFixture(t, { noticeUrl: NOTICE_URL, state: 'approved' });
+  const token = await createToken(t, f);
+  const version = approvedPrivacyConfig().notice.version;
+  const users = () => f.db.all('SELECT id FROM users WHERE lower(email) = ?', inviteeEmail);
+  const sessions = () => f.db.all('SELECT id FROM sessions WHERE user_id IN (SELECT id FROM users WHERE lower(email) = ?)', inviteeEmail);
+  const acknowledgements = () => f.db.all("SELECT id FROM auth_events WHERE event = 'privacy_notice_acknowledged'");
+  const page = await f.request(`/attiva?token=${token}`);
+  assert.equal(page.status, 200);
+  assert.match(page.body, new RegExp(`<input type="hidden" name="notice_version" value="${version}">`));
+
+  // The page was opened under another version: the acknowledgement no longer
+  // describes the current text, so it is refused before the token is consumed.
+  const stale = await activation(f, token, { noticeAcknowledged: true, noticeVersion: '0.9-superseded' });
+  assert.equal(stale.status, 409);
+  assert.equal(stale.body.code, 'PRIVACY_NOTICE_CHANGED');
+  assert.deepEqual(await users(), []);
+  assert.deepEqual(await sessions(), []);
+  assert.equal((await f.db.get('SELECT used_at FROM invitations')).used_at, null);
+  assert.deepEqual(await acknowledgements(), []);
+
+  // A JSON client that omits the version has nothing to bind either.
+  const missing = await activation(f, token, { noticeAcknowledged: true });
+  assert.equal(missing.status, 409);
+  assert.equal(missing.body.code, 'PRIVACY_NOTICE_CHANGED');
+  assert.deepEqual(await users(), []);
+  assert.equal((await f.db.get('SELECT used_at FROM invitations')).used_at, null);
+  assert.deepEqual(await acknowledgements(), []);
+
+  // Acknowledging is optional: without it no version is required and no
+  // acknowledgement event is written.
+  const skipped = await activation(f, token);
+  assert.equal(skipped.status, 200);
+  assert.deepEqual(await acknowledgements(), []);
+  assert.equal((await users()).length, 1);
 });
 
 test('T4b approved notice without a usable HTTPS URL blocks every activation path and keeps the token unused', async t => {
