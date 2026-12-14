@@ -111,3 +111,66 @@ is exactly the incident this document was written about.
 Omitting the variable keeps the historical fixture dates, which is what the test suite expects.
 
 Moving the day of an already seeded demo does not need a reset first: the next apply detects that the stored site window belongs to another day and rebuilds the Northline fixture inside its own transaction, then writes the new window. The rows a person created in the demo are left in place; only the rows the seed owns are replaced.
+
+## Canonical synthetic-demo manifest
+
+`server/demo-manifest.mjs` records the synthetic demo as a canonical, reproducible manifest, and `scripts/demo-manifest.mjs` verifies a database against one. The manifest is the evidence artifact for the future empty-database rebuild gate (H4-1), not yet a rebuild command, and it is not a legal or retention claim. It is also not the ownership ledger: the ledger says who owns a row, the manifest pins what the covered database contains.
+
+Record a manifest from a provisioned demo database:
+
+```sh
+APP_ENV=demo DEMO_REFERENCE_DAY=2026-12-08 DATA_DIR="$DEMO_DB" \
+  node scripts/demo-manifest.mjs --write demo-manifest.json
+```
+
+Verify a database against it (exit 0 on a match, 1 on differences):
+
+```sh
+APP_ENV=demo DATA_DIR="$DEMO_DB" \
+  node scripts/demo-manifest.mjs --verify demo-manifest.json
+```
+
+Both modes are read-only, require `APP_ENV=demo` and the `demo_seed_environment` provisioning marker, and select the database like the other demo scripts (`DATA_DIR` for SQLite, `DB_DRIVER=pg` and `DATABASE_URL` for PostgreSQL). `--json` emits the machine report instead of the human summary. Run the manifest against the freshly seeded state: the verification is deliberately strict, and runtime traffic that lands in a covered table is a difference, not a pass.
+
+### Format
+
+The manifest is canonical JSON: sorted object keys, no whitespace, numbers encoded as canonical strings. It carries `format_version` (1), `dataset`, `seed_version` (the seed checkout revision, or null), `reference_day`, one entry per covered table, and `aggregate_sha256`.
+
+```json
+{
+  "format_version": "1",
+  "dataset": "demo",
+  "seed_version": "<git revision>",
+  "reference_day": "2026-12-08",
+  "tables": {
+    "tasks": {
+      "count": "82",
+      "sha256": "<table digest>",
+      "rows": [
+        { "key": "[\"00bfe6cd-…\"]", "sha256": "<row digest>" }
+      ]
+    }
+  },
+  "aggregate_sha256": "<aggregate digest>"
+}
+```
+
+A row digest is SHA-256 of the canonical JSON of the row's covered columns. Values are normalised first so the two dialects and equal logical values hash alike: booleans to 0/1, numbers to canonical decimal strings, timestamps to ISO UTC, JSON-encoded objects and arrays to stable-key JSON, null unchanged. Rows are ordered by their primary key values (canonical JSON array); a table without a primary key falls back to ordering by the row digest itself, which is its key. The table digest is SHA-256 of its ordered row fingerprints. The aggregate digest is SHA-256 of the canonical JSON of the format version, dataset, seed version, reference day and every table name, count, digest and row fingerprint, so any change anywhere moves the aggregate.
+
+### Scope and exclusions
+
+Tables are discovered from the live schema (`sqlite_master` plus `PRAGMA table_info` on SQLite, `information_schema` on PostgreSQL for the configured schema) and every table is covered except:
+
+- `schema_migrations` — migration bookkeeping, applied per environment;
+- `sessions` — runtime login state;
+- `auth_events` — runtime authentication and security log;
+- `form_templates`, `form_template_codes`, `form_template_items` — the HSE form catalogue, seeded by `openDb` with wall-clock timestamps;
+- `demo_seed_environment` — the provisioning marker, enforced separately before every build and verify.
+
+One column is excluded from hashing: `users.password_hash`. The seed derives it from a random salt on every build, so no two builds can agree on it, and a manifest has no business carrying password material.
+
+Because coverage is whole-table, verification fails on scope and completeness as well as on tampering: an extra table, a row nobody seeded (for example a non-demo site) or a deleted row all change a digest. Tables outside the exclusion list that the seeds leave empty are pinned at count 0.
+
+### Verification semantics
+
+`verifyManifest(db, expected)` rebuilds the manifest from the database with the metadata of the expected document and compares. Differences carry a table, the row key where applicable, a reason and expected/actual digests or counts only — row contents and secrets are never printed. Reasons: `extra-table`, `missing-table`, `count`, `row-hash`, `missing-row`, `extra-row`, and `aggregate` when the tables match but the aggregate digest does not. A changed `tasks.title` is reported as `tasks <key> row-hash`; a deleted `diary` row as `diary count` plus `diary <key> missing-row`; a change that touches only `password_hash` still verifies. Two independent builds from the same inputs produce identical manifests, and the suite proves it: `node --test --test-concurrency=1 tests/demo-manifest.test.mjs`.
