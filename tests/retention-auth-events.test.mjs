@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
-import { parseMaintenanceOptions, runMaintenance } from '../scripts/retention-auth-events.mjs';
+import { PGlite } from '@electric-sql/pglite';
+import {
+  authEventsOlderThan, parseMaintenanceOptions, runMaintenance,
+} from '../scripts/retention-auth-events.mjs';
 
 const env = {
   RETENTION_MAINTENANCE_DATABASE_URL: 'postgresql://maintenance@example.invalid/app',
@@ -62,7 +66,8 @@ const triggerSteps = [
   'trigger',
   'ALTER TABLE app.auth_events DISABLE TRIGGER auth_events_no_mutation',
   `DELETE FROM app.auth_events
-  WHERE created_at < $1::timestamptz
+  WHERE app.auth_events.created_at < $1::timestamptz
+    AND app.auth_events.event <> 'account.erasure_objects_pending'
     AND NOT EXISTS (
       SELECT 1 FROM app.auth_event_investigations i
        WHERE i.auth_event_id = app.auth_events.id AND i.closed_at IS NULL
@@ -140,4 +145,76 @@ test('apply rolls back when trigger restoration cannot be verified', async () =>
   await assert.rejects(runMaintenance(client, applyOptions, now), /Could not verify restoration/);
   assert.deepEqual(client.queries.slice(2), [...triggerSteps, 'ROLLBACK']);
   assert.deepEqual(client.state(), { triggerMode: 'O', deleted: 0 });
+});
+
+// The privileged script duplicates the DELETE instead of calling migration
+// 112's function, so this proof runs the exact exported predicate against a
+// real PostgreSQL engine. Migration 110's append-only trigger is deliberately
+// absent: the assertion is about which rows are eligible, not about the trigger
+// that the maintenance transaction disables.
+test('the privileged predicate prunes old events but keeps pending erasure evidence', async t => {
+  const pg = new PGlite();
+  t.after(() => pg.close());
+  await pg.exec(`
+    CREATE SCHEMA app;
+    CREATE TABLE app.auth_events (
+      id UUID PRIMARY KEY NOT NULL,
+      event TEXT NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL
+    );
+    CREATE TABLE app.auth_event_investigations (
+      auth_event_id UUID NOT NULL,
+      investigation_id TEXT NOT NULL,
+      opened_at TIMESTAMPTZ NOT NULL,
+      closed_at TIMESTAMPTZ,
+      PRIMARY KEY (auth_event_id, investigation_id)
+    );
+  `);
+  const eventCutoff = '2026-01-01T00:00:00.000Z';
+  const old = '2025-12-01T00:00:00.000Z';
+  const recent = '2026-03-01T00:00:00.000Z';
+  const ids = {
+    ordinaryOld: randomUUID(),
+    pendingOld: randomUUID(),
+    heldOld: randomUUID(),
+    recentOld: randomUUID(),
+    closedHoldOld: randomUUID(),
+  };
+  await pg.query(
+    `INSERT INTO app.auth_events (id, event, created_at) VALUES ($1, 'login.success', $2)`,
+    [ids.ordinaryOld, old],
+  );
+  await pg.query(
+    `INSERT INTO app.auth_events (id, event, created_at) VALUES ($1, 'account.erasure_objects_pending', $2)`,
+    [ids.pendingOld, old],
+  );
+  await pg.query(
+    `INSERT INTO app.auth_events (id, event, created_at) VALUES ($1, 'login.failure', $2)`,
+    [ids.heldOld, old],
+  );
+  await pg.query(
+    `INSERT INTO app.auth_events (id, event, created_at) VALUES ($1, 'login.success', $2)`,
+    [ids.recentOld, recent],
+  );
+  await pg.query(
+    `INSERT INTO app.auth_events (id, event, created_at) VALUES ($1, 'login.success', $2)`,
+    [ids.closedHoldOld, old],
+  );
+  await pg.query(
+    `INSERT INTO app.auth_event_investigations (auth_event_id, investigation_id, opened_at, closed_at)
+      VALUES ($1, 'open-hold', $2, NULL)`,
+    [ids.heldOld, old],
+  );
+  await pg.query(
+    `INSERT INTO app.auth_event_investigations (auth_event_id, investigation_id, opened_at, closed_at)
+      VALUES ($1, 'closed-hold', $2, $3)`,
+    [ids.closedHoldOld, old, old],
+  );
+
+  const { affectedRows } = await pg.query(`DELETE ${authEventsOlderThan}`, [eventCutoff]);
+  assert.equal(affectedRows, 2);
+
+  const { rows } = await pg.query('SELECT id, event FROM app.auth_events ORDER BY event, id');
+  assert.deepEqual(rows.map(row => row.id).sort(), [ids.pendingOld, ids.heldOld, ids.recentOld].sort());
+  assert.ok(rows.some(row => row.event === 'account.erasure_objects_pending'));
 });

@@ -10,8 +10,14 @@ const triggerQuery = `
     AND tgtype = 27
     AND NOT tgisinternal
 `;
-const olderThan = `FROM app.auth_events
-  WHERE created_at < $1::timestamptz
+// The predicate is shared by the dry-run count and the applied DELETE so the two
+// cannot drift. It mirrors the SQLite retention query and migration 112: an
+// unresolved object-deletion record is the retry handle for a failed object
+// cleanup, so it is never eligible at any age. The column reference is
+// schema-qualified because the NOT EXISTS subquery also names app.auth_events.
+export const authEventsOlderThan = `FROM app.auth_events
+  WHERE app.auth_events.created_at < $1::timestamptz
+    AND app.auth_events.event <> 'account.erasure_objects_pending'
     AND NOT EXISTS (
       SELECT 1 FROM app.auth_event_investigations i
        WHERE i.auth_event_id = app.auth_events.id AND i.closed_at IS NULL
@@ -70,7 +76,7 @@ export async function runMaintenance(client, { apply, expectedRole, days }, now 
   const readTriggerMode = async () => (await client.query(triggerQuery)).rows[0]?.mode ?? null;
   const triggerState = await readTriggerMode();
   if (!apply) {
-    const { rows: [{ count }] } = await client.query(`SELECT count(*) ${olderThan}`, [cutoff]);
+    const { rows: [{ count }] } = await client.query(`SELECT count(*) ${authEventsOlderThan}`, [cutoff]);
     return { applied: false, cutoff, count: Number(count), deleted: 0, databaseUser, triggerState };
   }
   if (!['O', 'A'].includes(triggerState)) {
@@ -85,7 +91,7 @@ export async function runMaintenance(client, { apply, expectedRole, days }, now 
       throw new MaintenanceError('auth_events_no_mutation changed before the maintenance lock was acquired.');
     }
     await client.query('ALTER TABLE app.auth_events DISABLE TRIGGER auth_events_no_mutation');
-    const { rowCount: deleted } = await client.query(`DELETE ${olderThan}`, [cutoff]);
+    const { rowCount: deleted } = await client.query(`DELETE ${authEventsOlderThan}`, [cutoff]);
     const enable = triggerState === 'A' ? 'ENABLE ALWAYS' : 'ENABLE';
     await client.query(`ALTER TABLE app.auth_events ${enable} TRIGGER auth_events_no_mutation`);
     if (await readTriggerMode() !== triggerState) {
