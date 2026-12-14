@@ -23,11 +23,19 @@
 //
 // Canonicalisation. canonicalScalar() normalises each value so the two
 // dialects and the same logical value in different encodings hash alike:
-// booleans to 0/1, numbers to canonical decimal strings, timestamps to ISO
-// UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`), JSON-encoded objects and arrays to
-// stable-key JSON, null unchanged. canonicalJson() serialises the normalised
-// value with sorted object keys and no whitespace, so equal content always
-// produces identical bytes.
+// booleans and numbers to canonical decimal strings ('1'/'0' for booleans),
+// timestamps to ISO UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`), null unchanged.
+// Text is preserved exactly: a column that stores text holds text, so a
+// value like '001' or '{"a":1}' hashes as the text it is, never as the
+// number or structure it looks like, and any change to that text changes the
+// row digest. Two deliberate exceptions, both so the dialects hash alike:
+// a string the driver returns for a numeric column (PostgreSQL NUMERIC and
+// BIGINT arrive as text) normalises as a number, and a string that is a real
+// ISO timestamp normalises to UTC, because seeds store timestamps as TEXT on
+// SQLite and as timestamp types on PostgreSQL while the driver may render
+// either as a string. A date-only string (`YYYY-MM-DD`) is left untouched.
+// canonicalJson() serialises the normalised value with sorted object keys and
+// no whitespace, so equal content always produces identical bytes.
 import { createHash } from 'node:crypto';
 import { demoDatabaseIsSqlite, requireDemoDatabase } from './demo-seed-environment.mjs';
 
@@ -54,10 +62,12 @@ export const EXCLUDED_COLUMNS = ['password_hash'];
 const sha256 = value => createHash('sha256').update(value).digest('hex');
 
 const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
-const NUMERIC_STRING = /^-?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/;
 // A timestamp carries a date and a time; a date alone (YYYY-MM-DD) is left as
 // it is. Offsets and the space separator are accepted and normalised to UTC.
 const TIMESTAMP_STRING = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:?\d{2})?$/;
+// Declared column types whose string values are numbers the driver rendered
+// as text (PostgreSQL NUMERIC and BIGINT, and their SQLite affinities).
+const NUMERIC_TYPE = /\b(?:tinyint|smallint|mediumint|int|integer|bigint|serial|numeric|decimal|real|float|double)\b/i;
 
 // Canonical decimal string for a number, whatever representation the driver
 // returned: 1.5, "1.50" and "1.5e0" all become "1.5". Values beyond the safe
@@ -72,31 +82,27 @@ function canonicalNumberString(source) {
   return number.toString();
 }
 
-function canonicalString(value) {
+function canonicalString(value, columnType) {
+  // Text is preserved exactly: numeric-looking and JSON-looking strings keep
+  // their exact bytes, so '001' and '1' (or '{"a":1}' and a parsed object)
+  // can never produce the same fingerprint. The two exceptions below exist
+  // only so the dialects hash alike, never to reinterpret text.
+  if (NUMERIC_TYPE.test(columnType ?? '')) return canonicalNumberString(value);
   if (TIMESTAMP_STRING.test(value)) {
     const parsed = new Date(value.includes('T') ? value : value.replace(' ', 'T'));
     if (!Number.isNaN(parsed.getTime())) return parsed.toISOString();
   }
-  if (NUMERIC_STRING.test(value)) return canonicalNumberString(value);
-  // JSON-encoded composite values (arrays, objects, quoted scalars) stored as
-  // text normalise to the same form their parsed counterparts have on the
-  // other dialect. A string that does not parse stays untouched.
-  if (value.startsWith('{') || value.startsWith('[') || value.startsWith('"')) {
-    try {
-      return canonicalScalar(JSON.parse(value));
-    } catch { /* not JSON: keep the raw string */ }
-  }
   return value;
 }
 
-export function canonicalScalar(value) {
+export function canonicalScalar(value, columnType = null) {
   if (value === null || value === undefined) return null;
   if (value instanceof Date) return value.toISOString();
-  if (typeof value === 'boolean') return value ? 1 : 0;
+  if (typeof value === 'boolean') return value ? '1' : '0';
   if (typeof value === 'bigint') return value.toString();
   if (typeof value === 'number') return canonicalNumberString(value);
-  if (typeof value === 'string') return canonicalString(value);
-  if (Array.isArray(value)) return value.map(canonicalScalar);
+  if (typeof value === 'string') return canonicalString(value, columnType);
+  if (Array.isArray(value)) return value.map(item => canonicalScalar(item));
   if (typeof value === 'object') {
     const object = {};
     for (const key of Object.keys(value).sort()) object[key] = canonicalScalar(value[key]);
@@ -144,18 +150,25 @@ async function tableSchema(db, sqlite, table) {
   if (sqlite) {
     const info = await db.all(`PRAGMA table_info(${quoteIdentifier(table)})`);
     const keyColumns = info.filter(column => column.pk > 0).sort((a, b) => a.pk - b.pk).map(column => column.name);
-    return { columns: info.map(column => column.name), keyColumns };
+    return {
+      columns: info.map(column => column.name),
+      keyColumns,
+      types: Object.fromEntries(info.map(column => [column.name, column.type])),
+    };
   }
-  const columns = (await db.all(`SELECT column_name FROM information_schema.columns
-      WHERE table_schema = current_schema() AND table_name = ? ORDER BY ordinal_position`, table))
-    .map(column => column.column_name);
+  const columns = (await db.all(`SELECT column_name, data_type FROM information_schema.columns
+      WHERE table_schema = current_schema() AND table_name = ? ORDER BY ordinal_position`, table));
   const keyColumns = (await db.all(`SELECT kcu.column_name FROM information_schema.table_constraints AS tc
       JOIN information_schema.key_column_usage AS kcu
         ON kcu.constraint_name = tc.constraint_name AND kcu.table_schema = tc.table_schema
       WHERE tc.constraint_type = 'PRIMARY KEY' AND tc.table_schema = current_schema() AND tc.table_name = ?
       ORDER BY kcu.ordinal_position`, table))
     .map(column => column.column_name);
-  return { columns, keyColumns };
+  return {
+    columns: columns.map(column => column.column_name),
+    keyColumns,
+    types: Object.fromEntries(columns.map(column => [column.column_name, column.data_type])),
+  };
 }
 
 export async function buildManifest(db, { dataset = 'demo', seedVersion = null, referenceDay = null } = {}) {
@@ -169,7 +182,7 @@ export async function buildManifest(db, { dataset = 'demo', seedVersion = null, 
   const sqlite = await demoDatabaseIsSqlite(db);
   const tables = {};
   for (const table of await discoverTables(db, sqlite)) {
-    const { columns, keyColumns } = await tableSchema(db, sqlite, table);
+    const { columns, keyColumns, types } = await tableSchema(db, sqlite, table);
     const hashed = columns.filter(column => !EXCLUDED_COLUMNS.includes(column));
     if (keyColumns.some(column => EXCLUDED_COLUMNS.includes(column))) {
       throw new Error(`Excluded column participates in the primary key of ${table}: refusing to cover it.`);
@@ -177,16 +190,20 @@ export async function buildManifest(db, { dataset = 'demo', seedVersion = null, 
     const rows = await db.all(`SELECT ${hashed.map(quoteIdentifier).join(', ')} FROM ${quoteIdentifier(table)}`);
     const entries = rows.map(row => {
       const canonical = {};
-      for (const column of hashed) canonical[column] = canonicalScalar(row[column]);
+      for (const column of hashed) canonical[column] = canonicalScalar(row[column], types[column]);
       const json = serialize(canonical);
       // Primary key values form the row key; a table without one falls back to
       // its own digest, which is a stable canonical order and a unique key per
       // content. Duplicate rows collapse to one key with one digest: their
       // multiplicity is still guarded by `count`.
-      const key = keyColumns.length ? canonicalJson(keyColumns.map(column => row[column])) : sha256(json);
+      const key = keyColumns.length ? keyColumns.map(column => row[column]) : sha256(json);
       return { key, sha256: sha256(json) };
     });
-    entries.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+    entries.sort((a, b) => {
+      const left = canonicalJson(a.key);
+      const right = canonicalJson(b.key);
+      return left < right ? -1 : left > right ? 1 : 0;
+    });
     tables[table] = { count: entries.length, sha256: sha256(canonicalJson(entries)), rows: entries };
   }
   const aggregate_sha256 = sha256(canonicalJson({
@@ -213,42 +230,99 @@ export async function buildManifest(db, { dataset = 'demo', seedVersion = null, 
 
 // A row key maps to the digest of the row it names. Keys are unique per
 // covered table; the map form keeps the comparison linear. Both sides are
-// normalised with canonicalJson first: in the manifest file a key is a JSON
-// array, in memory it is the serialised string, and both canonicalise to the
-// same text.
+// normalised with canonicalJson first: a key is the primary key value list,
+// serialised to the same text whether it was read from a manifest file or
+// built in memory. Malformed entries are skipped here and reported separately
+// as row-shape differences, so they never take part in the comparison.
 function rowMap(rows = []) {
   const map = new Map();
-  for (const row of rows) map.set(canonicalJson(row.key), row);
+  for (const row of rows) {
+    if (!row || typeof row !== 'object' || Array.isArray(row)
+        || row.key === undefined || row.key === null || typeof row.sha256 !== 'string') continue;
+    map.set(canonicalJson(row.key), row);
+  }
   return map;
+}
+
+// The aggregate digest buildManifest computes, recomputed from recorded
+// metadata and rows: tables in discovery (name) order. This is the check that
+// the recorded document is self-consistent, independent of the database.
+function aggregateDigest(recorded) {
+  return sha256(canonicalJson({
+    format_version: FORMAT_VERSION,
+    dataset: recorded.dataset ?? 'demo',
+    seed_version: recorded.seed_version ?? null,
+    reference_day: recorded.reference_day ?? null,
+    tables: Object.keys(recorded.tables ?? {}).sort().map(name => {
+      const entry = recorded.tables[name] ?? {};
+      return { name, count: entry.count, sha256: entry.sha256, rows: entry.rows };
+    }),
+  }));
 }
 
 export async function verifyManifest(db, expected) {
   await requireDemoDatabase(db, { readOnly: true });
   // The manifest file is canonical JSON: numbers travel as canonical strings.
-  if (!expected || String(expected.format_version) !== String(FORMAT_VERSION)) {
+  if (!expected || typeof expected !== 'object' || Array.isArray(expected)
+      || String(expected.format_version) !== String(FORMAT_VERSION)) {
     throw new Error(`Unsupported manifest format version: ${expected?.format_version ?? 'missing'}.`);
   }
   const actual = await buildManifest(db, {
-    dataset: expected.dataset ?? 'demo',
+    dataset: typeof expected.dataset === 'string' && expected.dataset.trim() ? expected.dataset : 'demo',
     seedVersion: expected.seed_version ?? null,
     referenceDay: expected.reference_day ?? null,
   });
   const differences = [];
-  const names = [...new Set([...Object.keys(expected.tables ?? {}), ...Object.keys(actual.tables)])].sort();
+
+  // The recorded document is validated and checked for self-consistency
+  // before it can name differences: every table entry carries an ordered row
+  // fingerprint list that must hash to the recorded table digest, and the
+  // recorded metadata and rows must hash to the recorded aggregate digest.
+  // A corrupted row digest, a shortened fingerprint list or a removed list
+  // therefore fails even when the table and aggregate strings were left
+  // untouched.
+  const recordedTables = expected.tables !== undefined && expected.tables !== null
+      && typeof expected.tables === 'object' && !Array.isArray(expected.tables)
+    ? expected.tables
+    : null;
+  if (recordedTables === null) {
+    differences.push({ reason: 'tables', expected: 'object of table entries', actual: typeof expected.tables });
+  }
+
+  const names = [...new Set([...Object.keys(recordedTables ?? {}), ...Object.keys(actual.tables)])].sort();
   for (const table of names) {
-    const want = expected.tables?.[table];
+    const want = recordedTables?.[table];
     const have = actual.tables[table];
-    if (!want) { differences.push({ table, reason: 'extra-table', actual: have.count }); continue; }
+    if (want === undefined) { differences.push({ table, reason: 'extra-table', actual: have.count }); continue; }
+    if (want === null || typeof want !== 'object' || Array.isArray(want)) {
+      differences.push({ table, reason: 'table-shape' });
+      continue;
+    }
     if (!have) { differences.push({ table, reason: 'missing-table', expected: want.count }); continue; }
+    const rows = Array.isArray(want.rows) ? want.rows : null;
+    if (rows === null) differences.push({ table, reason: 'row-list', expected: 'array of { key, sha256 }', actual: typeof want.rows });
+    const wellFormed = (rows ?? []).filter(row => row && typeof row === 'object' && !Array.isArray(row)
+      && row.key !== undefined && row.key !== null && typeof row.sha256 === 'string');
+    if (rows && wellFormed.length !== rows.length) {
+      differences.push({ table, reason: 'row-shape', expected: wellFormed.length, actual: rows.length });
+    }
     if (canonicalJson(want.count) !== canonicalJson(have.count)) {
       differences.push({ table, reason: 'count', expected: want.count, actual: have.count });
     }
-    if (canonicalJson(want.sha256) === canonicalJson(have.sha256)) continue;
-    const expectedRows = rowMap(Array.isArray(want.rows) ? want.rows : []);
+    // The recorded rows must hash to the recorded table digest.
+    const recordedTableSha = sha256(canonicalJson(rows ?? []));
+    if (want.sha256 !== recordedTableSha) {
+      differences.push({ table, reason: 'table-hash', expected: want.sha256, actual: recordedTableSha });
+    }
+    // The recorded rows must equal the rebuilt rows, whether or not the
+    // table digests agree.
+    const expectedRows = rows ? rowMap(rows) : null;
     const actualRows = rowMap(have.rows);
-    const keys = [...new Set([...expectedRows.keys(), ...actualRows.keys()])].sort();
+    const keys = expectedRows
+      ? [...new Set([...expectedRows.keys(), ...actualRows.keys()])].sort()
+      : [...actualRows.keys()].sort();
     for (const key of keys) {
-      const expectedRow = expectedRows.get(key);
+      const expectedRow = expectedRows?.get(key);
       const actualRow = actualRows.get(key);
       if (expectedRow && actualRow) {
         if (expectedRow.sha256 !== actualRow.sha256) {
@@ -261,9 +335,10 @@ export async function verifyManifest(db, expected) {
       }
     }
   }
-  if (differences.length === 0 && typeof expected.aggregate_sha256 === 'string'
-      && expected.aggregate_sha256 !== actual.aggregate_sha256) {
-    differences.push({ reason: 'aggregate', expected: expected.aggregate_sha256, actual: actual.aggregate_sha256 });
+  // The recorded metadata and rows must hash to the recorded aggregate.
+  const recomputedAggregate = aggregateDigest(expected);
+  if (expected.aggregate_sha256 !== recomputedAggregate) {
+    differences.push({ reason: 'aggregate', expected: expected.aggregate_sha256 ?? null, actual: recomputedAggregate });
   }
   return { ok: differences.length === 0, differences };
 }

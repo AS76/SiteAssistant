@@ -6,30 +6,56 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
 
-// Both seed modules read DEMO_REFERENCE_DAY when they load. Set it before the
-// dynamic imports below so every database built in this file derives its dates
-// from the same day. Every demo operation in this file also requires
-// APP_ENV=demo, so set that up front as well.
-const REFERENCE_DAY = '2026-12-08';
-process.env.DEMO_REFERENCE_DAY = REFERENCE_DAY;
-process.env.APP_ENV = 'demo';
+// No module-level environment assignments: this suite runs in the same process
+// as unrelated suites (tests/index.js imports everything once), so every
+// environment change is scoped with withEnv() and restored in `finally`. The
+// final test below asserts that none of the keys this suite touches survives
+// it.
+const ENV_KEYS = ['APP_ENV', 'NODE_ENV', 'DEMO_REFERENCE_DAY', 'DATA_DIR', 'DB_DRIVER', 'NORTHLINE_SEED_PASSWORD'];
+const INITIAL_ENV = Object.fromEntries(ENV_KEYS.map(key => [key, process.env[key]]));
 
 import { openDb, closeDb } from '../server/db.mjs';
-import { FORMAT_VERSION, buildManifest, canonicalJson, verifyManifest } from '../server/demo-manifest.mjs';
-import { provisionDemoFixture, withDemoEnvironment } from './helpers/demo-seed.mjs';
+import { FORMAT_VERSION, buildManifest, canonicalJson, canonicalScalar, verifyManifest } from '../server/demo-manifest.mjs';
+import { provisionDemoFixture } from './helpers/demo-seed.mjs';
 import { wbsDatabase } from './helpers/wbs.mjs';
 
 const REPO_ROOT = join(import.meta.dirname, '..');
 const SEED_PASSWORD = 'synthetic-demo-password';
+const REFERENCE_DAY = '2026-12-08';
 const OPTIONS = { dataset: 'demo', seedVersion: 'synthetic-test-checkout', referenceDay: REFERENCE_DAY };
+
+// Saves every key, sets the requested values and restores each one in
+// `finally`, deleting keys that were absent. `null` deletes a key for the
+// duration of the operation.
+async function withEnv(values, operation) {
+  const previous = Object.fromEntries(Object.keys(values).map(key => [key, process.env[key]]));
+  try {
+    for (const [key, value] of Object.entries(values)) {
+      if (value === null) delete process.env[key];
+      else process.env[key] = value;
+    }
+    return await operation();
+  } finally {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+}
+
+// buildManifest and verifyManifest require APP_ENV=demo on every call, so the
+// manifest operations run with the value scoped and restored.
+const buildManifestDemo = (db, options) => withEnv({ APP_ENV: 'demo' }, () => buildManifest(db, options));
+const verifyManifestDemo = (db, expected) => withEnv({ APP_ENV: 'demo' }, () => verifyManifest(db, expected));
 
 let seedModules;
 async function seeds() {
-  // Imported lazily so DEMO_REFERENCE_DAY is already set when the modules run.
-  seedModules ??= await Promise.all([
+  // Imported lazily, and only while DEMO_REFERENCE_DAY is set, because both
+  // seed modules capture the reference day when they load.
+  seedModules ??= await withEnv({ DEMO_REFERENCE_DAY: REFERENCE_DAY }, () => Promise.all([
     import('../server/seed-demo.mjs'),
     import('../server/seed-northline.mjs'),
-  ]);
+  ]));
   return { applyDemo: seedModules[0].apply, applyNorthline: seedModules[1].apply, northlinePlan: seedModules[1].plan };
 }
 
@@ -37,7 +63,7 @@ async function seeds() {
 // the documented provisioning flow. The old base seed is never called.
 async function seedDemo(db, { northline = true } = {}) {
   await provisionDemoFixture(db);
-  await withDemoEnvironment(async () => {
+  await withEnv({ APP_ENV: 'demo' }, async () => {
     const { applyDemo, applyNorthline } = await seeds();
     await applyDemo(db);
     if (northline) await applyNorthline(db, { password: SEED_PASSWORD });
@@ -62,18 +88,18 @@ function cli(args, { env = {}, path }) {
     cwd: REPO_ROOT,
     // The CLI selects the engine from DB_DRIVER: force SQLite so the file
     // fixture works unchanged in the real-PostgreSQL CI job as well.
-    env: { ...process.env, APP_ENV: 'demo', DATA_DIR: path, DB_DRIVER: '', DATABASE_URL: '', ...env },
+    env: { ...process.env, APP_ENV: 'demo', DEMO_REFERENCE_DAY: REFERENCE_DAY, DATA_DIR: path, DB_DRIVER: '', DATABASE_URL: '', ...env },
     encoding: 'utf8',
   });
 }
 
 test('canonical synthetic-demo manifest', async t => {
   const shared = await seedDemo(await sqliteDemo(t));
-  const sharedManifest = await buildManifest(shared, OPTIONS);
+  const sharedManifest = await buildManifestDemo(shared, OPTIONS);
 
   await t.test('two independent builds produce identical canonical manifests', async () => {
     const other = await seedDemo(await sqliteDemo(t));
-    const otherManifest = await buildManifest(other, OPTIONS);
+    const otherManifest = await buildManifestDemo(other, OPTIONS);
     assert.equal(otherManifest.format_version, FORMAT_VERSION);
     assert.equal(otherManifest.aggregate_sha256, sharedManifest.aggregate_sha256);
     assert.deepEqual(otherManifest.tables, sharedManifest.tables);
@@ -83,7 +109,7 @@ test('canonical synthetic-demo manifest', async t => {
   await t.test('FITT-only and combined manifests have the expected table groups and counts', async () => {
     const fittOnly = await sqliteDemo(t);
     await seedDemo(fittOnly, { northline: false });
-    const fittManifest = await buildManifest(fittOnly, OPTIONS);
+    const fittManifest = await buildManifestDemo(fittOnly, OPTIONS);
     const { northlinePlan } = await seeds();
     const northlineCounts = northlinePlan().counts;
 
@@ -127,17 +153,17 @@ test('canonical synthetic-demo manifest', async t => {
     const task = await shared.get('SELECT id FROM tasks ORDER BY id LIMIT 1');
     const before = await shared.get('SELECT title FROM tasks WHERE id = ?', task.id);
     await shared.run('UPDATE tasks SET title = ? WHERE id = ?', `${before.title} tampered`, task.id);
-    let result = await verifyManifest(shared, sharedManifest);
+    let result = await verifyManifestDemo(shared, sharedManifest);
     assert.equal(result.ok, false);
     assert.ok(result.differences.some(d =>
       d.table === 'tasks' && d.key === `["${task.id}"]` && d.reason === 'row-hash'));
     await shared.run('UPDATE tasks SET title = ? WHERE id = ?', before.title, task.id);
-    assert.equal((await verifyManifest(shared, sharedManifest)).ok, true);
+    assert.equal((await verifyManifestDemo(shared, sharedManifest)).ok, true);
 
     // One deleted diary row is a count mismatch, and the row key is named.
     const diary = await shared.get('SELECT * FROM diary ORDER BY id LIMIT 1');
     await shared.run('DELETE FROM diary WHERE id = ?', diary.id);
-    result = await verifyManifest(shared, sharedManifest);
+    result = await verifyManifestDemo(shared, sharedManifest);
     assert.equal(result.ok, false);
     assert.ok(result.differences.some(d => d.table === 'diary' && d.reason === 'count'));
     assert.ok(result.differences.some(d =>
@@ -145,26 +171,26 @@ test('canonical synthetic-demo manifest', async t => {
     const diaryColumns = Object.keys(diary);
     await shared.run(`INSERT INTO diary (${diaryColumns.join(', ')}) VALUES (${diaryColumns.map(() => '?').join(', ')})`,
       ...diaryColumns.map(column => diary[column]));
-    assert.equal((await verifyManifest(shared, sharedManifest)).ok, true);
+    assert.equal((await verifyManifestDemo(shared, sharedManifest)).ok, true);
 
     // A non-demo site is an unregistered row: verification fails on scope.
     const siteId = randomUUID();
     await shared.run(`INSERT INTO sites (id, code, name, created_at, demo_sandbox)
       VALUES (?, 'NON-DEMO', 'Synthetic non-demo site', '2026-11-01T08:00:00.000Z', FALSE)`, siteId);
-    result = await verifyManifest(shared, sharedManifest);
+    result = await verifyManifestDemo(shared, sharedManifest);
     assert.equal(result.ok, false);
     assert.ok(result.differences.some(d => d.table === 'sites' && d.reason === 'count'));
     assert.ok(result.differences.some(d =>
       d.table === 'sites' && d.key === `["${siteId}"]` && d.reason === 'extra-row'));
     await shared.run('DELETE FROM sites WHERE id = ?', siteId);
-    assert.equal((await verifyManifest(shared, sharedManifest)).ok, true);
+    assert.equal((await verifyManifestDemo(shared, sharedManifest)).ok, true);
 
     // Changing only the excluded password_hash column leaves the manifest valid.
     const user = await shared.get('SELECT id, password_hash FROM users ORDER BY id LIMIT 1');
     await shared.run("UPDATE users SET password_hash = 'changed' WHERE id = ?", user.id);
-    assert.equal((await verifyManifest(shared, sharedManifest)).ok, true);
+    assert.equal((await verifyManifestDemo(shared, sharedManifest)).ok, true);
     await shared.run('UPDATE users SET password_hash = ? WHERE id = ?', user.password_hash, user.id);
-    assert.equal((await verifyManifest(shared, sharedManifest)).ok, true);
+    assert.equal((await verifyManifestDemo(shared, sharedManifest)).ok, true);
   });
 
   await t.test('CLI --write/--verify round-trip after delete and rebuild', async () => {
@@ -212,18 +238,167 @@ test('canonical synthetic-demo manifest', async t => {
 
   await t.test('build and verify refuse a database without the demo marker', async () => {
     const db = await sqliteDemo(t);
-    await withDemoEnvironment(async () => {
-      await assert.rejects(() => buildManifest(db, OPTIONS), /marker/i);
-      await assert.rejects(() => verifyManifest(db, { format_version: FORMAT_VERSION, tables: {} }), /marker/i);
+    await withEnv({ APP_ENV: 'demo' }, async () => {
+      await assert.rejects(() => buildManifestDemo(db, OPTIONS), /marker/i);
+      await assert.rejects(() => verifyManifestDemo(db, { format_version: FORMAT_VERSION, tables: {} }), /marker/i);
     });
   });
 
   await t.test('PostgreSQL parity on an isolated schema (PGlite)', async () => {
     const db = await wbsDatabase(t, 'pg');
     await seedDemo(db);
-    const manifest = await buildManifest(db, OPTIONS);
+    const manifest = await buildManifestDemo(db, OPTIONS);
     assert.match(manifest.aggregate_sha256, /^[0-9a-f]{64}$/);
-    const result = await verifyManifest(db, manifest);
+    const result = await verifyManifestDemo(db, manifest);
     assert.deepEqual(result, { ok: true, differences: [] });
   });
+});
+
+test('text is preserved exactly: numeric-looking and JSON-looking strings', async t => {
+  await t.test('canonicalScalar keeps numeric-looking text as text', () => {
+    assert.equal(canonicalScalar('001'), '001');
+    assert.equal(canonicalScalar('1'), '1');
+    assert.equal(canonicalJson('001'), '"001"');
+    assert.equal(canonicalJson('1'), '"1"');
+    assert.notEqual(canonicalJson('001'), canonicalJson('1'));
+    assert.notEqual(canonicalJson('001'), canonicalJson(1));
+    assert.notEqual(canonicalJson('1e3'), canonicalJson(1000));
+    // A string from a numeric column is a number the driver rendered as
+    // text: it still canonicalises like a number so the dialects agree.
+    assert.equal(canonicalScalar('1.50', 'numeric'), '1.5');
+    assert.equal(canonicalScalar(1.5), '1.5');
+    assert.equal(canonicalScalar('7', 'bigint'), '7');
+    // A real ISO timestamp still normalises; date-only text stays untouched.
+    assert.equal(canonicalScalar('2026-12-08 08:30:00'), '2026-12-08T08:30:00.000Z');
+    assert.equal(canonicalScalar('2026-12-08'), '2026-12-08');
+    // Booleans and numbers share one serialized representation.
+    assert.equal(canonicalScalar(true), canonicalScalar(1));
+    assert.equal(canonicalScalar(false), canonicalScalar(0));
+  });
+
+  await t.test('JSON-looking text stays text and hashes differently from the parsed value', () => {
+    assert.equal(canonicalJson('{"a":1}'), '"{\\"a\\":1}"');
+    assert.notEqual(canonicalJson('{"a":1}'), canonicalJson({ a: 1 }));
+    assert.notEqual(canonicalJson('{"a": 1}'), canonicalJson('{"a":1}'));
+    assert.notEqual(canonicalJson('[1,2]'), canonicalJson([1, 2]));
+  });
+
+  await t.test('a text change from \'001\' to \'1\' changes the digest and fails verify', async () => {
+    const db = await sqliteDemo(t);
+    await seedDemo(db);
+    const site = await db.get('SELECT id, code FROM sites ORDER BY id LIMIT 1');
+    await db.run('UPDATE sites SET code = ? WHERE id = ?', '001', site.id);
+    const withZeroOne = await buildManifestDemo(db, OPTIONS);
+    assert.equal((await verifyManifestDemo(db, withZeroOne)).ok, true);
+    await db.run('UPDATE sites SET code = ? WHERE id = ?', '1', site.id);
+    const result = await verifyManifestDemo(db, withZeroOne);
+    assert.equal(result.ok, false);
+    assert.ok(result.differences.some(d =>
+      d.table === 'sites' && d.key === `["${site.id}"]` && d.reason === 'row-hash'));
+  });
+
+  await t.test('JSON-looking text changes fail verify', async () => {
+    const db = await sqliteDemo(t);
+    await seedDemo(db);
+    const task = await db.get('SELECT id, title FROM tasks ORDER BY id LIMIT 1');
+    await db.run('UPDATE tasks SET title = ? WHERE id = ?', '{"a":1}', task.id);
+    const manifest = await buildManifestDemo(db, OPTIONS);
+    assert.equal((await verifyManifestDemo(db, manifest)).ok, true);
+    // Same JSON content, different text: the exact bytes are part of the row.
+    await db.run('UPDATE tasks SET title = ? WHERE id = ?', '{"a": 1}', task.id);
+    const result = await verifyManifestDemo(db, manifest);
+    assert.equal(result.ok, false);
+    assert.ok(result.differences.some(d =>
+      d.table === 'tasks' && d.key === `["${task.id}"]` && d.reason === 'row-hash'));
+  });
+});
+
+test('verify validates the recorded manifest and recomputes its digests', async t => {
+  const db = await sqliteDemo(t);
+  await seedDemo(db);
+  const manifest = await buildManifestDemo(db, OPTIONS);
+  assert.equal((await verifyManifestDemo(db, manifest)).ok, true);
+
+  await t.test('a corrupted row digest fails even with table and aggregate untouched', async () => {
+    const tampered = structuredClone(manifest);
+    const row = tampered.tables.tasks.rows[0];
+    row.sha256 = row.sha256[0] === '0' ? `1${row.sha256.slice(1)}` : `0${row.sha256.slice(1)}`;
+    const result = await verifyManifestDemo(db, tampered);
+    assert.equal(result.ok, false);
+    assert.ok(result.differences.some(d => d.table === 'tasks' && d.reason === 'table-hash'));
+    assert.ok(result.differences.some(d => d.table === 'tasks' && d.reason === 'row-hash'));
+  });
+
+  await t.test('a removed fingerprint fails even with table and aggregate untouched', async () => {
+    const tampered = structuredClone(manifest);
+    const removed = tampered.tables.tasks.rows.pop();
+    const result = await verifyManifestDemo(db, tampered);
+    assert.equal(result.ok, false);
+    assert.ok(result.differences.some(d => d.table === 'tasks' && d.reason === 'table-hash'));
+    assert.ok(result.differences.some(d =>
+      d.table === 'tasks' && d.key === canonicalJson(removed.key) && d.reason === 'extra-row'));
+  });
+
+  await t.test('a removed fingerprint list fails even with table and aggregate untouched', async () => {
+    const tampered = structuredClone(manifest);
+    delete tampered.tables.tasks.rows;
+    const result = await verifyManifestDemo(db, tampered);
+    assert.equal(result.ok, false);
+    assert.ok(result.differences.some(d => d.table === 'tasks' && d.reason === 'row-list'));
+    assert.ok(result.differences.some(d => d.table === 'tasks' && d.reason === 'table-hash'));
+  });
+
+  await t.test('a corrupted aggregate fails alone', async () => {
+    const tampered = structuredClone(manifest);
+    tampered.aggregate_sha256 = '0'.repeat(64);
+    const result = await verifyManifestDemo(db, tampered);
+    assert.equal(result.ok, false);
+    assert.ok(result.differences.some(d => d.reason === 'aggregate'));
+  });
+});
+
+test('SQLite integer and PostgreSQL boolean demo_sandbox columns hash alike (PGlite)', async t => {
+  const sqlite = await sqliteDemo(t);
+  await seedDemo(sqlite);
+  const sqliteManifest = await buildManifestDemo(sqlite, OPTIONS);
+
+  const pg = await wbsDatabase(t, 'pg');
+  await seedDemo(pg);
+  const pgManifest = await buildManifestDemo(pg, OPTIONS);
+
+  // demo_sandbox is an INTEGER on SQLite and a BOOLEAN on PostgreSQL: the
+  // canonical form must be one representation for both engines.
+  for (const table of ['sites', 'users']) {
+    assert.deepEqual(pgManifest.tables[table], sqliteManifest.tables[table],
+      `${table} must hash identically on SQLite and PostgreSQL`);
+  }
+});
+
+test('withEnv saves, sets and restores each key, including absent ones', async () => {
+  const beforeAppEnv = process.env.APP_ENV;
+  delete process.env.APP_ENV;
+  try {
+    const inside = await withEnv({ APP_ENV: 'demo', DEMO_REFERENCE_DAY: REFERENCE_DAY }, async () => {
+      assert.equal(process.env.APP_ENV, 'demo');
+      assert.equal(process.env.DEMO_REFERENCE_DAY, REFERENCE_DAY);
+      return process.env.DEMO_REFERENCE_DAY;
+    });
+    assert.equal(inside, REFERENCE_DAY);
+    assert.equal(process.env.APP_ENV, undefined);
+    assert.equal(process.env.DEMO_REFERENCE_DAY, INITIAL_ENV.DEMO_REFERENCE_DAY);
+    await withEnv({ APP_ENV: null }, async () => {
+      assert.equal(process.env.APP_ENV, undefined);
+    });
+    assert.equal(process.env.APP_ENV, undefined);
+  } finally {
+    if (beforeAppEnv !== undefined) process.env.APP_ENV = beforeAppEnv;
+  }
+});
+
+// Registered last: runs after every test above, proving the suite leaks no
+// environment into the suites that share the process.
+test('the suite restores every environment variable it touches', () => {
+  for (const key of ENV_KEYS) {
+    assert.equal(process.env[key], INITIAL_ENV[key], `${key} must be restored after the suite`);
+  }
 });
