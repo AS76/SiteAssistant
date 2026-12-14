@@ -74,6 +74,13 @@ const BANNED = [
   { id: 'M16', file: 'guida/accesso.mdx', phrase: 'Non esiste una registrazione pubblica' },
   { id: 'M16', file: 'en/guida/accesso.mdx', phrase: 'There is no public registration' },
 
+  // M4b: quarantine was described as a removal of the queued attachment.
+  { id: 'M4b', file: 'amministrazione/privacy-responsabilita.md', phrase: 'fino alla sincronizzazione, allo scarto o alla quarantena' },
+  { id: 'M4b', file: 'en/amministrazione/privacy-responsabilita.md', phrase: 'until it is synchronised, discarded or quarantined' },
+
+  // M25b: an empty endpoint breaks the legacy default only when it is set empty.
+  { id: 'M25b', file: '.env.example', phrase: '\nASSISTANT_BASE_URL=' },
+
   // M9: authentication events were described as never deleted.
   { id: 'M9', file: 'amministrazione/privacy-responsabilita.md', phrase: 'restano append-only e non vengono mai eliminati' },
   { id: 'M9', file: 'en/amministrazione/privacy-responsabilita.md', phrase: 'remain append-only and are never deleted' },
@@ -127,6 +134,15 @@ const REQUIRED = [
   { id: 'M4', file: 'en/amministrazione/privacy-responsabilita.md', phrase: 'The exception is an attachment uploaded offline and not yet synchronised' },
   { id: 'M4', file: 'en/amministrazione/privacy-responsabilita.md', phrase: 'IndexedDB' },
   { id: 'M4', file: 'en/amministrazione/privacy-responsabilita.md', phrase: 'with no local encryption' },
+
+  // M4b: quarantine keeps the queued operation and its attachment on the
+  // device; only synchronisation or an explicit discard removes them.
+  { id: 'M4b', file: 'amministrazione/privacy-responsabilita.md', phrase: 'anche durante la quarantena' },
+  { id: 'M4b', file: 'amministrazione/privacy-responsabilita.md', phrase: 'La quarantena non rimuove l\'operazione accodata né il suo allegato' },
+  { id: 'M4b', file: 'amministrazione/privacy-responsabilita.md', phrase: 'fino alla sincronizzazione o allo scarto esplicito' },
+  { id: 'M4b', file: 'en/amministrazione/privacy-responsabilita.md', phrase: 'during quarantine as well' },
+  { id: 'M4b', file: 'en/amministrazione/privacy-responsabilita.md', phrase: 'Quarantine does not remove the queued operation or its attachment' },
+  { id: 'M4b', file: 'en/amministrazione/privacy-responsabilita.md', phrase: 'until synchronisation or explicit discard' },
 
   // M7: no acknowledgement path for existing users; the recorded event carries
   // the notice version and channel of the activation.
@@ -191,6 +207,11 @@ const REQUIRED = [
   { id: 'M25', file: '.env.example', phrase: 'NOMINATIM_URL=' },
   { id: 'M25', file: '.env.example', phrase: 'S3_ENDPOINT=' },
   { id: 'M25', file: '.env.example', phrase: 'SMTP_HOST=' },
+
+  // M25b: the optional assistant endpoint is a commented example, and the file
+  // states that an unset endpoint keeps the default provider.
+  { id: 'M25b', file: '.env.example', phrase: '# ASSISTANT_BASE_URL=' },
+  { id: 'M25b', file: '.env.example', phrase: 'unset to keep the legacy/default provider' },
 ];
 
 for (const entry of BANNED) {
@@ -208,6 +229,15 @@ for (const entry of REQUIRED) {
       `${entry.file} does not state the corrected ${entry.id} claim: "${entry.phrase}"`);
   });
 }
+
+test('docs claims: the optional assistant endpoint stays commented out', () => {
+  // `assistantProviderConfig()` distinguishes absent from explicitly empty: an
+  // empty endpoint clears the provider key and drops the legacy default, while an
+  // omitted variable keeps it. The template must not ship an active empty line.
+  const active = read('.env.example').split('\n')
+    .filter(line => /^\s*ASSISTANT_BASE_URL=/.test(line));
+  assert.deepEqual(active, [], `.env.example sets an active ASSISTANT_BASE_URL line: ${active.join(', ')}`);
+});
 
 test('docs claims: the M4 paragraph keeps the exception instead of ending on the exclusion', () => {
   // The sentence "offline copies include metadata, not the binary files" is true
