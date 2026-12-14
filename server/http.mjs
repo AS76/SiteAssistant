@@ -1,6 +1,6 @@
 import { isDemoSandbox } from './demo-sandbox.mjs';
 import { messages, assetErrorKey, deviationRegistryErrorKeys, taskReconciliationErrorKeys, toolReconciliationErrorKeys } from '../app/i18n.mjs';
-import { requireModule, listModuleAccess, saveModuleAccess } from './module-access.mjs';
+import { requireModule, listModuleAccess, saveModuleAccess, ownModuleAccess } from './module-access.mjs';
 import { createServer as createHttpServer } from 'node:http';
 import { createHash } from 'node:crypto';
 import { extname } from 'node:path';
@@ -1159,7 +1159,8 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
         return json(response, 200, { user: await updateLanguage(db, user.id, language) });
       }
       if (path === '/api/auth/me' && method === 'GET') {
-        return json(response, 200, { user: publicUser(user), roles: await memberships(db, user.id), password_change_required: Boolean(user.password_change_required) });
+        return json(response, 200, { user: publicUser(user), roles: await memberships(db, user.id),
+          modules: await ownModuleAccess(db, user), password_change_required: Boolean(user.password_change_required) });
       }
       if (path === '/api/auth/logout' && method === 'POST') {
         await logout(db, user, authContext);

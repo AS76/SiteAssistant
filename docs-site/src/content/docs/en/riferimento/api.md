@@ -16,7 +16,7 @@ The API is an HTTP service that the frontend calls directly. There are no API to
 | GET | `/api/health` | none | Service status |
 | GET | `/api/notice-status` | none | `Cache-Control: no-store`; `{ "privacy": bool, "cookie": bool, "contact": string \| null }`: whether the privacy and cookie notices are publishable; `contact` is the controller contact, only when publishable |
 | POST | `/api/auth/login` | none | `{ email, password }`; sets the cookie |
-| GET | `/api/auth/me` | authenticated | User and per-site roles |
+| GET | `/api/auth/me` | authenticated | User, per-site roles and `modules`, the requester's own effective access per site |
 | POST | `/api/auth/logout` | authenticated | Revokes the session |
 | POST | `/api/auth/request` | none | Closed by default (`403 ACCESS_REQUESTS_CLOSED`); with `ACCESS_REQUESTS_OPEN=1` opens a `{ email }` access request |
 | GET/POST | `/api/auth/request/decide` | owner (via email link) | Closed by default (`403 ACCESS_REQUESTS_CLOSED`); with `ACCESS_REQUESTS_OPEN=1` approves or rejects a request |
@@ -71,7 +71,7 @@ Registration and sign-in options return the browser options plus a server-genera
 | GET | `/api/sites/{id}/members` | owner | Members and roles, with emails |
 | POST | `/api/sites/{id}/members` | owner | `{ user_id, role }`; `role: null` removes |
 | GET | `/api/sites/{id}/assignable` | owner/editor/verifier | Active members with `user_id`, `name` and `role`, without emails |
-| GET | `/api/member-access?site_id=` | member | Effective module access matrix, per member |
+| GET | `/api/member-access?site_id=` | owner | Effective module access matrix, per member; the emails in the matrix stay reserved to the owner |
 | PUT | `/api/member-access` | owner | `{ site_id, member_id, module, allowed }`; updates one access row |
 
 Every site declares a **jurisdiction**, `IT` or `UK`: it is the law that applies to the site and does not depend on the interface language. If `POST /api/sites` omits it the value is `IT`, which is also the value of rows created before the field existed. `GET /api/sites` and `GET /api/sites/{id}` return `jurisdiction`, `time_zone` and `day_cutoff_time`. Both are optional on creation. The default time zone is `Europe/Rome` for `IT` and `Europe/London` for `UK`. The default cutoff is `06:00`.
@@ -82,7 +82,7 @@ Site list and detail responses include `assistant_enabled` (boolean) and `assist
 
 `PATCH /api/sites/{id}/assistant` requires a boolean `enabled` and accepts an optional integer `timeout_ms` between `5000` and `60000`, inclusive. Omit `timeout_ms` to keep the current timeout. An invalid body returns `400 VALIDATION_ERROR`. A caller without the owner role receives `403 FORBIDDEN`. The `200` response contains the updated site. A change to either value writes an `update` event with `entity_type` `site` to the audit log.
 
-`GET /api/member-access` returns `members`, each with `user_id`, `email`, `name`, `role` and `modules`, the map of modules with the effective value. `PUT` accepts the modules `overview`, `tasks`, `deviations`, `diary`, `progress`, `bookings`, `wbs`, `impacts`, `tools`, `certifications`, `hse`, `sites`, `logistics`, `reporting`, `workforce_names` and `workforce_presence`; `overview` and `sites` stay always allowed and an owner cannot exclude themselves, otherwise the answer is `400 ACCESS_INVALID`. An excluded module answers `403 MODULE_FORBIDDEN` on reads and writes; the Overview, the report and the assistant do not read excluded modules.
+`GET /api/member-access` is restricted to owners and returns `members`, each with `user_id`, `email`, `name`, `role` and `modules`, the map of modules with the effective value; any other role receives `403 FORBIDDEN`. Every member receives their own effective access from the session, in `modules` of `GET /api/auth/me`. Removing a member with `POST /api/sites/{id}/members` and `role: null` also clears their `member_module_access` rows: re-adding them starts again from the site preset. `PUT` accepts the modules `overview`, `tasks`, `deviations`, `diary`, `progress`, `bookings`, `wbs`, `impacts`, `tools`, `certifications`, `hse`, `sites`, `logistics`, `reporting`, `workforce_names` and `workforce_presence`; `overview` and `sites` stay always allowed and an owner cannot exclude themselves, otherwise the answer is `400 ACCESS_INVALID`. An excluded module answers `403 MODULE_FORBIDDEN` on reads and writes; the Overview, the report and the assistant do not read excluded modules.
 
 `logistics`, `workforce_names` and `workforce_presence` require an explicit grant with `allowed: true` for a member who is not an owner. Other modules are allowed by default. Site owners always have access to all modules. An owner can grant access in [Module access](../../concetti/utenti-ruoli/#module-access) or through the API.
 

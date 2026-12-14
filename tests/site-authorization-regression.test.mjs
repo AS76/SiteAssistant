@@ -160,11 +160,22 @@ test('setMember changes only legacy membership and never synchronizes assignment
   const owner = await addUser(), subject = await addUser();
   await addLegacyMember(owner, 'owner');
   await addLegacyMember(subject, 'viewer');
+  // An explicit module decision: the standard preset would grant `tools`.
+  await db.run(`INSERT INTO member_module_access (id, site_id, user_id, module, allowed, created_at, updated_at)
+    VALUES (?, ?, ?, 'tools', FALSE, ?, ?)`, randomUUID(), siteId, subject.id, new Date().toISOString(), new Date().toISOString());
   await setMember(db, siteId, { user_id: subject.id, role: 'editor' }, owner);
   assert.equal(await requireRole(db, siteId, subject, ['editor']), 'editor');
+  assert.equal(await moduleAllowed(db, siteId, subject, 'tools'), false);
   assert.equal(await db.get('SELECT id FROM site_role_assignments WHERE site_id = ? AND user_id = ?', siteId, subject.id), undefined);
   await setMember(db, siteId, { user_id: subject.id, role: null }, owner);
   await assert.rejects(requireRole(db, siteId, subject), error => error.status === 403 && error.code === 'FORBIDDEN');
+  assert.equal(await db.get('SELECT id FROM site_role_assignments WHERE site_id = ? AND user_id = ?', siteId, subject.id), undefined);
+  // The removal clears the explicit decisions, so a re-add starts from the preset.
+  assert.deepEqual(await db.all('SELECT module FROM member_module_access WHERE site_id = ? AND user_id = ?', siteId, subject.id), []);
+  await setMember(db, siteId, { user_id: subject.id, role: 'editor' }, owner);
+  assert.equal(await moduleAllowed(db, siteId, subject, 'tools'), true);
+  assert.equal(await moduleAllowed(db, siteId, subject, 'logistics'), false);
+  assert.deepEqual(await db.all('SELECT module FROM member_module_access WHERE site_id = ? AND user_id = ?', siteId, subject.id), []);
   assert.equal(await db.get('SELECT id FROM site_role_assignments WHERE site_id = ? AND user_id = ?', siteId, subject.id), undefined);
 });
 

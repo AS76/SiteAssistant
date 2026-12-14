@@ -6,6 +6,7 @@ import { attachTaskEvidence } from './helpers/object-storage.mjs';
 import { createServer } from '../server/http.mjs';
 import { createSite, createTask, getTask } from '../server/repository.mjs';
 import { createLoginLimiter, hashPassword, verifyPassword, SESSION_TTL, tokenHash } from '../server/auth.mjs';
+import { MODULES } from '../server/module-access.mjs';
 import { truncateIp } from '../server/auth-events.mjs';
 import { seed } from '../server/seed.mjs';
 
@@ -48,7 +49,9 @@ test('login normalizes email, emits HttpOnly cookie, persists only token hash an
   const me = await request('/api/auth/me', { cookie: cookie.split(';')[0] });
   const user = { ...users.owner, language: null, shared_demo: false };
   t.assert.deepStrictEqual(result.body, { user });
-  t.assert.deepStrictEqual(me.body, { user, roles: [{ site_id: site.id, role: 'owner' }], password_change_required: false });
+  t.assert.deepStrictEqual(me.body, { user, roles: [{ site_id: site.id, role: 'owner' }],
+    // The session carries the requester's own effective modules, never the matrix.
+    modules: { [site.id]: Object.fromEntries(MODULES.map(module => [module, true])) }, password_change_required: false });
   t.assert.doesNotMatch(JSON.stringify(result.body), /password|token|session_id/);
   for (const email of ['owner@example.invalid', 'missing@example.invalid']) {
     const failed = await request('/api/auth/login', { method: 'POST', body: { email, password: 'Wrong' } });

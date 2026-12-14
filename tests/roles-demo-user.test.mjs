@@ -145,9 +145,14 @@ test('demo uploads and lists sandbox attachments; viewer and out-of-scope upload
 
 test('the demo grants every module on sandbox memberships and keeps all reads and writes site-scoped', async t => {
   const f = await fixture(t), siteId = f.site.id;
-  const { members } = await f.call(`/api/member-access?site_id=${siteId}`, 200);
-  t.assert.deepStrictEqual(members.map(member => member.user_id), [f.demo.id]);
-  t.assert.deepStrictEqual(members[0].modules, Object.fromEntries(MODULES.map(module => [module, true])));
+  // The matrix is owner-only: a sandbox demo member cannot read it and takes the
+  // own decisions from the session instead.
+  await f.call(`/api/member-access?site_id=${siteId}`, 403, { role: 'demo' });
+  const { members } = await f.call(`/api/member-access?site_id=${siteId}`, 200, { role: 'owner' });
+  t.assert.deepStrictEqual(members.find(member => member.user_id === f.demo.id).modules,
+    Object.fromEntries(MODULES.map(module => [module, true])));
+  t.assert.deepStrictEqual((await f.call('/api/auth/me', 200)).modules[siteId],
+    Object.fromEntries(MODULES.map(module => [module, true])));
   const sites = [siteId, f.outside.id];
   for (const id of sites) {
     const status = id === siteId ? 200 : 403;
