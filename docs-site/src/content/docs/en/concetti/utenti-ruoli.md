@@ -152,6 +152,8 @@ In the **Sites** view, below the site cards, an owner finds the **Module access*
 
 Module access adds to the role permissions and never widens them: a `viewer` who keeps a module still cannot write.
 
+The table shows every member's name and email: only an **owner** sees it, and the API answers `403 FORBIDDEN` to the other roles. Each member receives their own effective access from their session instead, so the navigation hides the modules they may not use. Removing a member from the site also clears their explicit ticks: re-adding them starts again from the site preset and never revives the old access.
+
 ## Identity and security
 
 Passwords are stored with `scrypt`; sessions are described in [Sign in and account](../../guida/accesso/). There is no autonomous password recovery beyond the "Forgot password" flow described on the same page.

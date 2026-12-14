@@ -232,8 +232,13 @@ export async function setMember(db, siteId, input, user) {
     }
     // Prevent accidental self-removal by an administrator.
     if (userId === user.id && input.role !== 'owner') fail(400, 'An owner cannot downgrade themselves.', 'VALIDATION_ERROR');
-    if (input.role === null) await tx.run('DELETE FROM site_members WHERE site_id = ? AND user_id = ?', siteId, userId);
-    else await tx.run(`INSERT INTO site_members (site_id, user_id, role) VALUES (?, ?, ?)
+    if (input.role === null) {
+      // A live removal also clears the explicit module decisions, so a later
+      // re-add starts from the site preset instead of reviving stale grants.
+      // The role assignments stay untouched: they are the shadow history layer.
+      await tx.run('DELETE FROM member_module_access WHERE site_id = ? AND user_id = ?', siteId, userId);
+      await tx.run('DELETE FROM site_members WHERE site_id = ? AND user_id = ?', siteId, userId);
+    } else await tx.run(`INSERT INTO site_members (site_id, user_id, role) VALUES (?, ?, ?)
       ON CONFLICT (site_id, user_id) DO UPDATE SET role = excluded.role`, siteId, userId, input.role);
     return { site_id: siteId, user_id: userId, role: input.role };
   });

@@ -152,6 +152,8 @@ Nella vista **Cantieri**, sotto le schede dei cantieri, un owner trova la tabell
 
 Gli accessi per modulo si sommano ai permessi del ruolo e non li allargano mai: un `viewer` a cui resta attivo un modulo continua a non poter scrivere.
 
+La tabella mostra nome ed email di ogni membro: per questo la vede solo il **Proprietario** e le API rispondono `403 FORBIDDEN` agli altri ruoli. Ogni membro riceve invece dalla propria sessione i propri accessi effettivi, così la navigazione nasconde i moduli che non gli spettano. Togliere un membro dal cantiere cancella anche le sue spunte esplicite: se lo reinserisci, riparte dal preset del cantiere e non ritrova i vecchi accessi.
+
 ## Identità e sicurezza
 
 Le password sono salvate con `scrypt`; le sessioni sono descritte in [Accesso e account](../../guida/accesso/). Non esiste recupero autonomo della password oltre al flusso "Password dimenticata" descritto nella stessa pagina.

@@ -57,7 +57,9 @@ export async function requireModule(db, siteId, user, module) {
 export async function listModuleAccess(db, { siteId }, user) {
   if (typeof siteId !== 'string' || !uuid.test(siteId)) invalid();
   const site = siteId.toLowerCase();
-  await requireRole(db, site, user);
+  // The matrix lists every member's email and module settings, so it stays
+  // owner-only: an ordinary member does not need it.
+  await requireRole(db, site, user, ['owner']);
   const siteRow = await db.get('SELECT * FROM sites WHERE id = ?', site);
   const preset = siteRow?.module_preset ?? DEFAULT_MODULE_PRESET;
   const members = await db.all(`SELECT u.id AS user_id, u.email, u.name, m.role FROM accessible_site_members m
@@ -71,6 +73,29 @@ export async function listModuleAccess(db, { siteId }, user) {
     return [module, allModules(member.role) || alwaysAllowed.has(module) ||
       (row ? moduleGranted(module, row.allowed) : presetAllows(preset, module))];
   })) })) };
+}
+
+// A session carries only the requester's own effective modules, so the
+// interface can hide the modules that member may not use without asking for the
+// owner-only matrix. Nothing about another member is returned.
+export async function ownModuleAccess(db, user) {
+  if (!user?.id) return {};
+  const rows = await db.all(`SELECT m.site_id, m.role, s.module_preset, a.module, a.allowed
+    FROM accessible_site_members m
+    JOIN sites s ON s.id = m.site_id
+    LEFT JOIN member_module_access a ON a.site_id = m.site_id AND a.user_id = m.user_id
+    WHERE m.user_id = ? ORDER BY m.site_id`, user.id);
+  const bySite = new Map();
+  for (const row of rows) {
+    const modules = bySite.get(row.site_id) ?? {};
+    for (const module of MODULES) {
+      const decision = row.module === module ? row : undefined;
+      modules[module] = allModules(row.role) || alwaysAllowed.has(module) ||
+        (decision ? moduleGranted(module, decision.allowed) : presetAllows(row.module_preset, module));
+    }
+    bySite.set(row.site_id, modules);
+  }
+  return Object.fromEntries(bySite);
 }
 
 export async function saveModuleAccess(db, { siteId, memberId, module, allowed }, user) {

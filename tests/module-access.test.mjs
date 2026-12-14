@@ -124,7 +124,7 @@ test('member module access: repository and HTTP', async t => {
     await save(f, 'tasks');
     const before = await db.get('SELECT * FROM member_module_access WHERE site_id = ?', f.site.id);
     assert.equal(before.allowed, isPg ? false : 0);
-    const matrix = await get(`/api/member-access?site_id=${f.site.id}`, 'viewer');
+    const matrix = await get(`/api/member-access?site_id=${f.site.id}`, 'owner');
     assert.equal(matrix.status, 200); assert.equal(matrix.body.members.length, 4);
     for (const role of ['owner', 'editor', 'verifier', 'viewer']) {
       const member = matrix.body.members.find(member => member.user_id === users[role].id);
@@ -138,7 +138,7 @@ test('member module access: repository and HTTP', async t => {
     assert.equal(after.id, before.id); assert.equal(String(after.created_at), String(before.created_at));
     assert.ok(Date.parse(after.updated_at) > Date.parse('2020-01-01T00:00:00.000Z'));
     assert.equal((await get(`/api/tasks?site_id=${f.site.id}`)).status, 200);
-    assert.equal((await listModuleAccess(db, { siteId: f.site.id.toUpperCase() }, users.editor)).members.find(m => m.role === 'editor').modules.tasks, true);
+    assert.equal((await listModuleAccess(db, { siteId: f.site.id.toUpperCase() }, users.owner)).members.find(m => m.role === 'editor').modules.tasks, true);
   });
 
   await t.test('denials are site-scoped, including unscoped pagination and total counts', async () => {
@@ -197,7 +197,10 @@ test('member module access: repository and HTTP', async t => {
       await save(f, module, true);
     }
     for (const module of ['tasks', 'diary', 'tools', 'certifications']) await save(f, module);
-    for (const path of ['dashboard', 'report', 'dashboard/layout', 'member-access', 'import-mappings']) assert.equal((await get(`/api/${path}?site_id=${f.site.id}`)).status, 200);
+    for (const path of ['dashboard', 'report', 'dashboard/layout', 'import-mappings']) assert.equal((await get(`/api/${path}?site_id=${f.site.id}`)).status, 200);
+    // The member/module matrix is owner-only and lists every member's email.
+    error(await get(`/api/member-access?site_id=${f.site.id}`), 403, 'FORBIDDEN');
+    assert.equal((await get(`/api/member-access?site_id=${f.site.id}`, 'owner')).status, 200);
     assert.equal((await get(`/api/sites/${f.site.id}/members`, 'owner')).status, 200);
     error(await get(`/api/sites/${f.site.id}/members`), 403, 'FORBIDDEN');
   });
@@ -268,6 +271,30 @@ test('member module access: repository and HTTP', async t => {
     assert.equal(await moduleAllowed(db, f.site.id, users.viewer, 'overview'), false);
     error(await get(`/api/member-access?site_id=${f.site.id}`, 'viewer'), 403, 'FORBIDDEN');
     error(await api('/api/member-access', { method: 'GET' }), 401, 'AUTH_REQUIRED');
+  });
+
+  await t.test('the member matrix is owner-only; a member reads only the own modules from the session', async () => {
+    const f = await fixture();
+    await save(f, 'tasks', false, 'viewer');
+    const ownerMatrix = await get(`/api/member-access?site_id=${f.site.id}`, 'owner');
+    assert.equal(ownerMatrix.status, 200); assert.equal(ownerMatrix.body.members.length, 4);
+    for (const role of ['editor', 'verifier', 'viewer']) {
+      const denied = await get(`/api/member-access?site_id=${f.site.id}`, role);
+      error(denied, 403, 'FORBIDDEN');
+      // The refusal carries no member list and no email.
+      assert.deepEqual(Object.keys(denied.body).sort(), ['code', 'error']);
+      for (const email of ['owner', 'editor', 'verifier', 'viewer']) assert.equal(JSON.stringify(denied.body).includes(`${email}@example.invalid`), false);
+    }
+    error(await api('/api/member-access', { method: 'GET' }), 401, 'AUTH_REQUIRED');
+    // The session still carries the requester's own effective decisions, never
+    // the matrix: that is what the interface uses to hide denied modules.
+    const own = await api('/api/auth/me', { cookie: cookies.viewer });
+    assert.equal(own.status, 200);
+    assert.deepEqual(Object.keys(own.body.modules[f.site.id]), MODULES);
+    assert.equal(own.body.modules[f.site.id].tasks, false);
+    assert.equal(own.body.modules[f.site.id].diary, true);
+    assert.equal(own.body.modules[f.site.id].logistics, false);
+    for (const email of ['owner', 'editor', 'verifier']) assert.equal(JSON.stringify(own.body).includes(`${email}@example.invalid`), false);
   });
 
   await t.test('site presets set defaults for new members and leave explicit overrides untouched', async () => {

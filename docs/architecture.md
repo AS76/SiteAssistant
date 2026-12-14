@@ -39,6 +39,14 @@ The backend checks identity, site, role and module before every operation; DB an
 
 **Offline-first (increment 15, spec ready):** without a network the browser loads the app from the Service Worker cache, reads previously opened data and queues writes (tasks, diary, photos) in IndexedDB; when connectivity returns Background Sync replays the queue with idempotency (`Idempotency-Key`) and last-write-wins; transitions remain server-side.
 
+## Site membership, module grants and role assignments
+
+Live authorization and the historical layers are kept apart on purpose.
+
+- **Removing a live membership clears the explicit module grants.** `POST /api/sites/{id}/members` with `role: null` deletes, in the same transaction, the member's `member_module_access` rows for that site and the `site_members` row (the `site_member_workforce_links` foreign key cascades). Re-adding the same account starts again from the site preset: an old override is never revived. Owner-only permission, the site lock, validation and the self-removal guard are unchanged.
+- **The member/module matrix is owner-only.** `GET /api/member-access?site_id=` lists every member with `email`, `name`, `role` and the effective modules, so it requires the `owner` role: an ordinary member receives `403 FORBIDDEN`. Writing a decision (`PUT /api/member-access`) was already owner-only. What a member needs to hide the modules that member may not use travels with the session instead: `GET /api/auth/me` returns `modules`, the requester's own effective decisions per site and nothing about other members.
+- **Role assignments are a shadow/historical layer.** Rows in `site_role_assignments` are recorded, corrected and revoked for comparison, and they do not grant live access by themselves: membership plus module grant decide, and the shadow comparison only records divergence. A removal or a role change never rewrites an assignment.
+
 ## Invitations and first sign-in
 
 Migration 050 adds `invitations` and `user_permissions` on SQLite and PostgreSQL. The migration starts with zero grants. A partial unique index permits one active grant per user and permission. Site membership continues to live in `site_members`. Invitation management routes check `invitations.manage` on each request. Site assignments require ownership at issuance and current ownership, an enabled account and the invitation permission at acceptance. Acceptance creates the user, any authorized membership, the session and the audit event in one transaction. The PWA shows an explicit no-site state in the profile language when the account has no memberships.

@@ -495,7 +495,11 @@ async function loadData({ signedIn = false } = {}) {
           const [sites, tasks, diary, jurisdictions] = await Promise.all([
             freshApi.listSites(), freshApi.listTasks(), freshApi.listDiary(), freshApi.listJurisdictions(),
           ]);
-          const accessRows = await Promise.all(sites.map(async site => [site.id, await freshApi.listModuleAccess(site.id)]));
+          // The member/module matrix is owner-only: a member reads the own
+          // effective decisions from the session (`modules`).
+          const owned = new Set((session.roles ?? []).filter(entry => entry.role === 'owner').map(entry => entry.site_id));
+          const accessRows = await Promise.all(sites.filter(site => owned.has(site.id))
+            .map(async site => [site.id, await freshApi.listModuleAccess(site.id)]));
           const memberAccess = Object.fromEntries(accessRows);
           const saved = storageReady ? await getMirror(`state:${offlineScope}`) : null;
           state = { sites, tasks, diary, jurisdictions, memberAccess, attachments: saved?.attachments || [], todayResources: saved?.todayResources || {} };
@@ -2283,7 +2287,10 @@ const currentModules = () => {
   const siteRole = role();
   if (siteRole === 'owner') return ownerModules;
   if (siteRole === 'demo_user') return { ...ownerModules, registry: false };
-  const grants = state.memberAccess?.[siteId]?.members?.find(member => member.user_id === session?.user.id)?.modules;
+  // The owner-only matrix is not fetched for other members: their own effective
+  // decisions arrive with the session.
+  const grants = session?.modules?.[siteId]
+    ?? state.memberAccess?.[siteId]?.members?.find(member => member.user_id === session?.user.id)?.modules;
   return { ...grants, registry: ['editor', 'verifier', 'viewer'].includes(siteRole) && grants?.registry !== false };
 };
 const moduleVisible = module => visibleModules([module], currentModules()).length > 0;

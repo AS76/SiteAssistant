@@ -16,7 +16,7 @@ L'API è un servizio HTTP che il frontend chiama direttamente. Non esistono toke
 | GET | `/api/health` | nessuno | Stato del servizio |
 | GET | `/api/notice-status` | nessuno | `Cache-Control: no-store`; `{ "privacy": bool, "cookie": bool, "contact": string \| null }`: l'informativa privacy e cookie sono pubblicabili; `contact` è il contatto del titolare, solo se pubblicabile |
 | POST | `/api/auth/login` | nessuno | `{ email, password }`; imposta il cookie |
-| GET | `/api/auth/me` | autenticato | Utente e ruoli per cantiere |
+| GET | `/api/auth/me` | autenticato | Utente, ruoli per cantiere e `modules`, gli accessi effettivi del richiedente per cantiere |
 | POST | `/api/auth/logout` | autenticato | Revoca la sessione |
 | POST | `/api/auth/request` | nessuno | Chiuso per impostazione predefinita (`403 ACCESS_REQUESTS_CLOSED`); con `ACCESS_REQUESTS_OPEN=1` crea una richiesta di apertura account `{ email }` |
 | GET/POST | `/api/auth/request/decide` | owner (via link email) | Chiuso per impostazione predefinita (`403 ACCESS_REQUESTS_CLOSED`); con `ACCESS_REQUESTS_OPEN=1` approva o rifiuta una richiesta |
@@ -71,7 +71,7 @@ Le opzioni di registrazione e di accesso restituiscono le opzioni per il browser
 | GET | `/api/sites/{id}/members` | owner | Elenco membri e ruoli, con le email |
 | POST | `/api/sites/{id}/members` | owner | `{ user_id, role }`; `role: null` rimuove |
 | GET | `/api/sites/{id}/assignable` | owner/editor/verifier | Membri attivi con `user_id`, `name` e `role`, senza email |
-| GET | `/api/member-access?site_id=` | membro | Matrice effettiva degli accessi per modulo, per membro |
+| GET | `/api/member-access?site_id=` | owner | Matrice effettiva degli accessi per modulo, per membro; le email della matrice restano riservate all'owner |
 | PUT | `/api/member-access` | owner | `{ site_id, member_id, module, allowed }`; aggiorna un accesso |
 
 Ogni cantiere dichiara una **giurisdizione**, `IT` o `UK`: è il diritto che si applica al cantiere e non dipende dalla lingua dell'interfaccia. Se `POST /api/sites` non la indica vale `IT`, che è anche il valore delle righe create prima dell'introduzione del campo. `GET /api/sites` e `GET /api/sites/{id}` restituiscono `jurisdiction`, `time_zone`, `day_cutoff_time` e `certification_reminder_days`. In creazione questi campi sono facoltativi. Il fuso predefinito è `Europe/Rome` per `IT` e `Europe/London` per `UK`. L'ora di taglio predefinita è `06:00`.
@@ -82,7 +82,7 @@ Le risposte di elenco e dettaglio dei cantieri includono `assistant_enabled` (bo
 
 `PATCH /api/sites/{id}/assistant` richiede `enabled` come booleano e accetta `timeout_ms` come intero facoltativo tra `5000` e `60000`, estremi inclusi. Se ometti `timeout_ms`, resta il valore corrente. Il corpo non valido restituisce `400 VALIDATION_ERROR`; chi ha un ruolo diverso da owner riceve `403 FORBIDDEN`. La risposta `200` contiene il cantiere aggiornato. Una modifica dei valori scrive un evento `update` con `entity_type` `site` nell'audit.
 
-`GET /api/member-access` restituisce `members`, ognuno con `user_id`, `email`, `name`, `role` e `modules`, la mappa dei moduli con il valore effettivo. `PUT` accetta i moduli `overview`, `tasks`, `deviations`, `diary`, `progress`, `bookings`, `wbs`, `impacts`, `tools`, `certifications`, `hse`, `sites`, `logistics`, `reporting`, `workforce_names` e `workforce_presence`; `overview` e `sites` restano sempre consentiti e un owner non può escludere se stesso, altrimenti la risposta è `400 ACCESS_INVALID`. Un modulo escluso risponde `403 MODULE_FORBIDDEN` in lettura e in scrittura; Panoramica, report e assistente non leggono i moduli esclusi.
+`GET /api/member-access` è riservato agli owner e restituisce `members`, ognuno con `user_id`, `email`, `name`, `role` e `modules`, la mappa dei moduli con il valore effettivo; un altro ruolo riceve `403 FORBIDDEN`. Ogni membro riceve i propri accessi effettivi dalla sessione, in `modules` di `GET /api/auth/me`. La rimozione di un membro con `POST /api/sites/{id}/members` e `role: null` cancella anche le sue righe in `member_module_access`: un reinserimento riparte dal preset del cantiere. `PUT` accetta i moduli `overview`, `tasks`, `deviations`, `diary`, `progress`, `bookings`, `wbs`, `impacts`, `tools`, `certifications`, `hse`, `sites`, `logistics`, `reporting`, `workforce_names` e `workforce_presence`; `overview` e `sites` restano sempre consentiti e un owner non può escludere se stesso, altrimenti la risposta è `400 ACCESS_INVALID`. Un modulo escluso risponde `403 MODULE_FORBIDDEN` in lettura e in scrittura; Panoramica, report e assistente non leggono i moduli esclusi.
 
 `logistics`, `workforce_names` e `workforce_presence` richiedono un'autorizzazione esplicita con `allowed: true` per i membri che non sono owner. Gli altri moduli sono consentiti per impostazione predefinita. Gli owner del cantiere hanno sempre accesso a tutti i moduli. Un owner può concedere l'accesso da [Accessi per modulo](../../concetti/utenti-ruoli/#accessi-per-modulo) o via API.
 
