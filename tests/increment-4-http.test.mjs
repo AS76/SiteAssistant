@@ -10,6 +10,10 @@ import { createTaskResponse } from '../server/idempotency.mjs';
 
 // Cross-origin access is granted only to the explicitly configured origin.
 const corsOrigin = 'https://app.example.invalid';
+// Each race test creates a PostgreSQL schema and runs the migrations before the
+// two requests start. That setup, not the race, can take about ten seconds on a
+// loaded CI runner; keep the assertions unchanged and give the whole test 30s.
+const raceTestTimeout = 30000;
 
 // Exercise the actual HTTP request listener with byte streams, without opening
 // a socket. Socket-based end-to-end coverage remains in server.test.mjs.
@@ -155,7 +159,7 @@ test('two POSTs without a key still create distinct tasks and no stored keys', a
   t.assert.deepStrictEqual(await db.all('SELECT * FROM idempotency_keys'), []);
 });
 
-test('concurrent POSTs race on the primary key and commit exactly one task and response', { timeout: 10000 }, async t => {
+test('concurrent POSTs race on the primary key and commit exactly one task and response', { timeout: raceTestTimeout }, async t => {
   const { post, input, db } = await fixture(t, { race: true });
   const results = await Promise.all([
     post('/api/tasks', input, { key: 'example-concurrent' }),
@@ -168,7 +172,7 @@ test('concurrent POSTs race on the primary key and commit exactly one task and r
   t.assert.strictEqual((await db.all('SELECT * FROM task_events')).length, 1);
 });
 
-test('concurrent POSTs with different bodies commit one task and reject the losing request', { timeout: 10000 }, async t => {
+test('concurrent POSTs with different bodies commit one task and reject the losing request', { timeout: raceTestTimeout }, async t => {
   const { post, input, db } = await fixture(t, { race: true });
   const results = await Promise.all([
     post('/api/tasks', input, { key: 'example-racing-conflict' }),
