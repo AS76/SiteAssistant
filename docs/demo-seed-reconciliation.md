@@ -160,9 +160,13 @@ Preconditions and behaviour:
   `users`, `demo_seed_environment`, `demo_seed_records`, `schema_migrations`) are verified,
   and a target that was never migrated fails with "apply the migrations first" without a
   single write. The empty check thus runs before any migration or catalogue backfill on both
-  engines. Creating the PostgreSQL schema from the rebuild is the H4-1b residual: apply
-  `server/migrations/pg` to the target yourself. No CI evidence of a real-PostgreSQL rebuild
-  exists yet.
+  engines. Creating the PostgreSQL schema from the rebuild is not part of the command: the
+  rebuild inspects an already migrated schema and never migrates it, so applying
+  `server/migrations/pg` to the target stays an operator and CI preparation step. The
+  `Demo rebuild (PostgreSQL reale)` CI job exercises the opt-in test in
+  `tests/demo-rebuild.test.mjs` against its own PostgreSQL 16 service and a dedicated,
+  migrated, empty `siteassistant_demo_rebuild` database, so real-PostgreSQL rebuild
+  evidence is recorded on every run of that job.
 - **Order and atomicity.** The marker (migration 055) and both applies — FITT, then Northline —
   run in a single transaction; the seed appliers nest as savepoints. A failure leaves an
   existing database unmarked and unchanged, and removes a SQLite file the command created,
