@@ -101,6 +101,8 @@ test('canonical synthetic-demo manifest', async t => {
   await t.test('two independent builds produce identical canonical manifests', async () => {
     const other = await seedDemo(await sqliteDemo(t));
     const otherManifest = await buildManifestDemo(other, OPTIONS);
+    assert.equal(sharedManifest.dialect, 'sqlite');
+    assert.equal(otherManifest.dialect, 'sqlite');
     assert.equal(otherManifest.format_version, FORMAT_VERSION);
     assert.equal(otherManifest.aggregate_sha256, sharedManifest.aggregate_sha256);
     assert.deepEqual(otherManifest.tables, sharedManifest.tables);
@@ -245,13 +247,56 @@ test('canonical synthetic-demo manifest', async t => {
     });
   });
 
-  await t.test('PostgreSQL parity on an isolated schema (PGlite)', async () => {
+  await t.test('PostgreSQL build and verify on an isolated schema (PGlite)', async () => {
     const db = await wbsDatabase(t, 'pg');
     await seedDemo(db);
     const manifest = await buildManifestDemo(db, OPTIONS);
+    assert.equal(manifest.dialect, 'pg');
     assert.match(manifest.aggregate_sha256, /^[0-9a-f]{64}$/);
     const result = await verifyManifestDemo(db, manifest);
     assert.deepEqual(result, { ok: true, differences: [] });
+  });
+
+  await t.test('two independent PostgreSQL builds produce identical manifests (PGlite)', async () => {
+    const first = await wbsDatabase(t, 'pg');
+    await seedDemo(first);
+    const firstManifest = await buildManifestDemo(first, OPTIONS);
+    const second = await wbsDatabase(t, 'pg');
+    await seedDemo(second);
+    const secondManifest = await buildManifestDemo(second, OPTIONS);
+    assert.equal(firstManifest.dialect, 'pg');
+    assert.equal(secondManifest.dialect, 'pg');
+    assert.equal(secondManifest.aggregate_sha256, firstManifest.aggregate_sha256);
+    assert.deepEqual(secondManifest.tables, firstManifest.tables);
+    assert.equal(canonicalJson(secondManifest), canonicalJson(firstManifest));
+  });
+
+  await t.test('a manifest from the other dialect fails with one dialect difference', async () => {
+    const pg = await wbsDatabase(t, 'pg');
+    await seedDemo(pg);
+    const pgManifest = await buildManifestDemo(pg, OPTIONS);
+
+    // The SQLite manifest against the PostgreSQL database: a dialect
+    // difference, never a cascade of content mismatches.
+    const wrongEngine = await verifyManifestDemo(pg, sharedManifest);
+    assert.equal(wrongEngine.ok, false);
+    assert.deepEqual(wrongEngine.differences,
+      [{ reason: 'dialect', expected: 'sqlite', actual: 'pg' }]);
+
+    // And the reverse direction.
+    const reverse = await verifyManifestDemo(shared, pgManifest);
+    assert.equal(reverse.ok, false);
+    assert.deepEqual(reverse.differences,
+      [{ reason: 'dialect', expected: 'pg', actual: 'sqlite' }]);
+
+    // A manifest without a dialect is legacy and unverifiable for this
+    // format: the content may be intact, but the failure is the dialect.
+    const legacy = structuredClone(sharedManifest);
+    delete legacy.dialect;
+    const legacyResult = await verifyManifestDemo(shared, legacy);
+    assert.equal(legacyResult.ok, false);
+    assert.deepEqual(legacyResult.differences,
+      [{ reason: 'dialect', expected: null, actual: 'sqlite' }]);
   });
 });
 
@@ -385,50 +430,34 @@ test('text is preserved exactly: numeric-looking and JSON-looking strings', asyn
   });
 });
 
-test('JSON/JSONB columns preserve JSON scalar types', async t => {
-  await t.test('canonicalScalar keeps JSON scalar types for json/jsonb columns', () => {
-    // A SQLite JSON column parses its stored text and keeps JSON scalar
-    // types: numbers as numbers, booleans as booleans, strings as strings.
-    assert.deepEqual(canonicalScalar('{"quantity":1,"recorded_late":false}', 'json', { sqlite: true }),
-      { quantity: 1, recorded_late: false });
-    assert.deepEqual(canonicalScalar('{"quantity":1,"recorded_late":false}', 'jsonb', { sqlite: true }),
-      { quantity: 1, recorded_late: false });
-    // The same document already parsed by the driver canonicalises alike.
-    assert.deepEqual(canonicalScalar({ quantity: 1, recorded_late: false }, 'jsonb'),
-      { quantity: 1, recorded_late: false });
-    // No SQL numeric/boolean/date normalisation: JSON scalars keep their type.
-    assert.equal(canonicalScalar('1', 'json', { sqlite: true }), 1);
-    assert.equal(canonicalScalar('"1"', 'json', { sqlite: true }), '1');
-    assert.equal(canonicalScalar('true', 'json', { sqlite: true }), true);
-    assert.equal(canonicalScalar('null', 'json', { sqlite: true }), null);
-    assert.equal(canonicalScalar(1, 'json'), 1);
-    assert.equal(canonicalScalar(true, 'json'), true);
-    // PostgreSQL hands the parsed JSON value over: a string is already a JSON
-    // string scalar and is never parsed again, so the JSON string "1" stays
-    // distinct from the JSON number 1, and "true" from true.
-    assert.equal(canonicalScalar(1, 'jsonb', { sqlite: false }), 1);
-    assert.equal(canonicalScalar('1', 'jsonb', { sqlite: false }), '1');
-    assert.notDeepEqual(canonicalScalar('1', 'jsonb', { sqlite: false }),
-      canonicalScalar(1, 'jsonb', { sqlite: false }));
-    assert.equal(canonicalScalar(true, 'jsonb', { sqlite: false }), true);
-    assert.equal(canonicalScalar('true', 'jsonb', { sqlite: false }), 'true');
-    assert.notDeepEqual(canonicalScalar('true', 'jsonb', { sqlite: false }),
-      canonicalScalar(true, 'jsonb', { sqlite: false }));
-    // A type change inside the document changes the canonical value.
-    assert.notDeepEqual(canonicalScalar('{"quantity":1,"recorded_late":false}', 'json', { sqlite: true }),
-      canonicalScalar('{"quantity":"1","recorded_late":"0"}', 'json', { sqlite: true }));
-    // Key order does not matter: object keys canonicalise in sorted order.
-    assert.deepEqual(canonicalScalar('{"recorded_late":false,"quantity":1}', 'json', { sqlite: true }),
-      canonicalScalar('{"quantity":1,"recorded_late":false}', 'json', { sqlite: true }));
-    // Text that is not valid JSON stays the exact text.
-    assert.equal(canonicalScalar('not json', 'json', { sqlite: true }), 'not json');
-    assert.equal(canonicalScalar('{"unterminated', 'jsonb', { sqlite: true }), '{"unterminated');
-    // Non-JSON columns are untouched by the JSON rules.
+test('JSON columns hash the dialect-native stored text, never a parsed value', async t => {
+  await t.test('canonicalScalar keeps the stored JSON text exactly', () => {
+    // A JSON column is never parsed into JavaScript: JSON.parse would round
+    // large integers and conflate JSON scalar types, so the stored text is
+    // hashed as it is.
+    assert.equal(canonicalScalar('{"quantity":1,"recorded_late":false}', 'json'),
+      '{"quantity":1,"recorded_late":false}');
+    assert.equal(canonicalScalar('{"quantity":1}', 'jsonb'), '{"quantity":1}');
+    // The exact large integer survives as text; JSON.parse would round it.
+    assert.equal(JSON.parse('{"n":9007199254740993}').n, 9007199254740992);
+    assert.equal(canonicalScalar('{"n":9007199254740993}', 'json'), '{"n":9007199254740993}');
+    // JSON scalar types stay distinct text: the number 1 and the string "1"
+    // (and true versus "true") are different stored documents.
+    assert.equal(canonicalScalar('1', 'json'), '1');
+    assert.equal(canonicalScalar('"1"', 'json'), '"1"');
+    assert.notEqual(canonicalScalar('"1"', 'json'), canonicalScalar('1', 'json'));
+    assert.equal(canonicalScalar('true', 'json'), 'true');
+    assert.notEqual(canonicalScalar('"true"', 'json'), canonicalScalar('true', 'json'));
+    // Key order is part of the stored text.
+    assert.notEqual(canonicalScalar('{"recorded_late":false,"quantity":1}', 'json'),
+      canonicalScalar('{"quantity":1,"recorded_late":false}', 'json'));
+    // Non-JSON columns keep the SQL scalar rules: numeric-type strings
+    // normalise, plain text stays untouched.
     assert.equal(canonicalScalar('{"quantity":1}', 'text'), '{"quantity":1}');
-    assert.equal(canonicalScalar('{"quantity":1}', 'numeric'), '{"quantity":1}');
+    assert.equal(canonicalScalar('1.50', 'numeric'), '1.5');
   });
 
-  await t.test('fixture snapshots fail verify on type changes and verify on key reorder', async () => {
+  await t.test('JSON changes fail verify on each engine against its own manifest', async () => {
     const sqlite = await sqliteDemo(t);
     await seedDemo(sqlite);
     await sqlite.exec('CREATE TABLE json_snapshot_probe (id TEXT PRIMARY KEY, snapshot JSON)');
@@ -445,12 +474,8 @@ test('JSON/JSONB columns preserve JSON scalar types', async t => {
     const pgManifest = await buildManifestDemo(pg, OPTIONS);
     assert.equal((await verifyManifestDemo(pg, pgManifest)).ok, true);
 
-    // The same stored snapshot hashes identically on both dialects.
-    assert.deepEqual(pgManifest.tables.json_snapshot_probe, sqliteManifest.tables.json_snapshot_probe,
-      'the JSON fixture must hash identically on SQLite and PostgreSQL');
-
-    // Same values, different JSON types: a different stored snapshot, so the
-    // row hash changes and verification fails.
+    // Same values, different JSON types: a different stored document on both
+    // engines, so verification fails on each against its own manifest.
     await sqlite.run("UPDATE json_snapshot_probe SET snapshot = ? WHERE id = ?",
       '{"quantity":"1","recorded_late":"0"}', 'probe-1');
     let result = await verifyManifestDemo(sqlite, sqliteManifest);
@@ -465,19 +490,50 @@ test('JSON/JSONB columns preserve JSON scalar types', async t => {
     assert.ok(result.differences.some(d =>
       d.table === 'json_snapshot_probe' && d.key === '["probe-1"]' && d.reason === 'row-hash'));
 
-    // Key order changes with the same values still verify: stable keys.
+    // Key order is part of the stored SQLite text, so a reorder changes the
+    // row digest there. PostgreSQL JSONB canonicalises keys on storage, so
+    // the same reorder still verifies. This is the documented best-effort
+    // cross-engine difference, exercised per engine only.
     await sqlite.run("UPDATE json_snapshot_probe SET snapshot = ? WHERE id = ?",
       '{"recorded_late":false,"quantity":1}', 'probe-1');
+    result = await verifyManifestDemo(sqlite, sqliteManifest);
+    assert.equal(result.ok, false);
+    assert.ok(result.differences.some(d =>
+      d.table === 'json_snapshot_probe' && d.key === '["probe-1"]' && d.reason === 'row-hash'));
+
     await pg.run("UPDATE json_snapshot_probe SET snapshot = ? WHERE id = ?",
       '{"recorded_late":false,"quantity":1}', 'probe-1');
-    assert.equal((await verifyManifestDemo(sqlite, sqliteManifest)).ok, true);
     assert.equal((await verifyManifestDemo(pg, pgManifest)).ok, true);
   });
 
-  await t.test('a top-level JSON number and the JSON string "1" fail verify on both dialects', async () => {
+  await t.test('a large-integer change inside JSON text fails verify on SQLite', async () => {
+    const db = await sqliteDemo(t);
+    await seedDemo(db);
+    // The real migration shape: TEXT guarded by json_valid, detected as a
+    // JSON column from sqlite_master.sql.
+    await db.exec('CREATE TABLE json_integer_probe (id TEXT PRIMARY KEY, snapshot TEXT CHECK (json_valid(snapshot)))');
+    await db.run('INSERT INTO json_integer_probe (id, snapshot) VALUES (?, ?)',
+      'big-1', '{"n":9007199254740992}');
+    const manifest = await buildManifestDemo(db, OPTIONS);
+    assert.equal((await verifyManifestDemo(db, manifest)).ok, true);
+
+    // 9007199254740993 rounds to 9007199254740992 through JSON.parse, so a
+    // parsed hash could never see the change; the stored text keeps it
+    // visible and verification fails.
+    await db.run('UPDATE json_integer_probe SET snapshot = ? WHERE id = ?',
+      '{"n":9007199254740993}', 'big-1');
+    const result = await verifyManifestDemo(db, manifest);
+    assert.equal(result.ok, false);
+    assert.ok(result.differences.some(d =>
+      d.table === 'json_integer_probe' && d.key === '["big-1"]' && d.reason === 'row-hash'));
+  });
+
+  await t.test('a top-level JSON number and the JSON string "1" fail verify on each engine', async () => {
     // SQLite stores the snapshot as TEXT guarded by json_valid (the real
-    // migration shape); PostgreSQL stores JSONB. The stored JSON number 1
-    // hashes alike on both; the JSON string "1" is a different document.
+    // migration shape); PostgreSQL stores JSONB. Each engine hashes its
+    // dialect-native text: the JSON string "1" is a different stored document
+    // from the JSON number 1, so verification fails on each engine against
+    // its own manifest.
     const sqlite = await sqliteDemo(t);
     await seedDemo(sqlite);
     await sqlite.exec('CREATE TABLE json_scalar_probe (id TEXT PRIMARY KEY, snapshot TEXT CHECK (json_valid(snapshot)))');
@@ -492,14 +548,6 @@ test('JSON/JSONB columns preserve JSON scalar types', async t => {
     const pgManifest = await buildManifestDemo(pg, OPTIONS);
     assert.equal((await verifyManifestDemo(pg, pgManifest)).ok, true);
 
-    // The same stored document hashes identically on both dialects.
-    assert.deepEqual(pgManifest.tables.json_scalar_probe, sqliteManifest.tables.json_scalar_probe,
-      'the top-level JSON number must hash identically on SQLite and PostgreSQL');
-
-    // The JSON string "1" is a different stored document from the JSON number
-    // 1: the row digest changes and verification fails on both engines. On
-    // PostgreSQL the driver hands the string over already parsed, and it must
-    // never be parsed again, or it would collapse onto the number.
     for (const [db, manifest] of [[sqlite, sqliteManifest], [pg, pgManifest]]) {
       await db.run('UPDATE json_scalar_probe SET snapshot = ? WHERE id = ?', '"1"', 'scalar-1');
       const result = await verifyManifestDemo(db, manifest);
@@ -510,11 +558,13 @@ test('JSON/JSONB columns preserve JSON scalar types', async t => {
   });
 });
 
-test('diary_entry_versions.snapshot hashes alike on SQLite (TEXT + json_valid) and PostgreSQL (JSONB)', async t => {
+test('diary_entry_versions.snapshot changes fail verify on each engine (SQLite TEXT+json_valid, PostgreSQL JSONB)', async t => {
   // Migration 045 declares the snapshot as TEXT with a json_valid CHECK on
-  // SQLite and as JSONB on PostgreSQL: the manifest must detect the SQLite
-  // column as JSON from the real migration schema, not from a synthetic
-  // table name, so the same stored snapshot hashes alike on both engines.
+  // SQLite and as JSONB on PostgreSQL. Each engine hashes its dialect-native
+  // stored text (SQLite keeps the seed's TEXT, PostgreSQL reads jsonb::text):
+  // a type change inside the snapshot changes that text and fails
+  // verification against the same engine's manifest. Cross-engine text
+  // equality is best-effort, not asserted here.
   const SNAPSHOT = '{"quantity":1,"recorded_late":false}';
   const TYPE_CHANGE = '{"quantity":"1","recorded_late":"0"}';
   const probeId = 'aaaaaaaa-0000-4000-8000-000000000001';
@@ -536,9 +586,6 @@ test('diary_entry_versions.snapshot hashes alike on SQLite (TEXT + json_valid) a
     VALUES (?, ?, 1, ?, ?, ?)`, probeId, pgDiary.id, SNAPSHOT, pgAuthor.id, '2026-12-08T08:30:00.000Z');
   const pgManifest = await buildManifestDemo(pg, OPTIONS);
   assert.equal((await verifyManifestDemo(pg, pgManifest)).ok, true);
-
-  assert.deepEqual(pgManifest.tables.diary_entry_versions, sqliteManifest.tables.diary_entry_versions,
-    'the diary_entry_versions snapshot must hash identically on SQLite and PostgreSQL');
 
   // A type change inside the snapshot is a different stored document on both
   // engines: verification fails and names the row.
@@ -597,23 +644,6 @@ test('verify validates the recorded manifest and recomputes its digests', async 
     assert.equal(result.ok, false);
     assert.ok(result.differences.some(d => d.reason === 'aggregate'));
   });
-});
-
-test('SQLite integer and PostgreSQL boolean demo_sandbox columns hash alike (PGlite)', async t => {
-  const sqlite = await sqliteDemo(t);
-  await seedDemo(sqlite);
-  const sqliteManifest = await buildManifestDemo(sqlite, OPTIONS);
-
-  const pg = await wbsDatabase(t, 'pg');
-  await seedDemo(pg);
-  const pgManifest = await buildManifestDemo(pg, OPTIONS);
-
-  // demo_sandbox is an INTEGER on SQLite and a BOOLEAN on PostgreSQL: the
-  // canonical form must be one representation for both engines.
-  for (const table of ['sites', 'users']) {
-    assert.deepEqual(pgManifest.tables[table], sqliteManifest.tables[table],
-      `${table} must hash identically on SQLite and PostgreSQL`);
-  }
 });
 
 test('a table without a primary key fails when row multiplicities change', async t => {
@@ -769,22 +799,6 @@ test('buildManifest reads every covered table in one consistent snapshot', async
   // exactly the post-commit state, never a mix of the two probe tables.
   assert.ok(racedJson === beforeJson || racedJson === afterJson,
     'a commit racing the build must never split the manifest into mixed states');
-});
-
-test('SQLite date-only text and PostgreSQL DATE columns hash alike (PGlite)', async t => {
-  const sqlite = await sqliteDemo(t);
-  await seedDemo(sqlite);
-  const sqliteManifest = await buildManifestDemo(sqlite, OPTIONS);
-
-  const pg = await wbsDatabase(t, 'pg');
-  await seedDemo(pg);
-  const pgManifest = await buildManifestDemo(pg, OPTIONS);
-
-  // issued_on and expires_on are DATE on PostgreSQL (the driver returns Date
-  // objects at midnight) and TEXT with date-only strings on SQLite: the
-  // canonical form is the calendar day for both engines.
-  assert.deepEqual(pgManifest.tables.employee_certifications, sqliteManifest.tables.employee_certifications,
-    'employee_certifications must hash identically on SQLite and PostgreSQL');
 });
 
 test('withEnv saves, sets and restores each key, including absent ones', async () => {

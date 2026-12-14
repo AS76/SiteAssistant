@@ -11,6 +11,17 @@
 // is being built can never mix pre- and post-commit rows into it. The module
 // performs reads only: no writes, no network.
 //
+// Contract. The manifest is a same-engine reproducibility and completeness
+// gate: two independent rebuilds on the same dialect and seed version must
+// produce one identical aggregate_sha256. The recorded dialect is compared
+// first in verification, so a manifest built on the other engine — or a
+// legacy manifest without a dialect — fails with a single `dialect`
+// difference and is never reported as a content mismatch. Cross-engine
+// agreement is useful evidence, not a hash contract: the canonicalisations
+// below keep the two engines close for many columns, but JSON columns and
+// time-only values hash their dialect-native stored text, and any remaining
+// cross-engine difference is documented best-effort, never a gate failure.
+//
 // Scope. Tables are discovered from the live schema (sqlite_master + PRAGMA
 // table_info on SQLite, information_schema on PostgreSQL for the configured
 // schema) and every table participates except the exclusion list below.
@@ -24,53 +35,54 @@
 // covered table all change a digest, so verification fails on scope or
 // completeness violations as well as on tampering.
 //
-// Canonicalisation. canonicalScalar() normalises each value so the two
-// dialects and the same logical value in different encodings hash alike:
+// Canonicalisation. canonicalScalar() normalises each value so the same
+// engine hashes the same logical value the same way, deterministically:
 // booleans and numbers to canonical decimal strings ('1'/'0' for booleans,
 // and one plain-decimal form for a number and the equivalent decimal string —
-// exponents expand digit-exactly, so a JavaScript 1e-7 and the PostgreSQL
-// NUMERIC text '0.0000001' both become '0.0000001'), timestamps to ISO UTC
+// exponents expand digit-exactly, so a JavaScript 1e-7 and a NUMERIC text
+// '0.0000001' both become '0.0000001'), timestamps to ISO UTC
 // (`YYYY-MM-DDTHH:mm:ss.sssZ`, with sub-millisecond fractions preserved
-// verbatim), null unchanged.
+// verbatim), null unchanged. These shared forms are kept as best-effort
+// cross-engine alignment; the gate is same-engine reproducibility, and each
+// normalisation is deterministic on one engine.
 // Text is preserved exactly: a column that stores text holds text, so a
 // value like '001' or '{"a":1}' hashes as the text it is, never as the
 // number or structure it looks like, and any change to that text changes the
-// row digest. Two deliberate exceptions, both so the dialects hash alike:
-// a string the driver returns for a numeric column (PostgreSQL NUMERIC and
-// BIGINT arrive as text) normalises as a number, and a string that is a real
-// ISO timestamp normalises to UTC, because seeds store timestamps as TEXT on
-// SQLite and as timestamp types on PostgreSQL while the driver may render
-// either as a string. Fractional seconds beyond milliseconds never round
-// through Date: the whole-second instant is converted and the original
+// row digest. Two deliberate exceptions, both kept so the dialects stay
+// close: a string the driver returns for a numeric column (PostgreSQL NUMERIC
+// and BIGINT arrive as text) normalises as a number, and a string that is a
+// real ISO timestamp normalises to UTC, because seeds store timestamps as
+// TEXT on SQLite and as timestamp types on PostgreSQL while the driver may
+// render either as a string. Fractional seconds beyond milliseconds never
+// round through Date: the whole-second instant is converted and the original
 // fraction is appended exactly, so distinct sub-millisecond values stay
 // distinct. A date-only string (`YYYY-MM-DD`) is left untouched.
 // On PostgreSQL the manifest SELECT reads date/time/timestamp columns as
 // lossless text — date as `YYYY-MM-DD`, timestamps as an explicit UTC instant
 // with full microsecond precision — never the driver's parsed form: the
 // driver routes timestamptz through Date, which keeps only milliseconds.
-// Three further rules keep the two engines and any process time zone
-// deterministic: a timestamp with no explicit offset is parsed as UTC, never
-// in the process-local zone; a SQL DATE column hashes its calendar day
-// (`YYYY-MM-DD`), whether the driver returned a Date or date-only text; and
-// numeric strings canonicalise exactly, without a round trip through a binary
-// floating-point number, so '12000.0000000000001' never collapses onto
-// '12000' while '1.50' still normalises to '1.5' and a number expands to the
-// same plain-decimal form. A JSON column — declared type `json`/`jsonb`, or
-// on SQLite a column named in a json_valid(<column>) CHECK constraint
-// (detected from the table's own sqlite_master.sql entry, so
+// Three further rules keep the reads deterministic: a timestamp with no
+// explicit offset is parsed as UTC, never in the process-local zone; a SQL
+// DATE column hashes its calendar day (`YYYY-MM-DD`), whether the driver
+// returned a Date or date-only text; and numeric strings canonicalise
+// exactly, without a round trip through a binary floating-point number, so
+// '12000.0000000000001' never collapses onto '12000' while '1.50' still
+// normalises to '1.5' and a number expands to the same plain-decimal form.
+// JSON columns are never parsed into JavaScript: JSON.parse rounds large
+// integers and conflates JSON scalar types. A JSON column — declared type
+// `json`/`jsonb`, or on SQLite a column named in a json_valid(<column>) CHECK
+// constraint (detected from the table's own sqlite_master.sql entry, so
 // diary_entry_versions.snapshot, TEXT with that guard on SQLite and JSONB on
-// PostgreSQL, is covered from the real migration schema) — canonicalises as
-// the JSON document it holds, never through the SQL scalar rules: numbers
-// stay numbers, booleans stay booleans, strings stay strings and null stays
-// null, so `{"quantity":1,"recorded_late":false}` and
-// `{"quantity":"1","recorded_late":"0"}` are different stored snapshots that
-// can never hash alike, while object keys still canonicalise in sorted
-// order. The canonicaliser is dialect-aware because each driver hands a JSON
-// column over differently: SQLite returns the stored text, which is parsed
-// as JSON (text that is not valid JSON stays exact text); PostgreSQL returns
-// the already parsed value, where a string is already a JSON string scalar
-// and is never parsed again, so the JSON string "1" never collapses onto the
-// JSON number 1, nor "true" onto true.
+// PostgreSQL, is covered from the real migration schema) — hashes the
+// dialect-native stored text exactly. SQLite keeps the stored TEXT (the seed
+// writes canonical text; same-engine reproducibility is what matters), and
+// the PostgreSQL manifest SELECT reads the column as column::text, whose form
+// is canonical per engine: jsonb canonicalises on storage, json preserves its
+// stored text. A JSON change — including a large-integer change — therefore
+// moves the row digest on the same engine, while cross-engine text and
+// key-order differences are documented best-effort, not gate failures.
+// Time-only values (`TIME` on PostgreSQL, TEXT on SQLite) follow the same
+// rule: the dialect-native text is hashed.
 // canonicalJson() serialises the normalised value with sorted object keys and
 // no whitespace, so equal content always produces identical bytes.
 import { createHash } from 'node:crypto';
@@ -129,9 +141,10 @@ const TEMPORAL_TYPES = new Set([
 ]);
 
 // Declared column types that hold JSON documents (`json`, `jsonb`). A JSON
-// column canonicalises as the document it holds, not as its container: the
-// driver may return the stored text (SQLite keeps the snapshot as TEXT) or
-// the parsed value (PostgreSQL JSON/JSONB), and the two must hash alike.
+// column hashes the dialect-native stored text exactly: SQLite keeps the
+// stored TEXT, and the PostgreSQL manifest SELECT reads the column as
+// column::text. The value is never parsed into JavaScript, so large integers,
+// JSON scalar types and key order stay exactly as the engine stores them.
 const JSON_TYPE = /\bjsonb?\b/i;
 
 // A json_valid(<column>) CHECK constraint in a SQLite CREATE TABLE marks a
@@ -225,7 +238,7 @@ function canonicalString(value, columnType) {
   // Text is preserved exactly: numeric-looking and JSON-looking strings keep
   // their exact bytes, so '001' and '1' (or '{"a":1}' and a parsed object)
   // can never produce the same fingerprint. The two exceptions below exist
-  // only so the dialects hash alike, never to reinterpret text.
+  // only to keep the dialects close (best-effort), never to reinterpret text.
   if (NUMERIC_TYPE.test(columnType ?? '')) return canonicalNumberString(value);
   if (TIMESTAMP_STRING.test(value)) {
     const canonical = canonicalTimestampString(value);
@@ -234,59 +247,22 @@ function canonicalString(value, columnType) {
   return value;
 }
 
-// Canonical JSON value with JSON scalar types preserved exactly: numbers as
-// numbers, booleans as booleans, strings as strings, null as null, and
-// arrays/objects canonicalised recursively with sorted keys. The SQL
-// numeric/boolean/date normalisation never applies to JSON scalars: inside a
-// JSON document `1` is a number and `"1"` is a string, and the two are
-// different stored values that must hash differently.
-function canonicalJsonValue(value) {
-  if (value === null) return null;
-  if (typeof value === 'boolean' || typeof value === 'number' || typeof value === 'string') return value;
-  if (Array.isArray(value)) return value.map(canonicalJsonValue);
-  if (typeof value === 'object') {
-    const object = {};
-    for (const key of Object.keys(value).sort()) object[key] = canonicalJsonValue(value[key]);
-    return object;
-  }
-  return String(value);
-}
-
-// A JSON column canonicalises as the JSON document it holds, and how the
-// value reaches the canonicaliser depends on the dialect. SQLite hands over
-// the stored text, which is parsed as JSON first; text that is not valid JSON
-// is preserved exactly, like any other text column, so a container-level
-// change stays visible. PostgreSQL hands over the parsed value already: a
-// string is a JSON string scalar and must never be parsed again, or the JSON
-// string "1" would collapse onto the JSON number 1 (and "true" onto true).
-function canonicalJsonColumn(value, sqlite) {
-  if (sqlite) {
-    if (typeof value === 'string') {
-      try {
-        return canonicalJsonValue(JSON.parse(value));
-      } catch {
-        return value;
-      }
-    }
-    if (value !== null && typeof value === 'object') return canonicalJsonValue(value);
-    return value;
-  }
-  return canonicalJsonValue(value);
-}
-
 // Canonical scalar value for one covered column. `columnType` is the declared
 // type (PostgreSQL data_type, or the SQLite declared type with json_valid
-// columns marked 'json'). `options.sqlite` selects how a JSON column value is
-// interpreted: true (the default) is the SQLite contract, where a string is
-// the stored JSON text and is parsed; false is the PostgreSQL contract, where
-// the driver already parsed the document and a string is a JSON string
-// scalar, never re-parsed.
-export function canonicalScalar(value, columnType = null, { sqlite = true } = {}) {
+// columns marked 'json'). A JSON column hashes the dialect-native stored text
+// exactly and is never parsed into JavaScript: both SELECTs hand it over as
+// text (stored TEXT on SQLite, column::text on PostgreSQL), so large
+// integers, JSON scalar types and key order stay exactly as the engine stores
+// them. The fall-through below is defensive only, for a driver that hands a
+// JSON column over as a structured value despite the SELECT cast.
+export function canonicalScalar(value, columnType = null) {
   if (value === null || value === undefined) return null;
-  if (JSON_TYPE.test(columnType ?? '')) return canonicalJsonColumn(value, sqlite);
+  if (JSON_TYPE.test(columnType ?? '')) {
+    if (typeof value === 'string') return value;
+  }
   if (value instanceof Date) {
     // A SQL DATE column holds a calendar day: hash the day, not the full
-    // instant, so PostgreSQL's Date and SQLite's date-only text agree.
+    // instant, so a returned Date and date-only text hash alike.
     if (DATE_TYPE.test(columnType ?? '')) return value.toISOString().slice(0, 10);
     return value.toISOString();
   }
@@ -331,7 +307,7 @@ function assertReferenceDay(value) {
 const quoteIdentifier = name => `"${name.replaceAll('"', '""')}"`;
 
 // PostgreSQL-only: the lossless text expression for a temporal column. Dates
-// and times cast to text already match the SQLite text form; timestamps
+// and times cast to text hash their dialect-native text form; timestamps
 // render as an explicit UTC instant with full microsecond precision, which
 // the canonicaliser normalises exactly like SQLite's no-offset text (UTC,
 // fraction preserved). The driver's parsed form is never used for these
@@ -373,8 +349,9 @@ async function tableSchema(db, sqlite, table) {
     // column named in a json_valid(...) CHECK constraint holds a JSON
     // document regardless of its declared type (diary_entry_versions.snapshot
     // is TEXT with exactly that guard, where PostgreSQL declares JSONB).
-    // Detect it from the real schema so the same stored snapshot hashes alike
-    // on both engines.
+    // Detect it from the real schema so the column is treated as a JSON
+    // column and its stored text is hashed exactly, never through the SQL
+    // scalar rules.
     const master = await db.get(
       `SELECT sql FROM main.sqlite_master WHERE type = 'table' AND name = ?`, table);
     const jsonColumns = new Set(
@@ -427,6 +404,7 @@ export async function buildManifest(db, { dataset = 'demo', seedVersion = null, 
   if (referenceDay !== null && referenceDay !== undefined) assertReferenceDay(referenceDay);
 
   const sqlite = await demoDatabaseIsSqlite(db);
+  const dialect = sqlite ? 'sqlite' : 'pg';
   const tables = await readSnapshot(db, sqlite, async read => {
     const built = {};
     for (const table of await discoverTables(read, sqlite)) {
@@ -436,17 +414,21 @@ export async function buildManifest(db, { dataset = 'demo', seedVersion = null, 
         throw new Error(`Excluded column participates in the primary key of ${table}: refusing to cover it.`);
       }
       // PostgreSQL temporal columns are selected as lossless text so
-      // sub-millisecond fractions reach the canonicaliser intact; SQLite
-      // selects every column unchanged.
+      // sub-millisecond fractions reach the canonicaliser intact, and JSON
+      // columns as column::text so the dialect-native stored text is hashed,
+      // never a JavaScript-parsed value; SQLite selects every column
+      // unchanged (a JSON column is stored TEXT already).
       const selectList = hashed.map(column => {
         if (sqlite) return quoteIdentifier(column);
         const type = String(types[column] ?? '').toLowerCase();
-        return TEMPORAL_TYPES.has(type) ? temporalSelect(column, type) : quoteIdentifier(column);
+        if (TEMPORAL_TYPES.has(type)) return temporalSelect(column, type);
+        if (JSON_TYPE.test(type)) return `${quoteIdentifier(column)}::text AS ${quoteIdentifier(column)}`;
+        return quoteIdentifier(column);
       }).join(', ');
       const rows = await read.all(`SELECT ${selectList} FROM ${quoteIdentifier(table)}`);
       const entries = rows.map(row => {
         const canonical = {};
-        for (const column of hashed) canonical[column] = canonicalScalar(row[column], types[column], { sqlite });
+        for (const column of hashed) canonical[column] = canonicalScalar(row[column], types[column]);
         const json = serialize(canonical);
         // Primary key values form the row key; a table without one falls back to
         // its own digest, which is a stable canonical order and a unique key per
@@ -467,6 +449,7 @@ export async function buildManifest(db, { dataset = 'demo', seedVersion = null, 
   });
   const aggregate_sha256 = sha256(canonicalJson({
     format_version: FORMAT_VERSION,
+    dialect,
     dataset,
     seed_version: seedVersion ?? null,
     reference_day: referenceDay ?? null,
@@ -479,6 +462,7 @@ export async function buildManifest(db, { dataset = 'demo', seedVersion = null, 
   }));
   return {
     format_version: FORMAT_VERSION,
+    dialect,
     dataset,
     seed_version: seedVersion ?? null,
     reference_day: referenceDay ?? null,
@@ -524,6 +508,7 @@ function rowMultiplicity(rows = []) {
 function aggregateDigest(recorded) {
   return sha256(canonicalJson({
     format_version: FORMAT_VERSION,
+    dialect: recorded.dialect ?? null,
     dataset: recorded.dataset ?? 'demo',
     seed_version: recorded.seed_version ?? null,
     reference_day: recorded.reference_day ?? null,
@@ -540,6 +525,18 @@ export async function verifyManifest(db, expected) {
   if (!expected || typeof expected !== 'object' || Array.isArray(expected)
       || String(expected.format_version) !== String(FORMAT_VERSION)) {
     throw new Error(`Unsupported manifest format version: ${expected?.format_version ?? 'missing'}.`);
+  }
+  // The dialect is compared first. A manifest recorded on the other engine —
+  // or a legacy manifest without a dialect — fails with this one difference
+  // and is never reported as a content mismatch: the two engines' JSON text
+  // forms (and time-only text) may legitimately differ, and the aggregate is
+  // defined per dialect, so no content comparison could pass anyway.
+  const actualDialect = (await demoDatabaseIsSqlite(db)) ? 'sqlite' : 'pg';
+  if (expected.dialect !== actualDialect) {
+    return {
+      ok: false,
+      differences: [{ reason: 'dialect', expected: expected.dialect ?? null, actual: actualDialect }],
+    };
   }
   const actual = await buildManifest(db, {
     dataset: typeof expected.dataset === 'string' && expected.dataset.trim() ? expected.dataset : 'demo',
