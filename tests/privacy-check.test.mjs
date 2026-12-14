@@ -18,7 +18,9 @@ const CHECK_IDS = [
 
 // A conservative installation: production, loopback bind, HTTPS origin, closed
 // onboarding, approved notice published over HTTPS, every required retention
-// category, no integration and both operator attestations.
+// category, both operator attestations, and the address-search service row that
+// the server's default geocoder requires: with no integration variables set,
+// that is the only configured integration.
 function approvedConfig() {
   return {
     notice: {
@@ -29,7 +31,9 @@ function approvedConfig() {
     operator: { name: 'Synthetic Controller', address: 'Fictional postal address', privacyEmail: 'privacy@controller.test' },
     purposes: [{ purpose: 'Manage synthetic accounts', legalBasis: 'Synthetic contract basis' }],
     legalBases: ['Synthetic contract basis'],
-    services: [],
+    services: [
+      { name: 'Nominatim / OpenStreetMap', purpose: 'Address search', role: 'Recipient', location: 'Global', transfer: 'None declared' },
+    ],
     retention: {
       activeSessions: { period: '7 days', basis: 'Synthetic session lifetime' },
       expiredSessions: { period: '30 days', basis: 'Synthetic security window' },
@@ -105,6 +109,15 @@ test('the environment check warns when NODE_ENV is missing and fails otherwise',
   const development = checkPrivacy({ env: conservativeEnv(config, { NODE_ENV: 'development' }), config });
   assert.equal(check(development, 'environment').status, 'fail');
 
+  // The server compares NODE_ENV verbatim (`=== 'production'`): a different
+  // case or surrounding whitespace must not pass as production here either.
+  for (const value of ['PRODUCTION', 'Production', 'production ', ' production']) {
+    const result = checkPrivacy({ env: conservativeEnv(config, { NODE_ENV: value }), config });
+    assert.equal(check(result, 'environment').status, 'fail', `NODE_ENV=${JSON.stringify(value)}`);
+    assert.equal(result.ok, false);
+    assert.equal(runCli([], conservativeEnv(config, { NODE_ENV: value })).status, 1);
+  }
+
   const demo = checkPrivacy({ env: conservativeEnv(config, { APP_ENV: 'demo' }), config });
   assert.equal(check(demo, 'environment').status, 'fail');
   assert.equal(demo.ok, false);
@@ -145,6 +158,31 @@ test('open onboarding is a warning, closed flags pass', () => {
   assert.equal(open.ok, true);
   const closed = checkPrivacy({ env: conservativeEnv(config, { INVITATIONS_OPEN: '0', ACCESS_REQUESTS_OPEN: '0' }), config });
   assert.equal(check(closed, 'onboarding_flags').status, 'pass');
+});
+
+test('onboarding flags accept the same truthy set as the server', () => {
+  const config = approvedConfig();
+  // `invitationsOpen()` and `accessRequestsOpen()` accept `true`
+  // case-insensitively after trimming, so the preflight must report those as
+  // open instead of passing a closed switch.
+  for (const env of [
+    { INVITATIONS_OPEN: 'true' },
+    { INVITATIONS_OPEN: 'TRUE' },
+    { INVITATIONS_OPEN: ' true ' },
+    { ACCESS_REQUESTS_OPEN: 'TRUE' },
+    { ACCESS_REQUESTS_OPEN: 'true' },
+  ]) {
+    const result = checkPrivacy({ env: conservativeEnv(config, env), config });
+    const entry = check(result, 'onboarding_flags');
+    assert.equal(entry.status, 'warn', JSON.stringify(env));
+    assert.ok(entry.message.includes(Object.keys(env)[0]));
+    assert.equal(result.ok, true);
+  }
+  // Values the server treats as closed stay a pass.
+  for (const value of ['0', 'false', '', 'yes', 'on']) {
+    const result = checkPrivacy({ env: conservativeEnv(config, { INVITATIONS_OPEN: value, ACCESS_REQUESTS_OPEN: value }), config });
+    assert.equal(check(result, 'onboarding_flags').status, 'pass', JSON.stringify(value));
+  }
 });
 
 test('the notice check fails for example, pending, incomplete and missing-HTTP notices', () => {
@@ -227,21 +265,52 @@ test('an AI key without an AI service row fails, and disclosed integrations pass
   const disclosed = approvedConfig();
   disclosed.services = [
     { name: 'Example Inference Co', purpose: 'AI assistant when enabled', role: 'Processor', location: 'Declared EEA region', transfer: 'None declared' },
+    { name: 'Nominatim / OpenStreetMap', purpose: 'Address search', role: 'Recipient', location: 'Global', transfer: 'None declared' },
   ];
   const passing = checkPrivacy({ env: conservativeEnv(disclosed, { ASSISTANT_API_KEY: 'synthetic-canary-value' }), config: disclosed });
   assert.equal(check(passing, 'integrations_disclosed').status, 'pass');
 });
 
+test('the default geocoder is disclosed or reported, never silently passed', () => {
+  // `server/geocode.mjs` falls back to public Nominatim with no switch to
+  // disable it, so address search is configured even when neither geocoding
+  // variable is set.
+  const undisclosed = approvedConfig();
+  undisclosed.services = [];
+  const env = conservativeEnv(undisclosed);
+  assert.equal(env.GOOGLE_MAPS_API_KEY, undefined);
+  assert.equal(env.NOMINATIM_URL, undefined);
+
+  const lenient = checkPrivacy({ env, config: undisclosed });
+  const entry = check(lenient, 'integrations_disclosed');
+  assert.equal(entry.status, 'warn');
+  assert.match(entry.message, /address search/);
+  assert.equal(lenient.summary.fail, 0);
+  assert.equal(lenient.ok, true);
+  assert.equal(runCli([], env).status, 0);
+
+  const strict = checkPrivacy({ env, config: undisclosed, strict: true });
+  assert.equal(strict.ok, false);
+  const run = runCli(['--strict'], env);
+  assert.equal(run.status, 1, run.stdout);
+  assert.match(run.stdout, /blocked by warnings under --strict/);
+
+  const disclosed = checkPrivacy({ env: conservativeEnv(approvedConfig()), config: approvedConfig() });
+  assert.equal(check(disclosed, 'integrations_disclosed').status, 'pass');
+  assert.equal(runCli(['--strict'], conservativeEnv(approvedConfig())).status, 0);
+});
+
 test('undisclosed mail, storage and geocoder integrations warn but do not fail', () => {
-  const config = approvedConfig();
-  const env = conservativeEnv(config, {
+  const undisclosed = approvedConfig();
+  undisclosed.services = [];
+  const env = conservativeEnv(undisclosed, {
     SMTP_HOST: 'smtp.example.invalid',
     S3_ENDPOINT: 'https://storage.example.invalid',
     S3_BUCKET: 'synthetic-bucket',
     GOOGLE_MAPS_API_KEY: 'synthetic-canary-value',
     NOMINATIM_URL: 'https://geocode.example.invalid',
   });
-  const result = checkPrivacy({ env, config });
+  const result = checkPrivacy({ env, config: undisclosed });
   const entry = check(result, 'integrations_disclosed');
   assert.equal(entry.status, 'warn');
   assert.match(entry.message, /transactional email/);

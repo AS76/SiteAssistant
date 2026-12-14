@@ -63,14 +63,23 @@ const INTEGRATIONS = [
     pattern: /\b(?:s3|object storage|bucket|attachment storage)\b/i,
   },
   {
+    // `server/geocode.mjs` falls back to the public Nominatim instance when
+    // neither variable is set and offers no switch to disable external lookups,
+    // so address search is configured on every installation. A notice that does
+    // not disclose it is a residual, not a safe default.
     id: 'geocoding', label: 'address search', variables: ['GOOGLE_MAPS_API_KEY', 'NOMINATIM_URL'],
     pattern: /\b(?:nominatim|openstreetmap|geocod\w*|maps?|address search)\b/i,
+    configuredByDefault: true,
   },
 ];
 
 const configured = (env, name) => typeof env?.[name] === 'string' && env[name].trim().length > 0;
 const value = (env, name) => (typeof env?.[name] === 'string' ? env[name].trim() : '');
 const isSet = (env, name) => value(env, name) === '1';
+// `invitationsOpen()` and `accessRequestsOpen()` in the server accept `1` and
+// `true`, case-insensitively and after trimming. The preflight mirrors that set
+// so it cannot report onboarding closed while the server serves it open.
+const isOpenFlag = (env, name) => ['1', 'true'].includes(value(env, name).toLowerCase());
 const pass = (id, message) => ({ id, status: 'pass', message });
 const warn = (id, message) => ({ id, status: 'warn', message });
 const fail = (id, message) => ({ id, status: 'fail', message });
@@ -91,15 +100,20 @@ function checkPublicUrl(env) {
 
 function checkEnvironment(env) {
   const id = 'environment';
-  const nodeEnv = value(env, 'NODE_ENV').toLowerCase();
   const appEnv = value(env, 'APP_ENV').toLowerCase();
+  // The server enables production behaviour only for the exact string
+  // `production` (`process.env.NODE_ENV === 'production'`). Lowercasing or
+  // trimming here would report production for a value the server ignores.
+  const nodeEnv = typeof env?.NODE_ENV === 'string' ? env.NODE_ENV : '';
   if (appEnv === 'demo' || appEnv === 'staging') {
     return fail(id, 'APP_ENV declares a demo or staging environment; real data does not belong there.');
   }
-  if (!nodeEnv) {
+  if (!nodeEnv.trim()) {
     return warn(id, 'NODE_ENV is not set, so the installation does not declare a production environment.');
   }
-  if (nodeEnv !== 'production') return fail(id, 'NODE_ENV is not "production".');
+  if (nodeEnv !== 'production') {
+    return fail(id, 'NODE_ENV is not exactly "production": the server compares it verbatim, so a different case or surrounding whitespace leaves production behaviour off.');
+  }
   return pass(id, 'NODE_ENV is production and APP_ENV is not a demo environment.');
 }
 
@@ -133,9 +147,9 @@ function checkAuthBypass(env) {
 
 function checkOnboardingFlags(env) {
   const id = 'onboarding_flags';
-  const open = ['INVITATIONS_OPEN', 'ACCESS_REQUESTS_OPEN'].filter(name => isSet(env, name));
+  const open = ['INVITATIONS_OPEN', 'ACCESS_REQUESTS_OPEN'].filter(name => isOpenFlag(env, name));
   if (open.length) {
-    return warn(id, `${open.join(' and ')} is set to 1: onboarding is open by operator decision.`);
+    return warn(id, `${open.join(' and ')} is set to a truthy value (1 or true): onboarding is open by operator decision.`);
   }
   return pass(id, 'Invitation creation and access requests are closed by default.');
 }
@@ -200,6 +214,7 @@ function serviceText(service) {
 }
 
 function integrationConfigured(env, integration) {
+  if (integration.configuredByDefault) return true;
   if (integration.variables.some(name => configured(env, name))) return true;
   if (!integration.variablePrefix) return false;
   return Object.keys(env).some(name => name.startsWith(integration.variablePrefix) && configured(env, name));

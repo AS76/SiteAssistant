@@ -50,16 +50,23 @@ residual the operator has to decide or confirm, and `--strict` treats it as bloc
 | id | `fail` when | `warn` when |
 | --- | --- | --- |
 | `public_url` | `PUBLIC_URL` is missing, not `https:`, or carries a path, query, fragment or credentials | — |
-| `environment` | `APP_ENV` is `demo`/`staging`, or `NODE_ENV` is set to anything but `production` | `NODE_ENV` is unset |
+| `environment` | `APP_ENV` is `demo`/`staging`, or `NODE_ENV` is set to anything but the exact string `production` | `NODE_ENV` is unset |
 | `bind` | `HOST` is `0.0.0.0`/`::`/`*` without `TRUSTED_PROXY_IPS` | `HOST` is a specific non-loopback address without a trusted proxy |
 | `auth_bypass` | `AUTH_BYPASS_USER` is configured, with or without the opt-in | `ALLOW_AUTH_BYPASS=1` without a bypass user |
-| `onboarding_flags` | — | `INVITATIONS_OPEN=1` or `ACCESS_REQUESTS_OPEN=1` |
+| `onboarding_flags` | — | `INVITATIONS_OPEN` or `ACCESS_REQUESTS_OPEN` is set to `1` or `true`, case-insensitively |
 | `notice` | the notice is `example`, incomplete, pending review, approved without `PRIVACY_NOTICE_URL`, or published at a non-HTTPS URL | — |
 | `notice_config_location` | `PRIVACY_CONFIG_FILE` points inside the repository, or `config/privacy.json` is tracked by git | — |
 | `retention_categories` | one of `activeSessions`, `expiredSessions`, `authEvents`, `signupRequests`, `applicationLogs`, `backups` is absent | — |
-| `integrations_disclosed` | AI inference is configured and no service row mentions AI | mail, object storage or address search is configured and not disclosed |
+| `integrations_disclosed` | AI inference is configured and no service row mentions AI | transactional email, object storage or address search is configured and not disclosed |
 | `backup_retention` | — | `PRIVACY_BACKUP_ATTESTED` or `PRIVACY_RETENTION_SCHEDULED` is not `1` |
 | `browser_proxy_logs` | — | the operator has not attested proxy log redaction |
+
+The environment check compares `NODE_ENV` verbatim, exactly as the server does
+(`process.env.NODE_ENV === 'production'`): `PRODUCTION` or a value with surrounding whitespace
+is a failure, because the server's production behaviour would not be active. `APP_ENV` is
+still compared case-insensitively. The onboarding check accepts the same truthy set as
+`invitationsOpen()` and `accessRequestsOpen()` (`1` and `true`, trimmed and case-insensitive),
+so the report cannot say closed while the server serves onboarding open.
 
 The notice check calls `onboardingNotice()` from `server/privacy.mjs`: the same function the
 server uses to open onboarding. The preflight does not reimplement that validation, so a
@@ -68,11 +75,20 @@ only looks at the presence of categories; it does not judge a period, because th
 the controller's decision.
 
 Integration disclosure matches the configured environment against the `services` rows of the
-notice, case-insensitively, on each row's name and purpose. AI inference is stricter: when
-`ASSISTANT_API_KEY`, `DEEPSEEK_API_KEY` or `ASSISTANT_BASE_URL` is set and no service row
-mentions AI, the check fails rather than warns, because sending site data to an
-undisclosed provider is the case the notice exists to prevent. Only the missing integration
-labels are printed. The message names the integration, never the variable value.
+notice, case-insensitively, on each row's name and purpose. Two integrations follow the
+server's own defaults rather than the variables alone:
+
+- **Address search is always configured.** `server/geocode.mjs` falls back to the public
+  Nominatim instance when neither `GOOGLE_MAPS_API_KEY` nor `NOMINATIM_URL` is set, and it
+  offers no switch to disable external lookups. When no service row discloses it, the check
+  warns: the residual blocks under `--strict` instead of passing silently.
+- **AI inference is stricter.** When `ASSISTANT_API_KEY`, `DEEPSEEK_API_KEY` or
+  `ASSISTANT_BASE_URL` is set and no service row mentions AI, the check fails rather than
+  warns, because sending site data to an undisclosed provider is the case the notice exists
+  to prevent.
+
+Only the missing integration labels are printed. The message names the integration, never the
+variable value.
 
 ## What it cannot verify
 
@@ -107,7 +123,7 @@ reads the same variables from the process environment.
 | `PRIVACY_BACKUP_ATTESTED=1` | operator | Backups and their retention were verified |
 | `PRIVACY_RETENTION_SCHEDULED=1` | operator | A retention job is scheduled outside the repository |
 | `PRIVACY_PROXY_LOG_REDACTION=1` | operator | Proxy access logs redact token query strings |
-| `PUBLIC_URL`, `HOST`, `NODE_ENV`, `APP_ENV` | installer | Technical defaults: HTTPS origin, loopback bind, production |
+| `PUBLIC_URL`, `HOST`, `NODE_ENV`, `APP_ENV` | installer | Technical defaults: HTTPS origin, loopback bind, `NODE_ENV` exactly `production` |
 | `INVITATIONS_OPEN`, `ACCESS_REQUESTS_OPEN`, `AUTH_BYPASS_USER`, `ALLOW_AUTH_BYPASS` | installer | Stay closed and empty on a real installation |
 
 The attestation variables are read for presence only: the preflight reports missing
