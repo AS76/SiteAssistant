@@ -107,6 +107,17 @@ test('canonical synthetic-demo manifest', async t => {
     assert.equal(otherManifest.aggregate_sha256, sharedManifest.aggregate_sha256);
     assert.deepEqual(otherManifest.tables, sharedManifest.tables);
     assert.equal(canonicalJson(otherManifest), canonicalJson(sharedManifest));
+
+    // The five deterministic FITT owners carry the same ids in both builds, while
+    // their salted hashes differ: the aggregate above still matches, so
+    // password_hash is proven excluded rather than merely unasserted.
+    const ownerHashes = db => db.all("SELECT id, password_hash FROM users WHERE email LIKE '%@fitt.invalid' ORDER BY id");
+    const sharedOwners = await ownerHashes(shared);
+    const otherOwners = await ownerHashes(other);
+    assert.equal(sharedOwners.length, 5);
+    assert.deepEqual(otherOwners.map(owner => owner.id), sharedOwners.map(owner => owner.id));
+    assert.ok(sharedOwners.every((owner, index) => owner.password_hash !== otherOwners[index].password_hash),
+      'each apply draws a fresh salted scrypt hash');
   });
 
   await t.test('FITT-only and combined manifests have the expected table groups and counts', async () => {
@@ -131,7 +142,8 @@ test('canonical synthetic-demo manifest', async t => {
 
     // Concrete FITT invariants from the seed plan.
     assert.equal(fittManifest.tables.sites.count, 5);
-    assert.equal(fittManifest.tables.users.count, 1);
+    assert.equal(fittManifest.tables.users.count, 6);
+    assert.equal(fittManifest.tables.site_members.count, 6);
     assert.equal(fittManifest.tables.diary.count, 161);
     assert.equal(fittManifest.tables.tasks.count, 46);
     assert.equal(fittManifest.tables.shipments.count, 4);
@@ -139,7 +151,8 @@ test('canonical synthetic-demo manifest', async t => {
     // Concrete combined invariants and the additive rule per Northline table:
     // the combined count equals the FITT-only count plus the Northline plan.
     assert.equal(sharedManifest.tables.sites.count, 7);
-    assert.equal(sharedManifest.tables.users.count, 12);
+    assert.equal(sharedManifest.tables.users.count, 17);
+    assert.equal(sharedManifest.tables.site_members.count, 24);
     assert.equal(sharedManifest.tables.diary.count, 249);
     assert.equal(sharedManifest.tables.tasks.count, 82);
     for (const [table, count] of Object.entries(northlineCounts)) {

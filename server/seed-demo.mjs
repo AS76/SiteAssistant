@@ -7,9 +7,10 @@
 //   node server/seed-demo.mjs --reset       # delete only the rows created here
 //   node server/seed-demo.mjs --reset-apply # reset and reseed in one transaction
 //   node server/seed-demo.mjs --classify-unregistered # inspect an existing demo database
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import process from 'node:process';
 import { stat } from 'node:fs/promises';
+import { hashPassword } from './auth.mjs';
 import { demoReferenceDay } from './demo-reference-day.mjs';
 import { shiftFixtureDates } from './demo-fixture-dates.mjs';
 import { demoDatabaseIsSqlite, DEMO_SEED_MARKER, requireDemoAppEnv, requireDemoDatabase } from './demo-seed-environment.mjs';
@@ -755,6 +756,25 @@ const diaryKey = (code, index) => id(`${code}:diary:${legacyWorkingDate(index)}:
 
 const evidenceOwnerId = id('responsibility:synthetic-account');
 const waiverTaskKey = 'FITT-01:evidence:waiver';
+
+// Exactly one deterministic synthetic owner per FITT site. The account is a global
+// user with a `.invalid` address: it never reaches a real mailbox, and a rebuild
+// from an empty database provisions it without the base seed or any existing login.
+const fittOwnerAccount = code => ({
+  id: id(`${code}:owner-account`), email: `${code.toLowerCase()}@fitt.invalid`, name: `Synthetic owner ${code}`,
+});
+const fittOwnerAccountIds = new Set(SITES.map(code => fittOwnerAccount(code).id));
+
+// DEMO_FITT_PASSWORD mirrors NORTHLINE_SEED_PASSWORD: a non-empty value gives the
+// five owners a known password, while an absent variable draws an unprinted random
+// one. The hash never enters the manifest (password_hash is excluded), so either
+// way two rebuilds of the same reference day keep the same aggregate.
+function fittOwnerPassword(value = process.env.DEMO_FITT_PASSWORD) {
+  if (value === undefined) return randomBytes(32).toString('base64url');
+  if (typeof value !== 'string' || !value || value.length > 1024) throw new Error('Invalid DEMO_FITT_PASSWORD.');
+  return value;
+}
+
 function evidenceExports(siteId) {
   const examples = [
     ['FITT-EV-1', 'Verifica del supporto campione', 'in_progress'],
@@ -839,6 +859,7 @@ function deterministicFixtures({ includeComposite }) {
   const indexed = (table, code, label, rows) => rows.forEach((_, i) => add(table, `${code}:${label}:${i + 1}`));
   for (const code of SITES) {
     add('sites', `${code}:site`);
+    add('users', `${code}:owner-account`);
     for (const [wbsCode] of WBS[code]) add('project_structure', `${code}:wbs:${wbsCode}`);
     for (const { poNo, items } of PURCHASE_ORDERS[code]) {
       add('purchase_orders', `${code}:purchase-order:${poNo}`);
@@ -1076,7 +1097,9 @@ async function runDemoSeed(db, operation, { atomic = false } = {}) {
   });
 }
 
-// Site shells and copied login roles survive a fixture reset.
+// Site shells and copied login roles survive a fixture reset. Accounts are global
+// users: only the evidence account is a deletable fixture, while the five FITT
+// owner accounts and every person-created account are always retained.
 export async function reset(db) {
   return runDemoSeed(db, resetFixtures);
 }
@@ -1125,6 +1148,11 @@ async function resetFixtures(db) {
       northline.get(table).add(id);
       continue;
     }
+    // Accounts are global users: only the evidence account is a deletable
+    // fixture, and only by its deterministic id. The five FITT owner accounts are
+    // recorded in the ledger so an apply recognises them, but reset never deletes
+    // them: they are usable login accounts, and a person-created account with the
+    // same rule must never be removed as a side effect.
     if (table === 'users' && id !== evidenceOwnerId) continue;
     if (table === 'site_members' && keyForRecord(table, id).values[1] !== evidenceOwnerId) continue;
     pending.get(table).set(id, null);
@@ -1227,6 +1255,9 @@ export async function resetAndApply(db, { demoSandbox = isDemoSandbox() } = {}) 
 }
 
 async function applyFixtures(db, demoSandbox) {
+  // Resolve the password before any write so an invalid DEMO_FITT_PASSWORD fails
+  // closed; one hash is drawn per apply and reused for the five owner accounts.
+  const ownerPasswordHash = await hashPassword(fittOwnerPassword());
   // Reset checks ownership first and can safely remove legacy children of registered parents.
   await checkFixtureCollisions(db, { includeComposite: true });
   const storage = db;
@@ -1276,6 +1307,19 @@ async function applyFixtures(db, demoSandbox) {
     }
     const siteId = site.id;
     const at2 = at;
+
+    // Create the site's own owner account even when the database starts empty and
+    // the base seed never ran. ON CONFLICT keeps a reapply idempotent: the owner is
+    // never duplicated, and the ledger entry written by the fixture wrapper is what
+    // lets the next apply recognise the account as the seed's own.
+    const owner = fittOwnerAccount(code);
+    await db.run(`INSERT INTO users (id, email, name, password_hash, password_algo, created_at)
+      VALUES (?, ?, ?, ?, 'scrypt', ?) ON CONFLICT (id) DO NOTHING`,
+    owner.id, owner.email, owner.name, ownerPasswordHash, at2);
+    bump('users');
+    await db.run(`INSERT INTO site_members (site_id, user_id, role) VALUES (?, ?, 'owner')
+      ON CONFLICT (site_id, user_id) DO NOTHING`, siteId, owner.id);
+    bump('members');
 
     const wbsIds = new Map();
     for (const [index, [wbsCode, description, level, parentCode]] of WBS[code].entries()) {
@@ -1701,6 +1745,9 @@ async function applyFixtures(db, demoSandbox) {
       const site = await db.get('SELECT id, demo_sandbox FROM sites WHERE code = ?', code);
       if (!site) continue;
       for (const member of members) {
+        // Every site already carries its own deterministic owner: copying the
+        // reference owner would leave it with two, so owner accounts stay put.
+        if (fittOwnerAccountIds.has(member.user_id)) continue;
         if (member.role === 'demo_user' && !site.demo_sandbox) continue;
         await db.run('INSERT INTO site_members (site_id, user_id, role) VALUES (?, ?, ?) ON CONFLICT DO NOTHING',
           site.id, member.user_id, member.role);
