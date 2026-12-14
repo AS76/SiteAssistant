@@ -591,7 +591,8 @@ test('acknowledging the notice is recorded apart from acceptance, and only with 
     const recorded = await withNotice.db.all("SELECT * FROM auth_events WHERE event = 'privacy_notice_acknowledged'");
     t.assert.strictEqual(recorded.length, 1);
     t.assert.deepStrictEqual(JSON.parse(recorded[0].detail_json), {
-      notice_url: 'https://example.invalid/notice', source: 'activation',
+      notice_url: 'https://example.invalid/notice', notice_version: approvedPrivacyConfig().notice.version,
+      source: 'activation',
     });
     // Acknowledging is not consent and not acceptance of terms: no such event exists.
     t.assert.strictEqual((await withNotice.db.all("SELECT 1 FROM auth_events WHERE event LIKE '%consent%' OR event LIKE '%terms%'")).length, 0);

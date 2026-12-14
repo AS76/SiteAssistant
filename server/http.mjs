@@ -649,8 +649,11 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
           activateLimiter.attempt(ip);
           // Onboarding requires an approved notice served over HTTPS. The check
           // runs before the body, the token and the invitation are read, so a
-          // blocked activation consumes nothing and creates no account.
-          if (!onboardingNotice(privacyConfig).approved) {
+          // blocked activation consumes nothing and creates no account. The
+          // accepted version is the one the page displays and the one recorded
+          // with the acknowledgement.
+          const notice = onboardingNotice(privacyConfig);
+          if (!notice.approved) {
             locale = languageFromRequest(request, url);
             if (isForm) return serveActivationPage(response, 503, { locale, code: 'PRIVACY_NOTICE_UNAVAILABLE' });
             throw new RepositoryError(503, invitationMessage(locale, 'PRIVACY_NOTICE_UNAVAILABLE'), 'PRIVACY_NOTICE_UNAVAILABLE');
@@ -676,6 +679,7 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
           const result = await activateInvitation(db, invitation, input.password, isForm ? input.confirmation : input.password, {
             ...authContext,
             noticeAcknowledged: isForm ? input.notice_acknowledged === '1' : input.noticeAcknowledged === true,
+            noticeVersion: notice.version,
           });
           response.setHeader('Set-Cookie', sessionCookie(result.token, { production, secure: isSecureRequest(request, { production }) }));
           if (!isForm) return json(response, 200, { user: result.user });

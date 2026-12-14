@@ -217,7 +217,7 @@ export async function readInvitation(db, token) {
   return row;
 }
 
-export async function activateInvitation(db, invitation, password, confirmation, { ip, userAgent, noticeAcknowledged = false }) {
+export async function activateInvitation(db, invitation, password, confirmation, { ip, userAgent, noticeAcknowledged = false, noticeVersion = null }) {
   if (typeof password !== 'string' || [...password].length < 12 || password.length > 1024 || password !== confirmation) {
     const code = 'INVITATION_PASSWORD_INVALID';
     throw new RepositoryError(400, invitationMessage(invitation.locale, code), code);
@@ -250,13 +250,16 @@ export async function activateInvitation(db, invitation, password, confirmation,
     await recordAuthEvent(tx, 'activation.used', activity);
     // Acknowledgement of the notice is not consent and not acceptance of terms:
     // it records that the text was presented and the person confirmed reading
-    // it. Nothing is recorded when no published notice exists, because there
-    // would be nothing to have read.
+    // it. The displayed version is carried with the event, so a later change of
+    // text can be traced to the version the person actually saw. Nothing is
+    // recorded when no published notice exists, because there would be nothing
+    // to have read.
     const noticeUrl = privacyNoticeUrl();
     if (noticeAcknowledged && noticeUrl) {
+      const version = typeof noticeVersion === 'string' && noticeVersion.trim() ? noticeVersion.trim() : null;
       await recordAuthEvent(tx, 'privacy_notice_acknowledged', {
         userId: user.id, at: timestamp, ip, userAgent,
-        detail: { notice_url: noticeUrl, source: 'activation' },
+        detail: { notice_url: noticeUrl, notice_version: version, source: 'activation' },
       });
     }
     return createSession(tx, user, { ip, userAgent, at, method: 'activation' });

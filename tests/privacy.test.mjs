@@ -7,7 +7,7 @@ import { loadPrivacyConfig, renderPrivacyPage, renderCookiePage, languageFromReq
 
 const base = {
   ...JSON.parse(await readFile(new URL('../config/privacy.demo.json', import.meta.url), 'utf8')),
-  notice: { state: 'approved', version: '1.0', approvedBy: 'Synthetic reviewer', approvedAt: '2026-11-25', reviewRef: 'TEST-1' },
+  notice: { state: 'approved', scope: 'instance', version: '1.0', approvedBy: 'Synthetic reviewer', approvedAt: '2026-11-25', reviewRef: 'TEST-1' },
   operator: { name: 'Synthetic Operator', address: 'Synthetic address', privacyEmail: 'privacy@controller.test', dpo: '' },
 };
 

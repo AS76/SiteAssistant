@@ -168,7 +168,13 @@ test('T4 approved notice + HTTPS URL: activation works and acknowledgement is re
   assert.equal(activated.status, 200);
   const recorded = await events();
   assert.equal(recorded.length, 1);
-  assert.equal(JSON.parse(recorded[0].detail_json).notice_url, 'https://invite.example.invalid/privacy');
+  const detail = JSON.parse(recorded[0].detail_json);
+  assert.equal(detail.notice_url, 'https://invite.example.invalid/privacy');
+  // The version recorded is the one the activation page displayed: the approved
+  // notice version, not a client-supplied value.
+  assert.equal(detail.notice_version, approvedPrivacyConfig().notice.version);
+  assert.equal(detail.notice_version, '1.0-synthetic');
+  assert.equal(detail.source, 'activation');
 });
 
 test('T4b approved notice without a usable HTTPS URL blocks every activation path and keeps the token unused', async t => {

@@ -10,7 +10,10 @@ import { loadPrivacyConfig, onboardingNotice, renderCookiePage, renderPrivacyPag
 import { requestListener } from './helpers/auth.mjs';
 
 const fixture = {
-  notice: { state: 'approved', version: '1.2-test', approvedBy: 'Synthetic reviewer', approvedAt: '2026-11-24', reviewRef: 'TEST-12' },
+  // The base fixture is a self-hosted installation notice: its scope is explicit
+  // so no test depends on the default. Demo-specific assertions opt in with
+  // `notice.scope: 'demo'` instead.
+  notice: { state: 'approved', scope: 'instance', version: '1.2-test', approvedBy: 'Synthetic reviewer', approvedAt: '2026-11-24', reviewRef: 'TEST-12' },
   updatedAt: '2026-11-25',
   operator: { name: 'Synthetic Controller', address: 'Fictional postal address', privacyEmail: 'privacy@controller.test' },
   purposes: [{ purpose: 'Manage synthetic accounts', legalBasis: 'Synthetic contract basis' }],
@@ -23,6 +26,32 @@ const fixture = {
 
 const routes = ['/privacy', '/cookie-policy'];
 const requestWith = privacyConfig => requestListener(createServer({}, { privacyConfig, authBypassUser: '' }));
+
+// A self-hosted installation notice: installation scope, generic text, no demo
+// narrative. Operator, providers and review values are synthetic and carry no
+// demo or synthetic-data wording that could leak into the rendered page.
+function instanceFixture() {
+  return {
+    notice: {
+      state: 'approved', scope: 'instance', version: '3.0-instance', approvedBy: 'Synthetic reviewer',
+      approvedAt: '2026-11-24', reviewRef: 'TEST-H3-3A',
+    },
+    updatedAt: '2026-11-25',
+    operator: { name: 'Harbour Works Controller', address: '1 Harbour Road, Fictional City', privacyEmail: 'privacy@controller.test' },
+    purposes: [{ purpose: 'Manage installation accounts', legalBasis: 'Contract or pre-contractual steps' }],
+    legalBases: ['Art. 6(1)(b) GDPR'],
+    services: [
+      { name: 'Example Hosting Co', purpose: 'Host the installation', role: 'Processor', location: 'Declared EEA region', transfer: 'None declared' },
+      { name: 'Example AI Inference', purpose: 'AI assistant when enabled', role: 'Processor', location: 'To be verified by the controller', transfer: 'To be verified before activation' },
+    ],
+    retention: {
+      activeSessions: { period: '7 days', basis: 'Session lifetime' },
+      authEvents: { period: 'Configured by the controller', basis: 'Security' },
+    },
+    rights: 'Write to the privacy contact to exercise your rights.',
+    complaintAuthority: 'The supervisory authority of your Member State.',
+  };
+}
 
 test('notice state defaults to example, fails closed on unknown values, and downgrades incomplete approval', async () => {
   for (const state of [undefined, 'Example', 'unexpected', null]) {
@@ -317,10 +346,15 @@ test('tracked notice configurations stay in the example state and are not publis
     { name: 'Demo Operator (synthetic)', address: 'Demo site, fictional jurisdiction', privacyEmail: 'privacy@example.invalid', dpo: '' },
     { name: '', address: '', contact: '', privacyEmail: '', dpo: '' },
   ];
+  const scopes = ['demo', 'instance'];
   for (const [index, file] of files.entries()) {
     const config = JSON.parse(await readFile(new URL(file, root), 'utf8'));
     assert.deepEqual(config.operator, operators[index]);
     assert.equal(config.notice.state, 'example');
+    // The tracked demo config keeps the demo narrative; the example a self-hoster
+    // copies is installation-scoped, so absence of configuration never publishes
+    // demo text by default.
+    assert.equal(config.notice.scope, scopes[index], file);
     for (const field of ['approvedBy', 'approvedAt', 'reviewRef']) assert.equal(config.notice[field], '');
     assert.equal((await requestWith(config)('/privacy')).status, 503);
   }
@@ -539,17 +573,111 @@ test('the cookie policy localises the controller name and never prints a raw pai
 
 test('AI disclosure follows the per-instance switch instead of being unconditional', () => {
   const previous = process.env.ASSISTANT_INSTANCE_DISABLED;
+  // The dated "entire demo instance" wording belongs to the demo narrative only.
+  const demoFixture = { ...fixture, notice: { ...fixture.notice, scope: 'demo' } };
   try {
     process.env.ASSISTANT_INSTANCE_DISABLED = '1';
-    const disabled = renderPrivacyPage(fixture, 'it');
+    const disabled = renderPrivacyPage(demoFixture, 'it');
     assert.match(disabled, /disattivato a livello dell’intera istanza demo/);
     assert.doesNotMatch(disabled, /L’assistente è disattivato per impostazione predefinita/);
     process.env.ASSISTANT_INSTANCE_DISABLED = '0';
-    const enabled = renderPrivacyPage(fixture, 'it');
+    const enabled = renderPrivacyPage(demoFixture, 'it');
     assert.match(enabled, /L’assistente è disattivato per impostazione predefinita/);
     assert.doesNotMatch(enabled, /disattivato a livello dell’intera istanza demo/);
   } finally {
     if (previous === undefined) delete process.env.ASSISTANT_INSTANCE_DISABLED;
     else process.env.ASSISTANT_INSTANCE_DISABLED = previous;
+  }
+});
+
+test('an approved instance notice renders installation text with no demo narrative', async () => {
+  const config = instanceFixture();
+  const request = requestWith(config);
+  for (const language of ['it', 'en']) {
+    const response = await request(`/privacy?lang=${language}`);
+    assert.equal(response.status, 200, language);
+    assert.equal(response.headers['x-robots-tag'], undefined);
+    // Generic installation text: the narrative cannot call the records synthetic,
+    // carry a dated state or reproduce the public-demo scope note.
+    for (const forbidden of ['demo', 'sintetic', 'synthetic', '13 dicembre 2026', '13 December 2026']) {
+      assert.ok(!response.body.toLowerCase().includes(forbidden), `${language}: must not contain ${forbidden}`);
+    }
+    assert.ok(response.body.includes(config.operator.name), `${language}: controller`);
+    for (const service of config.services) assert.ok(response.body.includes(service.name), `${language}: ${service.name}`);
+  }
+  const it = (await request('/privacy?lang=it')).body;
+  const en = (await request('/privacy?lang=en')).body;
+  assert.match(it, /Questa informativa si applica a questa installazione/);
+  assert.match(it, /Il titolare indicato qui sotto è responsabile dei trattamenti descritti/);
+  assert.match(it, /provider di inferenza configurato dal titolare/);
+  assert.match(it, /disattivato per impostazione predefinita/);
+  assert.doesNotMatch(it, /La demo usa dati sintetici/);
+  assert.doesNotMatch(it, /I dati di cantiere della demo sono fittizi/);
+  assert.match(en, /This notice applies to this SiteAssistant installation/);
+  assert.match(en, /data controller named below is responsible for the processing described here/);
+  assert.match(en, /inference provider configured by the controller/);
+  assert.match(en, /disabled by default/);
+  assert.doesNotMatch(en, /The demo uses synthetic data/);
+  assert.doesNotMatch(en, /Demo site records are fictional/);
+  // Retention refers to the configured rows and to manual privileged maintenance,
+  // not to a demo-specific 90-day claim.
+  assert.match(it, /I periodi in tabella sono quelli configurati per questa installazione/);
+  assert.doesNotMatch(it, /La cancellazione oltre i 90 giorni è implementata/);
+  assert.match(en, /The periods in the table are the ones configured for this installation/);
+  assert.doesNotMatch(en, /Deletion beyond 90 days is implemented/);
+  // The cookie page is installation-scoped too. The storage key
+  // `sa-assistant-demo-notice` is a known residual kept until H3-8 renames it.
+  for (const language of ['it', 'en']) {
+    const cookie = (await request(`/cookie-policy?lang=${language}`)).body;
+    assert.match(cookie, language === 'it' ? /di questa installazione/ : /in this installation/);
+    assert.doesNotMatch(cookie, /demo pubblica|public demo/);
+    assert.match(cookie, /sa-assistant-demo-notice/);
+  }
+});
+
+test('an explicitly demo-scoped notice keeps the demo narrative', () => {
+  const demoFixture = { ...fixture, notice: { ...fixture.notice, scope: 'demo' } };
+  const it = renderPrivacyPage(demoFixture, 'it');
+  const en = renderPrivacyPage(demoFixture, 'en');
+  assert.match(it, /Questa informativa riguarda la demo pubblica SiteAssistant/);
+  assert.match(it, /La demo usa dati sintetici/);
+  assert.match(en, /This notice covers the public SiteAssistant demo/);
+  assert.match(en, /The demo uses synthetic data/);
+  assert.match(en, /The demo processes accounts and invitations/);
+  assert.match(renderCookiePage(demoFixture, 'en'), /in the public demo and the default configuration/);
+});
+
+test('an unknown or non-string notice scope fails closed and is not publishable', async () => {
+  const https = { PRIVACY_NOTICE_URL: 'https://controller.test/privacy' };
+  for (const scope of ['public', 'DEMO', 'demo ', 1, true, null, ['demo'], { value: 'demo' }]) {
+    const config = { ...instanceFixture(), notice: { ...instanceFixture().notice, scope } };
+    const label = JSON.stringify(scope);
+    // A non-string or unknown scope is not publishable, whatever else is present.
+    assert.deepEqual(validatePrivacyNotice(config), {
+      state: 'example', complete: true, missing: [], reason: 'unknown-scope',
+    }, label);
+    assert.equal(onboardingNotice(config, https).approved, false, label);
+    const response = await requestWith(config)('/privacy');
+    assert.equal(response.status, 503, label);
+    assert.equal(response.headers['x-robots-tag'], 'noindex', label);
+    assert.ok(!response.body.includes(instanceFixture().operator.name), label);
+    assert.doesNotMatch(response.body, /This notice applies to this SiteAssistant installation/, label);
+  }
+});
+
+test('a missing notice scope defaults to the installation narrative, never the demo one', async () => {
+  const notice = { ...instanceFixture().notice };
+  delete notice.scope;
+  const config = { ...instanceFixture(), notice };
+  assert.deepEqual(validatePrivacyNotice(config), { state: 'approved', complete: true, missing: [], reason: null });
+  assert.equal(onboardingNotice(config, { PRIVACY_NOTICE_URL: 'https://controller.test/privacy' }).approved, true);
+  const request = requestWith(config);
+  for (const [language, expected] of [
+    ['it', /Questa informativa si applica a questa installazione/],
+    ['en', /This notice applies to this SiteAssistant installation/],
+  ]) {
+    const page = (await request(`/privacy?lang=${language}`)).body;
+    assert.match(page, expected, language);
+    assert.ok(!page.toLowerCase().includes('demo'), `${language}: no demo narrative without an explicit scope`);
   }
 });

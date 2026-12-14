@@ -28,6 +28,34 @@ publishes anything.
 review that backed the approval). A state without them falls back to `pending-legal-review`, never to
 `approved`.
 
+## Notice scope
+
+The state says whether a notice may be published. The scope says **which notice** is published, because
+the software ships two different narratives from one renderer (`server/privacy.mjs`, `noticeScope()`):
+
+| `notice.scope` | Narrative | Rendered text |
+| --- | --- | --- |
+| `demo` | The public demonstration | Demo scope note, synthetic site records, demo warnings, the dated state of the demo instance |
+| `instance` | A self-hosted installation | Generic installation scope, operational (not synthetic) site records, controller duties, provider and retention rows as configured |
+| absent | `instance` | Same as `instance`: silence is the safe default |
+
+Absence of the field defaults to `instance`, not to `demo`, so an operator who copies
+`config/privacy.example.json` never publishes the demo narrative by accident. Any other value — an
+unknown string, a capitalised variant, a number, `null`, an array — fails validation closed: the state
+becomes `example` with reason `unknown-scope`, the pages answer 503 and onboarding stays closed. The
+scope selects text, it never grants publication on its own.
+
+The controller must not publish demo text for an instance, and must not publish installation text for the
+demo: neither narrative is a legal approval. The `instance` text deliberately states no dated claim and
+does not call the records synthetic; the AI paragraph names the default-off state and the per-site
+toggle, and requires the controller to document the provider, its transfers and its safeguards before
+activation. Retention refers to the configured rows and to the privileged manual maintenance that exists
+today, not to a demo-specific period: audit retention and backups are decisions of the controller and of
+the installation operator.
+
+`config/privacy.demo.json` declares `notice.scope: "demo"` and `config/privacy.example.json` declares
+`notice.scope: "instance"`. Both stay in the `example` state and publish nothing.
+
 ## Required fields (Article 13 checklist)
 
 A notice is *complete* only when every item below is present. The validation reports the **names** of the
@@ -89,6 +117,14 @@ existing policy, whatever the notice state. Nothing here approves a notice. Appr
 recorded in `approvedBy`, `approvedAt` and `reviewRef`; this gate only refuses to collect new data or
 send onboarding mail while that approval and its public HTTPS address are missing.
 
+When the optional acknowledgement checkbox on the activation page is used, the
+`privacy_notice_acknowledged` event records `notice_url`, `source: "activation"` and `notice_version`:
+the version of the approved notice the page displayed, so a later change of text can be traced to the
+version the person actually saw. The version is taken from the validated configuration, never from the
+request, and the event exists only when a notice is published. Acknowledgement is not consent and not
+acceptance of terms, and activation succeeds without it. Re-acknowledgement for existing users is not
+implemented in this slice (residual H3-3b).
+
 ## What this does not do
 
 - It does not make a notice legally correct. Approval is a human act, recorded in `approvedBy`,
@@ -101,6 +137,10 @@ send onboarding mail while that approval and its public HTTPS address are missin
 
 - state resolution: absent state means `example`; `approved` without approval metadata degrades to
   `pending-legal-review`;
+- scope resolution: `demo` keeps the demo narrative; `instance` renders generic installation text with no
+  demo or synthetic-data wording; absent scope renders `instance`; an unknown or non-string scope is
+  `example`/not publishable;
+- acknowledgement records `notice_url`, `notice_version` and `source`, and only with a published notice;
 - missing-field reporting: names listed, no values echoed;
 - reserved-domain contact rejected above `example`;
 - `pending-legal-review` renders the banner and sets `X-Robots-Tag: noindex`;
