@@ -73,4 +73,4 @@ Il percorso con cui una persona entra nella demo è descritto in [Accesso e acco
 
 ### Stato e data
 
-Revisione aggiornata il 2026-12-11 contro `main` (commit `219683a1`). Le voci successive dell'inventario si aggiungono con la stessa struttura: finalità, dati, base giuridica, retention, misure e riferimenti verificabili.
+Revisione aggiornata il 2026-12-14 contro `main` (commit `95f5debf`). Le voci successive dell'inventario si aggiungono con la stessa struttura: finalità, dati, base giuridica, retention, misure e riferimenti verificabili.

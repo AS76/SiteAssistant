@@ -34,7 +34,7 @@ Tutte le richieste relative ai diritti (artt. 15–21 GDPR) vanno inviate a **pr
 
 ## 5. Utenti già registrati: presa visione, non consenso
 
-- Gli utenti già registrati ricevono l'informativa con richiesta di **presa visione**. La presa visione è essa stessa un trattamento registrato in forma **minimale e versionata** (data, versione del testo, canale), con finalità di trasparenza ai sensi dell'art. 12 GDPR e base giuridica **art. 6, par. 1, lett. f) GDPR** (interesse legittimo alla trasparenza e accountability, con bilanciamento documentato): **non è consenso** e non è una condizione per l'uso.
+- Per gli account già esistenti il software non richiede una presa visione; il gestore decide e documenta un'eventuale comunicazione separata. La presa visione registrata dal software è essa stessa un trattamento registrato in forma **minimale e versionata** (data, versione del testo, canale), con finalità di trasparenza ai sensi dell'art. 12 GDPR e base giuridica **art. 6, par. 1, lett. f) GDPR** (interesse legittimo alla trasparenza e accountability, con bilanciamento documentato): **non è consenso** e non è una condizione per l'uso.
 - La distinzione tra presa visione e consenso deve essere netta nell'interfaccia e nei testi.
 
 ## 6. Reclamo al Garante

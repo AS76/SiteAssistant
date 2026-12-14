@@ -235,3 +235,4 @@ import './mobile-tables-sort-ui.test.mjs';
 import './service-worker-upgrade.test.mjs';
 import './workflow-policy.test.mjs';
 import './content-scan.test.mjs';
+import './docs-privacy-claims.test.mjs';

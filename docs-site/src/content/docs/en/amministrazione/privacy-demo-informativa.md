@@ -59,7 +59,7 @@ Personal data is also processed by providers acting as processors. The hosting h
 
 ## 6. How long we keep data
 
-Personal data is kept **for as long as necessary for the purposes described in section 2**. Inactive demo accounts are **deactivated after 30 days from last access**; permanent deletion of accounts is not active. When the expiry process is implemented, the retention periods or criteria will be stated here. Substantial changes require an update of this notice.
+Personal data is kept **for as long as necessary for the purposes described in section 2**. Demo accounts inactive for 30 days can be disabled by the retention procedure, when the operator runs it manually; it is not scheduled. There is no automatic account deletion. When the expiry process is implemented, the retention periods or criteria will be stated here. Substantial changes require an update of this notice.
 
 ## 7. Your rights
 
@@ -79,7 +79,7 @@ If you were **invited** to try the demo, your email address was not provided by 
 
 ## 11. Already-registered users and legacy data
 
-Users already registered before this notice is published will receive a communication asking them to **acknowledge** it. Acknowledgment is itself a processing recorded in a **minimal, versioned** way (date, version of the text, channel), with transparency purposes under Arts. 12-14 GDPR and legal basis the legitimate interest in documenting compliance (**Art. 6(1)(f) GDPR**, Art. 5(2)): **it is not consent** and is not a condition for continuing to use the demo. Legacy data remains subject to the same purposes and legal bases described above.
+For accounts that already exist, the software does not provide an acknowledgement request. If the operator informs users by another procedure, that communication is not recorded automatically. The acknowledgement recorded by the software covers activation of an invitation and includes the notice version and channel shown. Acknowledgment is itself a processing recorded in a **minimal, versioned** way (date, version of the text, channel), with transparency purposes under Arts. 12-14 GDPR and legal basis the legitimate interest in documenting compliance (**Art. 6(1)(f) GDPR**, Art. 5(2)): **it is not consent** and is not a condition for continuing to use the demo. Legacy data remains subject to the same purposes and legal bases described above.
 
 ## 12. Changes to this notice
 

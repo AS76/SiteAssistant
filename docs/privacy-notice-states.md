@@ -20,7 +20,7 @@ publishes anything.
 
 | State | Meaning | HTTP | Rendered |
 | --- | --- | --- | --- |
-| `example` | Sample or incomplete configuration. Not a notice. | 503 | "Notices not configured" page, listing which required fields are missing (names only, never values) |
+| `example` | Sample or incomplete configuration. Not a notice. | 503 | Neutral "Notices not configured" page. It does not list the missing fields; the operator checks the state with `npm run privacy:check`. |
 | `pending-legal-review` | Complete per Article 13, not yet approved by the controller. | 200 + `X-Robots-Tag: noindex` | Full notice, with a persistent banner: pending legal review, not a final notice |
 | `approved` | Complete and explicitly approved by the controller. | 200 | Full notice, with version and update date |
 

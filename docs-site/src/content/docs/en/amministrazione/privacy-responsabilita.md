@@ -31,7 +31,7 @@ The legal position follows the activities performed, not merely the wording of a
 - **Invitations:** recipient email, inviter identity, language, any proposed site and role, delivery results and audit records. The database stores a token hash. The link expires after 72 hours, while the invitation and audit records follow the deployment's retention policy.
 - **Site records:** tasks, diary, WBS, progress, deviations, HSE, cost impacts and reports. Free-text fields may contain personal data even where that is not their intended purpose.
 - **Potential health information:** certifications, medical checks, fitness outcomes, notes or photographs revealing health conditions. Even a concise fitness-to-work outcome may require special safeguards.
-- **Copies and metadata:** attachments, exports, backups, information stored by the browser and queued offline operations. Session records also retain IP address, user-agent and authentication metadata; audit records may include the actor, timestamp, previous and updated values of changed or deleted records, and access to HSE attachments. The PWA's offline copies include lists and attachment metadata, **not** the attached binary files.
+- **Copies and metadata:** attachments, exports, backups, information stored by the browser and queued offline operations. Session records also retain IP address, user-agent and authentication metadata; audit records may include the actor, timestamp, previous and updated values of changed or deleted records, and access to HSE attachments. The PWA's offline copies include lists and attachment metadata, **not** the attached binary files. The exception is an attachment uploaded offline and not yet synchronised: the file stays in the browser's local database (IndexedDB), with no local encryption, during quarantine as well. Quarantine does not remove the queued operation or its attachment: they stay on the device until synchronisation or explicit discard.
 
 Collect only what is necessary. Avoid diagnoses, medical reports or unnecessary clinical detail in operational notes.
 
@@ -47,11 +47,24 @@ The application uses **SQLite by default** or optional PostgreSQL. The reviewed 
 | Attachments | Require configured S3-compatible object storage; the reviewed version has no automatic on-disk fallback. |
 | Email | Invitations and password recovery use the configured mail service. Invitation emails give that service the recipient address and the single-use link; no email ever contains a password. |
 | AI assistant | Optional: without a provider key it does not respond. When enabled, it sends questions and query results to a model service. The key is read from `ASSISTANT_API_KEY`; the legacy `DEEPSEEK_API_KEY` is read only as a fallback when the first is unset. With `ASSISTANT_API_KEY`, `ASSISTANT_BASE_URL` is required and the request fails without sending anything when it is missing; the **DeepSeek** default endpoint remains only for installations using `DEEPSEEK_API_KEY`. A compatible endpoint, including a self-hosted one, can be configured. The assistant can be disabled server-side and, per site, in the site configuration. `ASSISTANT_PROVIDER_JSON` is an optional JSON object for compatible provider routing: it is validated against a whitelist, cannot overwrite request parameters, and fails closed when malformed. It is not used by direct providers that do not support it. |
-| Address search | When used, it queries the public **Nominatim** geocoding service (using OpenStreetMap data) by default. With `GOOGLE_MAPS_API_KEY` it tries Google Maps, but may fall back to Nominatim if Google returns no results or fails. The reviewed version has no dedicated application switch to disable all external address lookups. |
+| Address search | When used, it queries the public **Nominatim** service (OpenStreetMap data) by default. With `GOOGLE_MAPS_API_KEY` it uses **Google Maps** with no fallback to Nominatim; `GEOCODE_PROVIDER=nominatim` forces Nominatim even with the key. An error or an empty result is not passed to another service. The reviewed version has no dedicated application switch to disable all external address lookups. |
 | Reporting | May use an optional separate reporting database. |
 | Offline use | With queued operations, signing out performs a local lock: it removes the copy and cache, quarantines the operations and attempts server sign-out when online. Operations can be recovered only after signing in with the original identity. The HttpOnly cookie cannot be revoked offline, so the server session remains valid until connectivity returns. Local encryption is not implemented. |
 
 The deploying organisation must identify the suppliers it actually uses, their locations, contractual protections, access arrangements and possible international transfers. The public demo's infrastructure is **not** a required configuration for other installations.
+
+### Privacy-relevant configuration variables
+
+A variable that is unset or empty counts as absent. The repository's `.env.example` lists the placeholder values.
+
+| Variable | Value when unset | Effect |
+| --- | --- | --- |
+| `INVITATIONS_OPEN` | closed | `1` or `true` allows creating new invitations |
+| `ACCESS_REQUESTS_OPEN` | closed | `1` or `true` re-opens the public access-request form; it needs an approved, published notice |
+| `ASSISTANT_INSTANCE_DISABLED` | off | `1` or `true` disables the assistant for the whole instance |
+| `GEOCODE_PROVIDER` | Google when `GOOGLE_MAPS_API_KEY` is set, otherwise Nominatim | `nominatim` forces Nominatim; `google` requires the key |
+| `GOOGLE_MAPS_API_KEY` · `NOMINATIM_URL` | unset · public Nominatim instance | address-search provider |
+| `PRIVACY_CONFIG_JSON` · `PRIVACY_CONFIG_FILE` | unset | notice configuration; keep it outside the repository |
 
 ## Notice status
 
@@ -77,7 +90,7 @@ Creating new invitations is **suspended by default**: `POST /api/admin/invitatio
 
 The public form to open an account is **closed by default**: `POST /api/auth/request` returns `403` with the code `ACCESS_REQUESTS_CLOSED`, and no decision on pending requests can be taken. Access is by personal invitation. The legacy flow can be re-opened by setting the `ACCESS_REQUESTS_OPEN` environment variable to `1` or `true`; in that case the notice rule described above still applies, and approval sends a single-use link to set the password, never a password in clear text.
 
-For a person, deleting the account is a manual on-demand operation: `scripts/erasure-request.mjs` accepts an email address or a user id. Without `--apply` the command plans counts and integrity blockers (account rows, work rows that require `--force-with-work`, attachment counts, pending-object deletions) without writing anything; `--dry-run` is implicit. With `--apply` it performs the deletion in a single transaction: `--apply` cannot be combined with `--dry-run`, and `--force-with-work` requires `--apply`. Authentication events remain append-only and are never deleted.
+For a person, deleting the account is a manual on-demand operation: `scripts/erasure-request.mjs` accepts an email address or a user id. Without `--apply` the command plans counts and integrity blockers (account rows, work rows that require `--force-with-work`, attachment counts, pending-object deletions) without writing anything; `--dry-run` is implicit. With `--apply` it performs the deletion in a single transaction: `--apply` cannot be combined with `--dry-run`, and `--force-with-work` requires `--apply`. Authentication events remain append-only: the erasure command does not delete them. They can be removed only by privileged retention maintenance, after the configured period (minimum 30 days).
 
 ## Product capabilities are not legal compliance
 
@@ -101,4 +114,4 @@ Use the [deployment checklist](../privacy-checklist/) to distinguish existing co
 - [EDPB — data controller or processor](https://www.edpb.europa.eu/sme/learn-the-basics/data-controller-or-data-processor_en)
 - [ICO — controllers and processors](https://ico.org.uk/for-organisations/uk-gdpr-guidance-and-resources/controllers-and-processors/controllers-and-processors/what-are-controllers-and-processors/)
 
-*Guidance; external sources reviewed on 20 November 2026. Technical baseline: commit `219683a1` (code state at the review of 2026-12-11). Recheck actual product behaviour after significant software changes.*
+*Guidance; external sources reviewed on 20 November 2026. Technical baseline: commit `95f5debf` (verification of 2026-12-14). Recheck actual product behaviour after significant software changes.*
