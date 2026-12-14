@@ -67,7 +67,21 @@ for (const driver of ['sqlite', 'pg']) test(`handover release decisions ${driver
     checked(t, await send(path, { method: 'POST', body: { reason, ...body }, ...options }), 201);
   const handover = async (path, body, options = {}) =>
     checked(t, await send(path, { method: 'POST', body, ...options }), 201);
-  const reauth = cookie => request('/api/auth/reauthenticate', { method: 'POST', cookie, body: { password: PASSWORD } });
+  // Reauthentication rotates the session bearer: keep the replacement cookie,
+  // because the one that confirmed the password stops working immediately.
+  const reauth = async cookie => {
+    const response = await request('/api/auth/reauthenticate', {
+      method: 'POST', cookie, body: { password: PASSWORD },
+    });
+    const setCookie = response.headers['set-cookie'];
+    return { status: response.status, body: response.body, cookie: setCookie ? setCookie.split(';')[0] : null };
+  };
+  const rotate = async role => {
+    const result = await reauth(cookies[role]);
+    checked(t, result, 200);
+    cookies[role] = result.cookie;
+    return result;
+  };
 
   const place = checked(t, await request('/api/places', { method: 'POST', cookie: cookies.owner,
     body: { siteId: site.id, kind: 'room', name: 'Synthetic release room' } }), 201);
@@ -87,7 +101,7 @@ for (const driver of ['sqlite', 'pg']) test(`handover release decisions ${driver
       checked(t, await send(`handover/dossiers/${dossier.id}/revisions/${revision.id}/attestation-requirement`,
         { method: 'PUT', body: { requiredSignatories } }), 200);
     }
-    checked(t, await reauth(cookies.owner), 200);
+    await rotate('owner');
     const attestations = checked(t, await send(`handover/dossiers/${dossier.id}/revisions/${revision.id}/attestations`, {
       method: 'POST', key: randomUUID(), body: { authorityRoleId: grant.id, text: 'Synthetic delivery confirmed.',
         revisionContentHash: published.content_hash },

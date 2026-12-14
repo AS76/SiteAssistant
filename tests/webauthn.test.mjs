@@ -292,13 +292,21 @@ test('HTTP enrollment and deletion refuse a stale reauthentication and accept a 
   const f = await fixture(t);
   const request = requestListener(createServer(f.db, { webauthn: f.options }));
   const password = 'Synthetic-test-password!';
+  // Reauthentication rotates the session bearer: keep the replacement cookie,
+  // because the one that confirmed the password stops working immediately.
+  const stepUp = async () => {
+    const response = await request('/api/auth/reauthenticate',
+      { method: 'POST', cookie: f.cookies.owner, body: { password } });
+    if (response.headers['set-cookie']) f.cookies.owner = response.headers['set-cookie'].split(';')[0];
+    return response;
+  };
   await f.clearFresh();
   const refused = await request('/api/auth/webauthn/register/options', { method: 'POST', cookie: f.cookies.owner, body: {} });
   t.assert.equal(refused.status, 403); t.assert.equal(refused.body.code, 'REAUTHENTICATION_REQUIRED');
   t.assert.equal((await f.db.all("SELECT * FROM webauthn_challenges WHERE kind = 'registration'")).length, 0);
   t.assert.equal((await request('/api/auth/reauthenticate', { method: 'POST', cookie: f.cookies.owner, body: { password: 'wrong-password' } })).status, 401);
   t.assert.equal((await request('/api/auth/webauthn/register/options', { method: 'POST', cookie: f.cookies.owner, body: {} })).status, 403);
-  t.assert.equal((await request('/api/auth/reauthenticate', { method: 'POST', cookie: f.cookies.owner, body: { password } })).status, 200);
+  t.assert.equal((await stepUp()).status, 200);
   const options = await request('/api/auth/webauthn/register/options', { method: 'POST', cookie: f.cookies.owner, body: {} });
   t.assert.equal(options.status, 200); f.setCurrent(options.body);
   const enrolled = await request('/api/auth/webauthn/register/verify', { method: 'POST', cookie: f.cookies.owner,
@@ -308,7 +316,7 @@ test('HTTP enrollment and deletion refuse a stale reauthentication and accept a 
   await f.clearFresh();
   t.assert.equal((await request(`/api/auth/credentials/${credential.id}`, { method: 'DELETE', cookie: f.cookies.owner })).status, 403);
   t.assert.equal((await f.api.credentials(f.users.owner)).length, 2);
-  t.assert.equal((await request('/api/auth/reauthenticate', { method: 'POST', cookie: f.cookies.owner, body: { password } })).status, 200);
+  t.assert.equal((await stepUp()).status, 200);
   t.assert.equal((await request(`/api/auth/credentials/${credential.id}`, { method: 'DELETE', cookie: f.cookies.owner })).status, 200);
   t.assert.equal((await f.api.credentials(f.users.owner)).length, 1);
 });

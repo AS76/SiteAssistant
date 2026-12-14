@@ -65,9 +65,21 @@ for (const driver of ['sqlite', 'pg']) test(`handover attestations ${driver === 
   const reason = 'Synthetic attestation fixture';
   const create = async (path, body, options = {}) =>
     checked(t, await send(path, { method: 'POST', body: { reason, ...body }, ...options }), 201);
-  const reauth = cookie => request('/api/auth/reauthenticate', {
-    method: 'POST', cookie, body: { password: PASSWORD },
-  });
+  // Reauthentication rotates the session bearer: the response carries the
+  // replacement cookie and the one that confirmed the password stops working.
+  const reauth = async cookie => {
+    const response = await request('/api/auth/reauthenticate', {
+      method: 'POST', cookie, body: { password: PASSWORD },
+    });
+    const setCookie = response.headers['set-cookie'];
+    return { status: response.status, body: response.body, cookie: setCookie ? setCookie.split(';')[0] : null };
+  };
+  const rotate = async role => {
+    const result = await reauth(cookies[role]);
+    checked(t, result, 200);
+    cookies[role] = result.cookie;
+    return result;
+  };
 
   const person = await create('people', { name: 'Example holder' });
   const recipient = await create('people', { name: 'Example recipient' });
@@ -124,8 +136,8 @@ for (const driver of ['sqlite', 'pg']) test(`handover attestations ${driver === 
       revisionContentHash: hash }), 401, 'REAUTHENTICATION_REQUIRED');
     checked(t, await request('/api/auth/reauthenticate', { method: 'POST', cookie: cookies.owner,
       body: { password: 'Wrong-password!' } }), 401, 'REAUTHENTICATION_FAILED');
-    const confirmed = checked(t, await reauth(cookies.owner), 200);
-    t.assert.equal(confirmed.reauthenticated_at, now);
+    const confirmed = await rotate('owner');
+    t.assert.equal(confirmed.body.reauthenticated_at, now);
 
     const draftDossier = checked(t, await dossierBody('Synthetic draft dossier'), 201);
     const draft = checked(t, await send(`handover/dossiers/${draftDossier.id}/revisions`, { method: 'POST',
@@ -207,7 +219,7 @@ for (const driver of ['sqlite', 'pg']) test(`handover attestations ${driver === 
 
   await t.test('H03: an expired or revoked delegation is re-evaluated on every attempt', async () => {
     t.mock.timers.setTime(Date.parse(midday));
-    checked(t, await reauth(cookies.verifier), 200);
+    await rotate('verifier');
     const body = { authorityRoleId: holderGrant.id, text: 'Recipient confirmation.', revisionContentHash: hash };
     // A delegation received from another person is offered to its recipient,
     // even though the authority role belongs to the grantor.
@@ -223,7 +235,7 @@ for (const driver of ['sqlite', 'pg']) test(`handover attestations ${driver === 
     t.assert.equal(attestation.person.label, 'Example recipient');
     t.assert.equal(attestation.holder.label, 'Example holder');
     t.assert.equal(attestation.delegation.id, delegated.id);
-    checked(t, await reauth(cookies.owner), 200);
+    await rotate('owner');
     checked(t, await attest(dossier.id, revision, body), 409, 'ATTESTATION_SET_COMPLETE');
 
     const before = checked(t, await send(attestationsPath(dossier.id, revision.id)), 200).attestations;
@@ -240,7 +252,7 @@ for (const driver of ['sqlite', 'pg']) test(`handover attestations ${driver === 
   });
 
   await t.test('H03: the issued attestation and its audit event stay unchanged after authority changes', async () => {
-    checked(t, await reauth(cookies.owner), 200);
+    await rotate('owner');
     const history = checked(t, await dossierBody('Synthetic revocation dossier'), 201);
     const issued = await publish(history.id);
     const body = { authorityRoleId: executorGrant.id, text: 'Execution attested.', revisionContentHash: issued.content_hash };
@@ -291,7 +303,7 @@ for (const driver of ['sqlite', 'pg']) test(`handover attestations ${driver === 
     const relinkRevision = await publish(relinkDossier.id);
     checked(t, await send(requirementPath(relinkDossier.id, relinkRevision.id), { method: 'PUT',
       body: { requiredSignatories: 2 } }), 200);
-    checked(t, await reauth(cookies.owner), 200);
+    await rotate('owner');
     const body = { authorityRoleId: holderGrant.id, text: 'First identity.',
       revisionContentHash: relinkRevision.content_hash };
     checked(t, await attest(relinkDossier.id, relinkRevision, body), 201);
@@ -302,7 +314,7 @@ for (const driver of ['sqlite', 'pg']) test(`handover attestations ${driver === 
     const replacement = await create('account-links', { personId: person.id, accountId: users.owner.id });
     t.assert.notEqual(replacement.id, ownerLink.id);
     t.assert.deepEqual(checked(t, await send(attestationsPath(relinkDossier.id, relinkRevision.id)), 200).authorities, []);
-    checked(t, await reauth(cookies.owner), 200);
+    await rotate('owner');
     checked(t, await attest(relinkDossier.id, relinkRevision, body), 409, 'ATTESTATION_DUPLICATE');
     t.assert.equal(Number((await db.get('SELECT COUNT(*) AS count FROM handover_attestations WHERE revision_id = ?',
       relinkRevision.id)).count), 1);

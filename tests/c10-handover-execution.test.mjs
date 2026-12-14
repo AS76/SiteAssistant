@@ -65,8 +65,13 @@ for (const driver of ['sqlite', 'pg']) test(`handover execution links ${driver =
   const request = requestListener(server);
   const relogin = async role => `sa_session=${(await login(db,
     { email: users[role].email, password: PASSWORD }, { limiter: createLoginLimiter() })).token}`;
-  const reauth = async cookie => checked(t, await request('/api/auth/reauthenticate',
-    { method: 'POST', cookie, body: { password: PASSWORD } }), 200);
+  // Reauthentication rotates the session bearer: callers keep the replacement
+  // cookie returned here, because the one used for the proof stops working.
+  const reauth = async cookie => {
+    const response = await request('/api/auth/reauthenticate', { method: 'POST', cookie, body: { password: PASSWORD } });
+    const setCookie = response.headers['set-cookie'];
+    return { status: response.status, body: response.body, cookie: setCookie ? setCookie.split(';')[0] : null };
+  };
   const send = (path, { method = 'GET', body, cookie = cookies.owner, key, siteId = site.id } = {}) =>
     request(`/api/sites/${siteId}/${path}`, { method, body, cookie, headers: key ? { 'idempotency-key': key } : {} });
   const create = async (path, body, options = {}) =>
@@ -105,12 +110,15 @@ for (const driver of ['sqlite', 'pg']) test(`handover execution links ${driver =
         { refKind: 'place', refId: ref.id }, { cookie });
     }
     const published = await handover(`handover/dossiers/${dossier.id}/revisions/${revision.id}/publish`, undefined, { cookie });
-    await reauth(cookie);
+    const stepUp = await reauth(cookie);
+    checked(t, stepUp, 200);
+    // The attestation below must use the rotated bearer: the old cookie is dead.
+    cookie = stepUp.cookie;
     checked(t, await send(`handover/dossiers/${dossier.id}/revisions/${revision.id}/attestations`, {
       method: 'POST', cookie, key: randomUUID(), body: { authorityRoleId: grant.id, text: 'Synthetic delivery confirmed.',
         revisionContentHash: published.content_hash },
     }), 201);
-    return { dossier, revision: published };
+    return { dossier, revision: published, cookie };
   };
 
   // The WBS is its own perimeter: the release perimeter and the project
@@ -132,6 +140,7 @@ for (const driver of ['sqlite', 'pg']) test(`handover execution links ${driver =
     VALUES (?, ?, ?, 'Synthetic completed work', 100, 9010, ?)`, progressId, site.id, wbs.id, start);
 
   const prepared = await prepare('Synthetic execution dossier');
+  cookies.owner = prepared.cookie;
   const releaseState = () => send(`handover/dossiers/${prepared.dossier.id}/release-state`);
   const decisionsFor = dossierId => db.get('SELECT COUNT(*) AS count FROM release_decisions WHERE dossier_id = ?', dossierId);
   const taskEvents = async taskId => (await db.all('SELECT action, from_status, to_status FROM task_events WHERE task_id = ? ORDER BY at, id', taskId))
@@ -352,8 +361,10 @@ for (const driver of ['sqlite', 'pg']) test(`handover execution links ${driver =
     checked(t, await transition(resumed.id, { to: 'in_progress' }, { cookie: cookies.editor }), 200);
 
     // A revocation is immediate and terminal for the decision it names.
-    const revokedCookie = await relogin('owner');
-    await reauth(revokedCookie);
+    let revokedCookie = await relogin('owner');
+    const revokedStep = await reauth(revokedCookie);
+    checked(t, revokedStep, 200);
+    revokedCookie = revokedStep.cookie;
     checked(t, await send(eventsPath, { method: 'POST', cookie: revokedCookie, body: {
       kind: 'revocation', decisionId: current.decision.id, reason: 'Synthetic withdrawal of the release',
     } }), 201);
@@ -420,10 +431,12 @@ for (const driver of ['sqlite', 'pg']) test(`handover execution links ${driver =
     // first one. A link that names the second area is not released by a decision
     // that never covered it, even though the dossier is released.
     t.mock.timers.setTime(Date.parse('2030-02-03T01:00:00.000Z'));
-    const ownerCookie = await relogin('owner');
+    let ownerCookie = await relogin('owner');
     const areaB = checked(t, await request('/api/places', { method: 'POST', cookie: ownerCookie,
       body: { siteId: site.id, kind: 'room', name: 'Synthetic area outside the release' } }), 201);
     const twoAreas = await prepare('Synthetic two-area dossier', { refs: [place, areaB], cookie: ownerCookie });
+    // The dossier attestation rotated the bearer: continue with the new cookie.
+    ownerCookie = twoAreas.cookie;
     const wbsB = checked(t, await request('/api/wbs', { method: 'POST', cookie: ownerCookie, body: {
       site_id: site.id, wbs_code: 'S10.3', description: 'Synthetic area outside the release',
     } }), 201);
@@ -478,7 +491,7 @@ for (const driver of ['sqlite', 'pg']) test(`handover execution links ${driver =
     // perimeter releases the areas of that revision, not the areas the previous
     // one recorded and the new one dropped.
     t.mock.timers.setTime(Date.parse('2030-02-03T01:30:00.000Z'));
-    const ownerCookie = await relogin('owner');
+    let ownerCookie = await relogin('owner');
     const keptArea = checked(t, await request('/api/places', { method: 'POST', cookie: ownerCookie,
       body: { siteId: site.id, kind: 'room', name: 'Synthetic area retained by revision two' } }), 201);
     const laterRevision = async (dossierId, supersedesId, refs) => {
@@ -491,7 +504,9 @@ for (const driver of ['sqlite', 'pg']) test(`handover execution links ${driver =
       }
       const published = await handover(`handover/dossiers/${dossierId}/revisions/${draft.id}/publish`,
         undefined, { cookie: ownerCookie });
-      await reauth(ownerCookie);
+      const stepUp = await reauth(ownerCookie);
+      checked(t, stepUp, 200);
+      ownerCookie = stepUp.cookie;
       checked(t, await send(`handover/dossiers/${dossierId}/revisions/${draft.id}/attestations`, {
         method: 'POST', cookie: ownerCookie, key: randomUUID(),
         body: { authorityRoleId: grant.id, text: 'Synthetic later delivery confirmed.',
@@ -501,6 +516,7 @@ for (const driver of ['sqlite', 'pg']) test(`handover execution links ${driver =
     };
 
     const dropped = await prepare('Synthetic dropped-area dossier', { cookie: ownerCookie });
+    ownerCookie = dropped.cookie;
     const droppedWbs = checked(t, await request('/api/wbs', { method: 'POST', cookie: ownerCookie, body: {
       site_id: site.id, wbs_code: 'S11.1', description: 'Synthetic dropped area scope',
     } }), 201);
@@ -546,6 +562,7 @@ for (const driver of ['sqlite', 'pg']) test(`handover execution links ${driver =
     // an area the released revision still records, so it is covered.
     t.mock.timers.setTime(Date.parse('2030-02-03T01:40:00.000Z'));
     const kept = await prepare('Synthetic retained-area dossier', { cookie: ownerCookie });
+    ownerCookie = kept.cookie;
     const keptWbs = checked(t, await request('/api/wbs', { method: 'POST', cookie: ownerCookie, body: {
       site_id: site.id, wbs_code: 'S11.2', description: 'Synthetic retained area scope',
     } }), 201);
@@ -591,6 +608,7 @@ for (const driver of ['sqlite', 'pg']) test(`handover execution links ${driver =
         VALUES (?, ?, ?, ?, FALSE, ?, ?)`, randomUUID(), site.id, users[role].id, module, start, start);
     }
     const twoAreas = await prepare('Synthetic module dossier', { cookie: cookies.owner });
+    cookies.owner = twoAreas.cookie;
     const wbsModule = checked(t, await request('/api/wbs', { method: 'POST', cookie: cookies.owner, body: {
       site_id: site.id, wbs_code: 'S10.4', description: 'Synthetic module target',
     } }), 201);

@@ -69,9 +69,20 @@ for (const driver of ['sqlite', 'pg']) test(`handover effective release state ${
   // again instead of keeping a stale cookie, exactly like a real client.
   const relogin = async role => `sa_session=${(await login(db,
     { email: users[role].email, password: PASSWORD }, { limiter: createLoginLimiter() })).token}`;
-  const reauth = async cookie => checked(t, await request('/api/auth/reauthenticate',
-    { method: 'POST', cookie, body: { password: PASSWORD } }), 200);
+  // Reauthentication rotates the session bearer: the replacement cookie is kept
+  // in `sessions`, because the one used for the confirmation stops working.
+  const reauth = async cookie => {
+    const response = await request('/api/auth/reauthenticate', { method: 'POST', cookie, body: { password: PASSWORD } });
+    const setCookie = response.headers['set-cookie'];
+    return { status: response.status, body: response.body, cookie: setCookie ? setCookie.split(';')[0] : null };
+  };
   let sessions = { ...cookies };
+  const rotate = async role => {
+    const result = await reauth(sessions[role]);
+    checked(t, result, 200);
+    sessions[role] = result.cookie;
+    return result;
+  };
   const send = (path, { method = 'GET', body, cookie = sessions.owner, key, siteId = site.id } = {}) =>
     request(`/api/sites/${siteId}/${path}`, { method, body, cookie, headers: key ? { 'idempotency-key': key } : {} });
   const reason = 'Synthetic state fixture';
@@ -101,7 +112,7 @@ for (const driver of ['sqlite', 'pg']) test(`handover effective release state ${
     await handover(`handover/dossiers/${dossier.id}/revisions/${revision.id}/refs`,
       { refKind: 'place', refId: place.id });
     const published = await handover(`handover/dossiers/${dossier.id}/revisions/${revision.id}/publish`, undefined);
-    await reauth(sessions.owner);
+    await rotate('owner');
     checked(t, await send(`handover/dossiers/${dossier.id}/revisions/${revision.id}/attestations`, {
       method: 'POST', key: randomUUID(), body: { authorityRoleId: grant.id, text: 'Synthetic delivery confirmed.',
         revisionContentHash: published.content_hash },
@@ -199,7 +210,7 @@ for (const driver of ['sqlite', 'pg']) test(`handover effective release state ${
 
     // Revoking an expired release is allowed and immediate: the decision stays
     // the last one, only the authority over it changes.
-    await reauth(sessions.owner);
+    await rotate('owner');
     const revoked = checked(t, await recordEvent(prepared.dossier.id, {
       kind: 'revocation', decisionId: decision.id, reason: 'Synthetic authority withdrawal.',
     }), 201);
@@ -275,7 +286,7 @@ for (const driver of ['sqlite', 'pg']) test(`handover effective release state ${
       kind: 'revocation', decisionId: decision.id, reason: 'Synthetic authority withdrawal.',
     }, { cookie: sessions.editor }), 401, 'REAUTHENTICATION_REQUIRED');
 
-    await reauth(sessions.editor);
+    await rotate('editor');
     const revoked = checked(t, await recordEvent(prepared.dossier.id, {
       kind: 'revocation', decisionId: decision.id, reason: 'Synthetic authority withdrawal.',
     }, { cookie: sessions.editor }), 201);
