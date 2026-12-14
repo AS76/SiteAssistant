@@ -26,9 +26,12 @@
 //
 // Canonicalisation. canonicalScalar() normalises each value so the two
 // dialects and the same logical value in different encodings hash alike:
-// booleans and numbers to canonical decimal strings ('1'/'0' for booleans),
-// timestamps to ISO UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`, with sub-millisecond
-// fractions preserved verbatim), null unchanged.
+// booleans and numbers to canonical decimal strings ('1'/'0' for booleans,
+// and one plain-decimal form for a number and the equivalent decimal string —
+// exponents expand digit-exactly, so a JavaScript 1e-7 and the PostgreSQL
+// NUMERIC text '0.0000001' both become '0.0000001'), timestamps to ISO UTC
+// (`YYYY-MM-DDTHH:mm:ss.sssZ`, with sub-millisecond fractions preserved
+// verbatim), null unchanged.
 // Text is preserved exactly: a column that stores text holds text, so a
 // value like '001' or '{"a":1}' hashes as the text it is, never as the
 // number or structure it looks like, and any change to that text changes the
@@ -41,13 +44,18 @@
 // through Date: the whole-second instant is converted and the original
 // fraction is appended exactly, so distinct sub-millisecond values stay
 // distinct. A date-only string (`YYYY-MM-DD`) is left untouched.
+// On PostgreSQL the manifest SELECT reads date/time/timestamp columns as
+// lossless text — date as `YYYY-MM-DD`, timestamps as an explicit UTC instant
+// with full microsecond precision — never the driver's parsed form: the
+// driver routes timestamptz through Date, which keeps only milliseconds.
 // Three further rules keep the two engines and any process time zone
 // deterministic: a timestamp with no explicit offset is parsed as UTC, never
 // in the process-local zone; a SQL DATE column hashes its calendar day
 // (`YYYY-MM-DD`), whether the driver returned a Date or date-only text; and
 // numeric strings canonicalise exactly, without a round trip through a binary
 // floating-point number, so '12000.0000000000001' never collapses onto
-// '12000' while '1.50' still normalises to '1.5'. canonicalJson() serialises
+// '12000' while '1.50' still normalises to '1.5' and a number expands to the
+// same plain-decimal form. canonicalJson() serialises
 // the normalised value with sorted object keys and no whitespace, so equal
 // content always produces identical bytes.
 import { createHash } from 'node:crypto';
@@ -88,8 +96,22 @@ const TIMESTAMP_PARTS = /^(\d{4}-\d{2}-\d{2})[T ](\d{2}):(\d{2}):(\d{2})(?:\.(\d
 // as text (PostgreSQL NUMERIC and BIGINT, and their SQLite affinities).
 const NUMERIC_TYPE = /\b(?:tinyint|smallint|mediumint|int|integer|bigint|serial|numeric|decimal|real|float|double)\b/i;
 // A SQL DATE column holds a calendar day. PostgreSQL and PGlite hand the day
-// over as a Date at midnight; SQLite keeps date-only text.
+// over as a Date at midnight; SQLite keeps date-only text. The manifest SELECT
+// renders it as `YYYY-MM-DD` text on PostgreSQL (see TEMPORAL_TYPES), so both
+// engines hash the calendar day from the same text form.
 const DATE_TYPE = /\bdate\b/i;
+// Declared column types whose values the manifest SELECT reads as lossless
+// text on PostgreSQL instead of the driver's parsed form. pg.mjs parses
+// timestamptz through Date, which truncates sub-millisecond fractions before
+// the canonicaliser can see them; text keeps every digit. SQLite is
+// unaffected: its driver returns temporal values as text already.
+const TEMPORAL_TYPES = new Set([
+  'date',
+  'timestamp with time zone',
+  'timestamp without time zone',
+  'time with time zone',
+  'time without time zone',
+]);
 
 // Canonical decimal text for a plain decimal string, without any round trip
 // through a binary floating-point number: sign, leading zeros and trailing
@@ -113,22 +135,40 @@ function canonicalDecimalText(text) {
 
 // Canonical decimal string for a number, whatever representation the driver
 // returned: 1.5, "1.50" and "1.5e0" all become "1.5". Plain decimal strings
-// canonicalise exactly (canonicalDecimalText); number values and strings
-// beyond the safe integer range keep their source representation instead of
-// rounding.
+// canonicalise exactly (canonicalDecimalText), never through a binary
+// floating-point number. Number values, and strings the driver rendered with
+// an exponent, expand to the same plain-decimal form from the number's
+// shortest round-trip representation, so a JavaScript 1e-7 and the PostgreSQL
+// NUMERIC text "0.0000001" share one canonical string.
 function canonicalNumberString(source) {
   if (typeof source === 'string') {
     const exact = canonicalDecimalText(source);
     if (exact !== null) return exact;
     const number = Number(source);
-    if (!Number.isFinite(number) || Math.abs(number) >= Number.MAX_SAFE_INTEGER) return source;
-    if (Number.isInteger(number)) return String(number);
-    return number.toString();
+    if (!Number.isFinite(number)) return source;
+    return plainDecimalNumber(number);
   }
-  const number = source;
-  if (!Number.isFinite(number) || Math.abs(number) >= Number.MAX_SAFE_INTEGER) return String(number);
-  if (Number.isInteger(number)) return String(number);
-  return number.toString();
+  return plainDecimalNumber(source);
+}
+
+// Plain-decimal expansion of a finite JavaScript number. An exponent in the
+// shortest round-trip rendering shifts the point digit-exactly — no digit is
+// dropped or invented — and the result normalises like any decimal string, so
+// the number and the equivalent decimal string canonicalise identically.
+function plainDecimalNumber(number) {
+  if (!Number.isFinite(number)) return String(number);
+  const text = number.toString();
+  const exponent = /^(-?)(\d+)(?:\.(\d+))?[eE]([+-]?\d+)$/.exec(text);
+  if (!exponent) return canonicalDecimalText(text) ?? text;
+  const [, sign, integer, fraction = '', power] = exponent;
+  const digits = integer + fraction;
+  const point = integer.length + Number(power);
+  const plain = point <= 0
+    ? `0.${'0'.repeat(-point)}${digits}`
+    : point >= digits.length
+      ? `${digits}${'0'.repeat(point - digits.length)}`
+      : `${digits.slice(0, point)}.${digits.slice(point)}`;
+  return canonicalDecimalText(`${sign}${plain}`);
 }
 
 // Canonical UTC text for a timestamp string, without losing fractional
@@ -214,6 +254,33 @@ function assertReferenceDay(value) {
 
 const quoteIdentifier = name => `"${name.replaceAll('"', '""')}"`;
 
+// PostgreSQL-only: the lossless text expression for a temporal column. Dates
+// and times cast to text already match the SQLite text form; timestamps
+// render as an explicit UTC instant with full microsecond precision, which
+// the canonicaliser normalises exactly like SQLite's no-offset text (UTC,
+// fraction preserved). The driver's parsed form is never used for these
+// columns: Date keeps only millisecond fractions, collapsing '...123001Z'
+// onto '...123999Z'. Rendering in UTC also makes the text independent of the
+// connection's session time zone.
+function temporalSelect(column, type) {
+  const name = quoteIdentifier(column);
+  // The expression replaces the bare column, so alias it back to the column
+  // name: without the alias the driver would return the row under the
+  // expression text and the column would read as undefined (null).
+  const alias = ` AS ${name}`;
+  switch (type) {
+    case 'date':
+    case 'time with time zone':
+    case 'time without time zone':
+      return `${name}::text${alias}`;
+    case 'timestamp with time zone':
+    case 'timestamp without time zone':
+      return `to_char(${name} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')${alias}`;
+    default:
+      return name;
+  }
+}
+
 async function discoverTables(db, sqlite) {
   const rows = sqlite
     ? await db.all("SELECT name FROM main.sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name")
@@ -282,7 +349,15 @@ export async function buildManifest(db, { dataset = 'demo', seedVersion = null, 
       if (keyColumns.some(column => EXCLUDED_COLUMNS.includes(column))) {
         throw new Error(`Excluded column participates in the primary key of ${table}: refusing to cover it.`);
       }
-      const rows = await read.all(`SELECT ${hashed.map(quoteIdentifier).join(', ')} FROM ${quoteIdentifier(table)}`);
+      // PostgreSQL temporal columns are selected as lossless text so
+      // sub-millisecond fractions reach the canonicaliser intact; SQLite
+      // selects every column unchanged.
+      const selectList = hashed.map(column => {
+        if (sqlite) return quoteIdentifier(column);
+        const type = String(types[column] ?? '').toLowerCase();
+        return TEMPORAL_TYPES.has(type) ? temporalSelect(column, type) : quoteIdentifier(column);
+      }).join(', ');
+      const rows = await read.all(`SELECT ${selectList} FROM ${quoteIdentifier(table)}`);
       const entries = rows.map(row => {
         const canonical = {};
         for (const column of hashed) canonical[column] = canonicalScalar(row[column], types[column]);

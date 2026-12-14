@@ -299,11 +299,35 @@ test('text is preserved exactly: numeric-looking and JSON-looking strings', asyn
     assert.equal(canonicalScalar('.5', 'numeric'), '0.5');
     assert.equal(canonicalScalar('-0.00', 'numeric'), '0');
     assert.equal(canonicalScalar('0.0000012300', 'numeric'), '0.00000123');
-    // Strings outside the plain-decimal form keep the previous behaviour.
-    assert.equal(canonicalScalar('1e21', 'numeric'), '1e21');
+    // Exponent forms expand to the same plain decimal as the number: the two
+    // encodings of one value can never hash differently.
+    assert.equal(canonicalScalar('1e21', 'numeric'), '1000000000000000000000');
     assert.equal(canonicalScalar('1.5', 'numeric'), canonicalScalar(1.5, 'numeric'));
     // Values beyond the safe integer range are never rounded.
     assert.equal(canonicalScalar('9007199254740993', 'bigint'), '9007199254740993');
+  });
+
+  await t.test('numbers and decimal strings share one plain-decimal form', () => {
+    // A JavaScript number in exponential notation and the equivalent decimal
+    // string are one canonical value: the exponent expands digit-exactly and
+    // never leaks into the hash.
+    assert.equal(canonicalScalar(1e-7), '0.0000001');
+    assert.equal(canonicalScalar('0.0000001', 'numeric'), '0.0000001');
+    assert.equal(canonicalScalar(1e-7), canonicalScalar('0.0000001', 'numeric'));
+    assert.equal(canonicalScalar(1e21), '1000000000000000000000');
+    assert.equal(canonicalScalar(1e21), canonicalScalar('1e21', 'numeric'));
+    assert.equal(canonicalScalar(-1e-7), '-0.0000001');
+    assert.equal(canonicalScalar(-1e-7), canonicalScalar('-0.0000001', 'numeric'));
+    // Trailing fractional zeros normalise for numbers exactly as for strings.
+    assert.equal(canonicalScalar(1.50), '1.5');
+    assert.equal(canonicalScalar(1.50), canonicalScalar('1.50', 'numeric'));
+    assert.equal(canonicalScalar(1.50), canonicalScalar('1.5', 'numeric'));
+    assert.equal(canonicalScalar(0.1), canonicalScalar('0.1', 'numeric'));
+    assert.equal(canonicalScalar(0.0000001), canonicalScalar('0.0000001', 'numeric'));
+    // The high-precision string path stays exact: the digits a number cannot
+    // represent survive verbatim and are never collapsed through a float.
+    assert.equal(canonicalScalar('12000.0000000000001', 'numeric'), '12000.0000000000001');
+    assert.equal(canonicalScalar(12000), canonicalScalar('12000', 'numeric'));
   });
 
   await t.test('timestamp fractions beyond milliseconds survive verbatim', () => {
@@ -495,6 +519,43 @@ test('sub-millisecond fractions stay distinct row digests and verify under any T
   const rowDigest = (source, key) =>
     source.tables.tasks.rows.find(row => canonicalJson(row.key) === `["${key}"]`).sha256;
   assert.notEqual(rowDigest(manifest, task.id), rowDigest(rebuilt, task.id));
+});
+
+test('PostgreSQL lossless temporal text keeps sub-millisecond fractions (PGlite)', async t => {
+  const db = await wbsDatabase(t, 'pg');
+  await seedDemo(db);
+  const first = '2026-12-08T08:30:00.123001Z';
+  const second = '2026-12-08T08:30:00.123999Z';
+
+  // tasks.created_at is TEXT on PostgreSQL: the two neighbouring microseconds
+  // are distinct canonical values, and the unchanged value verifies.
+  const task = await db.get('SELECT id FROM tasks ORDER BY id LIMIT 1');
+  await db.run('UPDATE tasks SET created_at = ? WHERE id = ?', first, task.id);
+  const manifest = await buildManifestDemo(db, OPTIONS);
+  assert.equal((await verifyManifestDemo(db, manifest)).ok, true);
+
+  await db.run('UPDATE tasks SET created_at = ? WHERE id = ?', second, task.id);
+  const changed = await verifyManifestDemo(db, manifest);
+  assert.equal(changed.ok, false);
+  assert.ok(changed.differences.some(d =>
+    d.table === 'tasks' && d.key === `["${task.id}"]` && d.reason === 'row-hash'));
+  const rebuilt = await buildManifestDemo(db, OPTIONS);
+  assert.equal((await verifyManifestDemo(db, rebuilt)).ok, true);
+
+  // work_days.created_at is a real TIMESTAMPTZ: the manifest SELECT reads it
+  // as lossless text, so the two values stay distinct row digests where the
+  // driver's Date parsing (millisecond precision) would collapse both onto
+  // the same digest and pass a verify that must fail.
+  const workDay = await db.get('SELECT id FROM work_days ORDER BY id LIMIT 1');
+  await db.run('UPDATE work_days SET created_at = ? WHERE id = ?', first, workDay.id);
+  const timestamptzManifest = await buildManifestDemo(db, OPTIONS);
+  assert.equal((await verifyManifestDemo(db, timestamptzManifest)).ok, true);
+
+  await db.run('UPDATE work_days SET created_at = ? WHERE id = ?', second, workDay.id);
+  const timestamptzChanged = await verifyManifestDemo(db, timestamptzManifest);
+  assert.equal(timestamptzChanged.ok, false);
+  assert.ok(timestamptzChanged.differences.some(d =>
+    d.table === 'work_days' && d.key === `["${workDay.id}"]` && d.reason === 'row-hash'));
 });
 
 test('buildManifest reads every covered table in one consistent snapshot', async t => {
