@@ -1,6 +1,22 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { confirmPhrase, isSyntheticEmail, planHygiene, sitesMissingSyntheticOwner } from '../scripts/demo-identity-hygiene.mjs';
+
+const scriptSource = await readFile(new URL('../scripts/demo-identity-hygiene.mjs', import.meta.url), 'utf8');
+
+// The script imports openDb directly, so the option cannot be injected from a
+// test. In exchange, the source is asserted: on PostgreSQL openDb creates the
+// "app" schema unless initializeSchema is explicitly false, and both modes
+// (--check and dry-run/--apply) must stay read-only towards the schema.
+test('every openDb call disables schema initialization', () => {
+  const calls = [...scriptSource.matchAll(/openDb\([^)]*\)/g)].map(match => match[0]);
+  assert.equal(calls.length, 2, 'expected the --check and dry-run/apply openDb calls');
+  for (const call of calls) {
+    assert.match(call, /migrate:\s*false/, call);
+    assert.match(call, /initializeSchema:\s*false/, call);
+  }
+});
 
 test('synthetic demo domains are recognized, real domains are not', () => {
   assert.equal(isSyntheticEmail('owner@siteassistant.invalid'), true);

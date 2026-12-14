@@ -67,7 +67,9 @@ async function main() {
   if (args.includes('--check')) {
     // Read-only boundary audit: prints site codes and violation categories
     // only, never emails or user identifiers, and never writes.
-    const db = await openDb(undefined, { migrate: false });
+    // initializeSchema: false keeps PostgreSQL read-only: openDb would
+    // otherwise create the "app" schema on an uninitialized target.
+    const db = await openDb(undefined, { migrate: false, initializeSchema: false });
     try {
       const sandboxSites = await db.all('SELECT id, code FROM sites WHERE demo_sandbox = TRUE ORDER BY code');
       const rows = await db.all(`SELECT u.email, u.disabled_at, m.role, s.code AS site_code
@@ -98,7 +100,9 @@ async function main() {
   if (apply && confirmPhrase(args) !== 'demo-identity-hygiene') {
     throw new Error('Apply requires --confirm demo-identity-hygiene.');
   }
-  const db = await openDb(undefined, { migrate: false });
+  // Dry-run only reads; --apply changes membership rows only. Neither mode may
+  // create the PostgreSQL schema.
+  const db = await openDb(undefined, { migrate: false, initializeSchema: false });
   try {
     const rows = await db.all(`SELECT u.id AS user_id, u.email, u.disabled_at, s.id AS site_id, s.code AS site_code, m.role
       FROM users u JOIN site_members m ON m.user_id = u.id JOIN sites s ON s.id = m.site_id
