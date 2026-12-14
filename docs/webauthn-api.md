@@ -17,9 +17,14 @@ no credential. The window is re-checked inside the registration write
 transaction. Reading credentials, renaming one, and normal passkey login are
 unchanged and need no recent reauthentication. A password change through
 `POST /api/auth/password` also rotates the session bearer and records the change
-instant as `reauthenticated_at`, so that fresh proof satisfies this window; it
-is a separate flow from `POST /api/auth/reauthenticate`, which never rotates the
-bearer. The PWA asks for the current
+instant as `reauthenticated_at`, so that fresh proof satisfies this window. A
+successful `POST /api/auth/reauthenticate` itself rotates the bearer of the
+current session too: it keeps the same session id and expiry, records the
+instant and returns `{ reauthenticated_at }`, while the route sets the new
+bearer in the usual `HttpOnly` cookie, so the cookie used for the confirmation
+stops working immediately. Idle timeout, a user-facing device list and
+passkey-based account recovery are not part of this step and stay unimplemented.
+The PWA asks for the current
 password in the passkey panel when the server refuses and retries the same
 action once.
 

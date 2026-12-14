@@ -112,6 +112,72 @@ test('concurrent requests with an expired cookie audit the session once', async 
   t.assert.strictEqual((await db.get('SELECT expiry_logged_at FROM sessions WHERE user_id = ?', users.owner.id)).expiry_logged_at, events[0].created_at);
 });
 
+// T5 step-up confirmation is fresh proof and a fresh bearer: the session that
+// confirmed the password continues with a new cookie, and the one sent with the
+// confirmation stops matching a session immediately.
+test('reauthentication rotates the session bearer and invalidates the cookie used', async t => {
+  const { db, request, cookies, users } = await fixture(t);
+  const password = 'Synthetic-test-password!';
+  const tokenOf = cookie => cookie.slice('sa_session='.length);
+  const sessionOf = cookie => db.get('SELECT * FROM sessions WHERE token_hash = ?', tokenHash(tokenOf(cookie)));
+  const reauth = cookie => request('/api/auth/reauthenticate', { method: 'POST', cookie, body: { password } });
+  const before = await sessionOf(cookies.owner);
+
+  const confirmed = await reauth(cookies.owner);
+  t.assert.strictEqual(confirmed.status, 200);
+  t.assert.match(confirmed.headers['set-cookie'],
+    /^sa_session=[A-Za-z0-9_-]{43}; Path=\/api; HttpOnly; SameSite=Lax; Max-Age=604800/);
+  const rotated = confirmed.headers['set-cookie'].split(';')[0];
+  t.assert.notStrictEqual(rotated, cookies.owner);
+  // The password handler returns the instant only: the bearer is not echoed back.
+  t.assert.deepStrictEqual(Object.keys(confirmed.body), ['reauthenticated_at']);
+  t.assert.ok(Date.parse(confirmed.body.reauthenticated_at));
+
+  // The cookie sent with the confirmation is dead; the replacement continues the
+  // same session row, with the same identity, creation instant and expiry.
+  t.assert.strictEqual((await request('/api/auth/me', { cookie: cookies.owner })).status, 401);
+  t.assert.strictEqual((await request('/api/auth/me', { cookie: rotated })).status, 200);
+  t.assert.strictEqual(await sessionOf(cookies.owner), undefined);
+  const after = await sessionOf(rotated);
+  t.assert.strictEqual(after.id, before.id);
+  t.assert.strictEqual(after.user_id, before.user_id);
+  t.assert.strictEqual(after.created_at, before.created_at);
+  t.assert.strictEqual(after.expires_at, before.expires_at);
+  t.assert.strictEqual(after.revoked_at, null);
+  t.assert.strictEqual(after.reauthenticated_at, confirmed.body.reauthenticated_at);
+  t.assert.deepStrictEqual((await db.all(`SELECT event, outcome FROM auth_events
+    WHERE user_id = ? AND event LIKE 'reauthentication.%'`, users.owner.id)).map(row => ({ ...row })),
+  [{ event: 'reauthentication.success', outcome: 'success' }]);
+
+  // A wrong password rotates nothing and records no success: the cookie still works.
+  const editorSession = await sessionOf(cookies.editor);
+  const refused = await request('/api/auth/reauthenticate', {
+    method: 'POST', cookie: cookies.editor, body: { password: 'Wrong-password!' },
+  });
+  t.assert.strictEqual(refused.status, 401);
+  t.assert.strictEqual(refused.body.code, 'REAUTHENTICATION_FAILED');
+  t.assert.strictEqual(refused.headers['set-cookie'], undefined);
+  t.assert.strictEqual((await request('/api/auth/me', { cookie: cookies.editor })).status, 200);
+  t.assert.deepStrictEqual(await sessionOf(cookies.editor), editorSession);
+  t.assert.deepStrictEqual((await db.all(`SELECT event FROM auth_events
+    WHERE user_id = ? AND event LIKE 'reauthentication.%'`, users.editor.id)).map(row => ({ ...row })),
+  [{ event: 'reauthentication.failure' }]);
+
+  // A revoked, an expired or a disabled session is refused before the password is
+  // read: no status change and no replacement cookie.
+  await db.run('UPDATE sessions SET revoked_at = ? WHERE user_id = ?', new Date().toISOString(), users.verifier.id);
+  await db.run('UPDATE sessions SET expires_at = ? WHERE user_id = ?', '2020-01-01T00:00:00.000Z', users.viewer.id);
+  for (const role of ['verifier', 'viewer']) {
+    const { token_hash, reauthenticated_at } = await sessionOf(cookies[role]);
+    const denied = await reauth(cookies[role]);
+    t.assert.strictEqual(denied.status, 401);
+    t.assert.strictEqual(denied.headers['set-cookie'], undefined);
+    const session = await sessionOf(cookies[role]);
+    t.assert.strictEqual(session.token_hash, token_hash);
+    t.assert.strictEqual(session.reauthenticated_at, reauthenticated_at);
+  }
+});
+
 test('language preferences require a session, persist for personal accounts and reject shared demos', async t => {
   const { db, request, cookies, users } = await fixture(t);
   const patch = (body, cookie) => request('/api/auth/me/preferences', { method: 'PATCH', body, cookie });
@@ -469,12 +535,18 @@ test('cookie-authenticated auth writes reject unapproved origins and cross-site 
   t.assert.strictEqual(approved.status, 200);
   t.assert.match(approved.headers['set-cookie'], /^sa_session=/);
   const approvedCookie = approved.headers['set-cookie'].split(';')[0];
-  t.assert.strictEqual((await request('/api/auth/reauthenticate', {
+  const confirmed = await request('/api/auth/reauthenticate', {
     method: 'POST', cookie: approvedCookie, headers: { origin, 'sec-fetch-site': 'same-origin' },
     body: { password: 'Synthetic-test-password!' },
-  })).status, 200);
+  });
+  t.assert.strictEqual(confirmed.status, 200);
+  // The step-up rotates the bearer too: the confirmation replaces the cookie.
+  const stepUpCookie = confirmed.headers['set-cookie'].split(';')[0];
+  t.assert.notStrictEqual(stepUpCookie, approvedCookie);
+  t.assert.strictEqual((await request('/api/auth/me', { cookie: approvedCookie,
+    headers: { origin, 'sec-fetch-site': 'same-origin' } })).status, 401);
   const changed = await request('/api/auth/password', {
-    method: 'POST', cookie: approvedCookie, headers: { origin, 'sec-fetch-site': 'same-origin' },
+    method: 'POST', cookie: stepUpCookie, headers: { origin, 'sec-fetch-site': 'same-origin' },
     body: { current_password: 'Synthetic-test-password!', new_password: 'Different-synthetic-password' },
   });
   t.assert.strictEqual(changed.status, 200);

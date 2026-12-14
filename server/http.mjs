@@ -725,7 +725,14 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
       }
       if (authError) throw authError;
       if (path === '/api/auth/reauthenticate' && method === 'POST') {
-        return json(response, 200, await reauthenticate(db, user, await readJson(request), { ...authContext, limiter }));
+        const token = createSessionToken();
+        // A successful step-up rotates the session bearer: the cookie that carried
+        // the request is invalid from here on, and the browser stores the fresh
+        // one. The value written below is a local random bearer; the password
+        // function only stores its hash.
+        const result = await reauthenticate(db, user, await readJson(request), { ...authContext, limiter, token });
+        response.setHeader('Set-Cookie', sessionCookie(token, { production, secure: isSecureRequest(request, { production }) }));
+        return json(response, 200, result);
       }
       if (method === 'POST' && (path === invitationsPath || revoke)) {
         if (!await canManageInvitations(db, user.id)) {

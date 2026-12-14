@@ -70,8 +70,19 @@ for (const driver of ['sqlite', 'pg']) test(`handover areas ${driver === 'pg' &&
   const server = createServer(db);
   t.after(() => server.close());
   const request = requestListener(server);
-  const reauth = async cookie => checked(t, await request('/api/auth/reauthenticate',
-    { method: 'POST', cookie, body: { password: PASSWORD } }), 200);
+  // Reauthentication rotates the session bearer: the replacement cookie replaces
+  // the one used for the confirmation, which stops working immediately.
+  const reauth = async cookie => {
+    const response = await request('/api/auth/reauthenticate', { method: 'POST', cookie, body: { password: PASSWORD } });
+    const setCookie = response.headers['set-cookie'];
+    return { status: response.status, body: response.body, cookie: setCookie ? setCookie.split(';')[0] : null };
+  };
+  const rotate = async role => {
+    const result = await reauth(cookies[role]);
+    checked(t, result, 200);
+    cookies[role] = result.cookie;
+    return result;
+  };
   // Sessions expire: time is mocked, so a jump into the future needs a fresh
   // login for every role before the next request.
   const relogin = async role => `sa_session=${(await login(db,
@@ -141,7 +152,7 @@ for (const driver of ['sqlite', 'pg']) test(`handover areas ${driver === 'pg' &&
         { refKind: ref.refKind, refId: ref.refId }, options);
     }
     const published = await handover(`handover/dossiers/${dossier.id}/revisions/${revision.id}/publish`, undefined, options);
-    await reauth(cookies.owner);
+    await rotate('owner');
     checked(t, await send(`handover/dossiers/${dossier.id}/revisions/${revision.id}/attestations`, {
       method: 'POST', cookie: cookies.owner, key: randomUUID(),
       body: { authorityRoleId: grant.id, text: 'Synthetic delivery confirmed.', revisionContentHash: published.content_hash },
@@ -274,7 +285,7 @@ for (const driver of ['sqlite', 'pg']) test(`handover areas ${driver === 'pg' &&
   });
 
   await t.test('R01: a revocation changes the shown state at the next read', async () => {
-    await reauth(cookies.owner);
+    await rotate('owner');
     const revoked = checked(t, await stateEvent(restricted.dossier.id, {
       kind: 'revocation', decisionId: restrictedDecision.id, reason: 'Synthetic withdrawal of the release.',
     }), 201);

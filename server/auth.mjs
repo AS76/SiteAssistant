@@ -223,7 +223,11 @@ export async function authenticate(db, cookie = '', { ip, userAgent } = {}) {
 
 // Step-up authentication for actions that must confirm the account holder.
 // The session keeps the instant, so a later request can require a recent check.
-export async function reauthenticate(db, user, input, { ip = '', userAgent = '', limiter } = {}) {
+// The confirmation also rotates the bearer of the current session: the cookie in
+// use stops matching a session immediately. The caller may supply a bearer it
+// already generated, so the value written to the cookie never comes out of this
+// password-handling function; without one, a fresh random bearer is generated.
+export async function reauthenticate(db, user, input, { ip = '', userAgent = '', limiter, token } = {}) {
   if (!user?.id || !user.session_id) throw unauthorized();
   const password = input?.password;
   if (typeof password !== 'string' || !password || password.length > 1024) {
@@ -240,9 +244,10 @@ export async function reauthenticate(db, user, input, { ip = '', userAgent = '',
     throw new RepositoryError(401, 'Password confirmation failed.', 'REAUTHENTICATION_FAILED');
   }
   const at = new Date().toISOString();
-  const session = await db.get(`UPDATE sessions SET reauthenticated_at = ?
+  const bearer = token ?? createSessionToken();
+  const session = await db.get(`UPDATE sessions SET reauthenticated_at = ?, token_hash = ?
     WHERE id = ? AND user_id = ? AND revoked_at IS NULL AND expires_at > ? RETURNING id`,
-  at, user.session_id, user.id, at);
+  at, tokenHash(bearer), user.session_id, user.id, at);
   if (!session) throw unauthorized();
   limiter?.succeed(ip, email);
   await recordAuthEvent(db, 'reauthentication.success', { userId: user.id, at, ip, userAgent });

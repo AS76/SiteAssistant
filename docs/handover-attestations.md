@@ -75,7 +75,7 @@ the `registry` module.
 
 | Method and path | Purpose |
 | --- | --- |
-| `POST /api/auth/reauthenticate` | Confirms the account password and records the session instant |
+| `POST /api/auth/reauthenticate` | Confirms the account password, records the session instant and rotates the session bearer |
 | `GET /api/sites/:site/handover/dossiers/:dossier/revisions/:revision/attestations` | Attestation set, requirement, recorded attestations and authorities available to the caller |
 | `POST …/attestations` | Records one attestation (idempotent when `Idempotency-Key` is supplied) |
 | `PUT …/attestation-requirement` | Sets the required number of signatories before the first attestation |
