@@ -70,7 +70,9 @@ export async function materialiseAttachmentObjects({ storage, objects = attachme
 
 // Set NORTHLINE_SEED_PASSWORD before the first apply to enable password login.
 // Otherwise each account receives a random password that is never printed.
-const REFERENCE_DAY = demoReferenceDay('2026-11-19');
+// Exported so the provisioning command can prove the loaded module and the
+// recorded manifest agree on one day.
+export const REFERENCE_DAY = demoReferenceDay('2026-11-19');
 const at = (day, time = '16:00') => `${day}T${time}:00.000Z`;
 const addDays = (day, days) => {
   const date = new Date(at(day, '12:00'));

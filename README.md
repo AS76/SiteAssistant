@@ -145,20 +145,37 @@ These credentials belong to the **local seeded dataset only**, **not** to the pu
 
 Northline provides two versioned reference sites for demos, user documentation and future IT/UK functional tests. The generator builds `NL-IT-01` (Italian) and `NL-UK-01` (English) from fictional data committed in the seed script. Each site has 44 diary entries, one attachment record per entry and nine memberships (three owners, one editor, one verifier and four viewers). The attachments contain synthetic metadata only. No files or storage objects exist for them, so downloads are unavailable.
 
-1. Configure a dedicated demo database and apply the application migrations, including migration 055. Check the target in `DATA_DIR` (SQLite) or `DB_DRIVER=pg` and `DATABASE_URL` (PostgreSQL) before provisioning it.
-2. Mark the database and apply Northline. Set `NORTHLINE_SEED_PASSWORD` before the first apply if fixture users need a known password. Otherwise each new user receives an unprinted random password. All fixture email addresses use `northline.invalid`.
+`npm run demo:rebuild` provisions the complete synthetic demo in one audited command, from an empty database: FITT (five sites) and then Northline (two sites), followed by the canonical manifest.
 
-   ```sh
-   APP_ENV=demo node server/seed-demo.mjs --mark-demo-database
-   node server/seed-northline.mjs
-   APP_ENV=demo node server/seed-northline.mjs --apply
-   # adopt the seed's own pre-existing rows after a restore, without touching them
-   APP_ENV=demo node server/seed-northline.mjs --register-existing
-   ```
+```sh
+APP_ENV=demo DEMO_REFERENCE_DAY=2026-12-08 npm run demo:rebuild -- --manifest demo-manifest.json
+# check an existing database against the recorded manifest, without writing
+APP_ENV=demo npm run demo:rebuild -- --verify demo-manifest.json
+```
+
+- **Precondition — empty.** `sites`, `users`, `demo_seed_records` and every other business, audit and authentication table must be empty, and no provisioning marker may exist. The command never adopts or registers existing rows: an occupied database is refused before the marker is written. A database from before migration 055 keeps a legacy 054 ledger and is refused for the same reason.
+- **Environment.** The command requires `APP_ENV=demo` and refuses `NODE_ENV=production` before any write. `DEMO_REFERENCE_DAY` pins one day for both generators and for the manifest; without it each generator keeps its own fixed fallback day.
+- **Target.** SQLite is the default: a missing file (`DATA_DIR`, or `--database <path>`), or an existing file without any table, is created and migrated; a file that already holds tables is opened without migrations, so a refusal never follows a write, and it must already carry the schema. With `DB_DRIVER=pg` and `DATABASE_URL` the configured schema is created when missing and pending migrations are applied. The base seed (`npm run seed`) and any previous demo are never involved.
+- **Order.** FITT first, then Northline, in a single transaction together with the provisioning marker on `demo_seed_environment` (migration 055).
+- **Manifest.** `--manifest <path>` writes the canonical manifest atomically after the apply. It records the dialect, the seed checkout revision and the reference day; two independent rebuilds on the same dialect and revision produce the same aggregate digest. `--json` emits a machine report with the per-generator counts, the database totals and the manifest path.
+- **Failure cleanup.** The marker and both applies run in one transaction. If it fails, an existing database stays unmarked and unchanged, and a SQLite file the command created is removed with its `-wal`/`-shm` sidecars. Steps after the commit never remove a complete database.
+- **Attachments are optional.** `--upload-attachments` uploads the seeded attachment bytes to the configured S3 storage. Without `S3_ENDPOINT`, `S3_BUCKET`, `S3_ACCESS_KEY` and `S3_SECRET_KEY` it fails with `STORAGE_NOT_CONFIGURED` and keeps the committed rows, so the demo metadata stays intact and no object is written.
+
+FITT accounts and media are not complete yet: H4-3 (deterministic FITT accounts) and H4-4 (FITT media) are still open, and only Northline declares attachment bytes. A rebuild on a real PostgreSQL database is the H4-1b residual: the command runs there, but CI records no real-PostgreSQL rebuild evidence yet.
+
+The individual commands remain available. Set `NORTHLINE_SEED_PASSWORD` before the first apply if fixture users need a known password; otherwise each new user receives an unprinted random password. All fixture email addresses use `northline.invalid`.
+
+```sh
+APP_ENV=demo node server/seed-demo.mjs --mark-demo-database
+node server/seed-northline.mjs
+APP_ENV=demo node server/seed-northline.mjs --apply
+# adopt the seed's own pre-existing rows after a restore, without touching them
+APP_ENV=demo node server/seed-northline.mjs --register-existing
+```
 
 The command without flags previews counts without opening the database. Reapplying preserves existing fixture rows and adds missing ones; when `DEMO_REFERENCE_DAY` moved since those rows were written, the apply rebuilds the Northline fixture in the same transaction instead, because the keys of the asset positions and of the task events embed a day and inserting on top would duplicate them. An apply also registers the seed's own rows that already existed, which a partial reset or a restored database can leave without a ledger entry: identity is the deterministic dataset key, never a business code, a membership or mere existence, and the rows themselves are not updated or reinserted. `--register-existing` performs the same backfill alone, reports the number of existing rows it adopted per table and is idempotent. All three commands require `APP_ENV=demo` and the database provisioning marker. Northline also refuses them when `NODE_ENV=production`. Its reset deletes the fixture sites and the rows of those sites the seed owns, including the fixture memberships and sessions. The demo accounts are global users: their ownership is deliberately not recorded in the ledger, because the seed deletes them by the deterministic fixture id only, and the classification report keeps them visible under a `global-untracked` status instead of counting them as fixture defects. Use a fresh demo database for a clean reference dataset.
 
-The same provisioning marker is required for the independent FITT fixtures (`APP_ENV=demo npm run seed:demo`) and their manual reset (`APP_ENV=demo npm run seed:demo:reset`). Migration 055 creates the marker table empty on every installation. Remove the marker from any demo database copy repurposed for another environment before using that copy. The canonical manifest (`APP_ENV=demo npm run demo:manifest -- --write demo-manifest.json`, then `--verify` to check a database against it) is the evidence artifact for the future rebuild gate — it is not a legal or retention claim, and the rebuild command does not exist yet.
+The same provisioning marker is required for the independent FITT fixtures (`APP_ENV=demo npm run seed:demo`) and their manual reset (`APP_ENV=demo npm run seed:demo:reset`). Migration 055 creates the marker table empty on every installation. Remove the marker from any demo database copy repurposed for another environment before using that copy. The canonical manifest is the evidence artifact of the rebuild — it is not a legal or retention claim, and `npm run demo:manifest` can still record or verify one against an already provisioned database.
 
 FITT provisioning refuses the legacy 054 ledger if it already contains records. That version could claim pre-existing records and omitted some dependent keys. Use a newly provisioned demo database, or preserve the old one and reconcile ownership from a trusted backup before provisioning. Apply leaves pre-existing site shells intact. Reset preserves site shells, copied login memberships and fixture users referenced by other records. References from other records can block a reset, which then rolls back in full.
 
