@@ -15,7 +15,11 @@ value, not a legal claim — and must still be unrevoked and unexpired. Without 
 both actions answer 403 `REAUTHENTICATION_REQUIRED` and create no challenge and
 no credential. The window is re-checked inside the registration write
 transaction. Reading credentials, renaming one, and normal passkey login are
-unchanged and need no recent reauthentication. The PWA asks for the current
+unchanged and need no recent reauthentication. A password change through
+`POST /api/auth/password` also rotates the session bearer and records the change
+instant as `reauthenticated_at`, so that fresh proof satisfies this window; it
+is a separate flow from `POST /api/auth/reauthenticate`, which never rotates the
+bearer. The PWA asks for the current
 password in the passkey panel when the server refuses and retries the same
 action once.
 

@@ -163,8 +163,15 @@ async function verifyLogin(db, email, password, { ip, userAgent, limiter }) {
   return result;
 }
 
+// The bearer of a session is a random opaque value: it is generated here, at the
+// boundary that owns credentials, and handed to whoever writes it into a cookie.
+// Nothing derives it from a password or from any other user-supplied secret.
+export function createSessionToken() {
+  return randomBytes(32).toString('base64url');
+}
+
 export async function createSession(tx, user, { ip, userAgent = '', at, method, credentialId }) {
-  const token = randomBytes(32).toString('base64url');
+  const token = createSessionToken();
   const timestamp = at.toISOString();
   await tx.run(`INSERT INTO sessions (id, user_id, token_hash, created_at, expires_at, user_agent, ip,
     auth_method, assurance, last_seen_at, credential_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,

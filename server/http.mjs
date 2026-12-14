@@ -7,7 +7,7 @@ import { extname } from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import { pipeline } from 'node:stream/promises';
 import { S3Storage, ObjectStorageError, encodeS3Component } from './s3.mjs';
-import { authenticate, assertAuthBypassAllowed, login, logout, memberships, publicUser, reauthenticate, updateLanguage, sessionCookie, isSecureRequest, createLoginLimiter } from './auth.mjs';
+import { authenticate, assertAuthBypassAllowed, login, logout, memberships, publicUser, reauthenticate, updateLanguage, sessionCookie, isSecureRequest, createLoginLimiter, createSessionToken } from './auth.mjs';
 import { recordLoginFailure } from './auth-events.mjs';
 import { createWebAuthn } from './webauthn.mjs';
 import { sendMail, MailNotConfiguredError, MailDeliveryError } from './auth-mail.mjs';
@@ -1138,7 +1138,13 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
       }
       if (path === '/api/auth/password' && method === 'POST') {
         passwordLimiter.attempt(ip, user.id);
-        await changePassword(db, user, await readJson(request));
+        const token = createSessionToken();
+        // The session bearer rotates with the password: the browser replaces the
+        // cookie it sent, and that old value is already invalid on the server.
+        // The value written here is a fresh local random bearer; the password
+        // function receives it and only stores its hash.
+        await changePassword(db, user, await readJson(request), { token });
+        response.setHeader('Set-Cookie', sessionCookie(token, { production, secure: isSecureRequest(request, { production }) }));
         return json(response, 200, { status: 'ok' });
       }
       if (path === '/api/auth/me/preferences' && method === 'PATCH') {

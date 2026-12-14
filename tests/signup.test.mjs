@@ -337,20 +337,56 @@ test('concurrent requests deduplicate and only one competing decision succeeds',
   t.assert.strictEqual((await f.db.all('SELECT * FROM signup_requests')).length, 1);
 });
 
-test('password change validates credentials/policy, clears flag and preserves only the current session', async t => {
-  const f = await fixture(t); await f.user();
+test('password change validates credentials/policy, clears flag, rotates the current session and revokes the others', async t => {
+  const f = await fixture(t); const user = await f.user();
   await f.db.run('UPDATE users SET password_change_required = true');
   const current = await f.login(), other = await f.login();
+  // Sessions are compared by identity and hash, never by re-hashing a cookie.
+  const snapshot = () => f.db.all(`SELECT id, token_hash, expires_at, revoked_at, reauthenticated_at
+    FROM sessions WHERE user_id = ? ORDER BY id`, user.id);
+  await f.db.run('INSERT INTO password_resets (user_id, token_hash, expires_at) VALUES (?, ?, ?)',
+    user.id, tokenHash('Synthetic-unused-reset'), new Date(Date.now() + 60000).toISOString());
+  const before = await snapshot();
   t.assert.strictEqual((await f.post('password', { current_password: 'Wrong', new_password: newPassword }, current)).body.code, 'INVALID_CREDENTIALS');
   t.assert.strictEqual((await f.post('password', { current_password: 'Wrong', new_password: newPassword }, current)).status, 401);
   for (const password of ['short', oldPassword]) t.assert.strictEqual((await f.post('password', { current_password: oldPassword, new_password: password }, current)).status, 400);
+  // A refused change rotates no bearer, revokes no session and keeps the reset grant.
+  t.assert.deepStrictEqual(await snapshot(), before);
+  t.assert.strictEqual((await f.db.all('SELECT * FROM password_resets')).length, 1);
   t.assert.strictEqual((await f.request('/api/auth/me', { cookie: other })).status, 200);
-  t.assert.strictEqual((await f.post('password', { current_password: oldPassword, new_password: newPassword }, current)).status, 200);
-  const me = await f.request('/api/auth/me', { cookie: current });
+  const changed = await f.post('password', { current_password: oldPassword, new_password: newPassword }, current);
+  t.assert.strictEqual(changed.status, 200);
+  t.assert.deepStrictEqual(changed.body, { status: 'ok' });
+  const rotated = changed.headers['set-cookie'].split(';')[0];
+  t.assert.match(rotated, /^sa_session=[A-Za-z0-9_-]{43}$/);
+  t.assert.notStrictEqual(rotated, current);
+  // The bearer sent with the change is dead at once; the rotated one keeps working.
+  t.assert.strictEqual((await f.request('/api/auth/me', { cookie: current })).status, 401);
+  const me = await f.request('/api/auth/me', { cookie: rotated });
   t.assert.strictEqual(me.status, 200); t.assert.strictEqual(me.body.password_change_required, false);
   t.assert.strictEqual((await f.request('/api/auth/me', { cookie: other })).status, 401);
+  // Exactly one session row changed its bearer: the current one, now reauthenticated
+  // at the change instant, still unrevoked and with its original expiry. The other
+  // session is revoked and keeps its old hash.
+  const after = await snapshot();
+  t.assert.strictEqual(after.length, before.length);
+  const changedRows = after.filter(row => row.token_hash !== before.find(old => old.id === row.id).token_hash);
+  t.assert.strictEqual(changedRows.length, 1);
+  const rotatedSession = changedRows[0];
+  const original = before.find(row => row.id === rotatedSession.id);
+  t.assert.strictEqual(rotatedSession.revoked_at, null);
+  t.assert.ok(rotatedSession.reauthenticated_at);
+  t.assert.strictEqual(rotatedSession.expires_at, original.expires_at);
+  const others = after.filter(row => row.id !== rotatedSession.id);
+  t.assert.strictEqual(others.length, 1);
+  const otherBefore = before.find(row => row.id === others[0].id);
+  t.assert.strictEqual(otherBefore.revoked_at, null);
+  t.assert.ok(others[0].revoked_at);
+  t.assert.strictEqual(others[0].token_hash, otherBefore.token_hash);
+  t.assert.deepStrictEqual(await f.db.all('SELECT * FROM password_resets'), []);
   t.assert.strictEqual((await f.post('login', { email, password: oldPassword })).status, 401);
-  await f.login(newPassword);
+  const fresh = await f.login(newPassword);
+  t.assert.strictEqual((await f.request('/api/auth/me', { cookie: fresh })).status, 200);
   t.assert.strictEqual(f.mail.length, 0);
 });
 

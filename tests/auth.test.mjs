@@ -478,8 +478,13 @@ test('cookie-authenticated auth writes reject unapproved origins and cross-site 
     body: { current_password: 'Synthetic-test-password!', new_password: 'Different-synthetic-password' },
   });
   t.assert.strictEqual(changed.status, 200);
+  // The change rotates the bearer: the cookie sent above is refused from now on.
+  const rotatedCookie = changed.headers['set-cookie'].split(';')[0];
+  t.assert.notStrictEqual(rotatedCookie, approvedCookie);
+  t.assert.strictEqual((await request('/api/auth/me', { cookie: approvedCookie, headers: { origin, 'sec-fetch-site': 'same-origin' } })).status, 401);
+  t.assert.strictEqual((await request('/api/auth/me', { cookie: rotatedCookie, headers: { origin, 'sec-fetch-site': 'same-origin' } })).status, 200);
   const logout = await request('/api/auth/logout', {
-    method: 'POST', cookie: approvedCookie, headers: { origin, 'sec-fetch-site': 'same-origin' },
+    method: 'POST', cookie: rotatedCookie, headers: { origin, 'sec-fetch-site': 'same-origin' },
   });
   t.assert.strictEqual(logout.status, 200);
   t.assert.match(logout.headers['set-cookie'], /Max-Age=0/);
@@ -527,7 +532,7 @@ test('seed is guarded, repeatable and explicit reset preserves migration ledger'
 });
 
 test('a temporary password gates application routes and passkey management in all site roles', async t => {
-  const { db, users, as, site } = await fixture(t);
+  const { db, users, cookies, as, site } = await fixture(t);
   for (const [role, user] of Object.entries(users)) {
     await db.run('UPDATE users SET password_change_required = TRUE WHERE id = ?', user.id);
     t.assert.equal((await as(role, '/api/auth/me')).body.password_change_required, true);
@@ -539,6 +544,8 @@ test('a temporary password gates application routes and passkey management in al
     }
     const change = await as(role, '/api/auth/password', { current_password: 'Synthetic-test-password!', new_password: 'Different-synthetic-password' });
     t.assert.equal(change.status, 200);
+    // The password change rotates the bearer: keep the returned cookie for this role.
+    cookies[role] = change.headers['set-cookie'].split(';')[0];
     t.assert.equal((await as(role, '/api/sites')).status, 200);
     await db.run('UPDATE users SET password_change_required = TRUE WHERE id = ?', user.id);
     t.assert.equal((await as(role, '/api/auth/logout', {})).status, 200);

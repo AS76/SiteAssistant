@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
-import { hashPassword, tokenHash, verifyPassword } from './auth.mjs';
+import { hashPassword, tokenHash, verifyPassword, createSessionToken } from './auth.mjs';
 import { DEMO_ROLE, RepositoryError } from './repository.mjs';
 import { deliver, signupNotifyEmail, welcomeEmail, resetEmail } from './auth-mail.mjs';
 import { recordAuthEvent } from './auth-events.mjs';
@@ -111,11 +111,11 @@ export async function decideSignup(db, token, decision, { mailer, demoSandbox = 
   });
 }
 
-export async function changePassword(db, user, input) {
+export async function changePassword(db, user, input, { token } = {}) {
   if (typeof input.current_password !== 'string' || input.current_password.length > 1024 ||
       typeof input.new_password !== 'string' || [...input.new_password].length < 12 || input.new_password.length > 1024 ||
       input.new_password === input.current_password) throw invalid('Use a different password with 12 to 1024 characters.');
-  await db.transaction(async tx => {
+  return await db.transaction(async tx => {
     // Serialize password writers and recheck session validity after obtaining the lock.
     const current = await tx.get('UPDATE users SET id = id WHERE id = ? AND disabled_at IS NULL RETURNING *', user.id);
     if (!current || !await tx.get(`SELECT id FROM sessions WHERE id = ? AND user_id = ?
@@ -123,9 +123,19 @@ export async function changePassword(db, user, input) {
       throw new RepositoryError(401, 'A valid session is required.', 'AUTH_REQUIRED');
     }
     if (current.password_algo !== 'scrypt' || !await verifyPassword(input.current_password, current.password_hash)) throw credentials();
+    const at = new Date().toISOString();
     await tx.run("UPDATE users SET password_hash = ?, password_algo = 'scrypt', password_change_required = false WHERE id = ?", await hashPassword(input.new_password), user.id);
-    await tx.run('UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND id <> ? AND revoked_at IS NULL', new Date().toISOString(), user.id, user.session_id);
+    // The current session rotates to a new bearer: the password change is itself
+    // fresh proof of the account holder, and the cookie used before the change
+    // stops matching a session immediately. The caller may supply a bearer it
+    // already generated (the HTTP route does, so the value written to the cookie
+    // never comes out of this password-handling function).
+    const bearer = token ?? createSessionToken();
+    await tx.run(`UPDATE sessions SET token_hash = ?, reauthenticated_at = ?
+      WHERE id = ? AND user_id = ? AND revoked_at IS NULL`, tokenHash(bearer), at, user.session_id, user.id);
+    await tx.run('UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND id <> ? AND revoked_at IS NULL', at, user.id, user.session_id);
     await tx.run('DELETE FROM password_resets WHERE user_id = ?', user.id);
+    return { reauthenticated_at: at };
   });
 }
 
