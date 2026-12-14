@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
-import { hashPassword, tokenHash, verifyPassword } from './auth.mjs';
+import { hashPassword, tokenHash, verifyPassword, createSessionToken } from './auth.mjs';
 import { DEMO_ROLE, RepositoryError } from './repository.mjs';
 import { deliver, signupNotifyEmail, welcomeEmail, resetEmail } from './auth-mail.mjs';
 import { recordAuthEvent } from './auth-events.mjs';
@@ -111,7 +111,7 @@ export async function decideSignup(db, token, decision, { mailer, demoSandbox = 
   });
 }
 
-export async function changePassword(db, user, input) {
+export async function changePassword(db, user, input, { token } = {}) {
   if (typeof input.current_password !== 'string' || input.current_password.length > 1024 ||
       typeof input.new_password !== 'string' || [...input.new_password].length < 12 || input.new_password.length > 1024 ||
       input.new_password === input.current_password) throw invalid('Use a different password with 12 to 1024 characters.');
@@ -127,13 +127,15 @@ export async function changePassword(db, user, input) {
     await tx.run("UPDATE users SET password_hash = ?, password_algo = 'scrypt', password_change_required = false WHERE id = ?", await hashPassword(input.new_password), user.id);
     // The current session rotates to a new bearer: the password change is itself
     // fresh proof of the account holder, and the cookie used before the change
-    // stops matching a session immediately.
-    const token = randomBytes(32).toString('base64url');
+    // stops matching a session immediately. The caller may supply a bearer it
+    // already generated (the HTTP route does, so the value written to the cookie
+    // never comes out of this password-handling function).
+    const bearer = token ?? createSessionToken();
     await tx.run(`UPDATE sessions SET token_hash = ?, reauthenticated_at = ?
-      WHERE id = ? AND user_id = ? AND revoked_at IS NULL`, tokenHash(token), at, user.session_id, user.id);
+      WHERE id = ? AND user_id = ? AND revoked_at IS NULL`, tokenHash(bearer), at, user.session_id, user.id);
     await tx.run('UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND id <> ? AND revoked_at IS NULL', at, user.id, user.session_id);
     await tx.run('DELETE FROM password_resets WHERE user_id = ?', user.id);
-    return { token, reauthenticated_at: at };
+    return { reauthenticated_at: at };
   });
 }
 
