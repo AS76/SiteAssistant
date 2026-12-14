@@ -1,11 +1,18 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { openDb, closeDb } from '../server/db.mjs';
+import {
+  assertEmptyDemoDatabase,
+  openPostgresForInspection,
+  resolveSqlitePath,
+} from '../server/demo-provisioning.mjs';
 import { SqliteStorage } from '../server/storage/sqlite.mjs';
+import { wbsDatabase } from './helpers/wbs.mjs';
 
 // The rebuild command is exercised as the CLI, like the other demo commands: the
 // seed modules resolve DEMO_REFERENCE_DAY when they load, so each rebuild gets a
@@ -46,9 +53,11 @@ const BASE_ENV = {
   S3_REGION: '',
 };
 
-function cli(args, { path, env = {} } = {}) {
-  return spawnSync(process.execPath, ['scripts/demo-rebuild.mjs', ...args], {
-    cwd: REPO_ROOT,
+function cli(args, { path, env = {}, cwd = REPO_ROOT } = {}) {
+  // The script is named absolutely so a test can also run it from a scratch
+  // working directory (the ./data/app.db fallback is resolved against it).
+  return spawnSync(process.execPath, [join(REPO_ROOT, 'scripts', 'demo-rebuild.mjs'), ...args], {
+    cwd,
     env: { ...process.env, ...BASE_ENV, DATA_DIR: path ?? '', ...env },
     encoding: 'utf8',
   });
@@ -80,6 +89,66 @@ async function tableCounts(path, tables) {
 
 const counts = report => Object.fromEntries(['sites', 'users', 'site_members', 'tasks', 'diary',
   'attachments', 'demo_seed_records', 'demo_sandbox_sites'].map(key => [key, report.totals[key]]));
+
+// resolveSqlitePath reads DATA_DIR from the process environment, so a test scopes
+// the value and restores it: this suite shares its process with every other one.
+async function withDataDir(value, operation) {
+  const previous = process.env.DATA_DIR;
+  try {
+    if (value === undefined) delete process.env.DATA_DIR;
+    else process.env.DATA_DIR = value;
+    return await operation();
+  } finally {
+    if (previous === undefined) delete process.env.DATA_DIR;
+    else process.env.DATA_DIR = previous;
+  }
+}
+
+// Wraps an executor so every statement it receives is recorded before it runs.
+// A refusal that "happens before a write" is proven by the absence of any
+// non-SELECT statement, not by comparing rows after the fact alone.
+function recordStatements(db, statements) {
+  const wrap = method => async (sql, ...params) => {
+    statements.push({ method, sql });
+    return db[method](sql, ...params);
+  };
+  return { ...db, all: wrap('all'), get: wrap('get'), run: wrap('run'), exec: wrap('exec') };
+}
+
+const isWrite = ({ sql }) => /^\s*(?:INSERT|UPDATE|DELETE|MERGE|CREATE|ALTER|DROP|TRUNCATE|COMMENT|GRANT|REVOKE)\b/i.test(sql);
+
+async function countsOf(db, tables) {
+  return Object.fromEntries(await Promise.all(tables.map(async table => [
+    table, Number((await db.get(`SELECT COUNT(*) AS count FROM ${table}`)).count),
+  ])));
+}
+
+// A stand-in for a PgStorage-like executor: it answers the inspection queries and
+// fails loudly if anything ever tries to write through it.
+function fakePostgres(tables) {
+  const calls = [];
+  let open = true;
+  return {
+    get calls() { return calls; },
+    get isOpen() { return open; },
+    kind: 'pg',
+    all: async sql => {
+      calls.push({ method: 'all', sql });
+      if (/information_schema\.tables/.test(sql)) return tables.map(name => ({ name }));
+      return [];
+    },
+    get: async sql => { calls.push({ method: 'get', sql }); return undefined; },
+    run: async sql => {
+      calls.push({ method: 'run', sql });
+      throw new Error(`Unexpected write before the empty check: ${sql}`);
+    },
+    exec: async sql => {
+      calls.push({ method: 'exec', sql });
+      throw new Error(`Unexpected write before the empty check: ${sql}`);
+    },
+    close: async () => { open = false; },
+  };
+}
 
 test('SQLite rebuild from a missing file', async t => {
   const directory = await tempDirectory(t);
@@ -280,11 +349,126 @@ test('--upload-attachments without configured storage fails and keeps the seeded
   assert.equal(verify.status, 0, verify.stderr);
 });
 
+test('the SQLite path rule refuses an empty target and falls back to ./data/app.db', async t => {
+  await t.test('an explicit path wins over DATA_DIR', async () => {
+    await withDataDir('/srv/siteassistant', async () => {
+      assert.equal(resolveSqlitePath('/tmp/explicit.db'), '/tmp/explicit.db');
+    });
+  });
+
+  await t.test('a non-empty DATA_DIR stands in for a missing path', async () => {
+    await withDataDir('/srv/siteassistant', async () => {
+      assert.equal(resolveSqlitePath(undefined), '/srv/siteassistant');
+      assert.equal(resolveSqlitePath(null), '/srv/siteassistant');
+    });
+  });
+
+  await t.test('an empty or whitespace-only DATA_DIR falls back to ./data/app.db', async () => {
+    for (const value of ['', '   ']) {
+      await withDataDir(value, async () => assert.equal(resolveSqlitePath(undefined), './data/app.db'));
+    }
+    // An unset DATA_DIR and an empty one select the same documented default.
+    await withDataDir(undefined, async () => assert.equal(resolveSqlitePath(), './data/app.db'));
+  });
+
+  await t.test('an explicit empty or whitespace-only path is refused', async () => {
+    // An empty pathname would make SQLite open a temporary database that reports
+    // success and disappears on close: it is a mistake, never the default.
+    for (const value of ['', '   ', '\n', '\t']) {
+      assert.throws(() => resolveSqlitePath(value), /database path is empty/);
+    }
+  });
+});
+
+test('DATA_DIR="" rebuilds the ./data/app.db fallback', async t => {
+  const directory = await tempDirectory(t);
+  // The default is resolved against the working directory, exactly like the
+  // server's own DATA_DIR default.
+  await mkdir(join(directory, 'data'), { recursive: true });
+  const build = cli(['--json'], { env: { DATA_DIR: '' }, cwd: directory });
+  assert.equal(build.status, 0, build.stderr);
+  const fallback = join(directory, 'data', 'app.db');
+  assert.equal(await exists(fallback), true);
+  assert.deepEqual(counts(JSON.parse(build.stdout)), EXPECTED);
+  await readOnly(fallback, async db => {
+    assert.deepEqual((await db.all('SELECT marker FROM demo_seed_environment')).map(row => row.marker), [MARKER]);
+  });
+});
+
+test('an explicitly empty database path is refused before any database is opened', async t => {
+  const directory = await tempDirectory(t);
+  // `--database ''` never reaches the resolver: the parser refuses the value.
+  const empty = cli(['--database', '', '--json'], { env: { DATA_DIR: '' }, cwd: directory });
+  assert.notEqual(empty.status, 0);
+  assert.match(empty.stderr, /--database requires a non-empty value/);
+  // Whitespace is a value to the parser and a mistake to the resolver.
+  const blank = cli(['--database', '   ', '--json'], { env: { DATA_DIR: '' }, cwd: directory });
+  assert.notEqual(blank.status, 0);
+  assert.match(blank.stderr, /database path is empty/);
+  // Neither refusal opened anything: no fallback file and no stray target.
+  assert.equal(await exists(join(directory, 'data', 'app.db')), false);
+});
+
+test('PostgreSQL is opened for inspection only, without migrations or catalogue seeds', async () => {
+  const target = fakePostgres(['schema_migrations', 'sites', 'users', 'demo_seed_environment', 'demo_seed_records']);
+  let opened;
+  const db = await openPostgresForInspection('pg', {
+    open: async (location, options) => {
+      opened = { location, options };
+      return target;
+    },
+  });
+  assert.equal(db, target);
+  // The default openDb path migrates and rewrites the HSE catalogue; the
+  // inspection must ask for neither.
+  assert.deepEqual(opened, { location: undefined, options: { driver: 'pg', migrate: false, initializeSchema: false } });
+  assert.ok(target.calls.length > 0);
+  assert.deepEqual(target.calls.filter(isWrite), [], 'no migration or catalogue write before the empty check');
+});
+
+test('a PostgreSQL target without the demo schema fails before any write', async () => {
+  const target = fakePostgres([]);
+  await assert.rejects(
+    () => openPostgresForInspection('pg', { open: async () => target }),
+    /Apply the database migrations .*before rebuilding the demo/,
+  );
+  assert.deepEqual(target.calls.filter(isWrite), []);
+  // A failed inspection closes its own connection instead of leaking it.
+  assert.equal(target.isOpen, false);
+});
+
+test('the empty check refuses an occupied HSE table without writing (PGlite)', async t => {
+  const db = await wbsDatabase(t, 'pg');
+  const at = '2026-11-01T08:00:00.000Z';
+  const site = randomUUID(), asset = randomUUID(), inspection = randomUUID();
+  await db.run(`INSERT INTO sites (id, code, name, created_at)
+    VALUES (?, 'HSE-SYNTH', 'Synthetic HSE site', ?)`, site, at);
+  await db.run(`INSERT INTO hse_assets (id, site_id, kind, category, name, template_code, created_at, updated_at)
+    VALUES (?, ?, 'site_work', 'synthetic', 'Synthetic asset', 'SYNTHETIC', ?, ?)`, asset, site, at, at);
+  await db.run(`INSERT INTO hse_inspections (id, site_id, asset_id, performed_on, performed_by, mode, outcome, created_at, updated_at)
+    VALUES (?, ?, ?, '2026-11-01', 'Synthetic inspector', 'internal', 'pass', ?, ?)`, inspection, site, asset, at, at);
+  const watched = ['hse_inspections', 'hse_inspection_items', 'form_templates', 'form_template_items', 'sites'];
+  const before = await countsOf(db, watched);
+
+  // The check runs through a recorder: a refusal must issue reads only, so the
+  // HSE catalogue backfill that openDb performs by default can never precede it.
+  const statements = [];
+  await assert.rejects(
+    () => assertEmptyDemoDatabase(recordStatements(db, statements)),
+    /Database is not empty: .*hse_inspections \(1\)/,
+  );
+  assert.ok(statements.length > 0);
+  assert.deepEqual(statements.filter(isWrite), [], 'the empty check writes nothing before it refuses');
+  assert.deepEqual(await countsOf(db, watched), before);
+});
+
 // A real-PostgreSQL rebuild is the H4-1b residual: the suite provisions temporary
 // SQLite files only, and the PostgreSQL CI job shares one database across all
-// suites. Set DEMO_REBUILD_PG_URL to a dedicated empty database to exercise the
-// same command, the same marker and the same manifest contract on PostgreSQL.
-test('PostgreSQL rebuild on a dedicated empty database (opt-in, H4-1b residual)', {
+// suites. Set DEMO_REBUILD_PG_URL to a dedicated, empty PostgreSQL database to
+// exercise the same command, the same marker and the same manifest contract on
+// PostgreSQL. The rebuild itself never migrates: the test prepares the schema the
+// way an operator must, then the command inspects that schema before it writes.
+test('PostgreSQL rebuild on a dedicated migrated empty database (opt-in, H4-1b residual)', {
   skip: process.env.DEMO_REBUILD_PG_URL
     ? false
     : 'Set DEMO_REBUILD_PG_URL to a dedicated, empty PostgreSQL database (H4-1b residual).',
@@ -292,6 +476,9 @@ test('PostgreSQL rebuild on a dedicated empty database (opt-in, H4-1b residual)'
   const directory = await tempDirectory(t);
   const manifestPath = join(directory, 'manifest.json');
   const env = { DB_DRIVER: 'pg', DATABASE_URL: process.env.DEMO_REBUILD_PG_URL, DATA_DIR: '' };
+
+  // Migrations are an operator step; the rebuild only proves the schema exists.
+  await closeDb(await openDb(process.env.DEMO_REBUILD_PG_URL, { driver: 'pg' }));
 
   const build = cli(['--manifest', manifestPath, '--json'], { env });
   assert.equal(build.status, 0, build.stderr);

@@ -15,7 +15,10 @@
 // writing; the recorded dialect is compared first, so a manifest from the other
 // engine fails with that one difference. The database is selected like the other
 // demo scripts: DATA_DIR for SQLite (or --database) and DB_DRIVER=pg with
-// DATABASE_URL for PostgreSQL.
+// DATABASE_URL for PostgreSQL. A SQLite path is never empty: --database must name
+// a file, DATA_DIR is used only when it is non-empty, and the fallback is
+// ./data/app.db. PostgreSQL is inspected without migrations, so it must already
+// be migrated and empty (H4-1b residual).
 import process from 'node:process';
 import { pathToFileURL } from 'node:url';
 import { rebuildDemo, verifyDemo } from '../server/demo-provisioning.mjs';
@@ -28,7 +31,7 @@ const USAGE = `Usage: node scripts/demo-rebuild.mjs [--database <sqlite-path>] [
 
 Rebuilds the synthetic demo (FITT, then Northline) in an empty database.
 
---database             SQLite file to create or use (default: DATA_DIR or ./data/app.db)
+--database             SQLite file to create or use (default: DATA_DIR when non-empty, else ./data/app.db)
 --manifest              write the canonical manifest to <path> after the apply
 --upload-attachments    upload the seeded attachment bytes to the configured S3 storage
 --verify <manifest>     verify an existing database against a recorded manifest, without writing
@@ -36,6 +39,8 @@ Rebuilds the synthetic demo (FITT, then Northline) in an empty database.
 
 The rebuild requires APP_ENV=demo and refuses NODE_ENV=production. The database must be
 empty and the migrations must be present (a missing SQLite file is created and migrated).
+An empty --database or DATA_DIR is refused: a temporary database is never a target.
+PostgreSQL is inspected, never migrated: it must already be migrated and empty.
 Set DEMO_REFERENCE_DAY to pin one reference day for both generators and the manifest.`;
 
 function parseArgs(argv) {
@@ -47,7 +52,7 @@ function parseArgs(argv) {
     else if (arg === '--upload-attachments') options.uploadAttachments = true;
     else if (arg === '--database' || arg === '--manifest' || arg === '--verify') {
       const value = args.shift();
-      if (!value) throw new Error(`${arg} requires a value.`);
+      if (!value) throw new Error(`${arg} requires a non-empty value.`);
       const key = arg === '--database' ? 'database' : arg === '--manifest' ? 'manifest' : 'verify';
       if (options[key]) throw new Error(`${arg} was given more than once.`);
       options[key] = value;

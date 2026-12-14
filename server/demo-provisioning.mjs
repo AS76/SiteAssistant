@@ -2,11 +2,12 @@
 //
 // rebuildDemo() is the whole provisioning flow in one audited command: refuse a
 // production or non-demo environment before touching anything, open the target
-// database (creating and migrating a missing SQLite file), prove that it holds
-// no business data and no provisioning marker, insert the marker, apply the
-// FITT fixtures and then the Northline fixtures in that order, and record the
-// same-engine manifest. The base seed (`server/seed.mjs`) is never called, and
-// neither is any previous demo: the rebuild starts from emptiness.
+// database (creating and migrating a missing SQLite file, inspecting an
+// already-migrated PostgreSQL one), prove that it holds no business data and no
+// provisioning marker, insert the marker, apply the FITT fixtures and then the
+// Northline fixtures in that order, and record the same-engine manifest. The
+// base seed (`server/seed.mjs`) is never called, and neither is any previous
+// demo: the rebuild starts from emptiness.
 //
 // Atomicity. The marker and both seed applies run inside one transaction. The
 // seed appliers each open their own transaction, so the rebuild hands them an
@@ -28,6 +29,13 @@
 // must not carry entries. Rows are never adopted or registered: an occupied
 // table is a refusal, not a merge. A future migration that seeds reference data
 // needs its table added to that list, otherwise the rebuild fails closed.
+//
+// Nothing may be written before that check answers. SQLite keeps the file out of
+// reach of the migrations unless it is new or empty of tables. PostgreSQL is
+// only inspected: openDb's default path applies pending migrations and rewrites
+// the HSE form catalogue, and a later refusal could not roll those writes back,
+// so the PostgreSQL target must already carry the schema (see the H4-1b residual
+// in docs/demo-seed-reconciliation.md).
 //
 // Manifest. After the commit the canonical manifest is built from the committed
 // database and written atomically (temp file + rename). It carries the dialect,
@@ -61,6 +69,11 @@ export const PREPROVISIONED_TABLES = [
 // provisioned" instead of an anonymous occupied table.
 const markerCheckedSeparately = 'demo_seed_environment';
 const ignoredWhenEmpty = new Set([...PREPROVISIONED_TABLES, markerCheckedSeparately]);
+
+// Tables a PostgreSQL target must already have before the rebuild inspects it.
+// They are the schema the check itself reads and the schema the fixtures write;
+// a target without them was never migrated, and the rebuild never migrates it.
+export const REQUIRED_DEMO_TABLES = ['schema_migrations', 'sites', 'users', markerCheckedSeparately, 'demo_seed_records'];
 
 // Tables summarised in the command result. They are the counts an operator and
 // the regression suite compare after a rebuild.
@@ -204,13 +217,60 @@ async function removeDatabaseFiles(path) {
   for (const suffix of ['-wal', '-shm', '-journal']) await rm(`${path}${suffix}`, { force: true });
 }
 
+// One rule for the SQLite target of the rebuild and of `--verify`. An explicit
+// path exists to name a file, so an empty or whitespace-only value is a mistake,
+// not a request for the default. An empty DATA_DIR is a mistake too: SQLite
+// would open a temporary database, report success and discard it on close, which
+// is worse than any error. Only a non-empty DATA_DIR, or the documented default,
+// may stand in for a missing value.
+export function resolveSqlitePath(explicit) {
+  if (explicit !== undefined && explicit !== null) {
+    if (typeof explicit !== 'string' || !explicit.trim()) {
+      throw new Error('The database path is empty. Pass a non-empty --database <path> or set DATA_DIR; '
+        + 'an empty path would open a temporary database that is discarded on close.');
+    }
+    return explicit;
+  }
+  const dataDir = process.env.DATA_DIR;
+  if (typeof dataDir === 'string' && dataDir.trim()) return dataDir;
+  return './data/app.db';
+}
+
+// PostgreSQL is a target to inspect, never to prepare. openDb's default path
+// would apply pending migrations and rewrite the HSE form catalogue before the
+// empty check could refuse, and a refusal cannot roll those writes back; so the
+// target is opened with migrations and schema initialisation off, its schema is
+// verified, and a target that was never migrated fails here without a write.
+export async function assertMigratedDemoSchema(db) {
+  const present = new Set(await discoverTables(db, false));
+  const missing = REQUIRED_DEMO_TABLES.filter(table => !present.has(table));
+  if (missing.length) {
+    throw new Error(`PostgreSQL target is missing ${missing.join(', ')}. Apply the database migrations `
+      + "(server/migrations/pg, 001 to the latest) to this target before rebuilding the demo: "
+      + 'the rebuild never creates or migrates the PostgreSQL schema.');
+  }
+}
+
+// `open` is injected so the opening contract can be asserted without a server:
+// it must never be the migrating default.
+export async function openPostgresForInspection(driver, { open = openDb } = {}) {
+  const connection = await open(undefined, { driver, migrate: false, initializeSchema: false });
+  try {
+    await assertMigratedDemoSchema(connection);
+    return connection;
+  } catch (error) {
+    await closeDb(connection).catch(() => {});
+    throw error;
+  }
+}
+
 // Read-only open for `--verify`, mirroring the manifest CLI: SQLite opens the
 // existing file read-only and PostgreSQL skips schema initialisation and
 // migrations, so a verification can never write.
 async function openReadOnly(path) {
   const driver = process.env.DB_DRIVER || 'sqlite';
   if (driver === 'sqlite') {
-    const file = path ?? process.env.DATA_DIR ?? './data/app.db';
+    const file = resolveSqlitePath(path);
     if (!(await stat(file, { throwIfNoEntry: false }))?.isFile()) {
       throw new Error(`Requires an existing SQLite database file: ${file}`);
     }
@@ -267,7 +327,7 @@ export async function rebuildDemo({
   try {
     if (attached) {
       if (driver === 'sqlite') {
-        sqlitePath = path ?? process.env.DATA_DIR ?? './data/app.db';
+        sqlitePath = resolveSqlitePath(path);
         const exists = Boolean((await stat(sqlitePath, { throwIfNoEntry: false }))?.isFile());
         // Only a file without tables is migrated. A database that already holds
         // tables is opened without migrations: openDb's HSE catalogue seed
@@ -280,13 +340,13 @@ export async function rebuildDemo({
           ? await openDb(sqlitePath, { driver })
           : await openDb(sqlitePath, { driver, migrate: false, initializeSchema: false });
       } else {
-        // PostgreSQL applies pending migrations as openDb normally does; the
-        // configured schema is created when missing. The empty schema is the
-        // precondition, and the empty check still runs before the marker and
-        // before the first fixture row. See the H4-1b residual note in the
-        // documentation: a real-PostgreSQL rebuild is not claimed by this test
-        // suite.
-        connection = await openDb(undefined, { driver });
+        // PostgreSQL is inspected, not prepared: the default openDb path applies
+        // pending migrations and seeds the HSE catalogue, and those writes would
+        // precede — and survive — a later refusal. The target must therefore
+        // already be migrated and empty; creating or migrating a PostgreSQL
+        // schema from the rebuild is the H4-1b residual documented in
+        // docs/demo-seed-reconciliation.md.
+        connection = await openPostgresForInspection(driver);
       }
     }
 
