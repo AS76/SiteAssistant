@@ -101,8 +101,9 @@ test('CORS permits the configured origin on preflight, reads, writes and errors 
   }
 });
 
-test('client defaults to the public API and preserves network and response errors', async () => {
+test('client defaults to the same-origin API and preserves network and response errors', async () => {
   let requested;
+  assert.equal(DEFAULT_BASE_URL, '');
   await createApi({ fetchImpl: async (url, options) => { requested = { url, options }; return new Response('[]'); } }).listSites();
   assert.equal(requested.url, `${DEFAULT_BASE_URL}/api/sites`);
   assert.deepEqual(requested.options, { credentials: 'include' });

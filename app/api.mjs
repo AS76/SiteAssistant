@@ -1,6 +1,8 @@
 import { sitePayload, taskPayload, diaryPayload, transitionPayload } from './domain.mjs';
 
-export const DEFAULT_BASE_URL = 'https://api.siteassistant.asassi.cloud';
+// No built-in host: without an explicit base URL the client calls the origin
+// that served the page, so a self-hosted build cannot silently reach the demo API.
+export const DEFAULT_BASE_URL = '';
 const siteFromApi = site => ({ ...site, start: site.start_date, end: site.end_date });
 const taskFromApi = task => ({ ...task, siteId: task.site_id, wbsId: task.wbs_id, wbsCode: task.wbs_code, wbsDescription: task.wbs_description, assignee: task.executor, reviewer: task.verifier, due: task.due_date });
 const diaryFromApi = entry => ({ ...entry, siteId: entry.site_id, date: entry.operational_date, blockers: entry.impediments, next: entry.next_step, createdAt: entry.created_at });
