@@ -9,7 +9,7 @@ export const NOTICE_URL = 'https://invite.example.invalid/privacy';
 export function approvedPrivacyConfig() {
   return {
     notice: {
-      state: 'approved', version: '1.0-synthetic', approvedBy: 'Synthetic reviewer',
+      state: 'approved', scope: 'instance', version: '1.0-synthetic', approvedBy: 'Synthetic reviewer',
       approvedAt: '2026-11-24', reviewRef: 'TEST-SYNTHETIC-ONBOARDING',
     },
     updatedAt: '2026-11-25',

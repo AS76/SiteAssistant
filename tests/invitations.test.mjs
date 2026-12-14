@@ -587,11 +587,16 @@ test('acknowledging the notice is recorded apart from acceptance, and only with 
     process.env.PRIVACY_NOTICE_URL = 'https://example.invalid/notice';
     const withNotice = await fixture(t, { noticeUrl: null });
     const first = await issued(t, withNotice, { locale: 'it' });
-    t.assert.strictEqual((await post(withNotice.request, first.token, { notice_acknowledged: '1' })).status, 303);
+    // The form sends back the version it displayed; the event records that one.
+    const displayed = approvedPrivacyConfig().notice.version;
+    t.assert.strictEqual((await post(withNotice.request, first.token, {
+      notice_acknowledged: '1', notice_version: displayed,
+    })).status, 303);
     const recorded = await withNotice.db.all("SELECT * FROM auth_events WHERE event = 'privacy_notice_acknowledged'");
     t.assert.strictEqual(recorded.length, 1);
     t.assert.deepStrictEqual(JSON.parse(recorded[0].detail_json), {
-      notice_url: 'https://example.invalid/notice', source: 'activation',
+      notice_url: 'https://example.invalid/notice', notice_version: approvedPrivacyConfig().notice.version,
+      source: 'activation',
     });
     // Acknowledging is not consent and not acceptance of terms: no such event exists.
     t.assert.strictEqual((await withNotice.db.all("SELECT 1 FROM auth_events WHERE event LIKE '%consent%' OR event LIKE '%terms%'")).length, 0);
@@ -622,4 +627,53 @@ test('acknowledging the notice is recorded apart from acceptance, and only with 
     if (previous === undefined) delete process.env.PRIVACY_NOTICE_URL;
     else process.env.PRIVACY_NOTICE_URL = previous;
   }
+});
+
+test('the activation form carries the displayed notice version and a stale acknowledgement is refused without consuming the invitation', async t => {
+  const f = await fixture(t);
+  const { token } = await issued(t, f, { locale: 'it' });
+  const displayed = approvedPrivacyConfig().notice.version;
+  const acknowledge = version => f.request('/api/auth/activate', {
+    method: 'POST',
+    // The browser sends the recipient's language; the invitation is still
+    // unread when a stale acknowledgement is refused, so this is the only
+    // source for the error copy.
+    headers: {
+      'content-type': 'application/x-www-form-urlencoded', 'sec-fetch-site': 'same-origin',
+      'accept-language': 'it-IT,it;q=0.9',
+    },
+    rawBody: new URLSearchParams({
+      token, password, confirmation: password,
+      ...(version === undefined ? {} : { notice_version: version }),
+      notice_acknowledged: '1',
+    }).toString(),
+  });
+  const page = await f.request(`/attiva?token=${token}`);
+  t.assert.strictEqual(page.status, 200);
+  t.assert.match(page.body, new RegExp(`<input type="hidden" name="notice_version" value="${displayed}">`));
+
+  // The person opened a page under a version that is no longer current: the
+  // submitted answer names the old text, so nothing is recorded or consumed.
+  const stale = await acknowledge('0.9-superseded');
+  t.assert.strictEqual(stale.status, 409);
+  t.assert.match(stale.body.toString('utf8'), /data-code="PRIVACY_NOTICE_CHANGED"/);
+  t.assert.match(stale.body.toString('utf8'), /L’informativa privacy è cambiata dopo l’apertura di questa pagina/);
+  t.assert.doesNotMatch(stale.body.toString('utf8'), /<form method="post"/);
+  t.assert.deepStrictEqual(await f.db.all('SELECT id FROM users WHERE lower(email) = ?', email), []);
+  t.assert.deepStrictEqual(await f.db.all('SELECT id FROM sessions WHERE user_id IN (SELECT id FROM users WHERE lower(email) = ?)', email), []);
+  t.assert.strictEqual((await f.db.get('SELECT used_at FROM invitations')).used_at, null);
+  t.assert.deepStrictEqual(await f.db.all("SELECT id FROM auth_events WHERE event = 'privacy_notice_acknowledged'"), []);
+
+  // A missing version cannot be bound to anything either.
+  const missing = await acknowledge(undefined);
+  t.assert.strictEqual(missing.status, 409);
+  t.assert.match(missing.body.toString('utf8'), /data-code="PRIVACY_NOTICE_CHANGED"/);
+  t.assert.strictEqual((await f.db.get('SELECT used_at FROM invitations')).used_at, null);
+
+  // The version the page displayed passes and is recorded exactly.
+  t.assert.strictEqual((await acknowledge(displayed)).status, 303);
+  const [recorded] = await f.db.all("SELECT detail_json FROM auth_events WHERE event = 'privacy_notice_acknowledged'");
+  t.assert.deepStrictEqual(JSON.parse(recorded.detail_json), {
+    notice_url: NOTICE_URL, notice_version: displayed, source: 'activation',
+  });
 });

@@ -42,6 +42,7 @@ const copy = {
     javascript: 'Enable JavaScript to activate your account.',
     INVITATION_UNAVAILABLE: 'Ask your administrator for a new invitation.',
     PRIVACY_NOTICE_UNAVAILABLE: 'Activation is unavailable until the privacy notice is approved and published. Ask your administrator for a new invitation once it is available.',
+    PRIVACY_NOTICE_CHANGED: 'The privacy notice changed after this page was opened. Reload the activation page, review the current notice and confirm again. Your invitation has not been used.',
     PUBLIC_URL_MISMATCH: 'This link was built on a different address than the one configured for this installation. Ask for a new invitation.',
     INVITATION_PASSWORD_INVALID: 'Enter the same password in both fields, using 12 to 1024 characters.',
     FORBIDDEN: 'Open the invitation link to activate your account.',
@@ -57,6 +58,7 @@ const copy = {
     javascript: 'Attiva JavaScript per attivare il tuo account.',
     INVITATION_UNAVAILABLE: 'Chiedi un nuovo invito all’amministratore.',
     PRIVACY_NOTICE_UNAVAILABLE: 'L’attivazione non è disponibile finché l’informativa privacy non è approvata e pubblicata. Chiedi un nuovo invito all’amministratore quando sarà disponibile.',
+    PRIVACY_NOTICE_CHANGED: 'L’informativa privacy è cambiata dopo l’apertura di questa pagina. Ricarica la pagina di attivazione, rileggi l’informativa attuale e conferma di nuovo. Il tuo invito non è stato utilizzato.',
     PUBLIC_URL_MISMATCH: 'Questo link è stato creato su un indirizzo diverso da quello configurato per questa installazione. Chiedi un nuovo invito.',
     INVITATION_PASSWORD_INVALID: 'Inserisci la stessa password in entrambi i campi, usando da 12 a 1024 caratteri.',
     FORBIDDEN: 'Apri il link di invito per attivare l’account.',
@@ -217,7 +219,7 @@ export async function readInvitation(db, token) {
   return row;
 }
 
-export async function activateInvitation(db, invitation, password, confirmation, { ip, userAgent, noticeAcknowledged = false }) {
+export async function activateInvitation(db, invitation, password, confirmation, { ip, userAgent, noticeAcknowledged = false, noticeVersion = null }) {
   if (typeof password !== 'string' || [...password].length < 12 || password.length > 1024 || password !== confirmation) {
     const code = 'INVITATION_PASSWORD_INVALID';
     throw new RepositoryError(400, invitationMessage(invitation.locale, code), code);
@@ -250,13 +252,16 @@ export async function activateInvitation(db, invitation, password, confirmation,
     await recordAuthEvent(tx, 'activation.used', activity);
     // Acknowledgement of the notice is not consent and not acceptance of terms:
     // it records that the text was presented and the person confirmed reading
-    // it. Nothing is recorded when no published notice exists, because there
-    // would be nothing to have read.
+    // it. The displayed version is carried with the event, so a later change of
+    // text can be traced to the version the person actually saw. Nothing is
+    // recorded when no published notice exists, because there would be nothing
+    // to have read.
     const noticeUrl = privacyNoticeUrl();
     if (noticeAcknowledged && noticeUrl) {
+      const version = typeof noticeVersion === 'string' && noticeVersion.trim() ? noticeVersion.trim() : null;
       await recordAuthEvent(tx, 'privacy_notice_acknowledged', {
         userId: user.id, at: timestamp, ip, userAgent,
-        detail: { notice_url: noticeUrl, source: 'activation' },
+        detail: { notice_url: noticeUrl, notice_version: version, source: 'activation' },
       });
     }
     return createSession(tx, user, { ip, userAgent, at, method: 'activation' });
@@ -350,7 +355,7 @@ form.addEventListener('submit', async event => {
 });`;
 export const activationScriptHash = createHash('sha256').update(activationScript).digest('base64');
 
-export function activationPage({ locale = 'en', code, showForm = false } = {}) {
+export function activationPage({ locale = 'en', code, showForm = false, noticeVersion = null } = {}) {
   locale = locale === 'it' ? 'it' : 'en';
   const strings = copy[locale];
   const noticeUrl = privacyNoticeUrl();
@@ -359,9 +364,17 @@ export function activationPage({ locale = 'en', code, showForm = false } = {}) {
   const notice = noticeUrl
     ? `<p><a href="${escapeAttribute(noticeUrl)}" rel="noreferrer">${strings.privacy}</a></p>`
     : '';
+  // The answer form carries back the version it displayed, so an
+  // acknowledgement cannot be recorded against a text the person never saw. The
+  // version is the same `notice.version` the notice page renders.
+  const version = typeof noticeVersion === 'string' && noticeVersion.trim() ? noticeVersion.trim() : null;
+  const versionField = version
+    ? `<input type="hidden" name="notice_version" value="${escapeAttribute(version)}">`
+    : '';
   const form = showForm ? `<p>${strings.hint}</p>
     <noscript><p>${strings.javascript}</p></noscript>
     <form method="post" action="/api/auth/activate" novalidate>
+      ${versionField}
       <label>${strings.password}<input type="password" name="password" autocomplete="new-password" required minlength="12" maxlength="1024"></label>
       <label>${strings.confirmation}<input type="password" name="confirmation" autocomplete="new-password" required minlength="12" maxlength="1024"></label>
       ${noticeUrl ? `<label class="ack"><input type="checkbox" name="notice_acknowledged" value="1"> ${strings.acknowledge}</label>` : ''}

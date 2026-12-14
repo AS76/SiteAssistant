@@ -1,6 +1,7 @@
 {
   "notice": {
     "state": "example",
+    "scope": "instance",
     "version": "0.1-example",
     "approvedBy": "",
     "approvedAt": "",
