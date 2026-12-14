@@ -35,3 +35,7 @@ docs-site/.astro/
 
 # OpenCode CLI state — never tracked
 .openclaw/
+
+# Real controller privacy configuration: the default in-repo path is local only.
+# The synthetic example and demo configurations stay tracked.
+config/privacy.json

@@ -23,6 +23,7 @@
     "invitations": "node server/invitations-cli.mjs",
     "stats": "node server/stats.mjs",
     "retention": "node scripts/retention-planning-import.mjs",
+    "privacy:check": "node scripts/privacy-check.mjs",
     "retention:cleanup": "node scripts/retention-cleanup.mjs",
     "retention:account-delete": "node scripts/retention-account-delete.mjs",
     "migrations:manifest": "node scripts/migrations-manifest.mjs",

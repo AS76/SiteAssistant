@@ -1,0 +1,149 @@
+# Privacy preflight for self-hosted installations
+
+Status: IMPLEMENTED — read-only checks, not legal advice and not an approval.
+Scope: `scripts/privacy-check.mjs`, the `privacy:check` npm script and
+`tests/privacy-check.test.mjs`.
+
+## What it is
+
+A self-hoster configures an installation once and then starts entering real data. Some of
+that configuration is unsafe by default for a real installation, and some of it is legal
+metadata that the software cannot produce on its own: the controller, the approved notice
+and the retention decisions belong to the operator.
+
+`npm run privacy:check` answers one question before that first real record: **is this
+installation configured in the safe state, and does the approved notice disclose the
+integrations that are actually switched on?** It reads the environment and the privacy
+configuration, prints a machine-readable list of checks and exits with a code a script can
+act on. It writes nothing, changes nothing and sends nothing.
+
+It is not a data-map audit, not a schema inspection and not a legal review. A green run
+means the configuration matches the expectations encoded here. It does not mean the
+processing is lawful.
+
+## Command
+
+```sh
+npm run privacy:check            # human-readable report
+node scripts/privacy-check.mjs --json    # machine-readable result only
+npm run privacy:check -- --strict        # any warning is blocking
+```
+
+The script has no dependency beyond Node.js. Exit codes:
+
+| Code | Meaning |
+| --- | --- |
+| `0` | No blocking finding. Warnings without `--strict` do not block. |
+| `1` | At least one `fail`, or any `warn` under `--strict`. |
+| `2` | Usage error, such as an unknown argument. |
+
+`--json` prints a single JSON document and nothing else, so its output can be piped. The
+document has the stable shape `{ ok, strict, checks, summary }`, every check has the stable
+shape `{ id, status, message }`, and the check order is fixed. No timestamp, host name or
+measured value is included: the same inputs produce the same document.
+
+## What it checks
+
+Statuses are `pass`, `warn` and `fail`. A `fail` is an unsafe default; a `warn` is a
+residual the operator has to decide or confirm, and `--strict` treats it as blocking.
+
+| id | `fail` when | `warn` when |
+| --- | --- | --- |
+| `public_url` | `PUBLIC_URL` is missing, not `https:`, or carries a path, query, fragment or credentials | — |
+| `environment` | `APP_ENV` is `demo`/`staging`, or `NODE_ENV` is set to anything but the exact string `production` | `NODE_ENV` is unset |
+| `bind` | `HOST` is `0.0.0.0`/`::`/`*` without `TRUSTED_PROXY_IPS` | `HOST` is a specific non-loopback address without a trusted proxy |
+| `auth_bypass` | `AUTH_BYPASS_USER` is configured, with or without the opt-in | `ALLOW_AUTH_BYPASS=1` without a bypass user |
+| `onboarding_flags` | — | `INVITATIONS_OPEN` or `ACCESS_REQUESTS_OPEN` is set to `1` or `true`, case-insensitively |
+| `notice` | the notice is `example`, incomplete, pending review, approved without `PRIVACY_NOTICE_URL`, or published at a non-HTTPS URL | — |
+| `notice_config_location` | `PRIVACY_CONFIG_FILE` points inside the repository, or `config/privacy.json` is tracked by git | — |
+| `retention_categories` | one of `activeSessions`, `expiredSessions`, `authEvents`, `signupRequests`, `applicationLogs`, `backups` is absent | — |
+| `integrations_disclosed` | AI inference is configured and no service row mentions AI | transactional email, object storage or address search is configured and not disclosed |
+| `backup_retention` | — | `PRIVACY_BACKUP_ATTESTED` or `PRIVACY_RETENTION_SCHEDULED` is not `1` |
+| `browser_proxy_logs` | — | the operator has not attested proxy log redaction |
+
+The environment check compares `NODE_ENV` verbatim, exactly as the server does
+(`process.env.NODE_ENV === 'production'`): `PRODUCTION` or a value with surrounding whitespace
+is a failure, because the server's production behaviour would not be active. `APP_ENV` is
+still compared case-insensitively. The onboarding check accepts the same truthy set as
+`invitationsOpen()` and `accessRequestsOpen()` (`1` and `true`, trimmed and case-insensitive),
+so the report cannot say closed while the server serves onboarding open.
+
+The notice check calls `onboardingNotice()` from `server/privacy.mjs`: the same function the
+server uses to open onboarding. The preflight does not reimplement that validation, so a
+notice that passes here is exactly a notice that passes the server gate. The retention check
+only looks at the presence of categories; it does not judge a period, because the period is
+the controller's decision.
+
+Integration disclosure matches the configured environment against the `services` rows of the
+notice, case-insensitively, on each row's name and purpose. Two integrations follow the
+server's own defaults rather than the variables alone:
+
+- **Address search is always configured.** `server/geocode.mjs` falls back to the public
+  Nominatim instance when neither `GOOGLE_MAPS_API_KEY` nor `NOMINATIM_URL` is set, and it
+  offers no switch to disable external lookups. When no service row discloses it, the check
+  warns: the residual blocks under `--strict` instead of passing silently.
+- **AI inference is stricter.** When `ASSISTANT_API_KEY`, `DEEPSEEK_API_KEY` or
+  `ASSISTANT_BASE_URL` is set and no service row mentions AI, the check fails rather than
+  warns, because sending site data to an undisclosed provider is the case the notice exists
+  to prevent.
+
+Only the missing integration labels are printed. The message names the integration, never the
+variable value.
+
+## What it cannot verify
+
+A green run says nothing about any of the following, and no wording in the output claims
+otherwise:
+
+- **Reverse proxy and access logs.** Whether a proxy or CDN logs `?token=…` from activation
+  and reset links is outside the process. The `browser_proxy_logs` check records the
+  operator's attestation, not the proxy's configuration.
+- **Provider retention and transfers.** The notice states the provider, location and
+  safeguards the controller declares. The preflight does not contact a provider, read a
+  contract or verify a region.
+- **Schedules.** `PRIVACY_RETENTION_SCHEDULED` records that a schedule exists. The repository
+  ships no scheduler; the job is run from the operator's own cron or platform.
+- **Backups.** `PRIVACY_BACKUP_ATTESTED` records that the operator verified backups and their
+  retention. The preflight cannot inspect a backup, an object store or a restore.
+- **Legal bases, accuracy and quality of the data.** These are the controller's assessment.
+- **The content of the notice file.** The location check inspects the path and the git index,
+  never the file content, and no notice value is printed.
+
+## Controller and operator inputs
+
+The installer may set conservative technical defaults. It must not supply, guess or approve
+legal content. [`.env.example`](../.env.example) holds placeholders only, and the preflight
+reads the same variables from the process environment.
+
+| Input | Supplied by | Purpose |
+| --- | --- | --- |
+| `PRIVACY_CONFIG_JSON` | controller / operator | The complete notice configuration, inline, outside the checkout |
+| `PRIVACY_CONFIG_FILE` | controller / operator | The same configuration as a file outside the repository |
+| `PRIVACY_NOTICE_URL` | controller / operator | The HTTPS address where the approved notice is published |
+| `PRIVACY_BACKUP_ATTESTED=1` | operator | Backups and their retention were verified |
+| `PRIVACY_RETENTION_SCHEDULED=1` | operator | A retention job is scheduled outside the repository |
+| `PRIVACY_PROXY_LOG_REDACTION=1` | operator | Proxy access logs redact token query strings |
+| `PUBLIC_URL`, `HOST`, `NODE_ENV`, `APP_ENV` | installer | Technical defaults: HTTPS origin, loopback bind, `NODE_ENV` exactly `production` |
+| `INVITATIONS_OPEN`, `ACCESS_REQUESTS_OPEN`, `AUTH_BYPASS_USER`, `ALLOW_AUTH_BYPASS` | installer | Stay closed and empty on a real installation |
+
+The attestation variables are read for presence only: the preflight reports missing
+attestations and never invents a period, a schedule or a backup policy.
+
+## The rule the installer must not break
+
+The installer may choose conservative defaults. It may not set `notice.state` to `approved`,
+fill `approvedBy`, `approvedAt` or `reviewRef`, or publish a notice on the controller's
+behalf. `approved` means the controller reviewed and accepted the text; an installer who
+sets it turns a legal statement into a configuration flag. A self-hosted installation that
+has no controller configuration of its own stays in the `example` state and publishes no
+notice.
+
+The same rule applies to the reverse direction: do not lower a conservative default to make
+the preflight pass. Fix the configuration, or record the decision with the controller.
+
+## Related documents
+
+- [`docs/privacy-notice-states.md`](privacy-notice-states.md) — notice states, validation and
+  the onboarding gate.
+- [`config/privacy.example.json`](../config/privacy.example.json) — the synthetic example
+  configuration, in the `example` state, that publishes nothing.

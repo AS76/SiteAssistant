@@ -187,6 +187,7 @@ import './demo-seed-safety.test.mjs';
 import './demo-notice-ui.test.mjs';
 import './privacy.test.mjs';
 import './privacy-notice.test.mjs';
+import './privacy-check.test.mjs';
 import './invite-only-access.test.mjs';
 import './retention-auth-events.test.mjs';
 import './erasure-request.test.mjs';
