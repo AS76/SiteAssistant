@@ -94,27 +94,81 @@ Resolution order:
 
 The fallback stays fixed on purpose: the automated tests, including the browser regression suites, pin absolute diary dates, so an implicit "today" would make the suite time-dependent. The hosted demo does not rely on the fallback: the nightly reset (`demo-dataset-reset`) exports `DEMO_REFERENCE_DAY` with the current UTC date before running `seed-demo.mjs --reset-apply`, so the public dataset is refreshed around the current day without manual work.
 
-To reproduce a specific day in a self-hosted instance:
+To reproduce a specific day from an empty database, use the rebuild command. It creates and
+migrates a missing SQLite file, or uses an already migrated empty database — SQLite or
+PostgreSQL, since PostgreSQL is inspected and never migrated — and applies FITT and then
+Northline with the same marker the seed commands require:
 
 ```sh
 DEMO_REFERENCE_DAY=2026-12-08 APP_ENV=demo DB_DRIVER=pg DATABASE_URL=... \
-  node server/seed-demo.mjs --reset-apply
-DEMO_REFERENCE_DAY=2026-12-08 APP_ENV=demo DB_DRIVER=pg DATABASE_URL=... \
-  node server/seed-northline.mjs --apply
+  node scripts/demo-rebuild.mjs --manifest demo-manifest.json
 ```
 
-The second step is not optional. `seed-demo --reset-apply` resets the shared demo dataset
-and reconciles it against its ledger; it does not apply the Northline site dataset. Running
-only the first step leaves the Northline sites empty or frozen at their previous day, which
-is exactly the incident this document was written about.
+The nightly refresh of the hosted demo keeps its own path, because it starts from a database
+that already carries the previous day: `seed-demo.mjs --reset-apply` and then
+`seed-northline.mjs --apply`, both with `DEMO_REFERENCE_DAY` exported. The second step is not
+optional. `seed-demo --reset-apply` resets the shared demo dataset and reconciles it against its
+ledger; it does not apply the Northline site dataset. Running only the first step leaves the
+Northline sites empty or frozen at their previous day, which is exactly the incident this
+document was written about.
 
 Omitting the variable keeps the historical fixture dates, which is what the test suite expects.
+Two independent rebuilds with the same day and the same checkout revision produce one identical
+manifest aggregate.
 
 Moving the day of an already seeded demo does not need a reset first: the next apply detects that the stored site window belongs to another day and rebuilds the Northline fixture inside its own transaction, then writes the new window. The rows a person created in the demo are left in place; only the rows the seed owns are replaced.
 
+## Rebuild from an empty database
+
+`scripts/demo-rebuild.mjs` (also `npm run demo:rebuild`) is the audited command behind the
+empty-database rebuild gate:
+
+```sh
+APP_ENV=demo DEMO_REFERENCE_DAY=2026-12-08 npm run demo:rebuild -- --manifest demo-manifest.json
+APP_ENV=demo npm run demo:rebuild -- --verify demo-manifest.json
+```
+
+Preconditions and behaviour:
+
+- **Environment.** `APP_ENV=demo` is required and `NODE_ENV=production` is refused before any
+  write, both for the rebuild and for the FITT seed CLI.
+- **Empty target.** The marker table must be empty, `sites`, `users`, `demo_seed_records` and
+  every other business, audit and authentication table must have no rows, and a legacy 054
+  ledger is refused. A migrated database legitimately contains migration bookkeeping, the HSE
+  form catalogue and reference lookups; those tables are listed in `PREPROVISIONED_TABLES`.
+  Existing rows are never adopted or registered; a future migration that seeds reference data
+  must extend that list or the rebuild fails closed.
+- **Target selection.** SQLite uses `DATA_DIR` or `--database`. An explicit `--database` must
+  be a non-empty pathname: an empty or whitespace-only value is refused, and an empty
+  `DATA_DIR` is ignored instead of selecting a temporary database that SQLite would discard
+  on close. `DATA_DIR` is used when it is non-empty, and `./data/app.db` is the fallback. A
+  missing file, or a file without any table, is created and migrated. A file that already
+  holds tables is opened without migrations — openDb's HSE catalogue seed rewrites inspection
+  rows, and a refusal must never follow a write — so it must already carry the schema.
+  PostgreSQL uses `DB_DRIVER=pg` and `DATABASE_URL` and is inspected, never prepared: it is
+  opened with `migrate: false, initializeSchema: false`, the required tables (`sites`,
+  `users`, `demo_seed_environment`, `demo_seed_records`, `schema_migrations`) are verified,
+  and a target that was never migrated fails with "apply the migrations first" without a
+  single write. The empty check thus runs before any migration or catalogue backfill on both
+  engines. Creating the PostgreSQL schema from the rebuild is the H4-1b residual: apply
+  `server/migrations/pg` to the target yourself. No CI evidence of a real-PostgreSQL rebuild
+  exists yet.
+- **Order and atomicity.** The marker (migration 055) and both applies — FITT, then Northline —
+  run in a single transaction; the seed appliers nest as savepoints. A failure leaves an
+  existing database unmarked and unchanged, and removes a SQLite file the command created,
+  together with `-wal`, `-shm` and `-journal`.
+- **Manifest.** After the commit the same-engine manifest is built and written atomically to
+  `--manifest` with the dialect, seed revision and reference day; `--json` reports the counts
+  and the manifest path. `--verify` rebuilds the manifest from the existing database in one
+  read transaction and compares row fingerprints, with the dialect checked first, and never
+  writes.
+- **Attachments.** Off by default. `--upload-attachments` uses the Northline materialisation
+  contract; without the `S3_*` variables it fails with `STORAGE_NOT_CONFIGURED` and keeps the
+  committed rows, so no object is written. FITT accounts and media remain H4-3 and H4-4.
+
 ## Canonical synthetic-demo manifest
 
-`server/demo-manifest.mjs` records the synthetic demo as a canonical, reproducible manifest, and `scripts/demo-manifest.mjs` verifies a database against one. The contract is same-engine reproducibility: two independent rebuilds on the same dialect and seed version produce one identical `aggregate_sha256`, and the H4-1 rebuild will use the same dialect as the manifest it is checked against. Cross-engine agreement is useful evidence, not a hash contract: verification compares the recorded dialect first, so a manifest built on the other engine fails with one `dialect` difference and is never reported as a content mismatch. The manifest is the evidence artifact for the future empty-database rebuild gate (H4-1), not yet a rebuild command, and it is not a legal or retention claim. It is also not the ownership ledger: the ledger says who owns a row, the manifest pins what the covered database contains.
+`server/demo-manifest.mjs` records the synthetic demo as a canonical, reproducible manifest, and `scripts/demo-manifest.mjs` verifies a database against one. The contract is same-engine reproducibility: two independent rebuilds on the same dialect and seed version produce one identical `aggregate_sha256`, and the rebuild records and checks the manifest on the same dialect. Cross-engine agreement is useful evidence, not a hash contract: verification compares the recorded dialect first, so a manifest built on the other engine fails with one `dialect` difference and is never reported as a content mismatch. The rebuild command (H4-1) writes this manifest at the end of its single transaction; the manifest CLI can still record or verify one against an already provisioned database. It is not a legal or retention claim. It is also not the ownership ledger: the ledger says who owns a row, the manifest pins what the covered database contains.
 
 Record a manifest from a provisioned demo database:
 
