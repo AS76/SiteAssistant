@@ -71,6 +71,15 @@ export async function decideSignup(db, token, decision, { mailer, demoSandbox = 
   if (!['approve', 'reject'].includes(decision)) throw invalid('Decision must be approve or reject.');
   if (typeof token !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(token)) throw gone();
   requirePublicUrl(publicUrl);
+  // Deliberately outside the global auth-mutation boundary
+  // (server/auth-mutation-lock.mjs). The approve path creates an account and
+  // demo-sandbox membership, but the decision is already elected by exactly
+  // one winner through the conditional update below, and the transaction
+  // must send mail (the welcome message) inside itself: dragging the global
+  // boundary across mail delivery would serialize every authority mutation
+  // behind the mail transport. The only grant here is demo membership on
+  // demo-sandbox sites for a brand-new account, and any interleaving with
+  // another authority mutation yields a valid serial outcome.
   return await db.transaction(async tx => {
     const at = new Date(), cutoff = new Date(at.getTime() - DECISION_TTL).toISOString();
     const row = await readSignupRequest(tx, token, at);

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { DEMO_ROLE, RepositoryError, compareModuleShadowDecision, requireRole } from './repository.mjs';
+import { DEMO_ROLE, RepositoryError, compareModuleShadowDecision, lockActorLifecycle, requireRole } from './repository.mjs';
+import { withAuthMutation } from './auth-mutation-lock.mjs';
 
 export const MODULES = Object.freeze([
   'overview', 'tasks', 'deviations', 'diary', 'progress', 'bookings', 'wbs', 'impacts',
@@ -103,7 +104,13 @@ export async function ownModuleAccess(db, user) {
 export async function saveModuleAccess(db, { siteId, memberId, module, allowed }, user) {
   if (typeof siteId !== 'string' || !uuid.test(siteId)) invalid();
   const site = siteId.toLowerCase();
-  return db.transaction(async tx => {
+  return withAuthMutation(db, async tx => {
+    // The global auth-mutation boundary was acquired first (withAuthMutation);
+    // the actor lifecycle lock below is defense in depth (user → site), like
+    // setMember and roleMutationContext: a concurrent deactivation of the actor
+    // either commits first and the post-lock role rechecks refuse, or waits
+    // here and removes the grant this transaction committed.
+    await lockActorLifecycle(tx, user.id);
     await requireRole(tx, site, user, ['owner']);
     // Share the site lock with role changes, so membership is stable during the upsert.
     await tx.run('UPDATE sites SET id = id WHERE id = ?', site);
