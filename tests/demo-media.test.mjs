@@ -196,7 +196,9 @@ test('upload-only writes the declared FITT bytes for an existing marked demo', a
     async put(key, body, { mime, sha256 }) { writes.set(key, { body, mime, sha256 }); },
     async get() { throw new Error('a created object is never read back'); },
   };
-  const result = await withDemoEnvironment(() => uploadDemoAttachments({ db, storage }));
+  // This test file imports seed-demo (and therefore seed-northline) before the
+  // upload path runs, so Northline has already resolved its own fallback day.
+  const result = await withDemoEnvironment(() => uploadDemoAttachments({ db, storage, referenceDay: '2026-11-19' }));
   assert.equal(result.ok, true);
   assert.equal(result.dialect, 'sqlite');
   assert.equal(result.attachments.created, mediaPlan().length);
@@ -217,7 +219,7 @@ test('upload-only refuses an unmarked database before any storage write', async 
     async get() { throw new Error('no read expected'); },
   };
   await assert.rejects(
-    () => withDemoEnvironment(() => uploadDemoAttachments({ db, storage })),
+    () => withDemoEnvironment(() => uploadDemoAttachments({ db, storage, referenceDay: '2026-11-19' })),
     /marker is missing or invalid/,
   );
   assert.equal(writes, 0);

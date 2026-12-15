@@ -173,7 +173,7 @@ function nestedSavepoints(executor, prefix) {
 // against the day the manifest will record. One process therefore rebuilds one
 // reference day: a second call in the same process that asks for another day
 // fails here instead of mixing two days into one database.
-async function loadSeeds(day) {
+async function loadSeeds(day, { uploadOnly = false } = {}) {
   const previous = process.env.DEMO_REFERENCE_DAY;
   if (day !== null) process.env.DEMO_REFERENCE_DAY = day;
   let modules;
@@ -185,7 +185,10 @@ async function loadSeeds(day) {
   }
   const [demo, northline] = modules;
   for (const [name, module] of [['FITT', demo], ['Northline', northline]]) {
-    if (day !== null && module.REFERENCE_DAY !== day) {
+    // Upload-only never applies FITT; its media descriptors do not depend on the
+    // day, so an already-imported FITT module may carry the fallback. Northline
+    // locators and bytes do depend on the day and must match.
+    if (day !== null && module.REFERENCE_DAY !== day && !(uploadOnly && name === 'FITT')) {
       throw new Error(`${name} seed already resolved reference day ${module.REFERENCE_DAY} in this process, not ${day}. `
         + 'Run one rebuild per process and per reference day.');
     }
@@ -458,9 +461,13 @@ export async function rebuildDemo({
 // required, and only the attachment bytes named by existing rows are written.
 // This is the retry path when a rebuild was completed without storage or an
 // upload was interrupted.
-export async function uploadDemoAttachments({ db, path, storage } = {}) {
+export async function uploadDemoAttachments({ db, path, storage, referenceDay } = {}) {
   refuseProduction();
   requireDemoAppEnv();
+  const day = referenceDay ?? process.env.DEMO_REFERENCE_DAY;
+  if (typeof day !== 'string' || !day.trim()) {
+    throw new Error('An upload-only retry requires DEMO_REFERENCE_DAY (YYYY-MM-DD), the reference day used to provision the demo.');
+  }
   const attached = !db;
   const driver = attached ? (process.env.DB_DRIVER || 'sqlite') : db.kind;
   if (attached && driver !== 'sqlite' && driver !== 'pg') throw new Error(`Unknown DB_DRIVER: ${driver}`);
@@ -483,7 +490,7 @@ export async function uploadDemoAttachments({ db, path, storage } = {}) {
       }
     }
     await requireDemoDatabase(connection, { readOnly: true });
-    const seeds = await loadSeeds(null);
+    const seeds = await loadSeeds(day, { uploadOnly: true });
     return {
       ok: true,
       dialect: driver,

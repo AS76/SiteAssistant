@@ -189,11 +189,12 @@ Preconditions and behaviour:
   `--upload-attachments` needs `S3_ENDPOINT`, `S3_BUCKET`, `S3_ACCESS_KEY` and `S3_SECRET_KEY`;
   without them it fails with `STORAGE_NOT_CONFIGURED` before any object is written and keeps
   every committed row, so the metadata survives and a later run can retry. `--upload-attachments-only`
-  is that retry path: it opens an existing marked demo read-only, requires the provisioning marker
-  and the FITT attachment rows, validates the declared objects and uploads both datasets without
-  seeding, resetting or recreating the database. It cannot be combined with `--verify`, `--manifest`
-  or `--upload-attachments`, and a database without the marker or without FITT rows is refused
-  before any object is written. There is no disk fallback, and `--reset` removes only the
+  is that retry path: it opens an existing marked demo read-only, requires the provisioning marker,
+  `DEMO_REFERENCE_DAY` and the FITT attachment rows, validates the declared objects and uploads both
+  datasets without seeding, resetting or recreating the database. The reference day is required
+  because Northline filenames, locators and bytes depend on it. It cannot be combined with `--verify`,
+  `--manifest` or `--upload-attachments`, and a database without the marker, the reference day or
+  without FITT rows is refused before any object is written. There is no disk fallback, and `--reset` removes only the
   fixture-owned rows. A reused S3 bucket may already hold objects at the same locators: an identical
   object is counted as existing, different bytes are refused, and the provisioning marker says
   nothing about the bucket. Use a fresh prefix (or a fresh bucket) for a new demo, or delete the

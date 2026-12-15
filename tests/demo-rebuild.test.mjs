@@ -501,6 +501,19 @@ test('--upload-attachments-only retries an existing marked demo without rebuildi
   assert.deepEqual(await tableCounts(path, ['sites', 'users', 'attachments', 'demo_seed_records']), before);
 });
 
+test('--upload-attachments-only requires the reference day', async t => {
+  const directory = await tempDirectory(t);
+  const path = join(directory, 'demo.db');
+  const build = cli(['--json'], { path });
+  assert.equal(build.status, 0, build.stderr);
+
+  const missing = cli(['--upload-attachments-only', '--json'], {
+    path, env: { DEMO_REFERENCE_DAY: '', S3_ENDPOINT: '', S3_BUCKET: '', S3_ACCESS_KEY: '', S3_SECRET_KEY: '' },
+  });
+  assert.notEqual(missing.status, 0);
+  assert.match(missing.stderr, /DEMO_REFERENCE_DAY/);
+});
+
 test('upload-only starts Northline descriptors in a fresh process', async t => {
   const directory = await tempDirectory(t);
   const path = join(directory, 'demo.db');
