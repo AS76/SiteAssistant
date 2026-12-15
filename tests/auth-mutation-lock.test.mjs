@@ -1,7 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  AUTH_MUTATION_LOCK_KEY,
   AUTH_MUTATION_LOCK_NAMESPACE,
   AUTH_MUTATION_LOCK_SQL,
   withAuthMutation,
@@ -34,7 +33,7 @@ test('withAuthMutation acquires the transaction-scoped advisory boundary as its 
   assert.equal(statements.length, 2);
   assert.equal(statements[0].method, 'get');
   assert.equal(statements[0].sql, AUTH_MUTATION_LOCK_SQL);
-  assert.deepEqual(statements[0].params, [AUTH_MUTATION_LOCK_NAMESPACE, AUTH_MUTATION_LOCK_KEY]);
+  assert.deepEqual(statements[0].params, [AUTH_MUTATION_LOCK_NAMESPACE]);
   assert.match(statements[1].sql, /^UPDATE users/);
 });
 
@@ -94,7 +93,7 @@ test('sendInvitation claims and records delivery inside the auth boundary, with 
     assert.ok(statements.length > 0);
     assert.equal(statements[0].method, 'get');
     assert.equal(statements[0].sql, AUTH_MUTATION_LOCK_SQL);
-    assert.deepEqual(statements[0].params, [AUTH_MUTATION_LOCK_NAMESPACE, AUTH_MUTATION_LOCK_KEY]);
+    assert.deepEqual(statements[0].params, [AUTH_MUTATION_LOCK_NAMESPACE]);
   }
   assert.deepEqual(deliverWhileOpen, [0], 'deliver must run outside any auth transaction');
 });
@@ -137,7 +136,7 @@ function assertSessionBoundary(statements, kind, writePattern) {
   if (kind === 'pg') {
     assert.equal(statements[0].method, 'get');
     assert.equal(statements[0].sql, AUTH_MUTATION_LOCK_SQL);
-    assert.deepEqual(statements[0].params, [AUTH_MUTATION_LOCK_NAMESPACE, AUTH_MUTATION_LOCK_KEY]);
+    assert.deepEqual(statements[0].params, [AUTH_MUTATION_LOCK_NAMESPACE]);
     assert.equal(writeIndex, 1, 'the advisory boundary must directly precede the session write');
   } else {
     assert.ok(!statements.some(statement => statement.sql === AUTH_MUTATION_LOCK_SQL),
@@ -206,7 +205,7 @@ for (const kind of ['pg', 'sqlite']) {
     if (kind === 'pg') {
       assert.equal(statements[0].method, 'get');
       assert.equal(statements[0].sql, AUTH_MUTATION_LOCK_SQL);
-      assert.deepEqual(statements[0].params, [AUTH_MUTATION_LOCK_NAMESPACE, AUTH_MUTATION_LOCK_KEY]);
+      assert.deepEqual(statements[0].params, [AUTH_MUTATION_LOCK_NAMESPACE]);
       assert.match(statements[1].sql, /^UPDATE users SET id = id/);
     } else {
       assert.ok(!statements.some(statement => statement.sql === AUTH_MUTATION_LOCK_SQL));
@@ -215,11 +214,13 @@ for (const kind of ['pg', 'sqlite']) {
   });
 }
 
-test('the boundary constants are stable, distinct int4 values', () => {
-  for (const value of [AUTH_MUTATION_LOCK_NAMESPACE, AUTH_MUTATION_LOCK_KEY]) {
-    assert.ok(Number.isInteger(value) && value >= 0 && value < 2 ** 31, `${value} must fit a signed int4`);
-  }
-  assert.notEqual(AUTH_MUTATION_LOCK_NAMESPACE, AUTH_MUTATION_LOCK_KEY);
-  // Two-argument form: the SQL must carry exactly two placeholders.
-  assert.equal((AUTH_MUTATION_LOCK_SQL.match(/\?/g) || []).length, 2);
+test('the boundary namespace is a stable int4 and the SQL keys on the current schema hash', () => {
+  assert.ok(Number.isInteger(AUTH_MUTATION_LOCK_NAMESPACE) &&
+    AUTH_MUTATION_LOCK_NAMESPACE >= 0 && AUTH_MUTATION_LOCK_NAMESPACE < 2 ** 31,
+  `${AUTH_MUTATION_LOCK_NAMESPACE} must fit a signed int4`);
+  // Two-argument form with a single bound namespace placeholder; the second
+  // key is computed in PostgreSQL from the current schema.
+  assert.equal((AUTH_MUTATION_LOCK_SQL.match(/\?/g) || []).length, 1);
+  assert.match(AUTH_MUTATION_LOCK_SQL, /current_schema\(\)/);
+  assert.match(AUTH_MUTATION_LOCK_SQL, /hashtext\(/);
 });

@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { isPg, openTestDb } from './helpers/db.mjs';
 import { canManageInvitations, changePermission, deactivateAccount, reactivateAccount } from '../server/admin.mjs';
-import { AUTH_MUTATION_LOCK_KEY, AUTH_MUTATION_LOCK_NAMESPACE, AUTH_MUTATION_LOCK_SQL } from '../server/auth-mutation-lock.mjs';
+import { AUTH_MUTATION_LOCK_NAMESPACE, AUTH_MUTATION_LOCK_SQL } from '../server/auth-mutation-lock.mjs';
 import { authenticate, createLoginLimiter, hashPassword, login, tokenHash } from '../server/auth.mjs';
 import { readPasswordReset } from '../server/signup.mjs';
 import { activateInvitation, createInvitation, readInvitation, reissueInvitation, retryInvitation } from '../server/invitations.mjs';
@@ -482,11 +482,13 @@ function holdAdvisoryLock(connection, { notifyHeld, release }) {
   };
 }
 
-// The blocked backend must be waiting on the global auth-mutation advisory
-// lock: its only non-granted lock is the boundary `advisory` entry (classid
-// and objid are the boundary constants), the blocker named by
-// `pg_blocking_pids` is the holder, and it holds no granted lock on any
-// authority table — it has not reached row locks or mutations yet.
+// The blocked backend must be waiting on the schema-scoped auth-mutation
+// advisory lock: its only non-granted lock is a boundary `advisory` entry in
+// the fixed namespace (the second key is hashtext(current_schema())), the
+// blocker named by `pg_blocking_pids` is the holder, and it holds no granted
+// lock on any authority table — it has not reached row locks or mutations yet.
+// Matching the namespace plus the actual blocker keeps parallel tests in other
+// schemas from being mistaken for this one's waiter.
 async function waitForAdvisoryWait(probe, schema, { blockedBy }) {
   const deadline = Date.now() + 10000;
   for (;;) {
@@ -495,8 +497,7 @@ async function waitForAdvisoryWait(probe, schema, { blockedBy }) {
         WHERE NOT l.granted AND l.pid <> pg_backend_pid()`);
     for (const row of rows) {
       if (row.locktype !== 'advisory' ||
-          Number(row.classid) !== AUTH_MUTATION_LOCK_NAMESPACE ||
-          Number(row.objid) !== AUTH_MUTATION_LOCK_KEY) continue;
+          Number(row.classid) !== AUTH_MUTATION_LOCK_NAMESPACE) continue;
       const blockers = await probe.all(
         'SELECT unnest(pg_blocking_pids(?::integer)) AS blocker', row.pid);
       if (!blockers.some(entry => entry.blocker === blockedBy)) continue;
@@ -529,7 +530,7 @@ async function raceOnBoundary(t, db, peer, probe, schema, { setup, mutation, ref
   const deactivation = deactivateAccount(holdAdvisoryLock(db, { notifyHeld, release }), fixture.actor.email, 'Race');
   const deactivationPid = await Promise.race([held, deactivation]);
 
-  const competing = mutation(fixture);
+  const competing = mutation(fixture)();
   await waitForAdvisoryWait(probe, schema, { blockedBy: deactivationPid });
 
   releaseBoundary();
@@ -1418,11 +1419,15 @@ test('the advisory boundary is released on rollback: a refused last-owner deacti
     // Refused by the last-enabled-owner guard: the transaction rolls back.
     await t.assert.rejects(deactivateAccount(db, owner.email), { code: 'LAST_OWNER' });
     // The transaction-scoped advisory lock died with the rollback: no backend
-    // holds the boundary key, and the refused account is untouched.
+    // holds this schema's boundary key, and the refused account is untouched.
+    // pg_locks exposes classid/objid as unsigned oid values, so compare the
+    // schema hash on the same unsigned 32-bit scale.
     const held = await probe.all(
       `SELECT l.pid FROM pg_locks l WHERE l.locktype = 'advisory'
-         AND l.classid::int = ? AND l.objid::int = ? AND l.pid <> pg_backend_pid()`,
-      AUTH_MUTATION_LOCK_NAMESPACE, AUTH_MUTATION_LOCK_KEY);
+         AND l.classid::bigint = ?::bigint
+         AND l.objid::bigint = (hashtext(current_schema())::bigint & 4294967295)
+         AND l.pid <> pg_backend_pid()`,
+      AUTH_MUTATION_LOCK_NAMESPACE);
     assert.deepEqual(held, []);
     assert.equal((await db.get('SELECT disabled_at FROM users WHERE id = ?', owner.id)).disabled_at, null);
 

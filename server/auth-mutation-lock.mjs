@@ -10,17 +10,22 @@
 //
 // - PostgreSQL: the **first statement** of the transaction takes a
 //   transaction-scoped exclusive advisory lock
-//   (`pg_advisory_xact_lock(namespace, key)`). PostgreSQL releases it
-//   automatically on COMMIT and on ROLLBACK, so a refused mutation (for
-//   example the LAST_OWNER guard) frees the boundary even when it wrote
-//   nothing, and the next mutation always proceeds.
+//   (`pg_advisory_xact_lock(namespace, hashtext(current_schema()))`).
+//   PostgreSQL releases it automatically on COMMIT and on ROLLBACK, so a
+//   refused mutation (for example the LAST_OWNER guard) frees the boundary
+//   even when it wrote nothing, and the next mutation always proceeds.
+//   The key is the fixed int4 namespace plus a stable hash of the current
+//   schema: every session working in an installation's schema contends on the
+//   same boundary, while tests or tenants sharing one database but using
+//   different schemas do not block each other.
 // - SQLite: one connection serves every operation through a single queue, so
 //   `SqliteStorage.transaction` already serializes every write globally.
 //   The helper falls back to a plain `db.transaction` there and keeps the
 //   same code path on both engines.
 //
-// The two int4 constants below are the boundary and are fixed forever: they
-// must never be changed or reused for anything else. They differ from the
+// The namespace constant below is part of the boundary and is fixed forever:
+// it must never be changed or reused for anything else. The schema hash is
+// computed by PostgreSQL in the same statement. Both differ from the
 // single-key advisory lock used by auth-event pruning (migrations 110/112)
 // and from the demo-reset lock in seed-demo.mjs.
 //
@@ -32,16 +37,17 @@
 // callback and never a network call.
 
 export const AUTH_MUTATION_LOCK_NAMESPACE = 0x41555448; // 'AUTH' as int4
-export const AUTH_MUTATION_LOCK_KEY = 0x4d555458; // 'MUTX' as int4
 
 // The exact statement issued on PostgreSQL; tests match it to prove the
-// boundary precedes every row lock.
-export const AUTH_MUTATION_LOCK_SQL = 'SELECT pg_advisory_xact_lock(?, ?)';
+// boundary precedes every row lock. The second key is the stable hash of
+// current_schema(), so the boundary is per schema/installation.
+export const AUTH_MUTATION_LOCK_SQL =
+  'SELECT pg_advisory_xact_lock(?::integer, hashtext(current_schema()))';
 
 export function withAuthMutation(db, run) {
   return db.transaction(async tx => {
     if (tx.kind === 'pg') {
-      await tx.get(AUTH_MUTATION_LOCK_SQL, AUTH_MUTATION_LOCK_NAMESPACE, AUTH_MUTATION_LOCK_KEY);
+      await tx.get(AUTH_MUTATION_LOCK_SQL, AUTH_MUTATION_LOCK_NAMESPACE);
     }
     return run(tx);
   });
