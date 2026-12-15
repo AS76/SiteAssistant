@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { closeDb, openDb } from './db.mjs';
+import { withAuthMutation } from './auth-mutation-lock.mjs';
 import { demoteDemoOwners } from './demo-sandbox.mjs';
 import { DEMO_ROLE, RepositoryError } from './repository.mjs';
 import { normalizeEmail } from './signup.mjs';
@@ -21,7 +22,7 @@ export async function changePermission(db, action, permission, address) {
     throw new RepositoryError(400, 'Usage: npm run admin -- grant|revoke invitations.manage <email>', 'INVALID_COMMAND');
   }
   const email = normalizeEmail(address);
-  const state = await db.transaction(async tx => {
+  const state = await withAuthMutation(db, async tx => {
     // Serialize grants and revocations for this user, including when no grant exists.
     const user = await tx.get('UPDATE users SET id = id WHERE lower(email) = ? RETURNING id, demo_sandbox', email);
     const at = new Date().toISOString();
@@ -93,7 +94,7 @@ async function recordLifecycleEvent(tx, { user, event, outcome, detail, at }) {
 export async function deactivateAccount(db, address, reason) {
   const email = normalizeEmail(address);
   const sanitized = sanitizeAccountReason(reason);
-  const state = await db.transaction(async tx => {
+  const state = await withAuthMutation(db, async tx => {
     const at = new Date().toISOString();
     // Serialize against the target row, including when the email names no
     // account, so concurrent lifecycle commands cannot interleave.
@@ -208,7 +209,7 @@ export async function deactivateAccount(db, address, reason) {
 export async function reactivateAccount(db, address, reason) {
   const email = normalizeEmail(address);
   const sanitized = sanitizeAccountReason(reason);
-  const state = await db.transaction(async tx => {
+  const state = await withAuthMutation(db, async tx => {
     const at = new Date().toISOString();
     const user = await tx.get('UPDATE users SET id = id WHERE lower(email) = ? RETURNING id, demo_sandbox, disabled_at', email);
     if (!user) {
@@ -236,6 +237,11 @@ export async function reactivateAccount(db, address, reason) {
 }
 
 export async function markDemoSite(db, code) {
+  // Outside the auth-mutation boundary on purpose: a single-row demo
+  // classification write that grants nothing. It never creates, revokes or
+  // downgrades membership, roles, modules, permissions or account state, and
+  // any interleaving with an authority mutation yields a valid serial
+  // outcome (it can only make the demo checks in assignDemoUser pass).
   const site = await db.get('UPDATE sites SET demo_sandbox = TRUE WHERE code = ? RETURNING id', code);
   if (!site) throw new RepositoryError(404, 'Site code does not exist.', 'SITE_NOT_FOUND');
   return { site_id: site.id, demo_sandbox: true };
@@ -243,7 +249,7 @@ export async function markDemoSite(db, code) {
 
 export async function assignDemoUser(db, address, siteCode) {
   const email = normalizeEmail(address);
-  return db.transaction(async tx => {
+  return withAuthMutation(db, async tx => {
     const user = await tx.get('UPDATE users SET demo_sandbox = TRUE WHERE lower(email) = ? RETURNING id', email);
     if (!user) throw new RepositoryError(404, 'User not found.', 'USER_NOT_FOUND');
     if (siteCode !== undefined) {

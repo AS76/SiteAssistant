@@ -3,6 +3,7 @@ import { createSession, hashPassword, tokenHash } from './auth.mjs';
 import { recordAuthEvent } from './auth-events.mjs';
 import { deliver, invitationEmail, MailNotConfiguredError, MailOutcomeUnknownError, MailRejectedError } from './auth-mail.mjs';
 import { privacyNoticeUrl } from './privacy-notice.mjs';
+import { withAuthMutation } from './auth-mutation-lock.mjs';
 import { canManageInvitations, INVITATION_PERMISSION } from './admin.mjs';
 import { DEMO_ROLE, RepositoryError, ROLES } from './repository.mjs';
 import { normalizeEmail, requirePublicUrl } from './signup.mjs';
@@ -186,16 +187,16 @@ export async function createInvitation(db, email, actor, {
   }
   const siteId = cantiere_id?.toLowerCase() ?? null;
   const token = randomBytes(32).toString('base64url');
-  const id = await db.transaction(async tx => {
+  const id = await withAuthMutation(db, async tx => {
     const now = new Date();
     const at = now.toISOString();
-    // Serialize with the actor's account lifecycle before any invitation row
-    // is locked or written. `deactivateAccount` acquires this same user row
-    // lock first, so either it commits before this transaction and the
-    // post-lock authority recheck below refuses, or it waits here and its
-    // revocation pass sees the invitation created by this transaction. This
-    // keeps the lock order user → invitation → site, the same order
-    // `deactivateAccount` follows, so no deadlock cycle is introduced.
+    // The global auth-mutation boundary was acquired first (withAuthMutation);
+    // the actor's user row lock below is defense in depth: `deactivateAccount`
+    // acquires this same row lock, so either it commits before this
+    // transaction and the post-lock authority recheck below refuses, or it
+    // waits here and its revocation pass sees the invitation created by this
+    // transaction. This keeps the lock order user → invitation → site, the
+    // same order `deactivateAccount` follows.
     await tx.run('UPDATE users SET id = id WHERE id = ?', actor);
     const expired = await tx.get(`UPDATE invitations SET revoked_at = ?
       WHERE email = ? AND ${pending} AND expires_at <= ? RETURNING id`, at, email, at);
@@ -233,7 +234,7 @@ export async function activateInvitation(db, invitation, password, confirmation,
     throw new RepositoryError(400, invitationMessage(invitation.locale, code), code);
   }
   const encoded = await hashPassword(password);
-  return db.transaction(async tx => {
+  return withAuthMutation(db, async tx => {
     const at = new Date();
     const timestamp = at.toISOString();
     const row = await tx.get(`UPDATE invitations SET used_at = ?
@@ -287,7 +288,7 @@ export async function revokeInvitation(db, value, actor, attemptAccount) {
   const row = await db.get(`SELECT id, email FROM invitations WHERE ${field} = ? AND ${pending}`, target);
   if (!row) throw notFound();
   attemptAccount?.(row.email);
-  return db.transaction(async tx => {
+  return withAuthMutation(db, async tx => {
     const at = new Date().toISOString();
     const result = await tx.run(`UPDATE invitations SET revoked_at = ? WHERE id = ? AND ${pending}`, at, row.id);
     if (actor !== null && !await canManageInvitations(tx, actor)) throw forbidden();
@@ -322,16 +323,16 @@ export async function reissueInvitation(db, value, { mailer, publicUrl }) {
   const current = await db.get(`SELECT id, created_by FROM invitations WHERE ${field} = ? AND ${pending}`, target);
   if (!current) throw notFound();
   const token = randomBytes(32).toString('base64url');
-  const id = await db.transaction(async tx => {
+  const id = await withAuthMutation(db, async tx => {
     const now = new Date();
     const at = now.toISOString();
-    // Same serialization as createInvitation: the original creator's user row
-    // is locked first, in the user → invitation order `deactivateAccount`
-    // follows. A concurrent deactivation either commits first — the creator is
-    // then disabled and the previous invitation revoked, so the rechecks below
-    // refuse — or waits for this transaction and revokes the replacement when
-    // it runs. Either way the disabled account never keeps a usable pending
-    // invitation.
+    // Same defense-in-depth serialization as createInvitation, behind the
+    // global boundary: the original creator's user row is locked in the
+    // user → invitation order `deactivateAccount` follows. A concurrent
+    // deactivation either commits first — the creator is then disabled and
+    // the previous invitation revoked, so the rechecks below refuse — or
+    // waits for this transaction and revokes the replacement when it runs.
+    // Either way the disabled account never keeps a usable pending invitation.
     const creator = await tx.get('UPDATE users SET id = id WHERE id = ? RETURNING id, disabled_at', current.created_by);
     if (!creator || creator.disabled_at) throw notFound();
     const previous = await tx.get(`UPDATE invitations SET revoked_at = ?

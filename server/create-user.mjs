@@ -4,6 +4,7 @@ import process from 'node:process';
 import { hashPassword } from './auth.mjs';
 import { DEMO_ROLE, ROLES } from './repository.mjs';
 import { openDb, closeDb } from './db.mjs';
+import { withAuthMutation } from './auth-mutation-lock.mjs';
 
 // Only fixed, application-owned messages are safe to print; never echo input or driver errors.
 class UserError extends Error {
@@ -39,7 +40,9 @@ export async function createUser(db, { email, name, password, siteCode, role }) 
     throw new UserError('Password must contain at least 12 characters.', 2);
   }
   validateAssignment(siteCode, role);
-  return await db.transaction(async tx => {
+  // Account creation with an optional membership/role grant is an authority
+  // mutation: it runs inside the global auth-mutation boundary.
+  return await withAuthMutation(db, async tx => {
     if (await tx.get('SELECT id FROM users WHERE lower(email) = ?', email)) {
       throw new UserError('A user with this email already exists.');
     }

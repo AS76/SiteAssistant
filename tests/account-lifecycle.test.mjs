@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { isPg, openTestDb } from './helpers/db.mjs';
-import { canManageInvitations, deactivateAccount, reactivateAccount } from '../server/admin.mjs';
+import { canManageInvitations, changePermission, deactivateAccount, reactivateAccount } from '../server/admin.mjs';
+import { AUTH_MUTATION_LOCK_KEY, AUTH_MUTATION_LOCK_NAMESPACE, AUTH_MUTATION_LOCK_SQL } from '../server/auth-mutation-lock.mjs';
 import { authenticate, createLoginLimiter, hashPassword, login, tokenHash } from '../server/auth.mjs';
 import { readPasswordReset } from '../server/signup.mjs';
 import { activateInvitation, createInvitation, readInvitation, reissueInvitation, retryInvitation } from '../server/invitations.mjs';
@@ -339,16 +340,16 @@ test('concurrent deactivations of the two enabled owners of one site: exactly on
   assert.equal(await count(db, "SELECT COUNT(*) AS total FROM auth_events WHERE event = 'account.deactivate' AND outcome = 'failure'"), 0);
 });
 
-test('concurrent deactivations serialize on the shared site locks on PostgreSQL',
+test('concurrent deactivations serialize on the global auth-mutation boundary on PostgreSQL',
   { skip: !isPg, timeout: 30000 }, async t => {
     const { db, reopen, close } = await openTestDb();
     const peer = await reopen();
-    t.after(async () => { await peer.close(); await close(); });
+    const probe = await reopen();
+    t.after(async () => { await peer.close(); await probe.close(); await close(); });
     const firstOwner = await createUser(db, { email: 'pg-race-first@example.invalid' });
     const secondOwner = await createUser(db, { email: 'pg-race-second@example.invalid' });
-    // Two shared sites: both deactivations lock the same site rows in the
-    // same deterministic site-id order, so the loser blocks on the first
-    // shared lock and the winner completes without a deadlock.
+    // Two shared sites: the loser's guard recheck reports both stranded sites
+    // once the winner commits.
     const first = await createSite(db, 'LC-PR1');
     const second = await createSite(db, 'LC-PR2');
     for (const site of [first, second]) {
@@ -356,41 +357,21 @@ test('concurrent deactivations serialize on the shared site locks on PostgreSQL'
       await addMember(db, site.id, secondOwner.id, 'owner');
     }
 
-    const { promise: locked, resolve: notifyLocked } = Promise.withResolvers();
-    const { promise: release, resolve: releaseFirst } = Promise.withResolvers();
-    const { promise: attempted, resolve: notifyAttempt } = Promise.withResolvers();
-    t.signal.addEventListener('abort', releaseFirst, { once: true });
-    const interceptLock = (connection, intercept) => {
-      let remaining = 1;
-      return {
-        transaction: fn => connection.transaction(tx => fn({
-          ...tx,
-          run: (sql, ...params) => {
-            if (sql === 'UPDATE sites SET id = id WHERE id = ?' && remaining > 0) {
-              remaining -= 1;
-              return intercept(() => tx.run(sql, ...params));
-            }
-            return tx.run(sql, ...params);
-          },
-        })),
-      };
-    };
-    // The first deactivation takes its first site lock and holds it.
-    const winner = deactivateAccount(interceptLock(db, async run => {
-      const result = await run();
-      notifyLocked();
-      await release;
-      return result;
-    }), firstOwner.email, 'Race');
-    await Promise.race([locked, winner]);
-    // The second deactivation reaches the site-level boundary before either
-    // transaction commits: its first site lock attempt blocks on the shared
-    // row, then rechecks the guard and is refused once the winner commits.
-    const loser = deactivateAccount(interceptLock(peer, run => {
-      notifyAttempt();
-      return run();
-    }), secondOwner.email, 'Race');
-    await Promise.race([attempted, loser]).finally(releaseFirst);
+    const { promise: held, resolve: notifyHeld } = Promise.withResolvers();
+    const { promise: release, resolve: releaseBoundary } = Promise.withResolvers();
+    t.signal.addEventListener('abort', releaseBoundary, { once: true });
+    // The first deactivation acquires the global boundary and holds it, so
+    // the second deactivation cannot even start reading: it blocks on the
+    // advisory lock before any row lock or mutation, then rechecks the
+    // last-owner guard against the winner's committed state and is refused.
+    const winner = deactivateAccount(holdAdvisoryLock(db, { notifyHeld, release }), firstOwner.email, 'Race');
+    const winnerPid = await Promise.race([held, winner]);
+
+    const loser = deactivateAccount(peer, secondOwner.email, 'Race');
+    const schema = (await probe.get('SELECT current_schema() AS schema')).schema;
+    await waitForAdvisoryWait(probe, schema, { blockedBy: winnerPid });
+
+    releaseBoundary();
     const settled = await Promise.allSettled([winner, loser]);
     assert.equal(settled.filter(result => result.status === 'fulfilled').length, 1);
     const refused = settled.find(result => result.status === 'rejected');
@@ -399,7 +380,7 @@ test('concurrent deactivations serialize on the shared site locks on PostgreSQL'
     // The losing transaction rechecked under both site locks and reports both
     // stranded sites, in code order.
     assert.deepEqual(refused.reason.details.sites, ['LC-PR1', 'LC-PR2']);
-    // The first transaction to hold the shared site lock wins; the loser's
+    // The first transaction to hold the boundary wins; the loser's
     // transaction aborted before any mutation.
     assert.ok((await db.get('SELECT disabled_at FROM users WHERE id = ?', firstOwner.id)).disabled_at);
     assert.equal((await db.get('SELECT disabled_at FROM users WHERE id = ?', secondOwner.id)).disabled_at, null);
@@ -418,6 +399,12 @@ test('concurrent deactivations serialize on the shared site locks on PostgreSQL'
 // statement order deterministically. The wait itself is engine-guaranteed:
 // a FOR UPDATE/UPDATE on a locked row must block in READ COMMITTED, so the
 // catalog polling below only waits for the lock manager to show the wait.
+//
+// The global auth-mutation boundary (server/auth-mutation-lock.mjs) now
+// serializes authority transactions ahead of these row locks, so the
+// invitation→site orders below are defense in depth; they are still pinned so
+// a regression cannot reintroduce the cross-transaction cycle the boundary
+// replaced.
 //
 // A row-lock wait is not visible as a non-granted relation lock: the blocked
 // backend's wait appears in pg_locks as a non-granted `transactionid` entry
@@ -460,6 +447,113 @@ const waitForBlocked = async (probe, schema, { blockedBy, holds = [], without = 
     await delay(25);
   }
 };
+
+// ---------------------------------------------------------------------------
+// Global auth-mutation boundary on PostgreSQL. Every authority mutation runs
+// through withAuthMutation (server/auth-mutation-lock.mjs), whose first
+// statement is the transaction-scoped advisory lock. A second authority
+// mutation therefore blocks at the advisory lock before it can issue any row
+// lock or mutation; the helpers below pin that wait through
+// pg_locks/pg_blocking_pids instead of relation-lock waits.
+// ---------------------------------------------------------------------------
+
+// Holds the first auth-mutation advisory-lock statement of a transaction —
+// the boundary acquisition — until the caller releases it, and reports the
+// backend pid that owns the boundary.
+function holdAdvisoryLock(connection, { notifyHeld, release }) {
+  let remaining = 1;
+  return {
+    transaction: fn => connection.transaction(tx => fn({
+      ...tx,
+      get: (sql, ...params) => {
+        if (sql.trimStart().startsWith(AUTH_MUTATION_LOCK_SQL) && remaining > 0) {
+          remaining -= 1;
+          return (async () => {
+            const result = await tx.get(sql, ...params);
+            const [{ pid }] = await tx.all('SELECT pg_backend_pid() AS pid');
+            notifyHeld(pid);
+            await release;
+            return result;
+          })();
+        }
+        return tx.get(sql, ...params);
+      },
+    })),
+  };
+}
+
+// The blocked backend must be waiting on the global auth-mutation advisory
+// lock: its only non-granted lock is the boundary `advisory` entry (classid
+// and objid are the boundary constants), the blocker named by
+// `pg_blocking_pids` is the holder, and it holds no granted lock on any
+// authority table — it has not reached row locks or mutations yet.
+async function waitForAdvisoryWait(probe, schema, { blockedBy }) {
+  const deadline = Date.now() + 10000;
+  for (;;) {
+    const rows = await probe.all(
+      `SELECT l.pid, l.locktype, l.classid, l.objid FROM pg_locks l
+        WHERE NOT l.granted AND l.pid <> pg_backend_pid()`);
+    for (const row of rows) {
+      if (row.locktype !== 'advisory' ||
+          Number(row.classid) !== AUTH_MUTATION_LOCK_NAMESPACE ||
+          Number(row.objid) !== AUTH_MUTATION_LOCK_KEY) continue;
+      const blockers = await probe.all(
+        'SELECT unnest(pg_blocking_pids(?::integer)) AS blocker', row.pid);
+      if (!blockers.some(entry => entry.blocker === blockedBy)) continue;
+      const locks = await probe.all(`SELECT l.granted, c.relname FROM pg_locks l
+        JOIN pg_class c ON c.oid = l.relation
+        JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname = ? AND c.relname IN ('users', 'invitations', 'sites')
+          AND l.pid = ?`, schema, row.pid);
+      const granted = locks.filter(entry => entry.granted).map(entry => entry.relname);
+      assert.deepEqual(granted, [],
+        'the blocked backend must hold no authority table lock before the advisory lock grants');
+      return;
+    }
+    if (Date.now() > deadline) throw new Error('no backend was ever blocked on the auth-mutation advisory lock');
+    await delay(25);
+  }
+}
+
+// Runs one boundary overlap deterministically: `setup` builds the fixture
+// whose actor's deactivation wins the boundary, the deactivation holds the
+// advisory lock while `mutation(fixture)` is launched on the peer, the test
+// asserts the peer backend is blocked on the boundary holding no row lock,
+// then the deactivation commits and the competing mutation must be refused
+// with `refuse`. Used by the loop test below.
+async function raceOnBoundary(t, db, peer, probe, schema, { setup, mutation, refuse, verify }) {
+  const fixture = await setup();
+  const { promise: held, resolve: notifyHeld } = Promise.withResolvers();
+  const { promise: release, resolve: releaseBoundary } = Promise.withResolvers();
+  t.signal.addEventListener('abort', releaseBoundary, { once: true });
+  const deactivation = deactivateAccount(holdAdvisoryLock(db, { notifyHeld, release }), fixture.actor.email, 'Race');
+  const deactivationPid = await Promise.race([held, deactivation]);
+
+  const competing = mutation(fixture);
+  await waitForAdvisoryWait(probe, schema, { blockedBy: deactivationPid });
+
+  releaseBoundary();
+  const settled = await Promise.allSettled([deactivation, competing]);
+  assert.equal(settled[0].status, 'fulfilled', 'the deactivation that held the boundary must commit');
+  assert.equal(settled[0].value.changed, true);
+  assert.equal(settled[1].status, 'rejected', 'the competing mutation must be refused after the deactivation commits');
+  assert.equal(settled[1].reason.code, refuse.code);
+  if (refuse.status) assert.equal(settled[1].reason.status, refuse.status);
+  await verify({ fixture, refusal: settled[1].reason });
+  return { fixture, refusal: settled[1].reason };
+}
+
+// One enabled-owner pair on a site: the shape every boundary-race scenario
+// needs (the co-owner keeps the deactivation legal, so the refusal comes from
+// the competing mutation's own recheck and not from the LAST_OWNER guard).
+async function authorityFixture(db, { actorEmail, coOwnerEmail, siteCode }) {
+  const actor = await createUser(db, { email: actorEmail });
+  const coOwner = await createUser(db, { email: coOwnerEmail });
+  const site = await createSite(db, siteCode);
+  await addMember(db, site.id, actor.id, 'owner');
+  await addMember(db, site.id, coOwner.id, 'owner');
+  return { actor, coOwner, site };
+}
 
 test('deactivation locks pending invitations before every site lock on PostgreSQL',
   { skip: !isPg, timeout: 30000 }, async t => {
@@ -703,34 +797,7 @@ test('retry cannot resurrect a revoked or used invitation', async t => {
   assert.equal((await db.get('SELECT delivery_attempts FROM invitations WHERE id = ?', used)).delivery_attempts, 0);
 });
 
-// Holds the first `UPDATE users SET id = id` statement of a transaction — the
-// user row lock `deactivateAccount` takes — until the caller releases it, and
-// reports the backend pid that owns the lock.
-function holdUserLock(connection, intercept) {
-  let remaining = 1;
-  return {
-    transaction: fn => connection.transaction(tx => fn({
-      ...tx,
-      get: (sql, ...params) => {
-        if (sql.trimStart().startsWith('UPDATE users SET id = id') && remaining > 0) {
-          remaining -= 1;
-          return intercept(tx, () => tx.get(sql, ...params));
-        }
-        return tx.get(sql, ...params);
-      },
-    })),
-  };
-}
-
-const holdDeactivation = (connection, { notifyLocked, release }) => holdUserLock(connection, async (tx, run) => {
-  const result = await run();
-  const [{ pid }] = await tx.all('SELECT pg_backend_pid() AS pid');
-  notifyLocked(pid);
-  await release;
-  return result;
-});
-
-test('creation is serialized on the actor user row on PostgreSQL: it blocks on deactivation and is refused after it commits',
+test('creation is serialized on the global boundary on PostgreSQL: it blocks on the advisory lock and is refused after deactivation commits',
   { skip: !isPg, timeout: 30000 }, async t => {
     useInvitationsOpen(t);
     const { db, reopen, close } = await openTestDb();
@@ -741,23 +808,23 @@ test('creation is serialized on the actor user row on PostgreSQL: it blocks on d
     await permissionGrant(db, actor.id);
 
     const { promise: locked, resolve: notifyLocked } = Promise.withResolvers();
-    const { promise: release, resolve: releaseUser } = Promise.withResolvers();
-    t.signal.addEventListener('abort', releaseUser, { once: true });
-    // Deactivation acquires the actor's user row lock and holds it, so the
-    // concurrent creation is forced to reach the same row lock before the
-    // deactivation commits — the exact serialization the fix relies on.
-    const deactivation = deactivateAccount(holdDeactivation(db, { notifyLocked, release }), actor.email, 'Race');
+    const { promise: release, resolve: releaseBoundary } = Promise.withResolvers();
+    t.signal.addEventListener('abort', releaseBoundary, { once: true });
+    // Deactivation acquires the global boundary and holds it, so the
+    // concurrent creation blocks on the advisory lock before issuing any
+    // statement of its own — the exact serialization the boundary provides.
+    const deactivation = deactivateAccount(holdAdvisoryLock(db, { notifyHeld: notifyLocked, release }), actor.email, 'Race');
     const deactivationPid = await Promise.race([locked, deactivation]);
 
     const creation = createInvitation(peer, 'pg-invitee@example.invalid', actor.id, {
       mailer: async () => {}, publicUrl: INVITE_PUBLIC_URL,
     });
     const schema = (await probe.get('SELECT current_schema() AS schema')).schema;
-    // While blocked on the user row, the creation backend holds the users
-    // relation lock and nothing on invitations: the user lock is first.
-    await waitForBlocked(probe, schema, { blockedBy: deactivationPid, holds: ['users'], without: ['invitations'] });
+    // While blocked, the creation backend holds no lock on any authority
+    // table: it has not reached the user row lock or the invitation insert.
+    await waitForAdvisoryWait(probe, schema, { blockedBy: deactivationPid });
 
-    releaseUser();
+    releaseBoundary();
     const settled = await Promise.allSettled([deactivation, creation]);
     // No deadlock: both transactions complete, exactly one outcome each.
     assert.equal(settled[0].status, 'fulfilled');
@@ -771,7 +838,7 @@ test('creation is serialized on the actor user row on PostgreSQL: it blocks on d
     assert.equal(await count(db, "SELECT COUNT(*) AS total FROM invitations WHERE email = 'pg-invitee@example.invalid' AND used_at IS NULL AND revoked_at IS NULL"), 0);
   });
 
-test('reissue is serialized on the original creator user row on PostgreSQL: it blocks and refuses after deactivation commits',
+test('reissue is serialized on the global boundary on PostgreSQL: it blocks on the advisory lock and refuses after deactivation commits',
   { skip: !isPg, timeout: 30000 }, async t => {
     useInvitationsOpen(t);
     const { db, reopen, close } = await openTestDb();
@@ -785,21 +852,21 @@ test('reissue is serialized on the original creator user row on PostgreSQL: it b
     });
 
     const { promise: locked, resolve: notifyLocked } = Promise.withResolvers();
-    const { promise: release, resolve: releaseUser } = Promise.withResolvers();
-    t.signal.addEventListener('abort', releaseUser, { once: true });
+    const { promise: release, resolve: releaseBoundary } = Promise.withResolvers();
+    t.signal.addEventListener('abort', releaseBoundary, { once: true });
     // The previous invitation is still pending while deactivation holds the
-    // creator's user row lock: the reissue passes its outside read, then must
-    // block on the same user row before touching any invitation.
-    const deactivation = deactivateAccount(holdDeactivation(db, { notifyLocked, release }), creator.email, 'Race');
+    // boundary: the reissue passes its outside read, then must block on the
+    // advisory lock before touching any row.
+    const deactivation = deactivateAccount(holdAdvisoryLock(db, { notifyHeld: notifyLocked, release }), creator.email, 'Race');
     const deactivationPid = await Promise.race([locked, deactivation]);
 
     const reissue = reissueInvitation(peer, 'pg-reissue-invitee@example.invalid', {
       mailer: async () => {}, publicUrl: INVITE_PUBLIC_URL,
     });
     const schema = (await probe.get('SELECT current_schema() AS schema')).schema;
-    await waitForBlocked(probe, schema, { blockedBy: deactivationPid, holds: ['users'], without: ['invitations'] });
+    await waitForAdvisoryWait(probe, schema, { blockedBy: deactivationPid });
 
-    releaseUser();
+    releaseBoundary();
     const settled = await Promise.allSettled([deactivation, reissue]);
     assert.equal(settled[0].status, 'fulfilled');
     assert.equal(settled[0].value.changed, true);
@@ -1009,7 +1076,7 @@ test('a disabled actor cannot update site settings or the module preset', async 
   assert.equal(after.module_preset, before.module_preset);
 });
 
-test('site creation is serialized on the actor user row on PostgreSQL: it blocks on deactivation and is refused after it commits',
+test('site creation is serialized on the global boundary on PostgreSQL: it blocks on the advisory lock and is refused after it commits',
   { skip: !isPg, timeout: 30000 }, async t => {
     const { db, reopen, close } = await openTestDb();
     const peer = await reopen();
@@ -1022,21 +1089,19 @@ test('site creation is serialized on the actor user row on PostgreSQL: it blocks
     await addMember(db, site.id, coOwner.id, 'owner');
 
     const { promise: locked, resolve: notifyLocked } = Promise.withResolvers();
-    const { promise: release, resolve: releaseUser } = Promise.withResolvers();
-    t.signal.addEventListener('abort', releaseUser, { once: true });
-    // Deactivation acquires the actor's user row lock and holds it, so the
-    // concurrent creation is forced to reach the same row lock before the
-    // deactivation commits — the exact serialization the fix relies on.
-    const deactivation = deactivateAccount(holdDeactivation(db, { notifyLocked, release }), actor.email, 'Race');
+    const { promise: release, resolve: releaseBoundary } = Promise.withResolvers();
+    t.signal.addEventListener('abort', releaseBoundary, { once: true });
+    // Deactivation acquires the global boundary and holds it, so the
+    // concurrent creation blocks on the advisory lock before issuing any
+    // statement of its own.
+    const deactivation = deactivateAccount(holdAdvisoryLock(db, { notifyHeld: notifyLocked, release }), actor.email, 'Race');
     const deactivationPid = await Promise.race([locked, deactivation]);
 
     const creation = createSiteForUser(peer, { code: 'LC-SR8-NEW', name: 'Race site' }, actor, { demoSandbox: false });
     const schema = (await probe.get('SELECT current_schema() AS schema')).schema;
-    // While blocked on the user row, the creation backend holds the users
-    // relation lock and nothing on sites: the user lock is the first lock.
-    await waitForBlocked(probe, schema, { blockedBy: deactivationPid, holds: ['users'], without: ['sites'] });
+    await waitForAdvisoryWait(probe, schema, { blockedBy: deactivationPid });
 
-    releaseUser();
+    releaseBoundary();
     const settled = await Promise.allSettled([deactivation, creation]);
     // No deadlock: both transactions complete, exactly one outcome each.
     assert.equal(settled[0].status, 'fulfilled');
@@ -1050,7 +1115,7 @@ test('site creation is serialized on the actor user row on PostgreSQL: it blocks
     assert.equal(await count(db, 'SELECT COUNT(*) AS total FROM site_members WHERE user_id = ?', actor.id), 0);
   });
 
-test('a membership grant is serialized on the actor user row on PostgreSQL: it blocks on deactivation and cannot grant to another user',
+test('a membership grant is serialized on the global boundary on PostgreSQL: it blocks on the advisory lock and cannot grant to another user',
   { skip: !isPg, timeout: 30000 }, async t => {
     const { db, reopen, close } = await openTestDb();
     const peer = await reopen();
@@ -1064,16 +1129,16 @@ test('a membership grant is serialized on the actor user row on PostgreSQL: it b
     await addMember(db, site.id, coOwner.id, 'owner');
 
     const { promise: locked, resolve: notifyLocked } = Promise.withResolvers();
-    const { promise: release, resolve: releaseUser } = Promise.withResolvers();
-    t.signal.addEventListener('abort', releaseUser, { once: true });
-    const deactivation = deactivateAccount(holdDeactivation(db, { notifyLocked, release }), actor.email, 'Race');
+    const { promise: release, resolve: releaseBoundary } = Promise.withResolvers();
+    t.signal.addEventListener('abort', releaseBoundary, { once: true });
+    const deactivation = deactivateAccount(holdAdvisoryLock(db, { notifyHeld: notifyLocked, release }), actor.email, 'Race');
     const deactivationPid = await Promise.race([locked, deactivation]);
 
     const grant = setMember(peer, site.id, { user_id: target.id, role: 'editor' }, actor);
     const schema = (await probe.get('SELECT current_schema() AS schema')).schema;
-    await waitForBlocked(probe, schema, { blockedBy: deactivationPid, holds: ['users'], without: ['sites'] });
+    await waitForAdvisoryWait(probe, schema, { blockedBy: deactivationPid });
 
-    releaseUser();
+    releaseBoundary();
     const settled = await Promise.allSettled([deactivation, grant]);
     assert.equal(settled[0].status, 'fulfilled');
     assert.equal(settled[0].value.changed, true);
@@ -1085,7 +1150,7 @@ test('a membership grant is serialized on the actor user row on PostgreSQL: it b
     assert.equal(await count(db, 'SELECT COUNT(*) AS total FROM site_members WHERE user_id = ?', target.id), 0);
   });
 
-test('a module-access grant is serialized on the actor user row on PostgreSQL: it blocks on deactivation and cannot grant to another user',
+test('a module-access grant is serialized on the global boundary on PostgreSQL: it blocks on the advisory lock and cannot grant to another user',
   { skip: !isPg, timeout: 30000 }, async t => {
     const { db, reopen, close } = await openTestDb();
     const peer = await reopen();
@@ -1099,16 +1164,16 @@ test('a module-access grant is serialized on the actor user row on PostgreSQL: i
     await addMember(db, site.id, coOwner.id, 'owner');
 
     const { promise: locked, resolve: notifyLocked } = Promise.withResolvers();
-    const { promise: release, resolve: releaseUser } = Promise.withResolvers();
-    t.signal.addEventListener('abort', releaseUser, { once: true });
-    const deactivation = deactivateAccount(holdDeactivation(db, { notifyLocked, release }), actor.email, 'Race');
+    const { promise: release, resolve: releaseBoundary } = Promise.withResolvers();
+    t.signal.addEventListener('abort', releaseBoundary, { once: true });
+    const deactivation = deactivateAccount(holdAdvisoryLock(db, { notifyHeld: notifyLocked, release }), actor.email, 'Race');
     const deactivationPid = await Promise.race([locked, deactivation]);
 
     const grant = saveModuleAccess(peer, { siteId: site.id, memberId: target.id, module: 'tasks', allowed: true }, actor);
     const schema = (await probe.get('SELECT current_schema() AS schema')).schema;
-    await waitForBlocked(probe, schema, { blockedBy: deactivationPid, holds: ['users'], without: ['sites'] });
+    await waitForAdvisoryWait(probe, schema, { blockedBy: deactivationPid });
 
-    releaseUser();
+    releaseBoundary();
     const settled = await Promise.allSettled([deactivation, grant]);
     assert.equal(settled[0].status, 'fulfilled');
     assert.equal(settled[0].value.changed, true);
@@ -1116,4 +1181,329 @@ test('a module-access grant is serialized on the actor user row on PostgreSQL: i
     assert.equal(settled[1].reason.code, 'FORBIDDEN');
     assert.equal(settled[1].reason.status, 403);
     assert.equal(await count(db, 'SELECT COUNT(*) AS total FROM member_module_access WHERE user_id = ?', target.id), 0);
+  });
+
+// ---------------------------------------------------------------------------
+// The single global boundary over every authority mutation. One loop drives
+// the same deterministic overlap for each representative competing mutation:
+// the winning deactivation holds the advisory lock, the competing mutation is
+// observed blocked on that lock — holding no row lock on any authority table
+// — then the deactivation commits and the competitor's post-lock rechecks
+// refuse it. A disabled account can never leave behind a surviving pending
+// invitation, membership, role/module grant, override, setting change, site
+// or enabled session; both commit orders are covered (the competitor-first
+// order by the serial tests above, the deactivation-first order here).
+// ---------------------------------------------------------------------------
+
+test('every competing authority mutation waits on the single global boundary and is refused after the winning deactivation',
+  { skip: !isPg, timeout: 60000 }, async t => {
+    useInvitationsOpen(t);
+    const { db, reopen, close } = await openTestDb();
+    const peer = await reopen();
+    const probe = await reopen();
+    t.after(async () => { await probe.close(); await peer.close(); await close(); });
+    const schema = (await probe.get('SELECT current_schema() AS schema')).schema;
+
+    const scenarios = [
+      {
+        name: 'invitation creation',
+        setup: async () => {
+          const fixture = await authorityFixture(db, {
+            actorEmail: 'loop-create-actor@example.invalid',
+            coOwnerEmail: 'loop-create-coowner@example.invalid',
+            siteCode: 'LC-LOOP-CREATE',
+          });
+          await permissionGrant(db, fixture.actor.id);
+          return { ...fixture, invitee: 'loop-create-invitee@example.invalid' };
+        },
+        mutation: fixture => () => createInvitation(peer, fixture.invitee, fixture.actor.id, {
+          mailer: async () => {}, publicUrl: INVITE_PUBLIC_URL,
+        }),
+        refuse: { code: 'FORBIDDEN', status: 403 },
+        verify: async ({ fixture }) => {
+          assert.equal(await count(db, 'SELECT COUNT(*) AS total FROM invitations WHERE created_by = ?', fixture.actor.id), 0);
+          assert.equal(await count(db, "SELECT COUNT(*) AS total FROM invitations WHERE email = ? AND used_at IS NULL AND revoked_at IS NULL", fixture.invitee), 0);
+        },
+      },
+      {
+        name: 'invitation reissue',
+        setup: async () => {
+          const fixture = await authorityFixture(db, {
+            actorEmail: 'loop-reissue-actor@example.invalid',
+            coOwnerEmail: 'loop-reissue-coowner@example.invalid',
+            siteCode: 'LC-LOOP-REISSUE',
+          });
+          await permissionGrant(db, fixture.actor.id);
+          const invitee = 'loop-reissue-invitee@example.invalid';
+          const previous = await addInvitation(db, { createdBy: fixture.actor.id, email: invitee });
+          return { ...fixture, invitee, previous };
+        },
+        mutation: fixture => () => reissueInvitation(peer, fixture.invitee, {
+          mailer: async () => {}, publicUrl: INVITE_PUBLIC_URL,
+        }),
+        refuse: { code: 'INVITATION_NOT_FOUND', status: 404 },
+        verify: async ({ fixture }) => {
+          assert.ok((await db.get('SELECT revoked_at FROM invitations WHERE id = ?', fixture.previous)).revoked_at);
+          assert.equal(await count(db, "SELECT COUNT(*) AS total FROM invitations WHERE email = ? AND used_at IS NULL AND revoked_at IS NULL", fixture.invitee), 0);
+        },
+      },
+      {
+        name: 'invitation activation',
+        setup: async () => {
+          const fixture = await authorityFixture(db, {
+            actorEmail: 'loop-activate-actor@example.invalid',
+            coOwnerEmail: 'loop-activate-coowner@example.invalid',
+            siteCode: 'LC-LOOP-ACTIVATE',
+          });
+          await permissionGrant(db, fixture.actor.id);
+          const invitee = 'loop-activate-invitee@example.invalid';
+          const token = 'a'.repeat(43);
+          const invitationId = await addInvitation(db, {
+            createdBy: fixture.actor.id, email: invitee, siteId: fixture.site.id, siteRole: 'editor', token,
+          });
+          const invitation = await readInvitation(db, token);
+          return { ...fixture, invitee, invitationId, invitation };
+        },
+        mutation: fixture => () => activateInvitation(peer, fixture.invitation, PASSWORD, PASSWORD, {
+          ip: '192.0.2.1', userAgent: 'Synthetic boundary loop test',
+        }),
+        refuse: { code: 'INVITATION_UNAVAILABLE', status: 410 },
+        verify: async ({ fixture }) => {
+          // The disabled inviter keeps no usable invitation, no account was
+          // created and no enabled session exists for the invitee.
+          assert.equal(await count(db, 'SELECT COUNT(*) AS total FROM users WHERE lower(email) = ?', fixture.invitee), 0);
+          const row = await db.get('SELECT used_at, revoked_at FROM invitations WHERE id = ?', fixture.invitationId);
+          assert.equal(row.used_at, null);
+          assert.ok(row.revoked_at);
+          assert.equal(await count(db, `SELECT COUNT(*) AS total FROM sessions s JOIN users u ON u.id = s.user_id
+            WHERE lower(u.email) = ? AND s.revoked_at IS NULL`, fixture.invitee), 0);
+        },
+      },
+      {
+        name: 'site creation',
+        setup: async () => {
+          const fixture = await authorityFixture(db, {
+            actorEmail: 'loop-site-actor@example.invalid',
+            coOwnerEmail: 'loop-site-coowner@example.invalid',
+            siteCode: 'LC-LOOP-SITE',
+          });
+          return { ...fixture, newCode: 'LC-LOOP-SITE-NEW' };
+        },
+        mutation: fixture => () => createSiteForUser(peer, { code: fixture.newCode, name: 'Race site' }, fixture.actor, { demoSandbox: false }),
+        refuse: { code: 'FORBIDDEN', status: 403 },
+        verify: async ({ fixture }) => {
+          assert.equal(await count(db, 'SELECT COUNT(*) AS total FROM sites WHERE code = ?', fixture.newCode), 0);
+          assert.equal(await count(db, 'SELECT COUNT(*) AS total FROM site_members WHERE user_id = ?', fixture.actor.id), 0);
+        },
+      },
+      {
+        name: 'membership grant',
+        setup: async () => {
+          const fixture = await authorityFixture(db, {
+            actorEmail: 'loop-member-actor@example.invalid',
+            coOwnerEmail: 'loop-member-coowner@example.invalid',
+            siteCode: 'LC-LOOP-MEMBER',
+          });
+          const target = await createUser(db, { email: 'loop-member-target@example.invalid' });
+          return { ...fixture, target };
+        },
+        mutation: fixture => () => setMember(peer, fixture.site.id, { user_id: fixture.target.id, role: 'editor' }, fixture.actor),
+        refuse: { code: 'FORBIDDEN', status: 403 },
+        verify: async ({ fixture }) => {
+          assert.equal(await count(db, 'SELECT COUNT(*) AS total FROM site_members WHERE user_id = ?', fixture.target.id), 0);
+        },
+      },
+      {
+        name: 'role assignment',
+        setup: async () => {
+          const fixture = await authorityFixture(db, {
+            actorEmail: 'loop-role-actor@example.invalid',
+            coOwnerEmail: 'loop-role-coowner@example.invalid',
+            siteCode: 'LC-LOOP-ROLE',
+          });
+          const target = await createUser(db, { email: 'loop-role-target@example.invalid' });
+          return { ...fixture, target };
+        },
+        mutation: fixture => () => assignRole(peer, fixture.site.id, { user_id: fixture.target.id, role: 'editor' }, fixture.actor),
+        refuse: { code: 'FORBIDDEN', status: 403 },
+        verify: async ({ fixture }) => {
+          assert.equal(await count(db, 'SELECT COUNT(*) AS total FROM site_role_assignments WHERE user_id = ?', fixture.target.id), 0);
+        },
+      },
+      {
+        name: 'module access',
+        setup: async () => {
+          const fixture = await authorityFixture(db, {
+            actorEmail: 'loop-module-actor@example.invalid',
+            coOwnerEmail: 'loop-module-coowner@example.invalid',
+            siteCode: 'LC-LOOP-MODULE',
+          });
+          const target = await createUser(db, { email: 'loop-module-target@example.invalid' });
+          return { ...fixture, target };
+        },
+        mutation: fixture => () => saveModuleAccess(peer, { siteId: fixture.site.id, memberId: fixture.target.id, module: 'tasks', allowed: true }, fixture.actor),
+        refuse: { code: 'FORBIDDEN', status: 403 },
+        verify: async ({ fixture }) => {
+          assert.equal(await count(db, 'SELECT COUNT(*) AS total FROM member_module_access WHERE user_id = ?', fixture.target.id), 0);
+        },
+      },
+      {
+        name: 'permission override',
+        setup: async () => {
+          const fixture = await authorityFixture(db, {
+            actorEmail: 'loop-override-actor@example.invalid',
+            coOwnerEmail: 'loop-override-coowner@example.invalid',
+            siteCode: 'LC-LOOP-OVERRIDE',
+          });
+          const target = await createUser(db, { email: 'loop-override-target@example.invalid' });
+          return { ...fixture, target };
+        },
+        mutation: fixture => () => setOverride(peer, fixture.site.id, { user_id: fixture.target.id, permission: 'tasks', effect: 'allow' }, fixture.actor),
+        refuse: { code: 'FORBIDDEN', status: 403 },
+        verify: async ({ fixture }) => {
+          assert.equal(await count(db, 'SELECT COUNT(*) AS total FROM site_permission_overrides WHERE user_id = ?', fixture.target.id), 0);
+        },
+      },
+      {
+        name: 'module preset',
+        setup: async () => authorityFixture(db, {
+          actorEmail: 'loop-preset-actor@example.invalid',
+          coOwnerEmail: 'loop-preset-coowner@example.invalid',
+          siteCode: 'LC-LOOP-PRESET',
+        }),
+        mutation: fixture => () => updateModulePreset(peer, fixture.site.id, { preset: 'minimal' }, fixture.actor),
+        refuse: { code: 'FORBIDDEN', status: 403 },
+        verify: async ({ fixture }) => {
+          assert.notEqual((await db.get('SELECT module_preset FROM sites WHERE id = ?', fixture.site.id)).module_preset, 'minimal');
+        },
+      },
+      {
+        name: 'site settings',
+        setup: async () => authorityFixture(db, {
+          actorEmail: 'loop-settings-actor@example.invalid',
+          coOwnerEmail: 'loop-settings-coowner@example.invalid',
+          siteCode: 'LC-LOOP-SETTINGS',
+        }),
+        mutation: fixture => () => updateSite(peer, fixture.site.id, { time_zone: 'Europe/London' }, fixture.actor),
+        refuse: { code: 'FORBIDDEN', status: 403 },
+        verify: async ({ fixture }) => {
+          assert.notEqual((await db.get('SELECT time_zone FROM sites WHERE id = ?', fixture.site.id)).time_zone, 'Europe/London');
+        },
+      },
+    ];
+
+    for (const scenario of scenarios) {
+      await t.test(scenario.name, async () => {
+        await raceOnBoundary(t, db, peer, probe, schema, scenario);
+      });
+    }
+  });
+
+// ---------------------------------------------------------------------------
+// The advisory boundary is transaction-scoped: a rollback (the refused
+// last-owner deactivation writes nothing) must release it, so the next
+// authority mutation proceeds without waiting.
+// ---------------------------------------------------------------------------
+
+test('the advisory boundary is released on rollback: a refused last-owner deactivation leaves no lock and the next mutation proceeds',
+  { skip: !isPg, timeout: 30000 }, async t => {
+    const { db, reopen, close } = await openTestDb();
+    const peer = await reopen();
+    const probe = await reopen();
+    t.after(async () => { await peer.close(); await probe.close(); await close(); });
+    const owner = await createUser(db, { email: 'pg-rollback-owner@example.invalid' });
+    const site = await createSite(db, 'LC-ROLLBACK');
+    await addMember(db, site.id, owner.id, 'owner');
+
+    // Refused by the last-enabled-owner guard: the transaction rolls back.
+    await t.assert.rejects(deactivateAccount(db, owner.email), { code: 'LAST_OWNER' });
+    // The transaction-scoped advisory lock died with the rollback: no backend
+    // holds the boundary key, and the refused account is untouched.
+    const held = await probe.all(
+      `SELECT l.pid FROM pg_locks l WHERE l.locktype = 'advisory'
+         AND l.classid::int = ? AND l.objid::int = ? AND l.pid <> pg_backend_pid()`,
+      AUTH_MUTATION_LOCK_NAMESPACE, AUTH_MUTATION_LOCK_KEY);
+    assert.deepEqual(held, []);
+    assert.equal((await db.get('SELECT disabled_at FROM users WHERE id = ?', owner.id)).disabled_at, null);
+
+    // The next authority mutation proceeds immediately on the same pool: the
+    // boundary is free.
+    const other = await createUser(db, { email: 'pg-rollback-other@example.invalid' });
+    const result = await deactivateAccount(peer, other.email, 'After rollback');
+    assert.equal(result.changed, true);
+  });
+
+// ---------------------------------------------------------------------------
+// Statement-order proof: no authority mutation may issue any row lock before
+// the advisory boundary. Every statement of a few representative mutations is
+// recorded; the first must be the boundary acquisition and every row-lock
+// statement must follow it.
+// ---------------------------------------------------------------------------
+
+test('no authority mutation takes any row lock before the advisory boundary on PostgreSQL',
+  { skip: !isPg, timeout: 30000 }, async t => {
+    const db = await fixture(t);
+    const recordStatements = connection => {
+      const order = [];
+      const recorder = {
+        transaction: fn => connection.transaction(tx => fn({
+          ...tx,
+          get: (sql, ...params) => { order.push(sql); return tx.get(sql, ...params); },
+          all: (sql, ...params) => { order.push(sql); return tx.all(sql, ...params); },
+          run: (sql, ...params) => { order.push(sql); return tx.run(sql, ...params); },
+        })),
+      };
+      return { recorder, order };
+    };
+    const expectBoundaryFirst = order => {
+      assert.ok(order.length > 0, 'the transaction must issue at least one statement');
+      assert.ok(order[0].trimStart().startsWith(AUTH_MUTATION_LOCK_SQL),
+        `the first statement must be the advisory boundary, got: ${order[0]}`);
+    };
+
+    const actor = await createUser(db, { email: 'pg-order-actor@example.invalid' });
+    const coOwner = await createUser(db, { email: 'pg-order-coowner@example.invalid' });
+    const target = await createUser(db, { email: 'pg-order-target@example.invalid' });
+    const site = await createSite(db, 'LC-ORDER');
+    await addMember(db, site.id, actor.id, 'owner');
+    await addMember(db, site.id, coOwner.id, 'owner');
+
+    // Membership grant: user row lock and site lock after the boundary.
+    const member = recordStatements(db);
+    await setMember(member.recorder, site.id, { user_id: target.id, role: 'editor' }, actor);
+    expectBoundaryFirst(member.order);
+    for (const [label, pattern] of [
+      ['actor lifecycle lock', sql => sql.trimStart().startsWith('UPDATE users SET id = id')],
+      ['site lock', sql => sql === 'UPDATE sites SET id = id WHERE id = ?'],
+    ]) {
+      const index = member.order.findIndex(pattern);
+      assert.ok(index > 0, `${label} must follow the boundary`);
+    }
+
+    // Module grant: same discipline through saveModuleAccess.
+    const module = recordStatements(db);
+    await saveModuleAccess(module.recorder, { siteId: site.id, memberId: target.id, module: 'tasks', allowed: true }, actor);
+    expectBoundaryFirst(module.order);
+    assert.ok(module.order.findIndex(sql => sql === 'UPDATE sites SET id = id WHERE id = ?') > 0);
+
+    // Deactivation: user lock, invitation FOR UPDATE and site locks all after
+    // the boundary. The target has a co-owner, so the guard passes.
+    await addInvitation(db, { createdBy: actor.id, email: 'pg-order-invitee@example.invalid' });
+    const deactivation = recordStatements(db);
+    await deactivateAccount(deactivation.recorder, actor.email, 'Order');
+    expectBoundaryFirst(deactivation.order);
+    for (const [label, pattern] of [
+      ['user lock', sql => sql.trimStart().startsWith('UPDATE users SET id = id')],
+      ['invitation lock', sql => sql.trimStart().startsWith('SELECT id FROM invitations')],
+      ['site lock', sql => sql === 'UPDATE sites SET id = id WHERE id = ?'],
+    ]) {
+      const index = deactivation.order.findIndex(pattern);
+      assert.ok(index > 0, `${label} must follow the boundary`);
+    }
+
+    // Permission grant/revoke through the admin CLI path.
+    const permission = recordStatements(db);
+    await changePermission(permission.recorder, 'grant', 'invitations.manage', coOwner.email);
+    expectBoundaryFirst(permission.order);
+    assert.ok(permission.order.findIndex(sql => sql.trimStart().startsWith('UPDATE users SET id = id')) > 0);
   });

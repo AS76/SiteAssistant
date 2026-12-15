@@ -1,4 +1,5 @@
 import { RepositoryError } from './repository.mjs';
+import { withAuthMutation } from './auth-mutation-lock.mjs';
 
 export const DEFAULT_RETENTION = Object.freeze({
   expiredSessionsDays: 30,
@@ -276,7 +277,11 @@ export async function applyRetention(db, plan, { apply = false, now = new Date()
   // auth_events, and deleting those events would turn every account into a
   // candidate anchored on its creation date.
   const deactivated = await run('demoAccountsToDisable', plan.counts.demoAccountsToDisable, plan.limits?.demoAccountsToDisable,
-    async limit => db.transaction(async tx => {
+    // Disabling accounts and revoking their sessions is an account-lifecycle
+    // mutation: it runs inside the global auth-mutation boundary, so it
+    // serializes with deactivation/reactivation and the other authority
+    // mutations instead of interleaving with them.
+    async limit => withAuthMutation(db, async tx => {
       const demoPlan = await demoDisablePlan(tx, cutoffs.demoAccountInactivity);
       if (demoPlan.disable.length > limit) {
         return { skipped: true, deleted: 0, accounts: 0, sessionsRevoked: 0 };
@@ -501,7 +506,12 @@ export async function deleteDeactivatedAccount(db, userId, { now = new Date(), a
   assertDeletable(blockers, 'The account is still referenced; nothing was deleted.');
   if (!apply) return { applied: false, removed: null, ...blockers };
 
-  const { deleted, revalidated } = await db.transaction(async tx => {
+  // Deleting an account is an account-lifecycle mutation: the apply
+  // transaction runs inside the global auth-mutation boundary, so the
+  // destructive pass cannot interleave with a concurrent reactivation or
+  // with any other authority mutation. The preflight above stays outside the
+  // boundary: it is read-only.
+  const { deleted, revalidated } = await withAuthMutation(db, async tx => {
     // Revalidate inside the transaction: an event inserted between the
     // preflight and here (e.g. a concurrent failed login on the disabled
     // account) must abort the deletion, not be left dangling.
