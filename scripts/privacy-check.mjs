@@ -14,12 +14,15 @@
 //
 // `checkPrivacy` is pure with respect to its inputs: it reads the privacy
 // configuration only when the caller does not supply one, and it reads no
-// other file. `process.env` appears only as the default parameter and in the
+// other file beyond the canonical schema fixture the data map is checked
+// against (read-only, from the repository root, only when no schema is
+// injected). `process.env` appears only as the default parameter and in the
 // CLI entry point.
 import { execFileSync } from 'node:child_process';
 import { isAbsolute, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { loadPrivacyConfig, onboardingNotice } from '../server/privacy.mjs';
+import { DATA_MAP, checkDataMapCoverage, loadCanonicalSchema, validateDataMap } from '../server/data-map.mjs';
 
 // The repository root, used to decide whether a configured notice file lives
 // inside the checkout. Derived from this module's location, never from cwd.
@@ -256,10 +259,50 @@ function checkBrowserProxyLogs(env) {
   return warn(id, 'Proxy access logs can capture token query strings from activation and reset links; this preflight cannot verify redaction.');
 }
 
+// The data map (`server/data-map.mjs`) is validated structurally and checked
+// for bijective coverage against the canonical schema fixture. The map is
+// conservative, so entries awaiting controller confirmation are a residual, not
+// a failure: a notice full of `controller_to_confirm` bases must not silently
+// pass, but it must not fail either. Coverage drift or a malformed map fails.
+function checkDataMap(dataMap, schema) {
+  const id = 'data_map';
+  const structure = validateDataMap(dataMap);
+  if (!structure.ok) {
+    return fail(id, `The data map is malformed: ${structure.errors.slice(0, 3).join('; ')}.`);
+  }
+  let canonical = schema;
+  if (canonical === undefined) {
+    try {
+      canonical = loadCanonicalSchema();
+    } catch {
+      return fail(id, 'The canonical schema fixture is not readable, so data map coverage cannot be verified.');
+    }
+  }
+  const coverage = checkDataMapCoverage(dataMap, canonical);
+  if (!coverage.ok) {
+    const missing = coverage.missingTables.length
+      ? `${coverage.missingTables.length} table(s) missing from the map`
+      : '';
+    const stale = coverage.staleTables.length
+      ? `${coverage.staleTables.length} stale table(s) in the map`
+      : '';
+    const columns = Object.keys(coverage.missingColumns).length + Object.keys(coverage.staleColumns).length;
+    const parts = [missing, stale, columns ? `${columns} table(s) with column drift` : ''].filter(Boolean);
+    return fail(id, `The data map does not cover the canonical schema: ${parts.join(', ')}.`);
+  }
+  const review = dataMap.filter(entry => entry.reviewRequired).length;
+  const base = `The data map covers all ${dataMap.length} canonical tables and their columns`;
+  return review > 0
+    ? warn(id, `${base}; ${review} entries are marked for controller confirmation (candidate bases stay controller_to_confirm).`)
+    : pass(id, `${base}; no entry awaits controller confirmation.`);
+}
+
 // Pure evaluation of the configuration. `config` is loaded with the same rules
 // the server uses when the caller does not pass one; `tracked` maps
-// repository-relative paths to their tracked state.
-export function checkPrivacy({ env = process.env, config, tracked = {}, strict = false } = {}) {
+// repository-relative paths to their tracked state. `dataMap` and `schema` are
+// injectable for tests; with no `schema` the check reads the canonical schema
+// fixture from the repository root (derived from this module, never from cwd).
+export function checkPrivacy({ env = process.env, config, tracked = {}, strict = false, dataMap = DATA_MAP, schema } = {}) {
   const resolved = config === undefined ? loadPrivacyConfig({ env }) : config;
   const checks = [
     checkPublicUrl(env),
@@ -273,6 +316,7 @@ export function checkPrivacy({ env = process.env, config, tracked = {}, strict =
     checkIntegrationsDisclosed(resolved, env),
     checkBackupRetention(env),
     checkBrowserProxyLogs(env),
+    checkDataMap(dataMap, schema),
   ];
   const summary = { pass: 0, warn: 0, fail: 0 };
   for (const check of checks) summary[check.status] += 1;

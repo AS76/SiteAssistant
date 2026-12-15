@@ -1,8 +1,8 @@
 # Privacy preflight for self-hosted installations
 
 Status: IMPLEMENTED — read-only checks, not legal advice and not an approval.
-Scope: `scripts/privacy-check.mjs`, the `privacy:check` npm script and
-`tests/privacy-check.test.mjs`.
+Scope: `scripts/privacy-check.mjs`, `server/data-map.mjs`, the `privacy:check` npm script and
+`tests/privacy-check.test.mjs` plus `tests/data-map.test.mjs`.
 
 ## What it is
 
@@ -17,7 +17,7 @@ integrations that are actually switched on?** It reads the environment and the p
 configuration, prints a machine-readable list of checks and exits with a code a script can
 act on. It writes nothing, changes nothing and sends nothing.
 
-It is not a data-map audit, not a schema inspection and not a legal review. A green run
+It is not a data-map *classification* audit and not a legal review. A green run
 means the configuration matches the expectations encoded here. It does not mean the
 processing is lawful.
 
@@ -60,6 +60,7 @@ residual the operator has to decide or confirm, and `--strict` treats it as bloc
 | `integrations_disclosed` | AI inference is configured and no service row mentions AI | transactional email, object storage or address search is configured and not disclosed |
 | `backup_retention` | — | `PRIVACY_BACKUP_ATTESTED` or `PRIVACY_RETENTION_SCHEDULED` is not `1` |
 | `browser_proxy_logs` | — | the operator has not attested proxy log redaction |
+| `data_map` | the data map is malformed (duplicate or unknown entries) or no longer covers the canonical schema (145 tables, every column, both directions) | entries marked `reviewRequired` still await controller confirmation |
 
 The environment check compares `NODE_ENV` verbatim, exactly as the server does
 (`process.env.NODE_ENV === 'production'`): `PRODUCTION` or a value with surrounding whitespace
@@ -90,6 +91,14 @@ server's own defaults rather than the variables alone:
 Only the missing integration labels are printed. The message names the integration, never the
 variable value.
 
+The data map (`server/data-map.mjs`) declares one entry per table of the canonical schema
+(`tests/fixtures/migrations/sqlite.schema.json`), with its columns, classification, retention
+key and erasure mode. The `data_map` check validates the map and cross-checks it against that
+schema in both directions: a schema that gains a table or column, or a map that keeps a stale
+one, fails the preflight. Classifications are conservative, candidate legal bases stay
+`controller_to_confirm`, and entries awaiting controller confirmation are reported as a
+warning: the map covers the schema, the controller owns the decisions.
+
 ## What it cannot verify
 
 A green run says nothing about any of the following, and no wording in the output claims
@@ -106,6 +115,8 @@ otherwise:
 - **Backups.** `PRIVACY_BACKUP_ATTESTED` records that the operator verified backups and their
   retention. The preflight cannot inspect a backup, an object store or a restore.
 - **Legal bases, accuracy and quality of the data.** These are the controller's assessment.
+- **The data-map classifications.** Coverage and shape are checked; the chosen class, purpose,
+  retention key and erasure mode of each entry stay the controller's decision.
 - **The content of the notice file.** The location check inspects the path and the git index,
   never the file content, and no notice value is printed.
 
