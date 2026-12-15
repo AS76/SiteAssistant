@@ -193,6 +193,30 @@ async function loadSeeds(day) {
   return { fitt: demo.apply, northline: northline.apply, materialise: northline.materialiseAttachmentObjects };
 }
 
+// Upload the attachment bytes for rows that already exist. Both datasets share
+// one implementation: the FITT rows are checked against the objects the
+// generator declares before storage is constructed, so a missing row, duplicate
+// locator or drifted fixture fails before the first object is written.
+async function uploadAttachmentObjects(connection, seeds, { storage } = {}) {
+  const attachments = await connection.all(`SELECT storage_locator, content_sha256 FROM attachments
+    WHERE storage_locator LIKE 'synthetic/northline/%' OR storage_locator LIKE 'synthetic/fitt/%'`);
+  const persistedSha256 = new Map(attachments.map(row => [row.storage_locator, row.content_sha256]));
+  const fittRows = attachments.filter(row => row.storage_locator.startsWith('synthetic/fitt/'));
+  const fittObjects = declaredAttachmentObjects();
+  if (!fittRows.length) {
+    throw new Error('No FITT attachment rows are present. Apply the FITT seed before uploading its media.');
+  }
+  assertAttachmentContract({ rows: fittRows, objects: fittObjects, label: 'FITT' });
+  const objectStorage = storage ?? new S3Storage();
+  const northline = await seeds.materialise({ storage: objectStorage, persistedSha256 });
+  const fitt = await seeds.materialise({ storage: objectStorage, objects: fittObjects, persistedSha256 });
+  return {
+    created: northline.created + fitt.created,
+    existing: northline.existing + fitt.existing,
+    skipped: northline.skipped + fitt.skipped,
+  };
+}
+
 // Same source as the manifest CLI: the seed checkout revision makes two
 // manifests comparable, and a checkout is never required.
 function gitHead() {
@@ -396,28 +420,7 @@ export async function rebuildDemo({
     if (manifestPath) await writeAtomic(manifestPath, `${canonicalJson(manifest)}\n`);
 
     if (uploadAttachments) {
-      // Same contract for both datasets: only the rows that exist are uploaded,
-      // and a missing configuration fails with STORAGE_NOT_CONFIGURED before any
-      // object is written. The committed rows stay, so the demo keeps its
-      // metadata and a later run can retry. FITT rows are checked against the
-      // objects the generator declares before storage is even constructed.
-      const attachments = await connection.all(`SELECT storage_locator, content_sha256 FROM attachments
-        WHERE storage_locator LIKE 'synthetic/northline/%' OR storage_locator LIKE 'synthetic/fitt/%'`);
-      const persistedSha256 = new Map(attachments.map(row => [row.storage_locator, row.content_sha256]));
-      const fittObjects = declaredAttachmentObjects();
-      assertAttachmentContract({
-        rows: attachments.filter(row => row.storage_locator.startsWith('synthetic/fitt/')),
-        objects: fittObjects,
-        label: 'FITT',
-      });
-      const storage = new S3Storage();
-      const northline = await seeds.materialise({ storage, persistedSha256 });
-      const fitt = await seeds.materialise({ storage, objects: fittObjects, persistedSha256 });
-      result.attachments = {
-        created: northline.created + fitt.created,
-        existing: northline.existing + fitt.existing,
-        skipped: northline.skipped + fitt.skipped,
-      };
+      result.attachments = await uploadAttachmentObjects(connection, seeds);
     }
     return result;
   } catch (error) {
@@ -432,6 +435,47 @@ export async function rebuildDemo({
     // A successful run closes its own connection; a failed one is already
     // closed above, and shutdown() is idempotent.
     await shutdown();
+  }
+}
+
+// Upload-only operation for an already marked demo. It never seeds, resets or
+// creates a database: an existing target is opened read-only, its marker is
+// required, and only the attachment bytes named by existing rows are written.
+// This is the retry path when a rebuild was completed without storage or an
+// upload was interrupted.
+export async function uploadDemoAttachments({ db, path, storage } = {}) {
+  refuseProduction();
+  requireDemoAppEnv();
+  const attached = !db;
+  const driver = attached ? (process.env.DB_DRIVER || 'sqlite') : db.kind;
+  if (attached && driver !== 'sqlite' && driver !== 'pg') throw new Error(`Unknown DB_DRIVER: ${driver}`);
+
+  let connection = db;
+  let close = async () => {};
+  try {
+    if (attached) {
+      if (driver === 'sqlite') {
+        const file = resolveSqlitePath(path);
+        if (!(await stat(file, { throwIfNoEntry: false }))?.isFile()) {
+          throw new Error(`Requires an existing SQLite database file: ${file}`);
+        }
+        const sqlite = new SqliteStorage(file, { readOnly: true });
+        connection = sqlite;
+        close = () => sqlite.close();
+      } else {
+        connection = await openPostgresForInspection(driver);
+        close = () => closeDb(connection);
+      }
+    }
+    await requireDemoDatabase(connection, { readOnly: true });
+    const seeds = await loadSeeds(null);
+    return {
+      ok: true,
+      dialect: driver,
+      attachments: await uploadAttachmentObjects(connection, seeds, { storage }),
+    };
+  } finally {
+    if (attached) await close().catch(() => {});
   }
 }
 

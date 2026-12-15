@@ -485,6 +485,21 @@ test('--upload-attachments without configured storage fails and keeps the seeded
   assert.equal(verify.status, 0, verify.stderr);
 });
 
+test('--upload-attachments-only retries an existing marked demo without rebuilding it', async t => {
+  const directory = await tempDirectory(t);
+  const path = join(directory, 'demo.db');
+  const build = cli(['--json'], { path });
+  assert.equal(build.status, 0, build.stderr);
+  const before = await tableCounts(path, ['sites', 'users', 'attachments', 'demo_seed_records']);
+
+  const failed = cli(['--upload-attachments-only', '--json'], {
+    path, env: { S3_ENDPOINT: '', S3_BUCKET: '', S3_ACCESS_KEY: '', S3_SECRET_KEY: '' },
+  });
+  assert.notEqual(failed.status, 0);
+  assert.match(failed.stderr, /STORAGE_NOT_CONFIGURED/);
+  assert.deepEqual(await tableCounts(path, ['sites', 'users', 'attachments', 'demo_seed_records']), before);
+});
+
 test('the SQLite path rule refuses an empty target and falls back to ./data/app.db', async t => {
   await t.test('an explicit path wins over DATA_DIR', async () => {
     await withDataDir('/srv/siteassistant', async () => {

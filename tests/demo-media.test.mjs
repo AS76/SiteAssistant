@@ -12,6 +12,7 @@ import {
   mediaFilename,
 } from '../server/demo-media.mjs';
 import { apply, mediaPlan } from '../server/seed-demo.mjs';
+import { uploadDemoAttachments } from '../server/demo-provisioning.mjs';
 import { provisionDemoFixture, withDemoEnvironment } from './helpers/demo-seed.mjs';
 import { wbsDatabase } from './helpers/wbs.mjs';
 
@@ -186,4 +187,38 @@ test('drifted row bytes fail before that object is written and name the locator'
     error => error.message.includes('drifted from the seed sample') && error.message.includes(first.storage_locator),
   );
   assert.deepEqual(writes, [], 'the drifted object is never uploaded');
+});
+
+test('upload-only writes the declared FITT bytes for an existing marked demo', async t => {
+  const db = await seededFitt(t);
+  const writes = new Map();
+  const storage = {
+    async put(key, body, { mime, sha256 }) { writes.set(key, { body, mime, sha256 }); },
+    async get() { throw new Error('a created object is never read back'); },
+  };
+  const result = await withDemoEnvironment(() => uploadDemoAttachments({ db, storage }));
+  assert.equal(result.ok, true);
+  assert.equal(result.dialect, 'sqlite');
+  assert.equal(result.attachments.created, mediaPlan().length);
+  assert.equal(writes.size, mediaPlan().length);
+  for (const object of OBJECTS) {
+    const write = writes.get(object.storageLocator);
+    assert.ok(write, `missing upload ${object.storageLocator}`);
+    assert.deepEqual(write.body, Buffer.from(object.sample, 'utf8'));
+    assert.equal(write.mime, 'text/plain');
+  }
+});
+
+test('upload-only refuses an unmarked database before any storage write', async t => {
+  const db = await wbsDatabase(t, 'sqlite');
+  let writes = 0;
+  const storage = {
+    async put() { writes += 1; },
+    async get() { throw new Error('no read expected'); },
+  };
+  await assert.rejects(
+    () => withDemoEnvironment(() => uploadDemoAttachments({ db, storage })),
+    /marker is missing or invalid/,
+  );
+  assert.equal(writes, 0);
 });
