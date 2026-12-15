@@ -8,6 +8,7 @@ import { formatDisplayNumber, formatDateInput, counts, PRIORITIES, DEVIATION_STA
   certCategoryLabelKey, certStatusLabelKey, filterCertifications, certificationCounts } from '../app/domain.mjs';
 import { messages } from '../app/i18n.mjs';
 import { expiringPanelState } from '../app/certifications-expiring-ui.mjs';
+import { noticeAcknowledgementKey } from '../app/storage-manifest.mjs';
 import { progressStatusListMarkup } from '../app/progress-declarations-ui.mjs';
 
 const source = await readFile(new URL('../app/app.mjs', import.meta.url), 'utf8');
@@ -54,7 +55,7 @@ function ui({ language = 'it', width = 1440, tasks = [], diary = [], reconciliat
     syncBadge: () => '', icon: () => '', taskRow: () => '', renderOffline() {}, render() {},
     document: { documentElement: {}, querySelector: () => ({ classList: { toggle() {} } }), querySelectorAll: () => [] }, sessionStorage: { getItem: () => null }, localStorage: { getItem: () => '1' },
     visibleModules: items => items, moduleVisible: () => true, currentModules: () => [], headerNavItems: () => ['bookings'], canWriteTask: () => true, canAttachDiary: () => true,
-    desktopNavigation: link => link('bookings'), bindDesktopNavigation() {}, $: node,
+    desktopNavigation: link => link('bookings'), bindDesktopNavigation() {}, $: node, noticeAcknowledgementKey,
   });
   const evidenceLabels = runInContext(section('const evidenceLabels =', 'const t =') + '\nevidenceLabels', context);
   for (const [start, end] of [
