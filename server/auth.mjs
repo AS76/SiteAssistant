@@ -2,6 +2,7 @@ import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from 'no
 import { promisify } from 'node:util';
 import { RepositoryError } from './repository.mjs';
 import { recordAuthEvent, recordLoginFailure, truncateIp } from './auth-events.mjs';
+import { withAuthMutation } from './auth-mutation-lock.mjs';
 
 const derive = promisify(scrypt);
 const N = 16384, r = 8, p = 1;
@@ -151,9 +152,11 @@ async function verifyLogin(db, email, password, { ip, userAgent, limiter }) {
   const valid = await verifyPassword(password, encoded);
   if (!valid || !user || user.disabled_at) throw invalid();
   const at = new Date();
-  const result = await db.transaction(async tx => {
-    // A reset may finish while scrypt runs: serialize session creation with
-    // password writers so an old credential cannot resurrect a revoked login.
+  const result = await withAuthMutation(db, async tx => {
+    // A reset may finish while scrypt runs: the auth boundary serializes
+    // session creation with password writers and deactivation, and the user
+    // row lock is defense in depth so an old credential cannot resurrect a
+    // revoked login.
     const current = await tx.get(`UPDATE users SET id = id
       WHERE id = ? AND password_hash = ? AND disabled_at IS NULL RETURNING *`, user.id, user.password_hash);
     if (!current) throw invalid();
@@ -212,7 +215,10 @@ export async function authenticate(db, cookie = '', { ip, userAgent } = {}) {
   const expired = await db.get(`SELECT id FROM sessions WHERE token_hash = ?
     AND revoked_at IS NULL AND expires_at <= ? AND expiry_logged_at IS NULL`, hash, at);
   if (expired) {
-    await db.transaction(async tx => {
+    // The session write comes before the auth_event whose user FK needs a
+    // key-share on users: take the auth boundary first so this cannot deadlock
+    // with deactivation's user → session order.
+    await withAuthMutation(db, async tx => {
       const session = await tx.get(`UPDATE sessions SET expiry_logged_at = ? WHERE id = ?
         AND revoked_at IS NULL AND expires_at <= ? AND expiry_logged_at IS NULL RETURNING user_id`, at, expired.id, at);
       if (session) await recordAuthEvent(tx, 'session.expired', { userId: session.user_id, at, ip, userAgent });
@@ -256,7 +262,9 @@ export async function reauthenticate(db, user, input, { ip = '', userAgent = '',
 
 export async function logout(db, user, { ip, userAgent }) {
   const at = new Date().toISOString();
-  await db.transaction(async tx => {
+  // Same lock order as expired-session logging: the auth boundary precedes the
+  // session update and the auth_event's user FK reference.
+  await withAuthMutation(db, async tx => {
     const session = await tx.get(`UPDATE sessions SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL
       RETURNING user_id`, at, user.session_id);
     if (session) await recordAuthEvent(tx, 'logout', { userId: session.user_id, at, ip, userAgent });
