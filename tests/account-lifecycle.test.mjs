@@ -63,7 +63,7 @@ userId, tokenHash(RESET_TOKEN), new Date(Date.now() + 600000).toISOString());
 const addCredential = (db, userId) => db.run(
   `INSERT INTO webauthn_credentials
     (id, user_id, credential_id, public_key, sign_count, transports, name, backup_eligible, backup_state, user_verified, created_at)
-    VALUES (?, ?, ?, ?, 0, '[]', 'Synthetic passkey', 1, 0, 1, ?)`,
+    VALUES (?, ?, ?, ?, 0, '[]', 'Synthetic passkey', TRUE, FALSE, TRUE, ?)`,
 randomUUID(), userId, `cred-${randomUUID()}`, Buffer.from([1, 2]), new Date().toISOString());
 
 const addChallenge = (db, userId) => db.run(
