@@ -19,6 +19,7 @@ import './server-bind.test.mjs';
 import './schema.test.mjs';
 
 import './auth.test.mjs';
+import './account-lifecycle.test.mjs';
 import './auth-bypass.test.mjs';
 import './login-rate-limit.test.mjs';
 import './responsibles.test.mjs';
