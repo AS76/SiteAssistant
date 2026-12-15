@@ -5,6 +5,8 @@ description: Notice on the processing of personal data of people who interact wi
 
 > **Document status.** This page is a draft pending legal review (Lex), technical verification (Max) and controller approval before publication on the demo. Use the demo only with synthetic, non-confidential data.
 
+> **Operator statements (sections 4 and 5).** The providers, regions and contractual safeguards listed there are statements of the demo operator, reported as such: they cannot be verified from this public repository and must be confirmed contractually by the controller before publication. No other provider, region or transfer is asserted here.
+
 - **Data controller:** the operator of the hosted demo (a natural person); the name is stated in the published version of this notice on the demo instance, outside this public repository.
 - **Privacy contact and rights requests:** the email address stated in the published version of this notice on the demo instance.
 - **Data protection officer (DPO):** not appointed.
@@ -57,6 +59,7 @@ We do not sell or disclose data to third parties for their own purposes. We do n
 
 Personal data is also processed by providers acting as processors. The hosting has servers in an EU region (Amsterdam, confirmed by the deployment configuration); the hosting provider (Railway) states in its DPA that its **primary processing operations take place in the United States**: the transfer to the USA therefore occurs with standard contractual clauses (Art. 46 GDPR) and, where applicable, the Data Privacy Framework adequacy decision. The **email service** (Hostinger Mail) stores mailboxes in data centres in **France and Germany**, inside the EU: no transfer to third countries takes place for email. The **AI assistant is disabled** on the hosted demo: no data is transferred to any AI provider. For any future reactivation the planned provider is **Mistral AI (EU entity)**; entity, region and contractual safeguards will be verified and stated here (Arts. 45-49 GDPR) before activation.
 
+<!-- claim:demo-retention-manual -->
 ## 6. How long we keep data
 
 Personal data is kept **for as long as necessary for the purposes described in section 2**. Demo accounts inactive for 30 days can be disabled by the retention procedure, when the operator runs it manually; it is not scheduled. There is no automatic account deletion. When the expiry process is implemented, the retention periods or criteria will be stated here. Substantial changes require an update of this notice.
@@ -79,6 +82,7 @@ If you were **invited** to try the demo, your email address was not provided by 
 
 ## 11. Already-registered users and legacy data
 
+<!-- claim:notice-ack -->
 For accounts that already exist, the software does not provide an acknowledgement request. If the operator informs users by another procedure, that communication is not recorded automatically. The acknowledgement recorded by the software covers activation of an invitation and includes the notice version and channel shown. Acknowledgment is itself a processing recorded in a **minimal, versioned** way (date, version of the text, channel), with transparency purposes under Arts. 12-14 GDPR and legal basis the legitimate interest in documenting compliance (**Art. 6(1)(f) GDPR**, Art. 5(2)): **it is not consent** and is not a condition for continuing to use the demo. Legacy data remains subject to the same purposes and legal bases described above.
 
 ## 12. Changes to this notice

@@ -35,12 +35,14 @@ For every control, document an **owner, result, evidence, date, corrective actio
 
 **Erasure and rights requests.** Some entities can be permanently deleted, some are only hidden while remaining in audit history, and others cannot be edited or deleted through normal application functions. There is no complete person-specific export or cross-system erasure workflow. Until such features are implemented and tested, appropriately authorised administration procedures and, where necessary, technical changes are required. Assess the applicable legal exceptions individually rather than promising automatic deletion.
 
+<!-- claim:storage-quarantine -->
 **Offline devices.** Signing out removes the offline copy and the service-worker data cache. If changes are queued, signing out does **not** delete them: it quarantines them on the device, which stays locked for that user. Quarantined changes can be recovered or discarded only after signing in again with the same account; there is no automatic expiry. Server session revocation is sent when the connection returns. Sync queued changes before signing out to avoid quarantine.
 
 **Health data and free text.** Fitness includes medical checks, outcomes and notes; files and free text in other modules can also identify people or disclose health information. Restrict or exclude such information until necessity, lawful basis, authorisations, retention and tested processes are in place.
 
 **Permissions.** Four fixed roles and per-module controls are available, but a site's `owner` **is not restricted by module-access switches** and can access every module on that site. There are no field-level permissions. Review carefully who receives the `owner` role; technical visibility does not establish a legal right to access data.
 
+<!-- claim:per-site-ai -->
 **AI and external suppliers.** The AI assistant is not required for a basic installation. When enabled, it sends prompts and returned record data to its model provider; the key is read from `ASSISTANT_API_KEY` (the legacy `DEEPSEEK_API_KEY` is only a fallback), and with it `ASSISTANT_BASE_URL` is required: without that endpoint the request fails and sends nothing. The **DeepSeek** default endpoint remains only for installations using `DEEPSEEK_API_KEY`. A different compatible endpoint can be configured. It can be disabled for the whole instance with `ASSISTANT_INSTANCE_DISABLED=1`, or by removing the key from the server configuration and restarting the service. Each site has its own assistant switch, off by default, which its owner can change; there is no per-user switch. Assess the provider, data categories, purpose, international transfers and retention **before** using it with personal data. SMTP and object storage may involve third parties; address search uses **Nominatim** by default, or **Google Maps** when `GOOGLE_MAPS_API_KEY` is set; there is no automatic fallback between the two.
 
 **Exports.** Selected views offer CSV and browser print functions; a separate evidence-register CSV export (`GET /api/sites/{site_id}/evidence-export`) is also available within its data and module scope. None is a complete site-wide export or a person-specific export.
@@ -62,4 +64,4 @@ Do not label a gap “compliant because it is the customer's responsibility”: 
 - [United Kingdom](../privacy-uk/)
 - [Data assistant](../../guida/assistente-ai/)
 
-*Project methodology, 20 November 2026; technical baseline `95f5debf`; reviewed 2026-12-14. Seek jurisdiction-specific professional advice where needed.*
+*Project methodology, 20 November 2026. The technical statements on this page are checked by the repository test `tests/docs-privacy-claims.test.mjs`, not pinned to a commit: a commit identifier goes stale with every code change. Seek jurisdiction-specific professional advice where needed.*

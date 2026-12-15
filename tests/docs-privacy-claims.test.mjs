@@ -9,6 +9,10 @@
 // controller's personal data is deliberately absent from this file; only
 // placeholder addresses from reserved domains (example.com and any .invalid host) are
 // used in the checks.
+//
+// Material statements also carry a stable `claim:` identifier as an HTML comment in
+// both languages. The parity rule is exercised on synthetic pages below, so the
+// check that guards the manual is itself tested without reading it.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
@@ -25,6 +29,112 @@ const normalise = text => text
 // such as README.md and .env.example live at the root.
 const read = relative => normalise(readFileSync(
   existsSync(`${docs}${relative}`) ? `${docs}${relative}` : `${root}${relative}`, 'utf8'));
+
+// Stable identifiers for the material privacy statements, written as an HTML
+// comment next to the sentence they describe. An HTML comment survives the Astro
+// Markdown pipeline without becoming visible text, so the same page can be read
+// by a person and checked by a test. The identifier is identical in IT and EN: a
+// claim that drifts in one language, or that loses its counterpart, fails below.
+const CLAIMS = [
+  // Signing out with queued changes quarantines them on the device; it does not
+  // delete them, and no expiry exists.
+  {
+    id: 'claim:storage-quarantine',
+    it: 'amministrazione/privacy-checklist.md',
+    en: 'en/amministrazione/privacy-checklist.md',
+    itText: 'le mette in quarantena sul dispositivo',
+    enText: 'it quarantines them on the device',
+  },
+  // The queued attachment Blob is the one binary file the PWA keeps, during
+  // quarantine included, with no local encryption.
+  {
+    id: 'claim:queued-blobs',
+    it: 'amministrazione/privacy-responsabilita.md',
+    en: 'en/amministrazione/privacy-responsabilita.md',
+    itText: 'Fa eccezione un allegato caricato offline e non ancora sincronizzato',
+    enText: 'The exception is an attachment uploaded offline and not yet synchronised',
+  },
+  // Per-site switch (off by default) plus the instance kill switch; no per-user
+  // switch, and the key is not the only way to disable the assistant.
+  {
+    id: 'claim:per-site-ai',
+    it: 'amministrazione/privacy-checklist.md',
+    en: 'en/amministrazione/privacy-checklist.md',
+    itText: 'non esiste un interruttore per singolo utente',
+    enText: 'there is no per-user switch',
+  },
+  // The geocoder has no automatic fallback between providers, in either
+  // direction, and an error is not forwarded to another service.
+  {
+    id: 'claim:geocoding-no-fallback',
+    it: 'amministrazione/privacy-responsabilita.md',
+    en: 'en/amministrazione/privacy-responsabilita.md',
+    itText: 'Un errore o un risultato vuoto non viene inoltrato a un altro servizio',
+    enText: 'An error or an empty result is not passed to another service',
+  },
+  // The acknowledgement records the notice version and channel shown, and exists
+  // only for activation; re-acknowledgement is not implemented.
+  {
+    id: 'claim:notice-ack',
+    it: 'amministrazione/privacy-demo-informativa.md',
+    en: 'en/amministrazione/privacy-demo-informativa.md',
+    itText: 'include versione e canale dell\'informativa mostrata',
+    enText: 'includes the notice version and channel shown',
+  },
+  // The 503 page is neutral: missing field names stay in the internal validation.
+  {
+    id: 'claim:notice-503-neutral',
+    it: 'amministrazione/privacy-responsabilita.md',
+    en: 'en/amministrazione/privacy-responsabilita.md',
+    itText: 'I nomi dei campi mancanti restano nella validazione interna e non vengono mostrati ai visitatori',
+    enText: 'Missing field names remain in the internal validation and are not shown to visitors',
+  },
+  // Inactive demo accounts are disabled by a manual operator procedure; nothing
+  // is scheduled and nothing is deleted.
+  {
+    id: 'claim:demo-retention-manual',
+    it: 'amministrazione/privacy-demo-informativa.md',
+    en: 'en/amministrazione/privacy-demo-informativa.md',
+    itText: 'possono essere disattivati dalla procedura di conservazione',
+    enText: 'can be disabled by the retention procedure',
+  },
+];
+
+// A claim marker is an HTML comment that starts with `claim:`; anything after the
+// identifier is a note for the reader of the source and is ignored.
+const claimMarkers = text => [...text.matchAll(/<!--\s*(claim:[a-z0-9-]+)\b[^>]*-->/g)].map(match => match[1]);
+
+// Pure over `{ name, it, en }` page objects, so the same rule that guards the
+// manual can be exercised on a synthetic pair without touching the checkout.
+// Returns a list of human-readable problems; an empty list means the pair holds.
+function claimParity(pages) {
+  const problems = [];
+  const owners = new Map();
+  for (const page of pages) {
+    for (const [language, text] of [['it', page.it], ['en', page.en]]) {
+      const ids = claimMarkers(text);
+      const duplicates = [...new Set(ids.filter((id, index) => ids.indexOf(id) !== index))];
+      if (duplicates.length) problems.push(`${page.name} (${language}): claim id repeated: ${duplicates.join(', ')}`);
+      // A marker must be the only place the identifier is written: prose that
+      // names a claim id would render on the public page.
+      const written = (text.match(/claim:/g) ?? []).length;
+      if (written !== ids.length) {
+        problems.push(`${page.name} (${language}): claim id outside a comment (${written} occurrences, ${ids.length} comments)`);
+      }
+      for (const id of new Set(ids)) {
+        const previous = owners.get(id);
+        if (previous && previous !== page.name) problems.push(`${id} is used by two pages: ${previous} and ${page.name}`);
+        owners.set(id, page.name);
+      }
+    }
+    const it = [...new Set(claimMarkers(page.it))].sort();
+    const en = [...new Set(claimMarkers(page.en))].sort();
+    if (it.join('|') !== en.join('|')) {
+      problems.push(`${page.name}: IT claim ids [${it.join(', ')}] do not match EN claim ids [${en.join(', ')}]`);
+    }
+  }
+  return problems;
+}
 
 // The IT/EN pairs corrected by the H5 documentation pass.
 const PAIRS = [
@@ -88,13 +198,38 @@ const BANNED = [
   // M8: the 503 page was described as listing the missing fields.
   { id: 'M8', file: 'docs/privacy-notice-states.md', phrase: 'listing which required fields are missing (names only, never values)' },
 
-  // Every stamp must name the release the pages were verified against.
+  // Stale baseline stamps: the pages used to pin a commit SHA that goes stale on
+  // the next code change. They now point at the test that re-verifies them.
   { id: 'stamp', file: 'amministrazione/privacy-checklist.md', phrase: '219683a1' },
   { id: 'stamp', file: 'en/amministrazione/privacy-checklist.md', phrase: '219683a1' },
   { id: 'stamp', file: 'amministrazione/privacy-responsabilita.md', phrase: '219683a1' },
   { id: 'stamp', file: 'en/amministrazione/privacy-responsabilita.md', phrase: '219683a1' },
   { id: 'stamp', file: 'amministrazione/inventario-trattamenti.md', phrase: '219683a1' },
   { id: 'stamp', file: 'en/amministrazione/inventario-trattamenti.md', phrase: '219683a1' },
+
+  // A commit stamp is stale by construction: the pages point at the test that
+  // re-verifies the statements instead. `95f5debf` was the H5 baseline and must
+  // not come back as a "technical reference" in any of the three pages.
+  { id: 'stamp', file: 'amministrazione/privacy-checklist.md', phrase: '95f5debf' },
+  { id: 'stamp', file: 'en/amministrazione/privacy-checklist.md', phrase: '95f5debf' },
+  { id: 'stamp', file: 'amministrazione/privacy-responsabilita.md', phrase: '95f5debf' },
+  { id: 'stamp', file: 'en/amministrazione/privacy-responsabilita.md', phrase: '95f5debf' },
+  { id: 'stamp', file: 'amministrazione/inventario-trattamenti.md', phrase: '95f5debf' },
+  { id: 'stamp', file: 'en/amministrazione/inventario-trattamenti.md', phrase: '95f5debf' },
+
+  // M7b: re-acknowledgement on a notice change is not implemented (residual
+  // H3-3b). Advertising it as active behaviour must fail here.
+  { id: 'M7b', file: 'amministrazione/privacy-demo-informativa.md', phrase: 'richiede una nuova presa visione a ogni modifica' },
+  { id: 'M7b', file: 'en/amministrazione/privacy-demo-informativa.md', phrase: 'requires a new acknowledgement on every change' },
+
+  // M8b: the 503 page does not enumerate the missing fields in either language.
+  { id: 'M8b', file: 'amministrazione/privacy-responsabilita.md', phrase: 'elenca i campi mancanti' },
+  { id: 'M8b', file: 'en/amministrazione/privacy-responsabilita.md', phrase: 'lists the missing fields' },
+
+  // M12b: nothing is deleted when the 30-day rule disables an inactive demo
+  // account; the retention procedure only counts deletion candidates.
+  { id: 'M12b', file: 'amministrazione/privacy-demo-informativa.md', phrase: 'vengono cancellati dopo 30 giorni' },
+  { id: 'M12b', file: 'en/amministrazione/privacy-demo-informativa.md', phrase: 'are deleted after 30 days' },
 ];
 
 // The corrected wording, in both languages. A missing phrase means one language
@@ -123,7 +258,9 @@ const REQUIRED = [
   { id: 'M3', file: 'amministrazione/privacy-responsabilita.md', phrase: 'senza ripiego su Nominatim' },
   { id: 'M3', file: 'amministrazione/privacy-responsabilita.md', phrase: 'GEOCODE_PROVIDER=nominatim' },
   { id: 'M3', file: 'amministrazione/privacy-responsabilita.md', phrase: 'Un errore o un risultato vuoto non viene inoltrato a un altro servizio' },
+  { id: 'M3', file: 'amministrazione/privacy-responsabilita.md', phrase: 'usa Google solo con la chiave, altrimenti resta Nominatim' },
   { id: 'M3', file: 'en/amministrazione/privacy-responsabilita.md', phrase: 'with no fallback to Nominatim' },
+  { id: 'M3', file: 'en/amministrazione/privacy-responsabilita.md', phrase: 'uses Google only with the key, otherwise Nominatim is used' },
   { id: 'M3', file: 'en/amministrazione/privacy-responsabilita.md', phrase: 'GEOCODE_PROVIDER=nominatim' },
   { id: 'M3', file: 'en/amministrazione/privacy-responsabilita.md', phrase: 'is not passed to another service' },
 
@@ -212,6 +349,25 @@ const REQUIRED = [
   // states that an unset endpoint keeps the default provider.
   { id: 'M25b', file: '.env.example', phrase: '# ASSISTANT_BASE_URL=' },
   { id: 'M25b', file: '.env.example', phrase: 'unset to keep the legacy/default provider' },
+
+  // stamp: the verification anchor is the docs claims test, not a commit SHA.
+  { id: 'stamp', file: 'amministrazione/privacy-checklist.md', phrase: 'tests/docs-privacy-claims.test.mjs' },
+  { id: 'stamp', file: 'en/amministrazione/privacy-checklist.md', phrase: 'tests/docs-privacy-claims.test.mjs' },
+  { id: 'stamp', file: 'amministrazione/privacy-responsabilita.md', phrase: 'tests/docs-privacy-claims.test.mjs' },
+  { id: 'stamp', file: 'en/amministrazione/privacy-responsabilita.md', phrase: 'tests/docs-privacy-claims.test.mjs' },
+  { id: 'stamp', file: 'amministrazione/inventario-trattamenti.md', phrase: 'tests/docs-privacy-claims.test.mjs' },
+  { id: 'stamp', file: 'en/amministrazione/inventario-trattamenti.md', phrase: 'tests/docs-privacy-claims.test.mjs' },
+
+  // Hosting, mail and AI facts (Lex §7 item 9) are operator statements, not
+  // repository facts; the label stays until H5.1 supplies confirmed wording.
+  { id: 'M9b', file: 'amministrazione/privacy-demo-informativa.md', phrase: 'Dichiarazioni del gestore (sezioni 4 e 5)' },
+  { id: 'M9b', file: 'en/amministrazione/privacy-demo-informativa.md', phrase: 'Operator statements (sections 4 and 5)' },
+
+  // M2 (responsabilita): the section names both switches and the per-user absence.
+  { id: 'M2', file: 'amministrazione/privacy-responsabilita.md', phrase: 'ASSISTANT_INSTANCE_DISABLED=1' },
+  { id: 'M2', file: 'en/amministrazione/privacy-responsabilita.md', phrase: 'ASSISTANT_INSTANCE_DISABLED=1' },
+  { id: 'M2', file: 'amministrazione/privacy-responsabilita.md', phrase: 'non esiste un interruttore per singolo utente' },
+  { id: 'M2', file: 'en/amministrazione/privacy-responsabilita.md', phrase: 'there is no per-user switch' },
 ];
 
 for (const entry of BANNED) {
@@ -229,6 +385,80 @@ for (const entry of REQUIRED) {
       `${entry.file} does not state the corrected ${entry.id} claim: "${entry.phrase}"`);
   });
 }
+
+// Only the pages that carry at least one claim marker are checked for parity; the
+// remaining pairs are covered by the structure and wording tests above.
+const CLAIM_PAGES = (() => {
+  const pages = new Map();
+  for (const claim of CLAIMS) {
+    for (const file of [claim.it, claim.en]) {
+      const name = file.replace(/^en\//, '');
+      const page = pages.get(name) ?? { name };
+      page[file.startsWith('en/') ? 'en' : 'it'] = read(file);
+      pages.set(name, page);
+    }
+  }
+  return [...pages.values()];
+})();
+
+test('docs claims: every claim id appears in both languages of its page', () => {
+  for (const claim of CLAIMS) {
+    for (const [language, file] of [['it', claim.it], ['en', claim.en]]) {
+      assert.equal(claimMarkers(read(file)).includes(claim.id), true,
+        `${file} (${language}) does not carry the marker ${claim.id}`);
+    }
+  }
+  assert.deepEqual(claimParity(CLAIM_PAGES), [],
+    'the claim ids of the manual are not paired between IT and EN');
+});
+
+test('docs claims: every claim id sits next to the statement it describes', () => {
+  // A marker separated from its sentence by other paragraphs would survive a
+  // rewrite that changes the meaning, so the two must stay within a few lines.
+  const WINDOW = 12;
+  for (const claim of CLAIMS) {
+    for (const [language, file, statement] of [['it', claim.it, claim.itText], ['en', claim.en, claim.enText]]) {
+      const lines = read(file).split('\n');
+      const marker = lines.findIndex(line => claimMarkers(line).includes(claim.id));
+      const sentence = lines.findIndex(line => line.includes(statement));
+      assert.notEqual(marker, -1, `${file} (${language}) has no ${claim.id} marker`);
+      assert.notEqual(sentence, -1, `${file} (${language}) does not state "${statement}"`);
+      assert.ok(Math.abs(marker - sentence) <= WINDOW,
+        `${file} (${language}): ${claim.id} is ${Math.abs(marker - sentence)} lines from its statement`);
+    }
+  }
+});
+
+test('docs claims: the claim-id rule rejects a mismatched or duplicate id', () => {
+  // Synthetic pages, so the rule itself is tested: an id that exists in IT only,
+  // the same id twice in one language, an id spread over two pages, and an id
+  // written in prose instead of inside a comment. None of these pages is read
+  // from the checkout.
+  const paired = [{ name: 'synthetic', it: '<!-- claim:synthetic -->\nTesto.', en: '<!-- claim:synthetic -->\nText.' }];
+  assert.deepEqual(claimParity(paired), [], 'a correctly paired synthetic page must pass');
+
+  const unpaired = [{ name: 'synthetic', it: '<!-- claim:synthetic -->\nTesto.', en: 'Text.' }];
+  assert.notDeepEqual(claimParity(unpaired), [], 'an IT-only claim id must fail');
+
+  const reversed = [{ name: 'synthetic', it: 'Testo.', en: '<!-- claim:synthetic -->\nText.' }];
+  assert.notDeepEqual(claimParity(reversed), [], 'an EN-only claim id must fail');
+
+  const duplicated = [{
+    name: 'synthetic',
+    it: '<!-- claim:synthetic -->\n<!-- claim:synthetic -->\nTesto.',
+    en: '<!-- claim:synthetic -->\nText.',
+  }];
+  assert.notDeepEqual(claimParity(duplicated), [], 'a repeated claim id must fail');
+
+  const shared = [
+    { name: 'first', it: '<!-- claim:synthetic -->\nTesto.', en: '<!-- claim:synthetic -->\nText.' },
+    { name: 'second', it: '<!-- claim:synthetic -->\nTesto.', en: '<!-- claim:synthetic -->\nText.' },
+  ];
+  assert.notDeepEqual(claimParity(shared), [], 'one claim id over two pages must fail');
+
+  const inProse = [{ name: 'synthetic', it: 'claim:synthetic\nTesto.', en: '<!-- claim:synthetic -->\nText.' }];
+  assert.notDeepEqual(claimParity(inProse), [], 'a claim id written in prose must fail');
+});
 
 test('docs claims: the optional assistant endpoint stays commented out', () => {
   // `assistantProviderConfig()` distinguishes absent from explicitly empty: an

@@ -27,6 +27,7 @@ The legal position follows the activities performed, not merely the wording of a
 
 ## What information can SiteAssistant contain?
 
+<!-- claim:queued-blobs — the statement is the "Copies and metadata" bullet below -->
 - **People and work:** accounts, names, contractors, roles, attendance, hours, assignments, action history and identifiers of people performing actions.
 - **Invitations:** recipient email, inviter identity, language, any proposed site and role, delivery results and audit records. The database stores a token hash. The link expires after 72 hours, while the invitation and audit records follow the deployment's retention policy.
 - **Site records:** tasks, diary, WBS, progress, deviations, HSE, cost impacts and reports. Free-text fields may contain personal data even where that is not their intended purpose.
@@ -41,12 +42,13 @@ The demo access log and the other entries documented by the project are in the [
 
 The application uses **SQLite by default** or optional PostgreSQL. The reviewed version does not require an author-operated central backend or send automatic telemetry or analytics to the project. **That does not make every feature local-only.**
 
+<!-- claim:geocoding-no-fallback — the statement is the "Address search" row below -->
 | Component | Current behaviour to consider |
 | --- | --- |
 | Database | Stored in the organisation's configured SQLite or PostgreSQL environment. |
 | Attachments | Require configured S3-compatible object storage; the reviewed version has no automatic on-disk fallback. |
 | Email | Invitations and password recovery use the configured mail service. Invitation emails give that service the recipient address and the single-use link; no email ever contains a password. |
-| AI assistant | Optional: without a provider key it does not respond. When enabled, it sends questions and query results to a model service. The key is read from `ASSISTANT_API_KEY`; the legacy `DEEPSEEK_API_KEY` is read only as a fallback when the first is unset. With `ASSISTANT_API_KEY`, `ASSISTANT_BASE_URL` is required and the request fails without sending anything when it is missing; the **DeepSeek** default endpoint remains only for installations using `DEEPSEEK_API_KEY`. A compatible endpoint, including a self-hosted one, can be configured. The assistant can be disabled server-side and, per site, in the site configuration. `ASSISTANT_PROVIDER_JSON` is an optional JSON object for compatible provider routing: it is validated against a whitelist, cannot overwrite request parameters, and fails closed when malformed. It is not used by direct providers that do not support it. |
+| AI assistant | Optional: without a provider key it does not respond. When enabled, it sends questions and query results to a model service. The key is read from `ASSISTANT_API_KEY`; the legacy `DEEPSEEK_API_KEY` is read only as a fallback when the first is unset. With `ASSISTANT_API_KEY`, `ASSISTANT_BASE_URL` is required and the request fails without sending anything when it is missing; the **DeepSeek** default endpoint remains only for installations using `DEEPSEEK_API_KEY`. A compatible endpoint, including a self-hosted one, can be configured. The assistant is disabled for the whole instance with `ASSISTANT_INSTANCE_DISABLED=1` and, per site, by the site's own assistant switch, off by default; there is no per-user switch. `ASSISTANT_PROVIDER_JSON` is an optional JSON object for compatible provider routing: it is validated against a whitelist, cannot overwrite request parameters, and fails closed when malformed. It is not used by direct providers that do not support it. |
 | Address search | When used, it queries the public **Nominatim** service (OpenStreetMap data) by default. With `GOOGLE_MAPS_API_KEY` it uses **Google Maps** with no fallback to Nominatim; `GEOCODE_PROVIDER=nominatim` forces Nominatim even with the key. An error or an empty result is not passed to another service. The reviewed version has no dedicated application switch to disable all external address lookups. |
 | Reporting | May use an optional separate reporting database. |
 | Offline use | With queued operations, signing out performs a local lock: it removes the copy and cache, quarantines the operations and attempts server sign-out when online. Operations can be recovered only after signing in with the original identity. The HttpOnly cookie cannot be revoked offline, so the server session remains valid until connectivity returns. Local encryption is not implemented. |
@@ -62,7 +64,7 @@ A variable that is unset or empty counts as absent. The repository's `.env.examp
 | `INVITATIONS_OPEN` | closed | `1` or `true` allows creating new invitations |
 | `ACCESS_REQUESTS_OPEN` | closed | `1` or `true` re-opens the public access-request form; it needs an approved, published notice |
 | `ASSISTANT_INSTANCE_DISABLED` | off | `1` or `true` disables the assistant for the whole instance |
-| `GEOCODE_PROVIDER` | Google when `GOOGLE_MAPS_API_KEY` is set, otherwise Nominatim | `nominatim` forces Nominatim; `google` requires the key |
+| `GEOCODE_PROVIDER` | Google when `GOOGLE_MAPS_API_KEY` is set, otherwise Nominatim | `nominatim` forces Nominatim; `google` uses Google only with the key, otherwise Nominatim is used |
 | `GOOGLE_MAPS_API_KEY` · `NOMINATIM_URL` | unset · public Nominatim instance | address-search provider |
 | `PRIVACY_CONFIG_JSON` · `PRIVACY_CONFIG_FILE` | unset | notice configuration; keep it outside the repository |
 
@@ -72,6 +74,7 @@ The text of the notice pages is not written in the code: it comes from a configu
 
 The configuration declares a status, and the status decides what the site may show.
 
+<!-- claim:notice-503-neutral -->
 - **Example** (`example`): the configuration is missing or incomplete. The notice pages are not published: the response is `503`, the page shows a neutral message asking visitors to try again later and the URL is excluded from search engines. Missing field names remain in the internal validation and are not shown to visitors. Even in this state the application footer links the notice pages (which answer `503`) and the terms page: the `GET /api/notice-status` endpoint returns `{"privacy": false, "cookie": false, "contact": null}`.
 - **Pending legal review** (`pending-legal-review`): the configuration is complete, but nobody has approved it yet. The notice is readable, carries a permanent banner stating it is not final, and is excluded from search engines.
 - **Approved** (`approved`): requires who approved it, when, and the review reference. Only in this status is the notice presented as final, with version and update date.
@@ -82,7 +85,7 @@ Access is **by personal invitation** and the public form is closed by default: `
 
 The invitation email and the activation page can show a link to a published notice, before the person chooses a password and therefore before the first data is entered. **The link appears only when `PRIVACY_NOTICE_URL` points to text that is actually published**: there is no default address, because the in-app notice answers `503` until it is publishable and no other page of this installation is a notice. While the variable is unset, or is not a valid `http`/`https` address, the email asks the recipient to request the notice from the administrator and the page shows no link: no link is better than a link to a page that is not the notice.
 
-When the notice is published, the activation page also shows an **optional** checkbox by which the person states they have read it. That acknowledgement **is not consent and is not acceptance of the terms of use**: activation succeeds without ticking it, and nothing is recorded when no notice is published. When it is ticked, the installation writes a `privacy_notice_acknowledged` event in the authentication event log, with the notice address and the context (`activation`), without copying the notice text or adding personal data.
+When the notice is published, the activation page also shows an **optional** checkbox by which the person states they have read it. That acknowledgement **is not consent and is not acceptance of the terms of use**: activation succeeds without ticking it, and nothing is recorded when no notice is published. When it is ticked, the installation writes a `privacy_notice_acknowledged` event in the authentication event log, with the address and version of the notice shown, and the context (`activation`), without copying the notice text or adding personal data.
 
 ## Invitations and single-account erasure
 
@@ -114,4 +117,4 @@ Use the [deployment checklist](../privacy-checklist/) to distinguish existing co
 - [EDPB — data controller or processor](https://www.edpb.europa.eu/sme/learn-the-basics/data-controller-or-data-processor_en)
 - [ICO — controllers and processors](https://ico.org.uk/for-organisations/uk-gdpr-guidance-and-resources/controllers-and-processors/controllers-and-processors/what-are-controllers-and-processors/)
 
-*Guidance; external sources reviewed on 20 November 2026. Technical baseline: commit `95f5debf` (verification of 2026-12-14). Recheck actual product behaviour after significant software changes.*
+*Guidance; external sources reviewed on 20 November 2026. The technical statements are checked by the repository test `tests/docs-privacy-claims.test.mjs`, not pinned to a commit. Recheck actual product behaviour after significant software changes.*
