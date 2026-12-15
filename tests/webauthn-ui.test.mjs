@@ -91,6 +91,7 @@ test('login renders password fallback and both passkey choices in IT and EN', ()
       t: key => { assert.ok(messages[language][key], key); return messages[language][key]; },
       esc: String,
       button: (key, command) => `<button data-command="${command}">${messages[language][key]}</button>`, supportsPasskeys: () => true,
+      deviceLockHtml: () => '',
       contactHref: () => '/privacy?lang=it' });
     runInContext(section('function render() {', 'function showModal('), context);
     runInContext('render()', context);

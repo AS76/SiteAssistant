@@ -888,3 +888,87 @@ test('the docs state the lease, the discard path and the device-local expiry wit
   assert.match(itResp, /Il replay non usa mai un'identità memorizzata/);
   assert.match(enResp, /Replay never uses a stored identity/);
 });
+
+test('startup does not paint an interactive login before storage, lease and loadData boot complete', async () => {
+  const source = await readFile(new URL('../app/app.mjs', import.meta.url), 'utf8');
+  const start = source.indexOf('async function start() {');
+  const end = source.indexOf('Object.assign(errorKeys', start);
+  assert.ok(start >= 0 && end > start);
+  const body = source.slice(start, end);
+  const openDb = body.indexOf('await openDb()');
+  const lease = body.indexOf('await refreshLeaseState()');
+  const loadData = body.indexOf('await loadData()');
+  assert.ok(openDb > 0 && lease > openDb && loadData > lease, 'start keeps storage, lease and data boot in order');
+  assert.doesNotMatch(body.slice(0, loadData), /\brender\s*\(/, 'no cover render before loadData boot');
+});
+
+test('render keeps the login cover non-interactive while a session invalidation is still cleaning up', async () => {
+  const { createContext, runInContext } = await import('node:vm');
+  const source = await readFile(new URL('../app/app.mjs', import.meta.url), 'utf8');
+  const start = source.indexOf('function render() {');
+  const end = source.indexOf('function go(', start);
+  assert.ok(start >= 0 && end > start);
+  const main = {
+    attributes: {}, html: '', clientMessagesDirty: false, clientMessagesScope: '',
+    setAttribute(name, value) { this.attributes[name] = value; },
+    get innerHTML() { return this.html; },
+    set innerHTML(value) { this.html = value; },
+  };
+  const context = createContext({
+    view: 'overview', session: null, loading: false, loadError: null, sessionInvalidations: 1, siteId: null,
+    sessionExpiredNotice: false,
+    state: { sites: [], tasks: [], diary: [], attachments: [] }, language: 'it', modalVersion: 0,
+    document: { body: { classList: { toggle() {} } } },
+    $: selector => selector === '#main' ? main : null,
+    t: key => messages.it[key] ?? key, esc: String, button: () => '', supportsPasskeys: () => false,
+    renderChrome() {}, todaySkeleton: () => '<span></span>', deviceLockHtml: () => '',
+    dateLabel: value => value, operationalDay: () => ({ date: '2026-12-12', shift: 'day' }),
+    contactHref: () => '/privacy?lang=it', localizeLogin() {},
+  });
+  runInContext(source.slice(start, end), context);
+  runInContext('render()', context);
+  assert.equal(main.attributes['aria-busy'], 'true');
+  assert.match(main.innerHTML, /role="status"/);
+  assert.doesNotMatch(main.innerHTML, /id="login-form"/, 'no editable login form while cleanup is pending');
+
+  context.sessionInvalidations = 0;
+  runInContext('render()', context);
+  assert.equal(main.attributes['aria-busy'], 'false');
+  assert.match(main.innerHTML, /id="login-form"/);
+});
+
+test('clearSession counts pending invalidation renders until lease refresh completes', async () => {
+  const { createContext, runInContext } = await import('node:vm');
+  const source = await readFile(new URL('../app/app.mjs', import.meta.url), 'utf8');
+  const start = source.indexOf('function clearSession(');
+  const end = source.indexOf('async function forgetActive() {', start);
+  assert.ok(start >= 0 && end > start);
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  const renders = [];
+  const context = createContext({
+    reportPrintIntent: null, lastReport: null, originContext: null,
+    resetSavedViews() {}, overviewCache: new Map(), siteRolesCache: new Map(),
+    wbsCache: new Map(), wbsLoad: null, resetCore() {},
+    documentsCache: new Map(), documentsLoading: new Map(),
+    correspondenceCache: new Map(), correspondenceLoading: new Map(),
+    qualityCache: new Map(), qualityLoading: new Map(),
+    wirCache: new Map(), wirLoading: new Map(), wirPlacesCache: new Map(), wirNcrCache: new Map(),
+    session: { user: { id: userId } }, pendingLanguage: undefined, language: 'en',
+    interfaceLanguage: () => 'en', actor: '', siteId: undefined, loadError: null,
+    offlineScope: scope, sessionExpiredNotice: false, pendingOps: [], state: {}, filters: {},
+    closeModal() {}, loading: false,
+    render: () => renders.push(runInContext('sessionInvalidations', context)),
+    accountLock: async run => run(),
+    forgetActive: async () => { await gate; },
+    storageReady: true, refreshLeaseState: async () => {}, storageError: false,
+  });
+  runInContext(source.slice(start, end), context);
+  context.clearSession(true);
+  assert.equal(runInContext('sessionInvalidations', context), 1);
+  assert.deepEqual(renders, [1], 'the immediate paint is a non-interactive pending state');
+  release();
+  for (let index = 0; index < 10; index++) await new Promise(resolve => setImmediate(resolve));
+  assert.equal(runInContext('sessionInvalidations', context), 0);
+  assert.deepEqual(renders, [1, 0], 'the final render repaints only after cleanup finishes');
+});

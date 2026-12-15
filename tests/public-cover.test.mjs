@@ -128,6 +128,7 @@ function coverUi({ language = 'it', hash = '', view = 'today', width = 390, valu
     t: key => messages[context.language][key],
     esc: String, button: () => '', supportsPasskeys: () => false,
     renderChrome() { rendered++; documentElement.lang = context.language; documentElement.dataset.lang = context.language; },
+    deviceLockHtml: () => '',
     closeModal() {}, toast() {},
   });
   runInContext(section('function localizeLogin', 'let loginRetryUntil'), context);

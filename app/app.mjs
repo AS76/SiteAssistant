@@ -336,12 +336,23 @@ function clearSession(invalidate = false) {
   state = { sites: [], tasks: [], diary: [], attachments: [] };
   filters = { search: '', status: '', person: '', priority: '', kind: '' };
   closeModal();
-  if (invalidate) void accountLock(forgetActive)
-    .then(() => (storageReady ? refreshLeaseState() : null))
-    .catch(() => { storageError = true; })
-    .finally(() => { if (!session) render(); });
+  if (invalidate) {
+    sessionInvalidations += 1;
+    void accountLock(forgetActive)
+      .then(() => (storageReady ? refreshLeaseState() : null))
+      .catch(() => { storageError = true; })
+      .finally(() => {
+        sessionInvalidations = Math.max(0, sessionInvalidations - 1);
+        if (!session) render();
+      });
+  }
   if (!loading) render();
 }
+// Counts pending 401 invalidations (quarantine cleanup + lease refresh). The
+// login cover stays a non-interactive loading state until every cleanup has
+// painted its final device-lock entries, so a late render cannot replace the
+// form after the user starts typing.
+let sessionInvalidations = 0;
 async function forgetActive() {
   const active = storageReady ? await getMirror('active') : null;
   if (storageReady) {
@@ -6510,8 +6521,9 @@ function render() {
     main.clientMessagesScope = '';
   }
   if (view === 'client_messages' && session && main?.clientMessagesDirty) return;
-  $('#main').setAttribute('aria-busy', String(loading));
-  if (loading) {
+  const busy = loading || (!session && typeof sessionInvalidations !== 'undefined' && sessionInvalidations > 0);
+  $('#main').setAttribute('aria-busy', String(busy));
+  if (busy) {
     $('#main').innerHTML = view === 'today' ? `<div role="status" aria-label="${t('loading')}">${todaySkeleton(3)}</div>` : `<p role="status">${t('loading')}</p>`;
     return;
   }
@@ -8268,7 +8280,9 @@ async function start() {
   // One-time, idempotent rename of the demo-named notice acknowledgement key.
   // Storage may be disabled: the application works without the flag.
   try { migrateStorageManifest(); } catch { /* storage can be unavailable */ }
-  render();
+  // Do not paint the login cover before the offline store, lease maintenance
+  // and initial loadData boot have settled: loadData() renders the loading
+  // state and then the cover (or the unlocked app) from its completion path.
   try { await openDb(); storageReady = true; } catch { storageError = true; }
   // Quarantined scopes whose lease has run out are evicted here, on this device,
   // when the offline store is opened; the lock screen then shows the remaining
