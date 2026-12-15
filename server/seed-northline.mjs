@@ -660,6 +660,10 @@ shiftFixtureDates([DOCUMENTS, CORRESPONDENCE, NCRS, WIRS, TASKS, DEVIATIONS, DIA
   CERTIFICATES, TOOLS, HSE_EVENTS, INSPECTIONS, ASSETS, ASSET_MOVES, ASSET_REPLACEMENTS], SITE_DELTA);
 
 export function buildDataset() {
+  // The object list is derived from this build, not accumulated across calls:
+  // an apply, a reset and an upload-only retry may run in one process, and a
+  // second build must not duplicate every declared locator.
+  attachmentObjects.length = 0;
   const tables = new Map();
   const add = (table, row) => {
     if (!tables.has(table)) tables.set(table, []);
@@ -1650,6 +1654,10 @@ async function storedDayMoved(tx, sites) {
 // demo non potra' aprire. Si confrontano gli insiemi, non i conteggi.
 export function declaredAttachmentLocators() {
   return attachmentObjects.map(object => object.storageLocator);
+}
+
+export function declaredAttachmentObjects() {
+  return attachmentObjects.map(object => ({ ...object }));
 }
 
 export function plan() {

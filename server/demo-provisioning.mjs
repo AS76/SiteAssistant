@@ -190,7 +190,13 @@ async function loadSeeds(day) {
         + 'Run one rebuild per process and per reference day.');
     }
   }
-  return { fitt: demo.apply, northline: northline.apply, materialise: northline.materialiseAttachmentObjects };
+  return {
+    fitt: demo.apply,
+    northline: northline.apply,
+    prepareAttachments: northline.buildDataset,
+    declaredNorthlineObjects: northline.declaredAttachmentObjects,
+    materialise: northline.materialiseAttachmentObjects,
+  };
 }
 
 // Upload the attachment bytes for rows that already exist. Both datasets share
@@ -198,6 +204,10 @@ async function loadSeeds(day) {
 // generator declares before storage is constructed, so a missing row, duplicate
 // locator or drifted fixture fails before the first object is written.
 async function uploadAttachmentObjects(connection, seeds, { storage } = {}) {
+  // The Northline descriptor list is populated by buildDataset(), not by the
+  // module import. An upload-only retry starts in a fresh process and never
+  // calls apply(), so build the descriptors here before materialising them.
+  seeds.prepareAttachments();
   const attachments = await connection.all(`SELECT storage_locator, content_sha256 FROM attachments
     WHERE storage_locator LIKE 'synthetic/northline/%' OR storage_locator LIKE 'synthetic/fitt/%'`);
   const persistedSha256 = new Map(attachments.map(row => [row.storage_locator, row.content_sha256]));
@@ -207,6 +217,11 @@ async function uploadAttachmentObjects(connection, seeds, { storage } = {}) {
     throw new Error('No FITT attachment rows are present. Apply the FITT seed before uploading its media.');
   }
   assertAttachmentContract({ rows: fittRows, objects: fittObjects, label: 'FITT' });
+  const northlineRows = attachments.filter(row => row.storage_locator.startsWith('synthetic/northline/'));
+  const northlineObjects = seeds.declaredNorthlineObjects();
+  if (northlineRows.length) {
+    assertAttachmentContract({ rows: northlineRows, objects: northlineObjects, label: 'Northline' });
+  }
   const objectStorage = storage ?? new S3Storage();
   const northline = await seeds.materialise({ storage: objectStorage, persistedSha256 });
   const fitt = await seeds.materialise({ storage: objectStorage, objects: fittObjects, persistedSha256 });

@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import test from 'node:test';
 import { openDb, closeDb } from '../server/db.mjs';
 import { verifyPassword } from '../server/auth.mjs';
@@ -498,6 +499,36 @@ test('--upload-attachments-only retries an existing marked demo without rebuildi
   assert.notEqual(failed.status, 0);
   assert.match(failed.stderr, /STORAGE_NOT_CONFIGURED/);
   assert.deepEqual(await tableCounts(path, ['sites', 'users', 'attachments', 'demo_seed_records']), before);
+});
+
+test('upload-only starts Northline descriptors in a fresh process', async t => {
+  const directory = await tempDirectory(t);
+  const path = join(directory, 'demo.db');
+  const build = cli(['--json'], { path });
+  assert.equal(build.status, 0, build.stderr);
+
+  const probe = join(directory, 'upload-probe.mjs');
+  const moduleUrl = pathToFileURL(join(REPO_ROOT, 'server', 'demo-provisioning.mjs')).href;
+  await writeFile(probe, `
+    import { uploadDemoAttachments } from ${JSON.stringify(moduleUrl)};
+    const written = [];
+    const storage = {
+      async put(key) { written.push(key); },
+      async get() { throw new Error('a created object is never read back'); },
+    };
+    const result = await uploadDemoAttachments({ path: process.env.DEMO_DB, storage });
+    console.log(JSON.stringify({ result, written }));
+  `);
+  const run = spawnSync(process.execPath, [probe], {
+    env: { ...process.env, ...BASE_ENV, DEMO_DB: path, DATA_DIR: path },
+    encoding: 'utf8',
+  });
+  assert.equal(run.status, 0, run.stderr);
+  const { result, written } = JSON.parse(run.stdout);
+  assert.equal(result.attachments.created, EXPECTED.attachments);
+  assert.equal(new Set(written).size, EXPECTED.attachments);
+  assert.equal(written.filter(key => key.startsWith('synthetic/northline/')).length, NORTHLINE_ATTACHMENTS);
+  assert.equal(written.filter(key => key.startsWith('synthetic/fitt/')).length, FITT_MEDIA);
 });
 
 test('the SQLite path rule refuses an empty target and falls back to ./data/app.db', async t => {
