@@ -117,7 +117,7 @@ async function insertInvitation(tx, { email, created_by, locale, site_id, site_r
 
 async function sendInvitation(db, id, token, url, mailer, actor, { retryFrom, context } = {}) {
   const hash = tokenHash(token);
-  const claimed = await db.transaction(async tx => {
+  const claimed = await withAuthMutation(db, async tx => {
     const at = new Date().toISOString();
     const row = await tx.get(`UPDATE invitations SET delivery_status = 'pending', delivery_attempts = delivery_attempts + 1,
       token_hash = ?, last_delivery_error = NULL, acceptance_state = 'pending', acceptance_phase = NULL,
@@ -149,7 +149,7 @@ async function sendInvitation(db, id, token, url, mailer, actor, { retryFrom, co
         : failure instanceof MailOutcomeUnknownError ? 'MAIL_OUTCOME_UNKNOWN'
           : 'MAIL_UNAVAILABLE';
   const legacyStatus = acceptance === 'accepted' ? 'sent' : acceptance === 'rejected' ? 'failed' : 'pending';
-  return db.transaction(async tx => {
+  return withAuthMutation(db, async tx => {
     const at = new Date().toISOString();
     const row = await tx.get(`UPDATE invitations SET delivery_status = ?, delivered_at = NULL, last_delivery_error = ?,
       acceptance_state = ?, acceptance_phase = ?, acceptance_message_id = ?, acceptance_at = ?
