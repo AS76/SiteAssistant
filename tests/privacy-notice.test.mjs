@@ -625,13 +625,15 @@ test('an approved instance notice renders installation text with no demo narrati
   assert.doesNotMatch(it, /La cancellazione oltre i 90 giorni è implementata/);
   assert.match(en, /The periods in the table are the ones configured for this installation/);
   assert.doesNotMatch(en, /Deletion beyond 90 days is implemented/);
-  // The cookie page is installation-scoped too. The storage key
-  // `sa-assistant-demo-notice` is a known residual kept until H3-8 renames it.
+  // The cookie page is installation-scoped too. The storage keys are rendered
+  // from the browser storage manifest; the demo-named notice key was renamed in
+  // H3.8 and must no longer appear.
   for (const language of ['it', 'en']) {
     const cookie = (await request(`/cookie-policy?lang=${language}`)).body;
     assert.match(cookie, language === 'it' ? /di questa installazione/ : /in this installation/);
     assert.doesNotMatch(cookie, /demo pubblica|public demo/);
-    assert.match(cookie, /sa-assistant-demo-notice/);
+    assert.match(cookie, /sa-assistant-notice:/);
+    assert.doesNotMatch(cookie, /sa-assistant-demo-notice/);
   }
 });
 

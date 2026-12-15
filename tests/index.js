@@ -192,6 +192,8 @@ import './demo-notice-ui.test.mjs';
 import './privacy.test.mjs';
 import './privacy-notice.test.mjs';
 import './privacy-check.test.mjs';
+import './browser-storage-manifest.test.mjs';
+import './browser-storage-privacy.test.mjs';
 import './invite-only-access.test.mjs';
 import './retention-auth-events.test.mjs';
 import './erasure-request.test.mjs';

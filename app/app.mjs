@@ -32,6 +32,7 @@ import {
   wirCreateFormMarkup, wirDetailMarkup, wirFiltersMarkup, wirListMarkup,
 } from './quality-wir-ui.mjs';
 import { openDb, enqueue, listOps, replayOps, removeOp, getMirror, setMirror, purgeScope, quarantineScope, overlayPending, scopeFor, registerSync, withSyncLock, confirmedCreation, reviseTaskLocation, taskLocationNeedsReview, reviseAttachmentProvenance, attachmentProvenanceNeedsReview, canReplayOp } from './offline.mjs';
+import { migrateStorageManifest, noticeAcknowledgementKey } from './storage-manifest.mjs';
 
 const api = createApi({ baseUrl: new URL(document.querySelector('meta[name=siteassistant-api-base]')?.content || DEFAULT_BASE_URL, location.href).href, onUnauthorized: () => { if (session) sessionExpiredNotice = true; clearSession(true); } });
 const freshApi = createApi({ baseUrl: api.baseUrl, fresh: true, onUnauthorized: () => { if (session) sessionExpiredNotice = true; clearSession(true); } });
@@ -878,7 +879,9 @@ function renderAssistantChrome() {
   if (!panel.hidden) renderAssistant();
   if (!scope || loading || aiNoticedSites.has(siteId)) return;
   aiNoticedSites.add(siteId);
-  const key = `sa-assistant-demo-notice:${siteId}`;
+  // The acknowledgement key used to carry the demo name. Copy it to the neutral
+  // key once and remove the legacy one; the read path below only uses the new key.
+  const key = noticeAcknowledgementKey(siteId);
   try {
     if (localStorage.getItem(key) === '1') return;
     localStorage.setItem(key, '1');
@@ -8153,6 +8156,9 @@ navigator.serviceWorker?.addEventListener('message', event => {
 setInterval(() => { if (pendingOps.some(canReplayOp) && navigator.onLine) void syncQueue(); }, 30000);
 async function start() {
   initLanguage();
+  // One-time, idempotent rename of the demo-named notice acknowledgement key.
+  // Storage may be disabled: the application works without the flag.
+  try { migrateStorageManifest(); } catch { /* storage can be unavailable */ }
   render();
   try { await openDb(); storageReady = true; } catch { storageError = true; }
   if ('serviceWorker' in navigator) {
