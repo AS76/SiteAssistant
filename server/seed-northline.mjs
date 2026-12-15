@@ -10,62 +10,21 @@ import { snapshotHash } from './correspondence.mjs';
 import { findTemplate } from './checklists.mjs';
 import { closeDb, openDb } from './db.mjs';
 import { S3Storage } from './s3.mjs';
+import { materialiseAttachmentObjects as materialiseObjects } from './demo-media.mjs';
 
-// Ogni allegato del seed dichiara i propri byte (filename + testo). Con
-// --upload-attachments quegli stessi byte vengono caricati sullo storage agli
-// stessi locator: l'allegato della demo diventa apribile, senza inventare
-// contenuti e senza toccare le righe gia' presenti.
+// Every seed attachment declares its own bytes (filename + text). With
+// --upload-attachments those same bytes are uploaded to storage at the same
+// locators: the demo attachment becomes openable, without inventing content and
+// without touching the rows already present.
 const attachmentObjects = [];
 const noteAttachmentObject = (sample, storageLocator, mime) => {
   attachmentObjects.push({ sample, storageLocator, mime });
 };
 
-const readAll = async stream => {
-  const chunks = [];
-  for await (const chunk of stream) chunks.push(Buffer.from(chunk));
-  return Buffer.concat(chunks);
-};
-
-export async function materialiseAttachmentObjects({ storage, objects = attachmentObjects, persistedSha256 = new Map() }) {
-  let created = 0;
-  let existing = 0;
-  let skipped = 0;
-  const drifted = [];
-  for (const object of objects) {
-    const body = Buffer.from(object.sample, 'utf8');
-    const sha256 = createHash('sha256').update(body).digest('hex');
-    // Senza una riga in tabella l'oggetto sarebbe un orfano: succede con --reset, che
-    // cancella gli allegati prima di questo passaggio. Si carica solo cio' che esiste.
-    if (!persistedSha256.has(object.storageLocator)) {
-      skipped += 1;
-      continue;
-    }
-    // La riga in tabella e' il contratto: se il fixture e' cambiato dopo il seeding
-    // (apply usa ON CONFLICT DO NOTHING) i byte di oggi non corrispondono piu' alla
-    // riga, e caricarli renderebbe il download incoerente con il suo sha256.
-    if (persistedSha256.get(object.storageLocator) !== sha256) {
-      drifted.push(object.storageLocator);
-      continue;
-    }
-    try {
-      await storage.put(object.storageLocator, body, { mime: object.mime, sha256 });
-      created += 1;
-    } catch (error) {
-      // put usa if-none-match: 412 significa che l'oggetto esiste gia'.
-      if (error?.code !== 'STORAGE_CONFLICT') throw error;
-      // I metadati non bastano: un oggetto puo' non averli, o averli di un'altra
-      // versione. Si scarica e si ricalcola l'hash sui byte reali.
-      const stored = createHash('sha256').update(await readAll(await storage.get(object.storageLocator))).digest('hex');
-      if (stored !== sha256) {
-        throw new Error(`Object already present with different bytes: ${object.storageLocator}`);
-      }
-      existing += 1;
-    }
-  }
-  if (drifted.length) {
-    throw new Error(`Fixture rows drifted from the seed sample (${drifted.length}): ${drifted.slice(0, 3).join(', ')}`);
-  }
-  return { created, existing, skipped };
+// Northline keeps its own object list but shares the materialisation contract
+// with FITT, so the two datasets cannot drift into two upload rules.
+export function materialiseAttachmentObjects({ storage, objects = attachmentObjects, persistedSha256 = new Map() }) {
+  return materialiseObjects({ storage, objects, persistedSha256 });
 }
 
 // Set NORTHLINE_SEED_PASSWORD before the first apply to enable password login.

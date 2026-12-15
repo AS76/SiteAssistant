@@ -176,10 +176,43 @@ Preconditions and behaviour:
   and the manifest path. `--verify` rebuilds the manifest from the existing database in one
   read transaction and compares row fingerprints, with the dialect checked first, and never
   writes.
-- **Attachments.** Off by default. `--upload-attachments` uses the Northline materialisation
-  contract; without the `S3_*` variables it fails with `STORAGE_NOT_CONFIGURED` and keeps the
-  committed rows, so no object is written. FITT media remains H4-4: only Northline declares
-  attachment bytes.
+- **Attachments.** Metadata only by default: the apply persists one row per declared media item
+  and writes no object. Both datasets share one generic materialisation contract in
+  `server/demo-media.mjs`; `server/seed-northline.mjs` re-exports it as a wrapper over its own
+  declared objects, so existing imports keep working. FITT declares one object per attachment
+  at `synthetic/fitt/<site>/<kind>/<name>` with deterministic `text/plain` bytes, size and
+  `content_sha256`; the body names the file and its synthetic prompt and states that it is a
+  placeholder, never a photograph, with no personal data. Northline keeps
+  `synthetic/northline/...` locators and its quality and document attachments. Before an upload
+  the FITT rows are checked against the declared objects: a row without an object, an object
+  without a row, a duplicate locator or drifted bytes fail and name the locator.
+  `--upload-attachments` needs `S3_ENDPOINT`, `S3_BUCKET`, `S3_ACCESS_KEY` and `S3_SECRET_KEY`;
+  without them it fails with `STORAGE_NOT_CONFIGURED` before any object is written and keeps
+  every committed row, so the metadata survives and a later run can retry. There is no disk
+  fallback, and `--reset` removes only the fixture-owned rows. A reused S3 bucket may already
+  hold objects at the same locators: an identical object is counted as existing, different bytes
+  are refused, and the provisioning marker says nothing about the bucket. Use a fresh prefix (or
+  a fresh bucket) for a new demo, or delete the previous demo objects explicitly before reusing
+  a bucket.
+
+### Synthetic FITT media attachments (H4-4)
+
+Every `mediaPlan()` entry — one per diary entry and one per manual HSE event, 188 in total —
+becomes one deterministic attachment row:
+
+- the row id is derived from `<site>:<kind>:<index>`, so a reapply addresses the same row;
+- the filename is `<site>-<kind>-NNN.txt` and the locator
+  `synthetic/fitt/<site>/<kind>/<filename>`, unique per media entry;
+- the target is resolved by the generator (`entity_type='diary'` with the diary id, or
+  `entity_type='hse_event'` with the HSE event id); the new module never duplicates an id rule;
+- the uploader is the site's synthetic owner from H4-3, and `created_at` uses the same
+  reference-day-shifted seed clock as the target diary or HSE row;
+- the body is a synthetic text placeholder containing the filename and the synthetic prompt;
+  it is never a photograph and carries no personal data.
+
+`declaredAttachmentLocators()` exposes the declared locators, and the contract fails on a row
+without an object, an object without a row, duplicate locators or drifted bytes. Reapplying
+never duplicates a row, and reset removes only the fixture-owned rows.
 
 ### Deterministic FITT owner accounts (H4-3)
 

@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { openDb, closeDb } from '../server/db.mjs';
 import { verifyPassword } from '../server/auth.mjs';
+import { mediaPlan } from '../server/seed-demo.mjs';
 import {
   assertEmptyDemoDatabase,
   openPostgresForInspection,
@@ -28,17 +29,20 @@ const SEED_PASSWORD = 'synthetic-demo-password';
 const MARKER = 'siteassistant-demo-v1';
 
 // Counts of the complete synthetic demo: FITT (five sites, five deterministic
-// owners and one evidence editor) followed by Northline (two sites, eleven users).
-// They are pinned so a silent change in either generator or in the apply order
-// fails here.
+// owners, one attachment per media entry and one evidence editor) followed by
+// Northline (two sites, eleven users and its own attachments). They are pinned so
+// a silent change in either generator or in the apply order fails here. The FITT
+// media count comes from the plan, never from a guessed number.
+const FITT_MEDIA = mediaPlan().length;
+const NORTHLINE_ATTACHMENTS = 118;
 const EXPECTED = {
   sites: 7,
   users: 17,
   site_members: 24,
   tasks: 82,
   diary: 249,
-  attachments: 118,
-  demo_seed_records: 6768,
+  attachments: NORTHLINE_ATTACHMENTS + FITT_MEDIA,
+  demo_seed_records: 6768 + FITT_MEDIA,
   demo_sandbox_sites: 7,
 };
 
@@ -193,9 +197,12 @@ test('SQLite rebuild from a missing file', async t => {
     assert.equal(report.marker, MARKER);
     assert.equal(report.reference_day, REFERENCE_DAY);
     assert.deepEqual(counts(report), EXPECTED);
-    // FITT first (no attachments), then Northline (two sites, 118 attachments).
+    // FITT first (one attachment per media entry), then Northline (two sites,
+    // 118 attachments): the totals above are their sum, and each generator keeps
+    // its own count.
     assert.equal(report.counts.northline.sites, 2);
-    assert.equal(report.counts.northline.attachments, EXPECTED.attachments);
+    assert.equal(report.counts.fitt.attachments, FITT_MEDIA);
+    assert.equal(report.counts.northline.attachments, NORTHLINE_ATTACHMENTS);
     assert.ok(report.counts.fitt.tasks > 0 && report.counts.fitt.diary > 0);
     assert.equal(report.manifest_path, manifestPath);
     assert.equal(report.manifest.dialect, 'sqlite');

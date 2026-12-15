@@ -50,6 +50,7 @@ import { SqliteStorage } from './storage/sqlite.mjs';
 import { DEMO_SEED_MARKER, demoDatabaseIsSqlite, requireDemoAppEnv, requireDemoDatabase } from './demo-seed-environment.mjs';
 import { demoReferenceDay } from './demo-reference-day.mjs';
 import { buildManifest, canonicalJson, verifyManifest } from './demo-manifest.mjs';
+import { assertAttachmentContract, declaredAttachmentObjects } from './demo-media.mjs';
 import { S3Storage } from './s3.mjs';
 
 // Tables a migrated database fills before any demo provisioning: migration
@@ -395,16 +396,28 @@ export async function rebuildDemo({
     if (manifestPath) await writeAtomic(manifestPath, `${canonicalJson(manifest)}\n`);
 
     if (uploadAttachments) {
-      // Same contract as `seed-northline --upload-attachments`: only the rows
-      // that exist are uploaded, and a missing configuration fails with
-      // STORAGE_NOT_CONFIGURED before any object is written. The committed rows
-      // stay, so the demo keeps its metadata and a later run can retry.
+      // Same contract for both datasets: only the rows that exist are uploaded,
+      // and a missing configuration fails with STORAGE_NOT_CONFIGURED before any
+      // object is written. The committed rows stay, so the demo keeps its
+      // metadata and a later run can retry. FITT rows are checked against the
+      // objects the generator declares before storage is even constructed.
       const attachments = await connection.all(`SELECT storage_locator, content_sha256 FROM attachments
-        WHERE storage_locator LIKE 'synthetic/northline/%'`);
-      result.attachments = await seeds.materialise({
-        storage: new S3Storage(),
-        persistedSha256: new Map(attachments.map(row => [row.storage_locator, row.content_sha256])),
+        WHERE storage_locator LIKE 'synthetic/northline/%' OR storage_locator LIKE 'synthetic/fitt/%'`);
+      const persistedSha256 = new Map(attachments.map(row => [row.storage_locator, row.content_sha256]));
+      const fittObjects = declaredAttachmentObjects();
+      assertAttachmentContract({
+        rows: attachments.filter(row => row.storage_locator.startsWith('synthetic/fitt/')),
+        objects: fittObjects,
+        label: 'FITT',
       });
+      const storage = new S3Storage();
+      const northline = await seeds.materialise({ storage, persistedSha256 });
+      const fitt = await seeds.materialise({ storage, objects: fittObjects, persistedSha256 });
+      result.attachments = {
+        created: northline.created + fitt.created,
+        existing: northline.existing + fitt.existing,
+        skipped: northline.skipped + fitt.skipped,
+      };
     }
     return result;
   } catch (error) {

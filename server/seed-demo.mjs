@@ -23,6 +23,7 @@ import { compositeKeys, fixtureRecordId, groupDemoReferences, inboundDemoReferen
 import { stableId } from './wbs.mjs';
 import { TEMPLATES } from './checklists.mjs';
 import { buildDataset as northlineDataset, northlineSiteCodes } from './seed-northline.mjs';
+import { declareMediaPlan, fittMediaAttachment, fittMediaAttachmentId } from './demo-media.mjs';
 
 const NS = '6d1f7c42-8f0e-4a4c-9d2b0f7a2c9d1e3f';
 const DEMO_RESET_APPLY_LOCK = [0x53414445, 0x52535441]; // SADE / RSTA
@@ -681,10 +682,16 @@ const IMPACT_TITLES = {
 };
 
 export function mediaPlan() {
+  // Each entry carries the identity of the row it belongs to, so the attachment
+  // builder never re-derives a diary or HSE id rule of its own.
   return SITES.flatMap(code => [
-    ...DIARY[code].map((entry, index) => ({ site: code, date: workingDate(code, index), kind: 'diary', prompt: entry[4] })),
+    ...DIARY[code].map((entry, index) => ({
+      site: code, index, date: workingDate(code, index), kind: 'diary',
+      entity_type: 'diary', entity_id: diaryKey(code, index), prompt: entry[4],
+    })),
     ...HSE[code].map(([type, severity], index) => ({
-      site: code, kind: 'hse', type, severity,
+      site: code, index, kind: 'hse', type, severity,
+      entity_type: 'hse_event', entity_id: id(`${code}:hse:${index + 1}`),
       prompt: type === 'observation'
         ? `${HSE_SCENES[code][index]}, documentary construction photograph, no people, no faces, no text, no logos`
         : `1930s construction safety poster, single clear scene: ${HSE_SCENES[code][index]}, bold flat shapes, limited ink colours, no faces, no identifiable people, no text, no logos`,
@@ -753,6 +760,11 @@ const CERT_PLAN = [
 const progressTypeFor = (code, index) => index % 3 === 0 ? TYPES[code][0] : index % 3 === 1 ? TYPES[code].at(-1) : undefined;
 const workDayKey = (code, employeeId, day) => id(`${code}:day:${employeeId}:${legacyWorkingDate(day)}`);
 const diaryKey = (code, index) => id(`${code}:diary:${legacyWorkingDate(index)}:${index % 5 === 4 ? 'night' : 'day'}`);
+
+// One media plan for the whole module: the apply and the declared-locator
+// contract must build attachments from the same entries, after the date shift.
+const MEDIA = mediaPlan();
+declareMediaPlan(MEDIA);
 
 const evidenceOwnerId = id('responsibility:synthetic-account');
 const waiverTaskKey = 'FITT-01:evidence:waiver';
@@ -848,6 +860,7 @@ async function requireDemoSeedRecords(db) {
 
 function deterministicFixtures({ includeComposite }) {
   const tables = new Map();
+  const mediaBySite = Map.groupBy(MEDIA, entry => entry.site);
   const addId = (table, recordId) => {
     if (!tables.has(table)) tables.set(table, []);
     tables.get(table).push(recordId);
@@ -930,6 +943,7 @@ function deterministicFixtures({ includeComposite }) {
     }
     indexed('tasks', code, 'task', TASK_PROFILES[code]);
     for (const index of DIARY[code].keys()) addId('diary', diaryKey(code, index));
+    for (const entry of mediaBySite.get(code) ?? []) addId('attachments', fittMediaAttachmentId(entry));
   }
   for (const [table, suffix] of Object.entries({
     employees: 'employee', site_progress_items: 'progress', work_days: 'night', time_bookings: 'booking',
@@ -996,6 +1010,10 @@ function fittClassificationFixtures() {
   const task_id = id(waiverTaskKey);
   add('task_events', { task_id, at: shiftStamp('2026-11-10T08:00:00.000Z'), from_status: 'in_progress', to_status: 'to_verify', action: 'submit' });
   add('task_events', { task_id, at: shiftStamp('2026-11-11T08:00:00.000Z'), from_status: 'to_verify', to_status: 'closed', action: 'close' });
+  for (const entry of MEDIA) {
+    add('attachments', { id: fittMediaAttachmentId(entry), site_id: id(`${entry.site}:site`),
+      entity_type: entry.entity_type, entity_id: entry.entity_id, created_at: at });
+  }
   return tables;
 }
 
@@ -1105,6 +1123,7 @@ export async function reset(db) {
 }
 
 const resetTables = [
+  'attachments',
   'deviation_export_rows', 'deviation_exports', 'shipment_receipts', 'shipment_packages', 'shipments',
   'package_items', 'packages', 'purchase_order_items', 'purchase_orders', 'cost_impact_deviations', 'deviation_links',
   'site_progress_item_steps', 'employee_certifications', 'time_bookings', 'cost_impacts', 'deviations',
@@ -1287,6 +1306,7 @@ async function applyFixtures(db, demoSandbox) {
   } };
   const referenceSite = await db.get('SELECT demo_sandbox FROM sites WHERE code = ?', SITES[0]);
   const counts = {};
+  const mediaBySite = Map.groupBy(MEDIA, entry => entry.site);
   const bump = key => { counts[key] = (counts[key] || 0) + 1; };
   for (const code of SITES) {
     const meta = SITE_META[code];
@@ -1701,20 +1721,43 @@ async function applyFixtures(db, demoSandbox) {
       }
     }
 
+    // A diary slot another writer already owns keeps that row, so its media
+    // attachment must follow the row that is actually shown. The map is empty on
+    // a clean rebuild, where every fixture diary row is written as declared.
+    const mediaTargets = new Map();
     for (const [index, [dPlan, dActual, dImp, dNext]] of DIARY[code].entries()) {
       const operationalDate = workingDate(code, index);
       // Keep the original Friday shift in identity keys; all displayed entries describe daytime work.
       const diaryId = diaryKey(code, index);
       if (await db.get('SELECT id FROM diary WHERE id = ?', diaryId)) await requireRegistered(db, 'diary', diaryId);
       // The base seed may already own this slot. Leave its entry outside the demo reset manifest.
-      if (await db.get(`SELECT id FROM diary
-        WHERE site_id = ? AND operational_date = ? AND shift = 'day' AND id <> ?`, siteId, operationalDate, diaryId)) continue;
+      const occupant = await db.get(`SELECT id FROM diary
+        WHERE site_id = ? AND operational_date = ? AND shift = 'day' AND id <> ?`, siteId, operationalDate, diaryId);
+      if (occupant) {
+        mediaTargets.set(diaryId, occupant.id);
+        continue;
+      }
       await db.run(`INSERT INTO diary (id, site_id, operational_date, shift, plan, actual, impediments, next_step, created_at, time_zone, day_cutoff_time)
         VALUES (?, ?, ?, 'day', ?, ?, ?, ?, ?, 'Europe/Rome', '06:00')
         ON CONFLICT (id) DO UPDATE SET operational_date = excluded.operational_date, shift = excluded.shift,
           plan = excluded.plan, actual = excluded.actual, impediments = excluded.impediments, next_step = excluded.next_step`,
       diaryId, siteId, operationalDate, dPlan, dActual, dImp, dNext, at2);
       bump('diary');
+    }
+
+    // One metadata-only attachment per media entry, after both the diary and HSE
+    // rows exist. The uploader is the site's own synthetic owner; created_at uses
+    // the same shifted seed clock as the target row. ON CONFLICT keeps a reapply
+    // from duplicating a row, and the fixture wrapper records the ledger entry.
+    for (const entry of mediaBySite.get(code) ?? []) {
+      const target = mediaTargets.has(entry.entity_id) ? { ...entry, entity_id: mediaTargets.get(entry.entity_id) } : entry;
+      const { row } = fittMediaAttachment(target, { siteId, uploadedBy: owner.id, createdAt: at2 });
+      await db.run(`INSERT INTO attachments
+        (id, site_id, entity_type, entity_id, filename, mime, size, content_sha256, storage_locator, uploaded_by, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING`,
+      row.id, row.site_id, row.entity_type, row.entity_id, row.filename, row.mime, row.size,
+      row.content_sha256, row.storage_locator, row.uploaded_by, row.created_at);
+      bump('attachments');
     }
   }
   const main = await db.get("SELECT id FROM sites WHERE code = 'FITT-03'");
