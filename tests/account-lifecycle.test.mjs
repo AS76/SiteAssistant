@@ -1,10 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
 import { isPg, openTestDb } from './helpers/db.mjs';
 import { deactivateAccount, reactivateAccount } from '../server/admin.mjs';
 import { authenticate, createLoginLimiter, hashPassword, login, tokenHash } from '../server/auth.mjs';
 import { readPasswordReset } from '../server/signup.mjs';
+import { activateInvitation, readInvitation } from '../server/invitations.mjs';
 
 const PASSWORD = 'Synthetic-lifecycle-1!';
 const RESET_TOKEN = 'reset-token-abcdefghijklmnopqrstuvwxyz12345';
@@ -72,13 +74,14 @@ const addChallenge = (db, userId) => db.run(
 randomUUID(), userId, tokenHash('synthetic-challenge'), new Date(Date.now() + 300000).toISOString(),
 new Date().toISOString());
 
-const addInvitation = (db, { createdBy, email, used = false } = {}) => {
+const addInvitation = (db, { createdBy, email, used = false, siteId = null, siteRole = null, token = null } = {}) => {
   const id = randomUUID();
   return db.run(
-    `INSERT INTO invitations (id, email, token_hash, created_by, created_at, expires_at, used_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?)`,
-  id, email, tokenHash(id), createdBy, new Date().toISOString(),
-  new Date(Date.now() + 86400000).toISOString(), used ? new Date().toISOString() : null)
+    `INSERT INTO invitations (id, email, token_hash, created_by, created_at, expires_at, used_at, site_id, site_role)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  id, email, tokenHash(token ?? id), createdBy, new Date().toISOString(),
+  new Date(Date.now() + 86400000).toISOString(), used ? new Date().toISOString() : null,
+  siteId, siteRole)
     .then(() => id);
 };
 
@@ -390,6 +393,219 @@ test('concurrent deactivations serialize on the shared site locks on PostgreSQL'
     assert.equal(await count(db, 'SELECT COUNT(*) AS total FROM site_members WHERE user_id = ?', secondOwner.id), 2);
     assert.equal(await count(db, "SELECT COUNT(*) AS total FROM auth_events WHERE event = 'account.deactivate'"), 1);
     assert.equal(await count(db, "SELECT COUNT(*) AS total FROM auth_events WHERE event = 'account.deactivate' AND outcome = 'failure'"), 0);
+  });
+
+// ---------------------------------------------------------------------------
+// PostgreSQL lock-order regression for the deactivation/activation deadlock:
+// both `deactivateAccount` and `activateInvitation` must take invitation row
+// locks before any site row lock, in every order they can interleave. A real
+// second connection holds the conflicting row lock while the tested
+// transaction blocks on it, and the statement interceptor pins the exact
+// statement order deterministically. The wait itself is engine-guaranteed:
+// a FOR UPDATE/UPDATE on a locked row must block in READ COMMITTED, so the
+// catalog polling below only waits for the lock manager to show the wait.
+//
+// A row-lock wait is not visible as a non-granted relation lock: the blocked
+// backend's wait appears in pg_locks as a non-granted `transactionid` entry
+// with no relation (the `tuple` entry that names the relation is granted to
+// the first waiter). The blocked backend is therefore found by scanning
+// non-granted locks and keeping the backend that `pg_blocking_pids` reports
+// as directly blocked by the peer pid; the peer holds exactly one row lock,
+// so being blocked by it means being blocked on that row. The ordering is
+// then proven from the granted relation-level locks the blocked backend
+// already holds (`holds`) plus the deterministic statement-order
+// interceptor; absence of a site row lock is checked by statement order,
+// never via pg_locks, because the guard SELECT holds a granted AccessShare
+// relation lock on `sites` that is not a row lock.
+// ---------------------------------------------------------------------------
+
+const waitForBlocked = async (probe, schema, { blockedBy, holds = [] }) => {
+  const deadline = Date.now() + 10000;
+  for (;;) {
+    const candidates = await probe.all(
+      `SELECT DISTINCT l.pid FROM pg_locks l WHERE NOT l.granted AND l.pid <> pg_backend_pid()`);
+    for (const { pid } of candidates) {
+      const blockers = await probe.all(
+        'SELECT unnest(pg_blocking_pids(?::integer)) AS blocker', pid);
+      if (!blockers.some(row => row.blocker === blockedBy)) continue;
+      const locks = await probe.all(`SELECT l.granted, c.relname FROM pg_locks l
+        JOIN pg_class c ON c.oid = l.relation
+        JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname = ? AND c.relname IN ('users', 'invitations', 'sites')
+          AND l.pid = ?`, schema, pid);
+      const granted = locks.filter(row => row.granted).map(row => row.relname);
+      for (const relation of holds) {
+        assert.ok(granted.includes(relation), `the blocked backend must hold a lock on ${relation}`);
+      }
+      return;
+    }
+    if (Date.now() > deadline) throw new Error('no backend was ever blocked on the peer row lock');
+    await delay(25);
+  }
+};
+
+test('deactivation locks pending invitations before every site lock on PostgreSQL',
+  { skip: !isPg, timeout: 30000 }, async t => {
+    const { db, reopen, close } = await openTestDb();
+    const peer = await reopen();
+    const probe = await reopen();
+    const owner = await createUser(db, { email: 'lock-order-owner@example.invalid' });
+    const coOwner = await createUser(db, { email: 'lock-order-co-owner@example.invalid' });
+    const site = await createSite(db, 'LC-LO1');
+    await addMember(db, site.id, owner.id, 'owner');
+    await addMember(db, site.id, coOwner.id, 'owner');
+    const pending = await addInvitation(db, {
+      createdBy: owner.id, email: 'lock-order-invitee@example.invalid',
+      siteId: site.id, siteRole: 'editor',
+    });
+    // Negative control: an unrelated pending invitation on the same site must
+    // neither block the deactivation nor be revoked by it.
+    const unrelated = await addInvitation(db, {
+      createdBy: coOwner.id, email: 'lock-order-unrelated@example.invalid',
+      siteId: site.id, siteRole: 'editor',
+    });
+
+    const { promise: held, resolve: notifyHeld } = Promise.withResolvers();
+    const { promise: release, resolve: releaseInvitation } = Promise.withResolvers();
+    // The peer holds the pending invitation's row lock, so the deactivation's
+    // FOR UPDATE must block on it — before any site lock statement can run.
+    // Its backend pid is captured inside the transaction so the blocked
+    // deactivation can be identified unambiguously in pg_locks.
+    const holder = peer.transaction(async tx => {
+      const [{ pid }] = await tx.all('SELECT pg_backend_pid() AS pid');
+      await tx.all('SELECT id FROM invitations WHERE id = ? FOR UPDATE', pending);
+      notifyHeld(pid);
+      await release;
+    });
+    t.after(async () => {
+      releaseInvitation();
+      await Promise.allSettled([holder]);
+      await probe.close();
+      await peer.close();
+      await close();
+    });
+    const peerPid = await held;
+
+    const order = [];
+    const { promise: reached, resolve: notifyReached } = Promise.withResolvers();
+    const intercept = connection => ({
+      transaction: fn => connection.transaction(tx => fn({
+        ...tx,
+        all: (sql, ...params) => {
+          if (sql.trimStart().startsWith('SELECT id FROM invitations')) {
+            order.push('invitation');
+            notifyReached();
+          }
+          return tx.all(sql, ...params);
+        },
+        run: (sql, ...params) => {
+          if (sql === 'UPDATE sites SET id = id WHERE id = ?') order.push('site');
+          return tx.run(sql, ...params);
+        },
+      })),
+    });
+    const deactivation = deactivateAccount(intercept(db), owner.email, 'Lock order');
+    await Promise.race([reached, deactivation]);
+    // The first statement to reach the interception is the invitation lock:
+    // no site lock statement has been issued yet.
+    assert.deepEqual(order, ['invitation']);
+    const schema = (await probe.get('SELECT current_schema() AS schema')).schema;
+    // While blocked on the invitation row, the backend holds the target user
+    // lock: the invitation lock precedes every site lock (the interceptor
+    // above has proven no site lock statement ran yet).
+    // NOTE: refuseLastOwner()'s guard SELECT joins sites, so the backend also
+    // holds a granted AccessShare relation lock on `sites`; that is not a
+    // site row lock, so its absence must not be asserted here.
+    await waitForBlocked(probe, schema, { blockedBy: peerPid, holds: ['users'] });
+
+    releaseInvitation();
+    await holder;
+    const result = await deactivation;
+    assert.equal(result.changed, true);
+    assert.equal(result.invitations_revoked, 1);
+    // The pending invitation is revoked consistently; the unrelated one is not.
+    assert.ok((await db.get('SELECT revoked_at FROM invitations WHERE id = ?', pending)).revoked_at);
+    assert.equal((await db.get('SELECT revoked_at FROM invitations WHERE id = ?', unrelated)).revoked_at, null);
+    // The site lock was taken after the invitation lock.
+    assert.deepEqual(order, ['invitation', 'site']);
+  });
+
+test('activation keeps the invitation lock before the site lock on PostgreSQL',
+  { skip: !isPg, timeout: 30000 }, async t => {
+    const { db, reopen, close } = await openTestDb();
+    const peer = await reopen();
+    const probe = await reopen();
+    const inviter = await createUser(db, { email: 'lock-order-inviter@example.invalid' });
+    await permissionGrant(db, inviter.id);
+    const site = await createSite(db, 'LC-LO2');
+    await addMember(db, site.id, inviter.id, 'owner');
+    // 43 characters: the exact activation token shape.
+    const token = 'a'.repeat(43);
+    const pending = await addInvitation(db, {
+      createdBy: inviter.id, email: 'lock-order-activator@example.invalid',
+      siteId: site.id, siteRole: 'editor', token,
+    });
+    const invitation = await readInvitation(db, token);
+
+    const { promise: held, resolve: notifyHeld } = Promise.withResolvers();
+    const { promise: release, resolve: releaseSite } = Promise.withResolvers();
+    // The peer holds the site row lock the activation must take after marking
+    // the invitation used. Its backend pid is captured inside the transaction
+    // so the blocked activation can be identified unambiguously in pg_locks.
+    const holder = peer.transaction(async tx => {
+      const [{ pid }] = await tx.all('SELECT pg_backend_pid() AS pid');
+      await tx.all('SELECT id FROM sites WHERE id = ? FOR UPDATE', site.id);
+      notifyHeld(pid);
+      await release;
+    });
+    t.after(async () => {
+      releaseSite();
+      await Promise.allSettled([holder]);
+      await probe.close();
+      await peer.close();
+      await close();
+    });
+    const peerPid = await held;
+
+    const order = [];
+    const { promise: reached, resolve: notifyReached } = Promise.withResolvers();
+    const intercept = connection => ({
+      transaction: fn => connection.transaction(tx => fn({
+        ...tx,
+        get: (sql, ...params) => {
+          if (sql.trimStart().startsWith('UPDATE invitations SET used_at')) order.push('invitation');
+          return tx.get(sql, ...params);
+        },
+        run: (sql, ...params) => {
+          if (sql === 'UPDATE sites SET id = id WHERE id = ?') {
+            order.push('site');
+            notifyReached();
+          }
+          return tx.run(sql, ...params);
+        },
+      })),
+    });
+    const activation = activateInvitation(intercept(db), invitation, PASSWORD, PASSWORD, {
+      ip: '192.0.2.1', userAgent: 'Synthetic lock-order test',
+    });
+    await Promise.race([reached, activation]);
+    // The invitation lock statement precedes the site lock statement.
+    assert.deepEqual(order, ['invitation', 'site']);
+    const schema = (await probe.get('SELECT current_schema() AS schema')).schema;
+    // While blocked on the site row, the backend already holds the invitation
+    // row lock: activation still follows the invitation→site order.
+    await waitForBlocked(probe, schema, { blockedBy: peerPid, holds: ['invitations'] });
+
+    releaseSite();
+    await holder;
+    const session = await activation;
+    assert.ok(session);
+    // The invitation was used, not revoked, and the membership landed with the
+    // invited role.
+    assert.ok((await db.get('SELECT used_at FROM invitations WHERE id = ?', pending)).used_at);
+    const member = await db.get('SELECT role FROM site_members WHERE site_id = ? AND user_id = ?',
+      site.id, (await db.get("SELECT id FROM users WHERE email = 'lock-order-activator@example.invalid'")).id);
+    assert.equal(member.role, 'editor');
   });
 
 test('demo accounts are refused with DEMO_ACCOUNT and stay untouched', async t => {

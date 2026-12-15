@@ -123,6 +123,22 @@ export async function deactivateAccount(db, address, reason) {
       error.details = { sites };
       throw error;
     };
+    // Lock pending invitations created by this account **before** acquiring
+    // any site lock. `activateInvitation` takes the invitation lock first and
+    // then the site lock; taking the locks in that same order here prevents
+    // the cross-transaction cycle that would otherwise deadlock PostgreSQL
+    // when a recipient is activating one of this operator's invitations.
+    //
+    // FOR UPDATE acquires the row locks without changing any data. The filter
+    // matches exactly the set revoked later (used_at IS NULL AND revoked_at IS
+    // NULL), so the lock set is minimal. SQLite uses the automatic write lock
+    // it acquires at transaction begin, which already serialises the whole
+    // transaction, so no explicit clause is needed there.
+    if (tx.kind === 'pg') {
+      await tx.all(`SELECT id FROM invitations
+        WHERE created_by = ? AND used_at IS NULL AND revoked_at IS NULL
+        ORDER BY id FOR UPDATE`, user.id);
+    }
     // Fast-path refusal without locking any site row.
     await refuseLastOwner();
     // Close the concurrent last-owner race: two deactivations of the two
