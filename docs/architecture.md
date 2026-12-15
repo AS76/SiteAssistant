@@ -39,6 +39,8 @@ The backend checks identity, site, role and module before every operation; DB an
 
 **Offline-first (increment 15, spec ready):** without a network the browser loads the app from the Service Worker cache, reads previously opened data and queues writes (tasks, diary, photos) in IndexedDB; when connectivity returns Background Sync replays the queue with idempotency (`Idempotency-Key`) and last-write-wins; transitions remain server-side.
 
+**Browser storage inventory (H3.8 part A):** every cookie, `localStorage`/`sessionStorage` key or prefix, IndexedDB database and object store, and cache-name prefix the PWA writes is declared once in `app/storage-manifest.mjs`, with purpose, scope, lifetime, data class, personal-data and credential flags. The cookie policy page (`/cookie-policy`) renders its cookie and local-storage rows from that module in both languages, and the coverage test fails when a literal storage key appears in `app/` without a declaration. The queued attachment Blob in `pending_ops` is declared with the same 15 MiB cap that the upload guard and `MAX_ATTACHMENT_BYTES` enforce. The inventory describes storage only: no quarantine TTL, discard flow, purge lease or remote wipe is implemented.
+
 ## Site membership, module grants and role assignments
 
 Live authorization and the historical layers are kept apart on purpose.

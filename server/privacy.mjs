@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { privacyNoticeUrl } from './privacy-notice.mjs';
+import { STORAGE_MANIFEST } from '../app/storage-manifest.mjs';
 
 const supported = new Set(['it', 'en']);
 export const instanceAssistantDisabled = (env = process.env) => {
@@ -269,10 +270,41 @@ function instanceAiSectionDisclosure(it, instanceOff) {
     : 'When enabled for a site, the assistant may send the question text and query results to the configured inference provider. Binary attachments, credentials and the entire database are not sent. The assistant is disabled by default; a site owner can enable it and, before activation, the controller must document the provider, transfers and safeguards in this notice, including the absence of training on the data where applicable.';
 }
 
+// The cookie policy renders its cookie and browser-storage rows from the browser
+// storage manifest (app/storage-manifest.mjs). The page owns presentation and
+// wording; the manifest owns what exists, so a new browser key cannot ship
+// without appearing in both languages. Nothing here adds a deletion behaviour or
+// an expiry that the code does not implement.
+const STORAGE_MECHANISMS = new Map([
+  ['localStorage-key', 'localStorage'],
+  ['sessionStorage-key', 'sessionStorage'],
+  ['indexedDB-database', 'IndexedDB'],
+  ['indexedDB-store', 'IndexedDB'],
+  ['cacheStorage', 'Cache Storage'],
+]);
+
+function storageKeyLabel(entry, language) {
+  const template = entry.keyTemplate ?? entry.key;
+  return template.replace('{site}', language === 'it' ? 'cantiere' : 'site');
+}
+
+function cookieRows(manifest, language) {
+  const it = language === 'it';
+  return manifest.filter(entry => entry.surface === 'cookie').map(entry =>
+    `<tr><td><code>${escape(entry.key)}</code></td><td>${escape(localize(entry.purpose, language))}</td><td>${escape(localize(entry.lifetime, language))}</td><td>${entry.necessary ? (it ? 'Sì' : 'Yes') : (it ? 'No' : 'No')}</td></tr>`).join('\n');
+}
+
+function browserStorageRows(manifest, language) {
+  return manifest.filter(entry => STORAGE_MECHANISMS.has(entry.surface)).map(entry =>
+    `<tr><td>${escape(STORAGE_MECHANISMS.get(entry.surface))}</td><td><code>${escape(storageKeyLabel(entry, language))}</code></td><td>${escape(localize(entry.purpose, language))}</td><td>${escape(localize(entry.lifetime, language))}</td></tr>`).join('\n');
+}
+
 function privacyPage(config, language, state) {
   const it = language === 'it';
   const demo = noticeScope(config) === 'demo';
   const instanceOff = instanceAssistantDisabled();
+  const sessionCookieEntry = STORAGE_MANIFEST.find(entry => entry.surface === 'cookie');
+  const sessionCookie = sessionCookieEntry ? `<code>${escape(sessionCookieEntry.key)}</code>` : (it ? 'di sessione' : 'session');
   const demoAiProviderParagraph = it ? (instanceOff ? `L’assistente AI, quando attivo su un’istanza, può inviare prompt e risultati delle query a un provider di inferenza configurato. Su questa istanza è disattivato a livello di istanza. La ricerca indirizzi può interrogare servizi cartografici esterni. Le email transazionali passano dal servizio configurato. Non usiamo questi servizi per finalità diverse da quelle descritte.` : `L’assistente AI, quando attivo su un’istanza, può inviare prompt e risultati delle query a un provider di inferenza configurato. Su questa istanza può essere attivato dai proprietari dei cantieri, nel rispetto del toggle per cantiere. La ricerca indirizzi può interrogare servizi cartografici esterni. Le email transazionali passano dal servizio configurato. Non usiamo questi servizi per finalità diverse da quelle descritte.`) : (instanceOff ? `When enabled on an instance, the AI assistant may send prompts and query results to a configured inference provider. On this instance it is disabled at instance level. Address search may query external mapping services. Transactional email uses the configured service. We do not use these services for purposes other than those described.` : `When enabled on an instance, the AI assistant may send prompts and query results to a configured inference provider. On this instance it can be enabled by site owners under the per-site toggle. Address search may query external mapping services. Transactional email uses the configured service. We do not use these services for purposes other than those described.`);
   const demoAiSection = it ? (instanceOff ? `Quando attivo su un’istanza che lo consente, l’assistente può inviare il testo della domanda e i risultati delle query sugli scenari sintetici al provider di inferenza configurato. Non vengono inviati allegati binari, credenziali o l’intero database. Al 13 dicembre 2026 l’assistente è disattivato a livello dell’intera istanza demo e non può essere attivato dai proprietari dei cantieri. Provider effettivo, trasferimenti, garanzie e assenza di addestramento sui dati non sono dichiarati qui come verificati: vanno confermati nella configurazione dell’istanza e l’informativa va aggiornata prima dell’attivazione. Non inserire dati personali o riservati nella demo.` : `Quando attivo, l’assistente può inviare il testo della domanda e i risultati delle query sugli scenari sintetici al provider di inferenza configurato. Non vengono inviati allegati binari, credenziali o l’intero database. L’assistente è disattivato per impostazione predefinita; un proprietario di cantiere può attivarlo e, prima dell’attivazione, l’informativa deve essere aggiornata con provider, trasferimenti e garanzie. Non inserire dati personali o riservati nella demo.`) : (instanceOff ? `When enabled on an instance that allows it, the assistant may send the question text and query results from synthetic scenarios to the configured inference provider. Binary attachments, credentials and the entire database are not sent. On 13 December 2026 the assistant is disabled at the level of the entire demo instance and cannot be enabled by site owners. The actual provider, transfers, safeguards and absence of training on the data are not stated here as verified: they must be confirmed in the instance configuration and this notice updated before activation. Do not enter personal or confidential data in the demo.` : `When enabled, the assistant may send the question text and query results from synthetic scenarios to the configured inference provider. Binary attachments, credentials and the entire database are not sent. The assistant is disabled by default; a site owner can enable it and, before activation, this notice must be updated with the provider, transfers and safeguards. Do not enter personal or confidential data in the demo.`);
   const aiProviderParagraph = demo ? demoAiProviderParagraph : instanceAiProviderDisclosure(it, instanceOff);
@@ -326,8 +358,7 @@ ${dpoStatement}
 </tbody></table>
 <table><thead><tr><th>${it ? 'Finalità' : 'Purpose'}</th><th>${it ? 'Base giuridica' : 'Legal basis'}</th></tr></thead><tbody>${purposeRows}</tbody></table>
 <h2>${it ? 'Cookie e memoria del dispositivo' : 'Cookies and device storage'}</h2>
-<p>${it ? 'Il cookie sa_session è necessario per l’autenticazione. Le preferenze e le cache locali sono descritte nella Cookie Policy. Non usiamo analytics, advertising o profilazione.' : 'The sa_session cookie is necessary for authentication. Preferences and local caches are described in the Cookie Policy. We do not use analytics, advertising or profiling.'} <a href="/cookie-policy${language === 'it' ? '?lang=it' : '?lang=en'}">${it ? 'Cookie Policy' : 'Cookie Policy'}</a></p>
-<h2>${it ? 'Fornitori e destinatari' : 'Providers and recipients'}</h2>
+<p>${it ? `Il cookie ${sessionCookie} è necessario per l’autenticazione. Le preferenze e le cache locali sono descritte nella Cookie Policy. Non usiamo analytics, advertising o profilazione.` : `The ${sessionCookie} cookie is necessary for authentication. Preferences and local caches are described in the Cookie Policy. We do not use analytics, advertising or profiling.`} <a href="/cookie-policy${language === 'it' ? '?lang=it' : '?lang=en'}">${it ? 'Cookie Policy' : 'Cookie Policy'}</a></p><h2>${it ? 'Fornitori e destinatari' : 'Providers and recipients'}</h2>
 ${serviceRows ? `<table><thead><tr><th>${it ? 'Servizio' : 'Service'}</th><th>${it ? 'Finalità' : 'Purpose'}</th><th>${it ? 'Ruolo' : 'Role'}</th><th>${it ? 'Localizzazione' : 'Location'}</th><th>${it ? 'Trasferimenti fuori dallo SEE' : 'Transfers outside the EEA'}</th></tr></thead><tbody>${serviceRows}</tbody></table>` : `<p>${it ? 'Nessun fornitore configurato nell’informativa.' : 'No provider configured in the notice.'}</p>`}
 <p>${aiProviderParagraph}</p>
 <h3>${it ? 'Trasferimenti internazionali' : 'International transfers'}</h3>
@@ -349,7 +380,7 @@ ${serviceRows ? `<table><thead><tr><th>${it ? 'Servizio' : 'Service'}</th><th>${
   });
 }
 
-function cookiePage(config, language, state) {
+function cookiePage(config, language, state, { manifest = STORAGE_MANIFEST } = {}) {
   const it = language === 'it';
   return pageShell({
     language,
@@ -360,15 +391,12 @@ ${noticeHeader(config, language, state)}
 ${it ? (noticeScope(config) === 'demo' ? `<p>Questa pagina descrive cookie e memorizzazione locale della demo pubblica e della configurazione predefinita. Le installazioni self-hosted devono verificare e aggiornare questa pagina per la propria istanza.</p>` : `<p>Questa pagina descrive cookie e memorizzazione locale di questa installazione. Il titolare e l’operatore devono verificare e aggiornare questa pagina per la propria istanza.</p>`) : (noticeScope(config) === 'demo' ? `<p>This page describes cookies and local storage in the public demo and the default configuration. Self-hosted installations must verify and update this page for their instance.</p>` : `<p>This page describes cookies and local storage in this installation. The controller and operator must verify and update this page for their instance.</p>`)}
 <h2>${it ? 'Cookie' : 'Cookies'}</h2>
 <table><thead><tr><th>${it ? 'Nome' : 'Name'}</th><th>${it ? 'Finalità' : 'Purpose'}</th><th>${it ? 'Durata' : 'Duration'}</th><th>${it ? 'Necessario' : 'Necessary'}</th></tr></thead><tbody>
-<tr><td><code>sa_session</code></td><td>${it ? 'Autenticazione e sessione; Path=/api, HttpOnly, SameSite=Lax, Secure in produzione.' : 'Authentication and session; Path=/api, HttpOnly, SameSite=Lax, Secure in production.'}</td><td>${it ? '7 giorni' : '7 days'}</td><td>${it ? 'Sì' : 'Yes'}</td></tr>
+${cookieRows(manifest, language)}
 </tbody></table>
 <p>${it ? 'Non risultano cookie di analytics, advertising, profilazione o tracciamento di terze parti.' : 'No analytics, advertising, profiling or third-party tracking cookies are currently used.'}</p>
 <h2>${it ? 'Memoria locale del browser' : 'Browser local storage'}</h2>
-<table><thead><tr><th>${it ? 'Meccanismo' : 'Mechanism'}</th><th>${it ? 'Contenuto' : 'Content'}</th><th>${it ? 'Durata' : 'Duration'}</th></tr></thead><tbody>
-<tr><td>localStorage</td><td>${it ? 'siteassistant-prefs (valuta, separatori, lingua), sa-language, sa-nav-open, sa-assistant-demo-notice:&lt;cantiere&gt;, sa-device-locked (identificativo pseudonimo dell’utente).' : 'siteassistant-prefs (currency, separators, language), sa-language, sa-nav-open, sa-assistant-demo-notice:&lt;site&gt;, sa-device-locked (pseudonymous user identifier).'}</td><td>${it ? 'Fino alla cancellazione del browser o dell’utente.' : 'Until cleared by the browser or user.'}</td></tr>
-<tr><td>sessionStorage</td><td>${it ? 'sa-activated (attivazione appena completata), sa-logistics-view, siteassistant-hse-view: vista logistica e HSE della sessione corrente.' : 'sa-activated (activation just completed), sa-logistics-view, siteassistant-hse-view: logistics and HSE view for the current session.'}</td><td>${it ? 'Fine della sessione del browser.' : 'End of browser session.'}</td></tr>
-<tr><td>IndexedDB</td><td>${it ? 'siteassistant-offline-v1: mirror, coda delle operazioni offline e mapping, isolati per utente e API. Le operazioni non sincronizzate possono restare in quarantena dopo la scadenza della sessione.' : 'siteassistant-offline-v1: offline mirror, operation queue and mappings, scoped to the user and API. Unsynchronised operations may remain quarantined after session expiry.'}</td><td>${it ? 'Rimossa al logout senza operazioni pendenti; scadenza o revoca della sessione non la rimuovono; le operazioni pendenti restano protette fino al recupero o allo scarto esplicito.' : 'Removed on sign-out without pending operations; session expiry or revocation does not remove it; pending operations remain protected until recovery or explicit discard.'}</td></tr>
-<tr><td>Cache Storage</td><td>${it ? 'Shell dell’applicazione e risposte API selezionate; allegati binari esclusi. Al logout viene rimossa la cache dei dati, non la shell.' : 'Application shell and selected API responses; binary attachments excluded. Sign-out removes the data cache, not the shell.'}</td><td>${it ? 'La shell resta fino al cambio di versione o alla pulizia del browser.' : 'The shell remains until a version change or browser cleanup.'}</td></tr>
+<table><thead><tr><th>${it ? 'Meccanismo' : 'Mechanism'}</th><th>${it ? 'Chiave' : 'Key'}</th><th>${it ? 'Contenuto' : 'Content'}</th><th>${it ? 'Durata' : 'Duration'}</th></tr></thead><tbody>
+${browserStorageRows(manifest, language)}
 </tbody></table>
 <h2>${it ? 'Consenso' : 'Consent'}</h2>
 <p>${noticeScope(config) === 'demo' ? (it ? 'Il cookie di sessione e le preferenze necessarie non richiedono un banner di consenso nella configurazione attuale. Se l’istanza introduce analytics, advertising o altri strumenti non necessari, deve aggiungere un meccanismo di blocco preventivo, scelta granulare e revoca.' : 'The session cookie and necessary preferences do not require a consent banner in the current configuration. If an instance introduces analytics, advertising or other non-essential tools, it must add prior blocking, granular choice and withdrawal.') : (it ? 'Il cookie di sessione e le preferenze necessarie non richiedono un banner di consenso nella configurazione attuale di questa installazione. Se il titolare introduce analytics, advertising o altri strumenti non necessari, deve aggiungere un meccanismo di blocco preventivo, scelta granulare e revoca.' : 'The session cookie and necessary preferences do not require a consent banner in the current configuration of this installation. If the controller introduces analytics, advertising or other non-essential tools, they must add prior blocking, granular choice and withdrawal.')}</p>
@@ -378,18 +406,20 @@ ${it ? (noticeScope(config) === 'demo' ? `<p>Questa pagina descrive cookie e mem
   });
 }
 
-function renderNotice(config, language, page, validation) {
+function renderNotice(config, language, page, validation, options) {
   return validation.complete === false || validation.state === 'example'
     ? noticeUnavailable(language)
-    : page(config, language, validation.state);
+    : page(config, language, validation.state, options);
 }
 
 export function renderPrivacyPage(config, language) {
   return renderNotice(config, language, privacyPage, validatePrivacyNotice(config));
 }
 
-export function renderCookiePage(config, language) {
-  return renderNotice(config, language, cookiePage, validatePrivacyNotice(config));
+// `options.manifest` exists so the tests can prove that a row disappears when a
+// manifest entry is removed; production callers use the declared inventory.
+export function renderCookiePage(config, language, options = {}) {
+  return renderNotice(config, language, cookiePage, validatePrivacyNotice(config), options);
 }
 
 export function noticeStatus(config) {

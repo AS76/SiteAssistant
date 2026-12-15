@@ -1,6 +1,9 @@
 // Browser data is scoped to the API and signed-in user; it is never authentication.
 export const SYNC_TAG = 'siteassistant-pending-ops';
 export const DB_NAME = 'siteassistant-offline-v1';
+// Declared once: the browser storage manifest and its tests check the object
+// stores created by the upgrade against this list.
+export const DB_STORES = ['pending_ops', 'mirror', 'mappings'];
 export const scopeFor = (baseUrl, userId, demoSandbox = false) =>
   JSON.stringify(demoSandbox ? [baseUrl, userId, 'demo'] : [baseUrl, userId]);
 const types = ['create_task', 'transition_task', 'create_diary', 'create_attachment'];
@@ -23,7 +26,7 @@ export function createOfflineStore({ indexedDB = globalThis.indexedDB, name = DB
       if (!indexedDB) return reject(new Error('offlineStorageUnavailable'));
       const request = indexedDB.open(name, 1);
       request.onupgradeneeded = () => {
-        for (const store of ['pending_ops', 'mirror', 'mappings']) request.result.createObjectStore(store, { keyPath: 'id' });
+        for (const store of DB_STORES) request.result.createObjectStore(store, { keyPath: 'id' });
       };
       request.onsuccess = () => { request.result.onversionchange = () => { request.result.close(); opening = null; }; resolve(request.result); };
       request.onerror = () => { opening = null; reject(request.error); };
