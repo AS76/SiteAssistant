@@ -110,6 +110,55 @@ test('the boundary evicts exactly the expired scope: queue, mappings, mirror, ma
   assert.deepEqual(await f.store.runQuarantineMaintenance(), { migrated: [], expired: [] });
 });
 
+test('maintenance waits for an in-progress sync lock before reading or evicting', async () => {
+  const f = await fixture();
+  f.clock(START);
+  await f.store.setMirror('active', { scope, baseUrl });
+  const op = await f.store.enqueue({ scope, op_type: 'create_task', payload: task });
+  await f.store.quarantineScope(scope);
+  await f.store.setMirror('active', null);
+  f.clock(START + LEASE);
+
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  let lockEntered = false;
+  const held = f.store.withSyncLock(async () => { lockEntered = true; await gate; });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(lockEntered, true, 'the test holds the sync lock');
+
+  let settled = false;
+  const maintenance = f.store.runQuarantineMaintenance().then(report => { settled = true; return report; });
+  for (let i = 0; i < 20; i++) await new Promise(resolve => setImmediate(resolve));
+  assert.equal(settled, false, 'maintenance is serialized behind the in-progress sync lock');
+  assert.deepEqual(await f.store.listOps(scope), [op], 'nothing is evicted while the lock is held');
+
+  release();
+  await held;
+  assert.deepEqual(await maintenance, { migrated: [], expired: [scope] });
+  assert.deepEqual(await f.store.listOps(scope), []);
+});
+
+test('a scope reactivated or with a cleared marker before maintenance is not evicted', async () => {
+  const f = await fixture();
+  f.clock(START);
+  await f.store.setMirror('active', { scope, baseUrl });
+  const op = await f.store.enqueue({ scope, op_type: 'create_task', payload: task });
+  const otherOp = await f.store.enqueue({ scope: otherScope, op_type: 'create_diary', payload: diary });
+  await f.store.quarantineScope(scope);
+  await f.store.quarantineScope(otherScope);
+  await f.store.setMirror('active', null);
+
+  // A concurrent tab signs the original identity back in before maintenance runs.
+  await f.store.setMirror('active', { scope, baseUrl, session: { user: { id: userId } } });
+  // Another scope's quarantine marker is cleared while its old expiry has elapsed.
+  await f.store.clearQuarantine(otherScope);
+  f.clock(START + LEASE);
+  assert.deepEqual(await f.store.runQuarantineMaintenance(), { migrated: [otherScope], expired: [] });
+  assert.deepEqual(await f.store.listOps(scope), [op], 'the active scope keeps its queue');
+  assert.deepEqual(await f.store.listOps(otherScope), [otherOp], 'a cleared marker is not treated as expired');
+  assert.ok(await f.store.getQuarantineStatus(otherScope), 'the cleared scope receives a fresh legacy marker instead of eviction');
+});
+
 test('discard removes exactly one quarantined scope and preserves another site’s queue', async () => {
   const f = await fixture();
   f.clock(START);
@@ -396,7 +445,7 @@ test('the device-lock screen shows the remaining lease with a discard command, o
     ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
   for (const language of ['it', 'en']) {
     const t = key => messages[language][key];
-    const remaining = createContext({ deviceLocked: () => scope, deviceLockStatus: { expiresAt: 0, remainingMs: 2 * DAY + 5 * 60 * 60 * 1000 }, esc: escape, t });
+    const remaining = createContext({ deviceLocked: () => scope, deviceLockStatus: { scope, expiresAt: 0, remainingMs: 2 * DAY + 5 * 60 * 60 * 1000 }, esc: escape, t });
     runInContext(fragment, remaining);
     const html = remaining.deviceLockHtml();
     assert.match(html, /data-device-lock="remaining"/);
@@ -404,17 +453,165 @@ test('the device-lock screen shows the remaining lease with a discard command, o
     assert.ok(html.includes(t('deviceLockRemaining').replace('{days}', 3)), `${language}: remaining days text`);
     assert.ok(html.includes(t('deviceLockDiscard')), `${language}: discard label`);
 
-    const expired = createContext({ deviceLocked: () => scope, deviceLockStatus: { expired: true }, esc: escape, t });
+    const expired = createContext({ deviceLocked: () => scope, deviceLockStatus: { scope, expired: true }, esc: escape, t });
     runInContext(fragment, expired);
     const expiredHtml = expired.deviceLockHtml();
     assert.match(expiredHtml, /data-device-lock="expired"/);
     assert.ok(expiredHtml.includes(t('deviceLockExpired')), `${language}: expired text`);
     assert.doesNotMatch(expiredHtml, /discard-lock/);
 
+    const otherScopeStatus = createContext({ deviceLocked: () => scope, deviceLockStatus: { scope: otherScope, expired: true }, esc: escape, t });
+    runInContext(fragment, otherScopeStatus);
+    const otherHtml = otherScopeStatus.deviceLockHtml();
+    assert.match(otherHtml, /data-device-lock="unknown"/, `${language}: another scope's expiry is not shown`);
+    assert.doesNotMatch(otherHtml, /data-device-lock="expired"/);
+
     const unlocked = createContext({ deviceLocked: () => null, deviceLockStatus: null, esc: escape, t });
     runInContext(fragment, unlocked);
     assert.equal(unlocked.deviceLockHtml(), '');
   }
+});
+
+test('refreshLeaseState keeps the expired notice across a repeated refresh until discard or scope change', async () => {
+  const { createContext, runInContext } = await import('node:vm');
+  const source = await readFile(new URL('../app/app.mjs', import.meta.url), 'utf8');
+  const start = source.indexOf('let deviceLockStatus = null;');
+  const end = source.indexOf('async function flushLogout() {');
+  assert.ok(start >= 0 && end > start);
+  const fragment = source.slice(start, end);
+  const escape = value => String(value ?? '').replace(/[&<>"']/g, character =>
+    ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
+  let locked = scope;
+  let reports = [{ migrated: [], expired: [scope] }, { migrated: [], expired: [] }];
+  const calls = [];
+  const context = createContext({
+    storageReady: true,
+    storageError: false,
+    runLeaseMaintenance: async () => {
+      const report = reports.shift() ?? { migrated: [], expired: [] };
+      calls.push(['maintenance', report]);
+      return report;
+    },
+    deviceLocked: () => locked,
+    getQuarantineStatus: async value => value === scope ? { scope, expiresAt: START + LEASE, remainingMs: LEASE } : null,
+    esc: escape,
+    t: key => messages.en[key],
+    accountLock: async run => run(),
+    discardQuarantine: async value => calls.push(['discard', value]),
+    clearDeviceLock: () => { locked = null; calls.push(['clear-lock']); },
+    render: () => calls.push(['render']),
+    toast: key => calls.push(['toast', key]),
+    window: {},
+  });
+  runInContext(fragment, context);
+  const currentStatus = () => {
+    const value = runInContext('deviceLockStatus', context);
+    return value == null ? value : JSON.parse(JSON.stringify(value));
+  };
+
+  await context.refreshLeaseState();
+  assert.deepEqual(currentStatus(), { scope, expired: true });
+  assert.match(context.deviceLockHtml(), /data-device-lock="expired"/);
+  // A second refresh sees no new expiry report but must not reset the notice.
+  await context.refreshLeaseState();
+  assert.deepEqual(currentStatus(), { scope, expired: true });
+  assert.match(context.deviceLockHtml(), /data-device-lock="expired"/);
+
+  // A different locked scope resets the previous scope's expired notice.
+  locked = otherScope;
+  await context.refreshLeaseState();
+  assert.equal(currentStatus(), null);
+  assert.match(context.deviceLockHtml(), /data-device-lock="unknown"/);
+  assert.doesNotMatch(context.deviceLockHtml(), /data-device-lock="expired"/);
+
+  // Discard clears both the lock and its in-memory status.
+  locked = scope;
+  reports = [{ migrated: [], expired: [scope] }];
+  await context.refreshLeaseState();
+  assert.deepEqual(currentStatus(), { scope, expired: true });
+  await context.discardDeviceLock(scope);
+  assert.equal(currentStatus(), null);
+  assert.equal(context.deviceLockHtml(), '');
+  assert.ok(calls.some(call => call[0] === 'discard' && call[1] === scope));
+});
+
+test('queued offline logout sets the lock and quarantine status before clearSession renders the login screen', async () => {
+  const { createContext, runInContext } = await import('node:vm');
+  const source = await readFile(new URL('../app/app.mjs', import.meta.url), 'utf8');
+  const lockStart = source.indexOf('let deviceLockStatus = null;');
+  const lockEnd = source.indexOf('async function flushLogout() {');
+  const logoutStart = source.indexOf('async function logout() {');
+  const logoutEnd = source.indexOf('async function persistState() {');
+  assert.ok(lockStart >= 0 && lockEnd > lockStart && logoutStart >= 0 && logoutEnd > logoutStart);
+  const lockFragment = source.slice(lockStart, lockEnd);
+  const logoutFragment = source.slice(logoutStart, logoutEnd);
+  const escape = value => String(value ?? '').replace(/[&<>"']/g, character =>
+    ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
+  const expiry = START + LEASE;
+  let locked = null;
+  let active = { scope, baseUrl };
+  let ops = [{ id: 'pending-1', op_type: 'create_task', scope }];
+  const calls = [];
+  let loginMarkupAtClear = '';
+  let refreshCalled = false;
+  const context = createContext({
+    scope,
+    baseUrl,
+    offlineScope: scope,
+    storageReady: true,
+    storageError: false,
+    logoutKey: `logout:${baseUrl}`,
+    logoutPending: false,
+    deviceLocked: () => locked,
+    setDeviceLock: value => { locked = value || 'unknown'; calls.push(['set-lock', value]); },
+    clearDeviceLock: () => { locked = null; calls.push(['clear-lock']); },
+    getMirror: async id => id === 'active' ? active : null,
+    listOps: async () => ops,
+    quarantineScope: async value => calls.push(['quarantine', value]),
+    purgeScope: async (value, key) => calls.push(['purge', value, key]),
+    setMirror: async (id, value) => { if (id === 'active') active = value; calls.push(['set', id, value]); },
+    errorMessage: error => String(error?.message || error),
+    getQuarantineStatus: async value => value === scope
+      ? { scope, expiresAt: expiry, remainingMs: 2 * DAY + 5 * 60 * 60 * 1000 } : null,
+    esc: escape,
+    t: key => messages.en[key],
+    accountLock: async run => run(),
+    flushLogout: async () => calls.push(['flush-logout']),
+    clearSession: () => {
+      loginMarkupAtClear = context.deviceLockHtml();
+      calls.push(['clear-session', locked]);
+    },
+    navigator: { onLine: false },
+    window: {},
+    accountChannel: { postMessage: () => calls.push(['broadcast']) },
+    toast: key => calls.push(['toast', key]),
+  });
+  runInContext(lockFragment, context);
+  const originalRefresh = context.refreshLeaseState;
+  context.refreshLeaseState = async (...args) => { refreshCalled = true; return originalRefresh(...args); };
+  runInContext(logoutFragment, context);
+
+  await context.logout();
+  assert.equal(refreshCalled, false, 'logout does not nest the sync lock through refreshLeaseState');
+  assert.deepEqual(JSON.parse(JSON.stringify(runInContext('deviceLockStatus', context))), {
+    scope, expiresAt: expiry, remainingMs: 2 * DAY + 5 * 60 * 60 * 1000,
+  });
+  const setLockIndex = calls.findIndex(call => call[0] === 'set-lock');
+  const clearSessionIndex = calls.findIndex(call => call[0] === 'clear-session');
+  assert.ok(setLockIndex >= 0 && clearSessionIndex > setLockIndex, 'the device lock is set before clearSession renders');
+  assert.deepEqual(calls.find(call => call[0] === 'clear-session'), ['clear-session', scope]);
+  assert.match(loginMarkupAtClear, /data-device-lock="remaining"/);
+  assert.match(loginMarkupAtClear, /data-command="discard-lock"/);
+  assert.match(loginMarkupAtClear, new RegExp(`data-id="${escape(scope).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"`));
+  assert.equal(locked, scope);
+  assert.ok(calls.some(call => call[0] === 'set' && call[1] === 'active' && call[2] === null));
+  assert.ok(calls.some(call => call[0] === 'set' && call[1] === `logout:${baseUrl}` && call[2] === true));
+
+  // A clear (no queued work) logout resets the device lock status.
+  ops = [];
+  await context.logout();
+  assert.equal(runInContext('deviceLockStatus', context), null);
+  assert.equal(locked, null);
 });
 
 test('the docs state the lease, the discard path and the device-local expiry without claiming a server remote wipe', () => {

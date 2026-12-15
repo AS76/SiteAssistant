@@ -374,20 +374,26 @@ async function runLeaseMaintenance() {
 let deviceLockStatus = null;
 async function refreshLeaseState() {
   if (!storageReady) { deviceLockStatus = null; return; }
+  const previous = deviceLockStatus;
   const report = await runLeaseMaintenance();
   const lockedScope = deviceLocked();
-  if (lockedScope && report.expired.includes(lockedScope)) { deviceLockStatus = { expired: true }; return; }
-  const status = lockedScope ? await getQuarantineStatus(lockedScope) : null;
-  deviceLockStatus = status ? { expiresAt: status.expiresAt, remainingMs: status.remainingMs } : null;
+  if (!lockedScope) { deviceLockStatus = null; return; }
+  if (report.expired.includes(lockedScope) || (previous?.expired && previous.scope === lockedScope)) {
+    deviceLockStatus = { scope: lockedScope, expired: true };
+    return;
+  }
+  const status = await getQuarantineStatus(lockedScope);
+  deviceLockStatus = status ? { scope: lockedScope, expiresAt: status.expiresAt, remainingMs: status.remainingMs } : null;
 }
 function deviceLockHtml() {
   const lockedScope = deviceLocked();
   if (!lockedScope) return '';
-  if (deviceLockStatus?.expired) {
+  const status = deviceLockStatus?.scope === lockedScope ? deviceLockStatus : null;
+  if (status?.expired) {
     return `<div class="device-lock" role="status" data-device-lock="expired"><p>${esc(t('deviceLockExpired'))}</p></div>`;
   }
-  if (deviceLockStatus?.remainingMs != null) {
-    const days = Math.max(1, Math.ceil(deviceLockStatus.remainingMs / (24 * 60 * 60 * 1000)));
+  if (status?.remainingMs != null) {
+    const days = Math.max(1, Math.ceil(status.remainingMs / (24 * 60 * 60 * 1000)));
     return `<div class="device-lock" role="status" data-device-lock="remaining">
       <p>${esc(t('deviceLockRemaining').replace('{days}', days))}</p>
       <button type="button" class="text-button" data-command="discard-lock" data-id="${esc(lockedScope)}">${esc(t('deviceLockDiscard'))}</button>
@@ -429,21 +435,23 @@ async function logout() {
         if ('caches' in window) {
           for (const key of await caches.keys()) if (key.startsWith('siteassistant-v') && key.includes('-data-')) await caches.delete(key);
         }
-        clearSession(); setDeviceLock(scope); accountChannel?.postMessage('changed');
+        const status = storageReady ? await getQuarantineStatus(scope) : null;
+        deviceLockStatus = status ? { scope, expiresAt: status.expiresAt, remainingMs: status.remainingMs } : null;
+        setDeviceLock(scope); clearSession(); accountChannel?.postMessage('changed');
         // Keep the queued work, but remember that the server session must still
         // be revoked as soon as the network returns. The intent is persisted so
         // an offline reload cannot leave the cookie alive on the server.
         logoutPending = true;
         if (storageReady) await setMirror(logoutKey, true);
         if (navigator.onLine) {
-          try { await flushLogout(); clearDeviceLock(); } catch { /* keep the local lock and retry when the network returns */ }
+          try { await flushLogout(); clearDeviceLock(); deviceLockStatus = null; } catch { /* keep the local lock and retry when the network returns */ }
         }
         toast(t('deviceLocked'));
         return;
       }
       const current = !active || active.scope === scope;
       if (storageReady) await purgeScope(scope, current ? logoutKey : undefined);
-      clearDeviceLock();
+      clearDeviceLock(); deviceLockStatus = null;
       if ('caches' in window && scope) {
         const suffix = `-data-${encodeURIComponent(scope)}`;
         try {
@@ -507,7 +515,7 @@ async function loadData({ signedIn = false } = {}) {
   if (deviceLocked()) {
     await refreshLeaseState();
     if (navigator.onLine) {
-      try { await api.logout(); clearDeviceLock(); } catch { /* remain locally locked */ }
+      try { await api.logout(); clearDeviceLock(); deviceLockStatus = null; } catch { /* remain locally locked */ }
     }
     if (deviceLocked()) {
       session = null; state = { sites: [], tasks: [], diary: [], attachments: [] };
