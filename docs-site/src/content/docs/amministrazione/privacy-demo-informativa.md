@@ -5,6 +5,8 @@ description: Informativa sul trattamento dei dati personali delle persone che in
 
 > **Stato del documento.** Questa pagina è una bozza in attesa di revisione legale (Lex), verifica tecnica (Max) e approvazione del titolare prima della pubblicazione sulla demo. La demo va usata solo con dati sintetici e non riservati.
 
+> **Dichiarazioni del gestore (sezioni 4 e 5).** I fornitori, le regioni e le garanzie contrattuali ivi indicati sono dichiarazioni del gestore della demo, riportate come tali: non sono verificabili da questo repository pubblico e vanno confermate contrattualmente dal titolare prima della pubblicazione. Nessun altro fornitore, regione o trasferimento è qui affermato.
+
 - **Titolare del trattamento:** il gestore della demo ospitata (persona fisica); il nome è indicato nella versione pubblicata di questa informativa sull'istanza demo, fuori da questo repository pubblico.
 - **Contatto per la privacy e per i diritti:** l'indirizzo email indicato nella versione pubblicata di questa informativa sull'istanza demo.
 - **Responsabile della protezione dei dati (DPO):** non nominato.
@@ -57,6 +59,7 @@ Non vendiamo né cediamo dati a terzi per finalità proprie. Non effettuiamo pro
 
 I dati personali sono trattati anche da fornitori che agiscono come responsabili del trattamento. L'hosting ha server in regione UE (Amsterdam, confermata dalla configurazione di deployment); il fornitore di hosting (Railway) dichiara nel proprio DPA che i trattamenti primari avvengono negli **Stati Uniti**: il trasferimento verso gli USA avviene pertanto con le clausole contrattuali tipo (art. 46 GDPR) e, se applicabile, con la decisione di adeguatezza del Data Privacy Framework. Il **servizio di posta** (Hostinger Mail) conserva le caselle in data center in **Francia e Germania**, quindi all'interno dell'UE: per la posta non avviene alcun trasferimento verso Paesi terzi. L'**assistente AI è disattivato** sulla demo ospitata: nessun dato viene trasferito a provider AI. Per un'eventuale futura riattivazione il provider previsto è **Mistral AI (ente UE)**; ente, regione e garanzie contrattuali saranno verificati e indicati qui (artt. 45-49 GDPR) prima dell'attivazione.
 
+<!-- claim:demo-retention-manual -->
 ## 6. Quanto a lungo conserviamo i dati
 
 I dati personali sono conservati **per il tempo necessario alle finalità descritte nella sezione 2**. Gli account demo inattivi da 30 giorni possono essere disattivati dalla procedura di conservazione, quando il gestore la esegue manualmente; non è pianificata. Non è attiva una cancellazione automatica degli account. Quando il processo di scadenza sarà implementato, qui saranno indicati i periodi o i criteri di conservazione. Le modifiche sostanziali comportano un aggiornamento di questa informativa.
@@ -79,6 +82,7 @@ Se sei stato **invitato** a provare la demo, il tuo indirizzo email non è stato
 
 ## 11. Utenti già registrati e dati pregressi
 
+<!-- claim:notice-ack -->
 Per gli account già esistenti il software non prevede una richiesta di presa visione. Se il gestore informa gli utenti con un'altra procedura, quella comunicazione non viene registrata automaticamente. La presa visione registrata dal software riguarda l'attivazione di un invito e include versione e canale dell'informativa mostrata. La presa visione è essa stessa un trattamento registrato in forma **minimale e versionata** (data, versione del testo, canale), con finalità di trasparenza ai sensi degli artt. 12-14 GDPR e base giuridica il legittimo interesse a documentare la conformità (**art. 6, par. 1, lett. f) GDPR**, art. 5, par. 2): **non è consenso** e non è una condizione per continuare a usare la demo. I dati pregressi restano soggetti alle stesse finalità e basi descritte sopra.
 
 ## 12. Modifiche a questa informativa

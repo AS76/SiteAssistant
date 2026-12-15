@@ -82,7 +82,11 @@ each field. Reserved domains are rejected because they cannot receive mail, not 
 That stays the mechanism: no new module, no parallel system.
 
 The repository keeps a synthetic example only. The public demo's real configuration lives outside the
-source tree, injected at deploy time, so the controller's personal data is never committed. A self-hosted
+source tree, injected at deploy time, so the controller's name, postal address and personal contact
+details are never committed. The tracked demo notice pages do publish the demo contact mailbox used for
+demo and data-rights requests: that is a published contact channel, not the controller's identity. A
+negative assertion in `tests/privacy-notice.test.mjs` keeps that mailbox and the controller's name out of
+the shipped client assets; it guards the client bundle, not the whole repository. A self-hosted
 installation inherits nothing from the demo: if it does not provide its own configuration, its state is
 `example` and it publishes no notice.
 
@@ -150,4 +154,5 @@ implemented in this slice (residual H3-3b).
 - onboarding proceeds only with a complete, approved, versioned notice and an HTTPS notice URL;
 - `approved` renders version and update date, no banner;
 - Italian and English are generated from the same configuration and expose the same sections;
-- no personal data of the demo controller appears in any committed file.
+- no controller name or personal address in the shipped client assets; the demo notice pages publish only
+  the demo contact mailbox, and the count of published addresses is fixed by a test.

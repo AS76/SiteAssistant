@@ -27,6 +27,7 @@ Questi ruoli si valutano in base alle attività effettive, non semplicemente al 
 
 ## Quali dati possono essere presenti
 
+<!-- claim:queued-blobs — the statement is the "Copie e metadati" bullet below -->
 - **Persone e lavoro:** account, nomi, imprese, qualifiche, presenze, ore, assegnazioni, cronologie e identificativi di chi ha effettuato operazioni.
 - **Inviti:** email del destinatario, identità dell'invitante, lingua, eventuali cantiere e ruolo, esiti di invio e registrazioni di audit. Il database conserva l'hash del token. Il link scade dopo 72 ore, mentre i record e l'audit seguono la politica di conservazione dell'installazione.
 - **Dati di cantiere:** attività, diario, WBS, avanzamento, deviazioni, HSE, impatti economici e report. I campi liberi possono contenere dati personali anche quando non sono previsti come tali.
@@ -41,12 +42,13 @@ Il registro degli accessi alla demo e le altre voci documentate dal progetto son
 
 Il database applicativo è **SQLite per impostazione predefinita**, con PostgreSQL come alternativa. Non è previsto un servizio centrale obbligatorio dell'autore né un invio automatico di telemetria o analytics nelle funzioni esaminate. **Questo non significa che ogni funzione sia completamente locale.**
 
+<!-- claim:geocoding-no-fallback — the statement is the "Ricerca indirizzi" row below -->
 | Componente | Comportamento attuale da considerare |
 | --- | --- |
 | Database | Dati nell'installazione configurata dall'organizzazione: SQLite o PostgreSQL. |
 | Allegati | Richiedono storage oggetti compatibile S3 configurato; nella versione esaminata non c'è un'alternativa automatica su disco. |
 | Invio email | Inviti e recupero password usano il servizio email configurato. Per gli inviti il servizio riceve l'indirizzo del destinatario e il link monouso; nessuna email contiene una password. |
-| Assistente AI | Funzione opzionale: senza chiave del provider non risponde. Se abilitata, invia domande e risultati delle interrogazioni al servizio LLM. La chiave si legge da `ASSISTANT_API_KEY`; la variabile storica `DEEPSEEK_API_KEY` è letta solo come ripiego quando la prima manca. Con `ASSISTANT_API_KEY` la `ASSISTANT_BASE_URL` è obbligatoria e la richiesta fallisce senza inviare nulla se manca; l'endpoint predefinito **DeepSeek** resta solo per le installazioni con `DEEPSEEK_API_KEY`. Un endpoint compatibile può essere configurato, anche auto-ospitato. L'assistente può essere disattivato dal server e, per singolo cantiere, dalla configurazione del cantiere. `ASSISTANT_PROVIDER_JSON` è un oggetto JSON opzionale per il routing del provider compatibile: viene validato con una whitelist, non può sovrascrivere i parametri della richiesta e, se malformato, l'assistente fallisce chiuso. Non è usato dai provider diretti che non lo supportano. |
+| Assistente AI | Funzione opzionale: senza chiave del provider non risponde. Se abilitata, invia domande e risultati delle interrogazioni al servizio LLM. La chiave si legge da `ASSISTANT_API_KEY`; la variabile storica `DEEPSEEK_API_KEY` è letta solo come ripiego quando la prima manca. Con `ASSISTANT_API_KEY` la `ASSISTANT_BASE_URL` è obbligatoria e la richiesta fallisce senza inviare nulla se manca; l'endpoint predefinito **DeepSeek** resta solo per le installazioni con `DEEPSEEK_API_KEY`. Un endpoint compatibile può essere configurato, anche auto-ospitato. L'assistente si disattiva per l'intera istanza con `ASSISTANT_INSTANCE_DISABLED=1` e, per singolo cantiere, dall'interruttore del cantiere, spento per impostazione predefinita; non esiste un interruttore per singolo utente. `ASSISTANT_PROVIDER_JSON` è un oggetto JSON opzionale per il routing del provider compatibile: viene validato con una whitelist, non può sovrascrivere i parametri della richiesta e, se malformato, l'assistente fallisce chiuso. Non è usato dai provider diretti che non lo supportano. |
 | Ricerca indirizzi | Quando viene utilizzata, interroga per impostazione predefinita il servizio pubblico **Nominatim** (dati OpenStreetMap). Con `GOOGLE_MAPS_API_KEY` usa **Google Maps** senza ripiego su Nominatim; `GEOCODE_PROVIDER=nominatim` forza Nominatim anche con la chiave. Un errore o un risultato vuoto non viene inoltrato a un altro servizio. La versione esaminata non offre un interruttore applicativo dedicato per disattivare tutte le ricerche esterne. |
 | Reporting | Può usare un database separato opzionale. |
 | Uso offline | Con operazioni in coda, l’uscita esegue un blocco locale: rimuove copia e cache, mette in quarantena le operazioni e tenta il logout server se online. Le operazioni restano recuperabili solo dopo l’accesso con l’identità originale. Offline non è possibile revocare il cookie HttpOnly: la sessione server resta valida fino al ritorno della connessione. Non è implementata una cifratura locale. |
@@ -62,7 +64,7 @@ Le variabili non impostate o vuote valgono come assenti. L'elenco completo dei v
 | `INVITATIONS_OPEN` | chiuso | `1` o `true` consente di creare nuovi inviti |
 | `ACCESS_REQUESTS_OPEN` | chiuso | `1` o `true` riapre il modulo pubblico di richiesta di accesso; richiede un'informativa approvata e pubblicata |
 | `ASSISTANT_INSTANCE_DISABLED` | spento | `1` o `true` disattiva l'assistente per l'intera istanza |
-| `GEOCODE_PROVIDER` | Google se `GOOGLE_MAPS_API_KEY` è impostata, altrimenti Nominatim | `nominatim` forza Nominatim; `google` richiede la chiave |
+| `GEOCODE_PROVIDER` | Google se `GOOGLE_MAPS_API_KEY` è impostata, altrimenti Nominatim | `nominatim` forza Nominatim; `google` usa Google solo con la chiave, altrimenti resta Nominatim |
 | `GOOGLE_MAPS_API_KEY` · `NOMINATIM_URL` | non impostata · istanza pubblica di Nominatim | fornitore della ricerca indirizzi |
 | `PRIVACY_CONFIG_JSON` · `PRIVACY_CONFIG_FILE` | non impostata | configurazione dell'informativa; va tenuta fuori dal repository |
 
@@ -72,6 +74,7 @@ Il testo delle pagine informative non è scritto nel codice: dipende da una conf
 
 La configurazione dichiara uno stato, e lo stato decide che cosa il sito può mostrare.
 
+<!-- claim:notice-503-neutral -->
 - **Esempio** (`example`): configurazione assente o incompleta. Le pagine informative non vengono pubblicate: la risposta è `503`, la pagina mostra un messaggio neutro che rimanda a un secondo momento e l'URL è escluso dai motori di ricerca. I nomi dei campi mancanti restano nella validazione interna e non vengono mostrati ai visitatori. Anche in questo stato il piè di pagina dell'applicazione collega le pagine informative (che rispondono `503`) e la pagina delle condizioni: l'endpoint `GET /api/notice-status` restituisce `{"privacy": false, "cookie": false, "contact": null}`.
 - **In revisione legale** (`pending-legal-review`): la configurazione è completa, ma nessuno l'ha ancora approvata. L'informativa è leggibile, con un avviso permanente che la dichiara non definitiva, ed è esclusa dai motori di ricerca.
 - **Approvata** (`approved`): richiede chi ha approvato, quando e il riferimento della revisione. Solo in questo stato l'informativa è presentata come definitiva, con versione e data di aggiornamento.
@@ -82,7 +85,7 @@ L'accesso è **su invito personale** e il modulo pubblico è chiuso per impostaz
 
 L'email di invito e la pagina di attivazione possono mostrare un collegamento a un'informativa pubblicata, prima che la persona scelga la password e quindi prima del primo dato inserito. **Il collegamento compare solo se `PRIVACY_NOTICE_URL` punta a un testo effettivamente pubblicato**: non esiste un indirizzo predefinito, perché l'informativa dentro l'applicazione risponde `503` finché non è pubblicabile e nessun'altra pagina dell'installazione è un'informativa. Finché la variabile manca, o non è un indirizzo `http`/`https` valido, l'email dice di chiedere l'informativa all'amministratore e la pagina non mostra alcun collegamento: meglio nessun link che un link a una pagina che non è l'informativa.
 
-Quando l'informativa è pubblicata, la pagina di attivazione mostra anche una casella **facoltativa** con cui la persona dichiara di averne preso visione. La presa visione **non è un consenso e non è l'accettazione delle condizioni d'uso**: l'attivazione riesce anche senza spuntarla, e non viene registrato nulla se non esiste un'informativa pubblicata. Quando la casella è spuntata, l'installazione annota un evento `privacy_notice_acknowledged` nel registro degli eventi di autenticazione, con l'indirizzo dell'informativa e il contesto (`activation`), senza copiare il testo dell'informativa né aggiungere dati personali.
+Quando l'informativa è pubblicata, la pagina di attivazione mostra anche una casella **facoltativa** con cui la persona dichiara di averne preso visione. La presa visione **non è un consenso e non è l'accettazione delle condizioni d'uso**: l'attivazione riesce anche senza spuntarla, e non viene registrato nulla se non esiste un'informativa pubblicata. Quando la casella è spuntata, l'installazione annota un evento `privacy_notice_acknowledged` nel registro degli eventi di autenticazione, con l'indirizzo e la versione dell'informativa mostrata e il contesto (`activation`), senza copiare il testo dell'informativa né aggiungere dati personali.
 
 ## Inviti e cancellazione del singolo account
 
@@ -114,4 +117,4 @@ La [checklist di adozione](../privacy-checklist/) aiuta a distinguere i controll
 - [EDPB — titolare e responsabile del trattamento](https://www.edpb.europa.eu/sme/learn-the-basics/data-controller-or-data-processor_en)
 - [ICO — controller e processor nel UK GDPR](https://ico.org.uk/for-organisations/uk-gdpr-guidance-and-resources/controllers-and-processors/controllers-and-processors/what-are-controllers-and-processors/)
 
-*Documento di orientamento; revisione delle fonti esterne: 20 novembre 2026. Versione tecnica di riferimento: commit `95f5debf` (verifica del 2026-12-14). Le capacità descritte dovranno essere verificate di nuovo dopo ogni modifica rilevante del software.*
+*Documento di orientamento; revisione delle fonti esterne: 20 novembre 2026. Le affermazioni tecniche sono verificate dal test `tests/docs-privacy-claims.test.mjs` del repository, non da un riferimento a un commit. Le capacità descritte dovranno essere verificate di nuovo dopo ogni modifica rilevante del software.*

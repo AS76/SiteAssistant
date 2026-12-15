@@ -73,4 +73,4 @@ Il percorso con cui una persona entra nella demo è descritto in [Accesso e acco
 
 ### Stato e data
 
-Revisione aggiornata il 2026-12-14 contro `main` (commit `95f5debf`). Le voci successive dell'inventario si aggiungono con la stessa struttura: finalità, dati, base giuridica, retention, misure e riferimenti verificabili.
+Revisione aggiornata il 2026-12-14. Le affermazioni tecniche di questa pagina sono verificate dal test `tests/docs-privacy-claims.test.mjs` del repository, non da un riferimento a un commit, che invecchia a ogni modifica di codice. Le voci successive dell'inventario si aggiungono con la stessa struttura: finalità, dati, base giuridica, retention, misure e riferimenti verificabili.
