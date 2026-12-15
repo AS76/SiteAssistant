@@ -23,6 +23,7 @@ import { isAbsolute, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { loadPrivacyConfig, onboardingNotice } from '../server/privacy.mjs';
 import { DATA_MAP, checkDataMapCoverage, loadCanonicalSchema, validateDataMap } from '../server/data-map.mjs';
+import { resolveGeocodeProvider } from '../server/geocode.mjs';
 
 // The repository root, used to decide whether a configured notice file lives
 // inside the checkout. Derived from this module's location, never from cwd.
@@ -66,13 +67,20 @@ const INTEGRATIONS = [
     pattern: /\b(?:s3|object storage|bucket|attachment storage)\b/i,
   },
   {
-    // `server/geocode.mjs` falls back to the public Nominatim instance when
-    // neither variable is set and offers no switch to disable external lookups,
-    // so address search is configured on every installation. A notice that does
-    // not disclose it is a residual, not a safe default.
-    id: 'geocoding', label: 'address search', variables: ['GOOGLE_MAPS_API_KEY', 'NOMINATIM_URL'],
+    // `server/geocode.mjs` keeps the current default — google with
+    // GOOGLE_MAPS_API_KEY, otherwise the public Nominatim instance — and adds
+    // an explicit conservative opt-out: GEOCODE_PROVIDER=off (trimmed,
+    // case-insensitive) answers every lookup empty with zero outbound
+    // requests, and an unknown non-empty value fails closed as `off`. The
+    // preflight reuses the server's own resolver so the two cannot disagree:
+    // address search counts as configured exactly when the search itself
+    // would reach a provider, and `off` removes it from the disclosed set.
+    id: 'geocoding', label: 'address search',
+    variables: ['GEOCODE_PROVIDER', 'GOOGLE_MAPS_API_KEY', 'NOMINATIM_URL'],
     pattern: /\b(?:nominatim|openstreetmap|geocod\w*|maps?|address search)\b/i,
-    configuredByDefault: true,
+    configured(env) {
+      return resolveGeocodeProvider(value(env, 'GEOCODE_PROVIDER'), value(env, 'GOOGLE_MAPS_API_KEY')) !== 'off';
+    },
   },
 ];
 
@@ -217,6 +225,9 @@ function serviceText(service) {
 }
 
 function integrationConfigured(env, integration) {
+  // A per-integration resolver (geocoding) mirrors the server's own provider
+  // logic; the generic variable checks cover the others.
+  if (typeof integration.configured === 'function') return integration.configured(env);
   if (integration.configuredByDefault) return true;
   if (integration.variables.some(name => configured(env, name))) return true;
   if (!integration.variablePrefix) return false;

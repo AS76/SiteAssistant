@@ -11,6 +11,11 @@
 //   - never sends the browser's IP: the request always leaves from the server.
 // A Google Geocoding key can replace the provider; NOMINATIM_URL allows a
 // self-hosted instance, which is what the policy recommends for heavy use.
+// GEOCODE_PROVIDER=off (or the `provider: 'off'` option) is the explicit
+// conservative opt-out: every lookup answers empty with zero outbound requests
+// and no cache or inflight side effects. The default stays unchanged — google
+// when GOOGLE_MAPS_API_KEY is set, otherwise Nominatim — and an unknown
+// non-empty provider value fails closed as `off` instead of falling through.
 const DEFAULT_NOMINATIM = 'https://nominatim.openstreetmap.org';
 // The fallback carries no personal contact: this file is published. Deployments set
 // GEOCODE_USER_AGENT with a contact address, which the policy asks for.
@@ -37,9 +42,26 @@ let cooldownUntil = 0;
 
 const defaultSleep = ms => new Promise(resolve => { setTimeout(resolve, ms); });
 
+// Pure provider resolution. `requested` is the trimmed, case-insensitive
+// provider name (`GEOCODE_PROVIDER` or the `provider` option); empty means
+// unset. Returns:
+//   'off'       the explicit opt-out, and the fail-closed answer for any
+//               unknown non-empty value: never a fall-through;
+//   'google'    requested or defaulted, with a key present;
+//   'nominatim' requested, or google without a key (the existing safe
+//               behaviour: Google is never called without a key), or the
+//               default when nothing is set and there is no key.
+export function resolveGeocodeProvider(requested, apiKey) {
+  const provider = typeof requested === 'string' ? requested.trim().toLowerCase() : '';
+  if (!provider) return apiKey ? 'google' : 'nominatim';
+  if (provider === 'off') return 'off';
+  if (provider === 'nominatim') return 'nominatim';
+  if (provider === 'google') return apiKey ? 'google' : 'nominatim';
+  return 'off';
+}
+
 function providerFor(apiKey, explicit) {
-  const provider = String(explicit || process.env.GEOCODE_PROVIDER || (apiKey ? 'google' : 'nominatim')).toLowerCase();
-  return provider === 'google' && apiKey ? 'google' : 'nominatim';
+  return resolveGeocodeProvider(explicit || process.env.GEOCODE_PROVIDER, apiKey);
 }
 
 function remember(key, value, ttl, at) {
@@ -119,6 +141,9 @@ export async function searchPlaces(query, {
   if (text.length < MIN_QUERY) return [];
 
   const active = providerFor(apiKey, provider);
+  // `off` answers empty before the cache, the inflight map or any outbound
+  // call: no side effects, no gate, no request.
+  if (active === 'off') return [];
   const key = `${active}:${text.toLowerCase()}`;
   const cached = () => {
     const hit = cache.get(key);

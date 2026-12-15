@@ -167,6 +167,8 @@ const BANNED = [
   { id: 'M3', file: 'en/amministrazione/privacy-checklist.md', phrase: 'may fall back to it after a Google Maps lookup' },
   { id: 'M3', file: 'amministrazione/privacy-responsabilita.md', phrase: 'può ricorrere a Nominatim' },
   { id: 'M3', file: 'en/amministrazione/privacy-responsabilita.md', phrase: 'may fall back to Nominatim' },
+  { id: 'M3', file: 'amministrazione/privacy-responsabilita.md', phrase: 'non offre un interruttore applicativo dedicato' },
+  { id: 'M3', file: 'en/amministrazione/privacy-responsabilita.md', phrase: 'no dedicated application switch' },
 
   // M7: existing users were described as receiving an acknowledgement request.
   { id: 'M7', file: 'amministrazione/privacy-demo-informativa.md', phrase: 'ricevono una comunicazione con richiesta di' },
@@ -345,6 +347,10 @@ const REQUIRED = [
   { id: 'M22', file: 'amministrazione/privacy-responsabilita.md', phrase: 'GEOCODE_PROVIDER' },
   { id: 'M22', file: 'en/amministrazione/privacy-responsabilita.md', phrase: 'ASSISTANT_INSTANCE_DISABLED' },
   { id: 'M22', file: 'en/amministrazione/privacy-responsabilita.md', phrase: 'GEOCODE_PROVIDER' },
+  { id: 'M22', file: 'amministrazione/privacy-responsabilita.md', phrase: 'GEOCODE_PROVIDER=off' },
+  { id: 'M22', file: 'en/amministrazione/privacy-responsabilita.md', phrase: 'GEOCODE_PROVIDER=off' },
+  { id: 'M22', file: 'amministrazione/privacy-checklist.md', phrase: 'GEOCODE_PROVIDER=off' },
+  { id: 'M22', file: 'en/amministrazione/privacy-checklist.md', phrase: 'GEOCODE_PROVIDER=off' },
 
   // M25: integration variables exist as empty placeholders, and blank means unset.
   { id: 'M25', file: '.env.example', phrase: 'Blank values count as unset' },
