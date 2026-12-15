@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { openTestDb } from './helpers/db.mjs';
+import { isPg, openTestDb } from './helpers/db.mjs';
 import { deactivateAccount, reactivateAccount } from '../server/admin.mjs';
 import { authenticate, createLoginLimiter, hashPassword, login, tokenHash } from '../server/auth.mjs';
 import { readPasswordReset } from '../server/signup.mjs';
@@ -259,6 +259,138 @@ test('last ownership of one of several sites blocks deactivation even with a co-
   assert.equal((await db.get('SELECT disabled_at FROM users WHERE id = ?', owner.id)).disabled_at, null);
   assert.equal((await db.get('SELECT disabled_at FROM users WHERE id = ?', co.id)).disabled_at, null);
 });
+
+test('concurrent deactivations of the two enabled owners of one site: exactly one succeeds', async t => {
+  const db = await fixture(t);
+  const firstOwner = await createUser(db, { email: 'race-first@example.invalid' });
+  const secondOwner = await createUser(db, { email: 'race-second@example.invalid' });
+  const site = await createSite(db, 'LC-R1');
+  await addMember(db, site.id, firstOwner.id, 'owner');
+  await addMember(db, site.id, secondOwner.id, 'owner');
+
+  // The serialized local driver cannot interleave two write transactions, so
+  // the race is forced deterministically: the second deactivation's first
+  // last-owner read is replayed against the pre-commit state (both owners
+  // still enabled) — the exact snapshot READ COMMITTED hands the loser of the
+  // site-lock race on PostgreSQL. Its recheck after the shared site lock
+  // still reads the real, committed state, so the guard must refuse with
+  // LAST_OWNER instead of leaving the site without an enabled owner. On the
+  // real-PostgreSQL CI job the same deactivateAccount path runs unchanged
+  // against the actual engine, where the site lock genuinely blocks the
+  // concurrent transaction; the replay only pins the interleaving that the
+  // engine produces nondeterministically. The counters assert that the
+  // forced read really fired and that the guarded transaction still
+  // rechecked the guard under the site lock (two guard reads, never one).
+  const replay = { armed: true, guardReads: 0 };
+  const raced = connection => ({
+    transaction: fn => connection.transaction(tx => fn({
+      ...tx,
+      all: (sql, ...params) => {
+        if (sql.trimStart().startsWith('SELECT s.code FROM site_members')) {
+          replay.guardReads += 1;
+          if (replay.armed) {
+            replay.armed = false;
+            return Promise.resolve([]); // stale pre-commit snapshot
+          }
+        }
+        return tx.all(sql, ...params);
+      },
+    })),
+  });
+
+  const settled = await Promise.allSettled([
+    deactivateAccount(db, firstOwner.email, 'Race'),
+    deactivateAccount(raced(db), secondOwner.email, 'Race'),
+  ]);
+  assert.equal(settled.filter(result => result.status === 'fulfilled').length, 1);
+  assert.equal(settled.filter(result => result.status === 'rejected').length, 1);
+  const refused = settled.find(result => result.status === 'rejected').reason;
+  assert.equal(refused.code, 'LAST_OWNER');
+  assert.deepEqual(refused.details.sites, ['LC-R1']);
+  assert.equal(replay.armed, false);
+  assert.equal(replay.guardReads, 2);
+
+  // Exactly one enabled owner remains, the loser is untouched, and exactly
+  // one successful deactivation event was written (the refusal writes none).
+  const winner = settled.find(result => result.status === 'fulfilled').value;
+  const loserId = winner.user_id === firstOwner.id ? secondOwner.id : firstOwner.id;
+  assert.ok((await db.get('SELECT disabled_at FROM users WHERE id = ?', winner.user_id)).disabled_at);
+  assert.equal((await db.get('SELECT disabled_at FROM users WHERE id = ?', loserId)).disabled_at, null);
+  assert.equal(await count(db, 'SELECT COUNT(*) AS total FROM site_members WHERE user_id = ?', winner.user_id), 0);
+  assert.equal(await count(db, 'SELECT COUNT(*) AS total FROM site_members WHERE user_id = ?', loserId), 1);
+  assert.equal(await count(db, "SELECT COUNT(*) AS total FROM auth_events WHERE event = 'account.deactivate'"), 1);
+  assert.equal(await count(db, "SELECT COUNT(*) AS total FROM auth_events WHERE event = 'account.deactivate' AND outcome = 'failure'"), 0);
+});
+
+test('concurrent deactivations serialize on the shared site locks on PostgreSQL',
+  { skip: !isPg, timeout: 30000 }, async t => {
+    const { db, reopen, close } = await openTestDb();
+    const peer = await reopen();
+    t.after(async () => { await peer.close(); await close(); });
+    const firstOwner = await createUser(db, { email: 'pg-race-first@example.invalid' });
+    const secondOwner = await createUser(db, { email: 'pg-race-second@example.invalid' });
+    // Two shared sites: both deactivations lock the same site rows in the
+    // same deterministic site-id order, so the loser blocks on the first
+    // shared lock and the winner completes without a deadlock.
+    const first = await createSite(db, 'LC-PR1');
+    const second = await createSite(db, 'LC-PR2');
+    for (const site of [first, second]) {
+      await addMember(db, site.id, firstOwner.id, 'owner');
+      await addMember(db, site.id, secondOwner.id, 'owner');
+    }
+
+    const { promise: locked, resolve: notifyLocked } = Promise.withResolvers();
+    const { promise: release, resolve: releaseFirst } = Promise.withResolvers();
+    const { promise: attempted, resolve: notifyAttempt } = Promise.withResolvers();
+    t.signal.addEventListener('abort', releaseFirst, { once: true });
+    const interceptLock = (connection, intercept) => {
+      let remaining = 1;
+      return {
+        transaction: fn => connection.transaction(tx => fn({
+          ...tx,
+          run: (sql, ...params) => {
+            if (sql === 'UPDATE sites SET id = id WHERE id = ?' && remaining > 0) {
+              remaining -= 1;
+              return intercept(() => tx.run(sql, ...params));
+            }
+            return tx.run(sql, ...params);
+          },
+        })),
+      };
+    };
+    // The first deactivation takes its first site lock and holds it.
+    const winner = deactivateAccount(interceptLock(db, async run => {
+      const result = await run();
+      notifyLocked();
+      await release;
+      return result;
+    }), firstOwner.email, 'Race');
+    await Promise.race([locked, winner]);
+    // The second deactivation reaches the site-level boundary before either
+    // transaction commits: its first site lock attempt blocks on the shared
+    // row, then rechecks the guard and is refused once the winner commits.
+    const loser = deactivateAccount(interceptLock(peer, run => {
+      notifyAttempt();
+      return run();
+    }), secondOwner.email, 'Race');
+    await Promise.race([attempted, loser]).finally(releaseFirst);
+    const settled = await Promise.allSettled([winner, loser]);
+    assert.equal(settled.filter(result => result.status === 'fulfilled').length, 1);
+    const refused = settled.find(result => result.status === 'rejected');
+    assert.ok(refused);
+    assert.equal(refused.reason.code, 'LAST_OWNER');
+    // The losing transaction rechecked under both site locks and reports both
+    // stranded sites, in code order.
+    assert.deepEqual(refused.reason.details.sites, ['LC-PR1', 'LC-PR2']);
+    // The first transaction to hold the shared site lock wins; the loser's
+    // transaction aborted before any mutation.
+    assert.ok((await db.get('SELECT disabled_at FROM users WHERE id = ?', firstOwner.id)).disabled_at);
+    assert.equal((await db.get('SELECT disabled_at FROM users WHERE id = ?', secondOwner.id)).disabled_at, null);
+    assert.equal(await count(db, 'SELECT COUNT(*) AS total FROM site_members WHERE user_id = ?', firstOwner.id), 0);
+    assert.equal(await count(db, 'SELECT COUNT(*) AS total FROM site_members WHERE user_id = ?', secondOwner.id), 2);
+    assert.equal(await count(db, "SELECT COUNT(*) AS total FROM auth_events WHERE event = 'account.deactivate'"), 1);
+    assert.equal(await count(db, "SELECT COUNT(*) AS total FROM auth_events WHERE event = 'account.deactivate' AND outcome = 'failure'"), 0);
+  });
 
 test('demo accounts are refused with DEMO_ACCOUNT and stay untouched', async t => {
   const db = await fixture(t);

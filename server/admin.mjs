@@ -70,8 +70,9 @@ const rowCount = result => Number(result?.rowCount || 0);
 // reactivating an enabled one) reports `changed:false`, writes no event and
 // touches nothing: the log records committed state changes and not-found
 // attempts only, so a repeated command cannot flood it with no-op rows.
-// LAST_OWNER and DEMO_ACCOUNT refusals abort the transaction before any write
-// and record no event. The detail payload stays within
+// LAST_OWNER and DEMO_ACCOUNT refusals abort the transaction and record no
+// event: the site rows locked for the guard are released by the rollback and
+// nothing is committed. The detail payload stays within
 // {source, reason, changed, sites_revoked?, sessions_revoked?,
 // credentials_removed?, memberships_removed?, grants_removed?}: never the
 // email, tokens, credential ids or IP.
@@ -102,24 +103,46 @@ export async function deactivateAccount(db, address, reason) {
       throw new RepositoryError(403,
         'Demo accounts are managed by the demo retention policy, not by this command.', 'DEMO_ACCOUNT');
     }
-    // Last enabled owner guard, before anything changes: every site where the
-    // target holds a live owner membership and no other enabled owner exists.
-    // Ownership is never transferred automatically.
-    const stranded = await tx.all(`SELECT s.code FROM site_members m
+    // Last enabled owner guard: every site where the target holds a live owner
+    // membership and no other enabled owner exists. Ownership is never
+    // transferred automatically.
+    const strandedSites = () => tx.all(`SELECT s.code FROM site_members m
       JOIN sites s ON s.id = m.site_id
       WHERE m.user_id = ? AND m.role = 'owner' AND NOT EXISTS (
         SELECT 1 FROM site_members o JOIN users ou ON ou.id = o.user_id
         WHERE o.site_id = m.site_id AND o.role = 'owner' AND o.user_id <> m.user_id
           AND ou.disabled_at IS NULL)`,
     user.id);
-    if (stranded.length > 0) {
+    const refuseLastOwner = async () => {
+      const stranded = await strandedSites();
+      if (stranded.length === 0) return;
       const sites = stranded.map(row => row.code).sort();
       const error = new RepositoryError(409,
         `Deactivation refused: the site would be left without an enabled owner (${sites.join(', ')}). Transfer ownership first.`,
       'LAST_OWNER');
       error.details = { sites };
       throw error;
+    };
+    // Fast-path refusal without locking any site row.
+    await refuseLastOwner();
+    // Close the concurrent last-owner race: two deactivations of the two
+    // enabled owners of one site can both pass the guard above before either
+    // commits, because each transaction locks only its own user row. Serialize
+    // on the shared site rows first, in deterministic site-id order so
+    // overlapping lock sets cannot deadlock, using the same row lock setMember
+    // takes. On PostgreSQL a concurrent deactivation blocks on the site lock
+    // until this transaction commits, so the recheck below reflects the first
+    // transaction's committed changes instead of a stale snapshot.
+    const ownerSites = await tx.all(`SELECT s.id FROM site_members m
+      JOIN sites s ON s.id = m.site_id
+      WHERE m.user_id = ? AND m.role = 'owner' ORDER BY s.id`, user.id);
+    for (const site of ownerSites) {
+      await tx.run('UPDATE sites SET id = id WHERE id = ?', site.id);
     }
+    // Recheck the last-enabled-owner guard under the site lock(s), still
+    // before `disabled_at` and before any membership/grant/session/credential
+    // mutation.
+    await refuseLastOwner();
     if (user.disabled_at) {
       // Idempotency: already disabled, nothing changes and nothing is touched.
       return { user_id: user.id, changed: false, disabled_at: user.disabled_at };
