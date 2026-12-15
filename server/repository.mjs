@@ -185,6 +185,18 @@ export async function compareModuleShadowDecision(db, siteId, user, module, lega
   });
 }
 
+// Serialize an access-granting or authority mutation with the actor's account
+// lifecycle. `deactivateAccount` takes this user-row lock first and only then
+// its site row locks, so every mutation transaction must acquire the actor row
+// lock before any site row lock: the two transactions then serialize instead
+// of deadlocking, and the post-lock role rechecks see whichever one committed
+// first. Read-only `requireRole` checks must never take this lock — it would
+// turn reads into write locks. Returns the locked row (undefined when the
+// account does not exist) with its current `disabled_at`.
+export async function lockActorLifecycle(tx, actorId) {
+  return tx.get('UPDATE users SET id = id WHERE id = ? RETURNING id, disabled_at', actorId);
+}
+
 export async function requireRole(db, siteId, user, roles = ROLES) {
   await getSite(db, siteId);
   const member = await db.get('SELECT role FROM accessible_site_members WHERE site_id = ? AND user_id = ?', siteId, user.id);
@@ -215,6 +227,11 @@ export async function listAssignable(db, siteId, user, { forDeviation = false } 
 export async function setMember(db, siteId, input, user) {
   object(input);
   return await db.transaction(async tx => {
+    // The actor's lifecycle row lock comes before any site lock, in the same
+    // user → site order `deactivateAccount` follows: a concurrent deactivation
+    // of the actor either commits first (the post-lock rechecks below refuse)
+    // or waits here and revokes the grant this transaction committed.
+    await lockActorLifecycle(tx, user.id);
     await requireRole(tx, siteId, user, ['owner']);
     await tx.run('UPDATE sites SET id = id WHERE id = ?', siteId);
     await requireRole(tx, siteId, user, ['owner']);
@@ -275,6 +292,10 @@ function validity(input, fallback = {}) {
 }
 
 async function roleMutationContext(tx, siteId, user) {
+  // Same discipline as setMember: the actor's lifecycle row lock precedes the
+  // site lock (user → site), and the post-lock rechecks see a deactivation
+  // that committed while this transaction waited on the actor row.
+  await lockActorLifecycle(tx, user.id);
   await requireRole(tx, siteId, user, ['owner']);
   await tx.run('UPDATE sites SET id = id WHERE id = ?', siteId);
   await requireRole(tx, siteId, user, ['owner']);
@@ -538,8 +559,17 @@ export async function createSite(db, input, { demoSandbox = false } = {}) {
 
 export async function createSiteForUser(db, input, user, { demoSandbox }) {
   return db.transaction(async tx => {
-    const account = await tx.get('SELECT demo_sandbox FROM users WHERE id = ? AND disabled_at IS NULL', user.id);
-    const role = account?.demo_sandbox ? DEMO_ROLE
+    // Lock the actor's user row before any authority check, so site creation
+    // and account deactivation serialize: `deactivateAccount` takes the same
+    // user-row lock first and then revokes memberships, so either it commits
+    // before this transaction and the post-lock recheck below refuses, or it
+    // waits here and its membership revocation sees the site and membership
+    // this transaction creates. Without the lock, a deactivation committing
+    // between the check and the membership insert missed the new rows, leaving
+    // a deactivation-owned site behind that reactivation would expose again.
+    const account = await lockActorLifecycle(tx, user.id);
+    if (!account || account.disabled_at) fail(403, 'A site owner or demo account is required to create sites.', 'FORBIDDEN');
+    const role = account.demo_sandbox ? DEMO_ROLE
       : (await tx.get("SELECT role FROM accessible_site_members WHERE user_id = ? AND role = 'owner' LIMIT 1", user.id))?.role;
     if (!role) fail(403, 'A site owner or demo account is required to create sites.', 'FORBIDDEN');
     const site = await createSite(tx, input, { demoSandbox: demoSandbox || role === DEMO_ROLE });
@@ -551,6 +581,7 @@ export async function createSiteForUser(db, input, user, { demoSandbox }) {
 export async function updateSite(db, id, input, user) {
   object(input);
   return await db.transaction(async tx => {
+    await lockActorLifecycle(tx, user.id);
     await requireRole(tx, id, user, ['owner']);
     // Share the site lock with membership changes and serialize audit snapshots.
     await tx.run('UPDATE sites SET id = id WHERE id = ?', id);
@@ -586,6 +617,7 @@ export async function updateSite(db, id, input, user) {
 
 export async function updateSiteAssistant(db, id, input, user) {
   return await db.transaction(async tx => {
+    await lockActorLifecycle(tx, user.id);
     await requireRole(tx, id, user, ['owner']);
     // Serialize the update with site settings and membership changes.
     await tx.run('UPDATE sites SET id = id WHERE id = ?', id);
@@ -615,6 +647,7 @@ export async function getModulePreset(db, id, user) {
 export async function updateModulePreset(db, id, input, user) {
   object(input);
   return await db.transaction(async tx => {
+    await lockActorLifecycle(tx, user.id);
     await requireRole(tx, id, user, ['owner']);
     // Serialize with site settings, assistant settings and membership changes.
     await tx.run('UPDATE sites SET id = id WHERE id = ?', id);

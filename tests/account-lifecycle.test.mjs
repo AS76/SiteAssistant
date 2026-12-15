@@ -7,6 +7,8 @@ import { canManageInvitations, deactivateAccount, reactivateAccount } from '../s
 import { authenticate, createLoginLimiter, hashPassword, login, tokenHash } from '../server/auth.mjs';
 import { readPasswordReset } from '../server/signup.mjs';
 import { activateInvitation, createInvitation, readInvitation, reissueInvitation, retryInvitation } from '../server/invitations.mjs';
+import { assignRole, createSiteForUser, setMember, setOverride, updateModulePreset, updateSite } from '../server/repository.mjs';
+import { saveModuleAccess } from '../server/module-access.mjs';
 
 const PASSWORD = 'Synthetic-lifecycle-1!';
 const RESET_TOKEN = 'reset-token-abcdefghijklmnopqrstuvwxyz12345';
@@ -881,3 +883,237 @@ test('the audit reason is bounded to 200 chars with no newlines', async t => {
   assert.ok(!detail.reason.includes('\n'));
   assert.ok(!event.detail_json.includes('second line'));
 });
+
+// ---------------------------------------------------------------------------
+// Access-grant race with deactivation. `createSiteForUser`, `setMember`, the
+// role-mutation helpers, `saveModuleAccess` and the site-settings writers all
+// acquire the actor's user row lock first — the same first lock
+// `deactivateAccount` takes — and recheck authority after the lock, so a
+// mutation that lost the race to a deactivation cannot commit a surviving
+// grant. The serialized tests below pin both commit orders; the PostgreSQL
+// tests pin the blocking behavior itself with a real second connection.
+// ---------------------------------------------------------------------------
+
+test('a deactivated account cannot create a site: refused with FORBIDDEN and nothing survives', async t => {
+  const db = await fixture(t);
+  const actor = await createUser(db, { email: 'site-race-deactivated@example.invalid' });
+  const coOwner = await createUser(db, { email: 'site-race-deactivated-coowner@example.invalid' });
+  const site = await createSite(db, 'LC-SR1');
+  await addMember(db, site.id, actor.id, 'owner');
+  await addMember(db, site.id, coOwner.id, 'owner');
+  await deactivateAccount(db, actor.email);
+  await t.assert.rejects(
+    createSiteForUser(db, { code: 'LC-SR1-NEW', name: 'Race site' }, actor, { demoSandbox: false }),
+    { status: 403, code: 'FORBIDDEN' });
+  // The refused creation left no site and no membership behind.
+  assert.equal(await count(db, 'SELECT COUNT(*) AS total FROM sites'), 1);
+  assert.equal(await count(db, 'SELECT COUNT(*) AS total FROM site_members WHERE user_id = ?', actor.id), 0);
+});
+
+test('a site created just before deactivation is refused by the last-owner guard and no disabled owner remains', async t => {
+  const db = await fixture(t);
+  const actor = await createUser(db, { email: 'site-race-first@example.invalid' });
+  const coOwner = await createUser(db, { email: 'site-race-first-coowner@example.invalid' });
+  const existing = await createSite(db, 'LC-SR2');
+  await addMember(db, existing.id, actor.id, 'owner');
+  await addMember(db, existing.id, coOwner.id, 'owner');
+  const created = await createSiteForUser(db, { code: 'LC-SR2-NEW', name: 'Race site' }, actor, { demoSandbox: false });
+  assert.ok(created.id);
+  assert.equal((await db.get('SELECT role FROM site_members WHERE site_id = ? AND user_id = ?', created.id, actor.id)).role, 'owner');
+  // The creation won the race: deactivation refuses instead of leaving the
+  // just-created site owned by a disabled account, and the account stays enabled.
+  await t.assert.rejects(deactivateAccount(db, actor.email), { status: 409, code: 'LAST_OWNER' });
+  assert.equal((await db.get('SELECT disabled_at FROM users WHERE id = ?', actor.id)).disabled_at, null);
+  assert.equal((await db.get('SELECT role FROM site_members WHERE site_id = ? AND user_id = ?', created.id, actor.id)).role, 'owner');
+});
+
+test('a membership grant committed before the actor deactivation wins the actor lock and survives it', async t => {
+  const db = await fixture(t);
+  const actor = await createUser(db, { email: 'grant-first@example.invalid' });
+  const coOwner = await createUser(db, { email: 'grant-first-coowner@example.invalid' });
+  const target = await createUser(db, { email: 'grant-first-target@example.invalid' });
+  const site = await createSite(db, 'LC-SR3');
+  await addMember(db, site.id, actor.id, 'owner');
+  await addMember(db, site.id, coOwner.id, 'owner');
+  await setMember(db, site.id, { user_id: target.id, role: 'editor' }, actor);
+  const result = await deactivateAccount(db, actor.email);
+  assert.equal(result.changed, true);
+  assert.equal(result.memberships_removed, 1);
+  // The grant was committed while the actor was enabled: it stands. Only the
+  // actor's own access is revoked.
+  assert.equal((await db.get('SELECT role FROM site_members WHERE site_id = ? AND user_id = ?', site.id, target.id)).role, 'editor');
+  assert.equal(await count(db, 'SELECT COUNT(*) AS total FROM site_members WHERE user_id = ?', actor.id), 0);
+});
+
+test('a disabled actor cannot grant a membership: setMember refuses with FORBIDDEN', async t => {
+  const db = await fixture(t);
+  const actor = await createUser(db, { email: 'member-disabled-actor@example.invalid' });
+  const coOwner = await createUser(db, { email: 'member-disabled-coowner@example.invalid' });
+  const target = await createUser(db, { email: 'member-disabled-target@example.invalid' });
+  const site = await createSite(db, 'LC-SR4');
+  await addMember(db, site.id, actor.id, 'owner');
+  await addMember(db, site.id, coOwner.id, 'owner');
+  await deactivateAccount(db, actor.email);
+  await t.assert.rejects(setMember(db, site.id, { user_id: target.id, role: 'editor' }, actor),
+    { status: 403, code: 'FORBIDDEN' });
+  assert.equal(await count(db, 'SELECT COUNT(*) AS total FROM site_members WHERE user_id = ?', target.id), 0);
+});
+
+test('a disabled actor cannot assign a role or store a permission override', async t => {
+  const db = await fixture(t);
+  const actor = await createUser(db, { email: 'roles-disabled-actor@example.invalid' });
+  const coOwner = await createUser(db, { email: 'roles-disabled-coowner@example.invalid' });
+  const target = await createUser(db, { email: 'roles-disabled-target@example.invalid' });
+  const site = await createSite(db, 'LC-SR5');
+  await addMember(db, site.id, actor.id, 'owner');
+  await addMember(db, site.id, coOwner.id, 'owner');
+  await deactivateAccount(db, actor.email);
+  await t.assert.rejects(assignRole(db, site.id, { user_id: target.id, role: 'editor' }, actor),
+    { status: 403, code: 'FORBIDDEN' });
+  await t.assert.rejects(setOverride(db, site.id, { user_id: target.id, permission: 'tasks', effect: 'allow' }, actor),
+    { status: 403, code: 'FORBIDDEN' });
+  assert.equal(await count(db, 'SELECT COUNT(*) AS total FROM site_role_assignments WHERE user_id = ?', target.id), 0);
+  assert.equal(await count(db, 'SELECT COUNT(*) AS total FROM site_permission_overrides WHERE user_id = ?', target.id), 0);
+});
+
+test('a disabled actor cannot change module access: saveModuleAccess refuses with FORBIDDEN', async t => {
+  const db = await fixture(t);
+  const actor = await createUser(db, { email: 'modules-disabled-actor@example.invalid' });
+  const coOwner = await createUser(db, { email: 'modules-disabled-coowner@example.invalid' });
+  const target = await createUser(db, { email: 'modules-disabled-target@example.invalid' });
+  const site = await createSite(db, 'LC-SR6');
+  await addMember(db, site.id, actor.id, 'owner');
+  await addMember(db, site.id, coOwner.id, 'owner');
+  await deactivateAccount(db, actor.email);
+  await t.assert.rejects(
+    saveModuleAccess(db, { siteId: site.id, memberId: target.id, module: 'tasks', allowed: true }, actor),
+    { status: 403, code: 'FORBIDDEN' });
+  assert.equal(await count(db, 'SELECT COUNT(*) AS total FROM member_module_access WHERE user_id = ?', target.id), 0);
+});
+
+test('a disabled actor cannot update site settings or the module preset', async t => {
+  const db = await fixture(t);
+  const actor = await createUser(db, { email: 'settings-disabled-actor@example.invalid' });
+  const coOwner = await createUser(db, { email: 'settings-disabled-coowner@example.invalid' });
+  const site = await createSite(db, 'LC-SR7');
+  await addMember(db, site.id, actor.id, 'owner');
+  await addMember(db, site.id, coOwner.id, 'owner');
+  const before = await db.get('SELECT time_zone, module_preset FROM sites WHERE id = ?', site.id);
+  await deactivateAccount(db, actor.email);
+  await t.assert.rejects(updateSite(db, site.id, { time_zone: 'Europe/London' }, actor),
+    { status: 403, code: 'FORBIDDEN' });
+  await t.assert.rejects(updateModulePreset(db, site.id, { preset: 'minimal' }, actor),
+    { status: 403, code: 'FORBIDDEN' });
+  const after = await db.get('SELECT time_zone, module_preset FROM sites WHERE id = ?', site.id);
+  assert.equal(after.time_zone, before.time_zone);
+  assert.equal(after.module_preset, before.module_preset);
+});
+
+test('site creation is serialized on the actor user row on PostgreSQL: it blocks on deactivation and is refused after it commits',
+  { skip: !isPg, timeout: 30000 }, async t => {
+    const { db, reopen, close } = await openTestDb();
+    const peer = await reopen();
+    const probe = await reopen();
+    t.after(async () => { await probe.close(); await peer.close(); await close(); });
+    const actor = await createUser(db, { email: 'pg-site-race@example.invalid' });
+    const coOwner = await createUser(db, { email: 'pg-site-race-coowner@example.invalid' });
+    const site = await createSite(db, 'LC-SR8');
+    await addMember(db, site.id, actor.id, 'owner');
+    await addMember(db, site.id, coOwner.id, 'owner');
+
+    const { promise: locked, resolve: notifyLocked } = Promise.withResolvers();
+    const { promise: release, resolve: releaseUser } = Promise.withResolvers();
+    t.signal.addEventListener('abort', releaseUser, { once: true });
+    // Deactivation acquires the actor's user row lock and holds it, so the
+    // concurrent creation is forced to reach the same row lock before the
+    // deactivation commits — the exact serialization the fix relies on.
+    const deactivation = deactivateAccount(holdDeactivation(db, { notifyLocked, release }), actor.email, 'Race');
+    const deactivationPid = await Promise.race([locked, deactivation]);
+
+    const creation = createSiteForUser(peer, { code: 'LC-SR8-NEW', name: 'Race site' }, actor, { demoSandbox: false });
+    const schema = (await probe.get('SELECT current_schema() AS schema')).schema;
+    // While blocked on the user row, the creation backend holds the users
+    // relation lock and nothing on sites: the user lock is the first lock.
+    await waitForBlocked(probe, schema, { blockedBy: deactivationPid, holds: ['users'], without: ['sites'] });
+
+    releaseUser();
+    const settled = await Promise.allSettled([deactivation, creation]);
+    // No deadlock: both transactions complete, exactly one outcome each.
+    assert.equal(settled[0].status, 'fulfilled');
+    assert.equal(settled[0].value.changed, true);
+    // The post-lock recheck sees the committed deactivation.
+    assert.equal(settled[1].status, 'rejected');
+    assert.equal(settled[1].reason.code, 'FORBIDDEN');
+    assert.equal(settled[1].reason.status, 403);
+    // No site and no membership survived the refused creation.
+    assert.equal(await count(db, 'SELECT COUNT(*) AS total FROM sites'), 1);
+    assert.equal(await count(db, 'SELECT COUNT(*) AS total FROM site_members WHERE user_id = ?', actor.id), 0);
+  });
+
+test('a membership grant is serialized on the actor user row on PostgreSQL: it blocks on deactivation and cannot grant to another user',
+  { skip: !isPg, timeout: 30000 }, async t => {
+    const { db, reopen, close } = await openTestDb();
+    const peer = await reopen();
+    const probe = await reopen();
+    t.after(async () => { await probe.close(); await peer.close(); await close(); });
+    const actor = await createUser(db, { email: 'pg-grant-race@example.invalid' });
+    const coOwner = await createUser(db, { email: 'pg-grant-race-coowner@example.invalid' });
+    const target = await createUser(db, { email: 'pg-grant-race-target@example.invalid' });
+    const site = await createSite(db, 'LC-SR9');
+    await addMember(db, site.id, actor.id, 'owner');
+    await addMember(db, site.id, coOwner.id, 'owner');
+
+    const { promise: locked, resolve: notifyLocked } = Promise.withResolvers();
+    const { promise: release, resolve: releaseUser } = Promise.withResolvers();
+    t.signal.addEventListener('abort', releaseUser, { once: true });
+    const deactivation = deactivateAccount(holdDeactivation(db, { notifyLocked, release }), actor.email, 'Race');
+    const deactivationPid = await Promise.race([locked, deactivation]);
+
+    const grant = setMember(peer, site.id, { user_id: target.id, role: 'editor' }, actor);
+    const schema = (await probe.get('SELECT current_schema() AS schema')).schema;
+    await waitForBlocked(probe, schema, { blockedBy: deactivationPid, holds: ['users'], without: ['sites'] });
+
+    releaseUser();
+    const settled = await Promise.allSettled([deactivation, grant]);
+    assert.equal(settled[0].status, 'fulfilled');
+    assert.equal(settled[0].value.changed, true);
+    // The blocked grant rechecks after the deactivation commits and refuses:
+    // no membership for the other user survives.
+    assert.equal(settled[1].status, 'rejected');
+    assert.equal(settled[1].reason.code, 'FORBIDDEN');
+    assert.equal(settled[1].reason.status, 403);
+    assert.equal(await count(db, 'SELECT COUNT(*) AS total FROM site_members WHERE user_id = ?', target.id), 0);
+  });
+
+test('a module-access grant is serialized on the actor user row on PostgreSQL: it blocks on deactivation and cannot grant to another user',
+  { skip: !isPg, timeout: 30000 }, async t => {
+    const { db, reopen, close } = await openTestDb();
+    const peer = await reopen();
+    const probe = await reopen();
+    t.after(async () => { await probe.close(); await peer.close(); await close(); });
+    const actor = await createUser(db, { email: 'pg-module-race@example.invalid' });
+    const coOwner = await createUser(db, { email: 'pg-module-race-coowner@example.invalid' });
+    const target = await createUser(db, { email: 'pg-module-race-target@example.invalid' });
+    const site = await createSite(db, 'LC-SR10');
+    await addMember(db, site.id, actor.id, 'owner');
+    await addMember(db, site.id, coOwner.id, 'owner');
+
+    const { promise: locked, resolve: notifyLocked } = Promise.withResolvers();
+    const { promise: release, resolve: releaseUser } = Promise.withResolvers();
+    t.signal.addEventListener('abort', releaseUser, { once: true });
+    const deactivation = deactivateAccount(holdDeactivation(db, { notifyLocked, release }), actor.email, 'Race');
+    const deactivationPid = await Promise.race([locked, deactivation]);
+
+    const grant = saveModuleAccess(peer, { siteId: site.id, memberId: target.id, module: 'tasks', allowed: true }, actor);
+    const schema = (await probe.get('SELECT current_schema() AS schema')).schema;
+    await waitForBlocked(probe, schema, { blockedBy: deactivationPid, holds: ['users'], without: ['sites'] });
+
+    releaseUser();
+    const settled = await Promise.allSettled([deactivation, grant]);
+    assert.equal(settled[0].status, 'fulfilled');
+    assert.equal(settled[0].value.changed, true);
+    assert.equal(settled[1].status, 'rejected');
+    assert.equal(settled[1].reason.code, 'FORBIDDEN');
+    assert.equal(settled[1].reason.status, 403);
+    assert.equal(await count(db, 'SELECT COUNT(*) AS total FROM member_module_access WHERE user_id = ?', target.id), 0);
+  });
