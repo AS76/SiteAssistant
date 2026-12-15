@@ -12,6 +12,7 @@ import {
   LEGACY_LEASE_MIGRATION_EPOCH, QUARANTINE_LEASE_MS, createOfflineStore, scopeFor,
 } from '../app/offline.mjs';
 import { messages } from '../app/i18n.mjs';
+import { offlineBannerState } from '../app/domain.mjs';
 import { mockIndexedDB, mockLocks } from './helpers/indexeddb.mjs';
 
 const baseUrl = 'https://example.invalid';
@@ -506,6 +507,8 @@ test('the device-lock screen shows the remaining lease with a discard command, o
     const html = remaining.deviceLockHtml();
     assert.match(html, /data-device-lock="remaining"/);
     assert.match(html, /data-command="discard-lock"/);
+    assert.match(html, /data-login-text="deviceLockRemaining" data-login-days="3"/);
+    assert.match(html, /data-login-text="deviceLockDiscard"/);
     assert.ok(html.includes(t('deviceLockRemaining').replace('{days}', 3)), `${language}: remaining days text`);
     assert.ok(html.includes(t('deviceLockDiscard')), `${language}: discard label`);
 
@@ -513,6 +516,7 @@ test('the device-lock screen shows the remaining lease with a discard command, o
     runInContext(fragment, expired);
     const expiredHtml = expired.deviceLockHtml();
     assert.match(expiredHtml, /data-device-lock="expired"/);
+    assert.match(expiredHtml, /data-login-text="deviceLockExpired"/);
     assert.ok(expiredHtml.includes(t('deviceLockExpired')), `${language}: expired text`);
     assert.doesNotMatch(expiredHtml, /discard-lock/);
 
@@ -520,12 +524,54 @@ test('the device-lock screen shows the remaining lease with a discard command, o
     runInContext(fragment, otherScopeStatus);
     const otherHtml = otherScopeStatus.deviceLockHtml();
     assert.match(otherHtml, /data-device-lock="unknown"/, `${language}: another scope's expiry is not shown`);
+    assert.match(otherHtml, /data-login-text="deviceLocked"/);
     assert.doesNotMatch(otherHtml, /data-device-lock="expired"/);
 
     const unlocked = createContext({ deviceLocked: () => null, deviceLockStatus: null, quarantineEntries: [], esc: escape, t });
     runInContext(fragment, unlocked);
     assert.equal(unlocked.deviceLockHtml(), '');
   }
+});
+
+test('the device-lock panel localizes in place on an IT/EN switch, preserving remaining days', async () => {
+  const { createContext, runInContext } = await import('node:vm');
+  const source = await readFile(new URL('../app/app.mjs', import.meta.url), 'utf8');
+  const start = source.indexOf('function localizeLogin(form) {');
+  const end = source.indexOf('// The cover CTA and the topbar link target', start);
+  assert.ok(start >= 0 && end > start);
+  const fragment = source.slice(start, end);
+  const label = (key, loginDays) => ({
+    dataset: loginDays === undefined ? { loginText: key } : { loginText: key, loginDays: String(loginDays) },
+    textContent: '',
+  });
+  const remaining = label('deviceLockRemaining', 3);
+  const expired = label('deviceLockExpired');
+  const discard = label('deviceLockDiscard');
+  const unknown = label('deviceLocked');
+  const elements = [remaining, expired, discard, unknown];
+  const main = { querySelectorAll: selector => (selector === '[data-login-text]' ? elements : []) };
+  let lang = 'it';
+  const context = createContext({
+    $: selector => (selector === '#main' ? main : null),
+    language: lang,
+    t: key => messages[lang][key],
+    contactHref: () => `/privacy?lang=${lang}`,
+  });
+  runInContext(fragment, context);
+  context.localizeLogin(null);
+  assert.equal(remaining.textContent, messages.it.deviceLockRemaining.replace('{days}', 3));
+  assert.equal(expired.textContent, messages.it.deviceLockExpired);
+  assert.equal(discard.textContent, messages.it.deviceLockDiscard);
+  assert.equal(unknown.textContent, messages.it.deviceLocked);
+  const itRemaining = remaining.textContent;
+  lang = 'en';
+  context.localizeLogin(null);
+  assert.equal(remaining.textContent, messages.en.deviceLockRemaining.replace('{days}', 3));
+  assert.notEqual(remaining.textContent, itRemaining);
+  assert.equal(remaining.dataset.loginDays, '3');
+  assert.equal(expired.textContent, messages.en.deviceLockExpired);
+  assert.equal(discard.textContent, messages.en.deviceLockDiscard);
+  assert.equal(unknown.textContent, messages.en.deviceLocked);
 });
 
 test('refreshLeaseState keeps the expired notice across a repeated refresh until discard or scope change', async () => {
@@ -543,6 +589,7 @@ test('refreshLeaseState keeps the expired notice across a repeated refresh until
   const context = createContext({
     storageReady: true,
     storageError: false,
+    pendingOps: [],
     runLeaseMaintenance: async () => {
       const report = reports.shift() ?? { migrated: [], expired: [] };
       calls.push(['maintenance', report]);
@@ -744,10 +791,18 @@ test('lease controls render for quarantined entries without a device lock and di
   ];
   let available = [...entries];
   const calls = [];
+  const banner = { hidden: true, innerHTML: '' };
   let discardedScope = otherScope;
   const context = createContext({
     storageReady: true,
     storageError: false,
+    offline: true,
+    swUnavailable: false,
+    session: null,
+    pendingOps: [{ id: 'op-scope', scope }, { id: 'op-other', scope: otherScope }],
+    $: selector => (selector === '#offline-banner' ? banner : null),
+    offlineBannerState,
+    button: () => '',
     runLeaseMaintenance: async () => ({ migrated: [], expired: [] }),
     listQuarantineStatuses: async () => available,
     deviceLocked: () => null,
@@ -760,13 +815,17 @@ test('lease controls render for quarantined entries without a device lock and di
       return true;
     },
     clearDeviceLock: () => calls.push(['clear-lock']),
-    render: () => calls.push(['render']),
+    render: () => { calls.push(['render']); context.renderOffline(); },
     toast: key => calls.push(['toast', key]),
     esc: escape,
     t: key => messages.en[key],
     window: {},
   });
+  const bannerStart = source.indexOf('let offlineBannerMarkup;');
+  const bannerEnd = source.indexOf('async function retryOfflineAttachment(', bannerStart);
+  assert.ok(bannerStart >= 0 && bannerEnd > bannerStart);
   runInContext(fragment, context);
+  runInContext(source.slice(bannerStart, bannerEnd), context);
   assert.equal(context.deviceLockHtml(), '', 'nothing is rendered before entries are loaded');
 
   await context.refreshLeaseState();
@@ -779,12 +838,18 @@ test('lease controls render for quarantined entries without a device lock and di
   assert.ok(html.includes(`data-command="discard-lock" data-id="${escape(scope)}"`));
   assert.ok(html.includes(`data-command="discard-lock" data-id="${escape(otherScope)}"`));
   assert.doesNotMatch(html, /@/, 'no account email is rendered');
+  context.renderOffline();
+  assert.ok(banner.innerHTML.includes(`2 ${messages.en.syncPending}`), 'both scopes are pending before discard');
 
   await context.discardDeviceLock(otherScope);
   assert.deepEqual(calls.filter(call => call[0] === 'discard'), [['discard', otherScope]]);
   const after = context.deviceLockHtml();
   assert.ok(after.includes(`data-id="${escape(scope)}"`));
   assert.ok(!after.includes(`data-id="${escape(otherScope)}"`));
+  assert.deepEqual(JSON.parse(JSON.stringify(runInContext('pendingOps', context))), [{ id: 'op-scope', scope }],
+    'the discarded scope is removed from in-memory pending operations and the other scope survives');
+  assert.ok(banner.innerHTML.includes(`1 ${messages.en.syncPending}`), 'the rendered pending count drops to the surviving scope');
+  assert.ok(!banner.innerHTML.includes(`2 ${messages.en.syncPending}`));
   assert.ok(calls.some(call => call[0] === 'toast' && call[1] === messages.en.deviceLockDiscarded));
   assert.equal(calls.some(call => call[0] === 'clear-lock'), false, 'no unrelated lock exists to clear');
 
@@ -794,6 +859,7 @@ test('lease controls render for quarantined entries without a device lock and di
   const beforeToast = calls.filter(call => call[0] === 'toast').length;
   await context.discardDeviceLock(scope);
   assert.ok(context.deviceLockHtml().includes(`data-id="${escape(scope)}"`));
+  assert.deepEqual(JSON.parse(JSON.stringify(runInContext('pendingOps', context))), [{ id: 'op-scope', scope }]);
   assert.equal(calls.filter(call => call[0] === 'render').length, beforeRender + 1);
   assert.equal(calls.filter(call => call[0] === 'toast').length, beforeToast);
 });

@@ -410,24 +410,24 @@ function deviceLockHtml() {
   const rows = [];
   const lockedRendered = Boolean(lockedScope && (status?.expired || status?.remainingMs != null));
   if (lockedScope && status?.expired) {
-    rows.push(`<div class="device-lock" role="status" data-device-lock="expired"><p>${esc(t('deviceLockExpired'))}</p></div>`);
+    rows.push(`<div class="device-lock" role="status" data-device-lock="expired"><p data-login-text="deviceLockExpired">${esc(t('deviceLockExpired'))}</p></div>`);
   } else if (lockedScope && status?.remainingMs != null) {
     const days = Math.max(1, Math.ceil(status.remainingMs / (24 * 60 * 60 * 1000)));
     rows.push(`<div class="device-lock" role="status" data-device-lock="remaining">
-      <p>${esc(t('deviceLockRemaining').replace('{days}', days))}</p>
-      <button type="button" class="text-button" data-command="discard-lock" data-id="${esc(lockedScope)}">${esc(t('deviceLockDiscard'))}</button>
+      <p data-login-text="deviceLockRemaining" data-login-days="${days}">${esc(t('deviceLockRemaining').replace('{days}', days))}</p>
+      <button type="button" class="text-button" data-command="discard-lock" data-id="${esc(lockedScope)}" data-login-text="deviceLockDiscard">${esc(t('deviceLockDiscard'))}</button>
     </div>`);
   }
   for (const entry of entries) {
     if (!entry?.scope || (lockedRendered && entry.scope === lockedScope)) continue;
     const days = Math.max(1, Math.ceil((entry.remainingMs ?? 0) / (24 * 60 * 60 * 1000)));
     rows.push(`<div class="device-lock" role="status" data-device-lock="quarantine">
-      <p>${esc(t('deviceLockRemaining').replace('{days}', days))}</p>
-      <button type="button" class="text-button" data-command="discard-lock" data-id="${esc(entry.scope)}">${esc(t('deviceLockDiscard'))}</button>
+      <p data-login-text="deviceLockRemaining" data-login-days="${days}">${esc(t('deviceLockRemaining').replace('{days}', days))}</p>
+      <button type="button" class="text-button" data-command="discard-lock" data-id="${esc(entry.scope)}" data-login-text="deviceLockDiscard">${esc(t('deviceLockDiscard'))}</button>
     </div>`);
   }
   if (lockedScope && !lockedRendered && !entries.some(entry => entry?.scope === lockedScope)) {
-    rows.push(`<div class="device-lock" role="status" data-device-lock="unknown"><p>${esc(t('deviceLocked'))}</p></div>`);
+    rows.push(`<div class="device-lock" role="status" data-device-lock="unknown"><p data-login-text="deviceLocked">${esc(t('deviceLocked'))}</p></div>`);
   }
   return rows.join('');
 }
@@ -453,6 +453,7 @@ async function discardDeviceLock(scope) {
     deviceLockStatus = null;
   } else if (deviceLockStatus?.scope === scope) deviceLockStatus = null;
   quarantineEntries = (quarantineEntries || []).filter(entry => entry.scope !== scope);
+  pendingOps = (pendingOps || []).filter(op => op.scope !== scope);
   render();
   toast(t('deviceLockDiscarded'));
 }
@@ -5491,7 +5492,9 @@ function passkeyFormError(form, error) {
 function localizeLogin(form) {
   const main = $('#main');
   main.querySelectorAll('[data-login-text]').forEach(element => {
-    element.textContent = t(element.dataset.loginText);
+    let value = t(element.dataset.loginText);
+    if (element.dataset.loginDays !== undefined) value = value.replace('{days}', element.dataset.loginDays);
+    element.textContent = value;
   });
   // The cover labels that assistive technology reads follow the same switch.
   main.querySelectorAll('[data-login-aria]').forEach(element => {
