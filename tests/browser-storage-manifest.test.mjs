@@ -256,8 +256,8 @@ test('the IndexedDB database, object stores and queued blob cap match the offlin
   assert.equal(blob.maxBytes, QUEUED_ATTACHMENT_MAX_BYTES);
   assert.match(blob.purpose.it, /file binario/);
   assert.match(blob.purpose.en, /binary file/);
-  assert.match(blob.lifetime.it, /nessuna scadenza automatica/);
-  assert.match(blob.lifetime.en, /no automatic expiry/);
+  assert.match(blob.lifetime.it, /scadono dopo 30 giorni/);
+  assert.match(blob.lifetime.en, /expire after 30 days/);
 });
 
 test('the demo-named notice key survives only in the declared migration', () => {

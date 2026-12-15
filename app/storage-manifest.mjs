@@ -6,8 +6,11 @@
 // here. Nothing in this file is executable at import time beyond pure data and
 // pure helpers: no browser API, no Node API, no secret.
 //
-// It describes storage only. Quarantine expiry, the discard flow and the purge
-// lease are deliberately absent: they do not exist yet.
+// It describes storage only. Quarantine lifecycle (H2.1 T8b): a quarantined
+// scope carries a 30-day lease recorded as a `quarantine:<scope>` row in the
+// mirror store; the lease expires only when the application reopens the offline
+// store on the device, the expiry and the explicit discard path are visible in
+// the device-lock screen, and expiry is never a server action or a remote wipe.
 
 export const STORAGE_MANIFEST_VERSION = 1;
 
@@ -226,8 +229,8 @@ export const STORAGE_MANIFEST = [
       en: 'Browser offline database, isolated per user and API: operation queue, copy of read data and identifier mappings. The contents are not encrypted by the application.',
     },
     lifetime: {
-      it: 'Rimane dopo la scadenza o la revoca della sessione; viene rimosso al logout senza operazioni pendenti.',
-      en: 'Survives session expiry or revocation; removed at sign-out when there are no pending operations.',
+      it: 'Rimane dopo la scadenza o la revoca della sessione; viene rimosso al logout senza operazioni pendenti. Uno spazio in quarantena scade dopo 30 giorni se l’identità originale non rientra.',
+      en: 'Survives session expiry or revocation; removed at sign-out when there are no pending operations. A quarantined scope expires after 30 days unless the original identity signs back in.',
     },
     dataClass: 'offline-database',
     containsPersonal: true,
@@ -246,8 +249,8 @@ export const STORAGE_MANIFEST = [
       en: `Operations not yet synchronised, with the data entered and, for an attachment queued offline, the binary file itself (up to ${QUEUED_ATTACHMENT_MAX_BYTES / MiB} MiB per file). Unsynchronised operations remain quarantined after session expiry or sign-out.`,
     },
     lifetime: {
-      it: 'Fino alla sincronizzazione o allo scarto esplicito; nessuna scadenza automatica.',
-      en: 'Until synchronisation or explicit discard; no automatic expiry.',
+      it: 'Fino alla sincronizzazione o allo scarto esplicito; le operazioni in quarantena scadono dopo 30 giorni se l’identità originale non rientra.',
+      en: 'Until synchronisation or explicit discard; quarantined operations expire after 30 days unless the original identity signs back in.',
     },
     dataClass: 'offline-queue',
     containsPersonal: true,
@@ -264,12 +267,12 @@ export const STORAGE_MANIFEST = [
     match: 'exact',
     scope: 'user-and-api',
     purpose: {
-      it: 'Copia locale dei dati letti dal server: elenchi e metadati degli allegati, non i file binari.',
-      en: 'Local copy of data read from the server: lists and attachment metadata, not binary files.',
+      it: 'Copia locale dei dati letti dal server: elenchi e metadati degli allegati, non i file binari. Contiene anche il marcatore di quarantena (riga `quarantine:<ambito>`) con la scadenza del contratto di conservazione di 30 giorni.',
+      en: 'Local copy of data read from the server: lists and attachment metadata, not binary files. It also holds the quarantine marker (row `quarantine:<scope>`) with the 30-day lease expiry.',
     },
     lifetime: {
-      it: 'Rimossa al logout; la scadenza o la revoca della sessione non la rimuovono.',
-      en: 'Removed at sign-out; session expiry or revocation does not remove it.',
+      it: 'Rimossa al logout; la scadenza o la revoca della sessione non la rimuovono. Alla scadenza della quarantena viene rimossa con lo spazio a cui appartiene.',
+      en: 'Removed at sign-out; session expiry or revocation does not remove it. When the quarantine lease expires it is removed with the scope it belongs to.',
     },
     dataClass: 'offline-mirror',
     containsPersonal: true,
@@ -288,8 +291,8 @@ export const STORAGE_MANIFEST = [
       en: 'Mapping between identifiers created on the device and identifiers assigned by the server, so operations are not duplicated.',
     },
     lifetime: {
-      it: 'Rimossa al logout insieme allo spazio dati a cui appartiene solo quando non ci sono operazioni pendenti; se resta del lavoro non sincronizzato in quarantena, rimane con lo spazio in coda e viene rimossa al primo logout dopo la sincronizzazione o lo scarto esplicito. Nessuna scadenza automatica.',
-      en: 'Removed at sign-out together with the data scope it belongs to only when there are no pending operations; if unsynchronised work stays quarantined, it remains with the queued scope and is removed at the first sign-out after synchronisation or explicit discard. No automatic expiry.',
+      it: 'Rimossa al logout insieme allo spazio dati a cui appartiene solo quando non ci sono operazioni pendenti; se resta del lavoro non sincronizzato in quarantena, rimane con lo spazio in coda e viene rimossa al primo logout dopo la sincronizzazione, allo scarto esplicito o alla scadenza della quarantena di 30 giorni.',
+      en: 'Removed at sign-out together with the data scope it belongs to only when there are no pending operations; if unsynchronised work stays quarantined, it remains with the queued scope and is removed at the first sign-out after synchronisation, explicit discard or the 30-day quarantine expiry.',
     },
     dataClass: 'identifier-mapping',
     containsPersonal: false,

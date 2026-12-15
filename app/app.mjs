@@ -31,7 +31,7 @@ import {
   normalizeQualityWir, QUALITY_WIR_LIST_LIMIT, wirCanVerify, wirCanWrite,
   wirCreateFormMarkup, wirDetailMarkup, wirFiltersMarkup, wirListMarkup,
 } from './quality-wir-ui.mjs';
-import { openDb, enqueue, listOps, replayOps, removeOp, getMirror, setMirror, purgeScope, quarantineScope, overlayPending, scopeFor, registerSync, withSyncLock, confirmedCreation, reviseTaskLocation, taskLocationNeedsReview, reviseAttachmentProvenance, attachmentProvenanceNeedsReview, canReplayOp } from './offline.mjs';
+import { openDb, enqueue, listOps, replayOps, removeOp, getMirror, setMirror, purgeScope, quarantineScope, discardQuarantine, clearQuarantine, getQuarantineStatus, listQuarantineStatuses, runQuarantineMaintenance, overlayPending, scopeFor, registerSync, withSyncLock, confirmedCreation, reviseTaskLocation, taskLocationNeedsReview, reviseAttachmentProvenance, attachmentProvenanceNeedsReview, canReplayOp } from './offline.mjs';
 import { migrateStorageManifest, noticeAcknowledgementKey } from './storage-manifest.mjs';
 
 const api = createApi({ baseUrl: new URL(document.querySelector('meta[name=siteassistant-api-base]')?.content || DEFAULT_BASE_URL, location.href).href, onUnauthorized: () => { if (session) sessionExpiredNotice = true; clearSession(true); } });
@@ -336,9 +336,23 @@ function clearSession(invalidate = false) {
   state = { sites: [], tasks: [], diary: [], attachments: [] };
   filters = { search: '', status: '', person: '', priority: '', kind: '' };
   closeModal();
-  if (invalidate) void accountLock(forgetActive).catch(() => { storageError = true; });
+  if (invalidate) {
+    sessionInvalidations += 1;
+    void accountLock(forgetActive)
+      .then(() => (storageReady ? refreshLeaseState() : null))
+      .catch(() => { storageError = true; })
+      .finally(() => {
+        sessionInvalidations = Math.max(0, sessionInvalidations - 1);
+        if (!session) render();
+      });
+  }
   if (!loading) render();
 }
+// Counts pending 401 invalidations (quarantine cleanup + lease refresh). The
+// login cover stays a non-interactive loading state until every cleanup has
+// painted its final device-lock entries, so a late render cannot replace the
+// form after the user starts typing.
+let sessionInvalidations = 0;
 async function forgetActive() {
   const active = storageReady ? await getMirror('active') : null;
   if (storageReady) {
@@ -350,6 +364,107 @@ async function forgetActive() {
     }
   }
   if ('caches' in window) for (const key of await caches.keys()) if (key.startsWith('siteassistant-v') && key.includes('-data-')) await caches.delete(key);
+}
+// Boot/lifecycle quarantine lease maintenance: expire out-of-date quarantined
+// scopes and remove their scoped API data cache when the browser supports the
+// Cache API. Expiry happens only when the application opens the offline store
+// on this device; a disconnected device is never wiped by the server.
+async function runLeaseMaintenance() {
+  if (!storageReady) return { migrated: [], expired: [] };
+  const report = await runQuarantineMaintenance();
+  if ('caches' in window && report.expired.length) {
+    for (const scope of report.expired) {
+      const suffix = `-data-${encodeURIComponent(scope)}`;
+      try {
+        for (const key of await caches.keys()) if (key.startsWith('siteassistant-v') && key.endsWith(suffix)) await caches.delete(key);
+      } catch { storageError = true; }
+    }
+  }
+  return report;
+}
+// Status of the scope locked on this device, shown on the login screen before
+// valid access resumes: remaining lease time, or the fact that it expired and
+// was discarded when the store was opened. Quarantined scopes are listed
+// independently of the device lock: a fresh 401 or an online logout after
+// server revocation leaves markers and a queue without a persisted lock.
+let deviceLockStatus = null;
+let quarantineEntries = [];
+async function refreshLeaseState() {
+  if (!storageReady) { deviceLockStatus = null; quarantineEntries = []; return; }
+  const previous = deviceLockStatus;
+  const report = await runLeaseMaintenance();
+  const lockedScope = deviceLocked();
+  quarantineEntries = await listQuarantineStatuses();
+  if (!lockedScope) {
+    // Online logout after pending work or a fresh 401 quarantines without a
+    // persisted device lock: keep the expiry notice even when later refreshes
+    // report nothing new, until a verified session or a new lock replaces it.
+    deviceLockStatus = report.expired.length || previous?.expired
+      ? { scope: null, expired: true }
+      : null;
+    return;
+  }
+  if (report.expired.includes(lockedScope) || (previous?.expired && previous.scope === lockedScope)) {
+    deviceLockStatus = { scope: lockedScope, expired: true };
+    return;
+  }
+  const status = await getQuarantineStatus(lockedScope);
+  deviceLockStatus = status ? { scope: lockedScope, expiresAt: status.expiresAt, remainingMs: status.remainingMs } : null;
+}
+function deviceLockHtml() {
+  const lockedScope = deviceLocked();
+  const status = lockedScope && deviceLockStatus?.scope === lockedScope ? deviceLockStatus : null;
+  const unlockedExpired = !lockedScope && deviceLockStatus?.expired === true;
+  const entries = quarantineEntries || [];
+  const rows = [];
+  const lockedRendered = Boolean(lockedScope && (status?.expired || status?.remainingMs != null));
+  if ((lockedScope && status?.expired) || unlockedExpired) {
+    rows.push(`<div class="device-lock" role="status" data-device-lock="expired"><p data-login-text="deviceLockExpired">${esc(t('deviceLockExpired'))}</p></div>`);
+  } else if (lockedScope && status?.remainingMs != null) {
+    const days = Math.max(1, Math.ceil(status.remainingMs / (24 * 60 * 60 * 1000)));
+    rows.push(`<div class="device-lock" role="status" data-device-lock="remaining">
+      <p data-login-text="deviceLockRemaining" data-login-days="${days}">${esc(t('deviceLockRemaining').replace('{days}', days))}</p>
+      <button type="button" class="text-button" data-command="discard-lock" data-id="${esc(lockedScope)}" data-login-text="deviceLockDiscard">${esc(t('deviceLockDiscard'))}</button>
+    </div>`);
+  }
+  for (const entry of entries) {
+    if (!entry?.scope || (lockedRendered && entry.scope === lockedScope)) continue;
+    const days = Math.max(1, Math.ceil((entry.remainingMs ?? 0) / (24 * 60 * 60 * 1000)));
+    rows.push(`<div class="device-lock" role="status" data-device-lock="quarantine">
+      <p data-login-text="deviceLockRemaining" data-login-days="${days}">${esc(t('deviceLockRemaining').replace('{days}', days))}</p>
+      <button type="button" class="text-button" data-command="discard-lock" data-id="${esc(entry.scope)}" data-login-text="deviceLockDiscard">${esc(t('deviceLockDiscard'))}</button>
+    </div>`);
+  }
+  if (lockedScope && !lockedRendered && !entries.some(entry => entry?.scope === lockedScope)) {
+    rows.push(`<div class="device-lock" role="status" data-device-lock="unknown"><p data-login-text="deviceLocked">${esc(t('deviceLocked'))}</p></div>`);
+  }
+  return rows.join('');
+}
+async function discardDeviceLock(scope) {
+  if (!scope) return;
+  let discarded = false;
+  await accountLock(async () => {
+    if (storageReady) discarded = await discardQuarantine(scope) === true;
+    if (discarded && 'caches' in window) {
+      const suffix = `-data-${encodeURIComponent(scope)}`;
+      try {
+        for (const key of await caches.keys()) if (key.startsWith('siteassistant-v') && key.endsWith(suffix)) await caches.delete(key);
+      } catch { storageError = true; }
+    }
+  });
+  if (!discarded) {
+    try { await refreshLeaseState(); } catch { /* keep the current lock screen */ }
+    render();
+    return;
+  }
+  if (deviceLocked() === scope) {
+    clearDeviceLock();
+    deviceLockStatus = null;
+  } else if (deviceLockStatus?.scope === scope) deviceLockStatus = null;
+  quarantineEntries = (quarantineEntries || []).filter(entry => entry.scope !== scope);
+  pendingOps = (pendingOps || []).filter(op => op.scope !== scope);
+  render();
+  toast(t('deviceLockDiscarded'));
 }
 async function flushLogout() {
   if (!logoutPending && !(storageReady && await getMirror(logoutKey))) return;
@@ -369,21 +484,28 @@ async function logout() {
         if ('caches' in window) {
           for (const key of await caches.keys()) if (key.startsWith('siteassistant-v') && key.includes('-data-')) await caches.delete(key);
         }
-        clearSession(); setDeviceLock(scope); accountChannel?.postMessage('changed');
+        const status = storageReady ? await getQuarantineStatus(scope) : null;
+        deviceLockStatus = status ? { scope, expiresAt: status.expiresAt, remainingMs: status.remainingMs } : null;
+        quarantineEntries = storageReady ? await listQuarantineStatuses() : [];
+        setDeviceLock(scope); clearSession(); accountChannel?.postMessage('changed');
         // Keep the queued work, but remember that the server session must still
         // be revoked as soon as the network returns. The intent is persisted so
         // an offline reload cannot leave the cookie alive on the server.
         logoutPending = true;
         if (storageReady) await setMirror(logoutKey, true);
         if (navigator.onLine) {
-          try { await flushLogout(); clearDeviceLock(); } catch { /* keep the local lock and retry when the network returns */ }
+          try {
+            await flushLogout(); clearDeviceLock(); deviceLockStatus = null;
+            render();
+          } catch { /* keep the local lock and retry when the network returns */ }
         }
         toast(t('deviceLocked'));
         return;
       }
       const current = !active || active.scope === scope;
       if (storageReady) await purgeScope(scope, current ? logoutKey : undefined);
-      clearDeviceLock();
+      clearDeviceLock(); deviceLockStatus = null;
+      quarantineEntries = storageReady ? await listQuarantineStatuses() : [];
       if ('caches' in window && scope) {
         const suffix = `-data-${encodeURIComponent(scope)}`;
         try {
@@ -445,8 +567,15 @@ async function loadData({ signedIn = false } = {}) {
   coreCache.clear(); overviewCache.clear(); siteRolesCache.clear();
   loading = true; loadError = null; render();
   if (deviceLocked()) {
+    try { await refreshLeaseState(); }
+    catch { deviceLockStatus = null; quarantineEntries = []; }
     if (navigator.onLine) {
-      try { await api.logout(); clearDeviceLock(); } catch { /* remain locally locked */ }
+      try {
+        await api.logout();
+        const expiredNotice = deviceLockStatus?.expired === true;
+        clearDeviceLock();
+        deviceLockStatus = expiredNotice ? { scope: null, expired: true } : null;
+      } catch { /* remain locally locked */ }
     }
     if (deviceLocked()) {
       session = null; state = { sites: [], tasks: [], diary: [], attachments: [] };
@@ -461,7 +590,7 @@ async function loadData({ signedIn = false } = {}) {
       }
       let active = storageReady ? await getMirror('active') : null;
       try {
-        session = await freshApi.me(); actor = session.user.name; offline = false; sessionExpiredNotice = false;
+        session = await freshApi.me(); actor = session.user.name; offline = false; sessionExpiredNotice = false; deviceLockStatus = null;
         if (pendingLanguage?.userId !== session.user.id) pendingLanguage = undefined;
         const chosen = signedIn ? loginLanguage : null;
         loginLanguage = undefined;
@@ -475,7 +604,12 @@ async function loadData({ signedIn = false } = {}) {
         await saveLanguagePreference();
         if (!session) return;
         active = { scope: offlineScope, baseUrl: api.baseUrl, session };
-        if (storageReady) await setMirror('active', active);
+        if (storageReady) {
+          await setMirror('active', active);
+          // The verified sign-in of the original identity ends the quarantine of
+          // this scope: its queue is live again, so the lease no longer applies.
+          await clearQuarantine(offlineScope);
+        }
       } catch (error) {
         if (error.code !== 'NETWORK_ERROR' || active?.baseUrl !== api.baseUrl) throw error;
         const saved = await getMirror(`state:${active.scope}`);
@@ -5373,7 +5507,9 @@ function passkeyFormError(form, error) {
 function localizeLogin(form) {
   const main = $('#main');
   main.querySelectorAll('[data-login-text]').forEach(element => {
-    element.textContent = t(element.dataset.loginText);
+    let value = t(element.dataset.loginText);
+    if (element.dataset.loginDays !== undefined) value = value.replace('{days}', element.dataset.loginDays);
+    element.textContent = value;
   });
   // The cover labels that assistive technology reads follow the same switch.
   main.querySelectorAll('[data-login-aria]').forEach(element => {
@@ -5455,7 +5591,7 @@ async function passkeyLogin(discoverable) {
     await accountLock(async () => {
       await flushLogout();
       await runPasskey(api, 'login', discoverable ? { discoverable: true } : { email: email.value.trim() });
-      sessionExpiredNotice = false; await forgetActive(); clearSession(); accountChannel?.postMessage('changed');
+      sessionExpiredNotice = false; await forgetActive(); clearSession(); accountChannel?.postMessage('changed'); deviceLockStatus = null;
     });
     await loadData({ signedIn: true }); await syncQueue();
   } catch (error) { if (form.isConnected) passkeyFormError(form, error); }
@@ -6403,8 +6539,9 @@ function render() {
     main.clientMessagesScope = '';
   }
   if (view === 'client_messages' && session && main?.clientMessagesDirty) return;
-  $('#main').setAttribute('aria-busy', String(loading));
-  if (loading) {
+  const busy = loading || (!session && typeof sessionInvalidations !== 'undefined' && sessionInvalidations > 0);
+  $('#main').setAttribute('aria-busy', String(busy));
+  if (busy) {
     $('#main').innerHTML = view === 'today' ? `<div role="status" aria-label="${t('loading')}">${todaySkeleton(3)}</div>` : `<p role="status">${t('loading')}</p>`;
     return;
   }
@@ -6460,6 +6597,7 @@ function render() {
         <div class="panel login-card"><div class="panel-body">
           <h2 data-login-text="login"></h2>
           ${sessionExpiredNotice ? `<p class="session-expired-notice" role="status" data-login-text="authRequired"></p>` : ''}
+          ${deviceLockHtml()}
           <p class="note demo-login-notice" role="note">
             <strong data-login-text="demoNoticeTitle"></strong>
             <span data-login-text="demoNoticeText"></span>
@@ -7410,6 +7548,7 @@ document.addEventListener('click', event => {
     'today-clear-filter': () => { if (view === 'tasks') filters = { search: '', status: '', person: '', priority: '', kind: '' }; else if (coreFilters[view]) delete coreFilters[view].id; render(); },
     'sync-now': () => { offline = !navigator.onLine; void syncQueue(); },
     'discard-op': async () => { await accountLock(async () => { await removeOp(id); }); await refreshPending(); render(); },
+    'discard-lock': () => { void discardDeviceLock(id); },
     'task-location-draft': () => {
       const draft = pendingOps.find(op => op.id === id && taskLocationNeedsReview(op));
       if (draft) showTaskLocationForm({ draft, area: draft.payload.area });
@@ -7813,7 +7952,7 @@ document.addEventListener('submit', async event => {
     if (['hse-form', 'hse-delete-form'].includes(form.id)) { await submitHse(form, data); return; }
     if (['cert-form', 'cert-delete-form'].includes(form.id)) { await submitCertification(form, data); return; }
     if (form.id === 'login-form') {
-      await accountLock(async () => { await flushLogout(); await api.login(data); clearDeviceLock(); sessionExpiredNotice = false; await forgetActive(); clearSession(); accountChannel?.postMessage('changed'); });
+      await accountLock(async () => { await flushLogout(); await api.login(data); clearDeviceLock(); sessionExpiredNotice = false; await forgetActive(); clearSession(); accountChannel?.postMessage('changed'); deviceLockStatus = null; });
       await loadData({ signedIn: true }); await syncQueue(); return;
     }
     if (form.id === 'password-form') {
@@ -8159,8 +8298,14 @@ async function start() {
   // One-time, idempotent rename of the demo-named notice acknowledgement key.
   // Storage may be disabled: the application works without the flag.
   try { migrateStorageManifest(); } catch { /* storage can be unavailable */ }
-  render();
+  // Do not paint the login cover before the offline store, lease maintenance
+  // and initial loadData boot have settled: loadData() renders the loading
+  // state and then the cover (or the unlocked app) from its completion path.
   try { await openDb(); storageReady = true; } catch { storageError = true; }
+  // Quarantined scopes whose lease has run out are evicted here, on this device,
+  // when the offline store is opened; the lock screen then shows the remaining
+  // time or the expiry instead of resuming silently.
+  try { await refreshLeaseState(); } catch { /* the lock screen falls back to the neutral message */ }
   if ('serviceWorker' in navigator) {
     try {
       swRegistration = await navigator.serviceWorker.register('./sw.js', { type: 'module' });
