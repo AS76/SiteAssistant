@@ -31,7 +31,7 @@ import {
   normalizeQualityWir, QUALITY_WIR_LIST_LIMIT, wirCanVerify, wirCanWrite,
   wirCreateFormMarkup, wirDetailMarkup, wirFiltersMarkup, wirListMarkup,
 } from './quality-wir-ui.mjs';
-import { openDb, enqueue, listOps, replayOps, removeOp, getMirror, setMirror, purgeScope, quarantineScope, discardQuarantine, clearQuarantine, getQuarantineStatus, runQuarantineMaintenance, overlayPending, scopeFor, registerSync, withSyncLock, confirmedCreation, reviseTaskLocation, taskLocationNeedsReview, reviseAttachmentProvenance, attachmentProvenanceNeedsReview, canReplayOp } from './offline.mjs';
+import { openDb, enqueue, listOps, replayOps, removeOp, getMirror, setMirror, purgeScope, quarantineScope, discardQuarantine, clearQuarantine, getQuarantineStatus, listQuarantineStatuses, runQuarantineMaintenance, overlayPending, scopeFor, registerSync, withSyncLock, confirmedCreation, reviseTaskLocation, taskLocationNeedsReview, reviseAttachmentProvenance, attachmentProvenanceNeedsReview, canReplayOp } from './offline.mjs';
 import { migrateStorageManifest, noticeAcknowledgementKey } from './storage-manifest.mjs';
 
 const api = createApi({ baseUrl: new URL(document.querySelector('meta[name=siteassistant-api-base]')?.content || DEFAULT_BASE_URL, location.href).href, onUnauthorized: () => { if (session) sessionExpiredNotice = true; clearSession(true); } });
@@ -336,7 +336,10 @@ function clearSession(invalidate = false) {
   state = { sites: [], tasks: [], diary: [], attachments: [] };
   filters = { search: '', status: '', person: '', priority: '', kind: '' };
   closeModal();
-  if (invalidate) void accountLock(forgetActive).catch(() => { storageError = true; });
+  if (invalidate) void accountLock(forgetActive)
+    .then(() => (storageReady ? refreshLeaseState() : null))
+    .catch(() => { storageError = true; })
+    .finally(() => { if (!session) render(); });
   if (!loading) render();
 }
 async function forgetActive() {
@@ -370,13 +373,17 @@ async function runLeaseMaintenance() {
 }
 // Status of the scope locked on this device, shown on the login screen before
 // valid access resumes: remaining lease time, or the fact that it expired and
-// was discarded when the store was opened.
+// was discarded when the store was opened. Quarantined scopes are listed
+// independently of the device lock: a fresh 401 or an online logout after
+// server revocation leaves markers and a queue without a persisted lock.
 let deviceLockStatus = null;
+let quarantineEntries = [];
 async function refreshLeaseState() {
-  if (!storageReady) { deviceLockStatus = null; return; }
+  if (!storageReady) { deviceLockStatus = null; quarantineEntries = []; return; }
   const previous = deviceLockStatus;
   const report = await runLeaseMaintenance();
   const lockedScope = deviceLocked();
+  quarantineEntries = await listQuarantineStatuses();
   if (!lockedScope) { deviceLockStatus = null; return; }
   if (report.expired.includes(lockedScope) || (previous?.expired && previous.scope === lockedScope)) {
     deviceLockStatus = { scope: lockedScope, expired: true };
@@ -387,33 +394,54 @@ async function refreshLeaseState() {
 }
 function deviceLockHtml() {
   const lockedScope = deviceLocked();
-  if (!lockedScope) return '';
-  const status = deviceLockStatus?.scope === lockedScope ? deviceLockStatus : null;
-  if (status?.expired) {
-    return `<div class="device-lock" role="status" data-device-lock="expired"><p>${esc(t('deviceLockExpired'))}</p></div>`;
-  }
-  if (status?.remainingMs != null) {
+  const status = lockedScope && deviceLockStatus?.scope === lockedScope ? deviceLockStatus : null;
+  const entries = quarantineEntries || [];
+  const rows = [];
+  const lockedRendered = Boolean(lockedScope && (status?.expired || status?.remainingMs != null));
+  if (lockedScope && status?.expired) {
+    rows.push(`<div class="device-lock" role="status" data-device-lock="expired"><p>${esc(t('deviceLockExpired'))}</p></div>`);
+  } else if (lockedScope && status?.remainingMs != null) {
     const days = Math.max(1, Math.ceil(status.remainingMs / (24 * 60 * 60 * 1000)));
-    return `<div class="device-lock" role="status" data-device-lock="remaining">
+    rows.push(`<div class="device-lock" role="status" data-device-lock="remaining">
       <p>${esc(t('deviceLockRemaining').replace('{days}', days))}</p>
       <button type="button" class="text-button" data-command="discard-lock" data-id="${esc(lockedScope)}">${esc(t('deviceLockDiscard'))}</button>
-    </div>`;
+    </div>`);
   }
-  return `<div class="device-lock" role="status" data-device-lock="unknown"><p>${esc(t('deviceLocked'))}</p></div>`;
+  for (const entry of entries) {
+    if (!entry?.scope || (lockedRendered && entry.scope === lockedScope)) continue;
+    const days = Math.max(1, Math.ceil((entry.remainingMs ?? 0) / (24 * 60 * 60 * 1000)));
+    rows.push(`<div class="device-lock" role="status" data-device-lock="quarantine">
+      <p>${esc(t('deviceLockRemaining').replace('{days}', days))}</p>
+      <button type="button" class="text-button" data-command="discard-lock" data-id="${esc(entry.scope)}">${esc(t('deviceLockDiscard'))}</button>
+    </div>`);
+  }
+  if (lockedScope && !lockedRendered && !entries.some(entry => entry?.scope === lockedScope)) {
+    rows.push(`<div class="device-lock" role="status" data-device-lock="unknown"><p>${esc(t('deviceLocked'))}</p></div>`);
+  }
+  return rows.join('');
 }
 async function discardDeviceLock(scope) {
   if (!scope) return;
+  let discarded = false;
   await accountLock(async () => {
-    if (storageReady) await discardQuarantine(scope);
-    if ('caches' in window) {
+    if (storageReady) discarded = await discardQuarantine(scope) === true;
+    if (discarded && 'caches' in window) {
       const suffix = `-data-${encodeURIComponent(scope)}`;
       try {
         for (const key of await caches.keys()) if (key.startsWith('siteassistant-v') && key.endsWith(suffix)) await caches.delete(key);
       } catch { storageError = true; }
     }
   });
-  clearDeviceLock();
-  deviceLockStatus = null;
+  if (!discarded) {
+    try { await refreshLeaseState(); } catch { /* keep the current lock screen */ }
+    render();
+    return;
+  }
+  if (deviceLocked() === scope) {
+    clearDeviceLock();
+    deviceLockStatus = null;
+  } else if (deviceLockStatus?.scope === scope) deviceLockStatus = null;
+  quarantineEntries = (quarantineEntries || []).filter(entry => entry.scope !== scope);
   render();
   toast(t('deviceLockDiscarded'));
 }
@@ -437,6 +465,7 @@ async function logout() {
         }
         const status = storageReady ? await getQuarantineStatus(scope) : null;
         deviceLockStatus = status ? { scope, expiresAt: status.expiresAt, remainingMs: status.remainingMs } : null;
+        quarantineEntries = storageReady ? await listQuarantineStatuses() : [];
         setDeviceLock(scope); clearSession(); accountChannel?.postMessage('changed');
         // Keep the queued work, but remember that the server session must still
         // be revoked as soon as the network returns. The intent is persisted so
@@ -444,7 +473,10 @@ async function logout() {
         logoutPending = true;
         if (storageReady) await setMirror(logoutKey, true);
         if (navigator.onLine) {
-          try { await flushLogout(); clearDeviceLock(); deviceLockStatus = null; } catch { /* keep the local lock and retry when the network returns */ }
+          try {
+            await flushLogout(); clearDeviceLock(); deviceLockStatus = null;
+            render();
+          } catch { /* keep the local lock and retry when the network returns */ }
         }
         toast(t('deviceLocked'));
         return;
@@ -452,6 +484,7 @@ async function logout() {
       const current = !active || active.scope === scope;
       if (storageReady) await purgeScope(scope, current ? logoutKey : undefined);
       clearDeviceLock(); deviceLockStatus = null;
+      quarantineEntries = storageReady ? await listQuarantineStatuses() : [];
       if ('caches' in window && scope) {
         const suffix = `-data-${encodeURIComponent(scope)}`;
         try {

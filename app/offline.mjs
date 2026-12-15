@@ -94,9 +94,40 @@ export function createOfflineStore({ indexedDB = globalThis.indexedDB, name = DB
     mirror.delete(`state:${scope}`);
     mirror.put({ id: quarantineKey(scope), value: { scope, expiresAt: now() + leaseMs } });
   });
-  // Explicit, user-initiated discard of a quarantined scope: same deletion as
-  // purgeScope, under a name that only the device-lock UI calls.
-  const discardQuarantine = scope => purgeScope(scope);
+  // Explicit, user-initiated discard of a quarantined scope. Revalidate inside
+  // the same readwrite transaction: a stale lock-screen discard must not delete
+  // a scope another tab has just reactivated, and a missing or mismatched marker
+  // is a no-op. The active pointer is never modified.
+  const discardQuarantine = scope => {
+    if (!scope) return Promise.resolve(false);
+    return transaction(['mirror', 'pending_ops', 'mappings'], 'readwrite', (tx, done) => {
+      const mirror = tx.objectStore('mirror');
+      let activeChecked = false, markerChecked = false, discard = true;
+      const decide = () => {
+        if (!activeChecked || !markerChecked) return;
+        if (!discard) return done(false);
+        mirror.delete(`state:${scope}`);
+        mirror.delete(quarantineKey(scope));
+        for (const [name, belongs] of [['pending_ops', row => row.scope === scope], ['mappings', row => row.id.startsWith(`${scope}:`)]]) {
+          const store = tx.objectStore(name), request = store.getAll();
+          request.onsuccess = () => { for (const row of request.result.filter(belongs)) store.delete(row.id); };
+        }
+        done(true);
+      };
+      const active = mirror.get('active');
+      active.onsuccess = () => {
+        if (active.result?.value?.scope === scope) discard = false;
+        activeChecked = true;
+        decide();
+      };
+      const marker = mirror.get(quarantineKey(scope));
+      marker.onsuccess = () => {
+        if (!marker.result?.value || marker.result.value.scope !== scope) discard = false;
+        markerChecked = true;
+        decide();
+      };
+    });
+  };
   // A verified sign-in of the original identity ends the quarantine for that
   // scope: the queued work becomes the active queue again and the lease stops.
   const clearQuarantine = scope => transaction(['mirror'], 'readwrite', tx => {
@@ -107,6 +138,26 @@ export function createOfflineStore({ indexedDB = globalThis.indexedDB, name = DB
     if (!marker?.value || marker.value.scope !== scope) return null;
     return { ...marker.value, remainingMs: Math.max(0, marker.value.expiresAt - now()), leaseMs };
   };
+  // Every non-active quarantined scope with a valid marker, so the login and
+  // lock screens can expose lease controls even when no device lock is stored.
+  const listQuarantineStatuses = () => transaction(['mirror'], 'readonly', (tx, done) => {
+    const request = tx.objectStore('mirror').getAll();
+    request.onsuccess = () => {
+      const rows = request.result;
+      const active = rows.find(row => row.id === 'active')?.value;
+      const nowMs = now();
+      const entries = [];
+      for (const row of rows) {
+        if (typeof row.id !== 'string' || !row.id.startsWith('quarantine:')) continue;
+        const scope = row.id.slice('quarantine:'.length);
+        const marker = row.value;
+        if (!marker || marker.scope !== scope || active?.scope === scope) continue;
+        entries.push({ scope, expiresAt: marker.expiresAt, remainingMs: Math.max(0, marker.expiresAt - nowMs), leaseMs });
+      }
+      entries.sort((a, b) => a.scope < b.scope ? -1 : a.scope > b.scope ? 1 : 0);
+      done(entries);
+    };
+  });
   // Delete everything one expired quarantined scope owns. The active pointer is
   // removed only when it refers to this exact scope: another account's session
   // pointer, another scope's queue, mirror, mappings and markers stay untouched.
@@ -402,7 +453,7 @@ export function createOfflineStore({ indexedDB = globalThis.indexedDB, name = DB
       return summary;
     });
   }
-  return { openDb, enqueue, listOps, removeOp, replayOps, getMirror, setMirror, purgeScope, quarantineScope, discardQuarantine, clearQuarantine, getQuarantineStatus, runQuarantineMaintenance, withSyncLock, confirmedCreation, reviseTaskLocation, reviseAttachmentProvenance };
+  return { openDb, enqueue, listOps, removeOp, replayOps, getMirror, setMirror, purgeScope, quarantineScope, discardQuarantine, clearQuarantine, getQuarantineStatus, listQuarantineStatuses, runQuarantineMaintenance, withSyncLock, confirmedCreation, reviseTaskLocation, reviseAttachmentProvenance };
 }
 
 // Overlay only queued local creations. A proposed transition never replaces the authoritative status.
@@ -424,7 +475,7 @@ export function overlayPending(state, ops) {
 }
 
 const defaultStore = createOfflineStore();
-export const { openDb, enqueue, listOps, removeOp, replayOps, getMirror, setMirror, purgeScope, quarantineScope, discardQuarantine, clearQuarantine, getQuarantineStatus, runQuarantineMaintenance, withSyncLock, confirmedCreation, reviseTaskLocation, reviseAttachmentProvenance } = defaultStore;
+export const { openDb, enqueue, listOps, removeOp, replayOps, getMirror, setMirror, purgeScope, quarantineScope, discardQuarantine, clearQuarantine, getQuarantineStatus, listQuarantineStatuses, runQuarantineMaintenance, withSyncLock, confirmedCreation, reviseTaskLocation, reviseAttachmentProvenance } = defaultStore;
 export async function registerSync(registration) {
   try { await registration?.sync?.register(SYNC_TAG); } catch { /* The page's online/visibility/retry hooks remain available. */ }
 }

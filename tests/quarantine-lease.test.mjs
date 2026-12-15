@@ -171,7 +171,7 @@ test('discard removes exactly one quarantined scope and preserves another siteâ€
   await f.store.quarantineScope(otherScope);
   await f.store.setMirror('active', { scope: otherScope, baseUrl });
 
-  await f.store.discardQuarantine(scope);
+  assert.equal(await f.store.discardQuarantine(scope), true);
   assert.deepEqual(await f.store.listOps(scope), []);
   assert.equal(await f.store.getQuarantineStatus(scope), null);
   assert.equal(await f.store.getMirror(`state:${scope}`), undefined);
@@ -181,6 +181,62 @@ test('discard removes exactly one quarantined scope and preserves another siteâ€
   assert.equal(await f.store.getMirror(`state:${otherScope}`), undefined, 'the other scope keeps its quarantined (unreadable) state');
   assert.ok(await f.store.getQuarantineStatus(otherScope));
   assert.deepEqual(await f.store.getMirror('active'), { scope: otherScope, baseUrl });
+});
+
+test('a stale discard after reactivation or with a missing marker deletes nothing', async () => {
+  const f = await fixture();
+  f.clock(START);
+  await f.store.setMirror('active', { scope, baseUrl, session: { user: { id: userId } } });
+  const original = await f.store.enqueue({ scope, op_type: 'create_task', payload: task });
+  await f.store.quarantineScope(scope);
+  await f.store.setMirror('active', null);
+
+  // Another tab signs the original identity back in and queues new work while
+  // the first tab still shows the stale discard button for the same scope.
+  const active = { scope, baseUrl, session: { user: { id: userId } } };
+  await f.store.setMirror('active', active);
+  const queued = await f.store.enqueue({ scope, op_type: 'create_task', payload: { ...task, title: 'New work' } });
+  assert.equal(await f.store.discardQuarantine(scope), false);
+  assert.deepEqual((await f.store.listOps(scope)).map(op => op.id), [original.id, queued.id]);
+  assert.deepEqual(await f.store.getMirror('active'), active);
+  assert.ok(await f.store.getQuarantineStatus(scope), 'the marker stays untouched when discard is rejected');
+
+  // A reactivated scope with its marker cleared must also survive a stale discard.
+  await f.store.clearQuarantine(scope);
+  const newer = await f.store.enqueue({ scope, op_type: 'create_task', payload: { ...task, title: 'Newer work' } });
+  assert.equal(await f.store.discardQuarantine(scope), false);
+  assert.deepEqual((await f.store.listOps(scope)).map(op => op.id), [original.id, queued.id, newer.id]);
+  assert.deepEqual(await f.store.getMirror('active'), active);
+
+  // Missing marker on an inactive scope is a no-op and preserves the active pointer.
+  const g = await fixture();
+  g.clock(START);
+  await g.store.setMirror('active', { scope: otherScope, baseUrl });
+  const kept = await g.store.enqueue({ scope, op_type: 'create_diary', payload: diary });
+  assert.equal(await g.store.discardQuarantine(scope), false);
+  assert.deepEqual((await g.store.listOps(scope)).map(op => op.id), [kept.id]);
+  assert.deepEqual(await g.store.getMirror('active'), { scope: otherScope, baseUrl });
+});
+
+test('listQuarantineStatuses lists inactive quarantined markers sorted and excludes active or mismatched markers', async () => {
+  const f = await fixture();
+  f.clock(START);
+  const thirdScope = scopeFor('https://third.invalid', userId);
+  for (const value of [scope, otherScope, thirdScope]) await f.store.quarantineScope(value);
+  // A mismatched marker value under a quarantine key must not be listed.
+  await f.store.setMirror('quarantine:not-a-scope', { scope: otherScope, expiresAt: START + LEASE });
+  await f.store.setMirror('active', { scope: otherScope, baseUrl });
+  f.clock(START + DAY);
+  const statuses = await f.store.listQuarantineStatuses();
+  assert.deepEqual(statuses.map(entry => entry.scope), [scope, thirdScope]);
+  for (const entry of statuses) {
+    assert.equal(entry.expiresAt, START + LEASE);
+    assert.equal(entry.remainingMs, LEASE - DAY);
+    assert.equal(entry.leaseMs, LEASE);
+  }
+  // When no scope is active, every valid marker is listed.
+  await f.store.setMirror('active', null);
+  assert.deepEqual((await f.store.listQuarantineStatuses()).map(entry => entry.scope), [otherScope, scope, thirdScope]);
 });
 
 test('a fresh verified session of the same user and scope replays unexpired quarantined work', async () => {
@@ -445,7 +501,7 @@ test('the device-lock screen shows the remaining lease with a discard command, o
     ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
   for (const language of ['it', 'en']) {
     const t = key => messages[language][key];
-    const remaining = createContext({ deviceLocked: () => scope, deviceLockStatus: { scope, expiresAt: 0, remainingMs: 2 * DAY + 5 * 60 * 60 * 1000 }, esc: escape, t });
+    const remaining = createContext({ deviceLocked: () => scope, deviceLockStatus: { scope, expiresAt: 0, remainingMs: 2 * DAY + 5 * 60 * 60 * 1000 }, quarantineEntries: [], esc: escape, t });
     runInContext(fragment, remaining);
     const html = remaining.deviceLockHtml();
     assert.match(html, /data-device-lock="remaining"/);
@@ -453,20 +509,20 @@ test('the device-lock screen shows the remaining lease with a discard command, o
     assert.ok(html.includes(t('deviceLockRemaining').replace('{days}', 3)), `${language}: remaining days text`);
     assert.ok(html.includes(t('deviceLockDiscard')), `${language}: discard label`);
 
-    const expired = createContext({ deviceLocked: () => scope, deviceLockStatus: { scope, expired: true }, esc: escape, t });
+    const expired = createContext({ deviceLocked: () => scope, deviceLockStatus: { scope, expired: true }, quarantineEntries: [], esc: escape, t });
     runInContext(fragment, expired);
     const expiredHtml = expired.deviceLockHtml();
     assert.match(expiredHtml, /data-device-lock="expired"/);
     assert.ok(expiredHtml.includes(t('deviceLockExpired')), `${language}: expired text`);
     assert.doesNotMatch(expiredHtml, /discard-lock/);
 
-    const otherScopeStatus = createContext({ deviceLocked: () => scope, deviceLockStatus: { scope: otherScope, expired: true }, esc: escape, t });
+    const otherScopeStatus = createContext({ deviceLocked: () => scope, deviceLockStatus: { scope: otherScope, expired: true }, quarantineEntries: [], esc: escape, t });
     runInContext(fragment, otherScopeStatus);
     const otherHtml = otherScopeStatus.deviceLockHtml();
     assert.match(otherHtml, /data-device-lock="unknown"/, `${language}: another scope's expiry is not shown`);
     assert.doesNotMatch(otherHtml, /data-device-lock="expired"/);
 
-    const unlocked = createContext({ deviceLocked: () => null, deviceLockStatus: null, esc: escape, t });
+    const unlocked = createContext({ deviceLocked: () => null, deviceLockStatus: null, quarantineEntries: [], esc: escape, t });
     runInContext(fragment, unlocked);
     assert.equal(unlocked.deviceLockHtml(), '');
   }
@@ -494,10 +550,11 @@ test('refreshLeaseState keeps the expired notice across a repeated refresh until
     },
     deviceLocked: () => locked,
     getQuarantineStatus: async value => value === scope ? { scope, expiresAt: START + LEASE, remainingMs: LEASE } : null,
+    listQuarantineStatuses: async () => [],
     esc: escape,
     t: key => messages.en[key],
     accountLock: async run => run(),
-    discardQuarantine: async value => calls.push(['discard', value]),
+    discardQuarantine: async value => { calls.push(['discard', value]); return true; },
     clearDeviceLock: () => { locked = null; calls.push(['clear-lock']); },
     render: () => calls.push(['render']),
     toast: key => calls.push(['toast', key]),
@@ -573,6 +630,8 @@ test('queued offline logout sets the lock and quarantine status before clearSess
     errorMessage: error => String(error?.message || error),
     getQuarantineStatus: async value => value === scope
       ? { scope, expiresAt: expiry, remainingMs: 2 * DAY + 5 * 60 * 60 * 1000 } : null,
+    listQuarantineStatuses: async () => ops.length
+      ? [{ scope, expiresAt: expiry, remainingMs: 2 * DAY + 5 * 60 * 60 * 1000, leaseMs: LEASE }] : [],
     esc: escape,
     t: key => messages.en[key],
     accountLock: async run => run(),
@@ -612,6 +671,196 @@ test('queued offline logout sets the lock and quarantine status before clearSess
   await context.logout();
   assert.equal(runInContext('deviceLockStatus', context), null);
   assert.equal(locked, null);
+});
+
+test('a fresh 401 quarantines in forgetActive then loads entries so login controls appear without reload', async () => {
+  const { createContext, runInContext } = await import('node:vm');
+  const source = await readFile(new URL('../app/app.mjs', import.meta.url), 'utf8');
+  const start = source.indexOf('function clearSession(');
+  const end = source.indexOf('async function flushLogout() {');
+  assert.ok(start >= 0 && end > start);
+  const fragment = source.slice(start, end);
+  const escape = value => String(value ?? '').replace(/[&<>"']/g, character =>
+    ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
+  const calls = [];
+  const rendered = [];
+  const context = createContext({
+    reportPrintIntent: null, lastReport: null, originContext: null,
+    resetSavedViews() {}, overviewCache: new Map(), siteRolesCache: new Map(),
+    wbsCache: new Map(), wbsLoad: null, resetCore() {},
+    documentsCache: new Map(), documentsLoading: new Map(),
+    correspondenceCache: new Map(), correspondenceLoading: new Map(),
+    qualityCache: new Map(), qualityLoading: new Map(),
+    wirCache: new Map(), wirLoading: new Map(), wirPlacesCache: new Map(), wirNcrCache: new Map(),
+    session: { user: { id: userId } }, pendingLanguage: undefined, language: 'en',
+    interfaceLanguage: () => 'en', actor: '', siteId: undefined, loadError: null, offlineScope: scope,
+    sessionExpiredNotice: true, pendingOps: [{ id: 'pending-1' }], state: {}, filters: {},
+    closeModal() {}, loading: false,
+    render: () => { calls.push(['render', context.session === null]); rendered.push(context.deviceLockHtml()); },
+    storageReady: true, storageError: false,
+    accountLock: async run => { calls.push(['lock-start']); try { return await run(); } finally { calls.push(['lock-end']); } },
+    getMirror: async id => id === 'active' ? { scope, baseUrl } : null,
+    listOps: async () => [{ id: 'pending-1' }],
+    purgeScope: async () => calls.push(['purge']),
+    quarantineScope: async value => calls.push(['quarantine', value]),
+    setMirror: async (id, value) => calls.push(['set', id, value]),
+    runQuarantineMaintenance: async () => ({ migrated: [], expired: [] }),
+    listQuarantineStatuses: async () => {
+      calls.push(['list-statuses']);
+      return [{ scope, expiresAt: START + LEASE, remainingMs: LEASE, leaseMs: LEASE }];
+    },
+    deviceLocked: () => null, getQuarantineStatus: async () => null,
+    discardQuarantine: async () => false, clearDeviceLock() {}, toast() {},
+    esc: escape, t: key => messages.en[key], window: {},
+  });
+  runInContext(fragment, context);
+  context.clearSession(true);
+  for (let i = 0; i < 20; i++) await new Promise(resolve => setImmediate(resolve));
+  const quarantineIndex = calls.findIndex(call => call[0] === 'quarantine' && call[1] === scope);
+  const lockEndIndex = calls.findIndex(call => call[0] === 'lock-end');
+  const listIndex = calls.findIndex(call => call[0] === 'list-statuses');
+  const finalRenderIndex = calls.map(call => call[0]).lastIndexOf('render');
+  assert.ok(quarantineIndex >= 0 && lockEndIndex > quarantineIndex, 'quarantine finishes inside the account lock');
+  assert.ok(listIndex > lockEndIndex, 'entries load after the account lock is released');
+  assert.ok(finalRenderIndex > listIndex, 'the login screen renders entries without a reload');
+  const last = rendered.at(-1);
+  assert.match(last, /data-command="discard-lock"/);
+  assert.ok(last.includes(`data-id="${escape(scope)}"`));
+  assert.ok(calls.some(call => call[0] === 'set' && call[1] === 'active' && call[2] === null));
+});
+
+test('lease controls render for quarantined entries without a device lock and discard only the exact scope', async () => {
+  const { createContext, runInContext } = await import('node:vm');
+  const source = await readFile(new URL('../app/app.mjs', import.meta.url), 'utf8');
+  const start = source.indexOf('let deviceLockStatus = null;');
+  const end = source.indexOf('async function flushLogout() {');
+  assert.ok(start >= 0 && end > start);
+  const fragment = source.slice(start, end);
+  const escape = value => String(value ?? '').replace(/[&<>"']/g, character =>
+    ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
+  const entries = [
+    { scope: otherScope, expiresAt: START + LEASE, remainingMs: DAY, leaseMs: LEASE },
+    { scope, expiresAt: START + LEASE, remainingMs: 2 * DAY + 5 * 60 * 60 * 1000, leaseMs: LEASE },
+  ];
+  let available = [...entries];
+  const calls = [];
+  let discardedScope = otherScope;
+  const context = createContext({
+    storageReady: true,
+    storageError: false,
+    runLeaseMaintenance: async () => ({ migrated: [], expired: [] }),
+    listQuarantineStatuses: async () => available,
+    deviceLocked: () => null,
+    getQuarantineStatus: async () => null,
+    accountLock: async run => run(),
+    discardQuarantine: async value => {
+      calls.push(['discard', value]);
+      if (value !== discardedScope) return false;
+      available = available.filter(entry => entry.scope !== value);
+      return true;
+    },
+    clearDeviceLock: () => calls.push(['clear-lock']),
+    render: () => calls.push(['render']),
+    toast: key => calls.push(['toast', key]),
+    esc: escape,
+    t: key => messages.en[key],
+    window: {},
+  });
+  runInContext(fragment, context);
+  assert.equal(context.deviceLockHtml(), '', 'nothing is rendered before entries are loaded');
+
+  await context.refreshLeaseState();
+  assert.equal(JSON.parse(JSON.stringify(runInContext('quarantineEntries', context))).length, 2);
+  const html = context.deviceLockHtml();
+  assert.equal((html.match(/data-command="discard-lock"/g) || []).length, 2);
+  assert.equal((html.match(/data-device-lock="quarantine"/g) || []).length, 2);
+  assert.ok(html.includes(messages.en.deviceLockRemaining.replace('{days}', 3)));
+  assert.ok(html.includes(messages.en.deviceLockRemaining.replace('{days}', 1)));
+  assert.ok(html.includes(`data-command="discard-lock" data-id="${escape(scope)}"`));
+  assert.ok(html.includes(`data-command="discard-lock" data-id="${escape(otherScope)}"`));
+  assert.doesNotMatch(html, /@/, 'no account email is rendered');
+
+  await context.discardDeviceLock(otherScope);
+  assert.deepEqual(calls.filter(call => call[0] === 'discard'), [['discard', otherScope]]);
+  const after = context.deviceLockHtml();
+  assert.ok(after.includes(`data-id="${escape(scope)}"`));
+  assert.ok(!after.includes(`data-id="${escape(otherScope)}"`));
+  assert.ok(calls.some(call => call[0] === 'toast' && call[1] === messages.en.deviceLockDiscarded));
+  assert.equal(calls.some(call => call[0] === 'clear-lock'), false, 'no unrelated lock exists to clear');
+
+  // A rejected discard keeps the entry, does not clear a lock or toast, and refreshes.
+  discardedScope = null;
+  const beforeRender = calls.filter(call => call[0] === 'render').length;
+  const beforeToast = calls.filter(call => call[0] === 'toast').length;
+  await context.discardDeviceLock(scope);
+  assert.ok(context.deviceLockHtml().includes(`data-id="${escape(scope)}"`));
+  assert.equal(calls.filter(call => call[0] === 'render').length, beforeRender + 1);
+  assert.equal(calls.filter(call => call[0] === 'toast').length, beforeToast);
+});
+
+test('online logout after flushLogout clears the lock but keeps lease controls rendered from markers', async () => {
+  const { createContext, runInContext } = await import('node:vm');
+  const source = await readFile(new URL('../app/app.mjs', import.meta.url), 'utf8');
+  const lockStart = source.indexOf('let deviceLockStatus = null;');
+  const lockEnd = source.indexOf('async function flushLogout() {');
+  const logoutStart = source.indexOf('async function logout() {');
+  const logoutEnd = source.indexOf('async function persistState() {');
+  assert.ok(lockStart >= 0 && lockEnd > lockStart && logoutStart >= 0 && logoutEnd > logoutStart);
+  const lockFragment = source.slice(lockStart, lockEnd);
+  const logoutFragment = source.slice(logoutStart, logoutEnd);
+  const escape = value => String(value ?? '').replace(/[&<>"']/g, character =>
+    ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
+  const expiry = START + LEASE;
+  let locked = null;
+  let active = { scope, baseUrl };
+  let ops = [{ id: 'pending-1', op_type: 'create_task', scope }];
+  const calls = [];
+  const rendered = [];
+  const context = createContext({
+    scope,
+    baseUrl,
+    offlineScope: scope,
+    storageReady: true,
+    storageError: false,
+    logoutKey: `logout:${baseUrl}`,
+    logoutPending: false,
+    deviceLocked: () => locked,
+    setDeviceLock: value => { locked = value || 'unknown'; calls.push(['set-lock', value]); },
+    clearDeviceLock: () => { locked = null; calls.push(['clear-lock']); },
+    getMirror: async id => id === 'active' ? active : null,
+    listOps: async () => ops,
+    quarantineScope: async value => calls.push(['quarantine', value]),
+    purgeScope: async (value, key) => calls.push(['purge', value, key]),
+    setMirror: async (id, value) => { if (id === 'active') active = value; calls.push(['set', id, value]); },
+    errorMessage: error => String(error?.message || error),
+    getQuarantineStatus: async value => value === scope
+      ? { scope, expiresAt: expiry, remainingMs: 2 * DAY + 5 * 60 * 60 * 1000 } : null,
+    listQuarantineStatuses: async () => ops.length
+      ? [{ scope, expiresAt: expiry, remainingMs: 2 * DAY + 5 * 60 * 60 * 1000, leaseMs: LEASE }] : [],
+    esc: escape,
+    t: key => messages.en[key],
+    accountLock: async run => run(),
+    flushLogout: async () => calls.push(['flush-logout']),
+    clearSession: () => calls.push(['clear-session', locked]),
+    render: () => { calls.push(['render', locked]); rendered.push(context.deviceLockHtml()); },
+    navigator: { onLine: true },
+    window: {},
+    accountChannel: { postMessage: () => calls.push(['broadcast']) },
+    toast: key => calls.push(['toast', key]),
+  });
+  runInContext(lockFragment, context);
+  runInContext(logoutFragment, context);
+
+  await context.logout();
+  assert.equal(locked, null, 'the online flush revokes the session and clears the device lock');
+  const flushIndex = calls.findIndex(call => call[0] === 'flush-logout');
+  const clearIndex = calls.findIndex(call => call[0] === 'clear-lock');
+  const renderIndex = calls.findIndex((call, index) => index > clearIndex && call[0] === 'render');
+  assert.ok(flushIndex >= 0 && clearIndex > flushIndex && renderIndex > clearIndex);
+  const last = rendered.at(-1);
+  assert.match(last, /data-device-lock="quarantine"/);
+  assert.ok(last.includes(`data-command="discard-lock" data-id="${escape(scope)}"`));
+  assert.match(last, /data-command="discard-lock"/);
 });
 
 test('the docs state the lease, the discard path and the device-local expiry without claiming a server remote wipe', () => {
