@@ -63,6 +63,22 @@ This is an exception, not a promise: authentication evidence outside that
 pending record is still pruned after 90 days, and this page does not claim that
 all evidence is retained forever.
 
+### Auth-event inventory
+
+`auth_events.event` names the activity: `login.success`, `login.failure`,
+`logout`, `session.expired`, `activation.used`, `invitation.sent`,
+`invitation.used`, `invitation_accepted`, `invitation_delivery_failed`,
+`invitation_delivery_unknown`, the passkey events, and the account lifecycle
+transitions `account.deactivate` and `account.reactivate` (server CLI only,
+see the README). A lifecycle transition writes one success row per committed
+state change with a detail payload limited to `source`, `reason`, `changed`,
+`sites_revoked`, `sessions_revoked`, `credentials_removed`,
+`memberships_removed` and `grants_removed` — never the email, tokens,
+credential ids or IP, and the reason is bounded to 200 characters with no
+newlines. A target that does not exist records one failure row with code
+`USER_NOT_FOUND`, and an attempt that changes no state writes no row.
+`LAST_OWNER` and `DEMO_ACCOUNT` refusals write nothing: nothing changed.
+
 ## Covered entities
 
 `hse_event`, `certification`, `tool`, `site`, `hse_asset`, `hse_inspection`,

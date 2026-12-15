@@ -273,6 +273,17 @@ applies the same predicate as the normal pruning path. The periodic job is
 `node scripts/retention-cleanup.mjs` (dry-run by default; `--apply --confirm` to write). The
 repository adds no scheduler; operations invokes the command from its existing schedule.
 
+### Account deactivation and reactivation
+
+Server operators can suspend and restore non-demo accounts from the server CLI, without an HTTP surface:
+
+```sh
+npm run admin -- deactivate owner@example.invalid "Off the project"
+npm run admin -- reactivate owner@example.invalid
+```
+
+Deactivation is one transaction: it sets `users.disabled_at`, revokes every session, deletes password resets, WebAuthn credentials and challenges, revokes the active `invitations.manage` permission, removes site memberships and module overrides, and revokes pending invitations issued by the account. Used or already revoked invitations are never touched, and the password hash is kept: **reactivation restores the identity and nothing else** — memberships, module grants, permissions, passkeys, reset links and sessions are not recreated, and nothing is read back from cache or audit history. Before changing anything, the command checks the last enabled owner per site: if the target is the last enabled `owner` of one or more sites it fails with `LAST_OWNER` and the site codes, and ownership must be transferred first; it never transfers ownership itself. Demo (`demo_sandbox`) accounts are refused with `DEMO_ACCOUNT`; their lifecycle stays with the demo retention policy. Repeating a command on an account that already has the requested state reports `changed:false` and changes nothing. Each committed transition writes exactly one `account.deactivate` or `account.reactivate` row in `auth_events` with a bounded detail payload (`source`, `reason`, `changed`, `sites_revoked`, `sessions_revoked`, `credentials_removed`, `memberships_removed`, `grants_removed` — never the email, tokens, credential ids or IP); an attempt that changes no state writes no event, and an unknown email writes one failure event with code `USER_NOT_FOUND`. Deactivation does not reach data a user already downloaded; the offline-copy/lease policy is tracked separately as **T8b** and is not implemented here.
+
 ### Import payload retention
 
 Run the preview against the intended database (`DATA_DIR` for SQLite, or `DB_DRIVER=pg` and `DATABASE_URL` for PostgreSQL).
