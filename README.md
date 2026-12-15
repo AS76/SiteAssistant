@@ -207,11 +207,11 @@ Each variable is closed, off or unset unless the operator sets it. An empty or w
 | `INVITATIONS_OPEN` | closed | `1` or `true` allows creating invitations |
 | `ACCESS_REQUESTS_OPEN` | closed | `1` or `true` opens the public access-request form; the approved notice and an HTTPS `PRIVACY_NOTICE_URL` are still required |
 | `ASSISTANT_INSTANCE_DISABLED` | off | `1` or `true` disables the assistant for the whole instance, before the per-site switch is read |
-| `GEOCODE_PROVIDER` | Google if `GOOGLE_MAPS_API_KEY` is set, otherwise Nominatim | `nominatim` forces Nominatim; `google` requires the key, otherwise Nominatim is used |
+| `GEOCODE_PROVIDER` | Google if `GOOGLE_MAPS_API_KEY` is set, otherwise Nominatim | `off` disables address search (empty results, zero outbound requests); `nominatim` forces Nominatim; `google` requires the key, otherwise Nominatim is used; an unknown non-empty value fails closed like `off` |
 | `GOOGLE_MAPS_API_KEY` · `NOMINATIM_URL` | unset · public Nominatim | address-search provider; one provider per request, no fallback |
 | `PRIVACY_CONFIG_JSON` · `PRIVACY_CONFIG_FILE` | unset | notice configuration; keep it outside the repository |
 
-The assistant also has a per-site switch (`sites.assistant_enabled`, off by default, changed by the site owner); there is no per-user switch. Address search has no application off-switch: it is configured on every installation, so an installation that uses it must disclose the provider in the notice. The `.env.example` file lists the placeholder for each variable.
+The assistant also has a per-site switch (`sites.assistant_enabled`, off by default, changed by the site owner); there is no per-user switch. Address search keeps its current default (Google with the key, otherwise public Nominatim) and has an explicit conservative opt-out, `GEOCODE_PROVIDER=off`, which returns empty results with zero outbound requests; it does not hide or change the search UI, which already shows its no-results hint for an empty answer. The default itself remains unchanged pending the product-owner decision on default-off. The `.env.example` file lists the placeholder for each variable.
 
 Rate limiting uses the connection peer by default. Set `TRUSTED_PROXY_IPS` to the comma-separated IP addresses of controlled reverse proxies that append or overwrite `X-Forwarded-For`. Restrict direct access to the backend so clients cannot connect from a trusted address. This also applies when trusting a loopback proxy. The server walks the forwarded chain from right to left, stopping at the first address outside that list. Password login allows ten failures per account and fifty per client IP within fifteen minutes.
 

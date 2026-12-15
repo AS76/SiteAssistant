@@ -77,12 +77,15 @@ the controller's decision.
 
 Integration disclosure matches the configured environment against the `services` rows of the
 notice, case-insensitively, on each row's name and purpose. Two integrations follow the
-server's own defaults rather than the variables alone:
+server's own resolution rather than the variables alone:
 
-- **Address search is always configured.** `server/geocode.mjs` falls back to the public
-  Nominatim instance when neither `GOOGLE_MAPS_API_KEY` nor `NOMINATIM_URL` is set, and it
-  offers no switch to disable external lookups. When no service row discloses it, the check
-  warns: the residual blocks under `--strict` instead of passing silently.
+- **Address search is configured by default.** `server/geocode.mjs` uses Google when
+  `GOOGLE_MAPS_API_KEY` is set, otherwise the public Nominatim instance. The explicit
+  conservative opt-out `GEOCODE_PROVIDER=off` (trimmed, case-insensitive) disables it: the
+  search returns empty results with zero outbound requests, and the preflight reports it as
+  not configured. An unknown non-empty value fails closed like `off`. When a configured
+  provider has no service row disclosing it, the check warns: the residual blocks under
+  `--strict` instead of passing silently.
 - **AI inference is stricter.** When `ASSISTANT_API_KEY`, `DEEPSEEK_API_KEY` or
   `ASSISTANT_BASE_URL` is set and no service row mentions AI, the check fails rather than
   warns, because sending site data to an undisclosed provider is the case the notice exists
@@ -136,6 +139,7 @@ reads the same variables from the process environment.
 | `PRIVACY_PROXY_LOG_REDACTION=1` | operator | Proxy access logs redact token query strings |
 | `PUBLIC_URL`, `HOST`, `NODE_ENV`, `APP_ENV` | installer | Technical defaults: HTTPS origin, loopback bind, `NODE_ENV` exactly `production` |
 | `INVITATIONS_OPEN`, `ACCESS_REQUESTS_OPEN`, `AUTH_BYPASS_USER`, `ALLOW_AUTH_BYPASS` | installer | Stay closed and empty on a real installation |
+| `GEOCODE_PROVIDER`, `GOOGLE_MAPS_API_KEY`, `NOMINATIM_URL` | installer | Address-search provider: `off` disables every outbound lookup, unset keeps the current default |
 
 The attestation variables are read for presence only: the preflight reports missing
 attestations and never invents a period, a schedule or a backup policy.

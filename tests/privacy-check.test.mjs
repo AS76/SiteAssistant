@@ -309,6 +309,52 @@ test('the default geocoder is disclosed or reported, never silently passed', () 
   assert.match(strictRun.stdout, /blocked by warnings under --strict/);
 });
 
+test('GEOCODE_PROVIDER=off removes address search from the configured integrations', () => {
+  // With the explicit opt-out the server performs zero outbound lookups, so an
+  // undisclosed geocoder is not a residual: the check passes with only the
+  // data_map warning left.
+  const undisclosed = approvedConfig();
+  undisclosed.services = [];
+  for (const provider of ['off', ' OFF ', 'Off']) {
+    const env = conservativeEnv(undisclosed, { GEOCODE_PROVIDER: provider });
+    const result = checkPrivacy({ env, config: undisclosed });
+    const entry = check(result, 'integrations_disclosed');
+    assert.equal(entry.status, 'pass', JSON.stringify({ provider, message: entry.message }));
+    assert.equal(result.summary.warn, 1, 'only the data_map residual remains');
+    assert.equal(result.ok, true);
+  }
+  // `off` wins even when a Google key would otherwise activate the provider.
+  const withKey = conservativeEnv(undisclosed, { GEOCODE_PROVIDER: 'off', GOOGLE_MAPS_API_KEY: 'synthetic-key' });
+  assert.equal(check(checkPrivacy({ env: withKey, config: undisclosed }), 'integrations_disclosed').status, 'pass');
+});
+
+test('an unknown GEOCODE_PROVIDER fails closed: address search is not configured', () => {
+  const undisclosed = approvedConfig();
+  undisclosed.services = [];
+  const env = conservativeEnv(undisclosed, { GEOCODE_PROVIDER: 'opencage' });
+  const result = checkPrivacy({ env, config: undisclosed });
+  assert.equal(check(result, 'integrations_disclosed').status, 'pass');
+  assert.equal(result.summary.warn, 1);
+});
+
+test('the default and every explicit provider value keep address search configured', () => {
+  const undisclosed = approvedConfig();
+  undisclosed.services = [];
+  for (const overrides of [
+    { GOOGLE_MAPS_API_KEY: 'synthetic-key' },
+    { GEOCODE_PROVIDER: 'google', GOOGLE_MAPS_API_KEY: 'synthetic-key' },
+    { GEOCODE_PROVIDER: 'google' },
+    { GEOCODE_PROVIDER: 'nominatim' },
+    { GEOCODE_PROVIDER: ' NOMINATIM ' },
+  ]) {
+    const env = conservativeEnv(undisclosed, overrides);
+    const result = checkPrivacy({ env, config: undisclosed });
+    const entry = check(result, 'integrations_disclosed');
+    assert.equal(entry.status, 'warn', JSON.stringify(overrides));
+    assert.match(entry.message, /address search/);
+  }
+});
+
 test('undisclosed mail, storage and geocoder integrations warn but do not fail', () => {
   const undisclosed = approvedConfig();
   undisclosed.services = [];
