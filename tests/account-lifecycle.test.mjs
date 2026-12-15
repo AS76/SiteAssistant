@@ -3,13 +3,25 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { isPg, openTestDb } from './helpers/db.mjs';
-import { deactivateAccount, reactivateAccount } from '../server/admin.mjs';
+import { canManageInvitations, deactivateAccount, reactivateAccount } from '../server/admin.mjs';
 import { authenticate, createLoginLimiter, hashPassword, login, tokenHash } from '../server/auth.mjs';
 import { readPasswordReset } from '../server/signup.mjs';
-import { activateInvitation, readInvitation } from '../server/invitations.mjs';
+import { activateInvitation, createInvitation, readInvitation, reissueInvitation, retryInvitation } from '../server/invitations.mjs';
 
 const PASSWORD = 'Synthetic-lifecycle-1!';
 const RESET_TOKEN = 'reset-token-abcdefghijklmnopqrstuvwxyz12345';
+const INVITE_PUBLIC_URL = 'https://invite.example.invalid';
+
+// Invitation issuance is gated by the environment at call time; open it for
+// the tests that mint invitations and restore the previous value afterwards.
+function useInvitationsOpen(t) {
+  const previous = process.env.INVITATIONS_OPEN;
+  process.env.INVITATIONS_OPEN = '1';
+  t.after(() => {
+    if (previous === undefined) delete process.env.INVITATIONS_OPEN;
+    else process.env.INVITATIONS_OPEN = previous;
+  });
+}
 
 // Every detail payload of a committed lifecycle event must stay within this
 // key set: never email, tokens, credential ids or IP.
@@ -419,7 +431,7 @@ test('concurrent deactivations serialize on the shared site locks on PostgreSQL'
 // relation lock on `sites` that is not a row lock.
 // ---------------------------------------------------------------------------
 
-const waitForBlocked = async (probe, schema, { blockedBy, holds = [] }) => {
+const waitForBlocked = async (probe, schema, { blockedBy, holds = [], without = [] }) => {
   const deadline = Date.now() + 10000;
   for (;;) {
     const candidates = await probe.all(
@@ -436,6 +448,9 @@ const waitForBlocked = async (probe, schema, { blockedBy, holds = [] }) => {
       const granted = locks.filter(row => row.granted).map(row => row.relname);
       for (const relation of holds) {
         assert.ok(granted.includes(relation), `the blocked backend must hold a lock on ${relation}`);
+      }
+      for (const relation of without) {
+        assert.ok(!granted.includes(relation), `the blocked backend must not hold a lock on ${relation}`);
       }
       return;
     }
@@ -606,6 +621,193 @@ test('activation keeps the invitation lock before the site lock on PostgreSQL',
     const member = await db.get('SELECT role FROM site_members WHERE site_id = ? AND user_id = ?',
       site.id, (await db.get("SELECT id FROM users WHERE email = 'lock-order-activator@example.invalid'")).id);
     assert.equal(member.role, 'editor');
+  });
+
+// ---------------------------------------------------------------------------
+// Invitation-issuance race with deactivation. `createInvitation` and
+// `reissueInvitation` serialize on the issuing account's user row — the same
+// first lock `deactivateAccount` takes — and recheck authority after the lock,
+// so a pending invitation minted by a disabled account cannot survive the
+// deactivation that won the race. The deterministic serialized-driver tests
+// below pin the two commit orders; the PostgreSQL tests pin the blocking
+// behavior itself with a real second connection.
+// ---------------------------------------------------------------------------
+
+test('a disabled user loses invitation authority even with a live permission row', async t => {
+  const db = await fixture(t);
+  const user = await createUser(db, { email: 'authority@example.invalid' });
+  await permissionGrant(db, user.id);
+  assert.equal(await canManageInvitations(db, user.id), true);
+  await db.run('UPDATE users SET disabled_at = ? WHERE id = ?', new Date().toISOString(), user.id);
+  assert.equal(await canManageInvitations(db, user.id), false);
+});
+
+test('an invitation committed before deactivation wins the user lock and is revoked by it', async t => {
+  useInvitationsOpen(t);
+  const db = await fixture(t);
+  const actor = await createUser(db, { email: 'issuer-first@example.invalid' });
+  await permissionGrant(db, actor.id);
+  const invitation = await createInvitation(db, 'invitee-first@example.invalid', actor.id, {
+    mailer: async () => {}, publicUrl: INVITE_PUBLIC_URL,
+  });
+  assert.ok(invitation.id);
+  const result = await deactivateAccount(db, actor.email);
+  assert.equal(result.changed, true);
+  assert.equal(result.invitations_revoked, 1);
+  assert.ok((await db.get('SELECT revoked_at FROM invitations WHERE id = ?', invitation.id)).revoked_at);
+});
+
+test('after deactivation commits the post-lock authority recheck refuses creation with FORBIDDEN', async t => {
+  useInvitationsOpen(t);
+  const db = await fixture(t);
+  const actor = await createUser(db, { email: 'issuer-after@example.invalid' });
+  await permissionGrant(db, actor.id);
+  await deactivateAccount(db, actor.email);
+  await t.assert.rejects(createInvitation(db, 'invitee-after@example.invalid', actor.id, {
+    mailer: async () => {}, publicUrl: INVITE_PUBLIC_URL,
+  }), { status: 403, code: 'FORBIDDEN' });
+  assert.equal(await count(db, 'SELECT COUNT(*) AS total FROM invitations'), 0);
+});
+
+test('a deactivated creator cannot reissue and no replacement invitation is minted', async t => {
+  useInvitationsOpen(t);
+  const db = await fixture(t);
+  const creator = await createUser(db, { email: 'reissue-creator@example.invalid' });
+  await permissionGrant(db, creator.id);
+  const pending = await addInvitation(db, { createdBy: creator.id, email: 'reissue-invitee@example.invalid' });
+  await deactivateAccount(db, creator.email);
+  await t.assert.rejects(reissueInvitation(db, 'reissue-invitee@example.invalid', {
+    mailer: async () => {}, publicUrl: INVITE_PUBLIC_URL,
+  }), { status: 404, code: 'INVITATION_NOT_FOUND' });
+  // The revoked previous invitation is the only row: the refusal minted nothing.
+  const rows = await db.all('SELECT id, revoked_at FROM invitations WHERE email = ?', 'reissue-invitee@example.invalid');
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].id, pending);
+  assert.ok(rows[0].revoked_at);
+});
+
+test('retry cannot resurrect a revoked or used invitation', async t => {
+  const db = await fixture(t);
+  const creator = await createUser(db, { email: 'retry-creator@example.invalid' });
+  const revoked = await addInvitation(db, { createdBy: creator.id, email: 'retry-revoked@example.invalid' });
+  await db.run('UPDATE invitations SET revoked_at = ? WHERE id = ?', new Date().toISOString(), revoked);
+  const used = await addInvitation(db, { createdBy: creator.id, email: 'retry-used@example.invalid', used: true });
+  const options = { mailer: async () => {}, publicUrl: INVITE_PUBLIC_URL };
+  await t.assert.rejects(retryInvitation(db, revoked, options), { status: 404, code: 'INVITATION_NOT_FOUND' });
+  await t.assert.rejects(retryInvitation(db, 'retry-used@example.invalid', options), { status: 404, code: 'INVITATION_NOT_FOUND' });
+  // Neither attempt minted a row or claimed delivery on the dead invitations.
+  assert.equal(await count(db, 'SELECT COUNT(*) AS total FROM invitations'), 2);
+  assert.equal((await db.get('SELECT delivery_attempts FROM invitations WHERE id = ?', revoked)).delivery_attempts, 0);
+  assert.equal((await db.get('SELECT delivery_attempts FROM invitations WHERE id = ?', used)).delivery_attempts, 0);
+});
+
+// Holds the first `UPDATE users SET id = id` statement of a transaction — the
+// user row lock `deactivateAccount` takes — until the caller releases it, and
+// reports the backend pid that owns the lock.
+function holdUserLock(connection, intercept) {
+  let remaining = 1;
+  return {
+    transaction: fn => connection.transaction(tx => fn({
+      ...tx,
+      get: (sql, ...params) => {
+        if (sql.trimStart().startsWith('UPDATE users SET id = id') && remaining > 0) {
+          remaining -= 1;
+          return intercept(tx, () => tx.get(sql, ...params));
+        }
+        return tx.get(sql, ...params);
+      },
+    })),
+  };
+}
+
+const holdDeactivation = (connection, { notifyLocked, release }) => holdUserLock(connection, async (tx, run) => {
+  const result = await run();
+  const [{ pid }] = await tx.all('SELECT pg_backend_pid() AS pid');
+  notifyLocked(pid);
+  await release;
+  return result;
+});
+
+test('creation is serialized on the actor user row on PostgreSQL: it blocks on deactivation and is refused after it commits',
+  { skip: !isPg, timeout: 30000 }, async t => {
+    useInvitationsOpen(t);
+    const { db, reopen, close } = await openTestDb();
+    const peer = await reopen();
+    const probe = await reopen();
+    t.after(async () => { await probe.close(); await peer.close(); await close(); });
+    const actor = await createUser(db, { email: 'pg-issuer@example.invalid' });
+    await permissionGrant(db, actor.id);
+
+    const { promise: locked, resolve: notifyLocked } = Promise.withResolvers();
+    const { promise: release, resolve: releaseUser } = Promise.withResolvers();
+    t.signal.addEventListener('abort', releaseUser, { once: true });
+    // Deactivation acquires the actor's user row lock and holds it, so the
+    // concurrent creation is forced to reach the same row lock before the
+    // deactivation commits — the exact serialization the fix relies on.
+    const deactivation = deactivateAccount(holdDeactivation(db, { notifyLocked, release }), actor.email, 'Race');
+    const deactivationPid = await Promise.race([locked, deactivation]);
+
+    const creation = createInvitation(peer, 'pg-invitee@example.invalid', actor.id, {
+      mailer: async () => {}, publicUrl: INVITE_PUBLIC_URL,
+    });
+    const schema = (await probe.get('SELECT current_schema() AS schema')).schema;
+    // While blocked on the user row, the creation backend holds the users
+    // relation lock and nothing on invitations: the user lock is first.
+    await waitForBlocked(probe, schema, { blockedBy: deactivationPid, holds: ['users'], without: ['invitations'] });
+
+    releaseUser();
+    const settled = await Promise.allSettled([deactivation, creation]);
+    // No deadlock: both transactions complete, exactly one outcome each.
+    assert.equal(settled[0].status, 'fulfilled');
+    assert.equal(settled[0].value.changed, true);
+    // The post-lock authority recheck sees the committed deactivation.
+    assert.equal(settled[1].status, 'rejected');
+    assert.equal(settled[1].reason.code, 'FORBIDDEN');
+    assert.equal(settled[1].reason.status, 403);
+    // The disabled issuer kept no pending invitation.
+    assert.equal(await count(db, 'SELECT COUNT(*) AS total FROM invitations WHERE created_by = ?', actor.id), 0);
+    assert.equal(await count(db, "SELECT COUNT(*) AS total FROM invitations WHERE email = 'pg-invitee@example.invalid' AND used_at IS NULL AND revoked_at IS NULL"), 0);
+  });
+
+test('reissue is serialized on the original creator user row on PostgreSQL: it blocks and refuses after deactivation commits',
+  { skip: !isPg, timeout: 30000 }, async t => {
+    useInvitationsOpen(t);
+    const { db, reopen, close } = await openTestDb();
+    const peer = await reopen();
+    const probe = await reopen();
+    t.after(async () => { await probe.close(); await peer.close(); await close(); });
+    const creator = await createUser(db, { email: 'pg-reissuer@example.invalid' });
+    await permissionGrant(db, creator.id);
+    const pending = await addInvitation(db, {
+      createdBy: creator.id, email: 'pg-reissue-invitee@example.invalid',
+    });
+
+    const { promise: locked, resolve: notifyLocked } = Promise.withResolvers();
+    const { promise: release, resolve: releaseUser } = Promise.withResolvers();
+    t.signal.addEventListener('abort', releaseUser, { once: true });
+    // The previous invitation is still pending while deactivation holds the
+    // creator's user row lock: the reissue passes its outside read, then must
+    // block on the same user row before touching any invitation.
+    const deactivation = deactivateAccount(holdDeactivation(db, { notifyLocked, release }), creator.email, 'Race');
+    const deactivationPid = await Promise.race([locked, deactivation]);
+
+    const reissue = reissueInvitation(peer, 'pg-reissue-invitee@example.invalid', {
+      mailer: async () => {}, publicUrl: INVITE_PUBLIC_URL,
+    });
+    const schema = (await probe.get('SELECT current_schema() AS schema')).schema;
+    await waitForBlocked(probe, schema, { blockedBy: deactivationPid, holds: ['users'], without: ['invitations'] });
+
+    releaseUser();
+    const settled = await Promise.allSettled([deactivation, reissue]);
+    assert.equal(settled[0].status, 'fulfilled');
+    assert.equal(settled[0].value.changed, true);
+    // Deactivation revoked the previous invitation; the blocked reissue must
+    // refuse and must not mint a replacement for the disabled creator.
+    assert.equal(settled[1].status, 'rejected');
+    assert.equal(settled[1].reason.code, 'INVITATION_NOT_FOUND');
+    assert.equal(settled[1].reason.status, 404);
+    assert.ok((await db.get('SELECT revoked_at FROM invitations WHERE id = ?', pending)).revoked_at);
+    assert.equal(await count(db, "SELECT COUNT(*) AS total FROM invitations WHERE email = 'pg-reissue-invitee@example.invalid' AND used_at IS NULL AND revoked_at IS NULL"), 0);
   });
 
 test('demo accounts are refused with DEMO_ACCOUNT and stay untouched', async t => {

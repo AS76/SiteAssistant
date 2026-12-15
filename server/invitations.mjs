@@ -189,6 +189,14 @@ export async function createInvitation(db, email, actor, {
   const id = await db.transaction(async tx => {
     const now = new Date();
     const at = now.toISOString();
+    // Serialize with the actor's account lifecycle before any invitation row
+    // is locked or written. `deactivateAccount` acquires this same user row
+    // lock first, so either it commits before this transaction and the
+    // post-lock authority recheck below refuses, or it waits here and its
+    // revocation pass sees the invitation created by this transaction. This
+    // keeps the lock order user → invitation → site, the same order
+    // `deactivateAccount` follows, so no deadlock cycle is introduced.
+    await tx.run('UPDATE users SET id = id WHERE id = ?', actor);
     const expired = await tx.get(`UPDATE invitations SET revoked_at = ?
       WHERE email = ? AND ${pending} AND expires_at <= ? RETURNING id`, at, email, at);
     if (!await canManageInvitations(tx, actor)) throw forbidden();
@@ -311,12 +319,21 @@ export async function reissueInvitation(db, value, { mailer, publicUrl }) {
   assertInvitationsOpen();
   const url = deliveryUrl(mailer, publicUrl);
   const [field, target] = invitationSelector(value);
-  const current = await db.get(`SELECT id FROM invitations WHERE ${field} = ? AND ${pending}`, target);
+  const current = await db.get(`SELECT id, created_by FROM invitations WHERE ${field} = ? AND ${pending}`, target);
   if (!current) throw notFound();
   const token = randomBytes(32).toString('base64url');
   const id = await db.transaction(async tx => {
     const now = new Date();
     const at = now.toISOString();
+    // Same serialization as createInvitation: the original creator's user row
+    // is locked first, in the user → invitation order `deactivateAccount`
+    // follows. A concurrent deactivation either commits first — the creator is
+    // then disabled and the previous invitation revoked, so the rechecks below
+    // refuse — or waits for this transaction and revokes the replacement when
+    // it runs. Either way the disabled account never keeps a usable pending
+    // invitation.
+    const creator = await tx.get('UPDATE users SET id = id WHERE id = ? RETURNING id, disabled_at', current.created_by);
+    if (!creator || creator.disabled_at) throw notFound();
     const previous = await tx.get(`UPDATE invitations SET revoked_at = ?
       WHERE id = ? AND ${pending} RETURNING id, email, created_by, locale, site_id, site_role`, at, current.id);
     if (!previous) throw notFound();

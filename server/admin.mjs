@@ -8,8 +8,12 @@ import { normalizeEmail } from './signup.mjs';
 export const INVITATION_PERMISSION = 'invitations.manage';
 
 export async function canManageInvitations(db, userId) {
+  // A disabled account loses the authority even when a permission row is still
+  // active: deactivation revokes grants, but a pre-deactivation snapshot or a
+  // stale row must never let a disabled actor pass the post-lock recheck.
   return Boolean(await db.get(`SELECT p.user_id FROM user_permissions p JOIN users u ON u.id = p.user_id
-    WHERE p.user_id = ? AND p.permission = ? AND p.revoked_at IS NULL AND NOT u.demo_sandbox`, userId, INVITATION_PERMISSION));
+    WHERE p.user_id = ? AND p.permission = ? AND p.revoked_at IS NULL AND NOT u.demo_sandbox
+      AND u.disabled_at IS NULL`, userId, INVITATION_PERMISSION));
 }
 
 export async function changePermission(db, action, permission, address) {
