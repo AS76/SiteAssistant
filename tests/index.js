@@ -94,6 +94,7 @@ import './retention.test.mjs';
 import './retention-pg-transaction.test.mjs';
 import './import-mappings.test.mjs';
 import './offline.test.mjs';
+import './quarantine-lease.test.mjs';
 
 import './task-verification-ui.test.mjs';
 import './increment-16-ui.test.mjs';

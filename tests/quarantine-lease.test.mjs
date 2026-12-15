@@ -1,0 +1,444 @@
+// H2.1 T8b — bounded quarantine lease for offline sensitive state.
+//
+// The quarantined offline queue is retained for at most 30 days unless the
+// original identity signs back in or the user discards it explicitly. These
+// tests run against the mock IndexedDB with an injectable short lease and a
+// controlled clock: no sleeps, no real IndexedDB, no server.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
+import {
+  LEGACY_LEASE_MIGRATION_EPOCH, QUARANTINE_LEASE_MS, createOfflineStore, scopeFor,
+} from '../app/offline.mjs';
+import { messages } from '../app/i18n.mjs';
+import { mockIndexedDB, mockLocks } from './helpers/indexeddb.mjs';
+
+const baseUrl = 'https://example.invalid';
+const userId = 'synthetic-user';
+const otherUserId = 'other-user';
+const scope = scopeFor(baseUrl, userId);
+const otherScope = scopeFor(baseUrl, otherUserId);
+const otherSiteScope = scopeFor('https://other.invalid', userId);
+const DAY = 24 * 60 * 60 * 1000;
+const LEASE = 3 * DAY;
+const START = Date.parse('2026-12-01T00:00:00Z');
+const task = { siteId: 'synthetic-site', title: 'Synthetic task', assignee: 'Executor', reviewer: 'Verifier', status: 'todo' };
+const diary = { siteId: task.siteId, date: '2026-12-02', shift: 'day', actual: 'Synthetic work' };
+
+async function fixture() {
+  const indexedDB = mockIndexedDB(), locks = mockLocks();
+  let clock = START;
+  const store = createOfflineStore({ indexedDB, locks, leaseMs: LEASE, now: () => clock });
+  return { store, indexedDB, locks, clock: value => { clock = value; } };
+}
+// Raw row write/delete without a store helper, for state the pre-T8b code left
+// behind (a scope without any quarantine marker).
+async function rawTx(store, names, run) {
+  const db = await store.openDb();
+  await new Promise((resolve, reject) => {
+    const tx = db.transaction(names, 'readwrite');
+    tx.oncomplete = resolve;
+    tx.onabort = tx.onerror = () => reject(tx.error);
+    run(tx);
+  });
+}
+const deleteMirror = (store, id) => rawTx(store, ['mirror'], tx => tx.objectStore('mirror').delete(id));
+const putMapping = (store, id, value) => rawTx(store, ['mappings'], tx => tx.objectStore('mappings').put({ id, value }));
+
+test('the 30-day lease parameter is stable and the store accepts a shorter injectable lease', () => {
+  assert.equal(QUARANTINE_LEASE_MS, 30 * 24 * 60 * 60 * 1000);
+  assert.match(LEGACY_LEASE_MIGRATION_EPOCH, /^\d{4}-\d{2}-\d{2}T00:00:00Z$/);
+  assert.ok(Number.isFinite(Date.parse(LEGACY_LEASE_MIGRATION_EPOCH)));
+});
+
+test('a quarantined scope keeps its queue and shows the remaining lease before the boundary', async () => {
+  const f = await fixture();
+  f.clock(START);
+  await f.store.setMirror('active', { scope, baseUrl, session: { user: { id: userId } } });
+  await f.store.setMirror(`state:${scope}`, { tasks: [{ id: 'readable' }] });
+  const op = await f.store.enqueue({ scope, op_type: 'create_task', payload: task });
+  await f.store.quarantineScope(scope);
+  await f.store.setMirror('active', null);
+  // Quarantine removes the readable copy, keeps the queue and records the lease.
+  assert.equal(await f.store.getMirror(`state:${scope}`), undefined);
+  assert.deepEqual(await f.store.listOps(scope), [op]);
+  const status = await f.store.getQuarantineStatus(scope);
+  assert.equal(status.scope, scope);
+  assert.equal(status.expiresAt, START + LEASE);
+  assert.equal(status.remainingMs, LEASE);
+  assert.equal(await f.store.getQuarantineStatus(otherScope), null, 'another scope has no quarantine');
+  // Just before the boundary nothing is evicted.
+  f.clock(START + LEASE - 1);
+  assert.deepEqual(await f.store.runQuarantineMaintenance(), { migrated: [], expired: [] });
+  assert.deepEqual(await f.store.listOps(scope), [op]);
+  assert.equal((await f.store.getQuarantineStatus(scope)).remainingMs, 1);
+});
+
+test('the boundary evicts exactly the expired scope: queue, mappings, mirror, marker, cache pointer untouched elsewhere', async () => {
+  const f = await fixture();
+  f.clock(START);
+  await f.store.setMirror('active', { scope, baseUrl, session: { user: { id: userId } } });
+  await f.store.setMirror(`state:${scope}`, { tasks: [] });
+  await f.store.enqueue({ scope, op_type: 'create_task', payload: task });
+  await putMapping(f.store, `${scope}:client-id`, { id: 'server-id' });
+  // A second site's quarantined work must survive the first scope's expiry.
+  const otherOp = await f.store.enqueue({ scope: otherScope, op_type: 'create_diary', payload: diary });
+  await f.store.setMirror(`state:${otherScope}`, { diary: [{ id: 'other-readable' }] });
+  await f.store.quarantineScope(scope);
+  // The second scope is quarantined later, so its lease outlives the boundary.
+  f.clock(START + 1 * DAY);
+  await f.store.quarantineScope(otherScope);
+  // The active pointer now refers to a different account; eviction must keep it.
+  await f.store.setMirror('active', { scope: otherSiteScope, baseUrl });
+
+  f.clock(START + LEASE);
+  assert.deepEqual(await f.store.runQuarantineMaintenance(), { migrated: [], expired: [scope] });
+  assert.deepEqual(await f.store.listOps(scope), []);
+  assert.equal(await f.store.getMirror(`state:${scope}`), undefined);
+  assert.equal(await f.store.getQuarantineStatus(scope), null);
+  assert.equal(await f.store.confirmedCreation(scope, 'client-id'), undefined);
+  // The other account's scope, its queue, mirror, mapping data and the active
+  // pointer to a third scope are all intact. Its readable state was removed by
+  // its own quarantine, not by the other scope's expiry.
+  assert.deepEqual(await f.store.listOps(otherScope), [otherOp]);
+  assert.equal(await f.store.getMirror(`state:${otherScope}`), undefined);
+  assert.ok(await f.store.getQuarantineStatus(otherScope));
+  assert.deepEqual(await f.store.getMirror('active'), { scope: otherSiteScope, baseUrl });
+  // Maintenance is idempotent for the already-evicted scope.
+  f.clock(START + LEASE + 1);
+  assert.deepEqual(await f.store.runQuarantineMaintenance(), { migrated: [], expired: [] });
+});
+
+test('discard removes exactly one quarantined scope and preserves another site’s queue', async () => {
+  const f = await fixture();
+  f.clock(START);
+  await f.store.setMirror('active', { scope, baseUrl });
+  await f.store.setMirror(`state:${scope}`, { tasks: [] });
+  await f.store.enqueue({ scope, op_type: 'create_task', payload: task });
+  const otherOp = await f.store.enqueue({ scope: otherScope, op_type: 'create_task', payload: task });
+  await f.store.setMirror(`state:${otherScope}`, { tasks: [{ id: 'other' }] });
+  await f.store.quarantineScope(scope);
+  await f.store.quarantineScope(otherScope);
+  await f.store.setMirror('active', { scope: otherScope, baseUrl });
+
+  await f.store.discardQuarantine(scope);
+  assert.deepEqual(await f.store.listOps(scope), []);
+  assert.equal(await f.store.getQuarantineStatus(scope), null);
+  assert.equal(await f.store.getMirror(`state:${scope}`), undefined);
+  // The other site's quarantine and its queue are untouched; its active pointer
+  // survives because the discard targets the exact other scope.
+  assert.deepEqual(await f.store.listOps(otherScope), [otherOp]);
+  assert.equal(await f.store.getMirror(`state:${otherScope}`), undefined, 'the other scope keeps its quarantined (unreadable) state');
+  assert.ok(await f.store.getQuarantineStatus(otherScope));
+  assert.deepEqual(await f.store.getMirror('active'), { scope: otherScope, baseUrl });
+});
+
+test('a fresh verified session of the same user and scope replays unexpired quarantined work', async () => {
+  const f = await fixture();
+  f.clock(START);
+  await f.store.setMirror('active', { scope, baseUrl, session: { user: { id: userId } } });
+  const op = await f.store.enqueue({ scope, op_type: 'create_task', payload: task });
+  await f.store.quarantineScope(scope);
+  await f.store.setMirror('active', null);
+  f.clock(START + 1 * DAY);
+  assert.deepEqual(await f.store.runQuarantineMaintenance(), { migrated: [], expired: [] });
+  // The app clears the marker only after a verified api.me() of the same identity.
+  await f.store.clearQuarantine(scope);
+  const session = { user: { id: userId } };
+  await f.store.setMirror('active', { scope, baseUrl, session });
+  const api = {
+    baseUrl,
+    me: async () => session,
+    createTask: async (payload, { idempotencyKey }) => {
+      assert.equal(idempotencyKey, op.idempotency_key);
+      return { ...payload, id: 'server-task' };
+    },
+  };
+  assert.deepEqual(await f.store.replayOps(api, { scope, userId }), { confirmed: 1, failed: 0, pending: 0 });
+  assert.deepEqual(await f.store.listOps(scope), []);
+  assert.equal(await f.store.getQuarantineStatus(scope), null);
+});
+
+test('legacy quarantined scopes get a lease from the newest stored operation time and are never expired by the migration', async () => {
+  const f = await fixture();
+  f.clock(START);
+  await f.store.setMirror('active', { scope, baseUrl, session: { user: { id: userId } } });
+  // Pre-T8b quarantine: state removed, active cleared, no lease marker at all.
+  const op = await f.store.enqueue({ scope, op_type: 'create_task', payload: task, created_at: '2026-11-30T12:00:00Z' });
+  await deleteMirror(f.store, `state:${scope}`);
+  await f.store.setMirror('active', null);
+  assert.equal(await f.store.getQuarantineStatus(scope), null);
+
+  const report = await f.store.runQuarantineMaintenance();
+  assert.deepEqual(report, { migrated: [scope], expired: [] });
+  // Conservative known stored time: the lease starts at the newest operation.
+  const marker = await f.store.getQuarantineStatus(scope);
+  assert.equal(marker.legacy, true);
+  assert.equal(marker.expiresAt, Date.parse(op.created_at) + LEASE);
+  assert.ok(marker.expiresAt < START + LEASE, 'the stored operation time bounds the lease, not the migration moment');
+  assert.deepEqual(await f.store.listOps(scope), [op], 'the migration pass never destroys queued work');
+  // A re-run keeps the initialized marker instead of re-migrating or expiring.
+  assert.deepEqual(await f.store.runQuarantineMaintenance(), { migrated: [], expired: [] });
+});
+
+test('a legacy scope whose stored operation time predates the lease gets one final grace window at first open', async () => {
+  const f = await fixture();
+  f.clock(START);
+  await f.store.setMirror('active', { scope, baseUrl, session: { user: { id: userId } } });
+  // A valid operation timestamp older than the lease: computed candidate is in the past.
+  const oldCreatedAt = '2026-11-20T00:00:00Z';
+  assert.ok(Date.parse(oldCreatedAt) + LEASE < START);
+  const op = await f.store.enqueue({ scope, op_type: 'create_task', payload: task, created_at: oldCreatedAt });
+  await deleteMirror(f.store, `state:${scope}`);
+  await f.store.setMirror('active', null);
+
+  // First maintenance/migration pass never evicts; it grants one final full lease.
+  assert.deepEqual(await f.store.runQuarantineMaintenance(), { migrated: [scope], expired: [] });
+  const marker = await f.store.getQuarantineStatus(scope);
+  assert.equal(marker.legacy, true);
+  assert.equal(marker.expiresAt, START + LEASE);
+  assert.deepEqual(await f.store.listOps(scope), [op], 'the migration pass preserves the queue');
+
+  // Normal expiry applies after the grace marker: preserved just before the boundary.
+  f.clock(START + LEASE - 1);
+  assert.deepEqual(await f.store.runQuarantineMaintenance(), { migrated: [], expired: [] });
+  assert.deepEqual(await f.store.listOps(scope), [op]);
+  // Evicted exactly at the new expiry boundary.
+  f.clock(START + LEASE);
+  assert.deepEqual(await f.store.runQuarantineMaintenance(), { migrated: [], expired: [scope] });
+  assert.deepEqual(await f.store.listOps(scope), []);
+  assert.equal(await f.store.getQuarantineStatus(scope), null);
+});
+
+test('legacy scopes with an unreadable operation time fall back to the bounded migration date', async () => {
+  const f = await fixture();
+  f.clock(START);
+  await f.store.setMirror('active', { scope, baseUrl, session: { user: { id: userId } } });
+  await f.store.enqueue({ scope, op_type: 'create_task', payload: task, created_at: 'not-a-timestamp' });
+  await deleteMirror(f.store, `state:${scope}`);
+  await f.store.setMirror('active', null);
+
+  assert.deepEqual(await f.store.runQuarantineMaintenance(), { migrated: [scope], expired: [] });
+  const marker = await f.store.getQuarantineStatus(scope);
+  assert.equal(marker.legacy, true);
+  // Unreadable time → the fixed migration epoch, still clamped to stay in the future.
+  assert.equal(marker.expiresAt, Date.parse(LEGACY_LEASE_MIGRATION_EPOCH) + LEASE);
+});
+
+test('a different user, site or base URL cannot replay a quarantined scope and the queue never leaks into the new session', async () => {
+  const f = await fixture();
+  f.clock(START);
+  await f.store.setMirror('active', { scope, baseUrl, session: { user: { id: userId } } });
+  const original = await f.store.enqueue({ scope, op_type: 'create_task', payload: task });
+  await f.store.quarantineScope(scope);
+  await f.store.setMirror('active', null);
+
+  // A different account becomes active and its own queue replays normally.
+  const otherOp = await f.store.enqueue({ scope: otherScope, op_type: 'create_task', payload: { ...task, siteId: 'other-site' } });
+  const session = { user: { id: otherUserId } };
+  const keys = [];
+  const api = {
+    baseUrl,
+    me: async () => session,
+    createTask: async (payload, { idempotencyKey }) => { keys.push(idempotencyKey); return { ...payload, id: 'other-server-task' }; },
+  };
+  await f.store.setMirror('active', { scope: otherScope, baseUrl, session });
+  assert.deepEqual(await f.store.replayOps(api, { scope: otherScope, userId: otherUserId }), { confirmed: 1, failed: 0, pending: 0 });
+  assert.deepEqual(keys, [otherOp.idempotency_key]);
+  // The original scope's work stays quarantined: no leak into the new session.
+  assert.deepEqual(await f.store.listOps(scope), [original]);
+  assert.deepEqual(await f.store.listOps(otherScope), []);
+  // Selecting the cached scope without its identity replays nothing.
+  assert.deepEqual(await f.store.replayOps(api, { scope, userId: otherUserId }), { confirmed: 0, failed: 0, pending: 0 });
+  assert.deepEqual(await f.store.listOps(scope), [original]);
+  // A different base URL blocks replay even with the right scope string shape.
+  const otherBase = { baseUrl: 'https://other.invalid', me: async () => session, createTask: async () => assert.fail('never called') };
+  assert.deepEqual(await f.store.replayOps(otherBase, { scope, userId: otherUserId }), { confirmed: 0, failed: 0, pending: 0 });
+  // An unexpired quarantine is not evicted for the other account's benefit.
+  f.clock(START + LEASE - 1);
+  assert.deepEqual(await f.store.runQuarantineMaintenance(), { migrated: [], expired: [] });
+  assert.deepEqual(await f.store.listOps(scope), [original]);
+});
+
+test('a fresh auth denial quarantines the queue, drops readable state and clears every scoped API data cache', async () => {
+  const { createContext, runInContext } = await import('node:vm');
+  const source = await readFile(new URL('../app/app.mjs', import.meta.url), 'utf8');
+  const start = source.indexOf('async function forgetActive() {');
+  const end = source.indexOf('async function runLeaseMaintenance() {');
+  assert.ok(start >= 0 && end > start);
+  const fragment = source.slice(start, end);
+  const cachesMap = new Map([
+    [`siteassistant-v15-114-shell`, 'shell'],
+    [`siteassistant-v15-114-data-${encodeURIComponent(scope)}`, 'cached'],
+    [`siteassistant-v15-114-data-${encodeURIComponent(otherScope)}`, 'other'],
+  ]);
+  const calls = [];
+  const caches = {
+    async keys() { return [...cachesMap.keys()]; },
+    async delete(key) { calls.push(['delete-cache', key]); return cachesMap.delete(key); },
+  };
+  // Queue present → quarantineScope + clear active + drop every -data- cache.
+  const context = createContext({
+    storageReady: true,
+    getMirror: async id => (id === 'active' ? { scope, baseUrl } : null),
+    listOps: async () => [{ id: 'pending-1' }],
+    purgeScope: async () => calls.push(['purge']),
+    quarantineScope: async value => calls.push(['quarantine', value]),
+    setMirror: async (id, value) => calls.push(['set', id, value]),
+    window: { caches },
+    caches,
+  });
+  runInContext(fragment, context);
+  await context.forgetActive();
+  assert.deepEqual(calls.filter(call => call[0] === 'quarantine'), [['quarantine', scope]]);
+  assert.deepEqual(calls.filter(call => call[0] === 'set'), [['set', 'active', null]]);
+  assert.equal(calls.some(call => call[0] === 'purge'), false);
+  assert.equal(cachesMap.has(`siteassistant-v15-114-data-${encodeURIComponent(scope)}`), false);
+  assert.equal(cachesMap.has(`siteassistant-v15-114-data-${encodeURIComponent(otherScope)}`), false);
+  assert.equal(cachesMap.has('siteassistant-v15-114-shell'), true, 'the shell cache is never touched');
+
+  // Empty queue → the whole scope is purged, still with the data caches gone.
+  calls.length = 0;
+  const empty = createContext({
+    storageReady: true,
+    getMirror: async id => (id === 'active' ? { scope, baseUrl } : null),
+    listOps: async () => [],
+    purgeScope: async () => calls.push(['purge']),
+    quarantineScope: async () => calls.push(['quarantine']),
+    setMirror: async () => calls.push(['set']),
+    window: { caches },
+    caches,
+  });
+  runInContext(fragment, empty);
+  await empty.forgetActive();
+  assert.ok(calls.some(call => call[0] === 'purge'));
+  assert.equal(calls.some(call => call[0] === 'quarantine'), false);
+  assert.equal(calls.some(call => call[0] === 'set'), false);
+
+  // No Cache API in the browser → no cache access at all, no failure.
+  calls.length = 0;
+  const noCaches = createContext({
+    storageReady: true,
+    getMirror: async () => ({ scope, baseUrl }),
+    listOps: async () => [],
+    purgeScope: async () => calls.push(['purge']),
+    quarantineScope: async () => calls.push(['quarantine']),
+    setMirror: async () => calls.push(['set']),
+    window: {},
+  });
+  runInContext(fragment, noCaches);
+  await noCaches.forgetActive();
+  assert.ok(calls.some(call => call[0] === 'purge'));
+});
+
+test('an expired quarantine removes only the matching scope data cache when the browser supports it', async () => {
+  const { createContext, runInContext } = await import('node:vm');
+  const source = await readFile(new URL('../app/app.mjs', import.meta.url), 'utf8');
+  const start = source.indexOf('async function runLeaseMaintenance() {');
+  const end = source.indexOf('// Status of the scope locked on this device');
+  assert.ok(start >= 0 && end > start);
+  const fragment = source.slice(start, end);
+  const cachesMap = new Map([
+    [`siteassistant-v15-114-shell`, 'shell'],
+    [`siteassistant-v15-114-data-${encodeURIComponent(scope)}`, 'expired'],
+    [`siteassistant-v15-114-data-${encodeURIComponent(otherScope)}`, 'other'],
+  ]);
+  const caches = {
+    async keys() { return [...cachesMap.keys()]; },
+    async delete(key) { return cachesMap.delete(key); },
+  };
+  const context = createContext({
+    storageReady: true,
+    runQuarantineMaintenance: async () => ({ migrated: [], expired: [scope] }),
+    window: { caches },
+    caches,
+    storageError: false,
+    encodeURIComponent,
+  });
+  runInContext(fragment, context);
+  assert.deepEqual(await context.runLeaseMaintenance(), { migrated: [], expired: [scope] });
+  assert.equal(cachesMap.has(`siteassistant-v15-114-data-${encodeURIComponent(scope)}`), false, 'the expired scope data cache is removed');
+  assert.equal(cachesMap.has(`siteassistant-v15-114-data-${encodeURIComponent(otherScope)}`), true, 'another scope cache survives');
+  assert.equal(cachesMap.has('siteassistant-v15-114-shell'), true, 'the shell cache survives');
+
+  // Without the Cache API the maintenance still reports and never throws.
+  const bare = createContext({ storageReady: true, runQuarantineMaintenance: async () => ({ migrated: [], expired: [scope] }), window: {}, storageError: false, encodeURIComponent });
+  runInContext(fragment, bare);
+  assert.deepEqual(await bare.runLeaseMaintenance(), { migrated: [], expired: [scope] });
+
+  // Storage unavailable → nothing to do, no failure.
+  const blocked = createContext({ storageReady: false, runQuarantineMaintenance: async () => assert.fail('never called'), window: {}, storageError: false, encodeURIComponent });
+  runInContext(fragment, blocked);
+  assert.equal(JSON.stringify(await blocked.runLeaseMaintenance()), JSON.stringify({ migrated: [], expired: [] }));
+});
+
+test('the device-lock screen shows the remaining lease with a discard command, or the expiry, in IT and EN', async () => {
+  const { createContext, runInContext } = await import('node:vm');
+  for (const language of ['it', 'en']) {
+    for (const key of ['deviceLockRemaining', 'deviceLockExpired', 'deviceLockDiscard', 'deviceLockDiscarded', 'deviceLocked']) {
+      assert.ok(Object.hasOwn(messages[language], key) && messages[language][key].trim(), `${language}: ${key}`);
+    }
+    assert.match(messages[language].deviceLockRemaining, /\{days\}/);
+    // Disconnected-device disclaimers are not translated into a server wipe.
+    if (language === 'it') assert.match(messages[language].deviceLockExpired, /non viene cancellato dal server/);
+    else assert.match(messages[language].deviceLockExpired, /not wiped by the server/);
+  }
+  assert.doesNotMatch(messages.it.deviceLockExpired, /cancellazione remota/i);
+  assert.doesNotMatch(messages.en.deviceLockExpired, /remote wipe/i);
+
+  const source = await readFile(new URL('../app/app.mjs', import.meta.url), 'utf8');
+  const start = source.indexOf('function deviceLockHtml() {');
+  const end = source.indexOf('async function discardDeviceLock(scope) {');
+  assert.ok(start >= 0 && end > start);
+  const fragment = source.slice(start, end);
+  const escape = value => String(value ?? '').replace(/[&<>"']/g, character =>
+    ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
+  for (const language of ['it', 'en']) {
+    const t = key => messages[language][key];
+    const remaining = createContext({ deviceLocked: () => scope, deviceLockStatus: { expiresAt: 0, remainingMs: 2 * DAY + 5 * 60 * 60 * 1000 }, esc: escape, t });
+    runInContext(fragment, remaining);
+    const html = remaining.deviceLockHtml();
+    assert.match(html, /data-device-lock="remaining"/);
+    assert.match(html, /data-command="discard-lock"/);
+    assert.ok(html.includes(t('deviceLockRemaining').replace('{days}', 3)), `${language}: remaining days text`);
+    assert.ok(html.includes(t('deviceLockDiscard')), `${language}: discard label`);
+
+    const expired = createContext({ deviceLocked: () => scope, deviceLockStatus: { expired: true }, esc: escape, t });
+    runInContext(fragment, expired);
+    const expiredHtml = expired.deviceLockHtml();
+    assert.match(expiredHtml, /data-device-lock="expired"/);
+    assert.ok(expiredHtml.includes(t('deviceLockExpired')), `${language}: expired text`);
+    assert.doesNotMatch(expiredHtml, /discard-lock/);
+
+    const unlocked = createContext({ deviceLocked: () => null, deviceLockStatus: null, esc: escape, t });
+    runInContext(fragment, unlocked);
+    assert.equal(unlocked.deviceLockHtml(), '');
+  }
+});
+
+test('the docs state the lease, the discard path and the device-local expiry without claiming a server remote wipe', () => {
+  const normalise = text => text.replace(/[\u2018\u2019]/g, "'").replace(/[\u201C\u201D]/g, '"');
+  const read = path => normalise(readFileSync(new URL(`../docs-site/src/content/docs/${path}`, import.meta.url), 'utf8'));
+  const it = read('amministrazione/privacy-checklist.md');
+  const en = read('en/amministrazione/privacy-checklist.md');
+  assert.match(it, /La quarantena dura al massimo 30 giorni/);
+  assert.match(en, /The quarantine lasts at most 30 days/);
+  assert.match(it, /con un comando per scartarle subito/);
+  assert.match(en, /with a command to discard them immediately/);
+  assert.match(it, /la scadenza vale solo quando l'app riapre i dati offline sul dispositivo/);
+  assert.match(en, /expiry applies only when the app reopens the offline data on the device/);
+  // The disclaimer is a disclaimer, not a remote-wipe claim in disguise.
+  assert.match(it, /non cancella un dispositivo scollegato dal server/);
+  assert.match(en, /does not wipe a disconnected device from the server/);
+  assert.doesNotMatch(it, /cancellazione remota|il server cancella il dispositivo/i);
+  assert.doesNotMatch(en, /remote (?:wipe|deletion)|the server (?:wipes|wiped)|wiped by the server/i);
+  // The responsabilita pages state what stays during the lease and what the
+  // expiry removes, without contradicting the checklist.
+  const itResp = read('amministrazione/privacy-responsabilita.md');
+  const enResp = read('en/amministrazione/privacy-responsabilita.md');
+  assert.match(itResp, /fino alla sincronizzazione, allo scarto esplicito o alla scadenza della quarantena \(30 giorni\)/);
+  assert.match(enResp, /until synchronisation, explicit discard or quarantine expiry \(30 days\)/);
+  assert.match(itResp, /Il replay non usa mai un'identità memorizzata/);
+  assert.match(enResp, /Replay never uses a stored identity/);
+});

@@ -36,8 +36,10 @@ const read = relative => normalise(readFileSync(
 // by a person and checked by a test. The identifier is identical in IT and EN: a
 // claim that drifts in one language, or that loses its counterpart, fails below.
 const CLAIMS = [
-  // Signing out with queued changes quarantines them on the device; it does not
-  // delete them, and no expiry exists.
+  // Signing out with queued changes quarantines them on the device under a
+  // bounded 30-day lease: they are recovered or explicitly discarded after a
+  // new sign-in of the same account, and expiry only runs when the app reopens
+  // the offline store on the device.
   {
     id: 'claim:storage-quarantine',
     it: 'amministrazione/privacy-checklist.md',
@@ -188,6 +190,13 @@ const BANNED = [
   { id: 'M4b', file: 'amministrazione/privacy-responsabilita.md', phrase: 'fino alla sincronizzazione, allo scarto o alla quarantena' },
   { id: 'M4b', file: 'en/amministrazione/privacy-responsabilita.md', phrase: 'until it is synchronised, discarded or quarantined' },
 
+  // T8b: the bounded quarantine lease replaced the statement that quarantined
+  // work never expires. Both wordings would now contradict the code.
+  { id: 'T8b', file: 'amministrazione/privacy-checklist.md', phrase: 'non c\'è una scadenza automatica' },
+  { id: 'T8b', file: 'en/amministrazione/privacy-checklist.md', phrase: 'there is no automatic expiry' },
+  { id: 'T8b', file: 'amministrazione/privacy-responsabilita.md', phrase: 'Nessuna scadenza automatica' },
+  { id: 'T8b', file: 'en/amministrazione/privacy-responsabilita.md', phrase: 'No automatic expiry' },
+
   // M25b: an empty endpoint breaks the legacy default only when it is set empty.
   { id: 'M25b', file: '.env.example', phrase: '\nASSISTANT_BASE_URL=' },
 
@@ -235,13 +244,14 @@ const BANNED = [
 // The corrected wording, in both languages. A missing phrase means one language
 // drifted, or the correction was reverted.
 const REQUIRED = [
-  // M1: queued changes are quarantined, the device is locked, no expiry exists.
+  // M1: queued changes are quarantined, the device is locked, and the
+  // quarantine is bounded by the T8b 30-day lease with an explicit discard.
   { id: 'M1', file: 'amministrazione/privacy-checklist.md', phrase: 'le mette in quarantena sul dispositivo' },
   { id: 'M1', file: 'amministrazione/privacy-checklist.md', phrase: 'si recuperano o si scartano solo dopo un nuovo accesso con lo stesso account' },
-  { id: 'M1', file: 'amministrazione/privacy-checklist.md', phrase: 'non c\'è una scadenza automatica' },
+  { id: 'M1', file: 'amministrazione/privacy-checklist.md', phrase: 'La quarantena dura al massimo 30 giorni' },
   { id: 'M1', file: 'amministrazione/privacy-checklist.md', phrase: 'La revoca della sessione sul server viene inviata al ritorno della connessione' },
   { id: 'M1', file: 'en/amministrazione/privacy-checklist.md', phrase: 'it quarantines them on the device' },
-  { id: 'M1', file: 'en/amministrazione/privacy-checklist.md', phrase: 'there is no automatic expiry' },
+  { id: 'M1', file: 'en/amministrazione/privacy-checklist.md', phrase: 'The quarantine lasts at most 30 days' },
   { id: 'M1', file: 'en/amministrazione/privacy-checklist.md', phrase: 'Server session revocation is sent when the connection returns' },
 
   // M2: instance kill switch, per-site default-off switch, no per-user switch.
@@ -273,13 +283,14 @@ const REQUIRED = [
   { id: 'M4', file: 'en/amministrazione/privacy-responsabilita.md', phrase: 'with no local encryption' },
 
   // M4b: quarantine keeps the queued operation and its attachment on the
-  // device; only synchronisation or an explicit discard removes them.
+  // device; only synchronisation, an explicit discard or the 30-day lease
+  // expiry removes them.
   { id: 'M4b', file: 'amministrazione/privacy-responsabilita.md', phrase: 'anche durante la quarantena' },
   { id: 'M4b', file: 'amministrazione/privacy-responsabilita.md', phrase: 'La quarantena non rimuove l\'operazione accodata né il suo allegato' },
-  { id: 'M4b', file: 'amministrazione/privacy-responsabilita.md', phrase: 'fino alla sincronizzazione o allo scarto esplicito' },
+  { id: 'M4b', file: 'amministrazione/privacy-responsabilita.md', phrase: 'fino alla sincronizzazione, allo scarto esplicito o alla scadenza della quarantena' },
   { id: 'M4b', file: 'en/amministrazione/privacy-responsabilita.md', phrase: 'during quarantine as well' },
   { id: 'M4b', file: 'en/amministrazione/privacy-responsabilita.md', phrase: 'Quarantine does not remove the queued operation or its attachment' },
-  { id: 'M4b', file: 'en/amministrazione/privacy-responsabilita.md', phrase: 'until synchronisation or explicit discard' },
+  { id: 'M4b', file: 'en/amministrazione/privacy-responsabilita.md', phrase: 'until synchronisation, explicit discard or quarantine expiry' },
 
   // M7: no acknowledgement path for existing users; the recorded event carries
   // the notice version and channel of the activation.

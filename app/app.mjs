@@ -31,7 +31,7 @@ import {
   normalizeQualityWir, QUALITY_WIR_LIST_LIMIT, wirCanVerify, wirCanWrite,
   wirCreateFormMarkup, wirDetailMarkup, wirFiltersMarkup, wirListMarkup,
 } from './quality-wir-ui.mjs';
-import { openDb, enqueue, listOps, replayOps, removeOp, getMirror, setMirror, purgeScope, quarantineScope, overlayPending, scopeFor, registerSync, withSyncLock, confirmedCreation, reviseTaskLocation, taskLocationNeedsReview, reviseAttachmentProvenance, attachmentProvenanceNeedsReview, canReplayOp } from './offline.mjs';
+import { openDb, enqueue, listOps, replayOps, removeOp, getMirror, setMirror, purgeScope, quarantineScope, discardQuarantine, clearQuarantine, getQuarantineStatus, runQuarantineMaintenance, overlayPending, scopeFor, registerSync, withSyncLock, confirmedCreation, reviseTaskLocation, taskLocationNeedsReview, reviseAttachmentProvenance, attachmentProvenanceNeedsReview, canReplayOp } from './offline.mjs';
 import { migrateStorageManifest, noticeAcknowledgementKey } from './storage-manifest.mjs';
 
 const api = createApi({ baseUrl: new URL(document.querySelector('meta[name=siteassistant-api-base]')?.content || DEFAULT_BASE_URL, location.href).href, onUnauthorized: () => { if (session) sessionExpiredNotice = true; clearSession(true); } });
@@ -351,6 +351,66 @@ async function forgetActive() {
   }
   if ('caches' in window) for (const key of await caches.keys()) if (key.startsWith('siteassistant-v') && key.includes('-data-')) await caches.delete(key);
 }
+// Boot/lifecycle quarantine lease maintenance: expire out-of-date quarantined
+// scopes and remove their scoped API data cache when the browser supports the
+// Cache API. Expiry happens only when the application opens the offline store
+// on this device; a disconnected device is never wiped by the server.
+async function runLeaseMaintenance() {
+  if (!storageReady) return { migrated: [], expired: [] };
+  const report = await runQuarantineMaintenance();
+  if ('caches' in window && report.expired.length) {
+    for (const scope of report.expired) {
+      const suffix = `-data-${encodeURIComponent(scope)}`;
+      try {
+        for (const key of await caches.keys()) if (key.startsWith('siteassistant-v') && key.endsWith(suffix)) await caches.delete(key);
+      } catch { storageError = true; }
+    }
+  }
+  return report;
+}
+// Status of the scope locked on this device, shown on the login screen before
+// valid access resumes: remaining lease time, or the fact that it expired and
+// was discarded when the store was opened.
+let deviceLockStatus = null;
+async function refreshLeaseState() {
+  if (!storageReady) { deviceLockStatus = null; return; }
+  const report = await runLeaseMaintenance();
+  const lockedScope = deviceLocked();
+  if (lockedScope && report.expired.includes(lockedScope)) { deviceLockStatus = { expired: true }; return; }
+  const status = lockedScope ? await getQuarantineStatus(lockedScope) : null;
+  deviceLockStatus = status ? { expiresAt: status.expiresAt, remainingMs: status.remainingMs } : null;
+}
+function deviceLockHtml() {
+  const lockedScope = deviceLocked();
+  if (!lockedScope) return '';
+  if (deviceLockStatus?.expired) {
+    return `<div class="device-lock" role="status" data-device-lock="expired"><p>${esc(t('deviceLockExpired'))}</p></div>`;
+  }
+  if (deviceLockStatus?.remainingMs != null) {
+    const days = Math.max(1, Math.ceil(deviceLockStatus.remainingMs / (24 * 60 * 60 * 1000)));
+    return `<div class="device-lock" role="status" data-device-lock="remaining">
+      <p>${esc(t('deviceLockRemaining').replace('{days}', days))}</p>
+      <button type="button" class="text-button" data-command="discard-lock" data-id="${esc(lockedScope)}">${esc(t('deviceLockDiscard'))}</button>
+    </div>`;
+  }
+  return `<div class="device-lock" role="status" data-device-lock="unknown"><p>${esc(t('deviceLocked'))}</p></div>`;
+}
+async function discardDeviceLock(scope) {
+  if (!scope) return;
+  await accountLock(async () => {
+    if (storageReady) await discardQuarantine(scope);
+    if ('caches' in window) {
+      const suffix = `-data-${encodeURIComponent(scope)}`;
+      try {
+        for (const key of await caches.keys()) if (key.startsWith('siteassistant-v') && key.endsWith(suffix)) await caches.delete(key);
+      } catch { storageError = true; }
+    }
+  });
+  clearDeviceLock();
+  deviceLockStatus = null;
+  render();
+  toast(t('deviceLockDiscarded'));
+}
 async function flushLogout() {
   if (!logoutPending && !(storageReady && await getMirror(logoutKey))) return;
   try { await api.logout(); }
@@ -445,6 +505,7 @@ async function loadData({ signedIn = false } = {}) {
   coreCache.clear(); overviewCache.clear(); siteRolesCache.clear();
   loading = true; loadError = null; render();
   if (deviceLocked()) {
+    await refreshLeaseState();
     if (navigator.onLine) {
       try { await api.logout(); clearDeviceLock(); } catch { /* remain locally locked */ }
     }
@@ -475,7 +536,12 @@ async function loadData({ signedIn = false } = {}) {
         await saveLanguagePreference();
         if (!session) return;
         active = { scope: offlineScope, baseUrl: api.baseUrl, session };
-        if (storageReady) await setMirror('active', active);
+        if (storageReady) {
+          await setMirror('active', active);
+          // The verified sign-in of the original identity ends the quarantine of
+          // this scope: its queue is live again, so the lease no longer applies.
+          await clearQuarantine(offlineScope);
+        }
       } catch (error) {
         if (error.code !== 'NETWORK_ERROR' || active?.baseUrl !== api.baseUrl) throw error;
         const saved = await getMirror(`state:${active.scope}`);
@@ -6460,6 +6526,7 @@ function render() {
         <div class="panel login-card"><div class="panel-body">
           <h2 data-login-text="login"></h2>
           ${sessionExpiredNotice ? `<p class="session-expired-notice" role="status" data-login-text="authRequired"></p>` : ''}
+          ${deviceLockHtml()}
           <p class="note demo-login-notice" role="note">
             <strong data-login-text="demoNoticeTitle"></strong>
             <span data-login-text="demoNoticeText"></span>
@@ -7410,6 +7477,7 @@ document.addEventListener('click', event => {
     'today-clear-filter': () => { if (view === 'tasks') filters = { search: '', status: '', person: '', priority: '', kind: '' }; else if (coreFilters[view]) delete coreFilters[view].id; render(); },
     'sync-now': () => { offline = !navigator.onLine; void syncQueue(); },
     'discard-op': async () => { await accountLock(async () => { await removeOp(id); }); await refreshPending(); render(); },
+    'discard-lock': () => { void discardDeviceLock(id); },
     'task-location-draft': () => {
       const draft = pendingOps.find(op => op.id === id && taskLocationNeedsReview(op));
       if (draft) showTaskLocationForm({ draft, area: draft.payload.area });
@@ -8161,6 +8229,10 @@ async function start() {
   try { migrateStorageManifest(); } catch { /* storage can be unavailable */ }
   render();
   try { await openDb(); storageReady = true; } catch { storageError = true; }
+  // Quarantined scopes whose lease has run out are evicted here, on this device,
+  // when the offline store is opened; the lock screen then shows the remaining
+  // time or the expiry instead of resuming silently.
+  try { await refreshLeaseState(); } catch { /* the lock screen falls back to the neutral message */ }
   if ('serviceWorker' in navigator) {
     try {
       swRegistration = await navigator.serviceWorker.register('./sw.js', { type: 'module' });

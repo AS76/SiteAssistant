@@ -69,20 +69,25 @@ test('removing a manifest entry removes its row: the page cannot drift from the 
   assert.ok(!page.includes('sa_session'), 'the cookie row follows the manifest');
 });
 
-test('the page keeps the truthful quarantine, encryption and expiry statements', () => {
+test('the page keeps the truthful quarantine, lease, encryption and discard statements', () => {
   const it = cookiePage('it'), en = cookiePage('en');
-  // Quarantine after expiry/sign-out, no local encryption, no automatic expiry.
+  // Quarantine after expiry/sign-out, no local encryption, bounded 30-day lease.
   assert.match(it, /restano in quarantena dopo la scadenza della sessione o il logout/);
   assert.match(en, /remain quarantined after session expiry or sign-out/);
   assert.match(it, /non sono cifrati dall’applicazione/);
   assert.match(en, /not encrypted by the application/);
-  assert.match(it, /nessuna scadenza automatica/);
-  assert.match(en, /no automatic expiry/);
+  assert.match(it, /scadono dopo 30 giorni se l’identità originale non rientra/);
+  assert.match(en, /expire after 30 days unless the original identity signs back in/);
   assert.match(it, /fino alla sincronizzazione o allo scarto esplicito/i);
   assert.match(en, /until synchronisation or explicit discard/i);
-  // No invented deletion: the page never promises automatic removal.
-  assert.doesNotMatch(it, /cancellazione automatica|cancellata automaticamente/i);
-  assert.doesNotMatch(en, /automatic deletion|deleted automatically/i);
+  // The quarantine marker row and its lease are disclosed (angle brackets are
+  // escaped by the page renderer).
+  assert.match(it, /quarantine:&lt;ambito&gt;/);
+  assert.match(en, /quarantine:&lt;scope&gt;/);
+  // No invented remote deletion: the lease is device-local, the page never
+  // promises that a server wipes a disconnected device.
+  assert.doesNotMatch(it, /cancellazione remota|il server (?:elimina|cancella) (?:un )?dispositivo/i);
+  assert.doesNotMatch(en, /remote (?:wipe|deletion)|the server (?:wipes|deletes) a device/i);
   // The renamed key appears, the demo-named one does not.
   assert.ok(it.includes('sa-assistant-notice:cantiere'));
   assert.ok(en.includes('sa-assistant-notice:site'));
