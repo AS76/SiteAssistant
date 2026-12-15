@@ -288,8 +288,8 @@ export const STORAGE_MANIFEST = [
       en: 'Mapping between identifiers created on the device and identifiers assigned by the server, so operations are not duplicated.',
     },
     lifetime: {
-      it: 'Rimossa al logout insieme allo spazio dati a cui appartiene.',
-      en: 'Removed at sign-out together with the data scope it belongs to.',
+      it: 'Rimossa al logout insieme allo spazio dati a cui appartiene solo quando non ci sono operazioni pendenti; se resta del lavoro non sincronizzato in quarantena, rimane con lo spazio in coda e viene rimossa al primo logout dopo la sincronizzazione o lo scarto esplicito. Nessuna scadenza automatica.',
+      en: 'Removed at sign-out together with the data scope it belongs to only when there are no pending operations; if unsynchronised work stays quarantined, it remains with the queued scope and is removed at the first sign-out after synchronisation or explicit discard. No automatic expiry.',
     },
     dataClass: 'identifier-mapping',
     containsPersonal: false,

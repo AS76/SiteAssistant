@@ -534,7 +534,7 @@ test('worker precaches the shell and serves navigation and modules with the netw
   const f = await workerFixture(); await f.dispatch('install'); await f.dispatch('activate');
   assert.equal(f.state.skipWaiting, true);
   f.state.network = async () => { throw networkError(); };
-  for (const path of ['/app.mjs', '/offline.mjs', '/manifest.webmanifest']) {
+  for (const path of ['/app.mjs', '/offline.mjs', '/storage-manifest.mjs', '/manifest.webmanifest']) {
     assert.equal(await (await f.dispatch('fetch', { request: new Request(`${baseUrl}${path}`) })).text(), 'synthetic shell');
   }
   assert.equal(await (await f.dispatch('fetch', { request: { method: 'GET', url: `${baseUrl}/`, mode: 'navigate' } })).text(), 'synthetic shell');
