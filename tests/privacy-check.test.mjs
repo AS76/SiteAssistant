@@ -13,7 +13,7 @@ const SCRIPT = new URL('../scripts/privacy-check.mjs', import.meta.url).pathname
 const CHECK_IDS = [
   'public_url', 'environment', 'bind', 'auth_bypass', 'onboarding_flags', 'notice',
   'notice_config_location', 'retention_categories', 'integrations_disclosed',
-  'backup_retention', 'browser_proxy_logs',
+  'backup_retention', 'browser_proxy_logs', 'data_map',
 ];
 
 // A conservative installation: production, loopback bind, HTTPS origin, closed
@@ -72,13 +72,17 @@ function runCli(args, env) {
   });
 }
 
-test('a conservative installation passes every check and exits 0', () => {
+test('a conservative installation has no blocking finding and exits 0', () => {
   const config = approvedConfig();
   const env = conservativeEnv(config);
   const result = checkPrivacy({ env, config });
   assert.deepEqual(result.checks.map(entry => entry.id), CHECK_IDS);
   assert.equal(result.summary.fail, 0);
-  assert.equal(result.summary.warn, 0);
+  // The committed data map is conservative: entries awaiting controller
+  // confirmation are a residual, reported as a warning, never a failure.
+  assert.equal(check(result, 'data_map').status, 'warn');
+  assert.match(check(result, 'data_map').message, /controller confirmation/);
+  assert.equal(result.summary.warn, 1);
   assert.equal(result.ok, true);
   assert.equal(result.strict, false);
 
@@ -297,7 +301,12 @@ test('the default geocoder is disclosed or reported, never silently passed', () 
 
   const disclosed = checkPrivacy({ env: conservativeEnv(approvedConfig()), config: approvedConfig() });
   assert.equal(check(disclosed, 'integrations_disclosed').status, 'pass');
-  assert.equal(runCli(['--strict'], conservativeEnv(approvedConfig())).status, 0);
+  // The conservative data map still carries controller-confirmation
+  // residuals, so --strict blocks on the data_map warning even when every
+  // integration is disclosed.
+  const strictRun = runCli(['--strict'], conservativeEnv(approvedConfig()));
+  assert.equal(strictRun.status, 1, strictRun.stdout);
+  assert.match(strictRun.stdout, /blocked by warnings under --strict/);
 });
 
 test('undisclosed mail, storage and geocoder integrations warn but do not fail', () => {
@@ -383,7 +392,7 @@ test('--json prints one stable, parseable document', () => {
     assert.equal(typeof entry.message, 'string');
     assert.ok(entry.message.length > 0);
   }
-  assert.deepEqual(parsed.summary, { pass: CHECK_IDS.length, warn: 0, fail: 0 });
+  assert.deepEqual(parsed.summary, { pass: CHECK_IDS.length - 1, warn: 1, fail: 0 });
 });
 
 test('unknown arguments are a usage error, not a finding', () => {
