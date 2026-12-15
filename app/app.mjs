@@ -395,7 +395,15 @@ async function refreshLeaseState() {
   const report = await runLeaseMaintenance();
   const lockedScope = deviceLocked();
   quarantineEntries = await listQuarantineStatuses();
-  if (!lockedScope) { deviceLockStatus = null; return; }
+  if (!lockedScope) {
+    // Online logout after pending work or a fresh 401 quarantines without a
+    // persisted device lock: keep the expiry notice even when later refreshes
+    // report nothing new, until a verified session or a new lock replaces it.
+    deviceLockStatus = report.expired.length || previous?.expired
+      ? { scope: null, expired: true }
+      : null;
+    return;
+  }
   if (report.expired.includes(lockedScope) || (previous?.expired && previous.scope === lockedScope)) {
     deviceLockStatus = { scope: lockedScope, expired: true };
     return;
@@ -406,10 +414,11 @@ async function refreshLeaseState() {
 function deviceLockHtml() {
   const lockedScope = deviceLocked();
   const status = lockedScope && deviceLockStatus?.scope === lockedScope ? deviceLockStatus : null;
+  const unlockedExpired = !lockedScope && deviceLockStatus?.expired === true;
   const entries = quarantineEntries || [];
   const rows = [];
   const lockedRendered = Boolean(lockedScope && (status?.expired || status?.remainingMs != null));
-  if (lockedScope && status?.expired) {
+  if ((lockedScope && status?.expired) || unlockedExpired) {
     rows.push(`<div class="device-lock" role="status" data-device-lock="expired"><p data-login-text="deviceLockExpired">${esc(t('deviceLockExpired'))}</p></div>`);
   } else if (lockedScope && status?.remainingMs != null) {
     const days = Math.max(1, Math.ceil(status.remainingMs / (24 * 60 * 60 * 1000)));
@@ -575,7 +584,7 @@ async function loadData({ signedIn = false } = {}) {
       }
       let active = storageReady ? await getMirror('active') : null;
       try {
-        session = await freshApi.me(); actor = session.user.name; offline = false; sessionExpiredNotice = false;
+        session = await freshApi.me(); actor = session.user.name; offline = false; sessionExpiredNotice = false; deviceLockStatus = null;
         if (pendingLanguage?.userId !== session.user.id) pendingLanguage = undefined;
         const chosen = signedIn ? loginLanguage : null;
         loginLanguage = undefined;
@@ -5576,7 +5585,7 @@ async function passkeyLogin(discoverable) {
     await accountLock(async () => {
       await flushLogout();
       await runPasskey(api, 'login', discoverable ? { discoverable: true } : { email: email.value.trim() });
-      sessionExpiredNotice = false; await forgetActive(); clearSession(); accountChannel?.postMessage('changed');
+      sessionExpiredNotice = false; await forgetActive(); clearSession(); accountChannel?.postMessage('changed'); deviceLockStatus = null;
     });
     await loadData({ signedIn: true }); await syncQueue();
   } catch (error) { if (form.isConnected) passkeyFormError(form, error); }
@@ -7937,7 +7946,7 @@ document.addEventListener('submit', async event => {
     if (['hse-form', 'hse-delete-form'].includes(form.id)) { await submitHse(form, data); return; }
     if (['cert-form', 'cert-delete-form'].includes(form.id)) { await submitCertification(form, data); return; }
     if (form.id === 'login-form') {
-      await accountLock(async () => { await flushLogout(); await api.login(data); clearDeviceLock(); sessionExpiredNotice = false; await forgetActive(); clearSession(); accountChannel?.postMessage('changed'); });
+      await accountLock(async () => { await flushLogout(); await api.login(data); clearDeviceLock(); sessionExpiredNotice = false; await forgetActive(); clearSession(); accountChannel?.postMessage('changed'); deviceLockStatus = null; });
       await loadData({ signedIn: true }); await syncQueue(); return;
     }
     if (form.id === 'password-form') {
