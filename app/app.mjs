@@ -567,9 +567,15 @@ async function loadData({ signedIn = false } = {}) {
   coreCache.clear(); overviewCache.clear(); siteRolesCache.clear();
   loading = true; loadError = null; render();
   if (deviceLocked()) {
-    await refreshLeaseState();
+    try { await refreshLeaseState(); }
+    catch { deviceLockStatus = null; quarantineEntries = []; }
     if (navigator.onLine) {
-      try { await api.logout(); clearDeviceLock(); deviceLockStatus = null; } catch { /* remain locally locked */ }
+      try {
+        await api.logout();
+        const expiredNotice = deviceLockStatus?.expired === true;
+        clearDeviceLock();
+        deviceLockStatus = expiredNotice ? { scope: null, expired: true } : null;
+      } catch { /* remain locally locked */ }
     }
     if (deviceLocked()) {
       session = null; state = { sites: [], tasks: [], diary: [], attachments: [] };

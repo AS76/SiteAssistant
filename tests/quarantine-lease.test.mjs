@@ -748,6 +748,153 @@ test('refreshLeaseState preserves an expiry notice without a device lock until a
   assert.equal(context.deviceLockHtml(), '');
 });
 
+test('online logout from an expired device lock keeps the lock-less expiry notice on the login screen', async () => {
+  const { createContext, runInContext } = await import('node:vm');
+  const source = await readFile(new URL('../app/app.mjs', import.meta.url), 'utf8');
+  const lockStart = source.indexOf('let deviceLockStatus = null;');
+  const lockEnd = source.indexOf('async function flushLogout() {');
+  const loadStart = source.indexOf('async function loadData(');
+  const loadEnd = source.indexOf('async function syncQueue(', loadStart);
+  assert.ok(lockStart >= 0 && lockEnd > lockStart && loadStart >= 0 && loadEnd > loadStart);
+  const escape = value => String(value ?? '').replace(/[&<>"']/g, character =>
+    ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
+  let locked = scope;
+  const calls = [];
+  const rendered = [];
+  const context = createContext({
+    storageReady: true,
+    storageError: false,
+    pendingOps: [],
+    loading: false,
+    loadError: null,
+    state: { sites: [], tasks: [], diary: [], attachments: [] },
+    session: null,
+    offlineScope: undefined,
+    actor: '',
+    offline: false,
+    sessionExpiredNotice: false,
+    pendingLanguage: undefined,
+    loginLanguage: undefined,
+    language: 'en',
+    interfaceLanguage: () => 'en',
+    renderChrome() {},
+    scopeFor: () => scope,
+    saveLanguagePreference: async () => {},
+    coreCache: new Map(),
+    overviewCache: new Map(),
+    siteRolesCache: new Map(),
+    api: { baseUrl, logout: async () => calls.push(['logout']) },
+    freshApi: { me: async () => { throw Object.assign(new Error('session expired'), { status: 401 }); } },
+    logoutKey: `logout:${baseUrl}`,
+    logoutPending: false,
+    getMirror: async () => null,
+    setMirror: async () => {},
+    clearQuarantine: async () => {},
+    runLeaseMaintenance: async () => ({ migrated: [], expired: [scope] }),
+    deviceLocked: () => locked,
+    getQuarantineStatus: async value => value === scope ? { scope, expiresAt: START + LEASE, remainingMs: LEASE } : null,
+    listQuarantineStatuses: async () => [],
+    esc: escape,
+    t: key => messages.en[key],
+    accountLock: async run => run(),
+    discardQuarantine: async () => true,
+    clearDeviceLock: () => { locked = null; calls.push(['clear-lock']); },
+    render: () => {
+      calls.push(['render', locked]);
+      rendered.push(context.deviceLockHtml());
+    },
+    toast: key => calls.push(['toast', key]),
+    navigator: { onLine: true },
+    window: {},
+  });
+  runInContext(source.slice(lockStart, lockEnd), context);
+  runInContext(source.slice(loadStart, loadEnd), context);
+
+  await context.loadData();
+  const logoutIndex = calls.findIndex(call => call[0] === 'logout');
+  const clearIndex = calls.findIndex(call => call[0] === 'clear-lock');
+  assert.ok(logoutIndex >= 0 && clearIndex > logoutIndex, 'online logout clears the persisted lock');
+  assert.equal(locked, null);
+  assert.deepEqual(JSON.parse(JSON.stringify(runInContext('deviceLockStatus', context))),
+    { scope: null, expired: true });
+  assert.equal(context.loading, false);
+  const last = rendered.at(-1);
+  assert.match(last, /data-device-lock="expired"/);
+  assert.match(last, /data-login-text="deviceLockExpired"/);
+});
+
+test('loadData survives a lease maintenance rejection with the device lock set and ends with a neutral lock screen', async () => {
+  const { createContext, runInContext } = await import('node:vm');
+  const source = await readFile(new URL('../app/app.mjs', import.meta.url), 'utf8');
+  const lockStart = source.indexOf('let deviceLockStatus = null;');
+  const lockEnd = source.indexOf('async function flushLogout() {');
+  const loadStart = source.indexOf('async function loadData(');
+  const loadEnd = source.indexOf('async function syncQueue(', loadStart);
+  assert.ok(lockStart >= 0 && lockEnd > lockStart && loadStart >= 0 && loadEnd > loadStart);
+  const escape = value => String(value ?? '').replace(/[&<>"']/g, character =>
+    ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
+  let locked = scope;
+  let meCalls = 0;
+  const rendered = [];
+  const context = createContext({
+    storageReady: true,
+    storageError: false,
+    pendingOps: [],
+    loading: false,
+    loadError: null,
+    state: { sites: [{ id: 'stale-site' }], tasks: [], diary: [], attachments: [] },
+    session: { user: { id: userId } },
+    offlineScope: scope,
+    actor: '',
+    offline: false,
+    sessionExpiredNotice: false,
+    pendingLanguage: undefined,
+    loginLanguage: undefined,
+    language: 'en',
+    interfaceLanguage: () => 'en',
+    renderChrome() {},
+    scopeFor: () => scope,
+    saveLanguagePreference: async () => {},
+    coreCache: new Map(),
+    overviewCache: new Map(),
+    siteRolesCache: new Map(),
+    api: { baseUrl, logout: async () => { throw new Error('offline'); } },
+    freshApi: { me: async () => { meCalls += 1; throw new Error('must not bootstrap'); } },
+    logoutKey: `logout:${baseUrl}`,
+    logoutPending: false,
+    getMirror: async () => null,
+    setMirror: async () => {},
+    clearQuarantine: async () => {},
+    runLeaseMaintenance: async () => { throw new Error('IndexedDB quota'); },
+    deviceLocked: () => locked,
+    getQuarantineStatus: async () => null,
+    listQuarantineStatuses: async () => [],
+    esc: escape,
+    t: key => messages.en[key],
+    accountLock: async run => run(),
+    discardQuarantine: async () => true,
+    clearDeviceLock: () => { locked = null; },
+    render: () => rendered.push(context.deviceLockHtml()),
+    toast() {},
+    navigator: { onLine: false },
+    window: {},
+  });
+  runInContext(source.slice(lockStart, lockEnd), context);
+  runInContext(source.slice(loadStart, loadEnd), context);
+
+  await context.loadData();
+  assert.equal(context.loading, false, 'loadData never leaves loading stuck after a maintenance rejection');
+  assert.equal(context.session, null);
+  assert.equal(meCalls, 0, 'no bootstrap runs while the device remains locked');
+  assert.equal(locked, scope);
+  assert.equal(runInContext('deviceLockStatus', context), null);
+  assert.deepEqual(JSON.parse(JSON.stringify(runInContext('quarantineEntries', context))), []);
+  assert.deepEqual(JSON.parse(JSON.stringify(context.state)), { sites: [], tasks: [], diary: [], attachments: [] });
+  const last = rendered.at(-1);
+  assert.match(last, /data-device-lock="unknown"/);
+  assert.match(last, /data-login-text="deviceLocked"/);
+});
+
 test('queued offline logout sets the lock and quarantine status before clearSession renders the login screen', async () => {
   const { createContext, runInContext } = await import('node:vm');
   const source = await readFile(new URL('../app/app.mjs', import.meta.url), 'utf8');
