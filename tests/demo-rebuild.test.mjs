@@ -4,9 +4,11 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import test from 'node:test';
 import { openDb, closeDb } from '../server/db.mjs';
 import { verifyPassword } from '../server/auth.mjs';
+import { mediaPlan } from '../server/seed-demo.mjs';
 import {
   assertEmptyDemoDatabase,
   openPostgresForInspection,
@@ -28,17 +30,20 @@ const SEED_PASSWORD = 'synthetic-demo-password';
 const MARKER = 'siteassistant-demo-v1';
 
 // Counts of the complete synthetic demo: FITT (five sites, five deterministic
-// owners and one evidence editor) followed by Northline (two sites, eleven users).
-// They are pinned so a silent change in either generator or in the apply order
-// fails here.
+// owners, one attachment per media entry and one evidence editor) followed by
+// Northline (two sites, eleven users and its own attachments). They are pinned so
+// a silent change in either generator or in the apply order fails here. The FITT
+// media count comes from the plan, never from a guessed number.
+const FITT_MEDIA = mediaPlan().length;
+const NORTHLINE_ATTACHMENTS = 118;
 const EXPECTED = {
   sites: 7,
   users: 17,
   site_members: 24,
   tasks: 82,
   diary: 249,
-  attachments: 118,
-  demo_seed_records: 6768,
+  attachments: NORTHLINE_ATTACHMENTS + FITT_MEDIA,
+  demo_seed_records: 6768 + FITT_MEDIA,
   demo_sandbox_sites: 7,
 };
 
@@ -193,9 +198,12 @@ test('SQLite rebuild from a missing file', async t => {
     assert.equal(report.marker, MARKER);
     assert.equal(report.reference_day, REFERENCE_DAY);
     assert.deepEqual(counts(report), EXPECTED);
-    // FITT first (no attachments), then Northline (two sites, 118 attachments).
+    // FITT first (one attachment per media entry), then Northline (two sites,
+    // 118 attachments): the totals above are their sum, and each generator keeps
+    // its own count.
     assert.equal(report.counts.northline.sites, 2);
-    assert.equal(report.counts.northline.attachments, EXPECTED.attachments);
+    assert.equal(report.counts.fitt.attachments, FITT_MEDIA);
+    assert.equal(report.counts.northline.attachments, NORTHLINE_ATTACHMENTS);
     assert.ok(report.counts.fitt.tasks > 0 && report.counts.fitt.diary > 0);
     assert.equal(report.manifest_path, manifestPath);
     assert.equal(report.manifest.dialect, 'sqlite');
@@ -476,6 +484,64 @@ test('--upload-attachments without configured storage fails and keeps the seeded
       demo_seed_records: EXPECTED.demo_seed_records, demo_seed_environment: 1 });
   const verify = cli(['--verify', manifestPath], { path });
   assert.equal(verify.status, 0, verify.stderr);
+});
+
+test('--upload-attachments-only retries an existing marked demo without rebuilding it', async t => {
+  const directory = await tempDirectory(t);
+  const path = join(directory, 'demo.db');
+  const build = cli(['--json'], { path });
+  assert.equal(build.status, 0, build.stderr);
+  const before = await tableCounts(path, ['sites', 'users', 'attachments', 'demo_seed_records']);
+
+  const failed = cli(['--upload-attachments-only', '--json'], {
+    path, env: { S3_ENDPOINT: '', S3_BUCKET: '', S3_ACCESS_KEY: '', S3_SECRET_KEY: '' },
+  });
+  assert.notEqual(failed.status, 0);
+  assert.match(failed.stderr, /STORAGE_NOT_CONFIGURED/);
+  assert.deepEqual(await tableCounts(path, ['sites', 'users', 'attachments', 'demo_seed_records']), before);
+});
+
+test('--upload-attachments-only requires the reference day', async t => {
+  const directory = await tempDirectory(t);
+  const path = join(directory, 'demo.db');
+  const build = cli(['--json'], { path });
+  assert.equal(build.status, 0, build.stderr);
+
+  const missing = cli(['--upload-attachments-only', '--json'], {
+    path, env: { DEMO_REFERENCE_DAY: '', S3_ENDPOINT: '', S3_BUCKET: '', S3_ACCESS_KEY: '', S3_SECRET_KEY: '' },
+  });
+  assert.notEqual(missing.status, 0);
+  assert.match(missing.stderr, /DEMO_REFERENCE_DAY/);
+});
+
+test('upload-only starts Northline descriptors in a fresh process', async t => {
+  const directory = await tempDirectory(t);
+  const path = join(directory, 'demo.db');
+  const build = cli(['--json'], { path });
+  assert.equal(build.status, 0, build.stderr);
+
+  const probe = join(directory, 'upload-probe.mjs');
+  const moduleUrl = pathToFileURL(join(REPO_ROOT, 'server', 'demo-provisioning.mjs')).href;
+  await writeFile(probe, `
+    import { uploadDemoAttachments } from ${JSON.stringify(moduleUrl)};
+    const written = [];
+    const storage = {
+      async put(key) { written.push(key); },
+      async get() { throw new Error('a created object is never read back'); },
+    };
+    const result = await uploadDemoAttachments({ path: process.env.DEMO_DB, storage });
+    console.log(JSON.stringify({ result, written }));
+  `);
+  const run = spawnSync(process.execPath, [probe], {
+    env: { ...process.env, ...BASE_ENV, DEMO_DB: path, DATA_DIR: path },
+    encoding: 'utf8',
+  });
+  assert.equal(run.status, 0, run.stderr);
+  const { result, written } = JSON.parse(run.stdout);
+  assert.equal(result.attachments.created, EXPECTED.attachments);
+  assert.equal(new Set(written).size, EXPECTED.attachments);
+  assert.equal(written.filter(key => key.startsWith('synthetic/northline/')).length, NORTHLINE_ATTACHMENTS);
+  assert.equal(written.filter(key => key.startsWith('synthetic/fitt/')).length, FITT_MEDIA);
 });
 
 test('the SQLite path rule refuses an empty target and falls back to ./data/app.db', async t => {

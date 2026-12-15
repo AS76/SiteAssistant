@@ -185,6 +185,7 @@ import './demo-seed-classification.test.mjs';
 import './demo-seed-safety.test.mjs';
 import './demo-manifest.test.mjs';
 import './demo-rebuild.test.mjs';
+import './demo-media.test.mjs';
 import './demo-mode-guard.test.mjs';
 
 import './demo-notice-ui.test.mjs';

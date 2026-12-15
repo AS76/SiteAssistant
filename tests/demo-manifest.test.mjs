@@ -57,7 +57,8 @@ async function seeds() {
     import('../server/seed-demo.mjs'),
     import('../server/seed-northline.mjs'),
   ]));
-  return { applyDemo: seedModules[0].apply, applyNorthline: seedModules[1].apply, northlinePlan: seedModules[1].plan };
+  return { applyDemo: seedModules[0].apply, applyNorthline: seedModules[1].apply,
+    mediaPlan: seedModules[0].mediaPlan, northlinePlan: seedModules[1].plan };
 }
 
 // Migrations, demo marker, FITT, then Northline — the same order and inputs as
@@ -124,12 +125,14 @@ test('canonical synthetic-demo manifest', async t => {
     const fittOnly = await sqliteDemo(t);
     await seedDemo(fittOnly, { northline: false });
     const fittManifest = await buildManifestDemo(fittOnly, OPTIONS);
-    const { northlinePlan } = await seeds();
+    const { northlinePlan, mediaPlan } = await seeds();
+    const fittMedia = mediaPlan().length;
     const northlineCounts = northlinePlan().counts;
 
     // Tables only the Northline dataset populates are empty in the FITT-only
-    // manifest and seeded in the combined one.
-    const northlineOnly = ['attachments', 'tools', 'places', 'wbs_place_links',
+    // manifest and seeded in the combined one. Attachments are not in this list:
+    // FITT now declares one attachment per media entry.
+    const northlineOnly = ['tools', 'places', 'wbs_place_links',
       'assets', 'asset_positions', 'asset_replacements', 'documents', 'document_revisions',
       'document_revision_events', 'document_events', 'correspondence', 'correspondence_recipients',
       'correspondence_events', 'correspondence_transmittal_items', 'correspondence_snapshots',
@@ -147,6 +150,8 @@ test('canonical synthetic-demo manifest', async t => {
     assert.equal(fittManifest.tables.diary.count, 161);
     assert.equal(fittManifest.tables.tasks.count, 46);
     assert.equal(fittManifest.tables.shipments.count, 4);
+    assert.equal(fittManifest.tables.attachments.count, fittMedia,
+      'FITT persists one attachment per media entry');
 
     // Concrete combined invariants and the additive rule per Northline table:
     // the combined count equals the FITT-only count plus the Northline plan.

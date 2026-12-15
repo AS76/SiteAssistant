@@ -850,9 +850,8 @@ test('attachment materialisation writes nothing when reset removed the rows', as
 });
 
 test('every seeded attachment row declares exactly its own storage object', () => {
-  const before = declaredAttachmentLocators().length;
   const dataset = buildDataset();
-  const declared = declaredAttachmentLocators().slice(before);
+  const declared = declaredAttachmentLocators();
   const rows = (dataset.get('attachments') ?? []).map(row => row.storage_locator);
   assert.ok(rows.length > 0, 'the fixture must declare attachments');
   assert.equal(declared.length, rows.length,

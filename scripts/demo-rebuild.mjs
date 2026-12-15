@@ -2,6 +2,7 @@
 //
 //   node scripts/demo-rebuild.mjs [--database <sqlite-path>] [--manifest <path>]
 //                                 [--upload-attachments] [--json]
+//   node scripts/demo-rebuild.mjs --upload-attachments-only [--database <sqlite-path>] [--json]
 //   node scripts/demo-rebuild.mjs --verify <manifest> [--database <sqlite-path>] [--json]
 //
 // The rebuild refuses production and a non-demo environment before any write,
@@ -21,12 +22,13 @@
 // be migrated and empty (H4-1b residual).
 import process from 'node:process';
 import { pathToFileURL } from 'node:url';
-import { rebuildDemo, verifyDemo } from '../server/demo-provisioning.mjs';
+import { rebuildDemo, uploadDemoAttachments, verifyDemo } from '../server/demo-provisioning.mjs';
 
 const MAX_DIFF_LINES = 50;
 
 const USAGE = `Usage: node scripts/demo-rebuild.mjs [--database <sqlite-path>] [--manifest <path>]
                                   [--upload-attachments] [--json]
+       node scripts/demo-rebuild.mjs --upload-attachments-only [--database <sqlite-path>] [--json]
        node scripts/demo-rebuild.mjs --verify <manifest> [--database <sqlite-path>] [--json]
 
 Rebuilds the synthetic demo (FITT, then Northline) in an empty database.
@@ -34,6 +36,8 @@ Rebuilds the synthetic demo (FITT, then Northline) in an empty database.
 --database             SQLite file to create or use (default: DATA_DIR when non-empty, else ./data/app.db)
 --manifest              write the canonical manifest to <path> after the apply
 --upload-attachments    upload the seeded attachment bytes to the configured S3 storage
+--upload-attachments-only
+                       upload attachment bytes for an existing marked demo, without rebuilding it
 --verify <manifest>     verify an existing database against a recorded manifest, without writing
 --json                  emit the machine report instead of the human summary
 
@@ -44,12 +48,16 @@ PostgreSQL is inspected, never migrated: it must already be migrated and empty.
 Set DEMO_REFERENCE_DAY to pin one reference day for both generators and the manifest.`;
 
 function parseArgs(argv) {
-  const options = { json: false, database: null, manifest: null, uploadAttachments: false, verify: null, help: false };
+  const options = {
+    json: false, database: null, manifest: null, uploadAttachments: false,
+    uploadAttachmentsOnly: false, verify: null, help: false,
+  };
   const args = [...argv];
   while (args.length) {
     const arg = args.shift();
     if (arg === '--json') options.json = true;
     else if (arg === '--upload-attachments') options.uploadAttachments = true;
+    else if (arg === '--upload-attachments-only') options.uploadAttachmentsOnly = true;
     else if (arg === '--database' || arg === '--manifest' || arg === '--verify') {
       const value = args.shift();
       if (!value) throw new Error(`${arg} requires a non-empty value.`);
@@ -60,6 +68,11 @@ function parseArgs(argv) {
     else throw new Error(`Unknown argument: ${arg}`);
   }
   if (options.verify && options.uploadAttachments) throw new Error('--verify cannot be combined with --upload-attachments.');
+  if (options.verify && options.uploadAttachmentsOnly) throw new Error('--verify cannot be combined with --upload-attachments-only.');
+  if (options.manifest && options.uploadAttachmentsOnly) throw new Error('--manifest cannot be combined with --upload-attachments-only.');
+  if (options.uploadAttachments && options.uploadAttachmentsOnly) {
+    throw new Error('--upload-attachments-only is the retry mode; do not combine it with --upload-attachments.');
+  }
   if (options.verify && options.manifest) throw new Error('--verify cannot be combined with --manifest.');
   return options;
 }
@@ -106,6 +119,16 @@ async function main() {
       console.log(`Verification failed: ${report.differences.length} difference(s).`);
     }
     process.exitCode = report.ok ? 0 : 1;
+    return;
+  }
+  if (options.uploadAttachmentsOnly) {
+    const result = await uploadDemoAttachments({ path: databasePath(options) });
+    if (options.json) {
+      console.log(JSON.stringify(result));
+    } else {
+      console.log(`Attachments uploaded on ${result.dialect}: ${result.attachments.created} created, `
+        + `${result.attachments.existing} already present, ${result.attachments.skipped} without a row.`);
+    }
     return;
   }
   const report = await rebuildDemo({

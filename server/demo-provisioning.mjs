@@ -50,6 +50,7 @@ import { SqliteStorage } from './storage/sqlite.mjs';
 import { DEMO_SEED_MARKER, demoDatabaseIsSqlite, requireDemoAppEnv, requireDemoDatabase } from './demo-seed-environment.mjs';
 import { demoReferenceDay } from './demo-reference-day.mjs';
 import { buildManifest, canonicalJson, verifyManifest } from './demo-manifest.mjs';
+import { assertAttachmentContract, declaredAttachmentObjects } from './demo-media.mjs';
 import { S3Storage } from './s3.mjs';
 
 // Tables a migrated database fills before any demo provisioning: migration
@@ -172,7 +173,7 @@ function nestedSavepoints(executor, prefix) {
 // against the day the manifest will record. One process therefore rebuilds one
 // reference day: a second call in the same process that asks for another day
 // fails here instead of mixing two days into one database.
-async function loadSeeds(day) {
+async function loadSeeds(day, { uploadOnly = false } = {}) {
   const previous = process.env.DEMO_REFERENCE_DAY;
   if (day !== null) process.env.DEMO_REFERENCE_DAY = day;
   let modules;
@@ -184,12 +185,54 @@ async function loadSeeds(day) {
   }
   const [demo, northline] = modules;
   for (const [name, module] of [['FITT', demo], ['Northline', northline]]) {
-    if (day !== null && module.REFERENCE_DAY !== day) {
+    // Upload-only never applies FITT; its media descriptors do not depend on the
+    // day, so an already-imported FITT module may carry the fallback. Northline
+    // locators and bytes do depend on the day and must match.
+    if (day !== null && module.REFERENCE_DAY !== day && !(uploadOnly && name === 'FITT')) {
       throw new Error(`${name} seed already resolved reference day ${module.REFERENCE_DAY} in this process, not ${day}. `
         + 'Run one rebuild per process and per reference day.');
     }
   }
-  return { fitt: demo.apply, northline: northline.apply, materialise: northline.materialiseAttachmentObjects };
+  return {
+    fitt: demo.apply,
+    northline: northline.apply,
+    prepareAttachments: northline.buildDataset,
+    declaredNorthlineObjects: northline.declaredAttachmentObjects,
+    materialise: northline.materialiseAttachmentObjects,
+  };
+}
+
+// Upload the attachment bytes for rows that already exist. Both datasets share
+// one implementation: the FITT rows are checked against the objects the
+// generator declares before storage is constructed, so a missing row, duplicate
+// locator or drifted fixture fails before the first object is written.
+async function uploadAttachmentObjects(connection, seeds, { storage } = {}) {
+  // The Northline descriptor list is populated by buildDataset(), not by the
+  // module import. An upload-only retry starts in a fresh process and never
+  // calls apply(), so build the descriptors here before materialising them.
+  seeds.prepareAttachments();
+  const attachments = await connection.all(`SELECT storage_locator, content_sha256 FROM attachments
+    WHERE storage_locator LIKE 'synthetic/northline/%' OR storage_locator LIKE 'synthetic/fitt/%'`);
+  const persistedSha256 = new Map(attachments.map(row => [row.storage_locator, row.content_sha256]));
+  const fittRows = attachments.filter(row => row.storage_locator.startsWith('synthetic/fitt/'));
+  const fittObjects = declaredAttachmentObjects();
+  if (!fittRows.length) {
+    throw new Error('No FITT attachment rows are present. Apply the FITT seed before uploading its media.');
+  }
+  assertAttachmentContract({ rows: fittRows, objects: fittObjects, label: 'FITT' });
+  const northlineRows = attachments.filter(row => row.storage_locator.startsWith('synthetic/northline/'));
+  const northlineObjects = seeds.declaredNorthlineObjects();
+  if (northlineRows.length) {
+    assertAttachmentContract({ rows: northlineRows, objects: northlineObjects, label: 'Northline' });
+  }
+  const objectStorage = storage ?? new S3Storage();
+  const northline = await seeds.materialise({ storage: objectStorage, persistedSha256 });
+  const fitt = await seeds.materialise({ storage: objectStorage, objects: fittObjects, persistedSha256 });
+  return {
+    created: northline.created + fitt.created,
+    existing: northline.existing + fitt.existing,
+    skipped: northline.skipped + fitt.skipped,
+  };
 }
 
 // Same source as the manifest CLI: the seed checkout revision makes two
@@ -395,16 +438,7 @@ export async function rebuildDemo({
     if (manifestPath) await writeAtomic(manifestPath, `${canonicalJson(manifest)}\n`);
 
     if (uploadAttachments) {
-      // Same contract as `seed-northline --upload-attachments`: only the rows
-      // that exist are uploaded, and a missing configuration fails with
-      // STORAGE_NOT_CONFIGURED before any object is written. The committed rows
-      // stay, so the demo keeps its metadata and a later run can retry.
-      const attachments = await connection.all(`SELECT storage_locator, content_sha256 FROM attachments
-        WHERE storage_locator LIKE 'synthetic/northline/%'`);
-      result.attachments = await seeds.materialise({
-        storage: new S3Storage(),
-        persistedSha256: new Map(attachments.map(row => [row.storage_locator, row.content_sha256])),
-      });
+      result.attachments = await uploadAttachmentObjects(connection, seeds);
     }
     return result;
   } catch (error) {
@@ -419,6 +453,51 @@ export async function rebuildDemo({
     // A successful run closes its own connection; a failed one is already
     // closed above, and shutdown() is idempotent.
     await shutdown();
+  }
+}
+
+// Upload-only operation for an already marked demo. It never seeds, resets or
+// creates a database: an existing target is opened read-only, its marker is
+// required, and only the attachment bytes named by existing rows are written.
+// This is the retry path when a rebuild was completed without storage or an
+// upload was interrupted.
+export async function uploadDemoAttachments({ db, path, storage, referenceDay } = {}) {
+  refuseProduction();
+  requireDemoAppEnv();
+  const day = referenceDay ?? process.env.DEMO_REFERENCE_DAY;
+  if (typeof day !== 'string' || !day.trim()) {
+    throw new Error('An upload-only retry requires DEMO_REFERENCE_DAY (YYYY-MM-DD), the reference day used to provision the demo.');
+  }
+  const attached = !db;
+  const driver = attached ? (process.env.DB_DRIVER || 'sqlite') : db.kind;
+  if (attached && driver !== 'sqlite' && driver !== 'pg') throw new Error(`Unknown DB_DRIVER: ${driver}`);
+
+  let connection = db;
+  let close = async () => {};
+  try {
+    if (attached) {
+      if (driver === 'sqlite') {
+        const file = resolveSqlitePath(path);
+        if (!(await stat(file, { throwIfNoEntry: false }))?.isFile()) {
+          throw new Error(`Requires an existing SQLite database file: ${file}`);
+        }
+        const sqlite = new SqliteStorage(file, { readOnly: true });
+        connection = sqlite;
+        close = () => sqlite.close();
+      } else {
+        connection = await openPostgresForInspection(driver);
+        close = () => closeDb(connection);
+      }
+    }
+    await requireDemoDatabase(connection, { readOnly: true });
+    const seeds = await loadSeeds(day, { uploadOnly: true });
+    return {
+      ok: true,
+      dialect: driver,
+      attachments: await uploadAttachmentObjects(connection, seeds, { storage }),
+    };
+  } finally {
+    if (attached) await close().catch(() => {});
   }
 }
 
