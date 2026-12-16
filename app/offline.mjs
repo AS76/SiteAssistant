@@ -447,7 +447,9 @@ export function createOfflineStore({ indexedDB = globalThis.indexedDB, name = DB
             await holdAttachmentForProvenance(op);
             continue;
           }
-          const uncertain = transient && op.status === 'sending' && !idempotent && ![401, 429].includes(error.status);
+          // A notice gate rejects before any domain mutation, so the write was
+          // not applied and stays pending instead of becoming uncertain.
+          const uncertain = transient && !noticeGate && op.status === 'sending' && !idempotent && ![401, 429].includes(error.status);
           op = { ...op, status: transient ? (uncertain ? 'uncertain' : 'pending') : 'failed', error: { code: error.code || error.message, status: error.status || 0 } };
           await put('pending_ops', op);
           if (transient) break; // Keep FIFO order when the server cannot confirm the head.

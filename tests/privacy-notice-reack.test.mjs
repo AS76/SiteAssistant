@@ -480,9 +480,11 @@ test('pending substantial re-acknowledgement blocks domain, admin, import, expor
     ['POST', '/api/admin/invitations', { email: 'blocked@example.invalid', locale: 'en' }],
     ['PUT', `/api/sites/${f.site.id}/assistant`, { enabled: true }],
   ];
-  const eventsBefore = (await f.db.get('SELECT count(*) AS count FROM auth_events')).count;
-  const tasksBefore = (await f.db.get('SELECT count(*) AS count FROM tasks')).count;
-  const sitesBefore = (await f.db.get('SELECT count(*) AS count FROM sites')).count;
+  // PostgreSQL returns numeric counts as strings; normalize before comparing.
+  const countRows = async table => Number((await f.db.get(`SELECT count(*) AS count FROM ${table}`)).count);
+  const eventsBefore = await countRows('auth_events');
+  const tasksBefore = await countRows('tasks');
+  const sitesBefore = await countRows('sites');
   for (const [method, path, body] of blocked) {
     const response = await f.request(path, { ...owner, method, ...(body === undefined ? {} : { body }) });
     assert.equal(response.status, 409, `${method} ${path}`);
@@ -493,11 +495,11 @@ test('pending substantial re-acknowledgement blocks domain, admin, import, expor
     }
   }
   assert.equal(f.mail.length, 0);
-  assert.equal((await f.db.get('SELECT count(*) AS count FROM tasks')).count, tasksBefore);
-  assert.equal((await f.db.get('SELECT count(*) AS count FROM sites')).count, sitesBefore);
-  assert.equal((await f.db.get('SELECT count(*) AS count FROM invitations')).count, 0);
-  assert.equal((await f.db.get('SELECT count(*) AS count FROM auth_events')).count, eventsBefore);
-  assert.equal((await f.db.get('SELECT count(*) AS count FROM privacy_notice_acknowledgements')).count, 0);
+  assert.equal(await countRows('tasks'), tasksBefore);
+  assert.equal(await countRows('sites'), sitesBefore);
+  assert.equal(await countRows('invitations'), 0);
+  assert.equal(await countRows('auth_events'), eventsBefore);
+  assert.equal(await countRows('privacy_notice_acknowledgements'), 0);
 });
 
 test('security continuity stays available while the notice gate is pending', async t => {
@@ -895,7 +897,8 @@ test('controls hide domain navigation, block cached rendering and assistant, and
   assert.match(uiSource, /if \(session && privacyNoticePending\(\)\) \{[\s\S]{0,220}privacy-blocked-page/);
   assert.match(uiSource, /const assistantAvailable = \(\) => Boolean\(session\n  && !\(typeof privacyNoticePending === 'function' \? privacyNoticePending\(\) : false\)/);
   assert.match(uiSource, /if \(privacyNoticePending\(\)\) throw privacyNoticeError\(\)/);
-  assert.match(uiSource, /if \(syncRun \|\| !navigator\.onLine \|\| !session \|\| session\.password_change_required \|\| !storageReady \|\| privacyNoticePending\(\)\) return syncRun/);
+  assert.match(uiSource, /if \(syncRun \|\| !navigator\.onLine \|\| !session \|\| session\.password_change_required \|\| !storageReady\) return syncRun/);
+  assert.match(uiSource, /async function syncQueue\(currentDiaryId\) \{[\s\S]{0,900}freshApi\.privacyNoticeStatus\(language\)[\s\S]{0,500}if \(privacyNoticePending\(\)\) \{ render\(\); return; \}/);
   assert.match(uiSource, /if \(offline \|\| !navigator\.onLine\) \{ formError\(form, new Error\('privacyReackOffline'\)\); return; \}/);
   assert.match(uiSource, /const checked = form\.querySelector\('input\[name="acknowledge"\]'\)\?\.checked === true/);
   assert.match(uiSource, /api\.acknowledgePrivacyNotice\(\{ version, acknowledge: true \}\)/);
@@ -948,4 +951,143 @@ test('service worker version and offline replay keep the notice gate fail-closed
   const retried = await store.replayOps(api, { scope, userId });
   assert.deepEqual(retried, { confirmed: 1, failed: 0, pending: 0 });
   assert.equal((await store.listOps(scope)).length, 0);
+});
+
+test('a notice gate 409 keeps a queued non-idempotent diary pending and replays it after acknowledgement', async () => {
+  const indexedDB = mockIndexedDB(), locks = mockLocks();
+  const store = createOfflineStore({ indexedDB, locks });
+  const userId = 'synthetic-user', baseUrl = 'https://example.invalid', scope = scopeFor(baseUrl, userId);
+  const diary = { siteId: 'synthetic-site', date: '2026-01-02', shift: 'day', actual: 'Synthetic work' };
+  await store.setMirror('active', { scope, baseUrl, session: { user: { id: userId } } });
+  await store.setMirror(`state:${scope}`, { sites: [], tasks: [], diary: [], attachments: [] });
+  const queued = await store.enqueue({ op_type: 'create_diary', payload: diary, scope });
+  let calls = 0, reconciles = 0;
+  const api = {
+    baseUrl,
+    me: async () => ({ user: { id: userId } }),
+    listDiary: async () => { reconciles++; return []; },
+    createDiary: async (payload, options) => {
+      calls++;
+      assert.equal(options.idempotencyKey, queued.idempotency_key);
+      if (calls === 1) throw new ApiError('Re-acknowledgement required', { status: 409, code: 'PRIVACY_NOTICE_REACK_REQUIRED' });
+      return { ...diary, id: 'server-diary' };
+    },
+  };
+  const blocked = await store.replayOps(api, { scope, userId });
+  assert.deepEqual(blocked, { confirmed: 0, failed: 0, pending: 1 });
+  const [pending] = await store.listOps(scope);
+  assert.equal(pending.status, 'pending', 'a pre-mutation notice gate rejection is not an uncertain write');
+  assert.equal(pending.retries, 1);
+  assert.equal(pending.error.code, 'PRIVACY_NOTICE_REACK_REQUIRED');
+  assert.equal(pending.error.status, 409);
+  const retried = await store.replayOps(api, { scope, userId });
+  assert.deepEqual(retried, { confirmed: 1, failed: 0, pending: 0 });
+  assert.equal(reconciles, 0, 'the pending diary is resubmitted, not reconciled as a lost response');
+  assert.equal(calls, 2);
+  assert.deepEqual(await store.listOps(scope), []);
+  assert.equal((await store.confirmedCreation(scope, queued.entity_id)).id, 'server-diary');
+});
+
+test('online refresh after an offline boot without privacyNotice shows the acknowledgement form and keeps replay blocked', async () => {
+  const sessionStart = uiSource.indexOf('let session = null;');
+  const sessionEnd = uiSource.indexOf('// Set when the server rejects', sessionStart);
+  const loadStart = uiSource.indexOf('async function loadData(');
+  const syncEnd = uiSource.indexOf('async function writeOperation(', loadStart);
+  const bannerStart = uiSource.indexOf('function renderPrivacyBanner() {');
+  const bannerEnd = uiSource.indexOf('\nfunction renderChrome() {', bannerStart);
+  assert.ok(sessionStart >= 0 && sessionEnd > sessionStart);
+  assert.ok(loadStart >= 0 && syncEnd > loadStart);
+  assert.ok(bannerStart >= 0 && bannerEnd > bannerStart);
+
+  const baseUrl = 'https://example.invalid', userId = 'synthetic-user';
+  const scope = scopeFor(baseUrl, userId);
+  const sessionValue = { user: { id: userId, name: 'Synthetic user', language: 'en', shared_demo: false } };
+  const mirror = {
+    active: { scope, baseUrl, session: sessionValue },
+    [`state:${scope}`]: { sites: [], tasks: [], diary: [], attachments: [] },
+  };
+  const banner = { hidden: true, innerHTML: '' };
+  const statusReads = [], replays = [];
+  let status = {
+    version: '2.0-synthetic', changeClass: 'substantial', summary: 'Synthetic addition.',
+    requiresAck: true, acknowledged: false,
+  };
+  const context = createContext({
+    errorKeys: {},
+    offlineScope: undefined, pendingOps: [], offline: false, storageReady: true, storageError: false,
+    loadError: null, loading: true, state: { sites: [], tasks: [], diary: [], attachments: [] },
+    siteId: undefined, actor: '', sessionExpiredNotice: false, deviceLockStatus: null,
+    pendingLanguage: undefined, loginLanguage: undefined, language: 'en', syncRun: undefined,
+    logoutPending: false, logoutKey: `logout:${baseUrl}`,
+    navigator: { onLine: false },
+    window: {},
+    api: { baseUrl },
+    freshApi: {
+      me: async () => {
+        if (!context.navigator.onLine) throw new ApiError('apiUnavailable');
+        return sessionValue;
+      },
+      privacyNoticeStatus: async () => { statusReads.push(status); return status; },
+      listSites: async () => [], listTasks: async () => [], listDiary: async () => [],
+      listJurisdictions: async () => [], listModuleAccess: async () => [], listAttachments: async () => [],
+    },
+    interfaceLanguage: ({ profile } = {}) => profile || 'en',
+    scopeFor,
+    coreCache: new Map(), overviewCache: new Map(), siteRolesCache: new Map(),
+    deviceLocked: () => null,
+    refreshLeaseState: async () => {},
+    clearDeviceLock: () => {},
+    accountLock: run => run(),
+    flushLogout: async () => {},
+    getMirror: async id => mirror[id],
+    setMirror: async (id, value) => { mirror[id] = value; },
+    clearQuarantine: async () => {},
+    saveLanguagePreference: async () => {},
+    persistState: async () => {},
+    refreshPending: async () => {},
+    resetSavedViews: () => {},
+    operationalDay: () => ({ date: '2026-01-02', shift: 'day' }),
+    replayOps: async (apiArg, input) => { replays.push({ api: apiArg, ...input }); return { confirmed: 0, failed: 0, pending: 0 }; },
+    canReplayOp: () => false,
+    registerSync: async () => {},
+    toast: () => {},
+    errorMessage: error => error.message,
+    renderChrome: () => {},
+    t: key => messages.en[key] || key,
+    esc: value => String(value ?? '').replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]),
+    button: (label, command) => `<button data-command="${command}">${messages.en[label] || label}</button>`,
+    $: selector => (selector === '#privacy-reack-banner' ? banner : null),
+  });
+  runInContext(`${uiSource.slice(sessionStart, sessionEnd)}\n${uiSource.slice(loadStart, syncEnd)}\n${uiSource.slice(bannerStart, bannerEnd)}`, context);
+  context.render = () => runInContext('renderPrivacyBanner()', context);
+
+  await context.loadData();
+  assert.equal(runInContext('session', context).user.id, userId);
+  assert.equal(runInContext('privacyNotice', context), null);
+  assert.equal(runInContext('privacyNoticePending()', context), true);
+  assert.equal(statusReads.length, 0, 'an offline boot cannot read the notice status');
+  assert.equal(banner.hidden, false);
+  assert.ok(banner.innerHTML.includes(messages.en.privacyReackOffline));
+  assert.ok(!banner.innerHTML.includes('id="privacy-reack-form"'));
+
+  // Back online: the online handler clears `offline` and calls syncQueue().
+  context.navigator.onLine = true;
+  context.offline = false;
+  await context.syncQueue();
+  assert.equal(statusReads.length, 1, 'reconnection refreshes the notice status before deciding on replay');
+  assert.equal(runInContext('privacyNotice', context).version, '2.0-synthetic');
+  assert.equal(runInContext('privacyNoticePending()', context), true);
+  assert.equal(replays.length, 0, 'replay stays blocked while the gate is pending');
+  assert.equal(banner.hidden, false);
+  assert.ok(banner.innerHTML.includes('id="privacy-reack-form"'));
+  assert.ok(banner.innerHTML.includes('type="checkbox"'));
+  assert.ok(banner.innerHTML.includes('2.0-synthetic'));
+  assert.ok(!banner.innerHTML.includes(messages.en.privacyReackOffline));
+
+  // After the person acknowledges, the next sync refreshes the status and replays.
+  status = { ...status, acknowledged: true };
+  await context.syncQueue();
+  assert.equal(replays.length, 1);
+  assert.equal(runInContext('privacyNoticePending()', context), false);
+  assert.equal(banner.hidden, true);
 });

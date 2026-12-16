@@ -697,9 +697,23 @@ async function loadData({ signedIn = false } = {}) {
   loading = false; render();
 }
 async function syncQueue(currentDiaryId) {
-  if (syncRun || !navigator.onLine || !session || session.password_change_required || !storageReady || privacyNoticePending()) return syncRun;
+  if (syncRun || !navigator.onLine || !session || session.password_change_required || !storageReady) return syncRun;
   syncRun = (async () => {
     try {
+      if (privacyNoticePending()) {
+        // An offline boot can restore the saved session without its notice
+        // status. Re-read the server status on reconnection before deciding
+        // whether replay stays blocked, so the banner can offer the
+        // acknowledgement form without a reload or sign-out.
+        if (typeof freshApi.privacyNoticeStatus === 'function') {
+          privacyNotice = await freshApi.privacyNoticeStatus(language);
+          if (session && storageReady && offlineScope && (await getMirror('active'))?.scope === offlineScope) {
+            await setMirror('active', { scope: offlineScope, baseUrl: api.baseUrl, session, privacyNotice });
+          }
+        }
+        if (privacyNoticePending()) { render(); return; }
+        if (!session) return;
+      }
       await replayOps(freshApi, { scope: offlineScope, userId: session.user.id, currentDiaryId });
       await loadData();
     } catch (error) {
