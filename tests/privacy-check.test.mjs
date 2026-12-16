@@ -18,9 +18,9 @@ const CHECK_IDS = [
 
 // A conservative installation: production, loopback bind, HTTPS origin, closed
 // onboarding, approved notice published over HTTPS, every required retention
-// category, both operator attestations, and the address-search service row that
-// the server's default geocoder requires: with no integration variables set,
-// that is the only configured integration.
+// category and both operator attestations. Address search is off by default,
+// so with no explicit provider variable no integration is configured; the
+// service row is present for installations that enable it later.
 function approvedConfig() {
   return {
     notice: {
@@ -275,38 +275,36 @@ test('an AI key without an AI service row fails, and disclosed integrations pass
   assert.equal(check(passing, 'integrations_disclosed').status, 'pass');
 });
 
-test('the default geocoder is disclosed or reported, never silently passed', () => {
-  // `server/geocode.mjs` falls back to public Nominatim with no switch to
-  // disable it, so address search is configured even when neither geocoding
-  // variable is set.
+test('address search is not configured by default, even with a Google key', () => {
+  // `server/geocode.mjs` is off by default: an unset provider performs zero
+  // outbound lookups, and API key presence is not authorization. An
+  // undisclosed geocoder is therefore not a residual with only the data_map
+  // warning left.
   const undisclosed = approvedConfig();
   undisclosed.services = [];
+  for (const overrides of [
+    {},
+    { GOOGLE_MAPS_API_KEY: 'synthetic-key' },
+    { NOMINATIM_URL: 'https://geocode.example.invalid' },
+    { GOOGLE_MAPS_API_KEY: 'synthetic-key', NOMINATIM_URL: 'https://geocode.example.invalid' },
+  ]) {
+    const env = conservativeEnv(undisclosed, overrides);
+    const result = checkPrivacy({ env, config: undisclosed });
+    const entry = check(result, 'integrations_disclosed');
+    assert.equal(entry.status, 'pass', JSON.stringify({ overrides, message: entry.message }));
+    assert.equal(result.summary.warn, 1, 'only the data_map residual remains');
+    assert.equal(result.ok, true);
+  }
+
   const env = conservativeEnv(undisclosed);
   assert.equal(env.GOOGLE_MAPS_API_KEY, undefined);
   assert.equal(env.NOMINATIM_URL, undefined);
-
-  const lenient = checkPrivacy({ env, config: undisclosed });
-  const entry = check(lenient, 'integrations_disclosed');
-  assert.equal(entry.status, 'warn');
-  assert.match(entry.message, /address search/);
-  assert.equal(lenient.summary.fail, 0);
-  assert.equal(lenient.ok, true);
   assert.equal(runCli([], env).status, 0);
-
   const strict = checkPrivacy({ env, config: undisclosed, strict: true });
   assert.equal(strict.ok, false);
   const run = runCli(['--strict'], env);
   assert.equal(run.status, 1, run.stdout);
   assert.match(run.stdout, /blocked by warnings under --strict/);
-
-  const disclosed = checkPrivacy({ env: conservativeEnv(approvedConfig()), config: approvedConfig() });
-  assert.equal(check(disclosed, 'integrations_disclosed').status, 'pass');
-  // The conservative data map still carries controller-confirmation
-  // residuals, so --strict blocks on the data_map warning even when every
-  // integration is disclosed.
-  const strictRun = runCli(['--strict'], conservativeEnv(approvedConfig()));
-  assert.equal(strictRun.status, 1, strictRun.stdout);
-  assert.match(strictRun.stdout, /blocked by warnings under --strict/);
 });
 
 test('GEOCODE_PROVIDER=off removes address search from the configured integrations', () => {
@@ -323,7 +321,7 @@ test('GEOCODE_PROVIDER=off removes address search from the configured integratio
     assert.equal(result.summary.warn, 1, 'only the data_map residual remains');
     assert.equal(result.ok, true);
   }
-  // `off` wins even when a Google key would otherwise activate the provider.
+  // `off` wins even when a Google key is present.
   const withKey = conservativeEnv(undisclosed, { GEOCODE_PROVIDER: 'off', GOOGLE_MAPS_API_KEY: 'synthetic-key' });
   assert.equal(check(checkPrivacy({ env: withKey, config: undisclosed }), 'integrations_disclosed').status, 'pass');
 });
@@ -337,15 +335,15 @@ test('an unknown GEOCODE_PROVIDER fails closed: address search is not configured
   assert.equal(result.summary.warn, 1);
 });
 
-test('the default and every explicit provider value keep address search configured', () => {
+test('address search is configured only when an explicit provider resolves active', () => {
   const undisclosed = approvedConfig();
   undisclosed.services = [];
   for (const overrides of [
-    { GOOGLE_MAPS_API_KEY: 'synthetic-key' },
-    { GEOCODE_PROVIDER: 'google', GOOGLE_MAPS_API_KEY: 'synthetic-key' },
-    { GEOCODE_PROVIDER: 'google' },
     { GEOCODE_PROVIDER: 'nominatim' },
     { GEOCODE_PROVIDER: ' NOMINATIM ' },
+    { GEOCODE_PROVIDER: 'nominatim', GOOGLE_MAPS_API_KEY: 'synthetic-key' },
+    { GEOCODE_PROVIDER: 'google', GOOGLE_MAPS_API_KEY: 'synthetic-key' },
+    { GEOCODE_PROVIDER: ' GOOGLE ', GOOGLE_MAPS_API_KEY: 'synthetic-key' },
   ]) {
     const env = conservativeEnv(undisclosed, overrides);
     const result = checkPrivacy({ env, config: undisclosed });
@@ -353,6 +351,11 @@ test('the default and every explicit provider value keep address search configur
     assert.equal(entry.status, 'warn', JSON.stringify(overrides));
     assert.match(entry.message, /address search/);
   }
+  // Explicit google without a key fails closed as `off`, never falling back.
+  const withoutKey = conservativeEnv(undisclosed, { GEOCODE_PROVIDER: 'google' });
+  assert.equal(check(checkPrivacy({ env: withoutKey, config: undisclosed }), 'integrations_disclosed').status, 'pass');
+  const disclosed = checkPrivacy({ env: conservativeEnv(approvedConfig()), config: approvedConfig() });
+  assert.equal(check(disclosed, 'integrations_disclosed').status, 'pass');
 });
 
 test('undisclosed mail, storage and geocoder integrations warn but do not fail', () => {
@@ -362,6 +365,7 @@ test('undisclosed mail, storage and geocoder integrations warn but do not fail',
     SMTP_HOST: 'smtp.example.invalid',
     S3_ENDPOINT: 'https://storage.example.invalid',
     S3_BUCKET: 'synthetic-bucket',
+    GEOCODE_PROVIDER: 'google',
     GOOGLE_MAPS_API_KEY: 'synthetic-canary-value',
     NOMINATIM_URL: 'https://geocode.example.invalid',
   });

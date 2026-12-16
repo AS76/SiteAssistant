@@ -132,29 +132,60 @@ test('over-long input is truncated before it leaves the server', async () => {
 });
 
 test('resolveGeocodeProvider maps the raw inputs without side effects', () => {
-  assert.equal(resolveGeocodeProvider(undefined, undefined), 'nominatim');
-  assert.equal(resolveGeocodeProvider(undefined, 'synthetic-key'), 'google');
-  assert.equal(resolveGeocodeProvider('', 'synthetic-key'), 'google');
+  assert.equal(resolveGeocodeProvider(undefined, undefined), 'off');
+  assert.equal(resolveGeocodeProvider(undefined, 'synthetic-key'), 'off');
+  assert.equal(resolveGeocodeProvider('', 'synthetic-key'), 'off');
+  assert.equal(resolveGeocodeProvider('   ', 'synthetic-key'), 'off');
   assert.equal(resolveGeocodeProvider(' off ', 'synthetic-key'), 'off');
   assert.equal(resolveGeocodeProvider('OFF', 'synthetic-key'), 'off');
   assert.equal(resolveGeocodeProvider(' NOMINATIM ', 'synthetic-key'), 'nominatim');
-  assert.equal(resolveGeocodeProvider('google', undefined), 'nominatim');
+  assert.equal(resolveGeocodeProvider('google', undefined), 'off');
+  assert.equal(resolveGeocodeProvider('google', ''), 'off');
   assert.equal(resolveGeocodeProvider('google', 'synthetic-key'), 'google');
   assert.equal(resolveGeocodeProvider('anything', 'synthetic-key'), 'off');
 });
 
-test('the default provider is unchanged: google with a key, nominatim without', async () => {
+test('the default is off even with a Google key: empty results and zero fetch', async () => {
   const provider = process.env.GEOCODE_PROVIDER;
   const key = process.env.GOOGLE_MAPS_API_KEY;
   delete process.env.GEOCODE_PROVIDER;
   delete process.env.GOOGLE_MAPS_API_KEY;
   try {
+    let calls = 0;
+    const fetchImpl = async () => { calls += 1; throw new Error('default off must not fetch'); };
+    assert.deepEqual(await searchPlaces('Via Roma', { fetchImpl }), []);
+    assert.deepEqual(await searchPlaces('Via Roma', { fetchImpl, apiKey: 'synthetic-key' }), []);
+    process.env.GOOGLE_MAPS_API_KEY = 'synthetic-key';
+    assert.deepEqual(await searchPlaces('Via Roma', { fetchImpl }), []);
+    assert.equal(calls, 0);
+  } finally {
+    if (provider === undefined) delete process.env.GEOCODE_PROVIDER;
+    else process.env.GEOCODE_PROVIDER = provider;
+    if (key === undefined) delete process.env.GOOGLE_MAPS_API_KEY;
+    else process.env.GOOGLE_MAPS_API_KEY = key;
+  }
+});
+
+test('explicit nominatim and google with a key are each active when configured', async () => {
+  const provider = process.env.GEOCODE_PROVIDER;
+  const key = process.env.GOOGLE_MAPS_API_KEY;
+  try {
+    delete process.env.GEOCODE_PROVIDER;
+    delete process.env.GOOGLE_MAPS_API_KEY;
     let seen;
     const fetchImpl = async url => { seen = url; return answer()(); };
-    await searchPlaces('Via Roma', { fetchImpl });
+    await searchPlaces('Via Roma', { fetchImpl, provider: 'nominatim' });
     assert.match(seen, /nominatim\.openstreetmap\.org/);
-    assert.doesNotMatch(seen, /googleapis/);
-    await searchPlaces('Via Roma', { fetchImpl, apiKey: 'synthetic-key' });
+    process.env.GEOCODE_PROVIDER = 'nominatim';
+    await searchPlaces('Via Milano', { fetchImpl });
+    assert.match(seen, /nominatim\.openstreetmap\.org/);
+
+    delete process.env.GEOCODE_PROVIDER;
+    await searchPlaces('Via Torino', { fetchImpl, provider: 'google', apiKey: 'synthetic-key' });
+    assert.match(seen, /^https:\/\/maps\.googleapis\.com\//);
+    process.env.GEOCODE_PROVIDER = 'google';
+    process.env.GOOGLE_MAPS_API_KEY = 'synthetic-key';
+    await searchPlaces('Via Napoli', { fetchImpl });
     assert.match(seen, /^https:\/\/maps\.googleapis\.com\//);
   } finally {
     if (provider === undefined) delete process.env.GEOCODE_PROVIDER;
@@ -164,18 +195,19 @@ test('the default provider is unchanged: google with a key, nominatim without', 
   }
 });
 
-test('explicit google without a key keeps the existing safe fallback to Nominatim', async () => {
+test('explicit google without a key fails closed as off, never falling back to Nominatim', async () => {
   const key = process.env.GOOGLE_MAPS_API_KEY;
   const provider = process.env.GEOCODE_PROVIDER;
   delete process.env.GOOGLE_MAPS_API_KEY;
   delete process.env.GEOCODE_PROVIDER;
   try {
-    let seen;
-    const fetchImpl = async url => { seen = url; return answer()(); };
-    const rows = await searchPlaces('Via Roma', { fetchImpl, provider: 'google' });
-    assert.equal(rows.length, 1);
-    assert.match(seen, /nominatim\.openstreetmap\.org/);
-    assert.doesNotMatch(seen, /googleapis/);
+    let calls = 0;
+    const fetchImpl = async () => { calls += 1; throw new Error('google without key must not fetch'); };
+    assert.deepEqual(await searchPlaces('Via Roma', { fetchImpl, provider: 'google' }), []);
+    process.env.GEOCODE_PROVIDER = 'google';
+    assert.deepEqual(await searchPlaces('Via Roma', { fetchImpl }), []);
+    assert.deepEqual(await searchPlaces('Via Roma', { fetchImpl, provider: 'google', apiKey: '   ' }), []);
+    assert.equal(calls, 0);
   } finally {
     if (key === undefined) delete process.env.GOOGLE_MAPS_API_KEY;
     else process.env.GOOGLE_MAPS_API_KEY = key;

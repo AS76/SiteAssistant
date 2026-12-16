@@ -11,11 +11,15 @@
 //   - never sends the browser's IP: the request always leaves from the server.
 // A Google Geocoding key can replace the provider; NOMINATIM_URL allows a
 // self-hosted instance, which is what the policy recommends for heavy use.
-// GEOCODE_PROVIDER=off (or the `provider: 'off'` option) is the explicit
-// conservative opt-out: every lookup answers empty with zero outbound requests
-// and no cache or inflight side effects. The default stays unchanged — google
-// when GOOGLE_MAPS_API_KEY is set, otherwise Nominatim — and an unknown
-// non-empty provider value fails closed as `off` instead of falling through.
+// Address search is off by default: every lookup answers empty with zero
+// outbound requests and no cache or inflight side effects unless the operator
+// explicitly selects a provider. A key alone is not authorization and never
+// activates Google; explicit `google` without a key fails closed as `off`.
+// There is no automatic fallback between providers, and an unknown non-empty
+// provider value fails closed as `off` instead of falling through.
+// When explicitly enabled, Nominatim receives the address query text and the
+// server User-Agent; Google receives the address query and the API key.
+// Neither receives the browser's IP, because requests leave from the server.
 const DEFAULT_NOMINATIM = 'https://nominatim.openstreetmap.org';
 // The fallback carries no personal contact: this file is published. Deployments set
 // GEOCODE_USER_AGENT with a contact address, which the policy asks for.
@@ -45,18 +49,19 @@ const defaultSleep = ms => new Promise(resolve => { setTimeout(resolve, ms); });
 // Pure provider resolution. `requested` is the trimmed, case-insensitive
 // provider name (`GEOCODE_PROVIDER` or the `provider` option); empty means
 // unset. Returns:
-//   'off'       the explicit opt-out, and the fail-closed answer for any
-//               unknown non-empty value: never a fall-through;
-//   'google'    requested or defaulted, with a key present;
-//   'nominatim' requested, or google without a key (the existing safe
-//               behaviour: Google is never called without a key), or the
-//               default when nothing is set and there is no key.
+//   'off'       the default when nothing is requested (even with a key), the
+//               explicit opt-out, and the fail-closed answer for explicit
+//               google without a key or any unknown non-empty value;
+//   'nominatim' only when explicitly requested;
+//   'google'    only when explicitly requested with a key present.
 export function resolveGeocodeProvider(requested, apiKey) {
   const provider = typeof requested === 'string' ? requested.trim().toLowerCase() : '';
-  if (!provider) return apiKey ? 'google' : 'nominatim';
-  if (provider === 'off') return 'off';
+  if (!provider || provider === 'off') return 'off';
   if (provider === 'nominatim') return 'nominatim';
-  if (provider === 'google') return apiKey ? 'google' : 'nominatim';
+  if (provider === 'google') {
+    const key = typeof apiKey === 'string' ? apiKey.trim() : apiKey;
+    return key ? 'google' : 'off';
+  }
   return 'off';
 }
 
