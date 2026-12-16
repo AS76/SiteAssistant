@@ -60,7 +60,7 @@ residual the operator has to decide or confirm, and `--strict` treats it as bloc
 | `integrations_disclosed` | AI inference is configured and no service row mentions AI | transactional email, object storage or address search is configured and not disclosed |
 | `backup_retention` | — | `PRIVACY_BACKUP_ATTESTED` or `PRIVACY_RETENTION_SCHEDULED` is not `1` |
 | `browser_proxy_logs` | — | the operator has not attested proxy log redaction |
-| `data_map` | the data map is malformed (duplicate or unknown entries) or no longer covers the canonical schema (145 tables, every column, both directions) | entries marked `reviewRequired` still await controller confirmation |
+| `data_map` | the data map is malformed (duplicate or unknown entries) or no longer covers the canonical schema (147 tables, every column, both directions) | entries marked `reviewRequired` still await controller confirmation |
 
 The environment check compares `NODE_ENV` verbatim, exactly as the server does
 (`process.env.NODE_ENV === 'production'`): `PRODUCTION` or a value with surrounding whitespace
@@ -96,6 +96,45 @@ server's own resolution rather than the variables alone:
   warns, because sending site data to an undisclosed provider is the case the notice exists
   to prevent.
 
+### Assistant disclosure and site authorization
+
+Separately from this preflight, the server evaluates the per-site assistant gate from
+`ASSISTANT_DISCLOSURE_JSON`. The variable is one closed JSON object declaring `provider`,
+`model`, `region`, `dataCategories`, `retention`, `usage` and `noticeVersion` (with an
+optional `note`); any other key, a missing field, an oversized value, a control character
+or a credential-like value makes the disclosure invalid. There are no defaults for any
+field. The declaration is eligible only when the configured notice is approved and
+published at an HTTPS `PRIVACY_NOTICE_URL`, its version equals `noticeVersion`, and one
+`services` row covers the declared provider (name) and region (location) together. Matching
+normalises case and diacritics and treats non-alphanumeric characters as word boundaries;
+the configured value must be at least three characters, and a localised IT/EN service field
+matches when either variant matches. Two unrelated rows do not cover the pair. The
+declared `model` must also match the resolved runtime model exactly after trimming;
+a mismatch makes the gate ineligible with `model-mismatch`.
+
+The declaration and the resolved runtime configuration (endpoint origin, model and
+provider-routing policy — never the API key) fold into a SHA-256 fingerprint. The owner
+sees the provider, model, verified region, data categories, retention, usage and notice
+version in the settings before enabling the site and must explicitly acknowledge them; the
+settings interface leaves enabling disabled when the server reports the disclosure
+ineligible, and shows a missing or stale authorization when applicable. The server is
+authoritative: enabling and every chat request re-evaluate the gate before the budget read
+and before any provider call, and fail closed with `409 ASSISTANT_AUTHORIZATION_REQUIRED`
+or `409 ASSISTANT_AUTHORIZATION_STALE`. Sites already enabled without an authorization row
+are blocked. Any material change in provider, model, region, data categories, retention,
+usage, notice version or the resolved runtime invalidates the stored authorization until
+the owner acknowledges again. There is no automatic fallback to another provider, model,
+region, retention or notice version. Each accepted first authorization and reauthorization
+is also appended to the append-only `site_assistant_authorization_history` table
+(migration 116), which preserves every prior acknowledged snapshot, id and timestamp while
+the current row moves to the latest one.
+
+`ASSISTANT_DISCLOSURE_JSON` is an operator attestation read by the software. It is not
+independent verification of the provider contract, data processing agreement (DPA),
+actual processing region or published notice, and `privacy:check` does not validate the
+disclosure, its fingerprint or its coverage by the notice; the server's activation and chat
+gate does. The declaration stays outside the repository and contains no secret.
+
 Only the missing integration labels are printed. The message names the integration, never the
 variable value.
 
@@ -127,6 +166,11 @@ otherwise:
   retention key and erasure mode of each entry stay the controller's decision.
 - **The content of the notice file.** The location check inspects the path and the git index,
   never the file content, and no notice value is printed.
+- **The AI disclosure and site authorizations.** The preflight does not read
+  `ASSISTANT_DISCLOSURE_JSON`, compute its fingerprint or compare it with the notice
+  `services` rows; the server's activation and chat gate does that at runtime. The
+  operator's declaration remains an attestation, not independent verification of the
+  provider contract, DPA, region or notice.
 
 ## Controller and operator inputs
 
@@ -145,6 +189,7 @@ reads the same variables from the process environment.
 | `PUBLIC_URL`, `HOST`, `NODE_ENV`, `APP_ENV` | installer | Technical defaults: HTTPS origin, loopback bind, `NODE_ENV` exactly `production` |
 | `INVITATIONS_OPEN`, `ACCESS_REQUESTS_OPEN`, `AUTH_BYPASS_USER`, `ALLOW_AUTH_BYPASS` | installer | Stay closed and empty on a real installation |
 | `GEOCODE_PROVIDER`, `GOOGLE_MAPS_API_KEY`, `NOMINATIM_URL` | installer | Address-search provider: default `off` (zero outbound lookups); explicit `nominatim`, or `google` with a key, enables it; a key alone does not activate it and there is no fallback |
+| `ASSISTANT_DISCLOSURE_JSON` | controller / operator | Operator attestation of the AI processing declaration checked by the server's activation and chat gate; keep it outside the repository |
 
 The attestation variables are read for presence only: the preflight reports missing
 attestations and never invents a period, a schedule or a backup policy.

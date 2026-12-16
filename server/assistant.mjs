@@ -5,10 +5,12 @@ import { requireModule } from './module-access.mjs';
 import { getSite, RepositoryError, requireRole } from './repository.mjs';
 import { assistantPrices, assertAssistantBudget, beginAssistantUsage, finishAssistantUsage } from './assistant-usage.mjs';
 import { calendarDateFormatter, calendarDayStart, weekStart } from './operational-day.mjs';
+import { governanceFromEnv } from './assistant-governance.mjs';
+import { loadPrivacyConfig } from './privacy.mjs';
 
 const fail = (code, message, status = 400) => { throw new RepositoryError(status, message, code); };
 const LEGACY_BASE = 'https://api.deepseek.com';
-const DEFAULT_MODEL = process.env.ASSISTANT_MODEL || 'deepseek-flash';
+export const DEFAULT_MODEL = process.env.ASSISTANT_MODEL || 'deepseek-flash';
 const MAX_TOOL_ROUNDS = 4;
 const MAX_ROWS = 20;
 
@@ -75,6 +77,7 @@ export function providerPolicy(value = process.env.ASSISTANT_PROVIDER_JSON) {
   }
 }
 const DEFAULT_PROVIDER = providerPolicy();
+export { DEFAULT_PROVIDER };
 
 // Server-side privacy boundary (data matrix). These column lists decide what the model can
 // ever see: aggregate and structured data (progress, WBS, KPI, cost, booked hours) is allowed,
@@ -206,6 +209,7 @@ Regole non negoziabili:
 - Per "oggi" e "questa settimana" passa period "today" o "this_week": il server calcola le date, la settimana va dal lunedì alla domenica. Non calcolare date a mano.
 - Cita sempre i record che usi con il loro codice tra parentesi quadre, per esempio [DEV-014] o [WBS 2.1].
 - Non puoi scrivere: se l'utente chiede di modificare qualcosa, spiega quale schermata aprire.
+- Non valutare, giudicare né confrontare le prestazioni o la produttività dei singoli lavoratori: è fuori dai tuoi scopi. Se ti viene chiesto, rifiuta.
 - Massimo 120 parole, salvo richiesta esplicita di dettaglio.
 - Se la domanda è in inglese, rispondi in inglese con gli stessi codici.`,
   en: ({ today, timeZone }) => `You are the assistant inside SiteAssistant, a construction site management tool. Answer in English, briefly and concretely.
@@ -218,6 +222,7 @@ Non-negotiable rules:
 - For "today" and "this week" pass period "today" or "this_week": the server computes the dates, Monday to Sunday. Do not compute dates yourself.
 - Always cite the records you use with their code in square brackets, for example [DEV-014] or [WBS 2.1].
 - You cannot write: if the user asks to change something, explain which screen to open.
+- Never evaluate, rate or compare individual worker performance or productivity: it is outside your purpose. Refuse if asked.
 - At most 120 words unless the user explicitly asks for detail.
 - If the question is in Italian, answer in Italian with the same codes.`,
 };
@@ -283,6 +288,31 @@ const SOCIAL_WORDS = new Set([
   'saluti', 'arrivederci', 'buongiorno', 'buonasera', 'buonanotte', 'presto', 'ancora',
   'risentiamo', 'colgo', 'occasione', 'cordiali',
 ]);
+
+// Automated individual performance evaluation is excluded from the assistant's purpose
+// (owner decision D2): a question that asks to evaluate, rate, compare or rank workers,
+// crews or individuals is refused before any provider call. A performance word together
+// with a person word triggers the refusal, in either order. The stems are deliberately
+// narrow (`operai\w*`, not `opera\w*`, so "operazioni" never matches).
+const PERFORMANCE_WORDS = [
+  'valut', 'giudic', 'confront', 'classific', 'miglior', 'peggior', 'produttiv', 'rendiment', 'efficien',
+  'performance', 'productivity', 'efficiency', 'evaluat', 'rate', 'rated', 'rating', 'rank', 'score',
+  'assess', 'compare', 'compared', 'comparing',
+];
+const PERSON_WORDS = [
+  'lavorator', 'operai', 'dipendente', 'impiegat', 'person', 'squadr',
+  'worker', 'employee', 'crew', 'team',
+];
+// "individual" alone is not a person reference: "individual WBS items" or
+// "individual task completion rates" are ordinary progress questions. It counts
+// only when it directly qualifies a person noun.
+const INDIVIDUAL_PERSON = '\\bindividual\\s+(?:worker|employee|person|crew|team|member|people)\\w*\\b';
+const performanceWords = new RegExp(`\\b(?:${PERFORMANCE_WORDS.join('|')})\\w*\\b`, 'i');
+const personWords = new RegExp(`\\b(?:${PERSON_WORDS.join('|')})\\w*\\b|${INDIVIDUAL_PERSON}`, 'i');
+export function performanceEvaluationIntent(text) {
+  return typeof text === 'string' && performanceWords.test(text) && personWords.test(text);
+}
+const PERFORMANCE_EVAL_INTENT = { test: text => performanceEvaluationIntent(text) };
 
 export function requestedFamilies(text) {
   if (typeof text !== 'string') return [];
@@ -795,7 +825,8 @@ function citationsFrom(calls, results) {
 }
 
 export async function chat(db, { siteId, user, messages, view, language = 'it' },
-  { fetchImpl = fetch, apiKey, baseUrl, model = DEFAULT_MODEL, provider = DEFAULT_PROVIDER, now = new Date(), env = process.env } = {}) {
+  { fetchImpl = fetch, apiKey, baseUrl, model = DEFAULT_MODEL, provider = DEFAULT_PROVIDER, now = new Date(), env = process.env,
+    privacyConfig, governance } = {}) {
   if (!user?.id) fail('UNAUTHENTICATED', 'Authentication required.', 401);
   await requireRole(db, siteId, user);
   const site = await getSite(db, siteId);
@@ -803,8 +834,27 @@ export async function chat(db, { siteId, user, messages, view, language = 'it' }
   // so it holds for every role (including owner) and every assistant_enabled=true site.
   if (assistantInstanceDisabled(env)) fail('ASSISTANT_DISABLED', 'Assistente disattivato su questa istanza demo.', 409);
   if (!site.assistant_enabled) fail('ASSISTANT_DISABLED', 'Assistente disattivato per questo cantiere.', 409);
+  const destination = assistantProviderConfig({ apiKey, baseUrl, env });
+  // Authorization gate, before the budget read and before any provider call. The current
+  // disclosure, the approved notice and the resolved runtime (endpoint origin, model,
+  // provider routing) must still match what the owner acknowledged when the site was
+  // enabled. Sites enabled before this gate existed have no row and fail closed too.
+  const gate = governance ?? governanceFromEnv({
+    env, privacyConfig, runtime: { baseUrl: destination.baseUrl, model, provider },
+  });
+  if (!gate.eligible || !gate.fingerprint) {
+    fail('ASSISTANT_AUTHORIZATION_REQUIRED', 'Assistente non autorizzato: manca una dichiarazione di trattamento valida coperta dall’informativa.',
+      409);
+  }
+  const authorization = await db.get('SELECT fingerprint FROM site_assistant_authorizations WHERE site_id = ?', siteId);
+  if (!authorization) {
+    fail('ASSISTANT_AUTHORIZATION_REQUIRED', 'Assistente non autorizzato per questo cantiere: serve la presa visione del titolare.', 409);
+  }
+  if (authorization.fingerprint !== gate.fingerprint) {
+    fail('ASSISTANT_AUTHORIZATION_STALE', 'L’autorizzazione dell’assistente non è più valida: il titolare deve autorizzare di nuovo.',
+      409);
+  }
   await assertAssistantBudget(db, siteId);
-  const destination = assistantProviderConfig({ apiKey, baseUrl });
   if (destination.mismatch) {
     fail('ASSISTANT_CREDENTIAL_MISMATCH', 'La chiave DeepSeek legacy si può usare solo con api.deepseek.com. Per un altro provider configura ASSISTANT_API_KEY.', 503);
   }
@@ -827,6 +877,13 @@ export async function chat(db, { siteId, user, messages, view, language = 'it' }
   const timeZone = site.time_zone || 'Europe/Rome';
   const today = calendarDateFormatter(timeZone)(now);
   const question = history.filter(message => message.role === 'user').at(-1)?.content;
+  // Automated individual performance evaluation is excluded from the assistant's purpose
+  // (owner decision D2). The system prompt states it; this guard refuses the question
+  // outright, before any provider call, so no reply can answer it anyway.
+  if (PERFORMANCE_EVAL_INTENT.test(question ?? '')) {
+    return { reply: lang === 'en' ? 'I do not evaluate or compare individual worker performance.'
+      : 'Non valuto né confronto le prestazioni dei singoli lavoratori.', citations: [], model };
+  }
   // The guard resolves a follow-up ("How many closed ones?") against the earlier questions,
   // the same history the provider receives.
   const priorQuestions = history.filter(message => message.role === 'user').slice(0, -1).map(message => message.content);

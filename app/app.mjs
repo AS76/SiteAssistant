@@ -307,7 +307,9 @@ const errorKeys = {
   QUALITY_WIR_PLACE_NOT_FOUND: 'wirErrorReference', QUALITY_WIR_ASSET_NOT_FOUND: 'wirErrorReference',
   QUALITY_WIR_REVISION_NOT_FOUND: 'wirErrorReference', QUALITY_WIR_REVISION_NOT_ISSUED: 'wirErrorRevisionNotIssued',
   QUALITY_WIR_SUPERSEDES_NOT_FOUND: 'wirErrorReference', QUALITY_WIR_NCR_INVALID: 'wirErrorReference',
-  QUALITY_WIR_FORBIDDEN: 'wirErrorForbidden' };
+  QUALITY_WIR_FORBIDDEN: 'wirErrorForbidden',
+  ASSISTANT_AUTHORIZATION_REQUIRED: 'aiErrorAuthorizationRequired',
+  ASSISTANT_AUTHORIZATION_STALE: 'aiErrorAuthorizationStale' };
 // A version/concurrency conflict says the record changed between read and write,
 // not what the error meant. Codes that carry a business meaning keep their own
 // message via errorKeys; anything else stale-version-shaped gets the shared
@@ -5422,6 +5424,8 @@ const assistantErrorKeys = {
   ASSISTANT_BUDGET_EXCEEDED: 'aiErrorBudget',
   ASSISTANT_UNAVAILABLE: 'aiErrorUnavailable', ASSISTANT_NOT_CONFIGURED: 'aiErrorUnavailable', NETWORK_ERROR: 'aiErrorUnavailable',
   ASSISTANT_CREDENTIAL_MISMATCH: 'assistantErrorCredentialMismatch',
+  ASSISTANT_AUTHORIZATION_REQUIRED: 'aiErrorAuthorizationRequired',
+  ASSISTANT_AUTHORIZATION_STALE: 'aiErrorAuthorizationStale',
 };
 function renderAssistant() {
   const panel = $('#ai-panel');
@@ -5750,8 +5754,9 @@ function showSettingsForm() {
   </section>`;
   const assistantSettings = site && role() ? `<section aria-labelledby="ai-settings-heading">
     <h3 id="ai-settings-heading">${t('aiSettings')} · ${esc(site.name)}</h3>
-    ${role() === 'owner' ? `<form id="site-assistant-form" data-site="${esc(site.id)}">
+    ${role() === 'owner' ? `<form id="site-assistant-form" data-site="${esc(site.id)}" data-assistant-enabled="${site.assistant_enabled === true ? 'true' : 'false'}">
       <div class="form-error" role="alert" tabindex="-1" hidden></div>
+      <div id="site-assistant-authorization" aria-live="polite"><p class="note">${t('aiDisclosureLoading')}</p></div>
       <div class="form-grid">
         <label class="view-checkbox"><input type="checkbox" name="enabled" role="switch" ${site.assistant_enabled === true ? 'checked' : ''} ${offline ? 'disabled' : ''}>${t('aiEnable')}</label>
         <label class="field">${t('aiTimeoutSetting')}<input type="number" name="timeout_ms" min="5000" max="60000" step="1" value="${esc(site.assistant_timeout_ms ?? 20000)}" required ${offline ? 'disabled' : ''}></label>
@@ -5763,8 +5768,85 @@ function showSettingsForm() {
     <label class="field">${t('settingsSeparators')}<select name="separators"><option value="auto" ${prefs.separators === 'auto' ? 'selected' : ''}>${t('settingsSeparatorsAuto')}</option><option value="it" ${prefs.separators === 'it' ? 'selected' : ''}>1.234,56 (IT)</option><option value="en" ${prefs.separators === 'en' ? 'selected' : ''}>1,234.56 (EN)</option></select></label>
     </div>${formActions()}</form>`
     + `<section class="settings-legal" aria-labelledby="settings-legal-heading"><h3 id="settings-legal-heading">${t('legalSection')}</h3>${legalLinksHtml()}</section>`);
+  if (site && role() === 'owner' && typeof $ === 'function' && $('#site-assistant-authorization')) {
+    void loadAssistantAuthorization(site.id);
+  }
   renderNoticeStates();
   void loadNoticeProbe();
+}
+
+// The activation gate shown to the site owner inside the assistant settings: the disclosure
+// fields the instance declares, the acknowledgement checkbox, and the authorization status.
+// The server decides eligibility and the fingerprint; the UI only displays and sends back
+// what the server computed.
+const aiDisclosureReasonKeys = {
+  'missing-disclosure': 'aiDisclosureReasonMissing',
+  'invalid-disclosure': 'aiDisclosureReasonMissing',
+  'invalid-json': 'aiDisclosureReasonMissing',
+  'unknown-field': 'aiDisclosureReasonMissing',
+  'missing-field': 'aiDisclosureReasonMissing',
+  'invalid-type': 'aiDisclosureReasonMissing',
+  'oversized': 'aiDisclosureReasonMissing',
+  'control-characters': 'aiDisclosureReasonMissing',
+  'secret-pattern': 'aiDisclosureReasonMissing',
+  'notice-not-approved': 'aiDisclosureReasonNotice',
+  'notice-version-mismatch': 'aiDisclosureReasonNotice',
+  'notice-missing-services': 'aiDisclosureReasonNotice',
+  'notice-service-provider-missing': 'aiDisclosureReasonNotice',
+  'notice-service-region-missing': 'aiDisclosureReasonNotice',
+  'notice-service-row-missing': 'aiDisclosureReasonNotice',
+  'model-mismatch': 'aiDisclosureReasonModel',
+};
+function assistantDisclosureList(disclosure) {
+  const rows = [
+    ['aiDisclosureProvider', disclosure.provider],
+    ['aiDisclosureModel', disclosure.model],
+    ['aiDisclosureRegion', disclosure.region],
+    ['aiDisclosureDataCategories', disclosure.dataCategories.join(', ')],
+    ['aiDisclosureRetention', disclosure.retention],
+    ['aiDisclosureUsage', disclosure.usage],
+    ['aiDisclosureNoticeVersion', disclosure.noticeVersion],
+  ].map(([label, value]) => `<li><strong>${t(label)}:</strong> ${esc(value)}</li>`).join('');
+  return `<ul class="assistant-disclosure">${rows}</ul>`;
+}
+async function loadAssistantAuthorization(id) {
+  const container = $('#site-assistant-authorization');
+  if (!container) return;
+  const version = modalVersion;
+  let authorization;
+  try {
+    authorization = await freshApi.siteAssistantAuthorization(id);
+  } catch (error) {
+    if (!container.isConnected || version !== modalVersion) return;
+    container.innerHTML = `<p class="note">${esc(errorMessage(error))}</p>`;
+    return;
+  }
+  if (!container.isConnected || version !== modalVersion) return;
+  const form = $('#site-assistant-form');
+  if (!form || form.dataset.site !== id) return;
+  form.dataset.ackFingerprint = authorization.fingerprint ?? '';
+  form.dataset.ackNoticeVersion = authorization.noticeVersion ?? '';
+  form.dataset.authorizationEligible = authorization.eligible ? 'true' : 'false';
+  form.dataset.authorizationCurrent = authorization.authorization?.current === true ? 'true' : 'false';
+  const enabledInput = form.elements.enabled;
+  if (!authorization.eligible) {
+    // Fail closed in the interface as well: a site that is off cannot be switched on.
+    // A site already on keeps the switch usable so the owner can still turn it off.
+    if (form.dataset.assistantEnabled !== 'true' && enabledInput) {
+      enabledInput.checked = false;
+      enabledInput.disabled = true;
+    }
+    const key = aiDisclosureReasonKeys[authorization.reason] ?? 'aiDisclosureReasonNotice';
+    container.innerHTML = `<p class="note" role="note">${t('aiDisclosureUnavailable')} ${t(key)}</p>`;
+    return;
+  }
+  const status = authorization.authorization
+    ? (authorization.authorization.stale
+      ? `<p class="note">${t('aiAuthorizationOutdated')}</p>`
+      : `<p>${t('aiAuthorizationCurrent')}</p>`)
+    : `<p>${t('aiAuthorizationMissing')}</p>`;
+  container.innerHTML = `<p class="note">${t('aiDisclosureIntro')}</p>${assistantDisclosureList(authorization.disclosure)}
+    <label class="view-checkbox"><input type="checkbox" name="authorization">${t('aiDisclosureAcknowledge')}</label>${status}`;
 }
 
 async function showImportForm() {
@@ -7903,9 +7985,25 @@ document.addEventListener('submit', async event => {
     if (form.id === 'site-assistant-form') {
       if (role() !== 'owner' || offline || form.dataset.site !== selectedSite) throw new Error('forbidden');
       const user = session.user.id;
-      const site = await api.updateSiteAssistant(selectedSite, {
-        enabled: form.elements.enabled.checked, timeout_ms: Number(data.timeout_ms),
-      });
+      const enabled = form.elements.enabled.checked;
+      const payload = { enabled, timeout_ms: Number(data.timeout_ms) };
+      const wasEnabled = form.dataset.assistantEnabled === 'true';
+      const authorizationCurrent = form.dataset.authorizationCurrent === 'true';
+      // Enabling a site or repairing a missing/stale authorization needs the explicit
+      // acknowledgement. A timeout-only save on an already enabled, currently authorized
+      // site does not: the server treats it the same way.
+      if (enabled && (!wasEnabled || !authorizationCurrent)) {
+        if (form.dataset.authorizationEligible !== 'true') throw new Error('aiDisclosureUnavailable');
+        // The server computes the fingerprint and the notice version: the client only
+        // echoes them back with the explicit acknowledgement, never its own values.
+        const acknowledged = form.elements.authorization;
+        if (!acknowledged || !acknowledged.checked) throw new Error('aiDisclosureAckRequired');
+        payload.fingerprint = form.dataset.ackFingerprint;
+        payload.noticeVersion = form.dataset.ackNoticeVersion;
+        payload.acknowledge = true;
+        if (!payload.fingerprint || !payload.noticeVersion) throw new Error('aiDisclosureUnavailable');
+      }
+      const site = await api.updateSiteAssistant(selectedSite, payload);
       if (session?.user.id !== user) return;
       state.sites = state.sites.map(item => item.id === site.id ? {
         ...item, assistant_enabled: site.assistant_enabled, assistant_timeout_ms: site.assistant_timeout_ms,

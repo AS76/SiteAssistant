@@ -3161,6 +3161,30 @@
       }
     ]
   },
+  "index site_assistant_authorization_history_site_at": {
+    "relation": "site_assistant_authorization_history",
+    "sql": "CREATE INDEX site_assistant_authorization_history_site_at\n  ON site_assistant_authorization_history (site_id, authorized_at)",
+    "columns": [
+      {
+        "name": "site_id",
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 1
+      },
+      {
+        "name": "authorized_at",
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 1
+      },
+      {
+        "name": null,
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 0
+      }
+    ]
+  },
   "index site_members_user": {
     "relation": "site_members",
     "sql": "CREATE INDEX site_members_user ON site_members (user_id)",
@@ -21765,6 +21789,264 @@
       }
     ]
   },
+  "table site_assistant_authorization_history": {
+    "relation": "site_assistant_authorization_history",
+    "sql": "CREATE TABLE site_assistant_authorization_history (\n  id TEXT PRIMARY KEY NOT NULL,\n  site_id TEXT NOT NULL REFERENCES sites(id) ON DELETE CASCADE,\n  fingerprint TEXT NOT NULL CHECK (typeof(fingerprint) = 'text' AND length(fingerprint) = 64),\n  provider TEXT NOT NULL,\n  model TEXT NOT NULL,\n  region TEXT NOT NULL,\n  data_categories_json TEXT NOT NULL,\n  retention TEXT NOT NULL,\n  usage_terms TEXT NOT NULL,\n  notice_version TEXT NOT NULL,\n  authorized_by TEXT NOT NULL,\n  authorized_at TEXT NOT NULL\n)",
+    "columns": [
+      {
+        "name": "id",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 1,
+        "hidden": 0
+      },
+      {
+        "name": "site_id",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "fingerprint",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "provider",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "model",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "region",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "data_categories_json",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "retention",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "usage_terms",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "notice_version",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "authorized_by",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "authorized_at",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      }
+    ],
+    "foreignKeys": [
+      {
+        "id": 0,
+        "seq": 0,
+        "table": "sites",
+        "from": "site_id",
+        "to": "id",
+        "on_update": "NO ACTION",
+        "on_delete": "CASCADE",
+        "match": "NONE"
+      }
+    ],
+    "implicitIndexes": [
+      {
+        "origin": "pk",
+        "columns": [
+          {
+            "name": "id",
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 1
+          },
+          {
+            "name": null,
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 0
+          }
+        ]
+      }
+    ]
+  },
+  "table site_assistant_authorizations": {
+    "relation": "site_assistant_authorizations",
+    "sql": "CREATE TABLE site_assistant_authorizations (\n  site_id TEXT PRIMARY KEY NOT NULL REFERENCES sites(id) ON DELETE CASCADE,\n  fingerprint TEXT NOT NULL CHECK (typeof(fingerprint) = 'text' AND length(fingerprint) = 64),\n  provider TEXT NOT NULL,\n  model TEXT NOT NULL,\n  region TEXT NOT NULL,\n  data_categories_json TEXT NOT NULL,\n  retention TEXT NOT NULL,\n  usage_terms TEXT NOT NULL,\n  notice_version TEXT NOT NULL,\n  authorized_by TEXT NOT NULL,\n  authorized_at TEXT NOT NULL\n)",
+    "columns": [
+      {
+        "name": "site_id",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 1,
+        "hidden": 0
+      },
+      {
+        "name": "fingerprint",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "provider",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "model",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "region",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "data_categories_json",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "retention",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "usage_terms",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "notice_version",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "authorized_by",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "authorized_at",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      }
+    ],
+    "foreignKeys": [
+      {
+        "id": 0,
+        "seq": 0,
+        "table": "sites",
+        "from": "site_id",
+        "to": "id",
+        "on_update": "NO ACTION",
+        "on_delete": "CASCADE",
+        "match": "NONE"
+      }
+    ],
+    "implicitIndexes": [
+      {
+        "origin": "pk",
+        "columns": [
+          {
+            "name": "site_id",
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 1
+          },
+          {
+            "name": null,
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 0
+          }
+        ]
+      }
+    ]
+  },
   "table site_member_workforce_links": {
     "relation": "site_member_workforce_links",
     "sql": "CREATE TABLE site_member_workforce_links (\n  site_id TEXT NOT NULL REFERENCES sites(id),\n  -- The user_id of site_members: the link belongs to a membership, so removing\n  -- the membership removes the link with it.\n  member_id TEXT NOT NULL,\n  -- Deliberately no employee FK, as in workforce_person_links: a projection\n  -- import may delete the employee, and the UUID is provenance that is allowed\n  -- to dangle.\n  employee_id TEXT NOT NULL,\n  created_at TEXT NOT NULL,\n  created_by TEXT REFERENCES users(id),\n  PRIMARY KEY (site_id, member_id),\n  FOREIGN KEY (site_id, member_id) REFERENCES site_members(site_id, user_id) ON DELETE CASCADE,\n  -- One member per site and one employee per site: a link cannot be duplicated\n  -- in either direction. The unique index also serves lookups by employee, so\n  -- the primary key is the only other index this table needs.\n  UNIQUE (site_id, employee_id)\n)",
@@ -27465,6 +27747,14 @@
   "trigger schedule_freezes_no_update": {
     "relation": "schedule_freezes",
     "sql": "CREATE TRIGGER schedule_freezes_no_update BEFORE UPDATE ON schedule_freezes\nBEGIN SELECT RAISE(ABORT, 'schedule_freezes is append-only'); END"
+  },
+  "trigger site_assistant_authorization_history_no_delete": {
+    "relation": "site_assistant_authorization_history",
+    "sql": "CREATE TRIGGER site_assistant_authorization_history_no_delete\nBEFORE DELETE ON site_assistant_authorization_history\nWHEN EXISTS (SELECT 1 FROM sites WHERE id = OLD.site_id)\nBEGIN SELECT RAISE(ABORT, 'site_assistant_authorization_history is append-only'); END"
+  },
+  "trigger site_assistant_authorization_history_no_update": {
+    "relation": "site_assistant_authorization_history",
+    "sql": "CREATE TRIGGER site_assistant_authorization_history_no_update\nBEFORE UPDATE ON site_assistant_authorization_history\nBEGIN SELECT RAISE(ABORT, 'site_assistant_authorization_history is append-only'); END"
   },
   "trigger weekly_commitment_events_no_delete": {
     "relation": "weekly_commitment_events",

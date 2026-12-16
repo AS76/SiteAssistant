@@ -2,9 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { createSite, updateSiteAssistant } from '../server/repository.mjs';
-import { assistantApiKey, assistantProviderConfig, chat, claimGuard, dataIntent, requestedFamilies, requestedPeriods } from '../server/assistant.mjs';
+import { assistantApiKey, assistantProviderConfig, chat as chatDirect, claimGuard, dataIntent, requestedFamilies, requestedPeriods } from '../server/assistant.mjs';
 import { authFixture } from './helpers/auth.mjs';
 import { openSqliteTestDb } from './helpers/db.mjs';
+import { authorizationAck, governanceFor, governancePrivacyConfig } from './helpers/assistant-governance.mjs';
 
 // Fixed instant: in Europe/Rome this is 2026-12-02, a Wednesday. Its Monday-based week
 // runs from 2026-11-30 to 2026-12-06.
@@ -12,6 +13,11 @@ const NOW = new Date('2026-12-02T10:00:00.000Z');
 
 const reply = message => ({ ok: true, json: async () => ({ model: 'fake', choices: [{ message }], usage: { total_tokens: 10 } }) });
 const toolCall = (name, args) => ({ id: `call_${name}`, type: 'function', function: { name, arguments: JSON.stringify(args) } });
+// The gate the enable and the chat calls agree on: the legacy endpoint origin,
+// the default model, no provider routing. Every direct chat call receives it
+// explicitly instead of relying on process-wide assistant environment variables.
+const gate = governanceFor({ privacyConfig: governancePrivacyConfig() });
+const chat = (db, input, options = {}) => chatDirect(db, input, { governance: gate, ...options });
 
 async function fixture() {
   const database = await openSqliteTestDb();
@@ -19,7 +25,7 @@ async function fixture() {
   const auth = await authFixture(db);
   const site = await createSite(db, { code: randomUUID(), name: 'Synthetic grounded site' });
   for (const role of ['owner', 'viewer']) await db.run('INSERT INTO site_members VALUES (?, ?, ?)', site.id, auth.users[role].id, role);
-  await updateSiteAssistant(db, site.id, { enabled: true }, auth.users.owner);
+  await updateSiteAssistant(db, site.id, { enabled: true, ...authorizationAck(gate) }, auth.users.owner, gate);
 
   const createdAt = '2026-11-01T08:00:00.000Z';
   await db.run(`INSERT INTO deviations (id, site_id, deviation_no, title, status, creation_date, created_at)
@@ -57,7 +63,8 @@ function provider(responses) {
 }
 
 const ask = (db, site, user, content, language, options) => chat(db,
-  { siteId: site.id, user, messages: [{ role: 'user', content }], language }, options);
+  { siteId: site.id, user, messages: [{ role: 'user', content }], language },
+  { governance: gate, ...options });
 
 test('assistant: ASSISTANT_API_KEY wins over the legacy variable and each works alone', async t => {
   assert.equal(assistantApiKey({ ASSISTANT_API_KEY: 'current', DEEPSEEK_API_KEY: 'legacy' }), 'current');

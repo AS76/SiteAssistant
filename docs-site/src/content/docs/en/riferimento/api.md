@@ -66,6 +66,7 @@ Registration and sign-in options return the browser options plus a server-genera
 | GET | `/api/sites/{id}` | member | Site detail |
 | PATCH | `/api/sites/{id}` | owner | Updates one or more of `jurisdiction`, `time_zone` and `day_cutoff_time` |
 | PATCH | `/api/sites/{id}/assistant` | owner | Updates the assistant status and response timeout |
+| GET | `/api/sites/{id}/assistant/authorization` | owner | Processing disclosure, eligibility, fingerprint and authorization status for the site |
 | GET | `/api/sites/{id}/module-preset` | member | The site's module access preset |
 | PUT | `/api/sites/{id}/module-preset` | owner | `{ preset }` with `minimal`, `standard` or `full`; updates the preset |
 | GET | `/api/sites/{id}/members` | owner | Members and roles, with emails |
@@ -81,6 +82,10 @@ Every site declares a **jurisdiction**, `IT` or `UK`: it is the law that applies
 Site list and detail responses include `assistant_enabled` (boolean) and `assistant_timeout_ms` (integer). The defaults are `false` and `20000`, including for sites that existed when the fields were introduced.
 
 `PATCH /api/sites/{id}/assistant` requires a boolean `enabled` and accepts an optional integer `timeout_ms` between `5000` and `60000`, inclusive. Omit `timeout_ms` to keep the current timeout. An invalid body returns `400 VALIDATION_ERROR`. A caller without the owner role receives `403 FORBIDDEN`. The `200` response contains the updated site. A change to either value writes an `update` event with `entity_type` `site` to the audit log.
+
+Enabling (`enabled: true` on a site that is off) and reauthorizing an already enabled site require the explicit processing-disclosure acknowledgement: besides `enabled` and any `timeout_ms`, the body must carry `fingerprint` (the SHA-256 fingerprint computed by the server), `noticeVersion` and `acknowledge: true`; fields other than `enabled`, `timeout_ms`, `fingerprint`, `noticeVersion` and `acknowledge` are rejected with `400 VALIDATION_ERROR`. If the notice or disclosure is missing or not configurable/covered by the approved notice, the answer is `409 ASSISTANT_AUTHORIZATION_REQUIRED`; if the fingerprint or version does not match the current configuration, the answer is `409 ASSISTANT_AUTHORIZATION_STALE`. A timeout-only save on an already enabled and currently authorized site needs no new acknowledgement. Disabling (`enabled: false`) needs no acknowledgement and accepts only `enabled` and `timeout_ms`; other fields return `400 VALIDATION_ERROR`. The server is authoritative: the interface alone is not enough, and a change in provider, model, region, data categories, retention, usage, notice version or resolved configuration (endpoint origin, model, routing) invalidates the authorization until a new acknowledgement, with no automatic fallback to another provider, model, region, retention or notice version.
+
+`GET /api/sites/{id}/assistant/authorization` is restricted to owners and returns `{ eligible, reason, disclosure, noticeVersion, fingerprint, authorization }`. `disclosure` contains `provider`, `model`, `region`, `dataCategories`, `retention`, `usage`, `noticeVersion` and any `note`; when the configuration is ineligible `eligible` is `false`, `reason` names the cause and `disclosure` is `null`. `authorization` is `null` if the site never authorized, otherwise it contains `noticeVersion`, `authorizedAt`, `current` and `stale`. The response carries no keys, secrets or actor identifiers. Sites already enabled without an authorization row stay blocked from chat until the owner authorizes them again. The declaration in `ASSISTANT_DISCLOSURE_JSON` is an operator attestation read by the software, not independent verification of the provider contract, data processing agreement (DPA), actual region or notice.
 
 `GET /api/member-access` is restricted to owners and returns `members`, each with `user_id`, `email`, `name`, `role` and `modules`, the map of modules with the effective value; any other role receives `403 FORBIDDEN`. Every member receives their own effective access from the session, in `modules` of `GET /api/auth/me`. Removing a member with `POST /api/sites/{id}/members` and `role: null` also clears their `member_module_access` rows: re-adding them starts again from the site preset. `PUT` accepts the modules `overview`, `tasks`, `deviations`, `diary`, `progress`, `bookings`, `wbs`, `impacts`, `tools`, `certifications`, `hse`, `sites`, `logistics`, `reporting`, `workforce_names` and `workforce_presence`; `overview` and `sites` stay always allowed and an owner cannot exclude themselves, otherwise the answer is `400 ACCESS_INVALID`. An excluded module answers `403 MODULE_FORBIDDEN` on reads and writes; the Overview, the report and the assistant do not read excluded modules.
 
@@ -690,15 +695,17 @@ Deletion is therefore **logical** for the four deletable types — HSE events, c
 | PUT | `/api/dashboard/layout` | member | `{ site_id, widgets }`; saves the personal layout |
 | DELETE | `/api/dashboard/layout?site_id=` | member | Restores the default layout |
 | GET | `/api/report?site_id=` | member | Two tables and an earned value block: progress and deviations by macro-area |
-| POST | `/api/assistant/chat` | member of a site with the assistant on | `{ site_id, messages, view, language }`; read-only answer with citations |
+| POST | `/api/assistant/chat` | member of a site with the assistant on and authorized | `{ site_id, messages, view, language }`; read-only answer with citations |
 
 The dashboard computes values from the site tables: deviations by status, average effective progress by section (with planned), hours per week, claim amounts and the `earnedValue` block. The per-section average also includes items without a progress type, using their imported value.
 
-The assistant answers in the requested language (`it` or `en`) and cites records with `family`, `id` and `label`. The site's timeout covers all provider calls and data lookups needed to answer.
+The assistant answers in the requested language (`it` or `en`) and cites records with `family`, `id` and `label`. The site's timeout covers all provider calls and data lookups needed to answer. Before the budget and before any provider call the server verifies that the processing disclosure is valid, covered by the approved notice and equal to the authorization stored for the site; otherwise it fails closed without sending data and with no fallback to another provider, model, region, retention or version. Questions asking to evaluate, rate, compare or rank individual worker performance are refused without calling the provider.
 
 | Response | Condition |
 | :-- | :-- |
 | `409 ASSISTANT_DISABLED` | The assistant is off for the site. |
+| `409 ASSISTANT_AUTHORIZATION_REQUIRED` | Owner authorization is missing, or the disclosure is invalid or not covered by the approved notice. |
+| `409 ASSISTANT_AUTHORIZATION_STALE` | The authorization no longer matches the disclosure or the resolved configuration. |
 | `504 ASSISTANT_TIMEOUT` | The response deadline expired. |
 | `503 ASSISTANT_NOT_CONFIGURED` | The model provider is missing from the server configuration. |
 | `503 ASSISTANT_AUTH` | The provider rejected authentication. |

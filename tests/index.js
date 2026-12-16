@@ -86,6 +86,8 @@ import './assistant-usage.test.mjs';
 import './assistant-grounded.test.mjs';
 import './assistant-privacy.test.mjs';
 import './assistant-notice-ui.test.mjs';
+import './assistant-governance.test.mjs';
+import './assistant-authorization-ui.test.mjs';
 import './language.test.mjs';
 import './planning-import.test.mjs';
 import './csv.test.mjs';

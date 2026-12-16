@@ -13,6 +13,8 @@ After you sign in, the **AI** button appears only if the assistant is on for the
 
 The assistant is off by default, including on existing sites. All site members can see whether it is on in **Settings**, and the site **Owner** can change the setting. See [Assistant settings](../impostazioni/#assistant).
 
+Before enabling it, the **Owner** sees the processing disclosure configured on the server for that site: provider, model, verified region, data categories sent, retention, data use and notice version. Activation requires an explicit acknowledgement; if the disclosure is missing or invalid, or the approved notice does not cover provider, region or version, the server reports the configuration ineligible and enabling stays disabled. The check is enforced by the server and applies to chat as well: a site already enabled without an authorization, or with a stale one, stays blocked and shows the missing or stale status until the owner acknowledges again. If provider, model, region, categories, retention, usage, notice version or the resolved endpoint configuration changes, the authorization becomes invalid until a new acknowledgement; there is no automatic fallback to another provider, model, region, retention or notice version. The declaration is an operator attestation read by the software, not independent verification of the provider contract, data processing agreement (DPA), actual region or notice.
+
 ## The panel
 
 The panel contains:
@@ -85,11 +87,13 @@ It does not see other sites and does not read the content of photos and PDFs.
 
 - **It does not write**: it does not create, edit or close records. If you ask for a change, it points to the screen to use.
 - **It does not invent**: when a search finds nothing it answers "no such data in this site"; when it cannot verify, it answers "I could not verify it".
+- **It does not evaluate people**: it does not judge, compare or rank individual worker performance or productivity; such a request is refused before any data is sent to the provider.
 - **It does not compute totals it did not query**: the numbers in the answers come from queries on the data.
 - **It knows the site date**: it knows the selected site's current date and time zone, so "today" and "this week" mean that date, with the week running Monday to Sunday.
 
 :::caution[If the assistant does not answer]
 - If the **AI** button is missing, check the selected site and its status in the **Assistant** section of **Settings**.
+- If the panel says the assistant is not authorized or the authorization is no longer valid, the **Owner** must reopen **Settings → Assistant**, check the processing disclosure and acknowledge it again.
 - If the request times out, the panel shows a message. Try again, perhaps with a narrower question.
 - If you see a message about too many requests, wait before trying again. If the service is unavailable, check your connection and report the problem to whoever administers the installation if it persists.
 - If the answer says "no such data in this site", check the selected site and the view you opened the panel from.

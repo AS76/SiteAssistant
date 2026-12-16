@@ -5,9 +5,11 @@ import { createSite, updateSiteAssistant } from '../server/repository.mjs';
 import { chat, assistantInstanceDisabled } from '../server/assistant.mjs';
 import { authFixture } from './helpers/auth.mjs';
 import { openSqliteTestDb } from './helpers/db.mjs';
+import { authorizationAck, governanceFor, governancePrivacyConfig } from './helpers/assistant-governance.mjs';
 
 const reply = message => ({ ok: true, json: async () => ({ model: 'fake', choices: [{ message }], usage: { total_tokens: 10 } }) });
 const messages = [{ role: 'user', content: 'Ciao, ci sono novità?' }];
+const gate = governanceFor({ privacyConfig: governancePrivacyConfig() });
 
 async function fixture() {
   const database = await openSqliteTestDb();
@@ -15,7 +17,7 @@ async function fixture() {
   const auth = await authFixture(db);
   const site = await createSite(db, { code: randomUUID(), name: 'Synthetic assistant instance site' });
   for (const role of ['owner', 'viewer']) await db.run('INSERT INTO site_members VALUES (?, ?, ?)', site.id, auth.users[role].id, role);
-  await updateSiteAssistant(db, site.id, { enabled: true }, auth.users.owner);
+  await updateSiteAssistant(db, site.id, { enabled: true, ...authorizationAck(gate) }, auth.users.owner, gate);
   return { db, auth, site, close: database.close };
 }
 
@@ -41,7 +43,7 @@ test('assistant: instance-disabled env rejects chat for an owner with assistant_
   const fetchImpl = async () => { fetches += 1; return reply({ content: 'must not be reached' }); };
   await assert.rejects(
     () => chat(db, { siteId: site.id, user: auth.users.owner, messages },
-      { fetchImpl, apiKey: 'test-key', env: { ASSISTANT_INSTANCE_DISABLED: ' true ' } }),
+      { fetchImpl, apiKey: 'test-key', env: { ASSISTANT_INSTANCE_DISABLED: ' true ' }, governance: gate }),
     { status: 409, code: 'ASSISTANT_DISABLED', message: 'Assistente disattivato su questa istanza demo.' });
   assert.equal(fetches, 0);
 });
@@ -58,7 +60,7 @@ test('assistant: instance-disabled env rejects a viewer too, and does not reach 
   const fetchImpl = async () => { fetches += 1; return reply({ content: 'must not be reached' }); };
   await assert.rejects(
     () => chat(db, { siteId: site.id, user: auth.users.viewer, messages },
-      { fetchImpl, apiKey: 'test-key', env: { ASSISTANT_INSTANCE_DISABLED: '1' } }),
+      { fetchImpl, apiKey: 'test-key', env: { ASSISTANT_INSTANCE_DISABLED: '1' }, governance: gate }),
     { status: 409, code: 'ASSISTANT_DISABLED' });
   assert.equal(fetches, 0);
 });
@@ -69,7 +71,7 @@ test('assistant: instance-disabled env writes nothing to assistant_usage', async
   const fetchImpl = async () => reply({ content: 'must not be reached' });
   await assert.rejects(
     () => chat(db, { siteId: site.id, user: auth.users.owner, messages },
-      { fetchImpl, apiKey: 'test-key', env: { ASSISTANT_INSTANCE_DISABLED: 'TRUE' } }),
+      { fetchImpl, apiKey: 'test-key', env: { ASSISTANT_INSTANCE_DISABLED: 'TRUE' }, governance: gate }),
     { status: 409, code: 'ASSISTANT_DISABLED' });
   const row = await db.get('SELECT COUNT(*) AS n FROM assistant_usage WHERE site_id = ?', site.id);
   assert.equal(Number(row.n), 0);
@@ -84,7 +86,7 @@ test('assistant: instance-disabled via process.env default applies when no env o
   let fetches = 0;
   const fetchImpl = async () => { fetches += 1; return reply({ content: 'must not be reached' }); };
   await assert.rejects(
-    () => chat(db, { siteId: site.id, user: auth.users.owner, messages }, { fetchImpl, apiKey: 'test-key' }),
+    () => chat(db, { siteId: site.id, user: auth.users.owner, messages }, { fetchImpl, apiKey: 'test-key', governance: gate }),
     { status: 409, code: 'ASSISTANT_DISABLED' });
   assert.equal(fetches, 0);
 });
@@ -92,12 +94,12 @@ test('assistant: instance-disabled via process.env default applies when no env o
 test('assistant: env absent leaves the per-site gate untouched', async t => {
   const { db, auth, site, close } = await fixture();
   t.after(close);
-  await updateSiteAssistant(db, site.id, { enabled: false }, auth.users.owner);
+  await updateSiteAssistant(db, site.id, { enabled: false }, auth.users.owner, gate);
   let fetches = 0;
   const fetchImpl = async () => { fetches += 1; return reply({ content: 'must not be reached' }); };
   await assert.rejects(
     () => chat(db, { siteId: site.id, user: auth.users.owner, messages },
-      { fetchImpl, apiKey: 'test-key', env: {} }),
+      { fetchImpl, apiKey: 'test-key', env: {}, governance: gate }),
     { status: 409, code: 'ASSISTANT_DISABLED', message: 'Assistente disattivato per questo cantiere.' });
   assert.equal(fetches, 0);
 });
@@ -112,7 +114,7 @@ test('assistant: env set to 0 leaves an assistant_enabled site working as before
   };
   // A purely social question bypasses the data claim guard, so the provider reply is kept as written.
   const result = await chat(db, { siteId: site.id, user: auth.users.owner, messages: [{ role: 'user', content: 'Grazie!' }] },
-    { fetchImpl, apiKey: 'test-key', env: { ASSISTANT_INSTANCE_DISABLED: '0' } });
+    { fetchImpl, apiKey: 'test-key', env: { ASSISTANT_INSTANCE_DISABLED: '0' }, governance: gate });
   assert.equal(result.reply, 'Sintetico.');
   assert.equal(fetches, 1);
 });

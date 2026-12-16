@@ -2,9 +2,13 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { createServer } from '../server/http.mjs';
+import { DEFAULT_MODEL } from '../server/assistant.mjs';
 import { applyMigration } from '../server/migrations/index.mjs';
 import { authFixture, requestListener } from './helpers/auth.mjs';
 import { wbsDatabase } from './helpers/wbs.mjs';
+import {
+  authorizationAck, disclosure, governanceFor, governancePrivacyConfig, withAssistantEnv,
+} from './helpers/assistant-governance.mjs';
 
 // A navigation question: the provider may answer without a tool, so this suite checks the
 // settings and the HTTP contract. Grounded data answers are covered by assistant-grounded.test.mjs.
@@ -31,13 +35,19 @@ for (const [driver, engine] of [['sqlite', 'SQLite'], ['pg', 'PGlite']]) {
     for (const file of ['047_site_assistant.sql', '048_password_resets.sql', '049_interface_language.sql',
       '050_invitations.sql', '051_demo_user.sql', '052_auth_activity.sql', '053_assistant_usage.sql',
       '054_demo_seed_records.sql', '055_demo_seed_environment.sql', '056_hse_inspection_outcomes.sql',
-      '057_places_assets.sql', '058_site_jurisdictions.sql']) {
+      '057_places_assets.sql', '058_site_jurisdictions.sql', '115_site_assistant_authorizations.sql',
+      '116_site_assistant_authorization_history.sql']) {
       await db.transaction(tx => applyMigration(tx, file, { driver }));
     }
 
     let provider = async () => reply({ content: 'Synthetic response.' });
     const fetchImpl = t.mock.fn((url, options) => provider(options));
-    const request = requestListener(createServer(db, { assistant: { apiKey: 'test-key', baseUrl: 'https://provider.example.invalid', fetchImpl } }));
+    const request = requestListener(withAssistantEnv(() => createServer(db, {
+      privacyConfig: governancePrivacyConfig(),
+      assistant: { apiKey: 'test-key', baseUrl: 'https://provider.example.invalid', model: DEFAULT_MODEL, provider: null, fetchImpl },
+    })));
+    const gate = governanceFor({ privacyConfig: governancePrivacyConfig(), baseUrl: 'https://provider.example.invalid', model: DEFAULT_MODEL });
+    const ack = () => authorizationAck(gate);
     const get = (id, role = 'owner') => request(`/api/sites/${id}`, { cookie: cookies[role] });
     const patch = (id, body, role = 'owner') => request(`/api/sites/${id}/assistant`, { method: 'PATCH', cookie: cookies[role], body });
     const chat = (id, role = 'viewer', messages = message) => request('/api/assistant/chat', {
@@ -80,18 +90,19 @@ for (const [driver, engine] of [['sqlite', 'SQLite'], ['pg', 'PGlite']]) {
     });
 
     await t.test('an owner enables one site, chat works and the change is audited once', async () => {
-      const enabled = await patch(siteA.id, { enabled: true, timeout_ms: 20000 });
+      const enabled = await patch(siteA.id, { enabled: true, timeout_ms: 20000, ...ack() });
       assert.equal(enabled.status, 200);
       assert.deepEqual(settings(enabled.body), [true, 20000]);
-      assert.equal((await patch(siteA.id, { enabled: true })).status, 200);
+      assert.equal((await patch(siteA.id, { enabled: true, ...ack() })).status, 200);
       const events = await audit();
       assert.equal(events.length, 1);
       const [event] = events;
       assert.equal(event.actor, users.owner.id);
       assert.equal(event.entity_id, siteA.id);
       assert.equal(event.action, 'update');
-      assert.deepEqual(typeof event.changes === 'string' ? JSON.parse(event.changes) : event.changes,
-        { assistant_enabled: { from: false, to: true } });
+      const changes = typeof event.changes === 'string' ? JSON.parse(event.changes) : event.changes;
+      assert.deepEqual(changes.assistant_enabled, { from: false, to: true });
+      assert.deepEqual(changes.note, { authorization: { fingerprint: gate.fingerprint, noticeVersion: disclosure().noticeVersion } });
       const response = await chat(siteA.id);
       assert.equal(response.status, 200);
       assert.equal(response.body.reply, 'Synthetic response.');
@@ -128,7 +139,7 @@ for (const [driver, engine] of [['sqlite', 'SQLite'], ['pg', 'PGlite']]) {
     });
 
     await t.test('the configured deadline spans tool rounds and aborts a stalled provider body', { timeout: 10000 }, async subtest => {
-      assert.deepEqual(settings((await patch(siteA.id, { enabled: true, timeout_ms: 5000 })).body), [true, 5000]);
+      assert.deepEqual(settings((await patch(siteA.id, { enabled: true, timeout_ms: 5000, ...ack() })).body), [true, 5000]);
       subtest.mock.timers.enable({ apis: ['setTimeout'] });
       const firstRound = Promise.withResolvers(), firstReply = Promise.withResolvers(), readingBody = Promise.withResolvers();
       provider = ({ signal, body }) => {

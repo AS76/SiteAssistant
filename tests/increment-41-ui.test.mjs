@@ -427,7 +427,7 @@ test('41.15 B3 — HSE actions stay inline with a separator and 44px coarse targ
   assert.match(css, /@media \(pointer: coarse\)\s*\{\s*\.hse-actions button\s*\{[^}]*min-width:\s*44px;[^}]*min-height:\s*44px/);
 });
 
-test('money preferences migrate old separators once while preserving currency and later explicit choices', () => {
+test('money preferences migrate old separators once while preserving currency and later explicit choices', async () => {
   for (const [separators, expected] of [[undefined, 'auto'], [null, 'auto'], ['invalid', 'auto'], ['auto', 'auto'], ['it', 'it'], ['en', 'en']]) {
     let value = JSON.stringify({ version: 2, currency: 'CHF', separators });
     const context = createContext({ localStorage: { getItem: () => value, setItem: (_key, next) => { value = next; } } });
@@ -448,10 +448,53 @@ test('money preferences migrate old separators once while preserving currency an
     const app = ui({ language });
     app.context.showModal = (_title, html) => { app.context.settings = html; };
     app.context.formActions = () => '';
+    // H3-6c: showSettingsForm() starts the authorization load; give the VM
+    // deterministic state so no async activity outlives the test.
+    Object.assign(app.context, {
+      modalVersion: 0,
+      freshApi: { siteAssistantAuthorization: async () => ({ eligible: false, reason: 'missing-disclosure' }) },
+    });
     app.run(section('function siteJurisdictionLabel(', 'async function showImportForm()'));
     app.context.prefs.separators = 'auto'; app.run('showSettingsForm()');
     assert.ok(app.context.settings.includes(messages[language].settingsSeparatorsAuto));
     assert.match(app.context.settings, /option value="auto" selected/);
+    await new Promise(resolve => setImmediate(resolve));
+  }
+});
+
+test('assistant authorization panel renders disclosure or fail-closed state from the server fixture', async () => {
+  const disclosure = { provider: 'Synthetic provider', model: 'synthetic-model', region: 'EU',
+    dataCategories: ['synthetic data'], retention: 'not retained', usage: 'site answers', noticeVersion: '2026-11' };
+  for (const language of ['it', 'en']) {
+    const container = { isConnected: true, innerHTML: '' };
+    const enabled = { checked: true, disabled: false };
+    const form = { dataset: { site: 'site-1', assistantEnabled: 'false' }, elements: { enabled } };
+    const app = ui({ language });
+    app.context.showModal = (_title, html) => { app.context.settings = html; };
+    app.context.formActions = () => '';
+    app.context.$ = selector => selector === '#site-assistant-authorization' ? container
+      : selector === '#site-assistant-form' ? form : app.node(selector);
+    Object.assign(app.context, {
+      modalVersion: 0,
+      freshApi: { siteAssistantAuthorization: async () => ({ eligible: true, fingerprint: 'fp-synthetic',
+        noticeVersion: '2026-11', authorization: null, disclosure }) },
+    });
+    app.run(section('function siteJurisdictionLabel(', 'async function showImportForm()'));
+    await app.run("loadAssistantAuthorization('site-1')");
+    assert.equal(form.dataset.ackFingerprint, 'fp-synthetic');
+    assert.equal(form.dataset.authorizationEligible, 'true');
+    assert.equal(form.dataset.authorizationCurrent, 'false');
+    assert.ok(container.innerHTML.includes(disclosure.provider));
+    assert.ok(container.innerHTML.includes(messages[language].aiDisclosureAcknowledge));
+    assert.ok(container.innerHTML.includes(messages[language].aiAuthorizationMissing));
+    assert.equal(enabled.disabled, false);
+
+    app.context.freshApi.siteAssistantAuthorization = async () => ({ eligible: false, reason: 'notice-version-mismatch' });
+    await app.run("loadAssistantAuthorization('site-1')");
+    assert.equal(enabled.checked, false);
+    assert.equal(enabled.disabled, true);
+    assert.ok(container.innerHTML.includes(messages[language].aiDisclosureUnavailable));
+    assert.ok(container.innerHTML.includes(messages[language].aiDisclosureReasonNotice));
   }
 });
 
