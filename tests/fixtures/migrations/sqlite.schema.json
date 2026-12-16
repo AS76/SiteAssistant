@@ -1835,6 +1835,30 @@
       }
     ]
   },
+  "index privacy_notice_acknowledgements_user_version": {
+    "relation": "privacy_notice_acknowledgements",
+    "sql": "CREATE UNIQUE INDEX privacy_notice_acknowledgements_user_version\n  ON privacy_notice_acknowledgements (user_id, notice_version)",
+    "columns": [
+      {
+        "name": "user_id",
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 1
+      },
+      {
+        "name": "notice_version",
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 1
+      },
+      {
+        "name": null,
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 0
+      }
+    ]
+  },
   "index progress_declaration_events_declaration": {
     "relation": "progress_declaration_events",
     "sql": "CREATE INDEX progress_declaration_events_declaration\n  ON progress_declaration_events(declaration_id, at)",
@@ -14726,6 +14750,165 @@
           },
           {
             "name": "id",
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 1
+          },
+          {
+            "name": null,
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 0
+          }
+        ]
+      }
+    ]
+  },
+  "table privacy_notice_acknowledgements": {
+    "relation": "privacy_notice_acknowledgements",
+    "sql": "CREATE TABLE privacy_notice_acknowledgements (\n  id TEXT PRIMARY KEY NOT NULL,\n  user_id TEXT NOT NULL REFERENCES users(id),\n  notice_version TEXT NOT NULL CHECK (length(trim(notice_version)) > 0),\n  method TEXT NOT NULL CHECK (method IN ('activation','invitation','reack','migration')),\n  acknowledged_at TEXT NOT NULL CHECK (length(trim(acknowledged_at)) > 0)\n)",
+    "columns": [
+      {
+        "name": "id",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 1,
+        "hidden": 0
+      },
+      {
+        "name": "user_id",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "notice_version",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "method",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "acknowledged_at",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      }
+    ],
+    "foreignKeys": [
+      {
+        "id": 0,
+        "seq": 0,
+        "table": "users",
+        "from": "user_id",
+        "to": "id",
+        "on_update": "NO ACTION",
+        "on_delete": "NO ACTION",
+        "match": "NONE"
+      }
+    ],
+    "implicitIndexes": [
+      {
+        "origin": "pk",
+        "columns": [
+          {
+            "name": "id",
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 1
+          },
+          {
+            "name": null,
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 0
+          }
+        ]
+      }
+    ]
+  },
+  "table privacy_notice_versions": {
+    "relation": "privacy_notice_versions",
+    "sql": "CREATE TABLE privacy_notice_versions (\n  version TEXT PRIMARY KEY NOT NULL CHECK (length(trim(version)) > 0),\n  change_class TEXT NOT NULL CHECK (change_class IN ('editorial','non_substantial','substantial','new_consent')),\n  summary TEXT NOT NULL CHECK (typeof(summary) = 'text'),\n  requires_reack INTEGER NOT NULL CHECK (requires_reack IN (0, 1)),\n  recorded_by TEXT NOT NULL CHECK (length(trim(recorded_by)) > 0),\n  recorded_at TEXT NOT NULL CHECK (length(trim(recorded_at)) > 0),\n  content_hash TEXT CHECK (content_hash IS NULL OR (typeof(content_hash) = 'text' AND length(content_hash) = 64)),\n  CHECK (requires_reack = (change_class = 'substantial'))\n)",
+    "columns": [
+      {
+        "name": "version",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 1,
+        "hidden": 0
+      },
+      {
+        "name": "change_class",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "summary",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "requires_reack",
+        "type": "INTEGER",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "recorded_by",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "recorded_at",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "content_hash",
+        "type": "TEXT",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      }
+    ],
+    "foreignKeys": [],
+    "implicitIndexes": [
+      {
+        "origin": "pk",
+        "columns": [
+          {
+            "name": "version",
             "descending": 0,
             "coll": "BINARY",
             "is_key": 1
@@ -27667,6 +27850,22 @@
   "trigger handover_attestations_no_update": {
     "relation": "handover_attestations",
     "sql": "CREATE TRIGGER handover_attestations_no_update BEFORE UPDATE ON handover_attestations\nBEGIN SELECT RAISE(ABORT, 'handover_attestations is append-only'); END"
+  },
+  "trigger privacy_notice_acknowledgements_no_delete": {
+    "relation": "privacy_notice_acknowledgements",
+    "sql": "CREATE TRIGGER privacy_notice_acknowledgements_no_delete\nBEFORE DELETE ON privacy_notice_acknowledgements\nBEGIN SELECT RAISE(ABORT, 'privacy_notice_acknowledgements is append-only'); END"
+  },
+  "trigger privacy_notice_acknowledgements_no_update": {
+    "relation": "privacy_notice_acknowledgements",
+    "sql": "CREATE TRIGGER privacy_notice_acknowledgements_no_update\nBEFORE UPDATE ON privacy_notice_acknowledgements\nBEGIN SELECT RAISE(ABORT, 'privacy_notice_acknowledgements is append-only'); END"
+  },
+  "trigger privacy_notice_versions_no_delete": {
+    "relation": "privacy_notice_versions",
+    "sql": "CREATE TRIGGER privacy_notice_versions_no_delete\nBEFORE DELETE ON privacy_notice_versions\nBEGIN SELECT RAISE(ABORT, 'privacy_notice_versions is append-only'); END"
+  },
+  "trigger privacy_notice_versions_no_update": {
+    "relation": "privacy_notice_versions",
+    "sql": "CREATE TRIGGER privacy_notice_versions_no_update\nBEFORE UPDATE ON privacy_notice_versions\nBEGIN SELECT RAISE(ABORT, 'privacy_notice_versions is append-only'); END"
   },
   "trigger progress_declaration_events_no_delete": {
     "relation": "progress_declaration_events",

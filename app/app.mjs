@@ -70,6 +70,19 @@ const esc = value => String(value ?? '').replace(/[&<>"']/g, character => ({ '&'
 const LOGIN_PANEL_HASH = '#login-panel';
 const routeHash = hash => (hash === LOGIN_PANEL_HASH ? '' : hash);
 let session = null;
+let privacyNotice = null;
+const privacyNoticeBlocked = status => Boolean(status && (status.changeClass === 'new_consent'
+  || (status.requiresAck === true && status.acknowledged !== true)));
+// Fail closed offline and before the first status read: without a known,
+// satisfied notice status no domain operation or cached view is allowed.
+function privacyNoticePending() {
+  return Boolean(session && !session.password_change_required
+    && (!privacyNotice || privacyNoticeBlocked(privacyNotice)));
+}
+function privacyNoticeError() {
+  const code = privacyNotice?.changeClass === 'new_consent' ? 'PRIVACY_CONSENT_REQUIRED' : 'PRIVACY_NOTICE_REACK_REQUIRED';
+  return Object.assign(new Error(errorKeys[code] || code), { code });
+}
 // Set when the server rejects a live session with 401: the login screen shows
 // the session-expired notice and keeps pending offline operations visible
 // without discarding them.
@@ -300,7 +313,7 @@ const errorKeys = {
   TASK_CLOSURE_EVIDENCE_REQUIRED: 'taskEvidenceRequired', TASK_ACCEPTANCE_EVIDENCE_REQUIRED: 'evidenceAcceptanceMissing',
   DEVIATION_OWNER_INVALID: 'evidenceOwnerError', DEVIATION_IDENTITY_UNRESOLVED: 'evidenceIdentityError',
   DEVIATION_EXPORT_META_INVALID: 'evidenceImportError', DEVIATION_EXPORT_INVALID: 'evidenceImportError',
-  DEVIATION_EXPORT_CHECKSUM_MISMATCH: 'evidenceImportError', SHIPMENT_NOT_FOUND: 'shpNotFound', SHIPMENT_DUPLICATE_NUMBER: 'shpDuplicateNumber', SHIPMENT_PACKAGE_NOT_FOUND: 'shpPackageUnavailable', SHIPMENT_PACKAGE_SITE_MISMATCH: 'shpPackageUnavailable', SHIPMENT_PACKAGE_TAKEN: 'shpPackageTaken', SHIPMENT_STATUS_CONFLICT: 'shpStatusConflict', SHIPMENT_ITEM_NOT_FOUND: 'shpItemNotFound', PACKAGE_NOT_FOUND: 'pkgNotFound', PACKAGE_ITEM_NOT_FOUND: 'poItemNotFound', PACKAGE_DUPLICATE_NUMBER: 'pkgDuplicateNumber', PACKAGE_QUANTITY_EXCEEDED: 'pkgQuantityExceeded', PACKAGE_STATUS_CONFLICT: 'pkgStatusConflict', PO_STATUS_CONFLICT: 'poStatusConflict', PO_DUPLICATE_NUMBER: 'poDuplicateNumber', PO_DUPLICATE_LINE: 'poDuplicateLine', PO_NOT_FOUND: 'poNotFound', PO_ITEM_NOT_FOUND: 'poItemNotFound', HSE_INVALID: 'hseInvalid', HSE_FORBIDDEN: 'forbidden', HSE_NOT_FOUND: 'hseNotFound', MODULE_FORBIDDEN: 'moduleUnavailable', ACCESS_INVALID: 'accessInvalid', LAYOUT_INVALID: 'layoutInvalid', MAP_INVALID: 'importMappingInvalid', PREVIEW_MISMATCH: 'importPreviewStale', PREVIEW_EXPIRED: 'importPreviewStale', VIEW_NAME_TAKEN: 'viewNameTaken', VIEW_NOT_FOUND: 'viewNotFound', VIEW_FORBIDDEN: 'forbidden', VIEW_INVALID: 'viewInvalid', TOOL_NOT_FOUND: 'toolNotFound', TOOL_FORBIDDEN: 'forbidden', TOOL_INVALID: 'toolInvalid', VALIDATION_ERROR: 'invalidData', TIME_BOOKING_NOT_FOUND: 'coreRecordGone', WORK_DAY_NOT_FOUND: 'coreRecordGone', SITE_PROGRESS_ITEM_NOT_FOUND: 'coreRecordGone', DEVIATION_NOT_FOUND: 'coreRecordGone', COST_IMPACT_NOT_FOUND: 'coreRecordGone', TIME_BOOKING_DUPLICATE: 'coreDuplicateBooking', TIME_BOOKING_SITE_MISMATCH: 'coreSiteMismatch', COST_IMPACT_CONFLICT: 'coreImpactConflict', SHARED_DEMO_PREFERENCE: 'sharedDemoPreference', MAIL_NOT_CONFIGURED: 'mailUnavailable', MAIL_UNAVAILABLE: 'mailUnavailable', ACCESS_REQUESTS_CLOSED: 'accessRequestsClosed', PRIVACY_NOTICE_UNAVAILABLE: 'signupPrivacyUnavailable', DUPLICATE_SITE_CODE: 'duplicateCode', DUPLICATE_DIARY: 'duplicateDiary', SEPARATE_PEOPLE_REQUIRED: 'separatePeople', INVALID_TRANSITION: 'actionDenied', VERIFIER_REQUIRED: 'verifierRequired', NOTE_REQUIRED: 'noteRequired', REASON_REQUIRED: 'reasonRequired', PROGRESS_DECLARATION_CONFLICT: 'progressDeclarationConflict', PROGRESS_DECLARATION_OUTSIDE_PERIMETER: 'progressDeclarationOutsidePerimeter', PROGRESS_DECLARATION_SELF_VERIFY: 'progressDeclarationSelfVerify', PROGRESS_DECLARATION_ITEM_RETIRED: 'progressDeclarationItemRetired', PROGRESS_DECLARATION_NOT_FOUND: 'progressDeclarationNotFound', ROLE_FORBIDDEN: 'forbidden', DOCUMENT_REVISION_FILE_REQUIRED: 'documentsErrorFileRequired', DOCUMENT_REVISION_ALREADY_ISSUED: 'documentsErrorAlreadyIssued', DOCUMENT_REVISION_OUT_OF_ORDER: 'documentsErrorOutOfOrder', DOCUMENT_WITHDRAWN: 'documentsErrorWithdrawn', DOCUMENT_REVISION_FROZEN: 'documentsErrorFrozen', DOCUMENT_NUMBER_EXISTS: 'documentsErrorNumberExists', CORRESPONDENCE_CONFLICT: 'correspondenceErrorConflict', CORRESPONDENCE_LOCKED: 'correspondenceErrorLocked', CORRESPONDENCE_ALREADY_TRANSMITTED: 'correspondenceErrorAlreadyTransmitted', CORRESPONDENCE_INVALID_TRANSITION: 'correspondenceErrorInvalidTransition', CORRESPONDENCE_NOT_ANSWERABLE: 'correspondenceErrorNotAnswerable', CORRESPONDENCE_ITEMS_REQUIRED: 'correspondenceErrorItemsRequired', CORRESPONDENCE_RECIPIENT_REQUIRED: 'correspondenceErrorRecipientRequired', CORRESPONDENCE_REVISION_NOT_ISSUED: 'correspondenceErrorRevisionNotIssued', CORRESPONDENCE_NOT_TRANSMITTAL: 'correspondenceErrorNotTransmittal', CORRESPONDENCE_NUMBER_EXISTS: 'correspondenceErrorNumberExists', QUALITY_NCR_CONFLICT: 'qualityErrorConflict', QUALITY_NCR_TRANSITION: 'qualityErrorTransition', QUALITY_NCR_SELF_ACCEPT: 'qualityErrorSelfAccept', QUALITY_NCR_SELF_VERIFY: 'qualityErrorSelfVerify', QUALITY_NCR_EVIDENCE_REQUIRED: 'qualityErrorEvidenceRequired', QUALITY_NCR_EVIDENCE_FROZEN: 'qualityErrorEvidenceFrozen', QUALITY_NCR_NOT_FOUND: 'qualityErrorNotFound', QUALITY_NCR_LOCKED: 'qualityErrorLocked', QUALITY_NCR_INCOMPLETE: 'qualityErrorIncomplete', QUALITY_NCR_PLACE_NOT_FOUND: 'qualityErrorReference', QUALITY_NCR_ASSET_NOT_FOUND: 'qualityErrorReference', QUALITY_NCR_COMPANY_NOT_FOUND: 'qualityErrorReference', QUALITY_NCR_REVISION_NOT_FOUND: 'qualityErrorReference', QUALITY_NCR_REVISION_NOT_ISSUED: 'qualityErrorRevisionNotIssued', QUALITY_NCR_NUMBER_EXISTS: 'qualityErrorNumberExists', QUALITY_NCR_FORBIDDEN: 'qualityErrorForbidden',
+  DEVIATION_EXPORT_CHECKSUM_MISMATCH: 'evidenceImportError', SHIPMENT_NOT_FOUND: 'shpNotFound', SHIPMENT_DUPLICATE_NUMBER: 'shpDuplicateNumber', SHIPMENT_PACKAGE_NOT_FOUND: 'shpPackageUnavailable', SHIPMENT_PACKAGE_SITE_MISMATCH: 'shpPackageUnavailable', SHIPMENT_PACKAGE_TAKEN: 'shpPackageTaken', SHIPMENT_STATUS_CONFLICT: 'shpStatusConflict', SHIPMENT_ITEM_NOT_FOUND: 'shpItemNotFound', PACKAGE_NOT_FOUND: 'pkgNotFound', PACKAGE_ITEM_NOT_FOUND: 'poItemNotFound', PACKAGE_DUPLICATE_NUMBER: 'pkgDuplicateNumber', PACKAGE_QUANTITY_EXCEEDED: 'pkgQuantityExceeded', PACKAGE_STATUS_CONFLICT: 'pkgStatusConflict', PO_STATUS_CONFLICT: 'poStatusConflict', PO_DUPLICATE_NUMBER: 'poDuplicateNumber', PO_DUPLICATE_LINE: 'poDuplicateLine', PO_NOT_FOUND: 'poNotFound', PO_ITEM_NOT_FOUND: 'poItemNotFound', HSE_INVALID: 'hseInvalid', HSE_FORBIDDEN: 'forbidden', HSE_NOT_FOUND: 'hseNotFound', MODULE_FORBIDDEN: 'moduleUnavailable', ACCESS_INVALID: 'accessInvalid', LAYOUT_INVALID: 'layoutInvalid', MAP_INVALID: 'importMappingInvalid', PREVIEW_MISMATCH: 'importPreviewStale', PREVIEW_EXPIRED: 'importPreviewStale', VIEW_NAME_TAKEN: 'viewNameTaken', VIEW_NOT_FOUND: 'viewNotFound', VIEW_FORBIDDEN: 'forbidden', VIEW_INVALID: 'viewInvalid', TOOL_NOT_FOUND: 'toolNotFound', TOOL_FORBIDDEN: 'forbidden', TOOL_INVALID: 'toolInvalid', VALIDATION_ERROR: 'invalidData', TIME_BOOKING_NOT_FOUND: 'coreRecordGone', WORK_DAY_NOT_FOUND: 'coreRecordGone', SITE_PROGRESS_ITEM_NOT_FOUND: 'coreRecordGone', DEVIATION_NOT_FOUND: 'coreRecordGone', COST_IMPACT_NOT_FOUND: 'coreRecordGone', TIME_BOOKING_DUPLICATE: 'coreDuplicateBooking', TIME_BOOKING_SITE_MISMATCH: 'coreSiteMismatch', COST_IMPACT_CONFLICT: 'coreImpactConflict', SHARED_DEMO_PREFERENCE: 'sharedDemoPreference', MAIL_NOT_CONFIGURED: 'mailUnavailable', MAIL_UNAVAILABLE: 'mailUnavailable', ACCESS_REQUESTS_CLOSED: 'accessRequestsClosed', PRIVACY_NOTICE_UNAVAILABLE: 'signupPrivacyUnavailable', PRIVACY_NOTICE_REACK_REQUIRED: 'privacyReackRequired', PRIVACY_NOTICE_CHANGED: 'privacyNoticeChanged', PRIVACY_NOTICE_ACKNOWLEDGEMENT_REQUIRED: 'privacyAckRequired', PRIVACY_CONSENT_REQUIRED: 'privacyConsentRequired', DUPLICATE_SITE_CODE: 'duplicateCode', DUPLICATE_DIARY: 'duplicateDiary', SEPARATE_PEOPLE_REQUIRED: 'separatePeople', INVALID_TRANSITION: 'actionDenied', VERIFIER_REQUIRED: 'verifierRequired', NOTE_REQUIRED: 'noteRequired', REASON_REQUIRED: 'reasonRequired', PROGRESS_DECLARATION_CONFLICT: 'progressDeclarationConflict', PROGRESS_DECLARATION_OUTSIDE_PERIMETER: 'progressDeclarationOutsidePerimeter', PROGRESS_DECLARATION_SELF_VERIFY: 'progressDeclarationSelfVerify', PROGRESS_DECLARATION_ITEM_RETIRED: 'progressDeclarationItemRetired', PROGRESS_DECLARATION_NOT_FOUND: 'progressDeclarationNotFound', ROLE_FORBIDDEN: 'forbidden', DOCUMENT_REVISION_FILE_REQUIRED: 'documentsErrorFileRequired', DOCUMENT_REVISION_ALREADY_ISSUED: 'documentsErrorAlreadyIssued', DOCUMENT_REVISION_OUT_OF_ORDER: 'documentsErrorOutOfOrder', DOCUMENT_WITHDRAWN: 'documentsErrorWithdrawn', DOCUMENT_REVISION_FROZEN: 'documentsErrorFrozen', DOCUMENT_NUMBER_EXISTS: 'documentsErrorNumberExists', CORRESPONDENCE_CONFLICT: 'correspondenceErrorConflict', CORRESPONDENCE_LOCKED: 'correspondenceErrorLocked', CORRESPONDENCE_ALREADY_TRANSMITTED: 'correspondenceErrorAlreadyTransmitted', CORRESPONDENCE_INVALID_TRANSITION: 'correspondenceErrorInvalidTransition', CORRESPONDENCE_NOT_ANSWERABLE: 'correspondenceErrorNotAnswerable', CORRESPONDENCE_ITEMS_REQUIRED: 'correspondenceErrorItemsRequired', CORRESPONDENCE_RECIPIENT_REQUIRED: 'correspondenceErrorRecipientRequired', CORRESPONDENCE_REVISION_NOT_ISSUED: 'correspondenceErrorRevisionNotIssued', CORRESPONDENCE_NOT_TRANSMITTAL: 'correspondenceErrorNotTransmittal', CORRESPONDENCE_NUMBER_EXISTS: 'correspondenceErrorNumberExists', QUALITY_NCR_CONFLICT: 'qualityErrorConflict', QUALITY_NCR_TRANSITION: 'qualityErrorTransition', QUALITY_NCR_SELF_ACCEPT: 'qualityErrorSelfAccept', QUALITY_NCR_SELF_VERIFY: 'qualityErrorSelfVerify', QUALITY_NCR_EVIDENCE_REQUIRED: 'qualityErrorEvidenceRequired', QUALITY_NCR_EVIDENCE_FROZEN: 'qualityErrorEvidenceFrozen', QUALITY_NCR_NOT_FOUND: 'qualityErrorNotFound', QUALITY_NCR_LOCKED: 'qualityErrorLocked', QUALITY_NCR_INCOMPLETE: 'qualityErrorIncomplete', QUALITY_NCR_PLACE_NOT_FOUND: 'qualityErrorReference', QUALITY_NCR_ASSET_NOT_FOUND: 'qualityErrorReference', QUALITY_NCR_COMPANY_NOT_FOUND: 'qualityErrorReference', QUALITY_NCR_REVISION_NOT_FOUND: 'qualityErrorReference', QUALITY_NCR_REVISION_NOT_ISSUED: 'qualityErrorRevisionNotIssued', QUALITY_NCR_NUMBER_EXISTS: 'qualityErrorNumberExists', QUALITY_NCR_FORBIDDEN: 'qualityErrorForbidden',
   QUALITY_WIR_CONFLICT: 'wirErrorConflict', QUALITY_WIR_TRANSITION: 'wirErrorTransition',
   QUALITY_WIR_SELF_INSPECT: 'wirErrorSelfInspect', QUALITY_WIR_EVIDENCE_FROZEN: 'wirErrorEvidenceFrozen',
   QUALITY_WIR_NOT_FOUND: 'wirErrorNotFound', QUALITY_WIR_NUMBER_EXISTS: 'wirErrorNumberExists',
@@ -334,7 +347,7 @@ function clearSession(invalidate = false) {
   correspondenceCache.clear(); correspondenceLoading.clear();
   qualityCache.clear(); qualityLoading.clear();
   wirCache.clear(); wirLoading.clear(); wirPlacesCache.clear(); wirNcrCache.clear();
-  session = null; pendingLanguage = undefined; language = interfaceLanguage(); actor = ''; siteId = undefined; loadError = null; offlineScope = undefined; if (!sessionExpiredNotice) pendingOps = [];
+  session = null; privacyNotice = null; pendingLanguage = undefined; language = interfaceLanguage(); actor = ''; siteId = undefined; loadError = null; offlineScope = undefined; if (!sessionExpiredNotice) pendingOps = [];
   state = { sites: [], tasks: [], diary: [], attachments: [] };
   filters = { search: '', status: '', person: '', priority: '', kind: '' };
   closeModal();
@@ -557,9 +570,19 @@ async function saveLanguagePreference() {
     if (session?.user.id !== choice.userId) return;
     session.user = updated;
     if (pendingLanguage === choice) pendingLanguage = undefined;
-    if (storageReady && offlineScope && (await getMirror('active'))?.scope === offlineScope) {
-      await setMirror('active', { scope: offlineScope, baseUrl: api.baseUrl, session });
+    // The notice summary is localized by the server for the profile language:
+    // refresh it after the preference changed so the blocking banner follows.
+    if (navigator.onLine && typeof freshApi.privacyNoticeStatus === 'function') {
+      try {
+        const status = await freshApi.privacyNoticeStatus(language);
+        if (session?.user.id === choice.userId) privacyNotice = status;
+      } catch { /* keep the previous status; the gate stays fail-closed */ }
     }
+    if (session?.user.id !== choice.userId) return;
+    if (storageReady && offlineScope && (await getMirror('active'))?.scope === offlineScope) {
+      await setMirror('active', { scope: offlineScope, baseUrl: api.baseUrl, session, privacyNotice });
+    }
+    if (!loading) render();
   } catch (error) {
     if (session?.user.id === choice.userId) toast(errorMessage(error));
   }
@@ -601,11 +624,13 @@ async function loadData({ signedIn = false } = {}) {
           profile: session.user.language, sharedDemo: session.user.shared_demo,
           chosen, pending: pendingLanguage?.language,
         });
-        renderChrome();
         offlineScope = scopeFor(api.baseUrl, session.user.id, session.user.demo_sandbox);
+        privacyNotice = typeof freshApi.privacyNoticeStatus === 'function'
+          ? await freshApi.privacyNoticeStatus(language) : (active?.privacyNotice ?? null);
+        renderChrome();
         await saveLanguagePreference();
         if (!session) return;
-        active = { scope: offlineScope, baseUrl: api.baseUrl, session };
+        active = { scope: offlineScope, baseUrl: api.baseUrl, session, privacyNotice };
         if (storageReady) {
           await setMirror('active', active);
           // The verified sign-in of the original identity ends the quarantine of
@@ -617,12 +642,21 @@ async function loadData({ signedIn = false } = {}) {
         const saved = await getMirror(`state:${active.scope}`);
         if (!saved && !active.session.password_change_required) throw error;
         offline = true; session = active.session; actor = session.user.name; offlineScope = active.scope; state = saved;
+        privacyNotice = active.privacyNotice ?? null;
         language = interfaceLanguage({
           profile: session.user.language, sharedDemo: session.user.shared_demo,
           pending: pendingLanguage?.userId === session.user.id ? pendingLanguage.language : undefined,
         });
       }
       if (session.password_change_required) {
+        state = { sites: [], tasks: [], diary: [], attachments: [] };
+        siteId = undefined; pendingOps = [];
+        return;
+      }
+      if (!privacyNotice || privacyNotice.changeClass === 'new_consent'
+        || (privacyNotice.requiresAck === true && privacyNotice.acknowledged !== true)) {
+        // No domain data is loaded or shown while a re-acknowledgement (or a
+        // separate consent) is pending. The gate is enforced by the server too.
         state = { sites: [], tasks: [], diary: [], attachments: [] };
         siteId = undefined; pendingOps = [];
         return;
@@ -663,7 +697,7 @@ async function loadData({ signedIn = false } = {}) {
   loading = false; render();
 }
 async function syncQueue(currentDiaryId) {
-  if (syncRun || !navigator.onLine || !session || session.password_change_required || !storageReady) return syncRun;
+  if (syncRun || !navigator.onLine || !session || session.password_change_required || !storageReady || privacyNoticePending()) return syncRun;
   syncRun = (async () => {
     try {
       await replayOps(freshApi, { scope: offlineScope, userId: session.user.id, currentDiaryId });
@@ -678,6 +712,7 @@ async function syncQueue(currentDiaryId) {
   return syncRun;
 }
 async function writeOperation(op_type, payload, entity_id) {
+  if (privacyNoticePending()) throw privacyNoticeError();
   if (!offlineScope) throw new Error('authRequired');
   if (!storageReady) {
     if (offline) throw new Error('offlineStorageUnavailable');
@@ -869,6 +904,62 @@ function legalLinksHtml() {
   const conditions = `/condizioni?lang=${language}`;
   return `<nav class="settings-legal-links" aria-label="${esc(t('legalSection'))}"><a href="${privacy}">${esc(t('privacy'))}</a><a href="${cookie}">${esc(t('cookiePolicy'))}</a><a href="${conditions}">${esc(t('conditions'))}</a><a href="${esc(contactHref())}">${esc(t('controllerContact'))}</a></nav>`;
 }
+function renderPrivacyBanner() {
+  const banner = $('#privacy-reack-banner');
+  if (!banner) return;
+  const show = Boolean(session && !session.password_change_required && !loading
+    && (typeof privacyNoticePending === 'function' ? privacyNoticePending() : false));
+  banner.hidden = !show;
+  if (!show) { banner.innerHTML = ''; return; }
+  const status = privacyNotice;
+  const securityActions = `${button('changePassword', 'change-password')}${button('logout', 'logout')}`;
+  if (status && status.changeClass === 'new_consent') {
+    banner.innerHTML = `<div class="privacy-reack-card" role="alert" aria-labelledby="privacy-reack-title">
+      <h1 id="privacy-reack-title">${esc(t('privacyConsentTitle'))}</h1>
+      <p>${esc(t('privacyConsentBody'))}</p>
+      <p class="note">${esc(t('privacyReackSecurity'))}</p>
+      <div class="privacy-reack-actions">
+        <a href="/privacy?lang=${language}">${esc(t('privacyReackLink'))}</a>
+        ${securityActions}
+      </div>
+    </div>`;
+    return;
+  }
+  if (!status) {
+    // No known status (offline before any online read, or read failed): fail closed.
+    banner.innerHTML = `<div class="privacy-reack-card" role="alert" aria-labelledby="privacy-reack-title">
+      <h1 id="privacy-reack-title">${esc(t('privacyReackTitle'))}</h1>
+      <p>${esc(t(offline ? 'privacyReackOffline' : 'privacyReackIntro'))}</p>
+      <p class="note">${esc(t('privacyReackSecurity'))}</p>
+      <div class="privacy-reack-actions">
+        <a href="/privacy?lang=${language}">${esc(t('privacyReackLink'))}</a>
+        ${securityActions}
+      </div>
+    </div>`;
+    return;
+  }
+  const summary = typeof status.summary === 'string' ? status.summary.trim() : '';
+  banner.innerHTML = `<div class="privacy-reack-card" role="region" aria-labelledby="privacy-reack-title">
+    <h1 id="privacy-reack-title">${esc(t('privacyReackTitle'))}</h1>
+    <p>${esc(t('privacyReackIntro'))}</p>
+    <dl class="privacy-reack-meta">
+      <div><dt>${esc(t('privacyReackVersionLabel'))}</dt><dd>${esc(status.version || '')}</dd></div>
+      <div><dt>${esc(t('privacyNoticeClassLabel'))}</dt><dd>${esc(t(`noticeClass_${status.changeClass}`))}</dd></div>
+      ${summary ? `<div><dt>${esc(t('privacyReackSummaryLabel'))}</dt><dd>${esc(summary)}</dd></div>` : ''}
+    </dl>
+    <form id="privacy-reack-form" novalidate>
+      <div class="form-error" role="alert" tabindex="-1" hidden></div>
+      <label class="view-checkbox"><input type="checkbox" name="acknowledge" aria-required="true"><span>${esc(t('privacyReackCheckbox'))}</span></label>
+      ${offline ? `<p class="note" role="status">${esc(t('privacyReackOffline'))}</p>` : ''}
+      <div class="privacy-reack-actions">
+        <button type="submit" class="primary" ${offline ? 'disabled' : ''}>${esc(t('privacyReackSubmit'))}</button>
+        <a href="/privacy?lang=${language}">${esc(t('privacyReackLink'))}</a>
+        ${securityActions}
+      </div>
+    </form>
+    <p class="note">${esc(t('privacyReackSecurity'))}</p>
+  </div>`;
+}
 function renderChrome() {
   const manualPages = {
     sites: 'moduli/cantieri/',
@@ -886,7 +977,9 @@ function renderChrome() {
     settings: 'guida/impostazioni/'
   };
   renderOffline();
-  const accountReady = Boolean(session && !session.password_change_required);
+  const noticePending = Boolean(session && !session.password_change_required && !loading
+    && (typeof privacyNoticePending === 'function' ? privacyNoticePending() : false));
+  const accountReady = Boolean(session && !session.password_change_required && !noticePending);
   // While the app loads behind an active session, the top bar chrome is reserved in
   // a visibility-hidden form so the bar keeps its height and the content below it
   // does not shift. The compact bar shows only with no session present.
@@ -896,7 +989,7 @@ function renderChrome() {
   if (document.documentElement.dataset) {
     document.documentElement.dataset.lang = language;
     // The public cover uses the dark masthead; the authenticated shell keeps the mineral topbar.
-    document.documentElement.dataset.session = session && !session.password_change_required ? 'active' : 'none';
+    document.documentElement.dataset.session = accountReady ? 'active' : 'none';
   }
   document.title = `SiteAssistant · ${t(session ? view : 'login')}`;
   renderAssistantChrome();
@@ -920,7 +1013,7 @@ function renderChrome() {
   $('.site-control').hidden = !accountReady && !appChromeLoading;
   $('#site-label').textContent = t('site');
   $('#settings-button').title = t('settingsTitle');
-  $('#settings-button').hidden = Boolean(session?.password_change_required) || !session;
+  $('#settings-button').hidden = Boolean(session?.password_change_required) || !session || noticePending;
   $('#settings-button').setAttribute('aria-label', t('settingsTitle'));
   $('#manual-link').textContent = t('manual');
   $('#manual-link').href = `https://as76.github.io/SiteAssistant/${language === 'en' ? 'en/' : ''}${session ? manualPages[view] || '' : 'guida/accesso/'}`;
@@ -956,7 +1049,7 @@ function renderChrome() {
   $('#topbar-code').hidden = !site?.code;
   $('#site-location').textContent = site?.location || '';
   $('#site-location').hidden = !site?.location;
-  $('#operational-context').hidden = !site && !appChromeLoading;
+  $('#operational-context').hidden = !accountReady && !appChromeLoading;
   if (site) {
     const { date, shift } = operationalDay();
     const dateParts = new Intl.DateTimeFormat(language === 'it' ? 'it-IT' : 'en-GB', {
@@ -982,6 +1075,7 @@ function renderChrome() {
     passwordBanner.innerHTML = passwordBanner.hidden ? ''
       : `<h1>${t('passwordChangeNotice')}</h1> ${button('changePassword', 'change-password', offline ? 'disabled' : '')}`;
   }
+  renderPrivacyBanner();
   logoutButton.hidden = !session; logoutButton.textContent = t('logout');
   $('#site-select').disabled = loading || !state.sites.length;
   $('#language').textContent = language === 'it' ? 'EN' : 'IT';
@@ -990,7 +1084,9 @@ function renderChrome() {
 }
 let aiScope = null, aiMessages = [], aiBusy = false, aiError = null;
 const aiNoticedSites = new Set();
-const assistantAvailable = () => Boolean(session && currentSite()?.assistant_enabled === true);
+const assistantAvailable = () => Boolean(session
+  && !(typeof privacyNoticePending === 'function' ? privacyNoticePending() : false)
+  && currentSite()?.assistant_enabled === true);
 function renderAssistantChrome() {
   const scope = assistantAvailable() ? `${session.user.id}:${siteId}` : null;
   const panel = $('#ai-panel');
@@ -5732,10 +5828,16 @@ function showSettingsForm() {
     <div class="form-error" role="alert" tabindex="-1" hidden></div>
     <div class="form-grid"><label class="field">${t('modulePresetLabel')}<select name="preset" ${offline ? 'disabled' : ''}>${['minimal', 'standard', 'full'].map(preset => `<option value="${preset}" ${(site.module_preset ?? 'minimal') === preset ? 'selected' : ''}>${t(`modulePreset_${preset}`)}</option>`).join('')}</select></label></div>
     <div class="form-actions"><button type="submit" class="primary" ${offline ? 'disabled' : ''}>${t('modulePresetSave')}</button></div></form>` : '';
+  const noticeMeta = session && role() === 'owner' && typeof privacyNotice !== 'undefined' && privacyNotice?.version
+    ? `<dl class="privacy-notice-current">
+        <dt>${t('privacyNoticeCurrentLabel')}</dt><dd>${esc(privacyNotice.version)}</dd>
+        <dt>${t('privacyNoticeClassLabel')}</dt><dd>${esc(t(`noticeClass_${privacyNotice.changeClass}`))}</dd>
+      </dl>` : '';
   const privacyData = `<section class="privacy-data" aria-labelledby="privacy-data-heading">
     <h3 id="privacy-data-heading">${t('privacyData')}</h3>
     <p class="note">${t('privacyDataIntro')}</p>
     <p class="note">${esc(t('privacyControllerNote'))}</p>
+    ${noticeMeta}
     <div class="privacy-data-links">
       <a href="/privacy?lang=${language}">${t('privacyNoticeAcknowledge')}</a>
       <a href="/cookie-policy?lang=${language}">Cookie Policy</a>
@@ -6628,6 +6730,11 @@ function render() {
     return;
   }
   if (session?.password_change_required) { $('#main').innerHTML = ''; return; }
+  if (session && privacyNoticePending()) {
+    // The blocking banner carries the notice acknowledgement; no domain view is painted.
+    $('#main').innerHTML = '<div class="privacy-blocked-page"></div>';
+    return;
+  }
   if (!session && (!loadError || loadError.status === 401)) {
     const passkeys = supportsPasskeys();
     const { date, shift } = operationalDay();
@@ -7825,9 +7932,41 @@ document.addEventListener('click', event => {
   };
   commands[command]?.();
 });
+async function submitPrivacyReack(form) {
+  if (offline || !navigator.onLine) { formError(form, new Error('privacyReackOffline')); return; }
+  const checked = form.querySelector('input[name="acknowledge"]')?.checked === true;
+  if (!checked) { formError(form, new Error('privacyReackCheckboxRequired')); return; }
+  const version = privacyNotice?.version;
+  if (!version) { formError(form, new Error('privacyReackRequired')); return; }
+  if (form.dataset.saving) return;
+  form.dataset.saving = 'true';
+  const submit = form.querySelector('[type=submit]');
+  if (submit) submit.disabled = true;
+  try {
+    const updated = await api.acknowledgePrivacyNotice({ version, acknowledge: true });
+    privacyNotice = updated;
+    if (storageReady && offlineScope && (await getMirror('active'))?.scope === offlineScope) {
+      await setMirror('active', { scope: offlineScope, baseUrl: api.baseUrl, session, privacyNotice });
+    }
+    await loadData();
+    toast(t('privacyReackDone'));
+  } catch (error) {
+    if (form.isConnected) formError(form, error); else toast(errorMessage(error));
+    if (error.code === 'PRIVACY_NOTICE_CHANGED' && typeof api.privacyNoticeStatus === 'function') {
+      try {
+        privacyNotice = await api.privacyNoticeStatus(language);
+        if (session) render();
+      } catch { /* keep the blocking banner until the next successful read */ }
+    }
+  } finally {
+    delete form.dataset.saving;
+    if (submit?.isConnected) submit.disabled = false;
+  }
+}
 document.addEventListener('submit', async event => {
   if (event.target?.dataset?.passkeyAction) return submitPasskeyForm(event);
   const form = event.target;
+  if (form.id === 'privacy-reack-form') { event.preventDefault(); await submitPrivacyReack(form); return; }
   if (form.dataset?.offlineAttachmentId) { event.preventDefault(); await retryOfflineAttachment(form); return; }
   if (['site-role-form', 'site-role-correct-form', 'site-role-revoke-form', 'site-role-override-form'].includes(form.id)) {
     event.preventDefault();

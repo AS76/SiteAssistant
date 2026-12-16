@@ -13,6 +13,7 @@ import { createWebAuthn } from './webauthn.mjs';
 import { sendMail, MailNotConfiguredError, MailDeliveryError } from './auth-mail.mjs';
 import { createStaticHandler } from './static-dev.mjs';
 import { languageFromRequest, loadPrivacyConfig, noticeStatus, onboardingNotice, privacyResponse } from './privacy.mjs';
+import { acknowledgePrivacyNotice, noticeStatusForUser, privacyReackGate } from './privacy-notices.mjs';
 import { normalizeEmail, requestSignup, readSignupRequest, decideSignup, changePassword, forgotPassword, decisionPage, RESET_PATH, readPasswordReset, confirmPasswordReset, resetPage, accessRequestsOpen } from './signup.mjs';
 import { conditionsResponse } from './conditions.mjs';
 import { ACTIVATION_PATH, activationPage, activationScriptHash, activateInvitation, createInvitation, invitationMessage, readInvitation, revokeInvitation } from './invitations.mjs';
@@ -238,7 +239,19 @@ const rateLimitExempt = new Set(['/api/auth/login', '/api/auth/forgot', '/api/au
 // the API keep their existing checks.
 const sameOriginAuthWrites = new Set([
   '/api/auth/login', '/api/auth/logout', '/api/auth/password', '/api/auth/reauthenticate',
+  '/api/privacy/notice/ack',
 ]);
+// Identity and notice routes that remain reachable while a privacy notice
+// re-acknowledgement (or separate consent) is pending. Everything else waits
+// behind the gate before any domain data is touched.
+const noticeGateExempt = (path, method) =>
+  (path === '/api/auth/me' && method === 'GET') ||
+  (path === '/api/auth/me/preferences' && method === 'PATCH') ||
+  (path === '/api/auth/password' && method === 'POST') ||
+  (path === '/api/auth/logout' && method === 'POST') ||
+  (path === '/api/auth/reauthenticate' && method === 'POST') ||
+  (path === '/api/privacy/notice' && method === 'GET') ||
+  (path === '/api/privacy/notice/ack' && method === 'POST');
 const authBypassExcluded = new Set([
   '/api/auth/login', '/api/auth/logout', '/api/auth/forgot', '/api/auth/request',
   '/api/auth/request/decide', '/api/auth/password', '/api/auth/me', '/api/auth/me/preferences', '/api/health', RESET_PATH, activatePath,
@@ -740,7 +753,8 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
       if (user?.password_change_required && !(
         (path === '/api/auth/me' && method === 'GET') ||
         (path === '/api/auth/me/preferences' && method === 'PATCH') ||
-        (['/api/auth/password', '/api/auth/logout'].includes(path) && method === 'POST')
+        (['/api/auth/password', '/api/auth/logout'].includes(path) && method === 'POST') ||
+        ((path === '/api/privacy/notice' && method === 'GET') || (path === '/api/privacy/notice/ack' && method === 'POST'))
       )) throw new RepositoryError(403, 'Change your password to continue.', 'PASSWORD_CHANGE_REQUIRED');
       if (path.startsWith('/api/auth/webauthn/register/') || path === '/api/auth/credentials' || path.startsWith('/api/auth/credentials/')) {
         const sessionUser = await authenticate(db, request.headers.cookie, authContext);
@@ -758,6 +772,14 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
         }
       }
       if (authError) throw authError;
+      if (path === '/api/privacy/notice' && method === 'GET') {
+        response.setHeader('Cache-Control', 'no-store');
+        return json(response, 200, await noticeStatusForUser(db, privacyConfig, user, { language: languageFromRequest(request, url) }));
+      }
+      if (path === '/api/privacy/notice/ack' && method === 'POST') {
+        response.setHeader('Cache-Control', 'no-store');
+        return json(response, 200, await acknowledgePrivacyNotice(db, privacyConfig, user, await readJson(request), authContext));
+      }
       if (path === '/api/auth/reauthenticate' && method === 'POST') {
         const token = createSessionToken();
         // A successful step-up rotates the session bearer: the cookie that carried
@@ -767,6 +789,10 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
         const result = await reauthenticate(db, user, await readJson(request), { ...authContext, limiter, token });
         response.setHeader('Set-Cookie', sessionCookie(token, { production, secure: isSecureRequest(request, { production }) }));
         return json(response, 200, result);
+      }
+      if (user && !noticeGateExempt(path, method)) {
+        const pendingNotice = await privacyReackGate(db, privacyConfig, user);
+        if (pendingNotice) throw new RepositoryError(pendingNotice.status, pendingNotice.message, pendingNotice.code);
       }
       if (method === 'POST' && (path === invitationsPath || revoke)) {
         if (!await canManageInvitations(db, user.id)) {

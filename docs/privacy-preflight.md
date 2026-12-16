@@ -60,7 +60,7 @@ residual the operator has to decide or confirm, and `--strict` treats it as bloc
 | `integrations_disclosed` | AI inference is configured and no service row mentions AI | transactional email, object storage or address search is configured and not disclosed |
 | `backup_retention` | — | `PRIVACY_BACKUP_ATTESTED` or `PRIVACY_RETENTION_SCHEDULED` is not `1` |
 | `browser_proxy_logs` | — | the operator has not attested proxy log redaction |
-| `data_map` | the data map is malformed (duplicate or unknown entries) or no longer covers the canonical schema (147 tables, every column, both directions) | entries marked `reviewRequired` still await controller confirmation |
+| `data_map` | the data map is malformed (duplicate or unknown entries) or no longer covers the canonical schema (149 tables, every column, both directions) | entries marked `reviewRequired` still await controller confirmation |
 
 The environment check compares `NODE_ENV` verbatim, exactly as the server does
 (`process.env.NODE_ENV === 'production'`): `PRODUCTION` or a value with surrounding whitespace
@@ -134,6 +134,30 @@ independent verification of the provider contract, data processing agreement (DP
 actual processing region or published notice, and `privacy:check` does not validate the
 disclosure, its fingerprint or its coverage by the notice; the server's activation and chat
 gate does. The declaration stays outside the repository and contains no secret.
+
+### Notice change classification and re-acknowledgement
+
+The notice configuration may declare `notice.changeClass` (`editorial`, `non_substantial`,
+`substantial`, `new_consent`) and an optional bounded `notice.changeSummary`. The class is
+an operator/controller policy and proposed label, not a legal approval, and `privacy:check`
+does not judge it. The server treats a missing or unknown class as `substantial` and fails
+closed: `editorial` and `non_substantial` do not block normal use, while a `substantial`
+change answers `409 PRIVACY_NOTICE_REACK_REQUIRED` to domain APIs after authentication until
+the signed-in person explicitly confirms the exact current version. Sign-in, sign-out,
+session identity, notice pages/status, password change and recovery, health and static
+assets stay available; imports, exports, administration, offline replay and the assistant
+cannot bypass the gate. `new_consent` is distinct, answers `409 PRIVACY_CONSENT_REQUIRED`
+and is left to a separate consent flow, never a generic notice acknowledgement or a bundled
+checkbox.
+
+Versions and acknowledgements are append-only rows in `privacy_notice_versions` and
+`privacy_notice_acknowledgements` (migration 117) with version, class, summary, user,
+timestamp and method (`activation`, `invitation`, `reack`, `migration`); there is no foreign
+key to versions and no secret. Legacy acknowledgements can be backfilled only from real
+`privacy_notice_acknowledged` authentication events carrying a user, version and valid
+timestamp, dry-run first, without inventing versions. Acknowledging never changes roles,
+sites or data. The demo pages describe the operator's classification and acknowledgement
+practice; this preflight still does not provide legal advice or certify compliance.
 
 Only the missing integration labels are printed. The message names the integration, never the
 variable value.

@@ -1,7 +1,7 @@
 import { createApi } from './api.mjs';
 import { getMirror, replayOps, SYNC_TAG } from './offline.mjs';
 
-const VERSION = 'siteassistant-v15-114';
+const VERSION = 'siteassistant-v15-115';
 const SHELL = `${VERSION}-shell`;
 const DATA = `${VERSION}-data-`;
 const shellUrls = [
@@ -35,9 +35,15 @@ self.addEventListener('activate', event => {
 const notify = async message => {
   for (const client of await self.clients.matchAll({ type: 'window' })) client.postMessage(message);
 };
+const noticePending = active => {
+  const notice = active?.privacyNotice;
+  if (!notice) return true;
+  return notice.changeClass === 'new_consent'
+    || (notice.requiresAck === true && notice.acknowledged !== true);
+};
 async function runtime(request, event) {
   const active = await getMirror('active');
-  if (!active || active.session.password_change_required) return fetch(request);
+  if (!active || active.session.password_change_required || noticePending(active)) return fetch(request);
   const url = new URL(request.url), base = new URL(active.baseUrl, self.registration.scope);
   const prefix = base.pathname.replace(/\/$/, '');
   if (url.origin !== base.origin || !new RegExp(`^${prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/api/(sites|tasks|diary|wbs|attachments)(/[^/]+)?$`).test(url.pathname)) return fetch(request);
@@ -84,7 +90,7 @@ self.addEventListener('sync', event => {
   if (event.tag !== SYNC_TAG) return;
   event.waitUntil((async () => {
     const active = await getMirror('active');
-    if (!active || active.session.password_change_required) return;
+    if (!active || active.session.password_change_required || noticePending(active)) return;
     const api = createApi({ baseUrl: active.baseUrl, fresh: true });
     try {
       const result = await replayOps(api, { scope: active.scope, userId: active.session.user.id });

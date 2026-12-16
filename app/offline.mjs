@@ -436,7 +436,12 @@ export function createOfflineStore({ indexedDB = globalThis.indexedDB, name = DB
           if (op.op_type === 'create_attachment') result = await api.createAttachment(payload, options);
           await confirm(op, result); summary.confirmed++;
         } catch (error) {
-          const transient = !error.status || error.status >= 500 || [401, 408, 429].includes(error.status);
+          // A pending privacy notice re-acknowledgement or separate consent is a
+          // server gate, not a failed operation: keep the queue pending and replay
+          // it after the person resolves the gate in the application.
+          const noticeGate = error.status === 409
+            && ['PRIVACY_NOTICE_REACK_REQUIRED', 'PRIVACY_CONSENT_REQUIRED'].includes(error.code);
+          const transient = noticeGate || !error.status || error.status >= 500 || [401, 408, 429].includes(error.status);
           if (needsProvenance) {
             if (transient) break;
             await holdAttachmentForProvenance(op);

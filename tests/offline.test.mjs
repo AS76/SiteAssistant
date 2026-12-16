@@ -499,7 +499,7 @@ async function workerFixture() {
   const { readFile } = await import('node:fs/promises');
   const { runInNewContext } = await import('node:vm');
   const listeners = {}, buckets = new Map(), notices = [];
-  const state = { active: { scope, baseUrl, session: { user: { id: userId } } }, network: async () => Response.json({ version: 1 }), replay: async () => ({ pending: 0 }) };
+  const state = { active: { scope, baseUrl, session: { user: { id: userId } }, privacyNotice: { version: '1.0-synthetic', changeClass: 'editorial', summary: '', requiresAck: false, acknowledged: true } }, network: async () => Response.json({ version: 1 }), replay: async () => ({ pending: 0 }) };
   const caches = {
     async keys() { return [...buckets.keys()]; },
     async delete(key) { return buckets.delete(key); },

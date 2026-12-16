@@ -180,6 +180,45 @@ html{-webkit-text-size-adjust:100%;text-size-adjust:100%}button,input,select,tex
   background: var(--surface-2); color: var(--ink-2); font-size: 12.5px;
 }
 .demo-banner strong { font-weight: 650; }
+.privacy-reack-banner[hidden] { display: none; }
+.privacy-reack-banner {
+  padding: 18px var(--shell-gutter) 4px;
+  background: var(--surface-2);
+}
+.privacy-reack-card {
+  max-width: 760px; margin: 0 auto; padding: 20px;
+  border: 1px solid var(--rule); border-radius: var(--radius);
+  background: var(--surface); color: var(--ink);
+  box-shadow: var(--shadow-sm, none);
+}
+.privacy-reack-card h1 { margin: 0 0 8px; font: 650 22px/1.25 var(--serif, var(--sans, inherit)); }
+.privacy-reack-card p { margin: 0 0 10px; line-height: 1.5; }
+.privacy-reack-meta {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 10px 18px; margin: 12px 0 16px; padding: 12px;
+  border: 1px solid var(--rule); border-radius: var(--radius-sm); background: var(--surface-2);
+}
+.privacy-reack-meta dt { font-size: 11.5px; font-weight: 650; color: var(--ink-2); text-transform: uppercase; letter-spacing: 0.04em; }
+.privacy-reack-meta dd { margin: 3px 0 0; line-height: 1.45; overflow-wrap: anywhere; }
+.privacy-reack-card .view-checkbox { min-height: 44px; align-items: center; margin: 8px 0 12px; }
+.privacy-reack-actions {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-top: 12px;
+}
+.privacy-reack-actions a { min-height: 44px; display: inline-flex; align-items: center; text-decoration: underline; text-underline-offset: 2px; }
+.privacy-reack-actions button, .privacy-reack-actions a { min-height: 44px; }
+.privacy-reack-card .note { margin: 10px 0 0; font-size: 12.5px; color: var(--ink-2); }
+.privacy-blocked-page { min-height: 30vh; }
+.privacy-notice-current {
+  display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 10px 0 14px;
+  padding: 10px 12px; border: 1px solid var(--rule); border-radius: var(--radius-sm); background: var(--surface-2);
+}
+.privacy-notice-current dt { font-weight: 650; color: var(--ink-2); }
+.privacy-notice-current dd { margin: 0; overflow-wrap: anywhere; }
+@media (max-width:520px) {
+  .privacy-reack-banner { padding-top: 12px; }
+  .privacy-reack-card { padding: 16px; }
+  .privacy-reack-meta { grid-template-columns: 1fr; }
+}
 .demo-info p:first-child, .demo-info h3 { margin: 0; }
 .demo-info a { text-decoration: underline; text-underline-offset: 2px; }
 .demo-info h3 { margin-top: 16px; font-size: 1em; }
@@ -315,7 +354,7 @@ dialog::backdrop { overflow: hidden; overscroll-behavior: contain; }
   .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media(max-width:520px){.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.page-heading{align-items:flex-start;flex-direction:column;gap:15px}.heading-actions{width:100%}.heading-actions .primary{margin-left:auto}.page-heading p{font-size:12px}.board{display:flex;grid-template-columns:none;overflow-x:auto;scroll-snap-type:x mandatory;gap:12px;padding-bottom:10px}.board-column{flex:0 0 76vw;scroll-snap-align:start;background:#eaf0ed;border-radius:10px;padding:0 12px 1px}.column-heading{font-size:12px;padding-top:14px}.task-card{padding:17px}.task-card h2{font-size:14px}.task-card p,.task-card .card-footer{font-size:11px}.mini-empty{margin-bottom:12px}.site-grid{grid-template-columns:1fr}.form-grid{grid-template-columns:1fr}.field.full{grid-column:auto}.modal-header{padding:20px}.modal-header h2{font-size:20px}.modal-body{padding:20px}.toolbar .view-toggle{margin-left:0}.toolbar select{flex:1;min-width:100px;max-width:100%}.toolbar .search{flex-basis:100%}.detail-grid{gap:14px}.panel-header,.panel-body,.task-row{padding:18px}.metric-top svg{width:16px}.metric small{font-size:11px}}
-@media print{.sidebar,.topbar,.demo-banner,footer,.heading-actions,.skip,#toast,dialog{display:none!important}.shell{margin:0}.shell main{padding:0;max-width:none}.panel{border:1px solid #ccc;box-shadow:none}.page-heading h1{font-size:24px}body{background:white}.metrics{grid-template-columns:repeat(4,1fr)}}
+@media print{.sidebar,.topbar,.demo-banner,.privacy-reack-banner,footer,.heading-actions,.skip,#toast,dialog{display:none!important}.shell{margin:0}.shell main{padding:0;max-width:none}.panel{border:1px solid #ccc;box-shadow:none}.page-heading h1{font-size:24px}body{background:white}.metrics{grid-template-columns:repeat(4,1fr)}}
 
 /* Imported project hierarchy uses native keyboard-accessible disclosure controls. */
 .wbs-tree { list-style: none; padding-inline-start: 1.25rem; margin: .5rem 0; }

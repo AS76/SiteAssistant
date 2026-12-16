@@ -26,10 +26,26 @@ export function requestListener(server) {
     request.socket = { remoteAddress: ip, encrypted };
     return new Promise(resolve => {
       const values = {};
+      const chunks = [];
       const response = {
         setHeader: (name, value) => { values[name.toLowerCase()] = value; },
+        getHeader: name => values[name.toLowerCase()],
         writeHead(status, extra = {}) { response.status = status; for (const [key, value] of Object.entries(extra)) response.setHeader(key, value); },
-        end(raw) { resolve({ status: response.status, headers: values, body: raw ? (Buffer.isBuffer(raw) || values['content-type']?.startsWith('text/html') ? raw : JSON.parse(raw)) : null }); },
+        write(chunk) { if (chunk) chunks.push(Buffer.from(chunk)); return true; },
+        on() { return response; },
+        once() { return response; },
+        off() { return response; },
+        removeListener() { return response; },
+        emit() { return false; },
+        end(raw) {
+          if (!chunks.length) {
+            resolve({ status: response.status, headers: values, body: raw ? (Buffer.isBuffer(raw) || values['content-type']?.startsWith('text/html') ? raw : JSON.parse(raw)) : null });
+            return;
+          }
+          const parts = raw ? [...chunks, Buffer.from(raw)] : chunks;
+          const body = parts.length === 1 ? parts[0] : Buffer.concat(parts);
+          resolve({ status: response.status, headers: values, body });
+        },
       };
       server.emit('request', request, response);
     });

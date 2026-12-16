@@ -1475,6 +1475,46 @@
     "definition": "UNIQUE (site_id, id)",
     "validated": true
   },
+  "constraint privacy_notice_acknowledgements.privacy_notice_acknowledgements_method_check": {
+    "definition": "CHECK ((method = ANY (ARRAY['activation'::text, 'invitation'::text, 'reack'::text, 'migration'::text])))",
+    "validated": true
+  },
+  "constraint privacy_notice_acknowledgements.privacy_notice_acknowledgements_notice_version_check": {
+    "definition": "CHECK ((char_length(btrim(notice_version)) > 0))",
+    "validated": true
+  },
+  "constraint privacy_notice_acknowledgements.privacy_notice_acknowledgements_pkey": {
+    "definition": "PRIMARY KEY (id)",
+    "validated": true
+  },
+  "constraint privacy_notice_acknowledgements.privacy_notice_acknowledgements_user_id_fkey": {
+    "definition": "FOREIGN KEY (user_id) REFERENCES users(id)",
+    "validated": true
+  },
+  "constraint privacy_notice_versions.privacy_notice_versions_change_class_check": {
+    "definition": "CHECK ((change_class = ANY (ARRAY['editorial'::text, 'non_substantial'::text, 'substantial'::text, 'new_consent'::text])))",
+    "validated": true
+  },
+  "constraint privacy_notice_versions.privacy_notice_versions_check": {
+    "definition": "CHECK ((requires_reack = (change_class = 'substantial'::text)))",
+    "validated": true
+  },
+  "constraint privacy_notice_versions.privacy_notice_versions_content_hash_check": {
+    "definition": "CHECK (((content_hash IS NULL) OR (char_length(content_hash) = 64)))",
+    "validated": true
+  },
+  "constraint privacy_notice_versions.privacy_notice_versions_pkey": {
+    "definition": "PRIMARY KEY (version)",
+    "validated": true
+  },
+  "constraint privacy_notice_versions.privacy_notice_versions_recorded_by_check": {
+    "definition": "CHECK ((char_length(btrim(recorded_by)) > 0))",
+    "validated": true
+  },
+  "constraint privacy_notice_versions.privacy_notice_versions_version_check": {
+    "definition": "CHECK ((char_length(btrim(version)) > 0))",
+    "validated": true
+  },
   "constraint progress_declaration_events.progress_declaration_events_actor_id_fkey": {
     "definition": "FOREIGN KEY (actor_id) REFERENCES users(id)",
     "validated": true
@@ -3325,6 +3365,12 @@
   "function handover_attestations_append_only()": {
     "definition": "CREATE OR REPLACE FUNCTION handover_attestations_append_only()\n RETURNS trigger\n LANGUAGE plpgsql\nAS $function$\nBEGIN RAISE EXCEPTION 'handover_attestations is append-only'; END;\n$function$\n"
   },
+  "function privacy_notice_acknowledgements_append_only()": {
+    "definition": "CREATE OR REPLACE FUNCTION privacy_notice_acknowledgements_append_only()\n RETURNS trigger\n LANGUAGE plpgsql\nAS $function$\nBEGIN\n  RAISE EXCEPTION 'privacy_notice_acknowledgements is append-only';\nEND;\n$function$\n"
+  },
+  "function privacy_notice_versions_append_only()": {
+    "definition": "CREATE OR REPLACE FUNCTION privacy_notice_versions_append_only()\n RETURNS trigger\n LANGUAGE plpgsql\nAS $function$\nBEGIN\n  RAISE EXCEPTION 'privacy_notice_versions is append-only';\nEND;\n$function$\n"
+  },
   "function progress_declaration_events_append_only()": {
     "definition": "CREATE OR REPLACE FUNCTION progress_declaration_events_append_only()\n RETURNS trigger\n LANGUAGE plpgsql\nAS $function$\nBEGIN\n  IF TG_OP = 'DELETE' AND NOT EXISTS (SELECT 1 FROM progress_declarations WHERE id = OLD.declaration_id) THEN\n    RETURN OLD;\n  END IF;\n  RAISE EXCEPTION 'progress_declaration_events is append-only';\nEND;\n$function$\n"
   },
@@ -4075,6 +4121,18 @@
   },
   "index planning_import_runs_site_id_id_key": {
     "definition": "CREATE UNIQUE INDEX planning_import_runs_site_id_id_key ON planning_import_runs USING btree (site_id, id)",
+    "valid": true
+  },
+  "index privacy_notice_acknowledgements_pkey": {
+    "definition": "CREATE UNIQUE INDEX privacy_notice_acknowledgements_pkey ON privacy_notice_acknowledgements USING btree (id)",
+    "valid": true
+  },
+  "index privacy_notice_acknowledgements_user_version": {
+    "definition": "CREATE UNIQUE INDEX privacy_notice_acknowledgements_user_version ON privacy_notice_acknowledgements USING btree (user_id, notice_version)",
+    "valid": true
+  },
+  "index privacy_notice_versions_pkey": {
+    "definition": "CREATE UNIQUE INDEX privacy_notice_versions_pkey ON privacy_notice_versions USING btree (version)",
     "valid": true
   },
   "index progress_declaration_events_declaration": {
@@ -11063,6 +11121,112 @@
       },
       {
         "name": "applied_keys_json",
+        "type": "text",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      }
+    ]
+  },
+  "table privacy_notice_acknowledgements": {
+    "definition": null,
+    "columns": [
+      {
+        "name": "id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "user_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "notice_version",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "method",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "acknowledged_at",
+        "type": "timestamp with time zone",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      }
+    ]
+  },
+  "table privacy_notice_versions": {
+    "definition": null,
+    "columns": [
+      {
+        "name": "version",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "change_class",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "summary",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "requires_reack",
+        "type": "boolean",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "recorded_by",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "recorded_at",
+        "type": "timestamp with time zone",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "content_hash",
         "type": "text",
         "required": false,
         "default_value": null,
@@ -18390,6 +18554,22 @@
   },
   "trigger handover_attestations.handover_attestations_no_truncate": {
     "definition": "CREATE TRIGGER handover_attestations_no_truncate BEFORE TRUNCATE ON handover_attestations FOR EACH STATEMENT EXECUTE FUNCTION handover_attestations_append_only()",
+    "enabled": "O"
+  },
+  "trigger privacy_notice_acknowledgements.privacy_notice_acknowledgements_no_mutation": {
+    "definition": "CREATE TRIGGER privacy_notice_acknowledgements_no_mutation BEFORE DELETE OR UPDATE ON privacy_notice_acknowledgements FOR EACH ROW EXECUTE FUNCTION privacy_notice_acknowledgements_append_only()",
+    "enabled": "O"
+  },
+  "trigger privacy_notice_acknowledgements.privacy_notice_acknowledgements_no_truncate": {
+    "definition": "CREATE TRIGGER privacy_notice_acknowledgements_no_truncate BEFORE TRUNCATE ON privacy_notice_acknowledgements FOR EACH STATEMENT EXECUTE FUNCTION privacy_notice_acknowledgements_append_only()",
+    "enabled": "O"
+  },
+  "trigger privacy_notice_versions.privacy_notice_versions_no_mutation": {
+    "definition": "CREATE TRIGGER privacy_notice_versions_no_mutation BEFORE DELETE OR UPDATE ON privacy_notice_versions FOR EACH ROW EXECUTE FUNCTION privacy_notice_versions_append_only()",
+    "enabled": "O"
+  },
+  "trigger privacy_notice_versions.privacy_notice_versions_no_truncate": {
+    "definition": "CREATE TRIGGER privacy_notice_versions_no_truncate BEFORE TRUNCATE ON privacy_notice_versions FOR EACH STATEMENT EXECUTE FUNCTION privacy_notice_versions_append_only()",
     "enabled": "O"
   },
   "trigger progress_declaration_events.progress_declaration_events_no_mutation": {
