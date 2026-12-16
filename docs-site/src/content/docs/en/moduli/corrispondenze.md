@@ -7,7 +7,7 @@ The **Correspondence** view is the site's register of formal communications: req
 
 A transmission is a **recorded fact**: you note the channel, the registration timestamp and, when relevant, the effective instant asserted by whoever records it. It is not a claim that anything reached the counterparty, and the application sends no mail: the **Record transmission** control says exactly that, never "send".
 
-The register lives inside the **Documents** module: the entry appears in navigation only for members granted that module, and the grant follows the [Module access](../../concetti/utenti-ruoli/#module-access) table. The module is off by default and needs an explicit check. Every member with the module can read; only site owners and editors write, other roles see the detail read-only. The view requires a connection: offline it shows a note and composes no forms.
+The register lives inside the **Documents** module: the entry appears in navigation only for members granted that module, and the grant follows the [Module access](../../concetti/utenti-ruoli/#module-access) table. The module is off in the **Minimal** and **Standard** presets and needs an explicit check, while the **Full** preset grants it. Every member with the module can read; only site owners and editors write, other roles see the detail read-only. The view requires a connection: offline it shows a note and composes no forms.
 
 ## The list and the detail
 

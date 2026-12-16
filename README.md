@@ -38,7 +38,7 @@ Features are subject to the selected site's roles, module permissions and deploy
 
 | Area | Current capabilities |
 | --- | --- |
-| **Sites and access** | Site-specific memberships and roles (`owner`, `editor`, `verifier`, `viewer`); per-member module access |
+| **Sites and access** | Site-specific memberships and roles (`owner`, `editor`, `verifier`, `viewer`); per-member module access; new sites default to the minimal module preset (`overview`, `sites`, `tasks`, `diary`), with `standard` and `full` selectable |
 | **Tasks and verification** | Executor and verifier kept separate; ordinary or corrective tasks; status transitions, notes and history |
 | **Light tasks** | Simplified ordinary-task view with close/reopen actions |
 | **Site diary** | Daily plan, actual work, impediments and next steps by operational day and shift |

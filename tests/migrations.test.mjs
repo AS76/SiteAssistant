@@ -91,7 +91,7 @@ test('migrations adopt populated SQLite databases without changing existing reco
   t.assert.deepStrictEqual((await db.all('SELECT * FROM sites')).map(row => ({ ...row })),
     before.map(row => ({ ...row, jurisdiction: 'IT', time_zone: 'Europe/Rome', day_cutoff_time: '06:00',
       assistant_enabled: 0, assistant_timeout_ms: 20000, demo_sandbox: 0, jurisdiction_code: null, content_language: null,
-      module_preset: null, certification_reminder_days: 5, deviation_due_days: 7 })));
+      module_preset: 'standard', certification_reminder_days: 5, deviation_due_days: 7 })));
   t.assert.deepStrictEqual({ ...await db.get('SELECT * FROM diary') }, {
     ...diaryBefore, time_zone: 'Europe/Rome', day_cutoff_time: '06:00',
     author_id: null, recording_motivation: null, recorded_late: 0, updated_at: null, updated_by: null,
@@ -150,7 +150,7 @@ test('PostgreSQL migrations initialize an empty PGlite schema and repeat without
 });
 
 for (const [driver, open] of [['sqlite', temporarySqlite], ['pg', temporaryPGlite]]) {
-  test(`${driver} 060 through 112 append one migration each and preserve existing records`, async t => {
+  test(`${driver} 060 through 113 append one migration each and preserve existing records`, async t => {
     const { db } = await open(t);
     const site = randomUUID(), tool = randomUUID(), task = randomUUID(), deviation = randomUUID(), asset = randomUUID(), attachment = randomUUID();
     const author = randomUUID(), message = randomUUID();
@@ -206,7 +206,7 @@ for (const [driver, open] of [['sqlite', temporarySqlite], ['pg', temporaryPGlit
     const index = committed.indexOf('059');
     t.assert.ok(index >= 0);
     t.assert.deepStrictEqual(committed.slice(index + 1),
-      ['060', '061', '062', '063', '064', '065', '066', '067', '068', '069', '070', '071', '072', '073', '074', '075', '076', '077', '078', '079', '080', '081', '082', '083', '084', '085', '086', '087', '088', '089', '090', '091', '093', '094', '095', '096', '097', '098', '099', '100', '101', '102', '103', '104', '105', '106', '107', '108', '109', '110', '111', '112']);
+      ['060', '061', '062', '063', '064', '065', '066', '067', '068', '069', '070', '071', '072', '073', '074', '075', '076', '077', '078', '079', '080', '081', '082', '083', '084', '085', '086', '087', '088', '089', '090', '091', '093', '094', '095', '096', '097', '098', '099', '100', '101', '102', '103', '104', '105', '106', '107', '108', '109', '110', '111', '112', '113']);
     t.assert.deepStrictEqual({ ...await db.get('SELECT * FROM tools WHERE id = ?', tool) }, { ...toolBefore });
     t.assert.deepStrictEqual({ ...await db.get('SELECT * FROM tasks WHERE id = ?', task) }, { ...taskBefore });
     t.assert.strictEqual(taskBefore.company, null);
@@ -320,6 +320,35 @@ for (const [driver, open] of [['sqlite', temporarySqlite], ['pg', temporaryPGlit
     t.assert.strictEqual((await db.get('SELECT role FROM effective_site_members WHERE site_id = ? AND user_id = ?', site, user)).role, 'editor');
     await db.run('UPDATE site_role_assignments SET revoked_at = ? WHERE id = ?', at, assignments[0].id);
     t.assert.strictEqual(await db.get('SELECT role FROM effective_site_members WHERE site_id = ? AND user_id = ?', site, user), undefined);
+  });
+
+  test(`${driver} 113 backfills NULL presets to standard and preserves explicit presets and grants`, async t => {
+    const { db } = await open(t);
+    const at = '2026-01-01T00:00:00.000Z';
+    const ids = { null: randomUUID(), minimal: randomUUID(), standard: randomUUID(), full: randomUUID() };
+    const user = randomUUID();
+    let grantsBefore;
+    await migrate(observeMigrations(db, [], async version => {
+      if (version !== '112') return;
+      await db.run(`INSERT INTO users (id, email, name, password_hash, password_algo, created_at)
+        VALUES (?, 'preset-migration@example.invalid', 'Preset migration', 'synthetic', 'scrypt', ?)`, user, at);
+      for (const [preset, id] of Object.entries(ids)) {
+        await db.run('INSERT INTO sites (id, code, name, module_preset, created_at) VALUES (?, ?, ?, ?, ?)',
+          id, `PRESET-${preset.toUpperCase()}`, `Synthetic ${preset} site`, preset === 'null' ? null : preset, at);
+      }
+      await db.run(`INSERT INTO member_module_access (id, site_id, user_id, module, allowed, created_at, updated_at)
+        VALUES (?, ?, ?, 'deviations', TRUE, ?, ?)`, randomUUID(), ids.null, user, at, at);
+      await db.run(`INSERT INTO member_module_access (id, site_id, user_id, module, allowed, created_at, updated_at)
+        VALUES (?, ?, ?, 'tasks', FALSE, ?, ?)`, randomUUID(), ids.null, user, at, at);
+      grantsBefore = await db.all('SELECT * FROM member_module_access WHERE site_id = ? ORDER BY module', ids.null);
+    }), { driver, demoSandbox: false });
+    const readPreset = async id => (await db.get('SELECT module_preset FROM sites WHERE id = ?', id)).module_preset;
+    t.assert.strictEqual(await readPreset(ids.null), 'standard');
+    t.assert.strictEqual(await readPreset(ids.minimal), 'minimal');
+    t.assert.strictEqual(await readPreset(ids.standard), 'standard');
+    t.assert.strictEqual(await readPreset(ids.full), 'full');
+    t.assert.deepStrictEqual(await db.all('SELECT * FROM member_module_access WHERE site_id = ? ORDER BY module', ids.null),
+      grantsBefore);
   });
 
   test(`${driver} 089 records shadow decisions in a dedicated table and leaves audit history empty`, async t => {

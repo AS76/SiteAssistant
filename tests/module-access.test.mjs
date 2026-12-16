@@ -26,6 +26,8 @@ test('member module access: repository and HTTP', async t => {
   const api = requestListener(createServer(db));
   const fixture = async () => {
     const site = await createSite(db, { code: randomUUID(), name: 'Synthetic access site' });
+    // Existing sites keep the pre-preset standard default (migration 113 backfill).
+    await db.run("UPDATE sites SET module_preset = 'standard' WHERE id = ?", site.id);
     for (const role of ['owner', 'editor', 'verifier', 'viewer']) {
       await db.run('INSERT INTO site_members VALUES (?, ?, ?)', site.id, users[role].id, role);
     }
@@ -300,10 +302,74 @@ test('member module access: repository and HTTP', async t => {
     for (const email of ['owner', 'editor', 'verifier']) assert.equal(JSON.stringify(own.body).includes(`${email}@example.invalid`), false);
   });
 
+  await t.test('new sites default to minimal and owners can select standard or full', async () => {
+    const f = await fixture();
+    const created = await api('/api/sites', {
+      method: 'POST', cookie: cookies.owner, body: { code: randomUUID(), name: 'Synthetic minimal site' },
+    });
+    assert.equal(created.status, 201);
+    assert.equal(created.body.module_preset, 'minimal');
+    assert.equal((await db.get('SELECT module_preset FROM sites WHERE id = ?', created.body.id)).module_preset, 'minimal');
+    const readPreset = await api(`/api/sites/${created.body.id}/module-preset`, { cookie: cookies.owner });
+    assert.equal(readPreset.status, 200);
+    assert.deepEqual(readPreset.body, { site_id: created.body.id, preset: 'minimal' });
+
+    await db.run('INSERT INTO site_members (site_id, user_id, role) VALUES (?, ?, ?)',
+      created.body.id, users.editor.id, 'editor');
+    for (const module of MODULES) {
+      const expected = ['overview', 'sites', 'tasks', 'diary'].includes(module);
+      assert.equal(await moduleAllowed(db, created.body.id, users.editor, module), expected, `minimal ${module}`);
+      assert.equal(await moduleAllowed(db, created.body.id, users.owner, module), true, `owner ${module}`);
+    }
+    // Always-allowed safety/authz modules stay available and cannot be denied.
+    assert.equal((await api('/api/member-access', {
+      method: 'PUT', cookie: cookies.owner,
+      body: { site_id: created.body.id, member_id: users.editor.id, module: 'overview', allowed: false },
+    })).status, 400);
+
+    // Explicit decisions survive every preset change; strict modules stay off until full.
+    const saved = await api('/api/member-access', {
+      method: 'PUT', cookie: cookies.owner,
+      body: { site_id: created.body.id, member_id: users.editor.id, module: 'deviations', allowed: true },
+    });
+    assert.equal(saved.status, 200);
+    const edited = await api('/api/member-access', {
+      method: 'PUT', cookie: cookies.owner,
+      body: { site_id: created.body.id, member_id: users.editor.id, module: 'diary', allowed: false },
+    });
+    assert.equal(edited.status, 200);
+    const explicit = await db.all('SELECT * FROM member_module_access WHERE site_id = ? ORDER BY module', created.body.id);
+
+    // Site isolation: a second new site keeps its own minimal defaults and no grant from this site.
+    const other = await createSite(db, { code: randomUUID(), name: 'Synthetic other minimal site' });
+    await db.run('INSERT INTO site_members (site_id, user_id, role) VALUES (?, ?, ?)', other.id, users.editor.id, 'editor');
+    assert.equal(await moduleAllowed(db, other.id, users.editor, 'deviations'), false);
+    assert.equal(await moduleAllowed(db, other.id, users.editor, 'diary'), true);
+
+    const update = value => api(`/api/sites/${created.body.id}/module-preset`, {
+      method: 'PUT', cookie: cookies.owner, body: { preset: value },
+    });
+    assert.equal((await update('standard')).status, 200);
+    assert.equal((await db.get('SELECT module_preset FROM sites WHERE id = ?', created.body.id)).module_preset, 'standard');
+    assert.equal(await moduleAllowed(db, created.body.id, users.editor, 'deviations'), true);
+    assert.equal(await moduleAllowed(db, created.body.id, users.editor, 'reporting'), true);
+    assert.equal(await moduleAllowed(db, created.body.id, users.editor, 'diary'), false);
+    for (const module of strictModules) assert.equal(await moduleAllowed(db, created.body.id, users.editor, module), false);
+    assert.deepEqual(await db.all('SELECT * FROM member_module_access WHERE site_id = ? ORDER BY module', created.body.id), explicit);
+
+    assert.equal((await update('full')).status, 200);
+    assert.equal((await db.get('SELECT module_preset FROM sites WHERE id = ?', created.body.id)).module_preset, 'full');
+    assert.equal(await moduleAllowed(db, created.body.id, users.editor, 'logistics'), true);
+    assert.equal(await moduleAllowed(db, created.body.id, users.editor, 'documents'), true);
+    assert.equal(await moduleAllowed(db, created.body.id, users.editor, 'quality'), true);
+    assert.equal(await moduleAllowed(db, created.body.id, users.editor, 'diary'), false);
+    assert.deepEqual(await db.all('SELECT * FROM member_module_access WHERE site_id = ? ORDER BY module', created.body.id), explicit);
+  });
+
   await t.test('site presets set defaults for new members and leave explicit overrides untouched', async () => {
     const f = await fixture();
-    // A site that never chose a preset stores none and keeps the pre-preset defaults.
-    assert.equal((await db.get('SELECT module_preset FROM sites WHERE id = ?', f.site.id)).module_preset, null);
+    // The fixture models an existing site, which keeps the pre-preset standard default.
+    assert.equal((await db.get('SELECT module_preset FROM sites WHERE id = ?', f.site.id)).module_preset, 'standard');
     const current = await api(`/api/sites/${f.site.id}/module-preset`, { cookie: cookies.viewer });
     assert.equal(current.status, 200);
     assert.deepEqual(current.body, { site_id: f.site.id, preset: 'standard' });
@@ -376,7 +442,7 @@ test('member module access: repository and HTTP', async t => {
     error(await api(`/api/sites/${f.site.id}/module-preset`), 401, 'AUTH_REQUIRED');
     await db.run('DELETE FROM site_members WHERE site_id = ? AND user_id = ?', f.site.id, users.viewer.id);
     error(await api(`/api/sites/${f.site.id}/module-preset`, { cookie: cookies.viewer }), 403, 'FORBIDDEN');
-    assert.equal((await db.get('SELECT module_preset FROM sites WHERE id = ?', f.site.id)).module_preset, null);
+    assert.equal((await db.get('SELECT module_preset FROM sites WHERE id = ?', f.site.id)).module_preset, 'standard');
   });
 
   await t.test('023 has primary, foreign, unique and not-null constraints and replays without changing settings', async () => {

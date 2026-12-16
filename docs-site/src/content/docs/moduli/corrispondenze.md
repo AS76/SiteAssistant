@@ -7,7 +7,7 @@ La vista **Corrispondenza** è il registro delle comunicazioni formali del canti
 
 La trasmissione è un **fatto registrato**: si annota il canale, l'istante della registrazione e, se serve, il momento effettivo dichiarato da chi registra. Non è una dichiarazione che qualcosa sia arrivato alla controparte e l'applicazione non invia alcuna posta: la voce **Registra trasmissione** dice esattamente questo, mai «invia».
 
-Il registro vive dentro il modulo **Documenti**: la voce compare in navigazione solo a chi ha quel modulo concesso, e la concessione segue la tabella [Accessi per modulo](../../concetti/utenti-ruoli/#accessi-per-modulo). Il modulo è spento per impostazione predefinita e richiede una spunta esplicita. Leggono tutti i membri con il modulo; scrivono solo owner ed editor del cantiere, gli altri ruoli trovano il dettaglio in sola lettura. La vista richiede la connessione: offline mostra una nota e non compone moduli.
+Il registro vive dentro il modulo **Documenti**: la voce compare in navigazione solo a chi ha quel modulo concesso, e la concessione segue la tabella [Accessi per modulo](../../concetti/utenti-ruoli/#accessi-per-modulo). Il modulo è spento nei preset **Minimo** e **Standard** e richiede una spunta esplicita, mentre il preset **Completo** lo concede. Leggono tutti i membri con il modulo; scrivono solo owner ed editor del cantiere, gli altri ruoli trovano il dettaglio in sola lettura. La vista richiede la connessione: offline mostra una nota e non compone moduli.
 
 ## L'elenco e il dettaglio
 

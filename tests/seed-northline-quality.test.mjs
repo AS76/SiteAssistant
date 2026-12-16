@@ -409,8 +409,9 @@ test('every seeded member can open the registers the fixtures populate', t => wi
 }));
 
 // Sites seeded by an older dataset revision keep module_preset NULL, and NULL
-// falls back to the standard preset that excludes documents and quality. The
-// reapply must fill that gap without touching a preset somebody chose.
+// falls back to the minimal preset that excludes the strict modules, including
+// documents and quality. The reapply must fill that gap without touching a
+// preset somebody chose.
 test('reapply fills a missing module preset and leaves a chosen one alone', t => withDemoEnvironment(async () => {
   const { db } = await seed(t);
   const site = await db.get("SELECT id FROM sites WHERE code = 'NL-IT-01'");

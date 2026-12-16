@@ -5726,7 +5726,7 @@ function showSettingsForm() {
     <h3>${t('modulePreset')} · ${esc(site.name)}</h3>
     <p class="note">${t('modulePresetHint')}</p>
     <div class="form-error" role="alert" tabindex="-1" hidden></div>
-    <div class="form-grid"><label class="field">${t('modulePresetLabel')}<select name="preset" ${offline ? 'disabled' : ''}>${['minimal', 'standard', 'full'].map(preset => `<option value="${preset}" ${(site.module_preset ?? 'standard') === preset ? 'selected' : ''}>${t(`modulePreset_${preset}`)}</option>`).join('')}</select></label></div>
+    <div class="form-grid"><label class="field">${t('modulePresetLabel')}<select name="preset" ${offline ? 'disabled' : ''}>${['minimal', 'standard', 'full'].map(preset => `<option value="${preset}" ${(site.module_preset ?? 'minimal') === preset ? 'selected' : ''}>${t(`modulePreset_${preset}`)}</option>`).join('')}</select></label></div>
     <div class="form-actions"><button type="submit" class="primary" ${offline ? 'disabled' : ''}>${t('modulePresetSave')}</button></div></form>` : '';
   const privacyData = `<section class="privacy-data" aria-labelledby="privacy-data-heading">
     <h3 id="privacy-data-heading">${t('privacyData')}</h3>

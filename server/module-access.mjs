@@ -16,15 +16,18 @@ const allModules = role => role === 'owner' || role === DEMO_ROLE;
 const moduleGranted = (module, value) => strictModules.has(module) ? value === true || value === 1 : isAllowed(value);
 
 // Presets supply the defaults of members that have no explicit decision, so
-// applying a preset never rewrites a member_module_access row. Standard is the
-// pre-preset default: every module except the strict ones.
+// applying a preset never rewrites a member_module_access row. New sites start
+// with the minimal preset (Overview, Sites, Tasks and Diary) and activate other
+// modules progressively; standard remains selectable and is every module except
+// the strict ones, the pre-preset default kept for existing sites by migration
+// 113 when it backfills NULL rows.
 const presetModules = Object.freeze({
   minimal: Object.freeze(['overview', 'sites', 'tasks', 'diary']),
   standard: Object.freeze(MODULES.filter(module => !strictModules.has(module))),
   full: MODULES,
 });
 export const MODULE_PRESETS = Object.freeze(Object.keys(presetModules));
-export const DEFAULT_MODULE_PRESET = 'standard';
+export const DEFAULT_MODULE_PRESET = 'minimal';
 
 export function presetAllows(preset, module) {
   return (presetModules[preset] ?? presetModules[DEFAULT_MODULE_PRESET]).includes(module);

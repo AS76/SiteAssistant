@@ -1070,7 +1070,7 @@ test('a disabled actor cannot update site settings or the module preset', async 
   await deactivateAccount(db, actor.email);
   await t.assert.rejects(updateSite(db, site.id, { time_zone: 'Europe/London' }, actor),
     { status: 403, code: 'FORBIDDEN' });
-  await t.assert.rejects(updateModulePreset(db, site.id, { preset: 'minimal' }, actor),
+  await t.assert.rejects(updateModulePreset(db, site.id, { preset: 'standard' }, actor),
     { status: 403, code: 'FORBIDDEN' });
   const after = await db.get('SELECT time_zone, module_preset FROM sites WHERE id = ?', site.id);
   assert.equal(after.time_zone, before.time_zone);
@@ -1372,10 +1372,10 @@ test('every competing authority mutation waits on the single global boundary and
           coOwnerEmail: 'loop-preset-coowner@example.invalid',
           siteCode: 'LC-LOOP-PRESET',
         }),
-        mutation: fixture => () => updateModulePreset(peer, fixture.site.id, { preset: 'minimal' }, fixture.actor),
+        mutation: fixture => () => updateModulePreset(peer, fixture.site.id, { preset: 'standard' }, fixture.actor),
         refuse: { code: 'FORBIDDEN', status: 403 },
         verify: async ({ fixture }) => {
-          assert.notEqual((await db.get('SELECT module_preset FROM sites WHERE id = ?', fixture.site.id)).module_preset, 'minimal');
+          assert.equal((await db.get('SELECT module_preset FROM sites WHERE id = ?', fixture.site.id)).module_preset, 'minimal');
         },
       },
       {

@@ -552,10 +552,12 @@ export async function createSite(db, input, { demoSandbox = false } = {}) {
     ? null : siteDeviationDueDays(input.deviation_due_days);
   const id = randomUUID();
   // Omit deviation_due_days when the caller does not choose one: the migration
-  // default stays the single reference value for new sites.
+  // default stays the single reference value for new sites. The module preset
+  // is stored explicitly instead: new sites start minimal, deterministically.
   const columns = ['id', 'code', 'name', 'location', 'start_date', 'end_date', 'created_at', 'jurisdiction_code',
-    'time_zone', 'day_cutoff_time', 'content_language'];
-  const values = [id, code, name, location, start, end, new Date().toISOString(), jurisdiction, timeZone, cutoff, contentLanguage];
+    'time_zone', 'day_cutoff_time', 'content_language', 'module_preset'];
+  const values = [id, code, name, location, start, end, new Date().toISOString(), jurisdiction, timeZone, cutoff,
+    contentLanguage, DEFAULT_MODULE_PRESET];
   if (deviationDueDays !== null) { columns.push('deviation_due_days'); values.push(deviationDueDays); }
   await uniqueWrite(db, () => db.run(`
     INSERT INTO sites (${columns.join(', ')})
