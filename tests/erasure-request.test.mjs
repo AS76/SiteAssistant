@@ -137,7 +137,7 @@ test('an unknown subject is reported without echoing the supplied address', asyn
 
 test('the command requires --apply and rejects force without it', () => {
   assert.deepStrictEqual(parseErasureArgs([email]), {
-    target: email, retryObjects: null, json: false, apply: false, forceWithWork: false, dryRun: false,
+    target: email, retryObjects: null, json: false, apply: false, forceWithWork: false, dryRun: false, mode: 'erase',
   });
   assert.throws(() => parseErasureArgs([email, '--force-with-work']), { code: 'INVALID_COMMAND' });
   assert.throws(() => parseErasureArgs([email, '--apply', '--dry-run']), { code: 'INVALID_COMMAND' });

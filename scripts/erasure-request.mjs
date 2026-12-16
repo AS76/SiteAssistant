@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { closeDb, openDb } from '../server/db.mjs';
+import { withAuthMutation } from '../server/auth-mutation-lock.mjs';
 import { RepositoryError } from '../server/repository.mjs';
 import { PgStorage, SqliteStorage } from '../server/storage/index.mjs';
 import { S3Storage } from '../server/s3.mjs';
@@ -65,13 +66,20 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const quote = identifier => `"${String(identifier).replaceAll('"', '""')}"`;
 
 export function parseErasureArgs(argv = []) {
-  const options = { target: null, retryObjects: null, json: false, apply: false, forceWithWork: false, dryRun: false };
+  const options = { target: null, retryObjects: null, json: false, apply: false, forceWithWork: false, dryRun: false, mode: 'erase' };
   for (let index = 0; index < argv.length; index++) {
     const arg = argv[index];
     if (arg === '--json') options.json = true;
     else if (arg === '--apply') options.apply = true;
     else if (arg === '--dry-run') options.dryRun = true;
     else if (arg === '--force-with-work') options.forceWithWork = true;
+    else if (arg === '--mode') {
+      const value = argv[++index];
+      if (!value || value.startsWith('-')) throw new RepositoryError(400, '--mode requires erase or tombstone.', 'INVALID_COMMAND');
+      if (!['erase', 'tombstone'].includes(value)) throw new RepositoryError(400, '--mode accepts erase or tombstone.', 'INVALID_COMMAND');
+      if (options.mode !== 'erase') throw new RepositoryError(400, '--mode can be supplied once.', 'INVALID_COMMAND');
+      options.mode = value;
+    }
     else if (arg === '--retry-objects') {
       const value = argv[++index];
       if (!value || value.startsWith('-')) throw new RepositoryError(400, '--retry-objects requires an event id.', 'INVALID_COMMAND');
@@ -85,13 +93,17 @@ export function parseErasureArgs(argv = []) {
     if (options.target || options.apply || options.dryRun || options.forceWithWork) {
       throw new RepositoryError(400, '--retry-objects cannot be combined with a target or an apply plan.', 'INVALID_COMMAND');
     }
+    if (options.mode !== 'erase') throw new RepositoryError(400, '--retry-objects cannot be combined with --mode tombstone.', 'INVALID_COMMAND');
     return options;
   }
   if (!options.target) throw new RepositoryError(400,
-    'Usage: erasure-request.mjs <email|user-id> [--dry-run] [--apply] [--json] [--force-with-work] | --retry-objects <event-id>',
+    'Usage: erasure-request.mjs <email|user-id> [--mode <erase|tombstone>] [--dry-run] [--apply] [--json] [--force-with-work] | --retry-objects <event-id>',
     'INVALID_COMMAND');
   if (options.apply && options.dryRun) throw new RepositoryError(400, '--apply and --dry-run cannot be combined.', 'INVALID_COMMAND');
   if (options.forceWithWork && !options.apply) throw new RepositoryError(400, '--force-with-work requires --apply.', 'INVALID_COMMAND');
+  if (options.mode === 'tombstone' && options.forceWithWork) {
+    throw new RepositoryError(400, '--mode tombstone cannot be combined with --force-with-work.', 'INVALID_COMMAND');
+  }
   return options;
 }
 
@@ -99,6 +111,208 @@ function dialectOf(db) {
   if (db instanceof PgStorage) return 'pg';
   if (db instanceof SqliteStorage) return 'sqlite';
   throw new RepositoryError(400, 'Erasure requires a supported database driver.', 'ERASURE_DRIVER');
+}
+
+// ---------------------------------------------------------------------------
+// Tombstone mode (--mode tombstone)
+//
+// An erasure for accounts whose work is append-only business history: the
+// account is never deleted, so every work row, attachment, audit_events.actor
+// and auth_events.user_id keeps the user UUID as attribution. What changes is
+// only the account identity and its access state:
+//
+//   * users.email becomes the deterministic, per-account pseudonym
+//     `erased-<uuid>@erased.invalid` (the internal user UUID, lower-case);
+//   * users.name becomes the fixed marker below, because users.name is NOT
+//     NULL in the current schema (001–048, unchanged). This limitation is
+//     documented, not hidden: no migration is added just to allow a NULL name;
+//   * password_hash / password_algo are replaced by values that can never
+//     authenticate (the login and reauthentication checks require
+//     password_algo = 'scrypt'); disabled_at is set;
+//   * every access-only row is removed: sessions, webauthn credentials and
+//     challenges, password resets, user_permissions, member_module_access,
+//     site_members, view_settings, dashboard_layouts, site_role_assignments
+//     and site_permission_overrides where the account is the subject,
+//     registry_account_links where the account is the subject (revoked first,
+//     then deleted when no append-only row references them), invitations
+//     created by the account or addressed to the old email, and signup
+//     requests addressed to the old email;
+//   * exactly one `account.pseudonymised` auth event is recorded with bounded
+//     counts only (no email, name, tokens, hashes, IP or user-agent);
+//   * a repeated run on an already-tombstoned account reports changed:false
+//     and records no duplicate event.
+//
+// Refusals match the account lifecycle command (admin.mjs): the last enabled
+// owner of any site is refused with LAST_OWNER and the site codes (ownership
+// is never transferred automatically), and demo_sandbox accounts are refused
+// with DEMO_ACCOUNT. No S3 object, backup or business record is ever touched.
+// ---------------------------------------------------------------------------
+
+export const TOMBSTONE_NAME = 'Erased account';
+
+export function pseudonymisedEmail(userId) {
+  return `erased-${String(userId).toLowerCase()}@erased.invalid`;
+}
+
+const TOMBSTONE_RETENTION_NOTE =
+  'Authentication events are append-only and tombstone mode does not touch them: the rows keep the user UUID, which after pseudonymisation is no longer tied to an identifier or a credential. The 90-day window is unchanged; older events are removed only by the separate privileged retention procedure.';
+
+// The site where the target is the only enabled owner left: mirror of the
+// account-lifecycle guard (admin.mjs) so both commands refuse consistently.
+const lastOwnerSitesSql = `SELECT s.code FROM site_members m
+  JOIN sites s ON s.id = m.site_id
+  WHERE m.user_id = ? AND m.role = 'owner' AND NOT EXISTS (
+    SELECT 1 FROM site_members o JOIN users ou ON ou.id = o.user_id
+    WHERE o.site_id = m.site_id AND o.role = 'owner' AND o.user_id <> m.user_id
+      AND ou.disabled_at IS NULL)`;
+
+export async function planTombstone(executor, target, {
+  now = new Date(), authEventsDays = AUTH_EVENTS_WINDOW_DAYS, dialect,
+} = {}) {
+  const userId = await resolveUser(executor, target);
+  const account = await executor.get('SELECT email, disabled_at, demo_sandbox FROM users WHERE id = ?', userId);
+  const schema = await readSchema(executor, dialect ?? dialectOf(executor));
+  // Read-only: the same grouping the erase plan uses, keeping only the
+  // account-only rows that exist to let the account work.
+  const planned = await planGroups(executor, userId, schema);
+  const accountRows = planned.filter(entry => entry.accountDeleted > 0)
+    .map(entry => ({ table: entry.table, rows: entry.accountDeleted }));
+  const invitationRecipients = Number((await executor.get(
+    'SELECT COUNT(*) AS n FROM invitations WHERE lower(email) = ? AND created_by <> ?',
+    account.email.toLowerCase(), userId)).n);
+  const signupRequests = Number((await executor.get(
+    'SELECT COUNT(*) AS n FROM signup_requests WHERE lower(email) = ?', account.email.toLowerCase())).n);
+  if (invitationRecipients > 0) accountRows.push({ table: 'invitations (recipient email)', rows: invitationRecipients });
+  if (signupRequests > 0) accountRows.push({ table: 'signup_requests (recipient email)', rows: signupRequests });
+  const lastOwnerSites = (await executor.all(lastOwnerSitesSql, userId)).map(row => row.code).sort();
+  const cutoff = new Date(now.getTime() - authEventsDays * 86_400_000).toISOString();
+  const authEvents = Number((await executor.get('SELECT COUNT(*) AS n FROM auth_events WHERE user_id = ?', userId)).n);
+  const authEventsWithinWindow = Number((await executor.get('SELECT COUNT(*) AS n FROM auth_events WHERE user_id = ? AND created_at >= ?',
+    userId, cutoff)).n);
+  return {
+    dryRun: true,
+    applied: false,
+    mode: 'tombstone',
+    userId,
+    alreadyTombstoned: Boolean(account.disabled_at) && account.email === pseudonymisedEmail(userId),
+    demoSandbox: Boolean(account.demo_sandbox),
+    lastOwnerSites,
+    pseudonymise: { table: 'users', rows: 1 },
+    account: accountRows,
+    invitationRecipients,
+    signupRequests,
+    retained: {
+      authEvents,
+      authEventsWithinWindow,
+      authEventsWindowDays: authEventsDays,
+      note: TOMBSTONE_RETENTION_NOTE,
+    },
+  };
+}
+
+export async function applyTombstone(db, target, {
+  now = new Date(), authEventsDays = AUTH_EVENTS_WINDOW_DAYS, dialect: providedDialect,
+} = {}) {
+  const dialect = providedDialect ?? dialectOf(db);
+  const userId = await resolveUser(db, target);
+  const state = await withAuthMutation(db, async tx => {
+    const at = new Date(now).toISOString();
+    // Serialize on the target row, including when it disappeared meanwhile.
+    const user = await tx.get('UPDATE users SET id = id WHERE id = ? RETURNING id, email, demo_sandbox, disabled_at', userId);
+    if (!user) throw new RepositoryError(404, 'User not found.', 'ERASURE_USER_NOT_FOUND');
+    if (user.demo_sandbox) {
+      throw new RepositoryError(403, 'Demo accounts are managed by the demo retention policy, not by this command.', 'DEMO_ACCOUNT');
+    }
+    const strandedSites = () => tx.all(lastOwnerSitesSql, user.id);
+    const refuseLastOwner = async () => {
+      const stranded = await strandedSites();
+      if (stranded.length === 0) return;
+      const sites = stranded.map(row => row.code).sort();
+      const error = new RepositoryError(409,
+        `Tombstone refused: the site would be left without an enabled owner (${sites.join(', ')}). Transfer ownership first.`,
+      'LAST_OWNER');
+      error.details = { sites };
+      throw error;
+    };
+    // Fast-path refusal, then the same site-row lock protocol as account
+    // deactivation so two concurrent tombstones of the two enabled owners of
+    // one site cannot both pass the guard.
+    await refuseLastOwner();
+    const ownerSites = await tx.all(`SELECT s.id FROM site_members m
+      JOIN sites s ON s.id = m.site_id
+      WHERE m.user_id = ? AND m.role = 'owner' ORDER BY s.id`, user.id);
+    for (const site of ownerSites) {
+      await tx.run('UPDATE sites SET id = id WHERE id = ?', site.id);
+    }
+    await refuseLastOwner();
+    const alreadyTombstoned = Boolean(user.disabled_at) && user.email === pseudonymisedEmail(user.id);
+    // Role/override corrections reference the row they supersede (same user):
+    // detach the chain links first so the subject rows can be deleted without
+    // tripping the foreign key on either engine.
+    await tx.run('UPDATE site_role_assignments SET supersedes_id = NULL WHERE user_id = ? AND supersedes_id IS NOT NULL', user.id);
+    await tx.run('UPDATE site_permission_overrides SET supersedes_id = NULL WHERE user_id = ? AND supersedes_id IS NOT NULL', user.id);
+    const cleared = {};
+    for (const [table, column] of [
+      ['sessions', 'user_id'],
+      ['webauthn_credentials', 'user_id'],
+      ['webauthn_challenges', 'user_id'],
+      ['password_resets', 'user_id'],
+      ['user_permissions', 'user_id'],
+      ['member_module_access', 'user_id'],
+      ['site_members', 'user_id'],
+      ['view_settings', 'owner_id'],
+      ['dashboard_layouts', 'owner_id'],
+      ['site_role_assignments', 'user_id'],
+      ['site_permission_overrides', 'user_id'],
+    ]) {
+      cleared[table] = Number((await tx.run(`DELETE FROM ${quote(table)} WHERE ${quote(column)} = ?`, user.id)).rowCount || 0);
+    }
+    cleared.invitations = Number((await tx.run(
+      'DELETE FROM invitations WHERE created_by = ? OR lower(email) = ?', user.id, user.email.toLowerCase())).rowCount || 0);
+    cleared.signup_requests = Number((await tx.run(
+      'DELETE FROM signup_requests WHERE lower(email) = ?', user.email.toLowerCase())).rowCount || 0);
+    // Account links: revoke the binding first (idempotent, keeps append-only
+    // attestations, authority snapshots and delegations intact), then delete
+    // the links nothing references. The referenced rows keep the pseudonymous
+    // UUID attribution exactly like every other business record.
+    cleared.registry_account_links_revoked = Number((await tx.run(
+      'UPDATE registry_account_links SET revoked_at = ? WHERE account_id = ? AND revoked_at IS NULL', at, user.id)).rowCount || 0);
+    cleared.registry_account_links_deleted = Number((await tx.run(`DELETE FROM registry_account_links
+      WHERE account_id = ? AND NOT EXISTS (
+        SELECT 1 FROM registry_authority_delegations d
+          WHERE d.site_id = registry_account_links.site_id
+            AND (d.grantor_link_id = registry_account_links.id OR d.recipient_link_id = registry_account_links.id))
+        AND NOT EXISTS (SELECT 1 FROM registry_authority_snapshots s
+          WHERE s.site_id = registry_account_links.site_id AND s.account_link_id = registry_account_links.id)
+        AND NOT EXISTS (SELECT 1 FROM handover_attestations a
+          WHERE a.site_id = registry_account_links.site_id AND a.account_link_id = registry_account_links.id)`,
+    user.id)).rowCount || 0);
+    if (!alreadyTombstoned) {
+      await tx.run(`UPDATE users SET email = ?, name = ?, password_hash = '', password_algo = 'erased',
+        disabled_at = COALESCE(disabled_at, ?) WHERE id = ?`,
+      pseudonymisedEmail(user.id), TOMBSTONE_NAME, at, user.id);
+    }
+    const cutoff = new Date(now.getTime() - authEventsDays * 86_400_000).toISOString();
+    const authEvents = Number((await tx.get('SELECT COUNT(*) AS n FROM auth_events WHERE user_id = ?', user.id)).n);
+    const authEventsWithinWindow = Number((await tx.get('SELECT COUNT(*) AS n FROM auth_events WHERE user_id = ? AND created_at >= ?',
+      user.id, cutoff)).n);
+    const retained = { authEvents, authEventsWithinWindow, authEventsWindowDays: authEventsDays, note: TOMBSTONE_RETENTION_NOTE };
+    if (!alreadyTombstoned) {
+      // Exactly one success event per committed transition; a repeated run on
+      // an already-tombstoned account records nothing.
+      await tx.run(`INSERT INTO auth_events (id, user_id, event, outcome, detail_json, created_at)
+        VALUES (?, ?, 'account.pseudonymised', 'success', ?, ?)`, randomUUID(), user.id, JSON.stringify({
+        source: 'cli',
+        changed: true,
+        cleared,
+      }), at);
+    }
+    return {
+      applied: true, dryRun: false, mode: 'tombstone', userId: user.id,
+      changed: !alreadyTombstoned, alreadyTombstoned, cleared, retained,
+    };
+  });
+  return state;
 }
 
 async function resolveUser(executor, target) {
@@ -792,12 +1006,33 @@ async function main(argv, env) {
   try {
     const result = options.retryObjects
       ? await retryObjectDeletions(db, options.retryObjects, { env })
-      : options.apply
-      ? await applyErasure(db, options.target, { forceWithWork: options.forceWithWork, env })
-      : { ...await planErasure(db, options.target), dryRun: true, applied: false };
+      : options.mode === 'tombstone'
+        ? options.apply
+          ? await applyTombstone(db, options.target)
+          : { ...await planTombstone(db, options.target), dryRun: true, applied: false }
+        : options.apply
+          ? await applyErasure(db, options.target, { forceWithWork: options.forceWithWork, env })
+          : { ...await planErasure(db, options.target), dryRun: true, applied: false };
     if (options.json) printErasure(result);
     else if (options.retryObjects) {
       console.log(`Object deletions: ${result.deleted}/${result.selected}; pending: ${result.pending}.`);
+    }
+    else if (options.mode === 'tombstone' && options.apply) {
+      console.log(result.changed
+        ? 'Tombstone applied: account pseudonymised and access state cleared.'
+        : 'Account already pseudonymised; nothing changed.');
+      console.log(`Access rows cleared: ${Object.values(result.cleared).reduce((total, rows) => total + rows, 0)}.`);
+      console.log(`Authentication events retained (pseudonymous user id): ${result.retained.authEvents} (append-only, ${result.retained.authEventsWindowDays}-day window).`);
+    }
+    else if (options.mode === 'tombstone') {
+      console.log('Tombstone plan (dry run, nothing written)');
+      console.log(`Account row pseudonymised: 1`);
+      console.log(`Access data rows: ${result.account.reduce((total, row) => total + row.rows, 0)}`);
+      if (result.lastOwnerSites.length) {
+        console.log(`Refused: the account is the last enabled owner of ${result.lastOwnerSites.length} site(s); transfer ownership first.`);
+      }
+      if (result.demoSandbox) console.log('Refused: demo accounts are managed by the demo retention policy.');
+      console.log(`Authentication events retained (pseudonymous user id): ${result.retained.authEvents} (append-only, ${result.retained.authEventsWindowDays}-day window).`);
     }
     else if (options.apply) {
       console.log(`Erasure applied. Account rows removed: ${result.deleted.users ?? 1}.`);
