@@ -50,6 +50,8 @@ The **Assistant** section shows the selected site's name in the heading. Editors
 
 Changes apply to all members of that site and are recorded in the audit log. Answering questions also requires a model provider configured on the server. See [Data assistant](../assistente-ai/).
 
+Before enabling the assistant, the **Owner** sees the processing disclosure panel with provider, model, verified region, data categories sent, retention, usage and notice version, and must tick the explicit acknowledgement. If the server reports the disclosure missing or not covered by the approved notice, enabling stays disabled and the reason is shown. A site already enabled without an authorization, or with a stale one, shows the missing or stale status and stays blocked from chat until the owner acknowledges again; on an already enabled and currently authorized site, changing only the response timeout needs no new acknowledgement. The check runs on the server before every provider call: changing provider, model, region, categories, retention, usage, notice version or the resolved endpoint configuration invalidates the authorization until a new acknowledgement, with no automatic fallback to another provider, model, region, retention or version. The declaration is an operator attestation read by the software, not independent verification of the provider contract, data processing agreement (DPA), actual region or notice.
+
 ## Setting currency and format
 
 What it is for: reading amounts with the currency and separators you use.

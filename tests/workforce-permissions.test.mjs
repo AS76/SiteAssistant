@@ -11,6 +11,7 @@ import { createApi } from '../app/api.mjs';
 import { initialView, navGroups, visibleModules } from '../app/domain.mjs';
 import { authFixture, requestListener } from './helpers/auth.mjs';
 import { wbsDatabase } from './helpers/wbs.mjs';
+import { governanceFor, governancePrivacyConfig } from './helpers/assistant-governance.mjs';
 
 for (const driver of ['sqlite', 'pg']) test(`Workforce permissions (${driver})`, async t => {
   const db = await wbsDatabase(t, driver);
@@ -130,9 +131,18 @@ for (const driver of ['sqlite', 'pg']) test(`Workforce permissions (${driver})`,
 
   await t.test('the assistant can sum bookings for a viewer but cannot retrieve individual rows', async () => {
     await db.run('UPDATE sites SET assistant_enabled = TRUE WHERE id = ?', site.id);
+    // The gate (H3-6c) requires an authorization row: the raw toggle alone stays fail-closed.
+    const gate = governanceFor({ privacyConfig: governancePrivacyConfig() });
+    await db.run(`INSERT INTO site_assistant_authorizations
+      (site_id, fingerprint, provider, model, region, data_categories_json, retention, usage_terms,
+        notice_version, authorized_by, authorized_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    site.id, gate.fingerprint, gate.disclosure.provider, gate.disclosure.model, gate.disclosure.region,
+    JSON.stringify(gate.disclosure.dataCategories), gate.disclosure.retention, gate.disclosure.usage,
+    gate.disclosure.noticeVersion, users.owner.id, new Date().toISOString());
     let calls = 0;
     await chat(db, { siteId: site.id, user: users.viewer, messages: [{ role: 'user', content: 'Synthetic booking query' }] }, {
-      apiKey: 'synthetic-key',
+      apiKey: 'synthetic-key', governance: gate,
       fetchImpl: async (_url, options) => {
         calls++;
         if (calls === 1) return Response.json({ choices: [{ message: { tool_calls: [

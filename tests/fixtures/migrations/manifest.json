@@ -640,5 +640,11 @@
     "file": "114_certification_medical_exclusion.sql",
     "sqlite": "84d2fa8d9dc399e4a11d75917cf83aba3a64538d5f6761d583b894ed68aa0a76",
     "pg": "e3c6b5a5a713ef098867bdb0ba5bcd32d8481d258e3cd0743378c0967e08a2ed"
+  },
+  {
+    "version": "115",
+    "file": "115_site_assistant_authorizations.sql",
+    "sqlite": "0b3b1fac0bf28fd87e5528cffa323fa6e6b4e81406879f752c593181851feff6",
+    "pg": "8a8a9f9365464b45ffe9fdef51f134554f6953daecf87af7f51559f589e7ecef"
   }
 ]

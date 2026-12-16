@@ -66,6 +66,7 @@ Le opzioni di registrazione e di accesso restituiscono le opzioni per il browser
 | GET | `/api/sites/{id}` | membro | Dettaglio cantiere |
 | PATCH | `/api/sites/{id}` | owner | Aggiorna uno o più campi tra `jurisdiction`, `time_zone`, `day_cutoff_time` e `certification_reminder_days` |
 | PATCH | `/api/sites/{id}/assistant` | owner | Aggiorna lo stato e il tempo massimo di risposta dell’assistente |
+| GET | `/api/sites/{id}/assistant/authorization` | owner | Dichiarazione di trattamento, idoneità, impronta e stato dell’autorizzazione del cantiere |
 | GET | `/api/sites/{id}/module-preset` | membro | Preset degli accessi per modulo del cantiere |
 | PUT | `/api/sites/{id}/module-preset` | owner | `{ preset }` con `minimal`, `standard` o `full`; aggiorna il preset |
 | GET | `/api/sites/{id}/members` | owner | Elenco membri e ruoli, con le email |
@@ -81,6 +82,10 @@ Ogni cantiere dichiara una **giurisdizione**, `IT` o `UK`: è il diritto che si 
 Le risposte di elenco e dettaglio dei cantieri includono `assistant_enabled` (booleano) e `assistant_timeout_ms` (intero). I valori predefiniti sono `false` e `20000` anche per i cantieri esistenti al momento dell'introduzione dei campi.
 
 `PATCH /api/sites/{id}/assistant` richiede `enabled` come booleano e accetta `timeout_ms` come intero facoltativo tra `5000` e `60000`, estremi inclusi. Se ometti `timeout_ms`, resta il valore corrente. Il corpo non valido restituisce `400 VALIDATION_ERROR`; chi ha un ruolo diverso da owner riceve `403 FORBIDDEN`. La risposta `200` contiene il cantiere aggiornato. Una modifica dei valori scrive un evento `update` con `entity_type` `site` nell'audit.
+
+L'attivazione (`enabled: true` su un cantiere spento) e la riautorizzazione di un cantiere già attivo richiedono la presa visione esplicita della dichiarazione di trattamento: oltre a `enabled` e all'eventuale `timeout_ms` il corpo deve contenere `fingerprint` (impronta SHA-256 calcolata dal server), `noticeVersion` e `acknowledge: true`; campi diversi da `enabled`, `timeout_ms`, `fingerprint`, `noticeVersion` e `acknowledge` sono rifiutati con `400 VALIDATION_ERROR`. Se manca l'informativa o la dichiarazione non è configurabile o coperta dall'informativa approvata, la risposta è `409 ASSISTANT_AUTHORIZATION_REQUIRED`; se l'impronta o la versione non corrispondono alla configurazione corrente, la risposta è `409 ASSISTANT_AUTHORIZATION_STALE`. Un salvataggio che modifica solo `timeout_ms` su un cantiere già attivo e correttamente autorizzato non richiede una nuova presa visione. La disattivazione (`enabled: false`) non richiede presa visione e accetta solo `enabled` e `timeout_ms`; gli altri campi restituiscono `400 VALIDATION_ERROR`. Il server è autoritativo: la sola interfaccia non basta e la modifica di provider, modello, regione, categorie di dati, conservazione, uso, versione dell'informativa o configurazione effettiva (origine dell'endpoint, modello, routing) invalida l'autorizzazione fino a una nuova presa visione, senza ripiego automatico su un altro provider, modello, regione, conservazione o versione.
+
+`GET /api/sites/{id}/assistant/authorization` è riservato agli owner e restituisce `{ eligible, reason, disclosure, noticeVersion, fingerprint, authorization }`. `disclosure` contiene `provider`, `model`, `region`, `dataCategories`, `retention`, `usage`, `noticeVersion` e l'eventuale `note`; quando la configurazione non è idonea `eligible` è `false`, `reason` indica il motivo e `disclosure` è `null`. `authorization` è `null` se il cantiere non ha mai autorizzato, altrimenti contiene `noticeVersion`, `authorizedAt`, `current` e `stale`. La risposta non contiene chiavi, segreti o identificativi dell'attore. I cantieri già attivi senza riga di autorizzazione restano bloccati dalla chat finché il titolare non autorizza di nuovo. La dichiarazione in `ASSISTANT_DISCLOSURE_JSON` è un'attestazione dell'operatore letta dal software, non una verifica indipendente del contratto con il fornitore, dell'accordo sul trattamento (DPA), della regione effettiva o dell'informativa.
 
 `GET /api/member-access` è riservato agli owner e restituisce `members`, ognuno con `user_id`, `email`, `name`, `role` e `modules`, la mappa dei moduli con il valore effettivo; un altro ruolo riceve `403 FORBIDDEN`. Ogni membro riceve i propri accessi effettivi dalla sessione, in `modules` di `GET /api/auth/me`. La rimozione di un membro con `POST /api/sites/{id}/members` e `role: null` cancella anche le sue righe in `member_module_access`: un reinserimento riparte dal preset del cantiere. `PUT` accetta i moduli `overview`, `tasks`, `deviations`, `diary`, `progress`, `bookings`, `wbs`, `impacts`, `tools`, `certifications`, `hse`, `sites`, `logistics`, `reporting`, `workforce_names` e `workforce_presence`; `overview` e `sites` restano sempre consentiti e un owner non può escludere se stesso, altrimenti la risposta è `400 ACCESS_INVALID`. Un modulo escluso risponde `403 MODULE_FORBIDDEN` in lettura e in scrittura; Panoramica, report e assistente non leggono i moduli esclusi.
 
@@ -690,15 +695,17 @@ L'eliminazione è quindi **logica** per i quattro tipi eliminabili — eventi HS
 | PUT | `/api/dashboard/layout` | membro | `{ site_id, widgets }`; salva il layout personale |
 | DELETE | `/api/dashboard/layout?site_id=` | membro | Ripristina il layout predefinito |
 | GET | `/api/report?site_id=` | membro | Due tabelle e un blocco earned value: avanzamento e deviazioni per macro-area |
-| POST | `/api/assistant/chat` | membro di un cantiere con assistente attivo | `{ site_id, messages, view, language }`; risposta in sola lettura con citazioni |
+| POST | `/api/assistant/chat` | membro di un cantiere con assistente attivo e autorizzato | `{ site_id, messages, view, language }`; risposta in sola lettura con citazioni |
 
 La dashboard calcola i valori dalle tabelle del cantiere: deviazioni per stato, media dell'avanzamento effettivo per sezione (con il pianificato), ore per settimana, importi dei reclami e blocco `earnedValue`. La media per sezione include anche le voci senza tipo di avanzamento, per le quali vale il valore importato.
 
-L'assistente risponde nella lingua richiesta (`it` o `en`) e cita i record con `family`, `id` e `label`. Il tempo massimo del cantiere copre tutte le chiamate al provider e le consultazioni dei dati necessarie alla risposta.
+L'assistente risponde nella lingua richiesta (`it` o `en`) e cita i record con `family`, `id` e `label`. Il tempo massimo del cantiere copre tutte le chiamate al provider e le consultazioni dei dati necessarie alla risposta. Prima del budget e di ogni chiamata al provider il server verifica che la dichiarazione di trattamento sia valida, coperta dall'informativa approvata e uguale all'autorizzazione registrata per il cantiere; in caso contrario fallisce chiuso senza inviare dati e senza ripiego su un altro provider, modello, regione, conservazione o versione. Le domande di valutazione, giudizio, confronto o classifica delle prestazioni individuali dei lavoratori sono rifiutate senza chiamare il provider.
 
 | Risposta | Condizione |
 | :-- | :-- |
 | `409 ASSISTANT_DISABLED` | L'assistente è disattivato per il cantiere. |
+| `409 ASSISTANT_AUTHORIZATION_REQUIRED` | Manca un'autorizzazione del titolare o la dichiarazione non è valida o coperta dall'informativa approvata. |
+| `409 ASSISTANT_AUTHORIZATION_STALE` | L'autorizzazione non corrisponde più alla dichiarazione o alla configurazione effettiva. |
 | `504 ASSISTANT_TIMEOUT` | È scaduto il tempo massimo di risposta. |
 | `503 ASSISTANT_NOT_CONFIGURED` | Il provider non è configurato sul server. |
 | `503 ASSISTANT_AUTH` | Il provider ha rifiutato l'autenticazione. |

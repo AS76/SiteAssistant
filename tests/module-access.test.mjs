@@ -16,8 +16,10 @@ import { createApi } from '../app/api.mjs';
 import { messages } from '../app/i18n.mjs';
 import { authFixture, requestListener } from './helpers/auth.mjs';
 import { openTestDb, isPg } from './helpers/db.mjs';
+import { authorizationAck, governanceFor, governancePrivacyConfig } from './helpers/assistant-governance.mjs';
 
 const strictModules = ['logistics', 'workforce_names', 'workforce_presence', 'documents', 'quality'];
+const assistantGate = governanceFor({ privacyConfig: governancePrivacyConfig() });
 
 test('member module access: repository and HTTP', async t => {
   const { db, close } = await openTestDb();
@@ -248,10 +250,10 @@ test('member module access: repository and HTTP', async t => {
   await t.test('assistant tools never return a denied module to the model', async () => {
     const f = await fixture(); await save(f, 'tasks');
     // The assistant is off by default (increment 47): enable it explicitly for this site.
-    await updateSiteAssistant(db, f.site.id, { enabled: true }, users.owner);
+    await updateSiteAssistant(db, f.site.id, { enabled: true, ...authorizationAck(assistantGate) }, users.owner, assistantGate);
     let calls = 0;
     await chat(db, { siteId: f.site.id, user: users.editor, messages: [{ role: 'user', content: 'Synthetic task count?' }] }, {
-      apiKey: 'synthetic-key', fetchImpl: async (_url, options) => {
+      apiKey: 'synthetic-key', governance: assistantGate, fetchImpl: async (_url, options) => {
         calls++;
         if (calls === 1) return Response.json({ choices: [{ message: { tool_calls: [{ id: 'synthetic-call', function: { name: 'count_records', arguments: '{"family":"tasks"}' } }] } }] });
         const tool = JSON.parse(options.body).messages.find(message => message.role === 'tool');

@@ -2471,6 +2471,18 @@
     "definition": "CHECK ((status = ANY (ARRAY['pending'::text, 'approved'::text, 'rejected'::text])))",
     "validated": true
   },
+  "constraint site_assistant_authorizations.site_assistant_authorizations_fingerprint_check": {
+    "definition": "CHECK ((char_length(fingerprint) = 64))",
+    "validated": true
+  },
+  "constraint site_assistant_authorizations.site_assistant_authorizations_pkey": {
+    "definition": "PRIMARY KEY (site_id)",
+    "validated": true
+  },
+  "constraint site_assistant_authorizations.site_assistant_authorizations_site_id_fkey": {
+    "definition": "FOREIGN KEY (site_id) REFERENCES sites(id) ON DELETE CASCADE",
+    "validated": true
+  },
   "constraint site_member_workforce_links.site_member_workforce_links_created_by_fkey": {
     "definition": "FOREIGN KEY (created_by) REFERENCES users(id)",
     "validated": true
@@ -4540,6 +4552,10 @@
   },
   "index signup_requests_pkey": {
     "definition": "CREATE UNIQUE INDEX signup_requests_pkey ON signup_requests USING btree (id)",
+    "valid": true
+  },
+  "index site_assistant_authorizations_pkey": {
+    "definition": "CREATE UNIQUE INDEX site_assistant_authorizations_pkey ON site_assistant_authorizations USING btree (site_id)",
     "valid": true
   },
   "index site_member_workforce_links_pkey": {
@@ -14852,6 +14868,99 @@
         "name": "language",
         "type": "text",
         "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      }
+    ]
+  },
+  "table site_assistant_authorizations": {
+    "definition": null,
+    "columns": [
+      {
+        "name": "site_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "fingerprint",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "provider",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "model",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "region",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "data_categories_json",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "retention",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "usage_terms",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "notice_version",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "authorized_by",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "authorized_at",
+        "type": "timestamp with time zone",
+        "required": true,
         "default_value": null,
         "identity": "",
         "generated": ""

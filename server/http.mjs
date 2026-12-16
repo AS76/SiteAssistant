@@ -75,8 +75,9 @@ import {
 import { listPackages, getPackage, createPackage, closePackage } from './packages.mjs';
 import { listShipments, getShipment, createShipment, transitionShipment, addShipmentReceipt } from './shipments.mjs';
 import { listTimeBookings, countTimeBookings, createTimeBooking, deleteTimeBooking, bookedHoursForItem } from './time_bookings.mjs';
-import { chat as assistantChat } from './assistant.mjs';
+import { chat as assistantChat, DEFAULT_MODEL, DEFAULT_PROVIDER, assistantProviderConfig } from './assistant.mjs';
 import { getAssistantUsage } from './assistant-usage.mjs';
+import { governanceFromEnv } from './assistant-governance.mjs';
 import { searchPlaces } from './geocode.mjs';
 import { dashboard } from './dashboard.mjs';
 import { getDashboardLayout, saveDashboardLayout, deleteDashboardLayout } from './dashboard-layouts.mjs';
@@ -111,7 +112,7 @@ import { createFindingResponse, listFindings, getFinding, getFindingHistory, tra
 import { importRequest, MAX_IMPORT_BYTES, importDeviationWorkbook, listImportMappings, saveImportMapping, deleteImportMapping } from './planning-import.mjs';
 import { importTemplate } from './import-template.mjs';
 import {
-  RepositoryError, UnsupportedJurisdictionError, listSites, listJurisdictions, createSiteForUser, getSite, updateSite, updateSiteAssistant, getModulePreset, updateModulePreset, updateTaskWbs, listTasks, countTasks, getTask,
+  RepositoryError, UnsupportedJurisdictionError, listSites, listJurisdictions, createSiteForUser, getSite, updateSite, updateSiteAssistant, getSiteAssistantAuthorization, getModulePreset, updateModulePreset, updateTaskWbs, listTasks, countTasks, getTask,
   transitionTask, acceptTask, listDiary, countDiary, createDiary, updateDiary, listDiaryVersions, requireRole, EDIT_ROLES, WRITE_ROLES, listMembers, setMember, listAssignable,
   assignRole, revokeRole, correctAssignment, setOverride, SITE_ROLE_KEYS,
   createAttachment, listAttachments, getAttachment, deleteAttachment, MAX_ATTACHMENT_BYTES,
@@ -430,6 +431,18 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
   // flow that needs an absolute public link checks publicUrl and fails closed.
   const publicOrigin = publicUrl === null ? null : new URL(publicUrl).origin;
   assertAuthBypassAllowed(authBypassUser, production, allowAuthBypass);
+  // One authorization gate per process: the disclosure, the approved notice and the
+  // resolved assistant runtime (endpoint origin, model, provider routing) fold into a
+  // fingerprint shared by the enable endpoint, the authorization read and every chat
+  // request, so all three always evaluate the same configuration.
+  const assistantGovernance = governanceFromEnv({
+    privacyConfig,
+    runtime: {
+      baseUrl: assistantProviderConfig({ apiKey: assistant.apiKey, baseUrl: assistant.baseUrl }).baseUrl,
+      model: assistant.model !== undefined ? assistant.model : DEFAULT_MODEL,
+      provider: Object.hasOwn(assistant, 'provider') ? assistant.provider : DEFAULT_PROVIDER,
+    },
+  });
   const clientIp = createClientIpResolver(trustedProxyIps);
   const passkeys = createWebAuthn(db, webauthn);
   const passkeyLimiter = createAuthRequestLimiter();
@@ -1138,7 +1151,8 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
           throw new RepositoryError(400, 'site_id must be a UUID.', 'VALIDATION_ERROR');
         }
         return json(response, 200, await assistantChat(db, { siteId: siteId.toLowerCase(), user,
-          messages: input.messages, view: input.view, language: input.language }, assistant));
+          messages: input.messages, view: input.view, language: input.language },
+        { ...assistant, privacyConfig, governance: assistantGovernance }));
       }
       if (path === '/api/import-mappings' && method === 'GET') {
         return json(response, 200, await listImportMappings(db, url.searchParams.get('site_id'), user));
@@ -2179,7 +2193,13 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
       }
       const siteAssistant = /^\/api\/sites\/([^/]+)\/assistant$/.exec(path);
       if (siteAssistant && method === 'PATCH') {
-        return json(response, 200, await updateSiteAssistant(db, siteAssistant[1].toLowerCase(), await readJson(request), user));
+        return json(response, 200, await updateSiteAssistant(db, siteAssistant[1].toLowerCase(), await readJson(request), user,
+          assistantGovernance));
+      }
+      const siteAssistantAuthorization = /^\/api\/sites\/([^/]+)\/assistant\/authorization$/.exec(path);
+      if (siteAssistantAuthorization && method === 'GET') {
+        return json(response, 200, await getSiteAssistantAuthorization(db, siteAssistantAuthorization[1].toLowerCase(), user,
+          assistantGovernance));
       }
       const sitePreset = /^\/api\/sites\/([^/]+)\/module-preset$/.exec(path);
       if (sitePreset && method === 'GET') {

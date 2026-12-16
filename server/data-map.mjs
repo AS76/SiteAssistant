@@ -1880,6 +1880,23 @@ export const DATA_MAP = [
     reviewRequired: false,
   },
   {
+    table: 'site_assistant_authorizations',
+    columns: [
+      'site_id', 'fingerprint', 'provider', 'model', 'region', 'data_categories_json', 'retention',
+      'usage_terms', 'notice_version', 'authorized_by', 'authorized_at',
+    ],
+    dataClass: 'system',
+    stores: ['sqlite', 'postgresql'],
+    purposes: ['Record of the AI disclosure the site owner acknowledged before enabling the assistant'],
+    candidateBases: ['controller_to_confirm'],
+    retentionKey: 'unset',
+    retentionNote: 'Removed with the site',
+    erasureMode: 'delete',
+    export: false,
+    exposedToAI: false,
+    reviewRequired: false,
+  },
+  {
     table: 'site_members',
     columns: ['site_id', 'user_id', 'role'],
     dataClass: 'personal',

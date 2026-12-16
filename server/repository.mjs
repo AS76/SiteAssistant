@@ -4,6 +4,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { calendarDateFormatter, calendarDayAge, operationalDate, shiftOf } from './operational-day.mjs';
 import { ObjectStorageError, S3Storage } from './s3.mjs';
 import { appendAuditEvent } from './audit.mjs';
+import { validAuthorizationFingerprint } from './assistant-governance.mjs';
 import { withAuthMutation } from './auth-mutation-lock.mjs';
 
 export class RepositoryError extends Error {
@@ -645,7 +646,7 @@ export async function updateSite(db, id, input, user) {
   });
 }
 
-export async function updateSiteAssistant(db, id, input, user) {
+export async function updateSiteAssistant(db, id, input, user, governance) {
   return await withAuthMutation(db, async tx => {
     await lockActorLifecycle(tx, user.id);
     await requireRole(tx, id, user, ['owner']);
@@ -654,18 +655,106 @@ export async function updateSiteAssistant(db, id, input, user) {
     await requireRole(tx, id, user, ['owner']);
     object(input);
     const { enabled, timeout_ms } = input;
-    if (Object.keys(input).some(key => key !== 'enabled' && key !== 'timeout_ms') || typeof enabled !== 'boolean' ||
+    if (typeof enabled !== 'boolean' ||
       (timeout_ms !== undefined && (!Number.isInteger(timeout_ms) || timeout_ms < 5000 || timeout_ms > 60000))) {
       fail(400, 'Expected a boolean enabled and an optional integer timeout_ms between 5000 and 60000.', 'VALIDATION_ERROR');
     }
+    const keys = Object.keys(input);
+    const acknowledgment = Object.hasOwn(input, 'fingerprint') || Object.hasOwn(input, 'noticeVersion')
+      || Object.hasOwn(input, 'acknowledge');
+    if (enabled && keys.some(key => !['enabled', 'timeout_ms', 'fingerprint', 'noticeVersion', 'acknowledge'].includes(key))) {
+      fail(400, 'Only enabled, timeout_ms, fingerprint, noticeVersion and acknowledge may be updated.', 'VALIDATION_ERROR');
+    }
+    if (!enabled && keys.some(key => key !== 'enabled' && key !== 'timeout_ms')) {
+      fail(400, 'Disabling accepts only enabled and timeout_ms.', 'VALIDATION_ERROR');
+    }
     const before = await getSite(tx, id);
     const timeout = timeout_ms ?? before.assistant_timeout_ms;
-    if (enabled === before.assistant_enabled && timeout === before.assistant_timeout_ms) return before;
-    await tx.run(`UPDATE sites SET assistant_enabled = ${enabled ? 'TRUE' : 'FALSE'}, assistant_timeout_ms = ? WHERE id = ?`, timeout, id);
+    const enabling = enabled && !before.assistant_enabled;
+    // Enabling from off, or reauthorizing an enabled site, requires the explicit
+    // acknowledgement of the current disclosure. A timeout-only change on an
+    // already enabled site needs no new authorization.
+    if (enabled && (enabling || acknowledgment)) {
+      const { fingerprint, noticeVersion, acknowledge } = input;
+      if (acknowledge !== true) {
+        fail(409, "L'attivazione dell'assistente richiede la presa visione esplicita della dichiarazione di trattamento.",
+          'ASSISTANT_AUTHORIZATION_REQUIRED');
+      }
+      if (!governance || !governance.eligible || !governance.disclosure || !governance.fingerprint) {
+        fail(409, 'Attivazione non consentita: dichiarazione di trattamento o informativa privacy non valide.',
+          'ASSISTANT_AUTHORIZATION_REQUIRED');
+      }
+      if (typeof fingerprint !== 'string' || typeof noticeVersion !== 'string') {
+        fail(409, "L'attivazione dell'assistente richiede l'impronta della configurazione e la versione dell'informativa.",
+          'ASSISTANT_AUTHORIZATION_REQUIRED');
+      }
+      if (!validAuthorizationFingerprint(fingerprint) || fingerprint !== governance.fingerprint ||
+        noticeVersion !== governance.disclosure.noticeVersion) {
+        fail(409, "L'autorizzazione non corrisponde alla configurazione corrente: ricarica i dati dell'attivazione e riprova.",
+          'ASSISTANT_AUTHORIZATION_STALE');
+      }
+    }
+    const previousAuthorization = await tx.get('SELECT fingerprint FROM site_assistant_authorizations WHERE site_id = ?', id);
+    const siteChanged = enabled !== before.assistant_enabled || timeout !== before.assistant_timeout_ms;
+    if (enabled) {
+      if (siteChanged) await tx.run(`UPDATE sites SET assistant_enabled = TRUE, assistant_timeout_ms = ? WHERE id = ?`, timeout, id);
+      if (enabling || acknowledgment) {
+        const disclosure = governance.disclosure;
+        await tx.run(`INSERT INTO site_assistant_authorizations
+          (site_id, fingerprint, provider, model, region, data_categories_json, retention, usage_terms,
+            notice_version, authorized_by, authorized_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT (site_id) DO UPDATE SET
+            fingerprint = excluded.fingerprint, provider = excluded.provider, model = excluded.model,
+            region = excluded.region, data_categories_json = excluded.data_categories_json,
+            retention = excluded.retention, usage_terms = excluded.usage_terms,
+            notice_version = excluded.notice_version, authorized_by = excluded.authorized_by,
+            authorized_at = excluded.authorized_at`,
+        id, governance.fingerprint, disclosure.provider, disclosure.model, disclosure.region,
+        JSON.stringify(disclosure.dataCategories), disclosure.retention, disclosure.usage,
+        disclosure.noticeVersion, user.id, new Date().toISOString());
+      }
+    } else if (siteChanged) {
+      await tx.run(`UPDATE sites SET assistant_enabled = FALSE, assistant_timeout_ms = ? WHERE id = ?`, timeout, id);
+    }
     const after = await getSite(tx, id);
-    await appendAuditEvent(tx, { entityType: 'site', action: 'update', before, after, actor: user.id });
+    const authorizationChanged = enabled && (enabling || acknowledgment)
+      && previousAuthorization?.fingerprint !== governance.fingerprint;
+    if (siteChanged || authorizationChanged) {
+      // Bounded detail only: the fingerprint and the acknowledged notice version,
+      // never disclosure prose or credentials.
+      await appendAuditEvent(tx, {
+        entityType: 'site', action: 'update', before, after, actor: user.id,
+        note: authorizationChanged ? { authorization: {
+          fingerprint: governance.fingerprint, noticeVersion: governance.disclosure.noticeVersion,
+        } } : undefined,
+      });
+    }
     return after;
   });
+}
+
+// Owner-only read of the activation gate: what the instance discloses, whether
+// the approved notice covers it, the fingerprint the acknowledgement must carry,
+// and the authorization state of the site. No secret and no actor identifier.
+export async function getSiteAssistantAuthorization(db, id, user, governance) {
+  await requireRole(db, id, user, ['owner']);
+  const row = await db.get('SELECT fingerprint, notice_version, authorized_at FROM site_assistant_authorizations WHERE site_id = ?', id);
+  const eligible = Boolean(governance?.eligible && governance.disclosure && governance.fingerprint);
+  const current = eligible && row?.fingerprint === governance.fingerprint;
+  return {
+    eligible,
+    reason: governance?.eligible ? null : governance?.reason ?? 'missing-disclosure',
+    disclosure: eligible ? governance.disclosure : null,
+    noticeVersion: eligible ? governance.disclosure.noticeVersion : '',
+    fingerprint: eligible ? governance.fingerprint : null,
+    authorization: row ? {
+      noticeVersion: row.notice_version,
+      authorizedAt: row.authorized_at,
+      current,
+      stale: !current,
+    } : null,
+  };
 }
 
 export async function getModulePreset(db, id, user) {

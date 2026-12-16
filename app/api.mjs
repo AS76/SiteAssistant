@@ -341,6 +341,7 @@ export function createApi({ baseUrl = DEFAULT_BASE_URL, fetchImpl = globalThis.f
     createSite: async input => siteFromApi(await request('/api/sites', sitePayload(input))),
     updateSite: async (siteId, input) => siteFromApi(await request(`/api/sites/${encodeURIComponent(siteId)}`, input, { method: 'PATCH' })),
     updateSiteAssistant: (siteId, input) => request(`/api/sites/${encodeURIComponent(siteId)}/assistant`, input, { method: 'PATCH' }),
+    siteAssistantAuthorization: siteId => request(`/api/sites/${encodeURIComponent(siteId)}/assistant/authorization`),
     getModulePreset: siteId => request(`/api/sites/${encodeURIComponent(siteId)}/module-preset`),
     updateModulePreset: (siteId, input) => request(`/api/sites/${encodeURIComponent(siteId)}/module-preset`, input, { method: 'PUT' }),
     listPlaces: (siteId, { includeArchived = false, q, parentId, status, wbsId } = {}) =>

@@ -5,10 +5,13 @@ import { createSite, updateSiteAssistant } from '../server/repository.mjs';
 import { chat } from '../server/assistant.mjs';
 import { authFixture } from './helpers/auth.mjs';
 import { openSqliteTestDb } from './helpers/db.mjs';
+import { authorizationAck, governanceFor, governancePrivacyConfig } from './helpers/assistant-governance.mjs';
 
 // P1.5 data matrix: the tool layer, not the model or the UI, decides which fields reach the
 // provider. These tests read the tool-result messages actually posted back to the fake
 // provider, so a field added to a SELECT fails here before it can leave the server.
+// The disclosure/authorization gate (H3-6c) is satisfied with a synthetic disclosure.
+const gate = governanceFor({ privacyConfig: governancePrivacyConfig() });
 
 const NOW = new Date('2026-12-02T10:00:00.000Z');
 const CREATED_AT = '2026-11-01T08:00:00.000Z';
@@ -38,7 +41,7 @@ async function fixture() {
   const auth = await authFixture(db);
   const site = await createSite(db, { code: randomUUID(), name: 'Synthetic privacy site' });
   for (const role of ['owner', 'viewer']) await db.run('INSERT INTO site_members VALUES (?, ?, ?)', site.id, auth.users[role].id, role);
-  await updateSiteAssistant(db, site.id, { enabled: true }, auth.users.owner);
+  await updateSiteAssistant(db, site.id, { enabled: true, ...authorizationAck(gate) }, auth.users.owner, gate);
 
   for (const [number, status] of [['DEV-901', 'open'], ['DEV-902', 'closed']]) {
     await db.run(`INSERT INTO deviations (id, site_id, deviation_no, title, problem_description, status, priority,
@@ -58,7 +61,8 @@ async function fixture() {
 }
 
 const ask = (db, site, user, content, options) => chat(db,
-  { siteId: site.id, user, messages: [{ role: 'user', content }], view: 'overview', language: 'it' }, options);
+  { siteId: site.id, user, messages: [{ role: 'user', content }], view: 'overview', language: 'it' },
+  { governance: gate, ...options });
 
 function toolMessages(body) {
   return body.messages.filter(message => message.role === 'tool');

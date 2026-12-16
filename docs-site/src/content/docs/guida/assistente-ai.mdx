@@ -13,6 +13,8 @@ Dopo l'accesso, il pulsante **AI** compare solo se l'assistente è attivo nel ca
 
 L'assistente è disattivato per impostazione predefinita, anche nei cantieri già esistenti. Nelle **Impostazioni**, tutti i membri possono vedere se è attivo e il **Proprietario** può cambiare l'impostazione. Vedi [Assistente nelle Impostazioni](../impostazioni/#assistente).
 
+Prima di attivarlo, il **Proprietario** vede la dichiarazione di trattamento configurata sul server per quel cantiere: provider, modello, regione verificata, categorie di dati inviate, conservazione, uso dei dati e versione dell'informativa. L'attivazione richiede una conferma esplicita; se la dichiarazione manca, non è valida o l'informativa approvata non copre provider, regione o versione, il server dichiara la configurazione non idonea e l'attivazione resta disabilitata. Il controllo è eseguito dal server e vale anche per la chat: un cantiere già attivo senza autorizzazione, o con un'autorizzazione non più valida, resta bloccato e mostra lo stato mancante o scaduto finché il titolare non conferma di nuovo. Se cambiano provider, modello, regione, categorie, conservazione, uso, versione dell'informativa o configurazione effettiva dell'endpoint, l'autorizzazione decade fino a una nuova presa visione; non c'è ripiego automatico su un altro provider, modello, regione, conservazione o versione. La dichiarazione è un'attestazione dell'operatore letta dal software, non una verifica indipendente del contratto con il fornitore, dell'accordo sul trattamento (DPA), della regione effettiva o dell'informativa.
+
 ## Il pannello
 
 Il pannello contiene:
@@ -85,11 +87,13 @@ Non vede altri cantieri e non legge il contenuto di foto e PDF.
 
 - **Non scrive**: non crea, non modifica e non chiude record. Se chiedi una modifica, indica la schermata da usare.
 - **Non inventa**: se una ricerca non trova nulla, risponde «non risulta nei dati di questo cantiere»; se non riesce a verificare, risponde «non ho potuto verificarlo».
+- **Non valuta le persone**: non giudica, confronta né classifica le prestazioni o la produttività dei singoli lavoratori; una richiesta di questo tipo viene rifiutata prima di inviare dati al provider.
 - **Non calcola totali che non ha interrogato**: i numeri delle risposte arrivano dalle query sui dati.
 - **Conosce la data del cantiere**: conosce la data corrente e il fuso orario del cantiere selezionato, quindi «oggi» e «questa settimana» sono intesi su quella data, con la settimana da lunedì a domenica.
 
 :::caution[Se l'assistente non risponde]
 - Se il pulsante **AI** manca, controlla il cantiere selezionato e lo stato in **Impostazioni**, nella sezione **Assistente**.
+- Se il pannello segnala che l'assistente non è autorizzato o che l'autorizzazione non è più valida, il **Proprietario** deve riaprire **Impostazioni → Assistente**, controllare la dichiarazione di trattamento e confermare di nuovo la presa visione.
 - Se la richiesta supera il tempo massimo, il pannello mostra un avviso. Riprova, anche con una domanda più circoscritta.
 - Se compare un avviso per troppe richieste, attendi prima di riprovare. Se il servizio risulta indisponibile, controlla la connessione e, se il problema persiste, segnalalo a chi amministra l'installazione.
 - Se la risposta dice «non risulta nei dati di questo cantiere», controlla il cantiere selezionato e la vista da cui hai aperto il pannello.

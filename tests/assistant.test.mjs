@@ -5,8 +5,10 @@ import { createSite, updateSiteAssistant } from '../server/repository.mjs';
 import { chat, allowRequest, MAX_PER_WINDOW, providerPolicy, FAMILIES } from '../server/assistant.mjs';
 import { authFixture } from './helpers/auth.mjs';
 import { openSqliteTestDb } from './helpers/db.mjs';
+import { authorizationAck, governanceFor, governancePrivacyConfig } from './helpers/assistant-governance.mjs';
 
 const reply = (message) => ({ ok: true, json: async () => ({ model: 'fake', choices: [{ message }], usage: { total_tokens: 10 } }) });
+const gate = governanceFor({ privacyConfig: governancePrivacyConfig() });
 
 async function fixture() {
   const database = await openSqliteTestDb();
@@ -14,7 +16,7 @@ async function fixture() {
   const auth = await authFixture(db);
   const site = await createSite(db, { code: randomUUID(), name: 'Synthetic assistant site' });
   for (const role of ['owner', 'viewer']) await db.run('INSERT INTO site_members VALUES (?, ?, ?)', site.id, auth.users[role].id, role);
-  await updateSiteAssistant(db, site.id, { enabled: true }, auth.users.owner);
+  await updateSiteAssistant(db, site.id, { enabled: true, ...authorizationAck(gate) }, auth.users.owner, gate);
   await db.run(`INSERT INTO deviations (id, site_id, deviation_no, title, status, created_at)
     VALUES (?, ?, 'DEV-777', 'Synthetic open deviation', 'open', '2026-11-01T08:00:00.000Z')`, randomUUID(), site.id);
   return { db, auth, site, close: database.close };
@@ -40,7 +42,7 @@ test('assistant: a tool call is executed against the site and its rows become ci
     return reply({ role: 'assistant', content: 'Risulta aperta una deviazione [DEV-777].' });
   };
   const result = await chat(db, { siteId: site.id, user: auth.users.viewer, messages: [{ role: 'user', content: 'Ci sono deviazioni aperte?' }], view: 'deviations' },
-    { fetchImpl, apiKey: 'test-key' });
+    { fetchImpl, apiKey: 'test-key', governance: gate });
   assert.match(result.reply, /DEV-777/);
   assert.deepEqual(result.citations.map(citation => citation.label), ['DEV-777']);
   assert.equal(calls[1].messages.at(-1).role, 'tool');
@@ -51,7 +53,7 @@ test('assistant: without a key the endpoint refuses instead of failing open', as
   const { db, auth, site, close } = await fixture();
   t.after(close);
   await assert.rejects(() => chat(db, { siteId: site.id, user: auth.users.viewer, messages: [{ role: 'user', content: 'ciao' }] },
-    { apiKey: '', fetchImpl: async () => reply({ content: 'x' }) }), { status: 503, code: 'ASSISTANT_NOT_CONFIGURED' });
+    { apiKey: '', fetchImpl: async () => reply({ content: 'x' }), governance: gate }), { status: 503, code: 'ASSISTANT_NOT_CONFIGURED' });
 });
 
 test('assistant: provider routing policy is sent only when explicitly configured', async t => {
@@ -63,10 +65,10 @@ test('assistant: provider routing policy is sent only when explicitly configured
     return reply({ role: 'assistant', content: 'OK' });
   };
   await chat(db, { siteId: site.id, user: auth.users.viewer, messages: [{ role: 'user', content: 'x' }] },
-    { fetchImpl, apiKey: 'test-key', provider: { zdr: true, data_collection: 'deny', allow_fallbacks: false, only: ['together'] } });
+    { fetchImpl, apiKey: 'test-key', provider: { zdr: true, data_collection: 'deny', allow_fallbacks: false, only: ['together'] }, governance: gate });
   assert.deepEqual(bodies[0].provider, { zdr: true, data_collection: 'deny', allow_fallbacks: false, only: ['together'] });
   await chat(db, { siteId: site.id, user: auth.users.viewer, messages: [{ role: 'user', content: 'x' }] },
-    { fetchImpl, apiKey: 'test-key', provider: null });
+    { fetchImpl, apiKey: 'test-key', provider: null, governance: gate });
   assert.equal(bodies[1].provider, undefined);
 });
 
@@ -74,7 +76,7 @@ test('assistant: malformed provider routing policy fails closed', async t => {
   const { db, auth, site, close } = await fixture();
   t.after(close);
   await assert.rejects(() => chat(db, { siteId: site.id, user: auth.users.viewer, messages: [{ role: 'user', content: 'x' }] },
-    { apiKey: 'test-key', fetchImpl: async () => reply({ content: 'x' }), provider: { invalid: true } }),
+    { apiKey: 'test-key', fetchImpl: async () => reply({ content: 'x' }), provider: { invalid: true }, governance: gate }),
   { status: 503, code: 'ASSISTANT_NOT_CONFIGURED' });
 });
 
@@ -83,7 +85,7 @@ test('assistant: provider policy rejects unknown keys and invalid types', async 
   t.after(close);
   for (const provider of [{ headers: { authorization: 'x' } }, { zdr: 'yes' }, { data_collection: 'sometimes' }, { only: 'together' }]) {
     await assert.rejects(() => chat(db, { siteId: site.id, user: auth.users.viewer, messages: [{ role: 'user', content: 'x' }] },
-      { apiKey: 'test-key', fetchImpl: async () => reply({ content: 'x' }), provider }),
+      { apiKey: 'test-key', fetchImpl: async () => reply({ content: 'x' }), provider, governance: gate }),
     { status: 503, code: 'ASSISTANT_NOT_CONFIGURED' });
   }
 });
@@ -113,7 +115,7 @@ test('assistant: a tool error is returned to the model, not thrown at the user',
     return reply({ role: 'assistant', content: 'Non ho dati su quella famiglia.' });
   };
   const result = await chat(db, { siteId: site.id, user: auth.users.viewer, messages: [{ role: 'user', content: 'x' }] },
-    { fetchImpl, apiKey: 'test-key' });
+    { fetchImpl, apiKey: 'test-key', governance: gate });
   assert.match(result.reply, /Non ho dati/);
 });
 
