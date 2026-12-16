@@ -35,7 +35,8 @@ for (const [driver, engine] of [['sqlite', 'SQLite'], ['pg', 'PGlite']]) {
     for (const file of ['047_site_assistant.sql', '048_password_resets.sql', '049_interface_language.sql',
       '050_invitations.sql', '051_demo_user.sql', '052_auth_activity.sql', '053_assistant_usage.sql',
       '054_demo_seed_records.sql', '055_demo_seed_environment.sql', '056_hse_inspection_outcomes.sql',
-      '057_places_assets.sql', '058_site_jurisdictions.sql', '115_site_assistant_authorizations.sql']) {
+      '057_places_assets.sql', '058_site_jurisdictions.sql', '115_site_assistant_authorizations.sql',
+      '116_site_assistant_authorization_history.sql']) {
       await db.transaction(tx => applyMigration(tx, file, { driver }));
     }
 

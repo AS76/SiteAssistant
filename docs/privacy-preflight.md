@@ -60,7 +60,7 @@ residual the operator has to decide or confirm, and `--strict` treats it as bloc
 | `integrations_disclosed` | AI inference is configured and no service row mentions AI | transactional email, object storage or address search is configured and not disclosed |
 | `backup_retention` | — | `PRIVACY_BACKUP_ATTESTED` or `PRIVACY_RETENTION_SCHEDULED` is not `1` |
 | `browser_proxy_logs` | — | the operator has not attested proxy log redaction |
-| `data_map` | the data map is malformed (duplicate or unknown entries) or no longer covers the canonical schema (146 tables, every column, both directions) | entries marked `reviewRequired` still await controller confirmation |
+| `data_map` | the data map is malformed (duplicate or unknown entries) or no longer covers the canonical schema (147 tables, every column, both directions) | entries marked `reviewRequired` still await controller confirmation |
 
 The environment check compares `NODE_ENV` verbatim, exactly as the server does
 (`process.env.NODE_ENV === 'production'`): `PRODUCTION` or a value with surrounding whitespace
@@ -108,7 +108,9 @@ published at an HTTPS `PRIVACY_NOTICE_URL`, its version equals `noticeVersion`, 
 `services` row covers the declared provider (name) and region (location) together. Matching
 normalises case and diacritics and treats non-alphanumeric characters as word boundaries;
 the configured value must be at least three characters, and a localised IT/EN service field
-matches when either variant matches. Two unrelated rows do not cover the pair.
+matches when either variant matches. Two unrelated rows do not cover the pair. The
+declared `model` must also match the resolved runtime model exactly after trimming;
+a mismatch makes the gate ineligible with `model-mismatch`.
 
 The declaration and the resolved runtime configuration (endpoint origin, model and
 provider-routing policy — never the API key) fold into a SHA-256 fingerprint. The owner
@@ -122,7 +124,10 @@ or `409 ASSISTANT_AUTHORIZATION_STALE`. Sites already enabled without an authori
 are blocked. Any material change in provider, model, region, data categories, retention,
 usage, notice version or the resolved runtime invalidates the stored authorization until
 the owner acknowledges again. There is no automatic fallback to another provider, model,
-region, retention or notice version.
+region, retention or notice version. Each accepted first authorization and reauthorization
+is also appended to the append-only `site_assistant_authorization_history` table
+(migration 116), which preserves every prior acknowledged snapshot, id and timestamp while
+the current row moves to the latest one.
 
 `ASSISTANT_DISCLOSURE_JSON` is an operator attestation read by the software. It is not
 independent verification of the provider contract, data processing agreement (DPA),

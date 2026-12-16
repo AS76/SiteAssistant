@@ -300,11 +300,15 @@ const PERFORMANCE_WORDS = [
   'assess', 'compare', 'compared', 'comparing',
 ];
 const PERSON_WORDS = [
-  'lavorator', 'operai', 'dipendente', 'impiegat', 'person', 'squadr', 'individu',
-  'worker', 'employee', 'crew', 'individual',
+  'lavorator', 'operai', 'dipendente', 'impiegat', 'person', 'squadr',
+  'worker', 'employee', 'crew', 'team',
 ];
+// "individual" alone is not a person reference: "individual WBS items" or
+// "individual task completion rates" are ordinary progress questions. It counts
+// only when it directly qualifies a person noun.
+const INDIVIDUAL_PERSON = '\\bindividual\\s+(?:worker|employee|person|crew|team|member|people)\\w*\\b';
 const performanceWords = new RegExp(`\\b(?:${PERFORMANCE_WORDS.join('|')})\\w*\\b`, 'i');
-const personWords = new RegExp(`\\b(?:${PERSON_WORDS.join('|')})\\w*\\b`, 'i');
+const personWords = new RegExp(`\\b(?:${PERSON_WORDS.join('|')})\\w*\\b|${INDIVIDUAL_PERSON}`, 'i');
 export function performanceEvaluationIntent(text) {
   return typeof text === 'string' && performanceWords.test(text) && personWords.test(text);
 }

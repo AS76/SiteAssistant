@@ -8,7 +8,7 @@ import { createServer } from '../server/http.mjs';
 import { createSite, updateSiteAssistant } from '../server/repository.mjs';
 import { authFixture, requestListener } from './helpers/auth.mjs';
 import { wbsDatabase } from './helpers/wbs.mjs';
-import { authorizationAck, governanceFor, governancePrivacyConfig, withAssistantEnv } from './helpers/assistant-governance.mjs';
+import { authorizationAck, disclosure, governanceFor, governancePrivacyConfig, withAssistantEnv } from './helpers/assistant-governance.mjs';
 
 const tokens = (prompt_tokens, completion_tokens) => ({ prompt_tokens, completion_tokens });
 const reply = (usage, { model = 'synthetic-metered', tools = false } = {}) => ({
@@ -67,7 +67,10 @@ for (const [driver, engine] of [['sqlite', 'SQLite'], ['pg', 'PGlite']]) {
     const other = await createSite(db, { code: 'SYN-AI-B', name: 'Synthetic assistant B' });
     const { users, cookies } = await authFixture(db, site);
     await db.run("INSERT INTO site_members (site_id, user_id, role) VALUES (?, ?, 'owner')", other.id, users.verifier.id);
-    const gate = governanceFor({ privacyConfig: governancePrivacyConfig(), model: 'synthetic-requested' });
+    const gate = governanceFor({
+      privacyConfig: governancePrivacyConfig(), disclosure: disclosure({ model: 'synthetic-requested' }),
+      model: 'synthetic-requested',
+    });
     await updateSiteAssistant(db, site.id, { enabled: true, ...authorizationAck(gate) }, users.owner, gate);
     await updateSiteAssistant(db, other.id, { enabled: true, ...authorizationAck(gate) }, users.verifier, gate);
     await db.run(`INSERT INTO assistant_usage
@@ -80,7 +83,7 @@ for (const [driver, engine] of [['sqlite', 'SQLite'], ['pg', 'PGlite']]) {
     const request = requestListener(withAssistantEnv(() => createServer(db, {
       privacyConfig: governancePrivacyConfig(),
       assistant: { apiKey: 'test-key', model: 'synthetic-requested', provider: null, fetchImpl },
-    })));
+    }), { disclosure: disclosure({ model: 'synthetic-requested' }) }));
     const usage = (id = site.id, role = 'owner') => request(`/api/assistant/usage?site_id=${id}`, { cookie: cookies[role] });
     const chat = (id = site.id, role = 'viewer') => request('/api/assistant/chat', {
       method: 'POST', cookie: cookies[role], body: { site_id: id, language: 'en',

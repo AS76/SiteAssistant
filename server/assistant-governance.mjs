@@ -187,6 +187,12 @@ export function evaluateAssistantGovernance({ privacyConfig = null, disclosure, 
   const rowMatched = services.some(service =>
     serviceTextMatches(service?.name, provider) && serviceTextMatches(service?.location, region));
   if (!rowMatched) return gate({ eligible: false, reason: 'notice-service-row-missing', disclosure, status, runtime });
+  // The disclosure declares the model that will process the data: it must be
+  // exactly the resolved runtime model (trimmed, case-sensitive) or the
+  // declaration describes a different processing than the one that would run.
+  if (trimmed(disclosure.model) !== trimmed(runtime?.model)) {
+    return gate({ eligible: false, reason: 'model-mismatch', disclosure, status, runtime });
+  }
   return gate({
     eligible: true, reason: null, disclosure, status, runtime,
     fingerprint: assistantGovernanceFingerprint({ disclosure, runtime }),

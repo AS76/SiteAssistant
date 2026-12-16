@@ -700,6 +700,16 @@ export async function updateSiteAssistant(db, id, input, user, governance) {
       if (siteChanged) await tx.run(`UPDATE sites SET assistant_enabled = TRUE, assistant_timeout_ms = ? WHERE id = ?`, timeout, id);
       if (enabling || acknowledgment) {
         const disclosure = governance.disclosure;
+        const authorizationId = randomUUID(), authorizedAt = new Date().toISOString();
+        // Every accepted authorization is an immutable snapshot in the history,
+        // including the first one; the current row then moves to the same snapshot.
+        await tx.run(`INSERT INTO site_assistant_authorization_history
+          (id, site_id, fingerprint, provider, model, region, data_categories_json, retention, usage_terms,
+            notice_version, authorized_by, authorized_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        authorizationId, id, governance.fingerprint, disclosure.provider, disclosure.model, disclosure.region,
+        JSON.stringify(disclosure.dataCategories), disclosure.retention, disclosure.usage,
+        disclosure.noticeVersion, user.id, authorizedAt);
         await tx.run(`INSERT INTO site_assistant_authorizations
           (site_id, fingerprint, provider, model, region, data_categories_json, retention, usage_terms,
             notice_version, authorized_by, authorized_at)
@@ -712,7 +722,7 @@ export async function updateSiteAssistant(db, id, input, user, governance) {
             authorized_at = excluded.authorized_at`,
         id, governance.fingerprint, disclosure.provider, disclosure.model, disclosure.region,
         JSON.stringify(disclosure.dataCategories), disclosure.retention, disclosure.usage,
-        disclosure.noticeVersion, user.id, new Date().toISOString());
+        disclosure.noticeVersion, user.id, authorizedAt);
       }
     } else if (siteChanged) {
       await tx.run(`UPDATE sites SET assistant_enabled = FALSE, assistant_timeout_ms = ? WHERE id = ?`, timeout, id);

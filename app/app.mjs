@@ -5795,6 +5795,7 @@ const aiDisclosureReasonKeys = {
   'notice-service-provider-missing': 'aiDisclosureReasonNotice',
   'notice-service-region-missing': 'aiDisclosureReasonNotice',
   'notice-service-row-missing': 'aiDisclosureReasonNotice',
+  'model-mismatch': 'aiDisclosureReasonModel',
 };
 function assistantDisclosureList(disclosure) {
   const rows = [

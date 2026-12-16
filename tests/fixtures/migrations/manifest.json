@@ -646,5 +646,11 @@
     "file": "115_site_assistant_authorizations.sql",
     "sqlite": "0b3b1fac0bf28fd87e5528cffa323fa6e6b4e81406879f752c593181851feff6",
     "pg": "8a8a9f9365464b45ffe9fdef51f134554f6953daecf87af7f51559f589e7ecef"
+  },
+  {
+    "version": "116",
+    "file": "116_site_assistant_authorization_history.sql",
+    "sqlite": "ef6eca95c4aad2c7f0649039ac6fa9d64b970b5a8d84fe94bd4067f4cb2895a7",
+    "pg": "dbd232cd7cbaf54a043cf5638cb382843161b67ede9d1c7d9e2480234727527f"
   }
 ]

@@ -84,6 +84,17 @@ test('governance: an ineligible disclosure or notice fails closed with a bounded
     ],
   };
   assert.equal(evaluateAssistantGovernance({ ...base, privacyConfig: split }).reason, 'notice-service-row-missing');
+  // The declared model must match the resolved runtime model (trimmed exact match).
+  const mismatch = evaluateAssistantGovernance({
+    ...base, disclosure: { ...disclosure(), model: 'other-model' },
+  });
+  assert.equal(mismatch.eligible, false);
+  assert.equal(mismatch.reason, 'model-mismatch');
+  assert.equal(mismatch.fingerprint, null);
+  assert.equal(evaluateAssistantGovernance({
+    ...base, disclosure: { ...disclosure(), model: ` ${DEFAULT_MODEL} ` },
+    runtime: { ...base.runtime, model: ` ${DEFAULT_MODEL} ` },
+  }).eligible, true);
   const eligible = evaluateAssistantGovernance(base);
   assert.equal(eligible.eligible, true);
   assert.equal(eligible.reason, null);
@@ -189,6 +200,14 @@ test('assistant governance: enabling, chat, invalidation and fail-closed behavio
   };
   const gate = () => governanceFor({ privacyConfig: governancePrivacyConfig(), baseUrl: BASE_URL, model: DEFAULT_MODEL });
   const authorizationRow = () => db.get('SELECT * FROM site_assistant_authorizations WHERE site_id = ?', site.id);
+  const authorizationHistory = () => db.all(
+    'SELECT * FROM site_assistant_authorization_history WHERE site_id = ?', site.id);
+  const historyById = rows => [...rows].sort((left, right) => String(left.id).localeCompare(String(right.id)));
+  const snapshotOf = row => ({
+    fingerprint: row.fingerprint, provider: row.provider, model: row.model, region: row.region,
+    dataCategories: JSON.parse(row.data_categories_json), retention: row.retention, usage: row.usage_terms,
+    noticeVersion: row.notice_version, authorizedBy: row.authorized_by,
+  });
 
   await t.test('the authorization read is owner-only and carries no secret', async () => {
     for (const role of ['editor', 'verifier', 'viewer']) {
@@ -250,6 +269,17 @@ test('assistant governance: enabling, chat, invalidation and fail-closed behavio
     assert.equal(row.notice_version, disclosure().noticeVersion);
     assert.equal(row.authorized_by, users.owner.id);
     assert.ok(Number.isFinite(Date.parse(row.authorized_at)));
+    const history = await authorizationHistory();
+    assert.equal(history.length, 1, 'the first authorization appends the first history snapshot');
+    assert.equal(history[0].fingerprint, row.fingerprint);
+    assert.equal(history[0].site_id, site.id);
+    assert.equal(history[0].authorized_at, row.authorized_at);
+    assert.deepEqual(snapshotOf(history[0]), {
+      fingerprint: gate().fingerprint, provider: disclosure().provider, model: disclosure().model,
+      region: disclosure().region, dataCategories: disclosure().dataCategories,
+      retention: disclosure().retention, usage: disclosure().usage,
+      noticeVersion: disclosure().noticeVersion, authorizedBy: users.owner.id,
+    });
 
     const events = await audit();
     const [event] = events.filter(entry => entry.changes.assistant_enabled);
@@ -276,6 +306,32 @@ test('assistant governance: enabling, chat, invalidation and fail-closed behavio
     assert.equal(status.body.authorization.noticeVersion, disclosure().noticeVersion);
   });
 
+  await t.test('disclosure model must match the resolved runtime model and fail closed otherwise', async () => {
+    const before = fetchImpl.mock.callCount();
+    const clash = governanceFor({
+      privacyConfig: governancePrivacyConfig(), disclosure: disclosure({ model: 'declared-model' }), model: 'runtime-model',
+    });
+    assert.equal(clash.eligible, false);
+    assert.equal(clash.reason, 'model-mismatch');
+    assert.equal(clash.fingerprint, null);
+    const matched = governanceFor({
+      privacyConfig: governancePrivacyConfig(), disclosure: disclosure({ model: 'declared-model' }),
+      baseUrl: BASE_URL, model: ' declared-model ',
+    });
+    assert.equal(matched.eligible, true);
+    assert.equal(validAuthorizationFingerprint(matched.fingerprint), true);
+    const mismatchRequest = requestListener(server(
+      { model: 'runtime-model' }, { disclosure: disclosure({ model: 'declared-model' }) },
+    ));
+    assertError(await mismatchRequest('/api/assistant/chat', {
+      method: 'POST', cookie: cookies.viewer, body: { site_id: site.id, language: 'en', messages: message },
+    }), 409, 'ASSISTANT_AUTHORIZATION_REQUIRED');
+    assertError(await mismatchRequest(`/api/sites/${site.id}/assistant`, {
+      method: 'PATCH', cookie: cookies.owner, body: { enabled: true, ...authorizationAck(clash) },
+    }), 409, 'ASSISTANT_AUTHORIZATION_REQUIRED');
+    assert.equal(fetchImpl.mock.callCount(), before, 'a model mismatch must not reach the provider');
+  });
+
   await t.test('a timeout-only change on an enabled site needs no new authorization', async () => {
     const before = await authorizationRow();
     const changed = await patch(site.id, { enabled: true, timeout_ms: 25000 });
@@ -290,32 +346,59 @@ test('assistant governance: enabling, chat, invalidation and fail-closed behavio
   await t.test('a material change in provider, model, region, terms or notice version invalidates chat', async () => {
     const prior = fetchImpl.mock.callCount();
     const variants = [
-      { ...disclosure(), provider: 'Other Provider', config: governancePrivacyConfig({ provider: 'Other Provider' }) },
-      { ...disclosure(), model: 'other-model' },
-      { ...disclosure(), region: 'fra', config: governancePrivacyConfig({ region: 'fra' }) },
-      { ...disclosure(), retention: 'Changed retention terms' },
-      { ...disclosure(), usage: 'Changed usage terms' },
-      { ...disclosure(), noticeVersion: '2.0-synthetic', config: governancePrivacyConfig({ noticeVersion: '2.0-synthetic' }) },
+      { disclosure: { ...disclosure(), provider: 'Other Provider' }, runtimeModel: DEFAULT_MODEL,
+        config: governancePrivacyConfig({ provider: 'Other Provider' }) },
+      { disclosure: { ...disclosure(), model: 'other-model' }, runtimeModel: 'other-model' },
+      { disclosure: { ...disclosure(), region: 'fra' }, runtimeModel: DEFAULT_MODEL,
+        config: governancePrivacyConfig({ region: 'fra' }) },
+      { disclosure: { ...disclosure(), retention: 'Changed retention terms' }, runtimeModel: DEFAULT_MODEL },
+      { disclosure: { ...disclosure(), usage: 'Changed usage terms' }, runtimeModel: DEFAULT_MODEL },
+      { disclosure: { ...disclosure(), noticeVersion: '2.0-synthetic' }, runtimeModel: DEFAULT_MODEL,
+        config: governancePrivacyConfig({ noticeVersion: '2.0-synthetic' }) },
     ];
     for (const variant of variants) {
-      const { config, ...changedDisclosure } = variant;
-      const changedRequest = requestListener(server({}, {
-        privacyConfig: config ?? governancePrivacyConfig(), disclosure: changedDisclosure,
-      }));
+      const { config, runtimeModel, disclosure: changedDisclosure } = variant;
+      const changedRequest = requestListener(server(
+        runtimeModel === DEFAULT_MODEL ? {} : { model: runtimeModel },
+        { privacyConfig: config ?? governancePrivacyConfig(), disclosure: changedDisclosure },
+      ));
       const stale = await changedRequest('/api/assistant/chat', {
         method: 'POST', cookie: cookies.viewer, body: { site_id: site.id, language: 'en', messages: message },
       });
       assert.equal(stale.status, 409, `chat must fail closed for ${JSON.stringify(variant)}`);
       assert.ok(['ASSISTANT_AUTHORIZATION_STALE', 'ASSISTANT_AUTHORIZATION_REQUIRED'].includes(stale.body.code));
-      // Reauthorization with the current disclosure repairs the site.
+      // Reauthorization with the current disclosure repairs the site and appends
+      // a new immutable history snapshot without touching the prior rows.
+      const beforeHistory = historyById(await authorizationHistory());
+      const beforeIds = new Set(beforeHistory.map(row => String(row.id)));
       const gateAfter = governanceFor({
         privacyConfig: config ?? governancePrivacyConfig(), disclosure: changedDisclosure,
-        baseUrl: BASE_URL, model: DEFAULT_MODEL,
+        baseUrl: BASE_URL, model: runtimeModel,
       });
       const repaired = await changedRequest(`/api/sites/${site.id}/assistant`, {
         method: 'PATCH', cookie: cookies.owner, body: { enabled: true, ...authorizationAck(gateAfter) },
       });
       assert.equal(repaired.status, 200);
+      const afterHistory = await authorizationHistory();
+      assert.equal(afterHistory.length, beforeHistory.length + 1, 'reauthorization appends one snapshot');
+      const afterById = historyById(afterHistory);
+      for (const oldRow of beforeHistory) {
+        assert.deepEqual(afterById.find(row => String(row.id) === String(oldRow.id)), oldRow,
+          'a reauthorization must preserve every prior history snapshot, id and timestamp');
+      }
+      const [newRow] = afterHistory.filter(row => !beforeIds.has(String(row.id)));
+      assert.ok(newRow, 'the new snapshot has its own unique id');
+      assert.equal(newRow.fingerprint, gateAfter.fingerprint);
+      assert.equal(newRow.authorized_by, users.owner.id);
+      assert.deepEqual(snapshotOf(newRow), {
+        fingerprint: gateAfter.fingerprint, provider: changedDisclosure.provider, model: changedDisclosure.model,
+        region: changedDisclosure.region, dataCategories: changedDisclosure.dataCategories,
+        retention: changedDisclosure.retention, usage: changedDisclosure.usage,
+        noticeVersion: changedDisclosure.noticeVersion, authorizedBy: users.owner.id,
+      });
+      const current = await authorizationRow();
+      assert.equal(current.authorized_at, newRow.authorized_at);
+      assert.deepEqual(snapshotOf(current), snapshotOf(newRow), 'the current row points to the latest snapshot');
       const fixed = await changedRequest('/api/assistant/chat', {
         method: 'POST', cookie: cookies.viewer, body: { site_id: site.id, language: 'en', messages: message },
       });
@@ -327,19 +410,34 @@ test('assistant governance: enabling, chat, invalidation and fail-closed behavio
     assert.equal(fetchImpl.mock.callCount() > prior, true, 'the repaired chats must reach the provider');
   });
 
+  await t.test('authorization history is append-only while the site exists', async () => {
+    const [first] = await authorizationHistory();
+    assert.ok(first);
+    await assert.rejects(() => db.run(
+      'UPDATE site_assistant_authorization_history SET provider = ? WHERE id = ?', 'Changed provider', first.id),
+    /append-only/);
+    await assert.rejects(() => db.run(
+      'DELETE FROM site_assistant_authorization_history WHERE id = ?', first.id), /append-only/);
+    const row = await db.get('SELECT provider, authorized_at FROM site_assistant_authorization_history WHERE id = ?', first.id);
+    assert.equal(row.provider, first.provider);
+    assert.equal(row.authorized_at, first.authorized_at);
+  });
+
   await t.test('a runtime endpoint or model change invalidates chat until reauthorization', async () => {
     const otherRequest = requestListener(server({ baseUrl: OTHER_URL }));
     const stale = await otherRequest('/api/assistant/chat', {
       method: 'POST', cookie: cookies.viewer, body: { site_id: site.id, language: 'en', messages: message },
     });
     assertError(stale, 409, 'ASSISTANT_AUTHORIZATION_STALE');
+    // A runtime model that differs from the declared model makes the gate itself
+    // ineligible, so the request fails closed before any authorization comparison.
     const modelRequest = requestListener(server({ model: 'other-model' }));
     assertError(await modelRequest('/api/assistant/chat', {
       method: 'POST', cookie: cookies.viewer, body: { site_id: site.id, language: 'en', messages: message },
-    }), 409, 'ASSISTANT_AUTHORIZATION_STALE');
+    }), 409, 'ASSISTANT_AUTHORIZATION_REQUIRED');
     assertError(await modelRequest(`/api/sites/${site.id}/assistant`, {
       method: 'PATCH', cookie: cookies.owner, body: { enabled: true, ...authorizationAck(gate()) },
-    }), 409, 'ASSISTANT_AUTHORIZATION_STALE');
+    }), 409, 'ASSISTANT_AUTHORIZATION_REQUIRED');
   });
 
   await t.test('disabling needs no acknowledgement and blocks chat again', async () => {
@@ -371,6 +469,11 @@ test('assistant governance: enabling, chat, invalidation and fail-closed behavio
       assert.ok(!JSON.stringify(event.changes).includes(disclosure().retention), 'audit must not store disclosure prose');
       assert.ok(!JSON.stringify(event.changes).includes('test-key'), 'audit must not store the provider key');
     }
+    for (const row of await authorizationHistory()) {
+      const serialized = JSON.stringify(row);
+      assert.ok(!serialized.includes('test-key') && !serialized.toLowerCase().includes('sk-'),
+        'authorization history must not carry the provider key');
+    }
   });
 
   await t.test('performance evaluation questions are refused before any provider call', async () => {
@@ -395,6 +498,39 @@ test('assistant governance: enabling, chat, invalidation and fail-closed behavio
     assert.equal(performanceEvaluationIntent('Quante ore ha lavorato la squadra oggi?'), false);
     assert.equal(performanceEvaluationIntent('How many tasks are overdue?'), false);
     assert.equal(performanceEvaluationIntent('Valuta lo stato delle attività'), false);
+    // Comparing progress of WBS items or tasks is not a worker evaluation in
+    // either language, even when the wording says "individual"/"singole".
+    for (const question of [
+      'Compare the progress percentages of individual WBS items',
+      'Compare individual task completion rates',
+      'Confronta le percentuali di avanzamento delle singole voci WBS',
+      'Confronta i tassi di completamento delle singole attività',
+      'Valuta le prestazioni delle singole attività',
+    ]) {
+      assert.equal(performanceEvaluationIntent(question), false, question);
+    }
+    // Actual worker, employee, crew or team evaluations are still refused,
+    // including "individual" directly qualifying a person noun.
+    for (const question of [
+      'Rate individual workers on this site',
+      'Compare individual employee completion rates',
+      'Compare team performance',
+      'Valuta le prestazioni dei singoli lavoratori',
+      'Confronta la produttività delle squadre',
+    ]) {
+      assert.equal(performanceEvaluationIntent(question), true, question);
+    }
+    // A non-person comparison reaches the provider (the guard does not refuse it).
+    const allowedBefore = fetchImpl.mock.callCount();
+    provider = async () => reply('Synthetic response.');
+    const allowed = await request('/api/assistant/chat', {
+      method: 'POST', cookie: cookies.viewer,
+      body: { site_id: site.id, language: 'en',
+        messages: [{ role: 'user', content: 'Compare the progress percentages of individual WBS items' }] },
+    });
+    assert.equal(allowed.status, 200);
+    assert.equal(fetchImpl.mock.callCount(), allowedBefore + 1,
+      'a non-person WBS comparison must not be refused before the provider');
     assert.equal((await chat()).status, 200);
   });
 });

@@ -1897,6 +1897,23 @@ export const DATA_MAP = [
     reviewRequired: false,
   },
   {
+    table: 'site_assistant_authorization_history',
+    columns: [
+      'id', 'site_id', 'fingerprint', 'provider', 'model', 'region', 'data_categories_json', 'retention',
+      'usage_terms', 'notice_version', 'authorized_by', 'authorized_at',
+    ],
+    dataClass: 'system',
+    stores: ['sqlite', 'postgresql'],
+    purposes: ['Append-only history of each AI disclosure the site owner acknowledged'],
+    candidateBases: ['controller_to_confirm'],
+    retentionKey: 'unset',
+    retentionNote: 'Removed with the site; each row is append-only while the site exists',
+    erasureMode: 'delete',
+    export: false,
+    exposedToAI: false,
+    reviewRequired: false,
+  },
+  {
     table: 'site_members',
     columns: ['site_id', 'user_id', 'role'],
     dataClass: 'personal',

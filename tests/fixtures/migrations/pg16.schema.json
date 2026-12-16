@@ -2471,6 +2471,18 @@
     "definition": "CHECK ((status = ANY (ARRAY['pending'::text, 'approved'::text, 'rejected'::text])))",
     "validated": true
   },
+  "constraint site_assistant_authorization_history.site_assistant_authorization_history_fingerprint_check": {
+    "definition": "CHECK ((char_length(fingerprint) = 64))",
+    "validated": true
+  },
+  "constraint site_assistant_authorization_history.site_assistant_authorization_history_pkey": {
+    "definition": "PRIMARY KEY (id)",
+    "validated": true
+  },
+  "constraint site_assistant_authorization_history.site_assistant_authorization_history_site_id_fkey": {
+    "definition": "FOREIGN KEY (site_id) REFERENCES sites(id) ON DELETE CASCADE",
+    "validated": true
+  },
   "constraint site_assistant_authorizations.site_assistant_authorizations_fingerprint_check": {
     "definition": "CHECK ((char_length(fingerprint) = 64))",
     "validated": true
@@ -3342,6 +3354,9 @@
   },
   "function schedule_provenance_append_only()": {
     "definition": "CREATE OR REPLACE FUNCTION schedule_provenance_append_only()\n RETURNS trigger\n LANGUAGE plpgsql\nAS $function$\nBEGIN RAISE EXCEPTION '% is append-only', TG_TABLE_NAME; END;\n$function$\n"
+  },
+  "function site_assistant_authorization_history_append_only()": {
+    "definition": "CREATE OR REPLACE FUNCTION site_assistant_authorization_history_append_only()\n RETURNS trigger\n LANGUAGE plpgsql\nAS $function$\nBEGIN\n  IF TG_OP = 'DELETE' AND NOT EXISTS (SELECT 1 FROM sites WHERE id = OLD.site_id) THEN\n    RETURN OLD;\n  END IF;\n  RAISE EXCEPTION 'site_assistant_authorization_history is append-only';\nEND;\n$function$\n"
   },
   "function weekly_provenance_append_only()": {
     "definition": "CREATE OR REPLACE FUNCTION weekly_provenance_append_only()\n RETURNS trigger\n LANGUAGE plpgsql\nAS $function$\nBEGIN RAISE EXCEPTION '% is append-only', TG_TABLE_NAME; END;\n$function$\n"
@@ -4552,6 +4567,14 @@
   },
   "index signup_requests_pkey": {
     "definition": "CREATE UNIQUE INDEX signup_requests_pkey ON signup_requests USING btree (id)",
+    "valid": true
+  },
+  "index site_assistant_authorization_history_pkey": {
+    "definition": "CREATE UNIQUE INDEX site_assistant_authorization_history_pkey ON site_assistant_authorization_history USING btree (id)",
+    "valid": true
+  },
+  "index site_assistant_authorization_history_site_at": {
+    "definition": "CREATE INDEX site_assistant_authorization_history_site_at ON site_assistant_authorization_history USING btree (site_id, authorized_at)",
     "valid": true
   },
   "index site_assistant_authorizations_pkey": {
@@ -14874,6 +14897,107 @@
       }
     ]
   },
+  "table site_assistant_authorization_history": {
+    "definition": null,
+    "columns": [
+      {
+        "name": "id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "site_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "fingerprint",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "provider",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "model",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "region",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "data_categories_json",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "retention",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "usage_terms",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "notice_version",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "authorized_by",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "authorized_at",
+        "type": "timestamp with time zone",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      }
+    ]
+  },
   "table site_assistant_authorizations": {
     "definition": null,
     "columns": [
@@ -18346,6 +18470,14 @@
   },
   "trigger schedule_freezes.schedule_freezes_no_truncate": {
     "definition": "CREATE TRIGGER schedule_freezes_no_truncate BEFORE TRUNCATE ON schedule_freezes FOR EACH STATEMENT EXECUTE FUNCTION schedule_provenance_append_only()",
+    "enabled": "O"
+  },
+  "trigger site_assistant_authorization_history.site_assistant_authorization_history_no_mutation": {
+    "definition": "CREATE TRIGGER site_assistant_authorization_history_no_mutation BEFORE DELETE OR UPDATE ON site_assistant_authorization_history FOR EACH ROW EXECUTE FUNCTION site_assistant_authorization_history_append_only()",
+    "enabled": "O"
+  },
+  "trigger site_assistant_authorization_history.site_assistant_authorization_history_no_truncate": {
+    "definition": "CREATE TRIGGER site_assistant_authorization_history_no_truncate BEFORE TRUNCATE ON site_assistant_authorization_history FOR EACH STATEMENT EXECUTE FUNCTION site_assistant_authorization_history_append_only()",
     "enabled": "O"
   },
   "trigger weekly_commitment_events.weekly_commitment_events_no_mutation": {

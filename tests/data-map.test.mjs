@@ -58,7 +58,7 @@ const clone = entry => JSON.parse(JSON.stringify(entry));
 const check = (result, id) => result.checks.find(entry => entry.id === id);
 
 test('the data map covers the canonical schema: every table and every column', () => {
-  assert.equal(DATA_MAP.length, 146);
+  assert.equal(DATA_MAP.length, 147);
   const canonical = schemaTables(schema);
   assert.deepEqual(new Set(DATA_MAP.map(entry => entry.table)), new Set(canonicalTables));
   for (const entry of DATA_MAP) {
@@ -176,7 +176,7 @@ test('the summary is counts only: no table, column, purpose or secret value leak
   assert.deepEqual(Object.keys(summary), [
     'tables', 'columns', 'reviewRequired', 'exported', 'exposedToAI', 'byDataClass', 'byErasureMode',
   ]);
-  assert.equal(summary.tables, 146);
+  assert.equal(summary.tables, 147);
   assert.ok(summary.columns > 0);
   assert.equal(typeof summary.reviewRequired, 'number');
   for (const value of Object.values(summary.byDataClass)) assert.equal(typeof value, 'number');
@@ -193,7 +193,7 @@ test('the canonical schema is readable regardless of the working directory', () 
     process.chdir('/');
     const canonical = loadCanonicalSchema();
     assert.deepEqual(
-      Object.keys(canonical).filter(key => key.startsWith('table ')).length, 146);
+      Object.keys(canonical).filter(key => key.startsWith('table ')).length, 147);
   } finally {
     process.chdir(cwd);
   }
@@ -206,7 +206,7 @@ test('the data_map preflight warns on the conservative map and fails on negative
   // Current committed map: coverage passes, controller confirmation is a warning.
   const current = checkPrivacy({ env, config });
   assert.equal(check(current, 'data_map').status, 'warn');
-  assert.match(check(current, 'data_map').message, /covers all 146 canonical tables/);
+  assert.match(check(current, 'data_map').message, /covers all 147 canonical tables/);
   assert.match(check(current, 'data_map').message, /controller confirmation/);
   assert.equal(current.summary.fail, 0);
 
