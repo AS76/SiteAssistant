@@ -563,10 +563,18 @@ export async function createSite(db, input, { demoSandbox = false, modulePreset 
   // default stays the single reference value for new sites. The module preset
   // is stored explicitly instead (no NULL surprises), with the validated option
   // value: product callers pass minimal, legacy fixtures keep standard.
+  // module_preset exists only from migration 086 onward: historical schemas
+  // omit the column and rely on the legacy default. Detect it on the active
+  // executor dialect rather than assuming the current schema.
+  const hasModulePreset = db.kind === 'sqlite'
+    ? Boolean(await db.get(`SELECT 1 AS present FROM pragma_table_info('sites') WHERE name = 'module_preset'`))
+    : Boolean(await db.get(`SELECT 1 AS present FROM information_schema.columns
+        WHERE table_schema = current_schema() AND table_name = 'sites' AND column_name = 'module_preset'`));
   const columns = ['id', 'code', 'name', 'location', 'start_date', 'end_date', 'created_at', 'jurisdiction_code',
-    'time_zone', 'day_cutoff_time', 'content_language', 'module_preset'];
+    'time_zone', 'day_cutoff_time', 'content_language'];
   const values = [id, code, name, location, start, end, new Date().toISOString(), jurisdiction, timeZone, cutoff,
-    contentLanguage, modulePreset];
+    contentLanguage];
+  if (hasModulePreset) { columns.push('module_preset'); values.push(modulePreset); }
   if (deviationDueDays !== null) { columns.push('deviation_due_days'); values.push(deviationDueDays); }
   await uniqueWrite(db, () => db.run(`
     INSERT INTO sites (${columns.join(', ')})
