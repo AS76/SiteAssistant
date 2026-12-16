@@ -21,8 +21,8 @@ async function fixture(t) {
 
 async function addSite(db, ownerId) {
   const siteId = randomUUID(), at = new Date().toISOString();
-  await db.run('INSERT INTO sites (id, code, name, created_at) VALUES (?, ?, ?, ?)',
-    siteId, `ROLES-API-${siteId}`, 'Synthetic roles API site', at);
+  await db.run('INSERT INTO sites (id, code, name, module_preset, created_at) VALUES (?, ?, ?, ?, ?)',
+    siteId, `ROLES-API-${siteId}`, 'Synthetic roles API site', 'standard', at);
   await db.run("INSERT INTO site_members (site_id, user_id, role) VALUES (?, ?, 'owner')", siteId, ownerId);
   await db.run(`INSERT INTO site_role_assignments
     (id, site_id, user_id, role, valid_from, created_at, updated_at)

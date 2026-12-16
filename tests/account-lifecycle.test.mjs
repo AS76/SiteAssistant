@@ -56,8 +56,8 @@ async function createUser(db, { email, demo = false, disabled = false } = {}) {
 
 async function createSite(db, code) {
   const id = randomUUID();
-  await db.run('INSERT INTO sites (id, code, name, created_at) VALUES (?, ?, ?, ?)',
-    id, code, `Site ${code}`, new Date().toISOString());
+  await db.run('INSERT INTO sites (id, code, name, module_preset, created_at) VALUES (?, ?, ?, ?, ?)',
+    id, code, `Site ${code}`, 'minimal', new Date().toISOString());
   return { id, code };
 }
 
@@ -987,6 +987,7 @@ test('a site created just before deactivation is refused by the last-owner guard
   await addMember(db, existing.id, coOwner.id, 'owner');
   const created = await createSiteForUser(db, { code: 'LC-SR2-NEW', name: 'Race site' }, actor, { demoSandbox: false });
   assert.ok(created.id);
+  assert.equal(created.module_preset, 'minimal');
   assert.equal((await db.get('SELECT role FROM site_members WHERE site_id = ? AND user_id = ?', created.id, actor.id)).role, 'owner');
   // The creation won the race: deactivation refuses instead of leaving the
   // just-created site owned by a disabled account, and the account stays enabled.
@@ -1070,7 +1071,7 @@ test('a disabled actor cannot update site settings or the module preset', async 
   await deactivateAccount(db, actor.email);
   await t.assert.rejects(updateSite(db, site.id, { time_zone: 'Europe/London' }, actor),
     { status: 403, code: 'FORBIDDEN' });
-  await t.assert.rejects(updateModulePreset(db, site.id, { preset: 'minimal' }, actor),
+  await t.assert.rejects(updateModulePreset(db, site.id, { preset: 'standard' }, actor),
     { status: 403, code: 'FORBIDDEN' });
   const after = await db.get('SELECT time_zone, module_preset FROM sites WHERE id = ?', site.id);
   assert.equal(after.time_zone, before.time_zone);
@@ -1372,10 +1373,10 @@ test('every competing authority mutation waits on the single global boundary and
           coOwnerEmail: 'loop-preset-coowner@example.invalid',
           siteCode: 'LC-LOOP-PRESET',
         }),
-        mutation: fixture => () => updateModulePreset(peer, fixture.site.id, { preset: 'minimal' }, fixture.actor),
+        mutation: fixture => () => updateModulePreset(peer, fixture.site.id, { preset: 'standard' }, fixture.actor),
         refuse: { code: 'FORBIDDEN', status: 403 },
         verify: async ({ fixture }) => {
-          assert.notEqual((await db.get('SELECT module_preset FROM sites WHERE id = ?', fixture.site.id)).module_preset, 'minimal');
+          assert.equal((await db.get('SELECT module_preset FROM sites WHERE id = ?', fixture.site.id)).module_preset, 'minimal');
         },
       },
       {

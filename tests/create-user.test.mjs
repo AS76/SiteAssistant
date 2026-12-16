@@ -192,7 +192,8 @@ test('CLI applies pending migrations normally and retains earlier ledger rows an
     t.assert.deepStrictEqual(newVersions, [last]);
     t.assert.deepStrictEqual(after.slice(0, before.length), before);
     t.assert.deepStrictEqual((await db.all('SELECT * FROM sites'))
-      .map(row => Object.fromEntries(Object.keys(sites[0]).map(key => [key, row[key]]))), sites.map(site => ({ ...site })));
+      .map(row => Object.fromEntries(Object.keys(sites[0]).map(key => [key, row[key]]))),
+    sites.map(site => ({ ...site, module_preset: site.module_preset ?? 'standard' })));
   } finally { await db.close(); }
 });
 

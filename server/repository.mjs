@@ -534,7 +534,15 @@ function siteDeviationDueDays(value) {
   return value;
 }
 
-export async function createSite(db, input, { demoSandbox = false } = {}) {
+// Low-level site creation. Product entrypoints (the HTTP POST /api/sites path
+// through createSiteForUser) must pass DEFAULT_MODULE_PRESET explicitly so new
+// product sites start minimal; this function keeps 'standard' as the
+// compatibility default for legacy internal and test fixtures that call it
+// directly. The option is validated here and never read from `input`.
+export async function createSite(db, input, { demoSandbox = false, modulePreset = 'standard' } = {}) {
+  if (!MODULE_PRESETS.includes(modulePreset)) {
+    fail(400, 'modulePreset must be minimal, standard or full.', 'VALIDATION_ERROR');
+  }
   object(input);
   const jurisdiction = input.jurisdiction === undefined ? null : await siteJurisdiction(db, input.jurisdiction);
   const timeZone = input.time_zone === undefined ? 'Europe/Rome' : siteTimeZone(input.time_zone);
@@ -552,10 +560,21 @@ export async function createSite(db, input, { demoSandbox = false } = {}) {
     ? null : siteDeviationDueDays(input.deviation_due_days);
   const id = randomUUID();
   // Omit deviation_due_days when the caller does not choose one: the migration
-  // default stays the single reference value for new sites.
+  // default stays the single reference value for new sites. The module preset
+  // is stored explicitly instead (no NULL surprises), with the validated option
+  // value: product callers pass minimal, legacy fixtures keep standard.
+  // module_preset exists only from migration 086 onward: historical schemas
+  // omit the column and rely on the legacy default. Detect it on the active
+  // executor dialect rather than assuming the current schema.
+  const hasModulePreset = db.kind === 'sqlite'
+    ? Boolean(await db.get(`SELECT 1 AS present FROM pragma_table_info('sites') WHERE name = 'module_preset'`))
+    : Boolean(await db.get(`SELECT 1 AS present FROM information_schema.columns
+        WHERE table_schema = current_schema() AND table_name = 'sites' AND column_name = 'module_preset'`));
   const columns = ['id', 'code', 'name', 'location', 'start_date', 'end_date', 'created_at', 'jurisdiction_code',
     'time_zone', 'day_cutoff_time', 'content_language'];
-  const values = [id, code, name, location, start, end, new Date().toISOString(), jurisdiction, timeZone, cutoff, contentLanguage];
+  const values = [id, code, name, location, start, end, new Date().toISOString(), jurisdiction, timeZone, cutoff,
+    contentLanguage];
+  if (hasModulePreset) { columns.push('module_preset'); values.push(modulePreset); }
   if (deviationDueDays !== null) { columns.push('deviation_due_days'); values.push(deviationDueDays); }
   await uniqueWrite(db, () => db.run(`
     INSERT INTO sites (${columns.join(', ')})
@@ -580,7 +599,10 @@ export async function createSiteForUser(db, input, user, { demoSandbox }) {
     const role = account.demo_sandbox ? DEMO_ROLE
       : (await tx.get("SELECT role FROM accessible_site_members WHERE user_id = ? AND role = 'owner' LIMIT 1", user.id))?.role;
     if (!role) fail(403, 'A site owner or demo account is required to create sites.', 'FORBIDDEN');
-    const site = await createSite(tx, input, { demoSandbox: demoSandbox || role === DEMO_ROLE });
+    const site = await createSite(tx, input, {
+      demoSandbox: demoSandbox || role === DEMO_ROLE,
+      modulePreset: DEFAULT_MODULE_PRESET,
+    });
     await tx.run('INSERT INTO site_members (site_id, user_id, role) VALUES (?, ?, ?)', site.id, user.id, role);
     return site;
   });

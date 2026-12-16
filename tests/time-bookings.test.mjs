@@ -19,6 +19,8 @@ for (const driver of ['sqlite', 'pg']) test(`Time bookings ${driver}: writes, ag
   const auth = await authFixture(db), api = requestListener(createServer(db));
   const fixture = async () => {
     const site = await createSite(db, { code: randomUUID(), name: 'Synthetic booking site' });
+    // This synthetic fixture predates the minimal default and exercises bookings and progress.
+    await db.run("UPDATE sites SET module_preset = 'standard' WHERE id = ?", site.id);
     for (const role of ['owner', 'editor', 'viewer']) await db.run('INSERT INTO site_members VALUES (?, ?, ?)', site.id, auth.users[role].id, role);
     for (const role of ['editor', 'viewer']) {
       await saveModuleAccess(db, { siteId: site.id, memberId: auth.users[role].id, module: 'workforce_names', allowed: true }, auth.users.owner);

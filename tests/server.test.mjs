@@ -279,6 +279,7 @@ test('seed inserts exactly 2 sites, 4 tasks and 1 diary entry and skips existing
     sites: await api.request('/api/sites'), tasks: await api.request('/api/tasks'), diary: await api.request('/api/diary'),
   };
   t.assert.strictEqual(before.sites.length, 2);
+  for (const site of before.sites) t.assert.strictEqual(site.module_preset, 'standard');
   t.assert.strictEqual(before.tasks.length, 4);
   t.assert.strictEqual(before.diary.length, 1);
   t.assert.strictEqual(await seed(api.db), false);

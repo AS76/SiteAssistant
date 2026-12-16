@@ -25,11 +25,18 @@ export async function seed(db, { reset = false, environment = process.env.NODE_E
     }
     // Raw insert on the columns every schema version has: seed must also run against older
     // migrations, where the jurisdiction column does not exist yet and its database default applies.
+    // The module preset column is added only when that migration is present: synthetic
+    // seeded sites model pre-preset existing sites and keep the explicit standard preset.
+    const hasModulePreset = tx.kind === 'pg'
+      ? Boolean(await tx.get(`SELECT 1 AS present FROM information_schema.columns
+          WHERE table_schema = current_schema() AND table_name = 'sites' AND column_name = 'module_preset'`))
+      : Boolean(await tx.get(`SELECT 1 AS present FROM pragma_table_info('sites') WHERE name = 'module_preset'`));
     const demoSite = async (code, name, location, start_date, end_date) => {
       const id = randomUUID();
-      await tx.run(`INSERT INTO sites (id, code, name, location, start_date, end_date, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?)`, id, code, name, location, start_date, end_date,
-      new Date().toISOString());
+      const columns = ['id', 'code', 'name', 'location', 'start_date', 'end_date', 'created_at'];
+      const values = [id, code, name, location, start_date, end_date, new Date().toISOString()];
+      if (hasModulePreset) { columns.push('module_preset'); values.push('standard'); }
+      await tx.run(`INSERT INTO sites (${columns.join(', ')}) VALUES (${columns.map(() => '?').join(', ')})`, ...values);
       return { id, code, name };
     };
     const first = await demoSite('FITT-01', 'Cantiere dimostrativo Borgo Nuvolario',

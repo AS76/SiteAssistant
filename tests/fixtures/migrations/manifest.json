@@ -628,5 +628,11 @@
     "file": "112_auth_events_prune_pending.sql",
     "sqlite": "e4846a686feef5cd9b7b78b15904dc6e2b9e45be8307cd6c7432bc4db764a835",
     "pg": "f682a553eeae0c203e86f69b02d000a4f8cd6e67a2d57b00c0d3d44959350c7b"
+  },
+  {
+    "version": "113",
+    "file": "113_module_preset_existing_standard.sql",
+    "sqlite": "c54dcd6abdddd708ae8c61340e410c6b400da187355840a5ca449c6509437699",
+    "pg": "c54dcd6abdddd708ae8c61340e410c6b400da187355840a5ca449c6509437699"
   }
 ]
