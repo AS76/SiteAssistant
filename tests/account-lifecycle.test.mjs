@@ -987,6 +987,7 @@ test('a site created just before deactivation is refused by the last-owner guard
   await addMember(db, existing.id, coOwner.id, 'owner');
   const created = await createSiteForUser(db, { code: 'LC-SR2-NEW', name: 'Race site' }, actor, { demoSandbox: false });
   assert.ok(created.id);
+  assert.equal(created.module_preset, 'minimal');
   assert.equal((await db.get('SELECT role FROM site_members WHERE site_id = ? AND user_id = ?', created.id, actor.id)).role, 'owner');
   // The creation won the race: deactivation refuses instead of leaving the
   // just-created site owned by a disabled account, and the account stays enabled.

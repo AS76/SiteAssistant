@@ -25,9 +25,9 @@ test('member module access: repository and HTTP', async t => {
   const { users, cookies } = await authFixture(db);
   const api = requestListener(createServer(db));
   const fixture = async () => {
-    const site = await createSite(db, { code: randomUUID(), name: 'Synthetic access site' });
     // Existing sites keep the pre-preset standard default (migration 113 backfill).
-    await db.run("UPDATE sites SET module_preset = 'standard' WHERE id = ?", site.id);
+    const site = await createSite(db, { code: randomUUID(), name: 'Synthetic access site' },
+      { modulePreset: 'standard' });
     for (const role of ['owner', 'editor', 'verifier', 'viewer']) {
       await db.run('INSERT INTO site_members VALUES (?, ?, ?)', site.id, users[role].id, role);
     }
@@ -340,11 +340,26 @@ test('member module access: repository and HTTP', async t => {
     assert.equal(edited.status, 200);
     const explicit = await db.all('SELECT * FROM member_module_access WHERE site_id = ? ORDER BY module', created.body.id);
 
-    // Site isolation: a second new site keeps its own minimal defaults and no grant from this site.
-    const other = await createSite(db, { code: randomUUID(), name: 'Synthetic other minimal site' });
+    // Site isolation: a second new site created through the product HTTP path
+    // keeps its own minimal defaults, ignores any preset smuggled in the request
+    // body and does not inherit the explicit grant from the first site.
+    const otherResponse = await api('/api/sites', {
+      method: 'POST', cookie: cookies.owner,
+      body: { code: randomUUID(), name: 'Synthetic other minimal site', module_preset: 'full', modulePreset: 'full' },
+    });
+    assert.equal(otherResponse.status, 201);
+    assert.equal(otherResponse.body.module_preset, 'minimal');
+    assert.equal((await db.get('SELECT module_preset FROM sites WHERE id = ?', otherResponse.body.id)).module_preset, 'minimal');
+    const other = otherResponse.body;
     await db.run('INSERT INTO site_members (site_id, user_id, role) VALUES (?, ?, ?)', other.id, users.editor.id, 'editor');
     assert.equal(await moduleAllowed(db, other.id, users.editor, 'deviations'), false);
     assert.equal(await moduleAllowed(db, other.id, users.editor, 'diary'), true);
+
+    // Low-level createSite keeps standard as its compatibility default for legacy fixtures.
+    const legacy = await createSite(db, { code: randomUUID(), name: 'Synthetic legacy fixture site' });
+    assert.equal(legacy.module_preset, 'standard');
+    await assert.rejects(createSite(db, { code: randomUUID(), name: 'Synthetic invalid preset site' },
+      { modulePreset: 'unknown' }), { status: 400, code: 'VALIDATION_ERROR' });
 
     const update = value => api(`/api/sites/${created.body.id}/module-preset`, {
       method: 'PUT', cookie: cookies.owner, body: { preset: value },
