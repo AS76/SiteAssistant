@@ -28,6 +28,7 @@
     "privacy:check": "node scripts/privacy-check.mjs",
     "retention:cleanup": "node scripts/retention-cleanup.mjs",
     "retention:account-delete": "node scripts/retention-account-delete.mjs",
+    "subject-report": "node scripts/subject-report.mjs",
     "migrations:manifest": "node scripts/migrations-manifest.mjs",
     "migrations:schema": "node scripts/migrations-schema.mjs"
   },
