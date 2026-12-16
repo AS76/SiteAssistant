@@ -162,13 +162,28 @@ const BANNED = [
   { id: 'M2', file: 'amministrazione/privacy-checklist.md', phrase: 'né per singolo cantiere o utente' },
   { id: 'M2', file: 'en/amministrazione/privacy-checklist.md', phrase: 'through a UI switch or separately by user or site' },
 
-  // M3: address search was described as falling back between providers.
+  // M3: address search was described as falling back between providers, or as
+  // active by default / activated by the Google key alone.
   { id: 'M3', file: 'amministrazione/privacy-checklist.md', phrase: 'può ricorrervi anche dopo un tentativo con Google Maps' },
   { id: 'M3', file: 'en/amministrazione/privacy-checklist.md', phrase: 'may fall back to it after a Google Maps lookup' },
+  { id: 'M3', file: 'amministrazione/privacy-checklist.md', phrase: 'usa per impostazione predefinita **Nominatim**' },
+  { id: 'M3', file: 'en/amministrazione/privacy-checklist.md', phrase: 'address search uses **Nominatim** by default' },
   { id: 'M3', file: 'amministrazione/privacy-responsabilita.md', phrase: 'può ricorrere a Nominatim' },
   { id: 'M3', file: 'en/amministrazione/privacy-responsabilita.md', phrase: 'may fall back to Nominatim' },
   { id: 'M3', file: 'amministrazione/privacy-responsabilita.md', phrase: 'non offre un interruttore applicativo dedicato' },
   { id: 'M3', file: 'en/amministrazione/privacy-responsabilita.md', phrase: 'no dedicated application switch' },
+  { id: 'M3', file: 'amministrazione/privacy-responsabilita.md', phrase: 'interroga per impostazione predefinita il servizio pubblico' },
+  { id: 'M3', file: 'amministrazione/privacy-responsabilita.md', phrase: 'usa Google solo con la chiave, altrimenti resta Nominatim' },
+  { id: 'M3', file: 'amministrazione/privacy-responsabilita.md', phrase: 'Google se `GOOGLE_MAPS_API_KEY` è impostata, altrimenti Nominatim' },
+  { id: 'M3', file: 'en/amministrazione/privacy-responsabilita.md', phrase: 'queries the public **Nominatim** service (OpenStreetMap data) by default' },
+  { id: 'M3', file: 'en/amministrazione/privacy-responsabilita.md', phrase: 'uses Google only with the key, otherwise Nominatim is used' },
+  { id: 'M3', file: 'en/amministrazione/privacy-responsabilita.md', phrase: 'Google when `GOOGLE_MAPS_API_KEY` is set, otherwise Nominatim' },
+  { id: 'M3', file: 'en/amministrazione/privacy-responsabilita.md', phrase: 'with no fallback to Nominatim' },
+  { id: 'M3', file: 'amministrazione/privacy-responsabilita.md', phrase: 'senza ripiego su Nominatim' },
+  { id: 'M3', file: 'README.md', phrase: 'Google if `GOOGLE_MAPS_API_KEY` is set, otherwise Nominatim' },
+  { id: 'M3', file: 'README.md', phrase: 'Address search keeps its current default' },
+  { id: 'M3', file: '.env.example', phrase: 'unset keeps the current default' },
+  { id: 'M3', file: 'docs/privacy-preflight.md', phrase: 'Address search is configured by default' },
 
   // M7: existing users were described as receiving an acknowledgement request.
   { id: 'M7', file: 'amministrazione/privacy-demo-informativa.md', phrase: 'ricevono una comunicazione con richiesta di' },
@@ -264,17 +279,29 @@ const REQUIRED = [
   { id: 'M2', file: 'en/amministrazione/privacy-checklist.md', phrase: 'its own assistant switch, off by default, which its owner can change' },
   { id: 'M2', file: 'en/amministrazione/privacy-checklist.md', phrase: 'there is no per-user switch' },
 
-  // M3: Nominatim by default, Google Maps with the key, no fallback either way.
+  // M3: address search is off by default, a key alone never activates it,
+  // explicit google without a key fails closed, and there is no fallback.
+  { id: 'M3', file: 'amministrazione/privacy-checklist.md', phrase: 'disattivata per impostazione predefinita' },
+  { id: 'M3', file: 'amministrazione/privacy-checklist.md', phrase: 'la sola `GOOGLE_MAPS_API_KEY` non attiva nulla' },
   { id: 'M3', file: 'amministrazione/privacy-checklist.md', phrase: 'non c\'è un ripiego automatico da un servizio all\'altro' },
+  { id: 'M3', file: 'en/amministrazione/privacy-checklist.md', phrase: 'address search is disabled by default' },
+  { id: 'M3', file: 'en/amministrazione/privacy-checklist.md', phrase: '`GOOGLE_MAPS_API_KEY` alone does not activate anything' },
   { id: 'M3', file: 'en/amministrazione/privacy-checklist.md', phrase: 'there is no automatic fallback between the two' },
-  { id: 'M3', file: 'amministrazione/privacy-responsabilita.md', phrase: 'senza ripiego su Nominatim' },
+  { id: 'M3', file: 'amministrazione/privacy-responsabilita.md', phrase: 'disattivata per impostazione predefinita' },
+  { id: 'M3', file: 'amministrazione/privacy-responsabilita.md', phrase: 'la sola chiave `GOOGLE_MAPS_API_KEY` non attiva nulla' },
   { id: 'M3', file: 'amministrazione/privacy-responsabilita.md', phrase: 'GEOCODE_PROVIDER=nominatim' },
   { id: 'M3', file: 'amministrazione/privacy-responsabilita.md', phrase: 'Un errore o un risultato vuoto non viene inoltrato a un altro servizio' },
-  { id: 'M3', file: 'amministrazione/privacy-responsabilita.md', phrase: 'usa Google solo con la chiave, altrimenti resta Nominatim' },
-  { id: 'M3', file: 'en/amministrazione/privacy-responsabilita.md', phrase: 'with no fallback to Nominatim' },
-  { id: 'M3', file: 'en/amministrazione/privacy-responsabilita.md', phrase: 'uses Google only with the key, otherwise Nominatim is used' },
+  { id: 'M3', file: 'amministrazione/privacy-responsabilita.md', phrase: 'non c\'è ripiego automatico tra Nominatim e Google Maps' },
+  { id: 'M3', file: 'amministrazione/privacy-responsabilita.md', phrase: 'fallisce chiuso come `off`' },
+  { id: 'M3', file: 'en/amministrazione/privacy-responsabilita.md', phrase: 'disabled by default' },
+  { id: 'M3', file: 'en/amministrazione/privacy-responsabilita.md', phrase: '`GOOGLE_MAPS_API_KEY` alone does not activate anything' },
   { id: 'M3', file: 'en/amministrazione/privacy-responsabilita.md', phrase: 'GEOCODE_PROVIDER=nominatim' },
+  { id: 'M3', file: 'en/amministrazione/privacy-responsabilita.md', phrase: 'there is no automatic fallback between Nominatim and Google Maps' },
+  { id: 'M3', file: 'en/amministrazione/privacy-responsabilita.md', phrase: 'fails closed as `off`' },
   { id: 'M3', file: 'en/amministrazione/privacy-responsabilita.md', phrase: 'is not passed to another service' },
+  { id: 'M3', file: 'README.md', phrase: 'Address search is off by default' },
+  { id: 'M3', file: '.env.example', phrase: 'Address search is off by default' },
+  { id: 'M3', file: 'docs/privacy-preflight.md', phrase: 'Address search is off by default' },
 
   // M4: the queued attachment Blob is the one local file the PWA keeps.
   { id: 'M4', file: 'amministrazione/privacy-responsabilita.md', phrase: 'Fa eccezione un allegato caricato offline e non ancora sincronizzato' },

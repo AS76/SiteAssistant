@@ -67,14 +67,15 @@ const INTEGRATIONS = [
     pattern: /\b(?:s3|object storage|bucket|attachment storage)\b/i,
   },
   {
-    // `server/geocode.mjs` keeps the current default — google with
-    // GOOGLE_MAPS_API_KEY, otherwise the public Nominatim instance — and adds
-    // an explicit conservative opt-out: GEOCODE_PROVIDER=off (trimmed,
-    // case-insensitive) answers every lookup empty with zero outbound
-    // requests, and an unknown non-empty value fails closed as `off`. The
-    // preflight reuses the server's own resolver so the two cannot disagree:
-    // address search counts as configured exactly when the search itself
-    // would reach a provider, and `off` removes it from the disclosed set.
+    // `server/geocode.mjs` is off by default: unset or empty
+    // GEOCODE_PROVIDER answers every lookup empty with zero outbound requests
+    // even when GOOGLE_MAPS_API_KEY is set, and a key alone is not
+    // authorization. Address search is configured only when the operator
+    // explicitly selects `nominatim`, or `google` together with a key;
+    // explicit `google` without a key, `off` and any unknown non-empty value
+    // all resolve to `off`. The preflight reuses the server's own resolver so
+    // the two cannot disagree: address search counts as configured exactly
+    // when the search itself would reach a provider.
     id: 'geocoding', label: 'address search',
     variables: ['GEOCODE_PROVIDER', 'GOOGLE_MAPS_API_KEY', 'NOMINATIM_URL'],
     pattern: /\b(?:nominatim|openstreetmap|geocod\w*|maps?|address search)\b/i,
