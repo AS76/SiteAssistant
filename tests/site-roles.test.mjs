@@ -43,7 +43,8 @@ test('site role assignments and permission overrides', async t => {
   const at = '2026-01-01T00:00:00.000Z';
 
   for (const [id, code] of [[siteA, 'ROLES-A'], [siteB, 'ROLES-B']]) {
-    await db.run('INSERT INTO sites (id, code, name, created_at) VALUES (?, ?, ?, ?)', id, code, code, at);
+    await db.run('INSERT INTO sites (id, code, name, module_preset, created_at) VALUES (?, ?, ?, ?, ?)',
+      id, code, code, 'standard', at);
   }
   for (const [index, user] of [owner, subject, editor].entries()) {
     await db.run(`INSERT INTO users (id, email, name, password_hash, password_algo, created_at)
@@ -219,7 +220,8 @@ test('revocation keeps the grant motivation and records the revocation note in a
   const siteId = randomUUID();
   const owner = { id: randomUUID() }, subject = { id: randomUUID() };
   const at = '2026-01-01T00:00:00.000Z';
-  await db.run('INSERT INTO sites (id, code, name, created_at) VALUES (?, ?, ?, ?)', siteId, 'REVOKE-AUDIT', 'Revoke audit', at);
+  await db.run('INSERT INTO sites (id, code, name, module_preset, created_at) VALUES (?, ?, ?, ?, ?)',
+    siteId, 'REVOKE-AUDIT', 'Revoke audit', 'standard', at);
   for (const [index, user] of [owner, subject].entries()) {
     await db.run(`INSERT INTO users (id, email, name, password_hash, password_algo, created_at)
       VALUES (?, ?, ?, 'synthetic', 'scrypt', ?)`, user.id, `revoke-audit-${index}@example.invalid`, `Revoke user ${index}`, at);
@@ -272,7 +274,8 @@ test('approved role templates enforce S1 assignment and permission boundaries', 
   const siteId = randomUUID();
   const owner = { id: randomUUID() };
   const at = '2026-01-01T00:00:00.000Z';
-  await db.run('INSERT INTO sites (id, code, name, created_at) VALUES (?, ?, ?, ?)', siteId, 'S1-ROLES', 'S1 roles', at);
+  await db.run('INSERT INTO sites (id, code, name, module_preset, created_at) VALUES (?, ?, ?, ?, ?)',
+    siteId, 'S1-ROLES', 'S1 roles', 'standard', at);
   await db.run(`INSERT INTO users (id, email, name, password_hash, password_algo, created_at)
     VALUES (?, 's1-owner@example.invalid', 'S1 owner', 'synthetic', 'scrypt', ?)`, owner.id, at);
   await db.run("INSERT INTO site_members (site_id, user_id, role) VALUES (?, ?, 'owner')", siteId, owner.id);
@@ -366,8 +369,8 @@ test('a failing shadow insert is isolated by a savepoint and cannot abort the op
   const { db } = await pgliteDatabase(t);
   const siteId = randomUUID(), owner = { id: randomUUID() };
   const at = new Date().toISOString();
-  await db.run('INSERT INTO sites (id, code, name, created_at) VALUES (?, ?, ?, ?)',
-    siteId, `SHADOW-SP-${siteId}`, 'Shadow savepoint', at);
+  await db.run('INSERT INTO sites (id, code, name, module_preset, created_at) VALUES (?, ?, ?, ?, ?)',
+    siteId, `SHADOW-SP-${siteId}`, 'Shadow savepoint', 'standard', at);
   await db.run(`INSERT INTO users (id, email, name, password_hash, password_algo, created_at)
     VALUES (?, ?, 'Shadow owner', 'synthetic', 'scrypt', ?)`, owner.id, `${owner.id}@example.invalid`, at);
   await db.run("INSERT INTO site_members (site_id, user_id, role) VALUES (?, ?, 'owner')", siteId, owner.id);
@@ -415,13 +418,13 @@ test('transaction savepoints reject unsafe names and roll back only their own wo
   );
   await db.transaction(async tx => {
     await assert.rejects(tx.savepoint('isolated', async () => {
-      await tx.run('INSERT INTO sites (id, code, name, created_at) VALUES (?, ?, ?, ?)',
-        randomUUID(), 'SP-ROLLED-BACK', 'Rolled back', at);
+      await tx.run('INSERT INTO sites (id, code, name, module_preset, created_at) VALUES (?, ?, ?, ?, ?)',
+        randomUUID(), 'SP-ROLLED-BACK', 'Rolled back', 'standard', at);
       throw new Error('synthetic savepoint failure');
     }), /synthetic savepoint failure/);
     assert.equal(await tx.get("SELECT id FROM sites WHERE code = 'SP-ROLLED-BACK'"), undefined);
-    await tx.run('INSERT INTO sites (id, code, name, created_at) VALUES (?, ?, ?, ?)',
-      randomUUID(), 'SP-COMMITTED', 'Committed', at);
+    await tx.run('INSERT INTO sites (id, code, name, module_preset, created_at) VALUES (?, ?, ?, ?, ?)',
+      randomUUID(), 'SP-COMMITTED', 'Committed', 'standard', at);
   });
   assert.ok(await db.get("SELECT id FROM sites WHERE code = 'SP-COMMITTED'"));
 });

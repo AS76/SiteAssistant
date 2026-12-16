@@ -37,7 +37,8 @@ test('authorization characterization (D1-D8)', async t => {
 
   async function site(code) {
     const id = randomUUID();
-    await db.run('INSERT INTO sites (id, code, name, created_at) VALUES (?, ?, ?, ?)', id, code, code, AT);
+    await db.run('INSERT INTO sites (id, code, name, module_preset, created_at) VALUES (?, ?, ?, ?, ?)',
+      id, code, code, 'standard', AT);
     return id;
   }
 

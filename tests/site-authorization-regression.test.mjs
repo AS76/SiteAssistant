@@ -23,8 +23,8 @@ async function fixture(t) {
   const { db } = database;
   const siteId = randomUUID();
   const at = new Date().toISOString();
-  await db.run('INSERT INTO sites (id, code, name, created_at) VALUES (?, ?, ?, ?)',
-    siteId, `AUTH-${siteId}`, 'Synthetic authorization regression', at);
+  await db.run('INSERT INTO sites (id, code, name, module_preset, created_at) VALUES (?, ?, ?, ?, ?)',
+    siteId, `AUTH-${siteId}`, 'Synthetic authorization regression', 'standard', at);
 
   async function addUser() {
     const id = randomUUID();
