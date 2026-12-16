@@ -28,10 +28,10 @@
 //                    being guessed.
 import { lookupDataMap } from './data-map.mjs';
 import { RepositoryError } from './repository.mjs';
+import { retentionPolicy } from './retention.mjs';
 import { PgStorage, SqliteStorage } from './storage/index.mjs';
 
 export const SUBJECT_REPORT_FORMAT = 1;
-export const AUTH_EVENTS_WINDOW_DAYS = 90;
 // Bound on the tables listed in one report; the schema keeps every root well
 // below it, and the guard fails closed instead of truncating.
 export const MAX_REPORT_TABLES = 64;
@@ -294,6 +294,15 @@ async function reportUser(db, schema, target, { now, authEventsDays }) {
   const authTotal = await countRows(db, 'SELECT COUNT(*) AS n FROM auth_events WHERE user_id = ?', account.id);
   const authWithinWindow = await countRows(db, `SELECT COUNT(*) AS n FROM auth_events
     WHERE user_id = ? AND created_at >= ?`, account.id, cutoff);
+  // Same predicates as retention: older than the cutoff, not an unresolved
+  // object-deletion record and not held by an open investigation.
+  const authPurgeEligible = await countRows(db, `SELECT COUNT(*) AS n FROM auth_events
+    WHERE user_id = ? AND created_at < ?
+      AND event <> 'account.erasure_objects_pending'
+      AND NOT EXISTS (
+        SELECT 1 FROM auth_event_investigations i
+         WHERE i.auth_event_id = auth_events.id AND i.closed_at IS NULL
+      )`, account.id, cutoff);
   return {
     report: 'subject-data-report',
     format: SUBJECT_REPORT_FORMAT,
@@ -310,7 +319,7 @@ async function reportUser(db, schema, target, { now, authEventsDays }) {
     authEvents: {
       total: authTotal,
       withinWindow: authWithinWindow,
-      purgeEligible: authTotal - authWithinWindow,
+      purgeEligible: authPurgeEligible,
       windowDays: authEventsDays,
       note: AUTH_EVENTS_NOTE,
     },
@@ -426,11 +435,12 @@ async function reportEmployee(db, schema, selection, { now }) {
 }
 
 export async function buildSubjectReport(db, selection, {
-  now = new Date(), authEventsDays = AUTH_EVENTS_WINDOW_DAYS, dialect,
+  now = new Date(), env = process.env, dialect,
 } = {}) {
   const dialectName = dialect ?? dialectOf(db);
   const schema = await readSchema(db, dialectName);
   if (selection.kind === 'person') return reportPerson(db, schema, selection.person, { now });
   if (selection.kind === 'employee') return reportEmployee(db, schema, selection, { now });
+  const authEventsDays = retentionPolicy(env).authEventsDays;
   return reportUser(db, schema, selection.target, { now, authEventsDays });
 }

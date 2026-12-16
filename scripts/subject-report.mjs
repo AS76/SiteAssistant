@@ -4,6 +4,7 @@
 import { pathToFileURL } from 'node:url';
 import { closeDb, openDb } from '../server/db.mjs';
 import { RepositoryError } from '../server/repository.mjs';
+import { SqliteStorage } from '../server/storage/index.mjs';
 import { buildSubjectReport, parseSubjectReportArgs } from '../server/subject-report.mjs';
 
 function printHuman(report) {
@@ -27,10 +28,20 @@ function printHuman(report) {
   console.log(`Note: ${report.note}`);
 }
 
+async function openReadOnlyDb() {
+  const driver = process.env.DB_DRIVER || 'sqlite';
+  if (driver === 'sqlite') {
+    // SqliteStorage opens the existing file with readOnly: true, so a missing
+    // DATA_DIR is refused instead of creating a new database file.
+    return new SqliteStorage(process.env.DATA_DIR || './data/app.db', { readOnly: true });
+  }
+  // Inspection only: no migrations, catalogue seed or CREATE SCHEMA.
+  return openDb(undefined, { driver, migrate: false, initializeSchema: false });
+}
+
 async function main(argv) {
   const options = parseSubjectReportArgs(argv);
-  // Inspection only: the report must not migrate or seed the database.
-  const db = await openDb(undefined, { migrate: false });
+  const db = await openReadOnlyDb();
   try {
     const report = await buildSubjectReport(db, options);
     if (options.json) console.log(JSON.stringify(report));

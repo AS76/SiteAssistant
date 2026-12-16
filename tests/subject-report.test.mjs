@@ -6,7 +6,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -58,9 +58,9 @@ const assertOpaque = (output, fixture) => {
   }
 };
 
-async function addAuthEvent(db, userId, createdAt) {
+async function addAuthEvent(db, userId, createdAt, event = 'login.success') {
   await db.run(`INSERT INTO auth_events (id, user_id, event, outcome, detail_json, created_at)
-    VALUES (?, ?, 'login.success', 'success', '{}', ?)`, randomUUID(), userId, createdAt);
+    VALUES (?, ?, ?, 'success', '{}', ?)`, randomUUID(), userId, event, createdAt);
 }
 
 async function addSession(db, userId) {
@@ -133,6 +133,41 @@ test('user report by email reports exact per-table counts and no secrets', async
   assert.deepStrictEqual(sessions.hints, ['export', 'erase']);
   assert.equal(JSON.stringify(report).includes(email), false);
   assertOpaque(JSON.stringify(report), { email, name });
+});
+
+test('purge-eligible auth events use the retention predicates', async t => {
+  const { db, user } = await userFixture(t);
+  // Base fixture contributes two eligible rows (120 and 121 days old).
+  const pending = randomUUID();
+  await db.run(`INSERT INTO auth_events (id, user_id, event, outcome, detail_json, created_at)
+    VALUES (?, ?, 'account.erasure_objects_pending', 'success', '{}', ?)`,
+  pending, user.id, daysAgo(130));
+  const held = randomUUID();
+  await db.run(`INSERT INTO auth_events (id, user_id, event, outcome, detail_json, created_at)
+    VALUES (?, ?, 'login.success', 'success', '{}', ?)`, held, user.id, daysAgo(130));
+  await db.run(`INSERT INTO auth_event_investigations (auth_event_id, investigation_id, opened_at, closed_at)
+    VALUES (?, 'INV-OPEN', ?, NULL)`, held, now());
+  const released = randomUUID();
+  await db.run(`INSERT INTO auth_events (id, user_id, event, outcome, detail_json, created_at)
+    VALUES (?, ?, 'login.success', 'success', '{}', ?)`, released, user.id, daysAgo(130));
+  await db.run(`INSERT INTO auth_event_investigations (auth_event_id, investigation_id, opened_at, closed_at)
+    VALUES (?, 'INV-CLOSED', ?, ?)`, released, daysAgo(131), daysAgo(129));
+  const report = await buildSubjectReport(db, { kind: 'user', target: email });
+  assert.strictEqual(report.authEvents.total, 6);
+  assert.strictEqual(report.authEvents.withinWindow, 1);
+  assert.strictEqual(report.authEvents.purgeEligible, 3, 'pending and held rows are not eligible');
+  assert.strictEqual(report.authEvents.windowDays, 90);
+});
+
+test('the auth-event window follows RETENTION_AUTH_EVENTS_DAYS', async t => {
+  const { db, user } = await userFixture(t);
+  await addAuthEvent(db, user.id, daysAgo(200));
+  const report = await buildSubjectReport(db, { kind: 'user', target: email },
+    { env: { RETENTION_AUTH_EVENTS_DAYS: '180' } });
+  assert.strictEqual(report.authEvents.windowDays, 180);
+  assert.strictEqual(report.authEvents.total, 4);
+  assert.strictEqual(report.authEvents.withinWindow, 3, 'the 120-day event is inside a 180-day window');
+  assert.strictEqual(report.authEvents.purgeEligible, 1, 'only the 200-day event is eligible');
 });
 
 test('user report by user id matches the email report and echoes only the UUID', async t => {
@@ -444,6 +479,28 @@ test('the CLI human output stays bounded to counts and schema names', async () =
     assert.match(result.stdout, /Tables with rows: 1/);
     assert.match(result.stdout, /Note: Read-only counts/);
     assertOpaque(result.stdout + result.stderr, { email, name });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+const scriptSource = readFileSync(new URL('../scripts/subject-report.mjs', import.meta.url), 'utf8');
+
+test('the CLI opens SQLite read-only and PostgreSQL without schema initialization', () => {
+  assert.match(scriptSource, /new SqliteStorage\([^;]*readOnly:\s*true/);
+  assert.match(scriptSource, /openDb\(undefined,\s*\{\s*driver,\s*migrate:\s*false,\s*initializeSchema:\s*false\s*\}\)/);
+});
+
+test('the CLI refuses a missing SQLite database without creating it', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'subject-report-missing-'));
+  try {
+    const missing = join(dir, 'missing', 'app.db');
+    const result = runCli([email, '--json'], missing);
+    assert.notEqual(result.status, 0);
+    assert.equal(result.stdout.trim(), '');
+    assert.equal(result.stderr.trim(), 'Subject report failed.');
+    assert.equal(existsSync(missing), false);
+    assert.equal(existsSync(join(dir, 'missing')), false);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
