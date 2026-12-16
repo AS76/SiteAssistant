@@ -56,8 +56,8 @@ async function createUser(db, { email, demo = false, disabled = false } = {}) {
 
 async function createSite(db, code) {
   const id = randomUUID();
-  await db.run('INSERT INTO sites (id, code, name, created_at) VALUES (?, ?, ?, ?)',
-    id, code, `Site ${code}`, new Date().toISOString());
+  await db.run('INSERT INTO sites (id, code, name, module_preset, created_at) VALUES (?, ?, ?, ?, ?)',
+    id, code, `Site ${code}`, 'minimal', new Date().toISOString());
   return { id, code };
 }
 
