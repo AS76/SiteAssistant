@@ -29,7 +29,7 @@ Italy's supervisory authority is the **Garante per la protezione dei dati person
 
 A training-expiry date is not the same as a medical record. However, information linked to a person about their occupational health fitness may be **health data**, even if it contains no diagnosis.
 
-The Fitness module can hold medical-check categories, outcomes and notes. An organisation should assess with its DPO or adviser, and where appropriate its occupational physician, what information may lawfully be shared and with whom. Do not use free-text fields and photographs for unnecessary clinical details.
+The Fitness module's structured medical-check category is excluded from this release: the menu offers only qualifications, training and other, legacy rows stay preserved but hidden, and nothing is deleted automatically. Disabling the category does not inspect content: free text, outcomes, notes and attachments can still hold health information. Do not upload medical reports, diagnoses or medical documents; an organisation should assess with its DPO or adviser, and where appropriate its occupational physician, what information may lawfully be shared and with whom.
 
 Workplace HSE obligations alone do not justify indiscriminate disclosure of workers' health information to clients or contractors.
 

@@ -19,7 +19,7 @@ import { wbsDatabase } from './helpers/wbs.mjs';
 const EXPECTED = {
   sites: 2, users: 11, site_members: 18, project_structure: 48, tasks: 36, task_events: 88, diary: 88, attachments: 118,
   progress_types: 6, progress_type_steps: 10, site_progress_items: 24, site_progress_item_steps: 40, progress_entries: 72,
-  employees: 28, work_days: 560, time_bookings: 120, employee_certifications: 32,
+  employees: 28, work_days: 560, time_bookings: 120, employee_certifications: 20,
   deviations: 16, deviation_links: 4, cost_impacts: 2, cost_impact_deviations: 2,
   tools: 16, hse_events: 20, hse_assets: 4, hse_inspections: 8, hse_inspection_items: 64,
   purchase_orders: 6, purchase_order_items: 8, packages: 8, package_items: 8,
@@ -217,7 +217,9 @@ test('Northline rows are coherent and reapply/reset preserve the five existing d
     }
     const certs = (await siteRows('employee_certifications')).map(row => certificationStatus(row.expires_on, plan().referenceDay).status);
     assert.equal(certs.filter(status => status === 'expired').length, 3);
-    assert.equal(certs.filter(status => status === 'expiring').length, 3);
+    assert.equal(certs.filter(status => status === 'expiring').length, 2);
+    // H3-6d: the demo holds no structured medical certification.
+    assert.ok((await siteRows('employee_certifications')).every(row => row.category !== 'medical'));
     const receipts = await db.all(`SELECT s.status, r.quantity_received, p.quantity_packed, r.note FROM shipment_receipts r
       JOIN shipments s ON s.id = r.shipment_id
       JOIN shipment_packages sp ON sp.shipment_id = s.id

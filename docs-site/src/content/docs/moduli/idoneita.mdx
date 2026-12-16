@@ -1,9 +1,9 @@
 ---
 title: Idoneità
-description: Abilitazioni, visite mediche e formazione dei dipendenti, con scadenze e giorni residui.
+description: Abilitazioni e formazione dei dipendenti, con scadenze e giorni residui.
 ---
 
-La vista **Idoneità** raccoglie le certificazioni dei dipendenti del cantiere selezionato: abilitazioni, visite mediche, corsi di formazione e altri attestati, ciascuno con ente o medico, data di rilascio, scadenza ed esito.
+La vista **Idoneità** raccoglie le certificazioni dei dipendenti del cantiere selezionato: abilitazioni, corsi di formazione e altri attestati, ciascuno con ente, data di rilascio, scadenza ed esito.
 
 A differenza dei dati che arrivano dai sistemi di cantiere, le certificazioni si inseriscono e si mantengono dall'applicazione. Lo stato non è un campo salvato: viene calcolato dalla data di scadenza ogni volta che l'elenco viene letto, quindi non c'è nulla da riallineare.
 
@@ -14,7 +14,7 @@ A cosa serve: sapere chi è idoneo, con quale attestato e fino a quando.
 1. Apri **Idoneità** dalla navigazione, nel gruppo **Gestione**.
 2. Leggi i quattro contatori in alto: **Scadute**, **In scadenza**, **Valide** e **Senza scadenza**.
 3. Restringi l'elenco con i menu **Dipendente**, **Categoria** e **Stato**.
-4. Leggi la tabella: **Dipendente**, **Categoria**, **Certificato**, **Ente o medico**, **Rilascio**, **Scadenza**, **Giorni residui** e **Stato**.
+4. Leggi la tabella: **Dipendente**, **Categoria**, **Certificato**, **Ente**, **Rilascio**, **Scadenza**, **Giorni residui** e **Stato**.
 5. Clicca un'intestazione per ordinare: il primo clic ordina in modo crescente, il secondo in modo decrescente.
 6. Svuota i filtri per tornare all'elenco completo.
 
@@ -48,14 +48,20 @@ Il pulsante **Nuova certificazione** è disponibile per owner ed editor con acce
 
 1. Premi **Nuova certificazione**.
 2. Scegli il **Dipendente** dall'elenco dei dipendenti del cantiere.
-3. Scegli la **Categoria**: **Abilitazione**, **Visita medica**, **Formazione** o **Altro**.
+3. Scegli la **Categoria**: **Abilitazione**, **Formazione** o **Altro**.
 4. Scrivi il **Certificato**, obbligatorio, da 1 a 120 caratteri.
-5. Aggiungi, se servono, **Ente o medico** (fino a 200 caratteri), **Rilascio**, **Scadenza**, **Esito** (fino a 500 caratteri) e **Note** (fino a 2000 caratteri).
+5. Aggiungi, se servono, **Ente** (fino a 200 caratteri), **Rilascio**, **Scadenza**, **Esito** (fino a 500 caratteri) e **Note** (fino a 2000 caratteri).
 6. Premi **Salva certificazione**. La finestra si chiude, i contatori e l'elenco si aggiornano e compare il messaggio «Certificazione salvata».
 
 Per correggere una riga, premi **Modifica** sulla riga stessa: si apre la stessa finestra con i valori attuali e il pulsante diventa **Salva modifiche**. Per un editor senza il permesso **Nominativi e ore individuali**, il modulo di modifica mantiene il dipendente già associato e omette il selettore.
 
 La **scadenza** non può precedere il **rilascio**: se le due date sono invertite il salvataggio viene rifiutato. Una certificazione senza scadenza resta **Senza scadenza** e non genera avvisi.
+
+## La categoria medica non è in questa versione
+
+La categoria strutturata **Visita medica** è esclusa da questa versione: il menu offre solo **Abilitazione**, **Formazione** e **Altro**. Le certificazioni mediche eventualmente presenti da versioni precedenti restano conservate nel database ma non compaiono nell'elenco, nei contatori né nel pannello delle scadenze; l'API risponde «non trovata» sulle letture e sulle modifiche di quelle righe. Nessuna riga esistente viene eliminata automaticamente.
+
+La disattivazione della categoria non esamina né blocca i contenuti: testi liberi, esiti, note e allegati possono comunque contenere informazioni sulla salute. Non caricare referti, diagnosi o documenti medici.
 
 ## Eliminare una certificazione
 

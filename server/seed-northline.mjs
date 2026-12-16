@@ -606,16 +606,10 @@ const CERTIFICATES = [
   ['training', -7, 'Formazione lavori in quota', 'Work at height training'],
   ['training', 5, 'Formazione primo soccorso', 'First aid training'],
   ['training', 12, 'Formazione antincendio', 'Fire warden training'],
-  ['medical', 26, 'Visita periodica di idoneità', 'Periodic fitness assessment'],
-  ['medical', 80, 'Visita periodica di idoneità', 'Periodic fitness assessment'],
   ['qualification', 96, 'Abilitazione PLE', 'MEWP operator qualification'],
-  ['medical', 105, 'Visita di idoneità alla mansione', 'Fitness assessment for assigned work'],
-  ['medical', 120, 'Visita periodica di idoneità', 'Periodic fitness assessment'],
-  ['medical', 135, 'Visita di idoneità alla mansione', 'Fitness assessment for assigned work'],
   ['training', 149, 'Formazione sicurezza elettrica', 'Electrical safety training'],
   ['training', 180, 'Formazione accesso al cantiere', 'Site induction training'],
   ['training', 210, 'Formazione su rischi di interferenza', 'Training on risks from overlapping work'],
-  ['medical', 250, 'Visita periodica di idoneità', 'Periodic fitness assessment'],
   ['qualification', 279, 'Abilitazione carrello elevatore', 'Forklift operator qualification'],
 ];
 
@@ -876,7 +870,7 @@ function addAttendance({ site, key, day, stamp, editor, local, company, addSite 
     addSite('employee_certifications', { id: key('certification', index), employee_id: key('employee', index % people.length),
       category, name: local([it, en]), issuer: local(['Ente di prova simulato', 'Simulated assessment provider']),
       issued_on: addDays(expires, -365), expires_on: expires,
-      outcome: category === 'medical' ? local(['Idoneità registrata', 'Fitness recorded']) : null, created_at: stamp(19), updated_at: stamp(19) });
+      outcome: null, created_at: stamp(19), updated_at: stamp(19) });
   }
 }
 

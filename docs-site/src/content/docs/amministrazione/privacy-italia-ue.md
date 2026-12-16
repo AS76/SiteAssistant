@@ -29,7 +29,7 @@ L'autorità di controllo italiana è il **Garante per la protezione dei dati per
 
 Registrare una semplice scadenza formativa non equivale a conservare informazioni mediche. Tuttavia, un campo che identifica una persona e il suo stato di idoneità sanitaria può costituire **dato relativo alla salute**; l'assenza di una diagnosi non elimina automaticamente questa qualificazione.
 
-Nel modulo Idoneità sono disponibili categorie relative a visite mediche, esiti e note. Le aziende devono valutare con il proprio DPO o consulente e, ove necessario, con il medico competente, quali informazioni possano essere legittimamente comunicate e da chi. Non utilizzare note libere e fotografie per raccogliere dettagli clinici non necessari.
+Nel modulo Idoneità la categoria strutturata delle visite mediche è esclusa da questa versione: il menu offre solo abilitazioni, formazione e altro, le righe pregresse restano conservate ma non mostrate e nulla viene eliminato automaticamente. La disattivazione della categoria non esamina i contenuti: testi liberi, esiti, note e allegati possono comunque contenere dati sulla salute. Non caricare referti, diagnosi o documenti medici; le aziende devono valutare con il proprio DPO o consulente e, ove necessario, con il medico competente, quali informazioni possano essere legittimamente comunicate e da chi.
 
 Le eventuali obbligazioni di documentazione HSE non giustificano, da sole, l'accesso generalizzato a qualunque dato sanitario da parte di committenti o contractor.
 

@@ -27370,6 +27370,14 @@
     "relation": "document_revisions",
     "sql": "CREATE TRIGGER document_revisions_no_update BEFORE UPDATE ON document_revisions\nBEGIN SELECT RAISE(ABORT, 'document_revisions is immutable'); END"
   },
+  "trigger employee_certifications_medical_insert_guard": {
+    "relation": "employee_certifications",
+    "sql": "CREATE TRIGGER employee_certifications_medical_insert_guard\nBEFORE INSERT ON employee_certifications\nFOR EACH ROW WHEN NEW.category = 'medical'\nBEGIN\n  SELECT RAISE(ABORT, 'employee_certifications.category cannot be medical');\nEND"
+  },
+  "trigger employee_certifications_medical_update_guard": {
+    "relation": "employee_certifications",
+    "sql": "CREATE TRIGGER employee_certifications_medical_update_guard\nBEFORE UPDATE OF category ON employee_certifications\nFOR EACH ROW WHEN NEW.category = 'medical'\nBEGIN\n  SELECT RAISE(ABORT, 'employee_certifications.category cannot be medical');\nEND"
+  },
   "trigger handover_attestations_no_delete": {
     "relation": "handover_attestations",
     "sql": "CREATE TRIGGER handover_attestations_no_delete BEFORE DELETE ON handover_attestations\nBEGIN SELECT RAISE(ABORT, 'handover_attestations is append-only'); END"

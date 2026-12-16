@@ -4,8 +4,19 @@ import { randomUUID } from 'node:crypto';
 import { EDIT_ROLES, WRITE_ROLES, RepositoryError, requireRole, getSite } from './repository.mjs';
 
 // Personnel fitness records: who is allowed on site, with which qualification, until when.
-export const CERT_CATEGORIES = ['qualification', 'medical', 'training', 'other'];
+//
+// H3-6d: the structured medical certification category is excluded from the
+// initial release. The database still holds legacy 'medical' rows (migration
+// 114 refuses new writes with that value, without touching existing rows), but
+// the API never returns them: the lists and the reminders exclude them and a
+// direct read or write on one answers an opaque CERT_NOT_FOUND.
+export const CERT_CATEGORIES = ['qualification', 'training', 'other'];
 export const CERT_STATUSES = ['expired', 'expiring', 'valid', 'no_expiry'];
+// Categories that predate the H3-6d exclusion. Rows with these values stay in
+// the database unchanged; they are hidden from every read path and never
+// mutated through the API. Internal constants, so the filter is spelled as SQL
+// literals shared verbatim by both drivers.
+const HIDDEN_CATEGORY_SQL = ['medical'].map(category => `'${category}'`).join(', ');
 // Reminders are read by the people who run fitness checks, not by every member.
 export const CERT_REMINDER_ROLES = ['owner', 'editor', 'verifier'];
 export const DEFAULT_REMINDER_DAYS = 5;
@@ -119,7 +130,7 @@ export async function listCertifications(db, { siteId, employeeId, status, categ
   const window = reminderWindow(settings.certification_reminder_days, within);
   if (!Number.isInteger(window) || window < 0 || window > 365) invalid('within must be an integer between 0 and 365.');
   await certRole(db, site, user, WRITE_ROLES);
-  const clauses = ['site_id = ?', 'deleted_at IS NULL'];
+  const clauses = ['site_id = ?', 'deleted_at IS NULL', `category NOT IN (${HIDDEN_CATEGORY_SQL})`];
   const values = [site];
   if (employeeId) { clauses.push('employee_id = ?'); values.push(validId(employeeId, 'employee_id')); }
   if (category) { clauses.push('category = ?'); values.push(category); }
@@ -139,7 +150,8 @@ export async function expiringCertifications(db, { siteId } = {}, user) {
   const leadDays = Number(settings.certification_reminder_days ?? DEFAULT_REMINDER_DAYS);
   if (leadDays === 0) return [];
   const rows = await db.all(`SELECT ${CERT_COLUMNS} FROM employee_certifications
-    WHERE site_id = ? AND deleted_at IS NULL AND expires_on IS NOT NULL
+    WHERE site_id = ? AND deleted_at IS NULL AND category NOT IN (${HIDDEN_CATEGORY_SQL})
+      AND expires_on IS NOT NULL
     ORDER BY expires_on, name, id`, site);
   return rows.map(row => withStatus(row, leadDays)).filter(row => row.status === 'expiring');
 }
@@ -185,7 +197,10 @@ export async function updateCertification(db, id, input, user) {
     // A no-op write locks the live row before reading its audit snapshot on both drivers.
     await tx.run('UPDATE employee_certifications SET id = id WHERE id = ? AND deleted_at IS NULL', validId(id, 'id'));
     const cert = await tx.get(`SELECT ${CERT_COLUMNS} FROM employee_certifications WHERE id = ? AND deleted_at IS NULL`, validId(id, 'id'));
-    if (!cert) fail(404, 'Certification not found.', 'CERT_NOT_FOUND');
+    // A legacy row outside the active categories (the excluded structured
+    // medical ones) is preserved but not exposed: reads and writes on it answer
+    // the same opaque not-found as a missing row, and its data stays untouched.
+    if (!cert || !CERT_CATEGORIES.includes(cert.category)) fail(404, 'Certification not found.', 'CERT_NOT_FOUND');
     await certRole(tx, cert.site_id, user, EDIT_ROLES);
     const next = { ...cert };
     if (input.name !== undefined) next.name = validName(input.name);
@@ -214,7 +229,9 @@ export async function deleteCertification(db, id, user) {
     // A no-op write locks the live row before reading its audit snapshot on both drivers.
     await tx.run('UPDATE employee_certifications SET id = id WHERE id = ? AND deleted_at IS NULL', validId(id, 'id'));
     const cert = await tx.get(`SELECT ${CERT_COLUMNS} FROM employee_certifications WHERE id = ? AND deleted_at IS NULL`, validId(id, 'id'));
-    if (!cert) fail(404, 'Certification not found.', 'CERT_NOT_FOUND');
+    // Same opaque boundary as updateCertification: legacy rows stay preserved
+    // and untouched; only rows in the active categories can be deleted.
+    if (!cert || !CERT_CATEGORIES.includes(cert.category)) fail(404, 'Certification not found.', 'CERT_NOT_FOUND');
     await certRole(tx, cert.site_id, user, EDIT_ROLES);
     const at = new Date().toISOString();
     await tx.run('UPDATE employee_certifications SET deleted_at = ? WHERE id = ?', at, cert.id);

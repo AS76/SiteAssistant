@@ -150,7 +150,7 @@ test('PostgreSQL migrations initialize an empty PGlite schema and repeat without
 });
 
 for (const [driver, open] of [['sqlite', temporarySqlite], ['pg', temporaryPGlite]]) {
-  test(`${driver} 060 through 113 append one migration each and preserve existing records`, async t => {
+  test(`${driver} 060 through 114 append one migration each and preserve existing records`, async t => {
     const { db } = await open(t);
     const site = randomUUID(), tool = randomUUID(), task = randomUUID(), deviation = randomUUID(), asset = randomUUID(), attachment = randomUUID();
     const author = randomUUID(), message = randomUUID();
@@ -206,7 +206,7 @@ for (const [driver, open] of [['sqlite', temporarySqlite], ['pg', temporaryPGlit
     const index = committed.indexOf('059');
     t.assert.ok(index >= 0);
     t.assert.deepStrictEqual(committed.slice(index + 1),
-      ['060', '061', '062', '063', '064', '065', '066', '067', '068', '069', '070', '071', '072', '073', '074', '075', '076', '077', '078', '079', '080', '081', '082', '083', '084', '085', '086', '087', '088', '089', '090', '091', '093', '094', '095', '096', '097', '098', '099', '100', '101', '102', '103', '104', '105', '106', '107', '108', '109', '110', '111', '112', '113']);
+      ['060', '061', '062', '063', '064', '065', '066', '067', '068', '069', '070', '071', '072', '073', '074', '075', '076', '077', '078', '079', '080', '081', '082', '083', '084', '085', '086', '087', '088', '089', '090', '091', '093', '094', '095', '096', '097', '098', '099', '100', '101', '102', '103', '104', '105', '106', '107', '108', '109', '110', '111', '112', '113', '114']);
     t.assert.deepStrictEqual({ ...await db.get('SELECT * FROM tools WHERE id = ?', tool) }, { ...toolBefore });
     t.assert.deepStrictEqual({ ...await db.get('SELECT * FROM tasks WHERE id = ?', task) }, { ...taskBefore });
     t.assert.strictEqual(taskBefore.company, null);
@@ -298,6 +298,47 @@ for (const [driver, open] of [['sqlite', temporarySqlite], ['pg', temporaryPGlit
       source, asset_id, recorded_path, linked_at, linked_by)
       VALUES (?, ?, ?, 1, 'attachment', ?, 'Example / asset', ?, ?)`,
     randomUUID(), site, randomUUID(), asset, at, user), /foreign key/i);
+  });
+
+  test(`${driver} 114 excludes new medical certifications and preserves existing legacy rows`, async t => {
+    const { db } = await open(t);
+    const at = '2026-01-01T00:00:00.000Z';
+    const site = randomUUID(), employee = randomUUID(), legacy = randomUUID();
+    await migrate(observeMigrations(db, [], async version => {
+      if (version !== '113') return;
+      await db.run('INSERT INTO sites (id, code, name, created_at) VALUES (?, ?, ?, ?)',
+        site, 'MEDICAL-114', 'Legacy medical site', at);
+      await db.run(`INSERT INTO employees (id, site_id, employee_no, first_name, last_name, created_at)
+        VALUES (?, ?, 'SYN-114', 'Synthetic', 'Worker', ?)`, employee, site, at);
+      await db.run(`INSERT INTO employee_certifications
+        (id, site_id, employee_id, category, name, created_at, updated_at)
+        VALUES (?, ?, ?, 'medical', 'Legacy fitness check', ?, ?)`, legacy, site, employee, at, at);
+    }), { driver, demoSandbox: false });
+
+    // The pre-existing row survives the migration unchanged (timestamps are
+    // driver-shaped, so they stay out of the comparison).
+    t.assert.deepStrictEqual({ ...await db.get(`SELECT id, site_id, employee_id, category, name, issuer, issued_on,
+        expires_on, outcome, notes, deleted_at FROM employee_certifications WHERE id = ?`, legacy) }, {
+      id: legacy, site_id: site, employee_id: employee, category: 'medical', name: 'Legacy fitness check',
+      issuer: null, issued_on: null, expires_on: null, outcome: null, notes: null, deleted_at: null,
+    });
+    // New writes cannot set the category to medical, insert or update.
+    await t.assert.rejects(() => db.run(`INSERT INTO employee_certifications
+        (id, site_id, employee_id, category, name, created_at, updated_at)
+        VALUES (?, ?, ?, 'medical', 'New medical', ?, ?)`, randomUUID(), site, employee, at, at), /cannot be medical/);
+    await t.assert.rejects(() => db.run('UPDATE employee_certifications SET category = ? WHERE id = ?', 'medical', legacy),
+      /cannot be medical/);
+    // Allowed categories still insert, and unrelated updates keep working:
+    // renaming, the soft delete and moving a legacy row to an allowed category.
+    const allowed = randomUUID();
+    await db.run(`INSERT INTO employee_certifications
+        (id, site_id, employee_id, category, name, created_at, updated_at)
+        VALUES (?, ?, ?, 'training', 'New training', ?, ?)`, allowed, site, employee, at, at);
+    await db.run('UPDATE employee_certifications SET name = ? WHERE id = ?', 'Legacy renamed', legacy);
+    await db.run('UPDATE employee_certifications SET category = ? WHERE id = ?', 'training', legacy);
+    t.assert.strictEqual((await db.get('SELECT category FROM employee_certifications WHERE id = ?', legacy)).category, 'training');
+    await db.run('UPDATE employee_certifications SET deleted_at = ? WHERE id = ?', at, legacy);
+    t.assert.ok((await db.get('SELECT deleted_at FROM employee_certifications WHERE id = ?', legacy)).deleted_at != null);
   });
 
   test(`${driver} 088 backfills memberships and exposes only effective assignments through the compatibility view`, async t => {

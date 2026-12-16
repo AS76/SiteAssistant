@@ -634,5 +634,11 @@
     "file": "113_module_preset_existing_standard.sql",
     "sqlite": "c54dcd6abdddd708ae8c61340e410c6b400da187355840a5ca449c6509437699",
     "pg": "c54dcd6abdddd708ae8c61340e410c6b400da187355840a5ca449c6509437699"
+  },
+  {
+    "version": "114",
+    "file": "114_certification_medical_exclusion.sql",
+    "sqlite": "84d2fa8d9dc399e4a11d75917cf83aba3a64538d5f6761d583b894ed68aa0a76",
+    "pg": "e3c6b5a5a713ef098867bdb0ba5bcd32d8481d258e3cd0743378c0967e08a2ed"
   }
 ]

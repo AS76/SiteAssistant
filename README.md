@@ -69,7 +69,7 @@ Features are subject to the selected site's roles, module permissions and deploy
 | Area | Current capabilities |
 | --- | --- |
 | **HSE** | Near misses, accidents, observations, severity, location, measures and number of people involved |
-| **Fitness** | Training, certifications and medical-check validity, expiry and computed status |
+| **Fitness** | Training and certifications with expiry and computed status; the structured medical category is excluded from this release |
 | **Tools** | Contractor equipment register with status and location |
 | **Audit trail** | Change history and logical deletion for supported records |
 

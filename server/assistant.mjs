@@ -81,8 +81,9 @@ const DEFAULT_PROVIDER = providerPolicy();
 // diary and deviations are filtered, and names or personal identifiers, free-text personal
 // data, health/eligibility records and personal documents are not exposed by default.
 // Credentials are never in scope. Filtering the SELECT here is the boundary itself, so the
-// model cannot obtain a withheld field by asking for it.
-const FAMILIES = {
+// model cannot obtain a withheld field by asking for it. Personnel fitness records
+// (employee_certifications) are deliberately absent from this list.
+export const FAMILIES = {
   deviations: { table: 'deviations', label: 'deviation_no',
     columns: 'id, deviation_no, title, COALESCE(workflow_status, status) AS status, priority, creation_date, closed_date',
     statusExpression: 'COALESCE(workflow_status, status)',

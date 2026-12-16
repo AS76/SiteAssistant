@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { createSite, updateSiteAssistant } from '../server/repository.mjs';
-import { chat, allowRequest, MAX_PER_WINDOW, providerPolicy } from '../server/assistant.mjs';
+import { chat, allowRequest, MAX_PER_WINDOW, providerPolicy, FAMILIES } from '../server/assistant.mjs';
 import { authFixture } from './helpers/auth.mjs';
 import { openSqliteTestDb } from './helpers/db.mjs';
 
@@ -19,6 +19,13 @@ async function fixture() {
     VALUES (?, ?, 'DEV-777', 'Synthetic open deviation', 'open', '2026-11-01T08:00:00.000Z')`, randomUUID(), site.id);
   return { db, auth, site, close: database.close };
 }
+
+test('assistant: personnel fitness records are outside the readable families', () => {
+  // H3-6d and the assistant data matrix: the model can only read the families
+  // listed here, and certifications must never appear among them.
+  assert.ok(!Object.values(FAMILIES).some(family => family.table === 'employee_certifications'),
+    'employee_certifications must stay outside the assistant readable families');
+});
 
 test('assistant: a tool call is executed against the site and its rows become citations', async t => {
   const { db, auth, site, close } = await fixture();
