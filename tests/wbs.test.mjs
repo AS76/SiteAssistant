@@ -12,6 +12,8 @@ for (const driver of ['sqlite', 'pg']) test(`WBS ${driver}: migration, canonical
   const auth = await authFixture(db);
   const fixture = async (rows, options) => {
     const site = await createSite(db, { code: randomUUID(), name: 'Synthetic WBS site' });
+    // This synthetic fixture predates the minimal default and exercises WBS.
+    await db.run("UPDATE sites SET module_preset = 'standard' WHERE id = ?", site.id);
     for (const [role, user] of Object.entries(auth.users)) await db.run('INSERT INTO site_members VALUES (?, ?, ?)', site.id, user.id, role);
     const source = await wbsSource(db, site, rows, options);
     return { site, ...source };

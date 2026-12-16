@@ -16,6 +16,7 @@ for (const driver of ['sqlite', 'pg']) {
     } else {
       const pg = new PGlite(); t.after(() => pg.close());
       const adapt = connection => ({
+        kind: 'pg',
         exec: sql => connection.exec(sql),
         all: async (sql, ...params) => (await connection.query(translatePlaceholders(sql), params)).rows,
         get: async (sql, ...params) => (await connection.query(translatePlaceholders(sql), params)).rows[0],
