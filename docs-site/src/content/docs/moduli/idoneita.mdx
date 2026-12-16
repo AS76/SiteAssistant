@@ -59,7 +59,7 @@ La **scadenza** non può precedere il **rilascio**: se le due date sono invertit
 
 ## La categoria medica non è in questa versione
 
-La categoria strutturata **Visita medica** è esclusa da questa versione: il menu offre solo **Abilitazione**, **Formazione** e **Altro**. Le certificazioni mediche eventualmente presenti da versioni precedenti restano conservate nel database ma non compaiono nell'elenco, nei contatori né nel pannello delle scadenze; l'API risponde «non trovata» sulle letture e sulle modifiche di quelle righe. Nessuna riga esistente viene eliminata automaticamente.
+La categoria strutturata **Visita medica** è esclusa da questa versione: il menu offre solo **Abilitazione**, **Formazione** e **Altro**. Le certificazioni mediche eventualmente presenti da versioni precedenti restano conservate nel database ma non compaiono nell'elenco, nei contatori né nel pannello delle scadenze; l'API risponde «non trovata» sulle letture e sulle modifiche di quelle righe. Anche le voci di audit delle certificazioni mediche pregresse restano archiviate ma sono escluse dal pannello **Ultime modifiche** e da `GET /api/audit-events`, con o senza filtro, compresi contatori e paginazione. Nessuna riga esistente viene eliminata automaticamente.
 
 La disattivazione della categoria non esamina né blocca i contenuti: testi liberi, esiti, note e allegati possono comunque contenere informazioni sulla salute. Non caricare referti, diagnosi o documenti medici.
 

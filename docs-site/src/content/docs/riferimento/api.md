@@ -679,7 +679,7 @@ Ogni riga riporta `entity_type`, `entity_id`, `action` (`create`, `update`, `del
 
 L'interfaccia usa lo stesso endpoint nel pannello **Ultime modifiche** delle viste HSE, Idoneità e Attrezzature, con `limit=20` e senza `entity_id`; le pagine successive si leggono con `offset`. Le letture degli allegati agli eventi HSE compaiono nel pannello come azione `read`, con il nome del file; quelle degli allegati alle ispezioni no, perché il pannello filtra gli eventi, e si leggono con `entity_type=hse_inspection`.
 
-L'eliminazione è quindi **logica** per i quattro tipi eliminabili — eventi HSE, certificazioni, attrezzature del registro e attrezzature HSE: la riga sparisce dagli elenchi, dai contatori e dai dettagli e le letture successive rispondono con il codice «non trovato» del modulo, ma resta leggibile nel registro di audit. Codici dedicati del registro: `AUDIT_INVALID` (400) per un identificativo non UUID, un `entity_type` sconosciuto o filtri non validi.
+L'eliminazione è quindi **logica** per i quattro tipi eliminabili — eventi HSE, certificazioni, attrezzature del registro e attrezzature HSE: la riga sparisce dagli elenchi, dai contatori e dai dettagli e le letture successive rispondono con il codice «non trovato» del modulo, ma resta leggibile nel registro di audit. Fanno eccezione le certificazioni mediche pregresse escluse da H3-6d: le righe e le relative voci di audit restano archiviate, ma queste voci sono escluse da ogni lettura e conteggio del registro, con o senza filtro, paginazione compresa. Codici dedicati del registro: `AUDIT_INVALID` (400) per un identificativo non UUID, un `entity_type` sconosciuto o filtri non validi.
 
 ## Panoramica e assistente
 

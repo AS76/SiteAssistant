@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { PGlite } from '@electric-sql/pglite';
 import { createSite } from '../server/repository.mjs';
 import { createServer } from '../server/http.mjs';
+import { listAuditEvents, countAuditEvents, appendAuditEvent } from '../server/audit.mjs';
 import { listCertifications, createCertification, updateCertification, deleteCertification,
   certificationStatus, certificationSummary, reminderWindow, CERT_CATEGORIES } from '../server/certifications.mjs';
 import { translatePlaceholders } from '../server/storage/pg.mjs';
@@ -429,5 +430,120 @@ for (const driver of ['sqlite', 'pg']) test(`Employee certifications ${driver}`,
       issuer: 'Synthetic occupational health provider', issued_on: offsetDate(-370), expires_on: offsetDate(-5),
       outcome: 'Idoneo', notes: null, deleted_at: null,
     });
+  });
+
+  await t.test('legacy medical certification audit events are hidden from every read and count but preserved', async t => {
+    const f = await fixture();
+    const at = new Date().toISOString();
+    // Simulate legacy rows that predate the migration guard.
+    await db.exec(driver === 'sqlite'
+      ? 'DROP TRIGGER IF EXISTS employee_certifications_medical_insert_guard'
+      : 'DROP TRIGGER IF EXISTS employee_certifications_medical_insert_guard ON employee_certifications');
+    const legacyRow = (id, overrides = {}) => ({
+      id, site_id: f.site.id, employee_id: f.employeeId, category: 'medical', name: 'Legacy medical check',
+      issuer: 'Synthetic occupational health provider', issued_on: offsetDate(-370), expires_on: offsetDate(-5),
+      outcome: 'Idoneo', notes: null, created_at: at, updated_at: at, deleted_at: null, ...overrides,
+    });
+    const liveId = randomUUID();
+    const deletedId = randomUUID();
+    const live = legacyRow(liveId);
+    const deleted = legacyRow(deletedId, { name: 'Legacy deleted medical check' });
+    await db.run(`INSERT INTO employee_certifications
+        (id, site_id, employee_id, category, name, issuer, issued_on, expires_on, outcome, notes, created_at, updated_at)
+        VALUES (?, ?, ?, 'medical', ?, ?, ?, ?, ?, NULL, ?, ?)`,
+    liveId, f.site.id, f.employeeId, live.name, live.issuer, live.issued_on, live.expires_on, live.outcome, at, at);
+    await db.run(`INSERT INTO employee_certifications
+        (id, site_id, employee_id, category, name, issuer, issued_on, expires_on, outcome, notes, created_at, updated_at, deleted_at)
+        VALUES (?, ?, ?, 'medical', ?, ?, ?, ?, ?, NULL, ?, ?, ?)`,
+    deletedId, f.site.id, f.employeeId, deleted.name, deleted.issuer, deleted.issued_on, deleted.expires_on,
+    deleted.outcome, at, at, at);
+    const hiddenAudit = [];
+    const recordHidden = async input => {
+      await appendAuditEvent(db, input);
+      const row = await db.get(`SELECT id FROM audit_events WHERE site_id = ? AND entity_type = 'certification'
+        AND entity_id = ? ORDER BY at DESC, id DESC LIMIT 1`, f.site.id, input.entityId ?? (input.before ?? input.after).id);
+      hiddenAudit.push(row.id);
+    };
+    const eventAt = n => new Date(Date.UTC(2026, 0, 1, 0, 0, n)).toISOString();
+    await recordHidden({ entityType: 'certification', action: 'create', after: live, actor: users.editor.id, at: eventAt(1) });
+    await recordHidden({ entityType: 'certification', action: 'update', before: live,
+      after: { ...live, notes: 'Synthetic legacy note' }, actor: users.editor.id, at: eventAt(2) });
+    await recordHidden({ entityType: 'certification', action: 'create', after: deleted, actor: users.editor.id, at: eventAt(3) });
+    await recordHidden({ entityType: 'certification', action: 'update', before: deleted,
+      after: { ...deleted, name: 'Legacy updated medical check' }, actor: users.editor.id, at: eventAt(4) });
+    await recordHidden({ entityType: 'certification', action: 'delete', before: deleted, actor: users.editor.id, at: eventAt(5) });
+    // Orphan snapshots whose employee_certifications row no longer exists.
+    const orphanId = randomUUID();
+    await recordHidden({ entityType: 'certification', action: 'create', entityId: orphanId,
+      after: legacyRow(orphanId, { name: 'Orphan medical snapshot' }), actor: users.editor.id, at: eventAt(6) });
+    await recordHidden({ entityType: 'certification', action: 'update', entityId: orphanId,
+      before: legacyRow(orphanId, { category: 'medical' }),
+      after: legacyRow(orphanId, { category: 'qualification' }), actor: users.editor.id, at: eventAt(7) });
+
+    const qualification = await f.create({ name: 'Active qualification', category: 'qualification', expiresOn: offsetDate(4) });
+    await updateCertification(db, qualification.id, { notes: 'Synthetic updated qualification' }, users.editor);
+    const training = await f.create({ name: 'Active training', category: 'training', expiresOn: offsetDate(100) });
+    const visibleAudit = await db.all(`SELECT id, action FROM audit_events
+      WHERE site_id = ? AND entity_type = 'certification' AND entity_id IN (?, ?) ORDER BY at DESC, id DESC`,
+    f.site.id, qualification.id, training.id);
+    t.assert.strictEqual(visibleAudit.length, 3);
+
+    const storedBefore = await db.all(`SELECT id, site_id, entity_type, entity_id, action, at, actor, changes
+      FROM audit_events WHERE site_id = ? ORDER BY id`, f.site.id);
+    const legacyRowsBefore = await db.all(`SELECT id, category, name, deleted_at FROM employee_certifications
+      WHERE id IN (?, ?) ORDER BY id`, liveId, deletedId);
+
+    const filtered = await listAuditEvents(db, { siteId: f.site.id, entityType: 'certification' }, users.owner);
+    t.assert.deepStrictEqual(new Set(filtered.map(event => event.id)),
+      new Set(visibleAudit.map(event => event.id)));
+    t.assert.strictEqual(filtered.length, 3);
+    const unfiltered = await listAuditEvents(db, { siteId: f.site.id }, users.owner);
+    t.assert.deepStrictEqual(new Set(unfiltered.map(event => event.id)),
+      new Set(visibleAudit.map(event => event.id)));
+    t.assert.strictEqual(unfiltered.length, 3);
+    for (const hidden of hiddenAudit) t.assert.ok(!unfiltered.some(event => event.id === hidden));
+    t.assert.strictEqual(await countAuditEvents(db, { siteId: f.site.id, entityType: 'certification' }, users.owner), 3);
+    t.assert.strictEqual(await countAuditEvents(db, { siteId: f.site.id }, users.owner), 3);
+    for (const hiddenId of [liveId, deletedId, orphanId]) {
+      t.assert.deepStrictEqual(await listAuditEvents(db, {
+        siteId: f.site.id, entityType: 'certification', entityId: hiddenId,
+      }, users.owner), []);
+      t.assert.strictEqual(await countAuditEvents(db, {
+        siteId: f.site.id, entityType: 'certification', entityId: hiddenId,
+      }, users.owner), 0);
+    }
+
+    const page = await listAuditEvents(db, { siteId: f.site.id, limit: 2, offset: 1 }, users.owner);
+    t.assert.deepStrictEqual(page.map(event => event.id), unfiltered.slice(1, 3).map(event => event.id));
+    t.assert.deepStrictEqual(await listAuditEvents(db, { siteId: f.site.id, offset: 3 }, users.owner), []);
+
+    for (const cookie of [cookies.owner, cookies.verifier]) {
+      const panel = await api(`/api/audit-events?site_id=${f.site.id}&entity_type=certification&limit=20`, { cookie });
+      t.assert.strictEqual(panel.status, 200);
+      t.assert.strictEqual(panel.headers['x-total-count'], '3');
+      t.assert.deepStrictEqual(new Set(panel.body.map(event => event.id)),
+        new Set(visibleAudit.map(event => event.id)));
+      const site = await api(`/api/audit-events?site_id=${f.site.id}&limit=2&offset=1`, { cookie });
+      t.assert.strictEqual(site.status, 200);
+      t.assert.strictEqual(site.headers['x-total-count'], '3');
+      t.assert.deepStrictEqual(site.body.map(event => event.id), unfiltered.slice(1, 3).map(event => event.id));
+      const legacyById = await api(`/api/audit-events?site_id=${f.site.id}&entity_type=certification&entity_id=${deletedId}`, { cookie });
+      t.assert.strictEqual(legacyById.status, 200);
+      t.assert.strictEqual(legacyById.headers['x-total-count'], '0');
+      t.assert.deepStrictEqual(legacyById.body, []);
+    }
+    for (const cookie of [cookies.editor, cookies.viewer]) {
+      t.assert.strictEqual((await api(`/api/audit-events?site_id=${f.site.id}`, { cookie })).status, 403);
+    }
+
+    const storedAfter = await db.all(`SELECT id, site_id, entity_type, entity_id, action, at, actor, changes
+      FROM audit_events WHERE site_id = ? ORDER BY id`, f.site.id);
+    t.assert.deepStrictEqual(storedAfter, storedBefore);
+    t.assert.strictEqual(storedAfter.length, hiddenAudit.length + 3);
+    for (const hidden of hiddenAudit) t.assert.ok(storedAfter.some(row => row.id === hidden));
+    const legacyRowsAfter = await db.all(`SELECT id, category, name, deleted_at FROM employee_certifications
+      WHERE id IN (?, ?) ORDER BY id`, liveId, deletedId);
+    t.assert.deepStrictEqual(legacyRowsAfter, legacyRowsBefore);
+    t.assert.ok(legacyRowsAfter.every(row => row.category === 'medical'));
   });
 });

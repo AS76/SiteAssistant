@@ -679,7 +679,7 @@ Each row carries `entity_type`, `entity_id`, `action` (`create`, `update`, `dele
 
 The interface uses the same endpoint in the **Latest changes** panel of the HSE, Fitness and Tools views, with `limit=20` and no `entity_id`; further pages are read with `offset`. Reads of HSE event attachments appear in the panel as the `read` action, with the file name; reads of inspection attachments do not, because the panel filters events, and are read with `entity_type=hse_inspection`.
 
-Deletion is therefore **logical** for the four deletable types — HSE events, certificates, tools from the register and HSE assets: the row disappears from the lists, the counters and the details and later reads return the module's “not found” code, but it stays readable in the audit register. Dedicated codes of the register: `AUDIT_INVALID` (400) for a non-UUID identifier, an unknown `entity_type` or invalid filters.
+Deletion is therefore **logical** for the four deletable types — HSE events, certificates, tools from the register and HSE assets: the row disappears from the lists, the counters and the details and later reads return the module's “not found” code, but it stays readable in the audit register. Legacy medical certificates excluded by H3-6d are the exception: their rows and audit entries stay stored, but those entries are excluded from every register read and count, filtered or unfiltered, pagination included. Dedicated codes of the register: `AUDIT_INVALID` (400) for a non-UUID identifier, an unknown `entity_type` or invalid filters.
 
 ## Overview and assistant
 

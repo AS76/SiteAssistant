@@ -60,7 +60,7 @@ The **expiry** date cannot precede the **issue** date: if the two dates are swap
 
 ## The medical category is not in this release
 
-The structured **Medical check** category is excluded from this release: the menu offers only **Qualification**, **Training** and **Other**. Medical certifications that may exist from earlier versions stay preserved in the database but do not appear in the list, the counters or the expiry panel; the API answers “not found” on reads and writes of those rows. No existing row is deleted automatically.
+The structured **Medical check** category is excluded from this release: the menu offers only **Qualification**, **Training** and **Other**. Medical certifications that may exist from earlier versions stay preserved in the database but do not appear in the list, the counters or the expiry panel; the API answers “not found” on reads and writes of those rows. Audit entries for legacy medical certifications are also preserved but excluded from the **Latest changes** panel and from `GET /api/audit-events`, filtered or unfiltered, including counters and pagination. No existing row is deleted automatically.
 
 Disabling the category does not inspect or block content: free text, outcomes, notes and attachments can still contain health information. Do not upload medical reports, diagnoses or medical documents.
 

@@ -83,6 +83,26 @@ export async function appendAttachmentRead(db, attachment, user) {
   JSON.stringify({ attachment: { id: attachment.id, filename: attachment.filename } }));
 }
 
+// H3-6d: legacy structured medical certifications are preserved, together
+// with their audit rows, but neither the rows nor their snapshots are exposed
+// by any audit read. The entity row check is portable SQL and keeps the event
+// hidden even when its diff does not mention the category (a notes edit, for
+// example); the JSON fallback covers orphan snapshots whose entity row is gone.
+async function hiddenMedicalCertificationAuditEventIds(db, siteId) {
+  const rows = await db.all(`SELECT id, changes FROM audit_events
+    WHERE site_id = ? AND entity_type = 'certification' AND changes LIKE ?`, siteId, '%medical%');
+  const ids = [];
+  for (const row of rows) {
+    let changes;
+    try { changes = JSON.parse(row.changes); } catch { continue; }
+    const category = changes?.category;
+    if (category === 'medical'
+      || (category && typeof category === 'object'
+        && (category.from === 'medical' || category.to === 'medical'))) ids.push(row.id);
+  }
+  return ids;
+}
+
 // The target kinds whose module the reader is denied. Their snapshots stay in
 // the audit log and stay readable by whoever keeps the permission; they are
 // withheld only from the reader who cannot read the module the target belongs to.
@@ -168,6 +188,16 @@ async function filters(db, { siteId, entityType, entityId }, user) {
     clauses.push('entity_id = ?');
     values.push(entityType === 'hse_inspection_template' && seededTemplateId.test(entityId)
       ? templateAuditId(entityId) : validId(entityId, 'entity_id'));
+  }
+  // Legacy medical certification events stay stored but are withheld from every
+  // filtered and unfiltered read and count, including the UI panels.
+  clauses.push(`NOT (audit_events.entity_type = 'certification' AND EXISTS (
+    SELECT 1 FROM employee_certifications cert
+    WHERE cert.id = audit_events.entity_id AND cert.category = 'medical'))`);
+  const hiddenMedicalEvents = await hiddenMedicalCertificationAuditEventIds(db, site);
+  if (hiddenMedicalEvents.length) {
+    clauses.push(`audit_events.id NOT IN (${hiddenMedicalEvents.map(() => '?').join(', ')})`);
+    values.push(...hiddenMedicalEvents);
   }
   return { where: clauses.join(' AND '), values };
 }
