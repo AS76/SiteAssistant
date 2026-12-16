@@ -3295,6 +3295,9 @@
   "function document_revisions_immutable()": {
     "definition": "CREATE OR REPLACE FUNCTION document_revisions_immutable()\n RETURNS trigger\n LANGUAGE plpgsql\nAS $function$\nBEGIN\n  IF TG_OP = 'UPDATE' THEN\n    RAISE EXCEPTION 'document_revisions is immutable';\n  END IF;\n  IF TG_OP = 'DELETE' AND EXISTS (SELECT 1 FROM documents WHERE id = OLD.document_id) THEN\n    RAISE EXCEPTION 'document_revisions is immutable';\n  END IF;\n  RETURN OLD;\nEND;\n$function$\n"
   },
+  "function employee_certifications_category_guard()": {
+    "definition": "CREATE OR REPLACE FUNCTION employee_certifications_category_guard()\n RETURNS trigger\n LANGUAGE plpgsql\nAS $function$\nBEGIN\n  IF NEW.category = 'medical' THEN\n    RAISE EXCEPTION 'employee_certifications.category cannot be medical';\n  END IF;\n  RETURN NEW;\nEND;\n$function$\n"
+  },
   "function handover_attestations_append_only()": {
     "definition": "CREATE OR REPLACE FUNCTION handover_attestations_append_only()\n RETURNS trigger\n LANGUAGE plpgsql\nAS $function$\nBEGIN RAISE EXCEPTION 'handover_attestations is append-only'; END;\n$function$\n"
   },
@@ -18138,6 +18141,14 @@
   },
   "trigger document_revisions.document_revisions_no_truncate": {
     "definition": "CREATE TRIGGER document_revisions_no_truncate BEFORE TRUNCATE ON document_revisions FOR EACH STATEMENT EXECUTE FUNCTION document_revisions_immutable()",
+    "enabled": "O"
+  },
+  "trigger employee_certifications.employee_certifications_medical_insert_guard": {
+    "definition": "CREATE TRIGGER employee_certifications_medical_insert_guard BEFORE INSERT ON employee_certifications FOR EACH ROW EXECUTE FUNCTION employee_certifications_category_guard()",
+    "enabled": "O"
+  },
+  "trigger employee_certifications.employee_certifications_medical_update_guard": {
+    "definition": "CREATE TRIGGER employee_certifications_medical_update_guard BEFORE UPDATE OF category ON employee_certifications FOR EACH ROW EXECUTE FUNCTION employee_certifications_category_guard()",
     "enabled": "O"
   },
   "trigger handover_attestations.handover_attestations_no_mutation": {

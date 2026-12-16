@@ -43,7 +43,7 @@ const EXPECTED = {
   tasks: 82,
   diary: 249,
   attachments: NORTHLINE_ATTACHMENTS + FITT_MEDIA,
-  demo_seed_records: 6768 + FITT_MEDIA,
+  demo_seed_records: 6728 + FITT_MEDIA,
   demo_sandbox_sites: 7,
 };
 
@@ -222,6 +222,8 @@ test('SQLite rebuild from a missing file', async t => {
       // The ledger covers both datasets, including the Northline ownership rows.
       assert.ok(Number((await db.get("SELECT COUNT(*) AS count FROM demo_seed_records WHERE table_name = 'sites'")).count) >= 7);
       assert.ok(Number((await db.get("SELECT COUNT(*) AS count FROM demo_seed_records WHERE table_name LIKE 'northline:%'")).count) > 0);
+      // H3-6d: a rebuilt demo contains no structured medical certification.
+      assert.equal(Number((await db.get("SELECT COUNT(*) AS count FROM employee_certifications WHERE category = 'medical'")).count), 0);
     });
   });
 

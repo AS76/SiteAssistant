@@ -161,6 +161,16 @@ test('lookupDataMap finds canonical tables and rejects unknown ones', () => {
   assert.equal(lookupDataMap('no_such_table'), undefined);
 });
 
+test('personnel fitness records stay outside exports and the assistant data matrix', () => {
+  // H3-6d boundary, stated declaratively: the certifications table has no
+  // export path and is never exposed to the assistant, so the excluded
+  // structured medical category cannot leak through either channel.
+  const certifications = lookupDataMap('employee_certifications');
+  assert.ok(certifications);
+  assert.equal(certifications.export, false, 'employee_certifications must not be exported');
+  assert.equal(certifications.exposedToAI, false, 'employee_certifications must stay outside the assistant readable families');
+});
+
 test('the summary is counts only: no table, column, purpose or secret value leaks', () => {
   const summary = dataMapSummary();
   assert.deepEqual(Object.keys(summary), [

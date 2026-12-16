@@ -744,16 +744,12 @@ export function plan() {
 
 const CERT_PLAN = [
   ['qualification', 'Patentino PLE', 'Ente certificatore sintetico', -400, -120],
-  ['medical', 'Visita medica periodica', 'Medico competente sintetico', -370, -10],
   ['training', 'Corso sicurezza 4 ore', 'Ente formazione sintetico', -370, -1],
-  ['medical', 'Visita medica periodica', 'Medico competente sintetico', -360, 5],
   ['qualification', 'Abilitazione gru', 'Ente certificatore sintetico', -344, 18],
   ['training', 'Formazione primo soccorso', 'Ente formazione sintetico', -350, 30],
-  ['medical', 'Visita medica periodica', 'Medico competente sintetico', -160, 200],
   ['qualification', 'Patentino carrello elevatore', 'Ente certificatore sintetico', -200, 365],
   ['training', 'Corso PES-PAV', 'Ente formazione sintetico', -120, 540],
   ['qualification', 'Abilitazione ponteggi', 'Ente certificatore sintetico', -90, 800],
-  ['medical', 'Visita medica periodica', 'Medico competente sintetico', -30, 1200],
   ['training', 'Formazione anticaduta', 'Ente formazione sintetico', -600, null],
 ];
 
@@ -1502,14 +1498,14 @@ async function applyFixtures(db, demoSandbox) {
       bump('employees');
     }
 
-    // Personnel fitness records: the picture a site clerk actually needs to see — a few
-    // already expired, a few about to lapse, most valid, one without any expiry.
+    // Personnel fitness records: the picture a site clerk actually needs to see — a
+    // couple already expired, the rest valid, one without any expiry.
 
-    const englishCertNames = ['Mobile elevating work platform qualification', 'Periodic fitness examination',
-      'Four-hour safety training', 'Periodic fitness examination', 'Crane operator qualification', 'First aid training',
-      'Periodic fitness examination', 'Forklift operator qualification', 'Electrical work safety training',
-      'Scaffold erection qualification', 'Periodic fitness examination', 'Fall protection training'];
-    const englishIssuers = { qualification: 'Synthetic qualification body', medical: 'Synthetic occupational health provider', training: 'Synthetic training body' };
+    const englishCertNames = ['Mobile elevating work platform qualification',
+      'Four-hour safety training', 'Crane operator qualification', 'First aid training',
+      'Forklift operator qualification', 'Electrical work safety training',
+      'Scaffold erection qualification', 'Fall protection training'];
+    const englishIssuers = { qualification: 'Synthetic qualification body', training: 'Synthetic training body' };
     for (const [index, [category, name, issuer, issuedOffset, expiresOffset]] of CERT_PLAN.entries()) {
       const employeeId = employeeIds[index % employeeIds.length];
       if (!employeeId) break;
@@ -1521,7 +1517,7 @@ async function applyFixtures(db, demoSandbox) {
           issued_on = excluded.issued_on, expires_on = excluded.expires_on, outcome = excluded.outcome`,
       certId, siteId, employeeId, category, english(code) ? englishCertNames[index] : name, english(code) ? englishIssuers[category] : issuer,
       referencePlus(issuedOffset), expiresOffset == null ? null : referencePlus(expiresOffset),
-      category === 'medical' ? textFor(code, 'Idoneo', 'Fit for work') : null, at2, at2);
+      null, at2, at2);
       bump('certifications');
     }
 

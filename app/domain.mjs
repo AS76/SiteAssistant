@@ -367,7 +367,10 @@ export function filterTools(tools = [], { company = '', status = '' } = {}) {
         || String(a.id ?? '').localeCompare(String(b.id ?? ''));
     });
 }
-export const CERT_CATEGORIES = Object.freeze(['qualification', 'medical', 'training', 'other']);
+// H3-6d: the structured medical category is excluded from the initial release.
+// The category menus and filters are built from this list, so the excluded
+// category is not offered; legacy rows never reach the client.
+export const CERT_CATEGORIES = Object.freeze(['qualification', 'training', 'other']);
 export const CERT_STATUSES = Object.freeze(['expired', 'expiring', 'valid', 'no_expiry']);
 export const certCategoryLabelKey = category => CERT_CATEGORIES.includes(category) ? `certCategory_${category}` : 'coreUnknown';
 export const certStatusLabelKey = status => CERT_STATUSES.includes(status) ? `certStatus_${status}` : 'coreUnknown';

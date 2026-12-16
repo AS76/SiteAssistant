@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { PGlite } from '@electric-sql/pglite';
 import { createSite } from '../server/repository.mjs';
 import { createServer } from '../server/http.mjs';
+import { listAuditEvents, countAuditEvents, appendAuditEvent } from '../server/audit.mjs';
 import { listCertifications, createCertification, updateCertification, deleteCertification,
   certificationStatus, certificationSummary, reminderWindow, CERT_CATEGORIES } from '../server/certifications.mjs';
 import { translatePlaceholders } from '../server/storage/pg.mjs';
@@ -86,7 +87,7 @@ for (const driver of ['sqlite', 'pg']) test(`Employee certifications ${driver}`,
 
   await t.test('create, read, filter and isolation between sites', async t => {
     const f = await fixture(), other = await fixture();
-    const expired = await f.create({ name: 'Expired check', category: 'medical', expiresOn: offsetDate(-5), outcome: ' Idoneo ' });
+    const expired = await f.create({ name: 'Expired check', category: 'other', expiresOn: offsetDate(-5), outcome: ' Idoneo ' });
     const expiring = await f.create({ name: 'Lapsing licence', category: 'qualification', expiresOn: offsetDate(4) });
     const valid = await f.create({ name: 'Fresh training', category: 'training', expiresOn: offsetDate(900) });
     const permanent = await f.create({ name: 'No expiry course', category: 'other' });
@@ -101,7 +102,7 @@ for (const driver of ['sqlite', 'pg']) test(`Employee certifications ${driver}`,
 
     t.assert.deepStrictEqual((await f.list()).map(row => row.id), [expired.id, expiring.id, valid.id, permanent.id]);
     t.assert.deepStrictEqual((await f.list({ status: 'expiring' })).map(row => row.id), [expiring.id]);
-    t.assert.deepStrictEqual((await f.list({ category: 'medical' })).map(row => row.id), [expired.id]);
+    t.assert.deepStrictEqual((await f.list({ category: 'other' })).map(row => row.id), [expired.id, permanent.id]);
     t.assert.deepStrictEqual((await f.list({ employeeId: f.employeeId })).length, 4);
     t.assert.deepStrictEqual((await f.list({ within: 0 })).map(row => row.status), ['expired', 'valid', 'valid', 'no_expiry']);
     t.assert.deepStrictEqual(await certificationSummary(db, { siteId: f.site.id }, users.editor),
@@ -111,7 +112,7 @@ for (const driver of ['sqlite', 'pg']) test(`Employee certifications ${driver}`,
 
   await t.test('validation, role checks and unauthenticated access', async t => {
     const f = await fixture();
-    const cert = await f.create({ name: 'Initial', category: 'medical', expiresOn: offsetDate(100) });
+    const cert = await f.create({ name: 'Initial', category: 'training', expiresOn: offsetDate(100) });
     for (const invalid of [
       () => f.create({ category: 'unknown' }),
       () => f.create({ name: '   ' }),
@@ -160,7 +161,7 @@ for (const driver of ['sqlite', 'pg']) test(`Employee certifications ${driver}`,
   await t.test('HTTP routes, filters, summary and error codes', async t => {
     const f = await fixture();
     const created = await api('/api/certifications', { method: 'POST', cookie: cookies.editor,
-      body: { site_id: f.site.id, employee_id: f.employeeId, name: 'HTTP medical', category: 'medical', expires_on: offsetDate(4) } });
+      body: { site_id: f.site.id, employee_id: f.employeeId, name: 'HTTP certificate', category: 'qualification', expires_on: offsetDate(4) } });
     t.assert.strictEqual(created.status, 201);
     t.assert.strictEqual(created.body.status, 'expiring');
     t.assert.strictEqual(created.body.site_id, f.site.id);
@@ -174,7 +175,7 @@ for (const driver of ['sqlite', 'pg']) test(`Employee certifications ${driver}`,
     t.assert.deepStrictEqual(summary.body, { counts: { expired: 0, expiring: 1, valid: 0, no_expiry: 0 }, total: 1 });
 
     const patched = await api(`/api/certifications/${created.body.id}`, { method: 'PATCH', cookie: cookies.editor,
-      body: { name: 'HTTP medical updated', expires_on: offsetDate(-1) } });
+      body: { name: 'HTTP certificate updated', expires_on: offsetDate(-1) } });
     t.assert.strictEqual(patched.status, 200);
     t.assert.strictEqual(patched.body.status, 'expired');
     const removed = await api(`/api/certifications/${created.body.id}`, { method: 'DELETE', cookie: cookies.editor });
@@ -311,7 +312,7 @@ for (const driver of ['sqlite', 'pg']) test(`Employee certifications ${driver}`,
     };
     const post = (f, days) => api('/api/certifications', { method: 'POST', cookie: cookies.editor,
       body: { site_id: f.site.id, employee_id: f.employeeId, name: `Expires in ${days} days`,
-        category: 'medical', expires_on: offsetDate(days) } });
+        category: 'qualification', expires_on: offsetDate(days) } });
     const listedStatus = async (f, id) => (await f.list()).find(row => row.id === id).status;
 
     // 5-day window: 7 days is valid, 3 days is expiring, and the list agrees.
@@ -354,6 +355,195 @@ for (const driver of ['sqlite', 'pg']) test(`Employee certifications ${driver}`,
     const f = await fixture();
     for (const category of CERT_CATEGORIES) await f.create({ name: `Category ${category}`, category });
     t.assert.deepStrictEqual((await f.list()).map(row => row.category).sort(), [...CERT_CATEGORIES].sort());
+    t.assert.deepStrictEqual([...CERT_CATEGORIES].sort(), ['other', 'qualification', 'training'],
+      'the active categories are qualification, training and other');
     t.assert.strictEqual(await migrate(db, { driver }), 0);
+  });
+
+  await t.test('the excluded structured medical category is refused by validation and by the database', async t => {
+    const f = await fixture();
+    for (const call of [
+      () => f.create({ category: 'medical' }),
+      () => f.list({ category: 'medical' }),
+      () => f.create({ category: 'medical', name: 'Blocked' }),
+    ]) await t.assert.rejects(call, error(400, 'CERT_INVALID'));
+    const cert = await f.create({ name: 'Active qualification' });
+    await t.assert.rejects(() => updateCertification(db, cert.id, { category: 'medical' }, users.editor),
+      error(400, 'CERT_INVALID'));
+    const response = await api(`/api/certifications?site_id=${f.site.id}&category=medical`, { cookie: cookies.editor });
+    t.assert.strictEqual(response.status, 400);
+    t.assert.strictEqual(response.body.code, 'CERT_INVALID');
+
+    // The database says no as well: direct SQL writes cannot bypass the API.
+    const at = new Date().toISOString();
+    await t.assert.rejects(() => db.run(`INSERT INTO employee_certifications
+        (id, site_id, employee_id, category, name, created_at, updated_at)
+        VALUES (?, ?, ?, 'medical', 'Blocked medical', ?, ?)`, randomUUID(), f.site.id, f.employeeId, at, at),
+      /cannot be medical/);
+    await t.assert.rejects(() => db.run('UPDATE employee_certifications SET category = ? WHERE id = ?', 'medical', cert.id),
+      /cannot be medical/);
+    // Updates that do not touch the category keep working, the soft delete included.
+    await db.run('UPDATE employee_certifications SET name = ? WHERE id = ?', 'Renamed qualification', cert.id);
+    t.assert.strictEqual((await f.list()).find(row => row.id === cert.id).name, 'Renamed qualification');
+    await db.run('UPDATE employee_certifications SET deleted_at = ? WHERE id = ?', at, cert.id);
+    t.assert.deepStrictEqual(await f.list(), []);
+  });
+
+  await t.test('legacy medical rows are preserved in the database but hidden and opaque to the API', async t => {
+    const f = await fixture();
+    const legacyId = randomUUID();
+    const at = new Date().toISOString();
+    // Migration 114 refuses new medical rows, so a legacy row can only predate
+    // it: drop the insert guard to simulate a database that already holds one.
+    await db.exec(driver === 'sqlite'
+      ? 'DROP TRIGGER employee_certifications_medical_insert_guard'
+      : 'DROP TRIGGER employee_certifications_medical_insert_guard ON employee_certifications');
+    await db.run(`INSERT INTO employee_certifications
+        (id, site_id, employee_id, category, name, issuer, issued_on, expires_on, outcome, notes, created_at, updated_at)
+        VALUES (?, ?, ?, 'medical', 'Legacy check', 'Synthetic occupational health provider', ?, ?, 'Idoneo', NULL, ?, ?)`,
+    legacyId, f.site.id, f.employeeId, offsetDate(-370), offsetDate(-5), at, at);
+    const active = await f.create({ name: 'Active qualification', category: 'qualification', expiresOn: offsetDate(4) });
+
+    // The list, the summary and the expiring panel never expose the legacy row.
+    t.assert.deepStrictEqual((await f.list()).map(row => row.id), [active.id]);
+    t.assert.deepStrictEqual((await f.list({ category: 'qualification' })).map(row => row.id), [active.id]);
+    t.assert.deepStrictEqual(await certificationSummary(db, { siteId: f.site.id }, users.editor),
+      { counts: { expired: 0, expiring: 1, valid: 0, no_expiry: 0 }, total: 1 });
+    const expiring = await api(`/api/certifications/expiring?site_id=${f.site.id}`, { cookie: cookies.verifier });
+    t.assert.strictEqual(expiring.status, 200);
+    t.assert.deepStrictEqual(expiring.body.map(row => row.id), [active.id]);
+
+    // Direct API writes on the legacy id answer the opaque not-found and change nothing.
+    for (const call of [
+      () => api(`/api/certifications/${legacyId}`, { method: 'PATCH', cookie: cookies.editor, body: { name: 'Exposed' } }),
+      () => api(`/api/certifications/${legacyId}`, { method: 'DELETE', cookie: cookies.editor }),
+    ]) {
+      const response = await call();
+      t.assert.strictEqual(response.status, 404);
+      t.assert.strictEqual(response.body.code, 'CERT_NOT_FOUND');
+    }
+    const stored = await db.get(`SELECT id, site_id, employee_id, category, name, issuer,
+        CAST(issued_on AS TEXT) AS issued_on, CAST(expires_on AS TEXT) AS expires_on,
+        outcome, notes, deleted_at FROM employee_certifications WHERE id = ?`, legacyId);
+    t.assert.deepStrictEqual({ ...stored }, {
+      id: legacyId, site_id: f.site.id, employee_id: f.employeeId, category: 'medical', name: 'Legacy check',
+      issuer: 'Synthetic occupational health provider', issued_on: offsetDate(-370), expires_on: offsetDate(-5),
+      outcome: 'Idoneo', notes: null, deleted_at: null,
+    });
+  });
+
+  await t.test('legacy medical certification audit events are hidden from every read and count but preserved', async t => {
+    const f = await fixture();
+    const at = new Date().toISOString();
+    // Simulate legacy rows that predate the migration guard.
+    await db.exec(driver === 'sqlite'
+      ? 'DROP TRIGGER IF EXISTS employee_certifications_medical_insert_guard'
+      : 'DROP TRIGGER IF EXISTS employee_certifications_medical_insert_guard ON employee_certifications');
+    const legacyRow = (id, overrides = {}) => ({
+      id, site_id: f.site.id, employee_id: f.employeeId, category: 'medical', name: 'Legacy medical check',
+      issuer: 'Synthetic occupational health provider', issued_on: offsetDate(-370), expires_on: offsetDate(-5),
+      outcome: 'Idoneo', notes: null, created_at: at, updated_at: at, deleted_at: null, ...overrides,
+    });
+    const liveId = randomUUID();
+    const deletedId = randomUUID();
+    const live = legacyRow(liveId);
+    const deleted = legacyRow(deletedId, { name: 'Legacy deleted medical check' });
+    await db.run(`INSERT INTO employee_certifications
+        (id, site_id, employee_id, category, name, issuer, issued_on, expires_on, outcome, notes, created_at, updated_at)
+        VALUES (?, ?, ?, 'medical', ?, ?, ?, ?, ?, NULL, ?, ?)`,
+    liveId, f.site.id, f.employeeId, live.name, live.issuer, live.issued_on, live.expires_on, live.outcome, at, at);
+    await db.run(`INSERT INTO employee_certifications
+        (id, site_id, employee_id, category, name, issuer, issued_on, expires_on, outcome, notes, created_at, updated_at, deleted_at)
+        VALUES (?, ?, ?, 'medical', ?, ?, ?, ?, ?, NULL, ?, ?, ?)`,
+    deletedId, f.site.id, f.employeeId, deleted.name, deleted.issuer, deleted.issued_on, deleted.expires_on,
+    deleted.outcome, at, at, at);
+    const hiddenAudit = [];
+    const recordHidden = async input => {
+      await appendAuditEvent(db, input);
+      const row = await db.get(`SELECT id FROM audit_events WHERE site_id = ? AND entity_type = 'certification'
+        AND entity_id = ? ORDER BY at DESC, id DESC LIMIT 1`, f.site.id, input.entityId ?? (input.before ?? input.after).id);
+      hiddenAudit.push(row.id);
+    };
+    const eventAt = n => new Date(Date.UTC(2026, 0, 1, 0, 0, n)).toISOString();
+    await recordHidden({ entityType: 'certification', action: 'create', after: live, actor: users.editor.id, at: eventAt(1) });
+    await recordHidden({ entityType: 'certification', action: 'update', before: live,
+      after: { ...live, notes: 'Synthetic legacy note' }, actor: users.editor.id, at: eventAt(2) });
+    await recordHidden({ entityType: 'certification', action: 'create', after: deleted, actor: users.editor.id, at: eventAt(3) });
+    await recordHidden({ entityType: 'certification', action: 'update', before: deleted,
+      after: { ...deleted, name: 'Legacy updated medical check' }, actor: users.editor.id, at: eventAt(4) });
+    await recordHidden({ entityType: 'certification', action: 'delete', before: deleted, actor: users.editor.id, at: eventAt(5) });
+    // Orphan snapshots whose employee_certifications row no longer exists.
+    const orphanId = randomUUID();
+    await recordHidden({ entityType: 'certification', action: 'create', entityId: orphanId,
+      after: legacyRow(orphanId, { name: 'Orphan medical snapshot' }), actor: users.editor.id, at: eventAt(6) });
+    await recordHidden({ entityType: 'certification', action: 'update', entityId: orphanId,
+      before: legacyRow(orphanId, { category: 'medical' }),
+      after: legacyRow(orphanId, { category: 'qualification' }), actor: users.editor.id, at: eventAt(7) });
+
+    const qualification = await f.create({ name: 'Active qualification', category: 'qualification', expiresOn: offsetDate(4) });
+    await updateCertification(db, qualification.id, { notes: 'Synthetic updated qualification' }, users.editor);
+    const training = await f.create({ name: 'Active training', category: 'training', expiresOn: offsetDate(100) });
+    const visibleAudit = await db.all(`SELECT id, action FROM audit_events
+      WHERE site_id = ? AND entity_type = 'certification' AND entity_id IN (?, ?) ORDER BY at DESC, id DESC`,
+    f.site.id, qualification.id, training.id);
+    t.assert.strictEqual(visibleAudit.length, 3);
+
+    const storedBefore = await db.all(`SELECT id, site_id, entity_type, entity_id, action, at, actor, changes
+      FROM audit_events WHERE site_id = ? ORDER BY id`, f.site.id);
+    const legacyRowsBefore = await db.all(`SELECT id, category, name, deleted_at FROM employee_certifications
+      WHERE id IN (?, ?) ORDER BY id`, liveId, deletedId);
+
+    const filtered = await listAuditEvents(db, { siteId: f.site.id, entityType: 'certification' }, users.owner);
+    t.assert.deepStrictEqual(new Set(filtered.map(event => event.id)),
+      new Set(visibleAudit.map(event => event.id)));
+    t.assert.strictEqual(filtered.length, 3);
+    const unfiltered = await listAuditEvents(db, { siteId: f.site.id }, users.owner);
+    t.assert.deepStrictEqual(new Set(unfiltered.map(event => event.id)),
+      new Set(visibleAudit.map(event => event.id)));
+    t.assert.strictEqual(unfiltered.length, 3);
+    for (const hidden of hiddenAudit) t.assert.ok(!unfiltered.some(event => event.id === hidden));
+    t.assert.strictEqual(await countAuditEvents(db, { siteId: f.site.id, entityType: 'certification' }, users.owner), 3);
+    t.assert.strictEqual(await countAuditEvents(db, { siteId: f.site.id }, users.owner), 3);
+    for (const hiddenId of [liveId, deletedId, orphanId]) {
+      t.assert.deepStrictEqual(await listAuditEvents(db, {
+        siteId: f.site.id, entityType: 'certification', entityId: hiddenId,
+      }, users.owner), []);
+      t.assert.strictEqual(await countAuditEvents(db, {
+        siteId: f.site.id, entityType: 'certification', entityId: hiddenId,
+      }, users.owner), 0);
+    }
+
+    const page = await listAuditEvents(db, { siteId: f.site.id, limit: 2, offset: 1 }, users.owner);
+    t.assert.deepStrictEqual(page.map(event => event.id), unfiltered.slice(1, 3).map(event => event.id));
+    t.assert.deepStrictEqual(await listAuditEvents(db, { siteId: f.site.id, offset: 3 }, users.owner), []);
+
+    for (const cookie of [cookies.owner, cookies.verifier]) {
+      const panel = await api(`/api/audit-events?site_id=${f.site.id}&entity_type=certification&limit=20`, { cookie });
+      t.assert.strictEqual(panel.status, 200);
+      t.assert.strictEqual(panel.headers['x-total-count'], '3');
+      t.assert.deepStrictEqual(new Set(panel.body.map(event => event.id)),
+        new Set(visibleAudit.map(event => event.id)));
+      const site = await api(`/api/audit-events?site_id=${f.site.id}&limit=2&offset=1`, { cookie });
+      t.assert.strictEqual(site.status, 200);
+      t.assert.strictEqual(site.headers['x-total-count'], '3');
+      t.assert.deepStrictEqual(site.body.map(event => event.id), unfiltered.slice(1, 3).map(event => event.id));
+      const legacyById = await api(`/api/audit-events?site_id=${f.site.id}&entity_type=certification&entity_id=${deletedId}`, { cookie });
+      t.assert.strictEqual(legacyById.status, 200);
+      t.assert.strictEqual(legacyById.headers['x-total-count'], '0');
+      t.assert.deepStrictEqual(legacyById.body, []);
+    }
+    for (const cookie of [cookies.editor, cookies.viewer]) {
+      t.assert.strictEqual((await api(`/api/audit-events?site_id=${f.site.id}`, { cookie })).status, 403);
+    }
+
+    const storedAfter = await db.all(`SELECT id, site_id, entity_type, entity_id, action, at, actor, changes
+      FROM audit_events WHERE site_id = ? ORDER BY id`, f.site.id);
+    t.assert.deepStrictEqual(storedAfter, storedBefore);
+    t.assert.strictEqual(storedAfter.length, hiddenAudit.length + 3);
+    for (const hidden of hiddenAudit) t.assert.ok(storedAfter.some(row => row.id === hidden));
+    const legacyRowsAfter = await db.all(`SELECT id, category, name, deleted_at FROM employee_certifications
+      WHERE id IN (?, ?) ORDER BY id`, liveId, deletedId);
+    t.assert.deepStrictEqual(legacyRowsAfter, legacyRowsBefore);
+    t.assert.ok(legacyRowsAfter.every(row => row.category === 'medical'));
   });
 });

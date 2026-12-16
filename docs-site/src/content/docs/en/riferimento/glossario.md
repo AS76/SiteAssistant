@@ -8,7 +8,7 @@ description: Italian and English terminology used in SiteAssistant.
 | Cantiere | Site | Organisational unit that collects tasks and diary |
 | Attività | Task | Unit of work with a distinct executor and reviewer |
 | Tipo di attività | Task type | Task classification: ordinary (default) or corrective |
-| Idoneità | Fitness | An employee's certification: licence, medical visit, training or other attestation |
+| Idoneità | Fitness | An employee's certification: licence, training or other attestation |
 | HSE | HSE | Site register of near misses, accidents and observations, with no health data |
 | Corrispondenza | Correspondence | An entry in the site's register of formal communications: RFI, instruction, notice, letter or transmittal |
 | NCR | NCR | A nonconformance report in the quality register: it records a nonconformity against the requirement, with response, resolution verification and closure as distinct facts |

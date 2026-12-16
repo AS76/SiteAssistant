@@ -322,6 +322,42 @@ test('deviation, HSE and fitness registers localize displayed dates in Italian a
   }
 });
 
+test('fitness labels drop the medical claims and the menus offer only the active categories', () => {
+  // H3-6d: the i18n dictionaries no longer carry a medical category label and
+  // the subtitle, the empty hint and the issuer label do not claim medical checks.
+  for (const language of ['it', 'en']) {
+    assert.equal('certCategory_medical' in messages[language], false, language);
+    assert.doesNotMatch(messages[language].certificationsSub, /visite|medical checks/i, language);
+    assert.doesNotMatch(messages[language].certEmptyHint, /visite|medical checks/i, language);
+    assert.doesNotMatch(messages[language].certIssuer, /medico|doctor/i, language);
+  }
+  for (const language of ['it', 'en']) {
+    const app = ui({ language });
+    Object.assign(app.data, { certifications: [], employees: [{ id: 'employee', firstName: 'Synthetic employee' }] });
+    Object.assign(app.context, { CERT_CATEGORIES, CERT_STATUSES, certCategoryLabelKey, certStatusLabelKey,
+      filterCertifications, certificationCounts, deviationView: 'list' });
+    app.context.coreFilters.certifications = { employee: '', category: '', status: '' };
+    app.run(section('function certificationStatusBadge(', 'function showCertificationDelete('));
+    // The list filter is built from the active categories only.
+    const list = app.run('renderCertifications()');
+    for (const category of ['qualification', 'training', 'other']) {
+      assert.ok(list.includes(`value="${category}"`), `${language}: filter offers ${category}`);
+    }
+    assert.doesNotMatch(list, /value="medical"/, language);
+    assert.doesNotMatch(list, language === 'it' ? /Visita medica/ : /Medical check/, language);
+    // The edit form is built from the same list.
+    const modal = app.node('#modal');
+    Object.assign(app.context, { certEditingId: '', permissions: () => ({ certificationWrite: true }),
+      showModal: (_title, html) => { modal.open = true; modal.innerHTML = html; } });
+    app.run('showCertificationForm()');
+    assert.ok(modal.innerHTML.includes('value="qualification"'), language);
+    assert.ok(modal.innerHTML.includes('value="training"'), language);
+    assert.ok(modal.innerHTML.includes('value="other"'), language);
+    assert.doesNotMatch(modal.innerHTML, /value="medical"/, language);
+    assert.doesNotMatch(modal.innerHTML, language === 'it' ? /Visita medica/ : /Medical check/, language);
+  }
+});
+
 test('progress list and item detail link the server-reported verification conflict', async () => {
   for (const [language, expected] of [
     ['it', 'Avanzamento dichiarato 100%, verifica aperta (2 attività)'],
