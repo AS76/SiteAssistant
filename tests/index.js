@@ -202,6 +202,7 @@ import './invite-only-access.test.mjs';
 import './retention-auth-events.test.mjs';
 import './erasure-request.test.mjs';
 import './erasure-tombstone.test.mjs';
+import './subject-report.test.mjs';
 import './demo-identity-hygiene.test.mjs';
 import './ux-76-dates.test.mjs';
 import './wbs-places.test.mjs';
