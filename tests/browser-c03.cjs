@@ -90,12 +90,14 @@ async function setup() {
     await provisionDemoFixture(db);
     await withDemoEnvironment(() => apply(db));
     const site = await db.get("SELECT * FROM sites WHERE code = 'FITT-03'");
+    assert.equal(site.module_preset, 'standard', 'Synthetic fixture sites keep the explicit standard preset');
     const owner = await db.get('SELECT id FROM users WHERE email = ?', 'owner@example.invalid');
     for (const role of ['editor', 'verifier']) {
       const member = await db.get('SELECT id FROM users WHERE email = ?', `${role}@example.invalid`);
       await saveModuleAccess(db, { siteId: site.id, memberId: member.id, module: 'workforce_names', allowed: true }, owner);
     }
     const other = await db.get("SELECT * FROM sites WHERE code = 'FITT-05'");
+    assert.equal(other.module_preset, 'standard');
     const task = await db.get('SELECT * FROM tasks WHERE site_id = ? AND title = ?', site.id, STORY);
     const progress = await db.get('SELECT * FROM site_progress_items WHERE site_id = ? AND description = ?', site.id, STORY);
     const deviation = await db.get('SELECT * FROM deviations WHERE site_id = ? AND title = ?', site.id, IMPEDIMENT);

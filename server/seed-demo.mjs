@@ -24,7 +24,6 @@ import { stableId } from './wbs.mjs';
 import { TEMPLATES } from './checklists.mjs';
 import { buildDataset as northlineDataset, northlineSiteCodes } from './seed-northline.mjs';
 import { declareMediaPlan, fittMediaAttachment, fittMediaAttachmentId } from './demo-media.mjs';
-import { DEFAULT_MODULE_PRESET } from './module-access.mjs';
 
 const NS = '6d1f7c42-8f0e-4a4c-9d2b0f7a2c9d1e3f';
 const DEMO_RESET_APPLY_LOCK = [0x53414445, 0x52535441]; // SADE / RSTA
@@ -1320,7 +1319,7 @@ async function applyFixtures(db, demoSandbox) {
         ON CONFLICT (id) DO UPDATE SET name = excluded.name, location = excluded.location,
           start_date = excluded.start_date, end_date = excluded.end_date,
           demo_sandbox = sites.demo_sandbox OR excluded.demo_sandbox`,
-      fixtureId, code, meta.name, meta.location, meta.start, meta.end, at, DEFAULT_MODULE_PRESET);
+      fixtureId, code, meta.name, meta.location, meta.start, meta.end, at, 'standard');
       site = { id: fixtureId };
     } else if (await db.get('SELECT id FROM sites WHERE id = ?', fixtureId)) {
       await requireRegistered(db, 'sites', fixtureId);

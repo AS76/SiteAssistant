@@ -51,6 +51,9 @@ test('Northline rows are coherent and reapply/reset preserve the five existing d
   const db = await wbsDatabase(t, 'sqlite');
   await provisionDemoFixture(db);
   await applyDemo(db);
+  for (const site of await db.all('SELECT code, module_preset FROM sites WHERE code LIKE ?', 'FITT-%')) {
+    assert.equal(site.module_preset, 'standard', `${site.code} fixture keeps explicit standard preset`);
+  }
   const baseline = await snapshot(db);
   assert.deepEqual((await db.all('SELECT code FROM sites ORDER BY code')).map(row => row.code),
     ['FITT-01', 'FITT-02', 'FITT-03', 'FITT-04', 'FITT-05']);
