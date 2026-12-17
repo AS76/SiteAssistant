@@ -4,6 +4,8 @@ import { withAuthMutation } from './auth-mutation-lock.mjs';
 export const DEFAULT_RETENTION = Object.freeze({
   expiredSessionsDays: 30,
   authEventsDays: 90,
+  auditEventsDays: 365,
+  assistantUsageDays: 90,
   signupRequestsDays: 30,
   expiredInvitationsDays: 30,
   pendingSignupRequestsDays: 7,
@@ -29,6 +31,8 @@ export function retentionPolicy(env = process.env) {
   return {
     expiredSessionsDays: positive(env.RETENTION_EXPIRED_SESSIONS_DAYS, DEFAULT_RETENTION.expiredSessionsDays),
     authEventsDays: positive(env.RETENTION_AUTH_EVENTS_DAYS, DEFAULT_RETENTION.authEventsDays),
+    auditEventsDays: positive(env.RETENTION_AUDIT_EVENTS_DAYS, DEFAULT_RETENTION.auditEventsDays),
+    assistantUsageDays: positive(env.RETENTION_ASSISTANT_USAGE_DAYS, DEFAULT_RETENTION.assistantUsageDays),
     signupRequestsDays: positive(env.RETENTION_SIGNUP_REQUESTS_DAYS, DEFAULT_RETENTION.signupRequestsDays),
     expiredInvitationsDays: positive(env.RETENTION_EXPIRED_INVITATIONS_DAYS, DEFAULT_RETENTION.expiredInvitationsDays),
     pendingSignupRequestsDays: positive(env.RETENTION_PENDING_SIGNUP_REQUESTS_DAYS, DEFAULT_RETENTION.pendingSignupRequestsDays),
@@ -154,6 +158,8 @@ export async function pruneAuthEvents(db, { cutoff, now = new Date(), userId = n
 export async function planRetention(db, { now = new Date(), policy = DEFAULT_RETENTION } = {}) {
   const sessionCutoff = isoBefore(now, policy.expiredSessionsDays);
   const authCutoff = isoBefore(now, policy.authEventsDays);
+  const auditEventsCutoff = isoBefore(now, policy.auditEventsDays);
+  const assistantUsageCutoff = isoBefore(now, policy.assistantUsageDays);
   const signupCutoff = isoBefore(now, policy.signupRequestsDays);
   const invitationCutoff = isoBefore(now, policy.expiredInvitationsDays);
   const pendingSignupCutoff = isoBefore(now, policy.pendingSignupRequestsDays);
@@ -165,6 +171,10 @@ export async function planRetention(db, { now = new Date(), policy = DEFAULT_RET
       sessionCutoff, sessionCutoff)).total),
     authEvents: Number((await db.get(`SELECT COUNT(*) AS total ${authEventsOlderThan}`, authCutoff)).total),
     authEventsHeld: Number((await db.get(`SELECT COUNT(DISTINCT a.id) AS total ${heldAuthEvents}`, authCutoff)).total),
+    auditEvents: Number((await db.get(`SELECT COUNT(*) AS total FROM audit_events WHERE at < ?`,
+      auditEventsCutoff)).total),
+    assistantUsage: Number((await db.get(`SELECT COUNT(*) AS total FROM assistant_usage WHERE requested_at < ?`,
+      assistantUsageCutoff)).total),
     closedSignupRequests: Number((await db.get(`SELECT COUNT(*) AS total FROM signup_requests ${closedSignupRequests}`,
       signupCutoff)).total),
     expiredInvitations: Number((await db.get(`SELECT COUNT(*) AS total FROM invitations ${expiredInvitations}`,
@@ -192,6 +202,8 @@ export async function planRetention(db, { now = new Date(), policy = DEFAULT_RET
     cutoffs: {
       sessions: sessionCutoff,
       authEvents: authCutoff,
+      auditEvents: auditEventsCutoff,
+      assistantUsage: assistantUsageCutoff,
       signupRequests: signupCutoff,
       invitations: invitationCutoff,
       pendingSignupRequests: pendingSignupCutoff,
@@ -205,6 +217,8 @@ export async function planRetention(db, { now = new Date(), policy = DEFAULT_RET
     // its own referential-integrity gate. The job only counts candidates.
     blocked: {
       demoAccountDeletion: 'count only; definitive deletion requires an explicit account request',
+      auditEvents: 'count only; deletion requires legal-hold approval and explicit apply',
+      assistantUsage: 'count only; deletion requires legal-hold approval and explicit apply',
     },
   };
 }

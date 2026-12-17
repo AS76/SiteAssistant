@@ -102,7 +102,8 @@ test('retention is dry-run by default and deletes only eligible rows when applie
   const policy = retentionPolicy({});
   const plan = await planRetention(db, { policy });
   assert.deepEqual(plan.counts, {
-    expiredSessions: 1, authEvents: 1, authEventsHeld: 0, closedSignupRequests: 1, expiredInvitations: 0,
+    expiredSessions: 1, authEvents: 1, authEventsHeld: 0, auditEvents: 0, assistantUsage: 0,
+    closedSignupRequests: 1, expiredInvitations: 0,
     pendingSignupRequests: 0,
     demoAccountsToDisable: 0, demoAccountsProtected: 0, demoAccountsPendingDeletion: 0,
   });
@@ -191,13 +192,72 @@ test('invitation and pending signup windows come from the environment with a saf
   assert.equal(plan.cutoffs.invitations, '2026-06-12T12:00:00.000Z');
   assert.equal(plan.cutoffs.pendingSignupRequests, '2026-06-13T12:00:00.000Z');
   assert.deepEqual(plan.counts, {
-    expiredSessions: 0, authEvents: 0, authEventsHeld: 0, closedSignupRequests: 0, expiredInvitations: 0,
+    expiredSessions: 0, authEvents: 0, authEventsHeld: 0, auditEvents: 0, assistantUsage: 0,
+    closedSignupRequests: 0, expiredInvitations: 0,
     pendingSignupRequests: 0,
     demoAccountsToDisable: 0, demoAccountsProtected: 0, demoAccountsPendingDeletion: 0,
   });
   const defaulted = await planRetention(db, { now, policy: retentionPolicy({}) });
   assert.equal(defaulted.cutoffs.invitations, '2026-05-16T12:00:00.000Z');
   assert.equal(defaulted.cutoffs.pendingSignupRequests, '2026-06-08T12:00:00.000Z');
+});
+
+test('audit events and assistant usage are counted only and never deleted, and idempotency keys stay untouched', async t => {
+  const db = await temporaryDb(t);
+  const now = new Date('2026-06-15T12:00:00.000Z');
+  await insertSite(db, 'site-retention', now);
+  await db.run(`INSERT INTO audit_events (id, site_id, entity_type, entity_id, action, at, actor, changes)
+    VALUES (?, 'site-retention', 'hse_event', 'entity-old', 'create', ?, 'actor', '{}'),
+           (?, 'site-retention', 'hse_event', 'entity-new', 'create', ?, 'actor', '{}')`,
+  'audit-old', at(now, 400), 'audit-new', at(now, 10));
+  await db.run(`INSERT INTO assistant_usage (id, site_id, user_id, requested_at, model, reason)
+    VALUES (?, 'site-retention', 'user-1', ?, 'model-a', 'test'),
+           (?, 'site-retention', 'user-1', ?, 'model-a', 'test')`,
+  'usage-old', at(now, 100), 'usage-new', at(now, 10));
+  await db.run(`INSERT INTO idempotency_keys (key, route, request_hash, status, body, created_at)
+    VALUES (?, '/api/old', ?, 200, '{}', ?)`, 'idem-old', 'h'.repeat(64), at(now, 1000));
+
+  const policy = retentionPolicy({});
+  const plan = await planRetention(db, { now, policy });
+  assert.equal(plan.cutoffs.auditEvents, '2025-06-15T12:00:00.000Z');
+  assert.equal(plan.cutoffs.assistantUsage, '2026-03-17T12:00:00.000Z');
+  assert.equal(plan.counts.auditEvents, 1);
+  assert.equal(plan.counts.assistantUsage, 1);
+  assert.match(plan.blocked.auditEvents, /count only/);
+  assert.match(plan.blocked.assistantUsage, /count only/);
+  assert.equal(plan.limits.auditEvents, undefined);
+  assert.equal(plan.limits.assistantUsage, undefined);
+
+  const applied = await applyRetention(db, plan, { apply: true, now });
+  assert.equal(applied.applied, true);
+  assert.equal(applied.deleted.auditEvents, undefined);
+  assert.equal(applied.deleted.assistantUsage, undefined);
+  assert.deepEqual(ids(await db.all('SELECT id FROM audit_events')), ['audit-new', 'audit-old']);
+  assert.deepEqual(ids(await db.all('SELECT id FROM assistant_usage')), ['usage-new', 'usage-old']);
+  assert.deepEqual(ids(await db.all('SELECT key AS id FROM idempotency_keys')), ['idem-old']);
+});
+
+test('audit event and assistant usage windows come from the environment with a safe default', async t => {
+  assert.equal(retentionPolicy({}).auditEventsDays, 365);
+  assert.equal(retentionPolicy({}).assistantUsageDays, 90);
+  assert.equal(retentionPolicy({ RETENTION_AUDIT_EVENTS_DAYS: '400' }).auditEventsDays, 400);
+  assert.equal(retentionPolicy({ RETENTION_ASSISTANT_USAGE_DAYS: '45' }).assistantUsageDays, 45);
+  for (const invalid of ['0', '-5', '1.5', 'abc', '']) {
+    assert.equal(retentionPolicy({ RETENTION_AUDIT_EVENTS_DAYS: invalid }).auditEventsDays, 365);
+    assert.equal(retentionPolicy({ RETENTION_ASSISTANT_USAGE_DAYS: invalid }).assistantUsageDays, 90);
+  }
+
+  const db = await temporaryDb(t);
+  const now = new Date('2026-06-15T12:00:00.000Z');
+  const plan = await planRetention(db, {
+    now,
+    policy: retentionPolicy({
+      RETENTION_AUDIT_EVENTS_DAYS: '10',
+      RETENTION_ASSISTANT_USAGE_DAYS: '5',
+    }),
+  });
+  assert.equal(plan.cutoffs.auditEvents, '2026-06-05T12:00:00.000Z');
+  assert.equal(plan.cutoffs.assistantUsage, '2026-06-10T12:00:00.000Z');
 });
 
 test('apply requires explicit confirmation and threshold values are bounded', () => {
