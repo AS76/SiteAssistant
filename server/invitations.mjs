@@ -5,7 +5,7 @@ import { deliver, invitationEmail, MailNotConfiguredError, MailOutcomeUnknownErr
 import { privacyNoticeUrl } from './privacy-notice.mjs';
 import { insertNoticeAcknowledgement } from './privacy-notices.mjs';
 import { withAuthMutation } from './auth-mutation-lock.mjs';
-import { canManageInvitations, INVITATION_PERMISSION } from './admin.mjs';
+import { canManageInvitations } from './admin.mjs';
 import { DEMO_ROLE, RepositoryError, ROLES } from './repository.mjs';
 import { normalizeEmail, requirePublicUrl } from './signup.mjs';
 
@@ -20,6 +20,15 @@ const metadata = 'id, email, created_at, expires_at, locale, delivery_status, de
 const pending = 'used_at IS NULL AND revoked_at IS NULL';
 const notFound = () => new RepositoryError(404, 'Pending invitation not found.', 'INVITATION_NOT_FOUND');
 const forbidden = () => new RepositoryError(403, 'Invitation management permission is required.', 'FORBIDDEN');
+
+// Current active owner scope for a site-bound invitation: the view already
+// excludes disabled/restricted accounts and non-active memberships. Callers
+// combine it with canManageInvitations so a live grant alone is never enough.
+async function activeOwnerSite(tx, siteId, userId) {
+  return tx.get(`SELECT s.demo_sandbox FROM sites s
+    JOIN accessible_site_members m ON m.site_id = s.id
+    WHERE s.id = ? AND m.user_id = ? AND m.role = 'owner'`, siteId, userId);
+}
 const invitationsClosed = () => new RepositoryError(403,
   'Creating invitations is disabled by this installation\'s INVITATIONS_OPEN switch. Set INVITATIONS_OPEN=1 to allow new invitations.',
   'INVITATIONS_CLOSED');
@@ -242,19 +251,27 @@ export async function activateInvitation(db, invitation, password, confirmation,
       WHERE token_hash = ? AND ${pending} AND expires_at > ?
       RETURNING id, email, expires_at, locale, created_by, site_id, site_role`, timestamp, invitation.token_hash, timestamp);
     if (!row || Date.parse(row.expires_at) <= Date.now()) throw gone(invitation.locale);
+    // Authority is live at activation, for account-only invitations too: a
+    // revoked permission, disabled/restricted/demo issuer or absent issuer
+    // aborts the transaction with the same generic gone response as any other
+    // unusable token, before any account, membership, notice or session exists.
+    if (!await canManageInvitations(tx, row.created_by)) throw gone(row.locale);
+    if (row.site_id) {
+      // Membership edits also lock this site row. Recheck the original
+      // inviter's permission and current active owner scope under the lock;
+      // an intended site admission can never silently degrade to an account.
+      await tx.run('UPDATE sites SET id = id WHERE id = ?', row.site_id);
+      const site = await activeOwnerSite(tx, row.site_id, row.created_by);
+      if (!site || (row.site_role === DEMO_ROLE && !site.demo_sandbox)) throw gone(row.locale);
+    }
     const user = await tx.get(`INSERT INTO users (id, email, name, password_hash, password_algo, created_at, language, demo_sandbox)
       VALUES (?, ?, ?, ?, 'scrypt', ?, ?, ?) ON CONFLICT DO NOTHING
       RETURNING id, email, name, language, shared_demo, demo_sandbox`, randomUUID(), row.email, row.email, encoded, timestamp, row.locale, row.site_role === DEMO_ROLE);
     if (!user) throw gone(row.locale);
     if (row.site_id) {
-      // Membership edits also lock this site row. Recheck the original inviter's authority.
-      await tx.run('UPDATE sites SET id = id WHERE id = ?', row.site_id);
-      await tx.run(`INSERT INTO site_members (site_id, user_id, role)
-        SELECT m.site_id, ?, ? FROM accessible_site_members m JOIN users u ON u.id = m.user_id
-        JOIN user_permissions p ON p.user_id = u.id AND p.permission = ? AND p.revoked_at IS NULL
-        WHERE m.site_id = ? AND m.user_id = ? AND m.role = 'owner' AND u.disabled_at IS NULL AND u.restricted_at IS NULL
-          AND (NOT ? OR EXISTS (SELECT 1 FROM sites s WHERE s.id = m.site_id AND s.demo_sandbox))`,
-      user.id, row.site_role, INVITATION_PERMISSION, row.site_id, row.created_by, row.site_role === DEMO_ROLE);
+      const membership = await tx.run('INSERT INTO site_members (site_id, user_id, role) VALUES (?, ?, ?)',
+        row.site_id, user.id, row.site_role);
+      if (Number(membership?.rowCount || 0) !== 1) throw gone(row.locale);
     }
     await auditInvitation(tx, user.id, 'invitation_used', row.id, timestamp);
     const activity = { userId: user.id, at: timestamp, ip, userAgent, detail: { invitation_id: row.id } };
@@ -299,11 +316,16 @@ export async function revokeInvitation(db, value, actor, attemptAccount) {
   attemptAccount?.(row.email);
   return withAuthMutation(db, async tx => {
     const at = new Date().toISOString();
-    const result = await tx.run(`UPDATE invitations SET revoked_at = ? WHERE id = ? AND ${pending}`, at, row.id);
     if (actor !== null && !await canManageInvitations(tx, actor)) throw forbidden();
-    if (!result.rowCount) throw notFound();
-    await auditInvitation(tx, actor, 'invitation_revoked', row.id, at);
-    return { id: row.id, revoked_at: at };
+    const revoked = await tx.get(`UPDATE invitations SET revoked_at = ? WHERE id = ? AND ${pending}
+      RETURNING id, created_by, site_id`, at, row.id);
+    if (!revoked) throw notFound();
+    // A site-bound invitation is governed by the same active owner scope used
+    // at issue: the global permission alone cannot revoke another site's
+    // invitation by id. The trusted CLI (actor === null) stays explicit.
+    if (actor !== null && revoked.site_id && !await activeOwnerSite(tx, revoked.site_id, actor)) throw forbidden();
+    await auditInvitation(tx, actor, 'invitation_revoked', revoked.id, at);
+    return { id: revoked.id, revoked_at: at };
   });
 }
 
@@ -347,6 +369,15 @@ export async function reissueInvitation(db, value, { mailer, publicUrl }) {
     const previous = await tx.get(`UPDATE invitations SET revoked_at = ?
       WHERE id = ? AND ${pending} RETURNING id, email, created_by, locale, site_id, site_role`, at, current.id);
     if (!previous) throw notFound();
+    // The replacement inherits the original issuer: that issuer must still
+    // hold the active permission and, for a site-bound invitation, active
+    // owner authority over the exact site. Any refusal rolls back the
+    // previous invitation and never reaches sendInvitation.
+    if (!await canManageInvitations(tx, previous.created_by)) throw notFound();
+    if (previous.site_id) {
+      const site = await activeOwnerSite(tx, previous.site_id, previous.created_by);
+      if (!site || (previous.site_role === DEMO_ROLE && !site.demo_sandbox)) throw notFound();
+    }
     const id = await insertInvitation(tx, previous, tokenHash(token), now);
     await auditInvitation(tx, null, 'invitation_revoked', previous.id, at);
     await auditInvitation(tx, null, 'invitation_reissued', id, at, { previous_invitation_id: previous.id });

@@ -5,7 +5,7 @@ import { runInNewContext } from 'node:vm';
 import { createServer } from '../server/http.mjs';
 import { tokenHash } from '../server/auth.mjs';
 import { changePermission, INVITATION_PERMISSION } from '../server/admin.mjs';
-import { createInvitation, listInvitations, reissueInvitation, retryInvitation, revokeInvitation } from '../server/invitations.mjs';
+import { activateInvitation, createInvitation, listInvitations, readInvitation, reissueInvitation, retryInvitation, revokeInvitation } from '../server/invitations.mjs';
 import { createUser } from '../server/create-user.mjs';
 import { createSmtpMailer } from '../server/auth-mail.mjs';
 import { createSite } from '../server/repository.mjs';
@@ -76,6 +76,18 @@ async function issued(t, f, fields, options) {
   const message = f.mail.at(-1);
   const url = link(message);
   return { id: response.body.id, response, message, token: url.searchParams.get('token'), url };
+}
+
+async function issuedTo(t, f, address, fields) {
+  const response = await f.invite(address, undefined, fields);
+  t.assert.strictEqual(response.status, 201);
+  const message = f.mail.at(-1);
+  const url = link(message);
+  return { id: response.body.id, response, message, token: url.searchParams.get('token'), url };
+}
+
+async function addSiteOwner(db, siteId, userId) {
+  await db.run("INSERT INTO site_members (site_id, user_id, role) VALUES (?, ?, 'owner')", siteId, userId);
 }
 
 test('new invitations are refused with INVITATIONS_CLOSED while the switch is off', async t => {
@@ -480,25 +492,25 @@ test('permission commands are audited and idempotent and revocation applies to t
   ]);
 });
 
-test('site assignments require owner authority and are rechecked when accepting', async t => {
+test('site assignments require owner authority and admit only the intended site role', async t => {
   const f = await fixture(t);
   const site = await createSite(f.db, { code: 'INVITE-SITE', name: 'Synthetic invitation site' });
+  const other = await createSite(f.db, { code: 'INVITE-OTHER', name: 'Synthetic other site' });
   const fields = { cantiere_id: site.id, role: 'verifier' };
   t.assert.strictEqual((await f.invite(email, undefined, { cantiere_id: site.id })).status, 400);
   t.assert.strictEqual((await f.invite(email, undefined, fields)).status, 403);
   await f.db.run("INSERT INTO site_members (site_id, user_id, role) VALUES (?, ?, 'editor')", site.id, f.admin.id);
   t.assert.strictEqual((await f.invite(email, undefined, fields)).status, 403);
   await f.db.run("UPDATE site_members SET role = 'owner' WHERE site_id = ? AND user_id = ?", site.id, f.admin.id);
+  await addSiteOwner(f.db, other.id, f.admin.id);
   const { token } = await issued(t, f, fields);
-  t.assert.strictEqual((await f.activate(token)).status, 200);
-  t.assert.strictEqual((await f.db.get('SELECT role FROM site_members WHERE user_id = ?', (await f.users())[0].id)).role, 'verifier');
-
-  const second = await f.invite('second@example.invalid', undefined, fields);
-  t.assert.strictEqual(second.status, 201);
-  await f.permission('revoke');
-  const result = await f.activate(link(f.mail.at(-1)).searchParams.get('token'));
-  t.assert.strictEqual(result.status, 200);
-  t.assert.deepStrictEqual(await f.db.all('SELECT site_id FROM site_members WHERE user_id = ?', result.body.user.id), []);
+  const activated = await f.activate(token);
+  t.assert.strictEqual(activated.status, 200);
+  const [user] = await f.users();
+  t.assert.deepStrictEqual(
+    (await f.db.all('SELECT site_id, role FROM site_members WHERE user_id = ?', user.id))
+      .map(row => ({ site_id: row.site_id, role: row.role })),
+    [{ site_id: site.id, role: 'verifier' }]);
 });
 
 test('Italian form validation and revoked links retain the invitation locale', async t => {
@@ -694,4 +706,252 @@ test('the activation form carries the displayed notice version and a stale ackno
   const [ackRow] = await f.db.all('SELECT * FROM privacy_notice_acknowledgements');
   t.assert.strictEqual(ackRow.notice_version, displayed);
   t.assert.strictEqual(ackRow.method, 'activation');
+});
+
+async function tableCounts(db) {
+  const count = async table => Number((await db.get(`SELECT COUNT(*) AS total FROM ${table}`)).total);
+  return {
+    users: await count('users'),
+    memberships: await count('site_members'),
+    sessions: await count('sessions'),
+    resets: await count('password_resets'),
+    acknowledgements: await count('privacy_notice_acknowledgements'),
+    events: await count('auth_events'),
+  };
+}
+
+test('account-only activation requires live invitations.manage and leaves no partial effects after revocation', async t => {
+  const f = await fixture(t);
+  const active = await issuedTo(t, f, 'account-only@example.invalid');
+  t.assert.strictEqual((await f.db.get('SELECT site_id FROM invitations WHERE id = ?', active.id)).site_id, null);
+  const ok = await f.activate(active.token);
+  t.assert.strictEqual(ok.status, 200);
+  t.assert.ok(ok.headers['set-cookie']);
+  const me = await f.request('/api/auth/me', { cookie: ok.headers['set-cookie'].split(';')[0] });
+  t.assert.strictEqual(me.status, 200);
+  t.assert.strictEqual(me.body.user.email, 'account-only@example.invalid');
+  t.assert.deepStrictEqual(await f.db.all('SELECT site_id FROM site_members WHERE user_id = ?', ok.body.user.id), []);
+
+  const staleEmail = 'stale-account-only@example.invalid';
+  const stale = await issuedTo(t, f, staleEmail);
+  await f.permission('revoke');
+  const before = await tableCounts(f.db);
+  const mailBefore = f.mail.length;
+  const rejected = await f.request('/api/auth/activate', {
+    method: 'POST',
+    body: {
+      token: stale.token, password,
+      noticeAcknowledged: true, noticeVersion: approvedPrivacyConfig().notice.version,
+    },
+  });
+  t.assert.strictEqual(rejected.status, 410);
+  t.assert.strictEqual(rejected.body.code, 'INVITATION_UNAVAILABLE');
+  const generic = await f.activate('A'.repeat(43));
+  t.assert.deepStrictEqual({ status: rejected.status, body: rejected.body }, { status: generic.status, body: generic.body });
+  const revealed = JSON.stringify(rejected.body);
+  for (const fragment of [staleEmail, stale.id, 'permission', 'revoked', 'owner', 'site']) {
+    t.assert.ok(!revealed.includes(fragment), `response must not expose ${fragment}`);
+  }
+  t.assert.deepStrictEqual(await tableCounts(f.db), before);
+  t.assert.strictEqual(f.mail.length, mailBefore);
+  const row = await f.db.get('SELECT used_at, revoked_at, token_hash FROM invitations WHERE id = ?', stale.id);
+  t.assert.strictEqual(row.used_at, null);
+  t.assert.strictEqual(row.revoked_at, null);
+  t.assert.strictEqual(row.token_hash, tokenHash(stale.token));
+  t.assert.deepStrictEqual(await f.db.all('SELECT user_id FROM password_resets'), []);
+  t.assert.deepStrictEqual(await f.db.all('SELECT id FROM privacy_notice_acknowledgements'), []);
+});
+
+test('site activation is refused without current active owner scope and creates no account or membership', async t => {
+  const f = await fixture(t);
+  const site = await createSite(f.db, { code: 'AUTH-SITE', name: 'Synthetic authority site' });
+  const other = await createSite(f.db, { code: 'AUTH-OTHER', name: 'Synthetic other site' });
+  await addSiteOwner(f.db, site.id, f.admin.id);
+  await addSiteOwner(f.db, other.id, f.admin.id);
+  const address = 'demoted-site-invitee@example.invalid';
+  const invite = await issuedTo(t, f, address, { cantiere_id: site.id, role: 'verifier' });
+  await f.db.run("UPDATE site_members SET role = 'editor' WHERE site_id = ? AND user_id = ?", site.id, f.admin.id);
+  const before = await tableCounts(f.db);
+  const mailBefore = f.mail.length;
+  const rejected = await f.request('/api/auth/activate', {
+    method: 'POST',
+    body: {
+      token: invite.token, password,
+      noticeAcknowledged: true, noticeVersion: approvedPrivacyConfig().notice.version,
+    },
+  });
+  t.assert.strictEqual(rejected.status, 410);
+  t.assert.strictEqual(rejected.body.code, 'INVITATION_UNAVAILABLE');
+  const generic = await f.activate('A'.repeat(43));
+  t.assert.deepStrictEqual({ status: rejected.status, body: rejected.body }, { status: generic.status, body: generic.body });
+  const revealed = JSON.stringify(rejected.body);
+  for (const fragment of [address, invite.id, 'permission', 'owner', 'site']) {
+    t.assert.ok(!revealed.includes(fragment), `response must not expose ${fragment}`);
+  }
+  t.assert.deepStrictEqual(await tableCounts(f.db), before);
+  t.assert.strictEqual(f.mail.length, mailBefore);
+  const row = await f.db.get('SELECT used_at, revoked_at, token_hash FROM invitations WHERE id = ?', invite.id);
+  t.assert.strictEqual(row.used_at, null);
+  t.assert.strictEqual(row.revoked_at, null);
+  t.assert.strictEqual(row.token_hash, tokenHash(invite.token));
+});
+
+test('disabled or restricted issuers cannot activate or reissue an account-only invitation', async t => {
+  for (const status of ['disabled', 'restricted']) {
+    const f = await fixture(t);
+    const address = `${status}-issuer-invitee@example.invalid`;
+    const invite = await issuedTo(t, f, address);
+    const statement = status === 'disabled'
+      ? 'UPDATE users SET disabled_at = ? WHERE id = ?'
+      : 'UPDATE users SET restricted_at = ?, restriction_reason = ? WHERE id = ?';
+    const params = status === 'disabled'
+      ? [new Date().toISOString(), f.admin.id]
+      : [new Date().toISOString(), 'Synthetic authority check', f.admin.id];
+    await f.db.run(statement, ...params);
+    const before = await tableCounts(f.db);
+    const rejected = await f.activate(invite.token);
+    t.assert.strictEqual(rejected.status, 410, status);
+    t.assert.strictEqual(rejected.body.code, 'INVITATION_UNAVAILABLE', status);
+    t.assert.deepStrictEqual(await tableCounts(f.db), before, status);
+    const row = await f.db.get('SELECT used_at, revoked_at, token_hash FROM invitations WHERE id = ?', invite.id);
+    t.assert.strictEqual(row.used_at, null, status);
+    t.assert.strictEqual(row.revoked_at, null, status);
+    t.assert.strictEqual(row.token_hash, tokenHash(invite.token), status);
+
+    const sent = [];
+    await t.assert.rejects(reissueInvitation(f.db, address, {
+      mailer: async message => { sent.push(message); }, publicUrl,
+    }), { status: 404, code: 'INVITATION_NOT_FOUND' }, status);
+    t.assert.strictEqual(sent.length, 0, status);
+    t.assert.strictEqual((await f.db.all('SELECT id FROM invitations')).length, 1, status);
+    const after = await f.db.get('SELECT used_at, revoked_at, token_hash, delivery_attempts FROM invitations WHERE id = ?', invite.id);
+    t.assert.strictEqual(after.revoked_at, null, status);
+    t.assert.strictEqual(after.token_hash, tokenHash(invite.token), status);
+    t.assert.strictEqual(after.delivery_attempts, 1, status);
+  }
+});
+
+test('reissue fails without rotating the token when the issuer lost permission or exact site ownership', async t => {
+  {
+    const f = await fixture(t);
+    const address = 'reissue-permission-gone@example.invalid';
+    const invite = await issuedTo(t, f, address);
+    await f.permission('revoke');
+    const sent = [];
+    await t.assert.rejects(reissueInvitation(f.db, address, {
+      mailer: async message => { sent.push(message); }, publicUrl,
+    }), { status: 404, code: 'INVITATION_NOT_FOUND' });
+    t.assert.strictEqual(sent.length, 0);
+    t.assert.strictEqual((await f.db.all('SELECT id FROM invitations')).length, 1);
+    const row = await f.db.get('SELECT used_at, revoked_at, token_hash, delivery_attempts FROM invitations WHERE id = ?', invite.id);
+    t.assert.strictEqual(row.used_at, null);
+    t.assert.strictEqual(row.revoked_at, null);
+    t.assert.strictEqual(row.token_hash, tokenHash(invite.token));
+    t.assert.strictEqual(row.delivery_attempts, 1);
+  }
+  {
+    const f = await fixture(t);
+    const site = await createSite(f.db, { code: 'REISSUE-A', name: 'Synthetic reissue site' });
+    const other = await createSite(f.db, { code: 'REISSUE-B', name: 'Synthetic other site' });
+    await addSiteOwner(f.db, site.id, f.admin.id);
+    await addSiteOwner(f.db, other.id, f.admin.id);
+    const address = 'reissue-owner-gone@example.invalid';
+    const invite = await issuedTo(t, f, address, { cantiere_id: site.id, role: 'viewer' });
+    await f.db.run("UPDATE site_members SET role = 'editor' WHERE site_id = ? AND user_id = ?", site.id, f.admin.id);
+    const sent = [];
+    await t.assert.rejects(reissueInvitation(f.db, invite.id, {
+      mailer: async message => { sent.push(message); }, publicUrl,
+    }), { status: 404, code: 'INVITATION_NOT_FOUND' });
+    t.assert.strictEqual(sent.length, 0);
+    t.assert.strictEqual((await f.db.all('SELECT id FROM invitations')).length, 1);
+    const row = await f.db.get('SELECT used_at, revoked_at, token_hash, delivery_attempts FROM invitations WHERE id = ?', invite.id);
+    t.assert.strictEqual(row.used_at, null);
+    t.assert.strictEqual(row.revoked_at, null);
+    t.assert.strictEqual(row.token_hash, tokenHash(invite.token));
+    t.assert.strictEqual(row.delivery_attempts, 1);
+  }
+});
+
+test('valid reissue and revoke remain available to the same in-scope site authority', async t => {
+  const f = await fixture(t);
+  const site = await createSite(f.db, { code: 'REISSUE-KEEP', name: 'Synthetic reissue keep site' });
+  await addSiteOwner(f.db, site.id, f.admin.id);
+  const invite = await issuedTo(t, f, 'reissue-kept@example.invalid', { cantiere_id: site.id, role: 'viewer' });
+  const sent = [];
+  const replacement = await reissueInvitation(f.db, invite.id, {
+    mailer: async message => { sent.push(message); }, publicUrl,
+  });
+  t.assert.notStrictEqual(replacement.id, invite.id);
+  const replacementRow = await f.db.get('SELECT site_id, site_role, delivery_status FROM invitations WHERE id = ?', replacement.id);
+  t.assert.strictEqual(replacementRow.site_id, site.id);
+  t.assert.strictEqual(replacementRow.site_role, 'viewer');
+  t.assert.strictEqual(replacement.delivery_status, 'sent');
+  t.assert.strictEqual(replacementRow.delivery_status, 'sent');
+  t.assert.strictEqual(sent.length, 1);
+  t.assert.ok((await f.db.get('SELECT revoked_at FROM invitations WHERE id = ?', invite.id)).revoked_at);
+  t.assert.strictEqual((await f.activate(invite.token)).status, 410);
+
+  const revokeTarget = await issuedTo(t, f, 'revoke-kept@example.invalid', { cantiere_id: site.id, role: 'editor' });
+  const revoked = await f.revoke(revokeTarget.id);
+  t.assert.strictEqual(revoked.status, 200);
+  t.assert.ok((await f.db.get('SELECT revoked_at FROM invitations WHERE id = ?', revokeTarget.id)).revoked_at);
+  t.assert.strictEqual((await f.activate(revokeTarget.token)).status, 410);
+});
+
+test('site-bound revoke requires active ownership of that exact site while CLI stays trusted', async t => {
+  const f = await fixture(t);
+  const siteA = await createSite(f.db, { code: 'REVOKE-A', name: 'Synthetic revoke site A' });
+  const siteB = await createSite(f.db, { code: 'REVOKE-B', name: 'Synthetic revoke site B' });
+  await addSiteOwner(f.db, siteA.id, f.admin.id);
+  const outsiderEmail = 'outsider-admin@example.invalid';
+  const outsider = await f.createAccount(outsiderEmail);
+  await f.permission('grant', outsiderEmail);
+  const outsiderCookie = (await f.login(outsiderEmail, password)).headers['set-cookie'].split(';')[0];
+  await addSiteOwner(f.db, siteB.id, outsider.id);
+
+  const accountOnly = await issuedTo(t, f, 'account-only-revoke@example.invalid');
+  t.assert.strictEqual((await f.revoke(accountOnly.id, { cookie: outsiderCookie })).status, 200);
+
+  const invite = await issuedTo(t, f, 'site-revoke@example.invalid', { cantiere_id: siteA.id, role: 'viewer' });
+  const denied = await f.revoke(invite.id, { cookie: outsiderCookie });
+  t.assert.strictEqual(denied.status, 403);
+  t.assert.strictEqual((await f.db.get('SELECT revoked_at FROM invitations WHERE id = ?', invite.id)).revoked_at, null);
+
+  await f.db.run("UPDATE site_members SET role = 'editor' WHERE site_id = ? AND user_id = ?", siteA.id, f.admin.id);
+  t.assert.strictEqual((await f.revoke(invite.id)).status, 403);
+  t.assert.strictEqual((await f.db.get('SELECT revoked_at FROM invitations WHERE id = ?', invite.id)).revoked_at, null);
+
+  await f.permission('revoke');
+  const cli = await revokeInvitation(f.db, invite.id, null);
+  t.assert.strictEqual(cli.id, invite.id);
+  t.assert.ok((await f.db.get('SELECT revoked_at FROM invitations WHERE id = ?', invite.id)).revoked_at);
+});
+
+test('a permission revocation committed before activation runs still refuses the stale grant', async t => {
+  const f = await fixture(t);
+  const site = await createSite(f.db, { code: 'RACE-AUTH', name: 'Synthetic race site' });
+  await addSiteOwner(f.db, site.id, f.admin.id);
+  const invite = await issuedTo(t, f, 'race-stale@example.invalid', { cantiere_id: site.id, role: 'editor' });
+  const invitation = await readInvitation(f.db, invite.token);
+  const transaction = f.db.transaction.bind(f.db);
+  let intercepted = false, before = null;
+  const raced = {
+    transaction: async fn => {
+      if (!intercepted) {
+        intercepted = true;
+        await changePermission(f.db, 'revoke', INVITATION_PERMISSION, adminEmail);
+        before = await tableCounts(f.db);
+      }
+      return transaction(fn);
+    },
+  };
+  await t.assert.rejects(activateInvitation(raced, invitation, password, password, {
+    ip: '203.0.113.9', userAgent: 'Synthetic authority race',
+  }), { status: 410, code: 'INVITATION_UNAVAILABLE' });
+  t.assert.strictEqual(intercepted, true);
+  t.assert.deepStrictEqual(await tableCounts(f.db), before);
+  const row = await f.db.get('SELECT used_at, revoked_at, token_hash FROM invitations WHERE id = ?', invite.id);
+  t.assert.strictEqual(row.used_at, null);
+  t.assert.strictEqual(row.revoked_at, null);
+  t.assert.strictEqual(row.token_hash, tokenHash(invite.token));
 });
