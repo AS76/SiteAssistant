@@ -175,7 +175,7 @@ async function memberRole(db, siteId, userId) {
 // taken: no silent default and no automatic verifier.
 async function distinctVerifierAvailable(db, siteId, takerId) {
   const candidates = await db.all(`SELECT m.user_id FROM accessible_site_members m
-    JOIN users u ON u.id = m.user_id AND u.disabled_at IS NULL
+    JOIN users u ON u.id = m.user_id AND u.disabled_at IS NULL AND u.restricted_at IS NULL
     WHERE m.site_id = ? AND m.user_id <> ? AND m.role IN ('owner', 'verifier')`, siteId, takerId);
   for (const candidate of candidates) {
     if (await moduleAllowed(db, siteId, { id: candidate.user_id }, MODULE)) return true;

@@ -164,7 +164,7 @@ const lastOwnerSitesSql = `SELECT s.code FROM site_members m
   WHERE m.user_id = ? AND m.role = 'owner' AND NOT EXISTS (
     SELECT 1 FROM site_members o JOIN users ou ON ou.id = o.user_id
     WHERE o.site_id = m.site_id AND o.role = 'owner' AND o.user_id <> m.user_id
-      AND ou.disabled_at IS NULL)`;
+      AND ou.disabled_at IS NULL AND ou.restricted_at IS NULL)`;
 
 export async function planTombstone(executor, target, {
   now = new Date(), authEventsDays = AUTH_EVENTS_WINDOW_DAYS, dialect,
@@ -634,7 +634,7 @@ async function ownerBlocker(executor, userId) {
       AND NOT EXISTS (SELECT 1 FROM site_members other
         JOIN users u ON u.id = other.user_id
         WHERE other.site_id = m.site_id AND other.role = 'owner'
-          AND other.user_id <> m.user_id AND u.disabled_at IS NULL)`, userId);
+          AND other.user_id <> m.user_id AND u.disabled_at IS NULL AND u.restricted_at IS NULL)`, userId);
   return Number(row.n) > 0 ? [{ constraint: 'site_members_owner_required',
     table: 'site_members', column: 'user_id', parent: 'sites', rows: Number(row.n) }] : [];
 }

@@ -328,7 +328,7 @@ async function closeRelation(ctx, collection, id, input) {
 
 async function member(db, site, account) {
   return await db.get(`SELECT m.role FROM accessible_site_members m JOIN users u ON u.id = m.user_id
-    WHERE m.site_id = ? AND u.id = ? AND u.disabled_at IS NULL`, site, account);
+    WHERE m.site_id = ? AND u.id = ? AND u.disabled_at IS NULL AND u.restricted_at IS NULL`, site, account);
 }
 
 async function createAccountLink(ctx, input) {

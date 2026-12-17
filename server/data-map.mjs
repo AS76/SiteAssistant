@@ -2224,10 +2224,11 @@ export const DATA_MAP = [
     columns: [
       'id', 'email', 'name', 'password_hash', 'password_algo', 'created_at', 'disabled_at',
       'password_change_required', 'email_verified_at', 'language', 'shared_demo', 'demo_sandbox',
+      'restricted_at', 'restriction_reason',
     ],
     dataClass: 'personal',
     stores: ['sqlite', 'postgresql'],
-    purposes: ['Operator accounts (email, name, credentials)'],
+    purposes: ['Operator accounts (email, name, credentials), lifecycle status and restriction markers'],
     candidateBases: ['controller_to_confirm'],
     retentionKey: 'unset',
     retentionNote: 'Accounts removed by the erasure request',

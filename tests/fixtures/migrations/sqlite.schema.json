@@ -25237,7 +25237,7 @@
   },
   "table users": {
     "relation": "users",
-    "sql": "CREATE TABLE users (\n  id TEXT PRIMARY KEY NOT NULL,\n  email TEXT NOT NULL,\n  name TEXT NOT NULL,\n  password_hash TEXT NOT NULL,\n  password_algo TEXT NOT NULL,\n  created_at TEXT NOT NULL,\n  disabled_at TEXT\n, password_change_required BOOLEAN NOT NULL DEFAULT false, email_verified_at TEXT, language TEXT CHECK (language IN ('it', 'en') OR language IS NULL), shared_demo BOOLEAN NOT NULL DEFAULT 0 CHECK (shared_demo IN (0, 1)), demo_sandbox BOOLEAN NOT NULL DEFAULT FALSE CHECK (demo_sandbox IN (0, 1)))",
+    "sql": "CREATE TABLE users (\n  id TEXT PRIMARY KEY NOT NULL,\n  email TEXT NOT NULL,\n  name TEXT NOT NULL,\n  password_hash TEXT NOT NULL,\n  password_algo TEXT NOT NULL,\n  created_at TEXT NOT NULL,\n  disabled_at TEXT\n, password_change_required BOOLEAN NOT NULL DEFAULT false, email_verified_at TEXT, language TEXT CHECK (language IN ('it', 'en') OR language IS NULL), shared_demo BOOLEAN NOT NULL DEFAULT 0 CHECK (shared_demo IN (0, 1)), demo_sandbox BOOLEAN NOT NULL DEFAULT FALSE CHECK (demo_sandbox IN (0, 1)), restricted_at TEXT, restriction_reason TEXT)",
     "columns": [
       {
         "name": "id",
@@ -25332,6 +25332,22 @@
         "type": "BOOLEAN",
         "required": 1,
         "default_value": "FALSE",
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "restricted_at",
+        "type": "TEXT",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "restriction_reason",
+        "type": "TEXT",
+        "required": 0,
+        "default_value": null,
         "pk": 0,
         "hidden": 0
       }
@@ -28122,7 +28138,7 @@
   },
   "view accessible_site_members": {
     "relation": "accessible_site_members",
-    "sql": "CREATE VIEW accessible_site_members AS\nSELECT m.site_id, m.user_id, m.role\nFROM site_members m JOIN users u ON u.id = m.user_id JOIN sites s ON s.id = m.site_id\nWHERE (NOT u.demo_sandbox AND m.role <> 'demo_user')\n   OR (u.demo_sandbox AND s.demo_sandbox AND m.role <> 'owner')",
+    "sql": "CREATE VIEW accessible_site_members AS\nSELECT m.site_id, m.user_id, m.role\nFROM site_members m JOIN users u ON u.id = m.user_id JOIN sites s ON s.id = m.site_id\nWHERE ((NOT u.demo_sandbox AND m.role <> 'demo_user')\n   OR (u.demo_sandbox AND s.demo_sandbox AND m.role <> 'owner'))\n  AND u.disabled_at IS NULL AND u.restricted_at IS NULL",
     "columns": [
       {
         "name": "site_id",

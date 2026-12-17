@@ -23,7 +23,7 @@ function assignmentKinds(field) {
 
 async function authorize(db, site, user, roles) {
   await requireRole(db, site, user, roles);
-  if (!await db.get('SELECT 1 FROM users WHERE id = ? AND disabled_at IS NULL AND NOT demo_sandbox', user.id)) {
+  if (!await db.get('SELECT 1 FROM users WHERE id = ? AND disabled_at IS NULL AND restricted_at IS NULL AND NOT demo_sandbox', user.id)) {
     fail(403, 'FORBIDDEN', 'Task assignment reconciliation requires an active site account.');
   }
   await requireModule(db, site, user, 'tasks');
@@ -49,7 +49,7 @@ async function confirmedAccount({ tx, site }, accountId, at) {
 
 async function accountEvidence(ctx, accountId, factAt) {
   if (!accountId) return null;
-  const account = await ctx.tx.get(`SELECT u.name, CASE WHEN u.disabled_at IS NULL THEN m.role END AS role
+  const account = await ctx.tx.get(`SELECT u.name, CASE WHEN u.disabled_at IS NULL AND u.restricted_at IS NULL THEN m.role END AS role
     FROM users u LEFT JOIN accessible_site_members m ON m.user_id = u.id AND m.site_id = ?
     WHERE u.id = ?`, ctx.site, accountId);
   return {

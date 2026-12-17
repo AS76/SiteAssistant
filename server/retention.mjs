@@ -90,11 +90,11 @@ const heldAuthEvents = `FROM auth_events a
 // apply, so the two cannot drift apart or race a membership change.
 async function demoDisablePlan(executor, cutoff) {
   const demoAccounts = await executor.all(`SELECT u.id, ${demoActivity} AS last_activity
-    FROM users u WHERE u.demo_sandbox = TRUE AND u.disabled_at IS NULL`);
+    FROM users u WHERE u.demo_sandbox = TRUE AND u.disabled_at IS NULL AND u.restricted_at IS NULL`);
   const stale = new Set(demoAccounts.filter(row => String(row.last_activity) < String(cutoff)).map(row => row.id));
   if (stale.size === 0) return { disable: [], protected: [] };
   const owners = await executor.all(`SELECT m.site_id, m.user_id FROM site_members m
-    JOIN users o ON o.id = m.user_id WHERE m.role = 'owner' AND o.disabled_at IS NULL`);
+    JOIN users o ON o.id = m.user_id WHERE m.role = 'owner' AND o.disabled_at IS NULL AND o.restricted_at IS NULL`);
   const survivingBySite = new Map();
   for (const row of owners) {
     if (stale.has(row.user_id)) continue;
@@ -288,7 +288,7 @@ export async function applyRetention(db, plan, { apply = false, now = new Date()
       }
       const disabled = demoPlan.disable.length === 0 ? [] : (await tx.all(
         `UPDATE users SET disabled_at = ? WHERE id IN (${demoPlan.disable.map(() => '?').join(', ')})
-          AND demo_sandbox = TRUE AND disabled_at IS NULL RETURNING id`,
+          AND demo_sandbox = TRUE AND disabled_at IS NULL AND restricted_at IS NULL RETURNING id`,
         at, ...demoPlan.disable)).map(row => row.id);
       const revoked = disabled.length === 0 ? 0 : Number((await tx.run(`UPDATE sessions SET revoked_at = ?
         WHERE revoked_at IS NULL AND user_id IN (${disabled.map(() => '?').join(', ')})`,
