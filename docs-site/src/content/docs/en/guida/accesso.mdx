@@ -43,7 +43,7 @@ A passkey replaces the password with a check you do on your device — face, fin
 
 1. Sign in to the application and open the **gear** at the top right.
 2. In the **Your account** section press **Security**: you find your passkeys, each with its **Passkey name**, creation date and last use, or **Never used**.
-3. Press **Add passkey** and confirm the window the browser opens. If the passkey is already registered on the account, the application says so.
+3. Press **Add passkey**. To register the passkey you must confirm your password; the confirmation is valid for **5 minutes**. Also confirm the window the browser opens. If the passkey is already registered on the account, the application says so.
 
 What your device asks for depends on the operating system. Here is what the official documentation of the three platform vendors says:
 
@@ -71,7 +71,7 @@ If the browser does not support passkeys, or the page is not open over a secure 
 From the **Security** window:
 
 - **Rename** changes the passkey's **Passkey name**, from 1 to 100 characters: it helps tell apart, for example, the phone from the laptop.
-- **Delete** removes the passkey after a confirmation, and with it the sessions opened with that passkey.
+- **Delete** requires you to confirm your password (the confirmation is valid for **5 minutes**) and removes the passkey. It closes the sessions opened with that passkey; sessions opened with the password stay active.
 
 The last remaining passkey cannot be deleted: without it you could no longer sign back in without a password. The message says so and the list stays as it was. If you have no passkeys yet the window says so and reminds you that you can keep using your password.
 

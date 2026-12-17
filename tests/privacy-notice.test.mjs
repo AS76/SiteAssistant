@@ -683,3 +683,67 @@ test('a missing notice scope defaults to the installation narrative, never the d
     assert.ok(!page.toLowerCase().includes('demo'), `${language}: no demo narrative without an explicit scope`);
   }
 });
+
+test('the installation privacy page separates default-off address search from the server-side AI gate', () => {
+  const config = instanceFixture();
+  const it = renderPrivacyPage(config, 'it');
+  const en = renderPrivacyPage(config, 'en');
+  // M17: AI and address search are separate capabilities; address search is
+  // off by default, needs an explicit provider choice, and a key alone does
+  // not enable it.
+  assert.match(it, /Se abilitato, tratta anche i dati dell’assistente AI\./);
+  assert.match(it, /La ricerca indirizzi è una funzione separata, disattivata per impostazione predefinita: richiede la scelta esplicita di un provider e la sola presenza della chiave non la attiva\./);
+  assert.match(en, /When enabled, it also processes data of the AI assistant\./);
+  assert.match(en, /Address search is a separate capability, disabled by default: it requires an explicitly chosen provider and the presence of a key alone does not enable it\./);
+  // M18: the non-demo purpose row names the implemented technical gate:
+  // valid disclosure, matching approved notice, explicit matching
+  // authorization before activation/provider use; not a legal certification.
+  assert.match(it, /dichiarazione di trattamento valida/);
+  assert.match(it, /informativa approvata corrispondente alla dichiarazione/);
+  assert.match(it, /autorizzazione esplicita e corrispondente del proprietario del cantiere/);
+  assert.match(it, /prima dell’attivazione e dell’uso del provider/);
+  assert.match(it, /non una certificazione di adeguatezza giuridica/);
+  assert.match(en, /valid processing disclosure/);
+  assert.match(en, /matching approved notice/);
+  assert.match(en, /explicit matching authorization from the site owner/);
+  assert.match(en, /before activation and provider use/);
+  assert.match(en, /not a certification of legal adequacy/);
+  // The old single-condition wording (controller updated the notice) is gone.
+  assert.doesNotMatch(it, /solo quando l’assistente è attivo per quel cantiere e il titolare ha aggiornato questa informativa/);
+  assert.doesNotMatch(en, /only when the assistant is enabled for that site and the controller has updated this notice/);
+  // The demo-scoped purpose row keeps its separate wording.
+  const demo = { ...config, notice: { ...config.notice, scope: 'demo' } };
+  assert.match(renderPrivacyPage(demo, 'it'), /quando l’assistente è attivo su un’istanza che lo consente/);
+  assert.match(renderPrivacyPage(demo, 'en'), /when the assistant is enabled on an instance that allows it/);
+  assert.doesNotMatch(renderPrivacyPage(demo, 'it'), /controllo tecnico lato server/);
+  assert.doesNotMatch(renderPrivacyPage(demo, 'en'), /technical server-side check/);
+});
+
+test('the cookie policy leaves the banner assessment to the controller or operator in all four branches', () => {
+  const demoConfig = { ...fixture, notice: { ...fixture.notice, scope: 'demo' } };
+  const cases = [
+    ['demo', 'it', demoConfig, 'spetta al titolare o all’operatore dell’installazione, che deve verificarla per la propria configurazione'],
+    ['demo', 'en', demoConfig, 'is for the controller or operator of the installation, who must verify it for their own configuration'],
+    ['instance', 'it', fixture, 'Il titolare e l’operatore di questa installazione devono valutare, per la propria configurazione'],
+    ['instance', 'en', fixture, 'The controller and operator of this installation must assess, for their own configuration'],
+  ];
+  for (const [scope, language, config, assessment] of cases) {
+    const page = renderCookiePage(config, language);
+    const label = `${scope} ${language}`;
+    const reviewed = language === 'it'
+      ? 'Il codice esaminato non usa attualmente cookie di analytics, advertising, profilazione o tracciamento di terze parti.'
+      : 'The reviewed code does not currently use analytics, advertising, profiling or third-party tracking cookies.';
+    const noAnalytics = language === 'it'
+      ? 'Non risultano cookie di analytics, advertising, profilazione o tracciamento di terze parti.'
+      : 'No analytics, advertising, profiling or third-party tracking cookies are currently used.';
+    const nonCompliance = language === 'it'
+      ? 'Questa pagina descrive la configurazione tecnica; non è una dichiarazione di conformità GDPR o UK GDPR.'
+      : 'This page describes the technical configuration; it is not a declaration of GDPR or UK GDPR compliance.';
+    assert.ok(page.includes(reviewed), `${label}: reviewed-code observation`);
+    assert.ok(page.includes(assessment), `${label}: neutral controller/operator assessment`);
+    assert.ok(page.includes(noAnalytics), `${label}: no-analytics observation retained`);
+    assert.doesNotMatch(page, /non richiedono un banner di consenso|do not require a consent banner/i,
+      `${label}: old banner conclusion removed`);
+    assert.ok(page.includes(nonCompliance), `${label}: non-compliance statement retained`);
+  }
+});

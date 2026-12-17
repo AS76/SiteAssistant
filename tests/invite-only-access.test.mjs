@@ -17,6 +17,7 @@ const inviteeEmail = 'invitee@example.invalid';
 const adminEmail = 'administrator@example.invalid';
 const adminPassword = 'Synthetic-admin-password!';
 const chosenPassword = 'Synthetic-chosen-password!';
+const closedInvitationsMessage = 'Creating invitations is disabled by this installation\'s INVITATIONS_OPEN switch. Set INVITATIONS_OPEN=1 to allow new invitations.';
 
 const privacyConfig = state => privacyConfigIn(state);
 
@@ -326,6 +327,8 @@ test('T7 POST /api/admin/invitations with INVITATIONS_OPEN=0 answers 403 INVITAT
   const response = await request('/api/admin/invitations', { method: 'POST', body: { email: inviteeEmail }, cookie });
   assert.equal(response.status, 403);
   assert.equal(response.body.code, 'INVITATIONS_CLOSED');
+  assert.equal(response.body.error, closedInvitationsMessage);
+  assert.doesNotMatch(response.body.error, /legal basis|suspended/i);
 });
 
 test('T8 footer legal links exist on login and in settings, IT/EN, and are never auto-hidden', async t => {

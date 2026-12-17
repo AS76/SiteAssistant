@@ -21,7 +21,7 @@ const pending = 'used_at IS NULL AND revoked_at IS NULL';
 const notFound = () => new RepositoryError(404, 'Pending invitation not found.', 'INVITATION_NOT_FOUND');
 const forbidden = () => new RepositoryError(403, 'Invitation management permission is required.', 'FORBIDDEN');
 const invitationsClosed = () => new RepositoryError(403,
-  'Creating invitations is suspended until the legal basis is defined. Set INVITATIONS_OPEN=1 to allow new invitations.',
+  'Creating invitations is disabled by this installation\'s INVITATIONS_OPEN switch. Set INVITATIONS_OPEN=1 to allow new invitations.',
   'INVITATIONS_CLOSED');
 
 // A closed switch is the default. Read the environment at call time so a test
