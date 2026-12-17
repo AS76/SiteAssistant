@@ -295,6 +295,7 @@ test('notice version rows, effective class, status and gate semantics across all
   const consent = makeConfig({ changeClass: 'new_consent', version: '3.0-consent' });
   assert.deepEqual(await noticeStatusForUser(db, consent, user), {
     version: '3.0-consent', changeClass: 'new_consent', summary: '', requiresAck: false, acknowledged: false,
+    consent: { version: '3.0-consent', purpose: null, summary: '', state: 'pending', valid: false },
   });
   assert.equal((await privacyReackGate(db, consent, user)).code, 'PRIVACY_CONSENT_REQUIRED');
   const beforeAcks = (await ackRows(db)).length, beforeEvents = (await ackEvents(db)).length;
@@ -724,7 +725,8 @@ function bannerUi(language = 'en') {
     esc: value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]),
     button: (label, command) => `<button data-command="${command}">${messages[language][label] || label}</button>`,
     privacyNoticeBlocked: status => Boolean(status && (status.changeClass === 'new_consent'
-      || (status.requiresAck === true && status.acknowledged !== true))),
+      ? !(status?.consent?.valid === true && status?.consent?.state === 'granted')
+      : (status.requiresAck === true && status.acknowledged !== true))),
   };
   context.privacyNoticePending = () => Boolean(context.session && !context.session.password_change_required
     && (!context.privacyNotice || context.privacyNoticeBlocked(context.privacyNotice)));
@@ -796,15 +798,19 @@ test('banner fails closed offline or without a status, and keeps new consent sep
   assert.ok(ui.banner.innerHTML.includes(messages.en.privacyReackIntro));
   assert.ok(!ui.banner.innerHTML.includes('type="checkbox"'));
 
+  // A new_consent status without valid operator consent metadata fails closed:
+  // no checkbox and no form are offered, so nothing can be granted or bundled.
   ui.context.privacyNotice = {
     version: '3.0-consent', changeClass: 'new_consent', summary: '', requiresAck: false, acknowledged: false,
+    consent: { version: '3.0-consent', purpose: null, summary: '', state: 'pending', valid: false },
   };
   ui.render();
   const html = ui.banner.innerHTML;
   assert.ok(html.includes(messages.en.privacyConsentTitle));
-  assert.ok(html.includes(messages.en.privacyConsentBody));
+  assert.ok(html.includes(messages.en.privacyConsentUnavailable));
   assert.ok(!html.includes('type="checkbox"'), 'separate consent must not be bundled into a notice checkbox');
   assert.ok(!html.includes('privacy-reack-form'));
+  assert.ok(!html.includes('privacy-consent-form'));
   assert.ok(html.includes('/privacy?lang=en'));
   assert.ok(html.includes('data-command="change-password"'));
   assert.ok(html.includes('data-command="logout"'));

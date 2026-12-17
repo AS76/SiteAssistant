@@ -1475,6 +1475,30 @@
     "definition": "UNIQUE (site_id, id)",
     "validated": true
   },
+  "constraint privacy_consent_events.privacy_consent_events_decision_check": {
+    "definition": "CHECK ((decision = ANY (ARRAY['grant'::text, 'withdraw'::text])))",
+    "validated": true
+  },
+  "constraint privacy_consent_events.privacy_consent_events_method_check": {
+    "definition": "CHECK ((method = ANY (ARRAY['explicit'::text, 'migration'::text])))",
+    "validated": true
+  },
+  "constraint privacy_consent_events.privacy_consent_events_notice_version_check": {
+    "definition": "CHECK ((char_length(btrim(notice_version)) > 0))",
+    "validated": true
+  },
+  "constraint privacy_consent_events.privacy_consent_events_pkey": {
+    "definition": "PRIMARY KEY (id)",
+    "validated": true
+  },
+  "constraint privacy_consent_events.privacy_consent_events_purpose_check": {
+    "definition": "CHECK (((char_length(btrim(purpose)) > 0) AND (char_length(purpose) <= 128)))",
+    "validated": true
+  },
+  "constraint privacy_consent_events.privacy_consent_events_user_id_fkey": {
+    "definition": "FOREIGN KEY (user_id) REFERENCES users(id)",
+    "validated": true
+  },
   "constraint privacy_notice_acknowledgements.privacy_notice_acknowledgements_method_check": {
     "definition": "CHECK ((method = ANY (ARRAY['activation'::text, 'invitation'::text, 'reack'::text, 'migration'::text])))",
     "validated": true
@@ -3365,6 +3389,9 @@
   "function handover_attestations_append_only()": {
     "definition": "CREATE OR REPLACE FUNCTION handover_attestations_append_only()\n RETURNS trigger\n LANGUAGE plpgsql\nAS $function$\nBEGIN RAISE EXCEPTION 'handover_attestations is append-only'; END;\n$function$\n"
   },
+  "function privacy_consent_events_append_only()": {
+    "definition": "CREATE OR REPLACE FUNCTION privacy_consent_events_append_only()\n RETURNS trigger\n LANGUAGE plpgsql\nAS $function$\nBEGIN\n  RAISE EXCEPTION 'privacy_consent_events is append-only';\nEND;\n$function$\n"
+  },
   "function privacy_notice_acknowledgements_append_only()": {
     "definition": "CREATE OR REPLACE FUNCTION privacy_notice_acknowledgements_append_only()\n RETURNS trigger\n LANGUAGE plpgsql\nAS $function$\nBEGIN\n  RAISE EXCEPTION 'privacy_notice_acknowledgements is append-only';\nEND;\n$function$\n"
   },
@@ -4121,6 +4148,14 @@
   },
   "index planning_import_runs_site_id_id_key": {
     "definition": "CREATE UNIQUE INDEX planning_import_runs_site_id_id_key ON planning_import_runs USING btree (site_id, id)",
+    "valid": true
+  },
+  "index privacy_consent_events_pkey": {
+    "definition": "CREATE UNIQUE INDEX privacy_consent_events_pkey ON privacy_consent_events USING btree (id)",
+    "valid": true
+  },
+  "index privacy_consent_events_user_scope": {
+    "definition": "CREATE INDEX privacy_consent_events_user_scope ON privacy_consent_events USING btree (user_id, notice_version, purpose, recorded_at)",
     "valid": true
   },
   "index privacy_notice_acknowledgements_pkey": {
@@ -11123,6 +11158,67 @@
         "name": "applied_keys_json",
         "type": "text",
         "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      }
+    ]
+  },
+  "table privacy_consent_events": {
+    "definition": null,
+    "columns": [
+      {
+        "name": "id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "user_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "notice_version",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "purpose",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "decision",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "method",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "recorded_at",
+        "type": "timestamp with time zone",
+        "required": true,
         "default_value": null,
         "identity": "",
         "generated": ""
@@ -18554,6 +18650,14 @@
   },
   "trigger handover_attestations.handover_attestations_no_truncate": {
     "definition": "CREATE TRIGGER handover_attestations_no_truncate BEFORE TRUNCATE ON handover_attestations FOR EACH STATEMENT EXECUTE FUNCTION handover_attestations_append_only()",
+    "enabled": "O"
+  },
+  "trigger privacy_consent_events.privacy_consent_events_no_mutation": {
+    "definition": "CREATE TRIGGER privacy_consent_events_no_mutation BEFORE DELETE OR UPDATE ON privacy_consent_events FOR EACH ROW EXECUTE FUNCTION privacy_consent_events_append_only()",
+    "enabled": "O"
+  },
+  "trigger privacy_consent_events.privacy_consent_events_no_truncate": {
+    "definition": "CREATE TRIGGER privacy_consent_events_no_truncate BEFORE TRUNCATE ON privacy_consent_events FOR EACH STATEMENT EXECUTE FUNCTION privacy_consent_events_append_only()",
     "enabled": "O"
   },
   "trigger privacy_notice_acknowledgements.privacy_notice_acknowledgements_no_mutation": {

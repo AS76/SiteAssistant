@@ -658,5 +658,11 @@
     "file": "117_privacy_notice_versions.sql",
     "sqlite": "a80d4bb83267b20033488337fb0fab2a1497a69f96b9c11af8d381c023809a97",
     "pg": "0898e7327f66b793669f82e70bb766f575d1ea583161e1e93d605a149ceb05a5"
+  },
+  {
+    "version": "118",
+    "file": "118_privacy_consent_events.sql",
+    "sqlite": "c633e5eef61a9ca92731af3775ea23bc741e77633d30a784da072879587d05a6",
+    "pg": "52f1e8d11094ae1fd7fb78ef77fd47cf848e5073cda2b178d3cfe14d38655143"
   }
 ]

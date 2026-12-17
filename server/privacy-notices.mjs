@@ -7,8 +7,8 @@
 // new version blocks normal use until the authenticated person acknowledges it.
 // A missing or unknown class is treated as `substantial` (fail closed); it is
 // never silently ignored. `new_consent` is distinct from a notice
-// acknowledgement and is left to the separate consent slice (H3-3c): this
-// module blocks it with its own code and never records a generic ack for it.
+// acknowledgement: H3-3c adds a separate, specific, revocable consent flow with
+// append-only evidence. A generic acknowledgement is still refused for it.
 import { randomUUID } from 'node:crypto';
 import { RepositoryError } from './repository.mjs';
 import { validatePrivacyNotice } from './privacy.mjs';
@@ -22,6 +22,9 @@ export const NOTICE_CHANGE_CLASSES = Object.freeze([
 const ACK_METHODS = new Set(['activation', 'invitation', 'reack', 'migration']);
 const SUMMARY_MAX = 1000;
 const RECORDED_BY = 'privacy-config';
+const CONSENT_IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
+const CONSENT_STATES = Object.freeze(['pending', 'granted', 'withdrawn']);
+export const CONSENT_DECISIONS = Object.freeze(['grant', 'withdraw']);
 
 const activeNotice = config => {
   const validation = validatePrivacyNotice(config);
@@ -60,6 +63,18 @@ export function noticeChangeSummary(config, language = 'en') {
   return '';
 }
 
+function boundedLocalized(raw, language = 'en') {
+  const clean = value => (typeof value === 'string' && value.trim().length > 0 && value.trim().length <= SUMMARY_MAX
+    ? value.trim() : '');
+  if (typeof raw === 'string') return clean(raw);
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+    const it = clean(raw.it), en = clean(raw.en);
+    if (!it || !en) return '';
+    return language === 'it' ? it : en;
+  }
+  return '';
+}
+
 function storedSummary(config) {
   const raw = config?.notice?.changeSummary;
   const value = noticeChangeSummary(config, 'en');
@@ -68,6 +83,38 @@ function storedSummary(config) {
     return JSON.stringify({ it: raw.it.trim(), en: raw.en.trim() });
   }
   return value;
+}
+
+// Controller/operator-declared consent metadata for a `new_consent` notice
+// change. The version must be an exact identifier equal to the current notice
+// version and the purpose must be a bounded identifier; the optional summary is
+// operator text, never invented legal wording. Missing, malformed or mismatched
+// metadata fails closed: the consent flow cannot grant anything.
+export function noticeConsent(config, language = 'en') {
+  const noticeVersion = typeof config?.notice?.version === 'string' ? config.notice.version.trim() : '';
+  const raw = config?.notice?.consent;
+  const object = raw && typeof raw === 'object' && !Array.isArray(raw);
+  const version = object && typeof raw.version === 'string' ? raw.version.trim() : '';
+  const purpose = object && typeof raw.purpose === 'string' ? raw.purpose.trim() : '';
+  const valid = Boolean(object && CONSENT_IDENTIFIER.test(version) && version === noticeVersion
+    && CONSENT_IDENTIFIER.test(purpose));
+  return {
+    valid,
+    version: version || noticeVersion || null,
+    purpose: valid ? purpose : null,
+    summary: valid ? boundedLocalized(raw.summary, language) : '',
+  };
+}
+
+async function latestConsentRow(db, userId, version, purpose) {
+  const row = await db.get(`SELECT decision, recorded_at FROM privacy_consent_events
+    WHERE user_id = ? AND notice_version = ? AND purpose = ?
+    ORDER BY recorded_at DESC, id DESC LIMIT 1`, userId, version, purpose);
+  return CONSENT_DECISIONS.includes(row?.decision) ? row : null;
+}
+
+async function latestConsentDecision(db, userId, version, purpose) {
+  return (await latestConsentRow(db, userId, version, purpose))?.decision ?? null;
 }
 
 // Ensure the current configured version has its metadata row. The table is
@@ -117,6 +164,28 @@ export async function noticeStatusForUser(db, config, user, { language } = {}) {
   await ensureNoticeVersion(db, config);
   const lang = ['it', 'en'].includes(language) ? language : (['it', 'en'].includes(user?.language) ? user.language : 'en');
   const acknowledged = user?.id ? await hasAcknowledgement(db, user.id, version) : false;
+  if (changeClass === 'new_consent') {
+    const consent = noticeConsent(config, lang);
+    let state = 'pending';
+    if (consent.valid && user?.id) {
+      const decision = await latestConsentDecision(db, user.id, version, consent.purpose);
+      state = decision === 'grant' ? 'granted' : decision === 'withdraw' ? 'withdrawn' : 'pending';
+    }
+    return {
+      version,
+      changeClass,
+      summary: noticeChangeSummary(config, lang),
+      requiresAck: false,
+      acknowledged: false,
+      consent: {
+        version: consent.version,
+        purpose: consent.purpose,
+        summary: consent.summary,
+        state,
+        valid: consent.valid,
+      },
+    };
+  }
   return {
     version,
     changeClass,
@@ -158,6 +227,72 @@ export async function acknowledgePrivacyNotice(db, config, user, input, { ip, us
   return noticeStatusForUser(db, config, user);
 }
 
+// Separate, specific and revocable consent decision for a `new_consent` notice
+// change. Fields are validated before any write; a stale version or purpose is
+// a stable conflict, a missing/invalid field is a stable bad request and an
+// invalid or absent consent configuration fails closed without granting. The
+// evidence row and one bounded authentication event are appended atomically
+// under `withAuthMutation`; repeating the current decision is a no-op.
+export async function decidePrivacyConsent(db, config, user, input, { ip, userAgent } = {}) {
+  const { active, version } = activeNotice(config);
+  if (!active) {
+    throw new RepositoryError(503, 'The privacy notice is not available for consent.', 'PRIVACY_NOTICE_UNAVAILABLE');
+  }
+  if (noticeChangeClass(config) !== 'new_consent') {
+    throw new RepositoryError(409, 'This privacy change does not require separate consent.', 'PRIVACY_CONSENT_NOT_REQUIRED');
+  }
+  const consent = noticeConsent(config);
+  if (!consent.valid) {
+    throw new RepositoryError(503, 'Separate consent is not configured for this privacy change.', 'PRIVACY_CONSENT_UNAVAILABLE');
+  }
+  const submittedVersion = input?.version ?? input?.noticeVersion ?? input?.notice_version;
+  if (typeof submittedVersion !== 'string' || submittedVersion.trim().length === 0) {
+    throw new RepositoryError(400, 'The current notice version is required for consent.', 'PRIVACY_CONSENT_INVALID');
+  }
+  if (submittedVersion.trim() !== version || consent.version !== version) {
+    throw new RepositoryError(409, 'The privacy notice changed after this page was opened. Reload and review the current version.', 'PRIVACY_CONSENT_CHANGED');
+  }
+  const submittedPurpose = input?.purpose;
+  if (typeof submittedPurpose !== 'string' || submittedPurpose.trim().length === 0) {
+    throw new RepositoryError(400, 'The consent purpose is required.', 'PRIVACY_CONSENT_INVALID');
+  }
+  if (submittedPurpose.trim() !== consent.purpose) {
+    throw new RepositoryError(409, 'The consent purpose changed after this page was opened. Reload and review the current purpose.', 'PRIVACY_CONSENT_CHANGED');
+  }
+  for (const field of ['grant', 'withdraw']) {
+    if (input?.[field] !== undefined && typeof input[field] !== 'boolean') {
+      throw new RepositoryError(400, 'Consent grant and withdraw must be explicit booleans.', 'PRIVACY_CONSENT_DECISION_REQUIRED');
+    }
+  }
+  const grant = input?.grant === true, withdraw = input?.withdraw === true;
+  if (grant === withdraw) {
+    throw new RepositoryError(400, 'Provide exactly one explicit consent decision: grant or withdraw.', 'PRIVACY_CONSENT_DECISION_REQUIRED');
+  }
+  const decision = grant ? 'grant' : 'withdraw';
+  await withAuthMutation(db, async tx => {
+    const latest = await latestConsentRow(tx, user.id, version, consent.purpose);
+    if (latest?.decision === decision) return;
+    // Two decisions in the same millisecond must still order deterministically:
+    // the tuple's latest timestamp is strictly advanced before appending.
+    let at = new Date().toISOString();
+    const latestMs = latest ? new Date(latest.recorded_at).getTime() : NaN;
+    if (Number.isFinite(latestMs) && Date.parse(at) <= latestMs) at = new Date(latestMs + 1).toISOString();
+    await ensureNoticeVersion(tx, config, { at });
+    await tx.run(`INSERT INTO privacy_consent_events
+      (id, user_id, notice_version, purpose, decision, method, recorded_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    randomUUID(), user.id, version, consent.purpose, decision, 'explicit', at);
+    await recordAuthEvent(tx, decision === 'grant' ? 'privacy_consent_granted' : 'privacy_consent_withdrawn', {
+      userId: user.id, at, ip, userAgent,
+      detail: {
+        notice_url: privacyNoticeUrl(), notice_version: version,
+        purpose: consent.purpose, decision, source: 'explicit',
+      },
+    });
+  });
+  return noticeStatusForUser(db, config, user);
+}
+
 // Post-authentication gate. Returns null when the request may proceed, or the
 // stable error to raise before any domain data is read or written.
 export async function privacyReackGate(db, config, user) {
@@ -168,6 +303,11 @@ export async function privacyReackGate(db, config, user) {
   if (changeClass === 'editorial' || changeClass === 'non_substantial') return null;
   await ensureNoticeVersion(db, config);
   if (changeClass === 'new_consent') {
+    const consent = noticeConsent(config);
+    if (consent.valid && user?.id) {
+      const decision = await latestConsentDecision(db, user.id, version, consent.purpose);
+      if (decision === 'grant') return null;
+    }
     return {
       status: 409,
       code: 'PRIVACY_CONSENT_REQUIRED',

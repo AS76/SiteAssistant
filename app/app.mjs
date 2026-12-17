@@ -71,8 +71,11 @@ const LOGIN_PANEL_HASH = '#login-panel';
 const routeHash = hash => (hash === LOGIN_PANEL_HASH ? '' : hash);
 let session = null;
 let privacyNotice = null;
+const consentSatisfied = status => Boolean(status?.changeClass === 'new_consent'
+  && status?.consent?.valid === true && status?.consent?.state === 'granted');
 const privacyNoticeBlocked = status => Boolean(status && (status.changeClass === 'new_consent'
-  || (status.requiresAck === true && status.acknowledged !== true)));
+  ? !consentSatisfied(status)
+  : (status.requiresAck === true && status.acknowledged !== true)));
 // Fail closed offline and before the first status read: without a known,
 // satisfied notice status no domain operation or cached view is allowed.
 function privacyNoticePending() {
@@ -313,7 +316,7 @@ const errorKeys = {
   TASK_CLOSURE_EVIDENCE_REQUIRED: 'taskEvidenceRequired', TASK_ACCEPTANCE_EVIDENCE_REQUIRED: 'evidenceAcceptanceMissing',
   DEVIATION_OWNER_INVALID: 'evidenceOwnerError', DEVIATION_IDENTITY_UNRESOLVED: 'evidenceIdentityError',
   DEVIATION_EXPORT_META_INVALID: 'evidenceImportError', DEVIATION_EXPORT_INVALID: 'evidenceImportError',
-  DEVIATION_EXPORT_CHECKSUM_MISMATCH: 'evidenceImportError', SHIPMENT_NOT_FOUND: 'shpNotFound', SHIPMENT_DUPLICATE_NUMBER: 'shpDuplicateNumber', SHIPMENT_PACKAGE_NOT_FOUND: 'shpPackageUnavailable', SHIPMENT_PACKAGE_SITE_MISMATCH: 'shpPackageUnavailable', SHIPMENT_PACKAGE_TAKEN: 'shpPackageTaken', SHIPMENT_STATUS_CONFLICT: 'shpStatusConflict', SHIPMENT_ITEM_NOT_FOUND: 'shpItemNotFound', PACKAGE_NOT_FOUND: 'pkgNotFound', PACKAGE_ITEM_NOT_FOUND: 'poItemNotFound', PACKAGE_DUPLICATE_NUMBER: 'pkgDuplicateNumber', PACKAGE_QUANTITY_EXCEEDED: 'pkgQuantityExceeded', PACKAGE_STATUS_CONFLICT: 'pkgStatusConflict', PO_STATUS_CONFLICT: 'poStatusConflict', PO_DUPLICATE_NUMBER: 'poDuplicateNumber', PO_DUPLICATE_LINE: 'poDuplicateLine', PO_NOT_FOUND: 'poNotFound', PO_ITEM_NOT_FOUND: 'poItemNotFound', HSE_INVALID: 'hseInvalid', HSE_FORBIDDEN: 'forbidden', HSE_NOT_FOUND: 'hseNotFound', MODULE_FORBIDDEN: 'moduleUnavailable', ACCESS_INVALID: 'accessInvalid', LAYOUT_INVALID: 'layoutInvalid', MAP_INVALID: 'importMappingInvalid', PREVIEW_MISMATCH: 'importPreviewStale', PREVIEW_EXPIRED: 'importPreviewStale', VIEW_NAME_TAKEN: 'viewNameTaken', VIEW_NOT_FOUND: 'viewNotFound', VIEW_FORBIDDEN: 'forbidden', VIEW_INVALID: 'viewInvalid', TOOL_NOT_FOUND: 'toolNotFound', TOOL_FORBIDDEN: 'forbidden', TOOL_INVALID: 'toolInvalid', VALIDATION_ERROR: 'invalidData', TIME_BOOKING_NOT_FOUND: 'coreRecordGone', WORK_DAY_NOT_FOUND: 'coreRecordGone', SITE_PROGRESS_ITEM_NOT_FOUND: 'coreRecordGone', DEVIATION_NOT_FOUND: 'coreRecordGone', COST_IMPACT_NOT_FOUND: 'coreRecordGone', TIME_BOOKING_DUPLICATE: 'coreDuplicateBooking', TIME_BOOKING_SITE_MISMATCH: 'coreSiteMismatch', COST_IMPACT_CONFLICT: 'coreImpactConflict', SHARED_DEMO_PREFERENCE: 'sharedDemoPreference', MAIL_NOT_CONFIGURED: 'mailUnavailable', MAIL_UNAVAILABLE: 'mailUnavailable', ACCESS_REQUESTS_CLOSED: 'accessRequestsClosed', PRIVACY_NOTICE_UNAVAILABLE: 'signupPrivacyUnavailable', PRIVACY_NOTICE_REACK_REQUIRED: 'privacyReackRequired', PRIVACY_NOTICE_CHANGED: 'privacyNoticeChanged', PRIVACY_NOTICE_ACKNOWLEDGEMENT_REQUIRED: 'privacyAckRequired', PRIVACY_CONSENT_REQUIRED: 'privacyConsentRequired', DUPLICATE_SITE_CODE: 'duplicateCode', DUPLICATE_DIARY: 'duplicateDiary', SEPARATE_PEOPLE_REQUIRED: 'separatePeople', INVALID_TRANSITION: 'actionDenied', VERIFIER_REQUIRED: 'verifierRequired', NOTE_REQUIRED: 'noteRequired', REASON_REQUIRED: 'reasonRequired', PROGRESS_DECLARATION_CONFLICT: 'progressDeclarationConflict', PROGRESS_DECLARATION_OUTSIDE_PERIMETER: 'progressDeclarationOutsidePerimeter', PROGRESS_DECLARATION_SELF_VERIFY: 'progressDeclarationSelfVerify', PROGRESS_DECLARATION_ITEM_RETIRED: 'progressDeclarationItemRetired', PROGRESS_DECLARATION_NOT_FOUND: 'progressDeclarationNotFound', ROLE_FORBIDDEN: 'forbidden', DOCUMENT_REVISION_FILE_REQUIRED: 'documentsErrorFileRequired', DOCUMENT_REVISION_ALREADY_ISSUED: 'documentsErrorAlreadyIssued', DOCUMENT_REVISION_OUT_OF_ORDER: 'documentsErrorOutOfOrder', DOCUMENT_WITHDRAWN: 'documentsErrorWithdrawn', DOCUMENT_REVISION_FROZEN: 'documentsErrorFrozen', DOCUMENT_NUMBER_EXISTS: 'documentsErrorNumberExists', CORRESPONDENCE_CONFLICT: 'correspondenceErrorConflict', CORRESPONDENCE_LOCKED: 'correspondenceErrorLocked', CORRESPONDENCE_ALREADY_TRANSMITTED: 'correspondenceErrorAlreadyTransmitted', CORRESPONDENCE_INVALID_TRANSITION: 'correspondenceErrorInvalidTransition', CORRESPONDENCE_NOT_ANSWERABLE: 'correspondenceErrorNotAnswerable', CORRESPONDENCE_ITEMS_REQUIRED: 'correspondenceErrorItemsRequired', CORRESPONDENCE_RECIPIENT_REQUIRED: 'correspondenceErrorRecipientRequired', CORRESPONDENCE_REVISION_NOT_ISSUED: 'correspondenceErrorRevisionNotIssued', CORRESPONDENCE_NOT_TRANSMITTAL: 'correspondenceErrorNotTransmittal', CORRESPONDENCE_NUMBER_EXISTS: 'correspondenceErrorNumberExists', QUALITY_NCR_CONFLICT: 'qualityErrorConflict', QUALITY_NCR_TRANSITION: 'qualityErrorTransition', QUALITY_NCR_SELF_ACCEPT: 'qualityErrorSelfAccept', QUALITY_NCR_SELF_VERIFY: 'qualityErrorSelfVerify', QUALITY_NCR_EVIDENCE_REQUIRED: 'qualityErrorEvidenceRequired', QUALITY_NCR_EVIDENCE_FROZEN: 'qualityErrorEvidenceFrozen', QUALITY_NCR_NOT_FOUND: 'qualityErrorNotFound', QUALITY_NCR_LOCKED: 'qualityErrorLocked', QUALITY_NCR_INCOMPLETE: 'qualityErrorIncomplete', QUALITY_NCR_PLACE_NOT_FOUND: 'qualityErrorReference', QUALITY_NCR_ASSET_NOT_FOUND: 'qualityErrorReference', QUALITY_NCR_COMPANY_NOT_FOUND: 'qualityErrorReference', QUALITY_NCR_REVISION_NOT_FOUND: 'qualityErrorReference', QUALITY_NCR_REVISION_NOT_ISSUED: 'qualityErrorRevisionNotIssued', QUALITY_NCR_NUMBER_EXISTS: 'qualityErrorNumberExists', QUALITY_NCR_FORBIDDEN: 'qualityErrorForbidden',
+  DEVIATION_EXPORT_CHECKSUM_MISMATCH: 'evidenceImportError', SHIPMENT_NOT_FOUND: 'shpNotFound', SHIPMENT_DUPLICATE_NUMBER: 'shpDuplicateNumber', SHIPMENT_PACKAGE_NOT_FOUND: 'shpPackageUnavailable', SHIPMENT_PACKAGE_SITE_MISMATCH: 'shpPackageUnavailable', SHIPMENT_PACKAGE_TAKEN: 'shpPackageTaken', SHIPMENT_STATUS_CONFLICT: 'shpStatusConflict', SHIPMENT_ITEM_NOT_FOUND: 'shpItemNotFound', PACKAGE_NOT_FOUND: 'pkgNotFound', PACKAGE_ITEM_NOT_FOUND: 'poItemNotFound', PACKAGE_DUPLICATE_NUMBER: 'pkgDuplicateNumber', PACKAGE_QUANTITY_EXCEEDED: 'pkgQuantityExceeded', PACKAGE_STATUS_CONFLICT: 'pkgStatusConflict', PO_STATUS_CONFLICT: 'poStatusConflict', PO_DUPLICATE_NUMBER: 'poDuplicateNumber', PO_DUPLICATE_LINE: 'poDuplicateLine', PO_NOT_FOUND: 'poNotFound', PO_ITEM_NOT_FOUND: 'poItemNotFound', HSE_INVALID: 'hseInvalid', HSE_FORBIDDEN: 'forbidden', HSE_NOT_FOUND: 'hseNotFound', MODULE_FORBIDDEN: 'moduleUnavailable', ACCESS_INVALID: 'accessInvalid', LAYOUT_INVALID: 'layoutInvalid', MAP_INVALID: 'importMappingInvalid', PREVIEW_MISMATCH: 'importPreviewStale', PREVIEW_EXPIRED: 'importPreviewStale', VIEW_NAME_TAKEN: 'viewNameTaken', VIEW_NOT_FOUND: 'viewNotFound', VIEW_FORBIDDEN: 'forbidden', VIEW_INVALID: 'viewInvalid', TOOL_NOT_FOUND: 'toolNotFound', TOOL_FORBIDDEN: 'forbidden', TOOL_INVALID: 'toolInvalid', VALIDATION_ERROR: 'invalidData', TIME_BOOKING_NOT_FOUND: 'coreRecordGone', WORK_DAY_NOT_FOUND: 'coreRecordGone', SITE_PROGRESS_ITEM_NOT_FOUND: 'coreRecordGone', DEVIATION_NOT_FOUND: 'coreRecordGone', COST_IMPACT_NOT_FOUND: 'coreRecordGone', TIME_BOOKING_DUPLICATE: 'coreDuplicateBooking', TIME_BOOKING_SITE_MISMATCH: 'coreSiteMismatch', COST_IMPACT_CONFLICT: 'coreImpactConflict', SHARED_DEMO_PREFERENCE: 'sharedDemoPreference', MAIL_NOT_CONFIGURED: 'mailUnavailable', MAIL_UNAVAILABLE: 'mailUnavailable', ACCESS_REQUESTS_CLOSED: 'accessRequestsClosed', PRIVACY_NOTICE_UNAVAILABLE: 'signupPrivacyUnavailable', PRIVACY_NOTICE_REACK_REQUIRED: 'privacyReackRequired', PRIVACY_NOTICE_CHANGED: 'privacyNoticeChanged', PRIVACY_NOTICE_ACKNOWLEDGEMENT_REQUIRED: 'privacyAckRequired', PRIVACY_CONSENT_REQUIRED: 'privacyConsentRequired', PRIVACY_CONSENT_CHANGED: 'privacyConsentChanged', PRIVACY_CONSENT_INVALID: 'privacyConsentInvalid', PRIVACY_CONSENT_DECISION_REQUIRED: 'privacyConsentDecisionRequired', PRIVACY_CONSENT_UNAVAILABLE: 'privacyConsentUnavailable', PRIVACY_CONSENT_NOT_REQUIRED: 'privacyConsentNotRequired', DUPLICATE_SITE_CODE: 'duplicateCode', DUPLICATE_DIARY: 'duplicateDiary', SEPARATE_PEOPLE_REQUIRED: 'separatePeople', INVALID_TRANSITION: 'actionDenied', VERIFIER_REQUIRED: 'verifierRequired', NOTE_REQUIRED: 'noteRequired', REASON_REQUIRED: 'reasonRequired', PROGRESS_DECLARATION_CONFLICT: 'progressDeclarationConflict', PROGRESS_DECLARATION_OUTSIDE_PERIMETER: 'progressDeclarationOutsidePerimeter', PROGRESS_DECLARATION_SELF_VERIFY: 'progressDeclarationSelfVerify', PROGRESS_DECLARATION_ITEM_RETIRED: 'progressDeclarationItemRetired', PROGRESS_DECLARATION_NOT_FOUND: 'progressDeclarationNotFound', ROLE_FORBIDDEN: 'forbidden', DOCUMENT_REVISION_FILE_REQUIRED: 'documentsErrorFileRequired', DOCUMENT_REVISION_ALREADY_ISSUED: 'documentsErrorAlreadyIssued', DOCUMENT_REVISION_OUT_OF_ORDER: 'documentsErrorOutOfOrder', DOCUMENT_WITHDRAWN: 'documentsErrorWithdrawn', DOCUMENT_REVISION_FROZEN: 'documentsErrorFrozen', DOCUMENT_NUMBER_EXISTS: 'documentsErrorNumberExists', CORRESPONDENCE_CONFLICT: 'correspondenceErrorConflict', CORRESPONDENCE_LOCKED: 'correspondenceErrorLocked', CORRESPONDENCE_ALREADY_TRANSMITTED: 'correspondenceErrorAlreadyTransmitted', CORRESPONDENCE_INVALID_TRANSITION: 'correspondenceErrorInvalidTransition', CORRESPONDENCE_NOT_ANSWERABLE: 'correspondenceErrorNotAnswerable', CORRESPONDENCE_ITEMS_REQUIRED: 'correspondenceErrorItemsRequired', CORRESPONDENCE_RECIPIENT_REQUIRED: 'correspondenceErrorRecipientRequired', CORRESPONDENCE_REVISION_NOT_ISSUED: 'correspondenceErrorRevisionNotIssued', CORRESPONDENCE_NOT_TRANSMITTAL: 'correspondenceErrorNotTransmittal', CORRESPONDENCE_NUMBER_EXISTS: 'correspondenceErrorNumberExists', QUALITY_NCR_CONFLICT: 'qualityErrorConflict', QUALITY_NCR_TRANSITION: 'qualityErrorTransition', QUALITY_NCR_SELF_ACCEPT: 'qualityErrorSelfAccept', QUALITY_NCR_SELF_VERIFY: 'qualityErrorSelfVerify', QUALITY_NCR_EVIDENCE_REQUIRED: 'qualityErrorEvidenceRequired', QUALITY_NCR_EVIDENCE_FROZEN: 'qualityErrorEvidenceFrozen', QUALITY_NCR_NOT_FOUND: 'qualityErrorNotFound', QUALITY_NCR_LOCKED: 'qualityErrorLocked', QUALITY_NCR_INCOMPLETE: 'qualityErrorIncomplete', QUALITY_NCR_PLACE_NOT_FOUND: 'qualityErrorReference', QUALITY_NCR_ASSET_NOT_FOUND: 'qualityErrorReference', QUALITY_NCR_COMPANY_NOT_FOUND: 'qualityErrorReference', QUALITY_NCR_REVISION_NOT_FOUND: 'qualityErrorReference', QUALITY_NCR_REVISION_NOT_ISSUED: 'qualityErrorRevisionNotIssued', QUALITY_NCR_NUMBER_EXISTS: 'qualityErrorNumberExists', QUALITY_NCR_FORBIDDEN: 'qualityErrorForbidden',
   QUALITY_WIR_CONFLICT: 'wirErrorConflict', QUALITY_WIR_TRANSITION: 'wirErrorTransition',
   QUALITY_WIR_SELF_INSPECT: 'wirErrorSelfInspect', QUALITY_WIR_EVIDENCE_FROZEN: 'wirErrorEvidenceFrozen',
   QUALITY_WIR_NOT_FOUND: 'wirErrorNotFound', QUALITY_WIR_NUMBER_EXISTS: 'wirErrorNumberExists',
@@ -653,10 +656,9 @@ async function loadData({ signedIn = false } = {}) {
         siteId = undefined; pendingOps = [];
         return;
       }
-      if (!privacyNotice || privacyNotice.changeClass === 'new_consent'
-        || (privacyNotice.requiresAck === true && privacyNotice.acknowledged !== true)) {
-        // No domain data is loaded or shown while a re-acknowledgement (or a
-        // separate consent) is pending. The gate is enforced by the server too.
+      if (!privacyNotice || privacyNoticeBlocked(privacyNotice)) {
+        // No domain data is loaded or shown while a re-acknowledgement or a
+        // separate consent grant is pending. The gate is enforced by the server too.
         state = { sites: [], tasks: [], diary: [], attachments: [] };
         siteId = undefined; pendingOps = [];
         return;
@@ -928,14 +930,44 @@ function renderPrivacyBanner() {
   const status = privacyNotice;
   const securityActions = `${button('changePassword', 'change-password')}${button('logout', 'logout')}`;
   if (status && status.changeClass === 'new_consent') {
-    banner.innerHTML = `<div class="privacy-reack-card" role="alert" aria-labelledby="privacy-reack-title">
-      <h1 id="privacy-reack-title">${esc(t('privacyConsentTitle'))}</h1>
+    const consent = status.consent && typeof status.consent === 'object' ? status.consent : {};
+    const valid = consent.valid === true
+      && typeof consent.version === 'string' && consent.version.trim().length > 0
+      && typeof consent.purpose === 'string' && consent.purpose.trim().length > 0;
+    if (!valid) {
+      banner.innerHTML = `<div class="privacy-reack-card privacy-consent-card" role="alert" aria-labelledby="privacy-consent-title">
+        <h1 id="privacy-consent-title">${esc(t('privacyConsentTitle'))}</h1>
+        <p>${esc(t('privacyConsentUnavailable'))}</p>
+        <p class="note">${esc(t('privacyReackSecurity'))}</p>
+        <div class="privacy-reack-actions">
+          <a href="/privacy?lang=${language}">${esc(t('privacyReackLink'))}</a>
+          ${securityActions}
+        </div>
+      </div>`;
+      return;
+    }
+    const state = ['pending', 'granted', 'withdrawn'].includes(consent.state) ? consent.state : 'pending';
+    const summary = typeof consent.summary === 'string' ? consent.summary.trim() : '';
+    banner.innerHTML = `<div class="privacy-reack-card privacy-consent-card" role="region" aria-labelledby="privacy-consent-title">
+      <h1 id="privacy-consent-title">${esc(t('privacyConsentTitle'))}</h1>
       <p>${esc(t('privacyConsentBody'))}</p>
+      <dl class="privacy-reack-meta">
+        <div><dt>${esc(t('privacyConsentVersionLabel'))}</dt><dd>${esc(consent.version)}</dd></div>
+        <div><dt>${esc(t('privacyConsentPurposeLabel'))}</dt><dd><code>${esc(consent.purpose)}</code></dd></div>
+        ${summary ? `<div><dt>${esc(t('privacyConsentSummaryLabel'))}</dt><dd>${esc(summary)}</dd></div>` : ''}
+        <div><dt>${esc(t('privacyConsentStateLabel'))}</dt><dd>${esc(t(`privacyConsentState_${state}`))}</dd></div>
+      </dl>
+      <form id="privacy-consent-form" data-consent-decision="grant" novalidate>
+        <div class="form-error" role="alert" tabindex="-1" hidden></div>
+        <label class="view-checkbox"><input type="checkbox" name="consent_grant" aria-required="true"><span>${esc(t('privacyConsentGrantCheckbox'))}</span></label>
+        ${offline ? `<p class="note" role="status">${esc(t('privacyConsentOffline'))}</p>` : ''}
+        <div class="privacy-reack-actions">
+          <button type="submit" class="primary" ${offline ? 'disabled' : ''}>${esc(t('privacyConsentGrantSubmit'))}</button>
+          <a href="/privacy?lang=${language}">${esc(t('privacyReackLink'))}</a>
+          ${securityActions}
+        </div>
+      </form>
       <p class="note">${esc(t('privacyReackSecurity'))}</p>
-      <div class="privacy-reack-actions">
-        <a href="/privacy?lang=${language}">${esc(t('privacyReackLink'))}</a>
-        ${securityActions}
-      </div>
     </div>`;
     return;
   }
@@ -5842,11 +5874,20 @@ function showSettingsForm() {
     <div class="form-error" role="alert" tabindex="-1" hidden></div>
     <div class="form-grid"><label class="field">${t('modulePresetLabel')}<select name="preset" ${offline ? 'disabled' : ''}>${['minimal', 'standard', 'full'].map(preset => `<option value="${preset}" ${(site.module_preset ?? 'minimal') === preset ? 'selected' : ''}>${t(`modulePreset_${preset}`)}</option>`).join('')}</select></label></div>
     <div class="form-actions"><button type="submit" class="primary" ${offline ? 'disabled' : ''}>${t('modulePresetSave')}</button></div></form>` : '';
+  const consentNotice = typeof privacyNotice !== 'undefined' && privacyNotice?.changeClass === 'new_consent'
+    && privacyNotice?.consent?.valid === true ? privacyNotice.consent : null;
   const noticeMeta = session && role() === 'owner' && typeof privacyNotice !== 'undefined' && privacyNotice?.version
     ? `<dl class="privacy-notice-current">
         <dt>${t('privacyNoticeCurrentLabel')}</dt><dd>${esc(privacyNotice.version)}</dd>
         <dt>${t('privacyNoticeClassLabel')}</dt><dd>${esc(t(`noticeClass_${privacyNotice.changeClass}`))}</dd>
+        ${consentNotice ? `<dt>${t('privacyConsentPurposeLabel')}</dt><dd><code>${esc(consentNotice.purpose)}</code></dd>
+        <dt>${t('privacyConsentStateLabel')}</dt><dd>${esc(t(`privacyConsentState_${['pending', 'granted', 'withdrawn'].includes(consentNotice.state) ? consentNotice.state : 'pending'}`))}</dd>` : ''}
       </dl>` : '';
+  const consentWithdraw = consentNotice?.state === 'granted'
+    ? `<form id="privacy-consent-withdraw-form" class="privacy-consent-withdraw" novalidate>
+        <div class="form-error" role="alert" tabindex="-1" hidden></div>
+        <button type="submit" ${offline ? 'disabled' : ''}>${esc(t('privacyConsentWithdraw'))}</button>
+      </form>` : '';
   const privacyData = `<section class="privacy-data" aria-labelledby="privacy-data-heading">
     <h3 id="privacy-data-heading">${t('privacyData')}</h3>
     <p class="note">${t('privacyDataIntro')}</p>
@@ -5866,6 +5907,7 @@ function showSettingsForm() {
         <small class="notice-state-hint" data-notice-hint="${key}"></small>
       </li>`).join('')}
     </ul>
+    ${consentWithdraw}
     <p class="note privacy-semantics">${t('privacySemanticsNote')}</p>
   </section>`;
   const assistantSettings = site && role() ? `<section aria-labelledby="ai-settings-heading">
@@ -7977,10 +8019,55 @@ async function submitPrivacyReack(form) {
     if (submit?.isConnected) submit.disabled = false;
   }
 }
+async function submitPrivacyConsent(form, decision) {
+  if (offline || !navigator.onLine) { formError(form, new Error('privacyConsentOffline')); return; }
+  const consent = privacyNotice?.consent;
+  const version = typeof consent?.version === 'string' ? consent.version.trim() : '';
+  const purpose = typeof consent?.purpose === 'string' ? consent.purpose.trim() : '';
+  if (consent?.valid !== true || !version || !purpose) {
+    formError(form, new Error('privacyConsentUnavailable'));
+    return;
+  }
+  if (decision === 'grant') {
+    const checked = form.querySelector('input[name="consent_grant"]')?.checked === true;
+    if (!checked) { formError(form, new Error('privacyConsentGrantCheckboxRequired')); return; }
+  } else if (decision !== 'withdraw') {
+    formError(form, new Error('privacyConsentDecisionRequired'));
+    return;
+  }
+  if (form.dataset.saving) return;
+  form.dataset.saving = 'true';
+  const submit = form.querySelector('[type=submit]');
+  if (submit) submit.disabled = true;
+  try {
+    const input = { version, purpose, ...(decision === 'grant' ? { grant: true } : { withdraw: true }) };
+    const updated = await api.decidePrivacyConsent(input);
+    privacyNotice = updated;
+    if (storageReady && offlineScope && (await getMirror('active'))?.scope === offlineScope) {
+      await setMirror('active', { scope: offlineScope, baseUrl: api.baseUrl, session, privacyNotice });
+    }
+    await loadData();
+    toast(t(decision === 'grant' ? 'privacyConsentDone' : 'privacyConsentWithdrawn'));
+  } catch (error) {
+    if (form.isConnected) formError(form, error); else toast(errorMessage(error));
+    if (['PRIVACY_CONSENT_CHANGED', 'PRIVACY_CONSENT_UNAVAILABLE', 'PRIVACY_NOTICE_CHANGED'].includes(error.code)
+      && typeof api.privacyNoticeStatus === 'function') {
+      try {
+        privacyNotice = await api.privacyNoticeStatus(language);
+        if (session) render();
+      } catch { /* keep the blocking banner until the next successful read */ }
+    }
+  } finally {
+    delete form.dataset.saving;
+    if (submit?.isConnected) submit.disabled = false;
+  }
+}
 document.addEventListener('submit', async event => {
   if (event.target?.dataset?.passkeyAction) return submitPasskeyForm(event);
   const form = event.target;
   if (form.id === 'privacy-reack-form') { event.preventDefault(); await submitPrivacyReack(form); return; }
+  if (form.id === 'privacy-consent-form') { event.preventDefault(); await submitPrivacyConsent(form, 'grant'); return; }
+  if (form.id === 'privacy-consent-withdraw-form') { event.preventDefault(); await submitPrivacyConsent(form, 'withdraw'); return; }
   if (form.dataset?.offlineAttachmentId) { event.preventDefault(); await retryOfflineAttachment(form); return; }
   if (['site-role-form', 'site-role-correct-form', 'site-role-revoke-form', 'site-role-override-form'].includes(form.id)) {
     event.preventDefault();
