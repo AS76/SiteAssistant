@@ -48,10 +48,10 @@ The **AI assistant is currently disabled** on the hosted demo: no data is sent t
 
 ## 4. Who we share data with (recipients)
 
-- The **hosting and database provider** of the demo instance (cloud infrastructure with servers in an EU region — Amsterdam), acting as processor.
-- The **email service provider** used for invitations, notifications and rights-related correspondence.
-- No **AI provider** receives data: the assistant is disabled on the hosted demo (see § 5).
-- The **manager of the controller's mailbox**, who handles invitations and data-rights requests.
+- The demo operator selects and configures the hosting and database provider; specific provider, region, and transfer details must be verified and disclosed by the operator.
+- The demo operator selects the email service provider for invitations and notifications; related provider and transfer details must be provided by the operator.
+- No AI provider receives data: the assistant is disabled on the hosted demo.
+- The manager of the controller's mailbox handles invitations and data‑rights requests.
 
 We do not sell or disclose data to third parties for their own purposes. We do not profile.
 
@@ -62,7 +62,7 @@ Personal data is also processed by providers acting as processors. The hosting h
 <!-- claim:demo-retention-manual -->
 ## 6. How long we keep data
 
-Personal data is kept **for as long as necessary for the purposes described in section 2**. Demo accounts inactive for 30 days can be disabled by the retention procedure, when the operator runs it manually; it is not scheduled. There is no automatic account deletion. When the expiry process is implemented, the retention periods or criteria will be stated here. Substantial changes require an update of this notice.
+Personal data is kept **for as long as necessary for the purposes described in section 2**. Demo accounts inactive for 30 days can be disabled by the retention procedure, when the operator runs it manually; it is not scheduled and there is no automatic account deletion.
 
 ## 7. Your rights
 

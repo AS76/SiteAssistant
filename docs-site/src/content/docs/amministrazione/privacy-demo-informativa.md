@@ -48,10 +48,10 @@ L'**assistente AI è attualmente disattivato** sulla demo ospitata: nessun dato 
 
 ## 4. A chi comunichiamo i dati (destinatari)
 
-- Il **fornitore di hosting e database** dell'istanza demo (infrastruttura cloud con server in regione UE — Amsterdam), che tratta i dati come responsabile del trattamento.
-- Il **fornitore del servizio di posta elettronica** usato per inviti, notifiche e corrispondenza relativa ai diritti.
-- Nessun **provider AI** riceve dati: l'assistente è disattivato sulla demo ospitata (vedi § 5).
-- Il **gestore della casella di posta del titolare**, che amministra gli inviti e le richieste dei diritti.
+- Il gestore della demo è responsabile di scegliere e configurare il fornitore di hosting e database; le specifiche di regione, provider e trasferimenti devono essere verificate e dichiarate dal gestore.
+- Il gestore sceglie il servizio di posta elettronica per inviti e notifiche; le relative informazioni di fornitura e trasferimento devono essere fornite dal gestore.
+- Nessun provider AI riceve dati: l'assistente è disattivato sulla demo ospitata.
+- Il gestore della casella di posta del titolare amministra gli inviti e le richieste dei diritti.
 
 Non vendiamo né cediamo dati a terzi per finalità proprie. Non effettuiamo profilazione.
 
@@ -62,7 +62,7 @@ I dati personali sono trattati anche da fornitori che agiscono come responsabili
 <!-- claim:demo-retention-manual -->
 ## 6. Quanto a lungo conserviamo i dati
 
-I dati personali sono conservati **per il tempo necessario alle finalità descritte nella sezione 2**. Gli account demo inattivi da 30 giorni possono essere disattivati dalla procedura di conservazione, quando il gestore la esegue manualmente; non è pianificata. Non è attiva una cancellazione automatica degli account. Quando il processo di scadenza sarà implementato, qui saranno indicati i periodi o i criteri di conservazione. Le modifiche sostanziali comportano un aggiornamento di questa informativa.
+I dati personali sono conservati **per il tempo necessario alle finalità descritte nella sezione 2**. Gli account demo inattivi da 30 giorni possono essere disattivati dalla procedura di conservazione, quando il gestore la esegue manualmente; non è pianificata alcuna cancellazione automatica.
 
 ## 7. I tuoi diritti
 
