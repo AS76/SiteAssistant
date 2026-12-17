@@ -695,9 +695,12 @@ test('the installation privacy page separates default-off address search from th
   assert.match(it, /La ricerca indirizzi è una funzione separata, disattivata per impostazione predefinita: richiede la scelta esplicita di un provider e la sola presenza della chiave non la attiva\./);
   assert.match(en, /When enabled, it also processes data of the AI assistant\./);
   assert.match(en, /Address search is a separate capability, disabled by default: it requires an explicitly chosen provider and the presence of a key alone does not enable it\./);
-  // M18: the non-demo purpose row names the implemented technical gate:
-  // valid disclosure, matching approved notice, explicit matching
-  // authorization before activation/provider use; not a legal certification.
+  // M18: the non-demo purpose row preserves per-site enablement alongside the
+  // implemented technical gate: valid disclosure, matching approved notice,
+  // explicit matching authorization before activation/provider use; not a
+  // legal certification and not a way to activate a disabled site.
+  assert.match(it, /solo quando l’assistente è attivo per quel cantiere e il controllo tecnico lato server verifica/);
+  assert.match(en, /only when the assistant is enabled for that site and the technical server-side check verifies/);
   assert.match(it, /dichiarazione di trattamento valida/);
   assert.match(it, /informativa approvata corrispondente alla dichiarazione/);
   assert.match(it, /autorizzazione esplicita e corrispondente del proprietario del cantiere/);
