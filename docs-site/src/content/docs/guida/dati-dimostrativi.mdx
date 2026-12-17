@@ -9,7 +9,7 @@ description: Che cosa contiene la demo, quali cantieri sono in italiano e quali 
 
 Alla prima apertura, l'avviso **Dati dimostrativi** ricorda che i dati di cantiere sono fittizi e che il dataset può essere azzerato senza preavviso. **Invia feedback su GitHub** apre le segnalazioni del progetto in una nuova scheda. Chiudi l'avviso con **×**. Il browser ricorda la scelta anche alle visite successive se può salvare i dati del sito.
 
-In fondo alla pagina, **Informazioni sul demo** apre il pannello dei limiti anche dopo aver chiuso l'avviso. L'ambiente è condiviso fra tester e la conservazione dei dati e delle modifiche non è garantita: il pannello avvisa che il dataset può essere azzerato e ricostruito senza preavviso, anche automaticamente. Su questa demo ospitata l'assistente AI è disattivato per tutti i cantieri, quindi nessuna richiesta raggiunge un fornitore. Dove un proprietario lo attiva sulla propria installazione, lavora su dati dimostrativi fittizi e le richieste generano consumo effettivo presso il provider.
+In fondo alla pagina, **Informazioni sul demo** apre il pannello dei limiti anche dopo aver chiuso l'avviso. L'ambiente è condiviso fra tester e la conservazione dei dati e delle modifiche non è garantita: il pannello avvisa che il dataset può essere azzerato e ricostruito senza preavviso, anche automaticamente. Nel contesto della demo l'assistente AI è disattivato per tutti i cantieri, quindi nessuna richiesta raggiunge un fornitore. Dove un proprietario lo attiva sulla propria installazione, lavora su dati dimostrativi fittizi e le richieste generano consumo effettivo presso il provider.
 
 Il pannello indica quattro funzioni fuori dal perimetro della demo.
 
@@ -33,7 +33,7 @@ Sono due cantieri gemelli dello stesso programma fittizio. Servono a provare la 
 
 I due cantieri pilot hanno attività, diario, presenze, ore, avanzamento, deviazioni, HSE, idoneità, attrezzature e logistica. Hanno anche la gerarchia dei luoghi con i collegamenti alla struttura progetto, gli asset con posizioni datate e sostituzioni, il registro documenti con revisioni, il registro di corrispondenza e i registri qualità NCR e WIR. I dati sono distribuiti su più settimane, con stati e scadenze diversi, per provare filtri, contatori e viste. Le date seguono il giorno di riferimento della demo; l'ambiente può essere ricostruito manualmente con `npm run demo:rebuild`, senza un processo di reset automatico.
 
-Il processo di ricostruzione è in **due passi**: prima il reset del dataset demo condiviso, poi il ripristino dei cantieri Northline. Queste fasi sono gestite manualmente dall'operatore secondo la procedura documentata in `docs/demo-seed-reconciliation.md`. Le righe create da una persona nella demo non vengono cancellate dal reset, né le righe nominate sono protette.
+Il processo di ricostruzione è deterministico tramite `npm run demo:rebuild` e non richiede un reset manuale a due passi. Non vi è cancellazione automatica dei dati creati dagli utenti.
 
 **Non sono rappresentati** in questa versione: il piano settimanale con impegni e PPC, l'archivio fotografico per luogo e le notifiche. Il pilot li annota come attrito, non li simula come se esistessero.
 

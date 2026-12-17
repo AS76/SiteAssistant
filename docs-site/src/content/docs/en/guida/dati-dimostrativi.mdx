@@ -9,7 +9,7 @@ description: What the demo contains, which sites hold Italian or English data, a
 
 On your first visit, the **Demo data** notice explains that site data is fictional and that the dataset may be wiped without notice. **Send feedback on GitHub** opens the project's issue tracker in a new tab. Use **×** to dismiss the notice. Your browser remembers the choice on later visits if it can store site data.
 
-At the bottom of the page, **About the demo** opens the limits panel even after you dismiss the notice. Testers share the environment, and retention of data and changes is not guaranteed: the panel warns that the demo dataset may be wiped and rebuilt without notice, including automatically. On this hosted demonstration the AI assistant is switched off for every site, so no request reaches a provider. Where an owner enables it on their own installation, it works on fictional demo data and requests count toward actual provider usage.
+At the bottom of the page, **About the demo** opens the limits panel even after you dismiss the notice. Testers share the environment, and retention of data and changes is not guaranteed: the panel warns that the demo dataset may be wiped and rebuilt without notice, including automatically. In this demo the AI assistant is switched off for every site, so no request reaches a provider. Where an owner enables it on their own installation, it works on fictional demo data and requests count toward actual provider usage.
 
 The panel lists four features outside the demo scope.
 
@@ -33,7 +33,7 @@ They are twin sites of the same fictional programme. Use them to try switching b
 
 The two pilot sites have tasks, diary, attendance, hours, progress, deviations, HSE, fitness, tools and logistics. They also carry the place hierarchy with its links to the project structure, assets with dated positions and replacements, the document register with revisions, the correspondence register, and the NCR and WIR quality registers. The data spans several weeks, with different statuses and due dates, to exercise filters, counters and views. The dates follow the demo's reference day; the environment can be manually rebuilt using `npm run demo:rebuild`, without an automatic reset process.
 
-The rebuild process is in **two steps**: first the reset of the shared demo dataset, then the restoration of the Northline sites. These steps are performed manually by the operator as documented in `docs/demo-seed-reconciliation.md`. Rows a person created in the demo are not deleted by the reset, nor are the named rows protected.
+The rebuild process is deterministic via `npm run demo:rebuild` and does not involve a manual two‑step reset. User‑created data is retained.
 
 **Not represented** in this version: the weekly plan with commitments and PPC, the photo archive by location and notifications. The pilot records them as friction; it does not pretend they exist.
 

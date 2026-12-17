@@ -7,14 +7,14 @@ description: Notice on the processing of personal data of people who interact wi
 
 > **Operator statements (sections 4 and 5).** The providers, regions and contractual safeguards listed there are statements of the demo operator, reported as such: they cannot be verified from this public repository and must be confirmed contractually by the controller before publication. No other provider, region or transfer is asserted here.
 
-- **Data controller:** the operator of the hosted demo (a natural person); the name is stated in the published version of this notice on the demo instance, outside this public repository.
+- **Data controller:** the operator of the the demo (configured mode) (a natural person); the name is stated in the published version of this notice on the demo instance, outside this public repository.
 - **Privacy contact and rights requests:** the email address stated in the published version of this notice on the demo instance.
 - **Data protection officer (DPO):** not appointed.
 - **Last updated:** 2026-12-05.
 
 ## 1. What this demo is
 
-SiteAssistant is an open-source (AGPL-3.0) web application for managing industrial and intralogistics sites. The **hosted demo** lets you evaluate the product. The operational data shown in the demo (sites, people, companies, documents) is **synthetic and fictional**.
+SiteAssistant is an open-source (AGPL-3.0) web application for managing industrial and intralogistics sites. The **the demo (configured mode)** lets you evaluate the product. The operational data shown in the demo (sites, people, companies, documents) is **synthetic and fictional**.
 
 The demo **does not collect or display real project data**: do not enter real information, confidential documents, health data, contractual terms or third-party credentials. We do not process data falling under Art. 9 GDPR (special categories of data). The demo **is not intended for minors**.
 
@@ -22,7 +22,7 @@ This notice instead concerns the **personal data of real people who interact wit
 
 ## 1bis. Public demo and self-hosted installations
 
-This notice covers **only the publicly hosted demo**, whose controller is the operator of the instance (identified in the published version of this notice). For **self-hosted installations** of SiteAssistant, privacy responsibility lies with the organisation that installs and configures the software: see [Privacy and responsibilities](../privacy-responsabilita/).
+This notice covers **only the publicly the demo (configured mode)**, whose controller is the operator of the instance (identified in the published version of this notice). For **self-hosted installations** of SiteAssistant, privacy responsibility lies with the organisation that installs and configures the software: see [Privacy and responsibilities](../privacy-responsabilita/).
 
 ## 2. Purposes and legal bases
 
@@ -32,9 +32,9 @@ This notice covers **only the publicly hosted demo**, whose controller is the op
 | Providing the demo to those who accepted the terms of use (account, authentication, sessions, demo sites, transactional emails) | Art. 6(1)(b) GDPR — necessary for performing the accepted terms of use |
 | Security, audit, abuse prevention (logs, rate limiting) | Art. 6(1)(f) GDPR — legitimate interest in the security and integrity of the service: logs only for security and diagnostics, restricted access |
 | Recording acknowledgment of this notice (minimal and versioned: identifier, date/time, version, channel) | Art. 6(1)(f) GDPR — legitimate interest in documenting compliance (accountability, Art. 5(2)): minimal data, no profiling; not consent and not a condition of use |
-| AI assistant | **Disabled on the hosted demo**: no data is sent to any AI provider, so no legal basis is needed for this purpose |
+| AI assistant | **Disabled on the the demo (configured mode)**: no data is sent to any AI provider, so no legal basis is needed for this purpose |
 
-The **AI assistant is currently disabled** on the hosted demo: no data is sent to an AI provider. For any future reactivation the planned provider is **Mistral AI (entity based in the EU)**; before activation, entity, region and applicable safeguards (Arts. 45-49 GDPR) will be verified and stated here.
+The **AI assistant is currently disabled** on the the demo (configured mode): no data is sent to an AI provider. For any future reactivation the planned provider is **a chosen AI provider (configured by the operator)**; before activation, entity, region and applicable safeguards (Arts. 45-49 GDPR) will be verified and stated here.
 
 **No marketing, profiling or data selling.** No blanket consent is collected: reading this notice **is not consent** and is not required as a condition for using the demo.
 
@@ -43,21 +43,21 @@ The **AI assistant is currently disabled** on the hosted demo: no data is sent t
 - **Account data:** email address (required), display name (at activation it equals the email address; it is not requested at registration and is not editable by the user in the current interface), sign-in credentials (stored only as a hash), account creation date, demo-account flag.
 - **Invitation data:** recipient email, identity of the inviter, preferred language, optional site and role, expiry, delivery outcome, invitation token hash.
 - **Browsing and security data:** IP address, user-agent, access timestamps, login attempt outcomes, audit logs of operations (actor, date, modified values).
-- **AI assistant:** disabled on the hosted demo, so no data is sent to an AI provider (see § 5).
+- **AI assistant:** disabled on the the demo (configured mode), so no data is sent to an AI provider (see § 5).
 - **Local technical data:** on your device the PWA caches the last viewed data and any queued offline changes; these stay on your device and are synchronised when connectivity returns.
 
 ## 4. Who we share data with (recipients)
 
 - The demo operator selects and configures the hosting and database provider; specific provider, region, and transfer details must be verified and disclosed by the operator.
 - The demo operator selects the email service provider for invitations and notifications; related provider and transfer details must be provided by the operator.
-- No AI provider receives data: the assistant is disabled on the hosted demo.
+- No AI provider receives data: the assistant is disabled on the the demo (configured mode).
 - The manager of the controller's mailbox handles invitations and data‑rights requests.
 
 We do not sell or disclose data to third parties for their own purposes. We do not profile.
 
 ## 5. Transfers to third countries
 
-Personal data is also processed by providers acting as processors. The hosting has servers in an EU region (Amsterdam, confirmed by the deployment configuration); the hosting provider (Railway) states in its DPA that its **primary processing operations take place in the United States**: the transfer to the USA therefore occurs with standard contractual clauses (Art. 46 GDPR) and, where applicable, the Data Privacy Framework adequacy decision. The **email service** (Hostinger Mail) stores mailboxes in data centres in **France and Germany**, inside the EU: no transfer to third countries takes place for email. The **AI assistant is disabled** on the hosted demo: no data is transferred to any AI provider. For any future reactivation the planned provider is **Mistral AI (EU entity)**; entity, region and contractual safeguards will be verified and stated here (Arts. 45-49 GDPR) before activation.
+Personal data is also processed by providers acting as processors. The hosting has servers in an EU region (the configured EU region, confirmed by the deployment configuration); the hosting provider (the hosting provider) states in its DPA that its **primary processing operations take place in the the configured third-country region**: the transfer to the USA therefore occurs with standard contractual clauses (Art. 46 GDPR) and, where applicable, the Data Privacy Framework adequacy decision. The **email service** (the email service provider) stores mailboxes in data centres in **EU data centers**, inside the EU: no transfer to third countries takes place for email. The **AI assistant is disabled** on the the demo (configured mode): no data is transferred to any AI provider. For any future reactivation the planned provider is **a chosen AI provider (configured by the operator)**; entity, region and contractual safeguards will be verified and stated here (Arts. 45-49 GDPR) before activation.
 
 <!-- claim:demo-retention-manual -->
 ## 6. How long we keep data
@@ -74,7 +74,7 @@ The email address is **required** to receive an invitation: without it we cannot
 
 ## 9. Automated decisions and cookies
 
-On the hosted demo the **AI assistant is disabled**: no automated decisions with legal or similarly significant effects on the data subject are made (Art. 22 GDPR). The demo uses only **technical cookies necessary for the session** (`sa_session`, HttpOnly, SameSite, Secure). No profiling or analytics cookies.
+On the the demo (configured mode) the **AI assistant is disabled**: no automated decisions with legal or similarly significant effects on the data subject are made (Art. 22 GDPR). The demo uses only **technical cookies necessary for the session** (`sa_session`, HttpOnly, SameSite, Secure). No profiling or analytics cookies.
 
 ## 10. Directly invited users (Art. 14 GDPR)
 
