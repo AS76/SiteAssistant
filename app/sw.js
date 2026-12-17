@@ -1,7 +1,7 @@
 import { createApi } from './api.mjs';
 import { getMirror, replayOps, SYNC_TAG } from './offline.mjs';
 
-const VERSION = 'siteassistant-v15-115';
+const VERSION = 'siteassistant-v15-116';
 const SHELL = `${VERSION}-shell`;
 const DATA = `${VERSION}-data-`;
 const shellUrls = [
@@ -38,8 +38,10 @@ const notify = async message => {
 const noticePending = active => {
   const notice = active?.privacyNotice;
   if (!notice) return true;
-  return notice.changeClass === 'new_consent'
-    || (notice.requiresAck === true && notice.acknowledged !== true);
+  if (notice.changeClass === 'new_consent') {
+    return !(notice.consent?.valid === true && notice.consent?.state === 'granted');
+  }
+  return notice.requiresAck === true && notice.acknowledged !== true;
 };
 async function runtime(request, event) {
   const active = await getMirror('active');

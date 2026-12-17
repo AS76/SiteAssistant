@@ -92,6 +92,16 @@ const CLAIMS = [
     itText: 'La classe è una politica proposta dall\'operatore o dal titolare',
     enText: 'The class is a policy proposed by the operator or controller',
   },
+  // Separate, specific, revocable consent for new_consent: operator-declared
+  // bounded metadata that fails closed, append-only evidence and an explicit
+  // revoke path; not a generic acknowledgement and not a legal approval.
+  {
+    id: 'claim:notice-consent',
+    it: 'amministrazione/privacy-responsabilita.md',
+    en: 'en/amministrazione/privacy-responsabilita.md',
+    itText: 'Richiede un consenso separato, specifico e revocabile',
+    enText: 'It needs separate, specific, revocable consent',
+  },
   // The 503 page is neutral: missing field names stay in the internal validation.
   {
     id: 'claim:notice-503-neutral',
@@ -371,6 +381,38 @@ const REQUIRED = [
   { id: 'M7c', file: 'README.md', phrase: 'notice.changeClass' },
   { id: 'M7c', file: 'riferimento/api.md', phrase: 'PRIVACY_NOTICE_REACK_REQUIRED' },
   { id: 'M7c', file: 'en/riferimento/api.md', phrase: 'PRIVACY_NOTICE_REACK_REQUIRED' },
+
+  // M7d/H3-3c: separate, specific, revocable consent for new_consent, bounded
+  // operator metadata, append-only evidence and no legal or compliance claim.
+  { id: 'M7d', file: 'amministrazione/privacy-responsabilita.md', phrase: 'Richiede un consenso separato, specifico e revocabile' },
+  { id: 'M7d', file: 'amministrazione/privacy-responsabilita.md', phrase: 'notice.consent' },
+  { id: 'M7d', file: 'amministrazione/privacy-responsabilita.md', phrase: '503 PRIVACY_CONSENT_UNAVAILABLE' },
+  { id: 'M7d', file: 'amministrazione/privacy-responsabilita.md', phrase: 'non un\'approvazione legale' },
+  { id: 'M7d', file: 'amministrazione/privacy-responsabilita.md', phrase: 'non inventa testo legale' },
+  { id: 'M7d', file: 'amministrazione/privacy-responsabilita.md', phrase: 'POST /api/privacy/consent' },
+  { id: 'M7d', file: 'amministrazione/privacy-responsabilita.md', phrase: 'privacy_consent_events' },
+  { id: 'M7d', file: 'en/amministrazione/privacy-responsabilita.md', phrase: 'It needs separate, specific, revocable consent' },
+  { id: 'M7d', file: 'en/amministrazione/privacy-responsabilita.md', phrase: 'notice.consent' },
+  { id: 'M7d', file: 'en/amministrazione/privacy-responsabilita.md', phrase: '503 PRIVACY_CONSENT_UNAVAILABLE' },
+  { id: 'M7d', file: 'en/amministrazione/privacy-responsabilita.md', phrase: 'not a legal approval' },
+  { id: 'M7d', file: 'en/amministrazione/privacy-responsabilita.md', phrase: 'does not invent legal wording or claim compliance' },
+  { id: 'M7d', file: 'en/amministrazione/privacy-responsabilita.md', phrase: 'POST /api/privacy/consent' },
+  { id: 'M7d', file: 'en/amministrazione/privacy-responsabilita.md', phrase: 'privacy_consent_events' },
+  { id: 'M7d', file: 'amministrazione/privacy-checklist.md', phrase: 'POST /api/privacy/consent' },
+  { id: 'M7d', file: 'amministrazione/privacy-checklist.md', phrase: 'notice.consent' },
+  { id: 'M7d', file: 'en/amministrazione/privacy-checklist.md', phrase: 'POST /api/privacy/consent' },
+  { id: 'M7d', file: 'en/amministrazione/privacy-checklist.md', phrase: 'notice.consent' },
+  { id: 'M7d', file: 'README.md', phrase: 'notice.consent: { version, purpose, summary? }' },
+  { id: 'M7d', file: 'README.md', phrase: 'operator/controller policy, not legal approval or a compliance claim' },
+  { id: 'M7d', file: 'README.md', phrase: 'POST /api/privacy/consent' },
+  { id: 'M7d', file: 'README.md', phrase: 'privacy_consent_events' },
+  { id: 'M7d', file: 'docs/privacy-preflight.md', phrase: 'It uses a separate, specific and' },
+  { id: 'M7d', file: 'docs/privacy-preflight.md', phrase: 'notice.consent' },
+  { id: 'M7d', file: 'docs/privacy-preflight.md', phrase: 'privacy_consent_events' },
+  { id: 'M7d', file: 'riferimento/api.md', phrase: 'POST /api/privacy/consent' },
+  { id: 'M7d', file: 'riferimento/api.md', phrase: 'privacy_consent_events' },
+  { id: 'M7d', file: 'en/riferimento/api.md', phrase: 'POST /api/privacy/consent' },
+  { id: 'M7d', file: 'en/riferimento/api.md', phrase: 'privacy_consent_events' },
 
   // M9: append-only for erasure, removable only by privileged maintenance.
   { id: 'M9', file: 'amministrazione/privacy-responsabilita.md', phrase: 'manutenzione privilegiata di conservazione' },

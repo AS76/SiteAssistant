@@ -60,7 +60,7 @@ residual the operator has to decide or confirm, and `--strict` treats it as bloc
 | `integrations_disclosed` | AI inference is configured and no service row mentions AI | transactional email, object storage or address search is configured and not disclosed |
 | `backup_retention` | — | `PRIVACY_BACKUP_ATTESTED` or `PRIVACY_RETENTION_SCHEDULED` is not `1` |
 | `browser_proxy_logs` | — | the operator has not attested proxy log redaction |
-| `data_map` | the data map is malformed (duplicate or unknown entries) or no longer covers the canonical schema (149 tables, every column, both directions) | entries marked `reviewRequired` still await controller confirmation |
+| `data_map` | the data map is malformed (duplicate or unknown entries) or no longer covers the canonical schema (150 tables, every column, both directions) | entries marked `reviewRequired` still await controller confirmation |
 
 The environment check compares `NODE_ENV` verbatim, exactly as the server does
 (`process.env.NODE_ENV === 'production'`): `PRODUCTION` or a value with surrounding whitespace
@@ -146,18 +146,42 @@ change answers `409 PRIVACY_NOTICE_REACK_REQUIRED` to domain APIs after authenti
 the signed-in person explicitly confirms the exact current version. Sign-in, sign-out,
 session identity, notice pages/status, password change and recovery, health and static
 assets stay available; imports, exports, administration, offline replay and the assistant
-cannot bypass the gate. `new_consent` is distinct, answers `409 PRIVACY_CONSENT_REQUIRED`
-and is left to a separate consent flow, never a generic notice acknowledgement or a bundled
-checkbox.
+cannot bypass the gate. `new_consent` is distinct, answers `409 PRIVACY_CONSENT_REQUIRED` and is never recorded as a
+generic notice acknowledgement or bundled into one checkbox. It uses a separate, specific and
+revocable consent flow: the configuration declares `notice.consent: { version, purpose,
+summary? }`, where `version` is a bounded identifier equal to the current `notice.version`,
+`purpose` is a bounded identifier and the optional operator `summary` is bounded text. Missing,
+malformed or mismatched metadata fails closed (`503 PRIVACY_CONSENT_UNAVAILABLE`) and never
+grants anything; this metadata is operator/controller policy, not legal approval, and the
+software does not invent legal wording or certify compliance. Domain APIs stay blocked with
+`409 PRIVACY_CONSENT_REQUIRED` until the signed-in user has an active grant for the exact
+current version and purpose. `GET /api/privacy/notice` reports `consent: { version, purpose,
+summary, state, valid }` (state `pending`, `granted` or `withdrawn`) without private data.
+`POST /api/privacy/consent` requires the exact current `version` and `purpose` plus an explicit
+boolean `grant: true` or `withdraw: true`; stale values answer `409 PRIVACY_CONSENT_CHANGED`,
+missing/invalid fields `400 PRIVACY_CONSENT_INVALID`, a bad or missing decision
+`400 PRIVACY_CONSENT_DECISION_REQUIRED`, a non-`new_consent` change
+`409 PRIVACY_CONSENT_NOT_REQUIRED`, and an unapproved notice `503 PRIVACY_NOTICE_UNAVAILABLE`.
+Each decision appends one evidence row and one bounded `privacy_consent_granted` or
+`privacy_consent_withdrawn` auth event atomically under `withAuthMutation`; repeating the
+current decision is an idempotent no-op, a grant allows normal APIs, a withdrawal restores the
+block, and consent changes no roles, sites or data. The UI replaces the consent placeholder
+with a dedicated blocking form showing version, purpose, optional summary and state, with a
+distinct consent checkbox and grant action, and a withdraw control in Settings when granted;
+the gate cannot be bypassed offline.
 
-Versions and acknowledgements are append-only rows in `privacy_notice_versions` and
-`privacy_notice_acknowledgements` (migration 117) with version, class, summary, user,
-timestamp and method (`activation`, `invitation`, `reack`, `migration`); there is no foreign
+Versions, acknowledgements and consent decisions are append-only rows in
+`privacy_notice_versions`, `privacy_notice_acknowledgements` (migration 117) and
+`privacy_consent_events` (migration 118 — user, notice version, purpose, decision
+`grant`/`withdraw`, method and timestamp). Acknowledgement rows carry version, class, summary,
+user, timestamp and method (`activation`, `invitation`, `reack`, `migration`); consent rows
+preserve grant and withdrawal history and are never updated or deleted; there is no foreign
 key to versions and no secret. Legacy acknowledgements can be backfilled only from real
 `privacy_notice_acknowledged` authentication events carrying a user, version and valid
-timestamp, dry-run first, without inventing versions. Acknowledging never changes roles,
-sites or data. The demo pages describe the operator's classification and acknowledgement
-practice; this preflight still does not provide legal advice or certify compliance.
+timestamp, dry-run first, without inventing versions. Acknowledging or deciding consent never
+changes roles, sites or data. The demo pages describe the operator's classification and
+acknowledgement practice; this preflight still does not provide legal advice or certify
+compliance.
 
 Only the missing integration labels are printed. The message names the integration, never the
 variable value.

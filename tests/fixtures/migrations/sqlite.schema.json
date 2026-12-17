@@ -1835,6 +1835,42 @@
       }
     ]
   },
+  "index privacy_consent_events_user_scope": {
+    "relation": "privacy_consent_events",
+    "sql": "CREATE INDEX privacy_consent_events_user_scope\n  ON privacy_consent_events (user_id, notice_version, purpose, recorded_at)",
+    "columns": [
+      {
+        "name": "user_id",
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 1
+      },
+      {
+        "name": "notice_version",
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 1
+      },
+      {
+        "name": "purpose",
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 1
+      },
+      {
+        "name": "recorded_at",
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 1
+      },
+      {
+        "name": null,
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 0
+      }
+    ]
+  },
   "index privacy_notice_acknowledgements_user_version": {
     "relation": "privacy_notice_acknowledgements",
     "sql": "CREATE UNIQUE INDEX privacy_notice_acknowledgements_user_version\n  ON privacy_notice_acknowledgements (user_id, notice_version)",
@@ -14748,6 +14784,99 @@
             "coll": "BINARY",
             "is_key": 1
           },
+          {
+            "name": "id",
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 1
+          },
+          {
+            "name": null,
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 0
+          }
+        ]
+      }
+    ]
+  },
+  "table privacy_consent_events": {
+    "relation": "privacy_consent_events",
+    "sql": "CREATE TABLE privacy_consent_events (\n  id TEXT PRIMARY KEY NOT NULL,\n  user_id TEXT NOT NULL REFERENCES users(id),\n  notice_version TEXT NOT NULL CHECK (length(trim(notice_version)) > 0),\n  purpose TEXT NOT NULL CHECK (length(trim(purpose)) > 0 AND length(purpose) <= 128),\n  decision TEXT NOT NULL CHECK (decision IN ('grant','withdraw')),\n  method TEXT NOT NULL CHECK (method IN ('explicit','migration')),\n  recorded_at TEXT NOT NULL CHECK (length(trim(recorded_at)) > 0)\n)",
+    "columns": [
+      {
+        "name": "id",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 1,
+        "hidden": 0
+      },
+      {
+        "name": "user_id",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "notice_version",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "purpose",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "decision",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "method",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "recorded_at",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      }
+    ],
+    "foreignKeys": [
+      {
+        "id": 0,
+        "seq": 0,
+        "table": "users",
+        "from": "user_id",
+        "to": "id",
+        "on_update": "NO ACTION",
+        "on_delete": "NO ACTION",
+        "match": "NONE"
+      }
+    ],
+    "implicitIndexes": [
+      {
+        "origin": "pk",
+        "columns": [
           {
             "name": "id",
             "descending": 0,
@@ -27850,6 +27979,14 @@
   "trigger handover_attestations_no_update": {
     "relation": "handover_attestations",
     "sql": "CREATE TRIGGER handover_attestations_no_update BEFORE UPDATE ON handover_attestations\nBEGIN SELECT RAISE(ABORT, 'handover_attestations is append-only'); END"
+  },
+  "trigger privacy_consent_events_no_delete": {
+    "relation": "privacy_consent_events",
+    "sql": "CREATE TRIGGER privacy_consent_events_no_delete\nBEFORE DELETE ON privacy_consent_events\nBEGIN SELECT RAISE(ABORT, 'privacy_consent_events is append-only'); END"
+  },
+  "trigger privacy_consent_events_no_update": {
+    "relation": "privacy_consent_events",
+    "sql": "CREATE TRIGGER privacy_consent_events_no_update\nBEFORE UPDATE ON privacy_consent_events\nBEGIN SELECT RAISE(ABORT, 'privacy_consent_events is append-only'); END"
   },
   "trigger privacy_notice_acknowledgements_no_delete": {
     "relation": "privacy_notice_acknowledgements",

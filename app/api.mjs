@@ -321,6 +321,7 @@ export function createApi({ baseUrl = DEFAULT_BASE_URL, fetchImpl = globalThis.f
     me: () => request('/api/auth/me'),
     privacyNoticeStatus: language => request(`/api/privacy/notice${language ? `?lang=${encodeURIComponent(language)}` : ''}`),
     acknowledgePrivacyNotice: input => request('/api/privacy/notice/ack', input, { method: 'POST' }),
+    decidePrivacyConsent: input => request('/api/privacy/consent', input, { method: 'POST' }),
     reauthenticate: input => request('/api/auth/reauthenticate', input),
     updatePreferences: input => request('/api/auth/me/preferences', input, { method: 'PATCH' }),
     changePassword: input => request('/api/auth/password', input),
