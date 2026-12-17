@@ -31,14 +31,14 @@ for (const [driver, engine] of [['sqlite', 'SQLite'], ['pg', 'PGlite']]) {
     const siteA = { id: randomUUID() };
     await db.run('INSERT INTO sites (id, code, name, created_at) VALUES (?, ?, ?, ?)',
       siteA.id, 'SYN-A', 'Synthetic site A', new Date().toISOString());
-    const { users, cookies } = await authFixture(db, siteA);
     for (const file of ['047_site_assistant.sql', '048_password_resets.sql', '049_interface_language.sql',
       '050_invitations.sql', '051_demo_user.sql', '052_auth_activity.sql', '053_assistant_usage.sql',
       '054_demo_seed_records.sql', '055_demo_seed_environment.sql', '056_hse_inspection_outcomes.sql',
       '057_places_assets.sql', '058_site_jurisdictions.sql', '115_site_assistant_authorizations.sql',
-      '116_site_assistant_authorization_history.sql']) {
+      '116_site_assistant_authorization_history.sql', '119_account_restriction.sql']) {
       await db.transaction(tx => applyMigration(tx, file, { driver }));
     }
+    const { users, cookies } = await authFixture(db, siteA);
 
     let provider = async () => reply({ content: 'Synthetic response.' });
     const fetchImpl = t.mock.fn((url, options) => provider(options));
