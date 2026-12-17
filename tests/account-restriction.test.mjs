@@ -428,21 +428,23 @@ test('invitations, signup reservation and activation honour the restriction mark
 
   await restrictAccount(db, owner.email, 'Invitation review');
   // Pending invitation issued before restriction is not revoked, but the
-  // restricted inviter grants no site membership at activation.
+  // restricted inviter can neither create, reissue nor activate it: no
+  // account, membership, session or notice acknowledgement is created.
   await assert.rejects(createInvitation(db, 'new-invite@example.invalid', owner.id, {
     mailer, publicUrl: INVITE_PUBLIC_URL, locale: 'en',
   }), { code: 'FORBIDDEN' });
   await assert.rejects(reissueInvitation(db, 'invitee@example.invalid', {
     mailer, publicUrl: INVITE_PUBLIC_URL,
   }), { code: 'INVITATION_NOT_FOUND' });
+  assert.equal(await count(db, 'SELECT COUNT(*) AS total FROM invitations WHERE email = ?', 'invitee@example.invalid'), 1);
   const invitation = await readInvitation(db, pending.token);
-  const activated = await activateInvitation(db, invitation, PASSWORD, PASSWORD, {
+  await assert.rejects(activateInvitation(db, invitation, PASSWORD, PASSWORD, {
     ip: '192.0.2.1', userAgent: 'Synthetic invitation test',
-  });
-  assert.ok(activated.token);
-  const invitee = await db.get('SELECT id FROM users WHERE lower(email) = ?', 'invitee@example.invalid');
-  assert.ok(invitee);
-  assert.equal(await count(db, 'SELECT COUNT(*) AS total FROM site_members WHERE user_id = ?', invitee.id), 0);
+  }), { status: 410, code: 'INVITATION_UNAVAILABLE' });
+  assert.equal(await count(db, 'SELECT COUNT(*) AS total FROM users WHERE lower(email) = ?', 'invitee@example.invalid'), 0);
+  assert.equal(await count(db, "SELECT COUNT(*) AS total FROM sessions WHERE user_id IN (SELECT id FROM users WHERE lower(email) = ?)", 'invitee@example.invalid'), 0);
+  assert.equal(await count(db, 'SELECT COUNT(*) AS total FROM auth_events WHERE event IN (\'invitation_used\', \'invitation.used\', \'activation.used\', \'login.success\') AND user_id IN (SELECT id FROM users WHERE lower(email) = ?)', 'invitee@example.invalid'), 0);
+  assert.equal((await db.get('SELECT used_at FROM invitations WHERE id = ?', pending.id)).used_at, null);
 
   // A restricted identity still reserves its email against self-service signup.
   const ownerMail = [];

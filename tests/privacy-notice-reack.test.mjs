@@ -15,6 +15,7 @@ import { translatePlaceholders } from '../server/storage/pg.mjs';
 import { withSavepoint } from '../server/storage/savepoint.mjs';
 import { createSite, createTask } from '../server/repository.mjs';
 import { tokenHash } from '../server/auth.mjs';
+import { changePermission, INVITATION_PERMISSION } from '../server/admin.mjs';
 import { activationPage, activateInvitation, readInvitation } from '../server/invitations.mjs';
 import {
   NOTICE_CHANGE_CLASSES,
@@ -394,6 +395,7 @@ test('activation records an acknowledgement row with source evidence only when a
   const { db } = opened;
   const site = await createSite(db, { code: 'ACT-A', name: 'Synthetic activation site' });
   const { users } = await authFixture(db, site);
+  await changePermission(db, 'grant', INVITATION_PERMISSION, users.owner.email);
   const invite = async email => {
     const token = randomBytes(32).toString('base64url');
     const now = new Date();
