@@ -19,6 +19,7 @@ const adminEmail = 'administrator@example.invalid';
 const password = 'Synthetic-chosen-password!';
 const publicUrl = 'https://invite.example.invalid';
 const invitations = '/api/admin/invitations';
+const closedInvitationsMessage = 'Creating invitations is disabled by this installation\'s INVITATIONS_OPEN switch. Set INVITATIONS_OPEN=1 to allow new invitations.';
 
 function useInvitationsOpen(t, open = true) {
   const previous = process.env.INVITATIONS_OPEN;
@@ -82,7 +83,8 @@ test('new invitations are refused with INVITATIONS_CLOSED while the switch is of
   const response = await f.invite('closed@example.invalid');
   t.assert.strictEqual(response.status, 403);
   t.assert.strictEqual(response.body.code, 'INVITATIONS_CLOSED');
-  t.assert.match(response.body.error, /INVITATIONS_OPEN/);
+  t.assert.strictEqual(response.body.error, closedInvitationsMessage);
+  t.assert.doesNotMatch(response.body.error, /legal basis|suspended/i);
   t.assert.strictEqual(f.mail.length, 0);
   t.assert.deepStrictEqual(await f.db.all('SELECT id FROM invitations'), []);
 });
@@ -100,7 +102,12 @@ test('CLI reissue is refused with INVITATIONS_CLOSED because it inserts a new in
   delete process.env.INVITATIONS_OPEN;
   await assert.rejects(() => reissueInvitation(f.db, email, {
     mailer: async () => {}, publicUrl,
-  }), { code: 'INVITATIONS_CLOSED' });
+  }), error => {
+    t.assert.strictEqual(error.code, 'INVITATIONS_CLOSED');
+    t.assert.strictEqual(error.message, closedInvitationsMessage);
+    t.assert.doesNotMatch(error.message, /legal basis|suspended/i);
+    return true;
+  });
   // The existing invitation is still pending and can be revoked.
   t.assert.strictEqual((await f.revoke(id)).status, 200);
 });

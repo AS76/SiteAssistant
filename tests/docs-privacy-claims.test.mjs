@@ -231,6 +231,14 @@ const BANNED = [
   { id: 'M16', file: 'guida/accesso.mdx', phrase: 'Non esiste una registrazione pubblica' },
   { id: 'M16', file: 'en/guida/accesso.mdx', phrase: 'There is no public registration' },
 
+  // M13: passkey enrollment and deletion were described without the password
+  // confirmation, and deletion did not distinguish passkey sessions from
+  // password sessions.
+  { id: 'M13', file: 'guida/accesso.mdx', phrase: 'Premi **Aggiungi passkey** e conferma la finestra che apre il browser.' },
+  { id: 'M13', file: 'guida/accesso.mdx', phrase: 'toglie la passkey dopo una conferma, e con lei le sessioni aperte con quella passkey' },
+  { id: 'M13', file: 'en/guida/accesso.mdx', phrase: 'Press **Add passkey** and confirm the window the browser opens.' },
+  { id: 'M13', file: 'en/guida/accesso.mdx', phrase: 'removes the passkey after a confirmation, and with it the sessions opened with that passkey' },
+
   // M4b: quarantine was described as a removal of the queued attachment.
   { id: 'M4b', file: 'amministrazione/privacy-responsabilita.md', phrase: 'fino alla sincronizzazione, allo scarto o alla quarantena' },
   { id: 'M4b', file: 'en/amministrazione/privacy-responsabilita.md', phrase: 'until it is synchronised, discarded or quarantined' },
@@ -450,6 +458,13 @@ const REQUIRED = [
   // M16: registration is closed by default, not impossible.
   { id: 'M16', file: 'guida/accesso.mdx', phrase: 'Per impostazione predefinita non esiste una registrazione pubblica' },
   { id: 'M16', file: 'en/guida/accesso.mdx', phrase: 'By default there is no public registration' },
+
+  // M13: passkey enrollment and deletion need password confirmation valid for
+  // five minutes; deletion closes only sessions opened with that passkey.
+  { id: 'M13', file: 'guida/accesso.mdx', phrase: 'Per registrare la passkey devi confermare la password; la conferma vale **5 minuti**. Conferma anche la finestra che apre il browser.' },
+  { id: 'M13', file: 'guida/accesso.mdx', phrase: 'richiede di confermare la password (la conferma vale **5 minuti**) e toglie la passkey. Chiude le sessioni aperte con quella passkey; le sessioni aperte con la password restano attive.' },
+  { id: 'M13', file: 'en/guida/accesso.mdx', phrase: 'To register the passkey you must confirm your password; the confirmation is valid for **5 minutes**. Also confirm the window the browser opens.' },
+  { id: 'M13', file: 'en/guida/accesso.mdx', phrase: 'requires you to confirm your password (the confirmation is valid for **5 minutes**) and removes the passkey. It closes the sessions opened with that passkey; sessions opened with the password stay active.' },
 
   // M8: the 503 page does not list the missing fields.
   { id: 'M8', file: 'docs/privacy-notice-states.md', phrase: 'It does not list the missing fields' },
