@@ -21,6 +21,7 @@ import './schema.test.mjs';
 import './auth.test.mjs';
 import './auth-mutation-lock.test.mjs';
 import './account-lifecycle.test.mjs';
+import './account-restriction.test.mjs';
 import './auth-bypass.test.mjs';
 import './login-rate-limit.test.mjs';
 import './responsibles.test.mjs';

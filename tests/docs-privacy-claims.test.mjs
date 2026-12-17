@@ -110,6 +110,15 @@ const CLAIMS = [
     itText: 'I nomi dei campi mancanti restano nella validazione interna e non vengono mostrati ai visitatori',
     enText: 'Missing field names remain in the internal validation and are not shown to visitors',
   },
+  // Reversible marker on user accounts only, with real authority effects,
+  // preserving data, and explicit non-coverage of non-account people.
+  {
+    id: 'claim:account-restriction',
+    it: 'amministrazione/privacy-responsabilita.md',
+    en: 'en/amministrazione/privacy-responsabilita.md',
+    itText: 'La limitazione dell\'account è un marker reversibile sul singolo account utente',
+    enText: 'Account restriction is a reversible marker on a single user account',
+  },
   // Inactive demo accounts are disabled by a manual operator procedure; nothing
   // is scheduled and nothing is deleted.
   {

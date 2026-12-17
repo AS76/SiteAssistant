@@ -65,8 +65,10 @@ export function createWebAuthn(db, {
   async function requireFreshProof(runner, user) {
     if (!user?.id || !user.session_id) throw new RepositoryError(401, 'A valid session is required.', 'AUTH_REQUIRED');
     const at = new Date(now()).toISOString();
-    const session = await runner.get(`SELECT reauthenticated_at FROM sessions WHERE id = ? AND user_id = ?
-      AND revoked_at IS NULL AND expires_at > ?`, user.session_id, user.id, at);
+    const session = await runner.get(`SELECT s.reauthenticated_at FROM sessions s
+      JOIN users u ON u.id = s.user_id
+      WHERE s.id = ? AND s.user_id = ? AND s.revoked_at IS NULL AND s.expires_at > ?
+        AND u.disabled_at IS NULL AND u.restricted_at IS NULL`, user.session_id, user.id, at);
     if (!session) throw new RepositoryError(401, 'A valid session is required.', 'AUTH_REQUIRED');
     const reauthenticatedAt = session.reauthenticated_at ? new Date(session.reauthenticated_at).toISOString() : null;
     if (!reauthenticatedAt || Date.parse(at) - Date.parse(reauthenticatedAt) > freshProofMs) {
@@ -75,7 +77,7 @@ export function createWebAuthn(db, {
     return reauthenticatedAt;
   }
   async function lockUser(tx, id, sessionId) {
-    const user = await tx.get('UPDATE users SET id = id WHERE id = ? AND disabled_at IS NULL RETURNING *', id);
+    const user = await tx.get('UPDATE users SET id = id WHERE id = ? AND disabled_at IS NULL AND restricted_at IS NULL RETURNING *', id);
     if (!user) throw invalid();
     if (sessionId && !await tx.get(`SELECT id FROM sessions WHERE id = ? AND user_id = ?
       AND revoked_at IS NULL AND expires_at > ?`, sessionId, id, new Date(now()).toISOString())) {
@@ -128,7 +130,7 @@ export function createWebAuthn(db, {
       if (input.discoverable !== undefined && typeof input.discoverable !== 'boolean') throw validation();
       if (input.email !== undefined && (typeof input.email !== 'string' || !input.email.trim() || input.email.length > 254)) throw validation();
       if (!input.discoverable && !input.email) throw validation();
-      const user = input.discoverable ? null : await db.get('SELECT id FROM users WHERE lower(email) = ? AND disabled_at IS NULL', input.email.trim().toLowerCase());
+      const user = input.discoverable ? null : await db.get('SELECT id FROM users WHERE lower(email) = ? AND disabled_at IS NULL AND restricted_at IS NULL', input.email.trim().toLowerCase());
       const credentials = user ? await db.all('SELECT credential_id, transports FROM webauthn_credentials WHERE user_id = ?', user.id) : [];
       // Unknown accounts receive the same options shape; they cannot authenticate as another user.
       const allowCredentials = input.discoverable ? [] : credentials.length ? credentials.map(c => ({ id: c.credential_id, transports: JSON.parse(c.transports) }))

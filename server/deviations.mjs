@@ -293,7 +293,7 @@ export function updateDeviationOwner(db, id, input, user) {
     }
     const owner = input.userId?.toLowerCase() ?? null;
     const member = owner && await tx.get(`SELECT u.name FROM accessible_site_members m JOIN users u ON u.id = m.user_id
-      WHERE m.site_id = ? AND m.user_id = ? AND u.disabled_at IS NULL`, before.site_id, owner);
+      WHERE m.site_id = ? AND m.user_id = ? AND u.disabled_at IS NULL AND u.restricted_at IS NULL`, before.site_id, owner);
     if (owner && !member) {
       fail(422, 'The owner must be an active member of this site.', 'DEVIATION_OWNER_INVALID');
     }

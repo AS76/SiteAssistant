@@ -17014,6 +17014,22 @@
         "default_value": "false",
         "identity": "",
         "generated": ""
+      },
+      {
+        "name": "restricted_at",
+        "type": "timestamp with time zone",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "restriction_reason",
+        "type": "text",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
       }
     ]
   },
@@ -18797,7 +18813,7 @@
     "enabled": "O"
   },
   "view accessible_site_members": {
-    "definition": " SELECT m.site_id,\n    m.user_id,\n    m.role\n   FROM ((site_members m\n     JOIN users u ON ((u.id = m.user_id)))\n     JOIN sites s ON ((s.id = m.site_id)))\n  WHERE (((NOT u.demo_sandbox) AND (m.role <> 'demo_user'::text)) OR (u.demo_sandbox AND s.demo_sandbox AND (m.role <> 'owner'::text)));",
+    "definition": " SELECT m.site_id,\n    m.user_id,\n    m.role\n   FROM ((site_members m\n     JOIN users u ON ((u.id = m.user_id)))\n     JOIN sites s ON ((s.id = m.site_id)))\n  WHERE ((((NOT u.demo_sandbox) AND (m.role <> 'demo_user'::text)) OR (u.demo_sandbox AND s.demo_sandbox AND (m.role <> 'owner'::text))) AND (u.disabled_at IS NULL) AND (u.restricted_at IS NULL));",
     "columns": [
       {
         "name": "site_id",

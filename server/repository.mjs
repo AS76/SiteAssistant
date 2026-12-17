@@ -197,10 +197,10 @@ export async function compareModuleShadowDecision(db, siteId, user, module, lega
 // transaction, and these row locks guard the same invariants if the boundary
 // is ever bypassed. Read-only `requireRole` checks must never take this lock —
 // it would turn reads into write locks. Returns the locked row (undefined when
-// the account does not exist) with its current `disabled_at` and `demo_sandbox`
-// classification.
+// the account does not exist) with its current `disabled_at`, `restricted_at`
+// and `demo_sandbox` classification.
 export async function lockActorLifecycle(tx, actorId) {
-  return tx.get('UPDATE users SET id = id WHERE id = ? RETURNING id, disabled_at, demo_sandbox', actorId);
+  return tx.get('UPDATE users SET id = id WHERE id = ? RETURNING id, disabled_at, restricted_at, demo_sandbox', actorId);
 }
 
 export async function requireRole(db, siteId, user, roles = ROLES) {
@@ -226,7 +226,7 @@ export async function listAssignable(db, siteId, user, { forDeviation = false } 
   if (forDeviation) await requireModule(db, siteId, user, 'deviations');
   return await db.all(`SELECT u.id AS user_id, u.name, m.role FROM accessible_site_members m
     JOIN users u ON u.id = m.user_id
-    WHERE m.site_id = ? AND u.disabled_at IS NULL ${forDeviation ? '' : "AND m.role <> 'viewer'"}
+    WHERE m.site_id = ? AND u.disabled_at IS NULL AND u.restricted_at IS NULL ${forDeviation ? '' : "AND m.role <> 'viewer'"}
     ORDER BY lower(u.name), u.name, u.id`, siteId);
 }
 
@@ -596,7 +596,7 @@ export async function createSiteForUser(db, input, user, { demoSandbox }) {
     // between the check and the membership insert missed the new rows, leaving
     // a deactivation-owned site behind that reactivation would expose again.
     const account = await lockActorLifecycle(tx, user.id);
-    if (!account || account.disabled_at) fail(403, 'A site owner or demo account is required to create sites.', 'FORBIDDEN');
+    if (!account || account.disabled_at || account.restricted_at) fail(403, 'A site owner or demo account is required to create sites.', 'FORBIDDEN');
     const role = account.demo_sandbox ? DEMO_ROLE
       : (await tx.get("SELECT role FROM accessible_site_members WHERE user_id = ? AND role = 'owner' LIMIT 1", user.id))?.role;
     if (!role) fail(403, 'A site owner or demo account is required to create sites.', 'FORBIDDEN');
@@ -931,7 +931,7 @@ export async function createTask(db, input) {
     for (const [userId, roles] of [[executorId, WRITE_ROLES], [verifierId, REVIEW_ROLES]]) {
       if (userId) {
         const member = await tx.get(`SELECT m.role FROM accessible_site_members m JOIN users u ON u.id = m.user_id
-          WHERE m.site_id = ? AND m.user_id = ? AND u.disabled_at IS NULL`, siteId, userId);
+          WHERE m.site_id = ? AND m.user_id = ? AND u.disabled_at IS NULL AND u.restricted_at IS NULL`, siteId, userId);
         if (!member || !roles.includes(member.role)) fail(400, 'Invalid task assignment for this site.', 'VALIDATION_ERROR');
       }
     }

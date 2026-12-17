@@ -16,7 +16,7 @@ export async function recogniseResponsibles(db, siteId, { apply = false } = {}) 
     const withoutRegistry = assignmentsMigrated ? `AND NOT EXISTS (SELECT 1 FROM reconciliation_items i
       WHERE i.site_id = tasks.site_id AND i.module = 'tasks' AND i.record_id = tasks.id)` : '';
     const members = await tx.all(`SELECT u.id AS user_id, u.name, m.role FROM accessible_site_members m
-      JOIN users u ON u.id = m.user_id WHERE m.site_id = ? AND u.disabled_at IS NULL
+      JOIN users u ON u.id = m.user_id WHERE m.site_id = ? AND u.disabled_at IS NULL AND u.restricted_at IS NULL
       ORDER BY u.id`, siteId);
     const names = new Map();
     for (const member of members) {

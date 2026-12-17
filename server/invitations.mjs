@@ -252,7 +252,7 @@ export async function activateInvitation(db, invitation, password, confirmation,
       await tx.run(`INSERT INTO site_members (site_id, user_id, role)
         SELECT m.site_id, ?, ? FROM accessible_site_members m JOIN users u ON u.id = m.user_id
         JOIN user_permissions p ON p.user_id = u.id AND p.permission = ? AND p.revoked_at IS NULL
-        WHERE m.site_id = ? AND m.user_id = ? AND m.role = 'owner' AND u.disabled_at IS NULL
+        WHERE m.site_id = ? AND m.user_id = ? AND m.role = 'owner' AND u.disabled_at IS NULL AND u.restricted_at IS NULL
           AND (NOT ? OR EXISTS (SELECT 1 FROM sites s WHERE s.id = m.site_id AND s.demo_sandbox))`,
       user.id, row.site_role, INVITATION_PERMISSION, row.site_id, row.created_by, row.site_role === DEMO_ROLE);
     }
@@ -342,8 +342,8 @@ export async function reissueInvitation(db, value, { mailer, publicUrl }) {
     // the previous invitation revoked, so the rechecks below refuse — or
     // waits for this transaction and revokes the replacement when it runs.
     // Either way the disabled account never keeps a usable pending invitation.
-    const creator = await tx.get('UPDATE users SET id = id WHERE id = ? RETURNING id, disabled_at', current.created_by);
-    if (!creator || creator.disabled_at) throw notFound();
+    const creator = await tx.get('UPDATE users SET id = id WHERE id = ? RETURNING id, disabled_at, restricted_at', current.created_by);
+    if (!creator || creator.disabled_at || creator.restricted_at) throw notFound();
     const previous = await tx.get(`UPDATE invitations SET revoked_at = ?
       WHERE id = ? AND ${pending} RETURNING id, email, created_by, locale, site_id, site_role`, at, current.id);
     if (!previous) throw notFound();

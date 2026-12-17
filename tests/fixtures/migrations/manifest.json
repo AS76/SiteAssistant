@@ -664,5 +664,11 @@
     "file": "118_privacy_consent_events.sql",
     "sqlite": "c633e5eef61a9ca92731af3775ea23bc741e77633d30a784da072879587d05a6",
     "pg": "52f1e8d11094ae1fd7fb78ef77fd47cf848e5073cda2b178d3cfe14d38655143"
+  },
+  {
+    "version": "119",
+    "file": "119_account_restriction.sql",
+    "sqlite": "c2f69af6113516bb5c4fa80b25f72aed08f8e63638ee04f1a60a35a3312e77ef",
+    "pg": "d0f52c63e8d6c99a14a88e622ee11a6bfa9c2456bd22b527ce99703e97b6b58e"
   }
 ]

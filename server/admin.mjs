@@ -9,12 +9,13 @@ import { normalizeEmail } from './signup.mjs';
 export const INVITATION_PERMISSION = 'invitations.manage';
 
 export async function canManageInvitations(db, userId) {
-  // A disabled account loses the authority even when a permission row is still
-  // active: deactivation revokes grants, but a pre-deactivation snapshot or a
-  // stale row must never let a disabled actor pass the post-lock recheck.
+  // A disabled or restricted account loses the authority even when a
+  // permission row is still active: deactivation revokes grants and restriction
+  // only suspends access, but a stale row must never let either actor pass the
+  // post-lock recheck.
   return Boolean(await db.get(`SELECT p.user_id FROM user_permissions p JOIN users u ON u.id = p.user_id
     WHERE p.user_id = ? AND p.permission = ? AND p.revoked_at IS NULL AND NOT u.demo_sandbox
-      AND u.disabled_at IS NULL`, userId, INVITATION_PERMISSION));
+      AND u.disabled_at IS NULL AND u.restricted_at IS NULL`, userId, INVITATION_PERMISSION));
 }
 
 export async function changePermission(db, action, permission, address) {
@@ -116,7 +117,7 @@ export async function deactivateAccount(db, address, reason) {
       WHERE m.user_id = ? AND m.role = 'owner' AND NOT EXISTS (
         SELECT 1 FROM site_members o JOIN users ou ON ou.id = o.user_id
         WHERE o.site_id = m.site_id AND o.role = 'owner' AND o.user_id <> m.user_id
-          AND ou.disabled_at IS NULL)`,
+          AND ou.disabled_at IS NULL AND ou.restricted_at IS NULL)`,
     user.id);
     const refuseLastOwner = async () => {
       const stranded = await strandedSites();
@@ -236,6 +237,138 @@ export async function reactivateAccount(db, address, reason) {
   return state;
 }
 
+// Restriction is a reversible account-level marker, separate from deactivation
+// and from erasure. Restricting cuts off login (password and passkey) and
+// existing sessions and deletes pending password resets, while preserving the
+// password hash, passkeys, memberships, module grants/permissions, business
+// rows and attachments. A restricted account is not an active site owner: the
+// last-active-owner guard counts only accounts with both disabled_at and
+// restricted_at NULL.
+//
+// Audit policy mirrors deactivation: exactly one success event per committed
+// transition (`account.restrict` / `account.unrestrict`) and one failure event
+// with code `USER_NOT_FOUND` for an unknown email. No-op repetitions return
+// `changed:false`, write no event and touch nothing. DEMO_ACCOUNT and
+// LAST_OWNER refusals abort the transaction and record no event. The success
+// detail stays bounded to {source, reason, changed, sessions_revoked,
+// password_resets_removed}: never email, tokens or credential ids.
+export async function restrictAccount(db, address, reason) {
+  const email = normalizeEmail(address);
+  const sanitized = sanitizeAccountReason(reason);
+  if (!sanitized) {
+    throw new RepositoryError(400, 'A reason is required to restrict an account.', 'REASON_REQUIRED');
+  }
+  const state = await withAuthMutation(db, async tx => {
+    const at = new Date().toISOString();
+    const user = await tx.get(`UPDATE users SET id = id WHERE lower(email) = ?
+      RETURNING id, demo_sandbox, disabled_at, restricted_at`, email);
+    if (!user) {
+      await recordLifecycleEvent(tx, { event: 'account.restrict', outcome: 'failure', at,
+        detail: { source: 'cli', code: 'USER_NOT_FOUND' } });
+      return null;
+    }
+    if (user.demo_sandbox) {
+      throw new RepositoryError(403,
+        'Demo accounts are managed by the demo retention policy, not by this command.', 'DEMO_ACCOUNT');
+    }
+    if (user.restricted_at) {
+      // Idempotency: already restricted, nothing changes and nothing is touched.
+      // Checked before the owner guard so a repeat cannot fail or acquire locks.
+      return { user_id: user.id, changed: false, restricted_at: user.restricted_at };
+    }
+    // Last active owner guard: every site where the target is an active owner
+    // (not disabled, not restricted) and no other active owner exists. An
+    // already disabled target is not an active owner, so restricting it cannot
+    // strand a site.
+    const strandedSites = () => tx.all(`SELECT s.code FROM site_members m
+      JOIN sites s ON s.id = m.site_id
+      JOIN users tu ON tu.id = m.user_id
+      WHERE m.user_id = ? AND m.role = 'owner'
+        AND tu.disabled_at IS NULL AND tu.restricted_at IS NULL
+        AND NOT EXISTS (
+        SELECT 1 FROM site_members o JOIN users ou ON ou.id = o.user_id
+        WHERE o.site_id = m.site_id AND o.role = 'owner' AND o.user_id <> m.user_id
+          AND ou.disabled_at IS NULL AND ou.restricted_at IS NULL)`,
+    user.id);
+    const refuseLastOwner = async () => {
+      const stranded = await strandedSites();
+      if (stranded.length === 0) return;
+      const sites = stranded.map(row => row.code).sort();
+      const error = new RepositoryError(409,
+        `Restriction refused: the site would be left without an active owner (${sites.join(', ')}). Transfer ownership first.`,
+      'LAST_OWNER');
+      error.details = { sites };
+      throw error;
+    };
+    // Fast-path refusal without locking any site row.
+    await refuseLastOwner();
+    // Close the concurrent last-owner race with the same deterministic site-row
+    // lock protocol deactivateAccount uses: lock every owned site in site-id
+    // order, then recheck under the lock before mutating the account.
+    const ownerSites = await tx.all(`SELECT s.id FROM site_members m
+      JOIN sites s ON s.id = m.site_id
+      WHERE m.user_id = ? AND m.role = 'owner' ORDER BY s.id`, user.id);
+    for (const site of ownerSites) {
+      await tx.run('UPDATE sites SET id = id WHERE id = ?', site.id);
+    }
+    await refuseLastOwner();
+    await tx.run('UPDATE users SET restricted_at = ?, restriction_reason = ? WHERE id = ?',
+      at, sanitized, user.id);
+    const sessionsRevoked = rowCount(await tx.run(
+      'UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL', at, user.id));
+    const passwordResetsRemoved = rowCount(await tx.run(
+      'DELETE FROM password_resets WHERE user_id = ?', user.id));
+    await recordLifecycleEvent(tx, {
+      user, event: 'account.restrict', outcome: 'success', at,
+      detail: {
+        source: 'cli', reason: sanitized, changed: true,
+        sessions_revoked: sessionsRevoked, password_resets_removed: passwordResetsRemoved,
+      },
+    });
+    return { user_id: user.id, changed: true, restricted_at: at, sessions_revoked: sessionsRevoked,
+      password_resets_removed: passwordResetsRemoved };
+  });
+  if (!state) throw new RepositoryError(404, 'User not found.', 'USER_NOT_FOUND');
+  return state;
+}
+
+// Unrestriction clears the marker and reason only. It never recreates sessions,
+// resets or grants: preserved memberships, grants and passkeys become usable
+// again, while the revoked sessions stay invalid.
+export async function unrestrictAccount(db, address, reason) {
+  const email = normalizeEmail(address);
+  const sanitized = sanitizeAccountReason(reason);
+  if (!sanitized) {
+    throw new RepositoryError(400, 'A reason is required to unrestrict an account.', 'REASON_REQUIRED');
+  }
+  const state = await withAuthMutation(db, async tx => {
+    const at = new Date().toISOString();
+    const user = await tx.get(`UPDATE users SET id = id WHERE lower(email) = ?
+      RETURNING id, demo_sandbox, restricted_at`, email);
+    if (!user) {
+      await recordLifecycleEvent(tx, { event: 'account.unrestrict', outcome: 'failure', at,
+        detail: { source: 'cli', code: 'USER_NOT_FOUND' } });
+      return null;
+    }
+    if (user.demo_sandbox) {
+      throw new RepositoryError(403,
+        'Demo accounts are managed by the demo retention policy, not by this command.', 'DEMO_ACCOUNT');
+    }
+    if (!user.restricted_at) {
+      // Idempotency: already unrestricted, nothing changes and nothing is touched.
+      return { user_id: user.id, changed: false, restricted_at: null };
+    }
+    await tx.run('UPDATE users SET restricted_at = NULL, restriction_reason = NULL WHERE id = ?', user.id);
+    await recordLifecycleEvent(tx, {
+      user, event: 'account.unrestrict', outcome: 'success', at,
+      detail: { source: 'cli', reason: sanitized, changed: true },
+    });
+    return { user_id: user.id, changed: true, restricted_at: null };
+  });
+  if (!state) throw new RepositoryError(404, 'User not found.', 'USER_NOT_FOUND');
+  return state;
+}
+
 export async function markDemoSite(db, code) {
   // Outside the auth-mutation boundary on purpose: a single-row demo
   // classification write that grants nothing. It never creates, revokes or
@@ -278,8 +411,12 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       const [address, ...rest] = args;
       run = db => (action === 'deactivate' ? deactivateAccount : reactivateAccount)(db, address, rest.join(' '));
     }
+    if (['restrict', 'unrestrict'].includes(action) && args.length >= 2) {
+      const [address, ...rest] = args;
+      run = db => (action === 'restrict' ? restrictAccount : unrestrictAccount)(db, address, rest.join(' '));
+    }
     if (!run) throw new RepositoryError(400,
-      'Usage: npm run admin -- grant|revoke invitations.manage <email> | demo-site <site-code> | demo-user <email> [site-code] | deactivate <email> [reason] | reactivate <email> [reason]',
+      'Usage: npm run admin -- grant|revoke invitations.manage <email> | demo-site <site-code> | demo-user <email> [site-code] | deactivate <email> [reason] | reactivate <email> [reason] | restrict <email> <reason> | unrestrict <email> <reason>',
       'INVALID_COMMAND');
     db = await openDb();
     console.log(JSON.stringify(await run(db)));

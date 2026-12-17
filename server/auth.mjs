@@ -20,9 +20,9 @@ export async function updateLanguage(db, userId, language) {
     throw new RepositoryError(400, 'Language must be it or en.', 'VALIDATION_ERROR');
   }
   const user = await db.get(`UPDATE users SET language = ?
-    WHERE id = ? AND disabled_at IS NULL AND NOT shared_demo AND language IS DISTINCT FROM ?
+    WHERE id = ? AND disabled_at IS NULL AND restricted_at IS NULL AND NOT shared_demo AND language IS DISTINCT FROM ?
     RETURNING id, email, name, language, shared_demo, demo_sandbox`, language, userId, language)
-    ?? await db.get('SELECT id, email, name, language, shared_demo, demo_sandbox FROM users WHERE id = ? AND disabled_at IS NULL', userId);
+    ?? await db.get('SELECT id, email, name, language, shared_demo, demo_sandbox FROM users WHERE id = ? AND disabled_at IS NULL AND restricted_at IS NULL', userId);
   if (!user) throw unauthorized();
   if (user.shared_demo) throw new RepositoryError(409, 'Shared demo accounts cannot save a language preference.', 'SHARED_DEMO_PREFERENCE');
   return publicUser(user);
@@ -150,7 +150,7 @@ async function verifyLogin(db, email, password, { ip, userAgent, limiter }) {
   const encoded = user?.password_algo === 'scrypt' ? user.password_hash
     : `scrypt$${N}$${r}$${p}$${'0'.repeat(32)}$${'0'.repeat(128)}`;
   const valid = await verifyPassword(password, encoded);
-  if (!valid || !user || user.disabled_at) throw invalid();
+  if (!valid || !user || user.disabled_at || user.restricted_at) throw invalid();
   const at = new Date();
   const result = await withAuthMutation(db, async tx => {
     // A reset may finish while scrypt runs: the auth boundary serializes
@@ -158,7 +158,7 @@ async function verifyLogin(db, email, password, { ip, userAgent, limiter }) {
     // row lock is defense in depth so an old credential cannot resurrect a
     // revoked login.
     const current = await tx.get(`UPDATE users SET id = id
-      WHERE id = ? AND password_hash = ? AND disabled_at IS NULL RETURNING *`, user.id, user.password_hash);
+      WHERE id = ? AND password_hash = ? AND disabled_at IS NULL AND restricted_at IS NULL RETURNING *`, user.id, user.password_hash);
     if (!current) throw invalid();
     return createSession(tx, current, { ip, userAgent, at, method: 'password' });
   });
@@ -208,7 +208,7 @@ export async function authenticate(db, cookie = '', { ip, userAgent } = {}) {
   const hash = tokenHash(token);
   const row = await db.get(`SELECT u.*, s.id AS session_id
     FROM sessions s JOIN users u ON u.id = s.user_id
-    WHERE s.token_hash = ? AND s.revoked_at IS NULL AND s.expires_at > ? AND u.disabled_at IS NULL`,
+    WHERE s.token_hash = ? AND s.revoked_at IS NULL AND s.expires_at > ? AND u.disabled_at IS NULL AND u.restricted_at IS NULL`,
   hash, at);
   if (row) return row;
 
@@ -241,8 +241,8 @@ export async function reauthenticate(db, user, input, { ip = '', userAgent = '',
   }
   const email = String(user.email || '').toLowerCase();
   limiter?.check(ip, email);
-  const account = await db.get('SELECT password_hash, password_algo, disabled_at FROM users WHERE id = ?', user.id);
-  const valid = account && account.password_algo === 'scrypt' && !account.disabled_at
+  const account = await db.get('SELECT password_hash, password_algo, disabled_at, restricted_at FROM users WHERE id = ?', user.id);
+  const valid = account && account.password_algo === 'scrypt' && !account.disabled_at && !account.restricted_at
     && await verifyPassword(password, account.password_hash);
   if (!valid) {
     limiter?.fail(ip, email, user.id);

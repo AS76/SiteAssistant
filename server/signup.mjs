@@ -126,7 +126,7 @@ export async function changePassword(db, user, input, { token } = {}) {
       input.new_password === input.current_password) throw invalid('Use a different password with 12 to 1024 characters.');
   return await db.transaction(async tx => {
     // Serialize password writers and recheck session validity after obtaining the lock.
-    const current = await tx.get('UPDATE users SET id = id WHERE id = ? AND disabled_at IS NULL RETURNING *', user.id);
+    const current = await tx.get('UPDATE users SET id = id WHERE id = ? AND disabled_at IS NULL AND restricted_at IS NULL RETURNING *', user.id);
     if (!current || !await tx.get(`SELECT id FROM sessions WHERE id = ? AND user_id = ?
       AND revoked_at IS NULL AND expires_at > ?`, user.session_id, user.id, new Date().toISOString())) {
       throw new RepositoryError(401, 'A valid session is required.', 'AUTH_REQUIRED');
@@ -158,7 +158,7 @@ async function auditReset(tx, userId, event, at) {
 export async function forgotPassword(db, email, { mailer, publicUrl, language }) {
   requirePublicUrl(publicUrl);
   await db.transaction(async tx => {
-    const user = await tx.get('UPDATE users SET id = id WHERE lower(email) = ? AND disabled_at IS NULL RETURNING id', email);
+    const user = await tx.get('UPDATE users SET id = id WHERE lower(email) = ? AND disabled_at IS NULL AND restricted_at IS NULL RETURNING id', email);
     if (!user) return;
     const token = randomBytes(32).toString('base64url');
     const at = new Date();
@@ -176,7 +176,7 @@ export async function forgotPassword(db, email, { mailer, publicUrl, language })
 export async function readPasswordReset(db, token) {
   if (typeof token !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(token)) throw resetGone();
   const row = await db.get(`SELECT r.user_id FROM password_resets r JOIN users u ON u.id = r.user_id
-    WHERE r.token_hash = ? AND r.expires_at > ? AND u.disabled_at IS NULL`, tokenHash(token), new Date().toISOString());
+    WHERE r.token_hash = ? AND r.expires_at > ? AND u.disabled_at IS NULL AND u.restricted_at IS NULL`, tokenHash(token), new Date().toISOString());
   if (!row) throw resetGone();
   return row;
 }
@@ -189,7 +189,7 @@ export async function confirmPasswordReset(db, token, password, confirmation) {
   const encoded = await hashPassword(password);
   await db.transaction(async tx => {
     // Lock the account before consuming the token, in the same order as other password writers.
-    const user = await tx.get('UPDATE users SET id = id WHERE id = ? AND disabled_at IS NULL RETURNING id', userId);
+    const user = await tx.get('UPDATE users SET id = id WHERE id = ? AND disabled_at IS NULL AND restricted_at IS NULL RETURNING id', userId);
     if (!user) throw resetGone();
     const at = new Date().toISOString();
     const consumed = await tx.run('DELETE FROM password_resets WHERE user_id = ? AND token_hash = ? AND expires_at > ?', userId, tokenHash(token), at);

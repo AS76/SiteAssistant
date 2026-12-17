@@ -21,7 +21,7 @@ const same = (left, right) => JSON.stringify(left) === JSON.stringify(right);
 
 async function authorize(db, site, user, roles) {
   await requireRole(db, site, user, roles);
-  if (!await db.get('SELECT 1 FROM users WHERE id = ? AND disabled_at IS NULL AND NOT demo_sandbox', user.id)) {
+  if (!await db.get('SELECT 1 FROM users WHERE id = ? AND disabled_at IS NULL AND restricted_at IS NULL AND NOT demo_sandbox', user.id)) {
     fail(403, 'FORBIDDEN', 'Deviation reconciliation requires an active site account.');
   }
   await requireModule(db, site, user, 'deviations');

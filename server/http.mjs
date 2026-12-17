@@ -566,7 +566,7 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
           if (authBypassEmail && !registryRoute && !reconciliationRoute && !taskAssignmentDetail && !deviationRegistryDetail
               && !authBypassExcluded.has(path) && path !== invitationsPath && !revoke) {
             user = await db.get(`SELECT id, email, name, password_change_required FROM users
-              WHERE lower(email) = ? AND disabled_at IS NULL`, authBypassEmail);
+              WHERE lower(email) = ? AND disabled_at IS NULL AND restricted_at IS NULL`, authBypassEmail);
             if (user) {
               authBypassCount++;
               const now = Date.now();
