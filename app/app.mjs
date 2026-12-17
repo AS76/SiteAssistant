@@ -8047,6 +8047,7 @@ async function submitPrivacyConsent(form, decision) {
       await setMirror('active', { scope: offlineScope, baseUrl: api.baseUrl, session, privacyNotice });
     }
     await loadData();
+    if (decision === 'withdraw') closeModal();
     toast(t(decision === 'grant' ? 'privacyConsentDone' : 'privacyConsentWithdrawn'));
   } catch (error) {
     if (form.isConnected) formError(form, error); else toast(errorMessage(error));

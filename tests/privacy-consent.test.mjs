@@ -890,7 +890,7 @@ test('consent submission requires online, valid metadata and an explicit checkbo
   assert.ok(start >= 0 && end > start);
   const source = uiSource.slice(start, end);
   const calls = [], errors = [], toasts = [];
-  let loaded = 0;
+  let loaded = 0, closed = 0;
   const pendingStatus = expectedStatus(VERSION, PURPOSE, 'pending', { summary: 'Synthetic summary.' });
   const grantedStatus = expectedStatus(VERSION, PURPOSE, 'granted', { summary: 'Synthetic summary.' });
   const withdrawnStatus = expectedStatus(VERSION, PURPOSE, 'withdrawn', { summary: 'Synthetic summary.' });
@@ -909,6 +909,7 @@ test('consent submission requires online, valid metadata and an explicit checkbo
       },
     },
     loadData: async () => { loaded++; },
+    closeModal: () => { closed++; },
     getMirror: async () => null,
     setMirror: async () => {},
   };
@@ -953,6 +954,7 @@ test('consent submission requires online, valid metadata and an explicit checkbo
   assert.equal(toasts.at(-1), messages.en.privacyConsentDone);
   assert.equal(grantForm.submit.disabled, false);
   assert.equal(grantForm.dataset.saving, undefined);
+  assert.equal(closed, 0);
 
   // Withdrawal does not need the grant checkbox and records the explicit withdraw decision.
   const withdrawForm = makeForm(false);
@@ -962,6 +964,7 @@ test('consent submission requires online, valid metadata and an explicit checkbo
   assert.equal(context.privacyNotice.consent.state, 'withdrawn');
   assert.equal(toasts.at(-1), messages.en.privacyConsentWithdrawn);
   assert.equal(withdrawForm.submit.disabled, false);
+  assert.equal(closed, 1);
 
   // A stale or unavailable consent refreshes the displayed status instead of bypassing the gate.
   for (const code of ['PRIVACY_CONSENT_CHANGED', 'PRIVACY_CONSENT_UNAVAILABLE']) {
