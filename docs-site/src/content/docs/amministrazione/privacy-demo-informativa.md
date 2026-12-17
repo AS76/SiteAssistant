@@ -1,28 +1,28 @@
 ---
 title: Informativa privacy della demo (artt. 13 e 14 GDPR)
-description: Informativa sul trattamento dei dati personali delle persone che interagiscono con la demo ospitata di SiteAssistant, e notice per gli utenti invitati direttamente.
+description: Informativa sul trattamento dei dati personali delle persone che interagiscono con la configurazione demo di SiteAssistant, e avviso per gli utenti invitati direttamente.
 ---
 
-> **Stato del documento.** Questa pagina è una bozza in attesa di revisione legale (Lex), verifica tecnica (Max) e approvazione del titolare prima della pubblicazione sulla demo. La demo va usata solo con dati sintetici e non riservati.
+> **Stato del documento.** Questa pagina è una bozza in attesa di revisione legale (Lex), verifica tecnica (Max) e approvazione del titolare prima della pubblicazione di questa informativa. La demo va usata solo con dati sintetici e non riservati.
 
-> **Dichiarazioni del gestore (sezioni 4 e 5).** I fornitori, le regioni e le garanzie contrattuali ivi indicati sono dichiarazioni del gestore della demo, riportate come tali: non sono verificabili da questo repository pubblico e vanno confermate contrattualmente dal titolare prima della pubblicazione. Nessun altro fornitore, regione o trasferimento è qui affermato.
+> **Dichiarazioni del gestore (sezioni 4 e 5).** Le sezioni 4 e 5 non contengono dichiarazioni del gestore su fornitori, regioni o garanzie contrattuali: eventuali informazioni su questi aspetti sono responsabilità del gestore dell'istanza e vanno verificate e pubblicate dal titolare prima dell'uso con dati reali. Questo repository pubblico non le verifica né le conferma.
 
-- **Titolare del trattamento:** il gestore della demo ospitata (persona fisica); il nome è indicato nella versione pubblicata di questa informativa sull'istanza demo, fuori da questo repository pubblico.
-- **Contatto per la privacy e per i diritti:** l'indirizzo email indicato nella versione pubblicata di questa informativa sull'istanza demo.
+- **Titolare del trattamento:** il gestore della configurazione demo (persona fisica); il nome è indicato nella versione pubblicata di questa informativa, fuori da questo repository pubblico.
+- **Contatto per la privacy e per i diritti:** l'indirizzo email indicato nella versione pubblicata di questa informativa, fuori da questo repository pubblico.
 - **Responsabile della protezione dei dati (DPO):** non nominato.
 - **Ultimo aggiornamento:** 2026-12-05.
 
 ## 1. Che cos'è questa demo
 
-SiteAssistant è un'applicazione web open source (AGPL-3.0) per la gestione di cantieri industriali e di intralogistica. La **demo ospitata** permette di valutare il prodotto. I dati operativi mostrati nella demo (cantieri, persone, aziende, documenti) sono **sintetici e fittizi**.
+SiteAssistant è un'applicazione web open source (AGPL-3.0) per la gestione di cantieri industriali e di intralogistica. Il repository include una **configurazione demo** con dataset sintetici, pensata per valutare il prodotto; i dati operativi presenti nella configurazione demo (cantieri, persone, aziende, documenti) sono **sintetici e fittizi**.
 
-La demo **non raccoglie né mostra dati reali di progetto**: non inserire informazioni reali, documenti riservati, dati sanitari, termini contrattuali o credenziali di terzi. Non trattiamo dati rientranti nell'art. 9 GDPR (categorie particolari di dati). La demo **non è destinata a minori**.
+La configurazione demo **non raccoglie né mostra dati reali di progetto**: non inserire informazioni reali, documenti riservati, dati sanitari, termini contrattuali o credenziali di terzi. Non trattiamo dati rientranti nell'art. 9 GDPR (categorie particolari di dati). La demo **non è destinata a minori**.
 
-Questa informativa riguarda invece i **dati personali reali delle persone che interagiscono con la demo** (chi richiede l'accesso, chi viene invitato, chi si registra), descritti di seguito.
+Questa informativa riguarda invece i **dati personali reali delle persone che interagiscono con un'istanza basata sulla configurazione demo** (chi richiede l'accesso, chi viene invitato, chi si registra), descritti di seguito.
 
-## 1bis. Demo pubblica e installazioni autonome
+## 1bis. Configurazione demo e installazioni autonome
 
-Questa informativa riguarda **soltanto la demo pubblica ospitata**, il cui titolare è il gestore dell'istanza (identificato nella versione pubblicata di questa informativa). Per le **installazioni autonome (self-hosted)** di SiteAssistant la responsabilità privacy è dell'organizzazione che installa e configura il software: vedi [Privacy e responsabilità](../privacy-responsabilita/).
+Questa informativa accompagna la configurazione demo inclusa nel repository; quando la configurazione viene eseguita come istanza, il titolare è il gestore dell'istanza (identificato nella versione pubblicata di questa informativa). Per le **installazioni autonome (self-hosted)** di SiteAssistant la responsabilità privacy è dell'organizzazione che installa e configura il software: vedi [Privacy e responsabilità](../privacy-responsabilita/).
 
 ## 2. Finalità e basi giuridiche
 
@@ -32,9 +32,9 @@ Questa informativa riguarda **soltanto la demo pubblica ospitata**, il cui titol
 | Erogare la demo a chi ha accettato le condizioni d'uso (account, autenticazione, sessioni, cantieri dimostrativi, email transazionali) | Art. 6, par. 1, lett. b) GDPR — necessari all'esecuzione delle condizioni d'uso accettate |
 | Sicurezza, audit, prevenzione abusi (log, rate limiting) | Art. 6, par. 1, lett. f) GDPR — interesse legittimo alla sicurezza e integrità del servizio: log solo per sicurezza e diagnostica, accesso limitato |
 | Registrare la presa visione di questa informativa (minima e versionata: identificativo, data/ora, versione, canale) | Art. 6, par. 1, lett. f) GDPR — legittimo interesse a documentare la conformità (accountability, art. 5, par. 2): dati minimi, nessuna profilazione; non è consenso e non è condizione d'uso |
-| Assistente AI | **Disattivato sulla demo ospitata**: nessun dato viene inviato a provider AI, quindi per questa finalità non è necessaria alcuna base giuridica |
+| Assistente AI | **Disattivato per impostazione predefinita**: richiede configurazione esplicita e i controlli di autorizzazione basati su dichiarazione di trattamento e informativa approvata; finché resta disattivato nessun dato viene inviato a un provider AI |
 
-L'**assistente AI è attualmente disattivato** sulla demo ospitata: nessun dato viene inviato a un provider AI. Per un'eventuale futura riattivazione il provider previsto è **Mistral AI (ente con sede nell'UE)**; prima dell'attivazione saranno verificati e comunicati ente, regione e garanzie applicabili (artt. 45-49 GDPR).
+L'**assistente AI è disattivato per impostazione predefinita**: per utilizzarlo occorre una configurazione esplicita dell'istanza e devono essere soddisfatti i controlli di autorizzazione già presenti nel software, basati su una dichiarazione di trattamento valida e su un'informativa approvata che la copra. Questo documento non propone né approva alcun provider AI; prima di qualsiasi attivazione il titolare deve verificare e comunicare fornitore, regione e garanzie applicabili (artt. 45-49 GDPR).
 
 **Nessuna finalità di marketing, profilazione o vendita di dati.** Non viene raccolto alcun consenso generalizzato: la presa visione di questa informativa **non è consenso** e non è richiesta come condizione per usare la demo.
 
@@ -43,26 +43,26 @@ L'**assistente AI è attualmente disattivato** sulla demo ospitata: nessun dato 
 - **Dati di account:** indirizzo email (obbligatorio), nome visualizzato (all'attivazione coincide con l'indirizzo email; non è richiesto in fase di registrazione e non è modificabile dall'utente nell'interfaccia attuale), credenziali di accesso (conservate solo come hash), data di creazione account, flag account demo.
 - **Dati di invito:** email del destinatario, identità di chi invita, lingua preferita, eventuale cantiere e ruolo, scadenza, esito dell'invio, hash del token di invito.
 - **Dati di navigazione e di sicurezza:** indirizzo IP, user-agent, timestamp di accesso, esito dei tentativi di login, registri di audit delle operazioni (attore, data, valori modificati).
-- **Assistente AI:** disattivato sulla demo ospitata, quindi nessun dato viene inviato a un provider AI (vedi § 5).
+- **Assistente AI:** disattivato per impostazione predefinita; finché non viene configurato e autorizzato esplicitamente, nessun dato viene inviato a un provider AI (vedi § 5).
 - **Dati tecnici locali:** sul tuo dispositivo la PWA conserva in cache gli ultimi dati visualizzati e le eventuali modifiche in coda offline, che restano sul dispositivo e vengono sincronizzate al ritorno della connessione.
 
 ## 4. A chi comunichiamo i dati (destinatari)
 
-- Il **fornitore di hosting e database** dell'istanza demo (infrastruttura cloud con server in regione UE — Amsterdam), che tratta i dati come responsabile del trattamento.
-- Il **fornitore del servizio di posta elettronica** usato per inviti, notifiche e corrispondenza relativa ai diritti.
-- Nessun **provider AI** riceve dati: l'assistente è disattivato sulla demo ospitata (vedi § 5).
-- Il **gestore della casella di posta del titolare**, che amministra gli inviti e le richieste dei diritti.
+- A seconda della configurazione dell'istanza e delle scelte dell'operatore, possono essere coinvolte categorie generiche di servizi esterni, tra cui un servizio di hosting e database e un servizio di posta elettronica per inviti e notifiche.
+- Il gestore della casella di posta del titolare amministra gli inviti e le richieste dei diritti.
+- Questo repository non nomina né implica un provider o una regione di hosting: il titolare e l'operatore devono verificare e dichiarare i servizi effettivamente configurati prima di usare la demo con dati reali.
+- L'assistente AI è disattivato per impostazione predefinita: finché non viene configurato e autorizzato esplicitamente, nessun provider AI riceve dati.
 
 Non vendiamo né cediamo dati a terzi per finalità proprie. Non effettuiamo profilazione.
 
 ## 5. Trasferimenti verso Paesi terzi
 
-I dati personali sono trattati anche da fornitori che agiscono come responsabili del trattamento. L'hosting ha server in regione UE (Amsterdam, confermata dalla configurazione di deployment); il fornitore di hosting (Railway) dichiara nel proprio DPA che i trattamenti primari avvengono negli **Stati Uniti**: il trasferimento verso gli USA avviene pertanto con le clausole contrattuali tipo (art. 46 GDPR) e, se applicabile, con la decisione di adeguatezza del Data Privacy Framework. Il **servizio di posta** (Hostinger Mail) conserva le caselle in data center in **Francia e Germania**, quindi all'interno dell'UE: per la posta non avviene alcun trasferimento verso Paesi terzi. L'**assistente AI è disattivato** sulla demo ospitata: nessun dato viene trasferito a provider AI. Per un'eventuale futura riattivazione il provider previsto è **Mistral AI (ente UE)**; ente, regione e garanzie contrattuali saranno verificati e indicati qui (artt. 45-49 GDPR) prima dell'attivazione.
+Questo repository non contiene elementi che stabiliscano fornitori, regioni, DPA, subresponsabili o trasferimenti per un'installazione ospitata. Prima di usare la demo con dati reali, il titolare e l'operatore dell'istanza devono verificare e dichiarare i servizi effettivamente configurati. Il fatto che l'assistente AI sia disattivato per impostazione predefinita non implica alcuna dichiarazione su un provider effettivamente utilizzato da un'installazione ospitata.
 
 <!-- claim:demo-retention-manual -->
 ## 6. Quanto a lungo conserviamo i dati
 
-I dati personali sono conservati **per il tempo necessario alle finalità descritte nella sezione 2**. Gli account demo inattivi da 30 giorni possono essere disattivati dalla procedura di conservazione, quando il gestore la esegue manualmente; non è pianificata. Non è attiva una cancellazione automatica degli account. Quando il processo di scadenza sarà implementato, qui saranno indicati i periodi o i criteri di conservazione. Le modifiche sostanziali comportano un aggiornamento di questa informativa.
+I dati personali sono conservati **per il tempo necessario alle finalità descritte nella sezione 2**. Gli account demo inattivi da 30 giorni possono essere disattivati dalla procedura di conservazione, quando il gestore la esegue manualmente; il software non fornisce alcuno scheduler e non è pianificata alcuna cancellazione automatica. La pseudonimizzazione in modalità tombstone è distinta dalla cancellazione completa e non cancella backup né dati conservati sui dispositivi.
 
 ## 7. I tuoi diritti
 
@@ -74,7 +74,7 @@ L'email è **necessaria** per ricevere l'invito: senza di essa non possiamo crea
 
 ## 9. Decisioni automatizzate e cookie
 
-Sulla demo ospitata l'**assistente AI è disattivato**: non vengono prese decisioni automatizzate con effetti giuridici o analogamente significativi sullo stato dell'interessato (art. 22 GDPR). La demo utilizza esclusivamente **cookie tecnici necessari al funzionamento della sessione** (`sa_session`, HttpOnly, SameSite, Secure). Nessun cookie di profilazione o analytics.
+L'**assistente AI è disattivato per impostazione predefinita** e richiede configurazione esplicita e i controlli di autorizzazione previsti prima dell'uso. Nel codice dell'assistente la valutazione automatizzata delle prestazioni individuali è esclusa e le richieste in tal senso vengono rifiutate; la valutazione giuridica dell'art. 22 GDPR resta in capo al titolare. La demo utilizza esclusivamente **cookie tecnici necessari al funzionamento della sessione** (`sa_session`, HttpOnly, SameSite, Secure). Nessun cookie di profilazione o analytics.
 
 ## 10. Utenti invitati direttamente (art. 14 GDPR)
 
