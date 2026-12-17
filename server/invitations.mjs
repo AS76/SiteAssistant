@@ -3,6 +3,7 @@ import { createSession, hashPassword, tokenHash } from './auth.mjs';
 import { recordAuthEvent } from './auth-events.mjs';
 import { deliver, invitationEmail, MailNotConfiguredError, MailOutcomeUnknownError, MailRejectedError } from './auth-mail.mjs';
 import { privacyNoticeUrl } from './privacy-notice.mjs';
+import { insertNoticeAcknowledgement } from './privacy-notices.mjs';
 import { withAuthMutation } from './auth-mutation-lock.mjs';
 import { canManageInvitations, INVITATION_PERMISSION } from './admin.mjs';
 import { DEMO_ROLE, RepositoryError, ROLES } from './repository.mjs';
@@ -272,6 +273,14 @@ export async function activateInvitation(db, invitation, password, confirmation,
         userId: user.id, at: timestamp, ip, userAgent,
         detail: { notice_url: noticeUrl, notice_version: version, source: 'activation' },
       });
+      // The versioned acknowledgement table mirrors the evidence only when a
+      // real version was supplied with the confirmation; a missing version is
+      // still recorded in the event but never turned into a fabricated row.
+      if (version) {
+        await insertNoticeAcknowledgement(tx, {
+          userId: user.id, version, method: 'activation', at: timestamp,
+        });
+      }
     }
     return createSession(tx, user, { ip, userAgent, at, method: 'activation' });
   });

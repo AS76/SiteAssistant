@@ -34,8 +34,8 @@ Tutte le richieste relative ai diritti (artt. 15–21 GDPR) vanno inviate a **pr
 
 ## 5. Utenti già registrati: presa visione, non consenso
 
-- Per gli account già esistenti il software non richiede una presa visione; il gestore decide e documenta un'eventuale comunicazione separata. La presa visione registrata dal software è essa stessa un trattamento registrato in forma **minimale e versionata** (data, versione del testo, canale), con finalità di trasparenza ai sensi dell'art. 12 GDPR e base giuridica **art. 6, par. 1, lett. f) GDPR** (interesse legittimo alla trasparenza e accountability, con bilanciamento documentato): **non è consenso** e non è una condizione per l'uso.
-- La distinzione tra presa visione e consenso deve essere netta nell'interfaccia e nei testi.
+- Per gli account già esistenti il software registra la presa visione quando la classe dichiarata dal gestore è `substantial` (oppure manca o non è riconosciuta): l'accesso ai dati resta bloccato finché la persona non conferma esplicitamente la versione corrente dell'informativa. Le modifiche `editorial` e `non_substantial` non bloccano l'uso; `new_consent` richiede un consenso separato e non viene registrato come presa visione. La classe è una politica dell'operatore, non un'approvazione legale. Le prese visioni sono conservate in tabelle append-only e registrate in forma **minimale e versionata** (data, versione del testo, canale), con finalità di trasparenza ai sensi dell'art. 12 GDPR e base giuridica **art. 6, par. 1, lett. f) GDPR** (interesse legittimo alla trasparenza e accountability, con bilanciamento documentato): **non è consenso**.
+- La distinzione tra presa visione e consenso deve essere netta nell'interfaccia e nei testi: la casella dell'informativa non vale come consenso per un trattamento separato.
 
 ## 6. Reclamo al Garante
 

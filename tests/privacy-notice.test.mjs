@@ -13,7 +13,7 @@ const fixture = {
   // The base fixture is a self-hosted installation notice: its scope is explicit
   // so no test depends on the default. Demo-specific assertions opt in with
   // `notice.scope: 'demo'` instead.
-  notice: { state: 'approved', scope: 'instance', version: '1.2-test', approvedBy: 'Synthetic reviewer', approvedAt: '2026-11-24', reviewRef: 'TEST-12' },
+  notice: { state: 'approved', scope: 'instance', version: '1.2-test', changeClass: 'editorial', approvedBy: 'Synthetic reviewer', approvedAt: '2026-11-24', reviewRef: 'TEST-12' },
   updatedAt: '2026-11-25',
   operator: { name: 'Synthetic Controller', address: 'Fictional postal address', privacyEmail: 'privacy@controller.test' },
   purposes: [{ purpose: 'Manage synthetic accounts', legalBasis: 'Synthetic contract basis' }],
@@ -33,7 +33,7 @@ const requestWith = privacyConfig => requestListener(createServer({}, { privacyC
 function instanceFixture() {
   return {
     notice: {
-      state: 'approved', scope: 'instance', version: '3.0-instance', approvedBy: 'Synthetic reviewer',
+      state: 'approved', scope: 'instance', version: '3.0-instance', changeClass: 'editorial', approvedBy: 'Synthetic reviewer',
       approvedAt: '2026-11-24', reviewRef: 'TEST-H3-3A',
     },
     updatedAt: '2026-11-25',

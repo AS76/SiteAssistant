@@ -34,8 +34,8 @@ All data-rights requests (Arts. 15–21 GDPR) must be sent to **privacy@asassi.c
 
 ## 5. Already-registered users: acknowledgment, not consent
 
-- For existing accounts the software does not require an acknowledgement; the operator decides on and documents any separate communication. An acknowledgement recorded by the software is itself a processing recorded in a **minimal, versioned** way (date, version of the text, channel), with transparency purposes under Art. 12 GDPR and legal basis **Art. 6(1)(f) GDPR** (legitimate interest in transparency and accountability, with documented balancing): **it is not consent** and is not a condition for use.
-- The distinction between acknowledgment and consent must be clear in the interface and in the texts.
+- For existing accounts the software records an acknowledgement when the operator-declared class is `substantial` (or is missing or unknown): access to data stays blocked until the person explicitly confirms the current version of the notice. `editorial` and `non_substantial` changes do not block use; `new_consent` needs separate consent and is not recorded as a generic acknowledgement. The class is an operator policy, not a legal approval. Acknowledgements are kept in append-only tables and recorded in a **minimal, versioned** way (date, version of the text, channel), with transparency purposes under Art. 12 GDPR and legal basis **Art. 6(1)(f) GDPR** (legitimate interest in transparency and accountability, with documented balancing): **it is not consent**.
+- The distinction between acknowledgment and consent must be clear in the interface and in the texts: the notice checkbox does not count as consent for a separate processing purpose.
 
 ## 6. Complaint to the authority
 

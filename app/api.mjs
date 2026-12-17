@@ -319,6 +319,8 @@ export function createApi({ baseUrl = DEFAULT_BASE_URL, fetchImpl = globalThis.f
     deleteCredential: id => request(`/api/auth/credentials/${encodeURIComponent(id)}`, undefined, { method: 'DELETE' }),
     logout: () => request('/api/auth/logout', {}),
     me: () => request('/api/auth/me'),
+    privacyNoticeStatus: language => request(`/api/privacy/notice${language ? `?lang=${encodeURIComponent(language)}` : ''}`),
+    acknowledgePrivacyNotice: input => request('/api/privacy/notice/ack', input, { method: 'POST' }),
     reauthenticate: input => request('/api/auth/reauthenticate', input),
     updatePreferences: input => request('/api/auth/me/preferences', input, { method: 'PATCH' }),
     changePassword: input => request('/api/auth/password', input),

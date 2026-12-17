@@ -598,6 +598,11 @@ test('acknowledging the notice is recorded apart from acceptance, and only with 
       notice_url: 'https://example.invalid/notice', notice_version: approvedPrivacyConfig().notice.version,
       source: 'activation',
     });
+    const ackRows = await withNotice.db.all('SELECT * FROM privacy_notice_acknowledgements');
+    t.assert.strictEqual(ackRows.length, 1);
+    t.assert.strictEqual(ackRows[0].user_id, recorded[0].user_id);
+    t.assert.strictEqual(ackRows[0].notice_version, displayed);
+    t.assert.strictEqual(ackRows[0].method, 'activation');
     // Acknowledging is not consent and not acceptance of terms: no such event exists.
     t.assert.strictEqual((await withNotice.db.all("SELECT 1 FROM auth_events WHERE event LIKE '%consent%' OR event LIKE '%terms%'")).length, 0);
 
@@ -607,6 +612,7 @@ test('acknowledging the notice is recorded apart from acceptance, and only with 
     const skippedToken = link(withNotice.mail.at(-1)).searchParams.get('token');
     t.assert.strictEqual((await post(withNotice.request, skippedToken)).status, 303);
     t.assert.strictEqual((await withNotice.db.all("SELECT 1 FROM auth_events WHERE event = 'privacy_notice_acknowledged'")).length, 1);
+    t.assert.strictEqual((await withNotice.db.all('SELECT id FROM privacy_notice_acknowledgements')).length, 1);
 
     // Without a published notice no activation happens at all, so nothing is
     // recorded even if the field is posted and the invitation stays pending. The
@@ -621,6 +627,7 @@ test('acknowledging the notice is recorded apart from acceptance, and only with 
     t.assert.strictEqual(blocked.status, 503);
     t.assert.match(blocked.body.toString('utf8'), /data-code="PRIVACY_NOTICE_UNAVAILABLE"/);
     t.assert.strictEqual((await withoutNotice.db.all("SELECT 1 FROM auth_events WHERE event = 'privacy_notice_acknowledged'")).length, 0);
+    t.assert.deepStrictEqual(await withoutNotice.db.all('SELECT id FROM privacy_notice_acknowledgements'), []);
     t.assert.deepStrictEqual(await withoutNotice.db.all('SELECT id FROM users WHERE lower(email) = ?', 'unpublished@example.invalid'), []);
     t.assert.strictEqual((await withoutNotice.db.get('SELECT used_at FROM invitations WHERE token_hash IS NOT NULL')).used_at, null);
   } finally {
@@ -663,6 +670,7 @@ test('the activation form carries the displayed notice version and a stale ackno
   t.assert.deepStrictEqual(await f.db.all('SELECT id FROM sessions WHERE user_id IN (SELECT id FROM users WHERE lower(email) = ?)', email), []);
   t.assert.strictEqual((await f.db.get('SELECT used_at FROM invitations')).used_at, null);
   t.assert.deepStrictEqual(await f.db.all("SELECT id FROM auth_events WHERE event = 'privacy_notice_acknowledged'"), []);
+  t.assert.deepStrictEqual(await f.db.all('SELECT id FROM privacy_notice_acknowledgements'), []);
 
   // A missing version cannot be bound to anything either.
   const missing = await acknowledge(undefined);
@@ -676,4 +684,7 @@ test('the activation form carries the displayed notice version and a stale ackno
   t.assert.deepStrictEqual(JSON.parse(recorded.detail_json), {
     notice_url: NOTICE_URL, notice_version: displayed, source: 'activation',
   });
+  const [ackRow] = await f.db.all('SELECT * FROM privacy_notice_acknowledgements');
+  t.assert.strictEqual(ackRow.notice_version, displayed);
+  t.assert.strictEqual(ackRow.method, 'activation');
 });

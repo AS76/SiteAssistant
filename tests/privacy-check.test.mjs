@@ -24,7 +24,7 @@ const CHECK_IDS = [
 function approvedConfig() {
   return {
     notice: {
-      state: 'approved', scope: 'instance', version: '1.0-synthetic', approvedBy: 'Synthetic reviewer',
+      state: 'approved', scope: 'instance', version: '1.0-synthetic', changeClass: 'editorial', approvedBy: 'Synthetic reviewer',
       approvedAt: '2026-11-25', reviewRef: 'TEST-H3-2A',
     },
     updatedAt: '2026-11-25',

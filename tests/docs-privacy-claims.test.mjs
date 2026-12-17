@@ -74,14 +74,23 @@ const CLAIMS = [
     itText: 'Un errore o un risultato vuoto non viene inoltrato a un altro servizio',
     enText: 'An error or an empty result is not passed to another service',
   },
-  // The acknowledgement records the notice version and channel shown, and exists
-  // only for activation; re-acknowledgement is not implemented.
+  // Acknowledgement history is append-only and covers activation and, for a
+  // substantial/unclassified change, existing users confirming the current version.
   {
     id: 'claim:notice-ack',
     it: 'amministrazione/privacy-demo-informativa.md',
     en: 'en/amministrazione/privacy-demo-informativa.md',
     itText: 'include versione e canale dell\'informativa mostrata',
-    enText: 'includes the notice version and channel shown',
+    enText: 'records version, date/time, user and channel',
+  },
+  // Change classification is operator/controller policy, enforced fail-closed on
+  // the server; new_consent stays separate from notice acknowledgement.
+  {
+    id: 'claim:notice-reack',
+    it: 'amministrazione/privacy-responsabilita.md',
+    en: 'en/amministrazione/privacy-responsabilita.md',
+    itText: 'La classe è una politica proposta dall\'operatore o dal titolare',
+    enText: 'The class is a policy proposed by the operator or controller',
   },
   // The 503 page is neutral: missing field names stay in the internal validation.
   {
@@ -243,8 +252,8 @@ const BANNED = [
   { id: 'stamp', file: 'amministrazione/inventario-trattamenti.md', phrase: '95f5debf' },
   { id: 'stamp', file: 'en/amministrazione/inventario-trattamenti.md', phrase: '95f5debf' },
 
-  // M7b: re-acknowledgement on a notice change is not implemented (residual
-  // H3-3b). Advertising it as active behaviour must fail here.
+  // M7b: re-acknowledgement is enforced only for substantial or unclassified
+  // changes, not on every change (editorial and non_substantial do not block).
   { id: 'M7b', file: 'amministrazione/privacy-demo-informativa.md', phrase: 'richiede una nuova presa visione a ogni modifica' },
   { id: 'M7b', file: 'en/amministrazione/privacy-demo-informativa.md', phrase: 'requires a new acknowledgement on every change' },
 
@@ -321,14 +330,47 @@ const REQUIRED = [
   { id: 'M4b', file: 'en/amministrazione/privacy-responsabilita.md', phrase: 'Quarantine does not remove the queued operation or its attachment' },
   { id: 'M4b', file: 'en/amministrazione/privacy-responsabilita.md', phrase: 'until synchronisation, explicit discard or quarantine expiry' },
 
-  // M7: no acknowledgement path for existing users; the recorded event carries
-  // the notice version and channel of the activation.
-  { id: 'M7', file: 'amministrazione/privacy-demo-informativa.md', phrase: 'il software non prevede una richiesta di presa visione' },
+  // M7: existing users can re-acknowledge a substantial/unclassified version;
+  // editorial and non-substantial changes do not block, new_consent is separate.
+  { id: 'M7', file: 'amministrazione/privacy-demo-informativa.md', phrase: 'Anche per gli account già esistenti il software registra la presa visione' },
   { id: 'M7', file: 'amministrazione/privacy-demo-informativa.md', phrase: 'include versione e canale dell\'informativa mostrata' },
-  { id: 'M7', file: 'en/amministrazione/privacy-demo-informativa.md', phrase: 'the software does not provide an acknowledgement request' },
-  { id: 'M7', file: 'en/amministrazione/privacy-demo-informativa.md', phrase: 'includes the notice version and channel shown' },
-  { id: 'M7', file: 'amministrazione/privacy-demo-diritti.md', phrase: 'il software non richiede una presa visione' },
-  { id: 'M7', file: 'en/amministrazione/privacy-demo-diritti.md', phrase: 'the software does not require an acknowledgement' },
+  { id: 'M7', file: 'amministrazione/privacy-demo-informativa.md', phrase: 'new_consent' },
+  { id: 'M7', file: 'en/amministrazione/privacy-demo-informativa.md', phrase: 'Existing accounts too can acknowledge a new version of the notice' },
+  { id: 'M7', file: 'en/amministrazione/privacy-demo-informativa.md', phrase: 'records version, date/time, user and channel' },
+  { id: 'M7', file: 'en/amministrazione/privacy-demo-informativa.md', phrase: 'new_consent' },
+  { id: 'M7', file: 'amministrazione/privacy-demo-diritti.md', phrase: 'quando la classe dichiarata dal gestore è `substantial`' },
+  { id: 'M7', file: 'en/amministrazione/privacy-demo-diritti.md', phrase: 'when the operator-declared class is `substantial`' },
+  { id: 'M7', file: 'amministrazione/privacy-demo-diritti.md', phrase: 'new_consent' },
+  { id: 'M7', file: 'en/amministrazione/privacy-demo-diritti.md', phrase: 'new_consent' },
+
+  // M7c: classification is operator policy, fails closed, blocks domain APIs on
+  // substantial changes, keeps security continuity and keeps consent separate.
+  { id: 'M7c', file: 'amministrazione/privacy-responsabilita.md', phrase: 'La classe è una politica proposta dall\'operatore o dal titolare' },
+  { id: 'M7c', file: 'amministrazione/privacy-responsabilita.md', phrase: 'non un\'approvazione legale né una dichiarazione di conformità' },
+  { id: 'M7c', file: 'amministrazione/privacy-responsabilita.md', phrase: 'fallisce chiuso' },
+  { id: 'M7c', file: 'amministrazione/privacy-responsabilita.md', phrase: 'PRIVACY_NOTICE_REACK_REQUIRED' },
+  { id: 'M7c', file: 'amministrazione/privacy-responsabilita.md', phrase: 'PRIVACY_CONSENT_REQUIRED' },
+  { id: 'M7c', file: 'amministrazione/privacy-responsabilita.md', phrase: 'non è aggirabile offline' },
+  { id: 'M7c', file: 'amministrazione/privacy-responsabilita.md', phrase: 'Restano disponibili login, logout, sessione' },
+  { id: 'M7c', file: 'amministrazione/privacy-responsabilita.md', phrase: 'tabelle append-only' },
+  { id: 'M7c', file: 'amministrazione/privacy-responsabilita.md', phrase: 'La presa visione non cambia ruoli, cantieri o dati' },
+  { id: 'M7c', file: 'en/amministrazione/privacy-responsabilita.md', phrase: 'The class is a policy proposed by the operator or controller' },
+  { id: 'M7c', file: 'en/amministrazione/privacy-responsabilita.md', phrase: 'not a legal approval or a declaration of compliance' },
+  { id: 'M7c', file: 'en/amministrazione/privacy-responsabilita.md', phrase: 'fails closed' },
+  { id: 'M7c', file: 'en/amministrazione/privacy-responsabilita.md', phrase: 'PRIVACY_NOTICE_REACK_REQUIRED' },
+  { id: 'M7c', file: 'en/amministrazione/privacy-responsabilita.md', phrase: 'PRIVACY_CONSENT_REQUIRED' },
+  { id: 'M7c', file: 'en/amministrazione/privacy-responsabilita.md', phrase: 'cannot be bypassed offline' },
+  { id: 'M7c', file: 'en/amministrazione/privacy-responsabilita.md', phrase: 'Sign-in, sign-out, session' },
+  { id: 'M7c', file: 'en/amministrazione/privacy-responsabilita.md', phrase: 'append-only tables' },
+  { id: 'M7c', file: 'en/amministrazione/privacy-responsabilita.md', phrase: 'Acknowledging changes no roles, sites or data' },
+  { id: 'M7c', file: 'amministrazione/privacy-checklist.md', phrase: 'Informativa versionata e prese visione' },
+  { id: 'M7c', file: 'en/amministrazione/privacy-checklist.md', phrase: 'Versioned notice and acknowledgements' },
+  { id: 'M7c', file: 'guida/assistente-ai.mdx', phrase: 'PRIVACY_NOTICE_REACK_REQUIRED' },
+  { id: 'M7c', file: 'en/guida/assistente-ai.mdx', phrase: 'PRIVACY_NOTICE_REACK_REQUIRED' },
+  { id: 'M7c', file: 'docs/privacy-preflight.md', phrase: 'Notice change classification and re-acknowledgement' },
+  { id: 'M7c', file: 'README.md', phrase: 'notice.changeClass' },
+  { id: 'M7c', file: 'riferimento/api.md', phrase: 'PRIVACY_NOTICE_REACK_REQUIRED' },
+  { id: 'M7c', file: 'en/riferimento/api.md', phrase: 'PRIVACY_NOTICE_REACK_REQUIRED' },
 
   // M9: append-only for erasure, removable only by privileged maintenance.
   { id: 'M9', file: 'amministrazione/privacy-responsabilita.md', phrase: 'manutenzione privilegiata di conservazione' },

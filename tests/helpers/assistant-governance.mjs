@@ -17,7 +17,7 @@ export const LEGACY_BASE_URL = 'https://api.deepseek.com';
 export function governancePrivacyConfig({ provider = 'OpenRouter', region = 'ams', noticeVersion = '1.0-synthetic' } = {}) {
   return {
     notice: {
-      state: 'approved', scope: 'instance', version: noticeVersion,
+      state: 'approved', scope: 'instance', version: noticeVersion, changeClass: 'editorial',
       approvedBy: 'Synthetic reviewer', approvedAt: '2026-11-24', reviewRef: 'TEST-SYNTHETIC-GOVERNANCE',
     },
     updatedAt: '2026-11-25',

@@ -196,6 +196,7 @@ import './demo-mode-guard.test.mjs';
 import './demo-notice-ui.test.mjs';
 import './privacy.test.mjs';
 import './privacy-notice.test.mjs';
+import './privacy-notice-reack.test.mjs';
 import './privacy-check.test.mjs';
 import './data-map.test.mjs';
 import './browser-storage-manifest.test.mjs';
