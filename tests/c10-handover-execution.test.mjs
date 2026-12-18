@@ -387,6 +387,7 @@ for (const driver of ['sqlite', 'pg']) test(`handover execution links ${driver =
     // The validity is a calendar day: the day after the declared end the same
     // transition is refused as not_released with expired set.
     t.mock.timers.setTime(Date.parse('2030-02-03T00:00:00.000Z'));
+    cookies.owner = await relogin('owner');
     const lateCookie = await relogin('editor');
     const expired = checked(t, await releaseState(), 200);
     t.assert.equal(expired.state, 'not_released');
@@ -432,11 +433,13 @@ for (const driver of ['sqlite', 'pg']) test(`handover execution links ${driver =
     // that never covered it, even though the dossier is released.
     t.mock.timers.setTime(Date.parse('2030-02-03T01:00:00.000Z'));
     let ownerCookie = await relogin('owner');
+    cookies.owner = ownerCookie;
     const areaB = checked(t, await request('/api/places', { method: 'POST', cookie: ownerCookie,
       body: { siteId: site.id, kind: 'room', name: 'Synthetic area outside the release' } }), 201);
     const twoAreas = await prepare('Synthetic two-area dossier', { refs: [place, areaB], cookie: ownerCookie });
     // The dossier attestation rotated the bearer: continue with the new cookie.
     ownerCookie = twoAreas.cookie;
+    cookies.owner = ownerCookie;
     const wbsB = checked(t, await request('/api/wbs', { method: 'POST', cookie: ownerCookie, body: {
       site_id: site.id, wbs_code: 'S10.3', description: 'Synthetic area outside the release',
     } }), 201);
@@ -492,6 +495,7 @@ for (const driver of ['sqlite', 'pg']) test(`handover execution links ${driver =
     // one recorded and the new one dropped.
     t.mock.timers.setTime(Date.parse('2030-02-03T01:30:00.000Z'));
     let ownerCookie = await relogin('owner');
+    cookies.owner = ownerCookie;
     const keptArea = checked(t, await request('/api/places', { method: 'POST', cookie: ownerCookie,
       body: { siteId: site.id, kind: 'room', name: 'Synthetic area retained by revision two' } }), 201);
     const laterRevision = async (dossierId, supersedesId, refs) => {
@@ -507,6 +511,7 @@ for (const driver of ['sqlite', 'pg']) test(`handover execution links ${driver =
       const stepUp = await reauth(ownerCookie);
       checked(t, stepUp, 200);
       ownerCookie = stepUp.cookie;
+      cookies.owner = ownerCookie;
       checked(t, await send(`handover/dossiers/${dossierId}/revisions/${draft.id}/attestations`, {
         method: 'POST', cookie: ownerCookie, key: randomUUID(),
         body: { authorityRoleId: grant.id, text: 'Synthetic later delivery confirmed.',
@@ -517,6 +522,7 @@ for (const driver of ['sqlite', 'pg']) test(`handover execution links ${driver =
 
     const dropped = await prepare('Synthetic dropped-area dossier', { cookie: ownerCookie });
     ownerCookie = dropped.cookie;
+    cookies.owner = ownerCookie;
     const droppedWbs = checked(t, await request('/api/wbs', { method: 'POST', cookie: ownerCookie, body: {
       site_id: site.id, wbs_code: 'S11.1', description: 'Synthetic dropped area scope',
     } }), 201);
@@ -563,6 +569,7 @@ for (const driver of ['sqlite', 'pg']) test(`handover execution links ${driver =
     t.mock.timers.setTime(Date.parse('2030-02-03T01:40:00.000Z'));
     const kept = await prepare('Synthetic retained-area dossier', { cookie: ownerCookie });
     ownerCookie = kept.cookie;
+    cookies.owner = ownerCookie;
     const keptWbs = checked(t, await request('/api/wbs', { method: 'POST', cookie: ownerCookie, body: {
       site_id: site.id, wbs_code: 'S11.2', description: 'Synthetic retained area scope',
     } }), 201);
@@ -602,6 +609,7 @@ for (const driver of ['sqlite', 'pg']) test(`handover execution links ${driver =
     // viewer keeps the tasks module denied only, the editor loses the WBS and the
     // deviations modules and keeps tasks, and the verifier loses the WBS module.
     t.mock.timers.setTime(Date.parse('2030-02-03T02:00:00.000Z'));
+    for (const role of ['owner', 'editor', 'verifier', 'viewer']) cookies[role] = await relogin(role);
     for (const [role, module] of [['viewer', 'tasks'], ['editor', 'wbs'], ['editor', 'deviations'],
       ['verifier', 'wbs']]) {
       await db.run(`INSERT INTO member_module_access (id, site_id, user_id, module, allowed, created_at, updated_at)

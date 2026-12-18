@@ -191,12 +191,25 @@ test('legacy sessions use created_at only when last_seen_at is NULL and invalid 
   const { db, request, users } = await fixture(t);
   const now = Date.now();
   const at = offset => new Date(now + offset).toISOString();
-  const recent = await insertTestSession(db, users.owner.id, { created_at: at(-60_000), last_seen_at: null });
+  const recent = await insertTestSession(db, users.owner.id, {
+    created_at: at(-SESSION_ACTIVITY_REFRESH_MS - 60_000), last_seen_at: null,
+  });
   const before = await db.get('SELECT expires_at FROM sessions WHERE id = ?', recent.id);
   t.assert.strictEqual((await request('/api/auth/me', { cookie: recent.cookie })).status, 200);
   const refreshed = await db.get('SELECT expires_at, last_seen_at FROM sessions WHERE id = ?', recent.id);
   t.assert.ok(Date.parse(refreshed.last_seen_at) >= now);
   t.assert.strictEqual(refreshed.expires_at, before.expires_at);
+
+  const fresh = await insertTestSession(db, users.owner.id, { created_at: at(-60_000), last_seen_at: null });
+  const freshBefore = await db.get('SELECT expires_at, last_seen_at FROM sessions WHERE id = ?', fresh.id);
+  t.assert.strictEqual((await request('/api/auth/me', { cookie: fresh.cookie })).status, 200);
+  t.assert.deepStrictEqual(await db.get('SELECT expires_at, last_seen_at FROM sessions WHERE id = ?', fresh.id), freshBefore);
+  await db.run('UPDATE sessions SET created_at = ?, last_seen_at = NULL WHERE id = ?',
+    at(-SESSION_ACTIVITY_REFRESH_MS - 60_000), fresh.id);
+  const freshRefreshStarted = Date.now();
+  t.assert.strictEqual((await request('/api/auth/me', { cookie: fresh.cookie })).status, 200);
+  t.assert.ok(Date.parse((await db.get('SELECT last_seen_at FROM sessions WHERE id = ?', fresh.id)).last_seen_at)
+    >= freshRefreshStarted);
 
   const old = await insertTestSession(db, users.owner.id, {
     created_at: at(-SESSION_IDLE_TTL - 1_000), last_seen_at: null,

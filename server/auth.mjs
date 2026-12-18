@@ -339,7 +339,7 @@ export async function authenticate(db, cookie = '', { ip, userAgent } = {}) {
       });
       throw unauthorized();
     }
-    if (lastSeenAt === null || lastSeenAt === undefined || now - activityAt >= SESSION_ACTIVITY_REFRESH_MS) {
+    if (now - activityAt >= SESSION_ACTIVITY_REFRESH_MS) {
       // Returning this request follows the existing concurrency semantics: a
       // concurrent logout or account lifecycle change can win the conditional
       // update without turning this already-authenticated read into a write.
