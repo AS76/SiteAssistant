@@ -346,9 +346,7 @@ export async function authenticate(db, cookie = '', { ip, userAgent } = {}) {
       await withAuthMutation(db, async tx => {
         await tx.run(`UPDATE sessions SET last_seen_at = ? WHERE id = ?
           AND revoked_at IS NULL AND expires_at > ?
-          AND (last_seen_at IS NULL OR last_seen_at <= ?)
-          AND EXISTS (SELECT 1 FROM users u WHERE u.id = sessions.user_id
-            AND u.disabled_at IS NULL AND u.restricted_at IS NULL)`,
+          AND (last_seen_at IS NULL OR last_seen_at <= ?)`,
         at, row.session_id, at, new Date(now - SESSION_ACTIVITY_REFRESH_MS).toISOString());
       });
     }

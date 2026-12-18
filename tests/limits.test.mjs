@@ -126,7 +126,13 @@ test('HTTP limiter reads environment limits once when creating the server', asyn
   let api;
   try {
     for (const name of names) process.env[name] = '1';
-    api = requestListener(createServer({ get: async () => ({ id: 'synthetic-user' }) }));
+    api = requestListener(createServer({ get: async () => {
+      const now = new Date().toISOString();
+      return {
+        id: 'synthetic-user', session_id: 'synthetic-session',
+        session_created_at: now, session_last_seen_at: now,
+      };
+    } }));
   } finally {
     for (const [index, name] of names.entries()) {
       if (previous[index] === undefined) delete process.env[name];
