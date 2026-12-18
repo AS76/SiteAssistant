@@ -1728,6 +1728,23 @@ export const DATA_MAP = [
     reviewRequired: false,
   },
   {
+    table: 'retention_legal_holds',
+    columns: [
+      'id', 'category', 'site_id', 'reason', 'legal_basis', 'owner', 'review_at', 'expires_at', 'created_at',
+      'revoked_at', 'revocation_reason',
+    ],
+    dataClass: 'personal',
+    stores: ['sqlite', 'postgresql'],
+    purposes: ['Bounded category/site legal holds that exclude audit and AI usage rows from retention deletion'],
+    candidateBases: ['controller_to_confirm'],
+    retentionKey: 'unset',
+    retentionNote: 'Hold evidence is never removed by retention cleanup and requires manual lifecycle review',
+    erasureMode: 'manual',
+    export: false,
+    exposedToAI: false,
+    reviewRequired: true,
+  },
+  {
     table: 'role_templates',
     columns: ['role_key', 'module', 'action', 'perimeter', 'allowed'],
     dataClass: 'system',

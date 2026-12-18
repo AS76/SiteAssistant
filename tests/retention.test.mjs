@@ -1,9 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { openDb, closeDb } from '../server/db.mjs';
+import { RepositoryError } from '../server/repository.mjs';
 import {
   AccountDeletionBlockedError, applyRetention, createRetentionHold, deleteDeactivatedAccount, parseRetentionArgs,
   planRetention, pruneAuthEvents, retentionPolicy, revokeRetentionHold,
@@ -107,7 +109,7 @@ test('retention is dry-run by default and deletes only eligible rows when applie
   const policy = retentionPolicy({});
   const plan = await planRetention(db, { policy });
   assert.deepEqual(plan.counts, {
-    expiredSessions: 1, expiredWebauthnChallenges: 0, authEvents: 1, authEventsHeld: 0, auditEvents: 0, assistantUsage: 0,
+    expiredSessions: 1, expiredWebauthnChallenges: 0, authEvents: 1, authEventsHeld: 0, auditEvents: 0, auditEventsHeld: 0, assistantUsage: 0, assistantUsageHeld: 0,
     closedSignupRequests: 1, expiredInvitations: 0,
     pendingSignupRequests: 0,
     demoAccountsToDisable: 0, demoAccountsProtected: 0, demoAccountsPendingDeletion: 0,
@@ -119,7 +121,8 @@ test('retention is dry-run by default and deletes only eligible rows when applie
   const applied = await applyRetention(db, plan, { apply: true });
   assert.equal(applied.applied, true);
   assert.deepEqual(applied.deleted, {
-    expiredSessions: 1, expiredWebauthnChallenges: 0, authEvents: 1, closedSignupRequests: 1,
+    expiredSessions: 1, expiredWebauthnChallenges: 0, authEvents: 1, auditEvents: 0, assistantUsage: 0,
+    closedSignupRequests: 1,
     expiredInvitations: 0, pendingSignupRequests: 0,
   });
   assert.equal((await db.get('SELECT COUNT(*) AS total FROM sessions')).total, 1);
@@ -172,7 +175,8 @@ test('expired invitations and never-decided signup requests are purged after the
 
   const applied = await applyRetention(db, plan, { apply: true });
   assert.deepEqual(applied.deleted, {
-    expiredSessions: 0, expiredWebauthnChallenges: 0, authEvents: 0, closedSignupRequests: 1,
+    expiredSessions: 0, expiredWebauthnChallenges: 0, authEvents: 0, auditEvents: 0, assistantUsage: 0,
+    closedSignupRequests: 1,
     expiredInvitations: 2, pendingSignupRequests: 1,
   });
   assert.deepEqual(ids(await db.all('SELECT id FROM invitations')), ['i-recent-unused', 'i-revoked', 'i-used']);
@@ -199,7 +203,7 @@ test('invitation and pending signup windows come from the environment with a saf
   assert.equal(plan.cutoffs.invitations, '2026-06-12T12:00:00.000Z');
   assert.equal(plan.cutoffs.pendingSignupRequests, '2026-06-13T12:00:00.000Z');
   assert.deepEqual(plan.counts, {
-    expiredSessions: 0, expiredWebauthnChallenges: 0, authEvents: 0, authEventsHeld: 0, auditEvents: 0, assistantUsage: 0,
+    expiredSessions: 0, expiredWebauthnChallenges: 0, authEvents: 0, authEventsHeld: 0, auditEvents: 0, auditEventsHeld: 0, assistantUsage: 0, assistantUsageHeld: 0,
     closedSignupRequests: 0, expiredInvitations: 0,
     pendingSignupRequests: 0,
     demoAccountsToDisable: 0, demoAccountsProtected: 0, demoAccountsPendingDeletion: 0,
@@ -430,7 +434,137 @@ test('legal holds exclude only covered rows from plan/apply; expiry and revocati
   }), /reason|mandatory|required/i);
 });
 
-test('audit events and assistant usage are counted only and never deleted, and idempotency keys stay untouched', async t => {
+test('category-wide holds inserted after planning protect every site in both categories at apply time', async t => {
+  const db = await temporaryDb(t);
+  const now = new Date('2026-06-15T12:00:00.000Z');
+  await insertSite(db, 'site-global-a', now);
+  await insertSite(db, 'site-global-b', now);
+  for (const site of ['site-global-a', 'site-global-b']) {
+    await db.run(`INSERT INTO audit_events (id, site_id, entity_type, entity_id, action, at, actor, changes)
+      VALUES (?, ?, 'hse_event', ?, 'create', ?, 'actor', '{}')`, `audit-${site}`, site, site, at(now, 400));
+    await db.run(`INSERT INTO assistant_usage (id, site_id, user_id, requested_at, model, reason)
+      VALUES (?, ?, 'user-1', ?, 'model-a', 'test')`, `usage-${site}`, site, at(now, 100));
+  }
+  const policy = retentionPolicy({});
+  const plan = await planRetention(db, { now, policy });
+  assert.equal(plan.counts.auditEvents, 2);
+  assert.equal(plan.counts.auditEventsHeld, 0);
+  assert.equal(plan.counts.assistantUsage, 2);
+  assert.equal(plan.counts.assistantUsageHeld, 0);
+
+  // Planning did not see these holds. Apply must nevertheless enumerate the
+  // candidates again with its own reference instant and preserve both sites.
+  for (const category of ['audit_events', 'assistant_usage']) {
+    await createRetentionHold(db, {
+      category, siteId: null, reason: 'category-wide pending review', legalBasis: 'defence of rights',
+      owner: 'owner@example.invalid', reviewAt: at(now, -7), expiresAt: at(now, -30), now,
+    });
+  }
+  const applied = await applyRetention(db, plan, { apply: true, now });
+  assert.equal(applied.deleted.auditEvents, 0);
+  assert.equal(applied.deleted.assistantUsage, 0);
+  assert.deepEqual(ids(await db.all('SELECT id FROM audit_events')), ['audit-site-global-a', 'audit-site-global-b']);
+  assert.deepEqual(ids(await db.all('SELECT id FROM assistant_usage')), ['usage-site-global-a', 'usage-site-global-b']);
+  assert.equal((await db.get('SELECT COUNT(*) AS total FROM retention_legal_holds')).total, 2);
+
+  const replanned = await planRetention(db, { now, policy });
+  assert.equal(replanned.counts.auditEvents, 0);
+  assert.equal(replanned.counts.auditEventsHeld, 2);
+  assert.equal(replanned.counts.assistantUsage, 0);
+  assert.equal(replanned.counts.assistantUsageHeld, 2);
+});
+
+test('legal hold validation rejects bad category, text, dates and site, and revocation is single-shot', async t => {
+  const db = await temporaryDb(t);
+  const now = new Date('2026-06-15T12:00:00.000Z');
+  await insertSite(db, 'site-validation', now);
+  const valid = {
+    category: 'audit_events', siteId: 'site-validation', reason: 'pending dispute',
+    legalBasis: 'defence of rights', owner: 'owner@example.invalid',
+    reviewAt: at(now, -7), expiresAt: at(now, -30), now,
+  };
+  const invalid = [
+    { category: 'auth_events' },
+    { reason: ' ' },
+    { legalBasis: '' },
+    { owner: null },
+    { reason: 'r'.repeat(2001) },
+    { legalBasis: 'b'.repeat(2001) },
+    { owner: 'o'.repeat(321) },
+    { reviewAt: undefined },
+    { expiresAt: undefined },
+    { reviewAt: 'not-a-date' },
+    { expiresAt: 'not-a-date' },
+    { reviewAt: at(now, 1) },
+    { expiresAt: now.toISOString() },
+    { reviewAt: at(now, -31) },
+    { siteId: ' ' },
+    { siteId: 'site-does-not-exist' },
+  ];
+  for (const patch of invalid) {
+    await assert.rejects(() => createRetentionHold(db, { ...valid, ...patch }),
+      error => error instanceof RepositoryError, `expected rejection for ${JSON.stringify(patch)}`);
+  }
+  assert.equal((await db.get('SELECT COUNT(*) AS total FROM retention_legal_holds')).total, 0);
+
+  const hold = await createRetentionHold(db, valid);
+  assert.match(hold.id, /^[0-9a-f-]{36}$/);
+  assert.equal(hold.category, 'audit_events');
+  assert.equal(hold.siteId, 'site-validation');
+  assert.equal(hold.createdAt, now.toISOString());
+  assert.equal(hold.reviewAt, valid.reviewAt);
+  assert.equal(hold.expiresAt, valid.expiresAt);
+  assert.equal(hold.revokedAt, null);
+  await assert.rejects(() => revokeRetentionHold(db, hold.id, { reason: ' ', now }),
+    error => error instanceof RepositoryError && error.status === 400);
+  assert.deepEqual(await revokeRetentionHold(db, hold.id, { reason: 'matter closed', now }),
+    { id: hold.id, revokedAt: now.toISOString() });
+  await assert.rejects(() => revokeRetentionHold(db, hold.id, { reason: 'again', now }),
+    error => error instanceof RepositoryError && error.status === 409);
+  await assert.rejects(() => revokeRetentionHold(db, randomUUID(), { reason: 'missing', now }),
+    error => error instanceof RepositoryError && error.status === 404);
+});
+
+test('audit and usage categories growing over their limits between plan and apply are skipped independently', async t => {
+  const db = await temporaryDb(t);
+  const now = new Date('2026-06-15T12:00:00.000Z');
+  await insertSite(db, 'site-category-cap', now);
+  const insertAudit = id => db.run(`INSERT INTO audit_events
+    (id, site_id, entity_type, entity_id, action, at, actor, changes)
+    VALUES (?, 'site-category-cap', 'hse_event', ?, 'create', ?, 'actor', '{}')`, id, id, at(now, 400));
+  const insertUsage = id => db.run(`INSERT INTO assistant_usage
+    (id, site_id, user_id, requested_at, model, reason)
+    VALUES (?, 'site-category-cap', 'user-1', ?, 'model-a', 'test')`, id, at(now, 100));
+  await insertAudit('audit-cap-a');
+  await insertUsage('usage-cap-a');
+  const policy = retentionPolicy({ RETENTION_MAX_AUDIT_EVENTS: '1', RETENTION_MAX_ASSISTANT_USAGE: '1' });
+  const plan = await planRetention(db, { now, policy });
+  assert.equal(plan.limits.auditEvents, 1);
+  assert.equal(plan.limits.assistantUsage, 1);
+  assert.equal(plan.exceeded.auditEvents, undefined);
+  assert.equal(plan.exceeded.assistantUsage, undefined);
+
+  await insertAudit('audit-cap-b');
+  await insertUsage('usage-cap-b');
+  const applied = await applyRetention(db, plan, { apply: true, now });
+  assert.equal(applied.deleted.auditEvents, 0);
+  assert.equal(applied.deleted.assistantUsage, 0);
+  assert.deepEqual(applied.skipped, ['auditEvents', 'assistantUsage']);
+  assert.deepEqual(ids(await db.all('SELECT id FROM audit_events')), ['audit-cap-a', 'audit-cap-b']);
+  assert.deepEqual(ids(await db.all('SELECT id FROM assistant_usage')), ['usage-cap-a', 'usage-cap-b']);
+
+  const replanned = await planRetention(db, { now, policy });
+  assert.deepEqual(replanned.exceeded.auditEvents, { planned: 2, limit: 1 });
+  assert.deepEqual(replanned.exceeded.assistantUsage, { planned: 2, limit: 1 });
+  const dry = await applyRetention(db, replanned, { now });
+  assert.equal(dry.applied, false);
+  assert.equal(dry.steps.find(entry => entry.step === 'auditEvents').skipped, 'threshold-exceeded');
+  assert.equal(dry.steps.find(entry => entry.step === 'assistantUsage').skipped, 'threshold-exceeded');
+  assert.deepEqual(ids(await db.all('SELECT id FROM audit_events')), ['audit-cap-a', 'audit-cap-b']);
+  assert.deepEqual(ids(await db.all('SELECT id FROM assistant_usage')), ['usage-cap-a', 'usage-cap-b']);
+});
+
+test('explicit apply deletes only old eligible audit and usage rows; dry-run and idempotency keys stay untouched', async t => {
   const db = await temporaryDb(t);
   const now = new Date('2026-06-15T12:00:00.000Z');
   await insertSite(db, 'site-retention', now);
@@ -450,18 +584,31 @@ test('audit events and assistant usage are counted only and never deleted, and i
   assert.equal(plan.cutoffs.auditEvents, '2025-06-15T12:00:00.000Z');
   assert.equal(plan.cutoffs.assistantUsage, '2026-03-17T12:00:00.000Z');
   assert.equal(plan.counts.auditEvents, 1);
+  assert.equal(plan.counts.auditEventsHeld, 0);
   assert.equal(plan.counts.assistantUsage, 1);
-  assert.match(plan.blocked.auditEvents, /count only/);
-  assert.match(plan.blocked.assistantUsage, /count only/);
-  assert.equal(plan.limits.auditEvents, undefined);
-  assert.equal(plan.limits.assistantUsage, undefined);
+  assert.equal(plan.counts.assistantUsageHeld, 0);
+  assert.equal(plan.blocked.auditEvents, undefined);
+  assert.equal(plan.blocked.assistantUsage, undefined);
+  assert.equal(plan.limits.auditEvents, 10000);
+  assert.equal(plan.limits.assistantUsage, 10000);
+
+  const dry = await applyRetention(db, plan, { now });
+  assert.equal(dry.applied, false);
+  assert.deepEqual(dry.steps.filter(entry => ['auditEvents', 'assistantUsage'].includes(entry.step)).map(entry => ({
+    step: entry.step, planned: entry.planned, deleted: entry.deleted, applied: entry.applied, skipped: entry.skipped,
+  })), [
+    { step: 'auditEvents', planned: 1, deleted: 0, applied: false, skipped: 'dry-run' },
+    { step: 'assistantUsage', planned: 1, deleted: 0, applied: false, skipped: 'dry-run' },
+  ]);
+  assert.deepEqual(ids(await db.all('SELECT id FROM audit_events')), ['audit-new', 'audit-old']);
+  assert.deepEqual(ids(await db.all('SELECT id FROM assistant_usage')), ['usage-new', 'usage-old']);
 
   const applied = await applyRetention(db, plan, { apply: true, now });
   assert.equal(applied.applied, true);
-  assert.equal(applied.deleted.auditEvents, undefined);
-  assert.equal(applied.deleted.assistantUsage, undefined);
-  assert.deepEqual(ids(await db.all('SELECT id FROM audit_events')), ['audit-new', 'audit-old']);
-  assert.deepEqual(ids(await db.all('SELECT id FROM assistant_usage')), ['usage-new', 'usage-old']);
+  assert.equal(applied.deleted.auditEvents, 1);
+  assert.equal(applied.deleted.assistantUsage, 1);
+  assert.deepEqual(ids(await db.all('SELECT id FROM audit_events')), ['audit-new']);
+  assert.deepEqual(ids(await db.all('SELECT id FROM assistant_usage')), ['usage-new']);
   assert.deepEqual(ids(await db.all('SELECT key AS id FROM idempotency_keys')), ['idem-old']);
 });
 
@@ -470,6 +617,14 @@ test('audit event and assistant usage windows come from the environment with a s
   assert.equal(retentionPolicy({}).assistantUsageDays, 90);
   assert.equal(retentionPolicy({ RETENTION_AUDIT_EVENTS_DAYS: '400' }).auditEventsDays, 400);
   assert.equal(retentionPolicy({ RETENTION_ASSISTANT_USAGE_DAYS: '45' }).assistantUsageDays, 45);
+  assert.equal(retentionPolicy({}).maxAuditEvents, 10000);
+  assert.equal(retentionPolicy({}).maxAssistantUsage, 10000);
+  assert.equal(retentionPolicy({ RETENTION_MAX_AUDIT_EVENTS: '20' }).maxAuditEvents, 20);
+  assert.equal(retentionPolicy({ RETENTION_MAX_ASSISTANT_USAGE: '30' }).maxAssistantUsage, 30);
+  for (const invalid of ['0', '-5', '1.5', 'abc', '']) {
+    assert.equal(retentionPolicy({ RETENTION_MAX_AUDIT_EVENTS: invalid }).maxAuditEvents, 10000);
+    assert.equal(retentionPolicy({ RETENTION_MAX_ASSISTANT_USAGE: invalid }).maxAssistantUsage, 10000);
+  }
   for (const invalid of ['0', '-5', '1.5', 'abc', '']) {
     assert.equal(retentionPolicy({ RETENTION_AUDIT_EVENTS_DAYS: invalid }).auditEventsDays, 365);
     assert.equal(retentionPolicy({ RETENTION_ASSISTANT_USAGE_DAYS: invalid }).assistantUsageDays, 90);
@@ -566,7 +721,8 @@ test('inactive demo accounts are disabled with their sessions revoked; active, n
   assert.equal(applied.applied, true);
   assert.deepEqual(applied.deactivated, { accounts: 3, sessionsRevoked: 3 });
   assert.deepEqual(applied.deleted, {
-    expiredSessions: 0, expiredWebauthnChallenges: 0, authEvents: 2, closedSignupRequests: 0,
+    expiredSessions: 0, expiredWebauthnChallenges: 0, authEvents: 2, auditEvents: 0, assistantUsage: 0,
+    closedSignupRequests: 0,
     expiredInvitations: 0, pendingSignupRequests: 0,
   });
 
@@ -735,8 +891,8 @@ test('the periodic job logs every step, writes nothing in dry-run and is idempot
   const dry = await runRetentionJob(db, { apply: false, now, log: entry => dryLogs.push(entry) });
   assert.equal(dry.applied, false);
   assert.deepEqual(dryLogs.map(entry => entry.step), [
-    'expiredSessions', 'expiredWebauthnChallenges', 'authEvents', 'closedSignupRequests',
-    'pendingSignupRequests', 'expiredInvitations', 'demoAccountsToDisable',
+    'expiredSessions', 'expiredWebauthnChallenges', 'authEvents', 'auditEvents', 'assistantUsage',
+    'closedSignupRequests', 'pendingSignupRequests', 'expiredInvitations', 'demoAccountsToDisable',
   ]);
   assert.equal(dryLogs.find(entry => entry.step === 'authEvents').planned, 1);
   assert.equal((await db.get('SELECT COUNT(*) AS total FROM sessions')).total, 1);
@@ -747,19 +903,21 @@ test('the periodic job logs every step, writes nothing in dry-run and is idempot
   const applyLogs = [];
   const applied = await runRetentionJob(db, { apply: true, now, log: entry => applyLogs.push(entry) });
   assert.deepEqual(applied.deleted, {
-    expiredSessions: 1, expiredWebauthnChallenges: 0, authEvents: 1, closedSignupRequests: 1,
+    expiredSessions: 1, expiredWebauthnChallenges: 0, authEvents: 1, auditEvents: 0, assistantUsage: 0,
+    closedSignupRequests: 1,
     expiredInvitations: 1, pendingSignupRequests: 0,
   });
-  assert.equal(applyLogs.length, 7);
+  assert.equal(applyLogs.length, 9);
   assert.equal((await db.get('SELECT COUNT(*) AS total FROM auth_events')).total, 1);
 
   const secondLogs = [];
   const second = await runRetentionJob(db, { apply: true, now, log: entry => secondLogs.push(entry) });
   assert.deepEqual(second.deleted, {
-    expiredSessions: 0, expiredWebauthnChallenges: 0, authEvents: 0, closedSignupRequests: 0,
+    expiredSessions: 0, expiredWebauthnChallenges: 0, authEvents: 0, auditEvents: 0, assistantUsage: 0,
+    closedSignupRequests: 0,
     expiredInvitations: 0, pendingSignupRequests: 0,
   });
-  assert.equal(secondLogs.length, 7);
+  assert.equal(secondLogs.length, 9);
   assert.equal((await db.get('SELECT COUNT(*) AS total FROM sessions')).total, 0);
   assert.equal((await db.get('SELECT COUNT(*) AS total FROM auth_events')).total, 1);
 });
