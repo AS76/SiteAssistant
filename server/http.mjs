@@ -7,7 +7,7 @@ import { extname } from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import { pipeline } from 'node:stream/promises';
 import { S3Storage, ObjectStorageError, encodeS3Component } from './s3.mjs';
-import { authenticate, assertAuthBypassAllowed, login, logout, memberships, publicUser, reauthenticate, updateLanguage, sessionCookie, isSecureRequest, createLoginLimiter, createSessionToken } from './auth.mjs';
+import { authenticate, assertAuthBypassAllowed, login, logout, memberships, publicUser, reauthenticate, updateLanguage, sessionCookie, isSecureRequest, createLoginLimiter, createSessionToken, listAccountSessions, revokeAccountSession } from './auth.mjs';
 import { recordLoginFailure } from './auth-events.mjs';
 import { createWebAuthn } from './webauthn.mjs';
 import { sendMail, MailNotConfiguredError, MailDeliveryError } from './auth-mail.mjs';
@@ -235,12 +235,14 @@ const reconciliationHttpErrorKeys = {
   INVALID_JSON: 'invalidData', VALIDATION_ERROR: 'invalidData', RATE_LIMITED: 'rateLimited',
 };
 const rateLimitExempt = new Set(['/api/auth/login', '/api/auth/forgot', '/api/auth/password', '/api/auth/request', activatePath, invitationsPath]);
-// The four cookie-authenticated auth writes. Reads, public forms and the rest of
-// the API keep their existing checks.
+// Cookie-authenticated auth writes covered by the same-origin guard: the POST
+// routes in this set plus DELETE of an own-session revoke (matched below).
+// Reads, public forms and the rest of the API keep their existing checks.
 const sameOriginAuthWrites = new Set([
   '/api/auth/login', '/api/auth/logout', '/api/auth/password', '/api/auth/reauthenticate',
   '/api/privacy/notice/ack', '/api/privacy/consent',
 ]);
+const accountSessionPath = /^\/api\/auth\/sessions\/([^/]+)$/;
 // Identity and notice routes that remain reachable while a privacy notice
 // re-acknowledgement (or separate consent) is pending. Everything else waits
 // behind the gate before any domain data is touched.
@@ -513,7 +515,10 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
       const method = request.method;
       // Origin gate for cookie-authenticated auth writes: before the body is read,
       // before authentication and before any session or password mutation.
-      if (method === 'POST' && sameOriginAuthWrites.has(path)) assertSameOriginAuthWrite(request, publicOrigin);
+      if ((method === 'POST' && sameOriginAuthWrites.has(path))
+          || (method === 'DELETE' && accountSessionPath.test(path))) {
+        assertSameOriginAuthWrite(request, publicOrigin);
+      }
       const ip = clientIp(request);
       if (path === '/api/notice-status' && method === 'GET') {
         response.setHeader('Cache-Control', 'no-store');
@@ -1209,6 +1214,15 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
       if (['/api/import/preview', '/api/import/apply'].includes(path) && method === 'POST') {
         const input = await readJson(request, { maxBytes: 4 * Math.ceil(MAX_IMPORT_BYTES / 3) + 65536 });
         return json(response, 200, await importRequest(db, input, user, { apply: path === '/api/import/apply' }));
+      }
+      if (path === '/api/auth/sessions' && method === 'GET') {
+        response.setHeader('Cache-Control', 'no-store');
+        return json(response, 200, await listAccountSessions(db, user));
+      }
+      const accountSession = accountSessionPath.exec(path);
+      if (accountSession && method === 'DELETE') {
+        response.setHeader('Cache-Control', 'no-store');
+        return json(response, 200, await revokeAccountSession(db, user, accountSession[1], authContext));
       }
       if (path === '/api/auth/password' && method === 'POST') {
         passwordLimiter.attempt(ip, user.id);

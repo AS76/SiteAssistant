@@ -2566,3 +2566,41 @@ button.kpi-card-link { min-height: 44px; }
     overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0;
   }
 }
+
+/* ---------- Sessioni attive (Impostazioni) ---------- */
+.account-sessions { display: grid; gap: 10px; min-width: 0; margin-top: 6px; padding-top: 12px; border-top: 1px solid var(--rule); overflow-wrap: anywhere; }
+.account-sessions-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
+.account-sessions-head h4 { margin: 0; font: 700 13px/1.3 var(--sans); letter-spacing: .03em; color: var(--ink); overflow-wrap: anywhere; }
+.account-sessions-head h4:focus-visible { outline: 2px solid var(--focus-light); outline-offset: 2px; }
+.account-sessions button { min-height: 44px; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+.account-sessions-hint, .account-sessions-body > p { margin: 0; }
+.account-sessions .account-sessions-hint { margin: 0; }
+.account-sessions-status { font-size: 12.5px; font-weight: 600; color: var(--ink-2); overflow-wrap: anywhere; }
+/* The modal loading spinner is for pending panels; this live region is static text. */
+#modal-content .account-sessions-status::before { content: none; }
+.account-sessions-error { margin: 0; }
+.account-sessions-body { display: grid; gap: 8px; min-width: 0; }
+.account-sessions-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; min-width: 0; }
+.session-row { display: grid; gap: 8px; min-width: 0; padding: 10px 12px; border: 1px solid var(--rule); border-radius: var(--radius-sm); background: var(--surface); overflow-wrap: anywhere; }
+.session-row[aria-busy="true"] { background: var(--surface-2); }
+.session-row-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+.session-method { font-weight: 700; font-size: 13px; overflow-wrap: anywhere; }
+.session-current { background: var(--action-tint); color: var(--action-deep); border-color: var(--action); white-space: normal; }
+.session-row-meta { display: grid; gap: 2px; min-width: 0; font-size: 12.5px; color: var(--ink-2); line-height: 1.4; }
+.session-row-meta > span { min-width: 0; overflow-wrap: anywhere; }
+.session-meta-label { font-weight: 600; color: var(--ink); }
+.session-row-meta time { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+.session-row-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; min-width: 0; }
+.session-confirm { display: grid; gap: 8px; min-width: 0; overflow-wrap: anywhere; }
+.session-confirm-title { margin: 0; font-size: 13px; }
+.session-confirm .note { margin: 0; }
+.session-confirm-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
+.session-confirm-actions > button { flex: 0 1 auto; max-width: 100%; }
+.account-sessions-empty, .account-sessions-offline, .account-sessions-online-ready, .account-sessions-cap { margin: 0; font-size: 12.5px; line-height: 1.45; color: var(--ink-2); overflow-wrap: anywhere; }
+.account-sessions-empty { padding: 8px 10px; border: 1px dashed var(--rule-2); border-radius: var(--radius-sm); }
+.account-sessions-offline, .account-sessions-online-ready { padding: 8px 10px; border: 1px solid var(--rule); border-radius: var(--radius-sm); background: var(--surface-2); }
+.account-sessions-cap { padding: 8px 10px; border-left: 4px solid var(--review); }
+@media (max-width: 520px) {
+  .session-row-actions > button, .session-confirm-actions > button { flex: 1 1 100%; }
+  .account-sessions-head > button { flex: 1 1 auto; }
+}

@@ -5,9 +5,11 @@ import { authFixture, requestListener } from './helpers/auth.mjs';
 import { attachTaskEvidence } from './helpers/object-storage.mjs';
 import { createServer } from '../server/http.mjs';
 import { createSite, createTask, getTask } from '../server/repository.mjs';
-import { createLoginLimiter, hashPassword, verifyPassword, SESSION_TTL, tokenHash } from '../server/auth.mjs';
+import { createLoginLimiter, createSessionToken, hashPassword, verifyPassword, SESSION_TTL, tokenHash,
+  ACCOUNT_SESSION_LIMIT, listAccountSessions, revokeAccountSession } from '../server/auth.mjs';
 import { MODULES } from '../server/module-access.mjs';
 import { truncateIp } from '../server/auth-events.mjs';
+import { approvedPrivacyConfig, NOTICE_URL, useNoticeUrl } from './helpers/privacy.mjs';
 import { seed } from '../server/seed.mjs';
 
 async function fixture(t, options) {
@@ -23,6 +25,37 @@ async function fixture(t, options) {
     verifier: auth.users.verifier.name, executor_id: auth.users.editor.id, verifier_id: auth.users.verifier.id });
   return { db, site, task, request, as, ...auth };
 }
+
+async function insertTestSession(db, userId, {
+  id = randomUUID(), token = createSessionToken(),
+  created_at = new Date().toISOString(), expires_at = new Date(Date.now() + 3_600_000).toISOString(),
+  revoked_at = null, user_agent = 'Synthetic session agent', ip = '203.0.113.77',
+  auth_method = null, assurance = null, last_seen_at = null, credential_id = null,
+} = {}) {
+  await db.run(`INSERT INTO sessions (id, user_id, token_hash, created_at, expires_at, revoked_at,
+    user_agent, ip, auth_method, assurance, last_seen_at, credential_id)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  id, userId, tokenHash(token), created_at, expires_at, revoked_at, user_agent, ip,
+  auth_method, assurance, last_seen_at, credential_id);
+  return { id, token, cookie: `sa_session=${token}` };
+}
+
+async function insertTestSessionBatch(db, userId, rows) {
+  for (let index = 0; index < rows.length; index += 100) {
+    const chunk = rows.slice(index, index + 100);
+    const values = chunk.map(() => '(?, ?, ?, ?, ?, ?, ?)').join(', ');
+    const params = chunk.flatMap(row => [row.id, userId, row.token_hash, row.created_at,
+      row.expires_at, row.user_agent ?? '', row.ip ?? '203.0.113.77']);
+    await db.run(`INSERT INTO sessions (id, user_id, token_hash, created_at, expires_at, user_agent, ip)
+      VALUES ${values}`, ...params);
+  }
+}
+
+const flagOnSql = db => (db.kind === 'pg' ? 'TRUE' : '1');
+const flagOffSql = db => (db.kind === 'pg' ? 'FALSE' : '0');
+const sessionRevokedEvents = db => db.all("SELECT * FROM auth_events WHERE event = 'session.revoked' ORDER BY created_at, id");
+const currentSessionId = async (db, cookie) => (await db.get('SELECT id FROM sessions WHERE token_hash = ?',
+  tokenHash(cookie.slice('sa_session='.length)))).id;
 
 test('scrypt uses salted versioned hashes and rejects wrong passwords and unknown formats', async t => {
   const first = await hashPassword('Synthetic password'), second = await hashPassword('Synthetic password');
@@ -625,4 +658,511 @@ test('a temporary password gates application routes and passkey management in al
     await db.run('UPDATE users SET password_change_required = TRUE WHERE id = ?', user.id);
     t.assert.equal((await as(role, '/api/auth/logout', {})).status, 200);
   }
+});
+
+test('own-session listing filters to the actor active rows with current first and deterministic order', async t => {
+  const { db, request, cookies, users } = await fixture(t);
+  const current = await currentSessionId(db, cookies.owner);
+  const now = Date.now();
+  const at = offset => new Date(now + offset).toISOString();
+  await db.run('UPDATE sessions SET created_at = ? WHERE id = ?', at(-10 * 60_000), current);
+  const newer = await insertTestSession(db, users.owner.id, { created_at: at(-1 * 60_000) });
+  const older = await insertTestSession(db, users.owner.id, { created_at: at(-2 * 60_000) });
+  const tieDate = at(-3 * 60_000);
+  const tieA = await insertTestSession(db, users.owner.id, {
+    id: '11111111-1111-4111-8111-111111111111', created_at: tieDate,
+  });
+  const tieB = await insertTestSession(db, users.owner.id, {
+    id: '22222222-2222-4222-8222-222222222222', created_at: tieDate,
+  });
+  const expired = await insertTestSession(db, users.owner.id, {
+    created_at: at(-30_000), expires_at: '2020-01-01T00:00:00.000Z',
+  });
+  const revoked = await insertTestSession(db, users.owner.id, {
+    created_at: at(-20_000), revoked_at: at(-10_000),
+  });
+  const foreign = await insertTestSession(db, users.verifier.id, { created_at: at(-10_000) });
+  const editorSession = await currentSessionId(db, cookies.editor);
+
+  const result = await request('/api/auth/sessions', { cookie: cookies.owner });
+  t.assert.strictEqual(result.status, 200);
+  t.assert.match(result.headers['cache-control'], /no-store/);
+  t.assert.deepStrictEqual(Object.keys(result.body).sort(), ['has_more', 'sessions', 'total']);
+  t.assert.strictEqual(result.body.total, 5);
+  t.assert.strictEqual(result.body.has_more, false);
+  t.assert.deepStrictEqual(result.body.sessions.map(row => row.id), [current, newer.id, older.id, tieA.id, tieB.id]);
+  t.assert.deepStrictEqual(result.body.sessions.map(row => row.current), [true, false, false, false, false]);
+  const serialized = JSON.stringify(result.body);
+  for (const hidden of [expired.id, revoked.id, foreign.id, users.owner.id, users.verifier.id]) {
+    t.assert.strictEqual(serialized.includes(hidden), false, hidden);
+  }
+
+  const editorResult = await request('/api/auth/sessions', { cookie: cookies.editor });
+  t.assert.strictEqual(editorResult.status, 200);
+  t.assert.deepStrictEqual(editorResult.body.sessions.map(row => row.id), [editorSession]);
+  t.assert.strictEqual((await request('/api/auth/sessions')).status, 401);
+  t.assert.strictEqual((await request('/api/auth/sessions')).body.code, 'AUTH_REQUIRED');
+});
+
+test('own-session listing whitelists metadata, maps auth methods and sanitizes browser and network hints', async t => {
+  const { db, request, cookies, users } = await fixture(t);
+  const now = Date.now();
+  const at = offset => new Date(now + offset).toISOString();
+  const rawAgent = `  Synthetic\u0001Browser\tAgent   with   spaces <b>x</b> ${'y'.repeat(160)}`;
+  const uaRow = await insertTestSession(db, users.owner.id, {
+    created_at: at(-60_000), user_agent: rawAgent, ip: '203.0.113.77', auth_method: null, assurance: null,
+    last_seen_at: '2026-12-01T12:34:56.000Z', credential_id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+  });
+  const v6Row = await insertTestSession(db, users.owner.id, {
+    created_at: at(-120_000), user_agent: null, ip: '2001:db8:abcd:1234:5678:9abc:def0:1234', auth_method: 'password',
+  });
+  const passkeyRow = await insertTestSession(db, users.owner.id, {
+    created_at: at(-180_000), user_agent: '<script>alert(1)</script>', ip: '2001:db8:1234::/48',
+    auth_method: 'webauthn', assurance: 'passkey',
+  });
+  const genericWebauthn = await insertTestSession(db, users.owner.id, {
+    created_at: at(-240_000), user_agent: '   ', ip: '', auth_method: 'webauthn', assurance: 'platform',
+  });
+  const genericEmpty = await insertTestSession(db, users.owner.id, {
+    created_at: at(-300_000), user_agent: 'Synthetic blank method agent', ip: '198.51.100.0', auth_method: '',
+  });
+  const genericOther = await insertTestSession(db, users.owner.id, {
+    created_at: at(-360_000), user_agent: 'Synthetic recovery agent', ip: 'not-an-ip', auth_method: 'recovery', assurance: 'passkey',
+  });
+
+  const result = await request('/api/auth/sessions', { cookie: cookies.owner });
+  t.assert.strictEqual(result.status, 200);
+  const byId = new Map(result.body.sessions.map(row => [row.id, row]));
+  const coreKeys = ['created_at', 'current', 'expires_at', 'id', 'method'];
+  const fullKeys = [...coreKeys, 'ip_prefix', 'user_agent_short'].sort();
+
+  const ua = byId.get(uaRow.id);
+  t.assert.deepStrictEqual(Object.keys(ua).sort(), fullKeys);
+  t.assert.strictEqual(ua.method, 'password');
+  t.assert.strictEqual(ua.ip_prefix, '203.0.113.0');
+  const normalized = rawAgent.replace(/\p{Cc}/gu, ' ').replace(/\s+/gu, ' ').trim();
+  const expectedAgent = [...normalized].slice(0, 120).join('').trimEnd();
+  t.assert.strictEqual(ua.user_agent_short, expectedAgent);
+  t.assert.ok([...ua.user_agent_short].length <= 120);
+  t.assert.doesNotMatch(ua.user_agent_short, /\p{Cc}/u);
+
+  const v6 = byId.get(v6Row.id);
+  t.assert.deepStrictEqual(Object.keys(v6).sort(), [...coreKeys, 'ip_prefix'].sort());
+  t.assert.strictEqual(v6.method, 'password');
+  t.assert.strictEqual(v6.ip_prefix, '2001:db8:abcd::/48');
+
+  const passkey = byId.get(passkeyRow.id);
+  t.assert.strictEqual(passkey.method, 'passkey');
+  t.assert.strictEqual(passkey.ip_prefix, '2001:db8:1234::/48');
+  t.assert.strictEqual(passkey.user_agent_short, '<script>alert(1)</script>');
+
+  const webAuthnGeneric = byId.get(genericWebauthn.id);
+  t.assert.deepStrictEqual(Object.keys(webAuthnGeneric).sort(), coreKeys.slice().sort());
+  t.assert.strictEqual(webAuthnGeneric.method, 'session');
+  t.assert.strictEqual('user_agent_short' in webAuthnGeneric, false);
+  t.assert.strictEqual('ip_prefix' in webAuthnGeneric, false);
+
+  const emptyGeneric = byId.get(genericEmpty.id);
+  t.assert.strictEqual(emptyGeneric.method, 'session');
+  t.assert.strictEqual(emptyGeneric.ip_prefix, '198.51.100.0');
+
+  const otherGeneric = byId.get(genericOther.id);
+  t.assert.strictEqual(otherGeneric.method, 'session');
+  t.assert.strictEqual('ip_prefix' in otherGeneric, false);
+
+  const serialized = JSON.stringify(result.body);
+  const tokenHashes = (await db.all('SELECT token_hash FROM sessions WHERE user_id = ?', users.owner.id)).map(row => row.token_hash);
+  for (const hidden of [
+    users.owner.id, 'credential_id', 'last_seen_at', 'last_seen', 'token_hash', 'user_id',
+    '203.0.113.77', '2001:db8:abcd:1234:5678:9abc:def0:1234', '2026-12-01T12:34:56.000Z',
+    'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', ...tokenHashes,
+  ]) {
+    t.assert.strictEqual(serialized.includes(hidden), false, hidden);
+  }
+  t.assert.strictEqual(serialized.includes('y'.repeat(130)), false);
+  t.assert.ok(result.body.total >= result.body.sessions.length);
+});
+
+test('own-session listing caps the response but keeps the current row and a truthful total', async t => {
+  const { db, request, cookies, users } = await fixture(t);
+  const current = await currentSessionId(db, cookies.owner);
+  await db.run('UPDATE sessions SET created_at = ? WHERE id = ?', '2000-01-01T00:00:00.000Z', current);
+  const now = Date.now();
+  const rows = Array.from({ length: ACCOUNT_SESSION_LIMIT + 5 }, (_, index) => ({
+    id: randomUUID(),
+    token_hash: tokenHash(createSessionToken()),
+    created_at: new Date(now - 100_000 + index * 10).toISOString(),
+    expires_at: new Date(now + 3_600_000).toISOString(),
+    user_agent: `Synthetic capacity agent ${index}`,
+    ip: '198.51.100.42',
+  }));
+  await insertTestSessionBatch(db, users.owner.id, rows);
+
+  const result = await request('/api/auth/sessions', { cookie: cookies.owner });
+  t.assert.strictEqual(result.status, 200);
+  t.assert.strictEqual(ACCOUNT_SESSION_LIMIT, 500);
+  t.assert.strictEqual(result.body.sessions.length, ACCOUNT_SESSION_LIMIT);
+  t.assert.strictEqual(result.body.total, ACCOUNT_SESSION_LIMIT + 6);
+  t.assert.strictEqual(result.body.has_more, true);
+  t.assert.strictEqual(result.body.sessions[0].id, current);
+  t.assert.strictEqual(result.body.sessions[0].current, true);
+  t.assert.strictEqual(result.body.sessions[1].id, rows.at(-1).id);
+  t.assert.strictEqual(result.body.sessions.filter(row => row.current).length, 1);
+  const ids = new Set(result.body.sessions.map(row => row.id));
+  t.assert.strictEqual(ids.size, result.body.sessions.length);
+});
+
+test('revoking another session persists revocation, records one minimal event and invalidates its bearer', async t => {
+  const { db, request, cookies, users } = await fixture(t);
+  const target = await insertTestSession(db, users.owner.id, {
+    token: createSessionToken(), user_agent: 'Synthetic target browser', ip: '198.51.100.77',
+    created_at: new Date(Date.now() - 120_000).toISOString(),
+  });
+  const otherOwn = await insertTestSession(db, users.owner.id, {
+    token: createSessionToken(),
+  });
+  const beforeSessions = await db.all('SELECT * FROM sessions ORDER BY id');
+  const beforeUsers = await db.all('SELECT * FROM users ORDER BY id');
+  const beforeMembers = await db.all('SELECT * FROM site_members ORDER BY site_id, user_id');
+  const beforeEvents = await db.all('SELECT * FROM auth_events ORDER BY id');
+  const beforeEventIds = new Set(beforeEvents.map(row => row.id));
+  const beforeTarget = { ...beforeSessions.find(row => row.id === target.id) };
+
+  const result = await request(`/api/auth/sessions/${target.id}?user_id=${users.editor.id}`, {
+    method: 'DELETE', cookie: cookies.owner, ip: '203.0.113.77',
+    headers: { 'user-agent': 'Synthetic revoke caller' },
+    body: { user_id: users.editor.id, current: true, email: users.editor.email },
+  });
+  t.assert.strictEqual(result.status, 200);
+  t.assert.match(result.headers['cache-control'], /no-store/);
+  t.assert.strictEqual(result.headers['set-cookie'], undefined);
+  t.assert.deepStrictEqual(Object.keys(result.body).sort(), ['id', 'revoked_at']);
+  t.assert.strictEqual(result.body.id, target.id);
+  t.assert.ok(Date.parse(result.body.revoked_at));
+
+  const afterSessions = await db.all('SELECT * FROM sessions ORDER BY id');
+  const targetAfter = afterSessions.find(row => row.id === target.id);
+  t.assert.strictEqual(targetAfter.revoked_at, result.body.revoked_at);
+  t.assert.deepStrictEqual({ ...targetAfter, revoked_at: null }, beforeTarget);
+  t.assert.deepStrictEqual(afterSessions.filter(row => row.id !== target.id),
+    beforeSessions.filter(row => row.id !== target.id));
+  t.assert.deepStrictEqual(await db.all('SELECT * FROM users ORDER BY id'), beforeUsers);
+  t.assert.deepStrictEqual(await db.all('SELECT * FROM site_members ORDER BY site_id, user_id'), beforeMembers);
+
+  const afterEvents = await db.all('SELECT * FROM auth_events ORDER BY id');
+  const newEvents = afterEvents.filter(row => !beforeEventIds.has(row.id));
+  t.assert.strictEqual(newEvents.length, 1);
+  const [event] = newEvents;
+  t.assert.strictEqual(event.event, 'session.revoked');
+  t.assert.strictEqual(event.user_id, users.owner.id);
+  t.assert.strictEqual(event.outcome, 'success');
+  t.assert.strictEqual(event.ip, '203.0.113.0');
+  t.assert.strictEqual(event.user_agent, 'Synthetic revoke caller');
+  t.assert.strictEqual(event.detail_json, '{"scope":"other"}');
+  t.assert.strictEqual(event.created_at, result.body.revoked_at);
+  const eventText = JSON.stringify(event);
+  for (const hidden of [target.id, target.token, users.editor.email, '203.0.113.77', 'Synthetic target browser']) {
+    t.assert.strictEqual(eventText.includes(hidden), false, hidden);
+  }
+
+  t.assert.strictEqual((await request('/api/auth/me', { cookie: target.cookie })).status, 401);
+  t.assert.strictEqual((await request('/api/auth/me', { cookie: cookies.owner })).status, 200);
+  t.assert.strictEqual((await request('/api/auth/me', { cookie: cookies.editor })).status, 200);
+  t.assert.strictEqual((await request('/api/auth/me', { cookie: otherOwn.cookie })).status, 200);
+
+  // Existing logout for the current session is unchanged and still clears the cookie.
+  const logout = await request('/api/auth/logout', { method: 'POST', cookie: cookies.owner, body: {} });
+  t.assert.strictEqual(logout.status, 200);
+  t.assert.match(logout.headers['set-cookie'], /Max-Age=0/);
+  t.assert.strictEqual((await request('/api/auth/me', { cookie: cookies.owner })).status, 401);
+});
+
+test('the current session is refused with directed logout and left untouched', async t => {
+  const { db, request, cookies, users } = await fixture(t);
+  const current = await currentSessionId(db, cookies.owner);
+  const eventsBefore = await db.all('SELECT * FROM auth_events ORDER BY id');
+  const result = await request(`/api/auth/sessions/${current}`, {
+    method: 'DELETE', cookie: cookies.owner, headers: { 'user-agent': 'Synthetic current caller' },
+  });
+  t.assert.strictEqual(result.status, 409);
+  t.assert.strictEqual(result.body.code, 'SESSION_CURRENT_LOGOUT_REQUIRED');
+  t.assert.deepStrictEqual(Object.keys(result.body).sort(), ['code', 'error']);
+  t.assert.strictEqual(result.headers['set-cookie'], undefined);
+  t.assert.strictEqual((await db.get('SELECT revoked_at FROM sessions WHERE id = ?', current)).revoked_at, null);
+  t.assert.strictEqual((await request('/api/auth/me', { cookie: cookies.owner })).status, 200);
+  t.assert.deepStrictEqual(await db.all('SELECT * FROM auth_events ORDER BY id'), eventsBefore);
+  t.assert.deepStrictEqual((await sessionRevokedEvents(db)).map(row => row.user_id).filter(id => id === users.owner.id), []);
+});
+
+test('malformed, missing, foreign, revoked and expired targets are indistinguishable with no effects', async t => {
+  const { db, request, cookies, users } = await fixture(t);
+  const activeOther = await insertTestSession(db, users.owner.id, {
+    token: createSessionToken(), user_agent: 'Synthetic active negative',
+  });
+  const expired = await insertTestSession(db, users.owner.id, {
+    token: createSessionToken(), expires_at: '2020-01-01T00:00:00.000Z',
+  });
+  const originalRevokedAt = '2026-11-01T00:00:00.000Z';
+  const revoked = await insertTestSession(db, users.owner.id, {
+    token: createSessionToken(), revoked_at: originalRevokedAt,
+  });
+  const foreign = await insertTestSession(db, users.editor.id, {
+    token: createSessionToken(),
+  });
+  const beforeSessions = await db.all('SELECT * FROM sessions ORDER BY id');
+  const beforeEvents = await db.all('SELECT * FROM auth_events ORDER BY id');
+  const targets = [
+    '/api/auth/sessions/not-a-uuid',
+    '/api/auth/sessions/%20',
+    `/api/auth/sessions/${randomUUID()}`,
+    `/api/auth/sessions/${foreign.id}`,
+    `/api/auth/sessions/${revoked.id}`,
+    `/api/auth/sessions/${expired.id}`,
+  ];
+  const bodies = [];
+  for (const path of targets) {
+    const result = await request(path, {
+      method: 'DELETE', cookie: cookies.owner, headers: { 'user-agent': 'Synthetic negative caller' },
+    });
+    t.assert.strictEqual(result.status, 404, path);
+    t.assert.deepStrictEqual(result.body, { error: 'Session not found.', code: 'SESSION_NOT_FOUND' }, path);
+    t.assert.strictEqual(result.headers['set-cookie'], undefined, path);
+    bodies.push(JSON.stringify(result.body));
+  }
+  t.assert.deepStrictEqual(new Set(bodies).size, 1);
+  t.assert.deepStrictEqual(await db.all('SELECT * FROM sessions ORDER BY id'), beforeSessions);
+  t.assert.deepStrictEqual(await db.all('SELECT * FROM auth_events ORDER BY id'), beforeEvents);
+  t.assert.strictEqual((await db.get('SELECT revoked_at FROM sessions WHERE id = ?', activeOther.id)).revoked_at, null);
+  t.assert.strictEqual((await db.get('SELECT revoked_at FROM sessions WHERE id = ?', foreign.id)).revoked_at, null);
+  t.assert.strictEqual((await db.get('SELECT revoked_at FROM sessions WHERE id = ?', revoked.id)).revoked_at, originalRevokedAt);
+  t.assert.strictEqual((await request('/api/auth/me', { cookie: foreign.cookie })).status, 200);
+  t.assert.strictEqual((await request('/api/auth/me', { cookie: cookies.owner })).status, 200);
+});
+
+test('own-session DELETE uses the same-origin write guard before auth and keeps GET read semantics', async t => {
+  const origin = 'https://app.example.invalid';
+  const { db, request, cookies, users } = await fixture(t, { publicUrl: origin });
+  const target = await insertTestSession(db, users.owner.id, { token: createSessionToken() });
+  const targetState = () => db.get('SELECT revoked_at FROM sessions WHERE id = ?', target.id);
+  for (const headers of [
+    { origin: 'https://evil.example' },
+    { 'sec-fetch-site': 'cross-site' },
+    { origin, 'sec-fetch-site': 'same-site' },
+    { origin: 'http://app.example.invalid' },
+  ]) {
+    const denied = await request(`/api/auth/sessions/${target.id}`, { method: 'DELETE', cookie: cookies.owner, headers });
+    t.assert.strictEqual(denied.status, 403, JSON.stringify(headers));
+    t.assert.strictEqual(denied.body.code, 'FORBIDDEN');
+    t.assert.strictEqual(denied.headers['set-cookie'], undefined);
+    t.assert.strictEqual((await targetState()).revoked_at, null);
+  }
+  t.assert.strictEqual((await sessionRevokedEvents(db)).length, 0);
+  // Guard runs before authentication and route validation as well.
+  const anonymous = await request(`/api/auth/sessions/${target.id}`, {
+    method: 'DELETE', headers: { origin: 'https://evil.example' },
+  });
+  t.assert.strictEqual(anonymous.status, 403);
+  t.assert.strictEqual(anonymous.body.code, 'FORBIDDEN');
+  const malformed = await request('/api/auth/sessions/not-a-uuid', {
+    method: 'DELETE', headers: { 'origin': 'https://evil.example' },
+  });
+  t.assert.strictEqual(malformed.status, 403);
+  t.assert.strictEqual(malformed.body.code, 'FORBIDDEN');
+  // Read route keeps its existing semantics with hostile headers present.
+  const list = await request('/api/auth/sessions', {
+    cookie: cookies.owner, headers: { origin: 'https://evil.example', 'sec-fetch-site': 'cross-site' },
+  });
+  t.assert.strictEqual(list.status, 200);
+  t.assert.ok(list.body.sessions.some(row => row.id === target.id));
+
+  const approved = await request(`/api/auth/sessions/${target.id}`, {
+    method: 'DELETE', cookie: cookies.owner, headers: { origin, 'sec-fetch-site': 'same-origin' },
+  });
+  t.assert.strictEqual(approved.status, 200);
+  t.assert.ok((await targetState()).revoked_at);
+  t.assert.strictEqual((await sessionRevokedEvents(db)).length, 1);
+
+  // Missing PUBLIC_URL never approves a browser origin write; non-browser clients still work.
+  const unconfigured = await fixture(t, { publicUrl: null });
+  const unconfiguredTarget = await insertTestSession(unconfigured.db, unconfigured.users.owner.id, {
+    token: createSessionToken(),
+  });
+  for (const headers of [{ origin }, { origin: 'https://evil.example' }]) {
+    const denied = await unconfigured.request(`/api/auth/sessions/${unconfiguredTarget.id}`, {
+      method: 'DELETE', cookie: unconfigured.cookies.owner, headers,
+    });
+    t.assert.strictEqual(denied.status, 403);
+    t.assert.strictEqual(denied.body.code, 'FORBIDDEN');
+    t.assert.strictEqual((await unconfigured.db.get('SELECT revoked_at FROM sessions WHERE id = ?', unconfiguredTarget.id)).revoked_at, null);
+  }
+  t.assert.strictEqual((await sessionRevokedEvents(unconfigured.db)).length, 0);
+  const scripted = await unconfigured.request(`/api/auth/sessions/${unconfiguredTarget.id}`, {
+    method: 'DELETE', cookie: unconfigured.cookies.owner,
+  });
+  t.assert.strictEqual(scripted.status, 200);
+});
+
+test('shared demo and sandbox flags refuse own-session access and raw revalidation ignores stale actors', async t => {
+  const { db, request, cookies, users } = await fixture(t);
+  const current = await currentSessionId(db, cookies.owner);
+  const target = await insertTestSession(db, users.owner.id, {
+    token: createSessionToken(), user_agent: 'Synthetic shared target browser', ip: '198.51.100.55',
+  });
+  const foreign = await insertTestSession(db, users.editor.id, { token: createSessionToken() });
+  const on = flagOnSql(db), off = flagOffSql(db);
+  await db.run(`UPDATE users SET shared_demo = ${off}, demo_sandbox = ${off}`);
+  for (const column of ['shared_demo', 'demo_sandbox']) {
+    await db.run(`UPDATE users SET shared_demo = ${off}, demo_sandbox = ${off}`);
+    await db.run(`UPDATE users SET ${column} = ${on} WHERE id = ?`, users.owner.id);
+    const list = await request('/api/auth/sessions', { cookie: cookies.owner });
+    t.assert.strictEqual(list.status, 403, column);
+    t.assert.strictEqual(list.body.code, 'SHARED_DEMO_SESSIONS');
+    t.assert.deepStrictEqual(Object.keys(list.body).sort(), ['code', 'error']);
+    const listText = JSON.stringify(list.body);
+    for (const hidden of [target.id, current, 'Synthetic shared target browser', '198.51.100.55']) {
+      t.assert.strictEqual(listText.includes(hidden), false, `${column} ${hidden}`);
+    }
+    const denied = await request(`/api/auth/sessions/${target.id}`, {
+      method: 'DELETE', cookie: cookies.owner, headers: { 'user-agent': 'Synthetic shared caller' },
+    });
+    t.assert.strictEqual(denied.status, 403, column);
+    t.assert.strictEqual(denied.body.code, 'SHARED_DEMO_SESSIONS');
+    t.assert.strictEqual((await db.get('SELECT revoked_at FROM sessions WHERE id = ?', target.id)).revoked_at, null);
+    t.assert.strictEqual((await db.get('SELECT revoked_at FROM sessions WHERE id = ?', foreign.id)).revoked_at, null);
+    t.assert.deepStrictEqual(await sessionRevokedEvents(db), []);
+  }
+  await db.run(`UPDATE users SET shared_demo = ${off}, demo_sandbox = ${off}`);
+  // Identity is never guessed from an email or display name.
+  await db.run('UPDATE users SET name = ?, email = ? WHERE id = ?', 'Shared demo account', 'shared-demo@example.invalid', users.owner.id);
+  t.assert.strictEqual((await request('/api/auth/sessions', { cookie: cookies.owner })).status, 200);
+
+  // Direct helpers re-read enabled/restricted and shared flags from the raw row.
+  const stale = { id: users.owner.id, session_id: current, shared_demo: false, demo_sandbox: false };
+  await db.run(`UPDATE users SET shared_demo = ${on} WHERE id = ?`, users.owner.id);
+  for (const column of ['shared_demo', 'demo_sandbox']) {
+    await db.run(`UPDATE users SET shared_demo = ${off}, demo_sandbox = ${off}`);
+    await db.run(`UPDATE users SET ${column} = ${on} WHERE id = ?`, users.owner.id);
+    await t.assert.rejects(() => listAccountSessions(db, stale),
+      error => error?.status === 403 && error?.code === 'SHARED_DEMO_SESSIONS');
+    await t.assert.rejects(() => revokeAccountSession(db, stale, target.id, {}),
+      error => error?.status === 403 && error?.code === 'SHARED_DEMO_SESSIONS');
+  }
+  await db.run(`UPDATE users SET shared_demo = ${off}, demo_sandbox = ${off}`);
+  for (const column of ['disabled_at', 'restricted_at']) {
+    await db.run(`UPDATE users SET ${column} = ? WHERE id = ?`, new Date().toISOString(), users.owner.id);
+    await t.assert.rejects(() => listAccountSessions(db, stale),
+      error => error?.status === 401 && error?.code === 'AUTH_REQUIRED');
+    await t.assert.rejects(() => revokeAccountSession(db, stale, target.id, {}),
+      error => error?.status === 401 && error?.code === 'AUTH_REQUIRED');
+    await db.run(`UPDATE users SET ${column} = NULL WHERE id = ?`, users.owner.id);
+  }
+  t.assert.strictEqual((await db.get('SELECT revoked_at FROM sessions WHERE id = ?', target.id)).revoked_at, null);
+  t.assert.deepStrictEqual(await sessionRevokedEvents(db), []);
+});
+
+test('auth bypass cannot impersonate shared demo sessions and ordinary bypass has no session to act on', async t => {
+  const { db, users } = await fixture(t);
+  const target = await insertTestSession(db, users.owner.id, {
+    token: createSessionToken(), user_agent: 'Synthetic bypass target browser', ip: '198.51.100.66',
+  });
+  t.mock.method(console, 'warn', () => {});
+  const request = requestListener(createServer(db, { authBypassUser: users.owner.email, allowAuthBypass: true }));
+  const on = flagOnSql(db), off = flagOffSql(db);
+  await db.run(`UPDATE users SET shared_demo = ${off}, demo_sandbox = ${off}`);
+  for (const column of ['shared_demo', 'demo_sandbox']) {
+    await db.run(`UPDATE users SET shared_demo = ${off}, demo_sandbox = ${off}`);
+    await db.run(`UPDATE users SET ${column} = ${on} WHERE id = ?`, users.owner.id);
+    const list = await request('/api/auth/sessions');
+    t.assert.strictEqual(list.status, 403, column);
+    t.assert.strictEqual(list.body.code, 'SHARED_DEMO_SESSIONS');
+    t.assert.strictEqual(JSON.stringify(list.body).includes(target.id), false);
+    const denied = await request(`/api/auth/sessions/${target.id}`, { method: 'DELETE' });
+    t.assert.strictEqual(denied.status, 403, column);
+    t.assert.strictEqual(denied.body.code, 'SHARED_DEMO_SESSIONS');
+    t.assert.strictEqual((await db.get('SELECT revoked_at FROM sessions WHERE id = ?', target.id)).revoked_at, null);
+    t.assert.deepStrictEqual(await sessionRevokedEvents(db), []);
+  }
+  await db.run(`UPDATE users SET shared_demo = ${off}, demo_sandbox = ${off}`);
+  const list = await request('/api/auth/sessions');
+  t.assert.strictEqual(list.status, 401);
+  t.assert.strictEqual(list.body.code, 'AUTH_REQUIRED');
+  const denied = await request(`/api/auth/sessions/${target.id}`, { method: 'DELETE' });
+  t.assert.strictEqual(denied.status, 401);
+  t.assert.strictEqual(denied.body.code, 'AUTH_REQUIRED');
+  t.assert.strictEqual((await db.get('SELECT revoked_at FROM sessions WHERE id = ?', target.id)).revoked_at, null);
+  t.assert.deepStrictEqual(await sessionRevokedEvents(db), []);
+});
+
+test('own-session routes remain closed behind the forced password change barrier', async t => {
+  const { db, request, cookies, users } = await fixture(t);
+  const target = await insertTestSession(db, users.owner.id, { token: createSessionToken() });
+  await db.run('UPDATE users SET password_change_required = TRUE WHERE id = ?', users.owner.id);
+  const me = await request('/api/auth/me', { cookie: cookies.owner });
+  t.assert.strictEqual(me.status, 200);
+  t.assert.strictEqual(me.body.password_change_required, true);
+  for (const [method, path] of [['GET', '/api/auth/sessions'], ['DELETE', `/api/auth/sessions/${target.id}`]]) {
+    const denied = await request(path, { method, cookie: cookies.owner });
+    t.assert.strictEqual(denied.status, 403, `${method} ${path}`);
+    t.assert.strictEqual(denied.body.code, 'PASSWORD_CHANGE_REQUIRED');
+  }
+  t.assert.strictEqual((await db.get('SELECT revoked_at FROM sessions WHERE id = ?', target.id)).revoked_at, null);
+  t.assert.deepStrictEqual(await sessionRevokedEvents(db), []);
+});
+
+test('own-session routes remain closed while a privacy re-acknowledgement is pending', async t => {
+  useNoticeUrl(t, NOTICE_URL);
+  const database = await openTestDb();
+  t.after(database.close);
+  const { db } = database;
+  const site = await createSite(db, { code: 'REACK', name: 'Synthetic reack site' });
+  const auth = await authFixture(db, site);
+  const target = await insertTestSession(db, auth.users.owner.id, { token: createSessionToken() });
+  const base = approvedPrivacyConfig();
+  const privacyConfig = {
+    ...base,
+    notice: { ...base.notice, changeClass: 'substantial', version: '2.0-synthetic' },
+  };
+  const request = requestListener(createServer(db, {
+    privacyConfig, publicUrl: 'https://invite.example.invalid',
+  }));
+  const status = await request('/api/privacy/notice', { cookie: auth.cookies.owner });
+  t.assert.strictEqual(status.status, 200);
+  t.assert.strictEqual(status.body.requiresAck, true);
+  t.assert.strictEqual(status.body.acknowledged, false);
+  for (const [method, path] of [['GET', '/api/auth/sessions'], ['DELETE', `/api/auth/sessions/${target.id}`]]) {
+    const denied = await request(path, { method, cookie: auth.cookies.owner });
+    t.assert.strictEqual(denied.status, 409, `${method} ${path}`);
+    t.assert.strictEqual(denied.body.code, 'PRIVACY_NOTICE_REACK_REQUIRED');
+    t.assert.strictEqual(JSON.stringify(denied.body).includes(target.id), false);
+  }
+  t.assert.strictEqual((await db.get('SELECT revoked_at FROM sessions WHERE id = ?', target.id)).revoked_at, null);
+  t.assert.deepStrictEqual(await sessionRevokedEvents(db), []);
+});
+
+test('concurrent revocation of the same target yields one success and one generic not-found', async t => {
+  const { db, request, cookies, users } = await fixture(t);
+  const target = await insertTestSession(db, users.owner.id, {
+    token: createSessionToken(), user_agent: 'Synthetic concurrent target',
+  });
+  const beforeSessions = await db.all('SELECT * FROM sessions ORDER BY id');
+  const responses = await Promise.all([
+    request(`/api/auth/sessions/${target.id}`, { method: 'DELETE', cookie: cookies.owner, headers: { 'user-agent': 'Synthetic concurrent caller' } }),
+    request(`/api/auth/sessions/${target.id}`, { method: 'DELETE', cookie: cookies.owner, headers: { 'user-agent': 'Synthetic concurrent caller' } }),
+  ]);
+  t.assert.deepStrictEqual(responses.map(response => response.status).sort(), [200, 404]);
+  const success = responses.find(response => response.status === 200);
+  const failure = responses.find(response => response.status === 404);
+  t.assert.strictEqual(success.body.id, target.id);
+  t.assert.ok(Date.parse(success.body.revoked_at));
+  t.assert.deepStrictEqual(failure.body, { error: 'Session not found.', code: 'SESSION_NOT_FOUND' });
+  const targetAfter = await db.get('SELECT revoked_at FROM sessions WHERE id = ?', target.id);
+  t.assert.strictEqual(targetAfter.revoked_at, success.body.revoked_at);
+  const afterSessions = await db.all('SELECT * FROM sessions ORDER BY id');
+  t.assert.deepStrictEqual(afterSessions.filter(row => row.id !== target.id),
+    beforeSessions.filter(row => row.id !== target.id));
+  const events = await sessionRevokedEvents(db);
+  t.assert.strictEqual(events.length, 1);
+  t.assert.strictEqual(events[0].user_id, users.owner.id);
+  t.assert.strictEqual(events[0].detail_json, '{"scope":"other"}');
+  t.assert.strictEqual((await request('/api/auth/me', { cookie: cookies.owner })).status, 200);
 });

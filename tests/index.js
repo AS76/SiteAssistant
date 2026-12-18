@@ -106,6 +106,7 @@ import './renaissance-origin.test.mjs';
 import './renaissance-ren-03-deviations.test.mjs';
 import './view-settings.test.mjs';
 import './account-settings-ui.test.mjs';
+import './account-sessions-ui.test.mjs';
 import './saved-views-ui.test.mjs';
 import './dialog-ui.test.mjs';
 

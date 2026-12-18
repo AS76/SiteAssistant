@@ -128,3 +128,9 @@ Reset e cambio password sono limitati: dopo **10 tentativi** nella stessa finest
 - Il pulsante **Esci** chiude subito la sessione sul server.
 - Chiudere il browser senza uscire **non** chiude la sessione: resta valida fino alla scadenza o al prossimo logout.
 - Se la sessione scade o viene revocata, l'applicazione ti riporta al modulo di accesso con il messaggio «Accedi per continuare. La sessione potrebbe essere scaduta.». Le operazioni offline non ancora sincronizzate non vengono scartate: restano in coda sul dispositivo e il pulsante **Sincronizza** torna disponibile dopo il nuovo accesso.
+
+### Sessioni attive
+
+In **Impostazioni → Il tuo account**, la sezione **Sessioni attive** mostra le sessioni del tuo account ancora valide, quando sei online. Per ogni sessione vedi il metodo di accesso, quando è stata aperta e quando scade; i dettagli di browser e rete sono indicativi e non identificano in modo affidabile il dispositivo.
+
+Puoi revocare solo le altre sessioni, dopo una conferma: la revoca rende quella sessione non più valida sul server, ma non elimina i dati offline già presenti su quel dispositivo e non è una cancellazione remota del dispositivo. La sessione corrente è contrassegnata e si chiude con **Esci**. La sezione funziona solo online: non mostra un elenco salvato offline e non accoda revoche offline. Per gli account demo condivisi e sandbox le sessioni attive non sono disponibili.
