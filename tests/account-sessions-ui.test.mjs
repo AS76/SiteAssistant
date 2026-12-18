@@ -825,6 +825,78 @@ test('a 401 load error uses the localised message and does not call local purge 
   assert.deepEqual(ui.pendingOps, []);
 });
 
+for (const { ordering, staleError = false } of [
+  { ordering: 'stale response before DELETE success' },
+  { ordering: 'stale response after DELETE success' },
+  { ordering: 'stale error after DELETE success', staleError: true },
+]) {
+  test(`revoke invalidates a pending refresh: ${ordering}`, async () => {
+    const staleList = deferred();
+    const deletion = deferred();
+    const deleteCalls = [];
+    let refreshCalls = 0;
+    const ui = await loadUi('en', { sessions: sampleSessions(), total: 3, has_more: false }, {
+      revokeSession: id => { deleteCalls.push(id); return deletion.promise; },
+    });
+    const section = ui.document.querySelector('#account-sessions-section');
+    const targetRow = section.querySelector(`li.session-row[data-session-id="${PASSKEY_ID}"]`);
+    const refreshButton = section.querySelector('.account-sessions-head [data-command="sessions-refresh"]');
+    ui.context.api.listSessions = () => { refreshCalls += 1; return staleList.promise; };
+
+    const refreshing = runInContext('loadAccountSessions({ refresh: true })', ui.context);
+    assert.equal(refreshCalls, 1);
+    assert.equal(refreshButton.disabled, true);
+    assert.equal(refreshButton.textContent, messages.en.sessionsRefreshing);
+
+    click(ui, targetRow.querySelector('[data-command="session-revoke"]'));
+    ui.context.confirmTarget = targetRow.querySelector('[data-command="session-confirm-revoke"]');
+    const revoking = runInContext('confirmAccountSessionRevoke(confirmTarget)', ui.context);
+    assert.deepEqual(deleteCalls, [PASSKEY_ID]);
+    assert.equal(targetRow.getAttribute('aria-busy'), 'true');
+    assert.ok(targetRow.querySelector('.session-confirm'));
+    assert.equal(ui.context.confirmTarget.textContent, messages.en.sessionsRevoking);
+    assert.equal(refreshButton.disabled, false);
+    assert.equal(refreshButton.textContent, messages.en.sessionsRefresh);
+
+    const resolveStaleList = () => {
+      if (staleError) staleList.reject(apiError('SERVER_ERROR', 500, 'Synthetic stale raw <secret>'));
+      else staleList.resolve({ sessions: sampleSessions(), total: 3, has_more: false });
+    };
+    if (ordering === 'stale response before DELETE success') {
+      resolveStaleList();
+      assert.equal(await refreshing, false);
+      assert.equal(section.querySelector(`li.session-row[data-session-id="${PASSKEY_ID}"]`), targetRow);
+      assert.ok(targetRow.querySelector('.session-confirm'));
+      assert.equal(targetRow.getAttribute('aria-busy'), 'true');
+      deletion.resolve({ id: PASSKEY_ID, revoked_at: '2026-12-18T10:00:00.000Z' });
+      await revoking;
+    } else {
+      deletion.resolve({ id: PASSKEY_ID, revoked_at: '2026-12-18T10:00:00.000Z' });
+      await revoking;
+      resolveStaleList();
+      assert.equal(await refreshing, false);
+    }
+
+    assert.deepEqual(deleteCalls, [PASSKEY_ID]);
+    assert.equal(refreshCalls, 1);
+    assert.equal(targetRow.isConnected, false);
+    assert.equal(section.querySelector(`li.session-row[data-session-id="${PASSKEY_ID}"]`), null);
+    assert.equal(section.querySelector('.session-confirm'), null);
+    assert.equal(section.querySelector('.account-sessions-status').textContent, messages.en.sessionsRevoked);
+    assert.equal(section.querySelector('.account-sessions-error').hidden, true);
+    assert.equal(section.querySelector('.account-sessions-error').textContent, '');
+    assert.ok(!section.innerHTML.includes('Synthetic stale raw'));
+    assert.equal(refreshButton.disabled, false);
+    assert.equal(refreshButton.textContent, messages.en.sessionsRefresh);
+    const next = section.querySelector('[data-command="session-revoke"]');
+    assert.equal(next.dataset.id, SESSION_ID);
+    assert.equal(ui.document.activeElement, next);
+    assert.equal(runInContext('accountSessionRevokeInFlight', ui.context), null);
+    assert.deepEqual(ui.guardCalls, []);
+    assert.deepEqual(ui.pendingOps, []);
+  });
+}
+
 for (const language of ['it', 'en']) {
   test(`${language}: revoke confirmation stays inside the target row and Keep restores the action without calling the API`, async () => {
     const labels = messages[language];

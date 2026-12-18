@@ -6182,7 +6182,15 @@ async function confirmAccountSessionRevoke(target) {
   const { li } = confirmation;
   const version = confirmation.version, userId = confirmation.userId;
   const inFlight = { id, version, userId };
+  // A refresh that started before this mutation must not replace the confirmation
+  // or resurrect the row after the DELETE completes.
+  accountSessionsRequest++;
   accountSessionRevokeInFlight = inFlight;
+  const refreshButton = section.querySelector('.account-sessions-head [data-command="sessions-refresh"]');
+  if (refreshButton) {
+    refreshButton.disabled = false;
+    refreshButton.textContent = t('sessionsRefresh');
+  }
   accountSessionsSetError(section, '');
   accountSessionsSetStatus(section, '');
   li.setAttribute('aria-busy', 'true');

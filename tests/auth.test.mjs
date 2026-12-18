@@ -5,7 +5,7 @@ import { authFixture, requestListener } from './helpers/auth.mjs';
 import { attachTaskEvidence } from './helpers/object-storage.mjs';
 import { createServer } from '../server/http.mjs';
 import { createSite, createTask, getTask } from '../server/repository.mjs';
-import { createLoginLimiter, hashPassword, verifyPassword, SESSION_TTL, tokenHash,
+import { createLoginLimiter, createSessionToken, hashPassword, verifyPassword, SESSION_TTL, tokenHash,
   ACCOUNT_SESSION_LIMIT, listAccountSessions, revokeAccountSession } from '../server/auth.mjs';
 import { MODULES } from '../server/module-access.mjs';
 import { truncateIp } from '../server/auth-events.mjs';
@@ -26,12 +26,8 @@ async function fixture(t, options) {
   return { db, site, task, request, as, ...auth };
 }
 
-function syntheticSessionToken(label = 'session') {
-  return Buffer.from(`${label}:${randomUUID()}:${randomUUID()}`).toString('base64url').slice(0, 43);
-}
-
 async function insertTestSession(db, userId, {
-  id = randomUUID(), token = syntheticSessionToken(),
+  id = randomUUID(), token = createSessionToken(),
   created_at = new Date().toISOString(), expires_at = new Date(Date.now() + 3_600_000).toISOString(),
   revoked_at = null, user_agent = 'Synthetic session agent', ip = '203.0.113.77',
   auth_method = null, assurance = null, last_seen_at = null, credential_id = null,
@@ -712,7 +708,7 @@ test('own-session listing whitelists metadata, maps auth methods and sanitizes b
   const { db, request, cookies, users } = await fixture(t);
   const now = Date.now();
   const at = offset => new Date(now + offset).toISOString();
-  const rawAgent = `  Synthetic\u0000Browser\tAgent   with   spaces <b>x</b> ${'y'.repeat(160)}`;
+  const rawAgent = `  Synthetic\u0001Browser\tAgent   with   spaces <b>x</b> ${'y'.repeat(160)}`;
   const uaRow = await insertTestSession(db, users.owner.id, {
     created_at: at(-60_000), user_agent: rawAgent, ip: '203.0.113.77', auth_method: null, assurance: null,
     last_seen_at: '2026-12-01T12:34:56.000Z', credential_id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
@@ -794,7 +790,7 @@ test('own-session listing caps the response but keeps the current row and a trut
   const now = Date.now();
   const rows = Array.from({ length: ACCOUNT_SESSION_LIMIT + 5 }, (_, index) => ({
     id: randomUUID(),
-    token_hash: tokenHash(`capacity-${index}-${randomUUID()}`),
+    token_hash: tokenHash(createSessionToken()),
     created_at: new Date(now - 100_000 + index * 10).toISOString(),
     expires_at: new Date(now + 3_600_000).toISOString(),
     user_agent: `Synthetic capacity agent ${index}`,
@@ -819,11 +815,11 @@ test('own-session listing caps the response but keeps the current row and a trut
 test('revoking another session persists revocation, records one minimal event and invalidates its bearer', async t => {
   const { db, request, cookies, users } = await fixture(t);
   const target = await insertTestSession(db, users.owner.id, {
-    token: syntheticSessionToken('revoke-target'), user_agent: 'Synthetic target browser', ip: '198.51.100.77',
+    token: createSessionToken(), user_agent: 'Synthetic target browser', ip: '198.51.100.77',
     created_at: new Date(Date.now() - 120_000).toISOString(),
   });
   const otherOwn = await insertTestSession(db, users.owner.id, {
-    token: syntheticSessionToken('revoke-other-own'),
+    token: createSessionToken(),
   });
   const beforeSessions = await db.all('SELECT * FROM sessions ORDER BY id');
   const beforeUsers = await db.all('SELECT * FROM users ORDER BY id');
@@ -901,17 +897,17 @@ test('the current session is refused with directed logout and left untouched', a
 test('malformed, missing, foreign, revoked and expired targets are indistinguishable with no effects', async t => {
   const { db, request, cookies, users } = await fixture(t);
   const activeOther = await insertTestSession(db, users.owner.id, {
-    token: syntheticSessionToken('negative-active'), user_agent: 'Synthetic active negative',
+    token: createSessionToken(), user_agent: 'Synthetic active negative',
   });
   const expired = await insertTestSession(db, users.owner.id, {
-    token: syntheticSessionToken('negative-expired'), expires_at: '2020-01-01T00:00:00.000Z',
+    token: createSessionToken(), expires_at: '2020-01-01T00:00:00.000Z',
   });
   const originalRevokedAt = '2026-11-01T00:00:00.000Z';
   const revoked = await insertTestSession(db, users.owner.id, {
-    token: syntheticSessionToken('negative-revoked'), revoked_at: originalRevokedAt,
+    token: createSessionToken(), revoked_at: originalRevokedAt,
   });
   const foreign = await insertTestSession(db, users.editor.id, {
-    token: syntheticSessionToken('negative-foreign'),
+    token: createSessionToken(),
   });
   const beforeSessions = await db.all('SELECT * FROM sessions ORDER BY id');
   const beforeEvents = await db.all('SELECT * FROM auth_events ORDER BY id');
@@ -946,7 +942,7 @@ test('malformed, missing, foreign, revoked and expired targets are indistinguish
 test('own-session DELETE uses the same-origin write guard before auth and keeps GET read semantics', async t => {
   const origin = 'https://app.example.invalid';
   const { db, request, cookies, users } = await fixture(t, { publicUrl: origin });
-  const target = await insertTestSession(db, users.owner.id, { token: syntheticSessionToken('origin-target') });
+  const target = await insertTestSession(db, users.owner.id, { token: createSessionToken() });
   const targetState = () => db.get('SELECT revoked_at FROM sessions WHERE id = ?', target.id);
   for (const headers of [
     { origin: 'https://evil.example' },
@@ -989,7 +985,7 @@ test('own-session DELETE uses the same-origin write guard before auth and keeps 
   // Missing PUBLIC_URL never approves a browser origin write; non-browser clients still work.
   const unconfigured = await fixture(t, { publicUrl: null });
   const unconfiguredTarget = await insertTestSession(unconfigured.db, unconfigured.users.owner.id, {
-    token: syntheticSessionToken('missing-public-url'),
+    token: createSessionToken(),
   });
   for (const headers of [{ origin }, { origin: 'https://evil.example' }]) {
     const denied = await unconfigured.request(`/api/auth/sessions/${unconfiguredTarget.id}`, {
@@ -1010,9 +1006,9 @@ test('shared demo and sandbox flags refuse own-session access and raw revalidati
   const { db, request, cookies, users } = await fixture(t);
   const current = await currentSessionId(db, cookies.owner);
   const target = await insertTestSession(db, users.owner.id, {
-    token: syntheticSessionToken('shared-target'), user_agent: 'Synthetic shared target browser', ip: '198.51.100.55',
+    token: createSessionToken(), user_agent: 'Synthetic shared target browser', ip: '198.51.100.55',
   });
-  const foreign = await insertTestSession(db, users.editor.id, { token: syntheticSessionToken('shared-foreign') });
+  const foreign = await insertTestSession(db, users.editor.id, { token: createSessionToken() });
   const on = flagOnSql(db), off = flagOffSql(db);
   await db.run(`UPDATE users SET shared_demo = ${off}, demo_sandbox = ${off}`);
   for (const column of ['shared_demo', 'demo_sandbox']) {
@@ -1067,7 +1063,7 @@ test('shared demo and sandbox flags refuse own-session access and raw revalidati
 test('auth bypass cannot impersonate shared demo sessions and ordinary bypass has no session to act on', async t => {
   const { db, users } = await fixture(t);
   const target = await insertTestSession(db, users.owner.id, {
-    token: syntheticSessionToken('bypass-target'), user_agent: 'Synthetic bypass target browser', ip: '198.51.100.66',
+    token: createSessionToken(), user_agent: 'Synthetic bypass target browser', ip: '198.51.100.66',
   });
   t.mock.method(console, 'warn', () => {});
   const request = requestListener(createServer(db, { authBypassUser: users.owner.email, allowAuthBypass: true }));
@@ -1099,7 +1095,7 @@ test('auth bypass cannot impersonate shared demo sessions and ordinary bypass ha
 
 test('own-session routes remain closed behind the forced password change barrier', async t => {
   const { db, request, cookies, users } = await fixture(t);
-  const target = await insertTestSession(db, users.owner.id, { token: syntheticSessionToken('password-gate-target') });
+  const target = await insertTestSession(db, users.owner.id, { token: createSessionToken() });
   await db.run('UPDATE users SET password_change_required = TRUE WHERE id = ?', users.owner.id);
   const me = await request('/api/auth/me', { cookie: cookies.owner });
   t.assert.strictEqual(me.status, 200);
@@ -1120,7 +1116,7 @@ test('own-session routes remain closed while a privacy re-acknowledgement is pen
   const { db } = database;
   const site = await createSite(db, { code: 'REACK', name: 'Synthetic reack site' });
   const auth = await authFixture(db, site);
-  const target = await insertTestSession(db, auth.users.owner.id, { token: syntheticSessionToken('reack-target') });
+  const target = await insertTestSession(db, auth.users.owner.id, { token: createSessionToken() });
   const base = approvedPrivacyConfig();
   const privacyConfig = {
     ...base,
@@ -1146,7 +1142,7 @@ test('own-session routes remain closed while a privacy re-acknowledgement is pen
 test('concurrent revocation of the same target yields one success and one generic not-found', async t => {
   const { db, request, cookies, users } = await fixture(t);
   const target = await insertTestSession(db, users.owner.id, {
-    token: syntheticSessionToken('concurrent-target'), user_agent: 'Synthetic concurrent target',
+    token: createSessionToken(), user_agent: 'Synthetic concurrent target',
   });
   const beforeSessions = await db.all('SELECT * FROM sessions ORDER BY id');
   const responses = await Promise.all([
