@@ -648,7 +648,7 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
       }
       if (path === RESET_PATH && ['GET', 'POST'].includes(method)) {
         response.setHeader('Referrer-Policy', 'no-referrer');
-        response.setHeader('Content-Security-Policy', `default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-${resetScriptHash}'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`);
+        response.setHeader('Content-Security-Policy', `default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-${resetScriptHash}'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`);
         const form = method === 'POST' ? await readForm(request, 20000) : url.searchParams;
         const token = form.get('token'), language = form.get('lang');
         let status = 200, state = method === 'GET' ? 'ready' : 'done';

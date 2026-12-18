@@ -399,9 +399,9 @@ const save = value => { try { value ? sessionStorage.setItem(key, value) : sessi
 const source = new URL(location.href);
 const fragment = new URLSearchParams(source.hash.slice(1));
 const supplied = fragment.get('token') || source.searchParams.get('token') || '';
-let token = supplied || (main.dataset.code ? '' : read());
-if (supplied) save(main.dataset.code ? '' : supplied);
-else if (main.dataset.code) save('');
+const terminal = ['INVITATION_UNAVAILABLE', 'PUBLIC_URL_MISMATCH', 'FORBIDDEN'].includes(main.dataset.code);
+let token = terminal ? '' : supplied || read();
+save(token);
 if (source.hash || source.searchParams.has('token')) history.replaceState(null, '', source.pathname);
 let form = document.querySelector('form');
 const bind = () => {

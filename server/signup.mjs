@@ -217,7 +217,7 @@ const source = new URL(location.href);
 const fragment = new URLSearchParams(source.hash.slice(1));
 const supplied = fragment.get('token') || source.searchParams.get('token') || '';
 const terminal = state === 'done' || state === 'expired';
-const token = terminal ? '' : supplied || read();
+let token = terminal ? '' : supplied || read();
 save(token);
 if (source.hash || source.searchParams.has('token')) history.replaceState(null, '', source.pathname);
 const language = fragment.get('lang') || source.searchParams.get('lang') || document.documentElement.lang;
@@ -243,7 +243,42 @@ if (language === 'it') {
 if (form) {
   form.elements.token.value = token;
   if (!token) { form.hidden = true; alert.textContent = main.dataset.expired; }
-  form.addEventListener('submit', () => { form.elements.token.value = token; });
+  const button = form.querySelector('button');
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    form.elements.token.value = token;
+    const body = new URLSearchParams(new FormData(form));
+    body.set('token', token);
+    button.disabled = true;
+    try {
+      const response = await fetch(form.action, { method: 'POST', body, redirect: 'manual' });
+      const page = new DOMParser().parseFromString(await response.text(), 'text/html');
+      const nextState = page.querySelector('main')?.dataset.state;
+      const message = page.querySelector('#reset-message')?.textContent || main.dataset.unavailable;
+      if (response.ok && nextState === 'done') {
+        token = '';
+        save('');
+        form.elements.token.value = '';
+        form.hidden = true;
+        alert.setAttribute('role', 'status');
+      } else {
+        if (response.status === 410 || response.status === 403) {
+          token = '';
+          save('');
+          form.elements.token.value = '';
+          form.hidden = true;
+        }
+        alert.setAttribute('role', 'alert');
+      }
+      main.dataset.state = nextState || state;
+      alert.textContent = message;
+    } catch {
+      alert.setAttribute('role', 'alert');
+      alert.textContent = main.dataset.unavailable;
+    } finally {
+      button.disabled = false;
+    }
+  });
 }`;
 export const resetScriptHash = createHash('sha256').update(resetScript).digest('base64');
 
@@ -255,13 +290,15 @@ export function resetPage(language, state) {
     expired: 'Il link non è valido, è scaduto o è già stato usato. Richiedi un nuovo link dalla pagina di accesso.',
     done: 'Password aggiornata. Torna alla pagina di accesso per entrare con la nuova password.',
     limited: 'Troppi tentativi. Riprova più tardi.',
+    unavailable: 'Reimpostazione temporaneamente non disponibile. Riprova più tardi.',
   } : {
     title: 'Reset your password', password: 'New password', confirmation: 'Confirm new password',
     rule: 'Use 12 to 1024 characters.', invalid: 'Enter the same password in both fields, using 12 to 1024 characters.',
     expired: 'This link is invalid, expired or has already been used. Request a new link from the sign-in page.',
     done: 'Password updated. Return to the sign-in page to use your new password.',
     limited: 'Too many attempts. Try again later.',
+    unavailable: 'Password reset is temporarily unavailable. Try again later.',
   };
   const form = state === 'ready' || state === 'invalid' ? `<p id="password-rule">${copy.rule}</p><form method="post" action="${RESET_PATH}"><input type="hidden" name="token" value=""><input type="hidden" name="lang" value="${lang}"><label><span id="reset-password-label">${copy.password}</span><input type="password" name="password" required minlength="12" maxlength="1024" autocomplete="new-password" aria-describedby="password-rule"></label><label><span id="reset-confirmation-label">${copy.confirmation}</span><input type="password" name="confirmation" required minlength="12" maxlength="1024" autocomplete="new-password"></label><button type="submit">${copy.title}</button></form>` : '';
-  return `<!doctype html><html lang="${lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SiteAssistant | ${copy.title}</title><style>body{background:#d1e7c0;color:#142c30;font:1rem system-ui;margin:0;padding:1rem}main{max-width:32rem;margin:auto;background:white;padding:1.25rem;border-radius:.75rem}label{display:block;margin:1rem 0}input,button{box-sizing:border-box;min-height:44px;padding:.5rem;font:inherit}input[type=password]{display:block;width:100%}button{background:#126c57;color:white;border:0;border-radius:.5rem;padding-inline:1rem}</style></head><body><main data-state="${state}" data-expired="${escapeHtml(copy.expired)}"><p>SiteAssistant</p><h1 id="reset-title">${copy.title}</h1><p id="reset-message" role="${state === 'done' ? 'status' : 'alert'}">${copy[state] ?? ''}</p>${form}</main><script>${resetScript}</script></body></html>`;
+  return `<!doctype html><html lang="${lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SiteAssistant | ${copy.title}</title><style>body{background:#d1e7c0;color:#142c30;font:1rem system-ui;margin:0;padding:1rem}main{max-width:32rem;margin:auto;background:white;padding:1.25rem;border-radius:.75rem}label{display:block;margin:1rem 0}input,button{box-sizing:border-box;min-height:44px;padding:.5rem;font:inherit}input[type=password]{display:block;width:100%}button{background:#126c57;color:white;border:0;border-radius:.5rem;padding-inline:1rem}</style></head><body><main data-state="${state}" data-expired="${escapeHtml(copy.expired)}" data-unavailable="${escapeHtml(copy.unavailable)}"><p>SiteAssistant</p><h1 id="reset-title">${copy.title}</h1><p id="reset-message" role="${state === 'done' ? 'status' : 'alert'}">${copy[state] ?? ''}</p>${form}</main><script>${resetScript}</script></body></html>`;
 }
