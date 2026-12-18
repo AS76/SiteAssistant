@@ -183,12 +183,30 @@ test('excluded auth endpoints never use bypass and normal login and logout still
   const forgot = await request('/api/auth/forgot', { method: 'POST', body: {} });
   t.assert.strictEqual(forgot.status, 400);
   t.assert.strictEqual(forgot.body.code, 'VALIDATION_ERROR');
-  // The public request flow is closed by default; the closed gate runs before
-  // body validation and before the legacy decision token check.
-  const closedRequest = await request('/api/auth/request', { method: 'POST', body: {} });
-  t.assert.strictEqual(closedRequest.status, 403);
-  t.assert.strictEqual(closedRequest.body.code, 'ACCESS_REQUESTS_CLOSED');
-  t.assert.strictEqual((await request('/api/auth/request/decide')).status, 403);
+  // The legacy public request flow is closed in code even with a hostile
+  // environment; the closed gate runs before bypass, body validation and the
+  // legacy decision token check. It works for every method, including OPTIONS.
+  const previousOpen = process.env.ACCESS_REQUESTS_OPEN;
+  process.env.ACCESS_REQUESTS_OPEN = '1';
+  t.after(() => {
+    if (previousOpen === undefined) delete process.env.ACCESS_REQUESTS_OPEN;
+    else process.env.ACCESS_REQUESTS_OPEN = previousOpen;
+  });
+  for (const [path, method] of [
+    ['/api/auth/request', 'GET'], ['/api/auth/request', 'POST'],
+    ['/api/auth/request', 'PUT'], ['/api/auth/request', 'OPTIONS'],
+    ['/api/auth/request/decide', 'GET'], ['/api/auth/request/decide', 'POST'],
+    ['/api/auth/request/decide', 'OPTIONS'],
+  ]) {
+    const body = method === 'POST' || method === 'PUT' ? {} : undefined;
+    const result = await request(path, { method, body, headers: { 'sec-fetch-site': 'cross-site' } });
+    t.assert.strictEqual(result.status, 403, `${method} ${path}`);
+    if (path === '/api/auth/request' || method === 'OPTIONS') {
+      t.assert.strictEqual(result.body.code, 'ACCESS_REQUESTS_CLOSED', `${method} ${path}`);
+    } else {
+      t.assert.match(result.body, /ACCESS_REQUESTS_CLOSED/, `${method} ${path}`);
+    }
+  }
   const invalid = await request('/api/auth/login', { method: 'POST',
     body: { email: users.viewer.email, password: 'Wrong' } });
   t.assert.strictEqual(invalid.status, 401);

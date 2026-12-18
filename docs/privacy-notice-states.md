@@ -96,7 +96,7 @@ Publishing a notice and opening onboarding are different decisions. The notice p
 `validatePrivacyNotice()`; onboarding answers from `onboardingNotice(config, env)` in
 `server/privacy.mjs`, which is stricter on purpose.
 
-| Notice condition | `/privacy`, `/cookie-policy` | Access request, invitation create/reissue/retry, activation |
+| Notice condition | `/privacy`, `/cookie-policy` | Invitation create/reissue/retry, activation |
 | --- | --- | --- |
 | `example` or incomplete | 503, not configured | 503 `PRIVACY_NOTICE_UNAVAILABLE` |
 | `pending-legal-review` | 200, review banner, `noindex` | 503 `PRIVACY_NOTICE_UNAVAILABLE` |
@@ -109,9 +109,8 @@ Publishing a notice and opening onboarding are different decisions. The notice p
 result also carries the accepted `url`, the configured `version` and the validation `state`, so callers
 do not reinterpret the configuration themselves.
 
-The gate is applied at the entry points that collect identity data or send mail: the access request,
-invitation creation over HTTP, the `retry` and `reissue` commands of the invitation CLI, and both
-activation paths (`GET /attiva` and `POST /api/auth/activate`). A blocked request answers 503 before
+The gate is applied at the entry points that collect identity data or send mail: invitation creation over HTTP, the `retry` and `reissue` commands of the invitation CLI, and both
+activation paths (`GET /attiva` and `POST /api/auth/activate`). The legacy public access-request endpoints (`POST /api/auth/request` and `GET`/`POST /api/auth/request/decide`) are not part of this gate: they are disabled in code and always answer 403 `ACCESS_REQUESTS_CLOSED` before the notice state is read; `ACCESS_REQUESTS_OPEN` is an inert forbidden legacy flag and access is invite-only. A blocked request answers 503 before
 the body or the token is read, so it creates no row, sends no mail and leaves the invitation unused; the
 activation page shows the IT/EN explanation and never the password form. `list` and `revoke` in the CLI
 remain available, because revoke is a safety action and not onboarding.

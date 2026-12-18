@@ -446,14 +446,16 @@ test('invitations, signup reservation and activation honour the restriction mark
   assert.equal(await count(db, 'SELECT COUNT(*) AS total FROM auth_events WHERE event IN (\'invitation_used\', \'invitation.used\', \'activation.used\', \'login.success\') AND user_id IN (SELECT id FROM users WHERE lower(email) = ?)', 'invitee@example.invalid'), 0);
   assert.equal((await db.get('SELECT used_at FROM invitations WHERE id = ?', pending.id)).used_at, null);
 
-  // A restricted identity still reserves its email against self-service signup.
+  // The legacy self-service signup is closed in code even with the hostile
+  // flag set above: the restricted identity creates no request row and no mail.
   const ownerMail = [];
   const ownerMailer = async message => { ownerMail.push(message); return { status: 'accepted' }; };
-  await requestSignup(db, owner.email, {
+  await assert.rejects(requestSignup(db, owner.email, {
     mailer: ownerMailer, ownerEmail: 'operator@example.invalid', publicUrl: INVITE_PUBLIC_URL,
-  });
+  }), { status: 403, code: 'ACCESS_REQUESTS_CLOSED' });
   assert.equal(ownerMail.length, 0);
   assert.equal(await count(db, 'SELECT COUNT(*) AS total FROM signup_requests WHERE lower(email) = ?', owner.email), 0);
+  assert.equal(await count(db, 'SELECT COUNT(*) AS total FROM signup_requests'), 0);
 });
 
 // ---------------------------------------------------------------------------

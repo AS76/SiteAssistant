@@ -8,13 +8,11 @@ import { isDemoSandbox } from './demo-sandbox.mjs';
 export const RESET_TTL = 30 * 60 * 1000;
 export const RESET_PATH = '/api/auth/reset';
 export const DECISION_TTL = 72 * 60 * 60 * 1000;
-// A closed switch is the default. Read the environment at call time so a test
-// can open and close the gate without leaving process-wide state behind.
-// Independent of PRIVACY_NOTICE_URL and of notice.state on purpose: the
-// invite-only policy closes the public door no matter what the notice says.
-export function accessRequestsOpen(env = process.env) {
-  const value = String(env.ACCESS_REQUESTS_OPEN ?? '').trim().toLowerCase();
-  return value === '1' || value === 'true';
+// Invite-only access: the legacy public access-request flow is disabled in
+// code. ACCESS_REQUESTS_OPEN is a legacy inert flag and cannot reopen it,
+// regardless of its value, the notice state or any other configuration.
+export function accessRequestsOpen() {
+  return false;
 }
 const accessRequestsClosed = () => new RepositoryError(403,
   'Invite-only access: the public form is closed.',
@@ -57,6 +55,7 @@ export async function requestSignup(db, email, { mailer, ownerEmail, publicUrl, 
 
 // Read-only validation shared by the review page and the transactional decision.
 export async function readSignupRequest(db, token, at = new Date()) {
+  if (!accessRequestsOpen()) throw accessRequestsClosed();
   if (typeof token !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(token)) throw gone();
   const hash = tokenHash(token);
   const row = await db.get('SELECT * FROM signup_requests WHERE decision_token_hash = ?', hash);
