@@ -69,10 +69,10 @@ const closedSignupRequests = "WHERE status <> 'pending' AND decided_at IS NOT NU
 const pendingSignupRequests = "WHERE status = 'pending' AND requested_at < ?";
 
 // The demo marker is the `users.demo_sandbox` column, never a guess on the email.
-// Activity is the most recent successful login: SESSION_TTL is 7 days and sessions
-// do not slide, so an account actually in use logs in at least every 7 days and a
-// 30-day window is conservative. An account that never logged in is anchored on
-// its creation time.
+// Activity is the most recent successful login: absolute SESSION_TTL is 7 days and
+// sessions require activity at least every 12 hours, so an account actually in use
+// signs in again within that period and a 30-day window is conservative. An account
+// that never logged in is anchored on its creation time.
 const demoActivity = `COALESCE((SELECT MAX(login.created_at) FROM auth_events login
   WHERE login.user_id = u.id AND login.event = 'login.success'), u.created_at)`;
 const disabledDemoAccounts = `FROM users u

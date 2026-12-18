@@ -7,7 +7,7 @@ This page describes the currently published version. It is deliberately explicit
 
 ## Available in the interface
 
-- Sign-in with email and password, sessions lasting 7 days.
+- Sign-in with email and password, sessions lasting at most 7 absolute days and requiring a new sign-in after 12 hours without authenticated activity, checked on the server.
 - Access by personal invitation, and password reset.
 - Per-site roles: `owner`, `editor`, `verifier`, `viewer`.
 - Per-site module access preset: **Minimal**, **Standard** or **Full**, chosen by the owner in **Settings**. The preset only defines the default access of members without an explicit decision in the [Module access](../../concetti/utenti-ruoli/#module-access) table. A new site starts on **Minimal**; existing sites without a preset were moved to **Standard** by migration 113.

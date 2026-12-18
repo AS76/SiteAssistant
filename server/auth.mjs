@@ -7,6 +7,8 @@ import { withAuthMutation } from './auth-mutation-lock.mjs';
 const derive = promisify(scrypt);
 const N = 16384, r = 8, p = 1;
 export const SESSION_TTL = 7 * 24 * 60 * 60 * 1000;
+export const SESSION_IDLE_TTL = 12 * 60 * 60 * 1000;
+export const SESSION_ACTIVITY_REFRESH_MS = 5 * 60 * 1000;
 // Technical response cap for the own-session inventory. The API still reports
 // the truthful live total and has_more, so a capped list never claims full
 // coverage; the current session is ordered first and always included.
@@ -59,13 +61,16 @@ export async function listAccountSessions(db, user) {
   if (!account) throw unauthorized();
   if (sharedDemoAccount(account)) throw sharedDemoSessions();
   if (!user.session_id) throw unauthorized();
-  const at = new Date().toISOString();
+  const now = Date.now();
+  const at = new Date(now).toISOString();
+  const idleCutoff = new Date(now - SESSION_IDLE_TTL).toISOString();
   const rows = await db.all(`SELECT id, created_at, expires_at, user_agent, ip, auth_method, assurance,
       CAST(COUNT(*) OVER () AS INTEGER) AS total
     FROM sessions
     WHERE user_id = ? AND revoked_at IS NULL AND expires_at > ?
+      AND COALESCE(last_seen_at, created_at) > ?
     ORDER BY CASE WHEN id = ? THEN 0 ELSE 1 END, created_at DESC, id ASC
-    LIMIT ?`, account.id, at, user.session_id, ACCOUNT_SESSION_LIMIT);
+    LIMIT ?`, account.id, at, idleCutoff, user.session_id, ACCOUNT_SESSION_LIMIT);
   const total = rows.length ? Number(rows[0].total) : 0;
   const sessions = rows.map(row => {
     const userAgent = sessionUserAgentShort(row.user_agent);
@@ -95,15 +100,19 @@ export async function revokeAccountSession(db, user, targetId, { ip, userAgent }
     if (!account) throw unauthorized();
     if (sharedDemoAccount(account)) throw sharedDemoSessions();
     if (!user.session_id) throw unauthorized();
-    const at = new Date().toISOString();
+    const now = Date.now();
+    const at = new Date(now).toISOString();
+    const idleCutoff = new Date(now - SESSION_IDLE_TTL).toISOString();
     const current = await tx.get(`SELECT id FROM sessions
-      WHERE id = ? AND user_id = ? AND revoked_at IS NULL AND expires_at > ?`, user.session_id, account.id, at);
+      WHERE id = ? AND user_id = ? AND revoked_at IS NULL AND expires_at > ?
+        AND COALESCE(last_seen_at, created_at) > ?`, user.session_id, account.id, at, idleCutoff);
     if (!current) throw unauthorized();
     if (!SESSION_UUID.test(candidate)) throw sessionNotFound();
     if (candidate === String(user.session_id).toLowerCase()) throw currentSessionLogout();
     const revoked = await tx.get(`UPDATE sessions SET revoked_at = ?
       WHERE id = ? AND user_id = ? AND revoked_at IS NULL AND expires_at > ?
-      RETURNING id`, at, candidate, account.id, at);
+        AND COALESCE(last_seen_at, created_at) > ?
+      RETURNING id`, at, candidate, account.id, at, idleCutoff);
     if (!revoked || String(revoked.id).toLowerCase() !== candidate) throw sessionNotFound();
     await recordAuthEvent(tx, 'session.revoked', {
       userId: account.id, at, ip, userAgent, detail: { scope: 'other' },
@@ -282,7 +291,7 @@ export async function createSession(tx, user, { ip, userAgent = '', at, method, 
     auth_method, assurance, last_seen_at, credential_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   randomUUID(), user.id, tokenHash(token), timestamp, new Date(at.getTime() + SESSION_TTL).toISOString(),
   userAgent.slice(0, 1000), truncateIp(ip), credentialId ? 'webauthn' : null,
-  credentialId ? 'passkey' : null, credentialId ? timestamp : null, credentialId ?? null);
+  credentialId ? 'passkey' : null, timestamp, credentialId ?? null);
   await recordAuthEvent(tx, 'login.success', { userId: user.id, at: timestamp, ip, userAgent, detail: { method } });
   return { token, user: publicUser(user) };
 }
@@ -306,13 +315,45 @@ export async function authenticate(db, cookie = '', { ip, userAgent } = {}) {
   if (tokens.length !== 1) throw unauthorized();
   const token = tokens[0].slice('sa_session='.length);
   if (!/^[A-Za-z0-9_-]{43}$/.test(token)) throw unauthorized();
-  const at = new Date().toISOString();
+  const now = Date.now();
+  const at = new Date(now).toISOString();
   const hash = tokenHash(token);
-  const row = await db.get(`SELECT u.*, s.id AS session_id
+  const row = await db.get(`SELECT u.*, s.id AS session_id,
+      s.created_at AS session_created_at, s.last_seen_at AS session_last_seen_at
     FROM sessions s JOIN users u ON u.id = s.user_id
     WHERE s.token_hash = ? AND s.revoked_at IS NULL AND s.expires_at > ? AND u.disabled_at IS NULL AND u.restricted_at IS NULL`,
   hash, at);
-  if (row) return row;
+  if (row) {
+    const { session_created_at: createdAt, session_last_seen_at: lastSeenAt, ...user } = row;
+    const activityValue = lastSeenAt === null || lastSeenAt === undefined ? createdAt : lastSeenAt;
+    const activityAt = activityValue === null || activityValue === undefined || activityValue === ''
+      ? null : Date.parse(activityValue);
+    if (activityAt === null || !Number.isFinite(activityAt) || now - activityAt >= SESSION_IDLE_TTL) {
+      // The conditional marker write elects one idle-expiry event. It also
+      // prevents a later absolute-expiry attempt from recording a second one.
+      await withAuthMutation(db, async tx => {
+        const session = await tx.get(`UPDATE sessions SET expiry_logged_at = ? WHERE id = ?
+          AND revoked_at IS NULL AND expires_at > ? AND expiry_logged_at IS NULL RETURNING user_id`,
+        at, row.session_id, at);
+        if (session) await recordAuthEvent(tx, 'session.expired', { userId: session.user_id, at, ip, userAgent });
+      });
+      throw unauthorized();
+    }
+    if (lastSeenAt === null || lastSeenAt === undefined || now - activityAt >= SESSION_ACTIVITY_REFRESH_MS) {
+      // Returning this request follows the existing concurrency semantics: a
+      // concurrent logout or account lifecycle change can win the conditional
+      // update without turning this already-authenticated read into a write.
+      await withAuthMutation(db, async tx => {
+        await tx.run(`UPDATE sessions SET last_seen_at = ? WHERE id = ?
+          AND revoked_at IS NULL AND expires_at > ?
+          AND (last_seen_at IS NULL OR last_seen_at <= ?)
+          AND EXISTS (SELECT 1 FROM users u WHERE u.id = sessions.user_id
+            AND u.disabled_at IS NULL AND u.restricted_at IS NULL)`,
+        at, row.session_id, at, new Date(now - SESSION_ACTIVITY_REFRESH_MS).toISOString());
+      });
+    }
+    return user;
+  }
 
   const expired = await db.get(`SELECT id FROM sessions WHERE token_hash = ?
     AND revoked_at IS NULL AND expires_at <= ? AND expiry_logged_at IS NULL`, hash, at);

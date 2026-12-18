@@ -7,7 +7,7 @@ Questa pagina descrive la versione attualmente pubblicata. È deliberatamente es
 
 ## Disponibile nell'interfaccia
 
-- Accesso con email e password, sessioni che durano 7 giorni.
+- Accesso con email e password, sessioni che durano al massimo 7 giorni assoluti e richiedono un nuovo accesso dopo 12 ore senza attività autenticata, con controllo sul server.
 - Accesso su invito personale e reset password.
 - Ruoli per cantiere: `owner`, `editor`, `verifier`, `viewer`.
 - Preset accessi modulo per cantiere: **Minimo**, **Standard** o **Completo**, scelti dal proprietario in **Impostazioni**. Il preset definisce solo gli accessi predefiniti dei membri senza decisione esplicita nella tabella [Accessi per modulo](../../concetti/utenti-ruoli/#accessi-per-modulo). Un cantiere nuovo parte da **Minimo**; i cantieri esistenti senza preset sono stati portati a **Standard** dalla migrazione 113.

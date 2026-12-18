@@ -124,7 +124,7 @@ Resets and password changes are rate-limited: after **10 attempts** in the same 
 
 ## How long the session lasts
 
-- The session lasts **7 days**. The browser keeps the session cookie; on a production installation (`NODE_ENV=production`) the cookie is marked `Secure`.
+- A session lasts at most **7 days** and requires a new sign-in after **12 hours without authenticated activity**. The inactivity check runs on the server: the browser cookie can retain a 7-day `Max-Age`, but an idle session is still rejected. The internal activity timestamp is not exposed by the API. On a production installation (`NODE_ENV=production`) the cookie is marked `Secure`.
 - The **Sign out** button closes the session on the server immediately.
 - Closing the browser without signing out does **not** close the session: it stays valid until it expires or you sign out.
 - If the session expires or is revoked, the application takes you back to the sign-in form with the message "Sign in to continue. Your session may have expired.". Offline operations not yet synchronised are not discarded: they stay queued on the device, and the **Sync now** button becomes available again after you sign in.
