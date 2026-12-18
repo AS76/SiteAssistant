@@ -194,7 +194,13 @@ test('forgot changes the password and revokes sessions only after one successful
   for (const cookie of cookies) t.assert.strictEqual((await f.request('/api/auth/me', { cookie })).status, 200);
   const results = await Promise.all([f.confirm(url), f.confirm(url)]);
   t.assert.deepStrictEqual(results.map(result => result.status).sort(), [200, 410]);
-  t.assert.strictEqual((await f.request(path(url))).status, 410);
+  for (const result of results) t.assert.ok(!result.body.includes(token));
+  const consumedPage = await f.request(path(url));
+  t.assert.strictEqual(consumedPage.status, 200);
+  t.assert.ok(!consumedPage.body.includes(token));
+  const reused = await f.confirm(url);
+  t.assert.strictEqual(reused.status, 410);
+  t.assert.ok(!reused.body.includes(token));
   t.assert.deepStrictEqual(await f.db.all('SELECT * FROM password_resets'), []);
   for (const cookie of cookies) t.assert.strictEqual((await f.request('/api/auth/me', { cookie })).status, 401);
   t.assert.strictEqual((await f.post('login', { email, password: oldPassword })).status, 401);
