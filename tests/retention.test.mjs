@@ -12,6 +12,7 @@ import {
 } from '../server/retention.mjs';
 import { runRetentionJob } from '../scripts/retention-cleanup.mjs';
 import { parseAccountDeletionArgs } from '../scripts/retention-account-delete.mjs';
+import { recomputePurchaseOrder } from '../server/purchase-orders.mjs';
 
 const daysAgo = days => new Date(Date.now() - days * 86400000).toISOString();
 
@@ -564,6 +565,52 @@ test('audit and usage categories growing over their limits between plan and appl
   assert.deepEqual(ids(await db.all('SELECT id FROM assistant_usage')), ['usage-cap-a', 'usage-cap-b']);
 });
 
+test('audit cap is re-evaluated atomically when a hold is revoked before the DELETE snapshot', async t => {
+  const db = await temporaryDb(t);
+  const now = new Date('2026-06-15T12:00:00.000Z');
+  await insertSite(db, 'site-audit-race', now);
+  for (const id of ['audit-race-a', 'audit-race-b']) {
+    await db.run(`INSERT INTO audit_events (id, site_id, entity_type, entity_id, action, at, actor, changes)
+      VALUES (?, 'site-audit-race', 'hse_event', ?, 'create', ?, 'actor', '{}')`, id, id, at(now, 400));
+  }
+  const hold = await createRetentionHold(db, {
+    category: 'audit_events', siteId: 'site-audit-race', reason: 'pending dispute',
+    legalBasis: 'defence of rights', owner: 'owner@example.invalid',
+    reviewAt: at(now, -7), expiresAt: at(now, -30), now,
+  });
+  const policy = retentionPolicy({ RETENTION_MAX_AUDIT_EVENTS: '1' });
+  const plan = await planRetention(db, { now, policy });
+  assert.equal(plan.counts.auditEvents, 0);
+  assert.equal(plan.counts.auditEventsHeld, 2);
+  assert.equal(plan.exceeded.auditEvents, undefined);
+
+  let revocations = 0;
+  const raced = {
+    kind: 'sqlite',
+    all: (...args) => db.all(...args),
+    get: (...args) => db.get(...args),
+    run: (...args) => db.run(...args),
+    transaction: fn => db.transaction(async tx => fn({
+      ...tx,
+      run: async (sql, ...params) => {
+        if (/^\s*DELETE FROM audit_events\b/i.test(sql)) {
+          const result = await tx.run(`UPDATE retention_legal_holds
+            SET revoked_at = ?, revocation_reason = 'synthetic retention race'
+            WHERE id = ? AND revoked_at IS NULL`, now.toISOString(), hold.id);
+          assert.equal(Number(result.rowCount), 1);
+          revocations += 1;
+        }
+        return tx.run(sql, ...params);
+      },
+    })),
+  };
+  const applied = await applyRetention(raced, plan, { apply: true, now });
+  assert.equal(revocations, 1);
+  assert.equal(applied.deleted.auditEvents, 0);
+  assert.equal(applied.steps.find(entry => entry.step === 'auditEvents').skipped, 'threshold-exceeded');
+  assert.deepEqual(ids(await db.all('SELECT id FROM audit_events')), ['audit-race-a', 'audit-race-b']);
+});
+
 test('explicit apply deletes only old eligible audit and usage rows; dry-run and idempotency keys stay untouched', async t => {
   const db = await temporaryDb(t);
   const now = new Date('2026-06-15T12:00:00.000Z');
@@ -610,6 +657,63 @@ test('explicit apply deletes only old eligible audit and usage rows; dry-run and
   assert.deepEqual(ids(await db.all('SELECT id FROM audit_events')), ['audit-new']);
   assert.deepEqual(ids(await db.all('SELECT id FROM assistant_usage')), ['usage-new']);
   assert.deepEqual(ids(await db.all('SELECT key AS id FROM idempotency_keys')), ['idem-old']);
+});
+
+test('assistant usage retention always preserves the current UTC month for budget enforcement', async t => {
+  const db = await temporaryDb(t);
+  const now = new Date('2026-06-15T12:00:00.000Z');
+  await insertSite(db, 'site-usage-month', now);
+  await db.run(`INSERT INTO assistant_usage (id, site_id, user_id, requested_at, model, reason)
+    VALUES ('usage-current-month', 'site-usage-month', 'user-1', '2026-06-09T12:00:00.000Z', 'model-a', 'test'),
+           ('usage-prior-month', 'site-usage-month', 'user-1', '2026-05-01T12:00:00.000Z', 'model-a', 'test')`);
+  const policy = retentionPolicy({ RETENTION_ASSISTANT_USAGE_DAYS: '5' });
+  const plan = await planRetention(db, { now, policy });
+  assert.equal(plan.cutoffs.assistantUsage, '2026-06-10T12:00:00.000Z');
+  assert.equal(plan.counts.assistantUsage, 1);
+  assert.equal(plan.counts.assistantUsageHeld, 0);
+
+  const applied = await applyRetention(db, plan, { apply: true, now });
+  assert.equal(applied.deleted.assistantUsage, 1);
+  assert.deepEqual(ids(await db.all('SELECT id FROM assistant_usage')), ['usage-current-month']);
+});
+
+test('retention preserves open purchase-order template evidence needed by status reconstruction', async t => {
+  const db = await temporaryDb(t);
+  const now = new Date('2026-06-15T12:00:00.000Z');
+  const siteId = 'site-po-retention';
+  const orderId = randomUUID();
+  const completedItemId = randomUUID();
+  const unrelatedOrderId = randomUUID();
+  const order = { id: orderId, site_id: siteId, status: 'open', closed_at: null };
+  await insertSite(db, siteId, now);
+  await db.run(`INSERT INTO purchase_orders
+    (id, site_id, po_no, supplier_name, ordered_on, status, created_at, updated_at)
+    VALUES (?, ?, 'PO-RETENTION', 'Synthetic supplier', '2026-01-15', 'open', ?, ?)`,
+  orderId, siteId, at(now, 400), at(now, 400));
+  await db.run(`INSERT INTO purchase_order_items
+    (id, purchase_order_id, line_no, description, quantity, status, completed_on, created_at, updated_at)
+    VALUES (?, ?, 1, 'Completed synthetic material', 1, 'completed', '2026-05-01', ?, ?)`,
+  completedItemId, orderId, at(now, 45), at(now, 45));
+  await db.run(`INSERT INTO audit_events (id, site_id, entity_type, entity_id, action, at, actor, changes)
+    VALUES ('audit-po-template', ?, 'purchase_order', ?, 'update', ?, 'actor',
+      '{"status":{"from":"open","to":"template_generated"}}'),
+           ('audit-po-unrelated', ?, 'purchase_order', ?, 'update', ?, 'actor', '{"notes":{"from":null,"to":"old"}}')`,
+  siteId, orderId, at(now, 400), siteId, unrelatedOrderId, at(now, 400));
+
+  const policy = retentionPolicy({});
+  const plan = await planRetention(db, { now, policy });
+  assert.equal(plan.counts.auditEvents, 1);
+  assert.equal(plan.counts.auditEventsHeld, 0);
+  const applied = await applyRetention(db, plan, { apply: true, now });
+  assert.equal(applied.deleted.auditEvents, 1);
+  assert.deepEqual(ids(await db.all('SELECT id FROM audit_events')), ['audit-po-template']);
+
+  await db.run(`INSERT INTO purchase_order_items
+    (id, purchase_order_id, line_no, description, quantity, status, created_at, updated_at)
+    VALUES (?, ?, 2, 'New open synthetic material', 1, 'open', ?, ?)`,
+  randomUUID(), orderId, now.toISOString(), now.toISOString());
+  await recomputePurchaseOrder(db, order, { id: randomUUID() }, now.toISOString());
+  assert.equal((await db.get('SELECT status FROM purchase_orders WHERE id = ?', orderId)).status, 'template_generated');
 });
 
 test('audit event and assistant usage windows come from the environment with a safe default', async t => {

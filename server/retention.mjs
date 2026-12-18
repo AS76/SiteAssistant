@@ -194,10 +194,23 @@ const activeRetentionHold = alias => `EXISTS (
    WHERE h.category = ? AND h.revoked_at IS NULL AND h.expires_at > ?
      AND (h.site_id IS NULL OR h.site_id = ${alias}.site_id)
 )`;
-const auditEventsOlderThan = `FROM audit_events a WHERE a.at < ? AND NOT ${activeRetentionHold('a')}`;
-const heldAuditEvents = `FROM audit_events a WHERE a.at < ? AND ${activeRetentionHold('a')}`;
-const assistantUsageOlderThan = `FROM assistant_usage u WHERE u.requested_at < ? AND NOT ${activeRetentionHold('u')}`;
-const heldAssistantUsage = `FROM assistant_usage u WHERE u.requested_at < ? AND ${activeRetentionHold('u')}`;
+// An open purchase order still needs its template-generation transition when a
+// later item rollup is computed. Closed or deleted orders need no such evidence.
+const requiredPurchaseOrderEvidence = `a.entity_type = 'purchase_order' AND a.action = 'update'
+  AND a.changes LIKE '%"to":"template_generated"%' AND EXISTS (
+    SELECT 1 FROM purchase_orders po WHERE po.id = a.entity_id AND po.closed_at IS NULL
+  )`;
+const auditEventsOlderThan = `FROM audit_events a WHERE a.at < ? AND NOT ${activeRetentionHold('a')}
+  AND NOT (${requiredPurchaseOrderEvidence})`;
+const heldAuditEvents = `FROM audit_events a WHERE a.at < ? AND ${activeRetentionHold('a')}
+  AND NOT (${requiredPurchaseOrderEvidence})`;
+// The configured age cutoff never makes the current UTC month eligible: its
+// rows are summed by monthlyUsage() to enforce the assistant budget.
+const assistantUsageOlderThan = `FROM assistant_usage u WHERE u.requested_at < ? AND u.requested_at < ?
+  AND NOT ${activeRetentionHold('u')}`;
+const heldAssistantUsage = `FROM assistant_usage u WHERE u.requested_at < ? AND u.requested_at < ?
+  AND ${activeRetentionHold('u')}`;
+const utcMonthStart = now => new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)).toISOString();
 
 // A site must never be left without an enabled owner, and "the only owner" is the
 // wrong test for that: two inactive owners would each see the other and both get
@@ -275,6 +288,7 @@ export async function planRetention(db, { now = new Date(), policy = DEFAULT_RET
   const authCutoff = isoBefore(now, policy.authEventsDays);
   const auditEventsCutoff = isoBefore(now, policy.auditEventsDays);
   const assistantUsageCutoff = isoBefore(now, policy.assistantUsageDays);
+  const assistantUsageMonthStart = utcMonthStart(now);
   const signupCutoff = isoBefore(now, policy.signupRequestsDays);
   const invitationCutoff = isoBefore(now, policy.expiredInvitationsDays);
   const pendingSignupCutoff = isoBefore(now, policy.pendingSignupRequestsDays);
@@ -293,9 +307,9 @@ export async function planRetention(db, { now = new Date(), policy = DEFAULT_RET
     auditEventsHeld: Number((await db.get(`SELECT COUNT(*) AS total ${heldAuditEvents}`,
       auditEventsCutoff, 'audit_events', now.toISOString())).total),
     assistantUsage: Number((await db.get(`SELECT COUNT(*) AS total ${assistantUsageOlderThan}`,
-      assistantUsageCutoff, 'assistant_usage', now.toISOString())).total),
+      assistantUsageCutoff, assistantUsageMonthStart, 'assistant_usage', now.toISOString())).total),
     assistantUsageHeld: Number((await db.get(`SELECT COUNT(*) AS total ${heldAssistantUsage}`,
-      assistantUsageCutoff, 'assistant_usage', now.toISOString())).total),
+      assistantUsageCutoff, assistantUsageMonthStart, 'assistant_usage', now.toISOString())).total),
     closedSignupRequests: Number((await db.get(`SELECT COUNT(*) AS total FROM signup_requests ${closedSignupRequests}`,
       signupCutoff)).total),
     expiredInvitations: Number((await db.get(`SELECT COUNT(*) AS total FROM invitations ${expiredInvitations}`,
@@ -373,6 +387,7 @@ export async function applyRetention(db, plan, { apply = false, now = new Date()
 
   const { cutoffs } = plan;
   const at = now.toISOString();
+  const assistantUsageMonthStart = utcMonthStart(now);
   const steps = [];
   // The plan counts are point-in-time: eligible rows can appear between the plan
   // and the apply. Every step recounts its candidates inside the same transaction
@@ -462,22 +477,37 @@ export async function applyRetention(db, plan, { apply = false, now = new Date()
 
   const auditEvents = await run('auditEvents', plan.counts.auditEvents, plan.limits?.auditEvents,
     async limit => db.transaction(async tx => {
-      const total = Number((await tx.get(`SELECT COUNT(*) AS total ${auditEventsOlderThan}`,
-        cutoffs.auditEvents, 'audit_events', at)).total);
+      const params = [cutoffs.auditEvents, 'audit_events', at];
+      const total = Number((await tx.get(`SELECT COUNT(*) AS total ${auditEventsOlderThan}`, ...params)).total);
       if (total > limit) return { skipped: true, deleted: 0 };
-      return { skipped: false, deleted: Number((await tx.run(`DELETE FROM audit_events
-        WHERE id IN (SELECT a.id ${auditEventsOlderThan})`,
-      cutoffs.auditEvents, 'audit_events', at)).rowCount || 0) };
+      // On READ COMMITTED this statement takes a fresh snapshot after the
+      // pre-count. Its guard therefore sees a hold revoked in between and
+      // refuses an over-cap delete instead of relying on the earlier count.
+      const deleted = Number((await tx.run(`DELETE FROM audit_events
+        WHERE id IN (SELECT a.id ${auditEventsOlderThan})
+          AND (SELECT COUNT(*) ${auditEventsOlderThan}) <= ?`,
+      ...params, ...params, limit)).rowCount || 0);
+      if (deleted === 0) {
+        const current = Number((await tx.get(`SELECT COUNT(*) AS total ${auditEventsOlderThan}`, ...params)).total);
+        if (current > limit) return { skipped: true, deleted: 0 };
+      }
+      return { skipped: false, deleted };
     }));
 
   const assistantUsage = await run('assistantUsage', plan.counts.assistantUsage, plan.limits?.assistantUsage,
     async limit => db.transaction(async tx => {
-      const total = Number((await tx.get(`SELECT COUNT(*) AS total ${assistantUsageOlderThan}`,
-        cutoffs.assistantUsage, 'assistant_usage', at)).total);
+      const params = [cutoffs.assistantUsage, assistantUsageMonthStart, 'assistant_usage', at];
+      const total = Number((await tx.get(`SELECT COUNT(*) AS total ${assistantUsageOlderThan}`, ...params)).total);
       if (total > limit) return { skipped: true, deleted: 0 };
-      return { skipped: false, deleted: Number((await tx.run(`DELETE FROM assistant_usage
-        WHERE id IN (SELECT u.id ${assistantUsageOlderThan})`,
-      cutoffs.assistantUsage, 'assistant_usage', at)).rowCount || 0) };
+      const deleted = Number((await tx.run(`DELETE FROM assistant_usage
+        WHERE id IN (SELECT u.id ${assistantUsageOlderThan})
+          AND (SELECT COUNT(*) ${assistantUsageOlderThan}) <= ?`,
+      ...params, ...params, limit)).rowCount || 0);
+      if (deleted === 0) {
+        const current = Number((await tx.get(`SELECT COUNT(*) AS total ${assistantUsageOlderThan}`, ...params)).total);
+        if (current > limit) return { skipped: true, deleted: 0 };
+      }
+      return { skipped: false, deleted };
     }));
 
   const invitations = await run('expiredInvitations', plan.counts.expiredInvitations, plan.limits?.expiredInvitations,
