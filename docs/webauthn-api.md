@@ -54,8 +54,12 @@ login attempt limiter before invoking the passkey backend.
 `GET /api/auth/credentials` returns the current user's credential metadata, with
 `transports` as a JSON array and no public key. `PATCH /api/auth/credentials/:id`
 accepts `{ "name": "My passkey" }`; `DELETE` requires the fresh proof described
-above, refuses the last credential (409) and revokes sessions associated with a
-successfully removed credential.
+above and revokes sessions associated with a successfully removed credential.
+Every credential, including the last, can be removed while the user retains a
+usable `scrypt` password hash: password sign-in and passkey re-enrollment remain
+available. If no usable password fallback remains because the stored state is
+corrupt or uses an unsupported algorithm, removing the last credential answers
+409 `LAST_CREDENTIAL`.
 
 `auth_events` is append-only, including across account deletion. Its nullable
 `user_id` deliberately has no foreign key: anonymous failures use NULL, and
