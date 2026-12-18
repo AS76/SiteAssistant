@@ -22,6 +22,7 @@ const sessionSource = [
   section('const timeLabel =', 'function timeZoneForSite('),
   sessionBlock,
 ].join('\n');
+const commandHandlerSource = section("document.addEventListener('click', event => {", 'async function submitPrivacyReack(');
 const errorMapSource = section('const errorKeys =', 'function clearSession(');
 const settingsSource = [
   section('const esc =', 'let session ='),
@@ -274,10 +275,12 @@ function matchesSelector(element, selector) {
 }
 
 function createDocument() {
-  const document = { nodeType: 9, activeElement: null, root: null };
+  const document = { nodeType: 9, activeElement: null, root: null, listeners: {} };
   document.createElement = tag => new FakeElement(String(tag).toLowerCase(), new Map(), document);
   document.querySelector = selector => document.root?.querySelector(selector) ?? null;
   document.querySelectorAll = selector => document.root?.querySelectorAll(selector) ?? [];
+  document.addEventListener = (type, handler) => { document.listeners[type] = handler; };
+  document.removeEventListener = type => { delete document.listeners[type]; };
   document.root = new FakeElement('body', new Map(), document);
   document.body = document.root;
   return document;
@@ -360,7 +363,13 @@ function createSessionUi({
     confirm: () => { guardCalls.push(['confirm']); return true; },
   });
   runInContext(sessionSource, context);
-  return { context, document, misses, guardCalls, pendingOps };
+  // The real delegated click handler also constructs unrelated commands:
+  // stub only the absent production function names it references.
+  for (const [, name] of source.matchAll(/(?:async )?function (\w+)\(/g)) {
+    if (!(name in context)) context[name] = () => {};
+  }
+  runInContext(commandHandlerSource, context);
+  return { context, document, listeners: document.listeners, misses, guardCalls, pendingOps };
 }
 
 function mountSession(ui, { online = true, markup } = {}) {
@@ -376,6 +385,26 @@ function mountSession(ui, { online = true, markup } = {}) {
 
 async function flush() {
   await new Promise(resolve => setImmediate(resolve));
+}
+
+async function settle() {
+  for (let turn = 0; turn < 6; turn += 1) await flush();
+}
+
+function click(ui, element) {
+  assert.ok(element, 'element to click');
+  const handler = ui.listeners.click;
+  assert.equal(typeof handler, 'function', 'delegated command click handler');
+  handler({ target: element, preventDefault() {} });
+}
+
+function elementDescendants(node) {
+  const result = [];
+  for (const child of node.children ?? []) {
+    if (child.nodeType !== 1) continue;
+    result.push(child, ...elementDescendants(child));
+  }
+  return result;
 }
 
 test('createApi lists own sessions, revokes by encoded id and keeps the global 401 callback', async () => {
@@ -470,7 +499,9 @@ test('session labels exist in IT and EN and describe approximate, online-only, n
   assert.match(messages.it.sessionsRevokeFailed, /ancora attiva/i);
   assert.match(messages.en.sessionsRevokeFailed, /may still be active/i);
   assert.match(messages.it.sessionsOffline, /solo online/i);
-  assert.match(messages.en.sessionsOffline, /only online/i);
+  assert.match(messages.it.sessionsOffline, /non sono stati modificati/i);
+  assert.match(messages.en.sessionsOffline, /can only be viewed and revoked online/i);
+  assert.match(messages.en.sessionsOffline, /Offline data on this device is unchanged/i);
   assert.match(messages.it.sessionsOffline, /dati offline/i);
   assert.match(messages.en.sessionsOffline, /Offline data/i);
   assert.match(messages.it.sessionsUnavailable, /demo condivisi/i);
@@ -646,10 +677,24 @@ for (const language of ['it', 'en']) {
     assert.equal(rows[2].querySelector('.session-agent'), null);
     assert.equal(rows[2].querySelector('.session-network'), null);
 
-    // Hostile User-Agent text is displayed as text, never parsed as markup.
-    assert.equal(section.querySelectorAll('img').length, 0);
+    // Hostile User-Agent text is displayed as text, never parsed as markup or
+    // copied into an attribute. The stub stores text nodes decoded and escapes
+    // only &, < and > when serializing (as browsers do for text content), so a
+    // literal &quot; serialization assertion would test the stub rather than safety.
+    assert.equal(section.querySelectorAll('img, script, iframe, object, embed').length, 0);
     assert.ok(rows[1].textContent.includes(HOSTILE_AGENT));
-    assert.ok(section.innerHTML.includes('&lt;img src=x onerror=&quot;alert(1)&quot;&gt;'));
+    const agent = rows[1].querySelector('.session-agent');
+    assert.ok(agent);
+    assert.ok([...agent.children].some(child => child.nodeType === 3 && child.data.includes(HOSTILE_AGENT)),
+      'hostile user agent remains a text node');
+    assert.ok(rows[1].querySelector('.session-network').textContent.includes('198.51.100.0'));
+    for (const element of [section, ...elementDescendants(section)]) {
+      for (const [name, value] of element.attrs) {
+        assert.ok(!name.startsWith('on'), `${element.tagName} must not carry event handler ${name}`);
+        assert.ok(!value.includes(HOSTILE_AGENT) && !value.includes('onerror=') && !value.includes('198.51.100.0'),
+          `${element.tagName} ${name} must not contain metadata as markup`);
+      }
+    }
     assert.ok(!section.innerHTML.includes('<img src=x'));
 
     const rendered = section.innerHTML.toLowerCase();
@@ -780,4 +825,255 @@ test('a 401 load error uses the localised message and does not call local purge 
   assert.deepEqual(ui.pendingOps, []);
 });
 
-// __APPEND__
+for (const language of ['it', 'en']) {
+  test(`${language}: revoke confirmation stays inside the target row and Keep restores the action without calling the API`, async () => {
+    const labels = messages[language];
+    const calls = [];
+    const ui = await loadUi(language, { sessions: sampleSessions(), total: 3, has_more: false }, {
+      revokeSession: async id => { calls.push(id); return { id, revoked_at: '2026-12-18T10:00:00.000Z' }; },
+    });
+    const section = ui.document.querySelector('#account-sessions-section');
+    const rows = section.querySelectorAll('li.session-row');
+    const targetRow = rows[1];
+    const original = targetRow.querySelector('[data-command="session-revoke"]');
+    assert.equal(original.dataset.id, PASSKEY_ID);
+
+    click(ui, original);
+    assert.deepEqual(calls, []);
+    assert.equal(section.querySelectorAll('li.session-row').length, 3);
+    const confirmation = targetRow.querySelector('.session-confirm');
+    assert.ok(confirmation);
+    assert.equal(rows[0].querySelector('.session-confirm'), null);
+    assert.equal(rows[2].querySelector('.session-confirm'), null);
+    assert.equal(rows[2].querySelector('[data-command="session-revoke"]').dataset.id, SESSION_ID);
+    assert.equal(confirmation.getAttribute('role'), 'group');
+    assert.equal(confirmation.getAttribute('aria-label'), labels.sessionsConfirmTitle);
+    assert.ok(confirmation.textContent.includes(labels.sessionsConfirmTitle));
+    assert.ok(confirmation.textContent.includes(labels.sessionsConfirmExplain));
+    const keep = confirmation.querySelector('[data-command="session-keep"]');
+    const confirm = confirmation.querySelector('[data-command="session-confirm-revoke"]');
+    assert.equal(keep.textContent, labels.sessionsKeep);
+    assert.equal(confirm.textContent, labels.sessionsConfirmRevoke);
+    assert.equal(keep.dataset.id, PASSKEY_ID);
+    assert.equal(confirm.dataset.id, PASSKEY_ID);
+    assert.equal(ui.document.activeElement, keep);
+
+    click(ui, keep);
+    assert.deepEqual(calls, []);
+    assert.equal(targetRow.querySelector('.session-confirm'), null);
+    const restored = targetRow.querySelector('[data-command="session-revoke"]');
+    assert.ok(restored);
+    assert.equal(restored.dataset.id, PASSKEY_ID);
+    assert.equal(restored.textContent, labels.sessionsRevoke);
+    assert.equal(restored.disabled, false);
+    assert.equal(ui.document.activeElement, restored);
+    assert.equal(section.querySelectorAll('li.session-row').length, 3);
+    assert.deepEqual(ui.guardCalls, []);
+    assert.deepEqual(ui.pendingOps, []);
+  });
+
+  test(`${language}: explicit confirm revokes only the intended other session once and ignores double submit`, async () => {
+    const labels = messages[language];
+    const pending = deferred();
+    const calls = [];
+    const ui = await loadUi(language, { sessions: sampleSessions(), total: 3, has_more: false }, {
+      revokeSession: id => { calls.push(id); return pending.promise; },
+    });
+    const section = ui.document.querySelector('#account-sessions-section');
+    const rows = section.querySelectorAll('li.session-row');
+    const currentRow = rows[0];
+    const targetRow = rows[1];
+    click(ui, targetRow.querySelector('[data-command="session-revoke"]'));
+    const confirm = targetRow.querySelector('[data-command="session-confirm-revoke"]');
+    click(ui, confirm);
+
+    assert.deepEqual(calls, [PASSKEY_ID]);
+    assert.equal(targetRow.getAttribute('aria-busy'), 'true');
+    const controls = targetRow.querySelectorAll('button');
+    assert.ok(controls.length >= 2);
+    assert.ok(controls.every(control => control.disabled === true));
+    assert.equal(confirm.textContent, labels.sessionsRevoking);
+    assert.equal(targetRow.querySelector('[data-command="session-revoke"]'), null);
+    assert.equal(currentRow.querySelectorAll('button').length, 0);
+    const otherButton = rows[2].querySelector('[data-command="session-revoke"]');
+    assert.equal(otherButton.disabled, false);
+
+    click(ui, confirm);
+    click(ui, otherButton);
+    assert.deepEqual(calls, [PASSKEY_ID]);
+
+    pending.resolve({ id: PASSKEY_ID, revoked_at: '2026-12-18T10:00:00.000Z' });
+    await settle();
+    assert.deepEqual(calls, [PASSKEY_ID]);
+    assert.equal(section.querySelectorAll(`[data-session-id="${PASSKEY_ID}"]`).length, 0);
+    assert.equal(section.querySelectorAll('.session-confirm').length, 0);
+    assert.equal(section.querySelectorAll('[data-command="session-confirm-revoke"]').length, 0);
+    assert.equal(section.querySelectorAll('[aria-busy="true"]').length, 0);
+    assert.equal(section.querySelectorAll('li.session-row').length, 2);
+    assert.equal(runInContext('accountSessionRevokeInFlight', ui.context), null);
+    const status = section.querySelector('.account-sessions-status').textContent;
+    assert.equal(status, labels.sessionsRevoked);
+    assert.doesNotMatch(status, /wipe|wiped|deleted|eliminat|cancell/i);
+    assert.equal(section.querySelector('.account-sessions-error').hidden, true);
+    assert.equal(currentRow.querySelectorAll('button').length, 0);
+    const next = section.querySelector('[data-command="session-revoke"]');
+    assert.ok(next);
+    assert.equal(next.dataset.id, SESSION_ID);
+    assert.equal(ui.document.activeElement, next);
+    assert.deepEqual(ui.guardCalls, []);
+    assert.deepEqual(ui.pendingOps, []);
+  });
+
+  test(`${language}: revoking the last other session removes the row, focuses the heading and does not claim a remote wipe`, async () => {
+    const labels = messages[language];
+    let lists = 0;
+    const calls = [];
+    const data = { sessions: sampleSessions().slice(0, 2), total: 2, has_more: false };
+    const ui = await loadUi(language, data, {
+      listSessions: async () => { lists += 1; return data; },
+      revokeSession: async id => { calls.push(id); return { id, revoked_at: '2026-12-18T10:00:00.000Z' }; },
+    });
+    const section = ui.document.querySelector('#account-sessions-section');
+    click(ui, section.querySelectorAll('li.session-row')[1].querySelector('[data-command="session-revoke"]'));
+    click(ui, section.querySelector('[data-command="session-confirm-revoke"]'));
+    await settle();
+
+    assert.deepEqual(calls, [PASSKEY_ID]);
+    assert.equal(lists, 1, 'success uses the DELETE response without a hidden refresh or poll');
+    assert.equal(section.querySelectorAll('li.session-row').length, 1);
+    assert.equal(section.querySelectorAll(`[data-session-id="${PASSKEY_ID}"]`).length, 0);
+    assert.equal(section.querySelectorAll('button').length, 1, 'only the header Refresh button remains');
+    assert.equal(section.querySelectorAll('[data-command="session-confirm-revoke"], [aria-busy="true"]').length, 0);
+    assert.equal(section.querySelector('.account-sessions-empty').textContent, labels.sessionsNoOthers);
+    const status = section.querySelector('.account-sessions-status').textContent;
+    assert.equal(status, labels.sessionsRevoked);
+    assert.doesNotMatch(status, /wipe|wiped|deleted|eliminat|cancell/i);
+    assert.equal(ui.document.activeElement, section.querySelector('#sessions-heading'));
+    assert.equal(runInContext('accountSessionRevokeInFlight', ui.context), null);
+    assert.deepEqual(ui.guardCalls, []);
+    assert.deepEqual(ui.pendingOps, []);
+  });
+
+  test(`${language}: a generic missing-session 404 refreshes the authoritative list without claiming this request revoked it`, async () => {
+    const labels = messages[language];
+    let lists = 0;
+    const calls = [];
+    const initial = { sessions: sampleSessions(), total: 3, has_more: false };
+    const refreshed = {
+      sessions: sampleSessions().filter(row => row.id !== PASSKEY_ID), total: 2, has_more: false,
+    };
+    const ui = await loadUi(language, initial, {
+      listSessions: async () => { lists += 1; return lists === 1 ? initial : refreshed; },
+      revokeSession: async id => { calls.push(id); throw apiError('SESSION_NOT_FOUND', 404, 'Synthetic raw missing'); },
+    });
+    const section = ui.document.querySelector('#account-sessions-section');
+    click(ui, section.querySelectorAll('li.session-row')[1].querySelector('[data-command="session-revoke"]'));
+    click(ui, section.querySelector('[data-command="session-confirm-revoke"]'));
+    await settle();
+
+    assert.deepEqual(calls, [PASSKEY_ID]);
+    assert.equal(lists, 2, 'only an authoritative refresh follows the refused revoke');
+    assert.equal(section.querySelectorAll(`[data-session-id="${PASSKEY_ID}"]`).length, 0);
+    assert.equal(section.querySelectorAll('li.session-row').length, 2);
+    const status = section.querySelector('.account-sessions-status').textContent;
+    assert.equal(status, labels.sessionsGone);
+    assert.notEqual(status, labels.sessionsRevoked);
+    assert.equal(section.querySelector('.account-sessions-error').hidden, true);
+    assert.ok(!section.innerHTML.includes('Synthetic raw missing'));
+    const next = section.querySelector('[data-command="session-revoke"]');
+    assert.ok(next);
+    assert.equal(next.dataset.id, SESSION_ID);
+    assert.equal(ui.document.activeElement, next);
+    assert.equal(runInContext('accountSessionRevokeInFlight', ui.context), null);
+    assert.deepEqual(ui.guardCalls, []);
+    assert.deepEqual(ui.pendingOps, []);
+  });
+
+  test(`${language}: failed revocation preserves the row and reports uncertainty instead of success`, async () => {
+    const labels = messages[language];
+    const calls = [];
+    const ui = await loadUi(language, { sessions: sampleSessions(), total: 3, has_more: false }, {
+      revokeSession: async id => { calls.push(id); throw apiError('SERVER_ERROR', 500, 'Synthetic raw <secret>'); },
+    });
+    const section = ui.document.querySelector('#account-sessions-section');
+    click(ui, section.querySelectorAll('li.session-row')[1].querySelector('[data-command="session-revoke"]'));
+    click(ui, section.querySelector('[data-command="session-confirm-revoke"]'));
+    await settle();
+
+    assert.deepEqual(calls, [PASSKEY_ID]);
+    assert.equal(section.querySelectorAll('li.session-row').length, 3);
+    const row = section.querySelector(`li.session-row[data-session-id="${PASSKEY_ID}"]`);
+    assert.ok(row);
+    assert.equal(row.getAttribute('aria-busy'), null);
+    assert.equal(row.querySelector('.session-confirm'), null);
+    const restored = row.querySelector('[data-command="session-revoke"]');
+    assert.ok(restored);
+    assert.equal(restored.dataset.id, PASSKEY_ID);
+    assert.equal(restored.textContent, labels.sessionsRevoke);
+    assert.equal(restored.disabled, false);
+    const errorBox = section.querySelector('.account-sessions-error');
+    assert.equal(errorBox.hidden, false);
+    assert.equal(errorBox.textContent, labels.sessionsRevokeFailed);
+    assert.match(errorBox.textContent, language === 'it' ? /ancora attiva/i : /may still be active/i);
+    assert.equal(ui.document.activeElement, errorBox);
+    assert.ok(!section.innerHTML.includes('Synthetic raw'));
+    assert.equal(section.querySelector('.account-sessions-status').textContent, '');
+    assert.equal(runInContext('accountSessionRevokeInFlight', ui.context), null);
+    assert.deepEqual(ui.guardCalls, []);
+    assert.deepEqual(ui.pendingOps, []);
+  });
+
+  test(`${language}: offline and reconnect paths never cache, queue or auto-fetch sessions`, async () => {
+    const labels = messages[language];
+    let lists = 0;
+    const revokeCalls = [];
+    const ui = createSessionUi({
+      language,
+      offline: true,
+      listSessions: async () => { lists += 1; return { sessions: sampleSessions(), total: 3, has_more: false }; },
+      revokeSession: async id => { revokeCalls.push(id); return { id, revoked_at: '2026-12-18T10:00:00.000Z' }; },
+    });
+    const section = mountSession(ui, { online: false });
+    assert.equal(section.querySelector('.account-sessions-offline').textContent, labels.sessionsOffline);
+    assert.equal(section.querySelectorAll('li.session-row').length, 0);
+    assert.equal(section.querySelector('[data-command="sessions-refresh"]').disabled, true);
+    assert.equal(await runInContext('loadAccountSessions()', ui.context), false);
+    assert.equal(lists, 0);
+
+    ui.context.offline = false;
+    ui.context.navigator.onLine = true;
+    runInContext('accountSessionsReconnected(accountSessionsSection())', ui.context);
+    assert.equal(section.querySelector('.account-sessions-online-ready').textContent, labels.sessionsOnlineReady);
+    assert.equal(section.querySelector('[data-command="sessions-refresh"]').disabled, false);
+    assert.equal(lists, 0, 'reconnect only enables explicit refresh');
+    click(ui, section.querySelector('.account-sessions-head [data-command="sessions-refresh"]'));
+    await settle();
+    assert.equal(lists, 1);
+    assert.equal(section.querySelectorAll('li.session-row').length, 3);
+    assert.equal(section.querySelectorAll('[data-command="session-revoke"]').length, 2);
+
+    click(ui, section.querySelectorAll('[data-command="session-revoke"]')[0]);
+    assert.ok(section.querySelector('.session-confirm'));
+    ui.context.offline = true;
+    ui.context.navigator.onLine = false;
+    runInContext('showAccountSessionsOffline(accountSessionsSection())', ui.context);
+    assert.equal(section.querySelector('.account-sessions-offline').textContent, labels.sessionsOffline);
+    assert.equal(section.querySelectorAll('li.session-row').length, 0);
+    assert.equal(section.querySelector('.session-confirm'), null);
+    assert.equal(section.querySelector('[data-command="sessions-refresh"]').disabled, true);
+    assert.equal(runInContext('accountSessionsEntries.size', ui.context), 0);
+    assert.equal(runInContext('accountSessionsConfirmation', ui.context), null);
+    assert.equal(runInContext('accountSessionRevokeInFlight', ui.context), null);
+    assert.deepEqual(revokeCalls, []);
+    assert.deepEqual(ui.guardCalls, []);
+    assert.deepEqual(ui.pendingOps, []);
+  });
+}
+
+test('own-session UI adds no polling, background listeners, offline cache or local purge/401 handling', () => {
+  assert.doesNotMatch(sessionBlock, /\bset(?:Interval|Timeout)\s*\(/);
+  assert.doesNotMatch(sessionBlock, /addEventListener\s*\(/);
+  assert.doesNotMatch(sessionBlock, /localStorage|sessionStorage|indexedDB|caches\b/);
+  assert.doesNotMatch(sessionBlock, /clearSession|purgeScope|discardScope|quarantine|pendingOps|syncQueue|accountLock/);
+  assert.doesNotMatch(sessionBlock, /onUnauthorized|sessionExpiredNotice/);
+});

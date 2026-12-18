@@ -128,3 +128,9 @@ Resets and password changes are rate-limited: after **10 attempts** in the same 
 - The **Sign out** button closes the session on the server immediately.
 - Closing the browser without signing out does **not** close the session: it stays valid until it expires or you sign out.
 - If the session expires or is revoked, the application takes you back to the sign-in form with the message "Sign in to continue. Your session may have expired.". Offline operations not yet synchronised are not discarded: they stay queued on the device, and the **Sync now** button becomes available again after you sign in.
+
+### Active sessions
+
+In **Settings → Your account**, the **Active sessions** section shows your account's still-valid sessions while you are online. For each session you see the sign-in method, when it was opened and when it expires; browser and network details are approximate and do not reliably identify the device.
+
+You can revoke other sessions only, after confirming: revocation makes that session no longer valid on the server, but it does not delete offline data already on that device and is not a remote device wipe. The current session is marked and is ended with **Sign out**. The section works online only: it shows no saved offline list and queues no offline revocations. Active sessions are unavailable for shared demo and sandbox accounts.
