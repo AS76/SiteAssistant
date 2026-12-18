@@ -56,6 +56,11 @@ const ids = rows => rows.map(row => row.id).sort();
 // timestamps are exact instead of drifting with the wall clock.
 const at = (now, days) => new Date(now.getTime() - days * 86400000).toISOString();
 
+const insertChallenge = (db, id, { now, expiresAt, usedAt = null, userId = null, kind = 'authentication' }) => db.run(
+  `INSERT INTO webauthn_challenges (id, user_id, kind, challenge_hash, expires_at, used_at, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?)`,
+  id, userId, kind, `synthetic-challenge-${id}`, expiresAt, usedAt, now.toISOString());
+
 const insertAccount = (db, id, {
   now = new Date(), email = `${id}@example.invalid`, demo = false, createdDaysAgo = 200, disabledDaysAgo,
 } = {}) => db.run(
@@ -102,7 +107,7 @@ test('retention is dry-run by default and deletes only eligible rows when applie
   const policy = retentionPolicy({});
   const plan = await planRetention(db, { policy });
   assert.deepEqual(plan.counts, {
-    expiredSessions: 1, authEvents: 1, authEventsHeld: 0, auditEvents: 0, assistantUsage: 0,
+    expiredSessions: 1, expiredWebauthnChallenges: 0, authEvents: 1, authEventsHeld: 0, auditEvents: 0, assistantUsage: 0,
     closedSignupRequests: 1, expiredInvitations: 0,
     pendingSignupRequests: 0,
     demoAccountsToDisable: 0, demoAccountsProtected: 0, demoAccountsPendingDeletion: 0,
@@ -114,7 +119,8 @@ test('retention is dry-run by default and deletes only eligible rows when applie
   const applied = await applyRetention(db, plan, { apply: true });
   assert.equal(applied.applied, true);
   assert.deepEqual(applied.deleted, {
-    expiredSessions: 1, authEvents: 1, closedSignupRequests: 1, expiredInvitations: 0, pendingSignupRequests: 0,
+    expiredSessions: 1, expiredWebauthnChallenges: 0, authEvents: 1, closedSignupRequests: 1,
+    expiredInvitations: 0, pendingSignupRequests: 0,
   });
   assert.equal((await db.get('SELECT COUNT(*) AS total FROM sessions')).total, 1);
   assert.equal((await db.get('SELECT COUNT(*) AS total FROM auth_events')).total, 1);
@@ -166,7 +172,8 @@ test('expired invitations and never-decided signup requests are purged after the
 
   const applied = await applyRetention(db, plan, { apply: true });
   assert.deepEqual(applied.deleted, {
-    expiredSessions: 0, authEvents: 0, closedSignupRequests: 1, expiredInvitations: 2, pendingSignupRequests: 1,
+    expiredSessions: 0, expiredWebauthnChallenges: 0, authEvents: 0, closedSignupRequests: 1,
+    expiredInvitations: 2, pendingSignupRequests: 1,
   });
   assert.deepEqual(ids(await db.all('SELECT id FROM invitations')), ['i-recent-unused', 'i-revoked', 'i-used']);
   assert.deepEqual(ids(await db.all('SELECT id FROM signup_requests')), ['s-decided-recent', 's-pending-recent']);
@@ -192,7 +199,7 @@ test('invitation and pending signup windows come from the environment with a saf
   assert.equal(plan.cutoffs.invitations, '2026-06-12T12:00:00.000Z');
   assert.equal(plan.cutoffs.pendingSignupRequests, '2026-06-13T12:00:00.000Z');
   assert.deepEqual(plan.counts, {
-    expiredSessions: 0, authEvents: 0, authEventsHeld: 0, auditEvents: 0, assistantUsage: 0,
+    expiredSessions: 0, expiredWebauthnChallenges: 0, authEvents: 0, authEventsHeld: 0, auditEvents: 0, assistantUsage: 0,
     closedSignupRequests: 0, expiredInvitations: 0,
     pendingSignupRequests: 0,
     demoAccountsToDisable: 0, demoAccountsProtected: 0, demoAccountsPendingDeletion: 0,
@@ -200,6 +207,149 @@ test('invitation and pending signup windows come from the environment with a saf
   const defaulted = await planRetention(db, { now, policy: retentionPolicy({}) });
   assert.equal(defaulted.cutoffs.invitations, '2026-05-16T12:00:00.000Z');
   assert.equal(defaulted.cutoffs.pendingSignupRequests, '2026-06-08T12:00:00.000Z');
+});
+
+test('expired WebAuthn challenges are counted on the fixed reference clock and dry-run preserves rows', async t => {
+  const db = await temporaryDb(t);
+  const now = new Date('2026-06-15T12:00:00.000Z');
+  const shift = ms => new Date(now.getTime() + ms).toISOString();
+  await insertUser(db, '00000000-0000-4000-8000-000000000011');
+  const userId = '00000000-0000-4000-8000-000000000011';
+
+  // (a) expired, unused
+  await insertChallenge(db, 'wa-expired-unused', { now, userId, expiresAt: shift(-60000) });
+  // (b) expired, used (still expired: no column makes it claimable)
+  await insertChallenge(db, 'wa-expired-used', {
+    now, userId, expiresAt: shift(-60000), usedAt: shift(-90000), kind: 'registration',
+  });
+  // (c) exactly at the reference instant: already unusable because consume needs expires_at > now
+  await insertChallenge(db, 'wa-exact-now', { now, expiresAt: now.toISOString() });
+  // (d) unexpired but used: must be preserved
+  await insertChallenge(db, 'wa-unexpired-used', { now, expiresAt: shift(60000), usedAt: shift(-30000) });
+  // (e) unexpired unused: must be preserved
+  await insertChallenge(db, 'wa-unexpired-unused', { now, expiresAt: shift(60000) });
+
+  const statements = [];
+  const run = db.run.bind(db);
+  db.run = async (sql, ...params) => { statements.push(sql); return run(sql, ...params); };
+
+  const policy = retentionPolicy({});
+  const plan = await planRetention(db, { now, policy });
+  assert.equal(plan.cutoffs.webauthnChallenges, now.toISOString());
+  assert.equal(plan.counts.expiredWebauthnChallenges, 3);
+  assert.equal(plan.limits.expiredWebauthnChallenges, 10000);
+  assert.equal(plan.exceeded.expiredWebauthnChallenges, undefined);
+  assert.equal(JSON.stringify(plan).includes('wa-'), false);
+  assert.equal(JSON.stringify(plan).includes('synthetic-challenge-'), false);
+
+  const logs = [];
+  const dry = await applyRetention(db, plan, { now, log: entry => logs.push(entry) });
+  assert.equal(dry.applied, false);
+  assert.equal(dry.deleted, null);
+  assert.deepEqual(logs.find(entry => entry.step === 'expiredWebauthnChallenges'), {
+    step: 'expiredWebauthnChallenges', planned: 3, deleted: 0, applied: false,
+    skipped: 'dry-run', at: now.toISOString(),
+  });
+  assert.equal(statements.some(sql => /^\s*DELETE\b/i.test(sql)), false);
+  assert.deepEqual(ids(await db.all('SELECT id FROM webauthn_challenges')), [
+    'wa-exact-now', 'wa-expired-unused', 'wa-expired-used', 'wa-unexpired-unused', 'wa-unexpired-used',
+  ]);
+});
+
+test('applied retention deletes exactly expired WebAuthn challenges and leaves accounts untouched', async t => {
+  const db = await temporaryDb(t);
+  const now = new Date('2026-06-15T12:00:00.000Z');
+  const shift = ms => new Date(now.getTime() + ms).toISOString();
+  const userId = '00000000-0000-4000-8000-000000000012';
+  await insertUser(db, userId);
+  const beforeUser = await db.get('SELECT * FROM users WHERE id = ?', userId);
+  await insertChallenge(db, 'wa-expired-unused', { now, userId, expiresAt: shift(-60000) });
+  await insertChallenge(db, 'wa-expired-used', {
+    now, userId, expiresAt: shift(-60000), usedAt: shift(-90000), kind: 'registration',
+  });
+  await insertChallenge(db, 'wa-unexpired-used', { now, userId, expiresAt: shift(60000), usedAt: shift(-30000) });
+  await insertChallenge(db, 'wa-unexpired-unused', { now, expiresAt: shift(60000) });
+
+  const policy = retentionPolicy({});
+  const plan = await planRetention(db, { now, policy });
+  assert.equal(plan.counts.expiredWebauthnChallenges, 2);
+
+  const logs = [];
+  const applied = await applyRetention(db, plan, { apply: true, now, log: entry => logs.push(entry) });
+  assert.equal(applied.applied, true);
+  assert.equal(applied.deleted.expiredWebauthnChallenges, 2);
+  const entry = logs.find(entry => entry.step === 'expiredWebauthnChallenges');
+  assert.deepEqual(entry, {
+    step: 'expiredWebauthnChallenges', planned: 2, deleted: 2, applied: true, skipped: null, at: now.toISOString(),
+  });
+  assert.equal(JSON.stringify(entry).includes('synthetic-challenge-'), false);
+  assert.equal(JSON.stringify(entry).includes(userId), false);
+  assert.deepEqual(ids(await db.all('SELECT id FROM webauthn_challenges')), [
+    'wa-unexpired-unused', 'wa-unexpired-used',
+  ]);
+  const unexpiredUsed = await db.get(
+    "SELECT challenge_hash, used_at, expires_at FROM webauthn_challenges WHERE id = 'wa-unexpired-used'");
+  assert.equal(unexpiredUsed.challenge_hash, 'synthetic-challenge-wa-unexpired-used');
+  assert.equal(unexpiredUsed.used_at, shift(-30000));
+  assert.equal(unexpiredUsed.expires_at, shift(60000));
+  assert.deepEqual(await db.get('SELECT * FROM users WHERE id = ?', userId), beforeUser);
+});
+
+test('expired WebAuthn challenge cap skips apply and re-planning reproduces eligibility', async t => {
+  assert.equal(retentionPolicy({}).maxExpiredWebauthnChallenges, 10000);
+  assert.equal(retentionPolicy({ RETENTION_MAX_EXPIRED_WEBAUTHN_CHALLENGES: '2' }).maxExpiredWebauthnChallenges, 2);
+  for (const invalid of ['0', '-5', '1.5', 'abc', '']) {
+    assert.equal(retentionPolicy({ RETENTION_MAX_EXPIRED_WEBAUTHN_CHALLENGES: invalid }).maxExpiredWebauthnChallenges, 10000);
+  }
+
+  const db = await temporaryDb(t);
+  const now = new Date('2026-06-15T12:00:00.000Z');
+  const expiredAt = new Date(now.getTime() - 60000).toISOString();
+  await insertChallenge(db, 'wa-cap-a', { now, expiresAt: expiredAt });
+  await insertChallenge(db, 'wa-cap-b', { now, expiresAt: expiredAt });
+  const policy = retentionPolicy({ RETENTION_MAX_EXPIRED_WEBAUTHN_CHALLENGES: '1' });
+  const plan = await planRetention(db, { now, policy });
+  assert.equal(plan.counts.expiredWebauthnChallenges, 2);
+  assert.equal(plan.limits.expiredWebauthnChallenges, 1);
+  assert.deepEqual(plan.exceeded.expiredWebauthnChallenges, { planned: 2, limit: 1 });
+
+  const logs = [];
+  const applied = await applyRetention(db, plan, { apply: true, now, log: entry => logs.push(entry) });
+  assert.equal(applied.deleted.expiredWebauthnChallenges, 0);
+  assert.deepEqual(applied.skipped, ['expiredWebauthnChallenges']);
+  assert.deepEqual(logs.find(entry => entry.step === 'expiredWebauthnChallenges'), {
+    step: 'expiredWebauthnChallenges', planned: 2, deleted: 0, applied: false,
+    skipped: 'threshold-exceeded', at: now.toISOString(),
+  });
+  assert.deepEqual(ids(await db.all('SELECT id FROM webauthn_challenges')), ['wa-cap-a', 'wa-cap-b']);
+
+  const replanned = await planRetention(db, { now, policy });
+  assert.equal(replanned.counts.expiredWebauthnChallenges, 2);
+  assert.deepEqual(replanned.exceeded.expiredWebauthnChallenges, { planned: 2, limit: 1 });
+});
+
+test('expired WebAuthn challenge cap is rechecked inside the apply transaction', async t => {
+  const db = await temporaryDb(t);
+  const now = new Date('2026-06-15T12:00:00.000Z');
+  const expiredAt = new Date(now.getTime() - 60000).toISOString();
+  await insertChallenge(db, 'wa-race-a', { now, expiresAt: expiredAt });
+  const policy = retentionPolicy({ RETENTION_MAX_EXPIRED_WEBAUTHN_CHALLENGES: '1' });
+  const plan = await planRetention(db, { now, policy });
+  assert.equal(plan.counts.expiredWebauthnChallenges, 1);
+  assert.equal(plan.exceeded.expiredWebauthnChallenges, undefined);
+
+  // A second expired row appears between plan and apply: the in-transaction
+  // recount sees two rows over the declared limit and leaves both untouched.
+  await insertChallenge(db, 'wa-race-b', { now, expiresAt: expiredAt });
+  const logs = [];
+  const applied = await applyRetention(db, plan, { apply: true, now, log: entry => logs.push(entry) });
+  assert.equal(applied.deleted.expiredWebauthnChallenges, 0);
+  assert.deepEqual(applied.skipped, ['expiredWebauthnChallenges']);
+  assert.deepEqual(logs.find(entry => entry.step === 'expiredWebauthnChallenges'), {
+    step: 'expiredWebauthnChallenges', planned: 1, deleted: 0, applied: false,
+    skipped: 'threshold-exceeded', at: now.toISOString(),
+  });
+  assert.deepEqual(ids(await db.all('SELECT id FROM webauthn_challenges')), ['wa-race-a', 'wa-race-b']);
 });
 
 test('audit events and assistant usage are counted only and never deleted, and idempotency keys stay untouched', async t => {
@@ -338,7 +488,8 @@ test('inactive demo accounts are disabled with their sessions revoked; active, n
   assert.equal(applied.applied, true);
   assert.deepEqual(applied.deactivated, { accounts: 3, sessionsRevoked: 3 });
   assert.deepEqual(applied.deleted, {
-    expiredSessions: 0, authEvents: 2, closedSignupRequests: 0, expiredInvitations: 0, pendingSignupRequests: 0,
+    expiredSessions: 0, expiredWebauthnChallenges: 0, authEvents: 2, closedSignupRequests: 0,
+    expiredInvitations: 0, pendingSignupRequests: 0,
   });
 
   const disabledAt = async id => (await userRow(db, id)).disabled_at;
@@ -506,8 +657,8 @@ test('the periodic job logs every step, writes nothing in dry-run and is idempot
   const dry = await runRetentionJob(db, { apply: false, now, log: entry => dryLogs.push(entry) });
   assert.equal(dry.applied, false);
   assert.deepEqual(dryLogs.map(entry => entry.step), [
-    'expiredSessions', 'authEvents', 'closedSignupRequests', 'pendingSignupRequests',
-    'expiredInvitations', 'demoAccountsToDisable',
+    'expiredSessions', 'expiredWebauthnChallenges', 'authEvents', 'closedSignupRequests',
+    'pendingSignupRequests', 'expiredInvitations', 'demoAccountsToDisable',
   ]);
   assert.equal(dryLogs.find(entry => entry.step === 'authEvents').planned, 1);
   assert.equal((await db.get('SELECT COUNT(*) AS total FROM sessions')).total, 1);
@@ -518,17 +669,19 @@ test('the periodic job logs every step, writes nothing in dry-run and is idempot
   const applyLogs = [];
   const applied = await runRetentionJob(db, { apply: true, now, log: entry => applyLogs.push(entry) });
   assert.deepEqual(applied.deleted, {
-    expiredSessions: 1, authEvents: 1, closedSignupRequests: 1, expiredInvitations: 1, pendingSignupRequests: 0,
+    expiredSessions: 1, expiredWebauthnChallenges: 0, authEvents: 1, closedSignupRequests: 1,
+    expiredInvitations: 1, pendingSignupRequests: 0,
   });
-  assert.equal(applyLogs.length, 6);
+  assert.equal(applyLogs.length, 7);
   assert.equal((await db.get('SELECT COUNT(*) AS total FROM auth_events')).total, 1);
 
   const secondLogs = [];
   const second = await runRetentionJob(db, { apply: true, now, log: entry => secondLogs.push(entry) });
   assert.deepEqual(second.deleted, {
-    expiredSessions: 0, authEvents: 0, closedSignupRequests: 0, expiredInvitations: 0, pendingSignupRequests: 0,
+    expiredSessions: 0, expiredWebauthnChallenges: 0, authEvents: 0, closedSignupRequests: 0,
+    expiredInvitations: 0, pendingSignupRequests: 0,
   });
-  assert.equal(secondLogs.length, 6);
+  assert.equal(secondLogs.length, 7);
   assert.equal((await db.get('SELECT COUNT(*) AS total FROM sessions')).total, 0);
   assert.equal((await db.get('SELECT COUNT(*) AS total FROM auth_events')).total, 1);
 });

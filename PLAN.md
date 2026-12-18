@@ -64,6 +64,7 @@ for that step.
 | Step | Function | Default limit (env) |
 | --- | --- | --- |
 | expired sessions | `DELETE FROM sessions ...` | 10 000 (`RETENTION_MAX_SESSIONS`) |
+| expired WebAuthn challenges | `DELETE FROM webauthn_challenges ...` | 10 000 (`RETENTION_MAX_EXPIRED_WEBAUTHN_CHALLENGES`) |
 | auth events | `pruneAuthEvents()` | 100 000 (`RETENTION_MAX_AUTH_EVENTS`) |
 | concluded signup rows | `DELETE FROM signup_requests ...` | 5 000 (`RETENTION_MAX_SIGNUP_REQUESTS`) |
 | pending signup rows | `DELETE FROM signup_requests ...` | 5 000 (`RETENTION_MAX_SIGNUP_REQUESTS`) |
