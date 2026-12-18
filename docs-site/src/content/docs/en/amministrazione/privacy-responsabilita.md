@@ -3,7 +3,7 @@ title: Privacy and deployment responsibilities
 description: Independent deployment, responsibility for personal data, and the current privacy-related capabilities of SiteAssistant.
 ---
 
-> **Scope.** SiteAssistant is free and open-source software distributed for independent deployment. This page is not the deploying organisation's privacy notice, a compliance certification, or legal advice. **Use the public demo only with synthetic, non-confidential data.**
+> **Scope.** SiteAssistant is free and open-source software distributed for independent deployment. This page is not the deploying organisation's privacy notice, a compliance certification, or legal advice. **The hosted demo has been retired and the project does not offer a public evaluation environment: any evaluation installations are separate and operated by whoever makes them available.**
 
 ## Software that can be deployed in different countries
 
@@ -17,13 +17,38 @@ The interface language (**IT/EN**), server location and application `jurisdictio
 
 | Situation | Responsibility to assess |
 | --- | --- |
-| An organisation independently installs SiteAssistant and determines why and how personal data is used | It will normally act as a **controller** for those purposes, subject to its arrangements with others. |
+| An organisation that installs SiteAssistant and determines why and how personal data is used (controller of the instance) | It will normally act as a **controller** for those purposes, subject to its arrangements with others. |
 | Clients, principal contractors and subcontractors participating in a project | They may act as separate controllers, joint controllers or in other capacities. Application role names do not determine legal roles. |
-| A hosting provider, external administrator or support business processing data on another organisation's behalf | It may act as a **processor**, requiring appropriate instructions and agreements where the law demands them. |
-| An author distributing code without receiving or processing personal data from independent deployments | The author is **not automatically a processor** of those deployments' data. |
-| Someone operating the public demo or providing a separate hosted or data-accessing service | Responsibilities must be assessed **for that activity**, separately from code distribution. |
+| A hosting provider, external administrator or support business processing data on another organisation's behalf | It may act as a **processor** only if it actually accesses data on the organisation's behalf and with appropriate instructions and agreements; hosting the software alone is not enough. |
+| An author or code maintainer who only publishes code and does not access the data of independent installations | The maintainer is **not a controller, processor or DPO** for the data of independent installations. |
+| Any separate service with its own data and access, such as an evaluation installation operated by someone else | Responsibilities must be assessed **for that activity**, separately from code distribution. |
+
+<!-- claim:maintainer-not-controller -->
+In particular, the maintainer who distributes only code is not a controller, processor or DPO for the data of independent installations: publishing the software is not the same as processing the data of the people who install it.
 
 The legal position follows the activities performed, not merely the wording of a contract, an `owner` role in the app, or the software licence.
+
+## Controller identity, contacts and templates
+
+<a id="controller-identity"></a>
+### Controller identity and contact details
+
+- The controller's identity and contact details, any DPO, supervisory authority, legal bases, rights channels and languages must be completed by the controller for its own installation; the project neither declares nor invents them.
+- A DPO is named only if genuinely appointed under the applicable criteria.
+
+<a id="controller-contacts"></a>
+### Separate contacts
+
+<!-- claim:privacy-contact-separate -->
+The controller's privacy contact is separate from the technical, product and security contact: the technical channel does not receive data-subject rights requests.
+
+- An Art. 28 processing agreement is needed only if a provider or the maintainer actually accesses data on the controller's behalf; it is not an automatic attachment to the software.
+
+<a id="controller-templates"></a>
+### IT/EN templates
+
+- The IT/EN templates are in the repository, outside the published site content, are not published as a notice and contain `controller_to_confirm` cells: [Italian template](https://github.com/AS76/SiteAssistant/blob/main/docs-site/templates/titolare-privacy.md) and [English template](https://github.com/AS76/SiteAssistant/blob/main/docs-site/templates/titolare-privacy.en.md).
+- No template may be published while unresolved `controller_to_confirm` cells remain or without the controller's review.
 
 ## What information can SiteAssistant contain?
 
@@ -53,7 +78,7 @@ The application uses **SQLite by default** or optional PostgreSQL. The reviewed 
 | Reporting | May use an optional separate reporting database. |
 | Offline use | With queued operations, signing out performs a local lock: it removes the copy and cache, quarantines the operations and attempts server sign-out when online. Operations can be recovered only after signing in with the original identity; the lock screen shows the remaining quarantine time (at most 30 days) and a discard command, and on expiry reopening the offline data deletes that scope's queue, copy and cache. Replay never uses a stored identity: it verifies the current account with the server before each run, so prefetch or synchronisation cannot overwrite the identity. The HttpOnly cookie cannot be revoked offline, so the server session remains valid until connectivity returns. Local encryption is not implemented. |
 
-The deploying organisation must identify the suppliers it actually uses, their locations, contractual protections, access arrangements and possible international transfers. The public demo's infrastructure is **not** a required configuration for other installations.
+The deploying organisation must identify the suppliers it actually uses, their locations, contractual protections, access arrangements and possible international transfers. The configuration of any separate evaluation installation is **not** a required configuration for other installations.
 
 ### Privacy-relevant configuration variables
 

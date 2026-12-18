@@ -28,7 +28,15 @@ The primary focus is industrial automation and intralogistics, although some wor
 
 ## Hosted evaluation status
 
-Public promotion of the hosted evaluation environment is paused pending completion of the privacy review. SiteAssistant is not ready for production use. Do not submit real project information, confidential documents, personal or health records, contractual terms, or third-party credentials to an evaluation instance.
+The hosted demo has been retired. The project does not offer a public evaluation environment or a hosted service operated by the maintainer. SiteAssistant is not ready for production use. Do not submit real project information, confidential documents, personal or health records, contractual terms, or third-party credentials to an installation you do not control or operate.
+
+## Privacy roles
+
+- The person or organisation that installs and operates an instance is normally the **controller** for the data of that instance.
+- The maintainer who only publishes the code is **not a controller, processor or DPO** for the data of independent installations.
+- For any processing the project itself performs (repository, documentation site, community channels), the controller's identity and contact are not declared until verified.
+- The technical, product and security contact is separate from the controller's privacy contact for an installation.
+- Templates for the controller's privacy notice are in the repository, outside the published user manual, and must be completed and reviewed by the controller: [Italian template](https://github.com/AS76/SiteAssistant/blob/main/docs-site/templates/titolare-privacy.md) and [English template](https://github.com/AS76/SiteAssistant/blob/main/docs-site/templates/titolare-privacy.en.md). They contain `controller_to_confirm` cells and are not publishable as they are.
 
 ## What is inside
 
@@ -139,7 +147,7 @@ Local development account:
 | Email | `owner@example.invalid` |
 | Password | `Local-owner-5b!` |
 
-These credentials belong to the **local seeded dataset only**, **not** to the public hosted demo.
+These credentials belong to the **local seeded dataset only**, **not** to any other installation.
 
 `npm run dev` serves the interface and API on the same origin. `npm start` starts the API alone, as used behind a production reverse proxy.
 

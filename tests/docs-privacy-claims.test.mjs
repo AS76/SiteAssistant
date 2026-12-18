@@ -128,6 +128,24 @@ const CLAIMS = [
     itText: 'possono essere disattivati dalla procedura di conservazione',
     enText: 'can be disabled by the retention procedure',
   },
+  // M6-D1: publishing only code does not make the maintainer the controller,
+  // processor or DPO of independent installations' data.
+  {
+    id: 'claim:maintainer-not-controller',
+    it: 'amministrazione/privacy-responsabilita.md',
+    en: 'en/amministrazione/privacy-responsabilita.md',
+    itText: 'il maintainer che distribuisce soltanto codice non è titolare, responsabile del trattamento né DPO',
+    enText: 'the maintainer who distributes only code is not a controller, processor or DPO',
+  },
+  // M6-D1: the controller's privacy contact is distinct from the technical,
+  // product and security contact.
+  {
+    id: 'claim:privacy-contact-separate',
+    it: 'amministrazione/privacy-responsabilita.md',
+    en: 'en/amministrazione/privacy-responsabilita.md',
+    itText: 'Il contatto privacy del titolare è separato dal contatto tecnico, di prodotto e di sicurezza',
+    enText: 'The controller\'s privacy contact is separate from the technical, product and security contact',
+  },
 ];
 
 // A claim marker is an HTML comment that starts with `claim:`; anything after the
@@ -174,6 +192,7 @@ const PAIRS = [
   { name: 'privacy-demo-diritti', it: 'amministrazione/privacy-demo-diritti.md', en: 'en/amministrazione/privacy-demo-diritti.md' },
   { name: 'inventario-trattamenti', it: 'amministrazione/inventario-trattamenti.md', en: 'en/amministrazione/inventario-trattamenti.md' },
   { name: 'accesso', it: 'guida/accesso.mdx', en: 'en/guida/accesso.mdx' },
+  { name: 'titolare-privacy-templates', it: 'docs-site/templates/titolare-privacy.md', en: 'docs-site/templates/titolare-privacy.en.md' },
 ];
 
 // Wording that stated the opposite of the verified behaviour. Each entry is a
@@ -292,6 +311,14 @@ const BANNED = [
   // account; the retention procedure only counts deletion candidates.
   { id: 'M12b', file: 'amministrazione/privacy-demo-informativa.md', phrase: 'vengono cancellati dopo 30 giorni' },
   { id: 'M12b', file: 'en/amministrazione/privacy-demo-informativa.md', phrase: 'are deleted after 30 days' },
+
+  // M6-D1: the hosted demo was retired; the old wording implied an active
+  // public evaluation service or an active public demo.
+  { id: 'M6', file: 'README.md', phrase: 'Public promotion of the hosted evaluation environment is paused' },
+  { id: 'M6', file: 'amministrazione/privacy-responsabilita.md', phrase: 'La demo pubblica deve essere utilizzata soltanto con dati sintetici' },
+  { id: 'M6', file: 'en/amministrazione/privacy-responsabilita.md', phrase: 'Use the public demo only with synthetic, non-confidential data.' },
+  { id: 'M6', file: 'amministrazione/privacy-checklist.md', phrase: 'Non caricare dati personali o contrattuali reali nella demo pubblica.' },
+  { id: 'M6', file: 'en/amministrazione/privacy-checklist.md', phrase: 'Do not upload real personal or confidential information to the public demo.' },
 ];
 
 // The corrected wording, in both languages. A missing phrase means one language
@@ -541,6 +568,28 @@ const REQUIRED = [
   { id: 'M2', file: 'en/amministrazione/privacy-responsabilita.md', phrase: 'ASSISTANT_INSTANCE_DISABLED=1' },
   { id: 'M2', file: 'amministrazione/privacy-responsabilita.md', phrase: 'non esiste un interruttore per singolo utente' },
   { id: 'M2', file: 'en/amministrazione/privacy-responsabilita.md', phrase: 'there is no per-user switch' },
+
+  // M6-D1: retired hosted demo, separated maintainer/controller roles and a
+  // privacy contact distinct from the technical/product/security contact.
+  { id: 'M6', file: 'README.md', phrase: 'The hosted demo has been retired' },
+  { id: 'M6', file: 'README.md', phrase: 'does not offer a public evaluation environment' },
+  { id: 'M6', file: 'README.md', phrase: 'not a controller, processor or DPO' },
+  { id: 'M6', file: 'README.md', phrase: 'docs-site/templates/titolare-privacy.md' },
+  { id: 'M6', file: 'README.md', phrase: 'docs-site/templates/titolare-privacy.en.md' },
+  { id: 'M6', file: 'amministrazione/privacy-responsabilita.md', phrase: 'La demo ospitata è stata ritirata' },
+  { id: 'M6', file: 'en/amministrazione/privacy-responsabilita.md', phrase: 'The hosted demo has been retired' },
+  { id: 'M6', file: 'amministrazione/privacy-responsabilita.md', phrase: 'Il DPO si indica solo se realmente nominato' },
+  { id: 'M6', file: 'en/amministrazione/privacy-responsabilita.md', phrase: 'A DPO is named only if genuinely appointed' },
+  { id: 'M6', file: 'amministrazione/privacy-responsabilita.md', phrase: 'Nessun modello va pubblicato finché contiene celle `controller_to_confirm`' },
+  { id: 'M6', file: 'en/amministrazione/privacy-responsabilita.md', phrase: 'No template may be published while unresolved `controller_to_confirm` cells remain' },
+  { id: 'M6', file: 'amministrazione/privacy-checklist.md', phrase: 'La demo ospitata è stata ritirata' },
+  { id: 'M6', file: 'en/amministrazione/privacy-checklist.md', phrase: 'The hosted demo has been retired' },
+  { id: 'M6', file: 'amministrazione/privacy-checklist.md', phrase: 'assenza di celle `controller_to_confirm` nel testo pubblicato' },
+  { id: 'M6', file: 'en/amministrazione/privacy-checklist.md', phrase: 'absence of `controller_to_confirm` cells in the published text' },
+  { id: 'M6', file: 'amministrazione/privacy-checklist.md', phrase: 'separazione tra contatto privacy del titolare e contatto tecnico/prodotto/sicurezza' },
+  { id: 'M6', file: 'en/amministrazione/privacy-checklist.md', phrase: 'separation between the controller\'s privacy contact and the technical/product/security contact' },
+  { id: 'M6', file: 'amministrazione/privacy-checklist.md', phrase: 'docs-site/templates/titolare-privacy.md' },
+  { id: 'M6', file: 'en/amministrazione/privacy-checklist.md', phrase: 'docs-site/templates/titolare-privacy.en.md' },
 ];
 
 for (const entry of BANNED) {
@@ -708,6 +757,49 @@ test('docs claims: the demo notice pages keep only the addresses they already pu
   for (const [file, count] of Object.entries(baseline)) {
     assert.equal((read(file).match(mail) ?? []).length, count,
       `${file} publishes a different number of email addresses than the recorded baseline`);
+  }
+});
+
+test('docs claims: the M6 controller templates stay unpublished placeholders', () => {
+  const files = {
+    it: 'docs-site/templates/titolare-privacy.md',
+    en: 'docs-site/templates/titolare-privacy.en.md',
+  };
+  const sidebar = readFileSync(`${root}docs-site/astro.config.mjs`, 'utf8');
+  assert.equal(sidebar.includes('titolare-privacy'), false,
+    'the controller privacy templates must stay outside the published sidebar');
+  const mail = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
+  const demoNotice = read('amministrazione/privacy-demo-informativa.md');
+  const demoDomains = new Set((demoNotice.match(mail) ?? [])
+    .map(address => address.split('@')[1].toLowerCase()));
+  assert.ok(demoDomains.size > 0,
+    'the demo notice should still hold the old demo contact used as a negative check');
+  for (const [language, file] of Object.entries(files)) {
+    const publishedName = file.split('/').pop();
+    assert.equal(existsSync(`${docs}${publishedName}`), false,
+      `${file} must stay outside the published Italian content`);
+    assert.equal(existsSync(`${docs}en/${publishedName}`), false,
+      `${file} must stay outside the published English content`);
+    const text = read(file);
+    assert.match(text, /\[controller_to_confirm: [^\]\n]+\]/,
+      `${file} has no controller_to_confirm placeholder cell`);
+    assert.match(text, language === 'it' ? /modello non pubblicabile/i : /not publishable/i,
+      `${file} is not clearly marked as not publishable`);
+    assert.match(text, language === 'it' ? /non è consulenza legale/i : /not legal advice/i,
+      `${file} does not state that it is not legal advice`);
+    assert.match(text, /art\. 28/i,
+      `${file} lacks the conditional Art. 28 DPA section`);
+    for (const address of text.match(mail) ?? []) {
+      const domain = address.split('@')[1].toLowerCase();
+      assert.equal(demoDomains.has(domain), false,
+        `${file} contains an address from the old demo contact domain`);
+      assert.match(address, /@(?:(?:[A-Za-z0-9-]+\.)*invalid|example\.(?:com|net|org))$/i,
+        `${file} contains a non-placeholder email address`);
+    }
+    for (const domain of demoDomains) {
+      assert.equal(text.toLowerCase().includes(domain), false,
+        `${file} mentions the old demo contact domain`);
+    }
   }
 });
 
