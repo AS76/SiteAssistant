@@ -153,26 +153,39 @@ test('a configured authentication bypass fails even with the opt-in', () => {
   assert.equal(check(optInOnly, 'auth_bypass').status, 'warn');
 });
 
-test('open onboarding is a warning, closed flags pass', () => {
+test('open invitations warn, the legacy access-request flag warns as forbidden and inert, closed flags pass', () => {
   const config = approvedConfig();
   const open = checkPrivacy({
-    env: conservativeEnv(config, { INVITATIONS_OPEN: '1', ACCESS_REQUESTS_OPEN: '1' }), config,
+    env: conservativeEnv(config, { INVITATIONS_OPEN: '1' }), config,
   });
-  assert.equal(check(open, 'onboarding_flags').status, 'warn');
+  const openEntry = check(open, 'onboarding_flags');
+  assert.equal(openEntry.status, 'warn');
+  assert.match(openEntry.message, /INVITATIONS_OPEN/);
   assert.equal(open.ok, true);
+  const legacy = checkPrivacy({
+    env: conservativeEnv(config, { INVITATIONS_OPEN: '0', ACCESS_REQUESTS_OPEN: '1' }), config,
+  });
+  const legacyEntry = check(legacy, 'onboarding_flags');
+  assert.equal(legacyEntry.status, 'warn');
+  assert.match(legacyEntry.message, /ACCESS_REQUESTS_OPEN is a forbidden legacy flag/);
+  assert.match(legacyEntry.message, /no effect/);
+  assert.equal(legacy.ok, true);
   const closed = checkPrivacy({ env: conservativeEnv(config, { INVITATIONS_OPEN: '0', ACCESS_REQUESTS_OPEN: '0' }), config });
-  assert.equal(check(closed, 'onboarding_flags').status, 'pass');
+  const closedEntry = check(closed, 'onboarding_flags');
+  assert.equal(closedEntry.status, 'pass');
+  assert.match(closedEntry.message, /disabled in code/);
 });
 
 test('onboarding flags accept the same truthy set as the server', () => {
   const config = approvedConfig();
-  // `invitationsOpen()` and `accessRequestsOpen()` accept `true`
-  // case-insensitively after trimming, so the preflight must report those as
-  // open instead of passing a closed switch.
+  // `invitationsOpen()` accepts `true` case-insensitively after trimming; the
+  // legacy `ACCESS_REQUESTS_OPEN` is inert but a truthy value is still reported
+  // as a warning so it cannot be left set unnoticed.
   for (const env of [
     { INVITATIONS_OPEN: 'true' },
     { INVITATIONS_OPEN: 'TRUE' },
     { INVITATIONS_OPEN: ' true ' },
+    { ACCESS_REQUESTS_OPEN: '1' },
     { ACCESS_REQUESTS_OPEN: 'TRUE' },
     { ACCESS_REQUESTS_OPEN: 'true' },
   ]) {

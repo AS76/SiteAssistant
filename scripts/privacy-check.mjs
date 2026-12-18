@@ -88,9 +88,10 @@ const INTEGRATIONS = [
 const configured = (env, name) => typeof env?.[name] === 'string' && env[name].trim().length > 0;
 const value = (env, name) => (typeof env?.[name] === 'string' ? env[name].trim() : '');
 const isSet = (env, name) => value(env, name) === '1';
-// `invitationsOpen()` and `accessRequestsOpen()` in the server accept `1` and
-// `true`, case-insensitively and after trimming. The preflight mirrors that set
-// so it cannot report onboarding closed while the server serves it open.
+// `invitationsOpen()` in the server accepts `1` and `true`, case-insensitively
+// and after trimming. The legacy `ACCESS_REQUESTS_OPEN` flag is inert: the
+// public access-request flow is disabled in code and `accessRequestsOpen()`
+// always returns false, so a truthy value is reported as a forbidden legacy flag.
 const isOpenFlag = (env, name) => ['1', 'true'].includes(value(env, name).toLowerCase());
 const pass = (id, message) => ({ id, status: 'pass', message });
 const warn = (id, message) => ({ id, status: 'warn', message });
@@ -159,11 +160,15 @@ function checkAuthBypass(env) {
 
 function checkOnboardingFlags(env) {
   const id = 'onboarding_flags';
-  const open = ['INVITATIONS_OPEN', 'ACCESS_REQUESTS_OPEN'].filter(name => isOpenFlag(env, name));
-  if (open.length) {
-    return warn(id, `${open.join(' and ')} is set to a truthy value (1 or true): onboarding is open by operator decision.`);
+  const findings = [];
+  if (isOpenFlag(env, 'INVITATIONS_OPEN')) {
+    findings.push('INVITATIONS_OPEN is set to a truthy value (1 or true): invitation creation is open by operator decision.');
   }
-  return pass(id, 'Invitation creation and access requests are closed by default.');
+  if (isOpenFlag(env, 'ACCESS_REQUESTS_OPEN')) {
+    findings.push('ACCESS_REQUESTS_OPEN is a forbidden legacy flag set to a truthy value (1 or true): the public access-request flow is disabled in code, access is invite-only, and this value has no effect.');
+  }
+  if (findings.length) return warn(id, findings.join(' '));
+  return pass(id, 'Invitation creation is closed by default and the legacy public access-request flow is disabled in code.');
 }
 
 function checkNotice(config, env) {

@@ -116,12 +116,11 @@ test('HTTP limiter: anonymous bursts, authenticated user buckets, expiry and aut
   t.assert.ok(keys.includes('ip:127.0.0.1'));
 
   // The closed request gate and the other auth routes answer before the general
-  // bucket; the legacy request flow is covered by its own invite-only suite.
-  for (const path of ['/api/auth/login', '/api/auth/forgot', '/api/auth/request', '/api/auth/password']) {
+  // bucket. The legacy gate is closed in code even under a hostile flag.
+  for (const path of ['/api/auth/login', '/api/auth/forgot', '/api/auth/password']) {
     const before = keys.length;
     const result = await as('owner', path, { method: 'POST', body: {} });
-    t.assert.strictEqual(result.status, path === '/api/auth/request' ? 403 : 400, path);
-    if (path === '/api/auth/request') t.assert.strictEqual(result.body.code, 'ACCESS_REQUESTS_CLOSED');
+    t.assert.strictEqual(result.status, 400, path);
     t.assert.strictEqual(result.headers['x-ratelimit-remaining'], undefined);
     t.assert.strictEqual(keys.length, before);
   }
@@ -130,9 +129,25 @@ test('HTTP limiter: anonymous bursts, authenticated user buckets, expiry and aut
   } });
   t.assert.strictEqual(loggedIn.status, 200);
   t.assert.ok(loggedIn.headers['set-cookie']);
-  // The exemption is exact: the decision route is not rate-limit exempt, so
-  // the exhausted general bucket still answers 429 before the closed gate.
-  t.assert.strictEqual((await request('/api/auth/request/decide?token=invalid')).status, 429);
+  const previousOpen = process.env.ACCESS_REQUESTS_OPEN;
+  process.env.ACCESS_REQUESTS_OPEN = '1';
+  t.after(() => {
+    if (previousOpen === undefined) delete process.env.ACCESS_REQUESTS_OPEN;
+    else process.env.ACCESS_REQUESTS_OPEN = previousOpen;
+  });
+  for (const [path, method, jsonBody] of [
+    ['/api/auth/request', 'POST', true], ['/api/auth/request', 'GET', true],
+    ['/api/auth/request', 'OPTIONS', true], ['/api/auth/request/decide', 'GET', false],
+    ['/api/auth/request/decide', 'POST', false], ['/api/auth/request/decide', 'OPTIONS', true],
+  ]) {
+    const before = keys.length;
+    const result = await as('owner', path, { method, body: method === 'POST' ? {} : undefined });
+    t.assert.strictEqual(result.status, 403, `${method} ${path}`);
+    if (jsonBody) t.assert.strictEqual(result.body.code, 'ACCESS_REQUESTS_CLOSED', `${method} ${path}`);
+    else t.assert.match(result.body, /ACCESS_REQUESTS_CLOSED/, `${method} ${path}`);
+    t.assert.strictEqual(result.headers['x-ratelimit-remaining'], undefined, `${method} ${path}`);
+    t.assert.strictEqual(keys.length, before, `${method} ${path}`);
+  }
   at = 61001;
   t.assert.strictEqual((await request()).status, 200);
   t.assert.strictEqual((await as('owner')).status, 200);

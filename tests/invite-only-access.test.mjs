@@ -1,11 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, extname } from 'node:path';
 import { createServer } from '../server/http.mjs';
 import { createInvitation } from '../server/invitations.mjs';
 import { changePermission, INVITATION_PERMISSION } from '../server/admin.mjs';
 import { createUser } from '../server/create-user.mjs';
+import { tokenHash } from '../server/auth.mjs';
 import { openTestDb } from './helpers/db.mjs';
 import { requestListener } from './helpers/auth.mjs';
 import { NOTICE_URL, approvedPrivacyConfig, privacyConfigIn, useNoticeUrl } from './helpers/privacy.mjs';
@@ -36,7 +38,7 @@ function useEnv(t, values) {
   });
 }
 
-// ACCESS_REQUESTS_OPEN is deliberately absent here: the closed state is the default.
+// ACCESS_REQUESTS_OPEN is absent by default: the closure is enforced in code.
 // New onboarding also needs an approved notice published over HTTPS, so the default
 // fixture carries one unless a test asks otherwise.
 async function fixture(t, { state = 'approved', mailer, noticeUrl = NOTICE_URL } = {}) {
@@ -53,14 +55,13 @@ async function fixture(t, { state = 'approved', mailer, noticeUrl = NOTICE_URL }
   return { db, mail, request };
 }
 
-async function seedPendingRequest(t) {
+// Existing pending legacy rows are kept untouched. Seed one directly in the
+// database, without going through the now-closed public endpoint.
+async function seedPendingRequest(t, { token = 'A'.repeat(43), address = email, requestedAt = new Date().toISOString() } = {}) {
   const f = await fixture(t, { state: 'approved' });
-  useEnv(t, { ACCESS_REQUESTS_OPEN: '1' });
-  const created = await f.request('/api/auth/request', { method: 'POST', body: { email } });
-  assert.equal(created.status, 202);
-  assert.equal(f.mail.length, 1);
-  useEnv(t, { ACCESS_REQUESTS_OPEN: undefined });
-  return f;
+  await f.db.run(`INSERT INTO signup_requests (id, email, decision_token_hash, status, requested_at, language)
+    VALUES (?, ?, ?, 'pending', ?, NULL)`, randomUUID(), address, tokenHash(token), requestedAt);
+  return { ...f, token };
 }
 
 async function invitationFixture(t, { noticeUrl = NOTICE_URL, state = 'approved', config = privacyConfig(state) } = {}) {
@@ -91,23 +92,30 @@ const activation = (f, token, body = {}) => f.request('/api/auth/activate', {
   method: 'POST', body: { token, password: chosenPassword, ...body },
 });
 
-test('T1 notice approved + flag closed: request refused, no row, no mail, no form', async t => {
+test('T1 notice approved + closed in code: request refused under any flag, no row, no mail, no form', async t => {
   const f = await fixture(t, { state: 'approved' });
-  const response = await f.request('/api/auth/request', { method: 'POST', body: { email } });
-  assert.equal(response.status, 403);
-  assert.equal(response.body.code, 'ACCESS_REQUESTS_CLOSED');
-  assert.deepEqual(await f.db.all('SELECT * FROM signup_requests'), []);
-  assert.equal(f.mail.length, 0);
+  for (const value of [undefined, '0', '1', 'true', 'TRUE', ' true ']) {
+    useEnv(t, { ACCESS_REQUESTS_OPEN: value });
+    const response = await f.request('/api/auth/request', { method: 'POST', body: { email } });
+    assert.equal(response.status, 403, String(value));
+    assert.equal(response.body.code, 'ACCESS_REQUESTS_CLOSED', String(value));
+    assert.ok(!response.body.error.includes(email), String(value));
+    assert.deepEqual(await f.db.all('SELECT * FROM signup_requests'), [], String(value));
+    assert.equal(f.mail.length, 0, String(value));
+  }
 });
 
-test('T1b the closure does not depend on the notice state', async t => {
+test('T1b the closure does not depend on the notice state or hostile flag', async t => {
   for (const state of ['pending-legal-review', 'example']) {
     const f = await fixture(t, { state });
-    const response = await f.request('/api/auth/request', { method: 'POST', body: { email } });
-    assert.equal(response.status, 403, state);
-    assert.equal(response.body.code, 'ACCESS_REQUESTS_CLOSED', state);
-    assert.deepEqual(await f.db.all('SELECT * FROM signup_requests'), [], state);
-    assert.equal(f.mail.length, 0, state);
+    for (const value of [undefined, '1', 'true']) {
+      useEnv(t, { ACCESS_REQUESTS_OPEN: value });
+      const response = await f.request('/api/auth/request', { method: 'POST', body: { email } });
+      assert.equal(response.status, 403, `${state}/${value}`);
+      assert.equal(response.body.code, 'ACCESS_REQUESTS_CLOSED', `${state}/${value}`);
+      assert.deepEqual(await f.db.all('SELECT * FROM signup_requests'), [], `${state}/${value}`);
+      assert.equal(f.mail.length, 0, `${state}/${value}`);
+    }
   }
 });
 
@@ -120,6 +128,7 @@ test('T2 notice pending + flag closed: notice pages 200 with review banner; no p
   }
   const blocked = await f.request('/api/auth/request/decide');
   assert.equal(blocked.status, 403);
+  assert.match(blocked.body, /ACCESS_REQUESTS_CLOSED/);
   assert.equal(blocked.headers['cache-control'], 'no-store');
 });
 
@@ -259,21 +268,23 @@ test('T4c invitation creation requires an approved notice published over HTTPS',
   assert.equal(f.mail.length, 1);
 });
 
-test('T4d access requests need an approved notice and an HTTPS URL, not just a publishable one', async t => {
-  const blocked = [
+test('T4d access requests stay closed regardless of notice state, HTTPS URL or hostile flag', async t => {
+  const states = [
     ['pending-legal-review', 'pending-legal-review', NOTICE_URL],
     ['approved without PRIVACY_NOTICE_URL', 'approved', null],
     ['approved with a non-HTTPS URL', 'approved', 'http://invite.example.invalid/privacy'],
+    ['approved with HTTPS URL', 'approved', NOTICE_URL],
   ];
-  for (const [label, state, noticeUrl] of blocked) {
+  for (const [label, state, noticeUrl] of states) {
     const f = await invitationFixture(t, { state, noticeUrl });
-    useEnv(t, { ACCESS_REQUESTS_OPEN: '1' });
-    const response = await f.request('/api/auth/request', { method: 'POST', body: { email } });
-    assert.equal(response.status, 503, label);
-    assert.equal(response.body.code, 'PRIVACY_NOTICE_UNAVAILABLE', label);
-    const requests = await f.db.all('SELECT id FROM signup_requests');
-    assert.deepEqual(requests, [], label);
-    assert.equal(f.mail.length, 0, label);
+    for (const value of ['1', 'true']) {
+      useEnv(t, { ACCESS_REQUESTS_OPEN: value });
+      const response = await f.request('/api/auth/request', { method: 'POST', body: { email } });
+      assert.equal(response.status, 403, `${label}/${value}`);
+      assert.equal(response.body.code, 'ACCESS_REQUESTS_CLOSED', `${label}/${value}`);
+      assert.deepEqual(await f.db.all('SELECT id FROM signup_requests'), [], `${label}/${value}`);
+      assert.equal(f.mail.length, 0, `${label}/${value}`);
+    }
   }
 });
 
@@ -395,85 +406,92 @@ test('T10 regression: sign-in, session cookie, /api/auth/me, logout and revocati
   assert.equal((await f.request('/api/auth/me', { cookie })).status, 401);
 });
 
-test('T11 pending request + flag closed: decide refuses with 403; no account, no mail', async t => {
+test('T11 pending legacy request + hostile flag: GET/POST decide always 403, row untouched, no disclosure', async t => {
   const f = await seedPendingRequest(t);
-  const url = /https:\/\/[^\s]+/.exec(f.mail[0].text)[0];
-  const token = new URL(url).searchParams.get('token');
-  const get = await f.request(`/api/auth/request/decide?token=${token}`);
-  assert.equal(get.status, 403);
-  assert.match(get.body, /ACCESS_REQUESTS_CLOSED/);
-  assert.ok(!get.body.includes('<form'));
+  const before = await f.db.get('SELECT * FROM signup_requests');
+  const users = await f.db.all('SELECT * FROM users');
+  const resets = await f.db.all('SELECT * FROM password_resets');
+  for (const value of ['1', 'true', 'TRUE', ' true ']) {
+    useEnv(t, { ACCESS_REQUESTS_OPEN: value });
+    for (const [method, decision] of [['GET', null], ['POST', 'approve'], ['POST', 'reject'], ['POST', 'delete']]) {
+      const response = method === 'GET'
+        ? await f.request(`/api/auth/request/decide?token=${f.token}&decision=approve`)
+        : await f.request('/api/auth/request/decide', {
+          method, rawBody: new URLSearchParams({ token: f.token, decision }).toString(),
+          headers: { 'content-type': 'application/x-www-form-urlencoded' },
+        });
+      assert.equal(response.status, 403, `${value}/${method}/${decision}`);
+      assert.match(response.body, /ACCESS_REQUESTS_CLOSED/, `${value}/${method}/${decision}`);
+      assert.ok(!response.body.includes(email), `${value}/${method}/${decision}: applicant disclosed`);
+      assert.ok(!response.body.includes(f.token), `${value}/${method}/${decision}: token disclosed`);
+      assert.ok(!response.body.includes('<form'), `${value}/${method}/${decision}`);
+      assert.equal(response.headers['referrer-policy'], 'no-referrer');
+      assert.equal(response.headers['cache-control'], 'no-store');
+    }
+    assert.deepEqual(await f.db.get('SELECT * FROM signup_requests'), before, String(value));
+    assert.deepEqual(await f.db.all('SELECT * FROM users'), users, String(value));
+    assert.deepEqual(await f.db.all('SELECT * FROM password_resets'), resets, String(value));
+    assert.equal(f.mail.length, 0, String(value));
+  }
+});
+
+test('T12 notice approved + hostile flag: request 403; decide blocked for GET/POST; no mail', async t => {
+  const f = await seedPendingRequest(t);
+  useEnv(t, { ACCESS_REQUESTS_OPEN: 'true' });
+  assert.equal((await f.request('/api/auth/request', { method: 'POST', body: { email: 'second@example.invalid' } })).status, 403);
   const post = await f.request('/api/auth/request/decide', {
-    method: 'POST', rawBody: new URLSearchParams({ token, decision: 'approve' }).toString(),
+    method: 'POST',
+    rawBody: new URLSearchParams({ token: f.token, decision: 'approve' }).toString(),
     headers: { 'content-type': 'application/x-www-form-urlencoded' },
   });
   assert.equal(post.status, 403);
   assert.match(post.body, /ACCESS_REQUESTS_CLOSED/);
-  assert.match(post.body, /Invite-only/);
-  assert.deepEqual(await f.db.all('SELECT id FROM users'), []);
-  assert.equal(f.mail.length, 1);
+  const get = await f.request(`/api/auth/request/decide?token=${f.token}`);
+  assert.equal(get.status, 403);
+  assert.match(get.body, /ACCESS_REQUESTS_CLOSED/);
+  assert.equal(f.mail.length, 0);
+  assert.deepEqual(await f.db.all('SELECT * FROM users'), []);
   assert.equal((await f.db.get('SELECT status FROM signup_requests')).status, 'pending');
 });
 
-test('T12 notice approved + flag closed: request 403; decide blocked; no mail', async t => {
+test('T12b a pending legacy row cannot be approved or rejected when the HTTPS notice URL is gone', async t => {
   const f = await seedPendingRequest(t);
-  assert.equal((await f.request('/api/auth/request', { method: 'POST', body: { email: 'second@example.invalid' } })).status, 403);
-  const post = await f.request('/api/auth/request/decide', {
-    method: 'POST',
-    rawBody: new URLSearchParams({ token: 'A'.repeat(43), decision: 'approve' }).toString(),
-    headers: { 'content-type': 'application/x-www-form-urlencoded' },
-  });
-  assert.equal(post.status, 403);
-  assert.equal((await f.request('/api/auth/request/decide')).status, 403);
-  assert.equal(f.mail.length, 1);
-  assert.deepEqual(await f.db.all('SELECT id FROM users'), []);
-});
-
-test('T12b a pending request collected under an approved notice cannot be approved once the HTTPS notice URL is gone; reject still closes it', async t => {
-  const f = await seedPendingRequest(t);
-  const token = new URL(/https:\/\/[^\s]+/.exec(f.mail[0].text)[0]).searchParams.get('token');
-  // Same server, same pending row: only the published notice disappears.
   useEnv(t, { ACCESS_REQUESTS_OPEN: '1', PRIVACY_NOTICE_URL: undefined });
   const decide = decision => f.request('/api/auth/request/decide', {
-    method: 'POST', rawBody: new URLSearchParams({ token, decision }).toString(),
+    method: 'POST', rawBody: new URLSearchParams({ token: f.token, decision }).toString(),
     headers: { 'content-type': 'application/x-www-form-urlencoded' },
   });
-  const approved = await decide('approve');
-  assert.equal(approved.status, 503);
-  assert.match(approved.body, /PRIVACY_NOTICE_UNAVAILABLE/);
-  assert.doesNotMatch(approved.body, /<form/);
+  for (const decision of ['approve', 'reject']) {
+    const response = await decide(decision);
+    assert.equal(response.status, 403, decision);
+    assert.match(response.body, /ACCESS_REQUESTS_CLOSED/, decision);
+    assert.ok(!response.body.includes(email), decision);
+  }
   assert.equal((await f.db.get('SELECT status FROM signup_requests')).status, 'pending');
+  assert.equal((await f.db.get('SELECT decided_at FROM signup_requests')).decided_at, null);
   assert.deepEqual(await f.db.all('SELECT id FROM users'), []);
   assert.deepEqual(await f.db.all('SELECT id FROM sessions'), []);
-  assert.equal(f.mail.length, 1);
-  // Rejection creates nothing and stays a legitimate safety action.
-  const rejected = await decide('reject');
-  assert.equal(rejected.status, 200);
-  assert.match(rejected.body, /Request rejected/);
-  assert.equal((await f.db.get('SELECT status FROM signup_requests')).status, 'rejected');
-  assert.deepEqual(await f.db.all('SELECT id FROM users'), []);
-  assert.deepEqual(await f.db.all('SELECT id FROM sessions'), []);
-  assert.equal(f.mail.length, 1);
+  assert.equal(f.mail.length, 0);
 });
 
-test('T12c a second server with a non-approved notice cannot approve a request pending on the same database', async t => {
+test('T12c a second server with a non-approved notice cannot approve a pending legacy row either', async t => {
   const f = await seedPendingRequest(t);
-  const token = new URL(/https:\/\/[^\s]+/.exec(f.mail[0].text)[0]).searchParams.get('token');
   useEnv(t, { ACCESS_REQUESTS_OPEN: '1' });
   const request = requestListener(createServer(f.db, {
     mailer: async message => { f.mail.push(message); }, ownerEmail, publicUrl,
     privacyConfig: privacyConfig('pending-legal-review'),
   }));
   const approved = await request('/api/auth/request/decide', {
-    method: 'POST', rawBody: new URLSearchParams({ token, decision: 'approve' }).toString(),
+    method: 'POST', rawBody: new URLSearchParams({ token: f.token, decision: 'approve' }).toString(),
     headers: { 'content-type': 'application/x-www-form-urlencoded' },
   });
-  assert.equal(approved.status, 503);
-  assert.match(approved.body, /PRIVACY_NOTICE_UNAVAILABLE/);
+  assert.equal(approved.status, 403);
+  assert.match(approved.body, /ACCESS_REQUESTS_CLOSED/);
+  assert.ok(!approved.body.includes(email));
   assert.equal((await f.db.get('SELECT status FROM signup_requests')).status, 'pending');
   assert.deepEqual(await f.db.all('SELECT id FROM users'), []);
   assert.deepEqual(await f.db.all('SELECT id FROM sessions'), []);
-  assert.equal(f.mail.length, 1);
+  assert.equal(f.mail.length, 0);
 });
 
 test('T13 password recovery answers 202 for existing and nonexistent accounts alike', async t => {
@@ -488,30 +506,25 @@ test('T13 password recovery answers 202 for existing and nonexistent accounts al
   assert.equal(f.mail[0].to, email);
 });
 
-test('T14 no clear-text password travels in any mail flow', async t => {
+test('T14 no clear-text password travels in any mail flow; legacy approval is unreachable', async t => {
   const root = new URL('../', import.meta.url).pathname;
   const mail = readFileSync(join(root, 'server/auth-mail.mjs'), 'utf8');
   const signup = readFileSync(join(root, 'server/signup.mjs'), 'utf8');
   assert.ok(!/Temporary password|Password temporanea/i.test(mail));
   assert.ok(!signup.includes('temporaryPassword'));
   assert.ok(!mail.includes('welcomeEmail({ password'));
-  // A legacy approval still sends only a one-time set-password link.
+  assert.match(signup, /export function accessRequestsOpen\(\) \{\s*return false;\s*\}/);
+  // Password recovery still mails a one-time reset link, never a password.
   const f = await fixture(t, { state: 'approved' });
+  await createUser(f.db, { email, name: 'Synthetic applicant', password: chosenPassword });
   useEnv(t, { ACCESS_REQUESTS_OPEN: '1' });
-  assert.equal((await f.request('/api/auth/request', { method: 'POST', body: { email } })).status, 202);
-  const url = /https:\/\/[^\s]+/.exec(f.mail[0].text)[0];
-  const token = new URL(url).searchParams.get('token');
-  const decided = await f.request('/api/auth/request/decide', {
-    method: 'POST', rawBody: new URLSearchParams({ token, decision: 'approve' }).toString(),
-    headers: { 'content-type': 'application/x-www-form-urlencoded' },
-  });
-  assert.equal(decided.status, 200);
-  assert.equal(f.mail.length, 2);
-  const welcome = f.mail[1];
-  assert.doesNotMatch(welcome.text, /Temporary password|Password temporanea/i);
-  assert.doesNotMatch(welcome.html, /Temporary password|Password temporanea/i);
-  assert.match(welcome.text, /\/api\/auth\/reset\?token=/);
-  assert.equal((await f.request('/api/auth/forgot', { method: 'POST', body: { email } })).status, 202);
+  assert.equal((await f.request('/api/auth/request', { method: 'POST', body: { email } })).status, 403);
+  const forgot = await f.request('/api/auth/forgot', { method: 'POST', body: { email } });
+  assert.equal(forgot.status, 202);
+  assert.equal(f.mail.length, 1);
+  assert.match(f.mail[0].text, /\/api\/auth\/reset\?token=/);
+  assert.doesNotMatch(f.mail[0].text, /Temporary password|Password temporanea/i);
+  assert.doesNotMatch(f.mail[0].html, /Temporary password|Password temporanea/i);
   for (const message of f.mail) {
     assert.doesNotMatch(message.text, /Temporary password|Password temporanea/i);
   }

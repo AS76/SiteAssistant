@@ -14,7 +14,7 @@ import { sendMail, MailNotConfiguredError, MailDeliveryError } from './auth-mail
 import { createStaticHandler } from './static-dev.mjs';
 import { languageFromRequest, loadPrivacyConfig, noticeStatus, onboardingNotice, privacyResponse } from './privacy.mjs';
 import { acknowledgePrivacyNotice, decidePrivacyConsent, noticeStatusForUser, privacyReackGate } from './privacy-notices.mjs';
-import { normalizeEmail, requestSignup, readSignupRequest, decideSignup, changePassword, forgotPassword, decisionPage, RESET_PATH, readPasswordReset, confirmPasswordReset, resetPage, accessRequestsOpen } from './signup.mjs';
+import { normalizeEmail, changePassword, forgotPassword, decisionPage, RESET_PATH, readPasswordReset, confirmPasswordReset, resetPage } from './signup.mjs';
 import { conditionsResponse } from './conditions.mjs';
 import { ACTIVATION_PATH, activationPage, activationScriptHash, activateInvitation, createInvitation, invitationMessage, readInvitation, revokeInvitation } from './invitations.mjs';
 import { canManageInvitations } from './admin.mjs';
@@ -234,7 +234,7 @@ const reconciliationHttpErrorKeys = {
   TOOL_NOT_FOUND: 'toolNotFound', TOOL_INVALID: 'toolInvalid',
   INVALID_JSON: 'invalidData', VALIDATION_ERROR: 'invalidData', RATE_LIMITED: 'rateLimited',
 };
-const rateLimitExempt = new Set(['/api/auth/login', '/api/auth/forgot', '/api/auth/password', '/api/auth/request', activatePath, invitationsPath]);
+const rateLimitExempt = new Set(['/api/auth/login', '/api/auth/forgot', '/api/auth/password', activatePath, invitationsPath]);
 // Cookie-authenticated auth writes covered by the same-origin guard: the POST
 // routes in this set plus DELETE of an own-session revoke (matched below).
 // Reads, public forms and the rest of the API keep their existing checks.
@@ -256,8 +256,8 @@ const noticeGateExempt = (path, method) =>
   (path === '/api/privacy/notice/ack' && method === 'POST') ||
   (path === '/api/privacy/consent' && method === 'POST');
 const authBypassExcluded = new Set([
-  '/api/auth/login', '/api/auth/logout', '/api/auth/forgot', '/api/auth/request',
-  '/api/auth/request/decide', '/api/auth/password', '/api/auth/me', '/api/auth/me/preferences', '/api/health', RESET_PATH, activatePath,
+  '/api/auth/login', '/api/auth/logout', '/api/auth/forgot',
+  '/api/auth/password', '/api/auth/me', '/api/auth/me/preferences', '/api/health', RESET_PATH, activatePath,
 ]);
 const browserPolicy = [
   "default-src 'self'", "base-uri 'none'", "frame-ancestors 'none'", "object-src 'none'",
@@ -446,7 +446,7 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
   trustedProxyIps = process.env.TRUSTED_PROXY_IPS || '',
   mailer = sendMail, ownerEmail = process.env.OWNER_EMAIL,
   publicUrl = process.env.PUBLIC_URL,
-  requestLimiter = createAuthRequestLimiter(), forgotLimiter = createAuthRequestLimiter(), passwordLimiter = createAuthRequestLimiter(),
+  forgotLimiter = createAuthRequestLimiter(), passwordLimiter = createAuthRequestLimiter(),
   userLimiter = createRateLimiter({ max: Number(process.env.RATE_LIMIT_USER_PER_MIN ?? 600) }),
   anonLimiter = createRateLimiter({ max: Number(process.env.RATE_LIMIT_ANON_PER_MIN ?? 60) }),
   storage = new S3Storage(),
@@ -511,11 +511,16 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
       response.setHeader('Access-Control-Expose-Headers', 'X-Total-Count, X-Limit, X-Offset, X-WBS-Scope, X-RateLimit-Remaining, Retry-After, X-Content-SHA256, Link');
     }
     if (request.method === 'OPTIONS') {
+      let preflightPath = null;
+      try { preflightPath = new URL(request.url, 'http://127.0.0.1').pathname; } catch { /* handled below */ }
+      if (preflightPath === '/api/auth/request' || preflightPath === '/api/auth/request/decide') {
+        return json(response, 403, { error: messages.en.accessRequestsClosed, code: 'ACCESS_REQUESTS_CLOSED' });
+      }
       response.writeHead(204);
       response.end();
       return;
     }
-    let url, path, reconciliationRoute, user = null, isDecision = false;
+    let url, path, reconciliationRoute, user = null;
     const errorBody = (error, code) => {
       const assetRoute = path === '/api/assets' || path?.startsWith('/api/assets/');
       if (!reconciliationRoute && !assetRoute) return { error, code };
@@ -536,6 +541,20 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
       const taskAssignmentDetail = /^\/api\/tasks\/[^/]+$/.test(path) && url.searchParams.get('include') === 'assignment_history';
       const deviationRegistryDetail = /^\/api\/deviations\/[^/]+$/.test(path) && url.searchParams.get('include') === 'registry_history';
       const method = request.method;
+      // Invite-only policy: the legacy public access-request endpoints are closed
+      // in code. Answer before authentication, rate limiting, body reading, any
+      // database lookup, mail delivery or token consumption, regardless of
+      // ACCESS_REQUESTS_OPEN, notice state or headers. No pending request may be
+      // approved or rejected through HTTP.
+      if (path === '/api/auth/request' || path === '/api/auth/request/decide') {
+        if (path === '/api/auth/request/decide') {
+          response.setHeader('Referrer-Policy', 'no-referrer');
+          response.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'");
+          return html(response, 403, 'Invite-only access: the public form is closed. Accesso su invito personale: il modulo pubblico è chiuso. (ACCESS_REQUESTS_CLOSED)');
+        }
+        const language = languageFromRequest(request, url);
+        return json(response, 403, { error: messages[language].accessRequestsClosed, code: 'ACCESS_REQUESTS_CLOSED' });
+      }
       // Origin gate for cookie-authenticated auth writes: before the body is read,
       // before authentication and before any session or password mutation.
       if ((method === 'POST' && sameOriginAuthWrites.has(path))
@@ -620,31 +639,6 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
           }
         }
       }
-      isDecision = path === '/api/auth/request/decide' && ['GET', 'POST'].includes(method);
-      if (isDecision) {
-        response.setHeader('Referrer-Policy', 'no-referrer');
-        response.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'");
-        if (!accessRequestsOpen()) {
-          return html(response, 403, 'Invite-only access: the public form is closed. Accesso su invito personale: il modulo pubblico è chiuso. (ACCESS_REQUESTS_CLOSED)');
-        }
-        if (method === 'GET') {
-          const token = url.searchParams.get('token');
-          const row = await readSignupRequest(db, token);
-          return html(response, 200, 'Esamina la richiesta e scegli se approvarla o rifiutarla.', { email: row.email, requested_at: row.requested_at, token });
-        }
-        const form = await readForm(request);
-        const requested = form.get('decision');
-        // Approval creates the account and sends mail, so it needs the same
-        // approved notice as the rest of onboarding: a request collected while
-        // the notice was approved cannot be approved after it stops being one.
-        // Rejection stays available because it creates nothing and only closes
-        // the request.
-        if (requested === 'approve' && !onboardingNotice(privacyConfig).approved) {
-          return html(response, 503, 'Il modulo per aprire un account è temporaneamente sospeso: l\'informativa privacy non è ancora pubblicata su questa installazione. The form to open an account is temporarily suspended: the privacy notice is not published yet on this installation. (PRIVACY_NOTICE_UNAVAILABLE)');
-        }
-        const decision = await decideSignup(db, form.get('token'), requested, { mailer, demoSandbox, publicUrl });
-        return html(response, 200, decision === 'approve' ? 'Request approved. A one-time link to choose a password has been emailed to the applicant.' : 'Request rejected. No account was created.');
-      }
       if (path === RESET_PATH && ['GET', 'POST'].includes(method)) {
         response.setHeader('Referrer-Policy', 'no-referrer');
         response.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'");
@@ -666,28 +660,12 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
         response.writeHead(status, { 'Content-Type': 'text/html; charset=utf-8' });
         return response.end(resetPage(language, state, token));
       }
-      if (path === '/api/auth/request' && method === 'POST' && !accessRequestsOpen()) {
-        const language = languageFromRequest(request, url);
-        return json(response, 403, { error: messages[language].accessRequestsClosed, code: 'ACCESS_REQUESTS_CLOSED' });
-      }
-      if (['/api/auth/request', '/api/auth/forgot'].includes(path) && method === 'POST') {
+      if (path === '/api/auth/forgot' && method === 'POST') {
         const input = await readJson(request);
         const email = normalizeEmail(input.email);
-        const signup = path === '/api/auth/request';
-        if (signup && input.language != null && !['it', 'en'].includes(input.language)) {
-          throw new RepositoryError(400, 'Language must be it, en or null.', 'VALIDATION_ERROR');
-        }
-        (signup ? requestLimiter : forgotLimiter).attempt(ip, email);
-        if (signup && !onboardingNotice(privacyConfig).approved) {
-          const language = input.language ?? languageFromRequest(request, url);
-          const message = messages[language].signupPrivacyUnavailable;
-          return json(response, 503, { error: message, code: 'PRIVACY_NOTICE_UNAVAILABLE' });
-        }
-        // Preflight also covers no-op cases, keeping configuration errors uniform.
-        if (signup && (typeof ownerEmail !== 'string' || !ownerEmail.trim())) throw new MailNotConfiguredError();
+        forgotLimiter.attempt(ip, email);
         mailer.assertConfigured?.();
-        if (signup) await requestSignup(db, email, { mailer, ownerEmail, publicUrl, language: input.language });
-        else await forgotPassword(db, email, { mailer, publicUrl, language: input.language });
+        await forgotPassword(db, email, { mailer, publicUrl, language: input.language });
         return json(response, 202, { status: 'accepted' });
       }
       if (path === '/api/health' && method === 'GET') return json(response, 200, {
@@ -2376,7 +2354,6 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
       if (error instanceof MailNotConfiguredError || error instanceof MailDeliveryError) {
         return json(response, 503, { error: error.message, code: error.code });
       }
-      if (isDecision && error instanceof RepositoryError && error.code !== 'INVALID_FORM') return html(response, error.status, error.message);
       if (error instanceof RepositoryError) {
         if (error.retryAfter) response.setHeader('Retry-After', String(error.retryAfter));
         json(response, error.status, { ...errorBody(error.message, error.code),
