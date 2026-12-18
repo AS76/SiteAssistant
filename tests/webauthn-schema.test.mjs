@@ -5,23 +5,33 @@ import { SqliteStorage } from '../server/storage/sqlite.mjs';
 import { translatePlaceholders } from '../server/storage/pg.mjs';
 import { createWebAuthn } from '../server/webauthn.mjs';
 import { migrate } from '../server/migrations/index.mjs';
+import { applyRetention, planRetention, retentionPolicy } from '../server/retention.mjs';
+
+async function openSchemaDb(t, driver) {
+  if (driver === 'sqlite') {
+    const db = new SqliteStorage(':memory:');
+    t.after(() => db.close());
+    await db.exec('PRAGMA foreign_keys = ON');
+    return db;
+  }
+  const pg = new PGlite();
+  t.after(() => pg.close());
+  const adapt = connection => ({
+    kind: 'pg',
+    exec: sql => connection.exec(sql),
+    get: async (sql, ...params) => (await connection.query(translatePlaceholders(sql), params)).rows[0],
+    all: async (sql, ...params) => (await connection.query(translatePlaceholders(sql), params)).rows,
+    run: async (sql, ...params) => {
+      const result = await connection.query(translatePlaceholders(sql), params);
+      return { rowCount: result.affectedRows ?? result.rowCount ?? 0 };
+    },
+  });
+  return { ...adapt(pg), transaction: fn => pg.transaction(tx => fn(adapt(tx))) };
+}
 
 for (const driver of ['sqlite', 'pg']) {
   test(`035 WebAuthn schema constraints and append-only audit on ${driver}`, async t => {
-    let db;
-    if (driver === 'sqlite') {
-      db = new SqliteStorage(':memory:'); t.after(() => db.close());
-      await db.exec('PRAGMA foreign_keys = ON');
-    } else {
-      const pg = new PGlite(); t.after(() => pg.close());
-      const adapt = connection => ({
-        exec: sql => connection.exec(sql),
-        get: async (sql, ...params) => (await connection.query(translatePlaceholders(sql), params)).rows[0],
-        all: async (sql, ...params) => (await connection.query(translatePlaceholders(sql), params)).rows,
-        run: (sql, ...params) => connection.query(translatePlaceholders(sql), params),
-      });
-      db = { ...adapt(pg), transaction: fn => pg.transaction(tx => fn(adapt(tx))) };
-    }
+    const db = await openSchemaDb(t, driver);
     await migrate(db, { driver });
     const user = randomUUID(), id = randomUUID(), at = '2026-01-01T00:00:00.000Z';
     await db.run(`INSERT INTO users (id, email, name, password_hash, password_algo, created_at)
@@ -69,5 +79,54 @@ for (const driver of ['sqlite', 'pg']) {
         ['sessions', 'credential_id', 'uuid'],
       ]) t.assert.equal(columns.find(c => c.table_name === table && c.column_name === column).udt_name, type);
     }
+  });
+
+  test(`retention deletes only expired WebAuthn challenges on ${driver === 'pg' ? 'PGlite' : 'SQLite'}`, async t => {
+    const db = await openSchemaDb(t, driver);
+    await migrate(db, { driver });
+    const now = new Date('2026-06-15T12:00:00.000Z');
+    const shift = ms => new Date(now.getTime() + ms).toISOString();
+    const userId = randomUUID(), credentialId = randomUUID();
+    const expiredUnused = randomUUID(), expiredUsed = randomUUID();
+    const unexpiredUsed = randomUUID(), unexpiredUnused = randomUUID();
+    await db.run(`INSERT INTO users (id, email, name, password_hash, password_algo, created_at)
+      VALUES (?, 'retention-schema@example.invalid', 'Synthetic retention user', 'unused', 'scrypt', ?)`,
+    userId, shift(-200 * 86400000));
+    await db.run(`INSERT INTO webauthn_credentials
+      (id, user_id, credential_id, public_key, sign_count, transports, name, backup_eligible, backup_state, user_verified, created_at)
+      VALUES (?, ?, 'synthetic-credential-retention', ?, 0, '[]', 'Synthetic test passkey', TRUE, FALSE, TRUE, ?)`,
+    credentialId, userId, Buffer.from([1, 2]), shift(-100 * 86400000));
+    const insert = (id, { expiresAt, usedAt = null }) => db.run(`INSERT INTO webauthn_challenges
+      (id, user_id, kind, challenge_hash, expires_at, used_at, created_at)
+      VALUES (?, ?, 'authentication', ?, ?, ?, ?)`,
+    id, userId, `synthetic-schema-challenge-${id}`, expiresAt, usedAt, now.toISOString());
+    await insert(expiredUnused, { expiresAt: shift(-60000) });
+    await insert(expiredUsed, { expiresAt: shift(-60000), usedAt: shift(-90000) });
+    await insert(unexpiredUsed, { expiresAt: shift(60000), usedAt: shift(-30000) });
+    await insert(unexpiredUnused, { expiresAt: shift(60000) });
+
+    const plan = await planRetention(db, { now, policy: retentionPolicy({}) });
+    t.assert.equal(plan.cutoffs.webauthnChallenges, now.toISOString());
+    t.assert.equal(plan.counts.expiredWebauthnChallenges, 2);
+    const logs = [];
+    const applied = await applyRetention(db, plan, { apply: true, now, log: entry => logs.push(entry) });
+    t.assert.equal(applied.deleted.expiredWebauthnChallenges, 2);
+    t.assert.deepEqual(logs.find(entry => entry.step === 'expiredWebauthnChallenges'), {
+      step: 'expiredWebauthnChallenges', planned: 2, deleted: 2, applied: true, skipped: null, at: now.toISOString(),
+    });
+    const remaining = (await db.all('SELECT id FROM webauthn_challenges')).map(row => row.id).sort();
+    t.assert.deepEqual(remaining, [unexpiredUsed, unexpiredUnused].sort());
+    const credential = await db.get(
+      'SELECT id, user_id, credential_id FROM webauthn_credentials WHERE id = ?', credentialId);
+    t.assert.equal(credential.id, credentialId);
+    t.assert.equal(credential.user_id, userId);
+    t.assert.equal(credential.credential_id, 'synthetic-credential-retention');
+    const user = await db.get(
+      'SELECT id, email, password_hash, disabled_at, restricted_at FROM users WHERE id = ?', userId);
+    t.assert.equal(user.id, userId);
+    t.assert.equal(user.email, 'retention-schema@example.invalid');
+    t.assert.equal(user.password_hash, 'unused');
+    t.assert.equal(user.disabled_at, null);
+    t.assert.equal(user.restricted_at, null);
   });
 }

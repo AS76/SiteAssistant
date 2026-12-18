@@ -12,6 +12,7 @@ export const DEFAULT_RETENTION = Object.freeze({
   demoAccountInactiveDays: 30,
   demoAccountDeletionGraceDays: 60,
   maxExpiredSessions: 10000,
+  maxExpiredWebauthnChallenges: 10000,
   maxAuthEvents: 100000,
   maxSignupRequests: 5000,
   maxExpiredInvitations: 5000,
@@ -40,6 +41,8 @@ export function retentionPolicy(env = process.env) {
     demoAccountDeletionGraceDays: positive(env.RETENTION_DEMO_ACCOUNT_DELETION_GRACE_DAYS,
       DEFAULT_RETENTION.demoAccountDeletionGraceDays),
     maxExpiredSessions: positive(env.RETENTION_MAX_SESSIONS, DEFAULT_RETENTION.maxExpiredSessions),
+    maxExpiredWebauthnChallenges: positive(env.RETENTION_MAX_EXPIRED_WEBAUTHN_CHALLENGES,
+      DEFAULT_RETENTION.maxExpiredWebauthnChallenges),
     maxAuthEvents: positive(env.RETENTION_MAX_AUTH_EVENTS, DEFAULT_RETENTION.maxAuthEvents),
     maxSignupRequests: positive(env.RETENTION_MAX_SIGNUP_REQUESTS, DEFAULT_RETENTION.maxSignupRequests),
     maxExpiredInvitations: positive(env.RETENTION_MAX_INVITATIONS, DEFAULT_RETENTION.maxExpiredInvitations),
@@ -51,6 +54,11 @@ const isoBefore = (now, days) => new Date(now.getTime() - days * 24 * 60 * 60 * 
 
 const expiredSessions = `WHERE (revoked_at IS NOT NULL AND revoked_at < ?)
   OR (revoked_at IS NULL AND expires_at < ?)`;
+// A WebAuthn challenge is already unusable at its expiry boundary: the consume
+// path requires `expires_at > now`, so both used and unused rows are eligible
+// once `expires_at <= now`. The same predicate is shared by plan, apply recount
+// and DELETE.
+const expiredWebauthnChallenges = 'WHERE expires_at <= ?';
 // An invitation that was actually used, or that an administrator revoked, is
 // history rather than an abandoned row. `acceptance_state` must not appear here:
 // migration 085 defines 'accepted' as the mail transport accepting the message,
@@ -157,6 +165,7 @@ export async function pruneAuthEvents(db, { cutoff, now = new Date(), userId = n
 
 export async function planRetention(db, { now = new Date(), policy = DEFAULT_RETENTION } = {}) {
   const sessionCutoff = isoBefore(now, policy.expiredSessionsDays);
+  const webauthnChallengeCutoff = now.toISOString();
   const authCutoff = isoBefore(now, policy.authEventsDays);
   const auditEventsCutoff = isoBefore(now, policy.auditEventsDays);
   const assistantUsageCutoff = isoBefore(now, policy.assistantUsageDays);
@@ -169,6 +178,8 @@ export async function planRetention(db, { now = new Date(), policy = DEFAULT_RET
   const counts = {
     expiredSessions: Number((await db.get(`SELECT COUNT(*) AS total FROM sessions ${expiredSessions}`,
       sessionCutoff, sessionCutoff)).total),
+    expiredWebauthnChallenges: Number((await db.get(`SELECT COUNT(*) AS total FROM webauthn_challenges
+      ${expiredWebauthnChallenges}`, webauthnChallengeCutoff)).total),
     authEvents: Number((await db.get(`SELECT COUNT(*) AS total ${authEventsOlderThan}`, authCutoff)).total),
     authEventsHeld: Number((await db.get(`SELECT COUNT(DISTINCT a.id) AS total ${heldAuthEvents}`, authCutoff)).total),
     auditEvents: Number((await db.get(`SELECT COUNT(*) AS total FROM audit_events WHERE at < ?`,
@@ -188,6 +199,7 @@ export async function planRetention(db, { now = new Date(), policy = DEFAULT_RET
   };
   const limits = {
     expiredSessions: policy.maxExpiredSessions,
+    expiredWebauthnChallenges: policy.maxExpiredWebauthnChallenges,
     authEvents: policy.maxAuthEvents,
     closedSignupRequests: policy.maxSignupRequests,
     pendingSignupRequests: policy.maxSignupRequests,
@@ -201,6 +213,7 @@ export async function planRetention(db, { now = new Date(), policy = DEFAULT_RET
     policy,
     cutoffs: {
       sessions: sessionCutoff,
+      webauthnChallenges: webauthnChallengeCutoff,
       authEvents: authCutoff,
       auditEvents: auditEventsCutoff,
       assistantUsage: assistantUsageCutoff,
@@ -235,6 +248,7 @@ export async function applyRetention(db, plan, { apply = false, now = new Date()
   if (!apply) {
     const steps = Object.entries({
       expiredSessions: plan.counts.expiredSessions,
+      expiredWebauthnChallenges: plan.counts.expiredWebauthnChallenges,
       authEvents: plan.counts.authEvents,
       closedSignupRequests: plan.counts.closedSignupRequests,
       pendingSignupRequests: plan.counts.pendingSignupRequests,
@@ -279,6 +293,20 @@ export async function applyRetention(db, plan, { apply = false, now = new Date()
       if (total > limit) return { skipped: true, deleted: 0 };
       return { skipped: false, deleted: Number((await tx.run(`DELETE FROM sessions ${expiredSessions}`,
         cutoffs.sessions, cutoffs.sessions)).rowCount || 0) };
+    }));
+
+  // Expired WebAuthn challenges have no user-facing authority mutation: they
+  // are already invalid for authentication at the plan reference cutoff, and
+  // the expiry-filtered delete shares one transaction with its eligibility
+  // recount. The consume predicate independently prevents claiming expired rows.
+  const webauthnChallenges = await run('expiredWebauthnChallenges',
+    plan.counts.expiredWebauthnChallenges, plan.limits?.expiredWebauthnChallenges,
+    async limit => db.transaction(async tx => {
+      const total = Number((await tx.get(`SELECT COUNT(*) AS total FROM webauthn_challenges
+        ${expiredWebauthnChallenges}`, cutoffs.webauthnChallenges)).total);
+      if (total > limit) return { skipped: true, deleted: 0 };
+      return { skipped: false, deleted: Number((await tx.run(`DELETE FROM webauthn_challenges
+        ${expiredWebauthnChallenges}`, cutoffs.webauthnChallenges)).rowCount || 0) };
     }));
 
   // Disabling an account and revoking its sessions is one unit of work: the same
@@ -352,6 +380,7 @@ export async function applyRetention(db, plan, { apply = false, now = new Date()
     applied: true,
     deleted: {
       expiredSessions: sessions.deleted,
+      expiredWebauthnChallenges: webauthnChallenges.deleted,
       authEvents: authEvents.deleted,
       closedSignupRequests: closed.deleted,
       expiredInvitations: invitations.deleted,
