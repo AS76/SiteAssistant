@@ -100,7 +100,7 @@ const fail = (id, message) => ({ id, status: 'fail', message });
 function checkPublicUrl(env) {
   const id = 'public_url';
   const raw = value(env, 'PUBLIC_URL');
-  if (!raw) return fail(id, 'PUBLIC_URL is not set: invitations, access requests and mail links fail closed.');
+  if (!raw) return fail(id, 'PUBLIC_URL is not set: invitations, password reset and mail links fail closed.');
   let url;
   try { url = new URL(raw); } catch { return fail(id, 'PUBLIC_URL does not parse as a URL.'); }
   if (url.protocol !== 'https:') return fail(id, 'PUBLIC_URL is not an HTTPS origin.');

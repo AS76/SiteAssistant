@@ -53,7 +53,7 @@ residual the operator has to decide or confirm, and `--strict` treats it as bloc
 | `environment` | `APP_ENV` is `demo`/`staging`, or `NODE_ENV` is set to anything but the exact string `production` | `NODE_ENV` is unset |
 | `bind` | `HOST` is `0.0.0.0`/`::`/`*` without `TRUSTED_PROXY_IPS` | `HOST` is a specific non-loopback address without a trusted proxy |
 | `auth_bypass` | `AUTH_BYPASS_USER` is configured, with or without the opt-in | `ALLOW_AUTH_BYPASS=1` without a bypass user |
-| `onboarding_flags` | — | `INVITATIONS_OPEN` or `ACCESS_REQUESTS_OPEN` is set to `1` or `true`, case-insensitively |
+| `onboarding_flags` | — | `INVITATIONS_OPEN` is set to `1` or `true` (case-insensitively), or the inert forbidden legacy flag `ACCESS_REQUESTS_OPEN` is set to `1` or `true`; the public access-request flow is disabled in code, access is invite-only, and neither value reopens it |
 | `notice` | the notice is `example`, incomplete, pending review, approved without `PRIVACY_NOTICE_URL`, or published at a non-HTTPS URL | — |
 | `notice_config_location` | `PRIVACY_CONFIG_FILE` points inside the repository, or `config/privacy.json` is tracked by git | — |
 | `retention_categories` | one of `activeSessions`, `expiredSessions`, `authEvents`, `signupRequests`, `applicationLogs`, `backups` is absent | — |
@@ -235,7 +235,8 @@ reads the same variables from the process environment.
 | `PRIVACY_RETENTION_SCHEDULED=1` | operator | A retention job is scheduled outside the repository |
 | `PRIVACY_PROXY_LOG_REDACTION=1` | operator | Proxy access logs redact token query strings |
 | `PUBLIC_URL`, `HOST`, `NODE_ENV`, `APP_ENV` | installer | Technical defaults: HTTPS origin, loopback bind, `NODE_ENV` exactly `production` |
-| `INVITATIONS_OPEN`, `ACCESS_REQUESTS_OPEN`, `AUTH_BYPASS_USER`, `ALLOW_AUTH_BYPASS` | installer | Stay closed and empty on a real installation |
+| `INVITATIONS_OPEN`, `AUTH_BYPASS_USER`, `ALLOW_AUTH_BYPASS` | installer | Stay closed and empty on a real installation |
+| `ACCESS_REQUESTS_OPEN` | — | Forbidden legacy flag, must stay unset: it is inert and cannot reopen the public access-request flow, which is disabled in code (invite-only); a truthy value is reported as a warn |
 | `GEOCODE_PROVIDER`, `GOOGLE_MAPS_API_KEY`, `NOMINATIM_URL` | installer | Address-search provider: default `off` (zero outbound lookups); explicit `nominatim`, or `google` with a key, enables it; a key alone does not activate it and there is no fallback |
 | `ASSISTANT_DISCLOSURE_JSON` | controller / operator | Operator attestation of the AI processing declaration checked by the server's activation and chat gate; keep it outside the repository |
 

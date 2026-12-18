@@ -1,6 +1,6 @@
 # Backend increment 6
 
-> **Superseded (2026-12-12).** The self-service signup flow is closed by default: `POST /api/auth/request` and `GET`/`POST /api/auth/request/decide` answer `403 ACCESS_REQUESTS_CLOSED`, access is by personal invitation, and approval emails a one-time set-password link instead of a temporary password. The `ACCESS_REQUESTS_OPEN=1` environment variable re-enables the legacy flow described here. This document is kept as historical record.
+> **Historical record — superseded (2026-12-12; closure enforced in code 2026-12-18).** The self-service signup flow described below is disabled in code: `POST /api/auth/request` and `GET`/`POST /api/auth/request/decide` always answer `403 ACCESS_REQUESTS_CLOSED` before notice, body, database, token or mail handling, regardless of configuration. Access is invite-only and invitations are the only onboarding. The `ACCESS_REQUESTS_OPEN` environment variable is an inert forbidden legacy flag and cannot re-enable the flow described here. Pending legacy rows are left untouched and retention cleanup may still remove expired rows. This document is kept as historical record, not current behavior.
 
 Implemented locally: self-service access requests, owner approval/rejection by
 email review page with explicit POST confirmation, temporary passwords, authenticated password change, forgotten

@@ -324,7 +324,7 @@ test('closed legacy endpoints and password resets fail closed when PUBLIC_URL is
     t.assert.match(result.body, /ACCESS_REQUESTS_CLOSED/);
   }
   t.assert.strictEqual(f.mail.length, 0);
-  t.assert.deepStrictEqual(await f.db.all('SELECT * FROM signup_requests'), before);
+  t.assert.deepStrictEqual(await f.db.all('SELECT * FROM signup_requests'), [before]);
   t.assert.deepStrictEqual(await f.db.all('SELECT * FROM users'), []);
 
   await f.user();
