@@ -2327,6 +2327,42 @@
     "definition": "CHECK (((kind = 'suspension'::text) OR (suspended_until IS NULL)))",
     "validated": true
   },
+  "constraint retention_legal_holds.retention_legal_holds_category_check": {
+    "definition": "CHECK ((category = ANY (ARRAY['audit_events'::text, 'assistant_usage'::text])))",
+    "validated": true
+  },
+  "constraint retention_legal_holds.retention_legal_holds_check": {
+    "definition": "CHECK ((expires_at > created_at))",
+    "validated": true
+  },
+  "constraint retention_legal_holds.retention_legal_holds_check1": {
+    "definition": "CHECK (((review_at >= created_at) AND (review_at <= expires_at)))",
+    "validated": true
+  },
+  "constraint retention_legal_holds.retention_legal_holds_check2": {
+    "definition": "CHECK ((((revoked_at IS NULL) AND (revocation_reason IS NULL)) OR ((revoked_at IS NOT NULL) AND (revocation_reason IS NOT NULL) AND (char_length(btrim(revocation_reason)) > 0) AND (char_length(revocation_reason) <= 2000))))",
+    "validated": true
+  },
+  "constraint retention_legal_holds.retention_legal_holds_legal_basis_check": {
+    "definition": "CHECK (((char_length(btrim(legal_basis)) > 0) AND (char_length(legal_basis) <= 2000)))",
+    "validated": true
+  },
+  "constraint retention_legal_holds.retention_legal_holds_owner_check": {
+    "definition": "CHECK (((char_length(btrim(owner)) > 0) AND (char_length(owner) <= 320)))",
+    "validated": true
+  },
+  "constraint retention_legal_holds.retention_legal_holds_pkey": {
+    "definition": "PRIMARY KEY (id)",
+    "validated": true
+  },
+  "constraint retention_legal_holds.retention_legal_holds_reason_check": {
+    "definition": "CHECK (((char_length(btrim(reason)) > 0) AND (char_length(reason) <= 2000)))",
+    "validated": true
+  },
+  "constraint retention_legal_holds.retention_legal_holds_site_id_fkey": {
+    "definition": "FOREIGN KEY (site_id) REFERENCES sites(id)",
+    "validated": true
+  },
   "constraint role_templates.role_templates_pkey": {
     "definition": "PRIMARY KEY (role_key, module, action, perimeter)",
     "validated": true
@@ -4540,6 +4576,14 @@
   },
   "index release_state_events_pkey": {
     "definition": "CREATE UNIQUE INDEX release_state_events_pkey ON release_state_events USING btree (id)",
+    "valid": true
+  },
+  "index retention_legal_holds_active_lookup": {
+    "definition": "CREATE INDEX retention_legal_holds_active_lookup ON retention_legal_holds USING btree (category, site_id, expires_at) WHERE (revoked_at IS NULL)",
+    "valid": true
+  },
+  "index retention_legal_holds_pkey": {
+    "definition": "CREATE UNIQUE INDEX retention_legal_holds_pkey ON retention_legal_holds USING btree (id)",
     "valid": true
   },
   "index role_templates_pkey": {
@@ -14192,6 +14236,99 @@
         "name": "created_at",
         "type": "timestamp with time zone",
         "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      }
+    ]
+  },
+  "table retention_legal_holds": {
+    "definition": null,
+    "columns": [
+      {
+        "name": "id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "category",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "site_id",
+        "type": "uuid",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "reason",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "legal_basis",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "owner",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "review_at",
+        "type": "timestamp with time zone",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "expires_at",
+        "type": "timestamp with time zone",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "created_at",
+        "type": "timestamp with time zone",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "revoked_at",
+        "type": "timestamp with time zone",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "revocation_reason",
+        "type": "text",
+        "required": false,
         "default_value": null,
         "identity": "",
         "generated": ""
