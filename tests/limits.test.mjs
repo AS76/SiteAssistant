@@ -39,6 +39,24 @@ test('sliding limiter: remaining, per-key isolation, retry seconds, expiry and r
   t.assert.strictEqual(limiter.attempt('b').remaining, 1);
 });
 
+test('login limiter IP-only failures and audit claims use its clock without touching accounts', t => {
+  let at = 0;
+  const limiter = createLoginLimiter({ now: () => at });
+  for (let n = 0; n < 50; n++) limiter.failIp('192.0.2.1');
+  t.assert.throws(() => limiter.checkIp('192.0.2.1'), error =>
+    error.code === 'RATE_LIMITED' && error.retryAfter === 900 && error.auditKey === 'ip:192.0.2.1');
+  t.assert.doesNotThrow(() => limiter.check('192.0.2.2', 'owner@example.invalid'));
+  t.assert.doesNotThrow(() => limiter.checkIp('192.0.2.2'));
+  t.assert.strictEqual(limiter.claimAudit('invalid_request:ip:192.0.2.1'), true);
+  t.assert.strictEqual(limiter.claimAudit('invalid_request:ip:192.0.2.1'), false);
+  t.assert.strictEqual(limiter.claimAudit('rate_limited:ip:192.0.2.1'), true);
+  at = 899_999;
+  t.assert.strictEqual(limiter.claimAudit('invalid_request:ip:192.0.2.1'), false);
+  at = 900_000;
+  t.assert.strictEqual(limiter.claimAudit('invalid_request:ip:192.0.2.1'), true);
+  t.assert.doesNotThrow(() => limiter.checkIp('192.0.2.1'));
+});
+
 test('limiter rejects invalid configuration', t => {
   for (const max of [undefined, 0, -1, 1.5, NaN, Infinity, '2']) {
     t.assert.throws(() => createRateLimiter({ max }), TypeError);

@@ -413,6 +413,134 @@ test('login limiter limits IP and account independently and slides its window', 
   t.assert.strictEqual((await attempt()).status, 401);
 });
 
+test('repeated malformed password login JSON charges the IP budget and audits once per window', async t => {
+  let now = 0;
+  const limiter = createLoginLimiter({ now: () => now });
+  const { db, request } = await fixture(t, { limiter });
+  const ip = '192.0.2.30';
+  const malformed = () => request('/api/auth/login', {
+    method: 'POST', ip, rawBody: '{"email":', headers: { 'content-type': 'application/json' },
+  });
+  for (let n = 0; n < 50; n++) {
+    const response = await malformed();
+    t.assert.strictEqual(response.status, 400);
+    t.assert.deepStrictEqual(response.body, { error: 'Malformed JSON body.', code: 'INVALID_JSON' });
+  }
+  const limited = await malformed();
+  t.assert.strictEqual(limited.status, 429);
+  t.assert.deepStrictEqual(limited.body, {
+    error: 'Troppi tentativi di accesso. Riprova tra 15 minuti.', code: 'RATE_LIMITED', retry_after: 900,
+  });
+  t.assert.strictEqual(limited.headers['retry-after'], '900');
+  const failureEvents = () => db.all("SELECT user_id, detail_json FROM auth_events WHERE event = 'login.failure'");
+  const events = await failureEvents();
+  t.assert.strictEqual(events.length, 2);
+  t.assert.deepStrictEqual(events.map(row => JSON.parse(row.detail_json)).sort((a, b) => a.reason.localeCompare(b.reason)), [
+    { method: 'password', reason: 'invalid_request' },
+    { method: 'password', reason: 'rate_limited' },
+  ]);
+  t.assert.ok(events.every(row => row.user_id === null));
+  t.assert.strictEqual((await malformed()).status, 429);
+  t.assert.strictEqual((await failureEvents()).length, 2);
+  now += 900_000;
+  const fresh = await malformed();
+  t.assert.strictEqual(fresh.status, 400);
+  t.assert.deepStrictEqual(fresh.body, { error: 'Malformed JSON body.', code: 'INVALID_JSON' });
+  const afterWindow = await failureEvents();
+  t.assert.strictEqual(afterWindow.length, 3);
+  t.assert.strictEqual(afterWindow.filter(row => JSON.parse(row.detail_json).reason === 'invalid_request').length, 2);
+});
+
+test('invalid password login fields charge only the IP bucket and never an unverified account', async t => {
+  let now = 0;
+  const limiter = createLoginLimiter({ now: () => now });
+  const { db, request, users } = await fixture(t, { limiter });
+  const ip = '192.0.2.40';
+  const invalid = [
+    {},
+    { email: 42, password: 'Wrong' },
+    { email: '', password: 'Wrong' },
+    { email: '   ', password: 'Wrong' },
+    { email: `owner\u0000@example.invalid`, password: 'Wrong' },
+    { email: users.owner.email },
+    { email: users.owner.email, password: '' },
+    { email: users.owner.email, password: 42 },
+    { email: users.owner.email, password: 'x'.repeat(1025) },
+    { email: `${'a'.repeat(255)}@example.invalid`, password: 'Wrong' },
+  ];
+  for (const body of invalid) {
+    const response = await request('/api/auth/login', { method: 'POST', ip, body });
+    t.assert.strictEqual(response.status, 400);
+    t.assert.deepStrictEqual(response.body, { error: 'Valid email and password are required.', code: 'VALIDATION_ERROR' });
+  }
+  const signIn = (address, addressIp) => request('/api/auth/login', {
+    method: 'POST', ip: addressIp, body: { email: address, password: 'Synthetic-test-password!' },
+  });
+  t.assert.strictEqual((await signIn(users.owner.email, ip)).status, 200);
+  t.assert.strictEqual((await signIn(users.owner.email, '192.0.2.41')).status, 200);
+  for (let n = 0; n < 40; n++) {
+    t.assert.strictEqual((await request('/api/auth/login', {
+      method: 'POST', ip, body: { email: users.owner.email, password: '' },
+    })).status, 400);
+  }
+  const blocked = await request('/api/auth/login', {
+    method: 'POST', ip, body: { email: users.owner.email, password: '' },
+  });
+  t.assert.strictEqual(blocked.status, 429);
+  t.assert.strictEqual(blocked.body.code, 'RATE_LIMITED');
+  t.assert.strictEqual((await signIn(users.owner.email, '192.0.2.42')).status, 200);
+  t.assert.strictEqual((await signIn(users.owner.email, ip)).status, 429);
+  const failures = await db.all("SELECT user_id, detail_json FROM auth_events WHERE event = 'login.failure'");
+  const reasons = failures.map(row => JSON.parse(row.detail_json).reason);
+  t.assert.strictEqual(reasons.filter(reason => reason === 'invalid_request').length, 1);
+  t.assert.strictEqual(reasons.filter(reason => reason === 'rate_limited').length, 1);
+  t.assert.strictEqual(reasons.filter(reason => reason === 'invalid_credentials').length, 0);
+  t.assert.ok(failures.every(row => row.user_id === null));
+});
+
+test('an existing account with a historical space-containing email can still authenticate', async t => {
+  const { db, request } = await fixture(t);
+  const historicalEmail = `ncr outsider-${randomUUID()}@example.invalid`;
+  const password = 'Synthetic-test-password!';
+  await db.run(`INSERT INTO users (id, email, name, password_hash, password_algo, created_at)
+    VALUES (?, ?, ?, ?, 'scrypt', ?)`, randomUUID(), historicalEmail, 'Synthetic outsider',
+  await hashPassword(password), new Date().toISOString());
+  const signedIn = await request('/api/auth/login', {
+    method: 'POST', body: { email: historicalEmail, password },
+  });
+  t.assert.strictEqual(signedIn.status, 200);
+  t.assert.strictEqual(signedIn.body.user.email, historicalEmail);
+  t.assert.match(signedIn.headers['set-cookie'], /^sa_session=/);
+});
+
+test('repeated rate-limited attempts audit once per key and window', async t => {
+  let now = 0;
+  const limiter = createLoginLimiter({ now: () => now });
+  const { db, request, users } = await fixture(t, { limiter });
+  const ip = '192.0.2.50';
+  const attempt = () => request('/api/auth/login', {
+    method: 'POST', ip, body: { email: users.owner.email, password: 'Wrong' },
+  });
+  for (let n = 0; n < 10; n++) t.assert.strictEqual((await attempt()).status, 401);
+  t.assert.strictEqual((await attempt()).status, 429);
+  const rateLimited = () => db.all("SELECT user_id, detail_json FROM auth_events WHERE event = 'login.failure' AND detail_json LIKE '%rate_limited%'");
+  t.assert.strictEqual((await rateLimited()).length, 1);
+  for (let n = 0; n < 4; n++) t.assert.strictEqual((await attempt()).status, 429);
+  const first = await rateLimited();
+  t.assert.strictEqual(first.length, 1);
+  t.assert.strictEqual(first[0].user_id, users.owner.id);
+  t.assert.deepStrictEqual(JSON.parse(first[0].detail_json), { method: 'password', reason: 'rate_limited' });
+  now += 900_000;
+  for (let n = 0; n < 10; n++) t.assert.strictEqual((await attempt()).status, 401);
+  t.assert.strictEqual((await attempt()).status, 429);
+  const second = await rateLimited();
+  t.assert.strictEqual(second.length, 2);
+  t.assert.deepStrictEqual(second.map(row => JSON.parse(row.detail_json)), [
+    { method: 'password', reason: 'rate_limited' },
+    { method: 'password', reason: 'rate_limited' },
+  ]);
+});
+
 test('site isolation covers lists, details, diary, creation and idempotency replay', async t => {
   const { db, site, task, as, users } = await fixture(t);
   const other = await createSite(db, { code: 'OTHER', name: 'Other synthetic site' });

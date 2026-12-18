@@ -7,7 +7,7 @@ import { extname } from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import { pipeline } from 'node:stream/promises';
 import { S3Storage, ObjectStorageError, encodeS3Component } from './s3.mjs';
-import { authenticate, assertAuthBypassAllowed, login, logout, memberships, publicUser, reauthenticate, updateLanguage, sessionCookie, isSecureRequest, createLoginLimiter, createSessionToken, listAccountSessions, revokeAccountSession } from './auth.mjs';
+import { authenticate, assertAuthBypassAllowed, loginFromJson, logout, memberships, publicUser, reauthenticate, updateLanguage, sessionCookie, isSecureRequest, createLoginLimiter, createSessionToken, listAccountSessions, revokeAccountSession } from './auth.mjs';
 import { recordLoginFailure } from './auth-events.mjs';
 import { createWebAuthn } from './webauthn.mjs';
 import { sendMail, MailNotConfiguredError, MailDeliveryError } from './auth-mail.mjs';
@@ -304,7 +304,14 @@ async function readLoginJson(db, request, context, method, limiter) {
     return await readJson(request);
   } catch (error) {
     const reason = { INVALID_JSON: 'invalid_request', RATE_LIMITED: 'rate_limited' }[error.code];
-    if (reason) await recordLoginFailure(db, reason, { ...context, method });
+    if (reason) {
+      const key = reason === 'rate_limited'
+        ? `rate_limited:${error.auditKey ?? `ip:${context.ip}`}`
+        : `invalid_request:ip:${context.ip}`;
+      if (!limiter?.claimAudit || limiter.claimAudit(key)) {
+        await recordLoginFailure(db, reason, { ...context, method });
+      }
+    }
     throw error;
   }
 }
@@ -397,10 +404,12 @@ function siteFromQuery(url, allowed) {
   return url.searchParams.get('site_id') ?? url.searchParams.get('siteId');
 }
 
-function createAuthRequestLimiter({ ipMax = 50 } = {}) {
+function createAuthRequestLimiter({ ipMax = 50, now = Date.now } = {}) {
   const windowMs = 15 * 60 * 1000;
-  const byIp = createRateLimiter({ max: ipMax, windowMs });
-  const byAccount = createRateLimiter({ max: 10, windowMs });
+  const byIp = createRateLimiter({ max: ipMax, windowMs, now });
+  const byAccount = createRateLimiter({ max: 10, windowMs, now });
+  const audits = new Map();
+  let lastAuditSweep;
   function check({ allowed, retryAfter }) {
     if (allowed) return;
     const error = new RepositoryError(429, 'Too many login attempts.', 'RATE_LIMITED');
@@ -412,6 +421,20 @@ function createAuthRequestLimiter({ ipMax = 50 } = {}) {
     attempt(ip, key) {
       check(byIp.attempt(ip));
       if (key) check(byAccount.attempt(key));
+    },
+    claimAudit(key) {
+      const at = now();
+      if (lastAuditSweep === undefined || at - lastAuditSweep >= windowMs) {
+        const cutoff = at - windowMs;
+        for (const [entry, last] of audits) {
+          if (last <= cutoff) audits.delete(entry);
+        }
+        lastAuditSweep = at;
+      }
+      const last = audits.get(key);
+      if (last !== undefined && at - last < windowMs) return false;
+      audits.set(key, at);
+      return true;
     },
   };
 }
@@ -671,8 +694,7 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
         status: 'ok', auth_bypass: Boolean(authBypassEmail),
       });
       if (path === '/api/auth/login' && method === 'POST') {
-        const input = await readLoginJson(db, request, authContext, 'password');
-        const result = await login(db, input, { ...authContext, limiter });
+        const result = await loginFromJson(db, () => readJson(request), { ...authContext, limiter });
         response.setHeader('Set-Cookie', sessionCookie(result.token, { production, secure: isSecureRequest(request, { production }) }));
         return json(response, 200, { user: result.user });
       }
