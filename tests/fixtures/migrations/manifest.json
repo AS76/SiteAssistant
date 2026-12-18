@@ -670,5 +670,11 @@
     "file": "119_account_restriction.sql",
     "sqlite": "c2f69af6113516bb5c4fa80b25f72aed08f8e63638ee04f1a60a35a3312e77ef",
     "pg": "d0f52c63e8d6c99a14a88e622ee11a6bfa9c2456bd22b527ce99703e97b6b58e"
+  },
+  {
+    "version": "120",
+    "file": "120_retention_legal_holds.sql",
+    "sqlite": "735b0669f80021d4e686b3718782736b8139102a66748b5a16b469805132a8fd",
+    "pg": "5221d93da3b3531630a0cd3d976e4bd0ec520b6db0c294794b184dfbcdb216f4"
   }
 ]

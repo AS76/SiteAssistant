@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { RepositoryError } from './repository.mjs';
 import { withAuthMutation } from './auth-mutation-lock.mjs';
 
@@ -14,6 +15,8 @@ export const DEFAULT_RETENTION = Object.freeze({
   maxExpiredSessions: 10000,
   maxExpiredWebauthnChallenges: 10000,
   maxAuthEvents: 100000,
+  maxAuditEvents: 10000,
+  maxAssistantUsage: 10000,
   maxSignupRequests: 5000,
   maxExpiredInvitations: 5000,
   maxAccountDisables: 100,
@@ -44,6 +47,8 @@ export function retentionPolicy(env = process.env) {
     maxExpiredWebauthnChallenges: positive(env.RETENTION_MAX_EXPIRED_WEBAUTHN_CHALLENGES,
       DEFAULT_RETENTION.maxExpiredWebauthnChallenges),
     maxAuthEvents: positive(env.RETENTION_MAX_AUTH_EVENTS, DEFAULT_RETENTION.maxAuthEvents),
+    maxAuditEvents: positive(env.RETENTION_MAX_AUDIT_EVENTS, DEFAULT_RETENTION.maxAuditEvents),
+    maxAssistantUsage: positive(env.RETENTION_MAX_ASSISTANT_USAGE, DEFAULT_RETENTION.maxAssistantUsage),
     maxSignupRequests: positive(env.RETENTION_MAX_SIGNUP_REQUESTS, DEFAULT_RETENTION.maxSignupRequests),
     maxExpiredInvitations: positive(env.RETENTION_MAX_INVITATIONS, DEFAULT_RETENTION.maxExpiredInvitations),
     maxAccountDisables: positive(env.RETENTION_MAX_ACCOUNT_DISABLES, DEFAULT_RETENTION.maxAccountDisables),
@@ -93,6 +98,119 @@ const authEventsOlderThan = `FROM auth_events WHERE created_at < ? AND ${pruning
 const heldAuthEvents = `FROM auth_events a
   JOIN auth_event_investigations i ON i.auth_event_id = a.id
   WHERE a.created_at < ? AND a.event <> 'account.erasure_objects_pending' AND i.closed_at IS NULL`;
+
+const HOLD_CATEGORIES = new Set(['audit_events', 'assistant_usage']);
+const HOLD_TEXT_LIMITS = Object.freeze({ reason: 2000, legalBasis: 2000, owner: 320, revocationReason: 2000 });
+
+const holdError = (message, code = 'RETENTION_HOLD_INVALID', status = 400) => {
+  throw new RepositoryError(status, message, code);
+};
+
+const holdText = (value, field, limit) => {
+  if (typeof value !== 'string' || value.trim().length === 0 || value.length > limit) {
+    holdError(`${field} is required and must not exceed ${limit} characters.`);
+  }
+  return value.trim();
+};
+
+const holdDate = (value, field) => {
+  if (!(value instanceof Date) && typeof value !== 'string') holdError(`${field} must be a valid date.`);
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) holdError(`${field} must be a valid date.`);
+  return date;
+};
+
+export async function createRetentionHold(db, input = {}) {
+  const {
+    category, siteId = null, reason, legalBasis, owner, reviewAt, expiresAt, now = new Date(),
+  } = input;
+  if (!HOLD_CATEGORIES.has(category)) holdError('Unknown retention hold category.');
+  const text = {
+    reason: holdText(reason, 'reason', HOLD_TEXT_LIMITS.reason),
+    legalBasis: holdText(legalBasis, 'legalBasis', HOLD_TEXT_LIMITS.legalBasis),
+    owner: holdText(owner, 'owner', HOLD_TEXT_LIMITS.owner),
+  };
+  if (siteId !== null && (typeof siteId !== 'string' || siteId.trim().length === 0)) {
+    holdError('siteId must be null or a non-empty site identifier.');
+  }
+  const scopedSite = siteId === null ? null : siteId.trim();
+  if (scopedSite !== null) {
+    let site;
+    try {
+      site = await db.get('SELECT id FROM sites WHERE id = ?', scopedSite);
+    } catch (error) {
+      if (error.code !== '22P02') throw error;
+    }
+    if (!site) holdError('The retention hold site does not exist.', 'RETENTION_HOLD_SITE_NOT_FOUND', 404);
+  }
+  const created = holdDate(now, 'now');
+  const review = holdDate(reviewAt, 'reviewAt');
+  const expires = holdDate(expiresAt, 'expiresAt');
+  if (expires <= created) holdError('expiresAt must be later than now.');
+  if (review < created) holdError('reviewAt must not be earlier than now.');
+  if (review > expires) holdError('reviewAt must not be later than expiresAt.');
+
+  const id = randomUUID();
+  const createdAt = created.toISOString();
+  const reviewAtIso = review.toISOString();
+  const expiresAtIso = expires.toISOString();
+  await db.run(`INSERT INTO retention_legal_holds
+    (id, category, site_id, reason, legal_basis, owner, review_at, expires_at, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  id, category, scopedSite, text.reason, text.legalBasis, text.owner, reviewAtIso, expiresAtIso, createdAt);
+  return {
+    id, category, siteId: scopedSite, ...text, reviewAt: reviewAtIso, expiresAt: expiresAtIso,
+    createdAt, revokedAt: null,
+  };
+}
+
+export async function revokeRetentionHold(db, id, input = {}) {
+  if (typeof id !== 'string' || id.trim().length === 0) holdError('A retention hold id is required.');
+  const reason = holdText(input.reason, 'revocation reason', HOLD_TEXT_LIMITS.revocationReason);
+  const revokedAt = holdDate(input.now ?? new Date(), 'now').toISOString();
+  return db.transaction(async tx => {
+    let hold;
+    try {
+      hold = await tx.get('SELECT revoked_at FROM retention_legal_holds WHERE id = ?', id);
+    } catch (error) {
+      if (error.code !== '22P02') throw error;
+    }
+    if (!hold) holdError('Retention hold not found.', 'RETENTION_HOLD_NOT_FOUND', 404);
+    if (hold.revoked_at !== null) holdError('Retention hold is already revoked.', 'RETENTION_HOLD_ALREADY_REVOKED', 409);
+    const result = await tx.run(`UPDATE retention_legal_holds SET revoked_at = ?, revocation_reason = ?
+      WHERE id = ? AND revoked_at IS NULL`, revokedAt, reason, id);
+    if (Number(result.rowCount || 0) !== 1) {
+      holdError('Retention hold is already revoked.', 'RETENTION_HOLD_ALREADY_REVOKED', 409);
+    }
+    return { id, revokedAt };
+  });
+}
+
+// This positive predicate is the single definition of an active legal hold. Both
+// eligible and held counts and both apply-time DELETE statements reuse it. The
+// caller supplies the category and reference instant in that order.
+const activeRetentionHold = alias => `EXISTS (
+  SELECT 1 FROM retention_legal_holds h
+   WHERE h.category = ? AND h.revoked_at IS NULL AND h.expires_at > ?
+     AND (h.site_id IS NULL OR h.site_id = ${alias}.site_id)
+)`;
+// An open purchase order still needs its template-generation transition when a
+// later item rollup is computed. Closed or deleted orders need no such evidence.
+const requiredPurchaseOrderEvidence = `a.entity_type = 'purchase_order' AND a.action = 'update'
+  AND a.changes LIKE '%"to":"template_generated"%' AND EXISTS (
+    SELECT 1 FROM purchase_orders po WHERE po.id = a.entity_id AND po.closed_at IS NULL
+  )`;
+const auditEventsOlderThan = `FROM audit_events a WHERE a.at < ? AND NOT ${activeRetentionHold('a')}
+  AND NOT (${requiredPurchaseOrderEvidence})`;
+const heldAuditEvents = `FROM audit_events a WHERE a.at < ? AND ${activeRetentionHold('a')}
+  AND NOT (${requiredPurchaseOrderEvidence})`;
+// The configured age cutoff never makes the current UTC month eligible: its
+// rows are summed by monthlyUsage() to enforce the assistant budget.
+const assistantUsageOlderThan = `FROM assistant_usage u WHERE u.requested_at < ? AND u.requested_at < ?
+  AND NOT ${activeRetentionHold('u')}`;
+const heldAssistantUsage = `FROM assistant_usage u WHERE u.requested_at < ? AND u.requested_at < ?
+  AND ${activeRetentionHold('u')}`;
+const utcMonthStart = now => new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)).toISOString();
 
 // A site must never be left without an enabled owner, and "the only owner" is the
 // wrong test for that: two inactive owners would each see the other and both get
@@ -170,6 +288,7 @@ export async function planRetention(db, { now = new Date(), policy = DEFAULT_RET
   const authCutoff = isoBefore(now, policy.authEventsDays);
   const auditEventsCutoff = isoBefore(now, policy.auditEventsDays);
   const assistantUsageCutoff = isoBefore(now, policy.assistantUsageDays);
+  const assistantUsageMonthStart = utcMonthStart(now);
   const signupCutoff = isoBefore(now, policy.signupRequestsDays);
   const invitationCutoff = isoBefore(now, policy.expiredInvitationsDays);
   const pendingSignupCutoff = isoBefore(now, policy.pendingSignupRequestsDays);
@@ -183,10 +302,14 @@ export async function planRetention(db, { now = new Date(), policy = DEFAULT_RET
       ${expiredWebauthnChallenges}`, webauthnChallengeCutoff)).total),
     authEvents: Number((await db.get(`SELECT COUNT(*) AS total ${authEventsOlderThan}`, authCutoff)).total),
     authEventsHeld: Number((await db.get(`SELECT COUNT(DISTINCT a.id) AS total ${heldAuthEvents}`, authCutoff)).total),
-    auditEvents: Number((await db.get(`SELECT COUNT(*) AS total FROM audit_events WHERE at < ?`,
-      auditEventsCutoff)).total),
-    assistantUsage: Number((await db.get(`SELECT COUNT(*) AS total FROM assistant_usage WHERE requested_at < ?`,
-      assistantUsageCutoff)).total),
+    auditEvents: Number((await db.get(`SELECT COUNT(*) AS total ${auditEventsOlderThan}`,
+      auditEventsCutoff, 'audit_events', now.toISOString())).total),
+    auditEventsHeld: Number((await db.get(`SELECT COUNT(*) AS total ${heldAuditEvents}`,
+      auditEventsCutoff, 'audit_events', now.toISOString())).total),
+    assistantUsage: Number((await db.get(`SELECT COUNT(*) AS total ${assistantUsageOlderThan}`,
+      assistantUsageCutoff, assistantUsageMonthStart, 'assistant_usage', now.toISOString())).total),
+    assistantUsageHeld: Number((await db.get(`SELECT COUNT(*) AS total ${heldAssistantUsage}`,
+      assistantUsageCutoff, assistantUsageMonthStart, 'assistant_usage', now.toISOString())).total),
     closedSignupRequests: Number((await db.get(`SELECT COUNT(*) AS total FROM signup_requests ${closedSignupRequests}`,
       signupCutoff)).total),
     expiredInvitations: Number((await db.get(`SELECT COUNT(*) AS total FROM invitations ${expiredInvitations}`,
@@ -202,6 +325,8 @@ export async function planRetention(db, { now = new Date(), policy = DEFAULT_RET
     expiredSessions: policy.maxExpiredSessions,
     expiredWebauthnChallenges: policy.maxExpiredWebauthnChallenges,
     authEvents: policy.maxAuthEvents,
+    auditEvents: policy.maxAuditEvents,
+    assistantUsage: policy.maxAssistantUsage,
     closedSignupRequests: policy.maxSignupRequests,
     pendingSignupRequests: policy.maxSignupRequests,
     expiredInvitations: policy.maxExpiredInvitations,
@@ -231,8 +356,6 @@ export async function planRetention(db, { now = new Date(), policy = DEFAULT_RET
     // its own referential-integrity gate. The job only counts candidates.
     blocked: {
       demoAccountDeletion: 'count only; definitive deletion requires an explicit account request',
-      auditEvents: 'count only; deletion requires legal-hold approval and explicit apply',
-      assistantUsage: 'count only; deletion requires legal-hold approval and explicit apply',
     },
   };
 }
@@ -251,6 +374,8 @@ export async function applyRetention(db, plan, { apply = false, now = new Date()
       expiredSessions: plan.counts.expiredSessions,
       expiredWebauthnChallenges: plan.counts.expiredWebauthnChallenges,
       authEvents: plan.counts.authEvents,
+      auditEvents: plan.counts.auditEvents,
+      assistantUsage: plan.counts.assistantUsage,
       closedSignupRequests: plan.counts.closedSignupRequests,
       pendingSignupRequests: plan.counts.pendingSignupRequests,
       expiredInvitations: plan.counts.expiredInvitations,
@@ -262,6 +387,7 @@ export async function applyRetention(db, plan, { apply = false, now = new Date()
 
   const { cutoffs } = plan;
   const at = now.toISOString();
+  const assistantUsageMonthStart = utcMonthStart(now);
   const steps = [];
   // The plan counts are point-in-time: eligible rows can appear between the plan
   // and the apply. Every step recounts its candidates inside the same transaction
@@ -349,6 +475,41 @@ export async function applyRetention(db, plan, { apply = false, now = new Date()
       }) };
     }));
 
+  const auditEvents = await run('auditEvents', plan.counts.auditEvents, plan.limits?.auditEvents,
+    async limit => db.transaction(async tx => {
+      const params = [cutoffs.auditEvents, 'audit_events', at];
+      const total = Number((await tx.get(`SELECT COUNT(*) AS total ${auditEventsOlderThan}`, ...params)).total);
+      if (total > limit) return { skipped: true, deleted: 0 };
+      // On READ COMMITTED this statement takes a fresh snapshot after the
+      // pre-count. Its guard therefore sees a hold revoked in between and
+      // refuses an over-cap delete instead of relying on the earlier count.
+      const deleted = Number((await tx.run(`DELETE FROM audit_events
+        WHERE id IN (SELECT a.id ${auditEventsOlderThan})
+          AND (SELECT COUNT(*) ${auditEventsOlderThan}) <= ?`,
+      ...params, ...params, limit)).rowCount || 0);
+      if (deleted === 0) {
+        const current = Number((await tx.get(`SELECT COUNT(*) AS total ${auditEventsOlderThan}`, ...params)).total);
+        if (current > limit) return { skipped: true, deleted: 0 };
+      }
+      return { skipped: false, deleted };
+    }));
+
+  const assistantUsage = await run('assistantUsage', plan.counts.assistantUsage, plan.limits?.assistantUsage,
+    async limit => db.transaction(async tx => {
+      const params = [cutoffs.assistantUsage, assistantUsageMonthStart, 'assistant_usage', at];
+      const total = Number((await tx.get(`SELECT COUNT(*) AS total ${assistantUsageOlderThan}`, ...params)).total);
+      if (total > limit) return { skipped: true, deleted: 0 };
+      const deleted = Number((await tx.run(`DELETE FROM assistant_usage
+        WHERE id IN (SELECT u.id ${assistantUsageOlderThan})
+          AND (SELECT COUNT(*) ${assistantUsageOlderThan}) <= ?`,
+      ...params, ...params, limit)).rowCount || 0);
+      if (deleted === 0) {
+        const current = Number((await tx.get(`SELECT COUNT(*) AS total ${assistantUsageOlderThan}`, ...params)).total);
+        if (current > limit) return { skipped: true, deleted: 0 };
+      }
+      return { skipped: false, deleted };
+    }));
+
   const invitations = await run('expiredInvitations', plan.counts.expiredInvitations, plan.limits?.expiredInvitations,
     async limit => db.transaction(async tx => {
       const total = Number((await tx.get(`SELECT COUNT(*) AS total FROM invitations ${expiredInvitations}`,
@@ -383,6 +544,8 @@ export async function applyRetention(db, plan, { apply = false, now = new Date()
       expiredSessions: sessions.deleted,
       expiredWebauthnChallenges: webauthnChallenges.deleted,
       authEvents: authEvents.deleted,
+      auditEvents: auditEvents.deleted,
+      assistantUsage: assistantUsage.deleted,
       closedSignupRequests: closed.deleted,
       expiredInvitations: invitations.deleted,
       pendingSignupRequests: pending.deleted,
