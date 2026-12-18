@@ -117,6 +117,7 @@ test('login known, unknown and discoverable options; verified sessions have pass
   t.assert.deepEqual(result.user, { id: f.users.owner.id, email: f.users.owner.email, name: f.users.owner.name, language: 'it', shared_demo: true });
   const session = await f.db.get('SELECT * FROM sessions WHERE token_hash = ?', tokenHash(result.token));
   t.assert.equal(session.assurance, 'passkey'); t.assert.equal(session.auth_method, 'webauthn');
+  t.assert.equal(session.last_seen_at, session.created_at);
   t.assert.equal(session.ip, '2001:db8:beef::/48');
   const audits = await f.db.all(`SELECT event, user_id, created_at, ip FROM auth_events WHERE user_agent = ? ORDER BY event`, context.userAgent);
   t.assert.deepEqual(audits.map(e => [e.event, e.user_id, e.created_at, e.ip]), [

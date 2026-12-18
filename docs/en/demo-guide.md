@@ -14,7 +14,7 @@ The application includes a built-in local authentication system based on individ
 2. If there is no active session, the application presents the **Sign In** (`login`) screen:
    - Enter your registered **Email** and **Password**.
    - Click **"Sign in"**.
-3. **Secure Cookie Session:** Upon valid authentication, the server issues a protected session cookie (`sa_session`, 7-day TTL, HttpOnly, SameSite=Lax, Secure over HTTPS).
+3. **Secure Cookie Session:** Upon valid authentication, the server issues a protected session cookie (`sa_session`, 7-day Max-Age, HttpOnly, SameSite=Lax, Secure over HTTPS). The server enforces a 7-day absolute session maximum and requires a new sign-in after 12 hours without authenticated activity, even if the browser cookie is still present.
 4. **Authentication Error States:**
    - **401 (Invalid Credentials):** If email or password do not match, the system indicates an error without revealing which field was incorrect.
    - **429 (Rate Limited):** After 10 failed attempts within 15 minutes (calculated across IP and email address), sign-in is temporarily throttled with a `Retry-After` header and wait notice.

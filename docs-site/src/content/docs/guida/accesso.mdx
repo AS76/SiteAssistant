@@ -124,7 +124,7 @@ Reset e cambio password sono limitati: dopo **10 tentativi** nella stessa finest
 
 ## Quanto dura la sessione
 
-- La sessione dura **7 giorni**. Il browser conserva il cookie di sessione; su un'installazione in produzione (`NODE_ENV=production`) il cookie è marcato `Secure`.
+- La sessione dura al massimo **7 giorni** e richiede un nuovo accesso dopo **12 ore senza attività autenticata**. Il controllo di inattività avviene sul server: il cookie del browser può conservare un `Max-Age` di 7 giorni, ma una sessione inattiva viene comunque rifiutata. Il timestamp interno dell'attività non è esposto dall'API. Su un'installazione in produzione (`NODE_ENV=production`) il cookie è marcato `Secure`.
 - Il pulsante **Esci** chiude subito la sessione sul server.
 - Chiudere il browser senza uscire **non** chiude la sessione: resta valida fino alla scadenza o al prossimo logout.
 - Se la sessione scade o viene revocata, l'applicazione ti riporta al modulo di accesso con il messaggio «Accedi per continuare. La sessione potrebbe essere scaduta.». Le operazioni offline non ancora sincronizzate non vengono scartate: restano in coda sul dispositivo e il pulsante **Sincronizza** torna disponibile dopo il nuovo accesso.

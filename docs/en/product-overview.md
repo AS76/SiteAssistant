@@ -27,7 +27,7 @@ The primary target roles are:
 The current live demonstration release (static frontend communicating with a REST API backed by PostgreSQL or SQLite) delivers five core functional areas:
 
 ### 3.1 Authentication & Per-Site Access Control
-- **Application Sign-In:** authentication via local credentials (email and scrypt-hashed password), secure sessions stored in `sessions` and accessed via the `sa_session` cookie (7-day TTL, HttpOnly, SameSite=Lax, Secure over HTTPS), with brute-force rate limiting (max 10 attempts per 15 minutes with HTTP 429 status handling).
+- **Application Sign-In:** authentication via local credentials (email and scrypt-hashed password), secure sessions stored in `sessions` and accessed via the `sa_session` cookie (7-day Max-Age, HttpOnly, SameSite=Lax, Secure over HTTPS), with a server-enforced 7-day absolute maximum and reauthentication after 12 hours without authenticated activity, with brute-force rate limiting (max 10 attempts per 15 minutes with HTTP 429 status handling).
 - **Per-Site Roles (`site_members`):** granular authorization configured on each site:
   - `owner`: full control over tasks and logbook, membership management, and site creation;
   - `editor`: task creation/updates, submission for verification, and diary contributions;

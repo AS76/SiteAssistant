@@ -449,11 +449,16 @@ const REQUIRED = [
   { id: 'M5', file: 'en/amministrazione/privacy-checklist.md', phrase: 'npm run privacy:check -- --strict' },
   { id: 'M5', file: 'en/amministrazione/privacy-checklist.md', phrase: 'does not verify providers, contracts, backups or proxy logs' },
 
-  // M15: 7-day session, Secure only on a production installation.
-  { id: 'M15', file: 'guida/accesso.mdx', phrase: 'La sessione dura **7 giorni**' },
-  { id: 'M15', file: 'guida/accesso.mdx', phrase: 'su un\'installazione in produzione (`NODE_ENV=production`) il cookie è marcato `Secure`' },
-  { id: 'M15', file: 'en/guida/accesso.mdx', phrase: 'The session lasts **7 days**' },
-  { id: 'M15', file: 'en/guida/accesso.mdx', phrase: 'on a production installation (`NODE_ENV=production`) the cookie is marked `Secure`' },
+  // M15: 7-day absolute session, 12-hour server-side idle timeout and Secure
+  // only on a production installation.
+  { id: 'M15', file: 'guida/accesso.mdx', phrase: 'La sessione dura al massimo **7 giorni**' },
+  { id: 'M15', file: 'guida/accesso.mdx', phrase: '**12 ore senza attività autenticata**' },
+  { id: 'M15', file: 'guida/accesso.mdx', phrase: 'Il controllo di inattività avviene sul server' },
+  { id: 'M15', file: 'guida/accesso.mdx', phrase: 'Su un\'installazione in produzione (`NODE_ENV=production`) il cookie è marcato `Secure`' },
+  { id: 'M15', file: 'en/guida/accesso.mdx', phrase: 'A session lasts at most **7 days**' },
+  { id: 'M15', file: 'en/guida/accesso.mdx', phrase: '**12 hours without authenticated activity**' },
+  { id: 'M15', file: 'en/guida/accesso.mdx', phrase: 'The inactivity check runs on the server' },
+  { id: 'M15', file: 'en/guida/accesso.mdx', phrase: 'On a production installation (`NODE_ENV=production`) the cookie is marked `Secure`' },
 
   // M16: registration is closed by default, not impossible.
   { id: 'M16', file: 'guida/accesso.mdx', phrase: 'Per impostazione predefinita non esiste una registrazione pubblica' },

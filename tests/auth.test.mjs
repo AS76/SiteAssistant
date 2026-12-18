@@ -5,8 +5,9 @@ import { authFixture, requestListener } from './helpers/auth.mjs';
 import { attachTaskEvidence } from './helpers/object-storage.mjs';
 import { createServer } from '../server/http.mjs';
 import { createSite, createTask, getTask } from '../server/repository.mjs';
-import { createLoginLimiter, createSessionToken, hashPassword, verifyPassword, SESSION_TTL, tokenHash,
-  ACCOUNT_SESSION_LIMIT, listAccountSessions, revokeAccountSession } from '../server/auth.mjs';
+import { createLoginLimiter, createSessionToken, hashPassword, verifyPassword, SESSION_TTL, SESSION_IDLE_TTL,
+  SESSION_ACTIVITY_REFRESH_MS, tokenHash, ACCOUNT_SESSION_LIMIT, listAccountSessions,
+  revokeAccountSession } from '../server/auth.mjs';
 import { MODULES } from '../server/module-access.mjs';
 import { truncateIp } from '../server/auth-events.mjs';
 import { approvedPrivacyConfig, NOTICE_URL, useNoticeUrl } from './helpers/privacy.mjs';
@@ -76,6 +77,7 @@ test('login normalizes email, emits HttpOnly cookie, persists only token hash an
   const stored = await db.get('SELECT * FROM sessions WHERE token_hash = ?', tokenHash(token));
   t.assert.strictEqual(stored.token_hash.length, 64);
   t.assert.strictEqual(Date.parse(stored.expires_at) - Date.parse(stored.created_at), SESSION_TTL);
+  t.assert.strictEqual(stored.last_seen_at, stored.created_at);
   t.assert.strictEqual(stored.user_agent, 'Synthetic agent');
   t.assert.strictEqual(stored.ip, '127.0.0.0');
   t.assert.doesNotMatch(JSON.stringify(stored), new RegExp(token));
@@ -146,6 +148,127 @@ test('concurrent requests with an expired cookie audit the session once', async 
   t.assert.strictEqual(events[0].user_agent, options.headers['user-agent']);
   t.assert.ok(Date.parse(events[0].created_at) >= at);
   t.assert.strictEqual((await db.get('SELECT expiry_logged_at FROM sessions WHERE user_id = ?', users.owner.id)).expiry_logged_at, events[0].created_at);
+});
+
+test('12-hour inactivity preserves the row and logs one expiry across repeated and absolute-expiry attempts', async t => {
+  const { db, request, users } = await fixture(t);
+  const now = Date.now();
+  const at = offset => new Date(now + offset).toISOString();
+  const within = await insertTestSession(db, users.owner.id, {
+    created_at: at(-SESSION_IDLE_TTL), last_seen_at: at(-SESSION_IDLE_TTL + 60_000),
+  });
+  const withinResult = await request('/api/auth/me', { cookie: within.cookie });
+  t.assert.strictEqual(withinResult.status, 200);
+  t.assert.ok(Date.parse((await db.get('SELECT last_seen_at FROM sessions WHERE id = ?', within.id)).last_seen_at) >= now);
+
+  const boundary = await insertTestSession(db, users.owner.id, {
+    created_at: at(-SESSION_IDLE_TTL), last_seen_at: at(-SESSION_IDLE_TTL),
+  });
+  const before = await db.get('SELECT expires_at, last_seen_at FROM sessions WHERE id = ?', boundary.id);
+  const options = { cookie: boundary.cookie, ip: '203.0.113.77', headers: { 'user-agent': 'Synthetic idle expiry agent' } };
+  const responses = await Promise.all(Array.from({ length: 4 }, () => request('/api/auth/me', options)));
+  t.assert.deepStrictEqual(responses.map(response => response.status), [401, 401, 401, 401]);
+  t.assert.ok(responses.every(response => response.body.code === 'AUTH_REQUIRED'));
+  t.assert.ok(responses.every(response => response.headers['set-cookie'] === undefined));
+  const after = await db.get('SELECT revoked_at, expires_at, last_seen_at, expiry_logged_at FROM sessions WHERE id = ?', boundary.id);
+  t.assert.strictEqual(after.revoked_at, null);
+  t.assert.strictEqual(after.expires_at, before.expires_at);
+  t.assert.strictEqual(after.last_seen_at, before.last_seen_at);
+  const events = await db.all("SELECT * FROM auth_events WHERE event = 'session.expired'");
+  t.assert.strictEqual(events.length, 1);
+  t.assert.strictEqual(events[0].user_id, users.owner.id);
+  t.assert.strictEqual(events[0].created_at, after.expiry_logged_at);
+
+  // Once idle expiry has used the marker, reaching the absolute expiry cannot
+  // append another event or revoke the preserved session row.
+  await db.run('UPDATE sessions SET expires_at = ? WHERE id = ?', at(-1), boundary.id);
+  t.assert.strictEqual((await request('/api/auth/me', options)).status, 401);
+  t.assert.strictEqual((await db.all("SELECT * FROM auth_events WHERE event = 'session.expired'")).length, 1);
+  t.assert.strictEqual((await db.get('SELECT revoked_at FROM sessions WHERE id = ?', boundary.id)).revoked_at, null);
+});
+
+test('legacy sessions use created_at only when last_seen_at is NULL and invalid activity fails closed', async t => {
+  const { db, request, users } = await fixture(t);
+  const now = Date.now();
+  const at = offset => new Date(now + offset).toISOString();
+  const recent = await insertTestSession(db, users.owner.id, {
+    created_at: at(-SESSION_ACTIVITY_REFRESH_MS - 60_000), last_seen_at: null,
+  });
+  const before = await db.get('SELECT expires_at FROM sessions WHERE id = ?', recent.id);
+  t.assert.strictEqual((await request('/api/auth/me', { cookie: recent.cookie })).status, 200);
+  const refreshed = await db.get('SELECT expires_at, last_seen_at FROM sessions WHERE id = ?', recent.id);
+  t.assert.ok(Date.parse(refreshed.last_seen_at) >= now);
+  t.assert.strictEqual(refreshed.expires_at, before.expires_at);
+
+  const fresh = await insertTestSession(db, users.owner.id, { created_at: at(-60_000), last_seen_at: null });
+  const freshBefore = await db.get('SELECT expires_at, last_seen_at FROM sessions WHERE id = ?', fresh.id);
+  t.assert.strictEqual((await request('/api/auth/me', { cookie: fresh.cookie })).status, 200);
+  t.assert.deepStrictEqual(await db.get('SELECT expires_at, last_seen_at FROM sessions WHERE id = ?', fresh.id), freshBefore);
+  await db.run('UPDATE sessions SET created_at = ?, last_seen_at = NULL WHERE id = ?',
+    at(-SESSION_ACTIVITY_REFRESH_MS - 60_000), fresh.id);
+  const freshRefreshStarted = Date.now();
+  t.assert.strictEqual((await request('/api/auth/me', { cookie: fresh.cookie })).status, 200);
+  t.assert.ok(Date.parse((await db.get('SELECT last_seen_at FROM sessions WHERE id = ?', fresh.id)).last_seen_at)
+    >= freshRefreshStarted);
+
+  const old = await insertTestSession(db, users.owner.id, {
+    created_at: at(-SESSION_IDLE_TTL - 1_000), last_seen_at: null,
+  });
+  const denied = await request('/api/auth/me', { cookie: old.cookie });
+  t.assert.strictEqual(denied.status, 401);
+  t.assert.strictEqual(denied.body.code, 'AUTH_REQUIRED');
+  t.assert.strictEqual((await db.get('SELECT last_seen_at FROM sessions WHERE id = ?', old.id)).last_seen_at, null);
+
+  if (db.kind !== 'pg') {
+    const invalid = await insertTestSession(db, users.owner.id, {
+      created_at: at(0), last_seen_at: 'not-a-timestamp',
+    });
+    t.assert.strictEqual((await request('/api/auth/me', { cookie: invalid.cookie })).status, 401);
+    t.assert.strictEqual((await db.get('SELECT last_seen_at FROM sessions WHERE id = ?', invalid.id)).last_seen_at,
+      'not-a-timestamp');
+  }
+});
+
+test('successful requests throttle activity refreshes without changing absolute expiry or issuing cookies', async t => {
+  const { db, request, users } = await fixture(t);
+  const now = Date.now();
+  const at = offset => new Date(now + offset).toISOString();
+  const session = await insertTestSession(db, users.owner.id, {
+    created_at: at(-60 * 60_000), last_seen_at: at(-SESSION_ACTIVITY_REFRESH_MS + 60_000),
+  });
+  const before = await db.get('SELECT created_at, expires_at, last_seen_at FROM sessions WHERE id = ?', session.id);
+  const throttled = await request('/api/auth/me', { cookie: session.cookie });
+  t.assert.strictEqual(throttled.status, 200);
+  t.assert.strictEqual(throttled.headers['set-cookie'], undefined);
+  t.assert.deepStrictEqual(await db.get('SELECT created_at, expires_at, last_seen_at FROM sessions WHERE id = ?', session.id), before);
+
+  const refreshFrom = at(-SESSION_ACTIVITY_REFRESH_MS);
+  await db.run('UPDATE sessions SET last_seen_at = ? WHERE id = ?', refreshFrom, session.id);
+  const refreshStarted = Date.now();
+  const refreshedResponse = await request('/api/auth/me', { cookie: session.cookie });
+  t.assert.strictEqual(refreshedResponse.status, 200);
+  t.assert.strictEqual(refreshedResponse.headers['set-cookie'], undefined);
+  const refreshed = await db.get('SELECT created_at, expires_at, last_seen_at FROM sessions WHERE id = ?', session.id);
+  t.assert.ok(Date.parse(refreshed.last_seen_at) >= refreshStarted);
+  t.assert.ok(Date.parse(refreshed.last_seen_at) <= Date.now());
+  t.assert.strictEqual(refreshed.created_at, before.created_at);
+  t.assert.strictEqual(refreshed.expires_at, before.expires_at);
+
+  const revoked = await insertTestSession(db, users.owner.id, {
+    created_at: at(-60 * 60_000), last_seen_at: refreshFrom, revoked_at: at(-1_000),
+  });
+  t.assert.strictEqual((await request('/api/auth/me', { cookie: revoked.cookie })).status, 401);
+  t.assert.strictEqual((await db.get('SELECT last_seen_at FROM sessions WHERE id = ?', revoked.id)).last_seen_at, refreshFrom);
+
+  for (const field of ['disabled_at', 'restricted_at']) {
+    const inactive = await insertTestSession(db, users.viewer.id, {
+      created_at: at(-60 * 60_000), last_seen_at: refreshFrom,
+    });
+    await db.run(`UPDATE users SET ${field} = ? WHERE id = ?`, at(0), users.viewer.id);
+    t.assert.strictEqual((await request('/api/auth/me', { cookie: inactive.cookie })).status, 401);
+    t.assert.strictEqual((await db.get('SELECT last_seen_at FROM sessions WHERE id = ?', inactive.id)).last_seen_at, refreshFrom);
+    await db.run(`UPDATE users SET ${field} = NULL WHERE id = ?`, users.viewer.id);
+  }
 });
 
 // T5 step-up confirmation is fresh proof and a fresh bearer: the session that
@@ -678,6 +801,9 @@ test('own-session listing filters to the actor active rows with current first an
   const expired = await insertTestSession(db, users.owner.id, {
     created_at: at(-30_000), expires_at: '2020-01-01T00:00:00.000Z',
   });
+  const idleExpired = await insertTestSession(db, users.owner.id, {
+    created_at: at(-30_000), last_seen_at: at(-SESSION_IDLE_TTL),
+  });
   const revoked = await insertTestSession(db, users.owner.id, {
     created_at: at(-20_000), revoked_at: at(-10_000),
   });
@@ -693,7 +819,7 @@ test('own-session listing filters to the actor active rows with current first an
   t.assert.deepStrictEqual(result.body.sessions.map(row => row.id), [current, newer.id, older.id, tieA.id, tieB.id]);
   t.assert.deepStrictEqual(result.body.sessions.map(row => row.current), [true, false, false, false, false]);
   const serialized = JSON.stringify(result.body);
-  for (const hidden of [expired.id, revoked.id, foreign.id, users.owner.id, users.verifier.id]) {
+  for (const hidden of [expired.id, idleExpired.id, revoked.id, foreign.id, users.owner.id, users.verifier.id]) {
     t.assert.strictEqual(serialized.includes(hidden), false, hidden);
   }
 
@@ -709,9 +835,10 @@ test('own-session listing whitelists metadata, maps auth methods and sanitizes b
   const now = Date.now();
   const at = offset => new Date(now + offset).toISOString();
   const rawAgent = `  Synthetic\u0001Browser\tAgent   with   spaces <b>x</b> ${'y'.repeat(160)}`;
+  const hiddenLastSeen = at(-30_000);
   const uaRow = await insertTestSession(db, users.owner.id, {
     created_at: at(-60_000), user_agent: rawAgent, ip: '203.0.113.77', auth_method: null, assurance: null,
-    last_seen_at: '2026-12-01T12:34:56.000Z', credential_id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+    last_seen_at: hiddenLastSeen, credential_id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
   });
   const v6Row = await insertTestSession(db, users.owner.id, {
     created_at: at(-120_000), user_agent: null, ip: '2001:db8:abcd:1234:5678:9abc:def0:1234', auth_method: 'password',
@@ -774,7 +901,7 @@ test('own-session listing whitelists metadata, maps auth methods and sanitizes b
   const tokenHashes = (await db.all('SELECT token_hash FROM sessions WHERE user_id = ?', users.owner.id)).map(row => row.token_hash);
   for (const hidden of [
     users.owner.id, 'credential_id', 'last_seen_at', 'last_seen', 'token_hash', 'user_id',
-    '203.0.113.77', '2001:db8:abcd:1234:5678:9abc:def0:1234', '2026-12-01T12:34:56.000Z',
+    '203.0.113.77', '2001:db8:abcd:1234:5678:9abc:def0:1234', hiddenLastSeen,
     'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', ...tokenHashes,
   ]) {
     t.assert.strictEqual(serialized.includes(hidden), false, hidden);
@@ -902,6 +1029,9 @@ test('malformed, missing, foreign, revoked and expired targets are indistinguish
   const expired = await insertTestSession(db, users.owner.id, {
     token: createSessionToken(), expires_at: '2020-01-01T00:00:00.000Z',
   });
+  const idleExpired = await insertTestSession(db, users.owner.id, {
+    token: createSessionToken(), last_seen_at: new Date(Date.now() - SESSION_IDLE_TTL).toISOString(),
+  });
   const originalRevokedAt = '2026-11-01T00:00:00.000Z';
   const revoked = await insertTestSession(db, users.owner.id, {
     token: createSessionToken(), revoked_at: originalRevokedAt,
@@ -918,6 +1048,7 @@ test('malformed, missing, foreign, revoked and expired targets are indistinguish
     `/api/auth/sessions/${foreign.id}`,
     `/api/auth/sessions/${revoked.id}`,
     `/api/auth/sessions/${expired.id}`,
+    `/api/auth/sessions/${idleExpired.id}`,
   ];
   const bodies = [];
   for (const path of targets) {
@@ -937,6 +1068,13 @@ test('malformed, missing, foreign, revoked and expired targets are indistinguish
   t.assert.strictEqual((await db.get('SELECT revoked_at FROM sessions WHERE id = ?', revoked.id)).revoked_at, originalRevokedAt);
   t.assert.strictEqual((await request('/api/auth/me', { cookie: foreign.cookie })).status, 200);
   t.assert.strictEqual((await request('/api/auth/me', { cookie: cookies.owner })).status, 200);
+
+  const current = await currentSessionId(db, cookies.owner);
+  await db.run('UPDATE sessions SET last_seen_at = ? WHERE id = ?',
+    new Date(Date.now() - SESSION_IDLE_TTL).toISOString(), current);
+  await t.assert.rejects(() => revokeAccountSession(db, { id: users.owner.id, session_id: current }, activeOther.id, {}),
+    error => error?.status === 401 && error?.code === 'AUTH_REQUIRED');
+  t.assert.strictEqual((await db.get('SELECT revoked_at FROM sessions WHERE id = ?', activeOther.id)).revoked_at, null);
 });
 
 test('own-session DELETE uses the same-origin write guard before auth and keeps GET read semantics', async t => {

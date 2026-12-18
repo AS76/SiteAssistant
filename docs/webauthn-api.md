@@ -22,9 +22,11 @@ successful `POST /api/auth/reauthenticate` itself rotates the bearer of the
 current session too: it keeps the same session id and expiry, records the
 instant and returns `{ reauthenticated_at }`, while the route sets the new
 bearer in the usual `HttpOnly` cookie, so the cookie used for the confirmation
-stops working immediately. Idle timeout and passkey-based account recovery are
-not part of this step and stay unimplemented. The own-session list and remote
-revocation of other sessions are implemented separately and documented in
+stops working immediately. The 12-hour idle timeout and the removal of even the
+last passkey after this fresh password proof, when a usable password fallback
+remains, are implemented and documented in `docs/architecture.md`. The
+own-session list and remote revocation of other sessions are implemented
+separately and documented in
 `docs/architecture.md`; they do not require fresh passkey reauthentication.
 The PWA asks for the current
 password in the passkey panel when the server refuses and retries the same
