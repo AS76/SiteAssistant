@@ -173,40 +173,79 @@ export function assertAuthBypassAllowed(authBypassUser = process.env.AUTH_BYPASS
 
 export function createLoginLimiter({ now = Date.now } = {}) {
   const failures = new Map();
+  const audits = new Map();
   const windowMs = 15 * 60 * 1000;
-  let lastSweep;
+  let lastSweep, lastAuditSweep;
+  function sweep(at) {
+    const cutoff = at - windowMs;
+    // Retire idle keys without scanning the map on each login.
+    if (lastSweep === undefined || at - lastSweep >= windowMs) {
+      for (const [key, { times }] of failures) {
+        if (times.at(-1) <= cutoff) failures.delete(key);
+      }
+      lastSweep = at;
+    }
+  }
   function rememberFailure(key, max, at, userId) {
     const recent = (failures.get(key)?.times || []).filter(time => time > at - windowMs);
     failures.set(key, { times: [...recent.slice(1 - max), at], userId });
   }
+  function rateLimited(oldest, at, auditUserId, auditKey) {
+    const retryAfter = Math.max(1, Math.ceil((oldest + windowMs - at) / 1000));
+    const minutes = Math.max(1, Math.ceil(retryAfter / 60));
+    const error = new RepositoryError(429, `Troppi tentativi di accesso. Riprova tra ${minutes} minuti.`, 'RATE_LIMITED');
+    error.retryAfter = retryAfter;
+    if (auditUserId !== undefined) error.auditUserId = auditUserId;
+    error.auditKey = auditKey;
+    return error;
+  }
   return {
     check(ip, email) {
       const at = now(), cutoff = at - windowMs;
-      // Retire idle keys without scanning the map on each login.
-      if (lastSweep === undefined || at - lastSweep >= windowMs) {
-        for (const [key, { times }] of failures) {
-          if (times.at(-1) <= cutoff) failures.delete(key);
-        }
-        lastSweep = at;
-      }
+      sweep(at);
       const account = failures.get(`account:${email}`);
       const address = failures.get(`ip:${ip}`);
-      const oldest = Math.max(account?.times.at(-10) ?? -Infinity, address?.times.at(-50) ?? -Infinity);
+      const accountOldest = account?.times.at(-10) ?? -Infinity;
+      const addressOldest = address?.times.at(-50) ?? -Infinity;
+      const oldest = Math.max(accountOldest, addressOldest);
       if (oldest > cutoff) {
-        const retryAfter = Math.max(1, Math.ceil((oldest + windowMs - at) / 1000));
-        const minutes = Math.max(1, Math.ceil(retryAfter / 60));
-        const error = new RepositoryError(429, `Troppi tentativi di accesso. Riprova tra ${minutes} minuti.`, 'RATE_LIMITED');
-        error.retryAfter = retryAfter;
-        if (account?.times.at(-1) > cutoff) error.auditUserId = account.userId;
-        throw error;
+        const accountRecent = account?.times.at(-1) > cutoff;
+        throw rateLimited(oldest, at,
+          accountRecent ? account.userId : undefined,
+          accountOldest > cutoff ? `account:${email}` : `ip:${ip}`);
       }
+    },
+    checkIp(ip) {
+      const at = now(), cutoff = at - windowMs;
+      sweep(at);
+      const address = failures.get(`ip:${ip}`);
+      const oldest = address?.times.at(-50) ?? -Infinity;
+      if (oldest > cutoff) throw rateLimited(oldest, at, undefined, `ip:${ip}`);
     },
     fail(ip, email, userId) {
       const at = now();
       rememberFailure(`account:${email}`, 10, at, userId);
       rememberFailure(`ip:${ip}`, 50, at);
     },
+    failIp(ip) {
+      const at = now();
+      rememberFailure(`ip:${ip}`, 50, at);
+    },
     succeed(_ip, email) { failures.delete(`account:${email}`); },
+    claimAudit(key) {
+      const at = now();
+      if (lastAuditSweep === undefined || at - lastAuditSweep >= windowMs) {
+        const cutoff = at - windowMs;
+        for (const [entry, last] of audits) {
+          if (last <= cutoff) audits.delete(entry);
+        }
+        lastAuditSweep = at;
+      }
+      const last = audits.get(key);
+      if (last !== undefined && at - last < windowMs) return false;
+      audits.set(key, at);
+      return true;
+    },
   };
 }
 
@@ -227,25 +266,73 @@ async function withLoginTurn(limiter, key, run) {
   }
 }
 
-export async function login(db, input, { ip = '', userAgent = '', limiter }) {
+async function recordLoginError(db, error, {
+  ip = '', userAgent = '', limiter, method = 'password', email = '', validEmail = false,
+} = {}) {
+  const reason = {
+    VALIDATION_ERROR: 'invalid_request', INVALID_JSON: 'invalid_request',
+    INVALID_CREDENTIALS: 'invalid_credentials', RATE_LIMITED: 'rate_limited',
+  }[error.code];
+  if (!reason) return;
+  if (reason === 'invalid_request') {
+    if (limiter?.claimAudit && !limiter.claimAudit(`invalid_request:ip:${ip}`)) return;
+    const userId = validEmail
+      ? (await db.get('SELECT id FROM users WHERE lower(email) = ?', email))?.id : undefined;
+    await recordLoginFailure(db, reason, { userId, ip, userAgent, method });
+    return;
+  }
+  if (reason === 'rate_limited') {
+    const key = `rate_limited:${error.auditKey ?? `ip:${ip}`}`;
+    if (limiter?.claimAudit && !limiter.claimAudit(key)) return;
+    await recordLoginFailure(db, reason, { userId: error.auditUserId, ip, userAgent, method });
+    return;
+  }
+  await recordLoginFailure(db, reason, { userId: error.auditUserId, ip, userAgent, method });
+}
+
+const validLoginEmail = email => email.length > 0 && email.length <= 254
+  && /^[^\s@<>\x00-\x1f\x7f]+@[^\s@<>\x00-\x1f\x7f]+$/.test(email);
+
+async function loginInIpTurn(db, input, { ip = '', userAgent = '', limiter }) {
   const email = typeof input?.email === 'string' ? input.email.trim().toLowerCase() : '';
   const password = input?.password;
-  const validEmail = email && email.length <= 254 && !email.includes('\0');
+  const validEmail = validLoginEmail(email);
   try {
     if (!validEmail || typeof password !== 'string' || !password || password.length > 1024) {
+      // Invalid shape is charged only to the IP bucket: no account key is derived
+      // from an unverified identifier and no account row is read to charge it.
+      limiter.checkIp(ip);
+      limiter.failIp(ip);
       throw new RepositoryError(400, 'Valid email and password are required.', 'VALIDATION_ERROR');
     }
-    return await withLoginTurn(limiter, `ip:${ip}`, () =>
-      withLoginTurn(limiter, `account:${email}`, () => verifyLogin(db, email, password, { ip, userAgent, limiter })));
+    return await withLoginTurn(limiter, `account:${email}`, () =>
+      verifyLogin(db, email, password, { ip, userAgent, limiter }));
   } catch (error) {
-    const reason = { VALIDATION_ERROR: 'invalid_request', INVALID_CREDENTIALS: 'invalid_credentials', RATE_LIMITED: 'rate_limited' }[error.code];
-    if (reason) {
-      const userId = reason === 'invalid_request' && validEmail
-        ? (await db.get('SELECT id FROM users WHERE lower(email) = ?', email))?.id : error.auditUserId;
-      await recordLoginFailure(db, reason, { userId, ip, userAgent, method: 'password' });
-    }
+    await recordLoginError(db, error, { ip, userAgent, limiter, method: 'password', email, validEmail });
     throw error;
   }
+}
+
+export async function login(db, input, { ip = '', userAgent = '', limiter }) {
+  return await withLoginTurn(limiter, `ip:${ip}`, () =>
+    loginInIpTurn(db, input, { ip, userAgent, limiter }));
+}
+
+// Password login owns the IP turn across body parsing and credential checks so
+// malformed JSON and invalid fields share the same serialization boundary.
+export async function loginFromJson(db, readInput, { ip = '', userAgent = '', limiter } = {}) {
+  return await withLoginTurn(limiter, `ip:${ip}`, async () => {
+    let input;
+    try {
+      limiter.checkIp(ip);
+      input = await readInput();
+    } catch (error) {
+      if (error.code === 'INVALID_JSON') limiter.failIp(ip);
+      await recordLoginError(db, error, { ip, userAgent, limiter, method: 'password' });
+      throw error;
+    }
+    return await loginInIpTurn(db, input, { ip, userAgent, limiter });
+  });
 }
 
 async function verifyLogin(db, email, password, { ip, userAgent, limiter }) {

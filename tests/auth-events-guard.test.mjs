@@ -145,16 +145,28 @@ test('a rate-limited login after the account is deleted returns RATE_LIMITED and
   });
   for (let index = 0; index < 10; index++) t.assert.strictEqual((await loginRequest(incorrect)).status, 401);
   // The account goes away while the limiter still remembers its id.
-  await db.run('DELETE FROM users WHERE id = ?', '00000000-0000-4000-8000-000000000001');
+  const deletedId = '00000000-0000-4000-8000-000000000001';
+  await db.run('DELETE FROM users WHERE id = ?', deletedId);
   const blocked = await loginRequest(incorrect);
   t.assert.strictEqual(blocked.status, 429);
   t.assert.strictEqual(blocked.body.code, 'RATE_LIMITED');
-  const events = await db.all(`SELECT user_id, detail_json FROM auth_events
-    WHERE event = 'login.failure' AND detail_json LIKE '%rate_limited%'
-    ORDER BY created_at DESC`);
+  for (let index = 0; index < 3; index++) t.assert.strictEqual((await loginRequest(incorrect)).status, 429);
+  const rateLimitedEvents = () => db.all(`SELECT user_id, detail_json FROM auth_events
+    WHERE event = 'login.failure' AND detail_json LIKE '%rate_limited%'`);
+  let events = await rateLimitedEvents();
   t.assert.strictEqual(events.length, 1);
   t.assert.strictEqual(events[0].user_id, null);
   t.assert.deepStrictEqual(JSON.parse(events[0].detail_json), { method: 'password', reason: 'rate_limited' });
+  now += 900_000;
+  for (let index = 0; index < 10; index++) limiter.fail('127.0.0.1', email, deletedId);
+  t.assert.strictEqual((await loginRequest(incorrect)).status, 429);
+  events = await rateLimitedEvents();
+  t.assert.strictEqual(events.length, 2);
+  t.assert.ok(events.every(row => row.user_id === null));
+  t.assert.ok(events.every(row => {
+    const detail = JSON.parse(row.detail_json);
+    return detail.method === 'password' && detail.reason === 'rate_limited';
+  }));
 });
 
 test('a webauthn failure after the account is deleted is audited with NULL, not an error', async t => {

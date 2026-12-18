@@ -128,6 +128,32 @@ test('login known, unknown and discoverable options; verified sessions have pass
   await t.assert.rejects(() => f.api.loginVerify(input), { code: 'INVALID_CREDENTIALS' });
 });
 
+test('malformed webauthn login JSON charges its limiter and audits once per window', async t => {
+  const f = await fixture(t);
+  const request = requestListener(createServer(f.db, { webauthn: f.options }));
+  const ip = '192.0.2.60';
+  const malformed = () => request('/api/auth/webauthn/login/verify', {
+    method: 'POST', ip, rawBody: '{', headers: { 'content-type': 'application/json' },
+  });
+  for (let n = 0; n < 10; n++) {
+    const response = await malformed();
+    t.assert.equal(response.status, 400);
+    t.assert.deepEqual(response.body, { error: 'Malformed JSON body.', code: 'INVALID_JSON' });
+  }
+  const limited = await malformed();
+  t.assert.equal(limited.status, 429);
+  t.assert.equal(limited.body.code, 'RATE_LIMITED');
+  t.assert.match(limited.headers['retry-after'], /^\d+$/);
+  t.assert.equal((await malformed()).status, 429);
+  const events = await f.db.all("SELECT detail_json FROM auth_events WHERE event = 'login.failure'");
+  const invalid = events.filter(row => JSON.parse(row.detail_json).reason === 'invalid_request');
+  const blocked = events.filter(row => JSON.parse(row.detail_json).reason === 'rate_limited');
+  t.assert.equal(invalid.length, 1);
+  t.assert.deepEqual(JSON.parse(invalid[0].detail_json), { method: 'webauthn', reason: 'invalid_request' });
+  t.assert.equal(blocked.length, 1);
+  t.assert.deepEqual(JSON.parse(blocked[0].detail_json), { method: 'webauthn', reason: 'rate_limited' });
+});
+
 test('failed verification consumes challenge, audits failure and creates no session', async t => {
   const f = await fixture(t); await f.registration(); f.setValid(false);
   const a = await f.api.loginOptions({ email: f.users.owner.email }); f.setCurrent(a);
