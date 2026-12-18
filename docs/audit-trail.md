@@ -68,9 +68,14 @@ all evidence is retained forever.
 `auth_events.event` names the activity: `login.success`, `login.failure`,
 `logout`, `session.expired`, `activation.used`, `invitation.sent`,
 `invitation.used`, `invitation_accepted`, `invitation_delivery_failed`,
-`invitation_delivery_unknown`, the passkey events, and the account lifecycle
+`invitation_delivery_unknown`, `password_reset.requested`,
+`password_reset.delivery_failed`, `password_reset.delivery_unknown`,
+`password_reset.completed`, the passkey events, and the account lifecycle
 transitions `account.deactivate` and `account.reactivate` (server CLI only,
-see the README). A lifecycle transition writes one success row per committed
+see the README). A reset delivery failure or unknown outcome has only `{code}`
+as detail (never the recipient, token, URL or message body); definite failure
+removes only that exact reset grant, while unknown keeps it because acceptance
+is ambiguous. A lifecycle transition writes one success row per committed
 state change with a detail payload limited to `source`, `reason`, `changed`,
 `sites_revoked`, `sessions_revoked`, `credentials_removed`,
 `memberships_removed` and `grants_removed` — never the email, tokens,

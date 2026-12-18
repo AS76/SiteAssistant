@@ -23,8 +23,12 @@ Invalid email syntax returns `400 VALIDATION_ERROR`. Request and forgot use
 separate instances of the existing limiter: ten attempts per socket IP and
 normalized email per fifteen minutes. Password change has its own instance,
 keyed by socket IP and user ID, shared across that user's sessions. Limits return
-`429 RATE_LIMITED` with `Retry-After`. Counters are in memory, per server instance;
-restart clears them and forwarded IP headers are not trusted.
+`429 RATE_LIMITED` with `Retry-After`. Counters are in memory, per Node process;
+restart clears them and forwarded IP headers are not trusted. The supported
+application deployment is one Node process per instance, with no coordinated
+cross-worker or cross-instance budget. Multi-process/instance installations
+need external reverse-proxy limiting or a separate future mandate; no shared
+database or Redis limiter is implemented.
 
 A request creates one pending row and emails the owner one **Review request**
 link containing only the decision token, with no `decision` parameter. Opening
@@ -131,21 +135,34 @@ falls back to a text wordmark. No external stylesheet or image is loaded.
 
 `createServer(db, {mailer})` accepts an async function receiving the full mail
 object. Tests use an in-memory spy or scripted sockets; no test sends email.
-The default SMTP function exposes `assertConfigured()` so even no-op request and
-forgot calls return the same configuration error when mail is unavailable.
-Missing/incomplete config yields `503 MAIL_NOT_CONFIGURED`.
-Without `OWNER_EMAIL` (or with an empty/whitespace-only value), access requests
-return `503 MAIL_NOT_CONFIGURED` before any database write or email delivery.
-Delivery failures produce sanitized `503 MAIL_UNAVAILABLE`. Request, approval and
-reset transactions roll back on mail errors, including user/password/session changes. Approval mail
-errors use JSON 503 so the configuration code remains machine-readable; decision
-successes and invalid/expired links use HTML.
+The default SMTP function exposes `assertConfigured()` so even a no-op forgot
+call returns the same configuration error when mail is unavailable.
+Missing/incomplete config yields a uniform preflight `503 MAIL_NOT_CONFIGURED`
+before account lookup. The legacy request/approval paths described above are
+closed and are not the current onboarding flow; invitations have their own
+post-commit claim and delivery state.
 
-SMTP and SQL cannot form one distributed transaction. Mail is sent before SQL
-commit: a crash or failed commit after SMTP acceptance can deliver an unusable
-password/link; a lost SMTP acknowledgement can also make delivery ambiguous.
-No durable outbox/retry service is introduced. Do not claim exactly-once delivery.
-A failed QUIT after a successful DATA acknowledgement does not roll back delivery.
+For the active password-recovery flow, SMTP and SQL do not form one distributed
+transaction. The account lock, grant upsert and `password_reset.requested` audit
+commit first; the reset URL is then built and delivery runs in a background task.
+HTTP returns uniform `202 accepted` without waiting for slow transport or its
+outcome bookkeeping. Definite failure writes `password_reset.delivery_failed`
+with only `{code}` and deletes the exact grant; unknown acceptance writes
+`password_reset.delivery_unknown` and keeps it. No address, raw token, URL or
+body enters those details. SMTP/relay acceptance is not final mailbox delivery.
+
+`PASSWORD_RESET_COOLDOWN_SECONDS` defaults to 60 seconds, accepts non-negative
+integers and is disabled by `0`. While a valid grant is younger than that window,
+a repeated request does not rotate it, send mail or add a requested event. The
+account row lock serializes concurrent requests; after cooldown/expiry rotation
+resumes. This is independent of the per-process request limiter.
+
+A crash after commit but before the background task can therefore leave an
+undelivered grant valid until the normal 30-minute TTL; a later request after
+cooldown rotates it. No durable outbox or retry daemon is introduced. Do not
+claim exactly-once or guaranteed delivery. A failed QUIT after successful DATA
+acknowledgement does not undo accepted mail, and an unknown DATA result is not
+retried as a definite failure.
 
 ## Security and acceptance
 

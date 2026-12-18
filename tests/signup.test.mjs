@@ -3,7 +3,8 @@ import { randomUUID } from 'node:crypto';
 import { createServer } from '../server/http.mjs';
 import { createUser } from '../server/create-user.mjs';
 import { tokenHash, login, createLoginLimiter } from '../server/auth.mjs';
-import { createSmtpMailer, MailNotConfiguredError } from '../server/auth-mail.mjs';
+import { createSmtpMailer, MailDeliveryError, MailOutcomeUnknownError, MailRejectedError } from '../server/auth-mail.mjs';
+import { passwordResetCooldownSeconds, RESET_TTL, waitForPasswordResetDeliveries } from '../server/signup.mjs';
 import { openTestDb } from './helpers/db.mjs';
 import { requestListener } from './helpers/auth.mjs';
 import { NOTICE_URL, approvedPrivacyConfig, useNoticeUrl } from './helpers/privacy.mjs';
@@ -31,7 +32,8 @@ function useEnv(t, values) {
   });
 }
 async function fixture(t, options = {}) {
-  const database = await openTestDb(); t.after(database.close);
+  const database = await openTestDb();
+  t.after(async () => { await waitForPasswordResetDeliveries(); await database.close(); });
   useNoticeUrl(t, NOTICE_URL);
   useEnv(t, { ACCESS_REQUESTS_OPEN: '1' });
   const mail = [];
@@ -39,7 +41,12 @@ async function fixture(t, options = {}) {
   const mailer = async message => { mail.push(message); };
   mailer.assertConfigured = () => { preflightCalls++; };
   const request = requestListener(createServer(database.db, { mailer, ownerEmail, publicUrl: 'https://app.example.invalid', privacyConfig: publishablePrivacyConfig, ...options }));
-  const post = (path, body, cookie) => request(`/api/auth/${path}`, { method: 'POST', body, cookie });
+  const post = async (path, body, cookie) => {
+    const result = await request(`/api/auth/${path}`, { method: 'POST', body, cookie });
+    // Ordinary flow assertions use settled mail; timing tests call request directly.
+    if (path === 'forgot' && result.status === 202) await waitForPasswordResetDeliveries();
+    return result;
+  };
   const confirm = (url, password = newPassword, confirmation = password) => {
     const fragment = new URLSearchParams(url.hash.slice(1));
     return request('/api/auth/reset', {
@@ -212,6 +219,7 @@ test('forgot changes the password and revokes sessions only after one successful
 });
 
 test('expired, replaced and disabled reset links fail without changing credentials', async t => {
+  useEnv(t, { PASSWORD_RESET_COOLDOWN_SECONDS: '0' });
   const f = await fixture(t); await f.user();
   const before = await f.db.get('SELECT password_hash FROM users');
   await f.post('forgot', { email }); const [expired] = links(f.mail.at(-1));
@@ -280,40 +288,162 @@ test('missing SMTP configuration returns uniform 503 for forgot and persists not
   }
   t.assert.deepStrictEqual(await f.db.all('SELECT * FROM signup_requests'), []);
   t.assert.deepStrictEqual(await f.db.get('SELECT * FROM users'), before);
+  t.assert.deepStrictEqual(await f.db.all('SELECT * FROM password_resets'), []);
+  t.assert.deepStrictEqual(await f.db.all("SELECT * FROM auth_events WHERE event LIKE 'password_reset.%'"), []);
   t.assert.strictEqual((await f.request('/api/auth/me', { cookie })).status, 200);
 });
 
-test('mail failure rolls back password reset, permitting a retry; closed legacy endpoints never send mail', async t => {
-  let fail = false;
+test('definite mail rejection answers 202, removes only its grant, records bounded failure and permits retry', async t => {
+  useEnv(t, { PASSWORD_RESET_COOLDOWN_SECONDS: '0' });
+  let failure = new MailRejectedError();
   const mail = [];
   const f = await fixture(t, {
-    mailer: async message => { if (fail) throw new MailNotConfiguredError(); mail.push(message); },
+    mailer: async message => { if (failure) throw failure; mail.push(message); },
   });
   await f.user();
   for (const state of [true, false]) {
-    fail = state;
+    failure = state ? new MailDeliveryError() : null;
     const closed = await f.post('request', { email });
     t.assert.strictEqual(closed.status, 403);
     t.assert.strictEqual(closed.body.code, 'ACCESS_REQUESTS_CLOSED');
   }
-  fail = true;
-  t.assert.strictEqual((await f.post('forgot', { email })).status, 503);
+  failure = new MailRejectedError();
+  const rejected = await f.post('forgot', { email });
+  t.assert.strictEqual(rejected.status, 202); t.assert.deepStrictEqual(rejected.body, accepted);
   t.assert.deepStrictEqual(await f.db.all('SELECT * FROM password_resets'), []);
-  t.assert.deepStrictEqual(await f.db.all("SELECT * FROM auth_events WHERE event LIKE 'password_reset.%'"), []);
-  fail = false;
-  t.assert.strictEqual((await f.post('forgot', { email })).status, 202);
+  const failedEvents = await f.db.all(`SELECT event, outcome, detail_json FROM auth_events WHERE event LIKE 'password_reset.%'
+    ORDER BY CASE event WHEN 'password_reset.requested' THEN 1 ELSE 2 END, id`);
+  t.assert.deepStrictEqual(failedEvents.map(event => [event.event, event.outcome]), [
+    ['password_reset.requested', 'success'], ['password_reset.delivery_failed', 'failure'],
+  ]);
+  t.assert.deepStrictEqual(JSON.parse(failedEvents[1].detail_json), { code: 'MAIL_REJECTED' });
+  t.assert.ok(!failedEvents[1].detail_json.includes(email));
+  t.assert.ok(!failedEvents[1].detail_json.includes('@'));
+
+  failure = null;
+  const retry = await f.post('forgot', { email });
+  t.assert.strictEqual(retry.status, 202);
+  t.assert.strictEqual(mail.length, 1);
   const [setUrl] = links(mail[0]);
   t.assert.strictEqual((await f.confirm(setUrl, newPassword)).status, 200);
-  const cookie = await f.login(newPassword);
-  const before = await f.db.get('SELECT * FROM users');
-  const authEventsBefore = await f.db.all("SELECT * FROM auth_events WHERE event LIKE 'password_reset.%'");
-  fail = true; t.assert.strictEqual((await f.post('forgot', { email })).status, 503);
-  t.assert.deepStrictEqual(await f.db.all('SELECT * FROM password_resets'), []);
-  t.assert.deepStrictEqual(await f.db.all("SELECT * FROM auth_events WHERE event LIKE 'password_reset.%'"), authEventsBefore);
-  t.assert.deepStrictEqual(await f.db.get('SELECT * FROM users'), before);
-  t.assert.strictEqual((await f.request('/api/auth/me', { cookie })).status, 200);
-  t.assert.strictEqual(mail.length, 1);
+  t.assert.strictEqual((await f.login(newPassword)).startsWith('sa_session='), true);
+  const eventsAfterRetry = await f.db.all("SELECT event, outcome FROM auth_events WHERE event LIKE 'password_reset.%' ORDER BY created_at, id");
+  t.assert.deepStrictEqual(eventsAfterRetry.map(event => event.event).sort(), [
+    'password_reset.completed', 'password_reset.delivery_failed', 'password_reset.requested', 'password_reset.requested',
+  ]);
   t.assert.deepStrictEqual(await f.db.all('SELECT * FROM signup_requests'), []);
+});
+
+test('unknown mail outcome answers 202, keeps the exact grant and records only a bounded code', async t => {
+  let attempted;
+  const f = await fixture(t, {
+    mailer: async message => { attempted = message; throw new MailOutcomeUnknownError(); },
+  });
+  await f.user();
+  const result = await f.post('forgot', { email });
+  t.assert.strictEqual(result.status, 202); t.assert.deepStrictEqual(result.body, accepted);
+  const [url] = links(attempted);
+  const token = new URLSearchParams(url.hash.slice(1)).get('token');
+  t.assert.strictEqual((await f.db.get('SELECT token_hash FROM password_resets')).token_hash, tokenHash(token));
+  const events = await f.db.all(`SELECT event, outcome, detail_json FROM auth_events WHERE event LIKE 'password_reset.%'
+    ORDER BY CASE event WHEN 'password_reset.requested' THEN 1 ELSE 2 END, id`);
+  t.assert.deepStrictEqual(events.map(event => [event.event, event.outcome]), [
+    ['password_reset.requested', 'success'], ['password_reset.delivery_unknown', 'unknown'],
+  ]);
+  t.assert.deepStrictEqual(JSON.parse(events[1].detail_json), { code: 'MAIL_OUTCOME_UNKNOWN' });
+  for (const secret of [email, token, url.href]) t.assert.ok(!events[1].detail_json.includes(secret));
+  t.assert.strictEqual((await f.confirm(url)).status, 200);
+});
+
+test('slow post-commit mail does not delay uniform 202; the committed grant covers the crash window', async t => {
+  const mail = [];
+  const f = await fixture(t, {
+    mailer: async message => {
+      await new Promise(resolve => setTimeout(resolve, 350));
+      mail.push(message);
+    },
+  });
+  await f.user();
+  const existing = await f.request('/api/auth/forgot', { method: 'POST', body: { email } });
+  t.assert.strictEqual(existing.status, 202); t.assert.deepStrictEqual(existing.body, accepted);
+  // The transaction and requested event are durable while SMTP is still pending.
+  t.assert.strictEqual(mail.length, 0);
+  t.assert.strictEqual((await f.db.all('SELECT * FROM password_resets')).length, 1);
+  t.assert.strictEqual((await f.db.all("SELECT * FROM auth_events WHERE event = 'password_reset.requested'")).length, 1);
+  const unknown = await f.request('/api/auth/forgot', { method: 'POST', body: { email: 'absent@example.invalid' } });
+  t.assert.strictEqual(unknown.status, 202); t.assert.deepStrictEqual(unknown.body, existing.body);
+  t.assert.strictEqual(mail.length, 0);
+  await waitForPasswordResetDeliveries();
+  t.assert.strictEqual(mail.length, 1);
+});
+
+test('default reset cooldown reuses the grant without another mail or requested event', async t => {
+  useEnv(t, { PASSWORD_RESET_COOLDOWN_SECONDS: undefined });
+  const f = await fixture(t); await f.user();
+  t.assert.strictEqual((await f.post('forgot', { email })).status, 202);
+  const first = links(f.mail[0])[0];
+  const grant = await f.db.get('SELECT * FROM password_resets');
+  t.assert.strictEqual((await f.post('forgot', { email })).status, 202);
+  t.assert.strictEqual(f.mail.length, 1);
+  t.assert.deepStrictEqual(await f.db.get('SELECT * FROM password_resets'), grant);
+  t.assert.strictEqual((await f.db.all("SELECT * FROM auth_events WHERE event = 'password_reset.requested'")).length, 1);
+  t.assert.strictEqual((await f.confirm(first)).status, 200);
+});
+
+test('after the reset cooldown a new request rotates the old link and the new link works', async t => {
+  useEnv(t, { PASSWORD_RESET_COOLDOWN_SECONDS: '60' });
+  const f = await fixture(t); await f.user();
+  await f.post('forgot', { email }); const first = links(f.mail[0])[0];
+  // Issue time is expires_at - TTL, so this keeps a valid grant aged 61 seconds.
+  await f.db.run('UPDATE password_resets SET expires_at = ?', new Date(Date.now() + RESET_TTL - 61_000).toISOString());
+  await f.post('forgot', { email }); const second = links(f.mail[1])[0];
+  t.assert.strictEqual(f.mail.length, 2);
+  t.assert.notStrictEqual(second.hash, first.hash);
+  t.assert.strictEqual((await f.db.all("SELECT * FROM auth_events WHERE event = 'password_reset.requested'")).length, 2);
+  t.assert.strictEqual((await f.confirm(first)).status, 410);
+  t.assert.strictEqual((await f.confirm(second)).status, 200);
+});
+
+test('zero reset cooldown disables suppression and rotates on every request', async t => {
+  useEnv(t, { PASSWORD_RESET_COOLDOWN_SECONDS: '0' });
+  const f = await fixture(t); await f.user();
+  await f.post('forgot', { email }); const first = links(f.mail[0])[0];
+  await f.post('forgot', { email }); const second = links(f.mail[1])[0];
+  t.assert.strictEqual(f.mail.length, 2);
+  t.assert.strictEqual((await f.db.all("SELECT * FROM auth_events WHERE event = 'password_reset.requested'")).length, 2);
+  t.assert.strictEqual((await f.confirm(first)).status, 410);
+  t.assert.strictEqual((await f.confirm(second)).status, 200);
+});
+
+test('concurrent forgot requests serialize on the account lock and deliver once under cooldown', async t => {
+  const f = await fixture(t); await f.user();
+  const responses = await Promise.all([f.post('forgot', { email }), f.post('forgot', { email })]);
+  t.assert.deepStrictEqual(responses.map(response => response.status), [202, 202]);
+  t.assert.strictEqual(f.mail.length, 1);
+  t.assert.strictEqual((await f.db.all('SELECT * FROM password_resets')).length, 1);
+  t.assert.strictEqual((await f.db.all("SELECT * FROM auth_events WHERE event = 'password_reset.requested'")).length, 1);
+  t.assert.strictEqual((await f.confirm(links(f.mail[0])[0])).status, 200);
+});
+
+test('an unexpected background mailer exception is a definite failure, not an HTTP error or live grant', async t => {
+  const f = await fixture(t, { mailer: async () => { throw new Error('synthetic unexpected transport error'); } });
+  await f.user();
+  const result = await f.post('forgot', { email });
+  t.assert.strictEqual(result.status, 202); t.assert.deepStrictEqual(result.body, accepted);
+  t.assert.deepStrictEqual(await f.db.all('SELECT * FROM password_resets'), []);
+  const event = await f.db.get("SELECT outcome, detail_json FROM auth_events WHERE event = 'password_reset.delivery_failed'");
+  t.assert.strictEqual(event.outcome, 'failure');
+  t.assert.deepStrictEqual(JSON.parse(event.detail_json), { code: 'MAIL_UNAVAILABLE' });
+});
+
+test('reset cooldown configuration accepts non-negative integers and rejects malformed values', t => {
+  t.assert.strictEqual(passwordResetCooldownSeconds({}), 60);
+  t.assert.strictEqual(passwordResetCooldownSeconds({ PASSWORD_RESET_COOLDOWN_SECONDS: '' }), 60);
+  t.assert.strictEqual(passwordResetCooldownSeconds({ PASSWORD_RESET_COOLDOWN_SECONDS: '0' }), 0);
+  t.assert.strictEqual(passwordResetCooldownSeconds({ PASSWORD_RESET_COOLDOWN_SECONDS: '120' }), 120);
+  for (const value of ['-1', '1.5', 'abc', '9007199254740992']) {
+    t.assert.throws(() => passwordResetCooldownSeconds({ PASSWORD_RESET_COOLDOWN_SECONDS: value }), /non-negative integer/);
+  }
 });
 
 test('closed legacy endpoints and password resets fail closed when PUBLIC_URL is missing', async t => {

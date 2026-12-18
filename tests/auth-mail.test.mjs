@@ -1,6 +1,6 @@
 import test from 'node:test';
 import { EventEmitter } from 'node:events';
-import { createSmtpMailer, createHttpMailer, MailNotConfiguredError, MailDeliveryError, signupNotifyEmail, welcomeEmail, resetEmail } from '../server/auth-mail.mjs';
+import { createSmtpMailer, createHttpMailer, deliver, MailNotConfiguredError, MailDeliveryError, MailRejectedError, MailOutcomeUnknownError, signupNotifyEmail, welcomeEmail, resetEmail } from '../server/auth-mail.mjs';
 
 const env = { SMTP_HOST: 'smtp.example.invalid', SMTP_PORT: '587', EMAIL: 'sender@example.invalid', EMAIL_PASSWORD: 'Synthetic-smtp-password' };
 const message = { to: 'recipient@example.invalid', ...welcomeEmail({ setPasswordUrl: 'https://app.example.invalid/api/auth/reset#token=synthetic' }) };
@@ -50,6 +50,20 @@ function transport({ port = 587, auth = 'PLAIN', starttls = true, rejectRecipien
     },
   };
 }
+
+test('deliver preserves receipt and bounded error classes, mapping unexpected exceptions to definite failure', async t => {
+  const receipt = await deliver(async () => ({ messageId: '<synthetic@example.invalid>', transport: 'relay' }), message);
+  t.assert.deepStrictEqual(receipt, { messageId: '<synthetic@example.invalid>', transport: 'relay' });
+  for (const expected of [new MailNotConfiguredError(), new MailRejectedError(), new MailDeliveryError(), new MailOutcomeUnknownError()]) {
+    const actual = await deliver(async () => { throw expected; }, message).catch(error => error);
+    t.assert.strictEqual(actual, expected);
+  }
+  const unexpected = await deliver(async () => { throw new Error('recipient@example.invalid secret body'); }, message).catch(error => error);
+  t.assert.ok(unexpected instanceof MailDeliveryError);
+  t.assert.ok(!(unexpected instanceof MailOutcomeUnknownError));
+  t.assert.strictEqual(unexpected.code, 'MAIL_UNAVAILABLE');
+  t.assert.doesNotMatch(unexpected.message, /recipient@example\.invalid|secret body/);
+});
 
 test('email templates include escaped inline HTML, embedded logo and readable text alternatives', t => {
   const notification = signupNotifyEmail({ email: '<applicant>@example.invalid', reviewUrl: 'https://app.example.invalid/api/auth/request/decide?token=synthetic' });

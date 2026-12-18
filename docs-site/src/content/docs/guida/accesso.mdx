@@ -117,10 +117,10 @@ Controlla la casella di posta e chiedi all'amministratore di verificare lo stato
 
 ## Password dimenticata o da cambiare
 
-- **Password dimenticata.** Dalla pagina di accesso, seleziona **Password dimenticata** e inserisci la tua email. Se l'account esiste, ricevi un link monouso che scade dopo **30 minuti**. La password resta valida fino alla conferma della nuova. Alla conferma si chiudono tutte le sessioni.
+- **Password dimenticata.** Dalla pagina di accesso, seleziona **Password dimenticata** e inserisci la tua email. Se l'account esiste, il sistema predispone un link monouso che scade dopo **30 minuti** e tenta l'invio in background, senza garantire la consegna nella casella. La password resta valida fino alla conferma della nuova. Alla conferma si chiudono tutte le sessioni. Per **60 secondi** una nuova richiesta non invalida il link già emesso e non invia un'altra mail; trascorso quel tempo, oppure dopo la scadenza, una nuova richiesta ruota il link.
 - **Cambiare la password.** Se l'applicazione ti invita a cambiare la password, premi **Cambia la password** per sbloccare il cantiere. Serve una connessione e una nuova password diversa da quella attuale, di almeno **12 caratteri**. Le altre sessioni vengono chiuse. Dopo lo sblocco trovi lo stesso comando in **Impostazioni → Il tuo account**.
 
-Se il servizio email non è attivo, queste operazioni non sono disponibili: l'applicazione lo segnala con un messaggio e ti invita a riprovare.
+Se il servizio email non è configurato, la richiesta di recupero si interrompe prima di creare un link e l'applicazione segnala l'indisponibilità. Un successivo errore del servizio non cambia la risposta uniforme della richiesta: se non ricevi il link, attendi la scadenza o il cooldown prima di riprovare, oppure contatta l'amministratore.
 
 Reset e cambio password sono limitati: dopo **10 tentativi** nella stessa finestra di **15 minuti** l'operazione viene sospesa per qualche minuto.
 

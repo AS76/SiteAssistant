@@ -87,6 +87,31 @@ for (const driver of ['sqlite', 'pg']) {
   });
 }
 
+for (const driver of ['sqlite', 'pg']) {
+  test(`${driver} password reset delivery outcomes stay bounded and preserve their grant semantics`, async t => {
+    const db = driver === 'sqlite' ? await sqliteDatabase(t) : await pgliteDatabase(t);
+    const userId = randomUUID();
+    await insertUser(db, userId);
+    await recordAuthEvent(db, 'password_reset.delivery_failed', {
+      userId, outcome: 'failure', detail: { code: 'MAIL_REJECTED' },
+    });
+    await recordAuthEvent(db, 'password_reset.delivery_unknown', {
+      userId, outcome: 'unknown', detail: { code: 'MAIL_OUTCOME_UNKNOWN' },
+    });
+    const events = await db.all(`SELECT user_id, event, outcome, detail_json FROM auth_events
+      WHERE event LIKE 'password_reset.delivery_%' ORDER BY event`);
+    assert.equal(events.length, 2);
+    assert.deepEqual(events.map(event => [event.event, event.outcome]), [
+      ['password_reset.delivery_failed', 'failure'], ['password_reset.delivery_unknown', 'unknown'],
+    ]);
+    for (const event of events) {
+      assert.equal(event.user_id, userId);
+      assert.deepEqual(Object.keys(JSON.parse(event.detail_json)), ['code']);
+      assert.doesNotMatch(event.detail_json, /@|token|url/i);
+    }
+  });
+}
+
 test('sqlite pruning keeps the unresolved object-deletion record and drops an ordinary event', async t => {
   const db = await sqliteDatabase(t);
   const userId = '00000000-0000-4000-8000-000000000001';

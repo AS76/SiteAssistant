@@ -2,7 +2,7 @@ import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypt
 import { hashPassword, tokenHash, verifyPassword, createSessionToken } from './auth.mjs';
 import { fragmentLink } from './token-links.mjs';
 import { DEMO_ROLE, RepositoryError } from './repository.mjs';
-import { deliver, signupNotifyEmail, welcomeEmail, resetEmail } from './auth-mail.mjs';
+import { deliver, signupNotifyEmail, welcomeEmail, resetEmail, MailNotConfiguredError, MailRejectedError, MailOutcomeUnknownError } from './auth-mail.mjs';
 import { recordAuthEvent } from './auth-events.mjs';
 import { isDemoSandbox } from './demo-sandbox.mjs';
 
@@ -156,20 +156,83 @@ async function auditReset(tx, userId, event, at) {
     VALUES (?, ?, ?, 'success', '{}', ?)`, randomUUID(), userId, event, at);
 }
 
+export function passwordResetCooldownSeconds(env = process.env) {
+  const raw = env.PASSWORD_RESET_COOLDOWN_SECONDS;
+  if (raw === undefined || raw === '') return 60;
+  if (!/^\d+$/.test(raw)) throw new TypeError('PASSWORD_RESET_COOLDOWN_SECONDS must be a non-negative integer.');
+  const seconds = Number(raw);
+  if (!Number.isSafeInteger(seconds)) throw new TypeError('PASSWORD_RESET_COOLDOWN_SECONDS must be a non-negative integer.');
+  return seconds;
+}
+
+const pendingResetDeliveries = new Set();
+// Test/fixture barrier only: HTTP intentionally never awaits these deliveries.
+export async function waitForPasswordResetDeliveries() {
+  while (pendingResetDeliveries.size) await Promise.all([...pendingResetDeliveries]);
+}
+
+async function completePasswordResetDelivery(db, grant, mailer, publicUrl, email, language) {
+  try {
+    // The raw token exists only in this post-commit closure; only its hash was stored.
+    const url = passwordResetLink(publicUrl, grant.token, language);
+    await deliver(mailer, { to: email, ...resetEmail({ resetUrl: url.href, language }) });
+    return;
+  } catch (error) {
+    const unknown = error instanceof MailOutcomeUnknownError;
+    const code = unknown ? 'MAIL_OUTCOME_UNKNOWN'
+      : error instanceof MailNotConfiguredError ? 'MAIL_NOT_CONFIGURED'
+        : error instanceof MailRejectedError ? 'MAIL_REJECTED' : 'MAIL_UNAVAILABLE';
+    // deliver() maps unexpected mailer exceptions to a definite pre-acceptance
+    // failure. An unknown transport outcome instead keeps the potentially live grant.
+    await db.transaction(async tx => {
+      if (!unknown) await tx.run('DELETE FROM password_resets WHERE user_id = ? AND token_hash = ?', grant.userId, grant.tokenHash);
+      await recordAuthEvent(tx, unknown ? 'password_reset.delivery_unknown' : 'password_reset.delivery_failed', {
+        userId: grant.userId, outcome: unknown ? 'unknown' : 'failure', detail: { code },
+      });
+    });
+  }
+}
+
+function schedulePasswordResetDelivery(db, grant, mailer, publicUrl, email, language) {
+  const delivery = (async () => {
+    // Start after the committed transaction, without making the HTTP response
+    // wait for the bounded SMTP/relay transport or any outcome bookkeeping.
+    await new Promise(resolve => queueMicrotask(resolve));
+    try {
+      await completePasswordResetDelivery(db, grant, mailer, publicUrl, email, language);
+    } catch {
+      // There is no synchronous response left to change. In particular, a closed
+      // database during shutdown must not produce an unhandled background rejection.
+    }
+  })();
+  pendingResetDeliveries.add(delivery);
+  void delivery.then(() => pendingResetDeliveries.delete(delivery));
+}
+
 export async function forgotPassword(db, email, { mailer, publicUrl, language }) {
   requirePublicUrl(publicUrl);
-  await db.transaction(async tx => {
+  const cooldownMs = passwordResetCooldownSeconds() * 1000;
+  const grant = await db.transaction(async tx => {
     const user = await tx.get('UPDATE users SET id = id WHERE lower(email) = ? AND disabled_at IS NULL AND restricted_at IS NULL RETURNING id', email);
-    if (!user) return;
-    const token = randomBytes(32).toString('base64url');
+    if (!user) return null;
     const at = new Date();
+    const now = at.toISOString();
+    const existing = await tx.get('SELECT expires_at FROM password_resets WHERE user_id = ?', user.id);
+    if (existing) {
+      const expiresAt = Date.parse(existing.expires_at);
+      const issuedAt = expiresAt - RESET_TTL;
+      // Repeated requests must not invalidate a freshly issued, still-valid link.
+      if (expiresAt > at.getTime() && at.getTime() - issuedAt < cooldownMs) return null;
+    }
+    const token = randomBytes(32).toString('base64url');
+    const hash = tokenHash(token);
     await tx.run(`INSERT INTO password_resets (user_id, token_hash, expires_at) VALUES (?, ?, ?)
       ON CONFLICT (user_id) DO UPDATE SET token_hash = excluded.token_hash, expires_at = excluded.expires_at`,
-    user.id, tokenHash(token), new Date(at.getTime() + RESET_TTL).toISOString());
-    const url = passwordResetLink(publicUrl, token, language);
-    await auditReset(tx, user.id, 'password_reset.requested', at.toISOString());
-    await deliver(mailer, { to: email, ...resetEmail({ resetUrl: url.href, language }) });
+    user.id, hash, new Date(at.getTime() + RESET_TTL).toISOString());
+    await auditReset(tx, user.id, 'password_reset.requested', now);
+    return { userId: user.id, tokenHash: hash, token };
   });
+  if (grant) schedulePasswordResetDelivery(db, grant, mailer, publicUrl, email, language);
 }
 
 export async function readPasswordReset(db, token) {
