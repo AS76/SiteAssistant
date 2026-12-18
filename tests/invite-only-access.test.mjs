@@ -86,7 +86,7 @@ async function createToken(t, f, address = inviteeEmail) {
     mailer: async message => { f.mail.push(message); }, publicUrl, locale: 'en',
   });
   const url = /https:\/\/[^\s]+/.exec(f.mail.at(-1).text)[0];
-  return new URL(url).searchParams.get('token');
+  return new URLSearchParams(new URL(url).hash.slice(1)).get('token');
 }
 const activation = (f, token, body = {}) => f.request('/api/auth/activate', {
   method: 'POST', body: { token, password: chosenPassword, ...body },
@@ -169,7 +169,8 @@ test('T4 approved notice + HTTPS URL: activation works and acknowledgement is re
   const mail = f.mail.at(-1);
   assert.doesNotMatch(mail.text, /Temporary password|Password temporanea/i);
   assert.doesNotMatch(mail.html, /Temporary password|Password temporanea/i);
-  assert.match(mail.text, /\/attiva\?token=/);
+  assert.match(mail.text, /\/attiva#token=/);
+  assert.doesNotMatch(mail.text, /\/attiva\?token=/);
   const events = () => f.db.all("SELECT * FROM auth_events WHERE event = 'privacy_notice_acknowledged'");
   const page = await f.request(`/attiva?token=${token}`);
   assert.equal(page.status, 200);
@@ -522,7 +523,8 @@ test('T14 no clear-text password travels in any mail flow; legacy approval is un
   const forgot = await f.request('/api/auth/forgot', { method: 'POST', body: { email } });
   assert.equal(forgot.status, 202);
   assert.equal(f.mail.length, 1);
-  assert.match(f.mail[0].text, /\/api\/auth\/reset\?token=/);
+  assert.match(f.mail[0].text, /\/api\/auth\/reset#token=/);
+  assert.doesNotMatch(f.mail[0].text, /\/api\/auth\/reset\?token=/);
   assert.doesNotMatch(f.mail[0].text, /Temporary password|Password temporanea/i);
   assert.doesNotMatch(f.mail[0].html, /Temporary password|Password temporanea/i);
   for (const message of f.mail) {

@@ -8,10 +8,11 @@ import { withAuthMutation } from './auth-mutation-lock.mjs';
 import { canManageInvitations } from './admin.mjs';
 import { DEMO_ROLE, RepositoryError, ROLES } from './repository.mjs';
 import { normalizeEmail, requirePublicUrl } from './signup.mjs';
+import { fragmentLink, INVITATION_AND_DECISION_TTL } from './token-links.mjs';
 
 export const ACTIVATION_PATH = '/attiva';
 const escapeAttribute = value => String(value).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
-const invitationTtl = 72 * 60 * 60 * 1000;
+const invitationTtl = INVITATION_AND_DECISION_TTL;
 const tokenPattern = /^[A-Za-z0-9_-]{43}$/;
 const idPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 // acceptance_* records the transport accepting the message; delivered_at is
@@ -141,10 +142,10 @@ async function sendInvitation(db, id, token, url, mailer, actor, { retryFrom, co
     return row;
   });
 
-  url.searchParams.set('token', token);
+  const activationUrl = fragmentLink(ACTIVATION_PATH, url, { token }).href;
   let deliveryReceipt = null, failure = null;
   try {
-    deliveryReceipt = await deliver(mailer, { to: claimed.email, ...invitationEmail({ activationUrl: url.href, locale: claimed.locale, privacyUrl: privacyNoticeUrl() }) });
+    deliveryReceipt = await deliver(mailer, { to: claimed.email, ...invitationEmail({ activationUrl, locale: claimed.locale, privacyUrl: privacyNoticeUrl() }) });
   } catch (error) {
     failure = error;
   }
@@ -386,34 +387,78 @@ export async function reissueInvitation(db, value, { mailer, publicUrl }) {
   return sendInvitation(db, id, token, url, mailer, null);
 }
 
-// Keep the bearer token in the original URL and in the submitted request only.
-const activationScript = `const form = document.querySelector('form');
+// The server never receives a URL fragment. Move the bearer into tab-scoped
+// state and strip it from history before any context or activation request.
+const activationScript = `const main = document.querySelector('main');
+const fields = document.querySelector('#activation-fields');
 const alert = document.querySelector('[role="alert"]');
-const button = form.querySelector('button');
-form.addEventListener('submit', async event => {
-  event.preventDefault();
-  const body = new URLSearchParams(new FormData(form));
-  body.set('token', new URL(location.href).searchParams.get('token') || '');
-  button.disabled = true;
-  try {
-    const response = await fetch(form.action, { method: 'POST', body, redirect: 'manual' });
-    if (response.type === 'opaqueredirect') {
-      try { sessionStorage.setItem('sa-activated', '1'); } catch { /* Activation already succeeded. */ }
-      location.replace('/');
-      return;
+const heading = main.querySelector('h1');
+const key = 'sa-invitation-token';
+const read = () => { try { return sessionStorage.getItem(key) || ''; } catch { return ''; } };
+const save = value => { try { value ? sessionStorage.setItem(key, value) : sessionStorage.removeItem(key); } catch { /* The in-memory value still covers this page. */ } };
+const source = new URL(location.href);
+const fragment = new URLSearchParams(source.hash.slice(1));
+const supplied = fragment.get('token') || source.searchParams.get('token') || '';
+const terminal = ['INVITATION_UNAVAILABLE', 'PUBLIC_URL_MISMATCH', 'FORBIDDEN'].includes(main.dataset.code);
+let token = terminal ? '' : supplied || read();
+save(token);
+if (source.hash || source.searchParams.has('token')) history.replaceState(null, '', source.pathname);
+let form = document.querySelector('form');
+const bind = () => {
+  if (!form) return;
+  const button = form.querySelector('button');
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    const body = new URLSearchParams(new FormData(form));
+    body.set('token', token);
+    button.disabled = true;
+    try {
+      const response = await fetch(form.action, { method: 'POST', body, redirect: 'manual' });
+      if (response.type === 'opaqueredirect') {
+        save('');
+        try { sessionStorage.setItem('sa-activated', '1'); } catch { /* Activation already succeeded. */ }
+        location.replace('/');
+        return;
+      }
+      const page = new DOMParser().parseFromString(await response.text(), 'text/html');
+      alert.textContent = page.querySelector('[role="alert"]')?.textContent || alert.dataset.fallback;
+      if (response.status === 410 || response.status === 403) { save(''); form.hidden = true; }
+    } catch {
+      alert.textContent = alert.dataset.fallback;
+    } finally {
+      button.disabled = false;
     }
-    const page = new DOMParser().parseFromString(await response.text(), 'text/html');
-    alert.textContent = page.querySelector('[role="alert"]')?.textContent || alert.dataset.fallback;
-    if (response.status === 410 || response.status === 403) form.hidden = true;
-  } catch {
-    alert.textContent = alert.dataset.fallback;
-  } finally {
-    button.disabled = false;
+  });
+};
+bind();
+if (main.dataset.fragment === '1') {
+  if (!token) {
+    fields.replaceChildren();
+    alert.textContent = main.dataset.unavailable;
+  } else {
+    fetch('/api/auth/activate/context', {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token }),
+    }).then(async response => {
+      const context = await response.json().catch(() => null);
+      if (!response.ok) {
+        alert.textContent = context?.error || alert.dataset.fallback;
+        if (response.status === 410 || response.status === 403) save('');
+        fields.replaceChildren();
+        return;
+      }
+      if (!context || !['it', 'en'].includes(context.locale) || typeof context.form !== 'string') throw new Error('invalid context');
+      document.documentElement.lang = context.locale;
+      heading.textContent = context.heading;
+      fields.innerHTML = context.form;
+      main.dataset.fragment = '0';
+      form = fields.querySelector('form');
+      bind();
+    }).catch(() => { alert.textContent = alert.dataset.fallback; });
   }
-});`;
+}`;
 export const activationScriptHash = createHash('sha256').update(activationScript).digest('base64');
 
-export function activationPage({ locale = 'en', code, showForm = false, noticeVersion = null } = {}) {
+export function activationForm({ locale = 'en', noticeVersion = null } = {}) {
   locale = locale === 'it' ? 'it' : 'en';
   const strings = copy[locale];
   const noticeUrl = privacyNoticeUrl();
@@ -423,13 +468,12 @@ export function activationPage({ locale = 'en', code, showForm = false, noticeVe
     ? `<p><a href="${escapeAttribute(noticeUrl)}" rel="noreferrer">${strings.privacy}</a></p>`
     : '';
   // The answer form carries back the version it displayed, so an
-  // acknowledgement cannot be recorded against a text the person never saw. The
-  // version is the same `notice.version` the notice page renders.
+  // acknowledgement cannot be recorded against a text the person never saw.
   const version = typeof noticeVersion === 'string' && noticeVersion.trim() ? noticeVersion.trim() : null;
   const versionField = version
     ? `<input type="hidden" name="notice_version" value="${escapeAttribute(version)}">`
     : '';
-  const form = showForm ? `<p>${strings.hint}</p>
+  return `${notice}<p>${strings.hint}</p>
     <noscript><p>${strings.javascript}</p></noscript>
     <form method="post" action="/api/auth/activate" novalidate>
       ${versionField}
@@ -437,11 +481,23 @@ export function activationPage({ locale = 'en', code, showForm = false, noticeVe
       <label>${strings.confirmation}<input type="password" name="confirmation" autocomplete="new-password" required minlength="12" maxlength="1024"></label>
       ${noticeUrl ? `<label class="ack"><input type="checkbox" name="notice_acknowledged" value="1"> ${strings.acknowledge}</label>` : ''}
       <button type="submit">${strings.title}</button>
-    </form><script>${activationScript}</script>` : '';
+    </form>`;
+}
+
+export function activationContext(locale, noticeVersion) {
+  locale = locale === 'it' ? 'it' : 'en';
+  return { locale, heading: copy[locale].heading, form: activationForm({ locale, noticeVersion }) };
+}
+
+export function activationPage({ locale = 'en', code, showForm = false, noticeVersion = null, fragment = false } = {}) {
+  locale = locale === 'it' ? 'it' : 'en';
+  const strings = copy[locale];
+  const fields = showForm ? activationForm({ locale, noticeVersion })
+    : fragment ? '<p role="status">Verifica dell’invito… / Checking invitation…</p>' : '';
   return `<!doctype html>
     <html lang="${locale}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
     <title>SiteAssistant | ${strings.title}</title>
     <style>body{background:#d1e7c0;color:#142c30;font:1rem system-ui;padding:1rem}main{max-width:32rem;margin:auto;background:white;padding:1.25rem;border-radius:.75rem}label{display:block;margin:1rem 0}input,button{box-sizing:border-box;min-height:44px;padding:.5rem;font:inherit}input[type=password]{display:block;width:100%}button{background:#126c57;color:white;border:0;border-radius:.5rem;padding-inline:1rem}</style>
-    </head><body><main data-code="${escapeAttribute(code ?? '')}"><p>SiteAssistant</p><h1>${strings.heading}</h1>
-    <p role="alert" data-fallback="${strings.INTERNAL_ERROR}">${code ? invitationMessage(locale, code) : ''}</p>${notice}${form}</main></body></html>`;
+    </head><body><main data-code="${escapeAttribute(code ?? '')}" data-fragment="${fragment ? '1' : '0'}" data-unavailable="${escapeAttribute(fragment ? invitationMessage(locale, 'INVITATION_UNAVAILABLE') : '')}"><p>SiteAssistant</p><h1>${strings.heading}</h1>
+    <p role="alert" data-fallback="${strings.INTERNAL_ERROR}">${code ? invitationMessage(locale, code) : ''}</p><div id="activation-fields">${fields}</div></main><script>${activationScript}</script></body></html>`;
 }

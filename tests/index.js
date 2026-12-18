@@ -40,6 +40,7 @@ import './public-url-diagnostics.test.mjs';
 import './roles-demo-user.test.mjs';
 import './stats.test.mjs';
 import './auth-mail.test.mjs';
+import './token-fragment-handoff.test.mjs';
 import './mail-relay.test.mjs';
 import './privacy-notice-link.test.mjs';
 import './attachments.test.mjs';

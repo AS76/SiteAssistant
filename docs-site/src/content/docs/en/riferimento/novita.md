@@ -7,6 +7,8 @@ This page collects the changes visible to those who use the application. It is n
 
 ## 18 December 2026
 
+- **Invitation and reset links carry tokens in fragments.** New emails use `/attiva#token=…` and `/api/auth/reset#token=…`; the page moves the token into tab-only session state and removes it from the URL and history before sending it in a request body. The server therefore does not receive the token in the GET URL. Old `?token=` links remain valid only until their original expiry, at most 72 hours after cutover; links are still single-use bearers and must be protected. Public review remains closed.
+
 - **Public form closed in code; `ACCESS_REQUESTS_OPEN` is inert.** `POST /api/auth/request` and `GET`/`POST /api/auth/request/decide` always answer `403 ACCESS_REQUESTS_CLOSED` before reading a body, querying the database, consuming tokens or sending email, whatever the configuration; access is by personal invitation only, the sole onboarding path. The legacy `ACCESS_REQUESTS_OPEN` variable no longer reopens the flow, even when set to `1` or `true`, and `privacy:check` reports it as a forbidden flag. See [Sign in and account](../../guida/accesso/) and [Privacy and responsibility](../../amministrazione/privacy-responsabilita/).
 
 ## 16 December 2026

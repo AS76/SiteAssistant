@@ -40,12 +40,15 @@ async function fixture(t, options = {}) {
   mailer.assertConfigured = () => { preflightCalls++; };
   const request = requestListener(createServer(database.db, { mailer, ownerEmail, publicUrl: 'https://app.example.invalid', privacyConfig: publishablePrivacyConfig, ...options }));
   const post = (path, body, cookie) => request(`/api/auth/${path}`, { method: 'POST', body, cookie });
-  const confirm = (url, password = newPassword, confirmation = password) => request('/api/auth/reset', {
-    method: 'POST', rawBody: new URLSearchParams({
-      token: url.searchParams.get('token'), lang: url.searchParams.get('lang') ?? 'en', password, confirmation,
-    }).toString(),
-    headers: { 'content-type': 'application/x-www-form-urlencoded' },
-  });
+  const confirm = (url, password = newPassword, confirmation = password) => {
+    const fragment = new URLSearchParams(url.hash.slice(1));
+    return request('/api/auth/reset', {
+      method: 'POST', rawBody: new URLSearchParams({
+        token: fragment.get('token'), lang: fragment.get('lang') ?? 'en', password, confirmation,
+      }).toString(),
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    });
+  };
   const user = () => createUser(database.db, { email, name: 'Synthetic applicant', password: oldPassword });
   const login = async (password = oldPassword) => {
     const result = await post('login', { email, password });
@@ -175,20 +178,29 @@ test('forgot changes the password and revokes sessions only after one successful
   t.assert.strictEqual(reset.status, 202); t.assert.deepStrictEqual(reset.body, accepted);
   t.assert.strictEqual(f.mail.length, 1); t.assert.strictEqual(f.mail[0].to, email);
   const [url] = links(f.mail[0]);
-  const token = url.searchParams.get('token');
+  const token = new URLSearchParams(url.hash.slice(1)).get('token');
   t.assert.strictEqual(url.pathname, '/api/auth/reset');
   t.assert.strictEqual((await f.db.get('SELECT token_hash FROM password_resets')).token_hash, tokenHash(token));
   t.assert.deepStrictEqual(await f.db.get('SELECT password_hash FROM users'), before);
   const page = await f.request(path(url));
   t.assert.strictEqual(page.status, 200);
-  assertDecisionHeaders(t, page);
-  t.assert.match(page.body, /lang="it".*Reimposta la password/s);
+  t.assert.strictEqual(page.headers['referrer-policy'], 'no-referrer');
+  t.assert.strictEqual(page.headers['cache-control'], 'no-store');
+  t.assert.match(page.headers['content-security-policy'], /script-src 'sha256-/);
+  t.assert.match(page.body, /<form method="post" action="\/api\/auth\/reset"/);
+  t.assert.ok(!page.body.includes(token));
   t.assert.strictEqual((await f.confirm(url, 'short')).status, 400);
   t.assert.strictEqual((await f.confirm(url, newPassword, oldPassword)).status, 400);
   for (const cookie of cookies) t.assert.strictEqual((await f.request('/api/auth/me', { cookie })).status, 200);
   const results = await Promise.all([f.confirm(url), f.confirm(url)]);
   t.assert.deepStrictEqual(results.map(result => result.status).sort(), [200, 410]);
-  t.assert.strictEqual((await f.request(path(url))).status, 410);
+  for (const result of results) t.assert.ok(!result.body.includes(token));
+  const consumedPage = await f.request(path(url));
+  t.assert.strictEqual(consumedPage.status, 200);
+  t.assert.ok(!consumedPage.body.includes(token));
+  const reused = await f.confirm(url);
+  t.assert.strictEqual(reused.status, 410);
+  t.assert.ok(!reused.body.includes(token));
   t.assert.deepStrictEqual(await f.db.all('SELECT * FROM password_resets'), []);
   for (const cookie of cookies) t.assert.strictEqual((await f.request('/api/auth/me', { cookie })).status, 401);
   t.assert.strictEqual((await f.post('login', { email, password: oldPassword })).status, 401);

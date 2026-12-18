@@ -42,18 +42,18 @@ test('an unusable notice location is reported as absent, never returned raw', ()
 
 test('the invitation email links the notice only when one is configured', () => {
   const privacyUrl = 'https://example.invalid/privacy';
-  const it = invitationEmail({ activationUrl: 'https://example.invalid/attiva?token=x', locale: 'it', privacyUrl });
+  const it = invitationEmail({ activationUrl: 'https://example.invalid/attiva#token=x', locale: 'it', privacyUrl });
   assert.match(it.html, new RegExp(`<a href="${privacyUrl}">Informativa privacy: come trattiamo i dati</a>`));
   assert.match(it.text, /Informativa privacy: come trattiamo i dati: https:\/\/example\.invalid\/privacy/);
-  const en = invitationEmail({ activationUrl: 'https://example.invalid/attiva?token=x', locale: 'en', privacyUrl });
+  const en = invitationEmail({ activationUrl: 'https://example.invalid/attiva#token=x', locale: 'en', privacyUrl });
   assert.match(en.html, new RegExp(`<a href="${privacyUrl}">Privacy notice: how we handle your data</a>`));
 });
 
 test('without a notice the email never pretends there is one', () => {
-  const it = invitationEmail({ activationUrl: 'https://example.invalid/attiva?token=x', locale: 'it' });
+  const it = invitationEmail({ activationUrl: 'https://example.invalid/attiva#token=x', locale: 'it' });
   assert.doesNotMatch(it.html, /href="https?:[^"]*privacy/);
   assert.match(it.html, /chiedila all’amministratore/);
-  const en = invitationEmail({ activationUrl: 'https://example.invalid/attiva?token=x' });
+  const en = invitationEmail({ activationUrl: 'https://example.invalid/attiva#token=x' });
   assert.doesNotMatch(en.html, /href="https?:[^"]*privacy/);
   assert.match(en.html, /ask the administrator/);
 });

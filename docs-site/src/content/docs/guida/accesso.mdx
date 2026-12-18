@@ -35,6 +35,8 @@ Se vedi **Nessun accesso ai cantieri** l'account è comunque attivo: chiedi al r
 - **La lingua dell'invito** determina la lingua dell'email, della pagina di attivazione e dell'account appena creato; dopo puoi cambiarla in [Impostazioni](../impostazioni/).
 - La pagina di attivazione richiede **JavaScript** attivo nel browser. Dopo troppi tentativi ravvicinati ti chiede di riprovare più tardi.
 
+Nei link nuovi il token personale è dopo `#`: il browser lo sposta nella sola sessione della scheda, ripulisce subito indirizzo e cronologia e lo cancella dopo attivazione o scadenza. Il token non arriva nel URL della richiesta GET al server, ma il link resta personale e monouso: non inoltrarlo né pubblicarlo. I vecchi link con `?token=` funzionano solo fino alla scadenza originale, senza rinnovi. Anche il reset conserva il token nella scheda se la nuova password non è valida, così puoi correggerla entro i 30 minuti del link.
+
 ## Le tue passkey
 
 La passkey sostituisce la password con un riconoscimento che fai sul tuo dispositivo — volto, impronta, PIN o chiave di sicurezza. Il dato biometrico non lascia il dispositivo: l'applicazione riceve solo la conferma che la passkey è tua.
