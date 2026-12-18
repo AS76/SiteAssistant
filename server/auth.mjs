@@ -290,8 +290,11 @@ async function recordLoginError(db, error, {
   await recordLoginFailure(db, reason, { userId: error.auditUserId, ip, userAgent, method });
 }
 
+// Preserve the historical login contract: only empty/overlong/NUL identifiers
+// are rejected here. Existing accounts may contain legacy characters (such as
+// spaces) and must still be able to authenticate.
 const validLoginEmail = email => email.length > 0 && email.length <= 254
-  && /^[^\s@<>\x00-\x1f\x7f]+@[^\s@<>\x00-\x1f\x7f]+$/.test(email);
+  && !email.includes('\0');
 
 async function loginInIpTurn(db, input, { ip = '', userAgent = '', limiter }) {
   const email = typeof input?.email === 'string' ? input.email.trim().toLowerCase() : '';
@@ -318,21 +321,29 @@ export async function login(db, input, { ip = '', userAgent = '', limiter }) {
     loginInIpTurn(db, input, { ip, userAgent, limiter }));
 }
 
-// Password login owns the IP turn across body parsing and credential checks so
-// malformed JSON and invalid fields share the same serialization boundary.
+// Body parsing happens before the IP turn: a stalled request body must not
+// serialize or block other password logins from the same IP. Only the limiter
+// check/failure accounting, audit claim and credential verification take turns.
 export async function loginFromJson(db, readInput, { ip = '', userAgent = '', limiter } = {}) {
-  return await withLoginTurn(limiter, `ip:${ip}`, async () => {
-    let input;
-    try {
-      limiter.checkIp(ip);
-      input = await readInput();
-    } catch (error) {
-      if (error.code === 'INVALID_JSON') limiter.failIp(ip);
+  let input;
+  try {
+    input = await readInput();
+  } catch (error) {
+    if (error.code !== 'INVALID_JSON') throw error;
+    return await withLoginTurn(limiter, `ip:${ip}`, async () => {
+      try {
+        limiter.checkIp(ip);
+        limiter.failIp(ip);
+      } catch (limited) {
+        await recordLoginError(db, limited, { ip, userAgent, limiter, method: 'password' });
+        throw limited;
+      }
       await recordLoginError(db, error, { ip, userAgent, limiter, method: 'password' });
       throw error;
-    }
-    return await loginInIpTurn(db, input, { ip, userAgent, limiter });
-  });
+    });
+  }
+  return await withLoginTurn(limiter, `ip:${ip}`, () =>
+    loginInIpTurn(db, input, { ip, userAgent, limiter }));
 }
 
 async function verifyLogin(db, email, password, { ip, userAgent, limiter }) {

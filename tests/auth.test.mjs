@@ -458,8 +458,10 @@ test('invalid password login fields charge only the IP bucket and never an unver
   const ip = '192.0.2.40';
   const invalid = [
     {},
-    { email: 'short' },
-    { email: 'not-an-email', password: 'Wrong' },
+    { email: 42, password: 'Wrong' },
+    { email: '', password: 'Wrong' },
+    { email: '   ', password: 'Wrong' },
+    { email: `owner\u0000@example.invalid`, password: 'Wrong' },
     { email: users.owner.email },
     { email: users.owner.email, password: '' },
     { email: users.owner.email, password: 42 },
@@ -476,7 +478,7 @@ test('invalid password login fields charge only the IP bucket and never an unver
   });
   t.assert.strictEqual((await signIn(users.owner.email, ip)).status, 200);
   t.assert.strictEqual((await signIn(users.owner.email, '192.0.2.41')).status, 200);
-  for (let n = 0; n < 42; n++) {
+  for (let n = 0; n < 40; n++) {
     t.assert.strictEqual((await request('/api/auth/login', {
       method: 'POST', ip, body: { email: users.owner.email, password: '' },
     })).status, 400);
@@ -494,6 +496,21 @@ test('invalid password login fields charge only the IP bucket and never an unver
   t.assert.strictEqual(reasons.filter(reason => reason === 'rate_limited').length, 1);
   t.assert.strictEqual(reasons.filter(reason => reason === 'invalid_credentials').length, 0);
   t.assert.ok(failures.every(row => row.user_id === null));
+});
+
+test('an existing account with a historical space-containing email can still authenticate', async t => {
+  const { db, request } = await fixture(t);
+  const historicalEmail = `ncr outsider-${randomUUID()}@example.invalid`;
+  const password = 'Synthetic-test-password!';
+  await db.run(`INSERT INTO users (id, email, name, password_hash, password_algo, created_at)
+    VALUES (?, ?, ?, ?, 'scrypt', ?)`, randomUUID(), historicalEmail, 'Synthetic outsider',
+  await hashPassword(password), new Date().toISOString());
+  const signedIn = await request('/api/auth/login', {
+    method: 'POST', body: { email: historicalEmail, password },
+  });
+  t.assert.strictEqual(signedIn.status, 200);
+  t.assert.strictEqual(signedIn.body.user.email, historicalEmail);
+  t.assert.match(signedIn.headers['set-cookie'], /^sa_session=/);
 });
 
 test('repeated rate-limited attempts audit once per key and window', async t => {

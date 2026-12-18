@@ -4,7 +4,7 @@ import test from 'node:test';
 import { createContext, runInContext } from 'node:vm';
 import { createApi } from '../app/api.mjs';
 import { messages } from '../app/i18n.mjs';
-import { createLoginLimiter, hashPassword } from '../server/auth.mjs';
+import { createLoginLimiter, hashPassword, login as passwordLogin, loginFromJson } from '../server/auth.mjs';
 import { createServer } from '../server/http.mjs';
 import { requestListener } from './helpers/auth.mjs';
 import { openTestDb } from './helpers/db.mjs';
@@ -29,7 +29,7 @@ async function fixture(t) {
   const login = (givenPassword, address = email, ip) => request('/api/auth/login', {
     method: 'POST', ip, body: { email: address, password: givenPassword },
   });
-  return { db, login, request, advance: ms => { now += ms; } };
+  return { db, login, request, limiter, advance: ms => { now += ms; } };
 }
 
 test('ten failures return generic 401, followed by 429 before the account lookup', async t => {
@@ -114,6 +114,47 @@ test('simultaneous requests for one account across IPs cannot admit an eleventh 
   // Each of the ten rejected logins costs one account lookup and one guard
   // lookup; the two blocked logins share one deduplicated guard lookup.
   t.assert.equal(lookup.mock.callCount(), 21);
+});
+
+test('loginFromJson parses the body outside the IP turn and charges malformed input once', async t => {
+  const { db, limiter } = await fixture(t);
+  const ip = '192.0.2.70';
+  const otherEmail = 'other@example.invalid';
+  await db.run(`INSERT INTO users (id, email, name, password_hash, password_algo, created_at)
+    VALUES (?, ?, ?, ?, 'scrypt', ?)`, randomUUID(), otherEmail, 'Synthetic other',
+  await hashPassword(password), new Date().toISOString());
+  let markStarted;
+  const started = new Promise(resolve => { markStarted = resolve; });
+  let rejectInput;
+  const pendingInput = new Promise((_, reject) => { rejectInput = reject; });
+  const malformed = Object.assign(new Error('Malformed JSON body.'), { code: 'INVALID_JSON' });
+  const stalled = loginFromJson(db, () => { markStarted(); return pendingInput; }, { ip, limiter });
+  await started;
+  let timer;
+  const signedIn = await Promise.race([
+    passwordLogin(db, { email: otherEmail, password }, { ip, limiter }),
+    new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error('Login blocked behind stalled request body')), 5000);
+    }),
+  ]).finally(() => clearTimeout(timer));
+  t.assert.match(signedIn.token, /^[A-Za-z0-9_-]{43}$/);
+  rejectInput(malformed);
+  await t.assert.rejects(stalled, error => error === malformed);
+  const failures = () => db.all("SELECT user_id, detail_json FROM auth_events WHERE event = 'login.failure'");
+  let events = await failures();
+  t.assert.strictEqual(events.length, 1);
+  t.assert.strictEqual(events[0].user_id, null);
+  t.assert.deepStrictEqual(JSON.parse(events[0].detail_json), { method: 'password', reason: 'invalid_request' });
+  const rejectMalformed = () => loginFromJson(db, async () => { throw malformed; }, { ip, limiter });
+  for (let n = 0; n < 49; n++) await t.assert.rejects(rejectMalformed, error => error === malformed);
+  events = await failures();
+  t.assert.strictEqual(events.length, 1);
+  await t.assert.rejects(rejectMalformed, { code: 'RATE_LIMITED' });
+  events = await failures();
+  t.assert.strictEqual(events.length, 2);
+  t.assert.deepStrictEqual(events.map(row => JSON.parse(row.detail_json).reason).sort(),
+    ['invalid_request', 'rate_limited']);
+  t.assert.ok(events.every(row => row.user_id === null));
 });
 
 test('passkey options keep their own request limit without consuming password failures', async t => {
