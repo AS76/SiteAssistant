@@ -650,7 +650,7 @@ async function startDeferredRevokeAndReopen(ui) {
   assert.equal(await runInContext('loadAccountSessions()', ui.context), false);
   assert.ok(section.querySelector('.account-sessions-loading'));
   assert.ok(runInContext('accountSessionsState.pendingRevoke', ui.context));
-  assert.equal(runInContext('accountSessionsState.reconcileAfterRevoke', ui.context), true);
+  assert.equal(runInContext('accountSessionsState.reconcileAfterRevoke', ui.context), false);
   return { previousSection, previousRow, section };
 }
 
@@ -1091,7 +1091,7 @@ for (const outcome of ['success', 'generic failure']) {
     assert.equal(lists, 1);
     transitionSessionNetwork(ui, true);
     assert.equal(runInContext('accountSessionsState.pendingRevoke', ui.context), job);
-    assert.equal(runInContext('accountSessionsState.reconcileAfterRevoke', ui.context), true);
+    assert.equal(runInContext('accountSessionsState.reconcileAfterRevoke', ui.context), false);
     assert.equal(await runInContext('loadAccountSessions()', ui.context), false);
     assert.equal(lists, 1, 'reconnect and repeated loads cannot bypass the pending DELETE');
     assert.equal(section.querySelectorAll('li.session-row').length, 0);
@@ -1243,6 +1243,92 @@ for (const change of ['user changed', 'logout']) {
       assert.equal(await runInContext('loadAccountSessions()', ui.context), false);
       assert.equal(lists, 1);
     }
+    assert.deepEqual(ui.guardCalls, []);
+    assert.deepEqual(ui.pendingOps, []);
+  });
+}
+
+for (const outcome of ['success', 'failure']) {
+  test(`a different user loads and revokes independently while the previous user's DELETE settles with ${outcome}`, async () => {
+    const deletion = deferred();
+    const otherCurrentId = '44444444-4444-4444-8444-444444444444';
+    const otherRemoteId = '55555555-5555-4555-8555-555555555555';
+    const initial = { sessions: sampleSessions(), total: 3, has_more: false };
+    const other = {
+      sessions: [
+        sessionRow({ id: otherCurrentId, user_agent_short: 'Synthetic User B Current' }),
+        sessionRow({ id: otherRemoteId, current: false, method: 'session', user_agent_short: 'Synthetic User B Other' }),
+      ],
+      total: 2,
+      has_more: false,
+    };
+    let lists = 0;
+    const revocations = [];
+    const ui = await loadUi('en', initial, {
+      listSessions: async () => { lists += 1; return lists === 1 ? initial : other; },
+      revokeSession: id => {
+        revocations.push(id);
+        return id === PASSKEY_ID
+          ? deletion.promise
+          : Promise.resolve({ id, revoked_at: '2026-12-18T10:00:00.000Z' });
+      },
+    });
+    const { previousSection, previousRow, section } = await startDeferredRevokeAndReopen(ui);
+    const job = runInContext('accountSessionsState.pendingRevoke', ui.context);
+    const previousHtml = previousSection.innerHTML;
+    ui.context.session = {
+      user: { id: 'synthetic-user-b', name: 'Synthetic User B', email: 'user-b@example.invalid' },
+    };
+
+    assert.equal(await runInContext('loadAccountSessions()', ui.context), true);
+    assert.equal(lists, 2, 'the new user gets exactly one initial GET despite the old pending DELETE');
+    assert.equal(runInContext('accountSessionsState.pendingRevoke', ui.context), job);
+    assert.deepEqual([...section.querySelectorAll('li.session-row')].map(row => row.dataset.sessionId),
+      [otherCurrentId, otherRemoteId]);
+    assert.equal(section.querySelector(`[data-session-id="${PASSKEY_ID}"]`), null);
+    assert.equal(section.querySelector('.account-sessions-loading'), null);
+    assert.equal(section.querySelector('.account-sessions-status').textContent, '');
+    assert.equal(section.querySelector('.account-sessions-error').hidden, true);
+    assert.ok(!section.innerHTML.includes(HOSTILE_AGENT));
+
+    runInContext('accountSessionsReconnected(accountSessionsSection())', ui.context);
+    assert.equal(runInContext('accountSessionsState.pendingRevoke', ui.context), job);
+    assert.equal(runInContext('accountSessionsState.reconcileAfterRevoke', ui.context), false);
+    assert.equal(section.querySelector('.account-sessions-head [data-command="sessions-refresh"]').disabled, false);
+    assert.equal(lists, 2, 'reconnect does not refetch or block the independent user');
+    click(ui, section.querySelector(`[data-session-id="${otherRemoteId}"] [data-command="session-revoke"]`));
+    assert.equal(section.querySelector('.session-confirm'), null, 'confirmation conservatively waits for the old DELETE');
+
+    const otherHtml = section.innerHTML;
+    const generationBeforeSettlement = runInContext('accountSessionsState.requestGeneration', ui.context);
+    if (outcome === 'success') deletion.resolve({ id: PASSKEY_ID, revoked_at: '2026-12-18T10:00:00.000Z' });
+    else deletion.reject(apiError('SERVER_ERROR', 500, 'Synthetic previous user raw <secret>'));
+    await settle();
+
+    assertAccountSessionsIdle(ui);
+    assert.equal(lists, 2, 'old settlement cannot fetch for the new user');
+    assert.deepEqual(revocations, [PASSKEY_ID]);
+    assert.equal(section.innerHTML, otherHtml, 'old settlement leaves the new user DOM and status unchanged');
+    assert.equal(previousSection.innerHTML, previousHtml, 'old settlement also leaves the detached UI unchanged');
+    assert.equal(runInContext('accountSessionsState.requestGeneration', ui.context), generationBeforeSettlement);
+    assert.ok(!section.innerHTML.includes('Synthetic previous user raw'));
+
+    assert.equal(await runInContext('loadAccountSessions({ refresh: true })', ui.context), true);
+    assert.equal(lists, 3);
+    assert.deepEqual([...section.querySelectorAll('li.session-row')].map(row => row.dataset.sessionId),
+      [otherCurrentId, otherRemoteId]);
+    const targetRow = section.querySelector(`[data-session-id="${otherRemoteId}"]`);
+    click(ui, targetRow.querySelector('[data-command="session-revoke"]'));
+    assert.ok(targetRow.querySelector('.session-confirm'));
+    click(ui, targetRow.querySelector('[data-command="session-confirm-revoke"]'));
+    await settle();
+
+    assert.deepEqual(revocations, [PASSKEY_ID, otherRemoteId]);
+    assert.equal(lists, 3, 'the new direct revoke succeeds without a deferred reconciliation GET');
+    assert.equal(section.querySelector(`[data-session-id="${otherRemoteId}"]`), null);
+    assert.equal(section.querySelector('.account-sessions-status').textContent, messages.en.sessionsRevoked);
+    assert.equal(section.querySelector('.account-sessions-error').hidden, true);
+    assertAccountSessionsIdle(ui);
     assert.deepEqual(ui.guardCalls, []);
     assert.deepEqual(ui.pendingOps, []);
   });

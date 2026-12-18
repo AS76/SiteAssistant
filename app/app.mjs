@@ -6081,10 +6081,7 @@ function accountSessionsDrainReconcile(userId) {
 async function loadAccountSessions({ refresh = false, status = '' } = {}) {
   const section = accountSessionsSection();
   if (!section || !session) return false;
-  if (accountSessionsState.pendingRevoke) {
-    if (accountSessionsState.pendingRevoke.userId === session.user.id) {
-      accountSessionsState.reconcileAfterRevoke = true;
-    }
+  if (accountSessionsState.pendingRevoke?.userId === session.user.id) {
     accountSessionsSetRefresh(section, true);
     return false;
   }
@@ -6138,10 +6135,7 @@ function showAccountSessionsOffline(section) {
 function accountSessionsReconnected(section) {
   if (!section?.isConnected || typeof session === 'undefined' || !session) return;
   if (!accountSessionsOnline()) return;
-  if (accountSessionsState.pendingRevoke) {
-    if (accountSessionsState.pendingRevoke.userId === session.user.id) {
-      accountSessionsState.reconcileAfterRevoke = true;
-    }
+  if (accountSessionsState.pendingRevoke?.userId === session.user.id) {
     accountSessionsSetRefresh(section, true);
     return;
   }
