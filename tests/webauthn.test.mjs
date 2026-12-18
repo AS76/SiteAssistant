@@ -140,14 +140,51 @@ test('failed verification consumes challenge, audits failure and creates no sess
   t.assert.deepEqual(JSON.parse(failure.detail_json), { method: 'webauthn', reason: 'passkey_verification_failed' });
 });
 
-test('credentials are scoped, rename validated, last credential deletion refused', async t => {
+test('sole credential deletion needs fresh proof and preserves password access', async t => {
   const f = await fixture(t); const credential = await f.registration();
-  await t.assert.rejects(() => f.api.manageCredential(f.users.owner, credential.id, null), { code: 'LAST_CREDENTIAL' });
+  const request = requestListener(createServer(f.db, { webauthn: f.options }));
+  await f.clearFresh();
   await t.assert.rejects(() => f.api.manageCredential(f.users.editor, credential.id, { name: 'New name' }), { code: 'NOT_FOUND' });
   await t.assert.rejects(() => f.api.manageCredential(f.users.owner, credential.id, { name: '' }), { code: 'VALIDATION_ERROR' });
   await f.api.manageCredential(f.users.owner, credential.id, { name: 'Test key' });
   t.assert.equal((await f.api.credentials(f.users.owner))[0].name, 'Test key');
   t.assert.equal((await f.api.credentials(f.users.owner))[0].public_key, undefined);
+  await t.assert.rejects(() => f.api.manageCredential(f.users.owner, credential.id, null),
+    { code: 'REAUTHENTICATION_REQUIRED', status: 403 });
+  t.assert.equal((await f.api.credentials(f.users.owner)).length, 1);
+  t.assert.equal((await f.db.all("SELECT * FROM auth_events WHERE event = 'webauthn.delete'")).length, 0);
+
+  await f.markFresh();
+  await f.api.manageCredential(f.users.owner, credential.id, null);
+  t.assert.deepEqual(await f.api.credentials(f.users.owner), []);
+  const audits = await f.db.all("SELECT * FROM auth_events WHERE event = 'webauthn.delete'");
+  t.assert.equal(audits.length, 1); t.assert.equal(audits[0].outcome, 'success');
+  const currentSession = await f.db.get('SELECT credential_id, revoked_at FROM sessions WHERE id = ?', f.users.owner.session_id);
+  t.assert.equal(currentSession.credential_id, null); t.assert.equal(currentSession.revoked_at, null);
+  const me = await request('/api/auth/me', { cookie: f.cookies.owner });
+  t.assert.equal(me.status, 200); t.assert.equal(me.body.user.id, f.users.owner.id);
+  const credentials = await request('/api/auth/credentials', { cookie: f.cookies.owner });
+  t.assert.equal(credentials.status, 200); t.assert.deepEqual(credentials.body, []);
+  const login = await request('/api/auth/login', { method: 'POST',
+    body: { email: f.users.owner.email, password: 'Synthetic-test-password!' } });
+  t.assert.equal(login.status, 200); t.assert.match(login.headers['set-cookie'], /HttpOnly/);
+});
+
+test('sole credential deletion refuses an unusable password fallback', async t => {
+  const f = await fixture(t); const credential = await f.registration();
+  const original = await f.db.get('SELECT password_algo, password_hash FROM users WHERE id = ?', f.users.owner.id);
+  try {
+    for (const [algorithm, hash] of [['unsupported-synthetic-algorithm', original.password_hash], ['scrypt', '']]) {
+      await f.db.run('UPDATE users SET password_algo = ?, password_hash = ? WHERE id = ?', algorithm, hash, f.users.owner.id);
+      await t.assert.rejects(() => f.api.manageCredential(f.users.owner, credential.id, null),
+        { code: 'LAST_CREDENTIAL', status: 409 });
+      t.assert.equal((await f.api.credentials(f.users.owner)).length, 1);
+      t.assert.equal((await f.db.all("SELECT * FROM auth_events WHERE event = 'webauthn.delete'")).length, 0);
+    }
+  } finally {
+    await f.db.run('UPDATE users SET password_algo = ?, password_hash = ? WHERE id = ?',
+      original.password_algo, original.password_hash, f.users.owner.id);
+  }
 });
 
 test('routes require real sessions, validate input and set login cookie only on success', async t => {
@@ -199,7 +236,8 @@ test('deletion with a remaining credential revokes its sessions and records audi
   await f.api.manageCredential(f.users.owner, first.id, null);
   t.assert.equal((await f.api.credentials(f.users.owner)).length, 1);
   t.assert.ok((await f.db.get('SELECT * FROM sessions WHERE token_hash = ?', tokenHash(login.token))).revoked_at);
-  t.assert.equal((await f.db.get("SELECT * FROM auth_events WHERE event = 'webauthn.delete'")).outcome, 'success');
+  const audits = await f.db.all("SELECT * FROM auth_events WHERE event = 'webauthn.delete'");
+  t.assert.equal(audits.length, 1); t.assert.equal(audits[0].outcome, 'success');
 });
 
 test('verification requires challenge_id separately from the browser response; expired login fails', async t => {
@@ -288,7 +326,7 @@ test('credential deletion requires fresh proof; renaming does not', async t => {
   t.assert.equal((await f.api.credentials(f.users.owner)).length, 1);
 });
 
-test('HTTP enrollment and deletion refuse a stale reauthentication and accept a fresh one', async t => {
+test('HTTP enrollment and sole deletion refuse stale proof and accept fresh proof', async t => {
   const f = await fixture(t);
   const request = requestListener(createServer(f.db, { webauthn: f.options }));
   const password = 'Synthetic-test-password!';
@@ -312,11 +350,15 @@ test('HTTP enrollment and deletion refuse a stale reauthentication and accept a 
   const enrolled = await request('/api/auth/webauthn/register/verify', { method: 'POST', cookie: f.cookies.owner,
     body: { challenge_id: options.body.challenge_id, response: { id: f.credentialId } } });
   t.assert.equal(enrolled.status, 200);
-  const [credential] = await f.api.credentials(f.users.owner); await f.addCredential(credential.id);
+  const [credential] = await f.api.credentials(f.users.owner);
   await f.clearFresh();
-  t.assert.equal((await request(`/api/auth/credentials/${credential.id}`, { method: 'DELETE', cookie: f.cookies.owner })).status, 403);
-  t.assert.equal((await f.api.credentials(f.users.owner)).length, 2);
-  t.assert.equal((await stepUp()).status, 200);
-  t.assert.equal((await request(`/api/auth/credentials/${credential.id}`, { method: 'DELETE', cookie: f.cookies.owner })).status, 200);
+  const refusedDelete = await request(`/api/auth/credentials/${credential.id}`, { method: 'DELETE', cookie: f.cookies.owner });
+  t.assert.equal(refusedDelete.status, 403); t.assert.equal(refusedDelete.body.code, 'REAUTHENTICATION_REQUIRED');
   t.assert.equal((await f.api.credentials(f.users.owner)).length, 1);
+  t.assert.equal((await stepUp()).status, 200);
+  const deleted = await request(`/api/auth/credentials/${credential.id}`, { method: 'DELETE', cookie: f.cookies.owner });
+  t.assert.equal(deleted.status, 200); t.assert.equal(deleted.body.id, credential.id);
+  t.assert.equal((await f.api.credentials(f.users.owner)).length, 0);
+  const credentials = await request('/api/auth/credentials', { cookie: f.cookies.owner });
+  t.assert.equal(credentials.status, 200); t.assert.deepEqual(credentials.body, []);
 });

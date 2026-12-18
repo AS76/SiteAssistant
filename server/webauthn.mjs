@@ -185,7 +185,7 @@ export function createWebAuthn(db, {
       if (!uuid.test(id)) throw validation();
       if (input !== null && (typeof input?.name !== 'string' || !input.name.trim() || input.name.trim().length > 100)) throw validation();
       return db.transaction(async tx => {
-        await lockUser(tx, user.id, user.session_id);
+        const lockedUser = await lockUser(tx, user.id, user.session_id);
         // Removal needs fresh proof of the account holder; renaming a credential
         // cannot lock anyone out, so a plain session keeps that ability.
         if (input === null) await requireFreshProof(tx, user);
@@ -193,7 +193,11 @@ export function createWebAuthn(db, {
         if (!credential) throw new RepositoryError(404, 'Credential not found.', 'NOT_FOUND');
         if (input === null) {
           const credentials = await tx.all('SELECT id FROM webauthn_credentials WHERE user_id = ?', user.id);
-          if (credentials.length <= 1) throw new RepositoryError(409, 'The last usable credential cannot be removed.', 'LAST_CREDENTIAL');
+          const usablePassword = lockedUser.password_algo === 'scrypt'
+            && typeof lockedUser.password_hash === 'string' && lockedUser.password_hash.length > 0;
+          if (credentials.length <= 1 && !usablePassword) {
+            throw new RepositoryError(409, 'The last credential cannot be removed without a usable password.', 'LAST_CREDENTIAL');
+          }
           await tx.run('DELETE FROM webauthn_credentials WHERE id = ?', id);
           await tx.run('UPDATE sessions SET revoked_at = ? WHERE credential_id = ? AND revoked_at IS NULL', new Date(now()).toISOString(), id);
         } else await tx.run('UPDATE webauthn_credentials SET name = ? WHERE id = ?', input.name.trim(), id);

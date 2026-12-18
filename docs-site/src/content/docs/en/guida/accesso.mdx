@@ -73,7 +73,7 @@ From the **Security** window:
 - **Rename** changes the passkey's **Passkey name**, from 1 to 100 characters: it helps tell apart, for example, the phone from the laptop.
 - **Delete** requires you to confirm your password (the confirmation is valid for **5 minutes**) and removes the passkey. It closes the sessions opened with that passkey; sessions opened with the password stay active.
 
-The last remaining passkey cannot be deleted: without it you could no longer sign back in without a password. The message says so and the list stays as it was. If you have no passkeys yet the window says so and reminds you that you can keep using your password.
+You can delete even the last remaining passkey after recent password confirmation: the password remains available to sign in and register another passkey. If the account has no usable password fallback, for example because its stored state is corrupt or uses an unsupported legacy algorithm, deleting the last passkey is refused and the list stays as it was. If you have no passkeys yet the window says so and reminds you that you can keep using your password.
 
 A passkey belongs to your account, but its private copy stays on the device or in the manager that saved it: with iCloud Keychain you find it again on your Apple devices, with Google Password Manager on the Android devices that sync with it, while a passkey saved in Windows Hello stays on that device. See [Settings](../impostazioni/) for the other preferences.
 
