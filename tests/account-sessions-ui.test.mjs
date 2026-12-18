@@ -1,0 +1,783 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { createContext, runInContext } from 'node:vm';
+import { createApi } from '../app/api.mjs';
+import { messages } from '../app/i18n.mjs';
+
+const source = await readFile(new URL('../app/app.mjs', import.meta.url), 'utf8');
+const styles = await readFile(new URL('../app/styles.css', import.meta.url), 'utf8');
+const worker = await readFile(new URL('../app/sw.js', import.meta.url), 'utf8');
+
+function section(start, end) {
+  const from = source.indexOf(start);
+  const to = source.indexOf(end, from);
+  assert.ok(from >= 0 && to > from, start);
+  return source.slice(from, to);
+}
+
+const sessionBlock = section('let accountSessionsRequest = 0;', '// The activation gate shown to the site owner');
+const sessionSource = [
+  section('const esc =', 'let session ='),
+  section('const timeLabel =', 'function timeZoneForSite('),
+  sessionBlock,
+].join('\n');
+const errorMapSource = section('const errorKeys =', 'function clearSession(');
+const settingsSource = [
+  section('const esc =', 'let session ='),
+  section('const button =', 'function toast('),
+  section('const role =', 'const currentModules ='),
+  section('function timeZoneForSite(', 'function operationalDay('),
+  section('const formActions =', 'function formError('),
+  section('function siteJurisdictionLabel(', 'async function showImportForm()'),
+  'showSettingsForm();',
+].join('\n');
+
+// A tiny, dependency-free DOM just large enough for the production session
+// section: parsing markup, descendant selectors, attributes/dataset, innerHTML
+// replacement/restoration, removal, connectivity and focus tracking.
+const VOID_TAGS = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr']);
+
+function decodeEntities(text) {
+  return text.replace(/&(#x[0-9a-fA-F]+|#\d+|amp|lt|gt|quot|apos|nbsp);/g, (match, name) => {
+    if (name === 'amp') return '&';
+    if (name === 'lt') return '<';
+    if (name === 'gt') return '>';
+    if (name === 'quot') return '"';
+    if (name === 'apos') return "'";
+    if (name === 'nbsp') return '\u00a0';
+    if (name.startsWith('#x')) return String.fromCodePoint(Number.parseInt(name.slice(2), 16));
+    if (name.startsWith('#')) return String.fromCodePoint(Number.parseInt(name.slice(1), 10));
+    return match;
+  });
+}
+
+function escapeText(text) {
+  return String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+function escapeAttribute(text) {
+  return String(text).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+class FakeText {
+  constructor(data, ownerDocument) {
+    this.nodeType = 3;
+    this.data = data;
+    this.parentNode = null;
+    this.ownerDocument = ownerDocument;
+  }
+  get textContent() { return this.data; }
+  set textContent(value) { this.data = String(value); }
+}
+
+class FakeElement {
+  constructor(tagName, attrs, ownerDocument) {
+    this.nodeType = 1;
+    this.tagName = tagName;
+    this.attrs = attrs ?? new Map();
+    this.children = [];
+    this.parentNode = null;
+    this.ownerDocument = ownerDocument;
+  }
+  get parentElement() { return this.parentNode?.nodeType === 1 ? this.parentNode : null; }
+  get isConnected() {
+    let node = this;
+    while (node) {
+      if (node === this.ownerDocument?.root) return true;
+      node = node.parentNode;
+    }
+    return false;
+  }
+  getAttribute(name) { const key = name.toLowerCase(); return this.attrs.has(key) ? this.attrs.get(key) : null; }
+  hasAttribute(name) { return this.attrs.has(name.toLowerCase()); }
+  setAttribute(name, value) { this.attrs.set(name.toLowerCase(), String(value)); }
+  removeAttribute(name) { this.attrs.delete(name.toLowerCase()); }
+  get id() { return this.getAttribute('id') ?? ''; }
+  get className() { return this.getAttribute('class') ?? ''; }
+  get classList() {
+    const element = this;
+    const classes = () => element.className.split(/\s+/).filter(Boolean);
+    const write = list => element.setAttribute('class', list.join(' '));
+    return {
+      contains: name => classes().includes(name),
+      add: (...names) => write([...new Set([...classes(), ...names])]),
+      remove: (...names) => write(classes().filter(name => !names.includes(name))),
+      toggle: (name, force) => {
+        const present = classes().includes(name);
+        const next = force === undefined ? !present : Boolean(force);
+        if (next && !present) write([...classes(), name]);
+        if (!next && present) write(classes().filter(value => value !== name));
+        return next;
+      },
+    };
+  }
+  get dataset() {
+    const element = this;
+    return new Proxy({}, {
+      get(_, property) {
+        if (typeof property !== 'string') return undefined;
+        const attr = 'data-' + property.replace(/[A-Z]/g, letter => '-' + letter.toLowerCase());
+        return element.attrs.has(attr) ? element.attrs.get(attr) : undefined;
+      },
+      set(_, property, value) {
+        const attr = 'data-' + String(property).replace(/[A-Z]/g, letter => '-' + letter.toLowerCase());
+        element.setAttribute(attr, String(value));
+        return true;
+      },
+    });
+  }
+  get disabled() { return this.hasAttribute('disabled'); }
+  set disabled(value) { if (value) this.setAttribute('disabled', ''); else this.removeAttribute('disabled'); }
+  get hidden() { return this.hasAttribute('hidden'); }
+  set hidden(value) { if (value) this.setAttribute('hidden', ''); else this.removeAttribute('hidden'); }
+  get textContent() { return this.children.map(child => child.textContent).join(''); }
+  set textContent(value) {
+    for (const child of this.children) child.parentNode = null;
+    this.children = [];
+    if (value !== '' && value != null) {
+      const node = new FakeText(String(value), this.ownerDocument);
+      node.parentNode = this;
+      this.children.push(node);
+    }
+  }
+  get innerHTML() { return this.children.map(serializeNode).join(''); }
+  set innerHTML(value) {
+    for (const child of this.children) child.parentNode = null;
+    this.children = [];
+    parseFragment(String(value ?? ''), this.ownerDocument, this);
+  }
+  insertAdjacentHTML(position, html) {
+    if (position !== 'beforeend') throw new Error(`Unsupported insertAdjacentHTML position: ${position}`);
+    parseFragment(String(html), this.ownerDocument, this);
+  }
+  remove() {
+    if (!this.parentNode) return;
+    const siblings = this.parentNode.children;
+    const index = siblings.indexOf(this);
+    if (index >= 0) siblings.splice(index, 1);
+    this.parentNode = null;
+  }
+  focus() {
+    if (this.ownerDocument) this.ownerDocument.activeElement = this;
+  }
+  closest(selector) {
+    let node = this;
+    while (node?.nodeType === 1) {
+      if (matchesSelector(node, selector)) return node;
+      node = node.parentElement;
+    }
+    return null;
+  }
+  querySelector(selector) { return this.querySelectorAll(selector)[0] ?? null; }
+  querySelectorAll(selector) {
+    const result = [];
+    const visit = node => {
+      for (const child of node.children) {
+        if (child.nodeType !== 1) continue;
+        if (matchesSelector(child, selector)) result.push(child);
+        visit(child);
+      }
+    };
+    visit(this);
+    return result;
+  }
+}
+
+function serializeNode(node) {
+  if (node.nodeType === 3) return escapeText(node.data);
+  const attrs = [...node.attrs].map(([name, value]) => value === '' ? ` ${name}` : ` ${name}="${escapeAttribute(value)}"`).join('');
+  if (VOID_TAGS.has(node.tagName)) return `<${node.tagName}${attrs}>`;
+  return `<${node.tagName}${attrs}>${node.children.map(serializeNode).join('')}</${node.tagName}>`;
+}
+
+function parseAttributes(raw) {
+  const attrs = new Map();
+  const re = /([^\s=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+)))?/g;
+  let match;
+  while ((match = re.exec(raw))) {
+    const name = match[1].toLowerCase();
+    const value = match[2] ?? match[3] ?? match[4] ?? '';
+    attrs.set(name, decodeEntities(value));
+  }
+  return attrs;
+}
+
+function parseFragment(html, document, parent) {
+  const stack = [parent];
+  const append = node => {
+    const current = stack[stack.length - 1];
+    node.parentNode = current;
+    current.children.push(node);
+  };
+  const re = /<!--[\s\S]*?-->|<\/([a-zA-Z][\w:-]*)\s*>|<([a-zA-Z][\w:-]*)((?:\s+[^<>]*?)?)(\/?)>|([^<]+)/g;
+  let match;
+  while ((match = re.exec(html))) {
+    if (match[1]) {
+      const tag = match[1].toLowerCase();
+      let index = stack.length - 1;
+      while (index > 0 && stack[index].tagName !== tag) index--;
+      if (index > 0) stack.length = index;
+    } else if (match[2]) {
+      const tag = match[2].toLowerCase();
+      const element = new FakeElement(tag, parseAttributes(match[3] ?? ''), document);
+      append(element);
+      if (!VOID_TAGS.has(tag) && match[4] !== '/') stack.push(element);
+    } else if (match[5]) {
+      append(new FakeText(decodeEntities(match[5]), document));
+    }
+  }
+}
+
+function matchesCompound(element, compound) {
+  const tokenRe = /([#.]?[a-zA-Z0-9_-]+|\[[^\]]+\])/g;
+  let match;
+  let consumed = 0;
+  while ((match = tokenRe.exec(compound))) {
+    if (match.index !== consumed) return false;
+    consumed = tokenRe.lastIndex;
+    const token = match[1];
+    if (token.startsWith('#')) {
+      if (element.id !== token.slice(1)) return false;
+    } else if (token.startsWith('.')) {
+      if (!element.className.split(/\s+/).includes(token.slice(1))) return false;
+    } else if (token.startsWith('[')) {
+      const attr = /^\[\s*([^\s=\]]+)\s*(?:=\s*(?:"([^"]*)"|'([^']*)'|([^\]]*?)))?\s*\]$/.exec(token);
+      if (!attr) return false;
+      const name = attr[1].toLowerCase();
+      if (!element.attrs.has(name)) return false;
+      const expected = attr[2] ?? attr[3] ?? attr[4];
+      if (expected !== undefined && element.attrs.get(name) !== expected) return false;
+    } else if (element.tagName !== token.toLowerCase()) {
+      return false;
+    }
+  }
+  return consumed === compound.length;
+}
+
+function matchesSelector(element, selector) {
+  if (!element || element.nodeType !== 1) return false;
+  return selector.split(',').some(group => {
+    const parts = group.trim().split(/\s+/).filter(Boolean);
+    const matches = (node, index) => {
+      if (!node || node.nodeType !== 1 || !matchesCompound(node, parts[index])) return false;
+      if (index === 0) return true;
+      let ancestor = node.parentElement;
+      while (ancestor) {
+        if (matches(ancestor, index - 1)) return true;
+        ancestor = ancestor.parentElement;
+      }
+      return false;
+    };
+    return matches(element, parts.length - 1);
+  });
+}
+
+function createDocument() {
+  const document = { nodeType: 9, activeElement: null, root: null };
+  document.createElement = tag => new FakeElement(String(tag).toLowerCase(), new Map(), document);
+  document.querySelector = selector => document.root?.querySelector(selector) ?? null;
+  document.querySelectorAll = selector => document.root?.querySelectorAll(selector) ?? [];
+  document.root = new FakeElement('body', new Map(), document);
+  document.body = document.root;
+  return document;
+}
+
+function deferred() {
+  let resolve, reject;
+  const promise = new Promise((res, rej) => { resolve = res; reject = rej; });
+  return { promise, resolve, reject };
+}
+
+function apiError(code, status, message = 'Synthetic raw server detail') {
+  return Object.assign(new Error(message), { code, status });
+}
+
+const CURRENT_ID = '11111111-1111-4111-8111-111111111111';
+const PASSKEY_ID = '22222222-2222-4222-8222-222222222222';
+const SESSION_ID = '33333333-3333-4333-8333-333333333333';
+const CREATED = '2026-12-18T09:30:00.000Z';
+const EXPIRES = '2026-12-25T09:30:00.000Z';
+const HOSTILE_AGENT = 'Synthetic <img src=x onerror="alert(1)"> Agent';
+
+function sessionRow(overrides = {}) {
+  return {
+    id: CURRENT_ID, current: true, method: 'password',
+    created_at: CREATED, expires_at: EXPIRES,
+    user_agent_short: 'Synthetic Browser Hint', ip_prefix: '203.0.113.0',
+    ...overrides,
+  };
+}
+
+function sampleSessions() {
+  return [
+    sessionRow(),
+    sessionRow({
+      id: PASSKEY_ID, current: false, method: 'passkey',
+      created_at: '2026-12-17T08:00:00.000Z', expires_at: '2026-12-24T08:00:00.000Z',
+      user_agent_short: HOSTILE_AGENT, ip_prefix: '198.51.100.0',
+    }),
+    sessionRow({
+      id: SESSION_ID, current: false, method: 'session',
+      created_at: '2026-12-16T07:00:00.000Z', expires_at: '2026-12-23T07:00:00.000Z',
+      user_agent_short: '', ip_prefix: '',
+    }),
+  ];
+}
+
+function createSessionUi({
+  language = 'en', offline = false, session, listSessions, revokeSession,
+} = {}) {
+  const document = createDocument();
+  const misses = [];
+  const guardCalls = [];
+  const pendingOps = [];
+  const guard = name => (...args) => { guardCalls.push([name, ...args]); return 0; };
+  const context = createContext({
+    language,
+    offline,
+    navigator: { onLine: !offline },
+    document,
+    session: session ?? { user: { id: 'synthetic-user', name: 'Synthetic <Owner> & Crew', email: 'owner@example.invalid' } },
+    modalVersion: 1,
+    t(key) {
+      if (Object.hasOwn(messages[language], key)) return messages[language][key];
+      misses.push(key);
+      return key;
+    },
+    api: {
+      listSessions: listSessions ?? (async () => ({ sessions: [], total: 0, has_more: false })),
+      revokeSession: revokeSession ?? (async id => ({ id, revoked_at: '2026-12-18T10:00:00.000Z' })),
+    },
+    clearSession: guard('clearSession'),
+    purgeScope: guard('purgeScope'),
+    discard: guard('discard'),
+    discardScope: guard('discardScope'),
+    quarantine: guard('quarantine'),
+    lease: guard('lease'),
+    syncQueue: guard('syncQueue'),
+    pendingOps,
+    confirm: () => { guardCalls.push(['confirm']); return true; },
+  });
+  runInContext(sessionSource, context);
+  return { context, document, misses, guardCalls, pendingOps };
+}
+
+function mountSession(ui, { online = true, markup } = {}) {
+  ui.context.offline = !online;
+  ui.context.navigator.onLine = online;
+  if (markup === undefined) {
+    ui.document.root.innerHTML = runInContext('accountSessionsMarkup()', ui.context);
+  } else {
+    ui.document.root.innerHTML = markup;
+  }
+  return ui.document.querySelector('#account-sessions-section');
+}
+
+async function flush() {
+  await new Promise(resolve => setImmediate(resolve));
+}
+
+test('createApi lists own sessions, revokes by encoded id and keeps the global 401 callback', async () => {
+  const calls = [];
+  let unauthorized = 0;
+  const api = createApi({
+    baseUrl: 'https://example.invalid',
+    onUnauthorized: () => unauthorized++,
+    fetchImpl: async (url, options = {}) => {
+      calls.push({ url, ...options });
+      if (url === 'https://example.invalid/api/auth/sessions') {
+        return Response.json({ sessions: [{ id: CURRENT_ID, current: true }], total: 1, has_more: false });
+      }
+      if (url.endsWith(`/api/auth/sessions/${PASSKEY_ID}`)) {
+        return Response.json({ id: PASSKEY_ID, revoked_at: '2026-12-18T10:00:00.000Z' });
+      }
+      return Response.json({ error: 'Synthetic failure', code: 'AUTH_REQUIRED' }, { status: 401 });
+    },
+  });
+  const listed = await api.listSessions();
+  assert.deepEqual(listed, { sessions: [{ id: CURRENT_ID, current: true }], total: 1, has_more: false });
+  const revoked = await api.revokeSession(PASSKEY_ID);
+  assert.equal(revoked.id, PASSKEY_ID);
+  assert.equal(unauthorized, 0);
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].url, 'https://example.invalid/api/auth/sessions');
+  assert.equal(calls[0].method, undefined);
+  assert.equal(calls[0].body, undefined);
+  assert.equal(calls[0].credentials, 'include');
+  assert.equal(calls[1].url, `https://example.invalid/api/auth/sessions/${PASSKEY_ID}`);
+  assert.equal(calls[1].method, 'DELETE');
+  assert.equal(calls[1].body, undefined);
+  assert.equal(calls[1].credentials, 'include');
+
+  const encoded = [];
+  const encodedApi = createApi({
+    baseUrl: 'https://example.invalid',
+    fetchImpl: async (url, options = {}) => { encoded.push({ url, method: options.method }); return Response.json({ id: 'synthetic / id', revoked_at: '2026-12-18T10:00:00.000Z' }); },
+  });
+  await encodedApi.revokeSession('synthetic / id');
+  assert.deepEqual(encoded, [{ url: 'https://example.invalid/api/auth/sessions/synthetic%20%2F%20id', method: 'DELETE' }]);
+
+  let rejected = 0;
+  const failing = createApi({
+    baseUrl: 'https://example.invalid',
+    onUnauthorized: () => rejected++,
+    fetchImpl: async () => Response.json({ error: 'Synthetic failure', code: 'AUTH_REQUIRED' }, { status: 401 }),
+  });
+  await assert.rejects(failing.listSessions(), error => error.status === 401 && error.code === 'AUTH_REQUIRED');
+  await assert.rejects(failing.revokeSession(PASSKEY_ID), error => error.status === 401 && error.code === 'AUTH_REQUIRED');
+  assert.equal(rejected, 2);
+});
+
+const sessionKeys = [
+  'sessionsHeading', 'sessionsHint', 'sessionsRefresh', 'sessionsRefreshing', 'sessionsLoading',
+  'sessionsRetry', 'sessionsLoadError', 'sessionsEmpty', 'sessionsNoOthers', 'sessionsCapped',
+  'sessionsCurrent', 'sessionSignedIn', 'sessionExpires', 'sessionBrowserHint', 'sessionNetworkHint',
+  'sessionMethodPassword', 'sessionMethodPasskey', 'sessionMethodGeneric', 'sessionsRevoke',
+  'sessionsRevokeAria', 'sessionsConfirmTitle', 'sessionsConfirmExplain', 'sessionsKeep',
+  'sessionsConfirmRevoke', 'sessionsRevoking', 'sessionsRevoked', 'sessionsRevokeFailed',
+  'sessionsGone', 'sessionsGoneError', 'sessionsOffline', 'sessionsOnlineReady', 'sessionsUnavailable',
+  'sessionCurrentLogoutRequired',
+];
+
+test('session labels exist in IT and EN and describe approximate, online-only, non-destructive revocation', () => {
+  for (const key of sessionKeys) {
+    for (const language of ['it', 'en']) {
+      assert.equal(typeof messages[language][key], 'string', `${language}.${key}`);
+      assert.ok(messages[language][key].trim().length > 0, `${language}.${key} is empty`);
+    }
+  }
+  for (const match of sessionBlock.matchAll(/t\('([^']+)'\)/g)) {
+    const key = match[1];
+    for (const language of ['it', 'en']) assert.ok(Object.hasOwn(messages[language], key), `${language}.${key}`);
+  }
+  const used = [
+    ...messages.it.sessionsHint, messages.it.sessionsConfirmExplain, messages.it.sessionsRevokeFailed,
+    messages.it.sessionsOffline, messages.it.sessionsUnavailable, messages.it.sessionBrowserHint,
+    messages.it.sessionNetworkHint, ...messages.en.sessionsHint, messages.en.sessionsConfirmExplain,
+    messages.en.sessionsRevokeFailed, messages.en.sessionsOffline, messages.en.sessionsUnavailable,
+    messages.en.sessionBrowserHint, messages.en.sessionNetworkHint,
+  ].join(' ');
+  assert.doesNotMatch(used, /last activity|last seen|last access|ultima attività|ultimo accesso/i);
+  assert.match(messages.it.sessionsHint, /indicativ/i);
+  assert.match(messages.it.sessionsHint, /non identificano/i);
+  assert.match(messages.en.sessionsHint, /approximate/i);
+  assert.match(messages.en.sessionsHint, /do not reliably identify/i);
+  assert.match(messages.it.sessionsConfirmExplain, /dati offline/i);
+  assert.match(messages.it.sessionsConfirmExplain, /non vengono eliminati/i);
+  assert.match(messages.en.sessionsConfirmExplain, /offline data/i);
+  assert.match(messages.en.sessionsConfirmExplain, /not deleted/i);
+  assert.match(messages.it.sessionsRevokeFailed, /ancora attiva/i);
+  assert.match(messages.en.sessionsRevokeFailed, /may still be active/i);
+  assert.match(messages.it.sessionsOffline, /solo online/i);
+  assert.match(messages.en.sessionsOffline, /only online/i);
+  assert.match(messages.it.sessionsOffline, /dati offline/i);
+  assert.match(messages.en.sessionsOffline, /Offline data/i);
+  assert.match(messages.it.sessionsUnavailable, /demo condivisi/i);
+  assert.match(messages.en.sessionsUnavailable, /shared demo/i);
+  assert.notEqual(messages.it.sessionsGone, messages.it.sessionsRevoked);
+  assert.notEqual(messages.en.sessionsGone, messages.en.sessionsRevoked);
+  assert.notEqual(messages.it.sessionsHeading, messages.en.sessionsHeading);
+});
+
+test('error message mapping localises own-session errors without exposing raw server text', () => {
+  for (const language of ['it', 'en']) {
+    const labels = messages[language];
+    const misses = [];
+    const context = createContext({
+      language,
+      messages,
+      wbsPlaceErrorKeys: {},
+      t(key) {
+        if (Object.hasOwn(labels, key)) return labels[key];
+        misses.push(key);
+        return key;
+      },
+    });
+    runInContext(errorMapSource, context);
+    const map = (error) => {
+      context.error = error;
+      return runInContext('errorMessage(error)', context);
+    };
+    assert.equal(map(apiError('SESSION_NOT_FOUND', 404)), labels.sessionsGoneError);
+    assert.equal(map(apiError('SESSION_CURRENT_LOGOUT_REQUIRED', 409)), labels.sessionCurrentLogoutRequired);
+    assert.equal(map(apiError('SHARED_DEMO_SESSIONS', 403)), labels.sessionsUnavailable);
+    assert.equal(map(apiError('SOMETHING_UNEXPECTED', 500, 'Synthetic raw <secret>')), labels.apiError);
+    assert.equal(map(apiError('AUTH_REQUIRED', 401, 'Synthetic raw <secret>')), labels.authRequired);
+    assert.deepEqual(misses, []);
+  }
+});
+
+function renderSettings(language, session, { offline = false, api } = {}) {
+  const labels = messages[language];
+  const misses = [];
+  const document = createDocument();
+  let html = '';
+  const context = createContext({
+    session, siteId: 'owner-site', language, offline, navigator: { onLine: !offline },
+    prefs: { currency: 'CHF', separators: 'auto' },
+    state: { jurisdictions: [{ code: 'IT', label_it: 'Italia', label_en: 'Italy' }] },
+    currentSite: () => ({
+      id: 'owner-site', name: 'Synthetic site', jurisdiction: 'IT', jurisdiction_declared: true,
+      content_language: 'it', time_zone: 'Europe/London', day_cutoff_time: '06:30',
+      assistant_enabled: false, assistant_timeout_ms: 15000, certification_reminder_days: 5,
+    }),
+    document,
+    t(key) {
+      if (Object.hasOwn(labels, key)) return labels[key];
+      misses.push(key);
+      return key;
+    },
+    showModal(title, content) {
+      assert.equal(title, labels.settingsTitle);
+      html = content;
+      document.root.innerHTML = content;
+    },
+    renderNoticeStates: () => {},
+    loadNoticeProbe: async () => {},
+    loadAssistantAuthorization: async () => {},
+    contactHref: () => '/privacy?lang=it',
+    legalLinksHtml: () => '<nav class="settings-legal-links"></nav>',
+    ...(api ? { api, $: selector => document.querySelector(selector) } : {}),
+  });
+  runInContext(settingsSource, context);
+  return { html, misses, document, context };
+}
+
+for (const language of ['it', 'en']) {
+  test(`${language}: Settings places the online own-session section after account actions`, () => {
+    const labels = messages[language];
+    const { html, misses, document } = renderSettings(language, { user: { id: 'synthetic-user', name: 'Synthetic Owner', email: 'owner@example.invalid' }, roles: [{ site_id: 'owner-site', role: 'owner' }] });
+    assert.deepEqual(misses, []);
+    const account = html.match(/^<section class="account-summary"[^>]*>([\s\S]*?)<\/section>\s*<form id="site-settings-form"/);
+    assert.ok(account, 'account summary with site settings');
+    const summary = account[1];
+    const actions = summary.indexOf('class="account-actions"');
+    const sessions = summary.indexOf('id="account-sessions-section"');
+    assert.ok(actions >= 0 && sessions > actions, 'session section follows account actions');
+    for (const fragment of [
+      '<section class="account-sessions" id="account-sessions-section" aria-labelledby="sessions-heading">',
+      `id="sessions-heading"`, labels.sessionsHeading, labels.sessionsHint, labels.sessionsLoading,
+      `data-command="sessions-refresh"`, labels.sessionsRefresh, 'role="status"', 'aria-live="polite"',
+      'role="alert"', 'hidden',
+    ]) assert.ok(summary.includes(fragment), fragment);
+    assert.doesNotMatch(summary, /<table\b/i);
+    const section = document.querySelector('#account-sessions-section');
+    assert.ok(section);
+    assert.equal(section.querySelector('[data-command="sessions-refresh"]').disabled, false);
+    assert.ok(section.querySelector('.account-sessions-loading'));
+  });
+
+  test(`${language}: offline Settings shows the online-only notice and disables controls`, () => {
+    const labels = messages[language];
+    const { html, misses, document } = renderSettings(language,
+      { user: { id: 'synthetic-user', name: 'Synthetic Owner', email: 'owner@example.invalid' }, roles: [{ site_id: 'owner-site', role: 'owner' }] },
+      { offline: true });
+    assert.deepEqual(misses, []);
+    assert.ok(html.includes(labels.sessionsOffline));
+    assert.ok(!html.includes(labels.sessionsLoading));
+    const section = document.querySelector('#account-sessions-section');
+    assert.equal(section.querySelector('[data-command="sessions-refresh"]').disabled, true);
+    assert.ok(section.querySelector('.account-sessions-offline'));
+  });
+}
+
+test('Settings without a session has no own-session section', () => {
+  const { html, misses } = renderSettings('en', null);
+  assert.deepEqual(misses, []);
+  assert.doesNotMatch(html, /account-sessions|account-summary/);
+});
+
+async function loadUi(language, data, options = {}) {
+  const ui = createSessionUi({ language, listSessions: async () => data, ...options });
+  mountSession(ui);
+  const loaded = await runInContext('loadAccountSessions()', ui.context);
+  assert.equal(loaded, true);
+  assert.deepEqual(ui.misses, []);
+  return ui;
+}
+
+for (const language of ['it', 'en']) {
+  test(`${language}: own-session list renders current, methods, semantic times, approximate hints and escapes metadata`, async () => {
+    const labels = messages[language];
+    const data = { sessions: sampleSessions(), total: 3, has_more: false };
+    const ui = await loadUi(language, data);
+    const section = ui.document.querySelector('#account-sessions-section');
+    const list = section.querySelector('.account-sessions-list');
+    assert.ok(list);
+    assert.equal(section.querySelectorAll('table').length, 0);
+    const rows = section.querySelectorAll('li.session-row');
+    assert.equal(rows.length, 3);
+    assert.deepEqual(rows.map(row => row.dataset.sessionId), [CURRENT_ID, PASSKEY_ID, SESSION_ID]);
+    assert.equal(rows[0].dataset.sessionCurrent, 'true');
+    assert.equal(rows[0].querySelector('.session-current').textContent, labels.sessionsCurrent);
+    assert.equal(section.querySelectorAll('.session-current').length, 1);
+    assert.equal(rows[0].querySelector('[data-command="session-revoke"]'), null);
+    assert.equal(rows[0].querySelectorAll('button').length, 0);
+    assert.equal(section.querySelectorAll('[data-command="session-revoke"]').length, 2);
+
+    assert.ok(rows[0].textContent.includes(labels.sessionMethodPassword));
+    assert.ok(rows[1].textContent.includes(labels.sessionMethodPasskey));
+    assert.ok(rows[2].textContent.includes(labels.sessionMethodGeneric));
+
+    for (let index = 0; index < rows.length; index += 1) {
+      const times = rows[index].querySelectorAll('time');
+      assert.equal(times.length, 2);
+      const created = runInContext(`timeLabel(${JSON.stringify(data.sessions[index].created_at)})`, ui.context);
+      const expires = runInContext(`timeLabel(${JSON.stringify(data.sessions[index].expires_at)})`, ui.context);
+      assert.equal(times[0].getAttribute('datetime'), data.sessions[index].created_at);
+      assert.equal(times[0].textContent, created);
+      assert.equal(times[1].getAttribute('datetime'), data.sessions[index].expires_at);
+      assert.equal(times[1].textContent, expires);
+    }
+
+    for (const [index, methodKey] of [[1, 'sessionMethodPasskey'], [2, 'sessionMethodGeneric']]) {
+      const button = rows[index].querySelector('[data-command="session-revoke"]');
+      assert.equal(button.dataset.id, data.sessions[index].id);
+      assert.equal(button.textContent, labels.sessionsRevoke);
+      const date = runInContext(`timeLabel(${JSON.stringify(data.sessions[index].created_at)})`, ui.context);
+      assert.equal(button.getAttribute('aria-label'),
+        labels.sessionsRevokeAria.replace('{method}', labels[methodKey]).replace('{date}', date));
+    }
+
+    assert.ok(rows[1].textContent.includes(labels.sessionBrowserHint));
+    assert.ok(rows[1].textContent.includes(labels.sessionNetworkHint));
+    assert.ok(rows[1].textContent.includes('198.51.100.0'));
+    assert.equal(rows[2].querySelector('.session-agent'), null);
+    assert.equal(rows[2].querySelector('.session-network'), null);
+
+    // Hostile User-Agent text is displayed as text, never parsed as markup.
+    assert.equal(section.querySelectorAll('img').length, 0);
+    assert.ok(rows[1].textContent.includes(HOSTILE_AGENT));
+    assert.ok(section.innerHTML.includes('&lt;img src=x onerror=&quot;alert(1)&quot;&gt;'));
+    assert.ok(!section.innerHTML.includes('<img src=x'));
+
+    const rendered = section.innerHTML.toLowerCase();
+    for (const forbidden of ['last activity', 'ultima attività', 'last seen', 'last_seen', 'token_hash', 'credential_id', 'user_id']) {
+      assert.ok(!rendered.includes(forbidden), forbidden);
+    }
+  });
+}
+
+test('methods outside password and verified passkey render the generic session label', () => {
+  const ui = createSessionUi({ language: 'en' });
+  for (const [literal, expected] of [
+    ['"password"', 'sessionMethodPassword'], ['"passkey"', 'sessionMethodPasskey'],
+    ['"session"', 'sessionMethodGeneric'], ['"webauthn"', 'sessionMethodGeneric'],
+    ['null', 'sessionMethodGeneric'], ['undefined', 'sessionMethodGeneric'],
+  ]) {
+    assert.equal(runInContext(`accountSessionsMethodKey(${literal})`, ui.context), expected, literal);
+  }
+});
+
+test('unexpected server fields and secrets are never rendered by the session section', async () => {
+  const secret = {
+    token_hash: 'synthetic-secret-hash-value', token: 'synthetic-bearer-secret-value',
+    user_id: 'synthetic-other-user-id', credential_id: 'synthetic-credential-id',
+    last_seen_at: '2026-12-18T09:59:59.000Z', full_ip: '203.0.113.77', cookie: 'sa_session=synthetic',
+  };
+  const sessions = sampleSessions().map(row => ({ ...row, ...secret }));
+  const ui = await loadUi('en', { sessions, total: sessions.length, has_more: false });
+  const html = ui.document.querySelector('#account-sessions-section').innerHTML;
+  for (const value of Object.values(secret)) assert.ok(!html.includes(value), value);
+  assert.ok(!html.includes('last_seen_at'));
+});
+
+test('capped, empty and only-current lists are explicit and never invent rows', async () => {
+  let ui = await loadUi('en', { sessions: sampleSessions().slice(0, 2), total: 7, has_more: true });
+  let section = ui.document.querySelector('#account-sessions-section');
+  assert.equal(section.querySelector('.account-sessions-cap').textContent, messages.en.sessionsCapped);
+  assert.equal(section.querySelectorAll('li.session-row').length, 2);
+
+  ui = await loadUi('it', { sessions: sampleSessions().slice(0, 1), total: 4 });
+  section = ui.document.querySelector('#account-sessions-section');
+  assert.equal(section.querySelector('.account-sessions-cap').textContent, messages.it.sessionsCapped);
+  assert.equal(section.querySelector('.account-sessions-empty').textContent, messages.it.sessionsNoOthers);
+
+  ui = await loadUi('en', { sessions: [], total: 0, has_more: false });
+  section = ui.document.querySelector('#account-sessions-section');
+  assert.equal(section.querySelector('.account-sessions-empty').textContent, messages.en.sessionsEmpty);
+  assert.equal(section.querySelector('.account-sessions-list'), null);
+  assert.equal(section.querySelectorAll('[data-command="session-revoke"]').length, 0);
+
+  ui = await loadUi('it', { sessions: [sessionRow()], total: 1, has_more: false });
+  section = ui.document.querySelector('#account-sessions-section');
+  assert.equal(section.querySelector('.account-sessions-empty').textContent, messages.it.sessionsNoOthers);
+  assert.equal(section.querySelectorAll('li.session-row').length, 1);
+  assert.equal(section.querySelectorAll('.session-current').length, 1);
+  assert.equal(section.querySelectorAll('[data-command="session-revoke"]').length, 0);
+});
+
+test('loading, explicit refresh, localised failures and retry behave without raw error leakage', async () => {
+  const pending = deferred();
+  let calls = 0;
+  const ui = createSessionUi({
+    language: 'en',
+    listSessions: () => { calls += 1; return pending.promise; },
+  });
+  const section = mountSession(ui);
+  assert.ok(section.querySelector('.account-sessions-loading'));
+  const headRefresh = () => section.querySelector('.account-sessions-head [data-command="sessions-refresh"]');
+  assert.equal(headRefresh().disabled, false);
+  const first = runInContext('loadAccountSessions()', ui.context);
+  assert.equal(calls, 1);
+  assert.equal(headRefresh().disabled, true);
+  pending.resolve({ sessions: sampleSessions(), total: 3, has_more: false });
+  assert.equal(await first, true);
+  assert.equal(section.querySelector('.account-sessions-loading'), null);
+  assert.equal(section.querySelectorAll('li.session-row').length, 3);
+  assert.equal(headRefresh().disabled, false);
+  assert.equal(headRefresh().textContent, messages.en.sessionsRefresh);
+
+  const refreshPending = deferred();
+  ui.context.api.listSessions = () => { calls += 1; return refreshPending.promise; };
+  const refresh = runInContext('loadAccountSessions({ refresh: true })', ui.context);
+  assert.equal(section.querySelector('.account-sessions-status').textContent, messages.en.sessionsRefreshing);
+  assert.equal(section.querySelectorAll('li.session-row').length, 3);
+  assert.equal(section.querySelector('.account-sessions-loading'), null);
+  refreshPending.resolve({ sessions: [sampleSessions()[0]], total: 1, has_more: false });
+  assert.equal(await refresh, true);
+  assert.equal(section.querySelector('.account-sessions-status').textContent, '');
+  assert.equal(section.querySelectorAll('li.session-row').length, 1);
+  assert.ok(section.querySelector('.account-sessions-empty').textContent.includes(messages.en.sessionsNoOthers));
+
+  ui.context.api.listSessions = async () => { throw apiError('SERVER_ERROR', 500, 'Synthetic raw <secret>'); };
+  assert.equal(await runInContext('loadAccountSessions()', ui.context), false);
+  const errorBox = section.querySelector('.account-sessions-error');
+  assert.equal(errorBox.hidden, false);
+  assert.equal(errorBox.textContent, messages.en.sessionsLoadError);
+  assert.ok(!section.innerHTML.includes('Synthetic raw'));
+  const retry = section.querySelector('#account-sessions-body [data-command="sessions-refresh"]');
+  assert.ok(retry);
+  assert.equal(retry.textContent, messages.en.sessionsRetry);
+  assert.equal(headRefresh().disabled, false);
+
+  ui.context.api.listSessions = async () => ({ sessions: sampleSessions(), total: 3, has_more: false });
+  assert.equal(await runInContext('loadAccountSessions()', ui.context), true);
+  assert.equal(errorBox.hidden, true);
+  assert.equal(errorBox.textContent, '');
+  assert.equal(section.querySelectorAll('li.session-row').length, 3);
+
+  ui.context.api.listSessions = async () => { throw apiError('SHARED_DEMO_SESSIONS', 403, 'Synthetic raw shared'); };
+  assert.equal(await runInContext('loadAccountSessions()', ui.context), false);
+  assert.equal(errorBox.hidden, false);
+  assert.equal(errorBox.textContent, messages.en.sessionsUnavailable);
+  assert.equal(section.querySelector('#account-sessions-body').innerHTML, '');
+  assert.equal(section.querySelectorAll('li.session-row').length, 0);
+  assert.ok(!section.innerHTML.includes('Synthetic raw shared'));
+  assert.deepEqual(ui.guardCalls, []);
+});
+
+test('a 401 load error uses the localised message and does not call local purge primitives', async () => {
+  const ui = createSessionUi({
+    language: 'en',
+    listSessions: async () => { throw apiError('AUTH_REQUIRED', 401, 'Synthetic raw'); },
+  });
+  const section = mountSession(ui);
+  assert.equal(await runInContext('loadAccountSessions()', ui.context), false);
+  assert.equal(section.querySelector('.account-sessions-error').textContent, messages.en.authRequired);
+  assert.deepEqual(ui.guardCalls, []);
+  assert.deepEqual(ui.pendingOps, []);
+});
+
+// __APPEND__

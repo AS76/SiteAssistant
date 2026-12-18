@@ -325,7 +325,9 @@ const errorKeys = {
   QUALITY_WIR_SUPERSEDES_NOT_FOUND: 'wirErrorReference', QUALITY_WIR_NCR_INVALID: 'wirErrorReference',
   QUALITY_WIR_FORBIDDEN: 'wirErrorForbidden',
   ASSISTANT_AUTHORIZATION_REQUIRED: 'aiErrorAuthorizationRequired',
-  ASSISTANT_AUTHORIZATION_STALE: 'aiErrorAuthorizationStale' };
+  ASSISTANT_AUTHORIZATION_STALE: 'aiErrorAuthorizationStale',
+  SESSION_NOT_FOUND: 'sessionsGoneError', SESSION_CURRENT_LOGOUT_REQUIRED: 'sessionCurrentLogoutRequired',
+  SHARED_DEMO_SESSIONS: 'sessionsUnavailable' };
 // A version/concurrency conflict says the record changed between read and write,
 // not what the error meant. Codes that carry a business meaning keep their own
 // message via errorKeys; anything else stale-version-shaped gets the shared
@@ -337,7 +339,7 @@ function isVersionConflict(error) {
   if (errorKeys[code]) return false;
   return versionConflictPattern.test(code) || code.endsWith('_CONFLICT');
 }
-function errorMessage(error) { if (error.code === 'PASSWORD_CHANGE_REQUIRED') return t('passwordChangeNotice'); if (error.code === 'MODULE_FORBIDDEN') return t('moduleUnavailable'); if (error.code === 'PAGINATION_LIMIT') return t('paginationLimit'); const statusKey = ({ 401: error.code === 'INVALID_CREDENTIALS' ? 'invalidCredentials' : 'authRequired', 403: 'forbidden', 429: 'rateLimited' })[error.status]; if (statusKey) return t(statusKey); if (isVersionConflict(error)) return t('versionConflict'); return t(errorKeys[error.code] || (error.message in messages[language] ? error.message : 'apiError')); }
+function errorMessage(error) { if (error.code === 'PASSWORD_CHANGE_REQUIRED') return t('passwordChangeNotice'); if (error.code === 'MODULE_FORBIDDEN') return t('moduleUnavailable'); if (error.code === 'SHARED_DEMO_SESSIONS') return t('sessionsUnavailable'); if (error.code === 'PAGINATION_LIMIT') return t('paginationLimit'); const statusKey = ({ 401: error.code === 'INVALID_CREDENTIALS' ? 'invalidCredentials' : 'authRequired', 403: 'forbidden', 429: 'rateLimited' })[error.status]; if (statusKey) return t(statusKey); if (isVersionConflict(error)) return t('versionConflict'); return t(errorKeys[error.code] || (error.message in messages[language] ? error.message : 'apiError')); }
 const wbsPlaceErrorMessage = error => wbsPlaceErrorKeys[error.code] ? t(wbsPlaceErrorKeys[error.code]) : errorMessage(error);
 function clearSession(invalidate = false) {
   reportPrintIntent = null; lastReport = null;
@@ -5858,6 +5860,7 @@ function showSettingsForm() {
         <dd>${t(siteRole ? `responsibleRole_${siteRole}` : 'accountNoRole')} <small>${t('accountCurrentSite')}</small></dd>
       </dl>
       <div class="account-actions">${button('changePassword', 'change-password')}${button('passkeySecurity', 'passkey-security')}</div>
+      ${accountSessionsMarkup()}
     </section>`;
   }
   const site = currentSite();
@@ -5931,6 +5934,304 @@ function showSettingsForm() {
   }
   renderNoticeStates();
   void loadNoticeProbe();
+  if (session && typeof $ === 'function' && typeof api !== 'undefined' && typeof api.listSessions === 'function') {
+    void loadAccountSessions();
+  }
+}
+
+let accountSessionsRequest = 0;
+let accountSessionsEntries = new Map();
+let accountSessionsConfirmation = null;
+let accountSessionRevokeInFlight = null;
+
+function accountSessionsOnline() {
+  return typeof offline !== 'undefined' && offline !== true
+    && typeof navigator !== 'undefined' && navigator.onLine === true;
+}
+
+function accountSessionsMethodKey(method) {
+  if (method === 'passkey') return 'sessionMethodPasskey';
+  if (method === 'password') return 'sessionMethodPassword';
+  return 'sessionMethodGeneric';
+}
+
+function accountSessionsTimeMarkup(value) {
+  if (typeof value !== 'string' || !Number.isFinite(Date.parse(value))) return esc(String(value ?? ''));
+  return `<time class="num" datetime="${esc(value)}">${esc(timeLabel(value))}</time>`;
+}
+
+function accountSessionsDateText(value) {
+  return typeof value === 'string' && Number.isFinite(Date.parse(value)) ? timeLabel(value) : String(value ?? '');
+}
+
+function accountSessionsMarkup() {
+  const online = accountSessionsOnline();
+  return `<section class="account-sessions" id="account-sessions-section" aria-labelledby="sessions-heading">
+    <div class="account-sessions-head">
+      <h4 id="sessions-heading" tabindex="-1">${esc(t('sessionsHeading'))}</h4>
+      <button type="button" data-command="sessions-refresh" ${online ? '' : 'disabled'}>${esc(t('sessionsRefresh'))}</button>
+    </div>
+    <p class="account-sessions-hint">${esc(t('sessionsHint'))}</p>
+    <div class="account-sessions-status" role="status" aria-live="polite"></div>
+    <div class="form-error account-sessions-error" role="alert" tabindex="-1" hidden></div>
+    <div class="account-sessions-body" id="account-sessions-body">${online
+      ? `<p class="note account-sessions-loading">${esc(t('sessionsLoading'))}</p>`
+      : `<p class="note account-sessions-offline">${esc(t('sessionsOffline'))}</p>`}</div>
+  </section>`;
+}
+
+function accountSessionSummaryMarkup(session) {
+  const method = t(accountSessionsMethodKey(session?.method));
+  const meta = [
+    `<span class="session-time"><span class="session-meta-label">${esc(t('sessionSignedIn'))}:</span> ${accountSessionsTimeMarkup(session?.created_at)}</span>`,
+    `<span class="session-time"><span class="session-meta-label">${esc(t('sessionExpires'))}:</span> ${accountSessionsTimeMarkup(session?.expires_at)}</span>`,
+  ];
+  if (typeof session?.user_agent_short === 'string' && session.user_agent_short) {
+    meta.push(`<span class="session-agent"><span class="session-meta-label">${esc(t('sessionBrowserHint'))}:</span> ${esc(session.user_agent_short)}</span>`);
+  }
+  if (typeof session?.ip_prefix === 'string' && session.ip_prefix) {
+    meta.push(`<span class="session-network"><span class="session-meta-label">${esc(t('sessionNetworkHint'))}:</span> ${esc(session.ip_prefix)}</span>`);
+  }
+  return `<div class="session-row-head"><span class="session-method">${esc(method)}</span>${session?.current === true ? ` <span class="badge session-current">${esc(t('sessionsCurrent'))}</span>` : ''}</div>
+    <div class="session-row-meta">${meta.join(' ')}</div>`;
+}
+
+function accountSessionRevokeLabel(session) {
+  return t('sessionsRevokeAria')
+    .replace('{method}', () => t(accountSessionsMethodKey(session?.method)))
+    .replace('{date}', () => accountSessionsDateText(session?.created_at));
+}
+
+function accountSessionRowMarkup(session) {
+  const id = String(session?.id ?? '');
+  const current = session?.current === true;
+  const action = current ? '' : `<div class="session-row-actions"><button type="button" class="danger" data-command="session-revoke" data-id="${esc(id)}" aria-label="${esc(accountSessionRevokeLabel(session))}">${esc(t('sessionsRevoke'))}</button></div>`;
+  return `<li class="session-row" data-session-id="${esc(id)}" data-session-current="${current ? 'true' : 'false'}">${accountSessionSummaryMarkup(session)}${action}</li>`;
+}
+
+function accountSessionConfirmMarkup(session) {
+  const id = String(session?.id ?? '');
+  return `<div class="session-confirm" role="group" aria-label="${esc(t('sessionsConfirmTitle'))}">
+    ${accountSessionSummaryMarkup(session)}
+    <p class="session-confirm-title"><strong>${esc(t('sessionsConfirmTitle'))}</strong></p>
+    <p class="note">${esc(t('sessionsConfirmExplain'))}</p>
+    <div class="session-confirm-actions">
+      <button type="button" data-command="session-keep" data-id="${esc(id)}">${esc(t('sessionsKeep'))}</button>
+      <button type="button" class="danger" data-command="session-confirm-revoke" data-id="${esc(id)}">${esc(t('sessionsConfirmRevoke'))}</button>
+    </div>
+  </div>`;
+}
+
+function accountSessionsSection() {
+  return typeof document !== 'undefined' ? document.querySelector('#account-sessions-section') : null;
+}
+
+function accountSessionsSetStatus(section, message) {
+  const box = section.querySelector('.account-sessions-status');
+  if (box) box.textContent = message || '';
+}
+
+function accountSessionsSetError(section, message) {
+  const box = section.querySelector('.account-sessions-error');
+  if (!box) return;
+  box.textContent = message || '';
+  box.hidden = !message;
+}
+
+function accountSessionsRender(section, data) {
+  const body = section.querySelector('#account-sessions-body');
+  const rows = Array.isArray(data?.sessions) ? data.sessions : [];
+  const total = Number.isFinite(Number(data?.total)) ? Number(data.total) : rows.length;
+  const hasMore = data?.has_more === true || total > rows.length;
+  accountSessionsEntries = new Map(rows.map(row => [String(row?.id ?? ''), row]));
+  accountSessionsConfirmation = null;
+  accountSessionsSetError(section, '');
+  if (!body) return;
+  const list = rows.length ? `<ul class="account-sessions-list">${rows.map(accountSessionRowMarkup).join('')}</ul>` : '';
+  const cap = hasMore ? `<p class="note account-sessions-cap">${esc(t('sessionsCapped'))}</p>` : '';
+  const others = rows.filter(row => row?.current !== true).length;
+  const empty = rows.length === 0 ? `<p class="account-sessions-empty">${esc(t('sessionsEmpty'))}</p>`
+    : others === 0 ? `<p class="account-sessions-empty">${esc(t('sessionsNoOthers'))}</p>` : '';
+  body.innerHTML = `${list}${cap}${empty}`;
+  const refresh = section.querySelector('.account-sessions-head [data-command="sessions-refresh"]');
+  if (refresh) { refresh.disabled = false; refresh.textContent = t('sessionsRefresh'); }
+  accountSessionsSetStatus(section, '');
+}
+
+async function loadAccountSessions({ refresh = false, status = '' } = {}) {
+  const section = accountSessionsSection();
+  if (!section || !session) return false;
+  if (accountSessionRevokeInFlight) return false;
+  if (!accountSessionsOnline()) { showAccountSessionsOffline(section); return false; }
+  const version = modalVersion, userId = session.user.id;
+  const request = ++accountSessionsRequest;
+  const refreshButton = section.querySelector('.account-sessions-head [data-command="sessions-refresh"]');
+  if (refreshButton) {
+    refreshButton.disabled = true;
+    refreshButton.textContent = refresh ? t('sessionsRefreshing') : t('sessionsRefresh');
+  }
+  const body = section.querySelector('#account-sessions-body');
+  accountSessionsSetError(section, '');
+  if (refresh) accountSessionsSetStatus(section, t('sessionsRefreshing'));
+  else accountSessionsSetStatus(section, '');
+  if (body && !body.querySelector('.account-sessions-list') && !body.querySelector('.session-confirm')) {
+    body.innerHTML = `<p class="note account-sessions-loading">${esc(t('sessionsLoading'))}</p>`;
+  }
+  try {
+    const data = await api.listSessions();
+    if (request !== accountSessionsRequest || version !== modalVersion || session?.user.id !== userId || !section.isConnected) return false;
+    accountSessionsRender(section, data);
+    accountSessionsSetStatus(section, status);
+    return true;
+  } catch (error) {
+    if (request !== accountSessionsRequest || version !== modalVersion || session?.user.id !== userId || !section.isConnected) return false;
+    if (refreshButton) { refreshButton.disabled = false; refreshButton.textContent = t('sessionsRefresh'); }
+    accountSessionsEntries = new Map();
+    accountSessionsConfirmation = null;
+    accountSessionsSetStatus(section, '');
+    if (error?.code === 'SHARED_DEMO_SESSIONS') {
+      accountSessionsSetError(section, t('sessionsUnavailable'));
+      if (body) body.innerHTML = '';
+    } else {
+      const message = error?.status === 401 || error?.code === 'AUTH_REQUIRED' ? t('authRequired') : t('sessionsLoadError');
+      accountSessionsSetError(section, message);
+      if (body) body.innerHTML = `<div class="heading-actions"><button type="button" data-command="sessions-refresh">${esc(t('sessionsRetry'))}</button></div>`;
+    }
+    return false;
+  }
+}
+
+function showAccountSessionsOffline(section) {
+  accountSessionsRequest++;
+  accountSessionsEntries = new Map();
+  accountSessionsConfirmation = null;
+  accountSessionRevokeInFlight = null;
+  accountSessionsSetError(section, '');
+  accountSessionsSetStatus(section, '');
+  const refreshButton = section.querySelector('.account-sessions-head [data-command="sessions-refresh"]');
+  if (refreshButton) {
+    refreshButton.disabled = true;
+    refreshButton.textContent = t('sessionsRefresh');
+  }
+  const body = section.querySelector('#account-sessions-body');
+  if (body) body.innerHTML = `<p class="note account-sessions-offline">${esc(t('sessionsOffline'))}</p>`;
+}
+
+function accountSessionsReconnected(section) {
+  if (!section?.isConnected || typeof session === 'undefined' || !session) return;
+  if (!accountSessionsOnline()) return;
+  const refreshButton = section.querySelector('.account-sessions-head [data-command="sessions-refresh"]');
+  if (refreshButton) {
+    refreshButton.disabled = false;
+    refreshButton.textContent = t('sessionsRefresh');
+  }
+  const body = section.querySelector('#account-sessions-body');
+  if (body && body.querySelector('.account-sessions-offline')) {
+    body.innerHTML = `<p class="note account-sessions-online-ready">${esc(t('sessionsOnlineReady'))}</p>`;
+  }
+}
+
+function openAccountSessionConfirmation(target) {
+  const section = accountSessionsSection();
+  if (!section || !session) return;
+  if (!accountSessionsOnline()) { showAccountSessionsOffline(section); return; }
+  if (accountSessionRevokeInFlight) return;
+  const id = target?.dataset?.id;
+  const li = target?.closest?.('li[data-session-id]');
+  if (!id || !li || !li.isConnected || li.dataset.sessionCurrent === 'true') return;
+  const entry = accountSessionsEntries.get(id);
+  if (!entry || entry.current === true) return;
+  if (accountSessionsConfirmation) {
+    const previous = accountSessionsConfirmation;
+    accountSessionsConfirmation = null;
+    if (previous.li.isConnected) {
+      previous.li.removeAttribute('aria-busy');
+      previous.li.innerHTML = previous.originalHtml;
+    }
+  }
+  const originalHtml = li.innerHTML;
+  accountSessionsConfirmation = { id, li, originalHtml, version: modalVersion, userId: session.user.id };
+  accountSessionsSetError(section, '');
+  accountSessionsSetStatus(section, '');
+  li.innerHTML = accountSessionConfirmMarkup(entry);
+  const keep = li.querySelector('[data-command="session-keep"]');
+  keep?.focus?.();
+}
+
+function cancelAccountSessionConfirmation(target) {
+  const confirmation = accountSessionsConfirmation;
+  if (!confirmation || accountSessionRevokeInFlight) return;
+  const id = target?.dataset?.id;
+  if (id !== confirmation.id) return;
+  accountSessionsConfirmation = null;
+  const { li, originalHtml } = confirmation;
+  if (!li.isConnected) return;
+  li.removeAttribute('aria-busy');
+  li.innerHTML = originalHtml;
+  const restored = [...li.querySelectorAll('[data-command="session-revoke"]')].find(button => button.dataset.id === id);
+  restored?.focus?.();
+}
+
+async function confirmAccountSessionRevoke(target) {
+  const section = accountSessionsSection();
+  const confirmation = accountSessionsConfirmation;
+  const id = target?.dataset?.id;
+  if (!section || !session || !confirmation || id !== confirmation.id || accountSessionRevokeInFlight) return;
+  if (!accountSessionsOnline()) { showAccountSessionsOffline(section); return; }
+  if (confirmation.version !== modalVersion || confirmation.userId !== session.user.id || !confirmation.li.isConnected) return;
+  const { li } = confirmation;
+  const version = confirmation.version, userId = confirmation.userId;
+  const inFlight = { id, version, userId };
+  accountSessionRevokeInFlight = inFlight;
+  accountSessionsSetError(section, '');
+  accountSessionsSetStatus(section, '');
+  li.setAttribute('aria-busy', 'true');
+  const controls = [...li.querySelectorAll('button')];
+  controls.forEach(control => { control.disabled = true; });
+  const confirmButton = controls.find(control => control.dataset.command === 'session-confirm-revoke');
+  if (confirmButton) confirmButton.textContent = t('sessionsRevoking');
+  try {
+    await api.revokeSession(id);
+    if (accountSessionRevokeInFlight === inFlight) accountSessionRevokeInFlight = null;
+    if (version !== modalVersion || session?.user.id !== userId || !section.isConnected || !li.isConnected) return;
+    if (accountSessionsConfirmation === confirmation) accountSessionsConfirmation = null;
+    accountSessionsEntries.delete(id);
+    li.remove();
+    const hasRemote = Boolean(section.querySelector('[data-command="session-revoke"]'));
+    const hasCap = Boolean(section.querySelector('.account-sessions-cap'));
+    const hasEmpty = Boolean(section.querySelector('.account-sessions-empty'));
+    if (!hasRemote && !hasCap && !hasEmpty) {
+      const body = section.querySelector('#account-sessions-body');
+      if (body) body.insertAdjacentHTML('beforeend', `<p class="account-sessions-empty">${esc(t('sessionsNoOthers'))}</p>`);
+    }
+    accountSessionsSetStatus(section, t('sessionsRevoked'));
+    const next = section.querySelector('[data-command="session-revoke"]');
+    const heading = section.querySelector('#sessions-heading');
+    (next || heading)?.focus?.();
+  } catch (error) {
+    if (accountSessionRevokeInFlight === inFlight) accountSessionRevokeInFlight = null;
+    if (version !== modalVersion || session?.user.id !== userId || !section.isConnected || !li.isConnected) return;
+    if (error?.code === 'SESSION_NOT_FOUND') {
+      accountSessionsConfirmation = null;
+      const loaded = await loadAccountSessions({ refresh: true });
+      if (version !== modalVersion || session?.user.id !== userId || !section.isConnected) return;
+      if (loaded) {
+        accountSessionsSetStatus(section, t('sessionsGone'));
+        const next = section.querySelector('[data-command="session-revoke"]');
+        const heading = section.querySelector('#sessions-heading');
+        (next || heading)?.focus?.();
+      }
+      return;
+    }
+    if (accountSessionsConfirmation === confirmation) accountSessionsConfirmation = null;
+    li.removeAttribute('aria-busy');
+    li.innerHTML = confirmation.originalHtml;
+    const message = error?.code === 'SHARED_DEMO_SESSIONS' ? t('sessionsUnavailable')
+      : error?.code === 'SESSION_CURRENT_LOGOUT_REQUIRED' ? t('sessionCurrentLogoutRequired')
+      : t('sessionsRevokeFailed');
+    accountSessionsSetError(section, message);
+    section.querySelector('.account-sessions-error')?.focus?.();
+  }
 }
 
 // The activation gate shown to the site owner inside the assistant settings: the disclosure
@@ -7973,6 +8274,10 @@ document.addEventListener('click', event => {
       input.focus();
     },
     'open-settings': showSettingsForm,
+    'sessions-refresh': () => { void loadAccountSessions({ refresh: true }); },
+    'session-revoke': () => openAccountSessionConfirmation(target),
+    'session-keep': () => cancelAccountSessionConfirmation(target),
+    'session-confirm-revoke': () => { void confirmAccountSessionRevoke(target); },
     'passkey-login': () => passkeyLogin(false),
     'passkey-discoverable': () => passkeyLogin(true),
     'passkey-security': showPasskeySecurity,
@@ -8608,13 +8913,21 @@ window.addEventListener('resize', updateDeviationBoardScroll);
 window.matchMedia('(max-width: 520px)').addEventListener('change', () => { if (view === 'deviations') render(); });
 document.addEventListener('click', handleCoverLinkClick);
 window.addEventListener('hashchange', handleRouteChange);
-window.addEventListener('offline', () => { offline = true; renderOffline(); if (moduleResources[view] || ['today', 'places', 'assets', 'registry', 'documents', 'correspondence', 'quality', 'wirs'].includes(view)) { closeModal(); render(); } void loadAssistantUsage(); });
+window.addEventListener('offline', () => {
+  offline = true; renderOffline();
+  if (moduleResources[view] || ['today', 'places', 'assets', 'registry', 'documents', 'correspondence', 'quality', 'wirs'].includes(view)) { closeModal(); render(); }
+  const sessionsSection = accountSessionsSection();
+  if (sessionsSection) showAccountSessionsOffline(sessionsSection);
+  void loadAssistantUsage();
+});
 for (const breakpoint of ['(width < 640px)', '(min-width: 1180px)']) {
   window.matchMedia(breakpoint).addEventListener('change', renderChrome);
 }
 window.addEventListener('online', () => {
   offline = false; coreCache.clear(); renderOffline();
   if (moduleResources[view] || ['today', 'tasks', 'places', 'assets', 'registry', 'documents', 'correspondence', 'quality', 'wirs'].includes(view)) render();
+  const sessionsSection = accountSessionsSection();
+  if (sessionsSection) accountSessionsReconnected(sessionsSection);
   void loadAssistantUsage();
   if (session) void syncQueue();
   else void accountLock(flushLogout).catch(error => toast(errorMessage(error)));

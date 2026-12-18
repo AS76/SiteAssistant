@@ -7,8 +7,110 @@ import { withAuthMutation } from './auth-mutation-lock.mjs';
 const derive = promisify(scrypt);
 const N = 16384, r = 8, p = 1;
 export const SESSION_TTL = 7 * 24 * 60 * 60 * 1000;
+// Technical response cap for the own-session inventory. The API still reports
+// the truthful live total and has_more, so a capped list never claims full
+// coverage; the current session is ordered first and always included.
+export const ACCOUNT_SESSION_LIMIT = 500;
+const SESSION_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const tokenHash = token => createHash('sha256').update(token).digest('hex');
 const unauthorized = () => new RepositoryError(401, 'A valid session is required.', 'AUTH_REQUIRED');
+const sessionNotFound = () => new RepositoryError(404, 'Session not found.', 'SESSION_NOT_FOUND');
+const sharedDemoSessions = () => new RepositoryError(403, 'Active sessions are unavailable for shared demo accounts.', 'SHARED_DEMO_SESSIONS');
+const currentSessionLogout = () => new RepositoryError(409, 'Sign out to end the current session.', 'SESSION_CURRENT_LOGOUT_REQUIRED');
+const flagEnabled = value => value === true || value === 1 || value === '1' || value === 't' || value === 'true';
+const sharedDemoAccount = account => flagEnabled(account?.shared_demo) || flagEnabled(account?.demo_sandbox);
+const activeAccountSql = `SELECT id, shared_demo, demo_sandbox FROM users
+  WHERE id = ? AND disabled_at IS NULL AND restricted_at IS NULL`;
+
+function sessionMethod(method, assurance) {
+  if (method === 'webauthn' && assurance === 'passkey') return 'passkey';
+  if (method === null || method === undefined || method === 'password') return 'password';
+  return 'session';
+}
+
+// Stored User-Agent text is display metadata only: strip control characters,
+// collapse whitespace and bound it to 120 code points.
+function sessionUserAgentShort(value) {
+  if (typeof value !== 'string') return '';
+  const text = value.replace(/\p{Cc}/gu, ' ').replace(/\s+/gu, ' ').trim();
+  const chars = [...text];
+  return (chars.length > 120 ? chars.slice(0, 120).join('').trimEnd() : text);
+}
+
+// Sessions normally store truncateIp output already. Re-apply it defensively so
+// even a legacy full address (or a stored IPv6 /48 prefix) is exposed only as a
+// network prefix.
+function sessionIpPrefix(value) {
+  if (typeof value !== 'string') return null;
+  const text = value.trim();
+  if (!text) return null;
+  if (text.endsWith('/48')) {
+    const base = truncateIp(text.slice(0, -3));
+    if (!base) return null;
+    if (!base.includes(':')) return base;
+    return base.endsWith('/48') ? base : `${base}/48`;
+  }
+  return truncateIp(text);
+}
+
+export async function listAccountSessions(db, user) {
+  if (!user?.id) throw unauthorized();
+  const account = await db.get(activeAccountSql, user.id);
+  if (!account) throw unauthorized();
+  if (sharedDemoAccount(account)) throw sharedDemoSessions();
+  if (!user.session_id) throw unauthorized();
+  const at = new Date().toISOString();
+  const rows = await db.all(`SELECT id, created_at, expires_at, user_agent, ip, auth_method, assurance,
+      CAST(COUNT(*) OVER () AS INTEGER) AS total
+    FROM sessions
+    WHERE user_id = ? AND revoked_at IS NULL AND expires_at > ?
+    ORDER BY CASE WHEN id = ? THEN 0 ELSE 1 END, created_at DESC, id ASC
+    LIMIT ?`, account.id, at, user.session_id, ACCOUNT_SESSION_LIMIT);
+  const total = rows.length ? Number(rows[0].total) : 0;
+  const sessions = rows.map(row => {
+    const userAgent = sessionUserAgentShort(row.user_agent);
+    const ipPrefix = sessionIpPrefix(row.ip);
+    return {
+      id: row.id,
+      current: row.id === user.session_id,
+      method: sessionMethod(row.auth_method, row.assurance),
+      created_at: row.created_at,
+      expires_at: row.expires_at,
+      ...(userAgent ? { user_agent_short: userAgent } : {}),
+      ...(ipPrefix ? { ip_prefix: ipPrefix } : {}),
+    };
+  });
+  return { sessions, total, has_more: total > sessions.length };
+}
+
+export async function revokeAccountSession(db, user, targetId, { ip, userAgent } = {}) {
+  if (!user?.id) throw unauthorized();
+  const candidate = typeof targetId === 'string' ? targetId.toLowerCase() : '';
+  return await withAuthMutation(db, async tx => {
+    // Existing lock order: the auth boundary first, then the user row, then the
+    // session write and finally the auth_event whose user FK needs the user row.
+    const account = await tx.get(`UPDATE users SET id = id
+      WHERE id = ? AND disabled_at IS NULL AND restricted_at IS NULL
+      RETURNING id, shared_demo, demo_sandbox`, user.id);
+    if (!account) throw unauthorized();
+    if (sharedDemoAccount(account)) throw sharedDemoSessions();
+    if (!user.session_id) throw unauthorized();
+    const at = new Date().toISOString();
+    const current = await tx.get(`SELECT id FROM sessions
+      WHERE id = ? AND user_id = ? AND revoked_at IS NULL AND expires_at > ?`, user.session_id, account.id, at);
+    if (!current) throw unauthorized();
+    if (!SESSION_UUID.test(candidate)) throw sessionNotFound();
+    if (candidate === String(user.session_id).toLowerCase()) throw currentSessionLogout();
+    const revoked = await tx.get(`UPDATE sessions SET revoked_at = ?
+      WHERE id = ? AND user_id = ? AND revoked_at IS NULL AND expires_at > ?
+      RETURNING id`, at, candidate, account.id, at);
+    if (!revoked || String(revoked.id).toLowerCase() !== candidate) throw sessionNotFound();
+    await recordAuthEvent(tx, 'session.revoked', {
+      userId: account.id, at, ip, userAgent, detail: { scope: 'other' },
+    });
+    return { id: revoked.id, revoked_at: at };
+  });
+}
 export const publicUser = user => ({
   id: user.id, email: user.email, name: user.name, language: user.language, shared_demo: Boolean(user.shared_demo),
   ...(user.demo_sandbox ? { demo_sandbox: true } : {}),
