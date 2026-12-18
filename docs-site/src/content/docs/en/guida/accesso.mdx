@@ -117,10 +117,10 @@ Check your mailbox and ask the administrator to verify the state of the invitati
 
 ## Forgotten password or password change
 
-- **Forgot password.** On the sign-in page, select **Forgot password** and enter your email. If the account exists, you receive a single-use link that expires in **30 minutes**. Your current password stays valid until you confirm a new one. Confirming signs out every session.
+- **Forgot password.** On the sign-in page, select **Forgot password** and enter your email. If the account exists, the system prepares a single-use link that expires in **30 minutes** and attempts delivery in the background, without guaranteeing mailbox delivery. Your current password stays valid until you confirm a new one. Confirming signs out every session. For **60 seconds**, another request does not invalidate the link just issued or send another email; after that time, or after expiry, a new request rotates the link.
 - **Change password.** If the application asks you to change the password, select **Change password** to unlock the site. You need a connection and a new password that differs from the current one and has at least **12 characters**. Other sessions are closed. After unlocking the site, you can find the same button under **Settings → Your account**.
 
-If the email service is not active, these operations are unavailable: the application tells you and asks you to try again later.
+If the email service is not configured, recovery stops before creating a link and the application reports it as unavailable. A later transport failure does not change the uniform request response: if you do not receive the link, wait for its expiry or the cooldown before trying again, or contact the administrator.
 
 Resets and password changes are rate-limited: after **10 attempts** in the same **15-minute** window the operation is suspended for a few minutes.
 

@@ -23,7 +23,7 @@ async function fixture(t, { privacyConfig = approvedPrivacyConfig() } = {}) {
   const opened = await openTestDb();
   t.after(opened.close);
   const previous = {};
-  for (const [key, value] of Object.entries({ INVITATIONS_OPEN: '1', ACCESS_REQUESTS_OPEN: '1' })) {
+  for (const [key, value] of Object.entries({ INVITATIONS_OPEN: '1', ACCESS_REQUESTS_OPEN: '1', PASSWORD_RESET_COOLDOWN_SECONDS: '0' })) {
     previous[key] = process.env[key];
     process.env[key] = value;
   }

@@ -28,6 +28,10 @@ Per sapere chi entra nella demo, quando e quanto spesso, e per distinguere un us
 - `invitation_accepted` — il servizio email ha accettato il messaggio; non è la consegna al destinatario.
 - `invitation_delivery_failed` — invio rifiutato o fallito prima dell'accettazione.
 - `invitation_delivery_unknown` — accettazione non verificabile; il messaggio potrebbe essere stato accettato.
+- `password_reset.requested` — grant di recupero password committato; non dimostra la consegna della mail.
+- `password_reset.delivery_failed` — invio di reset fallito prima dell'accettazione; il dettaglio contiene solo `{code}` e il grant esatto viene eliminato.
+- `password_reset.delivery_unknown` — accettazione del reset non verificabile; il dettaglio contiene solo `{code}` e il grant resta perché il messaggio potrebbe essere stato accettato.
+- `password_reset.completed` — link di reset utilizzato per cambiare la password.
 - `invitation.used` — invito utilizzato.
 
 Per ogni evento il registro conserva l'utente quando esiste, la data e l'ora, l'indirizzo IP troncato, lo user-agent (fino a 1000 caratteri) e un campo tecnico di dettaglio con il metodo di accesso o la classe di motivo. **Nessuna password, nessun token di invito e nessun segreto viene scritto nel registro.**

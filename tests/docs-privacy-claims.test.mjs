@@ -507,6 +507,22 @@ const REQUIRED = [
   { id: 'M25b', file: '.env.example', phrase: '# ASSISTANT_BASE_URL=' },
   { id: 'M25b', file: '.env.example', phrase: 'unset to keep the legacy/default provider' },
 
+  // T6-D1/D2/D3: reset delivery is post-commit and explicitly not guaranteed,
+  // outcome detail stays bounded, cooldown is configurable, and limits are local.
+  { id: 'T6-D1', file: '.env.example', phrase: 'PASSWORD_RESET_COOLDOWN_SECONDS=60' },
+  { id: 'T6-D1', file: 'README.md', phrase: 'password_reset.delivery_unknown' },
+  { id: 'T6-D1', file: 'README.md', phrase: 'there is no retry daemon or durable outbox' },
+  { id: 'T6-D1', file: 'riferimento/api.md', phrase: 'password_reset.delivery_failed' },
+  { id: 'T6-D1', file: 'riferimento/api.md', phrase: 'non esistono retry automatici o outbox durevole' },
+  { id: 'T6-D1', file: 'en/riferimento/api.md', phrase: 'password_reset.delivery_unknown' },
+  { id: 'T6-D1', file: 'en/riferimento/api.md', phrase: 'there is no automatic retry or durable outbox' },
+  { id: 'T6-D3', file: 'amministrazione/privacy-responsabilita.md', phrase: 'PASSWORD_RESET_COOLDOWN_SECONDS' },
+  { id: 'T6-D3', file: 'en/amministrazione/privacy-responsabilita.md', phrase: 'PASSWORD_RESET_COOLDOWN_SECONDS' },
+  { id: 'T6-D2', file: 'amministrazione/privacy-responsabilita.md', phrase: 'per processo Node' },
+  { id: 'T6-D2', file: 'en/amministrazione/privacy-responsabilita.md', phrase: 'per Node process' },
+  { id: 'T6-D2', file: 'amministrazione/privacy-checklist.md', phrase: 'reverse proxy esterno' },
+  { id: 'T6-D2', file: 'en/amministrazione/privacy-checklist.md', phrase: 'external reverse-proxy limits' },
+
   // stamp: the verification anchor is the docs claims test, not a commit SHA.
   { id: 'stamp', file: 'amministrazione/privacy-checklist.md', phrase: 'tests/docs-privacy-claims.test.mjs' },
   { id: 'stamp', file: 'en/amministrazione/privacy-checklist.md', phrase: 'tests/docs-privacy-claims.test.mjs' },
