@@ -1,5 +1,6 @@
-import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { hashPassword, tokenHash, verifyPassword, createSessionToken } from './auth.mjs';
+import { fragmentLink } from './token-links.mjs';
 import { DEMO_ROLE, RepositoryError } from './repository.mjs';
 import { deliver, signupNotifyEmail, welcomeEmail, resetEmail } from './auth-mail.mjs';
 import { recordAuthEvent } from './auth-events.mjs';
@@ -8,6 +9,9 @@ import { isDemoSandbox } from './demo-sandbox.mjs';
 export const RESET_TTL = 30 * 60 * 1000;
 export const RESET_PATH = '/api/auth/reset';
 export const DECISION_TTL = 72 * 60 * 60 * 1000;
+export const passwordResetLink = (publicUrl, token, language) => fragmentLink(RESET_PATH, publicUrl, {
+  token, lang: language === 'it' ? 'it' : null,
+});
 // Invite-only access: the legacy public access-request flow is disabled in
 // code. ACCESS_REQUESTS_OPEN is a legacy inert flag and cannot reopen it,
 // regardless of its value, the notice state or any other configuration.
@@ -110,9 +114,7 @@ export async function decideSignup(db, token, decision, { mailer, demoSandbox = 
       await tx.run(`INSERT INTO password_resets (user_id, token_hash, expires_at) VALUES (?, ?, ?)
         ON CONFLICT (user_id) DO UPDATE SET token_hash = excluded.token_hash, expires_at = excluded.expires_at`,
       user.id, tokenHash(setToken), new Date(at.getTime() + RESET_TTL).toISOString());
-      const setPasswordUrl = new URL(RESET_PATH, publicUrl);
-      setPasswordUrl.searchParams.set('token', setToken);
-      if (row.language === 'it') setPasswordUrl.searchParams.set('lang', 'it');
+      const setPasswordUrl = passwordResetLink(publicUrl, setToken, row.language);
       await deliver(mailer, { to: row.email, ...welcomeEmail({ setPasswordUrl: setPasswordUrl.href, language: row.language }) });
     }
     return decision;
@@ -164,9 +166,7 @@ export async function forgotPassword(db, email, { mailer, publicUrl, language })
     await tx.run(`INSERT INTO password_resets (user_id, token_hash, expires_at) VALUES (?, ?, ?)
       ON CONFLICT (user_id) DO UPDATE SET token_hash = excluded.token_hash, expires_at = excluded.expires_at`,
     user.id, tokenHash(token), new Date(at.getTime() + RESET_TTL).toISOString());
-    const url = new URL(RESET_PATH, publicUrl);
-    url.searchParams.set('token', token);
-    if (language === 'it') url.searchParams.set('lang', 'it');
+    const url = passwordResetLink(publicUrl, token, language);
     await auditReset(tx, user.id, 'password_reset.requested', at.toISOString());
     await deliver(mailer, { to: email, ...resetEmail({ resetUrl: url.href, language }) });
   });
@@ -206,7 +206,48 @@ export function decisionPage(message, review) {
   return `<!doctype html><html lang="${review ? 'it' : 'en'}"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SiteAssistant</title><body style="background:#d1e7c0;color:#142c30;font-family:Arial,sans-serif;padding:24px"><main style="max-width:560px;margin:auto;background:white;padding:28px;border-radius:12px;overflow-wrap:anywhere"><h1 style="color:#126c57">SiteAssistant</h1><p>${escapeHtml(message)}</p>${form}</main></body></html>`;
 }
 
-export function resetPage(language, state, token) {
+const resetScript = `const main = document.querySelector('main');
+const form = document.querySelector('form');
+const alert = document.querySelector('#reset-message');
+const key = 'sa-reset-token';
+const state = main.dataset.state;
+const read = () => { try { return sessionStorage.getItem(key) || ''; } catch { return ''; } };
+const save = value => { try { value ? sessionStorage.setItem(key, value) : sessionStorage.removeItem(key); } catch { /* The hidden field still covers this rendering. */ } };
+const source = new URL(location.href);
+const fragment = new URLSearchParams(source.hash.slice(1));
+const supplied = fragment.get('token') || source.searchParams.get('token') || '';
+const terminal = state === 'done' || state === 'expired';
+const token = terminal ? '' : supplied || read();
+save(token);
+if (source.hash || source.searchParams.has('token')) history.replaceState(null, '', source.pathname);
+const language = fragment.get('lang') || source.searchParams.get('lang') || document.documentElement.lang;
+if (language === 'it') {
+  document.documentElement.lang = 'it';
+  const italian = {
+    title: 'Reimposta la password', password: 'Nuova password', confirmation: 'Conferma la nuova password',
+    rule: 'Usa da 12 a 1024 caratteri.', invalid: 'Inserisci la stessa password in entrambi i campi, usando da 12 a 1024 caratteri.',
+    expired: 'Il link non è valido, è scaduto o è già stato usato. Richiedi un nuovo link dalla pagina di accesso.',
+  };
+  document.querySelector('#reset-title').textContent = italian.title;
+  if (form) {
+    document.querySelector('#reset-password-label').textContent = italian.password;
+    document.querySelector('#reset-confirmation-label').textContent = italian.confirmation;
+    document.querySelector('#password-rule').textContent = italian.rule;
+    form.querySelector('button').textContent = italian.title;
+    form.elements.lang.value = 'it';
+  }
+  if (state === 'invalid') alert.textContent = italian.invalid;
+  if (state === 'expired') alert.textContent = italian.expired;
+  main.dataset.expired = italian.expired;
+}
+if (form) {
+  form.elements.token.value = token;
+  if (!token) { form.hidden = true; alert.textContent = main.dataset.expired; }
+  form.addEventListener('submit', () => { form.elements.token.value = token; });
+}`;
+export const resetScriptHash = createHash('sha256').update(resetScript).digest('base64');
+
+export function resetPage(language, state) {
   const lang = language === 'it' ? 'it' : 'en';
   const copy = lang === 'it' ? {
     title: 'Reimposta la password', password: 'Nuova password', confirmation: 'Conferma la nuova password',
@@ -221,6 +262,6 @@ export function resetPage(language, state, token) {
     done: 'Password updated. Return to the sign-in page to use your new password.',
     limited: 'Too many attempts. Try again later.',
   };
-  const form = state === 'ready' || state === 'invalid' ? `<p id="password-rule">${copy.rule}</p><form method="post" action="${RESET_PATH}"><input type="hidden" name="token" value="${escapeHtml(token)}"><input type="hidden" name="lang" value="${lang}"><label>${copy.password}<input type="password" name="password" required minlength="12" maxlength="1024" autocomplete="new-password" aria-describedby="password-rule"></label><label>${copy.confirmation}<input type="password" name="confirmation" required minlength="12" maxlength="1024" autocomplete="new-password"></label><button type="submit">${copy.title}</button></form>` : '';
-  return `<!doctype html><html lang="${lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SiteAssistant | ${copy.title}</title><style>body{background:#d1e7c0;color:#142c30;font:1rem system-ui;margin:0;padding:1rem}main{max-width:32rem;margin:auto;background:white;padding:1.25rem;border-radius:.75rem}label{display:block;margin:1rem 0}input,button{box-sizing:border-box;min-height:44px;padding:.5rem;font:inherit}input[type=password]{display:block;width:100%}button{background:#126c57;color:white;border:0;border-radius:.5rem;padding-inline:1rem}</style></head><body><main><p>SiteAssistant</p><h1>${copy.title}</h1>${copy[state] ? `<p role="${state === 'done' ? 'status' : 'alert'}">${copy[state]}</p>` : ''}${form}</main></body></html>`;
+  const form = state === 'ready' || state === 'invalid' ? `<p id="password-rule">${copy.rule}</p><form method="post" action="${RESET_PATH}"><input type="hidden" name="token" value=""><input type="hidden" name="lang" value="${lang}"><label><span id="reset-password-label">${copy.password}</span><input type="password" name="password" required minlength="12" maxlength="1024" autocomplete="new-password" aria-describedby="password-rule"></label><label><span id="reset-confirmation-label">${copy.confirmation}</span><input type="password" name="confirmation" required minlength="12" maxlength="1024" autocomplete="new-password"></label><button type="submit">${copy.title}</button></form>` : '';
+  return `<!doctype html><html lang="${lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SiteAssistant | ${copy.title}</title><style>body{background:#d1e7c0;color:#142c30;font:1rem system-ui;margin:0;padding:1rem}main{max-width:32rem;margin:auto;background:white;padding:1.25rem;border-radius:.75rem}label{display:block;margin:1rem 0}input,button{box-sizing:border-box;min-height:44px;padding:.5rem;font:inherit}input[type=password]{display:block;width:100%}button{background:#126c57;color:white;border:0;border-radius:.5rem;padding-inline:1rem}</style></head><body><main data-state="${state}" data-expired="${escapeHtml(copy.expired)}"><p>SiteAssistant</p><h1 id="reset-title">${copy.title}</h1><p id="reset-message" role="${state === 'done' ? 'status' : 'alert'}">${copy[state] ?? ''}</p>${form}</main><script>${resetScript}</script></body></html>`;
 }

@@ -561,7 +561,7 @@ test('worker excludes auth, POST, registry assignment history, binary and unrela
   assert.equal((await f.dispatch('fetch', { request: new Request(request, { cache: 'reload' }) })).status, 403);
   assert.equal(f.notices[0].type, 'offline-access-denied');
   assert.equal(f.notices[0].code, 'MODULE_FORBIDDEN');
-  const networkOnly = [`${baseUrl}/api/auth/me`, `${baseUrl}/api/attachments/file`,
+  const networkOnly = [`${baseUrl}/api/auth/me`, `${baseUrl}/api/auth/reset`, `${baseUrl}/api/auth/activate/context`, `${baseUrl}/api/attachments/file`,
     `${baseUrl}/api/tasks/task-id?include=assignment_history`, 'https://other.invalid/api/tasks'];
   for (const url of networkOnly) await f.dispatch('fetch', { request: new Request(url) });
   assert.equal(await f.dispatch('fetch', { request: new Request(request, { method: 'POST' }) }), undefined);

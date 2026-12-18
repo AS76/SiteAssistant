@@ -254,7 +254,7 @@ for (const driver of ['sqlite', 'pg']) {
       const row = await f.db.get('SELECT site_role FROM invitations WHERE id = ?', invitation.id);
       t.assert.strictEqual(row.site_role, expected);
       const link = new URL(f.mail.at(-1).text.match(/^https:\/\/\S+$/m)[0]);
-      const result = await f.request('/api/auth/activate', { method: 'POST', body: { token: link.searchParams.get('token'), password } });
+      const result = await f.request('/api/auth/activate', { method: 'POST', body: { token: new URLSearchParams(link.hash.slice(1)).get('token'), password } });
       t.assert.strictEqual(result.status, 200, JSON.stringify(result.body));
       t.assert.strictEqual(Boolean(result.body.user.demo_sandbox), expected === 'demo_user');
       const role = 'invitee';

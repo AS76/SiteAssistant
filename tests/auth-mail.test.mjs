@@ -3,7 +3,7 @@ import { EventEmitter } from 'node:events';
 import { createSmtpMailer, createHttpMailer, MailNotConfiguredError, MailDeliveryError, signupNotifyEmail, welcomeEmail, resetEmail } from '../server/auth-mail.mjs';
 
 const env = { SMTP_HOST: 'smtp.example.invalid', SMTP_PORT: '587', EMAIL: 'sender@example.invalid', EMAIL_PASSWORD: 'Synthetic-smtp-password' };
-const message = { to: 'recipient@example.invalid', ...welcomeEmail({ setPasswordUrl: 'https://app.example.invalid/api/auth/reset?token=synthetic' }) };
+const message = { to: 'recipient@example.invalid', ...welcomeEmail({ setPasswordUrl: 'https://app.example.invalid/api/auth/reset#token=synthetic' }) };
 // Scripted sockets exercise the SMTP protocol without opening ports or sending mail.
 function transport({ port = 587, auth = 'PLAIN', starttls = true, rejectRecipient = false, recipientReply, dataReply = '250 Message accepted', stall = false, stallAfterData = false, quitFailure = false, authChallenge = false } = {}) {
   const commands = [], sockets = [];
@@ -53,7 +53,7 @@ function transport({ port = 587, auth = 'PLAIN', starttls = true, rejectRecipien
 
 test('email templates include escaped inline HTML, embedded logo and readable text alternatives', t => {
   const notification = signupNotifyEmail({ email: '<applicant>@example.invalid', reviewUrl: 'https://app.example.invalid/api/auth/request/decide?token=synthetic' });
-  for (const mail of [notification, welcomeEmail({ setPasswordUrl: 'https://app.example.invalid/api/auth/reset?token=<synthetic-token>' }), resetEmail({ resetUrl: 'https://app.example.invalid/api/auth/reset?token=synthetic' })]) {
+  for (const mail of [notification, welcomeEmail({ setPasswordUrl: 'https://app.example.invalid/api/auth/reset#token=<synthetic-token>' }), resetEmail({ resetUrl: 'https://app.example.invalid/api/auth/reset#token=synthetic' })]) {
     t.assert.ok(mail.text.length > 40); t.assert.ok(mail.subject);
     t.assert.match(mail.html, /data:image\/svg\+xml;base64,/);
     t.assert.match(mail.html, /#126c57/); t.assert.match(mail.html, /#d1e7c0/); t.assert.match(mail.html, /#142c30/);

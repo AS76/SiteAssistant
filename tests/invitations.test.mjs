@@ -69,13 +69,14 @@ async function fixture(t, options = {}, db) {
 function link(message) {
   return new URL(message.text.match(/^https:\/\/\S+$/m)[0]);
 }
+const tokenFromLink = url => new URLSearchParams(url.hash.slice(1)).get('token');
 
 async function issued(t, f, fields, options) {
   const response = await f.invite(' INVITEE@EXAMPLE.INVALID ', options, fields);
   t.assert.strictEqual(response.status, 201);
   const message = f.mail.at(-1);
   const url = link(message);
-  return { id: response.body.id, response, message, token: url.searchParams.get('token'), url };
+  return { id: response.body.id, response, message, token: tokenFromLink(url), url };
 }
 
 async function issuedTo(t, f, address, fields) {
@@ -83,7 +84,7 @@ async function issuedTo(t, f, address, fields) {
   t.assert.strictEqual(response.status, 201);
   const message = f.mail.at(-1);
   const url = link(message);
-  return { id: response.body.id, response, message, token: url.searchParams.get('token'), url };
+  return { id: response.body.id, response, message, token: tokenFromLink(url), url };
 }
 
 async function addSiteOwner(db, siteId, userId) {
@@ -160,16 +161,29 @@ async function submitActivationPage(t, f, page, url, userAgent) {
   const script = page.body.match(/<script>([\s\S]+)<\/script>/)[1];
   const hash = createHash('sha256').update(script).digest('base64');
   t.assert.ok(page.headers['content-security-policy'].includes(`'sha256-${hash}'`));
-  let onSubmit, response, redirect;
+  let onSubmit, response, redirect, cleaned = false;
+  const main = { dataset: { code: '', fragment: '0', unavailable: 'Unavailable' }, querySelector: () => ({}) };
+  const fields = { replaceChildren() {} };
+  const alert = { dataset: { fallback: 'Unavailable' } };
   const form = { action: '/api/auth/activate', querySelector: () => ({}), addEventListener: (_, listener) => { onSubmit = listener; } };
   const sessionStorage = new Map();
   runInNewContext(script, {
-    document: { querySelector: selector => selector === 'form' ? form : {} },
-    location: { href: url.href, replace: target => { redirect = target; } },
-    sessionStorage: { setItem: (...args) => sessionStorage.set(...args) },
+    document: {
+      documentElement: { lang: 'en' },
+      querySelector: selector => selector === 'form' ? form
+        : selector === 'main' ? main : selector === '#activation-fields' ? fields : alert,
+    },
+    location: { href: `https://invite.example.invalid/attiva?token=${tokenFromLink(url)}`, replace: target => { redirect = target; } },
+    history: { replaceState: (_, __, target) => { cleaned = target === '/attiva'; } },
+    sessionStorage: {
+      getItem: key => sessionStorage.get(key) ?? null,
+      setItem: (...args) => sessionStorage.set(...args),
+      removeItem: key => sessionStorage.delete(key),
+    },
     FormData: function () { return [['password', password], ['confirmation', password]]; },
     URL, URLSearchParams,
     fetch: async (path, { method, body, redirect: mode }) => {
+      t.assert.strictEqual(cleaned, true);
       t.assert.strictEqual(mode, 'manual');
       response = await f.request(path, {
         method, rawBody: body.toString(),
@@ -183,6 +197,7 @@ async function submitActivationPage(t, f, page, url, userAgent) {
   await onSubmit({ preventDefault() {} });
   t.assert.strictEqual(redirect, '/');
   t.assert.strictEqual(sessionStorage.get('sa-activated'), '1');
+  t.assert.strictEqual(sessionStorage.has('sa-invitation-token'), false);
   return response;
 }
 
@@ -270,8 +285,8 @@ test('PostgreSQL migration and invitation round trip work in PGlite', async t =>
   t.assert.strictEqual(retried.delivery_attempts, 2);
   const replacement = await reissueInvitation(db, address, options);
   t.assert.strictEqual(replacement.delivery_status, 'sent');
-  t.assert.strictEqual((await f.activate(link(sent[0]).searchParams.get('token'))).status, 410);
-  const token = link(sent[1]).searchParams.get('token');
+  t.assert.strictEqual((await f.activate(tokenFromLink(link(sent[0])))).status, 410);
+  const token = tokenFromLink(link(sent[1]));
   const activated = await Promise.all([f.activate(token), f.activate(token)]);
   t.assert.deepStrictEqual(activated.map(result => result.status).sort(), [200, 410]);
   const user = activated.find(result => result.status === 200).body.user;
@@ -288,7 +303,7 @@ test('expired invitations return the generic 410 and can be replaced', async t =
   t.assert.strictEqual(expired.status, 410);
   t.assert.deepStrictEqual(expired, await f.activate('A'.repeat(43)));
   t.assert.deepStrictEqual(await f.users(), []);
-  const page = await f.request(url.pathname + url.search);
+  const page = await f.request(`/attiva?token=${token}`);
   t.assert.strictEqual(page.status, 410);
   t.assert.match(page.body, /Ask your administrator for a new invitation/);
   t.assert.ok(!page.body.includes(token));
@@ -301,7 +316,7 @@ test('revocation invalidates both the link and activation and is audited', async
   const { id, token, url } = await issued(t, f);
   t.assert.strictEqual((await f.revoke(id)).status, 200);
   t.assert.strictEqual((await f.activate(token)).status, 410);
-  t.assert.strictEqual((await f.request(url.pathname + url.search)).status, 410);
+  t.assert.strictEqual((await f.request(`/attiva?token=${token}`)).status, 410);
   t.assert.deepStrictEqual(await f.users(), []);
   const audit = await f.db.get("SELECT user_id, detail_json FROM auth_events WHERE event = 'invitation_revoked'");
   t.assert.strictEqual(audit.user_id, f.admin.id);
@@ -383,7 +398,7 @@ test('mail failure retains the committed invitation and concurrent retry sends o
   t.assert.strictEqual(result.status, 503);
   t.assert.strictEqual(result.body.code, 'MAIL_UNAVAILABLE');
   const { id } = result.body;
-  const old = link(captured[0]).searchParams.get('token');
+  const old = tokenFromLink(link(captured[0]));
   t.assert.strictEqual(result.body.delivery_status, 'failed');
   t.assert.strictEqual(result.body.delivery_attempts, 1);
   t.assert.strictEqual(result.body.delivered_at, null);
@@ -403,7 +418,7 @@ test('mail failure retains the committed invitation and concurrent retry sends o
   t.assert.strictEqual(sent.delivery_status, 'sent');
   t.assert.strictEqual(sent.last_delivery_error, null);
   t.assert.strictEqual((await f.activate(old)).status, 410);
-  const token = link(captured.at(-1)).searchParams.get('token');
+  const token = tokenFromLink(link(captured.at(-1)));
   const events = await f.db.all("SELECT event, outcome, detail_json FROM auth_events WHERE event LIKE 'invitation_%'");
   t.assert.ok(events.some(event => event.event === 'invitation_delivery_failed' && event.outcome === 'failure'));
   t.assert.ok(events.some(event => event.event === 'invitation_retried'));
@@ -418,7 +433,7 @@ test('mail failure retains the committed invitation and concurrent retry sends o
 test('activation page works before the PWA fallback, verifies confirmation and redirects with a session', async t => {
   const f = await fixture(t, { staticDir: new URL('../app/', import.meta.url).pathname });
   const { token, url } = await issued(t, f);
-  const page = await f.request(url.pathname + url.search);
+  const page = await f.request(`/attiva?token=${token}`);
   t.assert.strictEqual(page.status, 200);
   t.assert.strictEqual(page.headers['cache-control'], 'no-store');
   t.assert.strictEqual(page.headers['referrer-policy'], 'no-referrer');
@@ -440,7 +455,7 @@ test('activation page works before the PWA fallback, verifies confirmation and r
   t.assert.ok(done.headers['set-cookie']);
   const me = await f.request('/api/auth/me', { cookie: done.headers['set-cookie'].split(';')[0] });
   t.assert.strictEqual(me.body.user.language, 'en');
-  const used = await f.request(url.pathname + url.search);
+  const used = await f.request(`/attiva?token=${token}`);
   t.assert.strictEqual(used.status, 410);
   t.assert.deepStrictEqual(used, await f.request('/attiva?token=invalid'));
   t.assert.ok(!used.body.includes(token));
@@ -516,7 +531,7 @@ test('site assignments require owner authority and admit only the intended site 
 test('Italian form validation and revoked links retain the invitation locale', async t => {
   const f = await fixture(t);
   const { token, url, id } = await issued(t, f, { locale: 'it' });
-  const page = await f.request(url.pathname + url.search);
+  const page = await f.request(`/attiva?token=${token}`);
   t.assert.match(page.body, /<html lang="it">/);
   t.assert.match(page.body, /Conferma password/);
   const bad = await f.form(token, 'different', 'same-origin', 'Mobile browser');
@@ -524,12 +539,12 @@ test('Italian form validation and revoked links retain the invitation locale', a
   t.assert.match(bad.body, /<html lang="it">/);
   t.assert.ok(!bad.body.includes(token));
   t.assert.strictEqual((await f.revoke(id)).status, 200);
-  const revoked = await f.request(url.pathname + url.search);
+  const revoked = await f.request(`/attiva?token=${token}`);
   t.assert.match(revoked.body, /<html lang="it">/);
   t.assert.match(revoked.body, /Chiedi un nuovo invito/);
   t.assert.strictEqual((await f.invite(email, undefined, { locale: 'xx' })).status, 400);
   const next = await issued(t, f, { locale: 'it' });
-  const nextPage = await f.request(next.url.pathname + next.url.search);
+  const nextPage = await f.request(`/attiva?token=${next.token}`);
   const done = await submitActivationPage(t, f, nextPage, next.url, 'Desktop browser');
   t.assert.strictEqual(done.status, 303);
   const me = await f.request('/api/auth/me', { cookie: done.headers['set-cookie'].split(';')[0] });
@@ -573,7 +588,7 @@ for (const interruption of ['before claim commit', 'after claim commit', 'after 
     t.assert.strictEqual(pending.delivery_status, 'pending');
     t.assert.strictEqual(pending.delivery_attempts, Number(interruption !== 'before claim commit'));
     t.assert.strictEqual(f.mail.length, Number(after));
-    const old = after ? link(f.mail[0]).searchParams.get('token') : null;
+    const old = after ? tokenFromLink(link(f.mail[0])) : null;
     const options = { mailer: async message => { f.mail.push(message); }, publicUrl };
     await t.assert.rejects(retryInvitation(f.db, pending.id, options), { code: 'INVITATION_DELIVERY_CONFLICT' });
     const replacement = await reissueInvitation(f.db, email, options);
@@ -582,7 +597,7 @@ for (const interruption of ['before claim commit', 'after claim commit', 'after 
     t.assert.strictEqual(replacement.delivery_status, 'sent');
     t.assert.ok((await f.db.get('SELECT revoked_at FROM invitations WHERE id = ?', pending.id)).revoked_at);
     if (old) t.assert.strictEqual((await f.activate(old)).status, 410);
-    const token = link(f.mail.at(-1)).searchParams.get('token');
+    const token = tokenFromLink(link(f.mail.at(-1)));
     t.assert.strictEqual((await revokeInvitation(f.db, email, null)).id, replacement.id);
     t.assert.strictEqual((await f.activate(token)).status, 410);
     t.assert.deepStrictEqual(await listInvitations(f.db), []);
@@ -628,7 +643,7 @@ test('acknowledging the notice is recorded apart from acceptance, and only with 
     // Activation succeeds without ticking: acknowledgement is never enforced.
     const skippedInvite = await withNotice.invite('skipped@example.invalid', undefined, { locale: 'it' });
     t.assert.strictEqual(skippedInvite.status, 201);
-    const skippedToken = link(withNotice.mail.at(-1)).searchParams.get('token');
+    const skippedToken = tokenFromLink(link(withNotice.mail.at(-1)));
     t.assert.strictEqual((await post(withNotice.request, skippedToken)).status, 303);
     t.assert.strictEqual((await withNotice.db.all("SELECT 1 FROM auth_events WHERE event = 'privacy_notice_acknowledged'")).length, 1);
     t.assert.strictEqual((await withNotice.db.all('SELECT id FROM privacy_notice_acknowledgements')).length, 1);
@@ -641,7 +656,7 @@ test('acknowledging the notice is recorded apart from acceptance, and only with 
     await createInvitation(withoutNotice.db, 'unpublished@example.invalid', withoutNotice.admin.id, {
       mailer: async message => { withoutNotice.mail.push(message); }, publicUrl, locale: 'it',
     });
-    const secondToken = link(withoutNotice.mail.at(-1)).searchParams.get('token');
+    const secondToken = tokenFromLink(link(withoutNotice.mail.at(-1)));
     const blocked = await post(withoutNotice.request, secondToken, { notice_acknowledged: '1' });
     t.assert.strictEqual(blocked.status, 503);
     t.assert.match(blocked.body.toString('utf8'), /data-code="PRIVACY_NOTICE_UNAVAILABLE"/);

@@ -14,9 +14,9 @@ import { sendMail, MailNotConfiguredError, MailDeliveryError } from './auth-mail
 import { createStaticHandler } from './static-dev.mjs';
 import { languageFromRequest, loadPrivacyConfig, noticeStatus, onboardingNotice, privacyResponse } from './privacy.mjs';
 import { acknowledgePrivacyNotice, decidePrivacyConsent, noticeStatusForUser, privacyReackGate } from './privacy-notices.mjs';
-import { normalizeEmail, changePassword, forgotPassword, decisionPage, RESET_PATH, readPasswordReset, confirmPasswordReset, resetPage } from './signup.mjs';
+import { normalizeEmail, changePassword, forgotPassword, decisionPage, RESET_PATH, readPasswordReset, confirmPasswordReset, resetPage, resetScriptHash } from './signup.mjs';
 import { conditionsResponse } from './conditions.mjs';
-import { ACTIVATION_PATH, activationPage, activationScriptHash, activateInvitation, createInvitation, invitationMessage, readInvitation, revokeInvitation } from './invitations.mjs';
+import { ACTIVATION_PATH, activationContext, activationPage, activationScriptHash, activateInvitation, createInvitation, invitationMessage, readInvitation, revokeInvitation } from './invitations.mjs';
 import { canManageInvitations } from './admin.mjs';
 import { createTaskResponse, hasTaskLocation, idempotentResponse } from './idempotency.mjs';
 import { listTaskLocations, removeTaskLocation, setTaskLocation, taskLocationWriteScope } from './task-locations.mjs';
@@ -200,6 +200,7 @@ const publicOverride = ({ permission, effect, ...override }, module, action) => 
 });
 
 const activatePath = '/api/auth/activate';
+const activateContextPath = '/api/auth/activate/context';
 const invitationsPath = '/api/admin/invitations';
 const registryPath = /^\/api\/sites\/([^/]+)\/(people|companies|teams|affiliations|company-roles|team-memberships|account-links|authority-roles|authority-delegations|authority-snapshots)(?:\/([^/]+)(?:\/(history|archive|close|revoke|replace-lead))?)?$/;
 const reconciliationPath = /^\/api\/sites\/([^/]+)\/people-reconciliation\/(tools|tasks|deviations|hse_inspections|workforce)\/(previews|adoption|batches|candidates)(?:\/([^/]+)(?:\/(apply|rollback))?)?$/;
@@ -234,7 +235,7 @@ const reconciliationHttpErrorKeys = {
   TOOL_NOT_FOUND: 'toolNotFound', TOOL_INVALID: 'toolInvalid',
   INVALID_JSON: 'invalidData', VALIDATION_ERROR: 'invalidData', RATE_LIMITED: 'rateLimited',
 };
-const rateLimitExempt = new Set(['/api/auth/login', '/api/auth/forgot', '/api/auth/password', activatePath, invitationsPath]);
+const rateLimitExempt = new Set(['/api/auth/login', '/api/auth/forgot', '/api/auth/password', activatePath, activateContextPath, invitationsPath]);
 // Cookie-authenticated auth writes covered by the same-origin guard: the POST
 // routes in this set plus DELETE of an own-session revoke (matched below).
 // Reads, public forms and the rest of the API keep their existing checks.
@@ -257,7 +258,7 @@ const noticeGateExempt = (path, method) =>
   (path === '/api/privacy/consent' && method === 'POST');
 const authBypassExcluded = new Set([
   '/api/auth/login', '/api/auth/logout', '/api/auth/forgot',
-  '/api/auth/password', '/api/auth/me', '/api/auth/me/preferences', '/api/health', RESET_PATH, activatePath,
+  '/api/auth/password', '/api/auth/me', '/api/auth/me/preferences', '/api/health', RESET_PATH, activatePath, activateContextPath,
 ]);
 const browserPolicy = [
   "default-src 'self'", "base-uri 'none'", "frame-ancestors 'none'", "object-src 'none'",
@@ -583,6 +584,12 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
           });
         }
         const token = url.searchParams.get('token');
+        // A newly emailed link carries its bearer only in the fragment, which
+        // never reaches this listener. Return a data-free handoff shell; its
+        // script validates the token through the same-origin context POST.
+        if (token === null) {
+          return serveActivationPage(response, 200, { locale: 'en', fragment: true });
+        }
         let locale;
         try {
           invitePageLimiter.attempt(ip);
@@ -641,13 +648,15 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
       }
       if (path === RESET_PATH && ['GET', 'POST'].includes(method)) {
         response.setHeader('Referrer-Policy', 'no-referrer');
-        response.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'");
+        response.setHeader('Content-Security-Policy', `default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-${resetScriptHash}'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`);
         const form = method === 'POST' ? await readForm(request, 20000) : url.searchParams;
         const token = form.get('token'), language = form.get('lang');
         let status = 200, state = method === 'GET' ? 'ready' : 'done';
         try {
-          if (method === 'GET') await readPasswordReset(db, token);
-          else {
+          // No query token means the new fragment handoff. Validation remains a
+          // read-only operation for legacy links and no GET ever consumes a reset.
+          if (method === 'GET' && token !== null) await readPasswordReset(db, token);
+          else if (method === 'POST') {
             resetLimiter.attempt(ip);
             await confirmPasswordReset(db, token, form.get('password'), form.get('confirmation'));
           }
@@ -658,7 +667,7 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
           if (error.retryAfter) response.setHeader('Retry-After', String(error.retryAfter));
         }
         response.writeHead(status, { 'Content-Type': 'text/html; charset=utf-8' });
-        return response.end(resetPage(language, state, token));
+        return response.end(resetPage(language, state));
       }
       if (path === '/api/auth/forgot' && method === 'POST') {
         const input = await readJson(request);
@@ -675,6 +684,34 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
         const result = await loginFromJson(db, () => readJson(request), { ...authContext, limiter });
         response.setHeader('Set-Cookie', sessionCookie(result.token, { production, secure: isSecureRequest(request, { production }) }));
         return json(response, 200, { user: result.user });
+      }
+      if (path === activateContextPath && method === 'POST') {
+        response.setHeader('Referrer-Policy', 'no-referrer');
+        const notice = onboardingNotice(privacyConfig);
+        if (!notice.approved) {
+          const locale = languageFromRequest(request, url);
+          return json(response, 503, {
+            error: invitationMessage(locale, 'PRIVACY_NOTICE_UNAVAILABLE'), code: 'PRIVACY_NOTICE_UNAVAILABLE',
+          });
+        }
+        let locale;
+        try {
+          invitePageLimiter.attempt(ip);
+          // The fragment bearer is accepted in this bounded JSON body only; it
+          // is neither returned nor used to disclose the applicant email.
+          const input = await readJson(request, { maxBytes: 4096 });
+          const invitation = await readInvitation(db, input?.token);
+          locale = invitation.locale;
+          invitePageLimiter.attemptAccount(invitation.email);
+          return json(response, 200, activationContext(locale, notice.version));
+        } catch (error) {
+          if (!['INVITATION_UNAVAILABLE', 'RATE_LIMITED'].includes(error.code)) throw error;
+          if (error.retryAfter) response.setHeader('Retry-After', String(error.retryAfter));
+          locale = error.locale ?? locale ?? 'en';
+          const code = error.code === 'INVITATION_UNAVAILABLE' && publicOrigin !== null
+            && !isPublicOrigin(request, publicOrigin, production) ? 'PUBLIC_URL_MISMATCH' : error.code;
+          return json(response, error.status, { error: invitationMessage(locale, code), code });
+        }
       }
       if (path === activatePath && method === 'POST') {
         const contentType = request.headers['content-type']?.split(';')[0].trim().toLowerCase();

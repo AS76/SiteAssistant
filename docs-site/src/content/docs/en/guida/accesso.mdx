@@ -35,6 +35,8 @@ If you see **No site access**, your account is still active: ask the site owner 
 - **The invitation language** sets the language of the email, of the activation page and of the new account; you can change it later in [Settings](../impostazioni/).
 - The activation page requires **JavaScript** in the browser. After too many close-together attempts it asks you to try again later.
 
+In new links your personal token follows `#`: the browser moves it into tab-only session state, immediately cleans the address and history, and clears it after activation or expiry. The token is not sent in the GET request URL to the server, but the link remains personal and single-use: do not forward or publish it. Old `?token=` links work only until their original expiry, with no renewal. Password reset also keeps the token in the tab if your new password is invalid, so you can correct it within the link's 30-minute lifetime.
+
 ## Your passkeys
 
 A passkey replaces the password with a check you do on your device — face, fingerprint, PIN or security key. The biometric data never leaves the device: the application only receives the confirmation that the passkey is yours.

@@ -7,6 +7,8 @@ Questa pagina raccoglie le modifiche visibili a chi usa l'applicazione. Non è u
 
 ## 18 dicembre 2026
 
+- **Link di invito e reset con token nel fragment.** Le nuove email usano `/attiva#token=…` e `/api/auth/reset#token=…`; la pagina sposta il token nella sola sessione della scheda e lo toglie da URL e cronologia prima di inviarlo nel body. Così il server non riceve il token nel URL della GET. I vecchi link `?token=` restano validi solo fino alla scadenza originale, al massimo 72 ore dal cutover; i link restano comunque bearer monouso e vanno protetti. Le review pubbliche restano chiuse.
+
 - **Modulo pubblico chiuso nel codice; `ACCESS_REQUESTS_OPEN` è inerte.** `POST /api/auth/request` e `GET`/`POST /api/auth/request/decide` rispondono sempre `403 ACCESS_REQUESTS_CLOSED` prima di leggere il corpo, consultare il database, consumare token o inviare email, qualunque sia la configurazione; l'accesso avviene solo su invito personale, unica via di onboarding. La variabile legacy `ACCESS_REQUESTS_OPEN` non riapre più il flusso, anche con valore `1` o `true`, e `privacy:check` la segnala come flag proibito. Vedi [Accesso e account](../../guida/accesso/) e [Privacy e responsabilità](../../amministrazione/privacy-responsabilita/).
 
 ## 16 dicembre 2026
