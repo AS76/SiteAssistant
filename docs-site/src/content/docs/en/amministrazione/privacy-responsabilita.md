@@ -19,8 +19,8 @@ The interface language (**IT/EN**), server location and application `jurisdictio
 | --- | --- |
 | An organisation that installs SiteAssistant and determines why and how personal data is used (controller of the instance) | It will normally act as a **controller** for those purposes, subject to its arrangements with others. |
 | Clients, principal contractors and subcontractors participating in a project | They may act as separate controllers, joint controllers or in other capacities. Application role names do not determine legal roles. |
-| A hosting provider, external administrator or support business processing data on another organisation's behalf | It may act as a **processor** only if it actually accesses data on the organisation's behalf and with appropriate instructions and agreements; hosting the software alone is not enough. |
-| An author or code maintainer who only publishes code and does not access the data of independent installations | The maintainer is **not a controller, processor or DPO** for the data of independent installations. |
+| A hosting provider, external administrator or support business processing data on another organisation's behalf | It may act as a **processor** when it processes personal data on the controller's behalf, including merely storing it (managed database, object storage, backups), with appropriate instructions and agreements; hosting the software alone is not enough. |
+| An author or code maintainer who only publishes code | The maintainer is **not a controller, processor or DPO** for the data of independent installations: publishing the software is not the same as processing that data on the controller's behalf. |
 | Any separate service with its own data and access, such as an evaluation installation operated by someone else | Responsibilities must be assessed **for that activity**, separately from code distribution. |
 
 <!-- claim:maintainer-not-controller -->
@@ -42,7 +42,7 @@ The legal position follows the activities performed, not merely the wording of a
 <!-- claim:privacy-contact-separate -->
 The controller's privacy contact is separate from the technical, product and security contact: the technical channel does not receive data-subject rights requests.
 
-- An Art. 28 processing agreement is needed only if a provider or the maintainer actually accesses data on the controller's behalf; it is not an automatic attachment to the software.
+- An Art. 28 processing agreement is needed when a provider processes personal data on the controller's behalf, including merely storing it (managed database, object storage, backups); the maintainer who only publishes code does not process that data merely by publishing it. It is not an automatic attachment to the software.
 
 <a id="controller-templates"></a>
 ### IT/EN templates

@@ -64,7 +64,7 @@ The maintainer who only publishes code is not a controller, processor or DPO for
 - [ ] legal bases;
 - [ ] rights channels and languages;
 - [ ] separation between the controller's privacy contact and the technical/product/security contact;
-- [ ] any DPA only where there is actual access to data on the controller's behalf;
+- [ ] any DPA where a provider processes personal data on the controller's behalf, including merely storing it (managed database, object storage, backups);
 - [ ] absence of `controller_to_confirm` cells in the published text.
 
 The templates to complete are in the repository, outside the published manual: [Italian template](https://github.com/AS76/SiteAssistant/blob/main/docs-site/templates/titolare-privacy.md) and [English template](https://github.com/AS76/SiteAssistant/blob/main/docs-site/templates/titolare-privacy.en.md).

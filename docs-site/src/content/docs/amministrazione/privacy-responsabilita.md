@@ -19,8 +19,8 @@ La lingua dell'interfaccia (**IT/EN**), il luogo del server e il campo tecnico `
 | --- | --- |
 | Azienda o organizzazione che installa SiteAssistant e decide perché e come utilizzare i dati (titolare dell'istanza) | Normalmente agisce da **titolare del trattamento** per quelle finalità, salvo differenti rapporti con altre organizzazioni. |
 | Committente, impresa principale e subappaltatori che partecipano allo stesso progetto | Possono essere titolari autonomi, contitolari o avere altri ruoli; la matrice tecnica degli accessi non determina il ruolo giuridico. |
-| Fornitore cloud, amministratore esterno o supporto che tratta dati per conto dell'organizzazione | Può essere **responsabile del trattamento** solo se accede davvero ai dati per conto dell'organizzazione e con istruzioni e accordi appropriati; ospitare il software non basta. |
-| Autore o maintainer del codice che pubblica soltanto il codice e non accede ai dati delle installazioni indipendenti | **Non è titolare, responsabile del trattamento né DPO** dei dati delle installazioni indipendenti. |
+| Fornitore cloud, amministratore esterno o supporto che tratta dati per conto dell'organizzazione | Può essere **responsabile del trattamento** quando tratta dati personali per conto del titolare, anche soltanto conservandoli (database gestito, object storage, backup), con istruzioni e accordi appropriati; ospitare il software non basta. |
+| Autore o maintainer del codice che pubblica soltanto il codice | **Non è titolare, responsabile del trattamento né DPO** dei dati delle installazioni indipendenti: pubblicare il software non equivale a trattare quei dati per conto del titolare. |
 | Eventuale servizio separato con dati e accessi propri, ad esempio un'installazione di valutazione gestita da terzi | Le responsabilità si valutano per la propria attività effettiva, indipendentemente dalla distribuzione del codice. |
 
 <!-- claim:maintainer-not-controller -->
@@ -42,7 +42,7 @@ Questi ruoli si valutano in base alle attività effettive, non semplicemente al 
 <!-- claim:privacy-contact-separate -->
 Il contatto privacy del titolare è separato dal contatto tecnico, di prodotto e di sicurezza: il canale tecnico non riceve richieste sui diritti degli interessati.
 
-- Un accordo sul trattamento ai sensi dell'art. 28 serve solo se un fornitore o il maintainer accede effettivamente a dati per conto del titolare; non è un allegato automatico del software.
+- Un accordo sul trattamento ai sensi dell'art. 28 serve quando un fornitore tratta dati personali per conto del titolare, anche soltanto conservandoli (database gestito, object storage, backup); il maintainer che pubblica soltanto il codice non tratta quei dati per il solo fatto di pubblicarlo. Non è un allegato automatico del software.
 
 <a id="controller-templates"></a>
 ### Modelli IT/EN

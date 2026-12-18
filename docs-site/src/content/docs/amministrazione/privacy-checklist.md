@@ -64,7 +64,7 @@ Il maintainer che pubblica soltanto il codice non è titolare, responsabile del 
 - [ ] basi giuridiche;
 - [ ] canali per i diritti e lingue;
 - [ ] separazione tra contatto privacy del titolare e contatto tecnico/prodotto/sicurezza;
-- [ ] eventuale DPA solo in presenza di accesso effettivo ai dati per conto del titolare;
+- [ ] eventuale DPA quando un fornitore tratta dati personali per conto del titolare, anche soltanto conservandoli (database gestito, object storage, backup);
 - [ ] assenza di celle `controller_to_confirm` nel testo pubblicato.
 
 I modelli da compilare sono nel repository, fuori dal manuale pubblicato: [modello italiano](https://github.com/AS76/SiteAssistant/blob/main/docs-site/templates/titolare-privacy.md) e [modello inglese](https://github.com/AS76/SiteAssistant/blob/main/docs-site/templates/titolare-privacy.en.md).

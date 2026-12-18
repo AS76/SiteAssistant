@@ -63,9 +63,9 @@ Questo modello aiuta il titolare dell'istanza a preparare la propria informativa
 <a id="controller-dpa"></a>
 ## 9. Accordo sul trattamento (DPA) art. 28 — sezione condizionale
 
-Sezione condizionale: eliminare questa sezione se nessun fornitore o maintainer accede effettivamente a dati per conto del titolare.
+Sezione condizionale: mantenere questa sezione se un fornitore tratta dati per conto del titolare, anche soltanto conservandoli (database gestito, object storage, backup); eliminarla se nessun trattamento per conto ha luogo.
 
-- Accesso effettivo a dati per conto del titolare: [controller_to_confirm: indicare se esiste e per quale soggetto]
+- Trattamento di dati per conto del titolare, anche solo storage: [controller_to_confirm: indicare se un fornitore tratta dati per conto del titolare, incluso il solo storage, e quale soggetto]
 - Ruolo del soggetto: [controller_to_confirm: responsabile del trattamento, se applicabile]
 - Istruzioni e accordo art. 28: [controller_to_confirm: contenuto e riferimenti dell'accordo applicabile]
 - Elenco dei responsabili: [controller_to_confirm: soggetti e servizi coinvolti, se applicabile]

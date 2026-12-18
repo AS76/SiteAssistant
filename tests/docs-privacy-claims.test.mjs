@@ -319,6 +319,11 @@ const BANNED = [
   { id: 'M6', file: 'en/amministrazione/privacy-responsabilita.md', phrase: 'Use the public demo only with synthetic, non-confidential data.' },
   { id: 'M6', file: 'amministrazione/privacy-checklist.md', phrase: 'Non caricare dati personali o contrattuali reali nella demo pubblica.' },
   { id: 'M6', file: 'en/amministrazione/privacy-checklist.md', phrase: 'Do not upload real personal or confidential information to the public demo.' },
+
+  // M6-D1: storage on the controller's behalf is processing; human access is
+  // not the condition for the processor role or the Art. 28 agreement.
+  { id: 'M6-D1', file: 'amministrazione/privacy-responsabilita.md', phrase: 'solo se accede davvero ai dati' },
+  { id: 'M6-D1', file: 'en/amministrazione/privacy-responsabilita.md', phrase: 'only if it actually accesses data' },
 ];
 
 // The corrected wording, in both languages. A missing phrase means one language
@@ -590,6 +595,14 @@ const REQUIRED = [
   { id: 'M6', file: 'en/amministrazione/privacy-checklist.md', phrase: 'separation between the controller\'s privacy contact and the technical/product/security contact' },
   { id: 'M6', file: 'amministrazione/privacy-checklist.md', phrase: 'docs-site/templates/titolare-privacy.md' },
   { id: 'M6', file: 'en/amministrazione/privacy-checklist.md', phrase: 'docs-site/templates/titolare-privacy.en.md' },
+
+  // M6-D1: storage on the controller's behalf counts as processing, in IT and EN.
+  { id: 'M6-D1', file: 'amministrazione/privacy-responsabilita.md', phrase: 'anche soltanto conservandoli' },
+  { id: 'M6-D1', file: 'en/amministrazione/privacy-responsabilita.md', phrase: 'including merely storing it' },
+  { id: 'M6-D1', file: 'amministrazione/privacy-checklist.md', phrase: 'anche soltanto conservandoli' },
+  { id: 'M6-D1', file: 'en/amministrazione/privacy-checklist.md', phrase: 'including merely storing it' },
+  { id: 'M6-D1', file: 'docs-site/templates/titolare-privacy.md', phrase: 'anche soltanto conservandoli' },
+  { id: 'M6-D1', file: 'docs-site/templates/titolare-privacy.en.md', phrase: 'including merely storing it' },
 ];
 
 for (const entry of BANNED) {

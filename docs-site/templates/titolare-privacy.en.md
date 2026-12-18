@@ -63,9 +63,9 @@ This template helps the controller of an instance prepare its own notice. Every 
 <a id="controller-dpa"></a>
 ## 9. Art. 28 processing agreement (DPA) — conditional section
 
-Conditional section: delete this section if no provider or maintainer actually accesses data on the controller's behalf.
+Conditional section: keep this section if a provider processes data on the controller's behalf, including merely storing it (managed database, object storage, backups); delete it if no processing on the controller's behalf takes place.
 
-- Actual access to data on the controller's behalf: [controller_to_confirm: state whether it exists and for which subject]
+- Processing of data on the controller's behalf, including storage only: [controller_to_confirm: state whether a provider processes data on the controller's behalf, including storage only, and for which subject]
 - Role of that subject: [controller_to_confirm: processor, if applicable]
 - Instructions and Art. 28 agreement: [controller_to_confirm: content and references of the applicable agreement]
 - List of processors: [controller_to_confirm: subjects and services involved, if applicable]
