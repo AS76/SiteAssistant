@@ -5939,10 +5939,13 @@ function showSettingsForm() {
   }
 }
 
-let accountSessionsRequest = 0;
-let accountSessionsEntries = new Map();
-let accountSessionsConfirmation = null;
-let accountSessionRevokeInFlight = null;
+const accountSessionsState = {
+  requestGeneration: 0,
+  entries: new Map(),
+  confirmation: null,
+  pendingRevoke: null,
+  reconcileAfterRevoke: false,
+};
 
 function accountSessionsOnline() {
   return typeof offline !== 'undefined' && offline !== true
@@ -6043,8 +6046,8 @@ function accountSessionsRender(section, data) {
   const rows = Array.isArray(data?.sessions) ? data.sessions : [];
   const total = Number.isFinite(Number(data?.total)) ? Number(data.total) : rows.length;
   const hasMore = data?.has_more === true || total > rows.length;
-  accountSessionsEntries = new Map(rows.map(row => [String(row?.id ?? ''), row]));
-  accountSessionsConfirmation = null;
+  accountSessionsState.entries = new Map(rows.map(row => [String(row?.id ?? ''), row]));
+  accountSessionsState.confirmation = null;
   accountSessionsSetError(section, '');
   if (!body) return;
   const list = rows.length ? `<ul class="account-sessions-list">${rows.map(accountSessionRowMarkup).join('')}</ul>` : '';
@@ -6058,18 +6061,38 @@ function accountSessionsRender(section, data) {
   accountSessionsSetStatus(section, '');
 }
 
+function accountSessionsSetRefresh(section, disabled, refreshing = false) {
+  const button = section.querySelector('.account-sessions-head [data-command="sessions-refresh"]');
+  if (!button) return;
+  button.disabled = disabled;
+  button.textContent = refreshing ? t('sessionsRefreshing') : t('sessionsRefresh');
+}
+
+function accountSessionsDrainReconcile(userId) {
+  if (!accountSessionsState.reconcileAfterRevoke || accountSessionsState.pendingRevoke
+    || session?.user.id !== userId) return false;
+  const section = accountSessionsSection();
+  if (!section?.isConnected || !accountSessionsOnline()) return false;
+  accountSessionsState.reconcileAfterRevoke = false;
+  void loadAccountSessions();
+  return true;
+}
+
 async function loadAccountSessions({ refresh = false, status = '' } = {}) {
   const section = accountSessionsSection();
   if (!section || !session) return false;
-  if (accountSessionRevokeInFlight) return false;
+  if (accountSessionsState.pendingRevoke) {
+    if (accountSessionsState.pendingRevoke.userId === session.user.id) {
+      accountSessionsState.reconcileAfterRevoke = true;
+    }
+    accountSessionsSetRefresh(section, true);
+    return false;
+  }
   if (!accountSessionsOnline()) { showAccountSessionsOffline(section); return false; }
   const version = modalVersion, userId = session.user.id;
-  const request = ++accountSessionsRequest;
-  const refreshButton = section.querySelector('.account-sessions-head [data-command="sessions-refresh"]');
-  if (refreshButton) {
-    refreshButton.disabled = true;
-    refreshButton.textContent = refresh ? t('sessionsRefreshing') : t('sessionsRefresh');
-  }
+  const request = ++accountSessionsState.requestGeneration;
+  accountSessionsState.reconcileAfterRevoke = false;
+  accountSessionsSetRefresh(section, true, refresh);
   const body = section.querySelector('#account-sessions-body');
   accountSessionsSetError(section, '');
   if (refresh) accountSessionsSetStatus(section, t('sessionsRefreshing'));
@@ -6079,15 +6102,15 @@ async function loadAccountSessions({ refresh = false, status = '' } = {}) {
   }
   try {
     const data = await api.listSessions();
-    if (request !== accountSessionsRequest || version !== modalVersion || session?.user.id !== userId || !section.isConnected) return false;
+    if (request !== accountSessionsState.requestGeneration || version !== modalVersion || session?.user.id !== userId || !section.isConnected) return false;
     accountSessionsRender(section, data);
     accountSessionsSetStatus(section, status);
     return true;
   } catch (error) {
-    if (request !== accountSessionsRequest || version !== modalVersion || session?.user.id !== userId || !section.isConnected) return false;
-    if (refreshButton) { refreshButton.disabled = false; refreshButton.textContent = t('sessionsRefresh'); }
-    accountSessionsEntries = new Map();
-    accountSessionsConfirmation = null;
+    if (request !== accountSessionsState.requestGeneration || version !== modalVersion || session?.user.id !== userId || !section.isConnected) return false;
+    accountSessionsSetRefresh(section, false);
+    accountSessionsState.entries = new Map();
+    accountSessionsState.confirmation = null;
     accountSessionsSetStatus(section, '');
     if (error?.code === 'SHARED_DEMO_SESSIONS') {
       accountSessionsSetError(section, t('sessionsUnavailable'));
@@ -6102,17 +6125,12 @@ async function loadAccountSessions({ refresh = false, status = '' } = {}) {
 }
 
 function showAccountSessionsOffline(section) {
-  accountSessionsRequest++;
-  accountSessionsEntries = new Map();
-  accountSessionsConfirmation = null;
-  accountSessionRevokeInFlight = null;
+  accountSessionsState.requestGeneration++;
+  accountSessionsState.entries = new Map();
+  accountSessionsState.confirmation = null;
   accountSessionsSetError(section, '');
   accountSessionsSetStatus(section, '');
-  const refreshButton = section.querySelector('.account-sessions-head [data-command="sessions-refresh"]');
-  if (refreshButton) {
-    refreshButton.disabled = true;
-    refreshButton.textContent = t('sessionsRefresh');
-  }
+  accountSessionsSetRefresh(section, true);
   const body = section.querySelector('#account-sessions-body');
   if (body) body.innerHTML = `<p class="note account-sessions-offline">${esc(t('sessionsOffline'))}</p>`;
 }
@@ -6120,11 +6138,18 @@ function showAccountSessionsOffline(section) {
 function accountSessionsReconnected(section) {
   if (!section?.isConnected || typeof session === 'undefined' || !session) return;
   if (!accountSessionsOnline()) return;
-  const refreshButton = section.querySelector('.account-sessions-head [data-command="sessions-refresh"]');
-  if (refreshButton) {
-    refreshButton.disabled = false;
-    refreshButton.textContent = t('sessionsRefresh');
+  if (accountSessionsState.pendingRevoke) {
+    if (accountSessionsState.pendingRevoke.userId === session.user.id) {
+      accountSessionsState.reconcileAfterRevoke = true;
+    }
+    accountSessionsSetRefresh(section, true);
+    return;
   }
+  if (accountSessionsState.reconcileAfterRevoke) {
+    accountSessionsDrainReconcile(session.user.id);
+    return;
+  }
+  accountSessionsSetRefresh(section, false);
   const body = section.querySelector('#account-sessions-body');
   if (body && body.querySelector('.account-sessions-offline')) {
     body.innerHTML = `<p class="note account-sessions-online-ready">${esc(t('sessionsOnlineReady'))}</p>`;
@@ -6135,22 +6160,22 @@ function openAccountSessionConfirmation(target) {
   const section = accountSessionsSection();
   if (!section || !session) return;
   if (!accountSessionsOnline()) { showAccountSessionsOffline(section); return; }
-  if (accountSessionRevokeInFlight) return;
+  if (accountSessionsState.pendingRevoke) return;
   const id = target?.dataset?.id;
   const li = target?.closest?.('li[data-session-id]');
   if (!id || !li || !li.isConnected || li.dataset.sessionCurrent === 'true') return;
-  const entry = accountSessionsEntries.get(id);
+  const entry = accountSessionsState.entries.get(id);
   if (!entry || entry.current === true) return;
-  if (accountSessionsConfirmation) {
-    const previous = accountSessionsConfirmation;
-    accountSessionsConfirmation = null;
+  if (accountSessionsState.confirmation) {
+    const previous = accountSessionsState.confirmation;
+    accountSessionsState.confirmation = null;
     if (previous.li.isConnected) {
       previous.li.removeAttribute('aria-busy');
       previous.li.innerHTML = previous.originalHtml;
     }
   }
   const originalHtml = li.innerHTML;
-  accountSessionsConfirmation = { id, li, originalHtml, version: modalVersion, userId: session.user.id };
+  accountSessionsState.confirmation = { id, li, originalHtml, version: modalVersion, userId: session.user.id };
   accountSessionsSetError(section, '');
   accountSessionsSetStatus(section, '');
   li.innerHTML = accountSessionConfirmMarkup(entry);
@@ -6159,11 +6184,11 @@ function openAccountSessionConfirmation(target) {
 }
 
 function cancelAccountSessionConfirmation(target) {
-  const confirmation = accountSessionsConfirmation;
-  if (!confirmation || accountSessionRevokeInFlight) return;
+  const confirmation = accountSessionsState.confirmation;
+  if (!confirmation || accountSessionsState.pendingRevoke) return;
   const id = target?.dataset?.id;
   if (id !== confirmation.id) return;
-  accountSessionsConfirmation = null;
+  accountSessionsState.confirmation = null;
   const { li, originalHtml } = confirmation;
   if (!li.isConnected) return;
   li.removeAttribute('aria-busy');
@@ -6172,32 +6197,39 @@ function cancelAccountSessionConfirmation(target) {
   restored?.focus?.();
 }
 
-function resumeAccountSessionsAfterRevoke(inFlight, previousSection) {
-  if (inFlight.version === modalVersion && previousSection.isConnected) return;
-  const section = accountSessionsSection();
-  if (!section || section === previousSection || session?.user.id !== inFlight.userId || !accountSessionsOnline()) return;
-  void loadAccountSessions();
+function accountSessionsSettleRevoke(job) {
+  if (accountSessionsState.pendingRevoke !== job) return false;
+  accountSessionsState.pendingRevoke = null;
+  if (session?.user.id !== job.userId) {
+    accountSessionsState.reconcileAfterRevoke = false;
+    return false;
+  }
+  const direct = accountSessionsOnline()
+    && job.version === modalVersion
+    && job.section.isConnected
+    && job.section === accountSessionsSection()
+    && job.li.isConnected
+    && accountSessionsState.confirmation === job.confirmation;
+  if (!direct) accountSessionsState.reconcileAfterRevoke = true;
+  return direct;
 }
 
 async function confirmAccountSessionRevoke(target) {
   const section = accountSessionsSection();
-  const confirmation = accountSessionsConfirmation;
+  const confirmation = accountSessionsState.confirmation;
   const id = target?.dataset?.id;
-  if (!section || !session || !confirmation || id !== confirmation.id || accountSessionRevokeInFlight) return;
+  if (!section || !session || !confirmation || id !== confirmation.id || accountSessionsState.pendingRevoke) return;
   if (!accountSessionsOnline()) { showAccountSessionsOffline(section); return; }
   if (confirmation.version !== modalVersion || confirmation.userId !== session.user.id || !confirmation.li.isConnected) return;
   const { li } = confirmation;
   const version = confirmation.version, userId = confirmation.userId;
-  const inFlight = { id, version, userId };
-  // A refresh that started before this mutation must not replace the confirmation
-  // or resurrect the row after the DELETE completes.
-  accountSessionsRequest++;
-  accountSessionRevokeInFlight = inFlight;
-  const refreshButton = section.querySelector('.account-sessions-head [data-command="sessions-refresh"]');
-  if (refreshButton) {
-    refreshButton.disabled = false;
-    refreshButton.textContent = t('sessionsRefresh');
-  }
+  const job = { id, version, userId, section, li, confirmation };
+  // Starting this mutation invalidates older reads and serializes every later
+  // list request behind one coalesced authoritative reconciliation.
+  accountSessionsState.requestGeneration++;
+  accountSessionsState.pendingRevoke = job;
+  accountSessionsState.reconcileAfterRevoke = false;
+  accountSessionsSetRefresh(section, true);
   accountSessionsSetError(section, '');
   accountSessionsSetStatus(section, '');
   li.setAttribute('aria-busy', 'true');
@@ -6207,13 +6239,12 @@ async function confirmAccountSessionRevoke(target) {
   if (confirmButton) confirmButton.textContent = t('sessionsRevoking');
   try {
     await api.revokeSession(id);
-    if (accountSessionRevokeInFlight === inFlight) accountSessionRevokeInFlight = null;
-    if (version !== modalVersion || session?.user.id !== userId || !section.isConnected || !li.isConnected) {
-      resumeAccountSessionsAfterRevoke(inFlight, section);
+    if (!accountSessionsSettleRevoke(job)) {
+      accountSessionsDrainReconcile(userId);
       return;
     }
-    if (accountSessionsConfirmation === confirmation) accountSessionsConfirmation = null;
-    accountSessionsEntries.delete(id);
+    accountSessionsState.confirmation = null;
+    accountSessionsState.entries.delete(id);
     li.remove();
     const hasRemote = Boolean(section.querySelector('[data-command="session-revoke"]'));
     const hasCap = Boolean(section.querySelector('.account-sessions-cap'));
@@ -6223,17 +6254,18 @@ async function confirmAccountSessionRevoke(target) {
       if (body) body.insertAdjacentHTML('beforeend', `<p class="account-sessions-empty">${esc(t('sessionsNoOthers'))}</p>`);
     }
     accountSessionsSetStatus(section, t('sessionsRevoked'));
+    accountSessionsSetRefresh(section, false);
     const next = section.querySelector('[data-command="session-revoke"]');
     const heading = section.querySelector('#sessions-heading');
     (next || heading)?.focus?.();
+    accountSessionsDrainReconcile(userId);
   } catch (error) {
-    if (accountSessionRevokeInFlight === inFlight) accountSessionRevokeInFlight = null;
-    if (version !== modalVersion || session?.user.id !== userId || !section.isConnected || !li.isConnected) {
-      resumeAccountSessionsAfterRevoke(inFlight, section);
+    if (!accountSessionsSettleRevoke(job)) {
+      accountSessionsDrainReconcile(userId);
       return;
     }
     if (error?.code === 'SESSION_NOT_FOUND') {
-      accountSessionsConfirmation = null;
+      accountSessionsState.confirmation = null;
       const loaded = await loadAccountSessions({ refresh: true });
       if (version !== modalVersion || session?.user.id !== userId || !section.isConnected) return;
       if (loaded) {
@@ -6244,14 +6276,16 @@ async function confirmAccountSessionRevoke(target) {
       }
       return;
     }
-    if (accountSessionsConfirmation === confirmation) accountSessionsConfirmation = null;
+    accountSessionsState.confirmation = null;
     li.removeAttribute('aria-busy');
     li.innerHTML = confirmation.originalHtml;
     const message = error?.code === 'SHARED_DEMO_SESSIONS' ? t('sessionsUnavailable')
       : error?.code === 'SESSION_CURRENT_LOGOUT_REQUIRED' ? t('sessionCurrentLogoutRequired')
       : t('sessionsRevokeFailed');
     accountSessionsSetError(section, message);
+    accountSessionsSetRefresh(section, false);
     section.querySelector('.account-sessions-error')?.focus?.();
+    accountSessionsDrainReconcile(userId);
   }
 }
 

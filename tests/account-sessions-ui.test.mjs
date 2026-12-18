@@ -16,7 +16,7 @@ function section(start, end) {
   return source.slice(from, to);
 }
 
-const sessionBlock = section('let accountSessionsRequest = 0;', '// The activation gate shown to the site owner');
+const sessionBlock = section('const accountSessionsState = {', '// The activation gate shown to the site owner');
 const sessionSource = [
   section('const esc =', 'let session ='),
   section('const timeLabel =', 'function timeZoneForSite('),
@@ -649,7 +649,34 @@ async function startDeferredRevokeAndReopen(ui) {
   assert.ok(section.querySelector('.account-sessions-loading'));
   assert.equal(await runInContext('loadAccountSessions()', ui.context), false);
   assert.ok(section.querySelector('.account-sessions-loading'));
+  assert.ok(runInContext('accountSessionsState.pendingRevoke', ui.context));
+  assert.equal(runInContext('accountSessionsState.reconcileAfterRevoke', ui.context), true);
   return { previousSection, previousRow, section };
+}
+
+function startDeferredRevoke(ui, id = PASSKEY_ID) {
+  const section = ui.document.querySelector('#account-sessions-section');
+  const targetRow = section.querySelector(`li.session-row[data-session-id="${id}"]`);
+  click(ui, targetRow.querySelector('[data-command="session-revoke"]'));
+  const confirm = targetRow.querySelector('[data-command="session-confirm-revoke"]');
+  click(ui, confirm);
+  assert.equal(targetRow.getAttribute('aria-busy'), 'true');
+  assert.equal(runInContext('accountSessionsState.pendingRevoke.id', ui.context), id);
+  return { section, targetRow, confirm };
+}
+
+function transitionSessionNetwork(ui, online) {
+  ui.context.offline = !online;
+  ui.context.navigator.onLine = online;
+  runInContext(online
+    ? 'accountSessionsReconnected(accountSessionsSection())'
+    : 'showAccountSessionsOffline(accountSessionsSection())', ui.context);
+}
+
+function assertAccountSessionsIdle(ui, { reconcile = false } = {}) {
+  assert.equal(runInContext('accountSessionsState.pendingRevoke', ui.context), null);
+  assert.equal(runInContext('accountSessionsState.reconcileAfterRevoke', ui.context), reconcile);
+  assert.equal(typeof runInContext('accountSessionsState.requestGeneration', ui.context), 'number');
 }
 
 for (const language of ['it', 'en']) {
@@ -852,6 +879,7 @@ test('a 401 load error uses the localised message and does not call local purge 
 for (const { ordering, staleError = false } of [
   { ordering: 'stale response before DELETE success' },
   { ordering: 'stale response after DELETE success' },
+  { ordering: 'stale error before DELETE success', staleError: true },
   { ordering: 'stale error after DELETE success', staleError: true },
 ]) {
   test(`revoke invalidates a pending refresh: ${ordering}`, async () => {
@@ -879,14 +907,15 @@ for (const { ordering, staleError = false } of [
     assert.equal(targetRow.getAttribute('aria-busy'), 'true');
     assert.ok(targetRow.querySelector('.session-confirm'));
     assert.equal(ui.context.confirmTarget.textContent, messages.en.sessionsRevoking);
-    assert.equal(refreshButton.disabled, false);
+    const generationAtRevoke = runInContext('accountSessionsState.requestGeneration', ui.context);
+    assert.equal(refreshButton.disabled, true, 'Refresh cannot bypass the outstanding DELETE');
     assert.equal(refreshButton.textContent, messages.en.sessionsRefresh);
 
     const resolveStaleList = () => {
       if (staleError) staleList.reject(apiError('SERVER_ERROR', 500, 'Synthetic stale raw <secret>'));
       else staleList.resolve({ sessions: sampleSessions(), total: 3, has_more: false });
     };
-    if (ordering === 'stale response before DELETE success') {
+    if (ordering.includes('before DELETE')) {
       resolveStaleList();
       assert.equal(await refreshing, false);
       assert.equal(section.querySelector(`li.session-row[data-session-id="${PASSKEY_ID}"]`), targetRow);
@@ -912,10 +941,11 @@ for (const { ordering, staleError = false } of [
     assert.ok(!section.innerHTML.includes('Synthetic stale raw'));
     assert.equal(refreshButton.disabled, false);
     assert.equal(refreshButton.textContent, messages.en.sessionsRefresh);
+    assert.equal(runInContext('accountSessionsState.requestGeneration', ui.context), generationAtRevoke);
     const next = section.querySelector('[data-command="session-revoke"]');
     assert.equal(next.dataset.id, SESSION_ID);
     assert.equal(ui.document.activeElement, next);
-    assert.equal(runInContext('accountSessionRevokeInFlight', ui.context), null);
+    assertAccountSessionsIdle(ui);
     assert.deepEqual(ui.guardCalls, []);
     assert.deepEqual(ui.pendingOps, []);
   });
@@ -952,7 +982,7 @@ test('DELETE success resumes the initial load in a reopened Settings section wit
   assert.equal(section.querySelector('.account-sessions-status').textContent, '');
   assert.equal(section.querySelector('.account-sessions-error').hidden, true);
   assert.equal(section.querySelector('.account-sessions-error').textContent, '');
-  assert.equal(runInContext('accountSessionRevokeInFlight', ui.context), null);
+  assertAccountSessionsIdle(ui);
   assert.deepEqual(ui.guardCalls, []);
   assert.deepEqual(ui.pendingOps, []);
 });
@@ -988,7 +1018,7 @@ test('a deferred DELETE failure refreshes a reopened section without leaking the
   assert.equal(section.querySelector('.account-sessions-error').hidden, true);
   assert.equal(section.querySelector('.account-sessions-error').textContent, '');
   assert.ok(!section.innerHTML.includes('Synthetic detached raw'));
-  assert.equal(runInContext('accountSessionRevokeInFlight', ui.context), null);
+  assertAccountSessionsIdle(ui);
   assert.deepEqual(ui.guardCalls, []);
   assert.deepEqual(ui.pendingOps, []);
 });
@@ -1024,10 +1054,199 @@ test('SESSION_NOT_FOUND after reopening resumes the current list without leaking
   assert.notEqual(section.querySelector('.account-sessions-status').textContent, messages.en.sessionsGone);
   assert.equal(section.querySelector('.account-sessions-error').hidden, true);
   assert.ok(!section.innerHTML.includes('Synthetic detached missing'));
-  assert.equal(runInContext('accountSessionRevokeInFlight', ui.context), null);
+  assertAccountSessionsIdle(ui);
   assert.deepEqual(ui.guardCalls, []);
   assert.deepEqual(ui.pendingOps, []);
 });
+
+for (const outcome of ['success', 'generic failure']) {
+  test(`offline/reconnect replaces the target DOM during DELETE and ${outcome} reconciles exactly once`, async () => {
+    const deletion = deferred();
+    const revocations = [];
+    const initial = { sessions: sampleSessions(), total: 3, has_more: false };
+    const reconciled = outcome === 'success'
+      ? { sessions: sampleSessions().filter(row => row.id !== PASSKEY_ID), total: 2, has_more: false }
+      : initial;
+    let lists = 0;
+    const ui = await loadUi('en', initial, {
+      listSessions: async () => { lists += 1; return lists === 1 ? initial : reconciled; },
+      revokeSession: id => { revocations.push(id); return deletion.promise; },
+    });
+    const { section, targetRow } = startDeferredRevoke(ui);
+    const job = runInContext('accountSessionsState.pendingRevoke', ui.context);
+    const generationAtRevoke = runInContext('accountSessionsState.requestGeneration', ui.context);
+    const detachedHtml = targetRow.innerHTML;
+
+    transitionSessionNetwork(ui, false);
+    assert.equal(runInContext('accountSessionsState.pendingRevoke', ui.context), job);
+    assert.equal(runInContext('accountSessionsState.entries.size', ui.context), 0);
+    assert.equal(runInContext('accountSessionsState.confirmation', ui.context), null);
+    assert.ok(runInContext('accountSessionsState.requestGeneration', ui.context) > generationAtRevoke);
+    assert.equal(section.querySelectorAll('li.session-row').length, 0);
+    assert.ok(section.querySelector('.account-sessions-offline'));
+    assert.equal(section.querySelector('[data-command="sessions-refresh"]').disabled, true);
+    assert.equal(targetRow.isConnected, false);
+
+    assert.equal(await runInContext('loadAccountSessions({ refresh: true })', ui.context), false);
+    assert.equal(lists, 1);
+    transitionSessionNetwork(ui, true);
+    assert.equal(runInContext('accountSessionsState.pendingRevoke', ui.context), job);
+    assert.equal(runInContext('accountSessionsState.reconcileAfterRevoke', ui.context), true);
+    assert.equal(await runInContext('loadAccountSessions()', ui.context), false);
+    assert.equal(lists, 1, 'reconnect and repeated loads cannot bypass the pending DELETE');
+    assert.equal(section.querySelectorAll('li.session-row').length, 0);
+    assert.equal(section.querySelector('.account-sessions-status').textContent, '');
+    assert.equal(section.querySelector('.account-sessions-error').hidden, true);
+    assert.equal(section.querySelector('[data-command="sessions-refresh"]').disabled, true);
+    const generationBeforeSettlement = runInContext('accountSessionsState.requestGeneration', ui.context);
+
+    if (outcome === 'success') deletion.resolve({ id: PASSKEY_ID, revoked_at: '2026-12-18T10:00:00.000Z' });
+    else deletion.reject(apiError('SERVER_ERROR', 500, 'Synthetic replaced raw <secret>'));
+    await settle();
+
+    assert.equal(lists, 2, 'settlement issues one authoritative GET for the current section');
+    assert.deepEqual(revocations, [PASSKEY_ID]);
+    assert.deepEqual([...section.querySelectorAll('li.session-row')].map(row => row.dataset.sessionId),
+      outcome === 'success' ? [CURRENT_ID, SESSION_ID] : [CURRENT_ID, PASSKEY_ID, SESSION_ID]);
+    assert.equal(targetRow.isConnected, false);
+    assert.equal(targetRow.getAttribute('aria-busy'), 'true');
+    assert.equal(targetRow.innerHTML, detachedHtml, 'the detached confirmation is never restored or removed');
+    assert.equal(section.querySelector('.account-sessions-status').textContent, '');
+    assert.equal(section.querySelector('.account-sessions-error').hidden, true);
+    assert.equal(section.querySelector('.account-sessions-error').textContent, '');
+    assert.ok(!section.innerHTML.includes('Synthetic replaced raw'));
+    assert.equal(section.querySelector('[data-command="sessions-refresh"]').disabled, false);
+    assertAccountSessionsIdle(ui);
+    assert.equal(runInContext('accountSessionsState.requestGeneration', ui.context), generationBeforeSettlement + 1);
+    assert.deepEqual(ui.guardCalls, []);
+    assert.deepEqual(ui.pendingOps, []);
+  });
+}
+
+test('DELETE settlement while offline retains one reconcile intent until reconnect without leaking failure state', async () => {
+  const deletion = deferred();
+  const current = { sessions: sampleSessions(), total: 3, has_more: false };
+  let lists = 0;
+  const ui = await loadUi('en', current, {
+    listSessions: async () => { lists += 1; return current; },
+    revokeSession: () => deletion.promise,
+  });
+  const { section, targetRow } = startDeferredRevoke(ui);
+  const detachedHtml = targetRow.innerHTML;
+  transitionSessionNetwork(ui, false);
+
+  deletion.reject(apiError('SERVER_ERROR', 500, 'Synthetic offline settlement raw'));
+  await settle();
+
+  assert.equal(lists, 1, 'no GET is possible while offline');
+  assertAccountSessionsIdle(ui, { reconcile: true });
+  assert.ok(section.querySelector('.account-sessions-offline'));
+  assert.equal(section.querySelectorAll('li.session-row').length, 0);
+  assert.equal(section.querySelector('.account-sessions-status').textContent, '');
+  assert.equal(section.querySelector('.account-sessions-error').hidden, true);
+  assert.equal(section.querySelector('[data-command="sessions-refresh"]').disabled, true);
+  assert.equal(targetRow.getAttribute('aria-busy'), 'true');
+  assert.equal(targetRow.innerHTML, detachedHtml);
+  const generationBeforeReconnect = runInContext('accountSessionsState.requestGeneration', ui.context);
+
+  transitionSessionNetwork(ui, true);
+  await settle();
+
+  assert.equal(lists, 2, 'the first reconnect consumes exactly one reconciliation');
+  assert.equal(section.querySelectorAll('li.session-row').length, 3);
+  assert.ok(section.querySelector(`[data-session-id="${PASSKEY_ID}"]`));
+  assert.ok(section.querySelector('.account-sessions-offline') === null);
+  assert.equal(section.querySelector('.account-sessions-status').textContent, '');
+  assert.equal(section.querySelector('.account-sessions-error').hidden, true);
+  assert.ok(!section.innerHTML.includes('Synthetic offline settlement raw'));
+  assert.equal(section.querySelector('[data-command="sessions-refresh"]').disabled, false);
+  assertAccountSessionsIdle(ui);
+  assert.equal(runInContext('accountSessionsState.requestGeneration', ui.context), generationBeforeReconnect + 1);
+  assert.deepEqual(ui.guardCalls, []);
+  assert.deepEqual(ui.pendingOps, []);
+});
+
+test('closing Settings without reopening clears DELETE state without fetching and a later mount loads normally', async () => {
+  const deletion = deferred();
+  const initial = { sessions: sampleSessions(), total: 3, has_more: false };
+  const refreshed = { sessions: sampleSessions().filter(row => row.id !== PASSKEY_ID), total: 2, has_more: false };
+  let lists = 0;
+  const ui = await loadUi('en', initial, {
+    listSessions: async () => { lists += 1; return lists === 1 ? initial : refreshed; },
+    revokeSession: () => deletion.promise,
+  });
+  const { section: previousSection, targetRow } = startDeferredRevoke(ui);
+  const detachedHtml = targetRow.innerHTML;
+  const generationAtClose = runInContext('accountSessionsState.requestGeneration', ui.context);
+  ui.context.modalVersion += 1;
+  ui.document.root.innerHTML = '';
+
+  deletion.resolve({ id: PASSKEY_ID, revoked_at: '2026-12-18T10:00:00.000Z' });
+  await settle();
+
+  assert.equal(lists, 1, 'an absent Settings section is not fetched in the background');
+  assertAccountSessionsIdle(ui, { reconcile: true });
+  assert.equal(runInContext('accountSessionsState.requestGeneration', ui.context), generationAtClose);
+  assert.equal(previousSection.isConnected, false);
+  assert.equal(targetRow.getAttribute('aria-busy'), 'true');
+  assert.equal(targetRow.innerHTML, detachedHtml);
+  assert.equal(previousSection.querySelector('.account-sessions-status').textContent, '');
+  assert.equal(previousSection.querySelector('.account-sessions-error').hidden, true);
+
+  ui.context.modalVersion += 1;
+  const section = mountSession(ui);
+  assert.equal(await runInContext('loadAccountSessions()', ui.context), true);
+  assert.equal(lists, 2);
+  assert.deepEqual([...section.querySelectorAll('li.session-row')].map(row => row.dataset.sessionId), [CURRENT_ID, SESSION_ID]);
+  assert.equal(section.querySelector('[data-command="sessions-refresh"]').disabled, false);
+  assertAccountSessionsIdle(ui);
+  assert.equal(runInContext('accountSessionsState.requestGeneration', ui.context), generationAtClose + 1);
+});
+
+for (const change of ['user changed', 'logout']) {
+  test(`DELETE settlement after ${change} never loads or mutates the previous user's UI`, async () => {
+    const deletion = deferred();
+    const current = { sessions: sampleSessions(), total: 3, has_more: false };
+    let lists = 0;
+    const ui = await loadUi('en', current, {
+      listSessions: async () => { lists += 1; return current; },
+      revokeSession: () => deletion.promise,
+    });
+    const { previousSection, previousRow, section } = await startDeferredRevokeAndReopen(ui);
+    const previousHtml = previousRow.innerHTML;
+    if (change === 'user changed') ui.context.session = { user: { id: 'synthetic-other-user' } };
+    else ui.context.session = null;
+    const generationBeforeSettlement = runInContext('accountSessionsState.requestGeneration', ui.context);
+
+    deletion.reject(apiError('SERVER_ERROR', 500, 'Synthetic old user raw'));
+    await settle();
+
+    assert.equal(lists, 1, 'the old job cannot trigger a list for another user or a logout');
+    assertAccountSessionsIdle(ui);
+    assert.equal(runInContext('accountSessionsState.requestGeneration', ui.context), generationBeforeSettlement);
+    assert.equal(previousRow.getAttribute('aria-busy'), 'true');
+    assert.equal(previousRow.innerHTML, previousHtml);
+    assert.equal(previousSection.querySelector('.account-sessions-status').textContent, '');
+    assert.equal(previousSection.querySelector('.account-sessions-error').hidden, true);
+    assert.ok(section.querySelector('.account-sessions-loading'));
+    assert.equal(section.querySelector('.account-sessions-status').textContent, '');
+    assert.equal(section.querySelector('.account-sessions-error').hidden, true);
+    assert.ok(!section.innerHTML.includes('Synthetic old user raw'));
+
+    if (change === 'user changed') {
+      assert.equal(await runInContext('loadAccountSessions()', ui.context), true);
+      assert.equal(lists, 2, 'only a new initial load fetches the current user');
+      assert.equal(section.querySelectorAll('li.session-row').length, 3);
+      assertAccountSessionsIdle(ui);
+      assert.equal(runInContext('accountSessionsState.requestGeneration', ui.context), generationBeforeSettlement + 1);
+    } else {
+      assert.equal(await runInContext('loadAccountSessions()', ui.context), false);
+      assert.equal(lists, 1);
+    }
+    assert.deepEqual(ui.guardCalls, []);
+    assert.deepEqual(ui.pendingOps, []);
+  });
+}
 
 for (const language of ['it', 'en']) {
   test(`${language}: revoke confirmation stays inside the target row and Keep restores the action without calling the API`, async () => {
@@ -1104,6 +1323,9 @@ for (const language of ['it', 'en']) {
 
     click(ui, confirm);
     click(ui, otherButton);
+    click(ui, targetRow.querySelector('[data-command="session-keep"]'));
+    assert.equal(runInContext('accountSessionsState.confirmation.id', ui.context), PASSKEY_ID);
+    assert.equal(targetRow.getAttribute('aria-busy'), 'true');
     assert.deepEqual(calls, [PASSKEY_ID]);
 
     pending.resolve({ id: PASSKEY_ID, revoked_at: '2026-12-18T10:00:00.000Z' });
@@ -1114,7 +1336,7 @@ for (const language of ['it', 'en']) {
     assert.equal(section.querySelectorAll('[data-command="session-confirm-revoke"]').length, 0);
     assert.equal(section.querySelectorAll('[aria-busy="true"]').length, 0);
     assert.equal(section.querySelectorAll('li.session-row').length, 2);
-    assert.equal(runInContext('accountSessionRevokeInFlight', ui.context), null);
+    assertAccountSessionsIdle(ui);
     const status = section.querySelector('.account-sessions-status').textContent;
     assert.equal(status, labels.sessionsRevoked);
     assert.doesNotMatch(status, /wipe|wiped|deleted|eliminat|cancell/i);
@@ -1153,7 +1375,7 @@ for (const language of ['it', 'en']) {
     assert.equal(status, labels.sessionsRevoked);
     assert.doesNotMatch(status, /wipe|wiped|deleted|eliminat|cancell/i);
     assert.equal(ui.document.activeElement, section.querySelector('#sessions-heading'));
-    assert.equal(runInContext('accountSessionRevokeInFlight', ui.context), null);
+    assertAccountSessionsIdle(ui);
     assert.deepEqual(ui.guardCalls, []);
     assert.deepEqual(ui.pendingOps, []);
   });
@@ -1188,7 +1410,7 @@ for (const language of ['it', 'en']) {
     assert.ok(next);
     assert.equal(next.dataset.id, SESSION_ID);
     assert.equal(ui.document.activeElement, next);
-    assert.equal(runInContext('accountSessionRevokeInFlight', ui.context), null);
+    assertAccountSessionsIdle(ui);
     assert.deepEqual(ui.guardCalls, []);
     assert.deepEqual(ui.pendingOps, []);
   });
@@ -1222,7 +1444,7 @@ for (const language of ['it', 'en']) {
     assert.equal(ui.document.activeElement, errorBox);
     assert.ok(!section.innerHTML.includes('Synthetic raw'));
     assert.equal(section.querySelector('.account-sessions-status').textContent, '');
-    assert.equal(runInContext('accountSessionRevokeInFlight', ui.context), null);
+    assertAccountSessionsIdle(ui);
     assert.deepEqual(ui.guardCalls, []);
     assert.deepEqual(ui.pendingOps, []);
   });
@@ -1265,9 +1487,9 @@ for (const language of ['it', 'en']) {
     assert.equal(section.querySelectorAll('li.session-row').length, 0);
     assert.equal(section.querySelector('.session-confirm'), null);
     assert.equal(section.querySelector('[data-command="sessions-refresh"]').disabled, true);
-    assert.equal(runInContext('accountSessionsEntries.size', ui.context), 0);
-    assert.equal(runInContext('accountSessionsConfirmation', ui.context), null);
-    assert.equal(runInContext('accountSessionRevokeInFlight', ui.context), null);
+    assert.equal(runInContext('accountSessionsState.entries.size', ui.context), 0);
+    assert.equal(runInContext('accountSessionsState.confirmation', ui.context), null);
+    assertAccountSessionsIdle(ui);
     assert.deepEqual(revokeCalls, []);
     assert.deepEqual(ui.guardCalls, []);
     assert.deepEqual(ui.pendingOps, []);
