@@ -6172,6 +6172,13 @@ function cancelAccountSessionConfirmation(target) {
   restored?.focus?.();
 }
 
+function resumeAccountSessionsAfterRevoke(inFlight, previousSection) {
+  if (inFlight.version === modalVersion && previousSection.isConnected) return;
+  const section = accountSessionsSection();
+  if (!section || section === previousSection || session?.user.id !== inFlight.userId || !accountSessionsOnline()) return;
+  void loadAccountSessions();
+}
+
 async function confirmAccountSessionRevoke(target) {
   const section = accountSessionsSection();
   const confirmation = accountSessionsConfirmation;
@@ -6201,7 +6208,10 @@ async function confirmAccountSessionRevoke(target) {
   try {
     await api.revokeSession(id);
     if (accountSessionRevokeInFlight === inFlight) accountSessionRevokeInFlight = null;
-    if (version !== modalVersion || session?.user.id !== userId || !section.isConnected || !li.isConnected) return;
+    if (version !== modalVersion || session?.user.id !== userId || !section.isConnected || !li.isConnected) {
+      resumeAccountSessionsAfterRevoke(inFlight, section);
+      return;
+    }
     if (accountSessionsConfirmation === confirmation) accountSessionsConfirmation = null;
     accountSessionsEntries.delete(id);
     li.remove();
@@ -6218,7 +6228,10 @@ async function confirmAccountSessionRevoke(target) {
     (next || heading)?.focus?.();
   } catch (error) {
     if (accountSessionRevokeInFlight === inFlight) accountSessionRevokeInFlight = null;
-    if (version !== modalVersion || session?.user.id !== userId || !section.isConnected || !li.isConnected) return;
+    if (version !== modalVersion || session?.user.id !== userId || !section.isConnected || !li.isConnected) {
+      resumeAccountSessionsAfterRevoke(inFlight, section);
+      return;
+    }
     if (error?.code === 'SESSION_NOT_FOUND') {
       accountSessionsConfirmation = null;
       const loaded = await loadAccountSessions({ refresh: true });

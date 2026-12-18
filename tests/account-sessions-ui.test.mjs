@@ -383,6 +383,13 @@ function mountSession(ui, { online = true, markup } = {}) {
   return ui.document.querySelector('#account-sessions-section');
 }
 
+function reopenSessionSettings(ui) {
+  ui.context.modalVersion += 1; // closeModal()
+  ui.document.root.innerHTML = '';
+  ui.context.modalVersion += 1; // showModal()
+  return mountSession(ui);
+}
+
 async function flush() {
   await new Promise(resolve => setImmediate(resolve));
 }
@@ -626,6 +633,23 @@ async function loadUi(language, data, options = {}) {
   assert.equal(loaded, true);
   assert.deepEqual(ui.misses, []);
   return ui;
+}
+
+async function startDeferredRevokeAndReopen(ui) {
+  const previousSection = ui.document.querySelector('#account-sessions-section');
+  const previousRow = previousSection.querySelector(`li.session-row[data-session-id="${PASSKEY_ID}"]`);
+  click(ui, previousRow.querySelector('[data-command="session-revoke"]'));
+  click(ui, previousRow.querySelector('[data-command="session-confirm-revoke"]'));
+  assert.equal(previousRow.getAttribute('aria-busy'), 'true');
+
+  const section = reopenSessionSettings(ui);
+  assert.notEqual(section, previousSection);
+  assert.equal(previousSection.isConnected, false);
+  assert.equal(section.isConnected, true);
+  assert.ok(section.querySelector('.account-sessions-loading'));
+  assert.equal(await runInContext('loadAccountSessions()', ui.context), false);
+  assert.ok(section.querySelector('.account-sessions-loading'));
+  return { previousSection, previousRow, section };
 }
 
 for (const language of ['it', 'en']) {
@@ -896,6 +920,114 @@ for (const { ordering, staleError = false } of [
     assert.deepEqual(ui.pendingOps, []);
   });
 }
+
+test('DELETE success resumes the initial load in a reopened Settings section without touching the detached one', async () => {
+  const deletion = deferred();
+  const revocations = [];
+  const initial = { sessions: sampleSessions(), total: 3, has_more: false };
+  const refreshed = { sessions: sampleSessions().filter(row => row.id !== PASSKEY_ID), total: 2, has_more: false };
+  let lists = 0;
+  const ui = await loadUi('en', initial, {
+    listSessions: async () => { lists += 1; return lists === 1 ? initial : refreshed; },
+    revokeSession: id => { revocations.push(id); return deletion.promise; },
+  });
+  const { previousSection, previousRow, section } = await startDeferredRevokeAndReopen(ui);
+  assert.deepEqual(revocations, [PASSKEY_ID]);
+  assert.equal(lists, 1, 'the new initial GET waits for the global mutation');
+
+  deletion.resolve({ id: PASSKEY_ID, revoked_at: '2026-12-18T10:00:00.000Z' });
+  await settle();
+
+  assert.equal(runInContext('accountSessionsSection()', ui.context), section);
+  assert.equal(previousSection.isConnected, false);
+  assert.equal(previousRow.getAttribute('aria-busy'), 'true');
+  assert.ok(previousRow.querySelector('.session-confirm'));
+  assert.equal(previousSection.querySelector('.account-sessions-status').textContent, '');
+  assert.equal(previousSection.querySelector('.account-sessions-error').hidden, true);
+  assert.equal(lists, 2, 'only one authoritative GET resumes the reopened section');
+  assert.deepEqual(revocations, [PASSKEY_ID]);
+  assert.equal(section.querySelector('.account-sessions-loading'), null);
+  assert.deepEqual([...section.querySelectorAll('li.session-row')].map(row => row.dataset.sessionId), [CURRENT_ID, SESSION_ID]);
+  assert.equal(section.querySelector(`[data-session-id="${PASSKEY_ID}"]`), null);
+  assert.equal(section.querySelector('.account-sessions-status').textContent, '');
+  assert.equal(section.querySelector('.account-sessions-error').hidden, true);
+  assert.equal(section.querySelector('.account-sessions-error').textContent, '');
+  assert.equal(runInContext('accountSessionRevokeInFlight', ui.context), null);
+  assert.deepEqual(ui.guardCalls, []);
+  assert.deepEqual(ui.pendingOps, []);
+});
+
+test('a deferred DELETE failure refreshes a reopened section without leaking the old error or removing its target', async () => {
+  const deletion = deferred();
+  const revocations = [];
+  const current = { sessions: sampleSessions(), total: 3, has_more: false };
+  let lists = 0;
+  const ui = await loadUi('en', current, {
+    listSessions: async () => { lists += 1; return current; },
+    revokeSession: id => { revocations.push(id); return deletion.promise; },
+  });
+  const { previousSection, previousRow, section } = await startDeferredRevokeAndReopen(ui);
+  assert.deepEqual(revocations, [PASSKEY_ID]);
+  assert.equal(lists, 1);
+
+  deletion.reject(apiError('SERVER_ERROR', 500, 'Synthetic detached raw <secret>'));
+  await settle();
+
+  assert.equal(runInContext('accountSessionsSection()', ui.context), section);
+  assert.equal(previousRow.getAttribute('aria-busy'), 'true');
+  assert.ok(previousRow.querySelector('.session-confirm'));
+  assert.equal(previousSection.querySelector('.account-sessions-status').textContent, '');
+  assert.equal(previousSection.querySelector('.account-sessions-error').hidden, true);
+  assert.equal(lists, 2, 'only one authoritative GET follows the old failure');
+  assert.deepEqual(revocations, [PASSKEY_ID]);
+  assert.equal(section.querySelector('.account-sessions-loading'), null);
+  assert.equal(section.querySelectorAll('li.session-row').length, 3);
+  assert.ok(section.querySelector(`li.session-row[data-session-id="${PASSKEY_ID}"]`));
+  assert.equal(section.querySelector('.session-confirm'), null);
+  assert.equal(section.querySelector('.account-sessions-status').textContent, '');
+  assert.equal(section.querySelector('.account-sessions-error').hidden, true);
+  assert.equal(section.querySelector('.account-sessions-error').textContent, '');
+  assert.ok(!section.innerHTML.includes('Synthetic detached raw'));
+  assert.equal(runInContext('accountSessionRevokeInFlight', ui.context), null);
+  assert.deepEqual(ui.guardCalls, []);
+  assert.deepEqual(ui.pendingOps, []);
+});
+
+test('SESSION_NOT_FOUND after reopening resumes the current list without leaking the old gone status', async () => {
+  const deletion = deferred();
+  const revocations = [];
+  const initial = { sessions: sampleSessions(), total: 3, has_more: false };
+  const refreshed = { sessions: sampleSessions().filter(row => row.id !== PASSKEY_ID), total: 2, has_more: false };
+  let lists = 0;
+  const ui = await loadUi('en', initial, {
+    listSessions: async () => { lists += 1; return lists === 1 ? initial : refreshed; },
+    revokeSession: id => { revocations.push(id); return deletion.promise; },
+  });
+  const { previousSection, previousRow, section } = await startDeferredRevokeAndReopen(ui);
+  assert.deepEqual(revocations, [PASSKEY_ID]);
+  assert.equal(lists, 1);
+
+  deletion.reject(apiError('SESSION_NOT_FOUND', 404, 'Synthetic detached missing'));
+  await settle();
+
+  assert.equal(runInContext('accountSessionsSection()', ui.context), section);
+  assert.equal(previousRow.getAttribute('aria-busy'), 'true');
+  assert.ok(previousRow.querySelector('.session-confirm'));
+  assert.equal(previousSection.querySelector('.account-sessions-status').textContent, '');
+  assert.equal(previousSection.querySelector('.account-sessions-error').hidden, true);
+  assert.equal(lists, 2, 'the reopened section gets its own authoritative GET');
+  assert.deepEqual(revocations, [PASSKEY_ID]);
+  assert.equal(section.querySelector('.account-sessions-loading'), null);
+  assert.deepEqual([...section.querySelectorAll('li.session-row')].map(row => row.dataset.sessionId), [CURRENT_ID, SESSION_ID]);
+  assert.equal(section.querySelector(`[data-session-id="${PASSKEY_ID}"]`), null);
+  assert.equal(section.querySelector('.account-sessions-status').textContent, '');
+  assert.notEqual(section.querySelector('.account-sessions-status').textContent, messages.en.sessionsGone);
+  assert.equal(section.querySelector('.account-sessions-error').hidden, true);
+  assert.ok(!section.innerHTML.includes('Synthetic detached missing'));
+  assert.equal(runInContext('accountSessionRevokeInFlight', ui.context), null);
+  assert.deepEqual(ui.guardCalls, []);
+  assert.deepEqual(ui.pendingOps, []);
+});
 
 for (const language of ['it', 'en']) {
   test(`${language}: revoke confirmation stays inside the target row and Keep restores the action without calling the API`, async () => {
