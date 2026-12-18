@@ -5,8 +5,8 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { openDb, closeDb } from '../server/db.mjs';
 import {
-  AccountDeletionBlockedError, applyRetention, deleteDeactivatedAccount, parseRetentionArgs,
-  planRetention, pruneAuthEvents, retentionPolicy,
+  AccountDeletionBlockedError, applyRetention, createRetentionHold, deleteDeactivatedAccount, parseRetentionArgs,
+  planRetention, pruneAuthEvents, retentionPolicy, revokeRetentionHold,
 } from '../server/retention.mjs';
 import { runRetentionJob } from '../scripts/retention-cleanup.mjs';
 import { parseAccountDeletionArgs } from '../scripts/retention-account-delete.mjs';
@@ -350,6 +350,84 @@ test('expired WebAuthn challenge cap is rechecked inside the apply transaction',
     skipped: 'threshold-exceeded', at: now.toISOString(),
   });
   assert.deepEqual(ids(await db.all('SELECT id FROM webauthn_challenges')), ['wa-race-a', 'wa-race-b']);
+});
+
+test('legal holds exclude only covered rows from plan/apply; expiry and revocation restore eligibility; idempotency keys stay untouched', async t => {
+  const db = await temporaryDb(t);
+  const now = new Date('2026-06-15T12:00:00.000Z');
+  await insertSite(db, 'site-hold-a', now);
+  await insertSite(db, 'site-hold-b', now);
+  const insertAudit = (id, site, days) => db.run(`INSERT INTO audit_events
+    (id, site_id, entity_type, entity_id, action, at, actor, changes)
+    VALUES (?, ?, 'hse_event', ?, 'create', ?, 'actor', '{}')`, id, site, id, at(now, days));
+  const insertUsage = (id, site, days) => db.run(`INSERT INTO assistant_usage
+    (id, site_id, user_id, requested_at, model, reason) VALUES (?, ?, 'user-1', ?, 'model-a', 'test')`,
+  id, site, at(now, days));
+  await insertAudit('audit-a', 'site-hold-a', 400);
+  await insertAudit('audit-b', 'site-hold-b', 400);
+  await insertUsage('usage-a', 'site-hold-a', 100);
+  await insertUsage('usage-b', 'site-hold-b', 100);
+  await db.run(`INSERT INTO idempotency_keys (key, route, request_hash, status, body, created_at)
+    VALUES ('idem-hold', '/api/old', ?, 200, '{}', ?)`, 'h'.repeat(64), at(now, 1000));
+
+  const holdA = await createRetentionHold(db, {
+    category: 'audit_events', siteId: 'site-hold-a', reason: 'open dispute',
+    legalBasis: 'defence of rights', owner: 'owner@example.invalid',
+    reviewAt: at(now, -7), expiresAt: at(now, -30), now,
+  });
+  await createRetentionHold(db, {
+    category: 'assistant_usage', siteId: 'site-hold-a', reason: 'open dispute',
+    legalBasis: 'defence of rights', owner: 'owner@example.invalid',
+    reviewAt: at(now, -7), expiresAt: at(now, -30), now,
+  });
+  assert.equal(holdA.category, 'audit_events');
+  assert.equal(holdA.siteId, 'site-hold-a');
+  const plan = await planRetention(db, { now, policy: retentionPolicy({}) });
+  // at(now, 400) is old; at(now, 100) is usage-old. Site A is held, site B is eligible.
+  assert.equal(plan.counts.auditEvents, 1);
+  assert.equal(plan.counts.auditEventsHeld, 1);
+  assert.equal(plan.counts.assistantUsage, 1);
+  assert.equal(plan.counts.assistantUsageHeld, 1);
+  const applied = await applyRetention(db, plan, { apply: true, now });
+  assert.equal(applied.deleted.auditEvents, 1);
+  assert.equal(applied.deleted.assistantUsage, 1);
+  assert.deepEqual(ids(await db.all('SELECT id FROM audit_events')), ['audit-a']);
+  assert.deepEqual(ids(await db.all('SELECT id FROM assistant_usage')), ['usage-a']);
+  assert.deepEqual(ids(await db.all('SELECT key AS id FROM idempotency_keys')), ['idem-hold']);
+
+  // Expired hold no longer protects; the site-A category hold still active below.
+  await insertAudit('audit-b2', 'site-hold-b', 500);
+  await insertUsage('usage-b2', 'site-hold-b', 200);
+  await createRetentionHold(db, {
+    category: 'audit_events', siteId: 'site-hold-b', reason: 'short hold',
+    legalBasis: 'defence of rights', owner: 'owner@example.invalid',
+    reviewAt: at(now, 0), expiresAt: at(now, -1), now,
+  });
+  // A hold revoked before the run is ignored as well.
+  const revoked = await createRetentionHold(db, {
+    category: 'assistant_usage', siteId: 'site-hold-b', reason: 'revoked',
+    legalBasis: 'defence of rights', owner: 'owner@example.invalid',
+    reviewAt: at(now, -1), expiresAt: at(now, -30), now,
+  });
+  await revokeRetentionHold(db, revoked.id, { reason: 'no longer needed', now });
+  const later = new Date(now.getTime() + 2 * 86400000);
+  const plan2 = await planRetention(db, { now: later, policy: retentionPolicy({}) });
+  assert.equal(plan2.counts.auditEvents, 1); // audit-b2: its hold has expired
+  assert.equal(plan2.counts.auditEventsHeld, 1); // audit-a: site A hold still active
+  assert.equal(plan2.counts.assistantUsage, 1); // usage-b2: revoked hold ignored
+  assert.equal(plan2.counts.assistantUsageHeld, 1);
+  const applied2 = await applyRetention(db, plan2, { apply: true, now: later });
+  assert.equal(applied2.deleted.auditEvents, 1);
+  assert.equal(applied2.deleted.assistantUsage, 1);
+  assert.deepEqual(ids(await db.all('SELECT id FROM audit_events')), ['audit-a']);
+  assert.deepEqual(ids(await db.all('SELECT id FROM assistant_usage')), ['usage-a']);
+  assert.deepEqual(ids(await db.all('SELECT key AS id FROM idempotency_keys')), ['idem-hold']);
+
+  // Missing mandatory hold fields fail closed.
+  await assert.rejects(() => createRetentionHold(db, {
+    category: 'audit_events', siteId: null, reason: '', legalBasis: 'basis', owner: 'owner',
+    reviewAt: at(now, -1), expiresAt: at(now, -30), now,
+  }), /reason|mandatory|required/i);
 });
 
 test('audit events and assistant usage are counted only and never deleted, and idempotency keys stay untouched', async t => {
