@@ -9,6 +9,8 @@ If you only use the web app, you do not need this: it is the technical documenta
 
 The API is an HTTP service that the frontend calls directly. There are no API tokens: authentication uses the `sa_session` session cookie, obtained at sign-in and sent automatically by the browser.
 
+**What this page covers.** Against the current routes in `server/http.mjs` (checked on 2026-12-19), this page documents the endpoint families for authentication and account, passkeys, sites and module access, places, assets, tasks, diary, WBS and HR, schedule baselines and freezes, member–worker links, document register, progress, deviations, client messages, correspondence, NCR and WIR, time bookings, cost impacts, procurement and logistics, tools, fitness for work, HSE, audit register, overview and assistant, import status, planning import, attachments, request limits and errors. It does **not** yet cover: handover (dossiers, attestations, releases, execution links, areas), the KPI catalogue, site roles and overrides, the people and companies registry, the people-reconciliation families for tasks, deviations and HSE inspections (workforce and tools are documented), weekly commitments, views, address search, jurisdictions, WBS–place links, and a few supporting routes (account preferences, reauthentication, active-session management, assistant usage, evidence export, workforce review).
+
 ## Authentication and account
 
 | Method | Path | Access | Notes |
