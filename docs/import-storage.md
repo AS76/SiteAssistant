@@ -1,6 +1,6 @@
 # Import and document archive — complementary mode
 
-Status: **updated (2026-12-08).** File originals live in an S3-compatible object store and there is no filesystem fallback: `server/http.mjs` always constructs `S3Storage`, and without `S3_ENDPOINT`, `S3_BUCKET`, `S3_ACCESS_KEY` and `S3_SECRET_KEY` every attachment operation fails with **503 `STORAGE_NOT_CONFIGURED`** (`server/s3.mjs`). An instance without those four variables has no storage: the interface reports the error instead of saving a file. The hosted demo is configured with an S3-compatible bucket, so attachments can be uploaded and downloaded there. Mapping profiles for the planning import are implemented (`server/planning-import.mjs`, `import_mappings`); whether a given instance has activated them is an operational decision, not a missing feature.
+Status: **updated (2026-12-08).** File originals live in an S3-compatible object store and there is no filesystem fallback: `server/http.mjs` always constructs `S3Storage`, and without `S3_ENDPOINT`, `S3_BUCKET`, `S3_ACCESS_KEY` and `S3_SECRET_KEY` every attachment operation fails with **503 `STORAGE_NOT_CONFIGURED`** (`server/s3.mjs`). An instance without those four variables has no storage: the interface reports the error instead of saving a file. The hosted demo has been retired; self-hosted installations configure attachment storage through `S3_*`. Mapping profiles for the planning import are implemented (`server/planning-import.mjs`, `import_mappings`); whether a given instance has activated them is an operational decision, not a missing feature.
 
 ## Scope
 
@@ -15,7 +15,7 @@ The interface shows **imported status**, **internal data** and **date of the lat
 | Source system | Official identifiers, fields and statuses included in exports |
 | S3-compatible archive | File originals and versions, attachments and authorized derivatives |
 | PostgreSQL | Normalized records, provenance, document indexes, snapshots, relationships, notes and internal history |
-| Application | Guided import, checks, cross-referenced views, access and internal operations. The public demo runs on Railway with its own PostgreSQL; Gantt and maps are not implemented |
+| Application | Guided import, checks, cross-referenced views, access and internal operations. The hosted demo has been retired; Gantt and maps are not implemented |
 | Acquisition connectors | Reading selected files from authorized sources; availability and permissions to be verified for each channel |
 
 ## File access: API and MCP

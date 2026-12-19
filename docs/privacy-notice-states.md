@@ -1,6 +1,6 @@
 # Privacy notice states, validation and publication gate
 
-Status: PROPOSED — implemented by the accompanying increment, pending legal review of the text itself.
+Status: IMPLEMENTED — the state machine and publication gate are in the code; the notice text itself still requires the controller's legal review.
 Scope: how SiteAssistant decides whether a privacy or cookie notice may be shown, and in what form.
 
 ## The problem this solves

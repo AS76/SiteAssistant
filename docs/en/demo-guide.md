@@ -1,8 +1,8 @@
 # SiteAssistant — Demo User Guide
 
-This guide walks you step-by-step through the features, authentication flow, and operational processes of the SiteAssistant demonstration release.
+The hosted demo has been retired. This guide describes the synthetic demo dataset and how to reproduce it on a self-hosted installation (README).
 
-> **Important Notice:** This demo uses purely **synthetic and fictional test data**. Do not input real personal names, sensitive credentials, commercial secrets, or real customer site codes. The demo instance is protected at the network edge with Basic Authentication and features application-level authentication with site-specific roles.
+> **Important Notice:** This demo uses purely **synthetic and fictional test data**. Do not input real personal names, sensitive credentials, commercial secrets, or real customer site codes. An installation loaded with the demo dataset uses application-level authentication with site-specific roles.
 
 ---
 

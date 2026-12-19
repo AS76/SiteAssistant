@@ -1,5 +1,7 @@
 # Attachments on HSE events — data protection rules
 
+> **Note (2026-12-19).** Privacy and retention behaviour has since been specified in [privacy-notice-states.md](privacy-notice-states.md) and [privacy-preflight.md](privacy-preflight.md); where this chapter differs, those documents and the code prevail.
+
 Status: design note, written **before** the code. It states what the product enforces, what the
 customer decides, and where the line is. It is not legal advice.
 

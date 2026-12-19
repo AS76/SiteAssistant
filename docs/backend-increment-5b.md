@@ -1,5 +1,7 @@
 # Backend increment 5b
 
+> **Historical document.** This describes the increment as designed at the time it was written. Later increments and the current state are documented in [architecture.md](architecture.md); where the two differ, the code and architecture.md prevail.
+
 Implemented in the existing application: password login, database sessions, site
 roles, nullable task identity references, synthetic identity seed and a minimal
 IT/EN login/logout interface. No service, deployment, proxy configuration or

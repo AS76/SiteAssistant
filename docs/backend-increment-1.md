@@ -1,5 +1,7 @@
 # Backend increment 1
 
+> **Historical document.** This describes the increment as designed at the time it was written. Later increments and the current state are documented in [architecture.md](architecture.md); where the two differ, the code and architecture.md prevail.
+
 Historical increment documentation. The current migration, operational-day and
 task idempotency behavior is described in [Backend increment 4](backend-increment-4.md).
 

@@ -1,6 +1,6 @@
 # SiteAssistant — first version
 
-> **Historical scope note (2026-12-08).** This is the original first-version requirement set. It is kept for provenance. It does not describe the current product: the interface now has many more sections than the four listed below, offline queues and synchronisation exist, and the public demo runs on Railway with its own PostgreSQL rather than on the VPS with Neon. The multi-user paragraphs at the end are the direction agreed at the time, not a description of what is deployed. For the actual state of the code and stack see [architecture.md](architecture.md); for the user-facing behaviour see the manual in `docs-site/`.
+> **Historical scope note (2026-12-08).** This is the original first-version requirement set. It is kept for provenance. It does not describe the current product: the interface now has many more sections than the four listed below, offline queues and synchronisation exist, and the hosted demo referred to in this document has since been retired (see README.md); authentication is invite-only. The multi-user paragraphs at the end are the direction agreed at the time, not a description of what is deployed. For the actual state of the code and stack see [architecture.md](architecture.md); for the user-facing behaviour see the manual in `docs-site/`.
 
 ## Goal
 

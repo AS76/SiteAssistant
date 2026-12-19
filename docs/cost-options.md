@@ -2,6 +2,8 @@
 
 Status: **SUPERSEDED (2026-11-10).** At that date Railway was set aside: the operational DB was **Neon** (`eu-central-1`) and the app ran on the Hostinger VPS. This document remains only as a historical cost comparison. **Note (2026-12-08):** the situation has since changed — the public demo now runs on Railway with its own PostgreSQL, as described in [architecture.md](architecture.md). The historical text below is left unchanged.
 
+**Note (2026-12-19).** The hosted demo has since been retired; the Railway reference in this note is historical and no longer describes a project-operated service.
+
 ## Goal
 
 A demo with an HTTPS URL, controlled access, shared persistent data and synthetic initial data. Limit recurring costs and rewriting work, keeping the option open for a later operational use, without committing to one in public documents.
