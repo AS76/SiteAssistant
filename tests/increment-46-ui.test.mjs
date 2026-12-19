@@ -126,6 +126,15 @@ test('viewer sees only matching inspection photos as escaped, labelled thumbnail
   assert.ok(screen.html.includes('alt="Synthetic &lt;condition&gt; &amp; &quot;detail&quot;.png"'));
 });
 
+test('a missing stored attachment is reported distinctly in IT and EN', async () => {
+  for (const language of ['it', 'en']) {
+    const screen = ui({ language, files: [photo({ entity_type: 'task', mime: 'application/pdf' })] });
+    screen.context.fetch = async () => Response.json({ error: 'Attachment storage operation failed.', code: 'STORAGE_NOT_FOUND' }, { status: 404 });
+    await screen.run("openAttachment('synthetic-photo')");
+    assert.deepEqual(screen.notifications, [messages[language].attachmentMissing]);
+  }
+});
+
 test('inspection upload uses the existing API encoder with the inspection id and base64 payload for images and PDF', async () => {
   for (const file of [image(), new File(['%PDF-synthetic'], 'diagram.pdf', { type: 'application/pdf' })]) {
     const screen = ui(); screen.open(); screen.choose(file); await screen.save();

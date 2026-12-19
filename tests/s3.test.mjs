@@ -1,7 +1,7 @@
 import test from 'node:test';
 import { createHash } from 'node:crypto';
 import { buffer } from 'node:stream/consumers';
-import { S3Storage, signS3Request } from '../server/s3.mjs';
+import { ObjectStorageError, S3Storage, signS3Request } from '../server/s3.mjs';
 
 // Invented values only; no provider account is used by these tests.
 const env = { S3_ENDPOINT: 'https://storage.example.invalid', S3_BUCKET: 'synthetic-bucket',
@@ -75,6 +75,25 @@ test('S3 configuration and upstream errors never expose credentials, endpoints o
   await missing.delete('key');
   const offline = new S3Storage({ env, fetchImpl: async () => { throw new Error('Synthetic transport secret'); } });
   await t.assert.rejects(() => offline.get('key'), { message: 'Attachment storage operation failed.', code: 'STORAGE_UNAVAILABLE' });
+});
+
+test('S3 GET maps a missing object to 404 STORAGE_NOT_FOUND, keeps DELETE idempotent and outages at 503', async t => {
+  const missing = new S3Storage({ env, fetchImpl: async () => new Response(null, { status: 404 }) });
+  await t.assert.rejects(() => missing.get('key'), error => {
+    t.assert.ok(error instanceof ObjectStorageError);
+    t.assert.strictEqual(error.code, 'STORAGE_NOT_FOUND');
+    t.assert.strictEqual(error.status, 404);
+    t.assert.strictEqual(error.message, 'Attachment storage operation failed.');
+    return true;
+  });
+  await missing.delete('key');
+  const outage = new S3Storage({ env, fetchImpl: async () => new Response(null, { status: 503 }) });
+  await t.assert.rejects(() => outage.get('key'), error => {
+    t.assert.ok(error instanceof ObjectStorageError);
+    t.assert.strictEqual(error.code, 'STORAGE_UNAVAILABLE');
+    t.assert.strictEqual(error.status, 503);
+    return true;
+  });
 });
 
 test('S3 HEAD does not treat ETag or missing size as verified SHA-256', async t => {
