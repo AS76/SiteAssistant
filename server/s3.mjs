@@ -88,6 +88,7 @@ export class S3Storage {
     if (!response.ok) {
       await response.body?.cancel();
       if (method === 'DELETE' && response.status === 404) return response;
+      if (method === 'GET' && response.status === 404) throw new ObjectStorageError('STORAGE_NOT_FOUND', 404);
       throw new ObjectStorageError(response.status === 412 ? 'STORAGE_CONFLICT' : 'STORAGE_UNAVAILABLE');
     }
     return response;

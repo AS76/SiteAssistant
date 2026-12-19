@@ -2906,10 +2906,10 @@ async function downloadDocumentRevision(id, filename) {
   if (!id) return;
   try {
     const response = await fetch(api.documentRevisionFileUrl(id), { credentials: 'include' });
-    if (!response.ok) throw new Error('apiError');
+    if (!response.ok) throw await attachmentDownloadFailure(response);
     const blob = await response.blob();
     download(blob, blob.type || 'application/octet-stream', filename || 'document');
-  } catch { toast(t('apiUnavailable')); }
+  } catch (error) { toast(t(error.code === 'STORAGE_NOT_FOUND' ? 'attachmentMissing' : 'apiUnavailable')); }
 }
 async function submitDocumentForm(form) {
   if (!documentCanWrite(role(), offline || !navigator.onLine)) throw new Error('forbidden');
@@ -3047,10 +3047,10 @@ async function downloadCorrespondenceAttachment(id, attachmentId, filename) {
   if (!id || !attachmentId) return;
   try {
     const response = await fetch(api.correspondenceAttachmentUrl(id, attachmentId), { credentials: 'include' });
-    if (!response.ok) throw new Error('apiError');
+    if (!response.ok) throw await attachmentDownloadFailure(response);
     const blob = await response.blob();
     download(blob, blob.type || 'application/octet-stream', filename || 'attachment');
-  } catch { toast(t('apiUnavailable')); }
+  } catch (error) { toast(t(error.code === 'STORAGE_NOT_FOUND' ? 'attachmentMissing' : 'apiUnavailable')); }
 }
 async function deleteCorrespondenceAttachment(id, attachmentId) {
   if (!correspondenceCanWrite(role(), offline || !navigator.onLine)) return toast(t('forbidden'));
@@ -3274,10 +3274,10 @@ async function downloadQualityAttachment(id, attachmentId, filename) {
   if (!id || !attachmentId) return;
   try {
     const response = await fetch(api.qualityNcrAttachmentUrl(id, attachmentId), { credentials: 'include' });
-    if (!response.ok) throw new Error('apiError');
+    if (!response.ok) throw await attachmentDownloadFailure(response);
     const blob = await response.blob();
     download(blob, blob.type || 'application/octet-stream', filename || 'attachment');
-  } catch { toast(t('apiUnavailable')); }
+  } catch (error) { toast(t(error.code === 'STORAGE_NOT_FOUND' ? 'attachmentMissing' : 'apiUnavailable')); }
 }
 async function deleteQualityAttachment(id, attachmentId) {
   if (!qualityCanWrite(role(), offline || !navigator.onLine)) return toast(t('forbidden'));
@@ -3555,10 +3555,10 @@ async function downloadWirAttachment(id, attachmentId, filename) {
   if (!id || !attachmentId) return;
   try {
     const response = await fetch(api.qualityWirAttachmentUrl(id, attachmentId), { credentials: 'include' });
-    if (!response.ok) throw new Error('apiError');
+    if (!response.ok) throw await attachmentDownloadFailure(response);
     const blob = await response.blob();
     download(blob, blob.type || 'application/octet-stream', filename || 'attachment');
-  } catch { toast(t('apiUnavailable')); }
+  } catch (error) { toast(t(error.code === 'STORAGE_NOT_FOUND' ? 'attachmentMissing' : 'apiUnavailable')); }
 }
 async function deleteWirAttachment(id, attachmentId) {
   if (!wirCanWrite(role(), offline || !navigator.onLine)) return toast(t('forbidden'));
@@ -8001,6 +8001,12 @@ function wireDropzone() {
 function attachmentUrl(file) {
   return `${api.baseUrl}/api/attachments/${encodeURIComponent(file.id)}`;
 }
+async function attachmentDownloadFailure(response) {
+  let code = 'API_ERROR';
+  try { code = (await response.json())?.code || code; }
+  catch { /* The failure body is optional; keep the generic message. */ }
+  return Object.assign(new Error('apiError'), { status: response.status, code });
+}
 function attachmentSection(entityType, entityId) {
   const inspection = entityType === 'hse_inspection';
   const hse = inspection || entityType === 'hse_event';
@@ -8049,9 +8055,9 @@ async function openAttachment(id) {
   else {
     try {
       const response = await fetch(`${api.baseUrl}/api/attachments/${encodeURIComponent(id)}`, { credentials: 'include' });
-      if (!response.ok) throw new Error('apiError');
+      if (!response.ok) throw await attachmentDownloadFailure(response);
       download(await response.blob(), file.mime, file.filename);
-    } catch { toast(t('apiUnavailable')); }
+    } catch (error) { toast(t(error.code === 'STORAGE_NOT_FOUND' ? 'attachmentMissing' : 'apiUnavailable')); }
   }
 }
 async function showEvidenceExport() {

@@ -329,6 +329,39 @@ test('attachment HTTP validates input and accepts JSON above the ordinary 64 KiB
   t.assert.strictEqual((await invoke(unconfigured, '/api/attachments', { method: 'POST', body: input, cookie: cookies.editor })).status, 503);
 });
 
+test('S3 GET 404 becomes an HTTP 404 STORAGE_NOT_FOUND only after authorization passes', async t => {
+  const { db, cookies, input } = await fixture(t);
+  let missing = false, reads = 0;
+  const storage = new S3Storage({
+    env: { S3_ENDPOINT: 'https://storage.example.invalid', S3_BUCKET: 'synthetic-bucket',
+      S3_ACCESS_KEY: 'synthetic-access-key', S3_SECRET_KEY: 'synthetic-secret' },
+    fetchImpl: async (url, options) => {
+      if (options.method === 'PUT') return new Response(null, { status: 204 });
+      if (options.method === 'HEAD') return new Response(null, { headers: {
+        'content-length': String(data.length), 'x-amz-meta-sha256': sha(data),
+      } });
+      if (options.method === 'GET') {
+        reads += 1;
+        return new Response(missing ? null : data, { status: missing ? 404 : 200 });
+      }
+      return new Response(null, { status: 204 });
+    },
+  });
+  const server = createServer(db, { storage });
+  const created = await invoke(server, '/api/attachments', { method: 'POST', body: input, cookie: cookies.editor });
+  t.assert.strictEqual(created.status, 201);
+  missing = true;
+  const afterUpload = reads;
+  const denied = await invoke(server, `/api/attachments/${created.body.id}`, { cookie: cookies.outsider });
+  t.assert.strictEqual(denied.status, 403);
+  t.assert.strictEqual(reads, afterUpload);
+  const response = await invoke(server, `/api/attachments/${created.body.id}`, { cookie: cookies.viewer });
+  t.assert.strictEqual(response.status, 404);
+  t.assert.strictEqual(response.body.code, 'STORAGE_NOT_FOUND');
+  t.assert.strictEqual(response.body.error, 'Attachment storage operation failed.');
+  t.assert.strictEqual(reads, afterUpload + 1);
+});
+
 test('download stream failure terminates the binary response without appending JSON', async t => {
   const { db, cookies, storage, upload } = await fixture(t);
   const file = await upload();
