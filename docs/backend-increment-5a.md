@@ -1,5 +1,7 @@
 # Backend increment 5a
 
+> **Historical document.** This describes the increment as designed at the time it was written. Later increments and the current state are documented in [architecture.md](architecture.md); where the two differ, the code and architecture.md prevail.
+
 Implemented locally: physical application types and task workflow extensions.
 No authentication, users, cookies, identity seed, external service or deployment
 is introduced. Actors remain caller-supplied, untrusted demonstration labels.

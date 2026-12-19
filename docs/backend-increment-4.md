@@ -1,5 +1,7 @@
 # Backend increment 4
 
+> **Historical document.** This describes the increment as designed at the time it was written. Later increments and the current state are documented in [architecture.md](architecture.md); where the two differ, the code and architecture.md prevail.
+
 Implemented locally: versioned application migrations, operational-day helpers,
 and optional task creation idempotency. No new dependencies or frontend changes.
 No external service or deployment is activated, and no operational database

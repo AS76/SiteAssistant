@@ -9,6 +9,8 @@ Se usi soltanto la webapp, non ti serve: questa è la documentazione tecnica del
 
 L'API è un servizio HTTP che il frontend chiama direttamente. Non esistono token API: l'autenticazione usa il cookie di sessione `sa_session`, ottenuto dal login e inviato automaticamente dal browser.
 
+**Cosa copre questa pagina.** Contro le rotte correnti di `server/http.mjs` (verifica del 2026-12-19), questa pagina documenta le famiglie di endpoint per autenticazione e account, passkey, cantieri e accessi per modulo, luoghi, asset, attività, diario, WBS e presenze, baseline e freeze dello schedule, collegamento membro–dipendente, registro documenti, avanzamento, deviazioni, comunicazioni al cliente, corrispondenze, NCR e WIR, prenotazioni ore, impatti economici, acquisti e logistica, attrezzature, idoneità, HSE, registro di audit, panoramica e assistente, stato importazioni, import di pianificazione, allegati, limiti di richiesta ed errori. **Non** copre ancora: consegne (fascicoli, attestazioni, rilasci, collegamenti di esecuzione, aree), catalogo KPI, ruoli di cantiere e override, anagrafica di persone e imprese, le famiglie di riconciliazione per attività, deviazioni e ispezioni HSE (workforce e attrezzature sono documentate), impegni settimanali, viste, ricerca indirizzi, giurisdizioni, collegamenti WBS–luoghi e alcune rotte di supporto (preferenze account, riautenticazione, gestione delle sessioni attive, utilizzo dell'assistente, export delle evidenze, revisione workforce).
+
 ## Autenticazione e account
 
 | Metodo | Percorso | Accesso | Note |

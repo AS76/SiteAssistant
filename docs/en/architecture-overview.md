@@ -1,5 +1,7 @@
 # SiteAssistant — Architectural Overview
 
+> **Historical document (superseded).** This overview describes the architecture as of November 2026 and is kept for provenance. It does not describe the current product; for the current state see [docs/architecture.md](../architecture.md) and the user manual.
+
 ## 1. System Topology
 
 SiteAssistant follows a decoupled multi-tier architecture composed of:

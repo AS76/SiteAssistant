@@ -1,12 +1,12 @@
 # Architecture — SiteAssistant (current state)
 
-Status: **full application implemented and running** (101 migrations covering 001–108; numbers 039, 041–044, 046 and 092 are reserved and absent in both dialects). Actual stack verified; no framework, no ORM. Document aligned with the code on 2026-12-08; the increment list further down stops at 047 and is not exhaustive — for later increments the migration files and the user manual are the reference.
+Status: **full application implemented** (113 migrations in each dialect, numbered up to 120; numbers 039, 041–044, 046 and 092 are reserved and absent in both dialects). Actual stack verified; no framework, no ORM. Document aligned with the code on 2026-12-19; the increment list further down stops at 047 and is not exhaustive — for later increments the migration files and the user manual are the reference.
 
 ## What it is
 
 Webapp for the site manager: connects planning, work performed, verification and the site diary, usable from a phone in the field. Not an ERP: the layer between the plan (SAP/P6/Excel) and the site's daily reality.
 
-**Current scope:** site-manager core (WBS, attendance, progress, deviations, time bookings, cost impacts), plus compliance (tools, certifications, HSE), procurement and materials logistics, versioned diary, granular per-module access, local auth with passkeys, S3 attachments and an optional server-side AI assistant per site (increment 47).
+**Current scope:** site-manager core (WBS, attendance, progress, deviations, time bookings, cost impacts), plus compliance (tools, certifications, HSE), procurement and materials logistics, versioned diary, granular per-module access, local auth with passkeys, S3 attachments and an optional server-side AI assistant, enabled only when the instance switch is on and the site has authorised it (increment 47; H3-6c).
 
 ## Actual stack
 
@@ -14,9 +14,9 @@ Webapp for the site manager: connects planning, work performed, verification and
 | --- | --- | --- |
 | Frontend | Static SPA in `app/` (native HTML/CSS/JS, no framework) | views: Overview, Sites, Tasks (board/list), Project structure (tree), Diary; IT/EN |
 | Backend | **Node.js 24 + `node:http`** (no framework) | `server/http.mjs`, `repository.mjs`, domain modules |
-| Data access | **Plain `pg`** + `Storage` abstraction (SQLite/pg drivers, PGlite in tests, no ORM) | explicit SQL queries, versioned migration pairs, including 050 for invitations on this branch |
-| Database | **PostgreSQL (Neon, `eu-central-1`)** in production; **SQLite** in development/tests | same contract via `Storage` |
-| Identity | **Local**: email+password (`scrypt`), `HttpOnly` cookie sessions, **WebAuthn passkeys** (035), site roles (owner/editor/verifier/viewer), **per-module access per member** (023), self-service signup with approval | no OIDC provider for now |
+| Data access | **Plain `pg`** + `Storage` abstraction (SQLite/pg drivers, PGlite in tests, no ORM) | explicit SQL queries, versioned migration pairs, including 050 for invitations |
+| Database | PostgreSQL in production; SQLite in development and tests; PostgreSQL for `npm run test:pg` | same contract via `Storage` |
+| Identity | **Local**: email+password (`scrypt`), `HttpOnly` cookie sessions, **WebAuthn passkeys** (035), site roles (owner/editor/verifier/viewer), **per-module access per member** (023), **invite-only onboarding** (`invitations`; approval of the privacy notice required; legacy self-service access requests are closed with 403 `ACCESS_REQUESTS_CLOSED`) | no OIDC provider for now |
 | Files | **S3-compatible** object storage, configured through `S3_*` (no filesystem adapter) | hand-rolled SigV4 client (`node:crypto`), SHA-256 readback |
 | Checks | Domain + integration tests (SQLite/PGlite and real pg), schema checks, browser regression | `npm test`, `npm run test:pg`, `npm run test:schema`, `npm run test:browser:c03` |
 
@@ -31,13 +31,13 @@ flowchart LR
     U -->|app shell + read cache| SW[Service Worker]
     U -->|write queue| IDB[(IndexedDB: queue + offline mirror)]
     IDB -->|Background Sync (network up)| A
-    A --> P[(PostgreSQL / Neon)]
+    A --> P[(PostgreSQL)]
     A --> O[Object storage, S3-compatible]
 ```
 
 The backend checks identity, site, role and module before every operation; DB and S3 credentials stay only on the server. The binding decision is made in the backend.
 
-**Offline-first (increment 15, spec ready):** without a network the browser loads the app from the Service Worker cache, reads previously opened data and queues writes (tasks, diary, photos) in IndexedDB; when connectivity returns Background Sync replays the queue with idempotency (`Idempotency-Key`) and last-write-wins; transitions remain server-side. Replay verifies the current account with a fresh `api.me()` before each run and refuses when the scope, base URL or user changed, so a cached identity can never authorize queued work. `idempotency_keys` is the server-side replay cache and is intentionally left outside retention cleanup so queued offline operations can replay within the 30-day lease; any manual purge is a deployment decision and must not shorten that window.
+**Offline-first (increment 15, implemented):** without a network the browser loads the app from the Service Worker cache, reads previously opened data and queues writes (tasks, diary, photos) in IndexedDB; when connectivity returns Background Sync replays the queue with idempotency (`Idempotency-Key`) and last-write-wins; transitions remain server-side. Replay verifies the current account with a fresh `api.me()` before each run and refuses when the scope, base URL or user changed, so a cached identity can never authorize queued work. `idempotency_keys` is the server-side replay cache and is intentionally left outside retention cleanup so queued offline operations can replay within the 30-day lease; any manual purge is a deployment decision and must not shorten that window.
 
 **Browser storage inventory (H3.8 part A):** every cookie, `localStorage`/`sessionStorage` key or prefix, IndexedDB database and object store, and cache-name prefix the PWA writes is declared once in `app/storage-manifest.mjs`, with purpose, scope, lifetime, data class, personal-data and credential flags. The manifest also covers the keys written by the inline scripts served by the server (`server/invitations.mjs`, `server/signup.mjs`), and the static coverage test scans those files too. The cookie policy page (`/cookie-policy`) renders its cookie and local-storage rows from that module in both languages, and the coverage test fails when a literal storage key appears in `app/` or the scanned server scripts without a declaration. The queued attachment Blob in `pending_ops` is declared with the same 15 MiB cap that the upload guard and `MAX_ATTACHMENT_BYTES` enforce.
 
@@ -111,7 +111,7 @@ The server stores only the IPv4 `/24` network address or the IPv6 `/48` prefix i
 | Tasks (state machine) | `tasks`, `task_events` | 001, 004 | ✅ UI (board/list) |
 | Diary (operational day) | `diary` | 001, 002 | ✅ UI |
 | Authentication | `users`, `sessions`, `site_members` | 005 | ✅ UI (login) |
-| Self-service signup | `signup_requests` | 006 | ✅ API |
+| Legacy signup requests (closed) | `signup_requests` | 006 | ⛔ closed (403 `ACCESS_REQUESTS_CLOSED`) |
 | Attachments | `attachments` | 007 | ✅ API |
 | WBS | `project_structure` | 008 | ✅ UI (tree) |
 | Attendance | `employees`, `work_days` | 009 | ✅ API |
@@ -151,13 +151,11 @@ A payload expires when its age from `created_at` strictly exceeds its window in 
 
 ## Hosting and deployment
 
-- **Demo**: **Railway** (app + PostgreSQL in the same project), served on the provider's own hostname. DNS for the custom domain is not switched yet: it still points to the VPS.
-- **Backend (historical production)**: systemd `siteassistant-api` on the VPS, behind Traefik on a `api.<domain>` host. Restart = migrations applied to Neon.
-- **Database**: **Neon** (`eu-central-1`), TLS, for the VPS production; the Railway demo uses its own PostgreSQL; local PostgreSQL only for tests (`test:pg`).
-- **Frontend**: nginx container, `<domain>` host with basic auth.
-- **Files**: any S3-compatible store, reached through the same `S3_*` variables. The hosted demo uses a dedicated bucket in the provider's object storage, separate from the backup bucket, in a European region; the VPS deployment uses iDrive e2.
+- **Hosting**: the project does not operate a hosted demo or hosted service. Operators self-host; the README describes the supported deployment and the required environment variables.
+- **Database**: PostgreSQL in production and SQLite in development/tests (`npm run test:pg` for real PostgreSQL tests).
+- **Files**: any S3-compatible store reached through the same `S3_*` variables; no hosted bucket is operated by the project.
 - **Manual**: `docs-site/` (Astro+Starlight) → GitHub Pages (`as76.github.io/SiteAssistant`), rebuilt and published by the docs workflow on every change to `main`; the content itself is edited by hand.
-- **CI**: four workflows — `ci.yml` (jobs: SQLite/PGlite, real PostgreSQL, browser C03), `content-scan.yml`, `docs-freshness.yml` (weekly), `docs.yml`. All three `ci.yml` jobs must be green; the C03 fixture grants `workforce_names` explicitly to the roles that need named hours, and the viewer asserts the 403 denial.
+- **CI**: workflows under `.github/workflows/` (`ci.yml`, `content-scan.yml`, `docs-freshness.yml`, `docs.yml`); the six required checks are listed in `CONTRIBUTING.md`.
 
 Development/staging/production have separate databases, credentials and buckets. Only synthetic data in the public repo.
 

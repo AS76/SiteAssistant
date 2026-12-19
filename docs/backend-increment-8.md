@@ -1,5 +1,7 @@
 # Increment 8 — Attachments
 
+> **Historical document.** This describes the increment as designed at the time it was written. Later increments and the current state are documented in [architecture.md](architecture.md); where the two differ, the code and architecture.md prevail.
+
 Implemented in the backend: attachments to `task`, `diary` and `site`, authorization through session and membership, S3 SigV4 client with no additional dependencies, SHA-256 readback and streaming downloads through the API. The graphical interface for attachments is not part of this increment.
 
 Migration `007_attachments.sql` is available for PostgreSQL and SQLite and is discovered by the existing runner. It has not been applied to an operational database. No service, bucket, credential or deployment was configured by this increment.
