@@ -198,6 +198,62 @@ for (const driver of ['sqlite', 'pg']) test(`client message stuck-sending recove
     assert.ok(row.delivered_at);
   });
 
+  // A true PostgreSQL deadlock cannot be reproduced in this harness (the SQLite
+  // driver is single-writer and the PostgreSQL fixture does not hold two
+  // interleaved transactions), so this pins the shared lock order directly.
+  await t.test('recovery and outcome transactions write recipients before the message row', async () => {
+    const recordUpdates = target => {
+      const transactions = [];
+      const wrapped = new Proxy(target, {
+        get(object, property) {
+          if (property === 'transaction') {
+            return fn => target.transaction(async tx => {
+              const updates = [];
+              transactions.push(updates);
+              return fn({
+                ...tx,
+                run(sql, ...args) {
+                  const match = /^\s*UPDATE\s+([a-z_]+)/i.exec(sql);
+                  if (match) updates.push(match[1]);
+                  return tx.run(sql, ...args);
+                },
+              });
+            });
+          }
+          const value = object[property];
+          return typeof value === 'function' ? value.bind(object) : value;
+        },
+      });
+      return { wrapped, transactions };
+    };
+
+    const recoveryMessage = await stuck();
+    const recovery = recordUpdates(db);
+    await closeStuckClientMessage(recovery.wrapped, recoveryMessage.id, {}, auth.users.owner);
+    assert.deepEqual(recovery.transactions,
+      [['client_message_recipients', 'client_messages']]);
+
+    const first = await approve();
+    const send = recordUpdates(db);
+    await sendClientMessage(send.wrapped, first.id, { mailer: recordingMailer([]) }, auth.users.owner);
+    assert.deepEqual(send.transactions,
+      [['client_message_recipients', 'client_messages']]);
+
+    const retriedMessage = await approve();
+    await sendClientMessage(db, retriedMessage.id, {
+      mailer: async () => { throw new MailRejectedError(); },
+    }, auth.users.owner);
+    const retry = recordUpdates(db);
+    await retryClientMessage(retry.wrapped, retriedMessage.id,
+      { mailer: recordingMailer([]) }, auth.users.owner);
+    // The claim transaction writes only the message row; the outcome writes
+    // recipients before the message row, like recovery and the first send.
+    assert.deepEqual(retry.transactions, [
+      ['client_messages'],
+      ['client_message_recipients', 'client_messages'],
+    ]);
+  });
+
   await t.test('only the site owner closes; a foreign site is a 404 before any role', async () => {
     const message = await stuck();
     await assert.rejects(() => closeStuckClientMessage(db, message.id, {}, auth.users.editor), forbidden);

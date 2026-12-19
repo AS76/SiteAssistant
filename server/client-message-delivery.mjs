@@ -19,6 +19,10 @@
 // once; a *rejected* delivery may be retried explicitly, recipient by recipient,
 // by a person. An unknown outcome is never retried automatically: a resend could
 // duplicate a delivery that already happened, so it needs a human decision.
+//
+// Lock order: every transaction that writes both tables updates
+// client_message_recipients before client_messages. Recovery and both outcome
+// writes follow it so concurrent transactions on PostgreSQL cannot deadlock.
 
 import { appendAuditEvent } from './audit.mjs';
 import {
@@ -159,6 +163,7 @@ export async function sendClientMessage(db, messageId, { mailer, version, siteId
 
   // The outcome write is a second transaction: the network call above is not
   // inside it, and every update names the recipient id it belongs to.
+  // Recipients before the message row: the module's canonical lock order.
   return db.transaction(async tx => {
     const now = new Date().toISOString();
     for (const [index, recipient] of message.recipients.entries()) {
@@ -268,6 +273,7 @@ export async function retryClientMessage(db, messageId, { mailer, version, siteI
   });
   const deliveryState = summaryState(results);
 
+  // Recipients before the message row: the module's canonical lock order.
   return db.transaction(async tx => {
     const now = new Date().toISOString();
     for (const recipient of retryable) {
@@ -315,17 +321,20 @@ export async function closeStuckClientMessage(db, messageId, { siteId } = {}, us
   const now = new Date().toISOString();
   const cutoff = stuckSendingCutoff(Date.parse(now));
   return db.transaction(async tx => {
+    // Same lock order as the delivery outcome transactions: recipients first,
+    // then the message row. If the conditional message update refuses because
+    // an outcome landed concurrently, throwing rolls this recipient write back.
+    // Rows already accepted keep their receipt, delivered_at and attempt count.
+    // Every other row becomes unverifiable: the interrupted attempt may have
+    // happened for that address, and it must not look safely unsent or rejected.
+    await tx.run(`UPDATE client_message_recipients SET delivery_state = 'unknown'
+      WHERE message_id = ? AND delivery_state <> 'accepted'`, message.id);
     const closed = await tx.run(`UPDATE client_messages
       SET delivery_state = 'unknown', updated_at = ?
       WHERE id = ? AND site_id = ? AND state = 'approved'
         AND delivery_state = 'sending' AND updated_at <= ?`,
     now, message.id, message.site_id, cutoff);
     if (Number(closed?.rowCount ?? 1) === 0) throw notStuck();
-    // Rows already accepted keep their receipt, delivered_at and attempt count.
-    // Every other row becomes unverifiable: the interrupted attempt may have
-    // happened for that address, and it must not look safely unsent or rejected.
-    await tx.run(`UPDATE client_message_recipients SET delivery_state = 'unknown'
-      WHERE message_id = ? AND delivery_state <> 'accepted'`, message.id);
     const after = await tx.get('SELECT * FROM client_messages WHERE id = ?', message.id);
     await appendAuditEvent(tx, {
       entityType: 'client_message', action: 'update',
