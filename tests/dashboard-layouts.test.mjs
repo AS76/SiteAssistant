@@ -232,6 +232,7 @@ function overviewContext(overrides = {}) {
     weeklyBookingHours: () => [], deviationManagementCount: () => 0, deviationStatusLabelKey: key => key,
     dateLabel: value => value,
     role: () => undefined, loadAssistantUsage: () => {},
+    currentSite: () => ({ id: 'site-a', assistant_enabled: true }),
     assistantUsageState: null, assistantUsageLoad: 0,
     siteId: 'site-a', session: { user: { id: 'synthetic-owner' } }, view: 'overview', offline: false,
     document: { body: { contains: () => true } },
@@ -279,4 +280,52 @@ test('assistant cost panel leaves Loading after both overview renders', async ()
   assert.match(target.innerHTML, /assistant-usage-summary/);
   assert.ok(target.innerHTML.includes(messages.it.aiUsageNormal));
   assert.equal(aside.hidden, false);
+});
+
+for (const language of ['it', 'en']) {
+  test(`overview hides the assistant cost panel when the site assistant is disabled (${language})`, () => {
+    const usage = { month: '2026-11', estimated_cost_usd: 1.5, requests: 2, unpriced_requests: 0,
+      status: 'normal', thresholds_usd: { warning: 10, critical: 18, blocked: 25 } };
+    const amount = formatDisplayNumber(1.5, {
+      kind: 'money', language, currency: 'USD', currencyDisplay: 'code', maximumFractionDigits: 2, roundingMode: 'trunc',
+    });
+    const render = enabled => {
+      let loads = 0;
+      const context = overviewContext({
+        language,
+        t: key => messages[language][key] ?? key,
+        role: () => 'owner',
+        currentSite: () => ({ id: 'site-a', assistant_enabled: enabled }),
+        assistantUsageState: { siteId: 'site-a', usage },
+        loadAssistantUsage: () => { loads += 1; },
+      });
+      runInContext(appSection('function assistantUsageBodyHtml(', 'function applyAssistantUsage('), context);
+      const target = { innerHTML: '', dataset: {}, setAttribute() {} };
+      context.renderOverviewWidgets(target, ['journal_today'], null);
+      return { html: target.innerHTML, loads };
+    };
+    const disabled = render(false);
+    assert.equal(disabled.html.includes(messages[language].aiUsageTitle), false, 'no cost title when disabled');
+    assert.equal(disabled.html.includes(amount), false, 'no cost amount when disabled');
+    assert.equal(disabled.html.includes('assistant-usage-summary'), false, 'no usage panel when disabled');
+    assert.equal(disabled.html.includes('id="assistant-usage"'), false);
+    assert.equal(disabled.loads, 0, 'no usage request when disabled');
+    const enabled = render(true);
+    assert.ok(enabled.html.includes(messages[language].aiUsageTitle), 'cost title when enabled');
+    assert.ok(enabled.html.includes(amount), 'cost amount when enabled');
+    assert.ok(enabled.html.includes(messages[language].aiUsageNormal));
+    assert.equal(enabled.loads, 1);
+  });
+}
+
+test('assistant usage is not requested while the site assistant is disabled', async () => {
+  let fetches = 0;
+  const context = overviewContext({
+    role: () => 'owner',
+    currentSite: () => ({ id: 'site-a', assistant_enabled: false }),
+    freshApi: { assistantUsage: async () => { fetches += 1; return null; } },
+  });
+  runInContext(appSection('function assistantUsageBodyHtml(', 'function localOverviewWidgets('), context);
+  await context.loadAssistantUsage();
+  assert.equal(fetches, 0);
 });

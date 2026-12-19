@@ -1511,7 +1511,7 @@ function assistantUsageBodyHtml() {
 function applyAssistantUsage() {
   const body = $('#assistant-usage-body');
   if (!body) return;
-  if (assistantUsageState?.error === 403) {
+  if (assistantUsageState?.error === 403 || currentSite()?.assistant_enabled !== true) {
     const section = body.closest?.('aside, section');
     if (section) section.hidden = true;
     return;
@@ -1520,10 +1520,11 @@ function applyAssistantUsage() {
 }
 async function loadAssistantUsage() {
   const selected = siteId, user = session?.user.id;
-  if (!selected || role() !== 'owner') return;
+  if (!selected || role() !== 'owner' || currentSite()?.assistant_enabled !== true) return;
   const load = ++assistantUsageLoad;
   const current = () => load === assistantUsageLoad && view === 'overview' && siteId === selected
-    && session?.user.id === user && role() === 'owner' && Boolean($('#assistant-usage-body'));
+    && session?.user.id === user && role() === 'owner'
+    && currentSite()?.assistant_enabled === true && Boolean($('#assistant-usage-body'));
   if (offline) {
     assistantUsageState = { siteId: selected, error: 'offline' };
     applyAssistantUsage();
@@ -1756,16 +1757,20 @@ function renderOverviewWidgets(target, widgets, data, failed = false) {
   const ASIDE = ['priority_work', 'daily_pulse', 'journal_today'];
   const primaryHtml = panelEntries.filter(([id]) => PRIMARY.includes(id)).map(([, html]) => html).join('');
   const asideHtml = panelEntries.filter(([id]) => ASIDE.includes(id)).map(([, html]) => html).join('');
+  // The cost panel describes the assistant only: when the site assistant is off the
+  // Overview omits it, matching the hidden chat entry points, instead of advertising a
+  // feature that is not available. Enablement stays in the site settings modal.
   const owner = role() === 'owner';
-  const usageState = owner && assistantUsageState?.siteId === siteId ? assistantUsageState : null;
+  const assistantEnabled = owner && currentSite()?.assistant_enabled === true;
+  const usageState = assistantEnabled && assistantUsageState?.siteId === siteId ? assistantUsageState : null;
   const assistantHidden = usageState?.error === 403;
-  const assistant = owner && !assistantHidden ? `<aside class="assistant-cost-compact assistant-usage" id="assistant-usage" aria-labelledby="assistant-usage-title">
+  const assistant = assistantEnabled && !assistantHidden ? `<aside class="assistant-cost-compact assistant-usage" id="assistant-usage" aria-labelledby="assistant-usage-title">
       <div class="assistant-cost-top"><h2 id="assistant-usage-title">${esc(t('aiUsageTitle'))}</h2></div>
       <div class="panel-body assistant-cost-body" id="assistant-usage-body" aria-live="polite">${assistantUsageBodyHtml()}</div>
     </aside>` : '';
   target.innerHTML = (cards ? `<div class="kpi-strip-4">${cards}</div>` : '')
     + `<div class="overview-workspace"><div class="overview-primary">${primaryHtml}</div><aside class="overview-aside" aria-label="${esc(t('overviewAside'))}">${asideHtml}${assistant}</aside></div>`;
-  if (owner && !target.dataset.assistantRequested) { target.dataset.assistantRequested = '1'; void loadAssistantUsage(); }
+  if (assistantEnabled && !target.dataset.assistantRequested) { target.dataset.assistantRequested = '1'; void loadAssistantUsage(); }
 }
 
 async function readOverviewLayout(selected) {
@@ -5724,6 +5729,7 @@ async function askAssistant(text) {
     if (error.code === 'ASSISTANT_DISABLED') {
       currentSite().assistant_enabled = false;
       renderAssistantChrome();
+      applyAssistantUsage();
       toast(t('aiErrorDisabled'));
       return;
     }
