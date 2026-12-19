@@ -9,7 +9,7 @@ import { test } from 'node:test';
 import { createLoginLimiter, login } from '../server/auth.mjs';
 import { certificationStatus } from '../server/certifications.mjs';
 import { operationalDate } from '../server/operational-day.mjs';
-import { declaredAttachmentLocators, materialiseAttachmentObjects } from '../server/seed-northline.mjs';
+import { declaredAttachmentLocators, declaredAttachmentObjects, materialiseAttachmentObjects } from '../server/seed-northline.mjs';
 import { compositeKeys, fixtureRecordId, northlineLedgerPrefix } from '../server/demo-seed-registry.mjs';
 import { apply as applyDemo, classifyUnregistered, reset as resetDemo, resetAndApply } from '../server/seed-demo.mjs';
 import { apply, buildDataset, plan, registerExisting, reset } from '../server/seed-northline.mjs';
@@ -157,16 +157,22 @@ test('Northline rows are coherent and reapply/reset preserve the five existing d
     const attachments = await siteRows('attachments');
     assert.deepEqual(attachments.filter(row => row.entity_type === 'diary').map(row => row.entity_id).sort(),
       diary.map(row => row.id).sort());
+    const declaredObjects = new Map(declaredAttachmentObjects().map(object => [object.storageLocator, object]));
     for (const row of diary) {
       const attachment = attachments.find(item => item.entity_type === 'diary' && item.entity_id === row.id);
-      const filename = `synthetic-${site.code}-${row.operational_date}-${row.shift}.txt`;
-      const sample = `${filename}\n${row.actual}\n`;
+      const filename = `synthetic-${site.code}-${row.operational_date}-${row.shift}.pdf`;
       assert.equal(attachment.entity_type, 'diary');
       assert.equal(attachment.filename, filename);
-      assert.equal(attachment.mime, 'text/plain');
-      assert.equal(attachment.size, Buffer.byteLength(sample));
-      assert.equal(attachment.content_sha256, createHash('sha256').update(sample).digest('hex'));
+      assert.equal(attachment.mime, 'application/pdf');
+      assert.ok(!attachment.mime.startsWith('text/'), 'diary attachments are never text/plain');
       assert.equal(attachment.storage_locator, `synthetic/northline/${site.code}/diary/${filename}`);
+      const object = declaredObjects.get(attachment.storage_locator);
+      assert.ok(object, `declared object for ${attachment.storage_locator}`);
+      const bytes = Buffer.from(object.sample);
+      assert.equal(object.mime, 'application/pdf');
+      assert.equal(bytes.subarray(0, 5).toString('latin1'), '%PDF-');
+      assert.equal(attachment.size, bytes.length);
+      assert.equal(attachment.content_sha256, createHash('sha256').update(bytes).digest('hex'));
       assert.equal(attachment.created_at, row.created_at);
     }
     const nights = diary.filter(row => row.shift === 'night');
@@ -796,7 +802,7 @@ const attachmentStream = text => (async function* gen() { yield Buffer.from(text
 test('attachment materialisation uploads the bytes the fixtures declare and verifies their hash', async () => {
   const calls = [];
   const objects = [
-    { sample: 'synthetic-NL-IT-01-2026-11-01-day.txt\nContenuto di prova.\n', storageLocator: 'synthetic/northline/NL-IT-01/diary/a.txt', mime: 'text/plain' },
+    { sample: '%PDF-1.4\n% synthetic diary attachment\n%%EOF\n', storageLocator: 'synthetic/northline/NL-IT-01/diary/a.pdf', mime: 'application/pdf' },
   ];
   const expected = createHash('sha256').update(objects[0].sample).digest('hex');
   const storage = {
@@ -808,7 +814,7 @@ test('attachment materialisation uploads the bytes the fixtures declare and veri
   assert.deepEqual(result, { created: 1, existing: 0, skipped: 0 });
   assert.equal(calls.length, 1);
   assert.equal(calls[0].sha256, expected);
-  assert.equal(calls[0].mime, 'text/plain');
+  assert.equal(calls[0].mime, 'application/pdf');
   assert.equal(calls[0].text, objects[0].sample);
 });
 
@@ -857,11 +863,52 @@ test('attachment materialisation writes nothing when reset removed the rows', as
 test('every seeded attachment row declares exactly its own storage object', () => {
   const dataset = buildDataset();
   const declared = declaredAttachmentLocators();
-  const rows = (dataset.get('attachments') ?? []).map(row => row.storage_locator);
+  const attachmentRows = dataset.get('attachments') ?? [];
+  const rows = attachmentRows.map(row => row.storage_locator);
   assert.ok(rows.length > 0, 'the fixture must declare attachments');
   assert.equal(declared.length, rows.length,
     'each attachment row must declare one object, otherwise the demo shows a file that cannot open');
   assert.equal(new Set(declared).size, declared.length, 'declared locators must be unique');
   assert.deepEqual([...declared].sort(), [...rows].sort(),
     'declared locators must match the attachment rows exactly, not merely in number');
+  const objects = new Map(declaredAttachmentObjects().map(object => [object.storageLocator, object]));
+  for (const row of attachmentRows) {
+    const object = objects.get(row.storage_locator);
+    assert.ok(object, `declared object for ${row.storage_locator}`);
+    const bytes = Buffer.from(object.sample);
+    assert.equal(object.mime, row.mime);
+    assert.equal(row.size, bytes.length, `${row.storage_locator} size matches its declared bytes`);
+    assert.equal(row.content_sha256, createHash('sha256').update(bytes).digest('hex'),
+      `${row.storage_locator} hash matches its declared bytes`);
+  }
+});
+
+test('every Northline diary attachment is a deterministic PDF the diary allowlist accepts', () => {
+  const first = buildDataset();
+  const firstRows = first.get('attachments').filter(row => row.entity_type === 'diary');
+  const firstObjects = new Map(declaredAttachmentObjects().map(object => [object.storageLocator, object]));
+  const second = buildDataset();
+  const secondObjects = new Map(declaredAttachmentObjects().map(object => [object.storageLocator, object]));
+  assert.equal(firstRows.length, 88, 'one attachment per diary entry and night/trial entry');
+  for (const row of firstRows) {
+    assert.ok(row.mime === 'application/pdf' || /^image\//.test(row.mime),
+      `diary attachment ${row.storage_locator} must be a PDF or image`);
+    assert.notEqual(row.mime, 'text/plain');
+    assert.equal(row.mime, 'application/pdf');
+    assert.match(row.filename, /\.pdf$/);
+    assert.match(row.storage_locator, /^synthetic\/northline\/NL-(?:IT|UK)-01\/diary\/.+\.pdf$/);
+    assert.ok(row.storage_locator.endsWith(`/diary/${row.filename}`));
+    const object = firstObjects.get(row.storage_locator);
+    assert.ok(object, `declared PDF object for ${row.storage_locator}`);
+    const bytes = Buffer.from(object.sample);
+    assert.equal(object.mime, 'application/pdf');
+    assert.equal(bytes.subarray(0, 5).toString('latin1'), '%PDF-');
+    assert.match(bytes.subarray(-16).toString('latin1'), /%%EOF\s*$/);
+    assert.equal(row.size, bytes.length);
+    assert.equal(row.content_sha256, createHash('sha256').update(bytes).digest('hex'));
+    const again = secondObjects.get(row.storage_locator);
+    assert.ok(again, `declared PDF object on the second build for ${row.storage_locator}`);
+    assert.equal(again.mime, object.mime);
+    assert.deepEqual(Buffer.from(again.sample), bytes, `${row.storage_locator} is byte-deterministic`);
+  }
 });
