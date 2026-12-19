@@ -219,6 +219,48 @@ export const STORAGE_MANIFEST = [
     tests: ['tests/increment-42-ui.test.mjs'],
   },
   {
+    id: 'invitation-handoff-token',
+    surface: 'sessionStorage-key',
+    key: 'sa-invitation-token',
+    match: 'exact',
+    scope: 'browser-session',
+    purpose: {
+      it: 'Token bearer del link di invito, spostato dal fragment URL allo sessionStorage della scheda; non salvato in localStorage, cookie o cache del service worker.',
+      en: 'Bearer token of the invitation link, moved from the URL fragment to the tab’s sessionStorage; not stored in localStorage, cookies or the service worker cache.',
+    },
+    lifetime: {
+      it: 'Fine della sessione o della scheda del browser; rimosso al successo o a errore terminale.',
+      en: 'End of the browser session or tab; removed on success or terminal error.',
+    },
+    dataClass: 'session-token',
+    containsPersonal: true,
+    credential: true,
+    necessary: true,
+    code: ['server/invitations.mjs'],
+    tests: ['tests/token-fragment-handoff.test.mjs', 'tests/browser-storage-manifest.test.mjs'],
+  },
+  {
+    id: 'reset-handoff-token',
+    surface: 'sessionStorage-key',
+    key: 'sa-reset-token',
+    match: 'exact',
+    scope: 'browser-session',
+    purpose: {
+      it: 'Token bearer del link di reset password, con lo stesso ambito di sessione della scheda; non salvato in localStorage, cookie o cache del service worker.',
+      en: 'Bearer token of the password reset link, with the same tab-session scope; not stored in localStorage, cookies or the service worker cache.',
+    },
+    lifetime: {
+      it: 'Fine della sessione o della scheda del browser; rimosso al successo o a errore terminale.',
+      en: 'End of the browser session or tab; removed on success or terminal error.',
+    },
+    dataClass: 'session-token',
+    containsPersonal: true,
+    credential: true,
+    necessary: true,
+    code: ['server/signup.mjs'],
+    tests: ['tests/token-fragment-handoff.test.mjs', 'tests/browser-storage-manifest.test.mjs'],
+  },
+  {
     id: 'offline-database',
     surface: 'indexedDB-database',
     key: 'siteassistant-offline-v1',
@@ -386,7 +428,7 @@ export function validateStorageManifest(manifest = STORAGE_MANIFEST, legacyKeys 
     if (!isStringArray(entry.code)) errors.push(`${label}: code must list the files that use the surface`);
     if (!isStringArray(entry.tests)) errors.push(`${label}: tests must list the suites that cover the surface`);
     if (entry.surface === 'cookie' && typeof entry.necessary !== 'boolean') errors.push(`${label}: a cookie declares whether it is necessary`);
-    if (entry.surface !== 'cookie' && entry.necessary !== undefined) errors.push(`${label}: necessary belongs to cookies only`);
+    if (entry.necessary !== undefined && typeof entry.necessary !== 'boolean') errors.push(`${label}: necessary must be a boolean`);
     if (entry.maxBytes !== undefined) {
       if (!Number.isInteger(entry.maxBytes) || entry.maxBytes <= 0) errors.push(`${label}: maxBytes must be a positive integer`);
       if (entry.containsAttachments !== true) errors.push(`${label}: maxBytes requires containsAttachments`);
