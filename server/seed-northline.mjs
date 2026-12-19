@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { hashPassword } from './auth.mjs';
 import { demoReferenceDay } from './demo-reference-day.mjs';
-import { shiftFixtureDates } from './demo-fixture-dates.mjs';
+import { shiftFixtureDates, workingDayAt } from './demo-fixture-dates.mjs';
 import { stat } from 'node:fs/promises';
 import { demoDatabaseIsSqlite, requireDemoAppEnv, requireDemoDatabase } from './demo-seed-environment.mjs';
 import { clearNorthlineFixtures, compositeKeys, fixtureRecordId, globalTables, groupDemoReferences,
@@ -661,6 +661,12 @@ const TRIALS = [
     ['Aggiornare il riepilogo delle prove', 'Update the trial summary']],
 ];
 
+// Working-day indices covered by the diary and attendance registers. The
+// initial diary has twenty day entries and four weekly batches of five trials,
+// so the fixture spans forty working days per site instead of stopping after
+// the first four weeks.
+const DIARY_WORKING_DAYS = DIARY.length + TRIALS.length * 4;
+
 const PEOPLE = {
   IT: [
     'Nerivo Tramagel', 'Livessa Broccen', 'Taverno Filorosso', 'Orelva Spondiva',
@@ -756,7 +762,15 @@ export function buildDataset() {
     const languageIndex = { it: 0, en: 1 }[site.contentLanguage];
     const local = pair => pair[languageIndex];
     const key = (...parts) => id(site.code, ...parts);
-    const day = index => addDays(site.diaryStart, Math.floor(index / 5) * 7 + index % 5);
+    // Day offsets name working days in the site's national calendar. The raw
+    // shifted diary start can land on a weekend or a public holiday, so offset
+    // zero opens on the first working day on or after it; later offsets skip
+    // weekends and holidays instead of putting work on non-working days.
+    const calendarDays = new Map();
+    const day = index => {
+      if (!calendarDays.has(index)) calendarDays.set(index, workingDayAt(site.diaryStart, index, site.jurisdiction));
+      return calendarDays.get(index);
+    };
     const wbsId = code => key('wbs', code);
     const scope = { site_id: key() };
     const stamp = index => at(day(index));
@@ -927,7 +941,7 @@ function addAttendance({ site, key, day, stamp, editor, local, company, addSite 
     ][index < 8 ? 0 : index < 12 ? 1 : 2];
     addSite('employees', { id: employeeId, employee_no: number('NL-E', index), first_name: first, last_name: last,
       company: company(discipline), qualification: local(qualification), team: local(crew), supervisor: editor.name, created_at: stamp(0) });
-    for (const dayIndex of DIARY.keys()) {
+    for (let dayIndex = 0; dayIndex < DIARY_WORKING_DAYS; dayIndex++) {
       const workDayId = key('work-day', index, dayIndex);
       const night = index >= 11 && NIGHTS.some(([nightDay]) => nightDay === dayIndex);
       const extendedShift = !night && (dayIndex + index) % 7 === 0;

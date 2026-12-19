@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { demoReferenceDay } from '../server/demo-reference-day.mjs';
+import { workingDayAt } from '../server/demo-fixture-dates.mjs';
 
 const DEMO_FALLBACK = '2026-11-15';
 const NORTHLINE_FALLBACK = '2026-11-19';
@@ -184,21 +185,28 @@ test('each anchor day leaves its own seed untouched', async () => {
 
 // A fixture that keeps literal dates while the site windows move is the defect this
 // PR removes: a shipment still expected on 18 November looks weeks late when the
-// demo runs in December. The check below is a translation invariant, not a list of
-// known-good groups: build the dataset once at each seed's anchor day and once with
-// DEMO_REFERENCE_DAY set, then require every date-like value in the second build to
-// equal its anchor value plus the same number of whole days. Any fixture group that
-// is left behind fails by name, so a group added later cannot be forgotten.
+// demo runs in December. The demo fixture still translates every literal date by the
+// anchor delta; Northline stores its story dates through each site's working
+// calendar, so those dates must follow the same working-day index while the small
+// set of records deliberately tied to the reference day or to calendar spans keeps
+// the plain delta. Any fixture group left behind fails by name.
 const DAY_MS = 86_400_000;
 const DATE_STRING = /^\d{4}-\d{2}-\d{2}(?:[T ].*)?$/;
+const WORKING_DAY_GRID = 200;
 
-// Records that must stay on their literal day regardless of the reference day. Each
-// entry is a path in the scanned structures plus the reason it is exempt.
-const FIXED_DATES = [
-  // None of the plan, media-plan or Northline dataset fixtures is exempt: every date
-  // in them is story content and must travel with the reference day. The fixed demo
-  // clock (`at`, 2026-11-01T08:00:00.000Z) and the C03 night rows pinned by the C03
-  // browser regression are apply-time SQL, outside the structures scanned here.
+// Records Northline dates by calendar translation rather than by a working-day
+// index: the reference day itself, site/user/place/WBS metadata dated on the site
+// start day, project milestones counted in calendar days, and employee
+// certifications issued or expiring relative to the reference day. They still
+// move by the same anchor delta.
+const CALENDAR_TRANSLATED = [
+  /^north\.plan\.referenceDay$/,
+  /^north\.dataset\.sites\[\d+\]\.(?:created_at|start_date|end_date)$/,
+  /^north\.dataset\.users\[\d+\]\.created_at$/,
+  /^north\.dataset\.places\[\d+\]\.(?:created_at|updated_at)$/,
+  /^north\.dataset\.project_structure\[\d+\]\.(?:created_at|planned_start|planned_finish)$/,
+  /^north\.dataset\.wbs_place_links\[\d+\]\.valid_from$/,
+  /^north\.dataset\.employee_certifications\[\d+\]\.(?:issued_on|expires_on)$/,
 ];
 
 // Dates that may sit outside the coarse two-year guard without being a defect. These
@@ -246,6 +254,55 @@ function assertWindow(leaves, reference, label) {
     `${label}: no fixture date within sixty days of the reference day`);
 }
 
+// The parent links of the Northline rows that carry a date but not site_id: the
+// row inherits its site calendar from the owning row.
+const NORTHLINE_PARENT = {
+  task_events: ['tasks', 'task_id'],
+  site_progress_item_steps: ['site_progress_items', 'site_progress_item_id'],
+  progress_type_steps: ['progress_types', 'progress_type_id'],
+  package_items: ['packages', 'package_id'],
+  shipment_receipts: ['shipments', 'shipment_id'],
+  purchase_order_items: ['purchase_orders', 'purchase_order_id'],
+};
+
+function northlineSiteId(dataset, table, row, depth = 0) {
+  if (!row || depth > 5) return null;
+  if (row.site_id) return row.site_id;
+  const parent = NORTHLINE_PARENT[table];
+  if (!parent) return null;
+  const [parentTable, column] = parent;
+  const parentRow = (dataset.get(parentTable) ?? []).find(entry => entry.id === row[column]);
+  return parentRow ? northlineSiteId(dataset, parentTable, parentRow, depth + 1) : null;
+}
+
+function northlineCalendars(anchor, moved, delta) {
+  const movedById = new Map((moved.get('sites') ?? []).map(site => [site.id, site]));
+  const calendars = new Map();
+  for (const site of anchor.get('sites') ?? []) {
+    const movedSite = movedById.get(site.id);
+    assert.ok(movedSite, `${site.code}: site missing from the shifted build`);
+    // The anchor fallback starts the diary on a Monday with no holiday around it,
+    // so its first day entry is the raw diary start before the working calendar
+    // rounds a weekend start forward.
+    const diaryStart = anchor.get('diary')
+      .filter(row => row.site_id === site.id && row.shift === 'day')
+      .map(row => row.operational_date).sort()[0];
+    assert.ok(diaryStart, `${site.code}: no diary day in the anchor build`);
+    const movedDiaryStart = shiftStamp(diaryStart, delta);
+    const anchorDays = [];
+    const movedDays = [];
+    const indexByDay = new Map();
+    for (let index = 0; index < WORKING_DAY_GRID; index++) {
+      const day = workingDayAt(diaryStart, index, site.jurisdiction);
+      anchorDays.push(day);
+      movedDays.push(workingDayAt(movedDiaryStart, index, site.jurisdiction));
+      if (!indexByDay.has(day)) indexByDay.set(day, index);
+    }
+    calendars.set(site.id, { anchorDays, movedDays, indexByDay });
+  }
+  return calendars;
+}
+
 test('every fixture date is the anchor dataset translated by the reference delta', async () => {
   const reference = '2026-12-08';
 
@@ -271,18 +328,72 @@ test('every fixture date is the anchor dataset translated by the reference delta
   };
 
   const problems = [];
-  for (const seed of ['demo', 'north']) {
-    const before = dateLeaves(anchor[seed], seed);
-    const after = dateLeaves(moved[seed], seed);
-    assert.equal(after.length, before.length, `${seed}: the shifted build has a different number of dates`);
-    before.forEach((leaf, index) => {
-      const shifted = after[index];
-      assert.equal(shifted.path, leaf.path, `${seed}: date paths differ between builds`);
-      if (FIXED_DATES.some(entry => entry.path === leaf.path)) return;
-      const expected = shiftStamp(leaf.value, deltas[seed]);
+  const beforeDemo = dateLeaves(anchor.demo, 'demo');
+  const afterDemo = dateLeaves(moved.demo, 'demo');
+  assert.equal(afterDemo.length, beforeDemo.length, 'demo: the shifted build has a different number of dates');
+  beforeDemo.forEach((leaf, index) => {
+    const shifted = afterDemo[index];
+    assert.equal(shifted.path, leaf.path, 'demo: date paths differ between builds');
+    const expected = shiftStamp(leaf.value, deltas.demo);
+    if (shifted.value !== expected) problems.push(`${leaf.path}: ${leaf.value} -> ${shifted.value}, expected ${expected}`);
+  });
+
+  const beforeNorth = dateLeaves(anchor.north, 'north');
+  const afterNorth = dateLeaves(moved.north, 'north');
+  assert.equal(afterNorth.length, beforeNorth.length, 'north: the shifted build has a different number of dates');
+  const calendars = northlineCalendars(anchor.north.dataset, moved.north.dataset, deltas.north);
+  const expectFromBase = (calendar, baseAnchorDay, targetAnchorDay, suffix) => {
+    const index = calendar.indexByDay.get(baseAnchorDay);
+    if (index === undefined) return null;
+    return `${shiftStamp(calendar.movedDays[index], dayIndex(targetAnchorDay) - dayIndex(baseAnchorDay))}${suffix}`;
+  };
+  beforeNorth.forEach((leaf, index) => {
+    const shifted = afterNorth[index];
+    assert.equal(shifted.path, leaf.path, 'north: date paths differ between builds');
+    if (CALENDAR_TRANSLATED.some(pattern => pattern.test(leaf.path))) {
+      const expected = shiftStamp(leaf.value, deltas.north);
       if (shifted.value !== expected) problems.push(`${leaf.path}: ${leaf.value} -> ${shifted.value}, expected ${expected}`);
-    });
-  }
+      return;
+    }
+    const match = /^north\.dataset\.([a-z_]+)\[(\d+)\]\.([a-z_]+)$/.exec(leaf.path);
+    if (!match) {
+      problems.push(`${leaf.path}: no Northline calendar rule for ${leaf.value} -> ${shifted.value}`);
+      return;
+    }
+    const [, table, rowText, column] = match;
+    const rowIndex = Number(rowText);
+    const anchorRow = (anchor.north.dataset.get(table) ?? [])[rowIndex];
+    const movedRow = (moved.north.dataset.get(table) ?? [])[rowIndex];
+    const siteId = northlineSiteId(anchor.north.dataset, table, anchorRow);
+    const calendar = siteId ? calendars.get(siteId) : null;
+    if (!calendar || !movedRow) {
+      problems.push(`${leaf.path}: no site calendar for ${leaf.value} -> ${shifted.value}`);
+      return;
+    }
+    const anchorDay = leaf.value.slice(0, 10);
+    const suffix = leaf.value.slice(10);
+    let expected = null;
+    // Calendar-span records stay anchored to their story day: the warranty runs
+    // 730 days from installation, the HSE follow-up two days after the inspection,
+    // a correspondence due date the entry's due days after its creation, and a
+    // night entry or booking is written on the morning of the following day.
+    if (table === 'assets' && column === 'warranty_end') {
+      expected = expectFromBase(calendar, anchorRow.installed_on, anchorDay, suffix);
+    } else if (table === 'hse_inspections' && column === 'next_due_on') {
+      expected = expectFromBase(calendar, anchorRow.performed_on, anchorDay, suffix);
+    } else if (table === 'correspondence' && column === 'due_date') {
+      expected = expectFromBase(calendar, anchorRow.created_at.slice(0, 10), anchorDay, suffix);
+    } else {
+      const gridIndex = calendar.indexByDay.get(anchorDay);
+      if (gridIndex !== undefined) {
+        expected = `${calendar.movedDays[gridIndex]}${suffix}`;
+      } else if ((table === 'diary' || table === 'attachments' || table === 'time_bookings') && column === 'created_at') {
+        expected = expectFromBase(calendar, shiftStamp(anchorDay, -1), anchorDay, suffix);
+      }
+    }
+    if (expected === null) problems.push(`${leaf.path}: no calendar mapping for ${leaf.value} -> ${shifted.value}`);
+    else if (shifted.value !== expected) problems.push(`${leaf.path}: ${leaf.value} -> ${shifted.value}, expected ${expected}`);
+  });
   assert.deepEqual(problems, [], `fixture dates left behind by the reference day:\n${problems.join('\n')}`);
 
   // Coarse guard rails, one group per site: nothing may be years away from the demo
@@ -314,7 +425,6 @@ test('every fixture date is the anchor dataset translated by the reference delta
   }
   assertWindow(global, reference, 'north.unassigned');
 });
-
 // The translation test above reads the plan. The seed also writes rows through SQL
 // with a fixed clock (created_at, updated_at, the waiver task and its events), which
 // the plan never contains — that is exactly where a frozen November timestamp

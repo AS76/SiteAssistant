@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { createLoginLimiter, login } from '../server/auth.mjs';
 import { certificationStatus } from '../server/certifications.mjs';
+import { isWorkingDay, nextWorkingDay } from '../server/demo-fixture-dates.mjs';
 import { operationalDate } from '../server/operational-day.mjs';
 import { declaredAttachmentLocators, declaredAttachmentObjects, materialiseAttachmentObjects } from '../server/seed-northline.mjs';
 import { compositeKeys, fixtureRecordId, northlineLedgerPrefix } from '../server/demo-seed-registry.mjs';
@@ -19,7 +20,7 @@ import { wbsDatabase } from './helpers/wbs.mjs';
 const EXPECTED = {
   sites: 2, users: 11, site_members: 18, project_structure: 48, tasks: 36, task_events: 88, diary: 88, attachments: 118,
   progress_types: 6, progress_type_steps: 10, site_progress_items: 24, site_progress_item_steps: 40, progress_entries: 72,
-  employees: 28, work_days: 560, time_bookings: 120, employee_certifications: 20,
+  employees: 28, work_days: 1120, time_bookings: 240, employee_certifications: 20,
   deviations: 16, deviation_links: 4, cost_impacts: 2, cost_impact_deviations: 2,
   tools: 16, hse_events: 20, hse_assets: 4, hse_inspections: 8, hse_inspection_items: 64,
   purchase_orders: 6, purchase_order_items: 8, packages: 8, package_items: 8,
@@ -189,15 +190,16 @@ test('Northline rows are coherent and reapply/reset preserve the five existing d
     assert.deepEqual(employees.map(row => row.last_name).sort(), inventedSurnames.split(' ').sort());
     assert.ok(employees.every(row => / — (simulazione|simulation)$/.test(row.company)));
     const attendance = await siteRows('work_days');
+    assert.equal(attendance.length, 560);
     for (const employee of employees) {
       const rows = attendance.filter(row => row.employee_id === employee.id);
-      assert.equal(new Set(rows.map(row => row.operational_date)).size, 20);
+      assert.equal(new Set(rows.map(row => row.operational_date)).size, 40);
     }
     assert.equal(attendance.filter(row => row.shift === 'night' && row.finish_time < row.start_time).length, 12);
     assert.ok(attendance.some(row => row.work_time === 9));
     const bookings = await db.all(`SELECT b.hours, w.booked_hours, w.work_time FROM time_bookings b
       JOIN work_days w ON w.id = b.work_day_id WHERE b.site_id = ?`, site.id);
-    assert.equal(bookings.length, 60);
+    assert.equal(bookings.length, 120);
     assert.ok(bookings.every(row => row.hours <= row.work_time));
     assert.ok(bookings.some(row => row.hours !== row.booked_hours));
 
@@ -470,6 +472,110 @@ async function tableCounts(db) {
     [table, Number((await db.get(`SELECT COUNT(*) AS count FROM ${table}`)).count)])));
 }
 
+test('the reference day follows each site working calendar', t => withDemoEnvironment(async () => {
+  const db = await wbsDatabase(t, 'sqlite');
+  await provisionDemoFixture(db);
+  const password = randomBytes(24).toString('base64url');
+  const reference = '2026-12-08';
+  const seeded = await northlineAt(reference, 'calendar');
+  assert.deepEqual(await seeded.apply(db, { password }), EXPECTED);
+
+  const expectations = [
+    { code: 'NL-IT-01', jurisdiction: 'IT', start: '2026-11-02', end: '2026-12-29',
+      anchorInCalendar: false, holidays: ['2026-12-08', '2026-12-25', '2026-12-26'] },
+    { code: 'NL-UK-01', jurisdiction: 'UK', start: '2026-11-09', end: '2027-01-06',
+      anchorInCalendar: true, holidays: ['2026-12-25', '2026-12-28', '2027-01-01'] },
+  ];
+
+  for (const expected of expectations) {
+    const site = await db.get('SELECT * FROM sites WHERE code = ?', expected.code);
+    const country = expected.jurisdiction.toLowerCase();
+    const diary = await db.all('SELECT * FROM diary WHERE site_id = ?', site.id);
+    const diaryDays = diary.filter(row => row.shift === 'day');
+    const dates = diaryDays.map(row => row.operational_date).sort();
+    const expectedDates = [expected.start];
+    while (expectedDates.length < 40) expectedDates.push(nextWorkingDay(expectedDates.at(-1), expected.jurisdiction));
+    assert.equal(expectedDates.at(-1), expected.end);
+    assert.deepEqual(dates, expectedDates, `${expected.code}: diary working days`);
+    assert.equal(new Set(dates).size, 40);
+    assert.ok(dates[0] < reference && dates.at(-1) > reference, `${expected.code}: window must span the reference day`);
+    assert.equal(dates.includes(reference), expected.anchorInCalendar, `${expected.code}: anchor day`);
+
+    const attendance = await db.all('SELECT * FROM work_days WHERE site_id = ?', site.id);
+    const employees = await db.all('SELECT * FROM employees WHERE site_id = ?', site.id);
+    const scheduled = [...new Set([...diary.map(row => row.operational_date), ...attendance.map(row => row.operational_date)])];
+    assert.ok(scheduled.every(day => isWorkingDay(day, expected.jurisdiction)), `${expected.code}: work on a non-working day`);
+    const sundays = [];
+    for (const date = new Date(`${expected.start}T12:00:00.000Z`); date <= new Date(`${expected.end}T12:00:00.000Z`);
+      date.setUTCDate(date.getUTCDate() + 1)) {
+      if (date.getUTCDay() === 0) sundays.push(date.toISOString().slice(0, 10));
+    }
+    assert.ok(sundays.length > 0);
+    for (const day of [...sundays, ...expected.holidays]) {
+      assert.equal(diary.filter(row => row.operational_date === day).length, 0, `${expected.code}: diary on ${day}`);
+      assert.equal(attendance.filter(row => row.operational_date === day).length, 0, `${expected.code}: work_days on ${day}`);
+    }
+    for (const holiday of expected.holidays) {
+      assert.equal(isWorkingDay(holiday, expected.jurisdiction), false, `${holiday} is not a ${expected.jurisdiction} working day`);
+    }
+    if (!expected.anchorInCalendar) {
+      assert.equal(diary.filter(row => row.operational_date === reference).length, 0,
+        `${expected.code}: diary must stay empty on the Italian public holiday`);
+    }
+
+    assert.equal(employees.length, 14);
+    assert.equal(attendance.length, 560);
+    for (const employee of employees) {
+      const rows = attendance.filter(row => row.employee_id === employee.id);
+      assert.equal(rows.length, 40);
+      assert.deepEqual(rows.map(row => row.operational_date).sort(), dates, `${expected.code}: attendance calendar`);
+    }
+    const nights = attendance.filter(row => row.shift === 'night');
+    assert.equal(nights.length, 12);
+    for (const row of attendance) {
+      assert.ok(isWorkingDay(row.operational_date, expected.jurisdiction));
+      assert.equal(row.open_hours, row.work_time - row.booked_hours);
+      assert.ok(row.booked_hours === 0 || row.booked_hours === 6 || row.booked_hours === 7.5);
+      if (row.shift === 'night') {
+        assert.equal(row.start_time, '21:00:00');
+        assert.equal(row.finish_time, '05:00:00');
+        assert.equal(row.work_time, 8);
+      } else {
+        assert.equal(row.start_time, '06:00:00');
+        assert.deepEqual([row.finish_time, row.work_time],
+          row.finish_time === '15:00:00' ? ['15:00:00', 9] : ['14:00:00', 8]);
+      }
+    }
+    assert.ok(attendance.some(row => row.shift === 'day' && row.finish_time === '15:00:00' && row.work_time === 9));
+    for (const night of diary.filter(row => row.shift === 'night')) {
+      assert.equal(night.created_at, `${shiftDay(night.operational_date, 1)}T03:00:00.000Z`);
+      assert.equal(operationalDate(new Date(night.created_at), { timeZone: night.time_zone, cutoff: night.day_cutoff_time }),
+        night.operational_date);
+    }
+    for (const day of diaryDays) {
+      assert.equal(day.created_at, `${day.operational_date}T16:00:00.000Z`);
+    }
+
+    const editor = await db.get(`SELECT u.id FROM users u JOIN site_members m ON m.user_id = u.id
+      WHERE m.site_id = ? AND u.email = ?`, site.id, `editor.${country}@northline.invalid`);
+    assert.ok(editor);
+
+    assert.equal((await db.all('SELECT * FROM time_bookings WHERE site_id = ?', site.id)).length, 120);
+    const bookings = await db.all(`SELECT b.*, w.operational_date, w.shift, w.work_time, w.booked_hours
+      FROM time_bookings b JOIN work_days w ON w.id = b.work_day_id WHERE b.site_id = ?`, site.id);
+    assert.equal(bookings.length, 120);
+    for (const booking of bookings) {
+      assert.ok(booking.hours <= booking.work_time);
+      assert.ok(booking.booked_hours <= booking.work_time);
+      assert.ok(isWorkingDay(booking.operational_date, expected.jurisdiction));
+      assert.equal(booking.created_by, editor.id);
+      assert.equal(booking.created_at, booking.shift === 'night'
+        ? `${shiftDay(booking.operational_date, 1)}T06:00:00.000Z`
+        : `${booking.operational_date}T16:00:00.000Z`);
+    }
+  }
+}));
+
 // PR #229 made the fixture dates follow DEMO_REFERENCE_DAY but left the cleanup
 // keyed on the dataset being written, so an anchor change stranded the rows the
 // previous day had created. asset_positions keys on (asset_id, valid_from): the
@@ -523,9 +629,13 @@ test('an apply at a later reference day replaces the stored fixture instead of c
     SELECT asset_id FROM asset_positions WHERE valid_to IS NULL GROUP BY asset_id HAVING COUNT(*) > 1)`)).count),
   0, 'an asset kept two open positions across the anchor change');
   // The stored rows are rebuilt for the new day instead of surviving the move.
+  // The calendar shift is 19 days, but the raw Italian diary start (31 October)
+  // falls on a Saturday: the first working day is Monday 2 November, 21 days
+  // after the November anchor start.
   const moved = 19; // 2026-11-19 to 2026-12-08
+  const firstWorkingDayMove = 21;
   for (const table of ['diary', 'work_days']) {
-    assert.equal(await earliest(table), shiftDay(novemberDays[table], moved), `${table} kept the old day`);
+    assert.equal(await earliest(table), shiftDay(novemberDays[table], firstWorkingDayMove), `${table} kept the old day`);
   }
   assert.equal((await db.get("SELECT start_date FROM sites WHERE code = 'NL-IT-01'")).start_date,
     shiftDay('2026-09-07', moved), 'the site window kept the old day');
