@@ -75,6 +75,11 @@ notice that passes here is exactly a notice that passes the server gate. The ret
 only looks at the presence of categories; it does not judge a period, because the period is
 the controller's decision.
 
+`idempotency_keys` is not a controller retention category: it is a functional replay cache, it
+stays outside retention cleanup, and any external purge must respect the 30-day offline replay
+window. Backups, restore, and their verification are deployment responsibilities and are not
+claims made by the repository.
+
 Integration disclosure matches the configured environment against the `services` rows of the
 notice, case-insensitively, on each row's name and purpose. Two integrations follow the
 server's own resolution rather than the variables alone:
