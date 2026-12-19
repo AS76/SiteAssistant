@@ -182,8 +182,11 @@ Preconditions and behaviour:
   declared objects, so existing imports keep working. FITT declares one object per attachment
   at `synthetic/fitt/<site>/<kind>/<name>` with deterministic `text/plain` bytes, size and
   `content_sha256`; the body names the file and its synthetic prompt and states that it is a
-  placeholder, never a photograph, with no personal data. Northline keeps
-  `synthetic/northline/...` locators and its quality and document attachments. Before an upload
+  placeholder, never a photograph, with no personal data. Northline declares
+  its 88 diary attachments as deterministic one-page PDFs under
+  `synthetic/northline/<site>/diary/*.pdf` that render the entry text, accepted
+  by the diary allowlist, and keeps `synthetic/northline/...` locators for its
+  quality and document attachments. Before an upload
   the FITT rows are checked against the declared objects: a row without an object, an object
   without a row, a duplicate locator or drifted bytes fail and name the locator.
   `--upload-attachments` needs `S3_ENDPOINT`, `S3_BUCKET`, `S3_ACCESS_KEY` and `S3_SECRET_KEY`;

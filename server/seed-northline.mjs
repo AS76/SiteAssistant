@@ -49,6 +49,82 @@ const id = (...parts) => {
 };
 const number = (prefix, index) => `${prefix}-${String(index + 1).padStart(2, '0')}`;
 
+// A deterministic one-page PDF for a Northline diary attachment. The bytes
+// depend only on the filename and the diary text: no clock, metadata dates or
+// random /ID, so every rebuild produces the same size and SHA-256. The diary
+// register accepts only PDFs and images, never text/plain.
+const pdfWinAnsi = value => {
+  const normalized = String(value)
+    .replace(/\r\n?/g, '\n')
+    .replace(/[\u2018\u2019\u02bc]/g, "'")
+    .replace(/[\u201c\u201d]/g, '"')
+    .replace(/[\u2013\u2014]/g, '-')
+    .replace(/\u2026/g, '...')
+    .replace(/\u00a0/g, ' ');
+  let encoded = '';
+  for (const char of normalized) {
+    const code = char.codePointAt(0);
+    if (code === 10) encoded += '\n';
+    else if (code >= 0x20 && code <= 0x7e) encoded += char;
+    else if (code >= 0xa0 && code <= 0xff) encoded += String.fromCharCode(code);
+    else if (code === 9) encoded += ' ';
+    else encoded += '?';
+  }
+  return encoded;
+};
+const wrapPdfLines = (text, width = 92) => {
+  const lines = [];
+  for (const paragraph of text.split('\n')) {
+    if (!paragraph) { lines.push(''); continue; }
+    let current = '';
+    for (const word of paragraph.split(/\s+/).filter(Boolean)) {
+      if (current.length && current.length + 1 + word.length > width) {
+        lines.push(current);
+        current = '';
+      }
+      if (!current.length && word.length > width) {
+        for (let index = 0; index < word.length; index += width) lines.push(word.slice(index, index + width));
+        continue;
+      }
+      current = current.length ? `${current} ${word}` : word;
+    }
+    if (current.length) lines.push(current);
+  }
+  return lines.length ? lines : [''];
+};
+function diaryPdf(filename, text) {
+  const lines = wrapPdfLines(pdfWinAnsi(`${filename}\n${text}`));
+  const escape = line => line.replace(/[\\()]/g, '\\$&');
+  const stream = ['BT', '/F1 11 Tf', '50 792 Td', '14 TL',
+    ...lines.map(line => `(${escape(line)}) Tj\nT*`), 'ET', ''].join('\n');
+  const objects = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>',
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>',
+    `<< /Length ${Buffer.byteLength(stream, 'latin1')} >>\nstream\n${stream}endstream`,
+  ];
+  const chunks = [];
+  let offset = 0;
+  const push = value => {
+    const buffer = Buffer.from(value, 'latin1');
+    chunks.push(buffer);
+    offset += buffer.length;
+  };
+  push('%PDF-1.4\n%\xE2\xE3\xCF\xD3\n');
+  const offsets = [];
+  for (const [index, body] of objects.entries()) {
+    offsets.push(offset);
+    push(`${index + 1} 0 obj\n${body}\nendobj\n`);
+  }
+  const startxref = offset;
+  push(`xref\n0 ${objects.length + 1}\n`);
+  push('0000000000 65535 f \n');
+  for (const position of offsets) push(`${String(position).padStart(10, '0')} 00000 n \n`);
+  push(`trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${startxref}\n%%EOF\n`);
+  return Buffer.concat(chunks);
+}
+
 const SITES = [
   { code: 'NL-IT-01', jurisdiction: 'IT', contentLanguage: 'it', timeZone: 'Europe/Rome', start: '2026-09-07', finish: '2027-02-27',
     diaryStart: '2026-10-12', name: 'Northline Piacenza — Impianto intralogistico', location: 'Zona simulata, Piacenza, Italia' },
@@ -763,15 +839,17 @@ function addTasksAndDiary({ site, key, day, stamp, wbsId, owner, editor, verifie
       impediments: local(obstruction ?? ['Nessun impedimento registrato.', 'No issues recorded.']),
       time_zone: site.timeZone, day_cutoff_time: '06:00', created_at: createdAt,
     });
-    const filename = `synthetic-${site.code}-${date}-${shift}.txt`;
-    // Il contenuto e' derivato in memoria: con --upload-attachments quegli stessi
-    // byte vengono caricati allo stesso locator, cosi' la demo apre un file vero.
-    const sample = `${filename}\n${local(actual)}\n`;
-    noteAttachmentObject(sample, `synthetic/northline/${site.code}/diary/${filename}`, 'text/plain');
+    // The diary register accepts only PDF and image attachments. The one-page
+    // PDF is built from the entry text in memory: with --upload-attachments
+    // those exact bytes are uploaded at the same locator, so the demo opens a
+    // real file the register itself would have accepted.
+    const filename = `synthetic-${site.code}-${date}-${shift}.pdf`;
+    const pdf = diaryPdf(filename, local(actual));
+    noteAttachmentObject(pdf, `synthetic/northline/${site.code}/diary/${filename}`, 'application/pdf');
     addSite('attachments', {
       id: key('diary-attachment', index, shift), entity_type: 'diary', entity_id: diaryId,
-      filename, mime: 'text/plain', size: Buffer.byteLength(sample),
-      content_sha256: createHash('sha256').update(sample).digest('hex'),
+      filename, mime: 'application/pdf', size: pdf.length,
+      content_sha256: createHash('sha256').update(pdf).digest('hex'),
       storage_locator: `synthetic/northline/${site.code}/diary/${filename}`,
       uploaded_by: editor.id, created_at: createdAt,
     });
