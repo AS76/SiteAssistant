@@ -15,7 +15,10 @@
 // only while the status is 'requested'; from the inspection onwards the files are
 // shown as frozen.
 
-import { formatQualityInstant } from './quality-ui.mjs';
+import {
+  formatQualityInstant, qualityNcrNumber, referenceAssetLabel, referenceDocumentRevisionLabel,
+  referenceMemberLabel, referencePlaceLabel,
+} from './quality-ui.mjs';
 import { statusGlyphMarkup } from './status-glyphs.mjs';
 
 export const formatWirInstant = formatQualityInstant;
@@ -56,7 +59,7 @@ export const wirMessageKeys = Object.freeze([
   'wirPlaceChoose', 'wirPlaceRequired', 'wirUuidHint', 'wirNoPlace',
   'wirErrorConflict', 'wirErrorTransition', 'wirErrorSelfInspect', 'wirErrorNotFound', 'wirErrorEvidenceFrozen',
   'wirErrorReference', 'wirErrorRevisionNotIssued', 'wirErrorNumberExists', 'wirErrorForbidden',
-  'optional', 'cancel', 'save',
+  'optional', 'cancel', 'save', 'coreUnknown',
 ]);
 
 const statusKeys = {
@@ -92,7 +95,11 @@ function context(ctx = {}) {
     userId: ctx.userId,
     offline: Boolean(ctx.offline),
     places: Array.isArray(ctx.places) ? ctx.places : [],
+    assets: Array.isArray(ctx.assets) ? ctx.assets : [],
+    documents: Array.isArray(ctx.documents) ? ctx.documents : [],
+    members: Array.isArray(ctx.members) ? ctx.members : [],
     ncrs: Array.isArray(ctx.ncrs) ? ctx.ncrs : [],
+    wirs: Array.isArray(ctx.wirs) ? ctx.wirs : [],
   };
 }
 
@@ -220,9 +227,7 @@ function placeOptions(ctx) {
 }
 
 function placeLabel(placeId, ctx) {
-  const { places } = context(ctx);
-  if (!placeId) return null;
-  return places.find(place => place.id === placeId)?.name || null;
+  return referencePlaceLabel(placeId, ctx);
 }
 
 function statusBadgeMarkup(row, ctx) {
@@ -239,7 +244,7 @@ export function wirFiltersMarkup(filters = {}, ctx = {}) {
   const placeList = placeOptions(ctx);
   const placeSelectOptions = [`<option value="">${esc(t('wirAllPlaces'))}</option>`]
     .concat(placeList.map(place =>
-      `<option value="${esc(place.id)}"${filters.placeId === place.id ? ' selected' : ''}>${esc(place.name || place.id)}</option>`)).join('');
+      `<option value="${esc(place.id)}"${filters.placeId === place.id ? ' selected' : ''}>${esc(place.name || t('coreUnknown'))}</option>`)).join('');
   return `<div class="quality-toolbar wir-toolbar">
     <label class="field quality-filter"><span>${esc(t('wirFilterStatus'))}</span>
       <select data-wir-filter="status">${statusOptions}</select></label>
@@ -259,7 +264,7 @@ export function wirRow(row, ctx = {}) {
     <td data-label="${esc(t('wirNumber'))}"><button type="button" data-command="wir-open" data-id="${esc(wir.id)}">${esc(wirNumber(wir) || '—')}</button></td>
     <td data-label="${esc(t('wirTitleField'))}">${esc(wir.title || '—')}</td>
     <td data-label="${esc(t('wirStatus'))}">${statusBadgeMarkup(wir, ctx)}</td>
-    <td data-label="${esc(t('wirPlace'))}">${esc(placeLabel(wir.placeId, ctx) || wir.placeId || t('wirNoPlace'))}</td>
+    <td data-label="${esc(t('wirPlace'))}">${esc(placeLabel(wir.placeId, ctx) || t('coreUnknown'))}</td>
     <td data-label="${esc(t('wirRequestedAt'))}">${esc(formatWirInstant(wir.requestedAt, language))}</td>
   </tr>`;
 }
@@ -307,7 +312,7 @@ function placeControl(ctx) {
   return `<label class="field" for="wir-place"><span>${esc(t('wirPlace'))} *</span>
     <select id="wir-place" name="placeId" required>
       <option value="">${esc(t('wirPlaceChoose'))}</option>
-      ${places.map(place => `<option value="${esc(place.id)}">${esc(place.name || place.id)}</option>`).join('')}
+      ${places.map(place => `<option value="${esc(place.id)}">${esc(place.name || t('coreUnknown'))}</option>`).join('')}
     </select></label>`;
 }
 
@@ -361,7 +366,7 @@ function inspectForm(wir, ctx) {
   // inspection, so it is never offered in the first place.
   const linkableNcrs = ncrs.filter(ncr => ncr.status !== 'cancelled');
   const ncrOptions = [`<option value="">${esc(t('wirNoNcr'))}</option>`]
-    .concat(linkableNcrs.map(ncr => `<option value="${esc(ncr.id)}">${esc(ncr.displayNumber || ncr.display_number || ncr.id)}</option>`)).join('');
+    .concat(linkableNcrs.map(ncr => `<option value="${esc(ncr.id)}">${esc(qualityNcrNumber(ncr) || t('coreUnknown'))}</option>`)).join('');
   const body = `<h4>${esc(t('wirInspect'))}</h4>
     <fieldset class="wir-outcomes">
       <legend>${esc(t('wirOutcome'))} *</legend>
@@ -430,12 +435,25 @@ function attachmentsMarkup(wir, ctx) {
     </li>`).join('')}</ul>`;
 }
 
-function fact(value, ctx, missingKey = 'wirNoPlace') {
-  const { esc, t, places } = context(ctx);
-  if (value == null || value === '') return esc(t(missingKey));
-  // A place is shown by its name when the reference list carries it.
-  const named = places.find(place => place.id === value)?.name;
-  return named ? esc(named) : `<code>${esc(value)}</code>`;
+function ncrLabel(ncrId, ctx) {
+  if (!ncrId) return null;
+  const { ncrs } = context(ctx);
+  const row = ncrs.find(item => item && item.id === ncrId);
+  if (!row) return null;
+  return qualityNcrNumber(row) || null;
+}
+
+function supersededWirLabel(wirId, ctx) {
+  if (!wirId) return null;
+  const { wirs } = context(ctx);
+  const row = wirs.find(item => item && item.id === wirId);
+  if (!row) return null;
+  return wirNumber(row) || null;
+}
+
+function referenceFact(label, ctx) {
+  const { esc, t } = context(ctx);
+  return esc(label || t('coreUnknown'));
 }
 
 // The modal body for one WIR: head facts, description, timeline, attachments and
@@ -451,17 +469,17 @@ export function wirDetailMarkup(row, ctx = {}) {
   parts.push(`<dl class="detail-grid quality-meta">
     <div><dt>${esc(t('wirNumber'))}</dt><dd>${esc(wirNumber(wir) || '—')}</dd></div>
     <div><dt>${esc(t('wirStatus'))}</dt><dd>${statusBadgeMarkup(wir, ctx)}</dd></div>
-    <div><dt>${esc(t('wirPlace'))}</dt><dd>${fact(wir.placeId, ctx)}</dd></div>
-    <div><dt>${esc(t('wirAsset'))}</dt><dd>${fact(wir.assetId, ctx)}</dd></div>
-    <div><dt>${esc(t('wirDocumentRevision'))}</dt><dd>${fact(wir.documentRevisionId, ctx)}</dd></div>
+    <div><dt>${esc(t('wirPlace'))}</dt><dd>${referenceFact(referencePlaceLabel(wir.placeId, ctx), ctx)}</dd></div>
+    <div><dt>${esc(t('wirAsset'))}</dt><dd>${referenceFact(referenceAssetLabel(wir.assetId, ctx), ctx)}</dd></div>
+    <div><dt>${esc(t('wirDocumentRevision'))}</dt><dd>${referenceFact(referenceDocumentRevisionLabel(wir.documentRevisionId, ctx), ctx)}</dd></div>
     <div><dt>${esc(t('wirItpPoint'))}</dt><dd>${esc(wir.itpPointCode || t('wirNoPlace'))}</dd></div>
     <div><dt>${esc(t('wirExternalReference'))}</dt><dd>${esc(wir.externalReference || t('wirNoPlace'))}</dd></div>
-    <div><dt>${esc(t('wirRequestedBy'))}</dt><dd><code>${esc(wir.requestedById || '—')}</code></dd></div>
+    <div><dt>${esc(t('wirRequestedBy'))}</dt><dd>${referenceFact(referenceMemberLabel(wir.requestedById, ctx), ctx)}</dd></div>
     <div><dt>${esc(t('wirRequestedAt'))}</dt><dd>${esc(formatWirInstant(wir.requestedAt, language))}</dd></div>
-    <div><dt>${esc(t('wirInspector'))}</dt><dd>${wir.inspectorId ? `<code>${esc(wir.inspectorId)}</code>` : esc(t('wirNoPlace'))}</dd></div>
+    <div><dt>${esc(t('wirInspector'))}</dt><dd>${referenceFact(referenceMemberLabel(wir.inspectorId, ctx), ctx)}</dd></div>
     <div><dt>${esc(t('wirInspectedAt'))}</dt><dd>${esc(formatWirInstant(wir.inspectedAt, language))}</dd></div>
-    <div><dt>${esc(t('wirLinkedNcr'))}</dt><dd>${wir.qualityNcrId ? `<code>${esc(wir.qualityNcrId)}</code>` : esc(t('wirNoPlace'))}</dd></div>
-    <div><dt>${esc(t('wirSupersedes'))}</dt><dd>${wir.supersedesWirId ? `<code>${esc(wir.supersedesWirId)}</code>` : esc(t('wirNoPlace'))}</dd></div>
+    <div><dt>${esc(t('wirLinkedNcr'))}</dt><dd>${referenceFact(ncrLabel(wir.qualityNcrId, ctx), ctx)}</dd></div>
+    <div><dt>${esc(t('wirSupersedes'))}</dt><dd>${referenceFact(supersededWirLabel(wir.supersedesWirId, ctx), ctx)}</dd></div>
     <div><dt>${esc(t('wirVersion'))}</dt><dd>${esc(wir.version)}</dd></div>
     <div><dt>${esc(t('wirCreatedAt'))}</dt><dd>${esc(formatWirInstant(wir.createdAt, language))}</dd></div>
     <div><dt>${esc(t('wirUpdatedAt'))}</dt><dd>${esc(formatWirInstant(wir.updatedAt, language))}</dd></div>

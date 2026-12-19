@@ -535,6 +535,73 @@ test('switching site resets the site-specific place filter', () => {
   assert.match(select, /wirFilters = \{ \.\.\.wirFilters, placeId: '' \}/);
 });
 
+test('detail resolves references to readable labels and never prints identifiers', () => {
+  const uuid = {
+    place: '11111111-1111-4111-8111-111111111111',
+    asset: '22222222-2222-4222-8222-222222222222',
+    revision: '33333333-3333-4333-8333-333333333333',
+    requester: '44444444-4444-4444-8444-444444444444',
+    inspector: '55555555-5555-4555-8555-555555555555',
+    ncr: '66666666-6666-4666-8666-666666666666',
+    supersedes: '77777777-7777-4777-8777-777777777777',
+  };
+  const row = wir({
+    status: 'failed', placeId: uuid.place, assetId: uuid.asset, documentRevisionId: uuid.revision,
+    requestedById: uuid.requester, inspectorId: uuid.inspector,
+    qualityNcrId: uuid.ncr, supersedesWirId: uuid.supersedes,
+    inspectedAt: '2026-02-02T09:00:00.000Z', outcomeNote: 'Synthetic outcome note',
+  });
+  const html = wirDetailMarkup(row, context('viewer', {
+    places: [{ id: uuid.place, name: 'Synthetic place', code: 'PL-01' }],
+    assets: [{ id: uuid.asset, tag: 'TAG-01', name: 'Synthetic pump' }],
+    documents: [{ id: 'doc-1', displayNumber: 'DOC-001',
+      revisions: [{ id: uuid.revision, seq: 2, label: 'B' }] }],
+    members: [{ user_id: uuid.requester, name: 'Synthetic Requester' },
+      { user_id: uuid.inspector, name: 'Synthetic Inspector' }],
+    ncrs: [{ id: uuid.ncr, displayNumber: 'NCR-0007', status: 'issued' }],
+    wirs: [{ id: uuid.supersedes, displayNumber: 'WIR-0004' }],
+  }));
+  assert.ok(html.includes('Synthetic place · PL-01'));
+  assert.ok(html.includes('TAG-01 · Synthetic pump'));
+  assert.ok(html.includes('DOC-001 · B'));
+  assert.ok(html.includes('Synthetic Requester'));
+  assert.ok(html.includes('Synthetic Inspector'));
+  assert.ok(html.includes('NCR-0007'));
+  assert.ok(html.includes('WIR-0004'));
+  assert.doesNotMatch(html, /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i);
+});
+
+test('missing detail references show the neutral label in both languages', () => {
+  const uuid = {
+    place: '11111111-1111-4111-8111-111111111111',
+    asset: '22222222-2222-4222-8222-222222222222',
+    revision: '33333333-3333-4333-8333-333333333333',
+    requester: '44444444-4444-4444-8444-444444444444',
+    inspector: '55555555-5555-4555-8555-555555555555',
+    ncr: '66666666-6666-4666-8666-666666666666',
+    supersedes: '77777777-7777-4777-8777-777777777777',
+  };
+  for (const language of ['it', 'en']) {
+    const translate = key => messages[language][key] ?? key;
+    const row = wir({
+      status: 'failed', placeId: uuid.place, assetId: uuid.asset, documentRevisionId: uuid.revision,
+      requestedById: uuid.requester, inspectorId: uuid.inspector,
+      qualityNcrId: uuid.ncr, supersedesWirId: uuid.supersedes,
+      inspectedAt: '2026-02-02T09:00:00.000Z', outcomeNote: 'Synthetic outcome note',
+    });
+    const html = wirDetailMarkup(row, context('viewer', {
+      t: translate, language, places: [], assets: [], documents: [], members: [], ncrs: [], wirs: [],
+    }));
+    const neutral = language === 'it' ? 'Non disponibile' : 'Not available';
+    assert.equal(messages[language].coreUnknown, neutral);
+    assert.ok(html.split(neutral).length - 1 >= 7, language);
+    assert.doesNotMatch(html, /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i);
+    const list = wirRow(row, { t: translate, language, role: 'viewer', places: [] });
+    assert.ok(list.includes(neutral));
+    assert.doesNotMatch(list, /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i);
+  }
+});
+
 test('the inspection selector never offers a cancelled NCR', () => {
   const html = wirDetailMarkup(wir({ status: 'requested' }), context('owner', {
     ncrs: [
