@@ -1,5 +1,5 @@
 {
-  "code_commit": "e3132a15",
-  "reviewed_at": "2026-12-12",
-  "note": "Code commit the manual was reviewed against for v0.2.0: v0.1.1 e7ff44cf plus the Rev2 refresh (#290, e82a9689) and the blocking KPI/320-cover polish (#292, e3132a15). The manual release-status and demo-version pages are aligned to v0.2.0; full manual screenshots are the Max verification set, not a complete refresh."
+  "code_commit": "65954986b1289b825420827f94c8ae4421f1915d",
+  "reviewed_at": "2026-12-19",
+  "note": "Manual aligned to main @ 65954986 (post-v0.2.0): invite-only access with closed public access requests, URL-fragment invitation/reset tokens, 12-hour idle session timeout, active-session list and revocation, last-passkey removal with password fallback, fresh proof for passkey changes, decoupled reset with 60 s cooldown, approved privacy notice required for onboarding, versioned notice re-acknowledgement, separate revocable consent, AI instance switch and per-site authorisation gate, minimal preset for new sites, hosted demo retired (#330)."
 }

@@ -3,7 +3,7 @@ title: Data protection in Italy and the European Union
 description: EU GDPR and Italian data protection references for independent SiteAssistant installations.
 ---
 
-> General background only: not a compliance certification, the employer's privacy notice or case-specific legal advice. The public demo is reserved for synthetic data.
+> General background only: not a compliance certification, the employer's privacy notice or case-specific legal advice. The demo configuration is reserved for synthetic data; the hosted demo has been retired.
 
 ## Legal framework
 

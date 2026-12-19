@@ -5,6 +5,8 @@ description: Release stabile pubblicata, tag preservati, controlli necessari e l
 
 # Stato della release
 
+> **Nota storica (2026-12-19).** I riferimenti alla demo descrivono lo stato alla data e non un servizio attivo; la demo ospitata è stata ritirata.
+
 ## Fonte di verità
 
 - **Release stabile pubblicata**: `v0.2.0` — rifinitura visiva Renaissance, 2026-12-12

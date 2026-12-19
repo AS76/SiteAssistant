@@ -1,6 +1,6 @@
 ---
 title: Esercizio dei diritti — demo SiteAssistant
-description: Procedura per accesso, rettifica, cancellazione, limitazione, opposizione e portabilità dei dati personali nella demo ospitata, e modalità di informazione degli utenti già registrati.
+description: Procedura per accesso, rettifica, cancellazione, limitazione, opposizione e portabilità dei dati personali nella configurazione demo, e modalità di informazione degli utenti già registrati.
 ---
 
 > **Stato del documento.** Bozza in attesa di revisione legale (Lex), verifica tecnica (Max) e approvazione del titolare prima della pubblicazione. La raccolta di nuove registrazioni resta bloccata fino alla pubblicazione dell'informativa completa e al superamento delle verifiche.

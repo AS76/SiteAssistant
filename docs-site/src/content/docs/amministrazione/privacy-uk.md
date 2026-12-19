@@ -3,7 +3,7 @@ title: Protezione dei dati nel Regno Unito
 description: Riferimenti UK GDPR, Data Protection Act e DUAA per installazioni autonome nel Regno Unito.
 ---
 
-> Riferimento generale, non parere legale né attestazione di conformità UK. La demo pubblica accetta soltanto dati sintetici e non riservati.
+> Riferimento generale, non parere legale né attestazione di conformità UK. La configurazione demo accetta soltanto dati sintetici e non riservati; la demo ospitata è stata ritirata.
 
 ## Normativa applicabile
 

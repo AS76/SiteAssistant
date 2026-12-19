@@ -1,6 +1,6 @@
 ---
 title: Exercising your rights — SiteAssistant demo
-description: Procedure for access, rectification, erasure, restriction, objection and portability of personal data in the hosted demo, and how already-registered users are informed.
+description: Procedure for access, rectification, erasure, restriction, objection and portability of personal data in the demo configuration, and how already-registered users are informed.
 ---
 
 > **Document status.** Draft pending legal review (Lex), technical verification (Max) and controller approval before publication. Collection of new registrations remains blocked until the complete notice is published and the checks are passed.

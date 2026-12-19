@@ -1,6 +1,6 @@
 ---
 title: Demo terms of use
-description: "Terms for using the hosted SiteAssistant demo: purpose, allowed use, limits, responsibilities, suspension and applicable law. Separate from the privacy notice."
+description: "Terms for using the SiteAssistant demo configuration on a self-hosted installation: purpose, allowed use, limits, responsibilities, suspension and applicable law. Separate from the privacy notice."
 ---
 
 > **Document status.** Draft pending legal review (Lex) and controller approval before publication. It is separate from the [privacy notice](../privacy-demo-informativa/) and does not assert invented legal bases: legal points are pending Lex and the controller.
@@ -9,7 +9,7 @@ description: "Terms for using the hosted SiteAssistant demo: purpose, allowed us
 
 ## 1. Purpose of the demo
 
-The hosted SiteAssistant demo exists solely to **evaluate the product** before any adoption. It is not a production service and is not offered for real site operations.
+The SiteAssistant demo configuration exists solely to **evaluate the product** on a self-hosted installation before any adoption. It is not a production service and is not offered for real site operations. The project does not operate or host a public demo service.
 
 ## 2. Allowed use
 
@@ -32,7 +32,7 @@ The hosted SiteAssistant demo exists solely to **evaluate the product** before a
 
 - These terms are **descriptive**: there is no acceptance checkbox and no acceptance is recorded; activating an account does not constitute acceptance of these terms.
 - **Acknowledging the privacy notice** is an action **separate from consent**: the notice does not require consent and acknowledging it is not a condition of use.
-- The **AI assistant is currently disabled** on the hosted demo: no data is sent to AI providers. If it were reactivated, its use would be described in the [privacy notice](../privacy-demo-informativa/).
+- In the demo configuration the **AI assistant is disabled by default**: no data is sent to AI providers. Where an owner enables it on their own installation, the authorisation controls described in the [privacy notice](../privacy-demo-informativa/) apply.
 
 ## 6. Access and suspension
 

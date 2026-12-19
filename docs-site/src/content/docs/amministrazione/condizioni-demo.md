@@ -1,6 +1,6 @@
 ---
 title: Condizioni d'uso della demo
-description: "Condizioni per l'utilizzo della demo ospitata di SiteAssistant: finalità, uso consentito, limiti, responsabilità, sospensione e legge applicabile. Documento separato dall'informativa privacy."
+description: "Condizioni per l'utilizzo della configurazione demo di SiteAssistant su installazione autonoma: finalità, uso consentito, limiti, responsabilità, sospensione e legge applicabile. Documento separato dall'informativa privacy."
 ---
 
 > **Stato del documento.** Bozza in attesa di revisione legale (Lex) e approvazione del titolare prima della pubblicazione. È separata dall'[informativa privacy](../privacy-demo-informativa/) e non contiene basi giuridiche inventate: i punti legali sono in attesa di Lex e del titolare.
@@ -9,7 +9,7 @@ description: "Condizioni per l'utilizzo della demo ospitata di SiteAssistant: fi
 
 ## 1. Scopo della demo
 
-La demo ospitata di SiteAssistant serve esclusivamente a **valutare il prodotto** prima di un'eventuale adozione. Non è un servizio di produzione e non è offerta per l'uso operativo reale di cantieri.
+La configurazione demo di SiteAssistant serve esclusivamente a **valutare il prodotto** su un'installazione autonoma prima di un'eventuale adozione. Non è un servizio di produzione e non è offerta per l'uso operativo reale di cantieri. Il progetto non gestisce e non ospita un servizio demo pubblico.
 
 ## 2. Uso consentito
 
@@ -32,7 +32,7 @@ La demo ospitata di SiteAssistant serve esclusivamente a **valutare il prodotto*
 
 - Le presenti condizioni sono **descrittive**: non esiste una casella di accettazione e nessuna accettazione viene registrata; l'attivazione di un account non costituisce accettazione delle condizioni.
 - La **presa visione dell'informativa privacy** è un'azione **distinta dal consenso**: l'informativa non richiede consenso e la sua presa visione non è una condizione d'uso.
-- L'**assistente AI è attualmente disattivato** sulla demo ospitata: nessun dato viene inviato a provider AI. Se venisse riattivato, il suo uso sarebbe descritto nell'[informativa privacy](../privacy-demo-informativa/).
+- Nella configurazione demo l'**assistente AI è disattivato per impostazione predefinita**: nessun dato viene inviato a provider AI. Dove un proprietario lo attiva sulla propria installazione si applicano i controlli di autorizzazione descritti nell'[informativa privacy](../privacy-demo-informativa/).
 
 ## 6. Accesso e sospensione
 

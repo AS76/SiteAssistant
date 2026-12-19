@@ -1,11 +1,11 @@
 ---
-title: Versione della demo
-description: Quale applicazione è distribuita, quale documentazione la descrive e come verificare i due valori.
+title: Versione dell'installazione
+description: Quale applicazione esegue l'installazione, quale documentazione la descrive e come verificare i due valori.
 ---
 
-# Versione della demo
+# Versione dell'installazione
 
-Questa pagina rende confrontabili la documentazione che stai leggendo e l’applicazione disponibile sulla demo.
+Questa pagina rende confrontabili la documentazione che stai leggendo e l'installazione da cui la stai usando, il cui indirizzo è fornito da chi la gestisce.
 
 Con la release stabile `v0.2.0` (tag creato il 2026-12-12):
 
@@ -22,11 +22,11 @@ Con la release stabile `v0.2.0` (tag creato il 2026-12-12):
 
 ## Come verificare
 
-- Aprire `<URL_DEMO>/sw.js` e cercare `siteassistant-v15-109`, dove `<URL_DEMO>` è l’indirizzo della demo fornito dall’operatore.
-- Aprire `<URL_API>/api/health`, dove `<URL_API>` è l’URL di base dell’API fornito dall’operatore insieme all’indirizzo della demo: deve rispondere `200` con `"status":"ok"` e `"auth_bypass":false`.
+- Aprire `<URL_INSTALLAZIONE>/sw.js` e cercare `siteassistant-v15-109`, dove `<URL_INSTALLAZIONE>` è l'indirizzo dell'installazione fornito dall'operatore.
+- Aprire `<URL_API>/api/health`, dove `<URL_API>` è l'URL di base dell'API fornito dall'operatore insieme all'indirizzo dell'installazione: deve rispondere `200` con `"status":"ok"` e `"auth_bypass":false`.
 - Aprire la pagina [API REST](../../riferimento/api/) per il contratto pubblico.
 - Aprire la pagina [Stato della release](../../amministrazione/release-status/) per la situazione corrente e i limiti noti.
 
 ## Perché è utile
 
-La documentazione descrive un comportamento, non una data. Questo riquadro permette a chi prova la demo di capire subito se sta usando la versione descritta o una successiva, senza aprire il repository.
+La documentazione descrive un comportamento, non una data. Questo riquadro permette a chi usa l'installazione di capire subito se sta usando la versione descritta o una successiva, senza aprire il repository.
