@@ -3,7 +3,7 @@ title: Privacy e responsabilità di installazione
 description: Distribuzione autonoma, responsabilità sui dati e limiti reali delle funzioni privacy di SiteAssistant.
 ---
 
-> **Ambito di questa guida.** SiteAssistant è software libero distribuito per installazioni autonome. Questa pagina non è un'informativa privacy dell'organizzazione che lo utilizza, una certificazione di conformità, né consulenza legale. **La demo pubblica deve essere utilizzata soltanto con dati sintetici e non riservati.**
+> **Ambito di questa guida.** SiteAssistant è software libero distribuito per installazioni autonome. Questa pagina non è un'informativa privacy dell'organizzazione che lo utilizza, una certificazione di conformità, né consulenza legale. **La demo ospitata è stata ritirata e il progetto non offre un ambiente pubblico di valutazione: eventuali installazioni di valutazione sono separate e gestite da chi le rende disponibili.**
 
 ## Un'applicazione utilizzabile in Paesi diversi
 
@@ -17,13 +17,38 @@ La lingua dell'interfaccia (**IT/EN**), il luogo del server e il campo tecnico `
 
 | Situazione | Responsabilità da valutare |
 | --- | --- |
-| Azienda che installa SiteAssistant e decide perché e come utilizzare i dati | Normalmente agisce da **titolare del trattamento** per quelle finalità, salvo differenti rapporti con altre organizzazioni. |
-| Committente, impresa principale e subappaltatori che partecipano allo stesso progetto | Possono essere titolari distinti, contitolari o avere altri ruoli; la matrice tecnica degli accessi non determina il ruolo giuridico. |
-| Provider cloud, amministratore esterno o supporto che tratta dati per conto dell'organizzazione | Può essere **responsabile del trattamento**; servono, ove applicabili, istruzioni e accordi conformi alla legge. |
-| Autore che pubblica soltanto il codice e non accede ai dati delle installazioni indipendenti | Non è automaticamente responsabile del trattamento dei dati presenti su quelle installazioni. |
-| Soggetto che gestisce la demo pubblica o presta separatamente un servizio con dati e accessi propri | Deve valutare le responsabilità relative **a quel servizio**, indipendentemente dalla distribuzione del codice. |
+| Azienda o organizzazione che installa SiteAssistant e decide perché e come utilizzare i dati (titolare dell'istanza) | Normalmente agisce da **titolare del trattamento** per quelle finalità, salvo differenti rapporti con altre organizzazioni. |
+| Committente, impresa principale e subappaltatori che partecipano allo stesso progetto | Possono essere titolari autonomi, contitolari o avere altri ruoli; la matrice tecnica degli accessi non determina il ruolo giuridico. |
+| Fornitore cloud, amministratore esterno o supporto che tratta dati per conto dell'organizzazione | Può essere **responsabile del trattamento** quando tratta dati personali per conto del titolare, anche soltanto conservandoli (database gestito, object storage, backup), con istruzioni e accordi appropriati; ospitare il software non basta. |
+| Autore o maintainer del codice che pubblica soltanto il codice | **Non è titolare, responsabile del trattamento né DPO** dei dati delle installazioni indipendenti: pubblicare il software non equivale a trattare quei dati per conto del titolare. |
+| Eventuale servizio separato con dati e accessi propri, ad esempio un'installazione di valutazione gestita da terzi | Le responsabilità si valutano per la propria attività effettiva, indipendentemente dalla distribuzione del codice. |
+
+<!-- claim:maintainer-not-controller -->
+In particolare, il maintainer che distribuisce soltanto codice non è titolare, responsabile del trattamento né DPO dei dati delle installazioni indipendenti: pubblicare il software non equivale a trattare i dati di chi lo installa.
 
 Questi ruoli si valutano in base alle attività effettive, non semplicemente al nome di un contratto, al ruolo `owner` nell'applicazione o alla licenza open source.
+
+## Identità, contatti e modelli del titolare
+
+<a id="controller-identity"></a>
+### Identità e recapito del titolare
+
+- Identità e recapito del titolare, eventuale DPO, autorità di controllo, basi giuridiche, canali per i diritti e lingue devono essere completati dal titolare per la propria installazione; il progetto non li dichiara né li inventa.
+- Il DPO si indica solo se realmente nominato secondo i criteri applicabili.
+
+<a id="controller-contacts"></a>
+### Contatti separati
+
+<!-- claim:privacy-contact-separate -->
+Il contatto privacy del titolare è separato dal contatto tecnico, di prodotto e di sicurezza: il canale tecnico non riceve richieste sui diritti degli interessati.
+
+- Un accordo sul trattamento ai sensi dell'art. 28 serve quando un fornitore tratta dati personali per conto del titolare, anche soltanto conservandoli (database gestito, object storage, backup); il maintainer che pubblica soltanto il codice non tratta quei dati per il solo fatto di pubblicarlo. Non è un allegato automatico del software.
+
+<a id="controller-templates"></a>
+### Modelli IT/EN
+
+- I modelli IT/EN sono nel repository, fuori dal contenuto pubblicato del sito, non sono pubblicati come informativa e contengono celle `controller_to_confirm`: [modello italiano](https://github.com/AS76/SiteAssistant/blob/main/docs-site/templates/titolare-privacy.md) e [modello inglese](https://github.com/AS76/SiteAssistant/blob/main/docs-site/templates/titolare-privacy.en.md).
+- Nessun modello va pubblicato finché contiene celle `controller_to_confirm` non risolte o senza la revisione del titolare.
 
 ## Quali dati possono essere presenti
 
@@ -53,7 +78,7 @@ Il database applicativo è **SQLite per impostazione predefinita**, con PostgreS
 | Reporting | Può usare un database separato opzionale. |
 | Uso offline | Con operazioni in coda, l’uscita esegue un blocco locale: rimuove copia e cache, mette in quarantena le operazioni e tenta il logout server se online. Le operazioni restano recuperabili solo dopo l’accesso con l’identità originale; la schermata di blocco mostra il tempo restante della quarantena (massimo 30 giorni) e un comando per scartarle, e alla scadenza la riapertura dei dati offline elimina coda, copia e cache di quello spazio. Il replay non usa mai un’identità memorizzata: verifica l’account corrente dal server prima di ogni invio, quindi la precache o la sincronizzazione non possono sovrascrivere l’identità. Offline non è possibile revocare il cookie HttpOnly: la sessione server resta valida fino al ritorno della connessione. Non è implementata una cifratura locale. |
 
-Il soggetto che effettua l'installazione deve censire i fornitori effettivi, localizzazioni, contratti, accessi e trasferimenti. La configurazione della demo pubblica non è una configurazione obbligatoria per le altre installazioni.
+Il soggetto che effettua l'installazione deve censire i fornitori effettivi, localizzazioni, contratti, accessi e trasferimenti. La configurazione di un'eventuale installazione di valutazione separata non è una configurazione obbligatoria per le altre installazioni.
 
 ### Variabili di configurazione che riguardano la privacy
 

@@ -3,7 +3,7 @@ title: Checklist privacy per la messa in esercizio
 description: Metodo verificabile per installare SiteAssistant con dati reali, distinguendo controlli attuali, configurazioni e lacune.
 ---
 
-> **Non è un attestato.** Questa checklist è una traccia di verifica per l'organizzazione che gestisce l'installazione. Non certifica la conformità alla legge. Non caricare dati personali o contrattuali reali nella demo pubblica.
+> **Non è un attestato.** Questa checklist è una traccia di verifica per l'organizzazione che gestisce l'installazione. Non certifica la conformità alla legge. La demo ospitata è stata ritirata e il progetto non offre un ambiente pubblico di valutazione: non caricare dati personali o contrattuali reali in un'eventuale installazione di valutazione separata.
 
 ## Come documentare la decisione
 
@@ -53,6 +53,21 @@ Per ciascun controllo registrare **referente, esito, evidenza, data, azione corr
 **AI e servizi esterni.** L'assistente AI non è necessario all'installazione base. Quando è attivato, invia domande e dati dei record restituiti dai tool al provider del modello; la chiave si legge da `ASSISTANT_API_KEY` (la variabile storica `DEEPSEEK_API_KEY` è letta solo come ripiego) e, in quel caso, `ASSISTANT_BASE_URL` è obbligatoria: senza quell'endpoint la richiesta fallisce senza inviare nulla. L'endpoint predefinito **DeepSeek** resta solo per le installazioni con `DEEPSEEK_API_KEY`. Può essere impostato un endpoint compatibile diverso. L'attivazione per cantiere richiede una dichiarazione di trattamento lato server in `ASSISTANT_DISCLOSURE_JSON` (provider, modello, regione verificata, categorie di dati, conservazione, uso e versione dell'informativa): il titolare vede questi dati prima di attivare, deve confermare esplicitamente e il pulsante di attivazione resta disabilitato se il server dichiara la configurazione non idonea; un cantiere già attivo senza autorizzazione o con autorizzazione non più valida mostra lo stato mancante o scaduto e resta bloccato finché il titolare non autorizza di nuovo. Il controllo è sul server, prima del budget e di ogni chiamata al provider: se la dichiarazione manca o non è coperta dall'informativa approvata, se l'autorizzazione manca o non corrisponde, o se la chat non è autorizzata, la risposta è `409` con `ASSISTANT_AUTHORIZATION_REQUIRED` o `ASSISTANT_AUTHORIZATION_STALE` e nessun dato parte. Qualsiasi modifica a provider, modello, regione, categorie, conservazione, uso, versione dell'informativa o configurazione effettiva (origine endpoint, modello, routing) invalida l'autorizzazione fino a una nuova presa visione; non c'è ripiego automatico su un altro provider, modello, regione, conservazione o versione. La dichiarazione è un'attestazione dell'operatore letta dal software, non una verifica indipendente del contratto con il fornitore, dell'accordo sul trattamento (DPA), della regione effettiva o dell'informativa. L'assistente rifiuta inoltre le richieste di valutazione, giudizio, confronto o classifica delle prestazioni individuali dei lavoratori prima di chiamare il provider. Si disattiva per l'intera istanza con `ASSISTANT_INSTANCE_DISABLED=1`, oppure rimuovendo la chiave dalla configurazione del server e riavviando il servizio. Ogni cantiere ha un proprio interruttore dell'assistente, disattivato per impostazione predefinita, che il proprietario può cambiare; non esiste un interruttore per singolo utente. Valutare il fornitore, le categorie di dati, lo scopo, i trasferimenti e la conservazione **prima** di abilitarlo con dati personali. SMTP e storage oggetti possono coinvolgere terzi; la ricerca indirizzi è disattivata per impostazione predefinita (`GEOCODE_PROVIDER=off`): nessuna richiesta esterna parte se l'operatore non sceglie esplicitamente un fornitore, e la sola `GOOGLE_MAPS_API_KEY` non attiva nulla. Con `GEOCODE_PROVIDER=nominatim` invia il testo dell'indirizzo e lo User-Agent del server a **Nominatim** (dati OpenStreetMap); con `GEOCODE_PROVIDER=google` e `GOOGLE_MAPS_API_KEY` invia indirizzo e chiave a **Google Maps** (non l'IP del browser); `google` senza chiave fallisce chiuso come `off`; non c'è un ripiego automatico da un servizio all'altro. Le funzioni di cantieri, attività e diario funzionano senza ricerca; `GEOCODE_PROVIDER=off` non effettua richieste esterne.
 
 **Esportazioni.** Sono disponibili CSV di alcune viste, stampe dal browser e l'esportazione CSV del registro evidenze (`GET /api/sites/{site_id}/evidence-export`), limitata al proprio perimetro di dati e moduli. Nessuna di queste funzioni costituisce un export completo di tutto il cantiere o un'esportazione riferita a una persona.
+
+## M6 — Ruoli e contatti del titolare
+
+Il maintainer che pubblica soltanto il codice non è titolare, responsabile del trattamento né DPO dei dati delle installazioni indipendenti. Prima di pubblicare un'informativa dell'istanza, verificare:
+
+- [ ] identità e recapito del titolare;
+- [ ] eventuale DPO realmente nominato;
+- [ ] autorità di controllo;
+- [ ] basi giuridiche;
+- [ ] canali per i diritti e lingue;
+- [ ] separazione tra contatto privacy del titolare e contatto tecnico/prodotto/sicurezza;
+- [ ] eventuale DPA quando un fornitore tratta dati personali per conto del titolare, anche soltanto conservandoli (database gestito, object storage, backup);
+- [ ] assenza di celle `controller_to_confirm` nel testo pubblicato.
+
+I modelli da compilare sono nel repository, fuori dal manuale pubblicato: [modello italiano](https://github.com/AS76/SiteAssistant/blob/main/docs-site/templates/titolare-privacy.md) e [modello inglese](https://github.com/AS76/SiteAssistant/blob/main/docs-site/templates/titolare-privacy.en.md).
 
 ## Preflight di configurazione
 
