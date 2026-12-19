@@ -351,9 +351,11 @@ function clearSession(invalidate = false) {
   documentsCache.clear(); documentsLoading.clear();
   correspondenceCache.clear(); correspondenceLoading.clear();
   qualityCache.clear(); qualityLoading.clear();
-  qualityReferenceCache.clear(); qualityReferenceLoading.clear();
+  if (typeof qualityReferenceCache !== 'undefined') qualityReferenceCache.clear();
+  if (typeof qualityReferenceLoading !== 'undefined') qualityReferenceLoading.clear();
   wirCache.clear(); wirLoading.clear(); wirPlacesCache.clear(); wirNcrCache.clear();
-  wirReferenceCache.clear(); wirReferenceLoading.clear();
+  if (typeof wirReferenceCache !== 'undefined') wirReferenceCache.clear();
+  if (typeof wirReferenceLoading !== 'undefined') wirReferenceLoading.clear();
   session = null; privacyNotice = null; pendingLanguage = undefined; language = interfaceLanguage(); actor = ''; siteId = undefined; loadError = null; offlineScope = undefined; if (!sessionExpiredNotice) pendingOps = [];
   state = { sites: [], tasks: [], diary: [], attachments: [] };
   filters = { search: '', status: '', person: '', priority: '', kind: '' };
@@ -3212,8 +3214,10 @@ async function loadReferenceMembers(selected) {
 async function loadQualityReferences(selected, { force = false } = {}) {
   const user = session?.user?.id;
   const key = `${user ?? ''}:${selected}`;
-  if (!force && qualityReferenceCache.has(key)) return qualityReferenceCache.get(key);
-  if (qualityReferenceLoading.has(key)) return qualityReferenceLoading.get(key);
+  const cache = typeof qualityReferenceCache !== 'undefined' ? qualityReferenceCache : null;
+  const loadingCache = typeof qualityReferenceLoading !== 'undefined' ? qualityReferenceLoading : null;
+  if (cache && !force && cache.has(key)) return cache.get(key);
+  if (loadingCache?.has(key)) return loadingCache.get(key);
   const loading = Promise.all([
     freshApi.listPlaces(selected, { includeArchived: true }).catch(() => []),
     freshApi.listAssets(selected, { includeArchived: true }).catch(() => []),
@@ -3221,18 +3225,19 @@ async function loadQualityReferences(selected, { force = false } = {}) {
     loadReferenceMembers(selected),
   ]).then(([places, assets, documents, members]) => {
     const references = { places, assets, documents, members };
-    if (session?.user?.id === user && siteId === selected) qualityReferenceCache.set(key, references);
+    if (cache && session?.user?.id === user && siteId === selected) cache.set(key, references);
     return references;
-  }).finally(() => qualityReferenceLoading.delete(key));
-  qualityReferenceLoading.set(key, loading);
+  }).finally(() => loadingCache?.delete(key));
+  loadingCache?.set(key, loading);
   return loading;
 }
 function invalidateReferenceCache(cache, selected) {
+  if (!cache) return;
   for (const key of [...cache.keys()]) if (key.endsWith(`:${selected}`)) cache.delete(key);
 }
 function invalidateReferenceCaches(selected) {
-  invalidateReferenceCache(qualityReferenceCache, selected);
-  invalidateReferenceCache(wirReferenceCache, selected);
+  if (typeof qualityReferenceCache !== 'undefined') invalidateReferenceCache(qualityReferenceCache, selected);
+  if (typeof wirReferenceCache !== 'undefined') invalidateReferenceCache(wirReferenceCache, selected);
 }
 function invalidateQuality(selected) {
   const prefix = `${session?.user?.id ?? ''}:${selected}:`;
@@ -3531,9 +3536,11 @@ async function loadWirNcrs(selected, { force = false } = {}) {
 async function loadWirReferences(selected, row = null, { force = false } = {}) {
   const user = session?.user?.id;
   const key = `${user ?? ''}:${selected}`;
+  const cache = typeof wirReferenceCache !== 'undefined' ? wirReferenceCache : null;
+  const loadingCache = typeof wirReferenceLoading !== 'undefined' ? wirReferenceLoading : null;
   let references;
-  if (!force && wirReferenceCache.has(key)) references = wirReferenceCache.get(key);
-  else if (wirReferenceLoading.has(key)) references = await wirReferenceLoading.get(key);
+  if (cache && !force && cache.has(key)) references = cache.get(key);
+  else if (loadingCache?.has(key)) references = await loadingCache.get(key);
   else {
     const loading = Promise.all([
       freshApi.listPlaces(selected, { includeArchived: true }).catch(() => []),
@@ -3544,10 +3551,10 @@ async function loadWirReferences(selected, row = null, { force = false } = {}) {
       freshApi.listQualityWirs(selected, { limit: QUALITY_WIR_LIST_LIMIT }).catch(() => []),
     ]).then(([places, assets, documents, members, ncrs, wirs]) => {
       const refs = { places, assets, documents, members, ncrs, wirs };
-      if (session?.user?.id === user && siteId === selected) wirReferenceCache.set(key, refs);
+      if (cache && session?.user?.id === user && siteId === selected) cache.set(key, refs);
       return refs;
-    }).finally(() => wirReferenceLoading.delete(key));
-    wirReferenceLoading.set(key, loading);
+    }).finally(() => loadingCache?.delete(key));
+    loadingCache?.set(key, loading);
     references = await loading;
   }
   if (row) {
@@ -3566,7 +3573,7 @@ async function loadWirReferences(selected, row = null, { force = false } = {}) {
     }
     if (changed) {
       references = { ...references, wirs, ncrs };
-      if (session?.user?.id === user && siteId === selected) wirReferenceCache.set(key, references);
+      if (cache && session?.user?.id === user && siteId === selected) cache.set(key, references);
     }
   }
   return references;
@@ -7430,9 +7437,11 @@ function selectSite(id) {
   if (!state.sites.some(site => site.id === id)) return;
   wbsLoad = null; wbsCache.clear(); resetCore(); documentsCache.clear(); documentsLoading.clear();
   correspondenceCache.clear(); correspondenceLoading.clear();
-  qualityReferenceCache.clear(); qualityReferenceLoading.clear();
+  if (typeof qualityReferenceCache !== 'undefined') qualityReferenceCache.clear();
+  if (typeof qualityReferenceLoading !== 'undefined') qualityReferenceLoading.clear();
   wirCache.clear(); wirLoading.clear(); wirPlacesCache.clear(); wirNcrCache.clear();
-  wirReferenceCache.clear(); wirReferenceLoading.clear();
+  if (typeof wirReferenceCache !== 'undefined') wirReferenceCache.clear();
+  if (typeof wirReferenceLoading !== 'undefined') wirReferenceLoading.clear();
   // The place filter is site-specific: keep it across a site switch and the
   // register asks the new site for a place it does not have.
   wirFilters = { ...wirFilters, placeId: '' };
