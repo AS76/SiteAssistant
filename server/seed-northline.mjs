@@ -667,6 +667,28 @@ const TRIALS = [
 // the first four weeks.
 const DIARY_WORKING_DAYS = DIARY.length + TRIALS.length * 4;
 
+// Three declarations per site form the operational triad: one independently
+// verified, one waiting for verification and one rejected with its reason.
+// Percentages match the latest progress step of the named item (weighted 4.1 at
+// 75%, quantity 6.2 at 75%, weighted 5.2 at 35%) and the acts follow the
+// declaration module: editor declares, owner reconciles, never the author.
+const PROGRESS_DECLARATIONS = [
+  { itemIndex: 0, declaredPercent: 75, decision: 'verified', verifiedPercent: 75,
+    declareTime: '09:00', decideTime: '11:00',
+    note: ['Telai e rulliere montati al 75%: chiesta verifica indipendente.',
+      'Conveyor frames and rollers fitted to 75%: independent verification requested.'],
+    decisionNote: ['Verifica indipendente: quote e fissaggi dei telai conformi.',
+      'Independent verification: frame levels and fixings conform.'] },
+  { itemIndex: 7, declaredPercent: 75, decision: 'declared', declareTime: '10:00',
+    note: ['Cavi posati ed etichettati al 75%: in attesa di verifica indipendente.',
+      'Cables installed and labelled to 75%: awaiting independent verification.'] },
+  { itemIndex: 2, declaredPercent: 35, decision: 'rejected', declareTime: '10:30', decideTime: '11:30',
+    note: ['Travi e guide montate al 35%: richiesta verifica delle quote.',
+      'Beams and guide rails fitted to 35%: level verification requested.'],
+    decisionNote: ['Manca il verbale di controllo delle guide: ripresentare la dichiarazione con il riscontro quote.',
+      'The guide inspection record is missing: redeclare with the level survey attached.'] },
+];
+
 const PEOPLE = {
   IT: [
     'Nerivo Tramagel', 'Livessa Broccen', 'Taverno Filorosso', 'Orelva Spondiva',
@@ -797,6 +819,7 @@ export function buildDataset() {
     }
     addTasksAndDiary(context);
     addProgress(context);
+    addProgressDeclarations(context);
     addAttendance(context);
     addDeviations(context);
     addSafety(context);
@@ -924,6 +947,104 @@ function addProgress({ key, stamp, wbsId, owner, editor, local, area, add, addSi
         addSite('progress_entries', { id: key('progress-entry', index, step, sample), site_progress_item_id: itemId,
           progress_type_step_id: stepId, percent, recorded_at: stamp(sample === values.length - 1 ? 19 : 9), recorded_by: editor.id });
       }
+    }
+  }
+}
+
+// Mirrors server/audit.mjs appendAuditEvent for the declaration slice: the
+// seeded audit rows are the same persisted snapshot and diff the module writes
+// on those acts, with deterministic ids so a rebuild reproduces them.
+const AUDIT_METADATA = new Set(['id', 'site_id', 'created_at', 'updated_at', 'deleted_at']);
+function declarationAuditChanges({ action, before, after, note }) {
+  const snapshot = row => JSON.parse(JSON.stringify({ ...row, deleted_at: row.deleted_at ?? null }));
+  const row = snapshot(action === 'delete' ? before : after);
+  let changes;
+  if (['update', 'move', 'archive', 'revoke'].includes(action)) {
+    const previous = snapshot(before);
+    changes = Object.fromEntries(Object.entries(row)
+      .filter(([key, value]) => !AUDIT_METADATA.has(key) && value !== previous[key])
+      .map(([key, value]) => [key, { from: previous[key], to: value }]));
+  } else {
+    changes = action === 'create'
+      ? Object.fromEntries(Object.entries(row).filter(([, value]) => value !== null))
+      : row;
+  }
+  if (note != null) changes.note = note;
+  return changes;
+}
+
+function addProgressDeclarations({ key, day, editor, owner, local, add }) {
+  const siteId = key();
+  for (const spec of PROGRESS_DECLARATIONS) {
+    const declarationId = key('progress-declaration', spec.itemIndex);
+    const declaredAt = at(day(20), spec.declareTime);
+    const declaredNote = local(spec.note);
+    const base = {
+      id: declarationId,
+      site_id: siteId,
+      site_progress_item_id: key('progress-item', spec.itemIndex),
+      declared_percent: spec.declaredPercent,
+      declared_by: editor.id,
+      declared_at: declaredAt,
+      note: declaredNote,
+      state: 'declared',
+      verified_percent: null,
+      verified_by: null,
+      verified_at: null,
+      version: 1,
+      created_at: declaredAt,
+      updated_at: declaredAt,
+    };
+    const decided = spec.decision !== 'declared';
+    const decidedAt = decided ? at(day(21), spec.decideTime) : null;
+    const verified = spec.decision === 'verified';
+    const current = decided ? {
+      ...base,
+      state: verified ? 'verified' : 'rejected',
+      verified_percent: verified ? spec.verifiedPercent : null,
+      verified_by: verified ? owner.id : null,
+      verified_at: verified ? decidedAt : null,
+      version: 2,
+      updated_at: decidedAt,
+    } : base;
+    add('progress_declarations', current);
+    const eventRow = (version, event, fromPercent, toPercent, actorId, when, note) => ({
+      id: key('progress-declaration-event', spec.itemIndex, version),
+      declaration_id: declarationId,
+      site_id: siteId,
+      event,
+      from_percent: fromPercent,
+      to_percent: toPercent,
+      actor_id: actorId,
+      at: when,
+      note,
+      version,
+    });
+    add('progress_declaration_events',
+      eventRow(1, 'declared', null, spec.declaredPercent, editor.id, declaredAt, declaredNote));
+    const auditRow = (step, action, actorId, when, changes) => ({
+      id: key('progress-declaration-audit', spec.itemIndex, step),
+      site_id: siteId,
+      entity_type: 'progress_declaration',
+      entity_id: declarationId,
+      action,
+      at: when,
+      actor: actorId,
+      changes: JSON.stringify(changes),
+    });
+    add('audit_events', auditRow('create', 'create', editor.id, declaredAt, declarationAuditChanges({
+      action: 'create', after: base, note: `Declared ${spec.declaredPercent}%`,
+    })));
+    if (decided) {
+      const decisionNote = local(spec.decisionNote);
+      add('progress_declaration_events',
+        eventRow(2, spec.decision, spec.declaredPercent, verified ? spec.verifiedPercent : null,
+          owner.id, decidedAt, decisionNote));
+      add('audit_events', auditRow(verified ? 'verified' : 'rejected', 'update', owner.id, decidedAt,
+        declarationAuditChanges({
+          action: 'update', before: base, after: current,
+          note: verified ? `Verified ${spec.verifiedPercent}%` : `Rejected: ${decisionNote}`,
+        })));
     }
   }
 }
@@ -1943,6 +2064,10 @@ export async function apply(db, { password = process.env.NORTHLINE_SEED_PASSWORD
 const documentRegisterTables = new Set(['documents', 'document_revisions', 'document_revision_events',
   'document_events', 'correspondence', 'correspondence_recipients', 'correspondence_events',
   'correspondence_transmittal_items', 'correspondence_snapshots']);
+// Progress declaration history is append-only too: events refuse deletion while
+// their declaration exists. Removing the declaration heads first lets the
+// declared foreign-key cascade remove the history.
+const declarationRegisterTables = new Set(['progress_declarations', 'progress_declaration_events']);
 
 // The quality registers are append-only evidence with the same shape: NCR
 // responses and both event tables refuse per-row deletion while the head
@@ -1979,8 +2104,10 @@ async function removeFixtures(tx, tables, { shells = true } = {}) {
     'correspondence', 'documents']) {
     await deleteFixtures(tx, tables, table, removable);
   }
+  await deleteFixtures(tx, tables, 'progress_declarations', removable);
   for (const [table, rows] of [...tables].reverse()) {
-    if (documentRegisterTables.has(table) || qualityRegisterTables.has(table)) continue;
+    if (documentRegisterTables.has(table) || qualityRegisterTables.has(table)
+      || declarationRegisterTables.has(table)) continue;
     if (!shells && (table === 'sites' || table === 'users')) continue;
     if (table === 'users') {
       const placeholders = rows.map(() => '?').join(', ');

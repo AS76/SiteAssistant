@@ -137,7 +137,8 @@ test('canonical synthetic-demo manifest', async t => {
       'document_revision_events', 'document_events', 'correspondence', 'correspondence_recipients',
       'correspondence_events', 'correspondence_transmittal_items', 'correspondence_snapshots',
       'quality_ncr_counters', 'quality_ncrs', 'quality_ncr_responses', 'quality_ncr_events',
-      'quality_wir_counters', 'quality_wirs', 'quality_wir_events'];
+      'quality_wir_counters', 'quality_wirs', 'quality_wir_events',
+      'progress_declarations', 'progress_declaration_events', 'audit_events'];
     for (const table of northlineOnly) {
       assert.equal(fittManifest.tables[table].count, 0, `${table} must be empty without Northline`);
       assert.ok(sharedManifest.tables[table].count > 0, `${table} must be seeded by Northline`);

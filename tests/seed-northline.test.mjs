@@ -10,6 +10,7 @@ import { createLoginLimiter, login } from '../server/auth.mjs';
 import { certificationStatus } from '../server/certifications.mjs';
 import { isWorkingDay, nextWorkingDay } from '../server/demo-fixture-dates.mjs';
 import { operationalDate } from '../server/operational-day.mjs';
+import { listProgressStatus } from '../server/progress-status.mjs';
 import { declaredAttachmentLocators, declaredAttachmentObjects, materialiseAttachmentObjects } from '../server/seed-northline.mjs';
 import { compositeKeys, fixtureRecordId, northlineLedgerPrefix } from '../server/demo-seed-registry.mjs';
 import { apply as applyDemo, classifyUnregistered, reset as resetDemo, resetAndApply } from '../server/seed-demo.mjs';
@@ -20,6 +21,7 @@ import { wbsDatabase } from './helpers/wbs.mjs';
 const EXPECTED = {
   sites: 2, users: 11, site_members: 18, project_structure: 48, tasks: 36, task_events: 88, diary: 88, attachments: 118,
   progress_types: 6, progress_type_steps: 10, site_progress_items: 24, site_progress_item_steps: 40, progress_entries: 72,
+  progress_declarations: 6, progress_declaration_events: 10, audit_events: 10,
   employees: 28, work_days: 1120, time_bookings: 240, employee_certifications: 20,
   deviations: 16, deviation_links: 4, cost_impacts: 2, cost_impact_deviations: 2,
   tools: 16, hse_events: 20, hse_assets: 4, hse_inspections: 8, hse_inspection_items: 64,
@@ -35,7 +37,7 @@ const EXPECTED = {
 };
 
 async function snapshot(db) {
-  const tables = [...Object.keys(EXPECTED), 'sessions', 'audit_events', 'demo_seed_records'];
+  const tables = [...Object.keys(EXPECTED), 'sessions', 'demo_seed_records'];
   const result = {};
   for (const table of tables) {
     result[table] = (await db.all(`SELECT * FROM ${table}`)).map(row => JSON.stringify(row)).sort();
@@ -472,19 +474,21 @@ async function tableCounts(db) {
     [table, Number((await db.get(`SELECT COUNT(*) AS count FROM ${table}`)).count)])));
 }
 
-test('the reference day follows each site working calendar', t => withDemoEnvironment(async () => {
+test('the reference day follows each site calendar and declares progress per site', t => withDemoEnvironment(async () => {
   const db = await wbsDatabase(t, 'sqlite');
   await provisionDemoFixture(db);
   const password = randomBytes(24).toString('base64url');
   const reference = '2026-12-08';
-  const seeded = await northlineAt(reference, 'calendar');
+  const seeded = await northlineAt(reference, 'calendar-and-declarations');
   assert.deepEqual(await seeded.apply(db, { password }), EXPECTED);
 
   const expectations = [
     { code: 'NL-IT-01', jurisdiction: 'IT', start: '2026-11-02', end: '2026-12-29',
-      anchorInCalendar: false, holidays: ['2026-12-08', '2026-12-25', '2026-12-26'] },
+      anchorInCalendar: false, holidays: ['2026-12-08', '2026-12-25', '2026-12-26'],
+      declareDay: '2026-11-30', decideDay: '2026-12-01' },
     { code: 'NL-UK-01', jurisdiction: 'UK', start: '2026-11-09', end: '2027-01-06',
-      anchorInCalendar: true, holidays: ['2026-12-25', '2026-12-28', '2027-01-01'] },
+      anchorInCalendar: true, holidays: ['2026-12-25', '2026-12-28', '2027-01-01'],
+      declareDay: '2026-12-07', decideDay: '2026-12-08' },
   ];
 
   for (const expected of expectations) {
@@ -558,7 +562,14 @@ test('the reference day follows each site working calendar', t => withDemoEnviro
 
     const editor = await db.get(`SELECT u.id FROM users u JOIN site_members m ON m.user_id = u.id
       WHERE m.site_id = ? AND u.email = ?`, site.id, `editor.${country}@northline.invalid`);
-    assert.ok(editor);
+    const owner = await db.get(`SELECT u.id FROM users u JOIN site_members m ON m.user_id = u.id
+      WHERE m.site_id = ? AND u.email = ?`, site.id, `owner.${country}@northline.invalid`);
+    assert.ok(editor && owner && editor.id !== owner.id);
+    const members = await db.all(`SELECT u.id, m.role FROM site_members m JOIN users u ON u.id = m.user_id
+      WHERE m.site_id = ?`, site.id);
+    const memberRoles = new Map(members.map(row => [row.id, row.role]));
+    assert.equal(memberRoles.get(editor.id), 'editor');
+    assert.equal(memberRoles.get(owner.id), 'owner');
 
     assert.equal((await db.all('SELECT * FROM time_bookings WHERE site_id = ?', site.id)).length, 120);
     const bookings = await db.all(`SELECT b.*, w.operational_date, w.shift, w.work_time, w.booked_hours
@@ -572,6 +583,147 @@ test('the reference day follows each site working calendar', t => withDemoEnviro
       assert.equal(booking.created_at, booking.shift === 'night'
         ? `${shiftDay(booking.operational_date, 1)}T06:00:00.000Z`
         : `${booking.operational_date}T16:00:00.000Z`);
+    }
+
+    const declarations = await db.all('SELECT * FROM progress_declarations WHERE site_id = ?', site.id);
+    assert.equal(declarations.length, 3);
+    assert.deepEqual(new Set(declarations.map(row => row.state)), new Set(['declared', 'verified', 'rejected']));
+    assert.equal(new Set(declarations.map(row => row.site_progress_item_id)).size, 3);
+    const items = await db.all('SELECT * FROM site_progress_items WHERE site_id = ?', site.id);
+    const itemById = new Map(items.map(item => [item.id, item]));
+    const steps = await db.all(`SELECT s.site_progress_item_id, s.percent, s.updated_at, p.weight
+      FROM site_progress_item_steps s
+      JOIN site_progress_items i ON i.id = s.site_progress_item_id
+      JOIN progress_type_steps p ON p.id = s.progress_type_step_id
+      WHERE i.site_id = ?`, site.id);
+    for (const declaration of declarations) {
+      const item = itemById.get(declaration.site_progress_item_id);
+      assert.ok(item, `${expected.code}: declaration item belongs to the site`);
+      const itemSteps = steps.filter(step => step.site_progress_item_id === item.id);
+      assert.ok(itemSteps.length > 0);
+      const weighted = Math.round(itemSteps.reduce((sum, step) => sum + Number(step.percent) * Number(step.weight), 0) / 100);
+      assert.equal(Number(declaration.declared_percent), weighted, `${expected.code}: declared percent matches progress steps`);
+      const latestStep = Math.max(...itemSteps.map(step => Date.parse(step.updated_at)));
+      assert.ok(latestStep < Date.parse(declaration.declared_at), `${expected.code}: declaration follows its progress steps`);
+      assert.equal(declaration.declared_by, editor.id);
+      assert.equal(declaration.created_at, declaration.declared_at);
+      assert.ok(memberRoles.has(declaration.declared_by));
+    }
+
+    const bySource = new Map(declarations.map(row => [itemById.get(row.site_progress_item_id).source_row, row]));
+    const verified = bySource.get(1);
+    const awaiting = bySource.get(8);
+    const rejected = bySource.get(3);
+    assert.ok(verified && awaiting && rejected);
+    assert.equal(verified.state, 'verified');
+    assert.equal(Number(verified.declared_percent), 75);
+    assert.equal(Number(verified.verified_percent), 75);
+    assert.equal(verified.declared_by, editor.id);
+    assert.equal(verified.verified_by, owner.id);
+    assert.notEqual(verified.verified_by, verified.declared_by);
+    assert.equal(Number(verified.version), 2);
+    assert.equal(verified.declared_at, `${expected.declareDay}T09:00:00.000Z`);
+    assert.equal(verified.verified_at, `${expected.decideDay}T11:00:00.000Z`);
+    assert.equal(verified.updated_at, verified.verified_at);
+    assert.equal(verified.note.length > 0, true);
+
+    assert.equal(awaiting.state, 'declared');
+    assert.equal(Number(awaiting.declared_percent), 75);
+    assert.equal(awaiting.verified_percent, null);
+    assert.equal(awaiting.verified_by, null);
+    assert.equal(awaiting.verified_at, null);
+    assert.equal(Number(awaiting.version), 1);
+    assert.equal(awaiting.declared_at, `${expected.declareDay}T10:00:00.000Z`);
+    assert.equal(awaiting.updated_at, awaiting.declared_at);
+
+    assert.equal(rejected.state, 'rejected');
+    assert.equal(Number(rejected.declared_percent), 35);
+    assert.equal(rejected.verified_percent, null);
+    assert.equal(rejected.verified_by, null);
+    assert.equal(rejected.verified_at, null);
+    assert.equal(Number(rejected.version), 2);
+    assert.equal(rejected.declared_at, `${expected.declareDay}T10:30:00.000Z`);
+    assert.equal(rejected.updated_at, `${expected.decideDay}T11:30:00.000Z`);
+    assert.ok(rejected.updated_at > rejected.declared_at);
+
+    const events = await db.all(`SELECT e.* FROM progress_declaration_events e
+      JOIN progress_declarations d ON d.id = e.declaration_id WHERE d.site_id = ? ORDER BY e.declaration_id, e.version`, site.id);
+    assert.equal(events.length, 5);
+    assert.ok(events.every(event => event.site_id === site.id && memberRoles.has(event.actor_id)));
+    for (const declaration of declarations) {
+      const own = events.filter(event => event.declaration_id === declaration.id);
+      assert.equal(own.length, declaration.state === 'declared' ? 1 : 2);
+      assert.equal(Number(own[0].version), 1);
+      assert.equal(own[0].event, 'declared');
+      assert.equal(own[0].actor_id, editor.id);
+      assert.equal(own[0].at, declaration.declared_at);
+      assert.equal(own[0].from_percent, null);
+      assert.equal(Number(own[0].to_percent), Number(declaration.declared_percent));
+      assert.equal(own[0].note, declaration.note);
+      if (declaration.state !== 'declared') {
+        const decision = own[1];
+        assert.equal(Number(decision.version), 2);
+        assert.equal(decision.event, declaration.state);
+        assert.equal(decision.actor_id, owner.id);
+        assert.notEqual(decision.actor_id, declaration.declared_by);
+        assert.equal(decision.at, declaration.updated_at);
+        assert.ok(decision.at > declaration.declared_at);
+        assert.equal(Number(decision.from_percent), Number(declaration.declared_percent));
+        if (declaration.state === 'verified') {
+          assert.equal(Number(decision.to_percent), Number(declaration.verified_percent));
+        } else {
+          assert.equal(decision.to_percent, null);
+        }
+        assert.ok(decision.note && decision.note.length >= 3);
+      }
+    }
+
+    const audits = await db.all(`SELECT * FROM audit_events
+      WHERE site_id = ? AND entity_type = 'progress_declaration' ORDER BY at, id`, site.id);
+    assert.equal(audits.length, 5);
+    assert.equal((await db.all('SELECT * FROM audit_events WHERE site_id = ?', site.id)).length, 5);
+    assert.equal(audits.filter(row => row.action === 'create').length, 3);
+    assert.equal(audits.filter(row => row.action === 'update').length, 2);
+    assert.deepEqual(new Set(audits.map(row => row.entity_id)), new Set(declarations.map(row => row.id)));
+    assert.ok(audits.every(row => memberRoles.has(row.actor)));
+    for (const declaration of declarations) {
+      const own = audits.filter(audit => audit.entity_id === declaration.id);
+      assert.equal(own.length, declaration.state === 'declared' ? 1 : 2);
+      const created = own.find(audit => audit.action === 'create');
+      assert.ok(created);
+      assert.equal(created.at, declaration.declared_at);
+      assert.equal(created.actor, editor.id);
+      assert.equal(JSON.parse(created.changes).note, `Declared ${Number(declaration.declared_percent)}%`);
+      if (declaration.state !== 'declared') {
+        const updated = own.find(audit => audit.action === 'update');
+        assert.ok(updated);
+        assert.equal(updated.at, declaration.updated_at);
+        assert.equal(updated.actor, owner.id);
+        const changes = JSON.parse(updated.changes);
+        assert.deepEqual(changes.state, { from: 'declared', to: declaration.state });
+        assert.match(changes.note, declaration.state === 'verified' ? /^Verified 75%$/ : /^Rejected: /);
+      }
+    }
+
+    const statuses = await listProgressStatus(db, site.id, { id: owner.id }, { now: '2026-12-08T12:00:00.000Z' });
+    assert.equal(statuses.length, 12);
+    assert.equal(statuses.filter(status => status.state === 'undeclared').length, 9);
+    const statusById = new Map(statuses.map(status => [status.site_progress_item_id, status]));
+    for (const declaration of declarations) {
+      const status = statusById.get(declaration.site_progress_item_id);
+      assert.equal(status.state, declaration.state);
+      assert.equal(status.declared_percent, Number(declaration.declared_percent));
+      assert.equal(status.consolidated_percent,
+        Number(declaration.state === 'verified' ? declaration.verified_percent : declaration.declared_percent));
+      if (declaration.state === 'verified') {
+        assert.equal(status.verified_percent, 75);
+        assert.equal(status.verified_by, owner.id);
+        assert.equal(status.verified_at, declaration.verified_at);
+      } else {
+        assert.equal(status.verified_percent, null);
+        assert.equal(status.verified_by, null);
+        assert.equal(status.verified_at, null);
+      }
     }
   }
 }));
