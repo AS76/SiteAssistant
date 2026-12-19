@@ -30,6 +30,15 @@ export function canRetry(message, role) {
     && deliveryState(message) === 'rejected';
 }
 
+// The recovery rule copies the server: only the site owner may close a
+// delivery that the server reports as stuck in sending beyond the threshold.
+// The server computes `stuck_sending` from the claim instant, so the browser
+// clock never decides eligibility.
+export function canCloseStuck(message, role) {
+  return role === 'owner' && message?.state === 'approved'
+    && deliveryState(message) === 'sending' && message?.stuck_sending === true;
+}
+
 // What this role may do with a message in this state, in display order. The
 // list is the server's state machine plus its owner/editor split: an editor
 // submits but never approves, and a cancelled message may be withdrawn by the
@@ -58,6 +67,7 @@ export function messageActions(message, role) {
   } else if (state === 'approved') {
     if (canSend(message, role)) add('send', 'clientActionSend');
     else if (canRetry(message, role)) add('retry', 'clientActionRetry');
+    else if (canCloseStuck(message, role)) add('closeStuck', 'clientActionCloseStuck');
   } else if (state === 'cancelled' && role === 'owner') {
     add('delete', 'clientActionDelete');
   }
@@ -123,8 +133,9 @@ export function messageSummaryKey(message, recipients) {
   }
   const state = deliveryState(message);
   if (state === 'accepted') return 'accepted';
-  // A message left in `sending` has no proven outcome: it is neither sent nor
-  // safely unsent, so it is shown as unverifiable rather than as waiting.
+  // A message left in `sending` beyond the threshold is visibly stuck; one
+  // still inside the threshold and a genuine unknown are both unverifiable.
+  if (state === 'sending' && message?.stuck_sending === true) return 'stuck';
   if (state === 'unknown' || state === 'sending') return 'unknown';
   if (state === 'rejected') return 'rejected';
   return 'unsent';

@@ -183,7 +183,10 @@ purpose. The claim is what prevents a second send; the outcome write names each
 recipient id, so repeating it lands on the same rows instead of creating new
 ones. If the process dies between the claim and the outcome, the message stays
 `sending` and is not sendable again: it is neither reported as sent nor silently
-retried. That state still has no recovery path.
+retried. The claim stamps `updated_at` with the instant it entered `sending`;
+after fifteen minutes without an outcome the message is reported as
+`stuck_sending` and can be closed by an explicit site-owner action (see
+*Recovery of a stuck delivery*).
 
 `retryClientMessage(db, messageId, { mailer, version }, user)` is the explicit
 retry for a **rejected** delivery. It applies the same site gate and the same
@@ -194,7 +197,7 @@ retry for a **rejected** delivery. It applies the same site gate and the same
 | `accepted` | `409 CLIENT_MESSAGE_ALREADY_SENT` |
 | `unknown` | `409 CLIENT_MESSAGE_DELIVERY_UNKNOWN`; a resend could duplicate a delivery that may already have happened, so a person decides |
 | `unsent` | `409 CLIENT_MESSAGE_DELIVERY_CONFLICT` |
-| `sending` | `409 CLIENT_MESSAGE_DELIVERY_CONFLICT`; another caller holds the claim |
+| `sending` | `409 CLIENT_MESSAGE_DELIVERY_CONFLICT`; another caller holds the claim, and a row stuck beyond the threshold is closed by the owner instead of retried |
 | `rejected` | Retried |
 
 The claim is again one conditional update, `rejected -> sending`, committed
@@ -213,6 +216,33 @@ recipient row counts its own attempts.
 
 There is no automatic retry, no timer and no background queue. A retry happens
 only when a person calls the route or the screen's **Retry** button.
+
+### Recovery of a stuck delivery
+
+`closeStuckClientMessage(db, messageId, { siteId }, user)` is the explicit
+recovery for a delivery left in `sending` beyond the threshold. It is available
+only to the **site owner**, uses the same site gate as the other functions, and
+applies to an approved message whose `delivery_state` is `sending` and whose
+`updated_at` is at least fifteen minutes old. No migration or extra column is
+involved: the claim stamps the existing `updated_at` column with the instant it
+enters `sending`, and the retry claim does the same, so the age of the current
+claim is always readable.
+
+The close moves the message to `unknown` with one conditional update whose
+`WHERE` clause repeats the `sending` state, the site, the approved state and the
+age threshold. If an outcome was recorded concurrently, or the row is still
+inside the threshold, the update matches nothing and the call is refused with
+`409 CLIENT_MESSAGE_DELIVERY_NOT_STUCK`; an outcome already recorded is never
+overwritten. Recipient rows already `accepted` are left exactly as they are,
+receipt included; every other recipient row becomes `unknown`, because the
+interrupted attempt may have reached that address. The operation never sends
+mail and writes one advisory audit event, entity type `client_message`, action
+`update`, naming that a stuck delivery was closed as unknown for the recipient
+count.
+
+The `unknown` state is out of scope for this action: rows already in `unknown`
+are never touched, because a resend could duplicate a delivery that may already
+have happened. Bounce handling remains a separate flow.
 
 Every claimed send writes one advisory audit event, entity type
 `client_message`, action `update`, with the summary state and the recipient
@@ -261,6 +291,7 @@ the same one the authentication mail uses.
 | `POST /api/sites/:siteId/client-messages/:id/transition` | Move the state with `{ to, note?, version? }` | `200` |
 | `POST /api/sites/:siteId/client-messages/:id/send` | Send an approved message, body `{ version? }` | `200` |
 | `POST /api/sites/:siteId/client-messages/:id/retry` | Retry a rejected delivery, body `{ version? }` | `200` |
+| `POST /api/sites/:siteId/client-messages/:id/close-stuck` | Close a stuck `sending` delivery as `unknown`, owner only, body `{ site_id? }` | `200` |
 | `GET /api/sites/:siteId/client-messages/:id/events` | State history, oldest first | `200` |
 | `GET /api/sites/:siteId/client-messages/:id/deliveries` | Per-recipient delivery outcomes | `200` |
 | `GET /api/sites/:siteId/client-message-templates` | Defaults merged under site overrides | `200` |
@@ -272,7 +303,9 @@ second step the caller has to know about. The send body is optional: without it,
 the caller sends the approved revision it read; with `version`, a stale
 approval screen is refused. `POST .../retry` returns the same shape and takes the
 same optional body; a `site_id` in that body must match the path or the request
-is `400 VALIDATION_ERROR` before the module runs.
+is `400 VALIDATION_ERROR` before the module runs. `POST .../close-stuck` returns
+the same shape after closing the stuck delivery; its optional body is checked
+against the path in the same way and no mail is sent.
 
 Errors are the modules' own; the route does not catch or rewrite them. The
 handler that already maps `RepositoryError` to `{ error, code }` with its status
@@ -290,6 +323,7 @@ is used unchanged.
 | `409` | `CLIENT_MESSAGE_ALREADY_SENT` | A second send of an accepted message |
 | `409` | `CLIENT_MESSAGE_DELIVERY_UNKNOWN` | A retry of a delivery whose acceptance could not be proven |
 | `409` | `CLIENT_MESSAGE_DELIVERY_CONFLICT` | Another sender holds the claim, or the delivery is not in a state a retry can take |
+| `409` | `CLIENT_MESSAGE_DELIVERY_NOT_STUCK` | Recovery was called on a row that is not `sending` beyond the threshold, or an outcome landed first |
 | `409` | `MESSAGE_CONFLICT` | An update, a send or a retry names a stale `version` |
 | `503` | `MAIL_NOT_CONFIGURED` | The server has no transport configured; the mailer preflight refuses before any claim |
 
@@ -328,7 +362,10 @@ sees **Approve**.
   to owner and editor, on an approved message whose delivery is `rejected`; the
   server resends only the rejected addresses and leaves the accepted ones
   untouched. An `unknown` delivery shows no retry button, only a note that a
-  person has to decide, because the message may already have arrived.
+  person has to decide, because the message may already have arrived. A
+  delivery stuck in `sending` beyond fifteen minutes is shown as **Stuck
+  sending** in the list and with an explanatory note in the detail; the owner
+  sees **Close stuck delivery**, which closes it as `unknown` without resending.
 - **History.** The message's own state transitions, with actor, instant and note.
 - **Roles and offline.** Every site role reads. Owner and editor compose; the
   owner approves. A viewer sees the list and the detail without controls. The
@@ -340,8 +377,11 @@ sees **Approve**.
 - **No automatic retry.** A `rejected` delivery is retried only by an explicit
   call from a person. There is no timer, no background queue and no automatic
   resend; an `unknown` delivery is never retried automatically because a resend
-  could duplicate it. A message left in `sending` by an interrupted process
-  still has no recovery path, and that remains a separate decision.
+  could duplicate it. A message left in `sending` by an interrupted process is
+  visible as stuck after fifteen minutes and can be closed explicitly by the
+  site owner as `unknown`; the recovery never resends and leaves `unknown` rows
+  out of scope. This is an explicit list-and-close action, not an automatic
+  widget or a resend.
 - **No Cc header.** The transport accepts one mailbox per message, so a copy is
   delivered as its own message rather than as a header on the direct one. A
   transport that accepts a header list would be a separate change.
@@ -383,6 +423,7 @@ vocabulary it classifies and apart from the lifecycle it reads.
 |---|---|
 | `sendClientMessage(db, messageId, { mailer, version }, user)` | Refuse anything not approved, claim once, deliver per recipient, record the outcome |
 | `retryClientMessage(db, messageId, { mailer, version }, user)` | Retry only a rejected delivery, resending only the rejected recipients |
+| `closeStuckClientMessage(db, messageId, { siteId }, user)` | Site owner closes a delivery stuck in `sending` beyond the threshold as `unknown`, without resending |
 | `listClientMessageDeliveries(db, messageId, user)` | The message summary and one delivery record per recipient |
 
 ## Concurrent edits
