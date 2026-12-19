@@ -30,7 +30,7 @@ import {
   listClientMessages, getClientMessage, createClientMessage, updateClientMessage, deleteClientMessage,
   transitionClientMessage, listClientMessageStateEvents, listClientMessageTemplates, upsertClientMessageTemplate,
 } from './client-messages.mjs';
-import { sendClientMessage, retryClientMessage, listClientMessageDeliveries } from './client-message-delivery.mjs';
+import { sendClientMessage, retryClientMessage, closeStuckClientMessage, listClientMessageDeliveries } from './client-message-delivery.mjs';
 import {
   createDocument, listDocuments, getDocument, addRevision, issueRevision, withdrawDocument,
   attachRevisionFile, getRevisionAttachment,
@@ -1403,7 +1403,7 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
           return;
         }
       }
-      const clientMessage = /^\/api\/sites\/([^/]+)\/client-messages\/([^/]+)(?:\/(transition|send|retry|events|deliveries))?$/.exec(path);
+      const clientMessage = /^\/api\/sites\/([^/]+)\/client-messages\/([^/]+)(?:\/(transition|send|retry|close-stuck|events|deliveries))?$/.exec(path);
       if (clientMessage) {
         const [, siteId, id, action] = clientMessage;
         if (!action && method === 'GET') {
@@ -1440,6 +1440,13 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
           return json(response, 200, await retryClientMessage(db, id, {
             mailer, version: input?.version, siteId,
           }, user));
+        }
+        if (action === 'close-stuck' && method === 'POST') {
+          const hasBody = request.headers['content-type'] || request.headers['transfer-encoding'] ||
+            Number(request.headers['content-length']) > 0;
+          const input = hasBody ? await readJson(request) : {};
+          assertBodySite(input, siteId);
+          return json(response, 200, await closeStuckClientMessage(db, id, { siteId }, user));
         }
         if (action === 'events' && method === 'GET') {
           return json(response, 200, await listClientMessageStateEvents(db, id, user));

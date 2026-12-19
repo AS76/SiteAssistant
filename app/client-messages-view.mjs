@@ -17,7 +17,7 @@ const STATE_KEYS = {
 const STATE_CLASSES = { draft: 'open', in_review: 'approved', approved: 'closed', rejected: 'rejected', cancelled: 'retired' };
 const SUMMARY_KEYS = {
   accepted: 'clientSummaryAccepted', partial: 'clientSummaryPartial', unknown: 'clientSummaryUnknown',
-  rejected: 'clientSummaryRejected', unsent: 'clientSummaryUnsent',
+  rejected: 'clientSummaryRejected', unsent: 'clientSummaryUnsent', stuck: 'clientSummaryStuck',
 };
 const DELIVERY_KEYS = {
   accepted: 'clientDeliveryAccepted', rejected: 'clientDeliveryRejected',
@@ -29,6 +29,7 @@ const ERROR_KEYS = {
   CLIENT_MESSAGE_NOT_APPROVED: 'clientMessageNotApproved', CLIENT_MESSAGE_ALREADY_SENT: 'clientMessageAlreadySent',
   CLIENT_MESSAGE_DELIVERY_CONFLICT: 'clientMessageDeliveryConflict', MESSAGE_NOT_FOUND: 'clientMessageNotFound',
   CLIENT_MESSAGE_DELIVERY_UNKNOWN: 'clientMessageDeliveryUnknown',
+  CLIENT_MESSAGE_DELIVERY_NOT_STUCK: 'clientMessageDeliveryNotStuck',
   MESSAGE_CONFLICT: 'clientMessageConflict', MAIL_NOT_CONFIGURED: 'mailUnavailable', MAIL_UNAVAILABLE: 'mailUnavailable',
 };
 const TRANSITIONS = { submit: 'in_review', approve: 'approved', rework: 'draft', cancel: 'cancelled' };
@@ -197,7 +198,8 @@ export function mountClientMessages(root, {
 
   function actionButtons(message) {
     return messageActions(message, role).map(action => {
-      const css = action.id === 'send' || action.id === 'retry' ? 'primary' : action.id === 'delete' ? 'danger' : '';
+      const css = action.id === 'send' || action.id === 'retry' || action.id === 'closeStuck'
+        ? 'primary' : action.id === 'delete' ? 'danger' : '';
       return listButton(t(action.labelKey), `data-client="action" data-id="${esc(message.id)}" data-action="${esc(action.id)}"`, css);
     }).join('');
   }
@@ -256,6 +258,8 @@ export function mountClientMessages(root, {
       ${detailPending ? `<p role="status">${esc(t('loading'))}</p>` : ''}
       ${message.delivery_state === 'unknown'
         ? `<p class="note">${esc(t('clientDeliveryUnknownHint'))}</p>` : ''}
+      ${message.stuck_sending
+        ? `<p class="note">${esc(t('clientDeliveryStuckHint'))}</p>` : ''}
       <h3>${esc(t('clientMessageRecipients'))}</h3>${recipientsView(message)}
       <div class="detail-actions">${actionButtons(message)}</div>
       ${detailPending ? '' : historyView(detail?.events)}</section>`;
@@ -409,6 +413,7 @@ export function mountClientMessages(root, {
     if (action === 'delete') { openDeleteDialog(message); return; }
     if (action === 'send') { await sendMessage(message); return; }
     if (action === 'retry') { await retryMessage(message); return; }
+    if (action === 'closeStuck') { await closeStuckMessage(message); return; }
     const to = TRANSITIONS[action];
     if (!to) return;
     busy = true;
@@ -450,6 +455,24 @@ export function mountClientMessages(root, {
       detail = { message: retried, events: detail?.events ?? [] };
       const summary = messageSummaryKey(retried, retried.recipients);
       toast(summary === 'accepted' ? t('clientMessageSent') : t(SUMMARY_KEYS[summary]));
+      await refresh();
+    } catch (caught) {
+      toast(clientError(caught));
+      await refresh();
+    } finally {
+      busy = false;
+    }
+  }
+
+  // Explicit recovery of a delivery stuck in sending. It closes the outcome as
+  // unverifiable and never resends: an interrupted attempt may have reached the
+  // transport. The server refuses it unless the row is still stuck.
+  async function closeStuckMessage(message) {
+    busy = true;
+    try {
+      const closed = await api.closeStuckClientMessage(siteId, message.id);
+      detail = { message: closed, events: detail?.events ?? [] };
+      toast(t('clientMessageStuckClosed'));
       await refresh();
     } catch (caught) {
       toast(clientError(caught));

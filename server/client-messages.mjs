@@ -29,6 +29,20 @@ const MAX_SUBJECT = 200;
 const MAX_BODY = 20000;
 const MAX_NOTE = 2000;
 const NOTE_MIN = 3;
+// A delivery claimed into `sending` without an outcome for longer than this is
+// visible as stuck and can only be closed by the site owner, explicitly: the
+// threshold is computed from `updated_at`, which the claim stamps with its own
+// instant. No timer acts on it.
+export const STUCK_SENDING_MS = 15 * 60 * 1000;
+export function stuckSendingCutoff(now = Date.now()) {
+  return new Date(now - STUCK_SENDING_MS).toISOString();
+}
+export function isStuckSending(message, now = Date.now()) {
+  if (!message || message.delivery_state !== 'sending') return false;
+  const at = Date.parse(message.updated_at);
+  return Number.isFinite(at) && at <= now - STUCK_SENDING_MS;
+}
+const withStuckSending = row => ({ ...row, stuck_sending: isStuckSending(row) });
 
 // The message state machine, keyed by target state. `from` lists the states a
 // message may be moved from and `roles` the site roles allowed to do it.
@@ -175,7 +189,7 @@ export async function listClientMessages(db, { siteId } = {}, user) {
   const rows = await db.all(`SELECT * FROM client_messages WHERE site_id = ?
     ORDER BY created_at DESC, id DESC`, site);
   const recipients = await recipientsOf(db, rows.map(row => row.id));
-  return rows.map(row => ({ ...row, recipients: recipients.get(row.id) ?? [] }));
+  return rows.map(row => withStuckSending({ ...row, recipients: recipients.get(row.id) ?? [] }));
 }
 
 export async function getClientMessage(db, messageId, user) {
@@ -183,7 +197,7 @@ export async function getClientMessage(db, messageId, user) {
   if (!row) throw missing();
   await requireRole(db, row.site_id, user, ROLES);
   const recipients = (await recipientsOf(db, [row.id])).get(row.id) ?? [];
-  return { ...row, recipients };
+  return withStuckSending({ ...row, recipients });
 }
 
 export async function createClientMessage(db, input = {}, user) {

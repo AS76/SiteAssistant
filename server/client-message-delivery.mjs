@@ -24,7 +24,9 @@ import { appendAuditEvent } from './audit.mjs';
 import {
   deliver, MailNotConfiguredError, MailOutcomeUnknownError, MailRejectedError,
 } from './auth-mail.mjs';
-import { getClientMessage } from './client-messages.mjs';
+import {
+  getClientMessage, isStuckSending, stuckSendingCutoff,
+} from './client-messages.mjs';
 import { RepositoryError, requireRole } from './repository.mjs';
 
 const SEND_ROLES = ['owner', 'editor'];
@@ -53,6 +55,12 @@ const conflict = () => new RepositoryError(409,
 // have delivered the message, so a resend could duplicate it. A person decides.
 const unknownDelivery = () => new RepositoryError(409,
   'The delivery outcome is unknown; retrying could duplicate it.', 'CLIENT_MESSAGE_DELIVERY_UNKNOWN');
+// Only a delivery still in sending beyond the threshold can be closed. An
+// outcome that landed in the meantime is not overwritten, and an unknown
+// outcome is out of scope.
+const notStuck = () => new RepositoryError(409,
+  'Only a delivery stuck in sending beyond the threshold can be closed.',
+  'CLIENT_MESSAGE_DELIVERY_NOT_STUCK');
 
 // The transport requires an HTML alternative as well as the plain text. The
 // body is prose, not markup: newlines become line breaks and everything else is
@@ -102,7 +110,7 @@ function summaryState(results) {
 async function deliveriesOf(db, message) {
   const recipients = await db.all(`SELECT ${recipientMetadata}
     FROM client_message_recipients WHERE message_id = ? ORDER BY ordinal, id`, message.id);
-  return { ...message, recipients };
+  return { ...message, recipients, stuck_sending: isStuckSending(message) };
 }
 
 // Send an approved client message once. The order is deliberate: the site gate
@@ -137,10 +145,12 @@ export async function sendClientMessage(db, messageId, { mailer, version, siteId
   // Commit the claim before delivering: the transaction is closed here, and the
   // conditional WHERE is what makes exactly one sender win.
   const at = new Date().toISOString();
+  // `updated_at` marks the instant the row entered sending, which is what the
+  // explicit recovery uses to tell a stuck claim from one still in progress.
   const claimed = await db.run(`UPDATE client_messages
-    SET delivery_state = 'sending', sent_at = ?, sent_by = ?
+    SET delivery_state = 'sending', sent_at = ?, sent_by = ?, updated_at = ?
     WHERE id = ? AND site_id = ? AND state = 'approved' AND delivery_state = 'unsent'`,
-  at, user.id, message.id, message.site_id);
+  at, user.id, at, message.id, message.site_id);
   if (Number(claimed?.rowCount ?? 1) === 0) throw conflict();
 
   const results = [];
@@ -160,9 +170,9 @@ export async function sendClientMessage(db, messageId, { mailer, version, siteId
       result.state, result.error, result.messageId,
       result.state === 'accepted' ? now : null, recipient.id, message.id);
     }
-    const recorded = await tx.run(`UPDATE client_messages SET delivery_state = ?
+    const recorded = await tx.run(`UPDATE client_messages SET delivery_state = ?, updated_at = ?
       WHERE id = ? AND site_id = ? AND delivery_state = 'sending'`,
-    deliveryState, message.id, message.site_id);
+    deliveryState, now, message.id, message.site_id);
     if (Number(recorded?.rowCount ?? 1) === 0) {
       throw new Error('Client message delivery outcome could not be recorded.');
     }
@@ -229,11 +239,12 @@ export async function retryClientMessage(db, messageId, { mailer, version, siteI
   // rejected, and the claim would then succeed against a set that already went
   // out. Claim first, then read inside the same transaction; if nothing is left
   // to retry, throwing rolls the claim back so the message stays rejected.
+  const claimedAt = new Date().toISOString();
   const { retryable, recipients } = await db.transaction(async tx => {
     const claimed = await tx.run(`UPDATE client_messages
-      SET delivery_state = 'sending'
+      SET delivery_state = 'sending', updated_at = ?
       WHERE id = ? AND site_id = ? AND state = 'approved' AND delivery_state = 'rejected'`,
-    message.id, message.site_id);
+    claimedAt, message.id, message.site_id);
     if (Number(claimed?.rowCount ?? 1) === 0) throw conflict();
     const rows = await tx.all(`SELECT ${recipientMetadata}
       FROM client_message_recipients WHERE message_id = ? ORDER BY ordinal, id`, message.id);
@@ -242,8 +253,6 @@ export async function retryClientMessage(db, messageId, { mailer, version, siteI
     if (!pending.length) throw conflict();
     return { retryable: pending, recipients: rows };
   });
-
-  const at = new Date().toISOString();
 
   const outcomes = new Map();
   for (const recipient of retryable) {
@@ -270,9 +279,9 @@ export async function retryClientMessage(db, messageId, { mailer, version, siteI
       result.state, result.error, result.messageId,
       result.state === 'accepted' ? now : null, recipient.id, message.id);
     }
-    const recorded = await tx.run(`UPDATE client_messages SET delivery_state = ?
+    const recorded = await tx.run(`UPDATE client_messages SET delivery_state = ?, updated_at = ?
       WHERE id = ? AND site_id = ? AND delivery_state = 'sending'`,
-    deliveryState, message.id, message.site_id);
+    deliveryState, now, message.id, message.site_id);
     if (Number(recorded?.rowCount ?? 1) === 0) {
       throw new Error('Client message retry outcome could not be recorded.');
     }
@@ -285,6 +294,44 @@ export async function retryClientMessage(db, messageId, { mailer, version, siteI
       before: auditSnapshot(message), after: auditSnapshot(after), actor: user.id, at: now,
       note: `Delivery retry ${deliveryState} for ${retryable.length} of `
         + `${recipients.length} recipient${recipients.length === 1 ? '' : 's'}.`,
+    });
+    return deliveriesOf(tx, after);
+  });
+}
+
+// Close a delivery left in sending beyond the threshold. This is an explicit
+// site-owner action: no timer, no background sweep and no resend. The outcome
+// is unknown, not accepted and not retryable, because the interrupted process
+// may already have reached the transport. The conditional UPDATE repeats the
+// sending state and the age of the claim, so an outcome recorded concurrently
+// wins and this close refuses; accepted recipient receipts are never altered.
+export async function closeStuckClientMessage(db, messageId, { siteId } = {}, user) {
+  if (!user?.id) throw new RepositoryError(401, 'Authentication required.', 'UNAUTHENTICATED');
+  const message = await getClientMessage(db, messageId, user);
+  if (siteId !== undefined && message.site_id !== siteId) throw foreignMessage();
+  await requireRole(db, message.site_id, user, ['owner']);
+  if (!isStuckSending(message)) throw notStuck();
+
+  const now = new Date().toISOString();
+  const cutoff = stuckSendingCutoff(Date.parse(now));
+  return db.transaction(async tx => {
+    const closed = await tx.run(`UPDATE client_messages
+      SET delivery_state = 'unknown', updated_at = ?
+      WHERE id = ? AND site_id = ? AND state = 'approved'
+        AND delivery_state = 'sending' AND updated_at <= ?`,
+    now, message.id, message.site_id, cutoff);
+    if (Number(closed?.rowCount ?? 1) === 0) throw notStuck();
+    // Rows already accepted keep their receipt, delivered_at and attempt count.
+    // Every other row becomes unverifiable: the interrupted attempt may have
+    // happened for that address, and it must not look safely unsent or rejected.
+    await tx.run(`UPDATE client_message_recipients SET delivery_state = 'unknown'
+      WHERE message_id = ? AND delivery_state <> 'accepted'`, message.id);
+    const after = await tx.get('SELECT * FROM client_messages WHERE id = ?', message.id);
+    await appendAuditEvent(tx, {
+      entityType: 'client_message', action: 'update',
+      before: auditSnapshot(message), after: auditSnapshot(after), actor: user.id, at: now,
+      note: `Stuck delivery closed as unknown for ${message.recipients.length} `
+        + `recipient${message.recipients.length === 1 ? '' : 's'}.`,
     });
     return deliveriesOf(tx, after);
   });
