@@ -11,6 +11,7 @@
 // The attachment freeze follows the server, which refuses a change from 'closed'
 // and 'cancelled' only: it does not hide an upload the server would accept.
 
+import { normalizeDocument, revisionLabelText } from './documents-ui.mjs';
 import { statusGlyphMarkup } from './status-glyphs.mjs';
 
 export const qualityWriteRoles = Object.freeze(['owner', 'editor']);
@@ -68,7 +69,7 @@ export const qualityMessageKeys = Object.freeze([
   'qualityErrorConflict', 'qualityErrorTransition', 'qualityErrorSelfAccept', 'qualityErrorSelfVerify',
   'qualityErrorEvidenceRequired', 'qualityErrorEvidenceFrozen', 'qualityErrorNotFound', 'qualityErrorLocked',
   'qualityErrorIncomplete', 'qualityErrorReference', 'qualityErrorRevisionNotIssued',
-  'qualityErrorNumberExists', 'qualityErrorForbidden',
+  'qualityErrorNumberExists', 'qualityErrorForbidden', 'coreUnknown',
 ]);
 
 const severityKeys = {
@@ -125,7 +126,66 @@ function context(ctx = {}) {
     userId: ctx.userId,
     offline: Boolean(ctx.offline),
     companies: Array.isArray(ctx.companies) ? ctx.companies : [],
+    places: Array.isArray(ctx.places) ? ctx.places : [],
+    assets: Array.isArray(ctx.assets) ? ctx.assets : [],
+    documents: Array.isArray(ctx.documents) ? ctx.documents : [],
+    members: Array.isArray(ctx.members) ? ctx.members : [],
   };
+}
+
+const readableText = value => (typeof value === 'string' ? value.trim() : value == null ? '' : String(value).trim());
+
+// Client-side reference labels. A reference that is not in the loaded list is
+// reported as unavailable by the caller, never by printing its raw identifier.
+export function referencePlaceLabel(placeId, ctx = {}) {
+  if (!placeId) return null;
+  const { places } = context(ctx);
+  const place = places.find(item => item && item.id === placeId);
+  if (!place) return null;
+  const name = readableText(place.name);
+  const code = readableText(place.code ?? place.placeCode ?? place.place_code);
+  if (name && code) return `${name} · ${code}`;
+  return name || code || null;
+}
+
+export function referenceAssetLabel(assetId, ctx = {}) {
+  if (!assetId) return null;
+  const { assets } = context(ctx);
+  const asset = assets.find(item => item && item.id === assetId);
+  if (!asset) return null;
+  const tag = readableText(pick(asset, 'tag', 'tag'));
+  const name = readableText(pick(asset, 'name', 'name'));
+  return [tag, name].filter(Boolean).join(' · ') || null;
+}
+
+export function referenceDocumentRevisionLabel(revisionId, ctx = {}) {
+  if (!revisionId) return null;
+  const { documents, t } = context(ctx);
+  for (const raw of documents) {
+    const document = normalizeDocument(raw);
+    if (!document) continue;
+    const revision = document.revisions.find(item => item.id === revisionId)
+      ?? (document.currentRevision?.id === revisionId ? document.currentRevision : null);
+    if (!revision) continue;
+    const number = readableText(document.displayNumber) || readableText(document.number);
+    const label = readableText(revisionLabelText(revision, t));
+    return [number, label].filter(Boolean).join(' · ') || null;
+  }
+  return null;
+}
+
+export function referenceMemberLabel(userId, ctx = {}) {
+  if (!userId) return null;
+  const { members } = context(ctx);
+  const member = members.find(item => item && (item.user_id === userId || item.id === userId));
+  if (!member) return null;
+  return readableText(member.name ?? member.fullName ?? member.full_name) || null;
+}
+
+export function qualityNcrNumber(row) {
+  const ncr = normalizeQualityNcr(row);
+  if (!ncr) return '';
+  return ncr.displayNumber || (ncr.number ? `NCR-${String(ncr.number).padStart(4, '0')}` : '');
 }
 
 // The demo role is simulated and is not an NCR author, exactly as on the server.
@@ -350,7 +410,7 @@ export function qualityNcrRow(row, ctx = {}) {
   const { t, esc, language } = context(ctx);
   const ncr = normalizeQualityNcr(row);
   if (!ncr) return '';
-  const number = ncr.displayNumber || (ncr.number ? `NCR-${String(ncr.number).padStart(4, '0')}` : '');
+  const number = qualityNcrNumber(ncr);
   return `<tr class="quality-row" data-quality-id="${esc(ncr.id)}">
     <td data-label="${esc(t('qualityNumber'))}"><button type="button" data-command="quality-open" data-id="${esc(ncr.id)}">${esc(number || '—')}</button></td>
     <td data-label="${esc(t('qualityTitleField'))}">${esc(ncr.title || '—')}</td>
@@ -571,7 +631,7 @@ function responsesMarkup(ncr, ctx) {
       ${response.note ? `<p class="quality-response-note">${esc(response.note)}</p>` : ''}
       ${response.technicalAuthorizationRef ? `<div class="note">${esc(t('qualityResponseTechnicalAuthorization'))}:
         ${esc(response.technicalAuthorizationRef)}</div>` : ''}
-      <div class="note">${esc(t('qualityResponseBy'))}: <code>${esc(response.responseBy || '—')}</code></div>
+      <div class="note">${esc(t('qualityResponseBy'))}: ${esc(referenceMemberLabel(response.responseBy, ctx) || t('coreUnknown'))}</div>
     </li>`).join('')}</ol>
     <p class="note" role="note">${esc(t('qualityImmutabilityNote'))}</p>`;
 }
@@ -596,8 +656,8 @@ function evidenceMarkup(ncr, ctx) {
     ${ncr.resolutionEvidenceNote ? `<p class="quality-evidence-note">${esc(ncr.resolutionEvidenceNote)}</p>` : ''}
     ${ncr.resolutionVerifiedAt ? `<p class="note">${esc(t('qualityResolutionVerifiedAt'))}:
       ${esc(formatQualityInstant(ncr.resolutionVerifiedAt, language))}</p>` : ''}
-    ${ncr.resolutionVerifiedById ? `<p class="note">${esc(t('qualityResolutionVerifiedBy'))}:
-      <code>${esc(ncr.resolutionVerifiedById)}</code></p>` : ''}
+    ${ncr.resolutionVerifiedById || ncr.resolutionVerifiedAt ? `<p class="note">${esc(t('qualityResolutionVerifiedBy'))}:
+      ${esc(referenceMemberLabel(ncr.resolutionVerifiedById, ctx) || t('coreUnknown'))}</p>` : ''}
   </div>`;
 }
 
@@ -631,10 +691,9 @@ export function qualityNcrDetailMarkup(row, ctx = {}) {
     <div><dt>${esc(t('qualitySeverity'))}</dt><dd>${severityBadgeMarkup(ncr, ctx)}</dd></div>
     <div><dt>${esc(t('qualitySource'))}</dt><dd>${esc(t(qualitySourceKey(ncr.source)))}</dd></div>
     <div><dt>${esc(t('qualityCompany'))}</dt><dd>${esc(ncr.responsibleCompanyName || t('qualityNoCompany'))}</dd></div>
-    <div><dt>${esc(t('qualityPlace'))}</dt><dd>${ncr.placeId ? `<code>${esc(ncr.placeId)}</code>` : esc(t('qualityNoPlace'))}</dd></div>
-    <div><dt>${esc(t('qualityAsset'))}</dt><dd>${ncr.assetId ? `<code>${esc(ncr.assetId)}</code>` : esc(t('qualityNoPlace'))}</dd></div>
-    <div><dt>${esc(t('qualityDocumentRevision'))}</dt><dd>${ncr.documentRevisionId
-      ? `<code>${esc(ncr.documentRevisionId)}</code>` : esc(t('qualityNoPlace'))}</dd></div>
+    <div><dt>${esc(t('qualityPlace'))}</dt><dd>${esc(referencePlaceLabel(ncr.placeId, ctx) || t('coreUnknown'))}</dd></div>
+    <div><dt>${esc(t('qualityAsset'))}</dt><dd>${esc(referenceAssetLabel(ncr.assetId, ctx) || t('coreUnknown'))}</dd></div>
+    <div><dt>${esc(t('qualityDocumentRevision'))}</dt><dd>${esc(referenceDocumentRevisionLabel(ncr.documentRevisionId, ctx) || t('coreUnknown'))}</dd></div>
     <div><dt>${esc(t('qualityExternalReference'))}</dt><dd>${esc(ncr.externalReference || t('qualityNoPlace'))}</dd></div>
     <div><dt>${esc(t('qualityVersion'))}</dt><dd>${esc(ncr.version)}</dd></div>
     <div><dt>${esc(t('qualityCreatedAt'))}</dt><dd>${esc(formatQualityInstant(ncr.createdAt, language))}</dd></div>

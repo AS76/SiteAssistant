@@ -28,7 +28,7 @@ import {
   qualityNcrFiltersMarkup, qualityNcrListMarkup, QUALITY_NCR_LIST_LIMIT,
 } from './quality-ui.mjs';
 import {
-  normalizeQualityWir, QUALITY_WIR_LIST_LIMIT, wirCanVerify, wirCanWrite,
+  QUALITY_WIR_LIST_LIMIT, wirCanVerify, wirCanWrite,
   wirCreateFormMarkup, wirDetailMarkup, wirFiltersMarkup, wirListMarkup,
 } from './quality-wir-ui.mjs';
 import { openDb, enqueue, listOps, replayOps, removeOp, getMirror, setMirror, purgeScope, quarantineScope, discardQuarantine, clearQuarantine, getQuarantineStatus, listQuarantineStatuses, runQuarantineMaintenance, overlayPending, scopeFor, registerSync, withSyncLock, confirmedCreation, reviseTaskLocation, taskLocationNeedsReview, reviseAttachmentProvenance, attachmentProvenanceNeedsReview, canReplayOp } from './offline.mjs';
@@ -351,7 +351,11 @@ function clearSession(invalidate = false) {
   documentsCache.clear(); documentsLoading.clear();
   correspondenceCache.clear(); correspondenceLoading.clear();
   qualityCache.clear(); qualityLoading.clear();
+  if (typeof qualityReferenceCache !== 'undefined') qualityReferenceCache.clear();
+  if (typeof qualityReferenceLoading !== 'undefined') qualityReferenceLoading.clear();
   wirCache.clear(); wirLoading.clear(); wirPlacesCache.clear(); wirNcrCache.clear();
+  if (typeof wirReferenceCache !== 'undefined') wirReferenceCache.clear();
+  if (typeof wirReferenceLoading !== 'undefined') wirReferenceLoading.clear();
   session = null; privacyNotice = null; pendingLanguage = undefined; language = interfaceLanguage(); actor = ''; siteId = undefined; loadError = null; offlineScope = undefined; if (!sessionExpiredNotice) pendingOps = [];
   state = { sites: [], tasks: [], diary: [], attachments: [] };
   filters = { search: '', status: '', person: '', priority: '', kind: '' };
@@ -2637,6 +2641,8 @@ let correspondenceFilters = { kind: '', status: '' };
 // because the list route is bounded and filtered on the server.
 const qualityCache = new Map();
 const qualityLoading = new Map();
+const qualityReferenceCache = new Map();
+const qualityReferenceLoading = new Map();
 let qualityFilters = { status: '', severity: '' };
 // Work inspection requests read online only, inside the strict quality module,
 // and keep their own cache keyed by site and filter.
@@ -2644,6 +2650,8 @@ const wirCache = new Map();
 const wirLoading = new Map();
 const wirPlacesCache = new Map();
 const wirNcrCache = new Map();
+const wirReferenceCache = new Map();
+const wirReferenceLoading = new Map();
 let wirFilters = { status: '', placeId: '' };
 let workforceSummaryFilters;
 let coreFilters = { deviations: { status: '', priority: '' }, progress: { wbsId: '' }, bookings: { date: '' }, impacts: { status: '', result: '' }, tools: { company: '', status: '' }, certifications: { employee: '', category: '', status: '' }, hse: { type: '', severity: '', from: '', to: '' }, logistics: { status: '', supplier: '' } };
@@ -2925,6 +2933,7 @@ async function submitDocumentForm(form) {
       siteId: selected, number: data.number, title: data.title, category: data.category, issuer: data.issuer,
     });
     documentsCache.delete(selected);
+    invalidateReferenceCaches(selected);
     if (siteId !== selected) return;
     // Only the dialog that started the create may be closed: a slower answer
     // must not close a form the user opened in the meantime.
@@ -2953,6 +2962,7 @@ async function submitDocumentForm(form) {
     await api.withdrawDocument(documentId, { reason });
   }
   documentsCache.delete(selected);
+  invalidateReferenceCaches(selected);
   if (siteId !== selected) return;
   if (view === 'documents') render();
   // Only the dialog that started the write may be replaced by its result.
@@ -3175,15 +3185,64 @@ async function submitCorrespondenceForm(form) {
 // Quality register (NCR). It lives inside the strict quality module: the entry is
 // visible only when that module is granted, and nothing is fetched when it is off.
 // The view is online only; no response, verification or attachment is queued.
-function qualityViewContext() {
-  return { t, esc, language, role: role(), userId: session?.user?.id, offline: offline || !navigator.onLine };
+function qualityViewContext(extra = {}) {
+  const ctx = {
+    t, esc, language, role: role(), userId: session?.user?.id,
+    offline: offline || !navigator.onLine, ...extra,
+  };
+  return {
+    ...ctx,
+    places: Array.isArray(ctx.places) ? ctx.places : [],
+    assets: Array.isArray(ctx.assets) ? ctx.assets : [],
+    documents: Array.isArray(ctx.documents) ? ctx.documents : [],
+    members: Array.isArray(ctx.members) ? ctx.members : [],
+  };
 }
 function qualityCacheKey(user, selected, filters) {
   return `${user ?? ''}:${selected}:${filters.status}:${filters.severity}`;
 }
+// Reference lists are read through the same client APIs as the menus: the
+// editor/admin member list comes from the owner matrix or the assignable route,
+// and every read fails closed to an empty list so detail markup shows its
+// neutral unavailable label instead of an identifier.
+async function loadReferenceMembers(selected) {
+  const owned = state.memberAccess?.[selected]?.members;
+  if (Array.isArray(owned)) return owned;
+  if (!['owner', 'editor', 'verifier', 'demo_user'].includes(role())) return [];
+  return freshApi.listAssignable(selected).catch(() => []);
+}
+async function loadQualityReferences(selected, { force = false } = {}) {
+  const user = session?.user?.id;
+  const key = `${user ?? ''}:${selected}`;
+  const cache = typeof qualityReferenceCache !== 'undefined' ? qualityReferenceCache : null;
+  const loadingCache = typeof qualityReferenceLoading !== 'undefined' ? qualityReferenceLoading : null;
+  if (cache && !force && cache.has(key)) return cache.get(key);
+  if (loadingCache?.has(key)) return loadingCache.get(key);
+  const loading = Promise.all([
+    freshApi.listPlaces(selected, { includeArchived: true }).catch(() => []),
+    freshApi.listAssets(selected, { includeArchived: true }).catch(() => []),
+    freshApi.listDocuments(selected).catch(() => []),
+    loadReferenceMembers(selected),
+  ]).then(([places, assets, documents, members]) => {
+    const references = { places, assets, documents, members };
+    if (cache && session?.user?.id === user && siteId === selected) cache.set(key, references);
+    return references;
+  }).finally(() => loadingCache?.delete(key));
+  loadingCache?.set(key, loading);
+  return loading;
+}
+function invalidateReferenceCache(cache, selected) {
+  if (!cache) return;
+  for (const key of [...cache.keys()]) if (key.endsWith(`:${selected}`)) cache.delete(key);
+}
+function invalidateReferenceCaches(selected) {
+  if (typeof qualityReferenceCache !== 'undefined') invalidateReferenceCache(qualityReferenceCache, selected);
+  if (typeof wirReferenceCache !== 'undefined') invalidateReferenceCache(wirReferenceCache, selected);
+}
 function invalidateQuality(selected) {
   const prefix = `${session?.user?.id ?? ''}:${selected}:`;
   for (const key of [...qualityCache.keys()]) if (key.startsWith(prefix)) qualityCache.delete(key);
+  invalidateReferenceCaches(selected);
   // The WIR inspection links one of these NCRs: a new or changed record must not
   // be offered from a stale reference list.
   wirNcrCache.delete(selected);
@@ -3252,10 +3311,14 @@ async function showQualityCreate() {
   if (stamp !== modalVersion || selected !== siteId) return;
   showModal(t('qualityNew'), qualityNcrCreateFormMarkup({ ...qualityViewContext(), companies }));
 }
-function openQualityDetail(row, notice = '') {
+async function openQualityDetail(row, notice = '') {
   const title = row?.displayNumber || row?.title || t('quality');
+  const selected = row?.siteId ?? siteId;
+  const stamp = modalVersion;
+  const references = await loadQualityReferences(selected).catch(() => ({}));
+  if (stamp !== modalVersion) return;
   showModal(title, `${notice ? `<p class="note" role="status">${esc(notice)}</p>` : ''}`
-    + qualityNcrDetailMarkup(row, qualityViewContext()));
+    + qualityNcrDetailMarkup(row, qualityViewContext(references)));
 }
 async function showQualityNcrDetail(id) {
   showModal(t('quality'), `<p role="status">${t('loading')}</p>`);
@@ -3430,8 +3493,19 @@ async function submitQualityForm(form) {
 // register and the same online-only rule: the request, the inspection and the
 // closure are server acts, nothing is queued locally and no write is guessed.
 function wirViewContext(extra = {}) {
-  return { t, esc, language, role: role(), userId: session?.user?.id,
-    offline: offline || !navigator.onLine, ...extra };
+  const ctx = {
+    t, esc, language, role: role(), userId: session?.user?.id,
+    offline: offline || !navigator.onLine, ...extra,
+  };
+  return {
+    ...ctx,
+    places: Array.isArray(ctx.places) ? ctx.places : [],
+    assets: Array.isArray(ctx.assets) ? ctx.assets : [],
+    documents: Array.isArray(ctx.documents) ? ctx.documents : [],
+    members: Array.isArray(ctx.members) ? ctx.members : [],
+    ncrs: Array.isArray(ctx.ncrs) ? ctx.ncrs : [],
+    wirs: Array.isArray(ctx.wirs) ? ctx.wirs : [],
+  };
 }
 function wirCacheKey(user, selected, filters) {
   return `${user ?? ''}:${selected}:${filters.status}:${filters.placeId}`;
@@ -3443,6 +3517,7 @@ function invalidateWirs(selected) {
   // NCR register), so a WIR refresh must not reuse a stale reference list.
   wirPlacesCache.delete(selected);
   wirNcrCache.delete(selected);
+  invalidateReferenceCaches(selected);
 }
 async function loadWirPlaces(selected, { force = false } = {}) {
   if (!force && wirPlacesCache.has(selected)) return wirPlacesCache.get(selected);
@@ -3452,11 +3527,56 @@ async function loadWirPlaces(selected, { force = false } = {}) {
 }
 // The linked nonconformance is chosen among this site's NCR: the list route is
 // the same bounded register the NCR view reads.
-async function loadWirNcrs(selected) {
-  if (wirNcrCache.has(selected)) return wirNcrCache.get(selected);
+async function loadWirNcrs(selected, { force = false } = {}) {
+  if (!force && wirNcrCache.has(selected)) return wirNcrCache.get(selected);
   const rows = await freshApi.listQualityNcrs(selected, { limit: QUALITY_NCR_LIST_LIMIT }).catch(() => []);
   wirNcrCache.set(selected, rows);
   return rows;
+}
+async function loadWirReferences(selected, row = null, { force = false } = {}) {
+  const user = session?.user?.id;
+  const key = `${user ?? ''}:${selected}`;
+  const cache = typeof wirReferenceCache !== 'undefined' ? wirReferenceCache : null;
+  const loadingCache = typeof wirReferenceLoading !== 'undefined' ? wirReferenceLoading : null;
+  let references;
+  if (cache && !force && cache.has(key)) references = cache.get(key);
+  else if (loadingCache?.has(key)) references = await loadingCache.get(key);
+  else {
+    const loading = Promise.all([
+      freshApi.listPlaces(selected, { includeArchived: true }).catch(() => []),
+      freshApi.listAssets(selected, { includeArchived: true }).catch(() => []),
+      freshApi.listDocuments(selected).catch(() => []),
+      loadReferenceMembers(selected),
+      loadWirNcrs(selected, { force }),
+      freshApi.listQualityWirs(selected, { limit: QUALITY_WIR_LIST_LIMIT }).catch(() => []),
+    ]).then(([places, assets, documents, members, ncrs, wirs]) => {
+      const refs = { places, assets, documents, members, ncrs, wirs };
+      if (cache && session?.user?.id === user && siteId === selected) cache.set(key, refs);
+      return refs;
+    }).finally(() => loadingCache?.delete(key));
+    loadingCache?.set(key, loading);
+    references = await loading;
+  }
+  if (row) {
+    const wirs = [...references.wirs];
+    const ncrs = [...references.ncrs];
+    let changed = false;
+    const supersedes = row.supersedesWirId ?? row.supersedes_wir_id;
+    if (supersedes && !wirs.some(item => item?.id === supersedes)) {
+      const previous = await freshApi.getQualityWir(supersedes).catch(() => null);
+      if (previous) { wirs.push(previous); changed = true; }
+    }
+    const linkedNcr = row.qualityNcrId ?? row.quality_ncr_id;
+    if (linkedNcr && !ncrs.some(item => item?.id === linkedNcr)) {
+      const linked = await freshApi.getQualityNcr(linkedNcr).catch(() => null);
+      if (linked) { ncrs.push(linked); changed = true; }
+    }
+    if (changed) {
+      references = { ...references, wirs, ncrs };
+      if (cache && session?.user?.id === user && siteId === selected) cache.set(key, references);
+    }
+  }
+  return references;
 }
 async function loadWirs(selected, filters) {
   const user = session?.user?.id;
@@ -3525,12 +3645,10 @@ async function openWirDetail(row, notice = '') {
   // A refresh drops the reference caches; the inspection form still needs the
   // site's NCR list, so reload it before rebuilding the dialog.
   if (row?.status === 'requested' && !wirNcrCache.has(selected)) await loadWirNcrs(selected);
+  const references = await loadWirReferences(selected, row);
   if (stamp !== modalVersion) return;
   showModal(title, `${notice ? `<p class="note" role="status">${esc(notice)}</p>` : ''}`
-    + wirDetailMarkup(row, wirViewContext({
-      places: wirPlacesCache.get(selected) || [],
-      ncrs: wirNcrCache.get(selected) || [],
-    })));
+    + wirDetailMarkup(row, wirViewContext(references)));
 }
 async function showWirDetail(id) {
   showModal(t('wirs'), `<p role="status">${t('loading')}</p>`);
@@ -3538,13 +3656,9 @@ async function showWirDetail(id) {
   try {
     const row = await freshApi.getQualityWir(id);
     const selected = row?.siteId ?? siteId;
-    // The nonconformance list is read only when a failure could link one.
-    const [places, ncrs] = await Promise.all([
-      loadWirPlaces(selected),
-      normalizeQualityWir(row)?.status === 'requested' ? loadWirNcrs(selected) : Promise.resolve([]),
-    ]);
+    const references = await loadWirReferences(selected, row);
     if (version !== modalVersion) return;
-    showModal(row?.displayNumber || row?.title || t('wirs'), wirDetailMarkup(row, wirViewContext({ places, ncrs })));
+    showModal(row?.displayNumber || row?.title || t('wirs'), wirDetailMarkup(row, wirViewContext(references)));
   } catch (error) {
     if (version === modalVersion) showModal(t('wirs'), `<p role="alert">${esc(errorMessage(error))}</p>`);
   }
@@ -7246,7 +7360,7 @@ function render() {
     linkedPlaceToOpen = undefined;
     mountPlaces($('#main'), { api: freshApi, site: currentSite(), role: role(), userId: session.user.id, language, offline, t,
       wbsVisible: moduleVisible('wbs'), initialPlaceId, openWbs: showWbsForm, onMappingChange: invalidateWbsPlaceResults,
-      errorMessage: wbsPlaceErrorMessage,
+      onRegisterChange: invalidateReferenceCaches, errorMessage: wbsPlaceErrorMessage,
     });
     return;
   }
@@ -7258,7 +7372,8 @@ function render() {
     if (!root.firstElementChild?.matches('.assets-view')) root.innerHTML = `<p role="status">${esc(t('loading'))}</p>`;
     import('./assets-ui.mjs').then(({ mountAssets }) => {
       if (canMount()) {
-        mountAssets(root, { api, site: currentSite(), role: role(), canWrite: moduleVisible('assets_write'), userId, language, offline, t });
+        mountAssets(root, { api, site: currentSite(), role: role(), canWrite: moduleVisible('assets_write'), userId, language, offline,
+          onRegisterChange: invalidateReferenceCaches, t });
       }
     }).catch(error => {
       if (canMount()) root.innerHTML = `<p role="alert">${esc(errorMessage(error))}</p>`;
@@ -7323,7 +7438,11 @@ function selectSite(id) {
   if (!state.sites.some(site => site.id === id)) return;
   wbsLoad = null; wbsCache.clear(); resetCore(); documentsCache.clear(); documentsLoading.clear();
   correspondenceCache.clear(); correspondenceLoading.clear();
+  if (typeof qualityReferenceCache !== 'undefined') qualityReferenceCache.clear();
+  if (typeof qualityReferenceLoading !== 'undefined') qualityReferenceLoading.clear();
   wirCache.clear(); wirLoading.clear(); wirPlacesCache.clear(); wirNcrCache.clear();
+  if (typeof wirReferenceCache !== 'undefined') wirReferenceCache.clear();
+  if (typeof wirReferenceLoading !== 'undefined') wirReferenceLoading.clear();
   // The place filter is site-specific: keep it across a site switch and the
   // register asks the new site for a place it does not have.
   wirFilters = { ...wirFilters, placeId: '' };
@@ -8159,7 +8278,7 @@ document.addEventListener('click', event => {
     'core-reload': () => { coreCache.delete(siteId); wbsCache.delete(siteId); render(); },
     'document-new': showDocumentCreate,
     'document-open': () => { void showDocumentDetail(id); },
-    'document-reload': () => { documentsCache.delete(siteId); render(); },
+    'document-reload': () => { documentsCache.delete(siteId); invalidateReferenceCaches(siteId); render(); },
     'document-revision-download': () => { void downloadDocumentRevision(id || target.dataset.revision, target.dataset.filename); },
     'correspondence-new': showCorrespondenceCreate,
     'correspondence-open': () => { void showCorrespondenceDetail(id); },

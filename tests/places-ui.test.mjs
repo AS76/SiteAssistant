@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { initialView, navGroups } from '../app/domain.mjs';
 import { buildPlaceOptions, filterPlaceOptions, placeBreadcrumb } from '../app/place-selector.mjs';
 import { buildPlaceTree, filterPlaceTree, placeActions } from '../app/places-ui.mjs';
@@ -87,4 +88,20 @@ test('Places deep links resolve on desktop and mobile, even with an explicit mod
   // Places stays visible under an explicit denial; assets, handover and the field
   // view of the areas are the other core Site destinations.
   assert.deepEqual(siteGroup.items, ['places', 'assets', 'handover', 'areas']);
+});
+
+test('successful place create, rename, move and archive writes invalidate the reference caches', async () => {
+  const [placesSource, appSource] = await Promise.all([
+    readFile(new URL('../app/places-ui.mjs', import.meta.url), 'utf8'),
+    readFile(new URL('../app/app.mjs', import.meta.url), 'utf8'),
+  ]);
+  const mount = appSource.slice(appSource.indexOf('mountPlaces($(\'#main\')'), appSource.indexOf('if (view === \'assets\')'));
+  assert.match(mount, /onRegisterChange: invalidateReferenceCaches/);
+  const start = placesSource.indexOf('let saved;');
+  const submit = placesSource.slice(start, placesSource.indexOf('dialog.close();', start));
+  for (const call of ['api.createPlace', 'api.updatePlace(place.id, { parentId, reason })',
+    'api.archivePlace(place.id, { reason })', 'api.updatePlace(place.id, { name })']) assert.ok(submit.includes(call), call);
+  // The callback runs only after a persisted write, before the early return
+  // that skips the dialog refresh when the panel left the document.
+  assert.match(submit, /} finally \{[\s\S]*?\n      if \(saved\) onRegisterChange\?\.\(site\.id\);\n      if \(!saved \|\| !panel\.isConnected\) return;/);
 });

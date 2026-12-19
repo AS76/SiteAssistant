@@ -173,7 +173,7 @@ export function mountWbsPlaceLinks(root, { api, site, wbs, place, canWrite, lang
 }
 
 export function mountPlaces(root, { api, site, role, userId, language, offline, wbsVisible = false, initialPlaceId,
-  openWbs, onMappingChange, errorMessage, t }) {
+  openWbs, onMappingChange, onRegisterChange, errorMessage, t }) {
   const previous = mounted.get(root);
   if (previous?.panel.parentElement === root && previous.siteId === site?.id &&
       previous.role === role && previous.userId === userId && previous.language === language && previous.offline === offline &&
@@ -463,6 +463,7 @@ export function mountPlaces(root, { api, site, role, userId, language, offline, 
         form.removeAttribute('aria-busy');
         submit.disabled = cancel.disabled = false;
       }
+      if (saved) onRegisterChange?.(site.id);
       if (!saved || !panel.isConnected) return;
       dialog.close();
       feedback.textContent = t('actionSaved');
