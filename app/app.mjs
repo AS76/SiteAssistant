@@ -7360,7 +7360,7 @@ function render() {
     linkedPlaceToOpen = undefined;
     mountPlaces($('#main'), { api: freshApi, site: currentSite(), role: role(), userId: session.user.id, language, offline, t,
       wbsVisible: moduleVisible('wbs'), initialPlaceId, openWbs: showWbsForm, onMappingChange: invalidateWbsPlaceResults,
-      errorMessage: wbsPlaceErrorMessage,
+      onRegisterChange: invalidateReferenceCaches, errorMessage: wbsPlaceErrorMessage,
     });
     return;
   }
@@ -7372,7 +7372,8 @@ function render() {
     if (!root.firstElementChild?.matches('.assets-view')) root.innerHTML = `<p role="status">${esc(t('loading'))}</p>`;
     import('./assets-ui.mjs').then(({ mountAssets }) => {
       if (canMount()) {
-        mountAssets(root, { api, site: currentSite(), role: role(), canWrite: moduleVisible('assets_write'), userId, language, offline, t });
+        mountAssets(root, { api, site: currentSite(), role: role(), canWrite: moduleVisible('assets_write'), userId, language, offline,
+          onRegisterChange: invalidateReferenceCaches, t });
       }
     }).catch(error => {
       if (canMount()) root.innerHTML = `<p role="alert">${esc(errorMessage(error))}</p>`;

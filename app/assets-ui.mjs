@@ -35,7 +35,7 @@ export function assetActions(role, asset) {
   return [];
 }
 
-export function mountAssets(root, { api, site, role, canWrite = true, userId, language, offline, t }) {
+export function mountAssets(root, { api, site, role, canWrite = true, userId, language, offline, onRegisterChange, t }) {
   const previous = mounted.get(root);
   if (previous?.panel.parentElement === root && previous.siteId === site?.id &&
       previous.role === role && previous.canWrite === canWrite && previous.userId === userId &&
@@ -335,6 +335,7 @@ export function mountAssets(root, { api, site, role, canWrite = true, userId, la
         const signature = JSON.stringify(input);
         if (!requestKeys.has(signature)) requestKeys.set(signature, crypto.randomUUID());
         await write(record.id, input, requestKeys.get(signature));
+        onRegisterChange?.(site.id);
         if (!active()) return;
         feedback.textContent = t(`assetSuccess_${action}`);
         dialog.close();

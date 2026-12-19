@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { assetActions, filterAssets, sortAssets } from '../app/assets-ui.mjs';
 import { createApi } from '../app/api.mjs';
 import { initialView, navGroups } from '../app/domain.mjs';
@@ -92,4 +93,17 @@ test('asset API client sends one installation request with the replay key and ef
   const input = { placeId: 'place', effectiveAt: '2024-02-02T12:34:56.789Z' };
   await api.installAsset('asset', input, key);
   assert.deepEqual(calls, [['https://example.invalid/api/assets/asset/install', 'POST', key, input]]);
+});
+
+test('successful asset lifecycle writes invalidate the reference caches', async () => {
+  const [assetsSource, appSource] = await Promise.all([
+    readFile(new URL('../app/assets-ui.mjs', import.meta.url), 'utf8'),
+    readFile(new URL('../app/app.mjs', import.meta.url), 'utf8'),
+  ]);
+  const mount = appSource.slice(appSource.indexOf('import(\'./assets-ui.mjs\')'), appSource.indexOf('if (view === \'handover\')'));
+  assert.match(mount, /onRegisterChange: invalidateReferenceCaches/);
+  const submit = assetsSource.slice(assetsSource.indexOf('await write(record.id'), assetsSource.indexOf('feedback.textContent = t(`assetSuccess_'));
+  // The cache is invalidated right after the mutation resolves, even if the
+  // view changed while the request was in flight.
+  assert.match(submit, /^\s*await write\(record\.id, input, requestKeys\.get\(signature\)\);\n\s*onRegisterChange\?\.\(site\.id\);\n\s*if \(!active\(\)\) return;/);
 });
