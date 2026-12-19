@@ -117,10 +117,10 @@ function diaryPdf(filename, text) {
     offsets.push(offset);
     push(`${index + 1} 0 obj\n${body}\nendobj\n`);
   }
+  const startxref = offset;
   push(`xref\n0 ${objects.length + 1}\n`);
   push('0000000000 65535 f \n');
   for (const position of offsets) push(`${String(position).padStart(10, '0')} 00000 n \n`);
-  const startxref = offset;
   push(`trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${startxref}\n%%EOF\n`);
   return Buffer.concat(chunks);
 }

@@ -904,6 +904,11 @@ test('every Northline diary attachment is a deterministic PDF the diary allowlis
     assert.equal(object.mime, 'application/pdf');
     assert.equal(bytes.subarray(0, 5).toString('latin1'), '%PDF-');
     assert.match(bytes.subarray(-16).toString('latin1'), /%%EOF\s*$/);
+    const tail = bytes.subarray(-64).toString('latin1');
+    const declared = Number(/startxref\s+(\d+)\s+%%EOF\s*$/.exec(tail)?.[1]);
+    assert.ok(Number.isInteger(declared) && declared > 0, `${row.storage_locator} declares a numeric startxref`);
+    assert.equal(bytes.subarray(declared, declared + 5).toString('latin1'), 'xref\n',
+      `${row.storage_locator} startxref points at the xref table`);
     assert.equal(row.size, bytes.length);
     assert.equal(row.content_sha256, createHash('sha256').update(bytes).digest('hex'));
     const again = secondObjects.get(row.storage_locator);
