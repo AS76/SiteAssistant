@@ -37,7 +37,10 @@ function sourceFiles(directory) {
 }
 
 const appFiles = sourceFiles('app');
-const scannedFiles = [...appFiles.filter(path => path !== manifestFile), 'server/privacy.mjs'];
+const scannedFiles = [
+  ...appFiles.filter(path => path !== manifestFile),
+  'server/privacy.mjs', 'server/invitations.mjs', 'server/signup.mjs',
+];
 
 // ---------------------------------------------------------------------------
 // A small, dependency-free reader for storage call arguments.
@@ -195,12 +198,25 @@ test('the storage manifest validates and covers every surface with a unique addr
   }
 });
 
-test('only the session cookie is a credential and no entry names a password or a secret', () => {
+test('the only credentials are the session cookie and the two handoff tokens, and no entry names a password or a secret', () => {
   const credentials = STORAGE_MANIFEST.filter(entry => entry.credential);
-  assert.deepEqual(credentials.map(entry => entry.id), ['session-cookie']);
+  assert.deepEqual(credentials.map(entry => entry.id), ['session-cookie', 'invitation-handoff-token', 'reset-handoff-token']);
   for (const entry of STORAGE_MANIFEST) {
     assert.doesNotMatch(entry.key, /password|passwd|secret/i, entry.id);
     assert.doesNotMatch(entry.key, /=/, entry.id);
+  }
+});
+
+test('sa-invitation-token and sa-reset-token are declared as tab-scoped credential session tokens', () => {
+  for (const [id, key] of [['invitation-handoff-token', 'sa-invitation-token'], ['reset-handoff-token', 'sa-reset-token']]) {
+    const entry = STORAGE_MANIFEST.find(item => item.id === id);
+    assert.ok(entry, `${id} is declared`);
+    assert.equal(entry.key, key);
+    assert.equal(entry.surface, 'sessionStorage-key');
+    assert.equal(entry.match, 'exact');
+    assert.equal(entry.scope, 'browser-session');
+    assert.equal(entry.dataClass, 'session-token');
+    assert.equal(entry.credential, true);
   }
 });
 
@@ -224,11 +240,20 @@ test('duplicate keys, unknown surfaces, bad prefixes and dangling legacy targets
   assert.ok(validateStorageManifest(badPrefix).some(error => /keyTemplate must start/.test(error)), 'prefix template');
 
   const badCap = clone();
-  badCap[10].containsAttachments = false;
+  badCap[12].containsAttachments = false;
   assert.ok(validateStorageManifest(badCap).some(error => /maxBytes requires containsAttachments/.test(error)), 'cap');
 
   const dangling = [{ ...LEGACY_STORAGE_KEYS[0], replacedBy: 'no-such-entry' }];
   assert.ok(validateStorageManifest(STORAGE_MANIFEST, dangling).some(error => /replacedBy/.test(error)), 'legacy target');
+});
+
+test('necessary is rejected on a non-cookie entry', () => {
+  const manifest = structuredClone(STORAGE_MANIFEST);
+  const entry = manifest.find(item => item.surface !== 'cookie');
+  entry.necessary = true;
+  const errors = validateStorageManifest(manifest);
+  assert.ok(errors.some(error => error.includes('necessary belongs to cookies only')),
+    `expected necessary rejection, got: ${errors.join(' | ')}`);
 });
 
 test('every declared code and test path exists, and the key or its helper appears there', () => {
@@ -275,7 +300,7 @@ test('the demo-named notice key survives only in the declared migration', () => 
 // Static coverage
 // ---------------------------------------------------------------------------
 
-test('every literal storage key in app/ and in the privacy source is declared', () => {
+test('every literal storage key in app/, in the privacy source and in the handoff server scripts is declared', () => {
   const defects = [], unresolved = [];
   const found = [];
   for (const file of scannedFiles) {
@@ -288,7 +313,8 @@ test('every literal storage key in app/ and in the privacy source is declared', 
   // The scan must actually see the application's keys, not pass on an empty set.
   const values = new Set(found.filter(call => call.exact).map(call => call.value));
   for (const key of ['siteassistant-prefs', 'sa-language', 'sa-nav-open', 'sa-device-locked',
-    'sa-activated', 'sa-logistics-view', 'siteassistant-hse-view']) {
+    'sa-activated', 'sa-logistics-view', 'siteassistant-hse-view',
+    'sa-invitation-token', 'sa-reset-token']) {
     assert.ok(values.has(key), `the scan must find ${key}`);
   }
   // Cache names are built from constants; the resolved shell and data names must

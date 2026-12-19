@@ -47,6 +47,22 @@ test('the cookie page renders every declared storage surface in both languages',
   }
 });
 
+test('the cookie page lists the two handoff tokens as temporary tab-scoped session keys', () => {
+  for (const language of ['it', 'en']) {
+    const page = cookiePage(language);
+    const lifetime = language === 'it'
+      ? /Fine della sessione o della scheda del browser; rimosso al successo o a errore terminale\./
+      : /End of the browser session or tab; removed on success or terminal error\./;
+    for (const key of ['sa-invitation-token', 'sa-reset-token']) {
+      const start = page.indexOf(`<code>${key}</code>`);
+      assert.notEqual(start, -1, `${language}: ${key} is listed`);
+      const row = page.slice(page.lastIndexOf('<tr>', start), page.indexOf('</tr>', start));
+      assert.match(row, /sessionStorage/, `${language}: ${key} mechanism`);
+      assert.match(row, lifetime, `${language}: ${key} temporary tab/session lifetime`);
+    }
+  }
+});
+
 test('the privacy page names the session cookie from the manifest', () => {
   const cookie = STORAGE_MANIFEST.find(entry => entry.surface === 'cookie');
   for (const language of ['it', 'en']) {
