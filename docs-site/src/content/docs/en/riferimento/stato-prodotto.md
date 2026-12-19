@@ -87,7 +87,7 @@ This page describes the currently published version. It is deliberately explicit
 - Deviation statuses come from the source system; an unrecognised status stays empty instead of being interpreted.
 
 :::caution[Data]
-The current version is an operational demo with test data. Do not enter confidential information, credentials or contractual data.
+The current version is a demo configuration with test data. Do not enter confidential information, credentials or contractual data.
 :::
 
 ## How this documentation is updated

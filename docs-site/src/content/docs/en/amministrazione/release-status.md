@@ -5,6 +5,8 @@ description: Published stable release, preserved tags, required checks, and know
 
 # Release status
 
+> **Historical note (2026-12-19).** References to the demo describe the state at that date, not an active service; the hosted demo has been retired.
+
 ## Source of truth
 
 - **Stable release published**: `v0.2.0` — Renaissance visual refresh, 2026-12-12
