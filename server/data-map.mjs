@@ -967,7 +967,7 @@ export const DATA_MAP = [
     purposes: ['Idempotency cache of API request outcomes'],
     candidateBases: ['controller_to_confirm'],
     retentionKey: 'unset',
-    retentionNote: 'Short-lived cache purged after use',
+    retentionNote: 'Functional replay cache; retained while queued offline operations can still replay and excluded from retention cleanup; any manual purge is a deployment decision and must outlast the 30-day offline replay window and lease',
     erasureMode: 'delete',
     export: false,
     exposedToAI: false,

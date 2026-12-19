@@ -171,6 +171,14 @@ test('personnel fitness records stay outside exports and the assistant data matr
   assert.equal(certifications.exposedToAI, false, 'employee_certifications must stay outside the assistant readable families');
 });
 
+test('idempotency_keys is a functional replay cache excluded from retention cleanup', () => {
+  const entry = DATA_MAP.find(item => item.table === 'idempotency_keys');
+  assert.ok(entry);
+  assert.match(entry.retentionNote, /excluded from retention cleanup/i);
+  assert.match(entry.retentionNote, /30-day offline replay window/i);
+  assert.match(entry.retentionNote, /manual purge/i);
+});
+
 test('the summary is counts only: no table, column, purpose or secret value leaks', () => {
   const summary = dataMapSummary();
   assert.deepEqual(Object.keys(summary), [
