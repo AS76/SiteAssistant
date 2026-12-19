@@ -235,7 +235,6 @@ export const STORAGE_MANIFEST = [
     dataClass: 'session-token',
     containsPersonal: true,
     credential: true,
-    necessary: true,
     code: ['server/invitations.mjs'],
     tests: ['tests/token-fragment-handoff.test.mjs', 'tests/browser-storage-manifest.test.mjs'],
   },
@@ -256,7 +255,6 @@ export const STORAGE_MANIFEST = [
     dataClass: 'session-token',
     containsPersonal: true,
     credential: true,
-    necessary: true,
     code: ['server/signup.mjs'],
     tests: ['tests/token-fragment-handoff.test.mjs', 'tests/browser-storage-manifest.test.mjs'],
   },
@@ -428,7 +426,7 @@ export function validateStorageManifest(manifest = STORAGE_MANIFEST, legacyKeys 
     if (!isStringArray(entry.code)) errors.push(`${label}: code must list the files that use the surface`);
     if (!isStringArray(entry.tests)) errors.push(`${label}: tests must list the suites that cover the surface`);
     if (entry.surface === 'cookie' && typeof entry.necessary !== 'boolean') errors.push(`${label}: a cookie declares whether it is necessary`);
-    if (entry.necessary !== undefined && typeof entry.necessary !== 'boolean') errors.push(`${label}: necessary must be a boolean`);
+    if (entry.surface !== 'cookie' && entry.necessary !== undefined) errors.push(`${label}: necessary belongs to cookies only`);
     if (entry.maxBytes !== undefined) {
       if (!Number.isInteger(entry.maxBytes) || entry.maxBytes <= 0) errors.push(`${label}: maxBytes must be a positive integer`);
       if (entry.containsAttachments !== true) errors.push(`${label}: maxBytes requires containsAttachments`);

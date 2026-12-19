@@ -247,6 +247,15 @@ test('duplicate keys, unknown surfaces, bad prefixes and dangling legacy targets
   assert.ok(validateStorageManifest(STORAGE_MANIFEST, dangling).some(error => /replacedBy/.test(error)), 'legacy target');
 });
 
+test('necessary is rejected on a non-cookie entry', () => {
+  const manifest = structuredClone(STORAGE_MANIFEST);
+  const entry = manifest.find(item => item.surface !== 'cookie');
+  entry.necessary = true;
+  const errors = validateStorageManifest(manifest);
+  assert.ok(errors.some(error => error.includes('necessary belongs to cookies only')),
+    `expected necessary rejection, got: ${errors.join(' | ')}`);
+});
+
 test('every declared code and test path exists, and the key or its helper appears there', () => {
   for (const entry of STORAGE_MANIFEST) {
     for (const path of [...entry.code, ...entry.tests]) {
@@ -291,7 +300,7 @@ test('the demo-named notice key survives only in the declared migration', () => 
 // Static coverage
 // ---------------------------------------------------------------------------
 
-test('every literal storage key in app/ and in the privacy source is declared', () => {
+test('every literal storage key in app/, in the privacy source and in the handoff server scripts is declared', () => {
   const defects = [], unresolved = [];
   const found = [];
   for (const file of scannedFiles) {
