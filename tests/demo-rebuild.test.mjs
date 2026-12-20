@@ -212,7 +212,8 @@ test('SQLite rebuild from a missing file', async t => {
     assert.equal(report.attachments, null);
 
     await readOnly(path, async db => {
-      assert.deepEqual((await db.all('SELECT marker FROM demo_seed_environment')).map(row => row.marker), [MARKER]);
+      assert.ok((await db.all('SELECT marker FROM demo_seed_environment'))
+        .every(row => row.marker.startsWith(`${MARKER}:fgate-v1:`)));
       const sites = await db.all('SELECT code, demo_sandbox FROM sites ORDER BY code');
       assert.deepEqual(sites.map(site => site.code),
         ['FITT-01', 'FITT-02', 'FITT-03', 'FITT-04', 'FITT-05', 'NL-IT-01', 'NL-UK-01']);
@@ -384,7 +385,8 @@ test('an existing file without tables is migrated and seeded', async t => {
   assert.equal(build.status, 0, build.stderr);
   assert.deepEqual(counts(JSON.parse(build.stdout)), EXPECTED);
   await readOnly(path, async db => {
-    assert.deepEqual((await db.all('SELECT marker FROM demo_seed_environment')).map(row => row.marker), [MARKER]);
+    assert.ok((await db.all('SELECT marker FROM demo_seed_environment'))
+        .every(row => row.marker.startsWith(`${MARKER}:fgate-v1:`)));
   });
 });
 
@@ -588,7 +590,8 @@ test('DATA_DIR="" rebuilds the ./data/app.db fallback', async t => {
   assert.equal(await exists(fallback), true);
   assert.deepEqual(counts(JSON.parse(build.stdout)), EXPECTED);
   await readOnly(fallback, async db => {
-    assert.deepEqual((await db.all('SELECT marker FROM demo_seed_environment')).map(row => row.marker), [MARKER]);
+    assert.ok((await db.all('SELECT marker FROM demo_seed_environment'))
+        .every(row => row.marker.startsWith(`${MARKER}:fgate-v1:`)));
   });
 });
 

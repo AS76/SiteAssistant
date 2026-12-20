@@ -2111,6 +2111,22 @@ export async function reset(db) {
   });
 }
 
+// Explicit recovery path for a changed recipe. Shell sites/accounts and their
+// ledger ownership stay in place so user rows that reference fixture parents
+// survive the deterministic rebuild; ordinary apply never selects this path.
+export async function resetForRebuild(db) {
+  requireDemoAppEnv();
+  const tables = buildDataset();
+  return db.transaction(async tx => {
+    await requireDemoDatabase(tx);
+    await lockSites(tx, tables.get('sites'));
+    const removed = await removeFixtures(tx, tables, { shells: false });
+    await clearNorthlineFixtures(tx, { keep: ['sites', 'users'] });
+    await gateDemoSeedApply(tx, { rebuild: true });
+    return removed;
+  });
+}
+
 if (import.meta.main) {
   const args = process.argv.slice(2);
   if (args.length === 0) {
@@ -2119,8 +2135,8 @@ if (import.meta.main) {
     const uploadAttachments = args.includes('--upload-attachments');
     const action = args.filter(argument => argument !== '--upload-attachments')[0];
     if (args.filter(argument => argument !== '--upload-attachments').length !== 1
-      || !['--apply', '--reset', '--register-existing'].includes(action)) {
-      throw new Error('Usage: node server/seed-northline.mjs [--apply | --reset | --register-existing] [--upload-attachments]');
+      || !['--apply', '--reset', '--reset-apply', '--register-existing'].includes(action)) {
+      throw new Error('Usage: node server/seed-northline.mjs [--apply | --reset | --reset-apply | --register-existing] [--upload-attachments]');
     }
     if (process.env.NODE_ENV === 'production') throw new Error('Synthetic seed is disabled in production.');
     requireDemoAppEnv();
@@ -2134,7 +2150,9 @@ if (import.meta.main) {
     try {
       const result = action === '--apply' ? { applied: true, inserted: await apply(db) }
         : action === '--reset' ? { reset: true, removed: await reset(db) }
-          : { registered: await registerExisting(db) };
+          : action === '--reset-apply'
+            ? { applied: true, removed: await resetForRebuild(db), inserted: await apply(db) }
+            : { registered: await registerExisting(db) };
       // Carica i byte dichiarati dalle fixture solo dopo che le righe esistono:
       // se lo storage non e' configurato, il comando fallisce invece di fingere.
       if (uploadAttachments) {
