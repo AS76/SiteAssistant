@@ -66,6 +66,31 @@ jobs:
       - if: needs.changes.outputs.code != 'false'
         run: npm run test:browser:c03
 
+  browser-quality:
+    # A second critical browser job covers the quality scenarios without
+    # changing or weakening the existing C03 regression gate.
+    if: always()
+    name: Quality S1-S2 browser regression
+    needs: changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: needs.changes.outputs.code != 'false'
+        with:
+          node-version: '24'
+      - if: needs.changes.outputs.code != 'false'
+        run: npm ci
+      - if: needs.changes.outputs.code != 'false'
+        run: npm install --no-save --package-lock=false playwright@1.65.1
+      - if: needs.changes.outputs.code != 'false'
+        run: npx playwright install --with-deps chromium
+      - if: needs.changes.outputs.code != 'false'
+        run: npm run test:browser:quality
+
   test:
     # If the classifier fails, run the suites rather than silently reporting success.
     if: always()

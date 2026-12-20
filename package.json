@@ -12,6 +12,7 @@
     "test:schema": "node tests/schema.test.mjs",
     "test:browser:c03": "node tests/browser-c03.cjs --case=online",
     "test:browser:c03:offline": "node tests/browser-c03.cjs --case=offline",
+    "test:browser:quality": "node tests/browser-quality.cjs --case=all",
     "start": "node server/index.mjs",
     "seed": "node server/seed.mjs",
     "create-user": "node server/create-user.mjs",
