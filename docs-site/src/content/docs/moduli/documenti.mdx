@@ -3,6 +3,8 @@ title: Registro documenti
 description: I documenti del cantiere, con revisioni immutabili, emissione e ritiro.
 ---
 
+import Shot from '../../../components/Shot.astro';
+
 La vista **Documenti** è il registro dei documenti del cantiere: disegni, procedure, istruzioni e rapporti, ognuno con un numero unico nel cantiere, una categoria e le sue revisioni. Una revisione emessa non si riscrive mai: cambiare il file di un documento è una nuova revisione, non una correzione.
 
 Il registro è un modulo **stretto**: nei preset **Minimo** e **Standard** la voce **Documenti** compare nella navigazione solo per chi ha ricevuto la spunta esplicita nella tabella **Accessi per modulo**, o per un owner; il preset **Completo** lo concede. Vedi [Accessi per modulo](../../concetti/utenti-ruoli/#accessi-per-modulo).
@@ -14,6 +16,13 @@ Il registro è un modulo **stretto**: nei preset **Minimo** e **Standard** la vo
 3. Apri un documento per il dettaglio: tutte le revisioni dalla più recente, con stato, data di emissione e file.
 
 L'elenco mostra i documenti più recenti fino al limite massimo di pagina del server e lo dichiara quando il registro è più lungo: non presenta l'elenco troncato come il registro intero.
+
+<Shot
+  src="/images/2026-12/documents-desktop.png"
+  alt="Registro documenti del cantiere Northline Piacenza con numero, titolo, categoria, emittente, revisione corrente e stato Attivo o Ritirato"
+  caption="Il registro documenti mostra la revisione corrente e distingue i documenti attivi da quelli ritirati."
+  width="1440" height="900"
+/>
 
 ## Revisioni ed emissione
 

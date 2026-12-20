@@ -3,6 +3,8 @@ title: Document register
 description: The site's documents, with immutable revisions, issuing and withdrawal.
 ---
 
+import Shot from '../../../../components/Shot.astro';
+
 The **Documents** view is the site's document register: drawings, procedures, instructions and reports, each with a number unique to the site, a category and its revisions. An issued revision is never rewritten: changing a document's file is a new revision, not a correction.
 
 The register is a **strict** module: in the **Minimal** and **Standard** presets the **Documents** entry appears in the navigation only for people who received the explicit tick in the **Module access** table, or for an owner; the **Full** preset grants it. See [Module access](../../concetti/utenti-ruoli/#module-access).
@@ -14,6 +16,13 @@ The register is a **strict** module: in the **Minimal** and **Standard** presets
 3. Open a document for the detail: every revision newest first, with state, issue date and file.
 
 The list shows the most recent documents up to the server's maximum page size and says so when the register is longer: it does not present the trimmed list as the whole register.
+
+<Shot
+  src="/images/2026-12/en/documents-desktop.png"
+  alt="Document register for Northline Midlands with number, title, category, issuer, current revision and Active or Withdrawn state"
+  caption="The document register shows the current revision and distinguishes active documents from withdrawn ones."
+  width="1440" height="900"
+/>
 
 ## Revisions and issuing
 

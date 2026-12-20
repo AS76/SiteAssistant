@@ -3,6 +3,8 @@ title: Client communication
 description: Compose, have reviewed and send the formal messages to the site's client.
 ---
 
+import Shot from '../../../../components/Shot.astro';
+
 The **Client communication** view collects the formal messages to the selected site's client: composing, review, approval, sending and the delivery outcome, with the same rules as the server. There is no module to grant in the access table: the entry appears to every member of the site and the permissions follow the roles — everyone reads, owners and editors write and send, only the owner approves or rejects.
 
 The view requires a connection: offline you neither compose nor send, and a write is not queued on the device.
@@ -12,6 +14,13 @@ The view requires a connection: offline you neither compose nor send, and a writ
 1. Open **Client communication** from the navigation, in the **Operations** group, next to Deviations.
 2. The list shows the site's messages newest first, with subject, state and recipient count.
 3. Click a message to open its detail: subject, state, recipients, delivery summary and the history of the steps.
+
+<Shot
+  src="/images/2026-12/en/client-messages-desktop.png"
+  alt="Client communication view for Northline Midlands with the New message command and the register's empty state"
+  caption="The Client communication view before the first message is created."
+  width="1440" height="900"
+/>
 
 ## Composing a message
 

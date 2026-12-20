@@ -3,6 +3,8 @@ title: Correspondence
 description: 'The site''s register of formal communications: RFIs, instructions, notices, letters and transmittals, with recorded transmissions.'
 ---
 
+import Shot from '../../../../components/Shot.astro';
+
 The **Correspondence** view is the site's register of formal communications: requests for information (RFIs), instructions, notices, letters and transmittals, incoming or outgoing. Every entry is a site record with a number, a subject, a counterparty and a status.
 
 A transmission is a **recorded fact**: you note the channel, the registration timestamp and, when relevant, the effective instant asserted by whoever records it. It is not a claim that anything reached the counterparty, and the application sends no mail: the **Record transmission** control says exactly that, never "send".
@@ -14,6 +16,13 @@ The register lives inside the **Documents** module: the entry appears in navigat
 1. Open **Correspondence** from the navigation, in the **Site** group.
 2. The list shows the most recent entries with number, kind, subject, direction, counterparty, status and due date; the filters narrow it by kind and status. Past the 500 entries the page admits, the list says so instead of presenting a partial register as complete.
 3. Click an entry to open its detail: head data, recipients, the documents listed for a transmittal, the event timeline, transmission snapshots and attachments.
+
+<Shot
+  src="/images/2026-12/en/correspondence-desktop.png"
+  alt="Correspondence register for Northline Midlands with kind and state filters and entries showing number, kind, subject, direction, counterparty, state and due date"
+  caption="The Correspondence register shows the kind, direction, counterparty, state and due dates of formal communications."
+  width="1440" height="900"
+/>
 
 Entries that require an answer and are still open carry an **Overdue** mark past their due date or a **Due soon** mark within the site's window (7 days by default, configurable through the API up to 365).
 

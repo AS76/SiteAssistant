@@ -3,6 +3,8 @@ title: Fascicolo di consegna
 description: Fascicoli e revisioni di consegna, decisioni di rilascio, stato delle aree e collegamenti di esecuzione.
 ---
 
+import Shot from '../../../components/Shot.astro';
+
 Il **Fascicolo di consegna** raccoglie la documentazione con cui un cantiere consegna luoghi, asset, documenti ed evidenze. È documentazione di consegna: non è una decisione di rilascio né un'accettazione contrattuale.
 
 ## Fascicoli e revisioni
@@ -11,6 +13,13 @@ Il **Fascicolo di consegna** raccoglie la documentazione con cui un cantiere con
 2. Crea un fascicolo con **Crea fascicolo** e dagli un titolo.
 3. Crea una bozza di revisione con **Crea bozza di revisione**: scegli il titolo, l'uso previsto e i riferimenti espliciti a luoghi, asset, documenti ed evidenze.
 4. Premi **Pubblica revisione** per congelare la revisione.
+
+<Shot
+  src="/images/2026-12/handover-desktop.png"
+  alt="Vista Fascicolo di consegna del cantiere Northline Piacenza con il campo Titolo del fascicolo, il comando Crea fascicolo e lo stato senza fascicoli"
+  caption="La vista iniziale del Fascicolo di consegna, prima della creazione del primo fascicolo."
+  width="1440" height="900"
+/>
 
 Una revisione pubblicata è immutabile. Per modificarla si crea una **revisione successiva**, che deve indicare quella che sostituisce. Solo la revisione pubblicata corrente può essere sostituita. Lo stato di ogni revisione è **Bozza**, **Pubblicata** o **Sostituita**.
 
