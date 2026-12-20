@@ -14,6 +14,7 @@ import { hashPassword } from './auth.mjs';
 import { demoReferenceDay } from './demo-reference-day.mjs';
 import { isWorkingDay, shiftFixtureDates, workingDayAt } from './demo-fixture-dates.mjs';
 import { demoDatabaseIsSqlite, DEMO_SEED_MARKER, requireDemoAppEnv, requireDemoDatabase } from './demo-seed-environment.mjs';
+import { gateDemoSeedApply } from './demo-seed-fingerprint.mjs';
 import { isDemoSandbox } from './demo-sandbox.mjs';
 import { openDb, closeDb } from './db.mjs';
 import { SqliteStorage } from './storage/sqlite.mjs';
@@ -857,7 +858,9 @@ async function seedEvidence(db, siteId, bump) {
           const deviation = await db.get('SELECT id FROM deviations WHERE site_id = ? AND source_system = ? AND source_id = ?',
             siteId, sourceSystem, sourceId);
           await requireRegistered(db, 'deviations', deviation.id);
-          await db.run('UPDATE deviations SET internal_owner_id = ?, internal_owner_since = ? WHERE id = ?', evidenceOwnerId, at, deviation.id);
+          if (db.wasInserted('deviations', deviation.id)) {
+            await db.run('UPDATE deviations SET internal_owner_id = ?, internal_owner_since = ? WHERE id = ?', evidenceOwnerId, at, deviation.id);
+          }
         }
       }
     }
@@ -1293,66 +1296,21 @@ async function requireRegistered(db, table, recordId) {
 }
 
 export async function apply(db, { demoSandbox = isDemoSandbox() } = {}) {
-  return runDemoSeed(db, tx => applyFixtures(tx, demoSandbox));
+  return runDemoSeed(db, async tx => {
+    await gateDemoSeedApply(tx);
+    return applyFixtures(tx, demoSandbox);
+  });
 }
 
 export async function resetAndApply(db, { demoSandbox = isDemoSandbox() } = {}) {
   return runDemoSeed(db, async tx => {
+    // Rebuild is the explicit escape from an incompatible or legacy recipe.
+    // It is never selected by apply itself.
+    await gateDemoSeedApply(tx, { rebuild: true });
     const resetResult = await resetFixtures(tx);
     const counts = await applyFixtures(tx, demoSandbox);
     return { reset: resetResult, counts };
   }, { atomic: true });
-}
-
-// A fixture calendar can move a registered diary row onto a date another
-// registered row occupied under the previous revision, or onto a slot a person
-// already filled. Slots held by unregistered rows stay protected; every other
-// registered day row is either parked to a temporary free date so the planned
-// upserts can move it safely, or removed when its identity no longer has a slot
-// in the current fixture (blocked desired identities included, so their
-// replacement occupies the slot and their media follows it).
-async function reconcileDayDiary(db, { code, siteId }) {
-  const desired = DIARY[code].map((_, index) => ({
-    id: diaryKey(code, index),
-    date: workingDate(code, index),
-  }));
-  const desiredIds = new Set(desired.map(entry => entry.id));
-  const rows = await db.all(`SELECT id, operational_date, created_at FROM diary
-    WHERE site_id = ? AND shift = 'day' ORDER BY operational_date, id`, siteId);
-  const ledger = new Set((await db.all("SELECT record_id FROM demo_seed_records WHERE table_name = 'diary'"))
-    .map(row => String(row.record_id)));
-  const protectedByDate = new Map();
-  for (const row of rows) {
-    if (ledger.has(String(row.id))) continue;
-    protectedByDate.set(row.operational_date, row);
-  }
-  const blocked = new Map();
-  for (const entry of desired) {
-    const occupant = protectedByDate.get(entry.date);
-    if (occupant && String(occupant.id) !== String(entry.id)) blocked.set(entry.id, occupant);
-  }
-  const keepIds = new Set([...desiredIds].filter(id => !blocked.has(id)));
-  const stale = rows.filter(row => ledger.has(String(row.id)) && !keepIds.has(String(row.id)));
-  if (stale.length) {
-    const references = groupDemoReferences(await inboundDemoReferences(db, await demoDatabaseIsSqlite(db)));
-    for (const row of stale) {
-      const dependent = await referencingTable(db, references, 'diary', 'id = ?', [row.id]);
-      if (dependent) throw new Error(`Demo reset blocked: diary (${row.id}) is referenced by ${dependent}.`);
-      await db.run('DELETE FROM diary WHERE id = ?', row.id);
-      await db.run('DELETE FROM demo_seed_records WHERE table_name = ? AND record_id = ?', 'diary', String(row.id));
-    }
-  }
-  const usedDates = new Set(rows.map(row => row.operational_date));
-  for (const entry of desired) usedDates.add(entry.date);
-  let parkOffset = 0;
-  for (const row of rows) {
-    if (!ledger.has(String(row.id)) || !keepIds.has(String(row.id))) continue;
-    let parked;
-    do parked = date(parkOffset++, '2099-01-01'); while (usedDates.has(parked));
-    usedDates.add(parked);
-    await db.run('UPDATE diary SET operational_date = ? WHERE id = ?', parked, row.id);
-  }
-  return blocked;
 }
 
 async function applyFixtures(db, demoSandbox) {
@@ -1363,7 +1321,10 @@ async function applyFixtures(db, demoSandbox) {
   await checkFixtureCollisions(db, { includeComposite: true });
   const storage = db;
   const lock = await demoDatabaseIsSqlite(db) ? '' : ' FOR UPDATE';
-  db = { ...storage, run: async (sql, ...args) => {
+  const insertedRows = new Set();
+  db = { ...storage,
+    wasInserted: (table, recordId) => insertedRows.has(`${table}\0${recordId}`),
+    run: async (sql, ...args) => {
     const insert = /^\s*INSERT INTO (\w+)\s*\(\s*id\s*,/.exec(sql);
     if (!insert) {
       const table = /^\s*INSERT INTO (\w+)/.exec(sql)?.[1];
@@ -1383,7 +1344,10 @@ async function applyFixtures(db, demoSandbox) {
     if (existing) await requireRegistered(storage, table, recordId);
     else sql = sql.split(/\s+ON CONFLICT\b/i, 1)[0];
     const result = await storage.run(sql, ...args);
-    if (!existing && result.rowCount > 0) await recordFixture(storage, table, recordId);
+    if (!existing && result.rowCount > 0) {
+      insertedRows.add(`${table}\0${recordId}`);
+      await recordFixture(storage, table, recordId);
+    }
     return result;
   } };
   const referenceSite = await db.get('SELECT demo_sandbox FROM sites WHERE code = ?', SITES[0]);
@@ -1398,10 +1362,7 @@ async function applyFixtures(db, demoSandbox) {
     if (!site || site.id === fixtureId) {
       await db.run(`INSERT INTO sites (id, code, name, location, jurisdiction, time_zone, start_date, end_date, created_at, demo_sandbox, module_preset)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ${demoSandbox || referenceSite?.demo_sandbox ? 'TRUE' : 'FALSE'}, ?)
-        ON CONFLICT (id) DO UPDATE SET name = excluded.name, location = excluded.location,
-          jurisdiction = excluded.jurisdiction, time_zone = excluded.time_zone,
-          start_date = excluded.start_date, end_date = excluded.end_date,
-          demo_sandbox = sites.demo_sandbox OR excluded.demo_sandbox`,
+        ON CONFLICT (id) DO NOTHING`,
       fixtureId, code, meta.name, meta.location, FITT_JURISDICTION[code], FITT_TIME_ZONE[code], meta.start, meta.end, at, 'standard');
       site = { id: fixtureId };
     } else if (await db.get('SELECT id FROM sites WHERE id = ?', fixtureId)) {
@@ -1429,8 +1390,7 @@ async function applyFixtures(db, demoSandbox) {
       const nodeId = id(`${code}:wbs:${wbsCode}`);
       wbsIds.set(wbsCode, nodeId);
       await db.run(`INSERT INTO project_structure (id, site_id, parent_id, wbs_code, description, level, sort_order, is_synthetic, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, FALSE, ?) ON CONFLICT (id) DO UPDATE SET description = excluded.description,
-        parent_id = excluded.parent_id, level = excluded.level, sort_order = excluded.sort_order`,
+        VALUES (?, ?, ?, ?, ?, ?, ?, FALSE, ?) ON CONFLICT (id) DO NOTHING`,
       nodeId, siteId, parentCode ? wbsIds.get(parentCode) ?? null : null, wbsCode, description, level, index + 1, at2);
       bump('wbs');
     }
@@ -1442,8 +1402,7 @@ async function applyFixtures(db, demoSandbox) {
       await db.run(`INSERT INTO purchase_orders
         (id, site_id, po_no, supplier_name, ordered_on, status, notes, closed_at, created_at, updated_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT (id) DO UPDATE SET supplier_name = excluded.supplier_name, ordered_on = excluded.ordered_on,
-          status = excluded.status, notes = excluded.notes, closed_at = excluded.closed_at, updated_at = excluded.updated_at`,
+        ON CONFLICT (id) DO NOTHING`,
       orderId, siteId, order.poNo, order.supplierName, order.orderedOn, order.status, order.notes ?? null,
       order.closedAt ?? null, createdAt, updatedAt);
       bump('purchaseOrders');
@@ -1455,10 +1414,7 @@ async function applyFixtures(db, demoSandbox) {
           (id, purchase_order_id, line_no, material_no, description, unit, quantity, wbs_id, status,
             execution_started_on, completed_on, not_relevant_on, created_at, updated_at)
           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-          ON CONFLICT (id) DO UPDATE SET line_no = excluded.line_no, material_no = excluded.material_no,
-            description = excluded.description, unit = excluded.unit, quantity = excluded.quantity, wbs_id = excluded.wbs_id,
-            status = excluded.status, execution_started_on = excluded.execution_started_on,
-            completed_on = excluded.completed_on, not_relevant_on = excluded.not_relevant_on, updated_at = excluded.updated_at`,
+          ON CONFLICT (id) DO NOTHING`,
         id(`${code}:purchase-order:${order.poNo}:line:${item.lineNo}`), orderId, item.lineNo, item.materialNo ?? null,
         item.description, item.unit, item.quantity, wbs?.id ?? null, item.status,
         item.execution_started_on ?? null, item.completed_on ?? null, item.not_relevant_on ?? null, createdAt, updatedAt);
@@ -1474,6 +1430,7 @@ async function applyFixtures(db, demoSandbox) {
       return item;
     };
     for (const pkg of PACKAGES[code]) {
+      let advancedByThisApply = false;
       const packageId = id(`${code}:package:${pkg.key}`);
       const createdAt = `${pkg.packedOn}T08:00:00.000Z`;
       const closedAt = pkg.status === 'closed' ? `${pkg.packedOn}T16:00:00.000Z` : null;
@@ -1482,8 +1439,7 @@ async function applyFixtures(db, demoSandbox) {
       await db.run(`INSERT INTO packages
         (id, site_id, purchase_order_id, package_no, status, notes, closed_at, created_at, updated_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT (id) DO UPDATE SET package_no = excluded.package_no, status = excluded.status,
-          notes = excluded.notes, closed_at = excluded.closed_at, updated_at = excluded.updated_at`,
+        ON CONFLICT (id) DO NOTHING`,
       packageId, siteId, order.id, pkg.packageNo, pkg.status, pkg.notes, closedAt, createdAt, closedAt ?? createdAt);
       bump('packages');
       for (const line of pkg.items) {
@@ -1500,23 +1456,27 @@ async function applyFixtures(db, demoSandbox) {
         if (line.quantity <= 0 || packed > Math.round(Number(item.quantity) * 1000)) {
           throw new Error(`Invalid demo packed quantity ${code}/${pkg.poNo}/${line.lineNo}`);
         }
-        await db.run(`INSERT INTO package_items
+        const insertedPackageItem = await db.run(`INSERT INTO package_items
           (id, package_id, purchase_order_item_id, quantity_packed, unit, material_no, description, created_at)
           VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-          ON CONFLICT (id) DO UPDATE SET quantity_packed = excluded.quantity_packed,
-            unit = excluded.unit, material_no = excluded.material_no, description = excluded.description`,
+          ON CONFLICT (id) DO NOTHING`,
         packageItemId, packageId, item.id, line.quantity, item.unit, item.material_no, item.description, createdAt);
         bump('packageItems');
-        // Reapplying also restores this transition after the purchase order upsert above.
-        if (item.status === 'open') {
+        // The historical transition is part of the initial fixture only. An
+        // existing purchase line is operational state and is never advanced by
+        // a compatible reapply.
+        if (insertedPackageItem.rowCount > 0 && item.status === 'open') {
+          advancedByThisApply = true;
           await db.run(`UPDATE purchase_order_items SET status = 'in_execution', execution_started_on = ?,
             completed_on = NULL, not_relevant_on = NULL, updated_at = ? WHERE id = ?`, pkg.packedOn, createdAt, item.id);
         }
       }
-      await db.run(`UPDATE purchase_orders SET status = 'in_execution', updated_at = ?
-        WHERE id = ? AND closed_at IS NULL AND EXISTS (
-          SELECT 1 FROM purchase_order_items WHERE purchase_order_id = ? AND status = 'in_execution')`,
-      `${REFERENCE_DAY}T08:00:00.000Z`, order.id, order.id);
+      if (advancedByThisApply) {
+        await db.run(`UPDATE purchase_orders SET status = 'in_execution', updated_at = ?
+          WHERE id = ? AND closed_at IS NULL AND EXISTS (
+            SELECT 1 FROM purchase_order_items WHERE purchase_order_id = ? AND status = 'in_execution')`,
+        `${REFERENCE_DAY}T08:00:00.000Z`, order.id, order.id);
+      }
     }
 
     for (const shipment of SHIPMENTS[code]) {
@@ -1525,9 +1485,7 @@ async function applyFixtures(db, demoSandbox) {
       await db.run(`INSERT INTO shipments
         (id, site_id, shipment_no, carrier, shipped_on, expected_on, arrived_on, status, notes, created_at, updated_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT (id) DO UPDATE SET shipment_no = excluded.shipment_no, carrier = excluded.carrier,
-          shipped_on = excluded.shipped_on, expected_on = excluded.expected_on, arrived_on = excluded.arrived_on,
-          status = excluded.status, notes = excluded.notes, updated_at = excluded.updated_at`,
+        ON CONFLICT (id) DO NOTHING`,
       shipmentId, siteId, shipment.shipmentNo, textFor(code, 'Trasporti dimostrativi', 'Demonstration carrier'),
       shipment.shippedOn ?? null, shipment.expectedOn ?? null, shipment.arrivedOn ?? null, shipment.status,
       shipment.notes, createdAt, `${shipment.arrivedOn ?? shipment.shippedOn ?? createdAt.slice(0, 10)}T16:00:00.000Z`);
@@ -1551,7 +1509,7 @@ async function applyFixtures(db, demoSandbox) {
         await db.run(`INSERT INTO shipment_receipts
           (id, shipment_id, purchase_order_item_id, quantity_received, note, created_at)
           VALUES (?, ?, ?, ?, ?, ?)
-          ON CONFLICT (id) DO UPDATE SET quantity_received = excluded.quantity_received, note = excluded.note`,
+          ON CONFLICT (id) DO NOTHING`,
         id(`${code}:shipment:${shipment.shipmentNo}:receipt:${receipt.poNo}:${receipt.lineNo}`), shipmentId,
         item.id, receipt.quantity, receipt.note, `${receipt.receivedOn}T16:00:00.000Z`);
         bump('shipmentReceipts');
@@ -1563,13 +1521,13 @@ async function applyFixtures(db, demoSandbox) {
       const typeId = id(`${code}:type:${type.code}`);
       typeIds[type.code] = { id: typeId, steps: [] };
       await db.run(`INSERT INTO progress_types (id, site_id, code, name, created_at) VALUES (?, ?, ?, ?, ?)
-        ON CONFLICT (id) DO UPDATE SET name = excluded.name`, typeId, siteId, type.code, type.name, at2);
+        ON CONFLICT (id) DO NOTHING`, typeId, siteId, type.code, type.name, at2);
       bump('types');
       for (const [position, [stepCode, description, weight]] of type.steps.entries()) {
         const stepId = id(`${code}:step:${type.code}:${stepCode}`);
         typeIds[type.code].steps.push({ id: stepId, weight });
         await db.run(`INSERT INTO progress_type_steps (id, progress_type_id, position, code, description, weight)
-          VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET weight = excluded.weight, description = excluded.description`,
+          VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING`,
         stepId, typeId, position + 1, stepCode, description, weight);
         bump('typeSteps');
       }
@@ -1580,7 +1538,7 @@ async function applyFixtures(db, demoSandbox) {
       const employeeId = id(`${code}:employee:${employeeNo}`);
       employeeIds.push(employeeId);
       await db.run(`INSERT INTO employees (id, site_id, employee_no, first_name, last_name, created_at) VALUES (?, ?, ?, ?, ?, ?)
-        ON CONFLICT (id) DO UPDATE SET first_name = excluded.first_name, last_name = excluded.last_name`,
+        ON CONFLICT (id) DO NOTHING`,
       employeeId, siteId, employeeNo, firstName, lastName, at2);
       bump('employees');
     }
@@ -1600,8 +1558,7 @@ async function applyFixtures(db, demoSandbox) {
       await db.run(`INSERT INTO employee_certifications
         (id, site_id, employee_id, category, name, issuer, issued_on, expires_on, outcome, notes, created_at, updated_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)
-        ON CONFLICT (id) DO UPDATE SET name = excluded.name, issuer = excluded.issuer,
-          issued_on = excluded.issued_on, expires_on = excluded.expires_on, outcome = excluded.outcome`,
+        ON CONFLICT (id) DO NOTHING`,
       certId, siteId, employeeId, category, english(code) ? englishCertNames[index] : name, english(code) ? englishIssuers[category] : issuer,
       referencePlus(issuedOffset), expiresOffset == null ? null : referencePlus(expiresOffset),
       null, at2, at2);
@@ -1625,9 +1582,7 @@ async function applyFixtures(db, demoSandbox) {
           await db.run(`INSERT INTO work_days (id, site_id, employee_id, operational_date, shift, start_time, finish_time,
               work_time, booked_hours, open_hours, created_at)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT (id) DO UPDATE SET operational_date = excluded.operational_date, shift = excluded.shift,
-              start_time = excluded.start_time, finish_time = excluded.finish_time, work_time = excluded.work_time,
-              booked_hours = excluded.booked_hours, open_hours = excluded.open_hours, created_at = excluded.created_at`,
+            ON CONFLICT (id) DO NOTHING`,
           workDayId, siteId, employeeId, operationalDate, night ? 'night' : 'day',
           night ? '21:00:00' : '06:00:00', night ? '05:00:00' : extendedShift ? '15:00:00' : '14:00:00',
           workTime, bookingHours, workTime - bookingHours, `${operationalDate}T16:00:00.000Z`);
@@ -1647,10 +1602,7 @@ async function applyFixtures(db, demoSandbox) {
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
           ${index % 5 === 0 ? 'TRUE' : 'FALSE'}, ${index % 7 === 0 ? 'TRUE' : 'FALSE'}, ${index % 6 === 0 ? 'TRUE' : 'FALSE'},
           ?, ?, ?, ?)
-        ON CONFLICT (id) DO UPDATE SET description = excluded.description, progress_pct = excluded.progress_pct,
-          wbs_id = excluded.wbs_id, progress_type_id = excluded.progress_type_id, planned_hours = excluded.planned_hours,
-          section = excluded.section, plc_area = excluded.plc_area, assigned_to = excluded.assigned_to,
-          planned_start = excluded.planned_start, planned_finish = excluded.planned_finish, planned_progress_pct = excluded.planned_progress_pct`,
+        ON CONFLICT (id) DO NOTHING`,
       itemId, siteId, wbsCode ? wbsIds.get(wbsCode) ?? null : null, description, section, area, progress,
       Math.min(100, progress + 10), textFor(code, 'Squadra dimostrativa', 'Demonstration crew'), meta.start, meta.end,
       index + 1, at2, typeCode ? typeIds[typeCode].id : null, 40 * (1 + index % 10));
@@ -1662,7 +1614,7 @@ async function applyFixtures(db, demoSandbox) {
           const percent = Math.max(0, Math.min(100, (progress - completedWeight) * 100 / step.weight));
           completedWeight += step.weight;
           await db.run(`INSERT INTO site_progress_item_steps (id, site_progress_item_id, progress_type_step_id, percent, updated_at)
-            VALUES (?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET percent = excluded.percent`,
+            VALUES (?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING`,
           id(`${code}:state:${index + 1}:${step.id}`), itemId, step.id, percent, at2);
           bump('itemSteps');
         }
@@ -1680,8 +1632,7 @@ async function applyFixtures(db, demoSandbox) {
         const recordedAt = `${workingDate(code, week * 5 + 4)}T16:00:00.000Z`;
         await db.run(`INSERT INTO progress_entries
           (id, site_id, site_progress_item_id, progress_type_step_id, percent, recorded_at, recorded_by)
-          VALUES (?, ?, ?, ?, ?, ?, NULL) ON CONFLICT (id) DO UPDATE SET
-            percent = excluded.percent, recorded_at = excluded.recorded_at`,
+          VALUES (?, ?, ?, ?, ?, ?, NULL) ON CONFLICT (id) DO NOTHING`,
         id(`${code}:history:${row.id}:${row.progress_type_step_id}:${week}`), siteId, row.id,
         row.progress_type_step_id, target, recordedAt);
         bump('progressEntries');
@@ -1697,7 +1648,7 @@ async function applyFixtures(db, demoSandbox) {
         : `${workDay.operationalDate}T16:00:00.000Z`;
       await db.run(`INSERT INTO time_bookings (id, site_id, work_day_id, site_progress_item_id, hours, created_by, created_at)
         VALUES (?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT (id) DO UPDATE SET hours = excluded.hours, created_by = excluded.created_by, created_at = excluded.created_at`,
+        ON CONFLICT (id) DO NOTHING`,
       id(`${code}:booking:${workDay.id}:${itemId}`), siteId, workDay.id, itemId, workDay.bookingHours, owner.id, createdAt);
       bump('bookings');
     }
@@ -1711,9 +1662,7 @@ async function applyFixtures(db, demoSandbox) {
       await db.run(`INSERT INTO deviations (id, site_id, deviation_no, title, problem_description, status, priority, assigned_to,
           creation_date, closed_date, created_at, source_system)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'internal')
-        ON CONFLICT (id) DO UPDATE SET source_system = COALESCE(deviations.source_system, excluded.source_system), status = excluded.status, title = excluded.title,
-          problem_description = excluded.problem_description, assigned_to = excluded.assigned_to,
-          creation_date = excluded.creation_date, closed_date = excluded.closed_date`,
+        ON CONFLICT (id) DO NOTHING`,
       deviationId, siteId, `DEV-${String(index + 1).padStart(3, '0')}`, title, description, status, priority,
       textFor(code, 'Squadra dimostrativa', 'Demonstration crew'), createdOn,
       status === 'closed' ? workingDate(code, 39) : null, at2);
@@ -1723,9 +1672,7 @@ async function applyFixtures(db, demoSandbox) {
     for (const [index, [status, claim, settlement, result]] of IMPACTS[code].entries()) {
       const impactId = id(`${code}:impact:${index + 1}`);
       await db.run(`INSERT INTO cost_impacts (id, site_id, title, status, claim_amount, settlement_amount, result, created_at, closed_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET status = excluded.status,
-        claim_amount = excluded.claim_amount, settlement_amount = excluded.settlement_amount, result = excluded.result,
-        title = excluded.title, closed_at = excluded.closed_at`,
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING`,
       impactId, siteId, IMPACT_TITLES[code][index], status, claim, settlement, result, at2, status === 'closed' ? at2 : null);
       bump('impacts');
       await db.run(`INSERT INTO cost_impact_deviations (cost_impact_id, deviation_id) VALUES (?, ?) ON CONFLICT DO NOTHING`,
@@ -1736,9 +1683,7 @@ async function applyFixtures(db, demoSandbox) {
       const eventId = id(`${code}:hse:${index + 1}`);
       await db.run(`INSERT INTO hse_events (id, site_id, event_no, type, severity, occurred_on, location, persons_involved, measures, notes, created_at, updated_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT (id) DO UPDATE SET type = excluded.type, severity = excluded.severity,
-          occurred_on = excluded.occurred_on, location = excluded.location, persons_involved = excluded.persons_involved,
-          measures = excluded.measures, notes = excluded.notes`,
+        ON CONFLICT (id) DO NOTHING`,
       eventId, siteId, `HSE-${String(index + 1).padStart(3, '0')}`, type, severity, date(dayOffset, meta.start), location, persons, measures, notes, at2, at2);
       bump('hse');
     }
@@ -1746,8 +1691,7 @@ async function applyFixtures(db, demoSandbox) {
     for (const [index, [kind, category, name, assetCode, templateCode]] of (HSE_ASSETS[code] || []).entries()) {
       await db.run(`INSERT INTO hse_assets (id, site_id, kind, category, name, code, template_code, active, created_at, updated_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, TRUE, ?, ?)
-        ON CONFLICT (id) DO UPDATE SET name = excluded.name, code = excluded.code, category = excluded.category,
-          template_code = excluded.template_code, active = TRUE`,
+        ON CONFLICT (id) DO NOTHING`,
       id(`${code}:hse-asset:${index + 1}`), siteId, kind, category, name, assetCode, templateCode, at2, at2);
       bump('hseAssets');
     }
@@ -1765,39 +1709,23 @@ async function applyFixtures(db, demoSandbox) {
       await db.run(`INSERT INTO hse_events (id, site_id, event_no, type, severity, occurred_on, location,
           persons_involved, measures, notes, created_at, updated_at)
         VALUES (?, ?, NULL, ?, ?, ?, ?, NULL, NULL, ?, ?, ?)
-        ON CONFLICT (id) DO UPDATE SET type = excluded.type, severity = excluded.severity,
-          occurred_on = excluded.occurred_on, location = excluded.location, notes = excluded.notes`,
+        ON CONFLICT (id) DO NOTHING`,
       eventId, siteId, mode === 'internal' ? 'inspection' : 'external_visit', severity, performedOn,
       asset.name, `${asset.name} — ${english(code) ? EN_CHECKLIST_TITLES[template.code] || template.title : template.title}`, at2, at2);
       bump('hseEvents');
       await db.run(`INSERT INTO hse_inspections (id, site_id, asset_id, performed_on, performed_by, performer_role,
           mode, outcome, notes, next_due_on, hse_event_id, created_at, updated_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT (id) DO UPDATE SET performed_on = excluded.performed_on, outcome = excluded.outcome,
-          notes = excluded.notes, next_due_on = excluded.next_due_on, performed_by = excluded.performed_by,
-          performer_role = excluded.performer_role`,
+        ON CONFLICT (id) DO NOTHING`,
       inspectionId, siteId, asset.id, performedOn, performedBy, performerRole, mode, outcome, notes, nextDueOn, eventId, at2, at2);
       bump('inspections');
       for (const [position, item] of template.items.entries()) {
         const [result, note] = exceptions?.[item.code] || ['ok', null];
         await db.run(`INSERT INTO hse_inspection_items (id, inspection_id, item_code, label, result, note, position)
           VALUES (?, ?, ?, ?, ?, ?, ?)
-          ON CONFLICT (id) DO UPDATE SET label = excluded.label, result = excluded.result, note = excluded.note,
-            position = excluded.position`,
+          ON CONFLICT (id) DO NOTHING`,
         id(`${code}:hse-inspection:${index + 1}:item:${item.code}`), inspectionId, item.code, english(code) ? (template.code.startsWith('uk_') ? item.label : EN_CHECKLIST_LABELS[item.code] || item.label) : item.label, result, note, position);
         bump('inspectionItems');
-      }
-      // A template change can leave seed-owned items whose code the current
-      // checklist no longer has (for example the old Italian scaffolding
-      // checks after the UK template took over). Remove only registered rows;
-      // a row a person added to the inspection stays where it is.
-      const currentCodes = new Set(template.items.map(item => item.code));
-      for (const row of await db.all('SELECT id, item_code FROM hse_inspection_items WHERE inspection_id = ?', inspectionId)) {
-        if (currentCodes.has(row.item_code)) continue;
-        if (!await isRegistered(db, 'hse_inspection_items', row.id)) continue;
-        await db.run('DELETE FROM hse_inspection_items WHERE id = ?', row.id);
-        await db.run('DELETE FROM demo_seed_records WHERE table_name = ? AND record_id = ?',
-          'hse_inspection_items', String(row.id));
       }
     }
 
@@ -1815,9 +1743,7 @@ async function applyFixtures(db, demoSandbox) {
       const verifier = textFor(code, 'Verificatore dimostrativo', 'Demonstration verifier');
       await db.run(`INSERT INTO tasks (id, site_id, title, area, company, executor, verifier, priority, due_date, status, created_at,
           declared_at, verified_at, submitted_by)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET status = excluded.status, title = excluded.title,
-          area = excluded.area, company = excluded.company, executor = excluded.executor, verifier = excluded.verifier, due_date = excluded.due_date,
-          declared_at = excluded.declared_at, verified_at = excluded.verified_at, submitted_by = excluded.submitted_by`,
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING`,
       taskId, siteId, titles[index], textFor(code, 'Zona ', 'Zone ') + (index % 6 + 1),
       textFor(code, 'Impresa dimostrativa', 'Demonstration contractor'), executor, verifier, ['low', 'medium', 'high'][index % 3],
       due, status, at2, declaredAt, verifiedAt, declaredAt ? executor : null);
@@ -1832,29 +1758,16 @@ async function applyFixtures(db, demoSandbox) {
       }
     }
 
-    // A diary slot another writer already owns keeps that row, so its media
-    // attachment must follow the row that is actually shown. The map is empty on
-    // a clean rebuild, where every fixture diary row is written as declared.
-    const blockedDiary = await reconcileDayDiary(db, { code, siteId });
-    const mediaTargets = new Map();
     const mediaCreatedAt = new Map();
     for (const [index, [dPlan, dActual, dImp, dNext]] of DIARY[code].entries()) {
       const operationalDate = workingDate(code, index);
       // Keep the original Friday shift in identity keys; all displayed entries describe daytime work.
       const diaryId = diaryKey(code, index);
-      if (blockedDiary.has(diaryId)) {
-        const occupant = blockedDiary.get(diaryId);
-        mediaTargets.set(diaryId, occupant.id);
-        mediaCreatedAt.set(diaryId, occupant.created_at ?? at2);
-        continue;
-      }
       if (await db.get('SELECT id FROM diary WHERE id = ?', diaryId)) await requireRegistered(db, 'diary', diaryId);
       const diaryCreatedAt = `${operationalDate}T16:00:00.000Z`;
       await db.run(`INSERT INTO diary (id, site_id, operational_date, shift, plan, actual, impediments, next_step, created_at, time_zone, day_cutoff_time)
         VALUES (?, ?, ?, 'day', ?, ?, ?, ?, ?, ?, '06:00')
-        ON CONFLICT (id) DO UPDATE SET operational_date = excluded.operational_date, shift = excluded.shift,
-          plan = excluded.plan, actual = excluded.actual, impediments = excluded.impediments, next_step = excluded.next_step,
-          created_at = excluded.created_at, time_zone = excluded.time_zone, day_cutoff_time = excluded.day_cutoff_time`,
+        ON CONFLICT (id) DO NOTHING`,
       diaryId, siteId, operationalDate, dPlan, dActual, dImp, dNext, diaryCreatedAt, FITT_TIME_ZONE[code]);
       mediaCreatedAt.set(diaryId, diaryCreatedAt);
       bump('diary');
@@ -1862,18 +1775,14 @@ async function applyFixtures(db, demoSandbox) {
 
     // One metadata-only attachment per media entry, after both the diary and HSE
     // rows exist. The uploader is the site's own synthetic owner; created_at matches
-    // the target row clock. ON CONFLICT updates the target and clock of an
-    // existing row (a moved diary slot or a protected occupant), keeps a reapply
-    // from duplicating a row, and lets the fixture wrapper record the ledger
-    // entry when the row is new.
+    // the target row clock. Existing fixture rows are never updated on reapply.
     for (const entry of mediaBySite.get(code) ?? []) {
-      const target = mediaTargets.has(entry.entity_id) ? { ...entry, entity_id: mediaTargets.get(entry.entity_id) } : entry;
       const createdAt = entry.entity_type === 'diary' ? mediaCreatedAt.get(entry.entity_id) ?? at2 : at2;
-      const { row } = fittMediaAttachment(target, { siteId, uploadedBy: owner.id, createdAt });
+      const { row } = fittMediaAttachment(entry, { siteId, uploadedBy: owner.id, createdAt });
       await db.run(`INSERT INTO attachments
         (id, site_id, entity_type, entity_id, filename, mime, size, content_sha256, storage_locator, uploaded_by, created_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT (id) DO UPDATE SET entity_id = excluded.entity_id, created_at = excluded.created_at`,
+        ON CONFLICT (id) DO NOTHING`,
       row.id, row.site_id, row.entity_type, row.entity_id, row.filename, row.mime, row.size,
       row.content_sha256, row.storage_locator, row.uploaded_by, row.created_at);
       bump('attachments');
@@ -1884,7 +1793,7 @@ async function applyFixtures(db, demoSandbox) {
   const workDay = id('FITT-03:c03:night'), task = id('FITT-03:c03:task'), deviation = id('FITT-03:c03:deviation');
   await db.run(`INSERT INTO employees (id, site_id, employee_no, first_name, created_at) VALUES (?, ?, 'DEMO-C03', 'Synthetic night crew', ?) ON CONFLICT (id) DO NOTHING`, employee, main.id, at);
   await db.run(`INSERT INTO site_progress_items (id, site_id, wbs_id, description, progress_pct, planned_hours, source_row, created_at)
-    VALUES (?, ?, ?, 'C03 night installation', 25, 32, 10003, ?) ON CONFLICT (id) DO UPDATE SET wbs_id = excluded.wbs_id`, progress, main.id, c03, at);
+    VALUES (?, ?, ?, 'C03 night installation', 25, 32, 10003, ?) ON CONFLICT (id) DO NOTHING`, progress, main.id, c03, at);
   await db.run(`INSERT INTO work_days (id, site_id, employee_id, operational_date, shift, start_time, finish_time,
       work_time, booked_hours, open_hours, created_at)
     VALUES (?, ?, ?, '2026-11-16', 'night', '21:00:00', '05:00:00', 8, 6, 2, '2026-11-16T16:00:00.000Z')
@@ -1894,7 +1803,7 @@ async function applyFixtures(db, demoSandbox) {
   id('FITT-03:c03:booking'), main.id, workDay, progress, fittOwnerAccount('FITT-03').id);
   await db.run(`INSERT INTO tasks (id, site_id, wbs_id, title, area, company, executor, verifier, status, created_at)
     VALUES (?, ?, ?, 'C03 night installation', 'Night work area', 'Synthetic contractor', 'Synthetic crew', 'Synthetic checker', 'blocked', ?)
-    ON CONFLICT (id) DO UPDATE SET wbs_id = excluded.wbs_id`, task, main.id, c03, at);
+    ON CONFLICT (id) DO NOTHING`, task, main.id, c03, at);
   await db.run(`INSERT INTO deviations (id, site_id, deviation_no, title, problem_description, status, creation_date, created_at)
     VALUES (?, ?, 'DEMO-C03', 'C03 access impediment', 'Synthetic access clearance awaited', 'open', ?, ?) ON CONFLICT (id) DO NOTHING`, deviation, main.id, '2026-09-21', at);
   await db.run(`INSERT INTO deviation_links (deviation_id, entity_type, entity_id)

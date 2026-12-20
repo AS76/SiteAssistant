@@ -1,5 +1,11 @@
 export const DEMO_SEED_MARKER = 'siteassistant-demo-v1';
 
+// A provisioned apply appends the generation fingerprint to the existing
+// marker. Keep accepting the unversioned marker so a first apply can classify a
+// legacy database and fail closed at its dedicated fingerprint gate.
+const validMarker = marker => marker === DEMO_SEED_MARKER
+  || new RegExp(`^${DEMO_SEED_MARKER}:fgate-v1:[a-f0-9]{64}$`).test(marker ?? '');
+
 export function requireDemoAppEnv() {
   if (process.env.APP_ENV !== 'demo') throw new Error('Demo seed operation requires APP_ENV=demo.');
 }
@@ -19,7 +25,7 @@ export async function assertDemoRuntimeBoundary(db, env = process.env) {
     throw error;
   }
   if (!row) return;
-  if (row.marker !== DEMO_SEED_MARKER) {
+  if (!validMarker(row.marker)) {
     throw new Error('Invalid demo database marker.');
   }
   if (env.NODE_ENV === 'production') {
@@ -41,7 +47,7 @@ export async function requireDemoDatabase(db, { readOnly = false } = {}) {
         !(error.code === 'ERR_SQLITE_ERROR' && error.message === 'no such table: demo_seed_environment')) throw error;
     throw new Error('Missing demo_seed_environment table. Apply database migration 055 before provisioning the demo database.', { cause: error });
   }
-  if (row?.marker !== DEMO_SEED_MARKER) {
+  if (!validMarker(row?.marker)) {
     throw new Error('Demo database marker is missing or invalid.');
   }
 }
