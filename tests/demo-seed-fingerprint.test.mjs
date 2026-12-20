@@ -10,6 +10,8 @@ import { demoSeedFingerprint, fingerprintFromMarker } from '../server/demo-seed-
 import * as demo from '../server/seed-demo.mjs';
 import * as northline from '../server/seed-northline.mjs';
 import { transitionPurchaseOrderItem } from '../server/purchase-orders.mjs';
+import { approveTemplate, createTemplate } from '../server/hse-templates.mjs';
+import { updateHseAsset } from '../server/hse-assets.mjs';
 import { provisionDemoFixture, withDemoEnvironment } from './helpers/demo-seed.mjs';
 import { wbsDatabase } from './helpers/wbs.mjs';
 
@@ -168,6 +170,36 @@ test('compatible reapply preserves a purchase line completed through the domain'
     await demo.apply(db);
 
     assert.deepEqual(await db.get('SELECT * FROM purchase_order_items WHERE id = ?', line.id), completed);
+  });
+});
+
+test('compatible reapply preserves an inspection when the asset moves to a custom checklist', async t => {
+  const db = await wbsDatabase(t, 'sqlite');
+  await withDemoEnvironment(async () => {
+    await provisionDemoFixture(db);
+    await demo.apply(db);
+    const asset = await db.get(`SELECT a.* FROM hse_assets a JOIN hse_inspections i ON i.asset_id = a.id
+      JOIN sites s ON s.id = a.site_id WHERE s.code = 'FITT-01' ORDER BY i.id LIMIT 1`);
+    const owner = await db.get(`SELECT u.* FROM users u JOIN site_members m ON m.user_id = u.id
+      JOIN sites s ON s.id = m.site_id WHERE s.code = 'FITT-01' AND m.role = 'owner'`);
+    const inspectionBefore = await db.all('SELECT * FROM hse_inspections WHERE asset_id = ? ORDER BY id', asset.id);
+    const itemsBefore = await db.all(`SELECT i.* FROM hse_inspection_items i
+      JOIN hse_inspections h ON h.id = i.inspection_id WHERE h.asset_id = ? ORDER BY i.id`, asset.id);
+    assert.ok(inspectionBefore.length > 0);
+
+    const template = await createTemplate(db, { siteId: asset.site_id, code: 'synthetic_custom_checklist',
+      kind: asset.kind, category: 'synthetic_custom', title: 'Synthetic custom checklist',
+      intervalMonths: 6, reference: 'Synthetic reference', source: 'Synthetic source',
+      referenceStatus: 'VERIFICATO', frequencyVerified: true,
+      items: [{ code: 'custom_check', label: 'Custom check', critical: true }] }, owner);
+    await approveTemplate(db, template.id, asset.site_id, owner);
+    await updateHseAsset(db, asset.id, { templateCode: 'synthetic_custom_checklist' }, owner);
+
+    await demo.apply(db);
+
+    assert.deepEqual(await db.all('SELECT * FROM hse_inspections WHERE asset_id = ? ORDER BY id', asset.id), inspectionBefore);
+    assert.deepEqual(await db.all(`SELECT i.* FROM hse_inspection_items i
+      JOIN hse_inspections h ON h.id = i.inspection_id WHERE h.asset_id = ? ORDER BY i.id`, asset.id), itemsBefore);
   });
 });
 

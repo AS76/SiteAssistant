@@ -1710,11 +1710,14 @@ async function applyFixtures(db, demoSandbox, { rebuild = false } = {}) {
     for (const [index, [assetName, daysAgo, performedBy, performerRole, mode, outcome, notes, exceptions]] of (HSE_INSPECTIONS[code] || []).entries()) {
       const asset = await db.get('SELECT id, name, code, template_code FROM hse_assets WHERE site_id = ? AND name = ?', siteId, assetName);
       if (!asset) continue;
+      const inspectionId = id(`${code}:hse-inspection:${index + 1}`);
+      // Creation-time only: an existing inspection is historical state and is
+      // preserved even when the asset later points at a custom template.
+      if (await db.get('SELECT id FROM hse_inspections WHERE id = ?', inspectionId)) continue;
       const template = TEMPLATES.find(item => item.code === asset.template_code);
       const performedOn = referencePlus(-daysAgo);
       const nextDueOn = addMonths(performedOn, template.intervalMonths);
       const severity = { fail: 'high', pass_with_notes: 'medium', pass: 'low' }[outcome];
-      const inspectionId = id(`${code}:hse-inspection:${index + 1}`);
       const eventId = id(`${code}:hse-inspection-event:${index + 1}`);
       // The register row is not a copy made by hand: it is the same row the API writes.
       await db.run(`INSERT INTO hse_events (id, site_id, event_no, type, severity, occurred_on, location,
