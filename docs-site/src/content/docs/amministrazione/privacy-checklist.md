@@ -24,7 +24,7 @@ Per ciascun controllo registrare **referente, esito, evidenza, data, azione corr
 | Trasferimenti | Quali fornitori o amministratori possono vedere dati dall'estero? | Region, contratti, garanzie e decisione documentata. |
 | Conservazione | Quali periodi e cancellazioni si applicano a record, sessioni, audit, allegati, export, cache e backup? | Piano retention con esecuzione e verifica, non solo configurazione. |
 | Diritti delle persone | Come identificare, raccogliere, rettificare, limitare o cancellare informazioni che riguardano una persona? | Procedura di richiesta e test su dati di prova. |
-| Incidenti e continuità | Come vengono rilevati, comunicati, ripristinati e verificati gli incidenti? | Piano incidenti, log, backup e restore test. |
+| Incidenti e continuità | Come vengono rilevati, comunicati, ripristinati e verificati gli incidenti? È approvata la [procedura per le violazioni dei dati personali](../violazioni-dati/)? | Piano incidenti, registro delle violazioni, log, backup e restore test. |
 | DPIA | Il tipo di dati e trattamento richiede valutazione d'impatto? | Screening DPIA e valutazione completa se richiesta. |
 | Messa in esercizio | Quali test dimostrano che il sistema reale è configurato come deliberato? | Verbale go/no-go con limitazioni note. |
 
@@ -32,7 +32,7 @@ Per ciascun controllo registrare **referente, esito, evidenza, data, azione corr
 
 **Conservazione.** La manutenzione degli import prevede regole documentate per alcuni payload, ma l'esecuzione della pulizia dipende dalla schedulazione dell'operatore: lo script disponibile **non è automaticamente schedulato**. Non esiste un meccanismo generale di conservazione e cancellazione per tutte le entità applicative, sessioni, audit e copie di backup. Le scadenze della singola installazione devono essere definite e verificabili.
 
-**Inviti e permessi.** SiteAssistant registra l'email del destinatario, l'identità dell'invitante, la lingua, l'eventuale cantiere e ruolo, gli esiti di invio e gli eventi di audit per inviti e permessi. Il servizio email riceve l'indirizzo e il link monouso, valido 72 ore. Il database conserva l'hash. Scadenza, revoca e uso invalidano il link. I record e l'audit restano disponibili dopo questi eventi. Definire i tempi di conservazione includendo provider email, log e backup. Questa funzione non programma cancellazioni automatiche.
+**Inviti e permessi.** SiteAssistant registra l'email del destinatario, l'identità dell'invitante, la lingua, l'eventuale cantiere e ruolo, gli esiti di invio e gli eventi di audit per inviti e permessi. Il servizio email riceve l'indirizzo e il link monouso, valido **72 ore** (`server/token-links.mjs:4`, verifica 2026-12-20): i 30 giorni della pulizia retention non sono la validità del link. Il database conserva l'hash. Scadenza, revoca e uso invalidano il link. I record e l'audit restano disponibili dopo questi eventi. Definire i tempi di conservazione includendo provider email, log e backup. Questa funzione non programma cancellazioni automatiche.
 
 **Recupero password e limiti anti-abuso.** Il servizio email riceve indirizzo e link bearer di reset nel fragment; il grant salvato contiene solo l'hash e la mail parte dopo il commit, senza garanzia di consegna o retry automatico. Gli eventi `password_reset.delivery_failed` e `password_reset.delivery_unknown` contengono solo un codice di esito, non indirizzo, token o URL; inserirli nella valutazione di conservazione degli auth event. I rate limit sono locali a un singolo processo Node e non condivisi: il deployment supportato è un processo per istanza, mentre più processi o istanze richiedono limiti al reverse proxy esterno o un intervento futuro separato non implementato.
 
@@ -84,6 +84,8 @@ Non classificare una lacuna come “conforme perché è responsabilità dell'ute
 - [Principi e responsabilità](../privacy-responsabilita/)
 - [Riferimenti Italia/UE](../privacy-italia-ue/)
 - [Riferimenti UK](../privacy-uk/)
+- [Procedura per le violazioni dei dati personali](../violazioni-dati/)
+- [Cookie policy tecnica](../cookie-policy/)
 - [Guida all'assistente dati](../../guida/assistente-ai/)
 
 *Metodologia di progetto, versione del 20 novembre 2026. Le affermazioni tecniche di questa pagina sono verificate dal test `tests/docs-privacy-claims.test.mjs` del repository, non da un riferimento a un commit: un identificativo di commit invecchia a ogni modifica di codice. Consultare un professionista privacy/legale per l'applicazione a specifici trattamenti e ordinamenti.*

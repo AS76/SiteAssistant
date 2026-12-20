@@ -5,7 +5,7 @@ description: "Condizioni per l'utilizzo della configurazione demo di SiteAssista
 
 > **Stato del documento.** Bozza in attesa di revisione legale (Lex) e approvazione del titolare prima della pubblicazione. È separata dall'[informativa privacy](../privacy-demo-informativa/) e non contiene basi giuridiche inventate: i punti legali sono in attesa di Lex e del titolare.
 
-- **Ultimo aggiornamento:** 2026-12-12.
+- **Ultimo aggiornamento:** 2026-12-20.
 
 ## 1. Scopo della demo
 
@@ -36,9 +36,9 @@ La configurazione demo di SiteAssistant serve esclusivamente a **valutare il pro
 
 ## 6. Accesso e sospensione
 
-- L'accesso è **su invito personale**: non esiste un modulo pubblico per richiedere un account (vedi [informativa privacy](../privacy-demo-informativa/)).
+- L'accesso è **su invito personale**: non esiste un modulo pubblico per richiedere un account (vedi [informativa privacy](../privacy-demo-informativa/)). Il link monouso è valido **72 ore**, salvo precedente uso o revoca (`server/token-links.mjs:4`; `server/invitations.mjs:242–254`, verifica 2026-12-20).
 - Il titolare può **sospendere o revocare l'accesso in qualsiasi momento**, senza preavviso, in caso di violazione delle presenti condizioni o per motivi di sicurezza.
-- Gli account demo inattivi vengono disattivati dopo 30 giorni dall'ultimo accesso.
+- Gli account demo inattivi da 30 giorni possono essere disattivati dalla procedura di conservazione eseguita manualmente; non esiste una disattivazione automatica schedulata (`server/retention.mjs:13,43` e `scripts/retention-cleanup.mjs`, verifica 2026-12-20).
 
 ## 7. Legge applicabile
 

@@ -22,7 +22,7 @@ L'autorità di controllo italiana è il **Garante per la protezione dei dati per
 | Privacy by design e sicurezza (artt. 25 e 32) | Accessi, allegati, backup, registri, dispositivi offline e misure commisurate al rischio. |
 | Responsabili (art. 28) | Accordi e istruzioni se cloud provider, gestori o supporto trattano dati per conto dell'azienda. |
 | Registro/DPIA (artt. 30 e 35) | Valutare documentazione dei trattamenti e DPIA dove il rischio lo richiede. Le eventuali esenzioni vanno verificate, non presunte. |
-| Incidenti (artt. 33–34) | Procedure per rilevamento, valutazione e notifiche dovute. |
+| Incidenti (artt. 33–34) | [Procedura per le violazioni dei dati personali](../violazioni-dati/): rilevamento, valutazione, registro interno e notifiche dovute. |
 | Trasferimenti (capo V) | Dove vanno dati o accessi a fornitori fuori dallo SEE e quali condizioni si applicano. |
 
 ## Dati dei lavoratori e idoneità

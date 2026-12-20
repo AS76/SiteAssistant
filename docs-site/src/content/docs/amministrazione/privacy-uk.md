@@ -21,7 +21,7 @@ L'autorità britannica di riferimento è l'**Information Commissioner's Office (
 | Contratti e fornitori | Valutare accordi per chi tratta dati per conto del controller; l'autore del solo codice self-hosted non è automaticamente processor. |
 | Trasferimenti internazionali | Identificare servizi, accessi e destinatari fuori dal Regno Unito; valutare regole e garanzie applicabili. |
 | Conservazione e diritti | Definire periodi, deletion, documentazione e gestione delle richieste anche per copie offline, audit e backup. |
-| Sicurezza, DPIA e incidenti | Eseguire valutazione del rischio, verifiche tecniche e DPIA se richiesta; predisporre processi di risposta e comunicazione. |
+| Sicurezza, DPIA e incidenti | Eseguire valutazione del rischio, verifiche tecniche e DPIA se richiesta; approvare la [procedura per le violazioni dei dati personali](../violazioni-dati/), incluse le comunicazioni richieste. |
 
 ## Lavoratori, idoneità e cantieri
 

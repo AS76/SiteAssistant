@@ -24,7 +24,7 @@ For every control, document an **owner, result, evidence, date, corrective actio
 | Transfers | Can suppliers or administrators access data from other countries? | Regions, agreements, safeguards and documented assessment. |
 | Retention | What periods and deletion methods apply to records, sessions, audit, attachments, exports, browser cache and backups? | Retention plan with executed, tested controls. |
 | Individual rights | How are relevant records located, collected, corrected, restricted or erased, where applicable? | Request handling procedure and trial results. |
-| Security and incidents | How are incidents detected, communicated and recovered from? | Incident plan, logs, backup and restore tests. |
+| Security and incidents | How are incidents detected, communicated and recovered from? Is the [personal data breach procedure](../violazioni-dati/) approved? | Incident plan, breach register, logs, backup and restore tests. |
 | DPIA | Does the processing create risks requiring a data protection impact assessment? | Screening and DPIA where required. |
 | Production approval | Does the actual installation match the approved design? | Signed go/no-go record with known limitations. |
 
@@ -32,7 +32,7 @@ For every control, document an **owner, result, evidence, date, corrective actio
 
 **Retention.** Certain imported payloads have documented retention settings, but the available housekeeping script is **not scheduled automatically**. The reviewed version has no general retention or deletion mechanism covering all application records, sessions, audit logs and backup copies. The deploying organisation must set and demonstrate its own operational retention controls.
 
-**Invitations and permissions.** SiteAssistant records the recipient email, inviter identity, language, any proposed site and role, delivery results and invitation and permission audit events. The mail service receives the address and the single-use link, which expires after 72 hours. The database stores the hash. Expiry, revocation and use invalidate the link. Records and audit remain available after these events. Set retention periods for these records, email providers, logs and backups. This feature schedules no automatic deletion.
+**Invitations and permissions.** SiteAssistant records the recipient email, inviter identity, language, any proposed site and role, delivery results and invitation and permission audit events. The mail service receives the address and the single-use link, valid for **72 hours** (`server/token-links.mjs:4`, checked on 2026-12-20): the 30-day retention cleanup is not link validity. The database stores the hash. Expiry, revocation and use invalidate the link. Records and audit remain available after these events. Set retention periods for these records, email providers, logs and backups. This feature schedules no automatic deletion.
 
 **Password recovery and abuse limits.** The mail service receives the recipient address and reset bearer link in the fragment; the stored grant contains only the hash and mail starts after commit, with no delivery guarantee or automatic retry. The `password_reset.delivery_failed` and `password_reset.delivery_unknown` events contain only an outcome code, not the address, token or URL; include them in the auth-event retention assessment. Rate limits are local to one Node process and are not shared: the supported deployment is one process per instance, while multiple processes or instances require external reverse-proxy limits or a separate future implementation mandate that is not implemented.
 
@@ -84,6 +84,8 @@ Do not label a gap “compliant because it is the customer's responsibility”: 
 - [Privacy and responsibilities](../privacy-responsabilita/)
 - [Italy / EU](../privacy-italia-ue/)
 - [United Kingdom](../privacy-uk/)
+- [Personal data breach procedure](../violazioni-dati/)
+- [Technical cookie policy](../cookie-policy/)
 - [Data assistant](../../guida/assistente-ai/)
 
 *Project methodology, 20 November 2026. The technical statements on this page are checked by the repository test `tests/docs-privacy-claims.test.mjs`, not pinned to a commit: a commit identifier goes stale with every code change. Seek jurisdiction-specific professional advice where needed.*

@@ -41,7 +41,7 @@ L'**assistente AI è disattivato per impostazione predefinita**: per utilizzarlo
 ## 3. Quali dati personali trattiamo
 
 - **Dati di account:** indirizzo email (obbligatorio), nome visualizzato (all'attivazione coincide con l'indirizzo email; non è richiesto in fase di registrazione e non è modificabile dall'utente nell'interfaccia attuale), credenziali di accesso (conservate solo come hash), data di creazione account, flag account demo.
-- **Dati di invito:** email del destinatario, identità di chi invita, lingua preferita, eventuale cantiere e ruolo, scadenza, esito dell'invio, hash del token di invito.
+- **Dati di invito:** email del destinatario, identità di chi invita, lingua preferita, eventuale cantiere e ruolo, scadenza, esito dell'invio, hash del token di invito. Il link è valido **72 ore**, distinte dal periodo di conservazione del record (`server/token-links.mjs:4`, verifica 2026-12-20).
 - **Dati di navigazione e di sicurezza:** indirizzo IP, user-agent, timestamp di accesso, esito dei tentativi di login, registri di audit delle operazioni (attore, data, valori modificati).
 - **Assistente AI:** disattivato per impostazione predefinita; finché non viene configurato e autorizzato esplicitamente, nessun dato viene inviato a un provider AI (vedi § 5).
 - **Dati tecnici locali:** sul tuo dispositivo la PWA conserva in cache gli ultimi dati visualizzati e le eventuali modifiche in coda offline, che restano sul dispositivo e vengono sincronizzate al ritorno della connessione.
@@ -74,7 +74,7 @@ L'email è **necessaria** per ricevere l'invito: senza di essa non possiamo crea
 
 ## 9. Decisioni automatizzate e cookie
 
-L'**assistente AI è disattivato per impostazione predefinita** e richiede configurazione esplicita e i controlli di autorizzazione previsti prima dell'uso. Nel codice dell'assistente la valutazione automatizzata delle prestazioni individuali è esclusa e le richieste in tal senso vengono rifiutate; la valutazione giuridica dell'art. 22 GDPR resta in capo al titolare. La demo utilizza esclusivamente **cookie tecnici necessari al funzionamento della sessione** (`sa_session`, HttpOnly, SameSite, Secure). Nessun cookie di profilazione o analytics.
+L'**assistente AI è disattivato per impostazione predefinita** e richiede configurazione esplicita e i controlli di autorizzazione previsti prima dell'uso. Nel codice dell'assistente la valutazione automatizzata delle prestazioni individuali è esclusa e le richieste in tal senso vengono rifiutate; la valutazione giuridica dell'art. 22 GDPR resta in capo al titolare. La demo utilizza esclusivamente il **cookie tecnico necessario al funzionamento della sessione** `sa_session`: durata, finalità e attributi sono nella [Cookie policy tecnica](../cookie-policy/); `Secure` è applicato in produzione, non in ogni esecuzione locale. Nessun cookie di profilazione o analytics nel codice verificato.
 
 ## 10. Utenti invitati direttamente (art. 14 GDPR)
 
