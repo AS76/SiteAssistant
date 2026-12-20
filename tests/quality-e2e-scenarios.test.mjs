@@ -16,10 +16,26 @@ const PDF_INPUT = {
   data_base64: PDF.toString('base64'),
 };
 
+// The shared helper defaults to PGlite even under DB_DRIVER=pg unless the
+// explicit real-PG opt-in is set. Scope that opt-in to this suite so its races
+// really exercise PostgreSQL in CI without changing other suites' fixture choice.
+async function scenarioDatabase(t, driver) {
+  const realPg = driver === 'pg' && process.env.DB_DRIVER === 'pg' && process.env.DATABASE_URL_TEST;
+  if (!realPg) return wbsDatabase(t, driver);
+  const previous = process.env.WBS_REAL_PG;
+  process.env.WBS_REAL_PG = '1';
+  try {
+    return await wbsDatabase(t, driver);
+  } finally {
+    if (previous === undefined) delete process.env.WBS_REAL_PG;
+    else process.env.WBS_REAL_PG = previous;
+  }
+}
+
 for (const driver of ['sqlite', 'pg']) {
   test(`S4 quality concurrency and idempotency (${driver})`, { timeout: 60000 }, async t => {
     t.mock.timers.enable({ apis: ['Date'], now: new Date(AT) });
-    const db = await wbsDatabase(t, driver);
+    const db = await scenarioDatabase(t, driver);
     const auth = await authFixture(db);
     const request = requestListener(createServer(db, { storage: new MemoryObjectStorage() }));
     const call = (path, { method = 'GET', body, role = 'owner', key } = {}) => request(path, {
@@ -236,7 +252,7 @@ for (const driver of ['sqlite', 'pg']) {
 
   test(`S3 quality authorization on the exposed role model (${driver})`, { timeout: 60000 }, async t => {
     t.mock.timers.enable({ apis: ['Date'], now: new Date(AT) });
-    const db = await wbsDatabase(t, driver);
+    const db = await scenarioDatabase(t, driver);
     const auth = await authFixture(db);
     const request = requestListener(createServer(db, { storage: new MemoryObjectStorage() }));
     const call = (path, { method = 'GET', body, role = 'owner' } = {}) => request(path, {
