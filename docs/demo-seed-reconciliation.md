@@ -114,19 +114,51 @@ DEMO_REFERENCE_DAY=2026-12-08 APP_ENV=demo DB_DRIVER=pg DATABASE_URL=... \
   node scripts/demo-rebuild.mjs --manifest demo-manifest.json
 ```
 
-The nightly refresh of the hosted demo keeps its own path, because it starts from a database
-that already carries the previous day: `seed-demo.mjs --reset-apply` and then
-`seed-northline.mjs --apply`, both with `DEMO_REFERENCE_DAY` exported. The second step is not
-optional. `seed-demo --reset-apply` resets the shared demo dataset and reconciles it against its
-ledger; it does not apply the Northline site dataset. Running only the first step leaves the
-Northline sites empty or frozen at their previous day, which is exactly the incident this
-document was written about.
-
 Omitting the variable keeps the historical fixture dates, which is what the test suite expects.
 Two independent rebuilds with the same day and the same checkout revision produce one identical
 manifest aggregate.
 
-Moving the day of an already seeded demo does not need a reset first: the next apply detects that the stored site window belongs to another day and rebuilds the Northline fixture inside its own transaction, then writes the new window. The rows a person created in the demo are left in place; only the rows the seed owns are replaced.
+## Fingerprint-gated apply and explicit rebuild
+
+The first seed on a marked database whose fixture ledger is empty records a versioned
+`fgate-v1:<sha256>` generation fingerprint alongside the existing marker in
+`demo_seed_environment`. SHA-256 covers the named generation sources (calendars and working-day
+helpers, FITT and Northline parameters and declarations, media, HSE templates, reference-day
+handling) plus the explicit `DEMO_REFERENCE_DAY` anchor. It covers no database row, user edit,
+git revision, commit id or manifest `seed_version`. Without an explicit anchor the label
+`literal-fixture-defaults` covers both generators' historical grids. The marker table is excluded
+from the dataset manifest, so recording this compatibility metadata does not change table digests.
+
+Both `--apply` commands check the fingerprint inside their transaction **before any fixture or
+metadata write**. A different fingerprint is refused, and a database with ledger fixtures but no
+fingerprint is legacy and is refused too: neither is presumed compatible. The error names the
+required explicit reset/rebuild and no write is committed. With no fixture in the ledger, a first
+seed (or a seed after an explicit reset) is allowed and records the current fingerprint.
+
+A compatible apply uses **insert-if-missing** semantics. Existing fixture rows are never updated by
+FITT or Northline, while missing fixtures and ledger registrations may be inserted. User edits to
+fixture tasks, diary entries, progress steps, declarations and attachments, and user-created
+declarations, attachments, operational links and memberships survive. Apply never infers a recipe
+change from those edits and never resets, parks, remaps or deletes anything to make generations
+converge.
+
+A changed recipe requires a deliberate rebuild. The preferred route is `npm run demo:rebuild` on
+an empty target. For an already populated disposable demo, run both explicit rebuilds at the same
+`DEMO_REFERENCE_DAY` (the second step is not optional):
+
+```sh
+APP_ENV=demo DEMO_REFERENCE_DAY=2026-12-08 node server/seed-demo.mjs --reset-apply
+APP_ENV=demo DEMO_REFERENCE_DAY=2026-12-08 node server/seed-northline.mjs --reset-apply
+```
+
+The FITT command resets only its own fixtures. The Northline command explicitly resets and then
+applies that dataset while retaining its site/account shells for dependent user records. Neither
+command resets the other dataset. Reset/rebuild is intentionally different from compatible apply:
+**removed and reinserted fixture rows return to their seeded values, including any user edits to
+those rows**. Non-fixture sites, records, ledger entries and operational work survive; a surviving
+user reference can deliberately retain a fixture parent it needs, under the existing retention
+rules, or block a reset when deletion would be unsafe. There is no automatic reset, compatibility
+adoption, hidden deletion or production upgrade path.
 
 ## Rebuild from an empty database
 
