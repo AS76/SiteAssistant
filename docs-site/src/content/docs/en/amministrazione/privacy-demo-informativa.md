@@ -74,7 +74,7 @@ The email address is **required** to receive an invitation: without it we cannot
 
 ## 9. Automated decisions and cookies
 
-The **AI assistant is disabled by default** and requires explicit configuration and the existing authorization controls before use. In the assistant code, automated individual performance evaluation is excluded and such requests are refused; the legal assessment under Art. 22 GDPR remains with the controller. The demo uses only **technical cookies necessary for the session** (`sa_session`, HttpOnly, SameSite, Secure). No profiling or analytics cookies.
+The **AI assistant is disabled by default** and requires explicit configuration and the existing authorization controls before use. In the assistant code, automated individual performance evaluation is excluded and such requests are refused; the legal assessment under Art. 22 GDPR remains with the controller. The demo uses only the **technical cookie necessary for the session**, `sa_session`: duration, purpose and attributes are in the [technical cookie policy](../cookie-policy/); `Secure` is applied in production, not in every local run. No profiling or analytics cookies in the reviewed code.
 
 ## 10. Directly invited users (Art. 14 GDPR)
 

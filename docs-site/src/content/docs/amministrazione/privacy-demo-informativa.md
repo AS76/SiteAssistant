@@ -74,7 +74,7 @@ L'email è **necessaria** per ricevere l'invito: senza di essa non possiamo crea
 
 ## 9. Decisioni automatizzate e cookie
 
-L'**assistente AI è disattivato per impostazione predefinita** e richiede configurazione esplicita e i controlli di autorizzazione previsti prima dell'uso. Nel codice dell'assistente la valutazione automatizzata delle prestazioni individuali è esclusa e le richieste in tal senso vengono rifiutate; la valutazione giuridica dell'art. 22 GDPR resta in capo al titolare. La demo utilizza esclusivamente **cookie tecnici necessari al funzionamento della sessione** (`sa_session`, HttpOnly, SameSite, Secure). Nessun cookie di profilazione o analytics.
+L'**assistente AI è disattivato per impostazione predefinita** e richiede configurazione esplicita e i controlli di autorizzazione previsti prima dell'uso. Nel codice dell'assistente la valutazione automatizzata delle prestazioni individuali è esclusa e le richieste in tal senso vengono rifiutate; la valutazione giuridica dell'art. 22 GDPR resta in capo al titolare. La demo utilizza esclusivamente il **cookie tecnico necessario al funzionamento della sessione** `sa_session`: durata, finalità e attributi sono nella [Cookie policy tecnica](../cookie-policy/); `Secure` è applicato in produzione, non in ogni esecuzione locale. Nessun cookie di profilazione o analytics nel codice verificato.
 
 ## 10. Utenti invitati direttamente (art. 14 GDPR)
 

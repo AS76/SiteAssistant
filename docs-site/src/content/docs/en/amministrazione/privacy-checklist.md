@@ -85,6 +85,7 @@ Do not label a gap “compliant because it is the customer's responsibility”: 
 - [Italy / EU](../privacy-italia-ue/)
 - [United Kingdom](../privacy-uk/)
 - [Personal data breach procedure](../violazioni-dati/)
+- [Technical cookie policy](../cookie-policy/)
 - [Data assistant](../../guida/assistente-ai/)
 
 *Project methodology, 20 November 2026. The technical statements on this page are checked by the repository test `tests/docs-privacy-claims.test.mjs`, not pinned to a commit: a commit identifier goes stale with every code change. Seek jurisdiction-specific professional advice where needed.*

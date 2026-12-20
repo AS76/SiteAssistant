@@ -61,7 +61,7 @@ Il contatto privacy del titolare è separato dal contatto tecnico, di prodotto e
 
 Limitare i campi inseriti, gli allegati e le persone autorizzate. Evitare diagnosi, referti e dettagli sanitari nelle note operative salvo che il loro trattamento sia realmente necessario e lecito.
 
-Il registro degli accessi alla demo e le altre voci documentate dal progetto sono nell'[inventario dei trattamenti](../inventario-trattamenti/).
+Il registro degli accessi alla demo e le altre voci documentate dal progetto sono nell'[inventario dei trattamenti](../inventario-trattamenti/). Nome, durata e attributi dell'unico cookie applicativo verificato sono nella [Cookie policy tecnica](../cookie-policy/).
 
 ## Dove vanno i dati in un'installazione autonoma
 

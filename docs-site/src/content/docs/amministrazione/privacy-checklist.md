@@ -85,6 +85,7 @@ Non classificare una lacuna come “conforme perché è responsabilità dell'ute
 - [Riferimenti Italia/UE](../privacy-italia-ue/)
 - [Riferimenti UK](../privacy-uk/)
 - [Procedura per le violazioni dei dati personali](../violazioni-dati/)
+- [Cookie policy tecnica](../cookie-policy/)
 - [Guida all'assistente dati](../../guida/assistente-ai/)
 
 *Metodologia di progetto, versione del 20 novembre 2026. Le affermazioni tecniche di questa pagina sono verificate dal test `tests/docs-privacy-claims.test.mjs` del repository, non da un riferimento a un commit: un identificativo di commit invecchia a ogni modifica di codice. Consultare un professionista privacy/legale per l'applicazione a specifici trattamenti e ordinamenti.*

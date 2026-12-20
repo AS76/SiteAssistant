@@ -61,7 +61,7 @@ The controller's privacy contact is separate from the technical, product and sec
 
 Collect only what is necessary. Avoid diagnoses, medical reports or unnecessary clinical detail in operational notes.
 
-The demo access log and the other entries documented by the project are in the [record of processing activities](../inventario-trattamenti/).
+The demo access log and the other entries documented by the project are in the [record of processing activities](../inventario-trattamenti/). The name, duration and attributes of the only verified application cookie are in the [technical cookie policy](../cookie-policy/).
 
 ## Where does the data go in an independent installation?
 
