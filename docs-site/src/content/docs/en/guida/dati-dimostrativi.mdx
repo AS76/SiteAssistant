@@ -35,6 +35,8 @@ The two pilot sites have tasks, diary, attendance, hours, progress, deviations, 
 
 The synthetic dataset provided by the repository can be rebuilt with repository commands: `npm run demo:rebuild` operates on an explicitly selected empty target database and, for the same engine and revision, provides a deterministic rebuild and a comparable manifest. The command does not schedule automatic or hosted resets.
 
+For self-hosted operators, the first seed records an `fgate-v1` fingerprint of the generation recipe and `DEMO_REFERENCE_DAY`, without reading operational database content. An `--apply` with the same fingerprint inserts only missing fixtures and never updates existing rows: user edits, declarations, attachments and operational links remain unchanged. A different fingerprint, or no fingerprint on an already seeded database, refuses the operation before any write. Changing the recipe or day requires an explicit rebuild on an empty database, or the documented FITT and Northline `--reset-apply` commands. Reset/rebuild restores recreated fixture rows to their seeded values, thereby discarding edits to those rows; non-fixture rows survive subject to the existing retention and reference-safety rules.
+
 **Not represented** in this version: the weekly plan with commitments and PPC, the photo archive by location and notifications. The pilot records them as friction; it does not pretend they exist.
 
 ## Switching site

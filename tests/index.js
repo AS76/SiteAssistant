@@ -191,6 +191,7 @@ import './seed-northline-quality.test.mjs';
 import './seed-northline-retention.test.mjs';
 import './demo-reference-day.test.mjs';
 import './demo-seed-classification.test.mjs';
+import './demo-seed-fingerprint.test.mjs';
 import './demo-seed-safety.test.mjs';
 import './demo-manifest.test.mjs';
 import './demo-rebuild.test.mjs';

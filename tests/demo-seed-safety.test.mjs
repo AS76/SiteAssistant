@@ -30,7 +30,7 @@ function assertFixtureLedger(before, after) {
   });
   const expected = [];
   for (const [table, rows] of Object.entries(after)) {
-    if (table === 'demo_seed_records') continue;
+    if (table === 'demo_seed_records' || table === 'demo_seed_environment') continue;
     const existing = new Set(before[table]);
     for (const json of rows.filter(row => !existing.has(row))) {
       expected.push(JSON.stringify([table, fixtureRecordId(table, JSON.parse(json))]));

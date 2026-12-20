@@ -12,8 +12,9 @@ import process from 'node:process';
 import { stat } from 'node:fs/promises';
 import { hashPassword } from './auth.mjs';
 import { demoReferenceDay } from './demo-reference-day.mjs';
-import { shiftFixtureDates } from './demo-fixture-dates.mjs';
+import { isWorkingDay, shiftFixtureDates, workingDayAt } from './demo-fixture-dates.mjs';
 import { demoDatabaseIsSqlite, DEMO_SEED_MARKER, requireDemoAppEnv, requireDemoDatabase } from './demo-seed-environment.mjs';
+import { gateDemoSeedApply } from './demo-seed-fingerprint.mjs';
 import { isDemoSandbox } from './demo-sandbox.mjs';
 import { openDb, closeDb } from './db.mjs';
 import { SqliteStorage } from './storage/sqlite.mjs';
@@ -30,8 +31,11 @@ const DEMO_RESET_APPLY_LOCK = [0x53414445, 0x52535441]; // SADE / RSTA
 // The seed clock. Every row the seed writes with a fixed timestamp uses this, so it
 // has to travel with the reference day too; see the reassignment after ANCHOR_DELTA.
 let at = '2026-11-01T08:00:00.000Z';
+// Deterministic fixture ids only: this hash is not a security control (not used for
+// passwords, tokens or anything security-related). SHA-1 is kept on purpose because
+// changing it would alter every id and duplicate rows in already seeded databases.
 const id = name => {
-  const hash = createHash('sha1').update(`${NS}:${name}`).digest('hex');
+  const hash = createHash('sha1').update(`${NS}:${name}`).digest('hex'); // codeql[js/weak-cryptographic-algorithm] synthetic deterministic fixture ids: not a security control; ids must stay stable across releases or seeded databases duplicate rows
   return `${hash.slice(0, 8)}-${hash.slice(8, 12)}-5${hash.slice(13, 16)}-a${hash.slice(17, 20)}-${hash.slice(20, 32)}`;
 };
 const date = (offsetDays, base = '2026-10-19') => {
@@ -61,6 +65,10 @@ const SITES = ['FITT-01', 'FITT-02', 'FITT-03', 'FITT-04', 'FITT-05'];
 // Exported so the provisioning command can prove the loaded module and the
 // recorded manifest agree on one day.
 export const REFERENCE_DAY = demoReferenceDay('2026-11-15');
+// The anchor resolved at module load, exactly as the generators saw it: the
+// provisioning helper sets DEMO_REFERENCE_DAY only for the import and restores
+// it afterwards, so a later environment read would lose the requested day.
+const FINGERPRINT_ANCHOR = demoReferenceDay(null) ?? 'literal-fixture-defaults';
 const SITE_META = {
   'FITT-01': { name: 'Cantiere dimostrativo Borgo Nuvolario', location: 'Comune immaginario di Nuvolario, zona industriale', start: '2026-09-21', end: '2026-12-18', weeks: 8, diary: 40 },
   'FITT-02': { name: 'Cantiere dimostrativo Ponte dei Sogni Blu', location: 'Comune immaginario di Sognalba, piccolo fiume', start: '2026-09-21', end: '2027-03-26', weeks: 8, diary: 40 },
@@ -69,7 +77,39 @@ const SITE_META = {
 };
 const english = code => code === 'FITT-03' || code === 'FITT-04';
 const textFor = (code, it, en) => english(code) ? en : it;
-const workingDate = (code, index) => date(Math.floor(index / 5) * 7 + index % 5, SITE_META[code].start);
+
+// National calendar and time zone for each synthetic FITT site. FITT-01, FITT-02
+// and FITT-03 have an active presence window around the reference day and follow
+// their jurisdiction's working calendar; FITT-04 and FITT-05 are concluded or
+// unscheduled fixtures and keep the original weekday grid untouched.
+const FITT_JURISDICTION = { 'FITT-01': 'IT', 'FITT-02': 'IT', 'FITT-03': 'UK', 'FITT-04': 'UK', 'FITT-05': 'IT' };
+const FITT_TIME_ZONE = {
+  'FITT-01': 'Europe/Rome', 'FITT-02': 'Europe/Rome', 'FITT-03': 'Europe/London',
+  'FITT-04': 'Europe/London', 'FITT-05': 'Europe/Rome',
+};
+const FITT_CALENDAR_SITES = new Set(['FITT-01', 'FITT-02', 'FITT-03']);
+const firstMondayOnOrAfter = value => {
+  const day = new Date(`${value}T12:00:00.000Z`);
+  day.setUTCDate(day.getUTCDate() + ((8 - day.getUTCDay()) % 7));
+  return day.toISOString().slice(0, 10);
+};
+const calendarWorkingDates = new Map();
+const workingDate = (code, index) => {
+  if (!FITT_CALENDAR_SITES.has(code)) return date(Math.floor(index / 5) * 7 + index % 5, SITE_META[code].start);
+  const key = `${code}:${index}`;
+  if (!calendarWorkingDates.has(key)) {
+    calendarWorkingDates.set(key,
+      workingDayAt(firstMondayOnOrAfter(SITE_META[code].start), index, FITT_JURISDICTION[code]));
+  }
+  return calendarWorkingDates.get(key);
+};
+const fittReviewDay = (code, due) => {
+  if (due < REFERENCE_DAY) return due;
+  if (!FITT_CALENDAR_SITES.has(code)) return REFERENCE_DAY;
+  let day = REFERENCE_DAY;
+  while (!isWorkingDay(day, FITT_JURISDICTION[code])) day = date(-1, day);
+  return day;
+};
 const referencePlus = days => date(days, REFERENCE_DAY);
 // Preserve the original date-based identity keys when moving their displayed dates.
 const legacyWorkingDate = index => date(Math.floor(index / 5) * 7 + index % 5);
@@ -365,10 +405,10 @@ const HSE_ASSETS = {
     ['tool', 'Sollevamento', 'Escavatore cingolato E-12', 'ESC-12', 'it_lifting'],
     ['site_work', 'Ponteggi', 'Ponteggio spalla sud', 'PON-SUD', 'it_scaffolding'],
   ],
-  'FITT-03': [['tool', 'Lifting equipment', 'Tower crane T-04', 'GRU-T04', 'it_lifting']],
+  'FITT-03': [['tool', 'Lifting equipment', 'Tower crane T-04', 'GRU-T04', 'uk_lifting']],
   'FITT-04': [
-    ['site_work', 'Scaffolding', 'East access scaffold', 'PON-EST', 'it_scaffolding'],
-    ['ppe', 'Personal protective equipment', 'Final handover PPE kit', null, 'it_ppe'],
+    ['site_work', 'Scaffolding', 'East access scaffold', 'PON-EST', 'uk_scaffolding'],
+    ['ppe', 'Personal protective equipment', 'Final handover PPE kit', null, 'uk_ppe'],
   ],
 };
 
@@ -388,7 +428,7 @@ const HSE_INSPECTIONS = {
   'FITT-04': [
     ['East access scaffold', 19, 'Teresa Greco', 'safety coordinator', 'external', 'fail',
       'Two bent standards and loose ties: east platform isolated and removed during demobilisation.',
-      { uprights: ['not_ok', 'Two bent standards.'], anchors: ['not_ok', 'Loose ties on two bays.'] }],
+      { uprights: ['not_ok', 'Two bent standards.'], ties: ['not_ok', 'Loose ties on two bays.'] }],
     ['Final handover PPE kit', 10, 'Teresa Greco', 'supervisor', 'internal', 'pass', 'Return inspection before removal from site.'],
   ],
 };
@@ -822,7 +862,9 @@ async function seedEvidence(db, siteId, bump) {
           const deviation = await db.get('SELECT id FROM deviations WHERE site_id = ? AND source_system = ? AND source_id = ?',
             siteId, sourceSystem, sourceId);
           await requireRegistered(db, 'deviations', deviation.id);
-          await db.run('UPDATE deviations SET internal_owner_id = ?, internal_owner_since = ? WHERE id = ?', evidenceOwnerId, at, deviation.id);
+          if (db.wasInserted('deviations', deviation.id)) {
+            await db.run('UPDATE deviations SET internal_owner_id = ?, internal_owner_since = ? WHERE id = ?', evidenceOwnerId, at, deviation.id);
+          }
         }
       }
     }
@@ -1015,7 +1057,7 @@ function fittClassificationFixtures() {
 
 function fixtureTaskEvents(code, status) {
   const lastDay = workingDate(code, 39);
-  const reviewDay = lastDay < REFERENCE_DAY ? lastDay : REFERENCE_DAY;
+  const reviewDay = fittReviewDay(code, lastDay);
   if (status === 'todo') return [];
   if (!['closed', 'to_verify'].includes(status)) return [[at, 'todo', status, null]];
   const events = [[at, 'todo', 'in_progress', 'start'],
@@ -1258,18 +1300,24 @@ async function requireRegistered(db, table, recordId) {
 }
 
 export async function apply(db, { demoSandbox = isDemoSandbox() } = {}) {
-  return runDemoSeed(db, tx => applyFixtures(tx, demoSandbox));
+  return runDemoSeed(db, async tx => {
+    await gateDemoSeedApply(tx, { anchor: FINGERPRINT_ANCHOR });
+    return applyFixtures(tx, demoSandbox);
+  });
 }
 
 export async function resetAndApply(db, { demoSandbox = isDemoSandbox() } = {}) {
   return runDemoSeed(db, async tx => {
+    // Rebuild is the explicit escape from an incompatible or legacy recipe.
+    // It is never selected by apply itself.
+    await gateDemoSeedApply(tx, { rebuild: true, anchor: FINGERPRINT_ANCHOR });
     const resetResult = await resetFixtures(tx);
-    const counts = await applyFixtures(tx, demoSandbox);
+    const counts = await applyFixtures(tx, demoSandbox, { rebuild: true });
     return { reset: resetResult, counts };
   }, { atomic: true });
 }
 
-async function applyFixtures(db, demoSandbox) {
+async function applyFixtures(db, demoSandbox, { rebuild = false } = {}) {
   // Resolve the password before any write so an invalid DEMO_FITT_PASSWORD fails
   // closed; one hash is drawn per apply and reused for the five owner accounts.
   const ownerPasswordHash = await hashPassword(fittOwnerPassword());
@@ -1277,29 +1325,35 @@ async function applyFixtures(db, demoSandbox) {
   await checkFixtureCollisions(db, { includeComposite: true });
   const storage = db;
   const lock = await demoDatabaseIsSqlite(db) ? '' : ' FOR UPDATE';
-  db = { ...storage, run: async (sql, ...args) => {
-    const insert = /^\s*INSERT INTO (\w+)\s*\(\s*id\s*,/.exec(sql);
-    if (!insert) {
-      const table = /^\s*INSERT INTO (\w+)/.exec(sql)?.[1];
-      const columns = compositeKeys[table];
+  const insertedRows = new Set();
+  db = { ...storage,
+    wasInserted: (table, recordId) => insertedRows.has(`${table}\0${recordId}`),
+    run: async (sql, ...args) => {
+      const insert = /^\s*INSERT INTO (\w+)\s*\(\s*id\s*,/.exec(sql);
+      if (!insert) {
+        const table = /^\s*INSERT INTO (\w+)/.exec(sql)?.[1];
+        const columns = compositeKeys[table];
+        const result = await storage.run(sql, ...args);
+        if (columns) {
+          // Composite fixture inserts bind their primary key columns first.
+          const key = args.slice(0, columns.length);
+          if (result.rowCount > 0) await recordFixture(storage, table, key);
+          else if (table !== 'site_members') await requireRegistered(storage, table, JSON.stringify(key.map(String)));
+        }
+        return result;
+      }
+      const [, table] = insert;
+      const recordId = args[0];
+      const existing = await storage.get(`SELECT id FROM ${table} WHERE id = ?${lock}`, recordId);
+      if (existing) await requireRegistered(storage, table, recordId);
+      else sql = sql.split(/\s+ON CONFLICT\b/i, 1)[0];
       const result = await storage.run(sql, ...args);
-      if (columns) {
-        // Composite fixture inserts bind their primary key columns first.
-        const key = args.slice(0, columns.length);
-        if (result.rowCount > 0) await recordFixture(storage, table, key);
-        else if (table !== 'site_members') await requireRegistered(storage, table, JSON.stringify(key.map(String)));
+      if (!existing && result.rowCount > 0) {
+        insertedRows.add(`${table}\0${recordId}`);
+        await recordFixture(storage, table, recordId);
       }
       return result;
-    }
-    const [, table] = insert;
-    const recordId = args[0];
-    const existing = await storage.get(`SELECT id FROM ${table} WHERE id = ?${lock}`, recordId);
-    if (existing) await requireRegistered(storage, table, recordId);
-    else sql = sql.split(/\s+ON CONFLICT\b/i, 1)[0];
-    const result = await storage.run(sql, ...args);
-    if (!existing && result.rowCount > 0) await recordFixture(storage, table, recordId);
-    return result;
-  } };
+    } };
   const referenceSite = await db.get('SELECT demo_sandbox FROM sites WHERE code = ?', SITES[0]);
   const counts = {};
   const mediaBySite = Map.groupBy(MEDIA, entry => entry.site);
@@ -1310,12 +1364,10 @@ async function applyFixtures(db, demoSandbox) {
     let site = await db.get('SELECT id FROM sites WHERE code = ?', code);
     // The base seed provides login sites with its own IDs. Use them as anchors.
     if (!site || site.id === fixtureId) {
-      await db.run(`INSERT INTO sites (id, code, name, location, start_date, end_date, created_at, demo_sandbox, module_preset)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ${demoSandbox || referenceSite?.demo_sandbox ? 'TRUE' : 'FALSE'}, ?)
-        ON CONFLICT (id) DO UPDATE SET name = excluded.name, location = excluded.location,
-          start_date = excluded.start_date, end_date = excluded.end_date,
-          demo_sandbox = sites.demo_sandbox OR excluded.demo_sandbox`,
-      fixtureId, code, meta.name, meta.location, meta.start, meta.end, at, 'standard');
+      await db.run(`INSERT INTO sites (id, code, name, location, jurisdiction, time_zone, start_date, end_date, created_at, demo_sandbox, module_preset)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ${demoSandbox || referenceSite?.demo_sandbox ? 'TRUE' : 'FALSE'}, ?)
+        ON CONFLICT (id) DO NOTHING`,
+      fixtureId, code, meta.name, meta.location, FITT_JURISDICTION[code], FITT_TIME_ZONE[code], meta.start, meta.end, at, 'standard');
       site = { id: fixtureId };
     } else if (await db.get('SELECT id FROM sites WHERE id = ?', fixtureId)) {
       await requireRegistered(db, 'sites', fixtureId);
@@ -1323,6 +1375,13 @@ async function applyFixtures(db, demoSandbox) {
     }
     const siteId = site.id;
     const at2 = at;
+    if (rebuild && !db.wasInserted('sites', siteId)) {
+      // reset-apply deliberately restores shell metadata too. Ordinary apply
+      // never takes this branch and leaves every existing fixture row alone.
+      await db.run(`UPDATE sites SET name = ?, location = ?, jurisdiction = ?, time_zone = ?,
+        start_date = ?, end_date = ?, demo_sandbox = sites.demo_sandbox OR ${demoSandbox ? 'TRUE' : 'FALSE'} WHERE id = ?`,
+      meta.name, meta.location, FITT_JURISDICTION[code], FITT_TIME_ZONE[code], meta.start, meta.end, siteId);
+    }
 
     // Create the site's own owner account even when the database starts empty and
     // the base seed never ran. ON CONFLICT keeps a reapply idempotent: the owner is
@@ -1342,8 +1401,7 @@ async function applyFixtures(db, demoSandbox) {
       const nodeId = id(`${code}:wbs:${wbsCode}`);
       wbsIds.set(wbsCode, nodeId);
       await db.run(`INSERT INTO project_structure (id, site_id, parent_id, wbs_code, description, level, sort_order, is_synthetic, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, FALSE, ?) ON CONFLICT (id) DO UPDATE SET description = excluded.description,
-        parent_id = excluded.parent_id, level = excluded.level, sort_order = excluded.sort_order`,
+        VALUES (?, ?, ?, ?, ?, ?, ?, FALSE, ?) ON CONFLICT (id) DO NOTHING`,
       nodeId, siteId, parentCode ? wbsIds.get(parentCode) ?? null : null, wbsCode, description, level, index + 1, at2);
       bump('wbs');
     }
@@ -1355,8 +1413,7 @@ async function applyFixtures(db, demoSandbox) {
       await db.run(`INSERT INTO purchase_orders
         (id, site_id, po_no, supplier_name, ordered_on, status, notes, closed_at, created_at, updated_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT (id) DO UPDATE SET supplier_name = excluded.supplier_name, ordered_on = excluded.ordered_on,
-          status = excluded.status, notes = excluded.notes, closed_at = excluded.closed_at, updated_at = excluded.updated_at`,
+        ON CONFLICT (id) DO NOTHING`,
       orderId, siteId, order.poNo, order.supplierName, order.orderedOn, order.status, order.notes ?? null,
       order.closedAt ?? null, createdAt, updatedAt);
       bump('purchaseOrders');
@@ -1368,10 +1425,7 @@ async function applyFixtures(db, demoSandbox) {
           (id, purchase_order_id, line_no, material_no, description, unit, quantity, wbs_id, status,
             execution_started_on, completed_on, not_relevant_on, created_at, updated_at)
           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-          ON CONFLICT (id) DO UPDATE SET line_no = excluded.line_no, material_no = excluded.material_no,
-            description = excluded.description, unit = excluded.unit, quantity = excluded.quantity, wbs_id = excluded.wbs_id,
-            status = excluded.status, execution_started_on = excluded.execution_started_on,
-            completed_on = excluded.completed_on, not_relevant_on = excluded.not_relevant_on, updated_at = excluded.updated_at`,
+          ON CONFLICT (id) DO NOTHING`,
         id(`${code}:purchase-order:${order.poNo}:line:${item.lineNo}`), orderId, item.lineNo, item.materialNo ?? null,
         item.description, item.unit, item.quantity, wbs?.id ?? null, item.status,
         item.execution_started_on ?? null, item.completed_on ?? null, item.not_relevant_on ?? null, createdAt, updatedAt);
@@ -1380,13 +1434,15 @@ async function applyFixtures(db, demoSandbox) {
     }
 
     const purchaseItem = async (poNo, lineNo) => {
-      const item = await db.get(`SELECT i.* FROM purchase_order_items i
-        JOIN purchase_orders o ON o.id = i.purchase_order_id
-        WHERE o.site_id = ? AND o.po_no = ? AND i.line_no = ?`, siteId, poNo, lineNo);
+      // Resolve by the deterministic fixture id, never by the mutable line number:
+      // an operator may renumber a preserved line without breaking the reapply.
+      const item = await db.get('SELECT * FROM purchase_order_items WHERE id = ?',
+        id(`${code}:purchase-order:${poNo}:line:${lineNo}`));
       if (!item) throw new Error(`Missing demo purchase order line ${code}/${poNo}/${lineNo}`);
       return item;
     };
     for (const pkg of PACKAGES[code]) {
+      let advancedByThisApply = false;
       const packageId = id(`${code}:package:${pkg.key}`);
       const createdAt = `${pkg.packedOn}T08:00:00.000Z`;
       const closedAt = pkg.status === 'closed' ? `${pkg.packedOn}T16:00:00.000Z` : null;
@@ -1395,41 +1451,48 @@ async function applyFixtures(db, demoSandbox) {
       await db.run(`INSERT INTO packages
         (id, site_id, purchase_order_id, package_no, status, notes, closed_at, created_at, updated_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT (id) DO UPDATE SET package_no = excluded.package_no, status = excluded.status,
-          notes = excluded.notes, closed_at = excluded.closed_at, updated_at = excluded.updated_at`,
+        ON CONFLICT (id) DO NOTHING`,
       packageId, siteId, order.id, pkg.packageNo, pkg.status, pkg.notes, closedAt, createdAt, closedAt ?? createdAt);
       bump('packages');
       for (const line of pkg.items) {
         const item = await purchaseItem(pkg.poNo, line.lineNo);
-        // A closed historical package may contain a line that was completed later.
-        if (['completed', 'not_relevant'].includes(item.status) && pkg.status !== 'closed') {
-          throw new Error(`Cannot package final demo line ${code}/${pkg.poNo}/${line.lineNo}`);
-        }
         const packageItemId = id(`${code}:package:${pkg.key}:line:${line.lineNo}`);
-        const otherParts = await db.all(`SELECT quantity_packed FROM package_items
-          WHERE purchase_order_item_id = ? AND id <> ?`, item.id, packageItemId);
-        const packed = otherParts.reduce((sum, part) => sum + Math.round(Number(part.quantity_packed) * 1000),
-          Math.round(line.quantity * 1000));
-        if (line.quantity <= 0 || packed > Math.round(Number(item.quantity) * 1000)) {
-          throw new Error(`Invalid demo packed quantity ${code}/${pkg.poNo}/${line.lineNo}`);
-        }
-        await db.run(`INSERT INTO package_items
+        const insertedPackageItem = await db.run(`INSERT INTO package_items
           (id, package_id, purchase_order_item_id, quantity_packed, unit, material_no, description, created_at)
           VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-          ON CONFLICT (id) DO UPDATE SET quantity_packed = excluded.quantity_packed,
-            unit = excluded.unit, material_no = excluded.material_no, description = excluded.description`,
+          ON CONFLICT (id) DO NOTHING`,
         packageItemId, packageId, item.id, line.quantity, item.unit, item.material_no, item.description, createdAt);
+        if (insertedPackageItem.rowCount > 0) {
+          // Creation-time recipe checks do not apply to an existing package row:
+          // its purchase line may since have moved through the domain lifecycle.
+          // A closed historical package may contain a line completed later.
+          if (['completed', 'not_relevant'].includes(item.status) && pkg.status !== 'closed') {
+            throw new Error(`Cannot package final demo line ${code}/${pkg.poNo}/${line.lineNo}`);
+          }
+          const otherParts = await db.all(`SELECT quantity_packed FROM package_items
+            WHERE purchase_order_item_id = ? AND id <> ?`, item.id, packageItemId);
+          const packed = otherParts.reduce((sum, part) => sum + Math.round(Number(part.quantity_packed) * 1000),
+            Math.round(line.quantity * 1000));
+          if (line.quantity <= 0 || packed > Math.round(Number(item.quantity) * 1000)) {
+            throw new Error(`Invalid demo packed quantity ${code}/${pkg.poNo}/${line.lineNo}`);
+          }
+        }
         bump('packageItems');
-        // Reapplying also restores this transition after the purchase order upsert above.
-        if (item.status === 'open') {
+        // The historical transition is part of the initial fixture only. An
+        // existing purchase line is operational state and is never advanced by
+        // a compatible reapply.
+        if (insertedPackageItem.rowCount > 0 && item.status === 'open') {
+          advancedByThisApply = true;
           await db.run(`UPDATE purchase_order_items SET status = 'in_execution', execution_started_on = ?,
             completed_on = NULL, not_relevant_on = NULL, updated_at = ? WHERE id = ?`, pkg.packedOn, createdAt, item.id);
         }
       }
-      await db.run(`UPDATE purchase_orders SET status = 'in_execution', updated_at = ?
-        WHERE id = ? AND closed_at IS NULL AND EXISTS (
-          SELECT 1 FROM purchase_order_items WHERE purchase_order_id = ? AND status = 'in_execution')`,
-      `${REFERENCE_DAY}T08:00:00.000Z`, order.id, order.id);
+      if (advancedByThisApply) {
+        await db.run(`UPDATE purchase_orders SET status = 'in_execution', updated_at = ?
+          WHERE id = ? AND closed_at IS NULL AND EXISTS (
+            SELECT 1 FROM purchase_order_items WHERE purchase_order_id = ? AND status = 'in_execution')`,
+        `${REFERENCE_DAY}T08:00:00.000Z`, order.id, order.id);
+      }
     }
 
     for (const shipment of SHIPMENTS[code]) {
@@ -1438,9 +1501,7 @@ async function applyFixtures(db, demoSandbox) {
       await db.run(`INSERT INTO shipments
         (id, site_id, shipment_no, carrier, shipped_on, expected_on, arrived_on, status, notes, created_at, updated_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT (id) DO UPDATE SET shipment_no = excluded.shipment_no, carrier = excluded.carrier,
-          shipped_on = excluded.shipped_on, expected_on = excluded.expected_on, arrived_on = excluded.arrived_on,
-          status = excluded.status, notes = excluded.notes, updated_at = excluded.updated_at`,
+        ON CONFLICT (id) DO NOTHING`,
       shipmentId, siteId, shipment.shipmentNo, textFor(code, 'Trasporti dimostrativi', 'Demonstration carrier'),
       shipment.shippedOn ?? null, shipment.expectedOn ?? null, shipment.arrivedOn ?? null, shipment.status,
       shipment.notes, createdAt, `${shipment.arrivedOn ?? shipment.shippedOn ?? createdAt.slice(0, 10)}T16:00:00.000Z`);
@@ -1464,7 +1525,7 @@ async function applyFixtures(db, demoSandbox) {
         await db.run(`INSERT INTO shipment_receipts
           (id, shipment_id, purchase_order_item_id, quantity_received, note, created_at)
           VALUES (?, ?, ?, ?, ?, ?)
-          ON CONFLICT (id) DO UPDATE SET quantity_received = excluded.quantity_received, note = excluded.note`,
+          ON CONFLICT (id) DO NOTHING`,
         id(`${code}:shipment:${shipment.shipmentNo}:receipt:${receipt.poNo}:${receipt.lineNo}`), shipmentId,
         item.id, receipt.quantity, receipt.note, `${receipt.receivedOn}T16:00:00.000Z`);
         bump('shipmentReceipts');
@@ -1476,13 +1537,13 @@ async function applyFixtures(db, demoSandbox) {
       const typeId = id(`${code}:type:${type.code}`);
       typeIds[type.code] = { id: typeId, steps: [] };
       await db.run(`INSERT INTO progress_types (id, site_id, code, name, created_at) VALUES (?, ?, ?, ?, ?)
-        ON CONFLICT (id) DO UPDATE SET name = excluded.name`, typeId, siteId, type.code, type.name, at2);
+        ON CONFLICT (id) DO NOTHING`, typeId, siteId, type.code, type.name, at2);
       bump('types');
       for (const [position, [stepCode, description, weight]] of type.steps.entries()) {
         const stepId = id(`${code}:step:${type.code}:${stepCode}`);
         typeIds[type.code].steps.push({ id: stepId, weight });
         await db.run(`INSERT INTO progress_type_steps (id, progress_type_id, position, code, description, weight)
-          VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET weight = excluded.weight, description = excluded.description`,
+          VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING`,
         stepId, typeId, position + 1, stepCode, description, weight);
         bump('typeSteps');
       }
@@ -1493,7 +1554,7 @@ async function applyFixtures(db, demoSandbox) {
       const employeeId = id(`${code}:employee:${employeeNo}`);
       employeeIds.push(employeeId);
       await db.run(`INSERT INTO employees (id, site_id, employee_no, first_name, last_name, created_at) VALUES (?, ?, ?, ?, ?, ?)
-        ON CONFLICT (id) DO UPDATE SET first_name = excluded.first_name, last_name = excluded.last_name`,
+        ON CONFLICT (id) DO NOTHING`,
       employeeId, siteId, employeeNo, firstName, lastName, at2);
       bump('employees');
     }
@@ -1513,8 +1574,7 @@ async function applyFixtures(db, demoSandbox) {
       await db.run(`INSERT INTO employee_certifications
         (id, site_id, employee_id, category, name, issuer, issued_on, expires_on, outcome, notes, created_at, updated_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)
-        ON CONFLICT (id) DO UPDATE SET name = excluded.name, issuer = excluded.issuer,
-          issued_on = excluded.issued_on, expires_on = excluded.expires_on, outcome = excluded.outcome`,
+        ON CONFLICT (id) DO NOTHING`,
       certId, siteId, employeeId, category, english(code) ? englishCertNames[index] : name, english(code) ? englishIssuers[category] : issuer,
       referencePlus(issuedOffset), expiresOffset == null ? null : referencePlus(expiresOffset),
       null, at2, at2);
@@ -1524,14 +1584,24 @@ async function applyFixtures(db, demoSandbox) {
     const workDays = [];
     for (let week = 0; week < meta.weeks; week++) {
       for (let day = 0; day < 5; day++) {
-        const operationalDate = workingDate(code, week * 5 + day);
-        for (const [index, employeeId] of employeeIds.entries()) {
-          const night = index % 4 === 3;
-          const workDayId = workDayKey(code, employeeId, week * 5 + day);
-          workDays.push({ id: workDayId, employeeId, operationalDate });
-          await db.run(`INSERT INTO work_days (id, site_id, employee_id, operational_date, shift, start_time, finish_time, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET operational_date = excluded.operational_date`,
-          workDayId, siteId, employeeId, operationalDate, night ? 'night' : 'day', night ? '22:00' : '06:00', night ? '06:00' : '14:00', at2);
+        const dayIndex = week * 5 + day;
+        const operationalDate = workingDate(code, dayIndex);
+        for (const [employeeIndex, employeeId] of employeeIds.entries()) {
+          const night = employeeIndex % 4 === 3;
+          const extendedShift = !night && (dayIndex + employeeIndex) % 7 === 0;
+          const workTime = night ? 8 : extendedShift ? 9 : 8;
+          const workDayIndex = workDays.length;
+          const booked = workDayIndex % 3 !== 2;
+          const bookingHours = booked ? [2, 3.5, 4, 6, 7.5][workDayIndex % 5] : 0;
+          const workDayId = workDayKey(code, employeeId, dayIndex);
+          workDays.push({ id: workDayId, employeeId, operationalDate, night, workDayIndex, booked, bookingHours });
+          await db.run(`INSERT INTO work_days (id, site_id, employee_id, operational_date, shift, start_time, finish_time,
+              work_time, booked_hours, open_hours, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT (id) DO NOTHING`,
+          workDayId, siteId, employeeId, operationalDate, night ? 'night' : 'day',
+          night ? '21:00:00' : '06:00:00', night ? '05:00:00' : extendedShift ? '15:00:00' : '14:00:00',
+          workTime, bookingHours, workTime - bookingHours, `${operationalDate}T16:00:00.000Z`);
           bump('workDays');
         }
       }
@@ -1548,10 +1618,7 @@ async function applyFixtures(db, demoSandbox) {
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
           ${index % 5 === 0 ? 'TRUE' : 'FALSE'}, ${index % 7 === 0 ? 'TRUE' : 'FALSE'}, ${index % 6 === 0 ? 'TRUE' : 'FALSE'},
           ?, ?, ?, ?)
-        ON CONFLICT (id) DO UPDATE SET description = excluded.description, progress_pct = excluded.progress_pct,
-          wbs_id = excluded.wbs_id, progress_type_id = excluded.progress_type_id, planned_hours = excluded.planned_hours,
-          section = excluded.section, plc_area = excluded.plc_area, assigned_to = excluded.assigned_to,
-          planned_start = excluded.planned_start, planned_finish = excluded.planned_finish, planned_progress_pct = excluded.planned_progress_pct`,
+        ON CONFLICT (id) DO NOTHING`,
       itemId, siteId, wbsCode ? wbsIds.get(wbsCode) ?? null : null, description, section, area, progress,
       Math.min(100, progress + 10), textFor(code, 'Squadra dimostrativa', 'Demonstration crew'), meta.start, meta.end,
       index + 1, at2, typeCode ? typeIds[typeCode].id : null, 40 * (1 + index % 10));
@@ -1563,7 +1630,7 @@ async function applyFixtures(db, demoSandbox) {
           const percent = Math.max(0, Math.min(100, (progress - completedWeight) * 100 / step.weight));
           completedWeight += step.weight;
           await db.run(`INSERT INTO site_progress_item_steps (id, site_progress_item_id, progress_type_step_id, percent, updated_at)
-            VALUES (?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET percent = excluded.percent`,
+            VALUES (?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING`,
           id(`${code}:state:${index + 1}:${step.id}`), itemId, step.id, percent, at2);
           bump('itemSteps');
         }
@@ -1581,8 +1648,7 @@ async function applyFixtures(db, demoSandbox) {
         const recordedAt = `${workingDate(code, week * 5 + 4)}T16:00:00.000Z`;
         await db.run(`INSERT INTO progress_entries
           (id, site_id, site_progress_item_id, progress_type_step_id, percent, recorded_at, recorded_by)
-          VALUES (?, ?, ?, ?, ?, ?, NULL) ON CONFLICT (id) DO UPDATE SET
-            percent = excluded.percent, recorded_at = excluded.recorded_at`,
+          VALUES (?, ?, ?, ?, ?, ?, NULL) ON CONFLICT (id) DO NOTHING`,
         id(`${code}:history:${row.id}:${row.progress_type_step_id}:${week}`), siteId, row.id,
         row.progress_type_step_id, target, recordedAt);
         bump('progressEntries');
@@ -1590,13 +1656,16 @@ async function applyFixtures(db, demoSandbox) {
     }
 
     // Bookings: one per work day, rotating over the first few items.
-    for (const [index, workDay] of workDays.entries()) {
-      if (index % 3 === 2) continue;
-      const itemId = itemIds[index % Math.min(itemIds.length, 8)];
-      const hours = [2, 3.5, 4, 6, 7.5][index % 5];
-      await db.run(`INSERT INTO time_bookings (id, site_id, work_day_id, site_progress_item_id, hours, created_at)
-        VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET hours = excluded.hours`,
-      id(`${code}:booking:${workDay.id}:${itemId}`), siteId, workDay.id, itemId, hours, at2);
+    for (const workDay of workDays) {
+      if (!workDay.booked) continue;
+      const itemId = itemIds[workDay.workDayIndex % Math.min(itemIds.length, 8)];
+      const createdAt = workDay.night
+        ? `${date(1, workDay.operationalDate)}T06:00:00.000Z`
+        : `${workDay.operationalDate}T16:00:00.000Z`;
+      await db.run(`INSERT INTO time_bookings (id, site_id, work_day_id, site_progress_item_id, hours, created_by, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT (id) DO NOTHING`,
+      id(`${code}:booking:${workDay.id}:${itemId}`), siteId, workDay.id, itemId, workDay.bookingHours, owner.id, createdAt);
       bump('bookings');
     }
 
@@ -1609,9 +1678,7 @@ async function applyFixtures(db, demoSandbox) {
       await db.run(`INSERT INTO deviations (id, site_id, deviation_no, title, problem_description, status, priority, assigned_to,
           creation_date, closed_date, created_at, source_system)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'internal')
-        ON CONFLICT (id) DO UPDATE SET source_system = COALESCE(deviations.source_system, excluded.source_system), status = excluded.status, title = excluded.title,
-          problem_description = excluded.problem_description, assigned_to = excluded.assigned_to,
-          creation_date = excluded.creation_date, closed_date = excluded.closed_date`,
+        ON CONFLICT (id) DO NOTHING`,
       deviationId, siteId, `DEV-${String(index + 1).padStart(3, '0')}`, title, description, status, priority,
       textFor(code, 'Squadra dimostrativa', 'Demonstration crew'), createdOn,
       status === 'closed' ? workingDate(code, 39) : null, at2);
@@ -1621,9 +1688,7 @@ async function applyFixtures(db, demoSandbox) {
     for (const [index, [status, claim, settlement, result]] of IMPACTS[code].entries()) {
       const impactId = id(`${code}:impact:${index + 1}`);
       await db.run(`INSERT INTO cost_impacts (id, site_id, title, status, claim_amount, settlement_amount, result, created_at, closed_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET status = excluded.status,
-        claim_amount = excluded.claim_amount, settlement_amount = excluded.settlement_amount, result = excluded.result,
-        title = excluded.title, closed_at = excluded.closed_at`,
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING`,
       impactId, siteId, IMPACT_TITLES[code][index], status, claim, settlement, result, at2, status === 'closed' ? at2 : null);
       bump('impacts');
       await db.run(`INSERT INTO cost_impact_deviations (cost_impact_id, deviation_id) VALUES (?, ?) ON CONFLICT DO NOTHING`,
@@ -1634,9 +1699,7 @@ async function applyFixtures(db, demoSandbox) {
       const eventId = id(`${code}:hse:${index + 1}`);
       await db.run(`INSERT INTO hse_events (id, site_id, event_no, type, severity, occurred_on, location, persons_involved, measures, notes, created_at, updated_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT (id) DO UPDATE SET type = excluded.type, severity = excluded.severity,
-          occurred_on = excluded.occurred_on, location = excluded.location, persons_involved = excluded.persons_involved,
-          measures = excluded.measures, notes = excluded.notes`,
+        ON CONFLICT (id) DO NOTHING`,
       eventId, siteId, `HSE-${String(index + 1).padStart(3, '0')}`, type, severity, date(dayOffset, meta.start), location, persons, measures, notes, at2, at2);
       bump('hse');
     }
@@ -1644,8 +1707,7 @@ async function applyFixtures(db, demoSandbox) {
     for (const [index, [kind, category, name, assetCode, templateCode]] of (HSE_ASSETS[code] || []).entries()) {
       await db.run(`INSERT INTO hse_assets (id, site_id, kind, category, name, code, template_code, active, created_at, updated_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, TRUE, ?, ?)
-        ON CONFLICT (id) DO UPDATE SET name = excluded.name, code = excluded.code, category = excluded.category,
-          template_code = excluded.template_code, active = TRUE`,
+        ON CONFLICT (id) DO NOTHING`,
       id(`${code}:hse-asset:${index + 1}`), siteId, kind, category, name, assetCode, templateCode, at2, at2);
       bump('hseAssets');
     }
@@ -1653,35 +1715,35 @@ async function applyFixtures(db, demoSandbox) {
     for (const [index, [assetName, daysAgo, performedBy, performerRole, mode, outcome, notes, exceptions]] of (HSE_INSPECTIONS[code] || []).entries()) {
       const asset = await db.get('SELECT id, name, code, template_code FROM hse_assets WHERE site_id = ? AND name = ?', siteId, assetName);
       if (!asset) continue;
+      const inspectionId = id(`${code}:hse-inspection:${index + 1}`);
+      // Creation-time only: an existing inspection is historical state and is
+      // preserved even when the asset later points at a custom template.
+      if (await db.get('SELECT id FROM hse_inspections WHERE id = ?', inspectionId)) continue;
       const template = TEMPLATES.find(item => item.code === asset.template_code);
       const performedOn = referencePlus(-daysAgo);
       const nextDueOn = addMonths(performedOn, template.intervalMonths);
       const severity = { fail: 'high', pass_with_notes: 'medium', pass: 'low' }[outcome];
-      const inspectionId = id(`${code}:hse-inspection:${index + 1}`);
       const eventId = id(`${code}:hse-inspection-event:${index + 1}`);
       // The register row is not a copy made by hand: it is the same row the API writes.
       await db.run(`INSERT INTO hse_events (id, site_id, event_no, type, severity, occurred_on, location,
           persons_involved, measures, notes, created_at, updated_at)
         VALUES (?, ?, NULL, ?, ?, ?, ?, NULL, NULL, ?, ?, ?)
-        ON CONFLICT (id) DO UPDATE SET type = excluded.type, severity = excluded.severity,
-          occurred_on = excluded.occurred_on, location = excluded.location, notes = excluded.notes`,
+        ON CONFLICT (id) DO NOTHING`,
       eventId, siteId, mode === 'internal' ? 'inspection' : 'external_visit', severity, performedOn,
-      asset.name, `${asset.name} — ${english(code) ? EN_CHECKLIST_TITLES[template.code] : template.title}`, at2, at2);
+      asset.name, `${asset.name} — ${english(code) ? EN_CHECKLIST_TITLES[template.code] || template.title : template.title}`, at2, at2);
       bump('hseEvents');
       await db.run(`INSERT INTO hse_inspections (id, site_id, asset_id, performed_on, performed_by, performer_role,
           mode, outcome, notes, next_due_on, hse_event_id, created_at, updated_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT (id) DO UPDATE SET performed_on = excluded.performed_on, outcome = excluded.outcome,
-          notes = excluded.notes, next_due_on = excluded.next_due_on, performed_by = excluded.performed_by,
-          performer_role = excluded.performer_role`,
+        ON CONFLICT (id) DO NOTHING`,
       inspectionId, siteId, asset.id, performedOn, performedBy, performerRole, mode, outcome, notes, nextDueOn, eventId, at2, at2);
       bump('inspections');
       for (const [position, item] of template.items.entries()) {
         const [result, note] = exceptions?.[item.code] || ['ok', null];
         await db.run(`INSERT INTO hse_inspection_items (id, inspection_id, item_code, label, result, note, position)
           VALUES (?, ?, ?, ?, ?, ?, ?)
-          ON CONFLICT (id) DO UPDATE SET label = excluded.label, result = excluded.result, note = excluded.note`,
-        id(`${code}:hse-inspection:${index + 1}:item:${item.code}`), inspectionId, item.code, english(code) ? EN_CHECKLIST_LABELS[item.code] : item.label, result, note, position);
+          ON CONFLICT (id) DO NOTHING`,
+        id(`${code}:hse-inspection:${index + 1}:item:${item.code}`), inspectionId, item.code, english(code) ? (template.code.startsWith('uk_') ? item.label : EN_CHECKLIST_LABELS[item.code] || item.label) : item.label, result, note, position);
         bump('inspectionItems');
       }
     }
@@ -1693,16 +1755,14 @@ async function applyFixtures(db, demoSandbox) {
       const existingTask = await db.get('SELECT id FROM tasks WHERE id = ?', taskId);
       const status = taskStatuses[index];
       const due = status === 'closed' || status === 'to_verify' ? workingDate(code, 39) : date(3 + index, workingDate(code, 39));
-      const reviewDay = due < REFERENCE_DAY ? due : REFERENCE_DAY;
+      const reviewDay = fittReviewDay(code, due);
       const declaredAt = ['closed', 'to_verify'].includes(status) ? `${reviewDay}T08:00:00.000Z` : null;
       const verifiedAt = status === 'closed' ? `${reviewDay}T16:00:00.000Z` : null;
       const executor = textFor(code, 'Squadra dimostrativa', 'Demonstration crew');
       const verifier = textFor(code, 'Verificatore dimostrativo', 'Demonstration verifier');
       await db.run(`INSERT INTO tasks (id, site_id, title, area, company, executor, verifier, priority, due_date, status, created_at,
           declared_at, verified_at, submitted_by)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET status = excluded.status, title = excluded.title,
-          area = excluded.area, company = excluded.company, executor = excluded.executor, verifier = excluded.verifier, due_date = excluded.due_date,
-          declared_at = excluded.declared_at, verified_at = excluded.verified_at, submitted_by = excluded.submitted_by`,
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING`,
       taskId, siteId, titles[index], textFor(code, 'Zona ', 'Zone ') + (index % 6 + 1),
       textFor(code, 'Impresa dimostrativa', 'Demonstration contractor'), executor, verifier, ['low', 'medium', 'high'][index % 3],
       due, status, at2, declaredAt, verifiedAt, declaredAt ? executor : null);
@@ -1717,40 +1777,40 @@ async function applyFixtures(db, demoSandbox) {
       }
     }
 
-    // A diary slot another writer already owns keeps that row, so its media
-    // attachment must follow the row that is actually shown. The map is empty on
-    // a clean rebuild, where every fixture diary row is written as declared.
-    const mediaTargets = new Map();
+    const mediaCreatedAt = new Map();
     for (const [index, [dPlan, dActual, dImp, dNext]] of DIARY[code].entries()) {
       const operationalDate = workingDate(code, index);
       // Keep the original Friday shift in identity keys; all displayed entries describe daytime work.
       const diaryId = diaryKey(code, index);
-      if (await db.get('SELECT id FROM diary WHERE id = ?', diaryId)) await requireRegistered(db, 'diary', diaryId);
-      // The base seed may already own this slot. Leave its entry outside the demo reset manifest.
-      const occupant = await db.get(`SELECT id FROM diary
-        WHERE site_id = ? AND operational_date = ? AND shift = 'day' AND id <> ?`, siteId, operationalDate, diaryId);
-      if (occupant) {
-        mediaTargets.set(diaryId, occupant.id);
+      if (await db.get('SELECT id FROM diary WHERE id = ?', diaryId)) {
+        await requireRegistered(db, 'diary', diaryId);
+      } else if (await db.get("SELECT id FROM diary WHERE site_id = ? AND operational_date = ? AND shift = 'day'", siteId, operationalDate)) {
+        // An operational row outside the ledger owns its slot. Leave that row
+        // and its media alone; insert-if-missing must not remap either one.
         continue;
       }
+      const diaryCreatedAt = `${operationalDate}T16:00:00.000Z`;
       await db.run(`INSERT INTO diary (id, site_id, operational_date, shift, plan, actual, impediments, next_step, created_at, time_zone, day_cutoff_time)
-        VALUES (?, ?, ?, 'day', ?, ?, ?, ?, ?, 'Europe/Rome', '06:00')
-        ON CONFLICT (id) DO UPDATE SET operational_date = excluded.operational_date, shift = excluded.shift,
-          plan = excluded.plan, actual = excluded.actual, impediments = excluded.impediments, next_step = excluded.next_step`,
-      diaryId, siteId, operationalDate, dPlan, dActual, dImp, dNext, at2);
+        VALUES (?, ?, ?, 'day', ?, ?, ?, ?, ?, ?, '06:00')
+        ON CONFLICT (id) DO NOTHING`,
+      diaryId, siteId, operationalDate, dPlan, dActual, dImp, dNext, diaryCreatedAt, FITT_TIME_ZONE[code]);
+      mediaCreatedAt.set(diaryId, diaryCreatedAt);
       bump('diary');
     }
 
     // One metadata-only attachment per media entry, after both the diary and HSE
-    // rows exist. The uploader is the site's own synthetic owner; created_at uses
-    // the same shifted seed clock as the target row. ON CONFLICT keeps a reapply
-    // from duplicating a row, and the fixture wrapper records the ledger entry.
+    // rows exist. The uploader is the site's own synthetic owner; created_at matches
+    // the target row clock. Existing fixture rows are never updated on reapply.
     for (const entry of mediaBySite.get(code) ?? []) {
-      const target = mediaTargets.has(entry.entity_id) ? { ...entry, entity_id: mediaTargets.get(entry.entity_id) } : entry;
-      const { row } = fittMediaAttachment(target, { siteId, uploadedBy: owner.id, createdAt: at2 });
+      // No attachment is created for a fixture diary row whose occupied slot
+      // was deliberately skipped above.
+      if (entry.entity_type === 'diary' && !mediaCreatedAt.has(entry.entity_id)) continue;
+      const createdAt = entry.entity_type === 'diary' ? mediaCreatedAt.get(entry.entity_id) : at2;
+      const { row } = fittMediaAttachment(entry, { siteId, uploadedBy: owner.id, createdAt });
       await db.run(`INSERT INTO attachments
         (id, site_id, entity_type, entity_id, filename, mime, size, content_sha256, storage_locator, uploaded_by, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING`,
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT (id) DO NOTHING`,
       row.id, row.site_id, row.entity_type, row.entity_id, row.filename, row.mime, row.size,
       row.content_sha256, row.storage_locator, row.uploaded_by, row.created_at);
       bump('attachments');
@@ -1761,21 +1821,25 @@ async function applyFixtures(db, demoSandbox) {
   const workDay = id('FITT-03:c03:night'), task = id('FITT-03:c03:task'), deviation = id('FITT-03:c03:deviation');
   await db.run(`INSERT INTO employees (id, site_id, employee_no, first_name, created_at) VALUES (?, ?, 'DEMO-C03', 'Synthetic night crew', ?) ON CONFLICT (id) DO NOTHING`, employee, main.id, at);
   await db.run(`INSERT INTO site_progress_items (id, site_id, wbs_id, description, progress_pct, planned_hours, source_row, created_at)
-    VALUES (?, ?, ?, 'C03 night installation', 25, 32, 10003, ?) ON CONFLICT (id) DO UPDATE SET wbs_id = excluded.wbs_id`, progress, main.id, c03, at);
-  await db.run(`INSERT INTO work_days (id, site_id, employee_id, operational_date, shift, start_time, finish_time, created_at)
-    VALUES (?, ?, ?, '2026-11-16', 'night', '22:00', '06:00', ?) ON CONFLICT (id) DO NOTHING`, workDay, main.id, employee, at);
-  await db.run(`INSERT INTO time_bookings (id, site_id, work_day_id, site_progress_item_id, hours, created_at)
-    VALUES (?, ?, ?, ?, 6, ?) ON CONFLICT (id) DO NOTHING`, id('FITT-03:c03:booking'), main.id, workDay, progress, at);
+    VALUES (?, ?, ?, 'C03 night installation', 25, 32, 10003, ?) ON CONFLICT (id) DO NOTHING`, progress, main.id, c03, at);
+  await db.run(`INSERT INTO work_days (id, site_id, employee_id, operational_date, shift, start_time, finish_time,
+      work_time, booked_hours, open_hours, created_at)
+    VALUES (?, ?, ?, '2026-11-16', 'night', '21:00:00', '05:00:00', 8, 6, 2, '2026-11-16T16:00:00.000Z')
+    ON CONFLICT (id) DO NOTHING`, workDay, main.id, employee);
+  await db.run(`INSERT INTO time_bookings (id, site_id, work_day_id, site_progress_item_id, hours, created_by, created_at)
+    VALUES (?, ?, ?, ?, 6, ?, '2026-11-17T06:00:00.000Z') ON CONFLICT (id) DO NOTHING`,
+  id('FITT-03:c03:booking'), main.id, workDay, progress, fittOwnerAccount('FITT-03').id);
   await db.run(`INSERT INTO tasks (id, site_id, wbs_id, title, area, company, executor, verifier, status, created_at)
     VALUES (?, ?, ?, 'C03 night installation', 'Night work area', 'Synthetic contractor', 'Synthetic crew', 'Synthetic checker', 'blocked', ?)
-    ON CONFLICT (id) DO UPDATE SET wbs_id = excluded.wbs_id`, task, main.id, c03, at);
+    ON CONFLICT (id) DO NOTHING`, task, main.id, c03, at);
   await db.run(`INSERT INTO deviations (id, site_id, deviation_no, title, problem_description, status, creation_date, created_at)
     VALUES (?, ?, 'DEMO-C03', 'C03 access impediment', 'Synthetic access clearance awaited', 'open', ?, ?) ON CONFLICT (id) DO NOTHING`, deviation, main.id, '2026-09-21', at);
   await db.run(`INSERT INTO deviation_links (deviation_id, entity_type, entity_id)
     VALUES (?, ?, ?) ON CONFLICT DO NOTHING`, deviation, 'task', task);
   await db.run(`INSERT INTO diary (id, site_id, operational_date, shift, plan, actual, impediments, next_step, created_at, time_zone, day_cutoff_time)
     VALUES (?, ?, '2026-11-16', 'night', 'Install C03 section', 'C03: six hours booked against the linked progress item',
-      'C03 access clearance awaited', 'Resume C03 after clearance', ?, 'Europe/Rome', '06:00') ON CONFLICT (id) DO NOTHING`, id('FITT-03:c03:diary'), main.id, at);
+      'C03 access clearance awaited', 'Resume C03 after clearance', '2026-11-17T03:00:00.000Z', 'Europe/London', '06:00')
+    ON CONFLICT (id) DO NOTHING`, id('FITT-03:c03:diary'), main.id);
   // Copy active roles from the reference site while keeping sandbox roles in the sandbox.
   const reference = await db.get('SELECT id FROM sites WHERE code = ?', SITES[0]);
   if (reference) {

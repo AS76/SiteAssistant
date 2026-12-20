@@ -35,6 +35,8 @@ I due cantieri pilot hanno attività, diario, presenze, ore, avanzamento, deviaz
 
 Il dataset sintetico fornito dal repository può essere ricostruito con i comandi del repository: `npm run demo:rebuild` opera su un database di destinazione vuoto scelto esplicitamente e, a parità di motore e revisione, fornisce una ricostruzione deterministica e un manifest confrontabile. Il comando non pianifica reset automatici né reset di servizi ospitati.
 
+Per chi amministra un'installazione self-hosted, il primo seed registra un fingerprint `fgate-v1` della ricetta di generazione e di `DEMO_REFERENCE_DAY`, senza leggere i contenuti operativi del database. Un `--apply` con lo stesso fingerprint inserisce solo le fixture mancanti e non aggiorna righe esistenti: modifiche, dichiarazioni, allegati e collegamenti creati dagli utenti restano invariati. Un fingerprint diverso o assente su un database già seeded fa rifiutare l'operazione prima di qualsiasi scrittura. Per cambiare ricetta o giorno occorre un rebuild esplicito su database vuoto, oppure i comandi documentati `--reset-apply` per FITT e Northline. Il reset/rebuild ripristina i valori del seed sulle righe fixture ricreate, quindi elimina le modifiche fatte a quelle righe; le righe non-fixture sopravvivono secondo le regole di conservazione e sicurezza dei riferimenti.
+
 **Non sono rappresentati** in questa versione: il piano settimanale con impegni e PPC, l'archivio fotografico per luogo e le notifiche. Il pilot li annota come attrito, non li simula come se esistessero.
 
 ## Come si cambia cantiere

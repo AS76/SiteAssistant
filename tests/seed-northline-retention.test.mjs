@@ -9,8 +9,9 @@ import { wbsDatabase } from './helpers/wbs.mjs';
 // select it — and that is exactly why it used to be lost: the fixture row it
 // names was still deleted, either taking the person's row down a declared
 // cascade or aborting the whole transaction on a foreign-key violation. These
-// tests insert a row that points at a seeded row and move the reference day, so
-// the reset has to remove and rebuild the dataset around it.
+// tests insert a row that points at a seeded row and move the reference day. The
+// rebuild helper performs the explicit reset required by the fingerprint gate,
+// so reset has to remove and rebuild the dataset around those user rows.
 
 const IT = 'NL-IT-01';
 const ANCHOR = '2026-11-19';
@@ -47,7 +48,16 @@ async function seeded(t, driver = 'sqlite') {
 
 async function rebuild(db, password, day) {
   const module = await northlineAt(day);
-  return withDemoEnvironment(() => module.apply(db, { password }));
+  return withDemoEnvironment(async () => {
+    await module.resetForRebuild(db);
+    const result = await module.apply(db, { password });
+    for (const planned of module.buildDataset().get('sites')) {
+      const stored = await db.get('SELECT start_date, end_date FROM sites WHERE id = ?', planned.id);
+      assert.deepEqual({ ...stored }, { start_date: planned.start_date, end_date: planned.end_date },
+        'explicit rebuild must restore the current fixture window');
+    }
+    return result;
+  });
 }
 
 const exists = async (db, table, id) => Boolean(await db.get(`SELECT 1 AS one FROM ${table} WHERE id = ?`, id));

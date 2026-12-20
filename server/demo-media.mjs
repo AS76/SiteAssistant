@@ -138,9 +138,10 @@ export async function materialiseAttachmentObjects({ storage, objects = [], pers
       skipped += 1;
       continue;
     }
-    // The row is the contract: if the fixture changed after seeding (apply uses
-    // ON CONFLICT DO NOTHING) today's bytes no longer match the row, and
-    // uploading them would make the download disagree with its sha256.
+    // The row is the contract: if the content hash changed after seeding (apply
+    // only updates the target and clock of an existing row) today's bytes no
+    // longer match the row, and uploading them would make the download disagree
+    // with its sha256.
     if (persistedSha256.get(object.storageLocator) !== digest) {
       drifted.push(object.storageLocator);
       continue;

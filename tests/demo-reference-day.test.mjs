@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { demoReferenceDay } from '../server/demo-reference-day.mjs';
+import { isWorkingDay, workingDayAt } from '../server/demo-fixture-dates.mjs';
+import { operationalDate } from '../server/operational-day.mjs';
 
 const DEMO_FALLBACK = '2026-11-15';
 const NORTHLINE_FALLBACK = '2026-11-19';
@@ -184,21 +186,42 @@ test('each anchor day leaves its own seed untouched', async () => {
 
 // A fixture that keeps literal dates while the site windows move is the defect this
 // PR removes: a shipment still expected on 18 November looks weeks late when the
-// demo runs in December. The check below is a translation invariant, not a list of
-// known-good groups: build the dataset once at each seed's anchor day and once with
-// DEMO_REFERENCE_DAY set, then require every date-like value in the second build to
-// equal its anchor value plus the same number of whole days. Any fixture group that
-// is left behind fails by name, so a group added later cannot be forgotten.
+// demo runs in December. The demo fixture still translates every literal date by the
+// anchor delta; Northline stores its story dates through each site's working
+// calendar, so those dates must follow the same working-day index while the small
+// set of records deliberately tied to the reference day or to calendar spans keeps
+// the plain delta. Any fixture group left behind fails by name.
 const DAY_MS = 86_400_000;
 const DATE_STRING = /^\d{4}-\d{2}-\d{2}(?:[T ].*)?$/;
+const WORKING_DAY_GRID = 200;
 
-// Records that must stay on their literal day regardless of the reference day. Each
-// entry is a path in the scanned structures plus the reason it is exempt.
-const FIXED_DATES = [
-  // None of the plan, media-plan or Northline dataset fixtures is exempt: every date
-  // in them is story content and must travel with the reference day. The fixed demo
-  // clock (`at`, 2026-11-01T08:00:00.000Z) and the C03 night rows pinned by the C03
-  // browser regression are apply-time SQL, outside the structures scanned here.
+// FITT sites with an active presence window around the reference day follow
+// their national working calendar; FITT-04 and FITT-05 are concluded before the
+// reference day and keep their literal weekday grid.
+const FITT_CALENDAR = { 'FITT-01': 'IT', 'FITT-02': 'IT', 'FITT-03': 'UK' };
+const firstMondayOnOrAfter = value => {
+  const day = new Date(`${value}T12:00:00.000Z`);
+  day.setUTCDate(day.getUTCDate() + ((8 - day.getUTCDay()) % 7));
+  return day.toISOString().slice(0, 10);
+};
+const demoMovedDate = (code, index, anchorMeta, referenceDelta) => {
+  const movedStart = firstMondayOnOrAfter(shiftStamp(anchorMeta.start, referenceDelta));
+  return workingDayAt(movedStart, index, FITT_CALENDAR[code]);
+};
+
+// Records Northline dates by calendar translation rather than by a working-day
+// index: the reference day itself, site/user/place/WBS metadata dated on the site
+// start day, project milestones counted in calendar days, and employee
+// certifications issued or expiring relative to the reference day. They still
+// move by the same anchor delta.
+const CALENDAR_TRANSLATED = [
+  /^north\.plan\.referenceDay$/,
+  /^north\.dataset\.sites\[\d+\]\.(?:created_at|start_date|end_date)$/,
+  /^north\.dataset\.users\[\d+\]\.created_at$/,
+  /^north\.dataset\.places\[\d+\]\.(?:created_at|updated_at)$/,
+  /^north\.dataset\.project_structure\[\d+\]\.(?:created_at|planned_start|planned_finish)$/,
+  /^north\.dataset\.wbs_place_links\[\d+\]\.valid_from$/,
+  /^north\.dataset\.employee_certifications\[\d+\]\.(?:issued_on|expires_on)$/,
 ];
 
 // Dates that may sit outside the coarse two-year guard without being a defect. These
@@ -246,6 +269,55 @@ function assertWindow(leaves, reference, label) {
     `${label}: no fixture date within sixty days of the reference day`);
 }
 
+// The parent links of the Northline rows that carry a date but not site_id: the
+// row inherits its site calendar from the owning row.
+const NORTHLINE_PARENT = {
+  task_events: ['tasks', 'task_id'],
+  site_progress_item_steps: ['site_progress_items', 'site_progress_item_id'],
+  progress_type_steps: ['progress_types', 'progress_type_id'],
+  package_items: ['packages', 'package_id'],
+  shipment_receipts: ['shipments', 'shipment_id'],
+  purchase_order_items: ['purchase_orders', 'purchase_order_id'],
+};
+
+function northlineSiteId(dataset, table, row, depth = 0) {
+  if (!row || depth > 5) return null;
+  if (row.site_id) return row.site_id;
+  const parent = NORTHLINE_PARENT[table];
+  if (!parent) return null;
+  const [parentTable, column] = parent;
+  const parentRow = (dataset.get(parentTable) ?? []).find(entry => entry.id === row[column]);
+  return parentRow ? northlineSiteId(dataset, parentTable, parentRow, depth + 1) : null;
+}
+
+function northlineCalendars(anchor, moved, delta) {
+  const movedById = new Map((moved.get('sites') ?? []).map(site => [site.id, site]));
+  const calendars = new Map();
+  for (const site of anchor.get('sites') ?? []) {
+    const movedSite = movedById.get(site.id);
+    assert.ok(movedSite, `${site.code}: site missing from the shifted build`);
+    // The anchor fallback starts the diary on a Monday with no holiday around it,
+    // so its first day entry is the raw diary start before the working calendar
+    // rounds a weekend start forward.
+    const diaryStart = anchor.get('diary')
+      .filter(row => row.site_id === site.id && row.shift === 'day')
+      .map(row => row.operational_date).sort()[0];
+    assert.ok(diaryStart, `${site.code}: no diary day in the anchor build`);
+    const movedDiaryStart = shiftStamp(diaryStart, delta);
+    const anchorDays = [];
+    const movedDays = [];
+    const indexByDay = new Map();
+    for (let index = 0; index < WORKING_DAY_GRID; index++) {
+      const day = workingDayAt(diaryStart, index, site.jurisdiction);
+      anchorDays.push(day);
+      movedDays.push(workingDayAt(movedDiaryStart, index, site.jurisdiction));
+      if (!indexByDay.has(day)) indexByDay.set(day, index);
+    }
+    calendars.set(site.id, { anchorDays, movedDays, indexByDay });
+  }
+  return calendars;
+}
+
 test('every fixture date is the anchor dataset translated by the reference delta', async () => {
   const reference = '2026-12-08';
 
@@ -271,18 +343,76 @@ test('every fixture date is the anchor dataset translated by the reference delta
   };
 
   const problems = [];
-  for (const seed of ['demo', 'north']) {
-    const before = dateLeaves(anchor[seed], seed);
-    const after = dateLeaves(moved[seed], seed);
-    assert.equal(after.length, before.length, `${seed}: the shifted build has a different number of dates`);
-    before.forEach((leaf, index) => {
-      const shifted = after[index];
-      assert.equal(shifted.path, leaf.path, `${seed}: date paths differ between builds`);
-      if (FIXED_DATES.some(entry => entry.path === leaf.path)) return;
-      const expected = shiftStamp(leaf.value, deltas[seed]);
+  const beforeDemo = dateLeaves(anchor.demo, 'demo');
+  const afterDemo = dateLeaves(moved.demo, 'demo');
+  assert.equal(afterDemo.length, beforeDemo.length, 'demo: the shifted build has a different number of dates');
+  beforeDemo.forEach((leaf, index) => {
+    const shifted = afterDemo[index];
+    assert.equal(shifted.path, leaf.path, 'demo: date paths differ between builds');
+    const mediaDate = /^demo\.media\[(\d+)\]\.date$/.exec(leaf.path);
+    const mediaEntry = mediaDate ? anchor.demo.media[Number(mediaDate[1])] : null;
+    const expected = mediaEntry && FITT_CALENDAR[mediaEntry.site]
+      ? `${demoMovedDate(mediaEntry.site, mediaEntry.index, anchor.demo.plan.SITE_META[mediaEntry.site], deltas.demo)}${leaf.value.slice(10)}`
+      : shiftStamp(leaf.value, deltas.demo);
+    if (shifted.value !== expected) problems.push(`${leaf.path}: ${leaf.value} -> ${shifted.value}, expected ${expected}`);
+  });
+
+  const beforeNorth = dateLeaves(anchor.north, 'north');
+  const afterNorth = dateLeaves(moved.north, 'north');
+  assert.equal(afterNorth.length, beforeNorth.length, 'north: the shifted build has a different number of dates');
+  const calendars = northlineCalendars(anchor.north.dataset, moved.north.dataset, deltas.north);
+  const expectFromBase = (calendar, baseAnchorDay, targetAnchorDay, suffix) => {
+    const index = calendar.indexByDay.get(baseAnchorDay);
+    if (index === undefined) return null;
+    return `${shiftStamp(calendar.movedDays[index], dayIndex(targetAnchorDay) - dayIndex(baseAnchorDay))}${suffix}`;
+  };
+  beforeNorth.forEach((leaf, index) => {
+    const shifted = afterNorth[index];
+    assert.equal(shifted.path, leaf.path, 'north: date paths differ between builds');
+    if (CALENDAR_TRANSLATED.some(pattern => pattern.test(leaf.path))) {
+      const expected = shiftStamp(leaf.value, deltas.north);
       if (shifted.value !== expected) problems.push(`${leaf.path}: ${leaf.value} -> ${shifted.value}, expected ${expected}`);
-    });
-  }
+      return;
+    }
+    const match = /^north\.dataset\.([a-z_]+)\[(\d+)\]\.([a-z_]+)$/.exec(leaf.path);
+    if (!match) {
+      problems.push(`${leaf.path}: no Northline calendar rule for ${leaf.value} -> ${shifted.value}`);
+      return;
+    }
+    const [, table, rowText, column] = match;
+    const rowIndex = Number(rowText);
+    const anchorRow = (anchor.north.dataset.get(table) ?? [])[rowIndex];
+    const movedRow = (moved.north.dataset.get(table) ?? [])[rowIndex];
+    const siteId = northlineSiteId(anchor.north.dataset, table, anchorRow);
+    const calendar = siteId ? calendars.get(siteId) : null;
+    if (!calendar || !movedRow) {
+      problems.push(`${leaf.path}: no site calendar for ${leaf.value} -> ${shifted.value}`);
+      return;
+    }
+    const anchorDay = leaf.value.slice(0, 10);
+    const suffix = leaf.value.slice(10);
+    let expected = null;
+    // Calendar-span records stay anchored to their story day: the warranty runs
+    // 730 days from installation, the HSE follow-up two days after the inspection,
+    // a correspondence due date the entry's due days after its creation, and a
+    // night entry or booking is written on the morning of the following day.
+    if (table === 'assets' && column === 'warranty_end') {
+      expected = expectFromBase(calendar, anchorRow.installed_on, anchorDay, suffix);
+    } else if (table === 'hse_inspections' && column === 'next_due_on') {
+      expected = expectFromBase(calendar, anchorRow.performed_on, anchorDay, suffix);
+    } else if (table === 'correspondence' && column === 'due_date') {
+      expected = expectFromBase(calendar, anchorRow.created_at.slice(0, 10), anchorDay, suffix);
+    } else {
+      const gridIndex = calendar.indexByDay.get(anchorDay);
+      if (gridIndex !== undefined) {
+        expected = `${calendar.movedDays[gridIndex]}${suffix}`;
+      } else if ((table === 'diary' || table === 'attachments' || table === 'time_bookings') && column === 'created_at') {
+        expected = expectFromBase(calendar, shiftStamp(anchorDay, -1), anchorDay, suffix);
+      }
+    }
+    if (expected === null) problems.push(`${leaf.path}: no calendar mapping for ${leaf.value} -> ${shifted.value}`);
+    else if (shifted.value !== expected) problems.push(`${leaf.path}: ${leaf.value} -> ${shifted.value}, expected ${expected}`);
+  });
   assert.deepEqual(problems, [], `fixture dates left behind by the reference day:\n${problems.join('\n')}`);
 
   // Coarse guard rails, one group per site: nothing may be years away from the demo
@@ -314,7 +444,6 @@ test('every fixture date is the anchor dataset translated by the reference delta
   }
   assertWindow(global, reference, 'north.unassigned');
 });
-
 // The translation test above reads the plan. The seed also writes rows through SQL
 // with a fixed clock (created_at, updated_at, the waiver task and its events), which
 // the plan never contains — that is exactly where a frozen November timestamp
@@ -345,3 +474,162 @@ test('rows written by apply carry the translated clock, not the literal one', as
     restore();
   }
 });
+
+test('active FITT presence follows each national calendar around the reference day', async t => {
+  const { wbsDatabase } = await import('./helpers/wbs.mjs');
+  const { provisionDemoFixture, withDemoEnvironment } = await import('./helpers/demo-seed.mjs');
+  const db = await wbsDatabase(t, 'sqlite');
+  const reference = '2026-12-08';
+  const restore = withEnv(reference);
+  let demo;
+  try {
+    demo = await import(`../server/seed-demo.mjs?fitt-calendar=${Date.now()}`);
+  } finally {
+    restore();
+  }
+  await provisionDemoFixture(db);
+  await withDemoEnvironment(() => demo.resetAndApply(db));
+
+  const sites = await db.all("SELECT * FROM sites WHERE code LIKE 'FITT-%' ORDER BY code");
+  const siteByCode = new Map(sites.map(site => [site.code, site]));
+  assert.deepEqual(sites.map(site => [site.code, site.jurisdiction, site.time_zone]), [
+    ['FITT-01', 'IT', 'Europe/Rome'],
+    ['FITT-02', 'IT', 'Europe/Rome'],
+    ['FITT-03', 'UK', 'Europe/London'],
+    ['FITT-04', 'UK', 'Europe/London'],
+    ['FITT-05', 'IT', 'Europe/Rome'],
+  ]);
+
+  const assets = await db.all(`SELECT s.code AS site_code, s.jurisdiction, a.code, a.template_code
+    FROM hse_assets a JOIN sites s ON s.id = a.site_id WHERE s.code LIKE 'FITT-%'`);
+  assert.deepEqual(assets.map(row => [row.site_code, row.code, row.template_code, row.jurisdiction]).sort(), [
+    ['FITT-01', 'GRU-01', 'it_lifting', 'IT'],
+    ['FITT-01', null, 'it_scaffolding', 'IT'],
+    ['FITT-01', null, 'it_ppe', 'IT'],
+    ['FITT-02', 'ESC-12', 'it_lifting', 'IT'],
+    ['FITT-02', 'PON-SUD', 'it_scaffolding', 'IT'],
+    ['FITT-03', 'GRU-T04', 'uk_lifting', 'UK'],
+    ['FITT-04', 'PON-EST', 'uk_scaffolding', 'UK'],
+    ['FITT-04', null, 'uk_ppe', 'UK'],
+  ].sort());
+  const inspectionEvents = await db.all(`SELECT e.notes FROM hse_events e
+    JOIN sites s ON s.id = e.site_id WHERE s.code IN ('FITT-03', 'FITT-04') AND e.type IN ('inspection', 'external_visit')`);
+  assert.deepEqual(inspectionEvents.map(row => row.notes).sort(), [
+    'Tower crane T-04 — Lifting equipment',
+    'East access scaffold — Scaffolding',
+    'Final handover PPE kit — Personal protective equipment',
+  ].sort());
+  const scaffoldChecks = await db.all(`SELECT i.item_code, i.label, i.result, i.note FROM hse_inspection_items i
+    JOIN hse_inspections h ON h.id = i.inspection_id JOIN hse_assets a ON a.id = h.asset_id
+    JOIN sites s ON s.id = h.site_id WHERE s.code = 'FITT-04' AND a.code = 'PON-EST' ORDER BY i.position`);
+  assert.ok(scaffoldChecks.every(row => row.label && row.label !== 'undefined'), 'UK checklist labels must be seeded');
+  assert.deepEqual(scaffoldChecks.filter(row => row.result === 'not_ok').map(row => [row.item_code, row.label, row.note]), [
+    ['uprights', 'Standards free of bends or visible damage', 'Two bent standards.'],
+    ['ties', 'Ties intact and secured', 'Loose ties on two bays.'],
+  ]);
+
+  const active = [
+    { code: 'FITT-01', jurisdiction: 'IT', anchorInCalendar: false },
+    { code: 'FITT-02', jurisdiction: 'IT', anchorInCalendar: false },
+    { code: 'FITT-03', jurisdiction: 'UK', anchorInCalendar: true },
+  ];
+  for (const expected of active) {
+    const site = siteByCode.get(expected.code);
+    assert.equal(site.jurisdiction, expected.jurisdiction);
+    const diary = await db.all('SELECT * FROM diary WHERE site_id = ? ORDER BY operational_date, id', site.id);
+    const dayEntries = diary.filter(row => row.shift === 'day');
+    assert.equal(dayEntries.length, 40, `${expected.code}: day diary rows`);
+    const dates = dayEntries.map(row => row.operational_date).sort();
+    const expectedDates = Array.from({ length: 40 },
+      (_, index) => workingDayAt(firstMondayOnOrAfter(site.start_date), index, expected.jurisdiction));
+    assert.deepEqual(dates, expectedDates, `${expected.code}: working-day calendar`);
+    assert.equal(new Set(dates).size, 40);
+    assert.ok(dates[0] < reference && dates.at(-1) > reference, `${expected.code}: window must span the reference day`);
+    assert.equal(dates.includes(reference), expected.anchorInCalendar, `${expected.code}: anchor day`);
+    assert.ok(dates.includes('2026-12-04'), `${expected.code}: Friday before the anchor`);
+    assert.ok(dates.includes('2026-12-09'), `${expected.code}: Wednesday after the anchor`);
+    assert.ok(dates.every(day => isWorkingDay(day, expected.jurisdiction)), `${expected.code}: non-working diary day`);
+
+    for (const row of diary) {
+      assert.equal(row.time_zone, site.time_zone);
+      assert.equal(row.day_cutoff_time, '06:00');
+      assert.equal(operationalDate(new Date(row.created_at), {
+        timeZone: row.time_zone, cutoff: row.day_cutoff_time,
+      }), row.operational_date, `${expected.code}: diary clock and operational day`);
+      if (row.shift === 'day') assert.equal(row.created_at, `${row.operational_date}T16:00:00.000Z`);
+      else assert.equal(row.created_at, `${shiftStamp(row.operational_date, 1)}T03:00:00.000Z`);
+    }
+
+    const attendance = await db.all('SELECT * FROM work_days WHERE site_id = ?', site.id);
+    const scheduledDates = [...new Set(attendance.map(row => row.operational_date))].sort();
+    assert.deepEqual(scheduledDates, expectedDates, `${expected.code}: attendance calendar`);
+    const bookings = await db.all(`SELECT b.*, w.operational_date, w.shift, w.work_time, w.booked_hours
+      FROM time_bookings b JOIN work_days w ON w.id = b.work_day_id WHERE b.site_id = ?`, site.id);
+    const owner = await db.get(`SELECT u.id FROM users u JOIN site_members m ON m.user_id = u.id
+      WHERE m.site_id = ? AND m.role = 'owner'`, site.id);
+    assert.ok(owner, `${expected.code}: owner member`);
+    assert.ok(bookings.length > 0, `${expected.code}: bookings`);
+    const bookingsByDay = Map.groupBy(bookings, row => row.work_day_id);
+    for (const row of attendance) {
+      assert.ok(isWorkingDay(row.operational_date, expected.jurisdiction), `${expected.code}: attendance on a non-working day`);
+      assert.equal(Number(row.open_hours), Number(row.work_time) - Number(row.booked_hours));
+      assert.ok(Number(row.booked_hours) >= 0 && Number(row.booked_hours) <= Number(row.work_time));
+      if (row.shift === 'night') {
+        assert.deepEqual([row.start_time, row.finish_time, Number(row.work_time)], ['21:00:00', '05:00:00', 8]);
+      } else {
+        assert.equal(row.start_time, '06:00:00');
+        assert.deepEqual([row.finish_time, Number(row.work_time)],
+          row.finish_time === '15:00:00' ? ['15:00:00', 9] : ['14:00:00', 8]);
+      }
+      const own = bookingsByDay.get(row.id) ?? [];
+      assert.ok(own.length <= 1, `${expected.code}: at most one booking per work day`);
+      if (Number(row.booked_hours) > 0) {
+        assert.equal(own.length, 1);
+        assert.equal(Number(own[0].hours), Number(row.booked_hours));
+      } else {
+        assert.equal(own.length, 0);
+      }
+    }
+    assert.ok(attendance.some(row => row.shift === 'day' && row.finish_time === '15:00:00' && Number(row.work_time) === 9));
+    for (const booking of bookings) {
+      assert.ok(booking.hours <= booking.work_time);
+      assert.ok(isWorkingDay(booking.operational_date, expected.jurisdiction));
+      assert.equal(booking.created_by, owner.id);
+      assert.equal(booking.created_at, booking.shift === 'night'
+        ? `${shiftStamp(booking.operational_date, 1)}T06:00:00.000Z`
+        : `${booking.operational_date}T16:00:00.000Z`);
+    }
+
+    // Fixture tasks carry a due date; the shared waiver/bridge task has none.
+    const tasks = await db.all('SELECT * FROM tasks WHERE site_id = ? AND due_date IS NOT NULL', site.id);
+    const reviewDay = expected.jurisdiction === 'IT' ? '2026-12-07' : '2026-12-08';
+    if (expected.jurisdiction === 'IT') assert.ok(tasks.some(task => task.declared_at));
+    for (const task of tasks) {
+      const reviewed = ['closed', 'to_verify'].includes(task.status);
+      assert.equal(task.declared_at, reviewed ? `${reviewDay}T08:00:00.000Z` : null,
+        `${expected.code}: declared clock for ${task.status}`);
+      assert.equal(task.verified_at, task.status === 'closed' ? `${reviewDay}T16:00:00.000Z` : null,
+        `${expected.code}: verified clock for ${task.status}`);
+    }
+    const events = await db.all(`SELECT e.* FROM task_events e JOIN tasks t ON t.id = e.task_id
+      WHERE t.site_id = ? AND t.due_date IS NOT NULL`, site.id);
+    assert.ok(events.length > 0);
+    assert.ok(events.every(event => isWorkingDay(event.at.slice(0, 10), expected.jurisdiction)),
+      `${expected.code}: task event on a non-working day`);
+  }
+
+  for (const [code, expectedEnd] of [['FITT-04', '2026-11-29'], ['FITT-05', '2026-12-20']]) {
+    const site = siteByCode.get(code);
+    assert.equal(site.end_date, expectedEnd, `${code}: shifted site end`);
+    const diary = await db.all('SELECT * FROM diary WHERE site_id = ?', site.id);
+    const attendance = await db.all('SELECT * FROM work_days WHERE site_id = ?', site.id);
+    assert.equal(diary.filter(row => row.operational_date > site.end_date).length, 0, `${code}: diary after site end`);
+    assert.equal(attendance.filter(row => row.operational_date > site.end_date).length, 0, `${code}: work after site end`);
+    assert.equal(diary.filter(row => row.operational_date >= reference).length, 0, `${code}: diary at or after reference`);
+    assert.equal(attendance.filter(row => row.operational_date >= reference).length, 0, `${code}: work at or after reference`);
+    if (code === 'FITT-05') assert.equal(diary.length + attendance.length, 0, 'FITT-05 is unscheduled');
+    else assert.ok(diary.length > 0 && attendance.length > 0, 'FITT-04 keeps its concluded fixture');
+  }
+});
+
+const ACTIVE_FITT_SITES = ['FITT-01', 'FITT-02', 'FITT-03'];

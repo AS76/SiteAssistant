@@ -1,9 +1,10 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { hashPassword } from './auth.mjs';
 import { demoReferenceDay } from './demo-reference-day.mjs';
-import { shiftFixtureDates } from './demo-fixture-dates.mjs';
+import { shiftFixtureDates, workingDayAt } from './demo-fixture-dates.mjs';
 import { stat } from 'node:fs/promises';
 import { demoDatabaseIsSqlite, requireDemoAppEnv, requireDemoDatabase } from './demo-seed-environment.mjs';
+import { gateDemoSeedApply } from './demo-seed-fingerprint.mjs';
 import { clearNorthlineFixtures, compositeKeys, fixtureRecordId, globalTables, groupDemoReferences,
   inboundDemoReferences, northlineLedgerPrefix, recordIdValues, recordNorthlineFixtures } from './demo-seed-registry.mjs';
 import { snapshotHash } from './correspondence.mjs';
@@ -32,6 +33,10 @@ export function materialiseAttachmentObjects({ storage, objects = attachmentObje
 // Exported so the provisioning command can prove the loaded module and the
 // recorded manifest agree on one day.
 export const REFERENCE_DAY = demoReferenceDay('2026-11-19');
+// The anchor resolved at module load, exactly as the generator saw it: the
+// provisioning helper sets DEMO_REFERENCE_DAY only for the import and restores
+// it afterwards, so a later environment read would lose the requested day.
+const FINGERPRINT_ANCHOR = demoReferenceDay(null) ?? 'literal-fixture-defaults';
 const at = (day, time = '16:00') => `${day}T${time}:00.000Z`;
 const addDays = (day, days) => {
   const date = new Date(at(day, '12:00'));
@@ -661,6 +666,34 @@ const TRIALS = [
     ['Aggiornare il riepilogo delle prove', 'Update the trial summary']],
 ];
 
+// Working-day indices covered by the diary and attendance registers. The
+// initial diary has twenty day entries and four weekly batches of five trials,
+// so the fixture spans forty working days per site instead of stopping after
+// the first four weeks.
+const DIARY_WORKING_DAYS = DIARY.length + TRIALS.length * 4;
+
+// Three declarations per site form the operational triad: one independently
+// verified, one waiting for verification and one rejected with its reason.
+// Percentages match the latest progress step of the named item (weighted 4.1 at
+// 75%, quantity 6.2 at 75%, weighted 5.2 at 35%) and the acts follow the
+// declaration module: editor declares, owner reconciles, never the author.
+const PROGRESS_DECLARATIONS = [
+  { itemIndex: 0, declaredPercent: 75, decision: 'verified', verifiedPercent: 75,
+    declareTime: '09:00', decideTime: '11:00',
+    note: ['Telai e rulliere montati al 75%: chiesta verifica indipendente.',
+      'Conveyor frames and rollers fitted to 75%: independent verification requested.'],
+    decisionNote: ['Verifica indipendente: quote e fissaggi dei telai conformi.',
+      'Independent verification: frame levels and fixings conform.'] },
+  { itemIndex: 7, declaredPercent: 75, decision: 'declared', declareTime: '10:00',
+    note: ['Cavi posati ed etichettati al 75%: in attesa di verifica indipendente.',
+      'Cables installed and labelled to 75%: awaiting independent verification.'] },
+  { itemIndex: 2, declaredPercent: 35, decision: 'rejected', declareTime: '10:30', decideTime: '11:30',
+    note: ['Travi e guide montate al 35%: richiesta verifica delle quote.',
+      'Beams and guide rails fitted to 35%: level verification requested.'],
+    decisionNote: ['Manca il verbale di controllo delle guide: ripresentare la dichiarazione con il riscontro quote.',
+      'The guide inspection record is missing: redeclare with the level survey attached.'] },
+];
+
 const PEOPLE = {
   IT: [
     'Nerivo Tramagel', 'Livessa Broccen', 'Taverno Filorosso', 'Orelva Spondiva',
@@ -756,7 +789,15 @@ export function buildDataset() {
     const languageIndex = { it: 0, en: 1 }[site.contentLanguage];
     const local = pair => pair[languageIndex];
     const key = (...parts) => id(site.code, ...parts);
-    const day = index => addDays(site.diaryStart, Math.floor(index / 5) * 7 + index % 5);
+    // Day offsets name working days in the site's national calendar. The raw
+    // shifted diary start can land on a weekend or a public holiday, so offset
+    // zero opens on the first working day on or after it; later offsets skip
+    // weekends and holidays instead of putting work on non-working days.
+    const calendarDays = new Map();
+    const day = index => {
+      if (!calendarDays.has(index)) calendarDays.set(index, workingDayAt(site.diaryStart, index, site.jurisdiction));
+      return calendarDays.get(index);
+    };
     const wbsId = code => key('wbs', code);
     const scope = { site_id: key() };
     const stamp = index => at(day(index));
@@ -783,6 +824,7 @@ export function buildDataset() {
     }
     addTasksAndDiary(context);
     addProgress(context);
+    addProgressDeclarations(context);
     addAttendance(context);
     addDeviations(context);
     addSafety(context);
@@ -914,6 +956,104 @@ function addProgress({ key, stamp, wbsId, owner, editor, local, area, add, addSi
   }
 }
 
+// Mirrors server/audit.mjs appendAuditEvent for the declaration slice: the
+// seeded audit rows are the same persisted snapshot and diff the module writes
+// on those acts, with deterministic ids so a rebuild reproduces them.
+const AUDIT_METADATA = new Set(['id', 'site_id', 'created_at', 'updated_at', 'deleted_at']);
+function declarationAuditChanges({ action, before, after, note }) {
+  const snapshot = row => JSON.parse(JSON.stringify({ ...row, deleted_at: row.deleted_at ?? null }));
+  const row = snapshot(action === 'delete' ? before : after);
+  let changes;
+  if (['update', 'move', 'archive', 'revoke'].includes(action)) {
+    const previous = snapshot(before);
+    changes = Object.fromEntries(Object.entries(row)
+      .filter(([key, value]) => !AUDIT_METADATA.has(key) && value !== previous[key])
+      .map(([key, value]) => [key, { from: previous[key], to: value }]));
+  } else {
+    changes = action === 'create'
+      ? Object.fromEntries(Object.entries(row).filter(([, value]) => value !== null))
+      : row;
+  }
+  if (note != null) changes.note = note;
+  return changes;
+}
+
+function addProgressDeclarations({ key, day, editor, owner, local, add }) {
+  const siteId = key();
+  for (const spec of PROGRESS_DECLARATIONS) {
+    const declarationId = key('progress-declaration', spec.itemIndex);
+    const declaredAt = at(day(20), spec.declareTime);
+    const declaredNote = local(spec.note);
+    const base = {
+      id: declarationId,
+      site_id: siteId,
+      site_progress_item_id: key('progress-item', spec.itemIndex),
+      declared_percent: spec.declaredPercent,
+      declared_by: editor.id,
+      declared_at: declaredAt,
+      note: declaredNote,
+      state: 'declared',
+      verified_percent: null,
+      verified_by: null,
+      verified_at: null,
+      version: 1,
+      created_at: declaredAt,
+      updated_at: declaredAt,
+    };
+    const decided = spec.decision !== 'declared';
+    const decidedAt = decided ? at(day(21), spec.decideTime) : null;
+    const verified = spec.decision === 'verified';
+    const current = decided ? {
+      ...base,
+      state: verified ? 'verified' : 'rejected',
+      verified_percent: verified ? spec.verifiedPercent : null,
+      verified_by: verified ? owner.id : null,
+      verified_at: verified ? decidedAt : null,
+      version: 2,
+      updated_at: decidedAt,
+    } : base;
+    add('progress_declarations', current);
+    const eventRow = (version, event, fromPercent, toPercent, actorId, when, note) => ({
+      id: key('progress-declaration-event', spec.itemIndex, version),
+      declaration_id: declarationId,
+      site_id: siteId,
+      event,
+      from_percent: fromPercent,
+      to_percent: toPercent,
+      actor_id: actorId,
+      at: when,
+      note,
+      version,
+    });
+    add('progress_declaration_events',
+      eventRow(1, 'declared', null, spec.declaredPercent, editor.id, declaredAt, declaredNote));
+    const auditRow = (step, action, actorId, when, changes) => ({
+      id: key('progress-declaration-audit', spec.itemIndex, step),
+      site_id: siteId,
+      entity_type: 'progress_declaration',
+      entity_id: declarationId,
+      action,
+      at: when,
+      actor: actorId,
+      changes: JSON.stringify(changes),
+    });
+    add('audit_events', auditRow('create', 'create', editor.id, declaredAt, declarationAuditChanges({
+      action: 'create', after: base, note: `Declared ${spec.declaredPercent}%`,
+    })));
+    if (decided) {
+      const decisionNote = local(spec.decisionNote);
+      add('progress_declaration_events',
+        eventRow(2, spec.decision, spec.declaredPercent, verified ? spec.verifiedPercent : null,
+          owner.id, decidedAt, decisionNote));
+      add('audit_events', auditRow(verified ? 'verified' : 'rejected', 'update', owner.id, decidedAt,
+        declarationAuditChanges({
+          action: 'update', before: base, after: current,
+          note: verified ? `Verified ${spec.verifiedPercent}%` : `Rejected: ${decisionNote}`,
+        })));
+    }
+  }
+}
+
 function addAttendance({ site, key, day, stamp, editor, local, company, addSite }) {
   const people = PEOPLE[site.jurisdiction];
   const shiftLead = people.length - 1;
@@ -927,7 +1067,7 @@ function addAttendance({ site, key, day, stamp, editor, local, company, addSite 
     ][index < 8 ? 0 : index < 12 ? 1 : 2];
     addSite('employees', { id: employeeId, employee_no: number('NL-E', index), first_name: first, last_name: last,
       company: company(discipline), qualification: local(qualification), team: local(crew), supervisor: editor.name, created_at: stamp(0) });
-    for (const dayIndex of DIARY.keys()) {
+    for (let dayIndex = 0; dayIndex < DIARY_WORKING_DAYS; dayIndex++) {
       const workDayId = key('work-day', index, dayIndex);
       const night = index >= 11 && NIGHTS.some(([nightDay]) => nightDay === dayIndex);
       const extendedShift = !night && (dayIndex + index) % 7 === 0;
@@ -1709,18 +1849,6 @@ async function deleteFixtures(tx, tables, table, removable) {
   return Number((await tx.run(`DELETE FROM ${table} WHERE ${where}`, ...values)).rowCount);
 }
 
-// The site window is written by the seeds only — the site editor accepts no
-// start_date or end_date — so a stored window that differs from the planned one
-// says the rows on disk were built for another reference day.
-async function storedDayMoved(tx, sites) {
-  const stored = await tx.all(`SELECT id, start_date, end_date FROM sites WHERE id IN (${SITE_IDS.map(() => '?').join(', ')})`,
-    ...SITE_IDS);
-  return stored.some(row => {
-    const planned = sites.find(site => site.id === row.id);
-    return planned.start_date !== row.start_date || planned.end_date !== row.end_date;
-  });
-}
-
 // Locator degli oggetti che il seed dichiara per le righe di allegato. Serve ai test:
 // una riga senza oggetto, o un oggetto con il locator sbagliato, e' un allegato che la
 // demo non potra' aprire. Si confrontano gli insiemi, non i conteggi.
@@ -1810,115 +1938,108 @@ async function lockSites(tx, sites) {
   for (const site of sites) await tx.run('UPDATE sites SET id = id WHERE id = ?', site.id);
 }
 
-export async function apply(db, { password = process.env.NORTHLINE_SEED_PASSWORD, demoSandbox = true } = {}) {
-  requireDemoAppEnv();
+function requireValidPassword(password) {
   if (password !== undefined && (typeof password !== 'string' || !password || password.length > 1024)) {
     throw new Error('Invalid NORTHLINE_SEED_PASSWORD.');
   }
-  const tables = buildDataset();
-  return db.transaction(async tx => {
-    const insertedIds = new Map();
-    await requireDemoDatabase(tx);
-    // The stored fixture belongs to the day it was built on. When
-    // DEMO_REFERENCE_DAY moved, keys that embed a day no longer match: inserting
-    // on top would leave a second open asset position (rejected by the partial
-    // unique index asset_positions_open) and a second copy of every task event.
-    // The seed therefore removes its own rows exactly as reset does, inside this
-    // transaction, and writes them again for the new day.
-    const rebuild = await storedDayMoved(tx, tables.get('sites'));
-    if (rebuild) {
-      await removeFixtures(tx, tables, { shells: false });
-      // The sites and their people are shells the rebuild keeps: clearing their
-      // ledger entries would make the next classification report them as
-      // unregistered and send an operator to reconcile what the seed owns.
-      await clearNorthlineFixtures(tx, { keep: ['sites', 'users'] });
-    }
-    const counts = { sites: await insert(tx, 'sites', tables.get('sites')) };
-    await lockSites(tx, tables.get('sites'));
-    if (rebuild) {
-      // Record the day the rows now carry, so the next apply is incremental again.
-      for (const site of tables.get('sites')) {
-        await tx.run('UPDATE sites SET start_date = ?, end_date = ? WHERE id = ?',
-          site.start_date, site.end_date, site.id);
-      }
-    }
-    if (demoSandbox) {
-      for (const site of tables.get('sites')) {
-        await tx.run('UPDATE sites SET demo_sandbox = TRUE WHERE id = ? AND NOT demo_sandbox', site.id);
-      }
-    }
-    // A site that already existed before this dataset declared the preset keeps
-    // a NULL column, and NULL falls back to the standard preset that excludes
-    // the strict modules: the seeded editors would then be locked out of the
-    // documents and quality registers their own fixtures populate. Fill only
-    // the NULL case so an operator's explicit choice is never overwritten.
+}
+
+async function applyFixtures(tx, tables, password, demoSandbox) {
+  const insertedIds = new Map();
+  await requireDemoDatabase(tx);
+  // A different generation recipe is never reconciled in place. The gate has
+  // read-only preflight semantics on refusal and runs before lockSites or any
+  // fixture write; upgrades use an explicit reset/rebuild instead.
+  await gateDemoSeedApply(tx, { anchor: FINGERPRINT_ANCHOR });
+  const registeredSites = await ledgerKeys(tx, 'sites', true);
+  const counts = { sites: await insert(tx, 'sites', tables.get('sites')) };
+  await lockSites(tx, tables.get('sites'));
+  if (demoSandbox) {
     for (const site of tables.get('sites')) {
-      await tx.run("UPDATE sites SET module_preset = 'full' WHERE id = ? AND module_preset IS NULL", site.id);
+      // Initialising a newly adopted shell is distinct from a compatible
+      // reapply: an existing fixture shell belongs to the site's operational
+      // life and its sandbox choice is never rewritten here.
+      if (registeredSites.has(site.id)) continue;
+      await tx.run('UPDATE sites SET demo_sandbox = TRUE WHERE id = ? AND NOT demo_sandbox', site.id);
     }
-    for (const [table, plannedRows] of tables) {
-      if (table === 'sites') continue;
-      let rows = plannedRows;
-      if (table === 'users') {
-        const [where, ...values] = matchingKeys(table, rows);
-        const users = await tx.all(`SELECT id FROM users WHERE ${where}`, ...values);
-        const existing = new Set(users.map(user => user.id));
-        rows = [];
-        for (const row of plannedRows) {
-          if (existing.has(row.id)) continue;
-          const password_hash = await hashPassword(password ?? randomBytes(32).toString('base64url'));
-          rows.push({ ...row, password_hash });
-        }
-      } else if (table === 'task_events') {
-        const [where, ...values] = matchingKeys(table, rows);
-        const events = await tx.all(`SELECT task_id, at, action FROM task_events WHERE ${where}`, ...values);
-        const existing = new Set(events.map(eventKey));
-        const present = rows.filter(row => existing.has(eventKey(row)));
-        const presentKeys = new Set(present.map(eventKey));
-        rows = rows.filter(row => !presentKeys.has(eventKey(row)));
-        // The stored events are filtered out before `insert`, so its early
-        // return never sees them: adopt the ones that already exist here, by
-        // the id they carry, or a restored database keeps them unregistered.
-        await registerExistingRows(tx, table, present);
-      } else if (table === 'quality_ncrs') {
-        // The head references its own responses: the circular pointer columns
-        // go in as null and are linked below, once the responses are in place.
-        rows = rows.map(row => ({ ...row, current_response_id: null, accepted_response_id: null }));
+  }
+  // Fill the preset only when this dataset first adopts the shell. NULL then
+  // falls back to the standard preset that excludes strict modules, while a
+  // later NULL or explicit value is operational state and survives reapply.
+  for (const site of tables.get('sites')) {
+    if (registeredSites.has(site.id)) continue;
+    await tx.run("UPDATE sites SET module_preset = 'full' WHERE id = ? AND module_preset IS NULL", site.id);
+  }
+  for (const [table, plannedRows] of tables) {
+    if (table === 'sites') continue;
+    let rows = plannedRows;
+    if (table === 'users') {
+      const [where, ...values] = matchingKeys(table, rows);
+      const users = await tx.all(`SELECT id FROM users WHERE ${where}`, ...values);
+      const existing = new Set(users.map(user => user.id));
+      rows = [];
+      for (const row of plannedRows) {
+        if (existing.has(row.id)) continue;
+        const password_hash = await hashPassword(password ?? randomBytes(32).toString('base64url'));
+        rows.push({ ...row, password_hash });
       }
-      counts[table] = await insert(tx, table, rows, insertedIds);
+    } else if (table === 'task_events') {
+      const [where, ...values] = matchingKeys(table, rows);
+      const events = await tx.all(`SELECT task_id, at, action FROM task_events WHERE ${where}`, ...values);
+      const existing = new Set(events.map(eventKey));
+      const present = rows.filter(row => existing.has(eventKey(row)));
+      const presentKeys = new Set(present.map(eventKey));
+      rows = rows.filter(row => !presentKeys.has(eventKey(row)));
+      // The stored events are filtered out before `insert`, so its early
+      // return never sees them: adopt the ones that already exist here, by
+      // the id they carry, or a restored database keeps them unregistered.
+      await registerExistingRows(tx, table, present);
+    } else if (table === 'quality_ncrs') {
+      // The head references its own responses: the circular pointer columns
+      // go in as null and are linked below, once the responses are in place.
+      rows = rows.map(row => ({ ...row, current_response_id: null, accepted_response_id: null }));
     }
-    // Document heads are inserted with a null current pointer (their revisions
-    // are their own children, so the reference would be circular); the pointer
-    // is linked here, and only for heads this apply inserted. A head the seed
-    // did not insert belongs to the register's later life: a user may have
-    // issued a newer revision or withdrawn the document, and reapplying the
-    // seed must never walk it back to the fixture revision.
-    const freshDocuments = insertedIds.get('documents') ?? new Set();
-    for (const site of SITES) {
-      for (const [documentIndex, [, , , revisions]] of DOCUMENTS.entries()) {
-        const current = revisions.map(([, , issued]) => issued !== null).lastIndexOf(true);
-        if (current < 0) continue;
-        const documentId = id(site.code, 'document', documentIndex);
-        if (!freshDocuments.has(documentId)) continue;
-        await tx.run('UPDATE documents SET current_revision_id = ? WHERE id = ?',
-          id(site.code, 'document-revision', documentIndex, current),
-          documentId);
-      }
+    counts[table] = await insert(tx, table, rows, insertedIds);
+  }
+  // Document heads are inserted with a null current pointer (their revisions
+  // are their own children, so the reference would be circular); the pointer
+  // is linked here, and only for heads this apply inserted. A head the seed
+  // did not insert belongs to the register's later life: a user may have
+  // issued a newer revision or withdrawn the document, and reapplying the
+  // seed must never walk it back to the fixture revision.
+  const freshDocuments = insertedIds.get('documents') ?? new Set();
+  for (const site of SITES) {
+    for (const [documentIndex, [, , , revisions]] of DOCUMENTS.entries()) {
+      const current = revisions.map(([, , issued]) => issued !== null).lastIndexOf(true);
+      if (current < 0) continue;
+      const documentId = id(site.code, 'document', documentIndex);
+      if (!freshDocuments.has(documentId)) continue;
+      await tx.run('UPDATE documents SET current_revision_id = ? WHERE id = ?',
+        id(site.code, 'document-revision', documentIndex, current),
+        documentId);
     }
-    // The NCR heads go in with null response pointers (their referenced rows
-    // are their own children). The links are filled here, again only for heads
-    // inserted now: quality.mjs deliberately clears both pointers when a user
-    // rejects a response, so a null pointer on an existing head is a real
-    // state, not an uninitialised fixture.
-    const freshNcrs = insertedIds.get('quality_ncrs') ?? new Set();
-    for (const row of tables.get('quality_ncrs')) {
-      if (row.current_response_id === null && row.accepted_response_id === null) continue;
-      if (!freshNcrs.has(row.id)) continue;
-      await tx.run(`UPDATE quality_ncrs SET current_response_id = ?, accepted_response_id = ?
-        WHERE id = ?`,
-      row.current_response_id, row.accepted_response_id, row.id);
-    }
-    return counts;
-  });
+  }
+  // The NCR heads go in with null response pointers (their referenced rows
+  // are their own children). The links are filled here, again only for heads
+  // inserted now: quality.mjs deliberately clears both pointers when a user
+  // rejects a response, so a null pointer on an existing head is a real
+  // state, not an uninitialised fixture.
+  const freshNcrs = insertedIds.get('quality_ncrs') ?? new Set();
+  for (const row of tables.get('quality_ncrs')) {
+    if (row.current_response_id === null && row.accepted_response_id === null) continue;
+    if (!freshNcrs.has(row.id)) continue;
+    await tx.run(`UPDATE quality_ncrs SET current_response_id = ?, accepted_response_id = ?
+      WHERE id = ?`,
+    row.current_response_id, row.accepted_response_id, row.id);
+  }
+  return counts;
+}
+
+export async function apply(db, { password = process.env.NORTHLINE_SEED_PASSWORD, demoSandbox = true } = {}) {
+  requireDemoAppEnv();
+  requireValidPassword(password);
+  const tables = buildDataset();
+  return db.transaction(tx => applyFixtures(tx, tables, password, demoSandbox));
 }
 
 // The document and correspondence registers are append-only evidence: their
@@ -1929,6 +2050,10 @@ export async function apply(db, { password = process.env.NORTHLINE_SEED_PASSWORD
 const documentRegisterTables = new Set(['documents', 'document_revisions', 'document_revision_events',
   'document_events', 'correspondence', 'correspondence_recipients', 'correspondence_events',
   'correspondence_transmittal_items', 'correspondence_snapshots']);
+// Progress declaration history is append-only too: events refuse deletion while
+// their declaration exists. Removing the declaration heads first lets the
+// declared foreign-key cascade remove the history.
+const declarationRegisterTables = new Set(['progress_declarations', 'progress_declaration_events']);
 
 // The quality registers are append-only evidence with the same shape: NCR
 // responses and both event tables refuse per-row deletion while the head
@@ -1965,8 +2090,10 @@ async function removeFixtures(tx, tables, { shells = true } = {}) {
     'correspondence', 'documents']) {
     await deleteFixtures(tx, tables, table, removable);
   }
+  await deleteFixtures(tx, tables, 'progress_declarations', removable);
   for (const [table, rows] of [...tables].reverse()) {
-    if (documentRegisterTables.has(table) || qualityRegisterTables.has(table)) continue;
+    if (documentRegisterTables.has(table) || qualityRegisterTables.has(table)
+      || declarationRegisterTables.has(table)) continue;
     if (!shells && (table === 'sites' || table === 'users')) continue;
     if (table === 'users') {
       const placeholders = rows.map(() => '?').join(', ');
@@ -1998,6 +2125,41 @@ export async function reset(db) {
   });
 }
 
+// Explicit recovery path for a changed recipe. Shell sites/accounts and their
+// ledger ownership stay in place so user rows that reference fixture parents
+// survive the deterministic rebuild; ordinary apply never selects this path.
+async function resetFixturesForRebuild(tx, tables) {
+  await requireDemoDatabase(tx);
+  await lockSites(tx, tables.get('sites'));
+  const removed = await removeFixtures(tx, tables, { shells: false });
+  await clearNorthlineFixtures(tx, { keep: ['sites', 'users'] });
+  // The shell survives for its inbound user references, but an explicit
+  // rebuild still adopts the current fixture window just like a fresh seed.
+  for (const site of tables.get('sites')) {
+    await tx.run('UPDATE sites SET start_date = ?, end_date = ? WHERE id = ?',
+      site.start_date, site.end_date, site.id);
+  }
+  await gateDemoSeedApply(tx, { rebuild: true, anchor: FINGERPRINT_ANCHOR });
+  return removed;
+}
+
+export async function resetForRebuild(db) {
+  requireDemoAppEnv();
+  const tables = buildDataset();
+  return db.transaction(tx => resetFixturesForRebuild(tx, tables));
+}
+
+export async function resetAndApply(db, { password = process.env.NORTHLINE_SEED_PASSWORD, demoSandbox = true } = {}) {
+  requireDemoAppEnv();
+  requireValidPassword(password);
+  const tables = buildDataset();
+  return db.transaction(async tx => {
+    const removed = await resetFixturesForRebuild(tx, tables);
+    const inserted = await applyFixtures(tx, tables, password, demoSandbox);
+    return { removed, inserted };
+  });
+}
+
 if (import.meta.main) {
   const args = process.argv.slice(2);
   if (args.length === 0) {
@@ -2006,8 +2168,8 @@ if (import.meta.main) {
     const uploadAttachments = args.includes('--upload-attachments');
     const action = args.filter(argument => argument !== '--upload-attachments')[0];
     if (args.filter(argument => argument !== '--upload-attachments').length !== 1
-      || !['--apply', '--reset', '--register-existing'].includes(action)) {
-      throw new Error('Usage: node server/seed-northline.mjs [--apply | --reset | --register-existing] [--upload-attachments]');
+      || !['--apply', '--reset', '--reset-apply', '--register-existing'].includes(action)) {
+      throw new Error('Usage: node server/seed-northline.mjs [--apply | --reset | --reset-apply | --register-existing] [--upload-attachments]');
     }
     if (process.env.NODE_ENV === 'production') throw new Error('Synthetic seed is disabled in production.');
     requireDemoAppEnv();
@@ -2021,7 +2183,9 @@ if (import.meta.main) {
     try {
       const result = action === '--apply' ? { applied: true, inserted: await apply(db) }
         : action === '--reset' ? { reset: true, removed: await reset(db) }
-          : { registered: await registerExisting(db) };
+          : action === '--reset-apply'
+            ? { applied: true, ...await resetAndApply(db) }
+            : { registered: await registerExisting(db) };
       // Carica i byte dichiarati dalle fixture solo dopo che le righe esistono:
       // se lo storage non e' configurato, il comando fallisce invece di fingere.
       if (uploadAttachments) {

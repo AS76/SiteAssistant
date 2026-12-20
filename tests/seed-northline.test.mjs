@@ -8,7 +8,9 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { createLoginLimiter, login } from '../server/auth.mjs';
 import { certificationStatus } from '../server/certifications.mjs';
+import { isWorkingDay, nextWorkingDay } from '../server/demo-fixture-dates.mjs';
 import { operationalDate } from '../server/operational-day.mjs';
+import { listProgressStatus } from '../server/progress-status.mjs';
 import { declaredAttachmentLocators, declaredAttachmentObjects, materialiseAttachmentObjects } from '../server/seed-northline.mjs';
 import { compositeKeys, fixtureRecordId, northlineLedgerPrefix } from '../server/demo-seed-registry.mjs';
 import { apply as applyDemo, classifyUnregistered, reset as resetDemo, resetAndApply } from '../server/seed-demo.mjs';
@@ -19,7 +21,8 @@ import { wbsDatabase } from './helpers/wbs.mjs';
 const EXPECTED = {
   sites: 2, users: 11, site_members: 18, project_structure: 48, tasks: 36, task_events: 88, diary: 88, attachments: 118,
   progress_types: 6, progress_type_steps: 10, site_progress_items: 24, site_progress_item_steps: 40, progress_entries: 72,
-  employees: 28, work_days: 560, time_bookings: 120, employee_certifications: 20,
+  progress_declarations: 6, progress_declaration_events: 10, audit_events: 10,
+  employees: 28, work_days: 1120, time_bookings: 240, employee_certifications: 20,
   deviations: 16, deviation_links: 4, cost_impacts: 2, cost_impact_deviations: 2,
   tools: 16, hse_events: 20, hse_assets: 4, hse_inspections: 8, hse_inspection_items: 64,
   purchase_orders: 6, purchase_order_items: 8, packages: 8, package_items: 8,
@@ -34,7 +37,7 @@ const EXPECTED = {
 };
 
 async function snapshot(db) {
-  const tables = [...Object.keys(EXPECTED), 'sessions', 'audit_events', 'demo_seed_records'];
+  const tables = [...Object.keys(EXPECTED), 'sessions', 'demo_seed_records'];
   const result = {};
   for (const table of tables) {
     result[table] = (await db.all(`SELECT * FROM ${table}`)).map(row => JSON.stringify(row)).sort();
@@ -189,15 +192,16 @@ test('Northline rows are coherent and reapply/reset preserve the five existing d
     assert.deepEqual(employees.map(row => row.last_name).sort(), inventedSurnames.split(' ').sort());
     assert.ok(employees.every(row => / — (simulazione|simulation)$/.test(row.company)));
     const attendance = await siteRows('work_days');
+    assert.equal(attendance.length, 560);
     for (const employee of employees) {
       const rows = attendance.filter(row => row.employee_id === employee.id);
-      assert.equal(new Set(rows.map(row => row.operational_date)).size, 20);
+      assert.equal(new Set(rows.map(row => row.operational_date)).size, 40);
     }
     assert.equal(attendance.filter(row => row.shift === 'night' && row.finish_time < row.start_time).length, 12);
     assert.ok(attendance.some(row => row.work_time === 9));
     const bookings = await db.all(`SELECT b.hours, w.booked_hours, w.work_time FROM time_bookings b
       JOIN work_days w ON w.id = b.work_day_id WHERE b.site_id = ?`, site.id);
-    assert.equal(bookings.length, 60);
+    assert.equal(bookings.length, 120);
     assert.ok(bookings.every(row => row.hours <= row.work_time));
     assert.ok(bookings.some(row => row.hours !== row.booked_hours));
 
@@ -470,133 +474,258 @@ async function tableCounts(db) {
     [table, Number((await db.get(`SELECT COUNT(*) AS count FROM ${table}`)).count)])));
 }
 
-// PR #229 made the fixture dates follow DEMO_REFERENCE_DAY but left the cleanup
-// keyed on the dataset being written, so an anchor change stranded the rows the
-// previous day had created. asset_positions keys on (asset_id, valid_from): the
-// second open position then hit `asset_positions_open` and the apply rolled back,
-// which is what the hosted demo reported. The two tests below are the regression.
-test('an anchor change leaves the seeded shells registered in the ledger', t => withDemoEnvironment(async () => {
+test('the reference day follows each site calendar and declares progress per site', t => withDemoEnvironment(async () => {
   const db = await wbsDatabase(t, 'sqlite');
   await provisionDemoFixture(db);
   const password = randomBytes(24).toString('base64url');
-  const november = await northlineAt('2026-11-19', 'shell-ledger-november');
-  await november.apply(db, { password });
-  const { classifyUnregistered } = await import('../server/seed-demo.mjs');
+  const reference = '2026-12-08';
+  const seeded = await northlineAt(reference, 'calendar-and-declarations');
+  assert.deepEqual(await seeded.apply(db, { password }), EXPECTED);
 
-  const december = await northlineAt('2026-12-08', 'shell-ledger-december');
-  await december.apply(db, { password });
+  const expectations = [
+    { code: 'NL-IT-01', jurisdiction: 'IT', start: '2026-11-02', end: '2026-12-29',
+      anchorInCalendar: false, holidays: ['2026-12-08', '2026-12-25', '2026-12-26'],
+      declareDay: '2026-11-30', decideDay: '2026-12-01' },
+    { code: 'NL-UK-01', jurisdiction: 'UK', start: '2026-11-09', end: '2027-01-06',
+      anchorInCalendar: true, holidays: ['2026-12-25', '2026-12-28', '2027-01-01'],
+      declareDay: '2026-12-07', decideDay: '2026-12-08' },
+  ];
 
-  // The rebuild keeps the two sites and their people instead of rebuilding them.
-  // Their ledger entries have to survive with them, or the reconciliation report
-  // sends an operator after rows the seed wrote itself. Users are the exception:
-  // they are global and deliberately untracked, so the report keeps them visible
-  // under the `global-untracked` ownership and does not count them as defects.
-  const report = await classifyUnregistered(db);
-  const unresolved = report.tables.filter(group => group.anomalyCount !== 0)
-    .map(group => `${group.table}: ${group.anomalyCount}`);
-  assert.deepEqual(unresolved, [], 'the rebuild left seeded rows unregistered');
-  const users = report.tables.find(group => group.table === 'users');
-  assert.equal(users.ownership, 'global-untracked');
-  assert.ok(users.count > 0, 'the demo accounts are still visible');
-  assert.equal(users.anomalyCount, 0);
-}));
+  for (const expected of expectations) {
+    const site = await db.get('SELECT * FROM sites WHERE code = ?', expected.code);
+    const country = expected.jurisdiction.toLowerCase();
+    const diary = await db.all('SELECT * FROM diary WHERE site_id = ?', site.id);
+    const diaryDays = diary.filter(row => row.shift === 'day');
+    const dates = diaryDays.map(row => row.operational_date).sort();
+    const expectedDates = [expected.start];
+    while (expectedDates.length < 40) expectedDates.push(nextWorkingDay(expectedDates.at(-1), expected.jurisdiction));
+    assert.equal(expectedDates.at(-1), expected.end);
+    assert.deepEqual(dates, expectedDates, `${expected.code}: diary working days`);
+    assert.equal(new Set(dates).size, 40);
+    assert.ok(dates[0] < reference && dates.at(-1) > reference, `${expected.code}: window must span the reference day`);
+    assert.equal(dates.includes(reference), expected.anchorInCalendar, `${expected.code}: anchor day`);
 
-test('an apply at a later reference day replaces the stored fixture instead of colliding', t => withDemoEnvironment(async () => {
-  const db = await wbsDatabase(t, 'sqlite');
-  await provisionDemoFixture(db);
-  const password = randomBytes(24).toString('base64url');
-  const november = await northlineAt('2026-11-19', 'anchor-november');
-  assert.deepEqual(await november.apply(db, { password }), EXPECTED);
-  const before = await tableCounts(db);
-  const earliest = async table => (await db.get(`SELECT MIN(operational_date) AS first FROM ${table}`)).first;
-  const novemberDays = { diary: await earliest('diary'), work_days: await earliest('work_days') };
+    const attendance = await db.all('SELECT * FROM work_days WHERE site_id = ?', site.id);
+    const employees = await db.all('SELECT * FROM employees WHERE site_id = ?', site.id);
+    const scheduled = [...new Set([...diary.map(row => row.operational_date), ...attendance.map(row => row.operational_date)])];
+    assert.ok(scheduled.every(day => isWorkingDay(day, expected.jurisdiction)), `${expected.code}: work on a non-working day`);
+    const sundays = [];
+    for (const date = new Date(`${expected.start}T12:00:00.000Z`); date <= new Date(`${expected.end}T12:00:00.000Z`);
+      date.setUTCDate(date.getUTCDate() + 1)) {
+      if (date.getUTCDay() === 0) sundays.push(date.toISOString().slice(0, 10));
+    }
+    assert.ok(sundays.length > 0);
+    for (const day of [...sundays, ...expected.holidays]) {
+      assert.equal(diary.filter(row => row.operational_date === day).length, 0, `${expected.code}: diary on ${day}`);
+      assert.equal(attendance.filter(row => row.operational_date === day).length, 0, `${expected.code}: work_days on ${day}`);
+    }
+    for (const holiday of expected.holidays) {
+      assert.equal(isWorkingDay(holiday, expected.jurisdiction), false, `${holiday} is not a ${expected.jurisdiction} working day`);
+    }
+    if (!expected.anchorInCalendar) {
+      assert.equal(diary.filter(row => row.operational_date === reference).length, 0,
+        `${expected.code}: diary must stay empty on the Italian public holiday`);
+    }
 
-  const december = await northlineAt('2026-12-08', 'anchor-december');
-  await december.apply(db, { password });
+    assert.equal(employees.length, 14);
+    assert.equal(attendance.length, 560);
+    for (const employee of employees) {
+      const rows = attendance.filter(row => row.employee_id === employee.id);
+      assert.equal(rows.length, 40);
+      assert.deepEqual(rows.map(row => row.operational_date).sort(), dates, `${expected.code}: attendance calendar`);
+    }
+    const nights = attendance.filter(row => row.shift === 'night');
+    assert.equal(nights.length, 12);
+    for (const row of attendance) {
+      assert.ok(isWorkingDay(row.operational_date, expected.jurisdiction));
+      assert.equal(row.open_hours, row.work_time - row.booked_hours);
+      assert.ok(row.booked_hours === 0 || row.booked_hours === 6 || row.booked_hours === 7.5);
+      if (row.shift === 'night') {
+        assert.equal(row.start_time, '21:00:00');
+        assert.equal(row.finish_time, '05:00:00');
+        assert.equal(row.work_time, 8);
+      } else {
+        assert.equal(row.start_time, '06:00:00');
+        assert.deepEqual([row.finish_time, row.work_time],
+          row.finish_time === '15:00:00' ? ['15:00:00', 9] : ['14:00:00', 8]);
+      }
+    }
+    assert.ok(attendance.some(row => row.shift === 'day' && row.finish_time === '15:00:00' && row.work_time === 9));
+    for (const night of diary.filter(row => row.shift === 'night')) {
+      assert.equal(night.created_at, `${shiftDay(night.operational_date, 1)}T03:00:00.000Z`);
+      assert.equal(operationalDate(new Date(night.created_at), { timeZone: night.time_zone, cutoff: night.day_cutoff_time }),
+        night.operational_date);
+    }
+    for (const day of diaryDays) {
+      assert.equal(day.created_at, `${day.operational_date}T16:00:00.000Z`);
+    }
 
-  assert.deepEqual(await tableCounts(db), before, 'the anchor change changed a table count');
-  for (const table of ['asset_positions', 'assets', 'documents', 'quality_ncrs', 'work_days']) {
-    assert.equal(before[table], EXPECTED[table], `${table} count after the first apply`);
+    const editor = await db.get(`SELECT u.id FROM users u JOIN site_members m ON m.user_id = u.id
+      WHERE m.site_id = ? AND u.email = ?`, site.id, `editor.${country}@northline.invalid`);
+    const owner = await db.get(`SELECT u.id FROM users u JOIN site_members m ON m.user_id = u.id
+      WHERE m.site_id = ? AND u.email = ?`, site.id, `owner.${country}@northline.invalid`);
+    assert.ok(editor && owner && editor.id !== owner.id);
+    const members = await db.all(`SELECT u.id, m.role FROM site_members m JOIN users u ON u.id = m.user_id
+      WHERE m.site_id = ?`, site.id);
+    const memberRoles = new Map(members.map(row => [row.id, row.role]));
+    assert.equal(memberRoles.get(editor.id), 'editor');
+    assert.equal(memberRoles.get(owner.id), 'owner');
+
+    assert.equal((await db.all('SELECT * FROM time_bookings WHERE site_id = ?', site.id)).length, 120);
+    const bookings = await db.all(`SELECT b.*, w.operational_date, w.shift, w.work_time, w.booked_hours
+      FROM time_bookings b JOIN work_days w ON w.id = b.work_day_id WHERE b.site_id = ?`, site.id);
+    assert.equal(bookings.length, 120);
+    for (const booking of bookings) {
+      assert.ok(booking.hours <= booking.work_time);
+      assert.ok(booking.booked_hours <= booking.work_time);
+      assert.ok(isWorkingDay(booking.operational_date, expected.jurisdiction));
+      assert.equal(booking.created_by, editor.id);
+      assert.equal(booking.created_at, booking.shift === 'night'
+        ? `${shiftDay(booking.operational_date, 1)}T06:00:00.000Z`
+        : `${booking.operational_date}T16:00:00.000Z`);
+    }
+
+    const declarations = await db.all('SELECT * FROM progress_declarations WHERE site_id = ?', site.id);
+    assert.equal(declarations.length, 3);
+    assert.deepEqual(new Set(declarations.map(row => row.state)), new Set(['declared', 'verified', 'rejected']));
+    assert.equal(new Set(declarations.map(row => row.site_progress_item_id)).size, 3);
+    const items = await db.all('SELECT * FROM site_progress_items WHERE site_id = ?', site.id);
+    const itemById = new Map(items.map(item => [item.id, item]));
+    const steps = await db.all(`SELECT s.site_progress_item_id, s.percent, s.updated_at, p.weight
+      FROM site_progress_item_steps s
+      JOIN site_progress_items i ON i.id = s.site_progress_item_id
+      JOIN progress_type_steps p ON p.id = s.progress_type_step_id
+      WHERE i.site_id = ?`, site.id);
+    for (const declaration of declarations) {
+      const item = itemById.get(declaration.site_progress_item_id);
+      assert.ok(item, `${expected.code}: declaration item belongs to the site`);
+      const itemSteps = steps.filter(step => step.site_progress_item_id === item.id);
+      assert.ok(itemSteps.length > 0);
+      const weighted = Math.round(itemSteps.reduce((sum, step) => sum + Number(step.percent) * Number(step.weight), 0) / 100);
+      assert.equal(Number(declaration.declared_percent), weighted, `${expected.code}: declared percent matches progress steps`);
+      const latestStep = Math.max(...itemSteps.map(step => Date.parse(step.updated_at)));
+      assert.ok(latestStep < Date.parse(declaration.declared_at), `${expected.code}: declaration follows its progress steps`);
+      assert.equal(declaration.declared_by, editor.id);
+      assert.equal(declaration.created_at, declaration.declared_at);
+      assert.ok(memberRoles.has(declaration.declared_by));
+    }
+
+    const bySource = new Map(declarations.map(row => [itemById.get(row.site_progress_item_id).source_row, row]));
+    const verified = bySource.get(1);
+    const awaiting = bySource.get(8);
+    const rejected = bySource.get(3);
+    assert.ok(verified && awaiting && rejected);
+    assert.equal(verified.state, 'verified');
+    assert.equal(Number(verified.declared_percent), 75);
+    assert.equal(Number(verified.verified_percent), 75);
+    assert.equal(verified.declared_by, editor.id);
+    assert.equal(verified.verified_by, owner.id);
+    assert.notEqual(verified.verified_by, verified.declared_by);
+    assert.equal(Number(verified.version), 2);
+    assert.equal(verified.declared_at, `${expected.declareDay}T09:00:00.000Z`);
+    assert.equal(verified.verified_at, `${expected.decideDay}T11:00:00.000Z`);
+    assert.equal(verified.updated_at, verified.verified_at);
+    assert.equal(verified.note.length > 0, true);
+
+    assert.equal(awaiting.state, 'declared');
+    assert.equal(Number(awaiting.declared_percent), 75);
+    assert.equal(awaiting.verified_percent, null);
+    assert.equal(awaiting.verified_by, null);
+    assert.equal(awaiting.verified_at, null);
+    assert.equal(Number(awaiting.version), 1);
+    assert.equal(awaiting.declared_at, `${expected.declareDay}T10:00:00.000Z`);
+    assert.equal(awaiting.updated_at, awaiting.declared_at);
+
+    assert.equal(rejected.state, 'rejected');
+    assert.equal(Number(rejected.declared_percent), 35);
+    assert.equal(rejected.verified_percent, null);
+    assert.equal(rejected.verified_by, null);
+    assert.equal(rejected.verified_at, null);
+    assert.equal(Number(rejected.version), 2);
+    assert.equal(rejected.declared_at, `${expected.declareDay}T10:30:00.000Z`);
+    assert.equal(rejected.updated_at, `${expected.decideDay}T11:30:00.000Z`);
+    assert.ok(rejected.updated_at > rejected.declared_at);
+
+    const events = await db.all(`SELECT e.* FROM progress_declaration_events e
+      JOIN progress_declarations d ON d.id = e.declaration_id WHERE d.site_id = ? ORDER BY e.declaration_id, e.version`, site.id);
+    assert.equal(events.length, 5);
+    assert.ok(events.every(event => event.site_id === site.id && memberRoles.has(event.actor_id)));
+    for (const declaration of declarations) {
+      const own = events.filter(event => event.declaration_id === declaration.id);
+      assert.equal(own.length, declaration.state === 'declared' ? 1 : 2);
+      assert.equal(Number(own[0].version), 1);
+      assert.equal(own[0].event, 'declared');
+      assert.equal(own[0].actor_id, editor.id);
+      assert.equal(own[0].at, declaration.declared_at);
+      assert.equal(own[0].from_percent, null);
+      assert.equal(Number(own[0].to_percent), Number(declaration.declared_percent));
+      assert.equal(own[0].note, declaration.note);
+      if (declaration.state !== 'declared') {
+        const decision = own[1];
+        assert.equal(Number(decision.version), 2);
+        assert.equal(decision.event, declaration.state);
+        assert.equal(decision.actor_id, owner.id);
+        assert.notEqual(decision.actor_id, declaration.declared_by);
+        assert.equal(decision.at, declaration.updated_at);
+        assert.ok(decision.at > declaration.declared_at);
+        assert.equal(Number(decision.from_percent), Number(declaration.declared_percent));
+        if (declaration.state === 'verified') {
+          assert.equal(Number(decision.to_percent), Number(declaration.verified_percent));
+        } else {
+          assert.equal(decision.to_percent, null);
+        }
+        assert.ok(decision.note && decision.note.length >= 3);
+      }
+    }
+
+    const audits = await db.all(`SELECT * FROM audit_events
+      WHERE site_id = ? AND entity_type = 'progress_declaration' ORDER BY at, id`, site.id);
+    assert.equal(audits.length, 5);
+    assert.equal((await db.all('SELECT * FROM audit_events WHERE site_id = ?', site.id)).length, 5);
+    assert.equal(audits.filter(row => row.action === 'create').length, 3);
+    assert.equal(audits.filter(row => row.action === 'update').length, 2);
+    assert.deepEqual(new Set(audits.map(row => row.entity_id)), new Set(declarations.map(row => row.id)));
+    assert.ok(audits.every(row => memberRoles.has(row.actor)));
+    for (const declaration of declarations) {
+      const own = audits.filter(audit => audit.entity_id === declaration.id);
+      assert.equal(own.length, declaration.state === 'declared' ? 1 : 2);
+      const created = own.find(audit => audit.action === 'create');
+      assert.ok(created);
+      assert.equal(created.at, declaration.declared_at);
+      assert.equal(created.actor, editor.id);
+      assert.equal(JSON.parse(created.changes).note, `Declared ${Number(declaration.declared_percent)}%`);
+      if (declaration.state !== 'declared') {
+        const updated = own.find(audit => audit.action === 'update');
+        assert.ok(updated);
+        assert.equal(updated.at, declaration.updated_at);
+        assert.equal(updated.actor, owner.id);
+        const changes = JSON.parse(updated.changes);
+        assert.deepEqual(changes.state, { from: 'declared', to: declaration.state });
+        assert.match(changes.note, declaration.state === 'verified' ? /^Verified 75%$/ : /^Rejected: /);
+      }
+    }
+
+    const statuses = await listProgressStatus(db, site.id, { id: owner.id }, { now: '2026-12-08T12:00:00.000Z' });
+    assert.equal(statuses.length, 12);
+    assert.equal(statuses.filter(status => status.state === 'undeclared').length, 9);
+    const statusById = new Map(statuses.map(status => [status.site_progress_item_id, status]));
+    for (const declaration of declarations) {
+      const status = statusById.get(declaration.site_progress_item_id);
+      assert.equal(status.state, declaration.state);
+      assert.equal(status.declared_percent, Number(declaration.declared_percent));
+      assert.equal(status.consolidated_percent,
+        Number(declaration.state === 'verified' ? declaration.verified_percent : declaration.declared_percent));
+      if (declaration.state === 'verified') {
+        assert.equal(status.verified_percent, 75);
+        assert.equal(status.verified_by, owner.id);
+        assert.equal(status.verified_at, declaration.verified_at);
+      } else {
+        assert.equal(status.verified_percent, null);
+        assert.equal(status.verified_by, null);
+        assert.equal(status.verified_at, null);
+      }
+    }
   }
-  // The invariant the partial unique index enforces: one open position per asset.
-  assert.equal(Number((await db.get(`SELECT COUNT(*) AS count FROM (
-    SELECT asset_id FROM asset_positions WHERE valid_to IS NULL GROUP BY asset_id HAVING COUNT(*) > 1)`)).count),
-  0, 'an asset kept two open positions across the anchor change');
-  // The stored rows are rebuilt for the new day instead of surviving the move.
-  const moved = 19; // 2026-11-19 to 2026-12-08
-  for (const table of ['diary', 'work_days']) {
-    assert.equal(await earliest(table), shiftDay(novemberDays[table], moved), `${table} kept the old day`);
-  }
-  assert.equal((await db.get("SELECT start_date FROM sites WHERE code = 'NL-IT-01'")).start_date,
-    shiftDay('2026-09-07', moved), 'the site window kept the old day');
-  // Memberships are not fixture rows to replace. Counting them is not enough, because
-  // the apply recreates the seeded ones: the point is a visitor who was granted access.
-  const visitor = randomUUID();
-  const site = await db.get("SELECT id FROM sites WHERE code = 'NL-IT-01'");
-  await db.run("INSERT INTO users (id, email, name, password_algo, password_hash, created_at) VALUES (?, 'visitor@example.com', 'Synthetic visitor', 'scrypt', 'synthetic-visitor-not-a-login', '2026-11-01T08:00:00.000Z')", visitor);
-  await db.run("INSERT INTO site_members (site_id, user_id, role) VALUES (?, ?, 'demo_user')", site.id, visitor);
-  await december.apply(db, { password });
-  assert.equal(Number((await db.get('SELECT COUNT(*) AS count FROM site_members WHERE user_id = ?', visitor)).count),
-    1, 'the anchor change dropped a visitor membership');
-  await db.run('DELETE FROM site_members WHERE user_id = ?', visitor);
-  await db.run('DELETE FROM users WHERE id = ?', visitor);
-
-  // And the move has to converge: going back to the first day must give the same
-  // fixture the first apply produced, not a mixture of the two.
-  await november.apply(db, { password });
-  assert.deepEqual(await tableCounts(db), before, 'returning to the first day left a mixed fixture');
-  for (const table of ['diary', 'work_days']) {
-    assert.equal(await earliest(table), novemberDays[table], `${table} did not return to the first day`);
-  }
-
-  // The same scope must also clear rows a later day wrote, whatever day the
-  // module that runs the reset was built on: an operator whose checkout still
-  // has the default anchor can still reset the moved demo.
-  const cleared = await november.reset(db);
-  assert.equal(cleared.assets, EXPECTED.assets);
-  for (const table of ['asset_positions', 'assets', 'documents', 'quality_ncrs', 'work_days']) {
-    assert.equal(Number((await db.get(`SELECT COUNT(*) AS count FROM ${table}`)).count), 0, `${table} survived a reset`);
-  }
-}));
-
-// The safety property behind the rebuild: a second apply at the day the stored
-// fixture already carries changes nothing at all, which is what keeps the demo
-// from rewriting identifiers on every deploy.
-test('a second apply at the same reference day leaves the fixture untouched', t => withDemoEnvironment(async () => {
-  const db = await wbsDatabase(t, 'sqlite');
-  await provisionDemoFixture(db);
-  const password = randomBytes(24).toString('base64url');
-  await (await northlineAt('2026-11-19', 'idempotent-november')).apply(db, { password });
-  const december = await northlineAt('2026-12-08', 'idempotent-december');
-  await december.apply(db, { password });
-  const counts = await tableCounts(db);
-  assert.deepEqual(counts, EXPECTED, 'the rebuilt fixture does not match the plan');
-  const settled = await snapshot(db);
-
-  assert.ok(Object.values(await december.apply(db, { password })).every(count => count === 0),
-    'a second apply inserted rows at the day the fixture already carries');
-  assert.deepEqual(await snapshot(db), settled);
-  assert.deepEqual(await tableCounts(db), counts);
-}));
-
-// The reported failure was on PostgreSQL, where the driver hands a timestamp
-// column back as a Date: the ownership entry the ledger wrote for an asset
-// position then carries that readable form instead of the ISO instant. This
-// case keeps the rebuild path honest on that dialect, not only on SQLite.
-test('the reference day change also replaces the fixture on the PostgreSQL schema', t => withDemoEnvironment(async () => {
-  const db = await wbsDatabase(t, 'pg');
-  await provisionDemoFixture(db);
-  const password = randomBytes(24).toString('base64url');
-  const november = await northlineAt('2026-11-19', 'pg-anchor-november');
-  await november.apply(db, { password });
-  const before = await tableCounts(db);
-  const december = await northlineAt('2026-12-08', 'pg-anchor-december');
-  await december.apply(db, { password });
-
-  assert.deepEqual(await tableCounts(db), before);
-  assert.equal(Number((await db.get(`SELECT COUNT(*) AS count FROM (
-    SELECT asset_id FROM asset_positions WHERE valid_to IS NULL GROUP BY asset_id HAVING COUNT(*) > 1)`)).count),
-  0, 'an asset kept two open positions across the anchor change');
 }));
 
 test('Northline refuses apply and reset without explicit demo provisioning', async t => {
@@ -785,6 +914,35 @@ test('the Northline CLI backfills an already seeded SQLite database without chan
   assert.deepEqual(business(await snapshot(fixture.db)), business(rows));
 }));
 
+test('the Northline CLI reset-apply is atomic when the password is invalid', t => withDemoEnvironment(async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'sa-northline-atomic-reset-'));
+  const file = join(directory, 'demo.db');
+  const fixture = await openSqliteTestDb(file);
+  t.after(async () => {
+    await fixture.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+  await provisionDemoFixture(fixture.db);
+  await apply(fixture.db, { password: randomBytes(24).toString('base64url') });
+  const before = await snapshot(fixture.db);
+
+  const result = spawnSync(process.execPath, ['server/seed-northline.mjs', '--reset-apply'], {
+    env: { ...process.env, APP_ENV: 'demo', DB_DRIVER: 'sqlite', DATABASE_URL: '', DATA_DIR: file, NORTHLINE_SEED_PASSWORD: '' },
+    encoding: 'utf8',
+  });
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /Invalid NORTHLINE_SEED_PASSWORD/);
+  assert.deepEqual(await snapshot(fixture.db), before, 'a failed reset-apply removed committed fixture rows');
+
+  const rebuilt = spawnSync(process.execPath, ['server/seed-northline.mjs', '--reset-apply'], {
+    env: { ...process.env, APP_ENV: 'demo', DB_DRIVER: 'sqlite', DATABASE_URL: '', DATA_DIR: file, NORTHLINE_SEED_PASSWORD: 'synthetic-valid-password' },
+    encoding: 'utf8',
+  });
+  assert.equal(rebuilt.status, 0, rebuilt.stderr);
+  assert.deepEqual(JSON.parse(rebuilt.stdout).inserted, { ...EXPECTED, sites: 0, users: 0 });
+  assert.deepEqual(await snapshot(fixture.db), before, 'atomic reset-apply changed the generated rows');
+}));
+
 test('a restored database adopts existing task events during apply', t => withDemoEnvironment(async () => {
   const db = await wbsDatabase(t, 'sqlite');
   await provisionDemoFixture(db);
@@ -917,3 +1075,11 @@ test('every Northline diary attachment is a deterministic PDF the diary allowlis
     assert.deepEqual(Buffer.from(again.sample), bytes, `${row.storage_locator} is byte-deterministic`);
   }
 });
+
+// Representative rows from the revision before the national-calendar grid:
+// the same site windows and reference day, but day() was the raw weekday grid
+// anchored 35 days after the site start, attendance covered 20 days per
+// employee and asset positions were keyed by those old timestamps. CI checks
+// out shallow history, so the old shape is simulated through the public
+// dataset and ledger instead of checking out an older revision.
+const OLD_NORTHLINE_DIARY_OFFSET = 35;
