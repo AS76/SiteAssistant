@@ -30,8 +30,11 @@ const DEMO_RESET_APPLY_LOCK = [0x53414445, 0x52535441]; // SADE / RSTA
 // The seed clock. Every row the seed writes with a fixed timestamp uses this, so it
 // has to travel with the reference day too; see the reassignment after ANCHOR_DELTA.
 let at = '2026-11-01T08:00:00.000Z';
+// Deterministic fixture ids only: this hash is not a security control (not used for
+// passwords, tokens or anything security-related). SHA-1 is kept on purpose because
+// changing it would alter every id and duplicate rows in already seeded databases.
 const id = name => {
-  const hash = createHash('sha1').update(`${NS}:${name}`).digest('hex');
+  const hash = createHash('sha1').update(`${NS}:${name}`).digest('hex'); // codeql[js/weak-cryptographic-algorithm] synthetic deterministic fixture ids: not a security control; ids must stay stable across releases or seeded databases duplicate rows
   return `${hash.slice(0, 8)}-${hash.slice(8, 12)}-5${hash.slice(13, 16)}-a${hash.slice(17, 20)}-${hash.slice(20, 32)}`;
 };
 const date = (offsetDays, base = '2026-10-19') => {
