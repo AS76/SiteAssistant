@@ -556,7 +556,8 @@ test('the verification permission note appears once at the queue head only when 
 test('Renaissance briefing strings are complete and distinct in Italian and English', () => {
   const keys = ['todayBlockSection', 'todayBlockOpen', 'todayKpiBlocked', 'todayKpiVerify', 'todayKpiOverdue',
     'todayKpiDeviations', 'todayHandover', 'todayHandoverFrom', 'originFromToday', 'originTaskOne',
-    'originTaskMany', 'originBackToday', 'originShowAll', 'todayRibbonBlocked', 'todayRibbonVerify',
+    'originTaskMany', 'originBackToday', 'originShowAll', 'originGeneralList', 'originForwardGeneral',
+    'todayRibbonBlocked', 'todayRibbonVerify',
     'todayRibbonOverdue', 'todayRibbonDeviations', 'todayVerifyQueue', 'todayVerifyEmpty', 'todayWorkEmpty'];
   for (const key of keys) for (const language of ['it', 'en']) {
     assert.equal(typeof messages[language][key], 'string', `${language}: ${key}`);
@@ -568,6 +569,10 @@ test('Renaissance briefing strings are complete and distinct in Italian and Engl
   assert.equal(messages.en.originBackToday, 'Back to Today');
   assert.equal(messages.it.originShowAll, 'Mostra tutte le attività');
   assert.equal(messages.en.originShowAll, 'Show all tasks');
+  assert.equal(messages.it.originGeneralList, 'Elenco generale delle attività');
+  assert.equal(messages.en.originGeneralList, 'General task list');
+  assert.match(messages.it.originForwardGeneral, /Dopo Avanti.*tutte le attività/);
+  assert.match(messages.en.originForwardGeneral, /After Forward.*all tasks/);
   assert.equal(messages.it.todayBlockOpen, 'Apri il blocco');
   assert.equal(messages.en.todayBlockOpen, 'Open blocker');
   assert.equal(messages.it.todayHandover, 'Passaggio di turno');

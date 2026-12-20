@@ -109,7 +109,8 @@ let taskSort = defaultViewState().sort, taskColumns = [...TASK_COLUMNS];
 let selectedViewId = '', savedViewsCache = null;
 // A task opened from Today is a contextual selection, not a user filter. It is
 // in-memory only: a reload, a site switch or the menu always start from the
-// general list or the active saved view.
+// general list or the active saved view. Back replaces the selection with an
+// in-memory general-list notice, so Forward never loses the context silently.
 let originContext = null;
 let wbsView = 'tree', wbsLoad = null;
 const wbsCache = new Map();
@@ -2024,6 +2025,15 @@ const originSelection = () => {
 };
 function originBannerMarkup() {
   const origin = originSelection();
+  const context = typeof originContext === 'object' && originContext ? originContext : null;
+  const generalAfterForward = !origin && context?.source === 'today' && context.generalList === true;
+  if (generalAfterForward) {
+    return `<section class="origin-banner" role="status" aria-label="${esc(t('originGeneralList'))}">
+      <p><strong>${t('originGeneralList')}</strong> · ${t('originForwardGeneral')}</p>
+      <div class="notebook-actions">
+        <button type="button" data-command="origin-back">${t('originBackToday')}</button>
+      </div></section>`;
+  }
   if (!origin) return '';
   const count = filteredTasks().length;
   const label = count === 1 ? t('originTaskOne') : t('originTaskMany').replace('{count}', count);
@@ -5819,8 +5829,14 @@ function handleRouteChange() {
   // Arriving on the access panel keeps the current view and the form as typed.
   if (location.hash === LOGIN_PANEL_HASH) { scrollToLoginPanel(); return; }
   const next = location.hash.slice(1);
+  // Back leaves the task selection behind. Keep only a navigation notice, not
+  // the task ID, so Forward shows the general list and says why explicitly.
+  const closedOrigin = view === 'tasks' && next === 'today' ? originSelection() : null;
   view = initialView({ width: window.innerWidth, hash: next ? `#${next}` : '#overview' });
-  if (view !== 'tasks') originContext = null;
+  if (view !== 'tasks') {
+    if (closedOrigin) originContext = { source: 'today', returnTo: 'today', generalList: true };
+    else if (view !== 'today' || originContext?.generalList !== true) originContext = null;
+  }
   if (view !== 'report') reportPrintIntent = null;
   closeModal(); render(); $('#main').focus();
 }

@@ -21,14 +21,16 @@ const escapeHtml = value => String(value).replace(/[&<>"']/g,
 
 // Runs the real origin-context code with a synthetic DOM and storage-free state.
 function originUi({ tasks = [], view = 'today', hash = '#today', filters = blankFilters(),
-  selectedViewId = '', savedViews = [] } = {}) {
-  const routes = [], renders = [], handlers = {}, prevented = [];
+  selectedViewId = '', savedViews = [], language = 'it' } = {}) {
+  const routes = [], renders = [], handlers = {}, prevented = [], routeListeners = {};
   const context = {
-    location: { hash }, view, filters: { ...filters }, taskView: 'board',
+    location: { hash }, view, filters: { ...filters }, taskView: 'board', language,
+    window: { innerWidth: 1344, addEventListener: (event, listener) => { routeListeners[event] = listener; } },
+    initialView, $: () => ({ focus() {} }),
     siteId: 'site-a', state: { sites: [{ id: 'site-a' }, { id: 'site-b' }] },
     savedViewsCache: { data: savedViews }, selectedViewId,
     siteTasks: () => tasks,
-    t: key => messages.it[key] ?? key, esc: escapeHtml,
+    t: key => messages[context.language][key] ?? key, esc: escapeHtml,
     canCloseTodayTask: () => true, moduleVisible: () => true,
     go: next => {
       routes.push(next);
@@ -49,7 +51,7 @@ function originUi({ tasks = [], view = 'today', hash = '#today', filters = blank
     showCoreDetail() {}, coreFilters: { deviations: { status: '', priority: '' }, progress: { wbsId: '' } },
     // Session boundary dependencies: clearSession must drop the origin context too.
     reportPrintIntent: null, lastReport: null, overviewCache: new Map(), siteRolesCache: new Map(),
-    pendingLanguage: undefined, language: 'it', interfaceLanguage: () => 'it', actor: '', loadError: null,
+    pendingLanguage: undefined, interfaceLanguage: () => 'it', actor: '', loadError: null,
     offlineScope: undefined, sessionExpiredNotice: false, pendingOps: [], session: { user: { id: 'synthetic' } },
     loading: false, storageError: false, accountLock: async run => run(), forgetActive: async () => {},
     document: { addEventListener: (type, listener) => { handlers[type] = listener; } },
@@ -58,6 +60,9 @@ function originUi({ tasks = [], view = 'today', hash = '#today', filters = blank
     if (!(name in context)) context[name] = () => {};
   }
   runInNewContext([
+    slice('const LOGIN_PANEL_HASH', 'let session = null;'),
+    slice('function handleRouteChange()', 'let loginRetryUntil'),
+    source.split('\n').find(line => line.startsWith("window.addEventListener('hashchange'")),
     slice('let originContext = null;', 'let wbsView'),
     slice('function filteredTasks()', 'const currentViewState ='),
     slice('function openTodayAction(', 'function runTodayQuick('),
@@ -66,7 +71,7 @@ function originUi({ tasks = [], view = 'today', hash = '#today', filters = blank
     slice('function navigateFromMenu(', 'function selectSite('),
     slice('function selectSite(', 'function showModal('),
     slice("document.addEventListener('click',", "document.addEventListener('submit',"),
-    'globalThis.originState = () => originContext;\nglobalThis.setOrigin = value => { originContext = value; };',
+    'globalThis.originState = () => originContext;\nglobalThis.originSelection = originSelection;\nglobalThis.setOrigin = value => { originContext = value; };',
   ].join('\n'), context);
   const command = dataset => handlers.click({
     target: { closest: selector => selector === '#navigation a, .more-nav a' ? null : { dataset } },
@@ -76,7 +81,8 @@ function originUi({ tasks = [], view = 'today', hash = '#today', filters = blank
     target: { closest: selector => selector === '#navigation a, .more-nav a' ? { getAttribute: () => href } : null },
     preventDefault() { prevented.push(href); },
   });
-  return { context, routes, renders, prevented, command, nav, origin: () => context.originState() };
+  return { context, routes, renders, prevented, command, nav,
+    route: () => routeListeners.hashchange(), origin: () => context.originState() };
 }
 
 test('a task opened from Today becomes a contextual row with provenance and two ways out', () => {
@@ -163,21 +169,44 @@ test('the menu restores the active saved view instead of a dirty filter state', 
   assert.deepEqual(plain(ui.context.filteredTasks().map(row => row.id)), ['saved-row']);
 });
 
-test('browser back from the contextual list returns to Today and drops the context', () => {
-  const listeners = {};
-  const context = {
-    location: { hash: '#today' }, view: 'tasks',
-    window: { innerWidth: 1344, addEventListener: (event, listener) => { listeners[event] = listener; } },
-    initialView, originContext: { source: 'today', taskId: 't1', returnTo: 'today' },
-    closeModal() {}, render() {}, $: () => ({ focus() {} }),
-  };
-  const listener = source.split('\n').find(line => line.startsWith("window.addEventListener('hashchange'"));
-  runInNewContext(`${slice('const LOGIN_PANEL_HASH', 'let session = null;')}\n`
-    + `${slice('function scrollToLoginPanel', 'let loginRetryUntil')}\n${listener}\n`
-    + 'globalThis.originState = () => originContext;\nglobalThis.viewState = () => view;', context);
-  listeners.hashchange();
-  assert.equal(context.originState(), null);
-  assert.equal(context.viewState(), 'today');
+test('browser Forward explains the general list without restoring the point selection (IT/EN)', () => {
+  const tasks = Array.from({ length: 18 }, (_, index) => task(`t${index}`));
+  for (const language of ['it', 'en']) {
+    const ui = originUi({ tasks, language });
+    ui.context.openTodayAction({ dataset: { kind: 'task', id: 't5' } });
+    ui.route();
+    assert.equal(ui.context.view, 'tasks');
+    assert.deepEqual(plain(ui.context.filteredTasks().map(row => row.id)), ['t5']);
+
+    ui.context.location.hash = '#today';
+    ui.route();
+    assert.equal(ui.context.view, 'today');
+    assert.equal(ui.context.originSelection(), null);
+    assert.deepEqual(plain(ui.origin()), { source: 'today', returnTo: 'today', generalList: true });
+
+    ui.context.location.hash = '#tasks';
+    ui.route();
+    assert.equal(ui.context.view, 'tasks');
+    assert.equal(ui.context.filteredTasks().length, 18);
+    assert.equal(ui.context.originSelection(), null);
+    const banner = ui.context.originBannerMarkup();
+    assert.ok(banner.includes(messages[language].originGeneralList), language);
+    assert.ok(banner.includes(messages[language].originForwardGeneral), language);
+    assert.ok(banner.includes(messages[language].originBackToday), language);
+    assert.match(banner, /role="status"/);
+    assert.doesNotMatch(banner, /origin-clear|originFromToday/);
+
+    // Another Back/Forward cycle keeps explaining the same general-list result.
+    ui.context.location.hash = '#today'; ui.route();
+    ui.context.location.hash = '#tasks'; ui.route();
+    assert.ok(ui.context.originBannerMarkup().includes(messages[language].originForwardGeneral));
+    assert.equal(ui.context.filteredTasks().length, 18);
+
+    ui.context.navigateFromMenu('tasks');
+    assert.equal(ui.origin(), null);
+    assert.equal(ui.context.originBannerMarkup(), '');
+    assert.equal(ui.context.filteredTasks().length, 18);
+  }
 });
 
 test('a reload starts from the general list because the origin context lives only in memory', () => {

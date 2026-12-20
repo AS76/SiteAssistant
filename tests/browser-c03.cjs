@@ -188,6 +188,36 @@ async function session(env, viewport, { mobile = false, loseInspectionResponse =
     check: () => { assert.deepEqual(errors, [], 'Page errors'); assert.deepEqual(unexpected, [], 'External requests'); } };
 }
 
+async function checkTaskForward(page, env) {
+  const taskFromToday = page.locator(`[data-command=today-open][data-kind=task][data-id="${env.task.id}"]`);
+  await taskFromToday.click();
+  await page.waitForURL(url => url.hash === '#tasks');
+  await page.locator('#task-results').waitFor({ state: 'visible' });
+  await hasText(page.locator('.origin-banner'), 'Da Oggi');
+  assert.equal(await page.locator('#task-results [data-command=detail]').count(), 1);
+
+  await page.goBack();
+  await page.waitForURL(url => url.hash === '#today');
+  await page.locator('.today-content').waitFor({ state: 'visible' });
+  await page.goForward();
+  await page.waitForURL(url => url.hash === '#tasks');
+  const banner = page.locator('.origin-banner');
+  await hasText(banner, 'Elenco generale delle attività');
+  await hasText(banner, 'Dopo Avanti, la selezione «Da Oggi» non viene ripristinata');
+  assert.ok(await page.locator('#task-results [data-command=detail]').count() > 1);
+  await absent(banner.locator('[data-command=origin-clear]'));
+  await noOverflow(page);
+
+  await page.locator('#language').click();
+  await hasText(banner, 'General task list');
+  await hasText(banner, 'After Forward, the “From Today” selection is not restored');
+  await page.locator('#language').click();
+  await hasText(banner, 'Elenco generale delle attività');
+  await banner.locator('[data-command=origin-back]').click();
+  await page.waitForURL(url => url.hash === '#today');
+  await absent(page.locator('.origin-banner'));
+}
+
 async function openTask(page, env) {
   await go(page, 'tasks');
   const card = page.locator(`[data-command=detail][data-id="${env.task.id}"]`).first();
@@ -256,6 +286,7 @@ async function readPath(s, env) {
   }
   assert.equal(await row.count(), 1);
   await noOverflow(page);
+  await checkTaskForward(page, env);
   await row.click();
   await hasText(page.locator('#modal [data-detail-panel=data]'), 'Synthetic access clearance awaited');
   assert.equal(new URL(page.url()).hash, '#today');
