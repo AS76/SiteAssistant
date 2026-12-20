@@ -22,6 +22,7 @@ function freezeServerDay() {
   const RealDate = Date;
   globalThis.Date = class extends RealDate {
     constructor(...args) { super(...(args.length ? args : [DAY])); }
+    static now() { return RealDate.parse(DAY); }
   };
 }
 
