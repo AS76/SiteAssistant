@@ -1947,19 +1947,23 @@ export async function apply(db, { password = process.env.NORTHLINE_SEED_PASSWORD
     // read-only preflight semantics on refusal and runs before lockSites or any
     // fixture write; upgrades use an explicit reset/rebuild instead.
     await gateDemoSeedApply(tx);
+    const registeredSites = await ledgerKeys(tx, 'sites', true);
     const counts = { sites: await insert(tx, 'sites', tables.get('sites')) };
     await lockSites(tx, tables.get('sites'));
     if (demoSandbox) {
       for (const site of tables.get('sites')) {
+        // Initialising a newly adopted shell is distinct from a compatible
+        // reapply: an existing fixture shell belongs to the site's operational
+        // life and its sandbox choice is never rewritten here.
+        if (registeredSites.has(site.id)) continue;
         await tx.run('UPDATE sites SET demo_sandbox = TRUE WHERE id = ? AND NOT demo_sandbox', site.id);
       }
     }
-    // A site that already existed before this dataset declared the preset keeps
-    // a NULL column, and NULL falls back to the standard preset that excludes
-    // the strict modules: the seeded editors would then be locked out of the
-    // documents and quality registers their own fixtures populate. Fill only
-    // the NULL case so an operator's explicit choice is never overwritten.
+    // Fill the preset only when this dataset first adopts the shell. NULL then
+    // falls back to the standard preset that excludes strict modules, while a
+    // later NULL or explicit value is operational state and survives reapply.
     for (const site of tables.get('sites')) {
+      if (registeredSites.has(site.id)) continue;
       await tx.run("UPDATE sites SET module_preset = 'full' WHERE id = ? AND module_preset IS NULL", site.id);
     }
     for (const [table, plannedRows] of tables) {
@@ -2122,6 +2126,12 @@ export async function resetForRebuild(db) {
     await lockSites(tx, tables.get('sites'));
     const removed = await removeFixtures(tx, tables, { shells: false });
     await clearNorthlineFixtures(tx, { keep: ['sites', 'users'] });
+    // The shell survives for its inbound user references, but an explicit
+    // rebuild still adopts the current fixture window just like a fresh seed.
+    for (const site of tables.get('sites')) {
+      await tx.run('UPDATE sites SET start_date = ?, end_date = ? WHERE id = ?',
+        site.start_date, site.end_date, site.id);
+    }
     await gateDemoSeedApply(tx, { rebuild: true });
     return removed;
   });

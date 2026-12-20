@@ -138,9 +138,11 @@ seed (or a seed after an explicit reset) is allowed and records the current fing
 A compatible apply uses **insert-if-missing** semantics. Existing fixture rows are never updated by
 FITT or Northline, while missing fixtures and ledger registrations may be inserted. User edits to
 fixture tasks, diary entries, progress steps, declarations and attachments, and user-created
-declarations, attachments, operational links and memberships survive. Apply never infers a recipe
-change from those edits and never resets, parks, remaps or deletes anything to make generations
-converge.
+declarations, attachments, operational links and memberships survive. If an unregistered diary
+row already owns a planned `(site, day, shift)` slot, that occupant stays untouched and only the
+blocked fixture diary and its fixture media are skipped; no identity or attachment is remapped.
+Apply never infers a recipe change from those edits and never resets, parks, remaps or deletes
+anything to make generations converge.
 
 A changed recipe requires a deliberate rebuild. The preferred route is `npm run demo:rebuild` on
 an empty target. For an already populated disposable demo, run both explicit rebuilds at the same

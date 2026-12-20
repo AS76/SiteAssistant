@@ -408,19 +408,18 @@ test('every seeded member can open the registers the fixtures populate', t => wi
   }
 }));
 
-// Sites seeded by an older dataset revision keep module_preset NULL, and NULL
-// falls back to the minimal preset that excludes the strict modules, including
-// documents and quality. The reapply must fill that gap without touching a
-// preset somebody chose.
-test('reapply fills a missing module preset and leaves a chosen one alone', t => withDemoEnvironment(async () => {
+// The first adoption fills NULL with the full preset its fixtures need. Once
+// the shell belongs to the ledger, both a chosen preset and a later NULL are
+// operational edits: compatible reapply must leave them exactly as they are.
+test('compatible reapply preserves every module preset edit on an existing shell', t => withDemoEnvironment(async () => {
   const { db } = await seed(t);
   const site = await db.get("SELECT id FROM sites WHERE code = 'NL-IT-01'");
   assert.equal((await db.get('SELECT module_preset FROM sites WHERE id = ?', site.id)).module_preset, 'full');
 
   await db.run('UPDATE sites SET module_preset = NULL WHERE id = ?', site.id);
   await apply(db, { password: 'preset-test-password' });
-  assert.equal((await db.get('SELECT module_preset FROM sites WHERE id = ?', site.id)).module_preset, 'full',
-    'a NULL preset is filled on reapply');
+  assert.equal((await db.get('SELECT module_preset FROM sites WHERE id = ?', site.id)).module_preset, null,
+    'a user-cleared preset is not restored by reapply');
 
   await db.run("UPDATE sites SET module_preset = 'minimal' WHERE id = ?", site.id);
   await apply(db, { password: 'preset-test-password' });

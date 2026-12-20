@@ -1308,12 +1308,12 @@ export async function resetAndApply(db, { demoSandbox = isDemoSandbox() } = {}) 
     // It is never selected by apply itself.
     await gateDemoSeedApply(tx, { rebuild: true });
     const resetResult = await resetFixtures(tx);
-    const counts = await applyFixtures(tx, demoSandbox);
+    const counts = await applyFixtures(tx, demoSandbox, { rebuild: true });
     return { reset: resetResult, counts };
   }, { atomic: true });
 }
 
-async function applyFixtures(db, demoSandbox) {
+async function applyFixtures(db, demoSandbox, { rebuild = false } = {}) {
   // Resolve the password before any write so an invalid DEMO_FITT_PASSWORD fails
   // closed; one hash is drawn per apply and reused for the five owner accounts.
   const ownerPasswordHash = await hashPassword(fittOwnerPassword());
@@ -1325,31 +1325,31 @@ async function applyFixtures(db, demoSandbox) {
   db = { ...storage,
     wasInserted: (table, recordId) => insertedRows.has(`${table}\0${recordId}`),
     run: async (sql, ...args) => {
-    const insert = /^\s*INSERT INTO (\w+)\s*\(\s*id\s*,/.exec(sql);
-    if (!insert) {
-      const table = /^\s*INSERT INTO (\w+)/.exec(sql)?.[1];
-      const columns = compositeKeys[table];
+      const insert = /^\s*INSERT INTO (\w+)\s*\(\s*id\s*,/.exec(sql);
+      if (!insert) {
+        const table = /^\s*INSERT INTO (\w+)/.exec(sql)?.[1];
+        const columns = compositeKeys[table];
+        const result = await storage.run(sql, ...args);
+        if (columns) {
+          // Composite fixture inserts bind their primary key columns first.
+          const key = args.slice(0, columns.length);
+          if (result.rowCount > 0) await recordFixture(storage, table, key);
+          else if (table !== 'site_members') await requireRegistered(storage, table, JSON.stringify(key.map(String)));
+        }
+        return result;
+      }
+      const [, table] = insert;
+      const recordId = args[0];
+      const existing = await storage.get(`SELECT id FROM ${table} WHERE id = ?${lock}`, recordId);
+      if (existing) await requireRegistered(storage, table, recordId);
+      else sql = sql.split(/\s+ON CONFLICT\b/i, 1)[0];
       const result = await storage.run(sql, ...args);
-      if (columns) {
-        // Composite fixture inserts bind their primary key columns first.
-        const key = args.slice(0, columns.length);
-        if (result.rowCount > 0) await recordFixture(storage, table, key);
-        else if (table !== 'site_members') await requireRegistered(storage, table, JSON.stringify(key.map(String)));
+      if (!existing && result.rowCount > 0) {
+        insertedRows.add(`${table}\0${recordId}`);
+        await recordFixture(storage, table, recordId);
       }
       return result;
-    }
-    const [, table] = insert;
-    const recordId = args[0];
-    const existing = await storage.get(`SELECT id FROM ${table} WHERE id = ?${lock}`, recordId);
-    if (existing) await requireRegistered(storage, table, recordId);
-    else sql = sql.split(/\s+ON CONFLICT\b/i, 1)[0];
-    const result = await storage.run(sql, ...args);
-    if (!existing && result.rowCount > 0) {
-      insertedRows.add(`${table}\0${recordId}`);
-      await recordFixture(storage, table, recordId);
-    }
-    return result;
-  } };
+    } };
   const referenceSite = await db.get('SELECT demo_sandbox FROM sites WHERE code = ?', SITES[0]);
   const counts = {};
   const mediaBySite = Map.groupBy(MEDIA, entry => entry.site);
@@ -1371,6 +1371,13 @@ async function applyFixtures(db, demoSandbox) {
     }
     const siteId = site.id;
     const at2 = at;
+    if (rebuild && !db.wasInserted('sites', siteId)) {
+      // reset-apply deliberately restores shell metadata too. Ordinary apply
+      // never takes this branch and leaves every existing fixture row alone.
+      await db.run(`UPDATE sites SET name = ?, location = ?, jurisdiction = ?, time_zone = ?,
+        start_date = ?, end_date = ?, demo_sandbox = sites.demo_sandbox OR ${demoSandbox ? 'TRUE' : 'FALSE'} WHERE id = ?`,
+      meta.name, meta.location, FITT_JURISDICTION[code], FITT_TIME_ZONE[code], meta.start, meta.end, siteId);
+    }
 
     // Create the site's own owner account even when the database starts empty and
     // the base seed never ran. ON CONFLICT keeps a reapply idempotent: the owner is
@@ -1763,7 +1770,13 @@ async function applyFixtures(db, demoSandbox) {
       const operationalDate = workingDate(code, index);
       // Keep the original Friday shift in identity keys; all displayed entries describe daytime work.
       const diaryId = diaryKey(code, index);
-      if (await db.get('SELECT id FROM diary WHERE id = ?', diaryId)) await requireRegistered(db, 'diary', diaryId);
+      if (await db.get('SELECT id FROM diary WHERE id = ?', diaryId)) {
+        await requireRegistered(db, 'diary', diaryId);
+      } else if (await db.get("SELECT id FROM diary WHERE site_id = ? AND operational_date = ? AND shift = 'day'", siteId, operationalDate)) {
+        // An operational row outside the ledger owns its slot. Leave that row
+        // and its media alone; insert-if-missing must not remap either one.
+        continue;
+      }
       const diaryCreatedAt = `${operationalDate}T16:00:00.000Z`;
       await db.run(`INSERT INTO diary (id, site_id, operational_date, shift, plan, actual, impediments, next_step, created_at, time_zone, day_cutoff_time)
         VALUES (?, ?, ?, 'day', ?, ?, ?, ?, ?, ?, '06:00')
@@ -1777,7 +1790,10 @@ async function applyFixtures(db, demoSandbox) {
     // rows exist. The uploader is the site's own synthetic owner; created_at matches
     // the target row clock. Existing fixture rows are never updated on reapply.
     for (const entry of mediaBySite.get(code) ?? []) {
-      const createdAt = entry.entity_type === 'diary' ? mediaCreatedAt.get(entry.entity_id) ?? at2 : at2;
+      // No attachment is created for a fixture diary row whose occupied slot
+      // was deliberately skipped above.
+      if (entry.entity_type === 'diary' && !mediaCreatedAt.has(entry.entity_id)) continue;
+      const createdAt = entry.entity_type === 'diary' ? mediaCreatedAt.get(entry.entity_id) : at2;
       const { row } = fittMediaAttachment(entry, { siteId, uploadedBy: owner.id, createdAt });
       await db.run(`INSERT INTO attachments
         (id, site_id, entity_type, entity_id, filename, mime, size, content_sha256, storage_locator, uploaded_by, created_at)

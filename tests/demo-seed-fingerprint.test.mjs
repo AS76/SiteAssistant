@@ -41,6 +41,7 @@ async function modifyOperationalRows(db) {
   await db.run("UPDATE attachments SET filename = 'user-renamed-fixture.txt' WHERE id = ?", attachment.id);
 
   const site = await db.get("SELECT id FROM sites WHERE code = 'NL-IT-01'");
+  await db.run('UPDATE sites SET demo_sandbox = FALSE, module_preset = NULL WHERE id = ?', site.id);
   const diary = await db.get('SELECT * FROM diary WHERE site_id = ? ORDER BY id LIMIT 1', site.id);
   const customAttachmentId = randomUUID();
   await db.run(`INSERT INTO attachments
@@ -69,6 +70,7 @@ async function modifyOperationalRows(db) {
   customDeclarationId, site.id, freeItem.id, actor.user_id);
 
   return {
+    site: await db.get('SELECT * FROM sites WHERE id = ?', site.id),
     task: await db.get('SELECT * FROM tasks WHERE id = ?', task.id),
     declaration: await db.get('SELECT * FROM progress_declarations WHERE id = ?', declaration.id),
     attachment: await db.get('SELECT * FROM attachments WHERE id = ?', attachment.id),
@@ -79,6 +81,7 @@ async function modifyOperationalRows(db) {
 }
 
 async function assertOperationalRows(db, expected) {
+  assert.deepEqual(await db.get('SELECT * FROM sites WHERE id = ?', expected.site.id), expected.site);
   assert.deepEqual(await db.get('SELECT * FROM tasks WHERE id = ?', expected.task.id), expected.task);
   assert.deepEqual(await db.get('SELECT * FROM progress_declarations WHERE id = ?', expected.declaration.id), expected.declaration);
   assert.deepEqual(await db.get('SELECT * FROM attachments WHERE id = ?', expected.attachment.id), expected.attachment);
@@ -95,8 +98,9 @@ test('fgate-v1 is stable, anchor-sensitive and covers every generation source', 
 
   const directory = await mkdtemp(join(tmpdir(), 'demo-fingerprint-recipe-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
-  const sources = ['checklists.mjs', 'demo-fixture-dates.mjs', 'demo-media.mjs', 'demo-reference-day.mjs',
-    'seed-demo.mjs', 'seed-northline.mjs', 'demo-seed-fingerprint.mjs'];
+  const sources = ['checklists.mjs', 'correspondence.mjs', 'demo-fixture-dates.mjs', 'demo-media.mjs',
+    'demo-reference-day.mjs', 'demo-seed-registry.mjs', 'deviations.mjs', 'seed-demo.mjs', 'seed-northline.mjs',
+    'wbs.mjs', 'demo-seed-fingerprint.mjs'];
   await Promise.all(sources.map(name => cp(join('server', name), join(directory, name))));
   const copied = await import(pathToFileURL(join(directory, 'demo-seed-fingerprint.mjs')));
   const original = await copied.demoSeedFingerprint('2026-12-08');
@@ -144,6 +148,35 @@ test('compatible reapply preserves fixture edits and user declarations, attachme
   });
 });
 
+test('an unregistered diary slot and its media stay untouched without parking or remapping', async t => {
+  const db = await wbsDatabase(t, 'sqlite');
+  await withDemoEnvironment(async () => {
+    await provisionDemoFixture(db);
+    await demo.apply(db);
+    const planned = await db.get(`SELECT d.* FROM diary d JOIN sites s ON s.id = d.site_id
+      WHERE s.code = 'FITT-01' AND EXISTS (SELECT 1 FROM attachments a
+        WHERE a.entity_type = 'diary' AND a.entity_id = d.id) ORDER BY d.id LIMIT 1`);
+    const fixtureAttachment = await db.get("SELECT * FROM attachments WHERE entity_type = 'diary' AND entity_id = ?", planned.id);
+    await db.run('DELETE FROM attachments WHERE id = ?', fixtureAttachment.id);
+    await db.run("DELETE FROM demo_seed_records WHERE table_name = 'attachments' AND record_id = ?", fixtureAttachment.id);
+    await db.run('DELETE FROM diary WHERE id = ?', planned.id);
+    await db.run("DELETE FROM demo_seed_records WHERE table_name = 'diary' AND record_id = ?", planned.id);
+    const occupantId = randomUUID();
+    await db.run(`INSERT INTO diary (id, site_id, operational_date, shift, plan, actual, created_at)
+      VALUES (?, ?, ?, 'day', 'User-owned slot', 'User operational notes', '2026-12-08T12:00:00.000Z')`,
+    occupantId, planned.site_id, planned.operational_date);
+    const occupant = await db.get('SELECT * FROM diary WHERE id = ?', occupantId);
+
+    await demo.apply(db);
+    assert.deepEqual(await db.get('SELECT * FROM diary WHERE id = ?', occupantId), occupant);
+    assert.equal(await db.get('SELECT id FROM diary WHERE id = ?', planned.id), undefined,
+      'the occupied slot must not be replaced by a fixture identity');
+    assert.equal(await db.get('SELECT * FROM attachments WHERE id = ?', fixtureAttachment.id), undefined,
+      'fixture media must not move onto the user occupant');
+    assert.equal(await db.get('SELECT id FROM attachments WHERE entity_id = ?', occupantId), undefined);
+  });
+});
+
 test('explicit reset restores fixture user edits while preserving non-fixture rows and the other ledger', async t => {
   const db = await wbsDatabase(t, 'sqlite');
   await withDemoEnvironment(async () => {
@@ -151,11 +184,24 @@ test('explicit reset restores fixture user edits while preserving non-fixture ro
     const siteId = randomUUID();
     await db.run(`INSERT INTO sites (id, code, name, created_at, demo_sandbox)
       VALUES (?, 'USER-ONLY', 'User-created survivor', '2026-12-08T12:00:00.000Z', FALSE)`, siteId);
+    const fittSite = await db.get("SELECT * FROM sites WHERE code = 'FITT-01'");
+    const fittDiary = await db.get('SELECT * FROM diary WHERE site_id = ? ORDER BY id LIMIT 1', fittSite.id);
+    await db.run("UPDATE sites SET name = 'User edited shell', start_date = '2020-01-01' WHERE id = ?", fittSite.id);
+    await db.run("UPDATE diary SET plan = 'User edited fixture plan' WHERE id = ?", fittDiary.id);
+    await demo.resetAndApply(db);
+    assert.deepEqual({ ...await db.get('SELECT name, start_date FROM sites WHERE id = ?', fittSite.id) },
+      { name: fittSite.name, start_date: fittSite.start_date }, 'FITT shell metadata was not restored');
+    assert.equal((await db.get('SELECT plan FROM diary WHERE id = ?', fittDiary.id)).plan, fittDiary.plan,
+      'FITT fixture edit must be discarded only by explicit reset');
+
     const declaration = await db.get('SELECT * FROM progress_declarations ORDER BY id LIMIT 1');
     const original = await db.get('SELECT declared_percent, note FROM progress_declarations WHERE id = ?', declaration.id);
     await db.run("UPDATE progress_declarations SET declared_percent = 17, note = 'Reset must restore this fixture' WHERE id = ?", declaration.id);
-    const fittLedger = (await db.all(`SELECT table_name, record_id FROM demo_seed_records
-      WHERE table_name NOT LIKE 'northline:%' ORDER BY table_name, record_id`)).map(row => JSON.stringify(row));
+    const fittLedger = (await db.all(`SELECT fixture.table_name, fixture.record_id FROM demo_seed_records AS fixture
+      WHERE fixture.table_name NOT LIKE 'northline:%' AND NOT EXISTS (
+        SELECT 1 FROM demo_seed_records AS owner
+        WHERE owner.table_name = 'northline:' || fixture.table_name AND owner.record_id = fixture.record_id
+      ) ORDER BY fixture.table_name, fixture.record_id`)).map(row => JSON.stringify(row));
 
     // This two-step Northline reset/apply is explicit recovery, not an implicit
     // apply upgrade. It deliberately discards edits made to fixture rows.
@@ -164,8 +210,11 @@ test('explicit reset restores fixture user edits while preserving non-fixture ro
     assert.deepEqual(await db.get('SELECT declared_percent, note FROM progress_declarations WHERE id = ?', declaration.id), original,
       'reset/rebuild must return fixture rows to their seeded state');
     assert.equal((await db.get('SELECT id, code FROM sites WHERE id = ?', siteId)).code, 'USER-ONLY');
-    assert.deepEqual((await db.all(`SELECT table_name, record_id FROM demo_seed_records
-      WHERE table_name NOT LIKE 'northline:%' ORDER BY table_name, record_id`)).map(row => JSON.stringify(row)), fittLedger,
-    'the unrelated FITT ledger was changed by Northline reset/rebuild');
+    assert.deepEqual((await db.all(`SELECT fixture.table_name, fixture.record_id FROM demo_seed_records AS fixture
+      WHERE fixture.table_name NOT LIKE 'northline:%' AND NOT EXISTS (
+        SELECT 1 FROM demo_seed_records AS owner
+        WHERE owner.table_name = 'northline:' || fixture.table_name AND owner.record_id = fixture.record_id
+      ) ORDER BY fixture.table_name, fixture.record_id`)).map(row => JSON.stringify(row)), fittLedger,
+    'the non-prefixed fixture ledger changed during Northline reset/rebuild');
   });
 });

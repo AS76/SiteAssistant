@@ -10,11 +10,15 @@ import { readFile } from 'node:fs/promises';
 const VERSION = 'fgate-v1';
 const SOURCES = [
   'checklists.mjs',
+  'correspondence.mjs',
   'demo-fixture-dates.mjs',
   'demo-media.mjs',
   'demo-reference-day.mjs',
+  'demo-seed-registry.mjs',
+  'deviations.mjs',
   'seed-demo.mjs',
   'seed-northline.mjs',
+  'wbs.mjs',
 ];
 
 export async function demoSeedFingerprint(referenceDay) {

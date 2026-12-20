@@ -50,7 +50,13 @@ async function rebuild(db, password, day) {
   const module = await northlineAt(day);
   return withDemoEnvironment(async () => {
     await module.resetForRebuild(db);
-    return module.apply(db, { password });
+    const result = await module.apply(db, { password });
+    for (const planned of module.buildDataset().get('sites')) {
+      const stored = await db.get('SELECT start_date, end_date FROM sites WHERE id = ?', planned.id);
+      assert.deepEqual({ ...stored }, { start_date: planned.start_date, end_date: planned.end_date },
+        'explicit rebuild must restore the current fixture window');
+    }
+    return result;
   });
 }
 
