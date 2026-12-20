@@ -148,7 +148,9 @@ async function withRole(env, role, run) {
 async function writeResponse(page, { path: pathname, method = 'POST', status }, action) {
   const pending = page.waitForResponse(response => {
     const url = new URL(response.url());
-    return url.origin === API_ORIGIN && url.pathname === pathname && response.request().method() === method;
+    // route.fetch targets loopback and may expose that URL on the response;
+    // method + API pathname identify the write as in the existing C03 runner.
+    return url.pathname === pathname && response.request().method() === method;
   }, { timeout: 15000 });
   await action();
   const response = await pending;
