@@ -233,4 +233,180 @@ for (const driver of ['sqlite', 'pg']) {
       assert.equal((await db.all('SELECT * FROM idempotency_keys WHERE key = ?', key)).length, 1);
     });
   });
+
+  test(`S3 quality authorization on the exposed role model (${driver})`, { timeout: 60000 }, async t => {
+    t.mock.timers.enable({ apis: ['Date'], now: new Date(AT) });
+    const db = await wbsDatabase(t, driver);
+    const auth = await authFixture(db);
+    const request = requestListener(createServer(db, { storage: new MemoryObjectStorage() }));
+    const call = (path, { method = 'GET', body, role = 'owner' } = {}) => request(path, {
+      method, body, cookie: auth.cookies[role],
+    });
+    const newSite = async (label, { quality = true, members = ['owner', 'editor', 'verifier', 'viewer'] } = {}) => {
+      const site = await createSite(db, { code: randomUUID(), name: `Synthetic S3 ${label}` });
+      for (const role of members) {
+        await db.run('INSERT INTO site_members (site_id, user_id, role) VALUES (?, ?, ?)',
+          site.id, auth.users[role].id, role);
+        if (quality && role !== 'owner') {
+          await db.run(`INSERT INTO member_module_access
+            (id, site_id, user_id, module, allowed, created_at, updated_at)
+            VALUES (?, ?, ?, 'quality', TRUE, ?, ?)`,
+          randomUUID(), site.id, auth.users[role].id, AT, AT);
+        }
+      }
+      return site;
+    };
+    const place = async site => {
+      const answer = await call('/api/places', {
+        method: 'POST', body: { siteId: site.id, kind: 'zone', name: `Synthetic S3 ${site.name}` },
+      });
+      assert.equal(answer.status, 201);
+      return answer.body;
+    };
+    const createWir = (site, placeId, role = 'editor') => call('/api/quality/wirs', {
+      method: 'POST', role, body: {
+        site_id: site.id, place_id: placeId, title: 'Synthetic S3 WIR', description: 'Synthetic S3 WIR request',
+      },
+    });
+    const createNcr = (site, role = 'editor') => call('/api/quality/ncrs', {
+      method: 'POST', role, body: {
+        site_id: site.id, title: 'Synthetic S3 NCR', description: 'Synthetic S3 nonconformance',
+        severity: 'medium', responsible_company_name: 'Synthetic contractor',
+      },
+    });
+    const wirEvent = (wir, body, role) => call(`/api/quality/wirs/${wir.id}/events`, {
+      method: 'POST', role, body: { version: wir.version, ...body },
+    });
+    const ncrEvent = (ncr, body, role) => call(`/api/quality/ncrs/${ncr.id}/events`, {
+      method: 'POST', role, body: { version: ncr.version, ...body },
+    });
+    const inspection = { event: 'inspected', outcome: 'passed', note: 'Synthetic S3 independent inspection' };
+    const response = { event: 'response_recorded', disposition: 'rework', note: 'Synthetic S3 contractor response' };
+    const assertError = (answer, status, code) => {
+      assert.equal(answer.status, status);
+      assert.equal(answer.body.code, code);
+    };
+
+    await t.test('the quality module gate refuses reads and writes everywhere in the scenario', async () => {
+      const site = await newSite('module off', { quality: false });
+      const placeId = (await place(site)).id;
+      const wir = await createWir(site, placeId, 'owner');
+      const ncr = await createNcr(site, 'owner');
+      assert.equal(wir.status, 201);
+      assert.equal(ncr.status, 201);
+      for (const kind of ['wirs', 'ncrs']) {
+        assertError(await call(`/api/quality/${kind}?site_id=${site.id}`, { role: 'editor' }), 403, 'MODULE_FORBIDDEN');
+      }
+      assertError(await call(`/api/quality/wirs/${wir.body.id}`, { role: 'editor' }), 403, 'MODULE_FORBIDDEN');
+      assertError(await call(`/api/quality/ncrs/${ncr.body.id}`, { role: 'editor' }), 403, 'MODULE_FORBIDDEN');
+      assertError(await createWir(site, placeId, 'editor'), 403, 'MODULE_FORBIDDEN');
+      assertError(await createNcr(site), 403, 'MODULE_FORBIDDEN');
+      assertError(await wirEvent(wir.body, inspection, 'editor'), 403, 'MODULE_FORBIDDEN');
+      assertError(await ncrEvent(ncr.body, { event: 'issued' }, 'editor'), 403, 'MODULE_FORBIDDEN');
+      assert.equal((await call(`/api/quality/wirs/${wir.body.id}`)).body.status, 'requested');
+      assert.equal((await call(`/api/quality/ncrs/${ncr.body.id}`)).body.status, 'draft');
+    });
+
+    await t.test('viewer can read both registers but cannot create, transition or inspect', async () => {
+      const site = await newSite('viewer');
+      const placeId = (await place(site)).id;
+      const wir = await createWir(site, placeId, 'owner');
+      const ncr = await createNcr(site);
+      assert.equal(wir.status, 201);
+      assert.equal(ncr.status, 201);
+      const issued = await ncrEvent(ncr.body, { event: 'issued' }, 'editor');
+      assert.equal(issued.status, 200);
+      const recorded = await ncrEvent(issued.body, response, 'editor');
+      assert.equal(recorded.status, 200);
+      for (const kind of ['wirs', 'ncrs']) {
+        const path = `/api/quality/${kind}`;
+        assert.equal((await call(`${path}?site_id=${site.id}`, { role: 'viewer' })).status, 200);
+        assert.equal((await call(`${path}/${kind === 'wirs' ? wir.body.id : ncr.body.id}`, { role: 'viewer' })).status, 200);
+      }
+      assertError(await createWir(site, placeId, 'viewer'), 403, 'FORBIDDEN');
+      assertError(await createNcr(site, 'viewer'), 403, 'FORBIDDEN');
+      assertError(await wirEvent(wir.body, inspection, 'viewer'), 403, 'FORBIDDEN');
+      assertError(await ncrEvent(recorded.body, { event: 'response_accepted' }, 'viewer'), 403, 'FORBIDDEN');
+      assertError(await ncrEvent(recorded.body, { event: 'cancelled', note: 'Synthetic viewer attempt' }, 'viewer'), 403, 'FORBIDDEN');
+      assert.equal((await call(`/api/quality/wirs/${wir.body.id}`)).body.status, 'requested');
+      assert.equal((await call(`/api/quality/ncrs/${ncr.body.id}`)).body.status, 'response_recorded');
+    });
+
+    await t.test('only the actual legacy capabilities authorize writing, independent verification and self-review refusal', async () => {
+      const site = await newSite('legacy capabilities');
+      const placeId = (await place(site)).id;
+      const ownWir = await createWir(site, placeId, 'editor');
+      assert.equal(ownWir.status, 201);
+      assertError(await wirEvent(ownWir.body, inspection, 'editor'), 409, 'QUALITY_WIR_SELF_INSPECT');
+      assertError(await wirEvent(ownWir.body, inspection, 'verifier'), 403, 'FORBIDDEN');
+      const inspected = await wirEvent(ownWir.body, inspection, 'owner');
+      assert.equal(inspected.status, 200);
+      assert.equal((await wirEvent(inspected.body, { event: 'closed' }, 'editor')).status, 200);
+
+      // Deliberately no shadow-only site_manager assignment: the application
+      // cannot assign that role. In the exposed legacy model, owner/editor hold
+      // verify; a membership named verifier does not itself grant the capability.
+      const independent = await createWir(site, placeId, 'owner');
+      assert.equal(independent.status, 201);
+      const byEditor = await wirEvent(independent.body, inspection, 'editor');
+      assert.equal(byEditor.status, 200);
+      assert.equal(byEditor.body.inspectorId, auth.users.editor.id);
+
+      const ncr = await createNcr(site);
+      assert.equal(ncr.status, 201);
+      const issued = await ncrEvent(ncr.body, { event: 'issued' }, 'editor');
+      assert.equal(issued.status, 200);
+      const recorded = await ncrEvent(issued.body, response, 'editor');
+      assert.equal(recorded.status, 200);
+      assertError(await ncrEvent(recorded.body, { event: 'response_accepted' }, 'verifier'), 403, 'FORBIDDEN');
+      assertError(await ncrEvent(recorded.body, { event: 'response_accepted' }, 'editor'), 409, 'QUALITY_NCR_SELF_ACCEPT');
+      const accepted = await ncrEvent(recorded.body, { event: 'response_accepted' }, 'owner');
+      assert.equal(accepted.status, 200);
+      const uploaded = await call(`/api/quality/ncrs/${ncr.body.id}/attachment`, {
+        method: 'POST', role: 'editor', body: PDF_INPUT,
+      });
+      assert.equal(uploaded.status, 201);
+      const afterUpload = (await call(`/api/quality/ncrs/${ncr.body.id}`)).body;
+      const verification = { event: 'resolution_verified', resolution_evidence_note: 'Synthetic S3 resolution evidence' };
+      assertError(await ncrEvent(afterUpload, verification, 'verifier'), 403, 'FORBIDDEN');
+      assertError(await ncrEvent(afterUpload, verification, 'editor'), 409, 'QUALITY_NCR_SELF_VERIFY');
+      const verified = await ncrEvent(afterUpload, verification, 'owner');
+      assert.equal(verified.status, 200);
+      assert.equal((await ncrEvent(verified.body, { event: 'closed' }, 'editor')).status, 200);
+    });
+
+    await t.test('foreign ids are absent and every list is scoped to its own site', async () => {
+      const siteA = await newSite('foreign A', { members: ['owner', 'editor'] });
+      const siteB = await newSite('foreign B', { members: ['owner', 'editor', 'viewer'] });
+      const placeA = await place(siteA);
+      const placeB = await place(siteB);
+      const wirA = await createWir(siteA, placeA.id);
+      const ncrA = await createNcr(siteA);
+      const wirB = await createWir(siteB, placeB.id);
+      const ncrB = await createNcr(siteB);
+      for (const answer of [wirA, ncrA, wirB, ncrB]) assert.equal(answer.status, 201);
+
+      // The viewer is a member of B only: detail ids in A cannot be discovered.
+      assertError(await call(`/api/quality/wirs/${wirA.body.id}`, { role: 'viewer' }), 404, 'QUALITY_WIR_NOT_FOUND');
+      assertError(await call(`/api/quality/ncrs/${ncrA.body.id}`, { role: 'viewer' }), 404, 'QUALITY_NCR_NOT_FOUND');
+      // Lists do not turn an inaccessible site into an enumerable empty resource:
+      // the live API denies it. An accessible list is empty before its own rows
+      // exist and, once populated, never contains foreign rows.
+      for (const kind of ['wirs', 'ncrs']) {
+        assertError(await call(`/api/quality/${kind}?site_id=${siteA.id}`, { role: 'viewer' }), 403, 'MODULE_FORBIDDEN');
+        const inB = await call(`/api/quality/${kind}?site_id=${siteB.id}`, { role: 'viewer' });
+        assert.equal(inB.status, 200);
+        const ownId = kind === 'wirs' ? wirB.body.id : ncrB.body.id;
+        const foreignId = kind === 'wirs' ? wirA.body.id : ncrA.body.id;
+        assert.deepEqual(inB.body.map(row => row.id), [ownId]);
+        assert.equal(inB.body.some(row => row.id === foreignId), false);
+      }
+      const emptySite = await newSite('foreign empty', { members: ['owner', 'viewer'] });
+      for (const kind of ['wirs', 'ncrs']) {
+        const empty = await call(`/api/quality/${kind}?site_id=${emptySite.id}`, { role: 'viewer' });
+        assert.equal(empty.status, 200);
+        assert.deepEqual(empty.body, []);
+      }
+    });
+  });
 }
