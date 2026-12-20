@@ -631,3 +631,378 @@ test('active FITT presence follows each national calendar around the reference d
     else assert.ok(diary.length > 0 && attendance.length > 0, 'FITT-04 keeps its concluded fixture');
   }
 });
+
+const ACTIVE_FITT_SITES = ['FITT-01', 'FITT-02', 'FITT-03'];
+const OLD_FITT_CLOCK = '2026-11-24T08:00:00.000Z';
+
+const addCalendarDays = (day, days) => {
+  const value = new Date(`${day}T12:00:00.000Z`);
+  value.setUTCDate(value.getUTCDate() + days);
+  return value.toISOString().slice(0, 10);
+};
+
+// The pre-calendar revision used the naive weekday grid anchored at SITE_META.start.
+const naiveGridDate = (start, index) =>
+  addCalendarDays(start, Math.floor(index / 5) * 7 + index % 5);
+
+// Every table from a fresh SQLite test database, with the per-apply random
+// password salt removed so two independently applied databases compare equal.
+async function seedSnapshot(db) {
+  const tables = (await db.all(`SELECT name FROM main.sqlite_schema
+    WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name <> 'schema_migrations'
+    ORDER BY name`)).map(row => row.name);
+  const result = {};
+  for (const table of tables) {
+    result[table] = (await db.all(`SELECT * FROM "${table}"`)).map(row => {
+      const copy = { ...row };
+      if (table === 'users') delete copy.password_hash;
+      return JSON.stringify(copy);
+    }).sort();
+  }
+  return result;
+}
+
+async function simulateOldFittCalendar(db, demo, { skipFitt01Index17 = false } = {}) {
+  const meta = demo.plan().SITE_META;
+  const media = demo.mediaPlan().filter(entry => entry.kind === 'diary' && ACTIVE_FITT_SITES.includes(entry.site));
+  for (const code of ACTIVE_FITT_SITES) {
+    const site = await db.get('SELECT id FROM sites WHERE code = ?', code);
+    const entries = media.filter(entry => entry.site === code);
+    const oldDateById = new Map(entries.map(entry => [entry.entity_id, naiveGridDate(meta[code].start, entry.index)]));
+    if (skipFitt01Index17 && code === 'FITT-01') {
+      const skipped = entries.find(entry => entry.index === 17);
+      oldDateById.delete(skipped.entity_id);
+      await db.run('DELETE FROM diary WHERE id = ?', skipped.entity_id);
+      await db.run("DELETE FROM demo_seed_records WHERE table_name = 'diary' AND record_id = ?", skipped.entity_id);
+    }
+    const dayRows = await db.all("SELECT id FROM diary WHERE site_id = ? AND shift = 'day'", site.id);
+    let park = 0;
+    for (const row of dayRows) {
+      await db.run('UPDATE diary SET operational_date = ? WHERE id = ?',
+        addCalendarDays('2098-01-01', park++), row.id);
+    }
+    for (const [recordId, oldDate] of oldDateById) {
+      await db.run("UPDATE diary SET operational_date = ?, created_at = ?, time_zone = 'Europe/Rome' WHERE id = ?",
+        oldDate, OLD_FITT_CLOCK, recordId);
+    }
+    await db.run("UPDATE attachments SET created_at = ? WHERE site_id = ? AND entity_type = 'diary'",
+      OLD_FITT_CLOCK, site.id);
+
+    const workRows = await db.all(`SELECT w.id, w.operational_date FROM work_days w
+      JOIN employees e ON e.id = w.employee_id
+      WHERE w.site_id = ? AND e.employee_no <> 'DEMO-C03'`, site.id);
+    const workingDates = [...new Set(workRows.map(row => row.operational_date))].sort();
+    const indexByDate = new Map(workingDates.map((day, index) => [day, index]));
+    for (const row of workRows) {
+      const index = indexByDate.get(row.operational_date);
+      assert.notEqual(index, undefined, `${code}: unexpected work day ${row.operational_date}`);
+      await db.run('UPDATE work_days SET operational_date = ?, created_at = ? WHERE id = ?',
+        naiveGridDate(meta[code].start, index), OLD_FITT_CLOCK, row.id);
+    }
+    await db.run(`UPDATE time_bookings SET created_at = ? WHERE site_id = ?
+      AND work_day_id IN (SELECT w.id FROM work_days w JOIN employees e ON e.id = w.employee_id
+        WHERE w.site_id = ? AND e.employee_no <> 'DEMO-C03')`, OLD_FITT_CLOCK, site.id, site.id);
+  }
+}
+
+test('apply reconciles old calendar diary slots with a fresh rebuild', async t => {
+  const { wbsDatabase } = await import('./helpers/wbs.mjs');
+  const { provisionDemoFixture, withDemoEnvironment } = await import('./helpers/demo-seed.mjs');
+  const reference = '2026-12-08';
+  const restore = withEnv(reference);
+  let demo;
+  try {
+    demo = await import(`../server/seed-demo.mjs?upgrade-diary=${Date.now()}`);
+  } finally {
+    restore();
+  }
+  const fresh = await wbsDatabase(t, 'sqlite');
+  const upgrade = await wbsDatabase(t, 'sqlite');
+  await provisionDemoFixture(fresh);
+  await provisionDemoFixture(upgrade);
+  await withDemoEnvironment(() => demo.apply(fresh));
+  await withDemoEnvironment(() => demo.apply(upgrade));
+  // Simulate representative rows from a previous revision rather than checking
+  // out that revision (CI checkouts are shallow): the old naive calendar grid,
+  // old clock on diary/attendance/bookings/attachments. The old shape is written
+  // through public dataset identities and the demo ledger only.
+  await simulateOldFittCalendar(upgrade, demo);
+
+  for (const code of ACTIVE_FITT_SITES) {
+    const oldDates = await upgrade.all(`SELECT operational_date FROM diary d JOIN sites s ON s.id = d.site_id
+      WHERE s.code = ? AND d.shift = 'day' ORDER BY operational_date`, code);
+    assert.ok(oldDates.some(row => !isWorkingDay(row.operational_date, FITT_CALENDAR[code])),
+      `${code}: simulated old rows must include non-working days`);
+  }
+
+  await withDemoEnvironment(() => demo.apply(upgrade));
+
+  const meta = demo.plan().SITE_META;
+  for (const code of ACTIVE_FITT_SITES) {
+    const rows = await upgrade.all(`SELECT d.id, d.operational_date, d.created_at FROM diary d
+      JOIN sites s ON s.id = d.site_id
+      WHERE s.code = ? AND d.shift = 'day' ORDER BY d.operational_date`, code);
+    assert.equal(rows.length, 40, `${code}: day diary rows`);
+    const expectedDates = Array.from({ length: 40 },
+      (_, index) => workingDayAt(firstMondayOnOrAfter(meta[code].start), index, FITT_CALENDAR[code]));
+    assert.deepEqual(rows.map(row => row.operational_date), expectedDates, `${code}: reconciled calendar`);
+    assert.equal(new Set(rows.map(row => row.operational_date)).size, 40, `${code}: no duplicate day slot`);
+    for (const row of rows) {
+      assert.ok(isWorkingDay(row.operational_date, FITT_CALENDAR[code]), `${code}: weekend/holiday left behind`);
+      assert.equal(row.created_at, `${row.operational_date}T16:00:00.000Z`,
+        `${code}: ${row.id} on ${row.operational_date}`);
+    }
+  }
+  assert.deepEqual(await seedSnapshot(upgrade), await seedSnapshot(fresh),
+    'upgraded database differs from a fresh rebuild');
+  const settled = await seedSnapshot(upgrade);
+  await withDemoEnvironment(() => demo.apply(upgrade));
+  assert.deepEqual(await seedSnapshot(upgrade), settled, 'second apply changed the reconciled fixture');
+});
+
+test('apply reconciles old calendar while protecting an unregistered diary occupant', async t => {
+  const { wbsDatabase } = await import('./helpers/wbs.mjs');
+  const { provisionDemoFixture, withDemoEnvironment } = await import('./helpers/demo-seed.mjs');
+  const reference = '2026-12-08';
+  const restore = withEnv(reference);
+  let demo;
+  try {
+    demo = await import(`../server/seed-demo.mjs?upgrade-protected=${Date.now()}`);
+  } finally {
+    restore();
+  }
+  const fresh = await wbsDatabase(t, 'sqlite');
+  const upgrade = await wbsDatabase(t, 'sqlite');
+  await provisionDemoFixture(fresh);
+  await provisionDemoFixture(upgrade);
+  await withDemoEnvironment(() => demo.apply(fresh));
+  await withDemoEnvironment(() => demo.apply(upgrade));
+  const occupantId = 'base-seed-fitt01-2026-11-06';
+  const occupantClock = '2026-11-06T09:15:00.000Z';
+  const insertOccupant = async db => {
+    const site = await db.get("SELECT id FROM sites WHERE code = 'FITT-01'");
+    await db.run(`INSERT INTO diary (id, site_id, operational_date, shift, plan, actual, impediments, next_step, created_at)
+      VALUES (?, ?, '2026-11-06', 'day', ?, ?, ?, ?, ?)`, occupantId, site.id,
+    'Preparare il percorso di prova.', 'Percorso dimostrativo predisposto.',
+    'Nessun impedimento nella simulazione.', 'Controllare il supporto campione.', occupantClock);
+  };
+  const demoMedia = demo.mediaPlan().filter(entry => entry.kind === 'diary' && entry.site === 'FITT-01');
+  const protectedEntry = demoMedia.find(entry => entry.index === 14);
+  const skippedEntry = demoMedia.find(entry => entry.index === 17);
+
+  // Comparison target: a clean current fixture with the same non-fixture
+  // occupant already owning 2026-11-06 (the base seed's protected day row).
+  await fresh.run('DELETE FROM diary WHERE id = ?', protectedEntry.entity_id);
+  await fresh.run("DELETE FROM demo_seed_records WHERE table_name = 'diary' AND record_id = ?", protectedEntry.entity_id);
+  await insertOccupant(fresh);
+
+  // Old revision with that occupant present: the old apply skipped the colliding
+  // old naive row (index 17 on 2026-11-06), while the remaining rows stayed on
+  // the naive grid and the media of the skipped entry followed the occupant.
+  await simulateOldFittCalendar(upgrade, demo, { skipFitt01Index17: true });
+  const occupantSite = await upgrade.get("SELECT id FROM sites WHERE code = 'FITT-01'");
+  await insertOccupant(upgrade);
+  const skippedAttachment = await upgrade.get(`SELECT a.id, a.entity_id, a.created_at FROM attachments a
+    JOIN sites s ON s.id = a.site_id WHERE s.code = 'FITT-01' AND a.entity_type = 'diary' AND a.entity_id = ?`,
+  skippedEntry.entity_id);
+  await upgrade.run('UPDATE attachments SET entity_id = ?, created_at = ? WHERE id = ?',
+    occupantId, OLD_FITT_CLOCK, skippedAttachment.id);
+
+  await withDemoEnvironment(() => demo.apply(fresh));
+  await withDemoEnvironment(() => demo.apply(upgrade));
+
+  const occupant = await upgrade.get('SELECT * FROM diary WHERE id = ?', occupantId);
+  assert.equal(occupant.operational_date, '2026-11-06');
+  assert.equal(occupant.created_at, occupantClock);
+  assert.equal(occupant.plan, 'Preparare il percorso di prova.');
+  assert.equal(Number((await upgrade.get(`SELECT COUNT(*) AS count FROM demo_seed_records
+    WHERE table_name = 'diary' AND record_id = ?`, occupantId)).count), 0,
+  'the protected occupant must stay outside the fixture ledger');
+  const protectedRow = await upgrade.get('SELECT id FROM diary WHERE id = ?', protectedEntry.entity_id);
+  assert.equal(protectedRow, undefined, 'the blocked planned identity must not replace the occupant');
+  const fixtureAtProtectedSlot = await upgrade.get(`SELECT id FROM diary
+    WHERE site_id = ? AND operational_date = '2026-11-06' AND shift = 'day' AND id <> ?`,
+  occupantSite.id, occupantId);
+  assert.equal(fixtureAtProtectedSlot, undefined, 'no second row on the protected slot');
+  const movedBack = await upgrade.get('SELECT operational_date FROM diary WHERE id = ?', skippedEntry.entity_id);
+  assert.ok(movedBack, 'the previously skipped fixture row must now be written on its working day');
+  const protectedAttachment = await upgrade.get(`SELECT entity_id, created_at FROM attachments
+    WHERE entity_type = 'diary' AND entity_id = ?`, occupantId);
+  assert.ok(protectedAttachment, 'media of the blocked entry follows the occupant');
+  assert.deepEqual(await seedSnapshot(upgrade), await seedSnapshot(fresh),
+    'upgraded database with a protected occupant differs from the matching fresh rebuild');
+  const settled = await seedSnapshot(upgrade);
+  await withDemoEnvironment(() => demo.apply(upgrade));
+  assert.deepEqual(await seedSnapshot(upgrade), settled, 'reapply changed the protected occupant');
+});
+
+const OLD_CHECKLIST_LABELS = {
+  lifting: {
+    identification: 'Identification plate present and legible',
+    rated_load: 'Rated load marked and legible',
+    wire_ropes: 'Wire ropes free of broken wires, corrosion or crushing',
+    chains: 'Chains free of cracks, distortion or wear',
+    hooks: 'Hooks undamaged with safety latches intact',
+    sheaves: 'Sheaves intact with ropes seated in grooves',
+    structure: 'Frame free of visible cracks or deformation',
+    fasteners: 'Bolts and pins present and secure',
+    leaks: 'Hoses and fittings free of visible leaks',
+    controls: 'Controls identified and emergency stop intact',
+  },
+  scaffolding: {
+    base_supports: 'Base plates seated on sound and stable supports',
+    uprights: 'Standards free of bends or visible damage',
+    bracing: 'Bracing present and secured',
+    anchors: 'Ties intact and secured',
+    couplers: 'Couplers complete and secure',
+    platforms: 'Platforms complete and secured with no broken boards',
+    guardrails: 'Guardrails and intermediate rails present',
+    toe_boards: 'Toe boards present and secured',
+    access: 'Access ladders secured and trapdoors intact',
+    clear_walkways: 'Walkways clear of materials and debris',
+  },
+  ppe: {
+    markings: 'Markings and labels legible',
+    helmet_shell: 'Helmet shell free of cracks or deformation',
+    helmet_harness: 'Helmet suspension intact and secure',
+    eye_protection: 'Lenses clear and free of cracks',
+    hearing_protection: 'Ear defenders with clean intact cushions',
+    gloves: 'Gloves free of cuts, holes or open seams',
+    footwear: 'Footwear soles intact with no separation',
+    high_visibility: 'Reflective strips visible and secure',
+    harness_webbing: 'Fall arrest webbing and stitching intact',
+    connectors: 'Buckles and connectors free of cracks or deformation',
+  },
+};
+
+test('apply removes stale seed-owned inspection items after a checklist template change', async t => {
+  const { wbsDatabase } = await import('./helpers/wbs.mjs');
+  const { provisionDemoFixture, withDemoEnvironment } = await import('./helpers/demo-seed.mjs');
+  const { findTemplate } = await import('../server/checklists.mjs');
+  const reference = '2026-12-08';
+  const restore = withEnv(reference);
+  let demo;
+  try {
+    demo = await import(`../server/seed-demo.mjs?upgrade-checklist=${Date.now()}`);
+  } finally {
+    restore();
+  }
+  const fresh = await wbsDatabase(t, 'sqlite');
+  const upgrade = await wbsDatabase(t, 'sqlite');
+  await provisionDemoFixture(fresh);
+  await provisionDemoFixture(upgrade);
+  await withDemoEnvironment(() => demo.apply(fresh));
+  await withDemoEnvironment(() => demo.apply(upgrade));
+
+  const scaffoldOld = Object.keys(OLD_CHECKLIST_LABELS.scaffolding);
+  const scaffoldCurrent = findTemplate('uk_scaffolding');
+  const insertLedger = (db, recordId) => db.run(`INSERT INTO demo_seed_records (table_name, record_id)
+    VALUES ('hse_inspection_items', ?) ON CONFLICT DO NOTHING`, recordId);
+
+  // Simulate the previous revision's Italian templates and English labels on the
+  // two English FITT sites. Shared codes keep their ids; the UK-only checks are
+  // removed and the old Italian scaffolding checks are inserted as seed rows.
+  for (const [siteCode, assetQuery, oldTemplate, stage] of [
+    ['FITT-03', { code: 'GRU-T04' }, 'it_lifting', 'lifting'],
+    ['FITT-04', { code: 'PON-EST' }, 'it_scaffolding', 'scaffolding'],
+    ['FITT-04', { name: 'Final handover PPE kit' }, 'it_ppe', 'ppe'],
+  ]) {
+    const site = await upgrade.get('SELECT id FROM sites WHERE code = ?', siteCode);
+    const asset = assetQuery.code
+      ? await upgrade.get('SELECT * FROM hse_assets WHERE site_id = ? AND code = ?', site.id, assetQuery.code)
+      : await upgrade.get('SELECT * FROM hse_assets WHERE site_id = ? AND name = ?', site.id, assetQuery.name);
+    assert.ok(asset, `${siteCode}: asset fixture`);
+    await upgrade.run('UPDATE hse_assets SET template_code = ? WHERE id = ?', oldTemplate, asset.id);
+    const inspection = await upgrade.get('SELECT * FROM hse_inspections WHERE asset_id = ?', asset.id);
+    assert.ok(inspection, `${siteCode}: inspection fixture`);
+    const currentRows = await upgrade.all('SELECT * FROM hse_inspection_items WHERE inspection_id = ? ORDER BY position', inspection.id);
+    const byCode = new Map(currentRows.map(row => [row.item_code, row]));
+    if (stage === 'scaffolding') {
+      for (const code of scaffoldCurrent.items.map(item => item.code).filter(code => !scaffoldOld.includes(code))) {
+        const row = byCode.get(code);
+        assert.ok(row, `current-only scaffolding item ${code}`);
+        await upgrade.run('DELETE FROM hse_inspection_items WHERE id = ?', row.id);
+        await upgrade.run("DELETE FROM demo_seed_records WHERE table_name = 'hse_inspection_items' AND record_id = ?", row.id);
+      }
+      for (const [position, code] of scaffoldOld.entries()) {
+        const existing = byCode.get(code);
+        const result = code === 'uprights' ? ['not_ok', 'Two bent standards.']
+          : code === 'anchors' ? ['not_ok', 'Loose ties on two bays.'] : ['ok', null];
+        if (existing) {
+          await upgrade.run(`UPDATE hse_inspection_items SET label = ?, result = ?, note = ?, position = ? WHERE id = ?`,
+            OLD_CHECKLIST_LABELS.scaffolding[code], result[0], result[1], position, existing.id);
+        } else {
+          const recordId = `old-${siteCode}-scaffolding-${code}`;
+          await upgrade.run(`INSERT INTO hse_inspection_items (id, inspection_id, item_code, label, result, note, position)
+            VALUES (?, ?, ?, ?, ?, ?, ?)`, recordId, inspection.id, code,
+          OLD_CHECKLIST_LABELS.scaffolding[code], result[0], result[1], position);
+          await insertLedger(upgrade, recordId);
+        }
+      }
+    } else {
+      for (const [position, row] of currentRows.entries()) {
+        await upgrade.run('UPDATE hse_inspection_items SET label = ?, position = ? WHERE id = ?',
+          OLD_CHECKLIST_LABELS[stage][row.item_code], position, row.id);
+      }
+    }
+  }
+
+  // A person's own row on the inspection is not seed-owned and must survive.
+  const scaffoldSite = await upgrade.get("SELECT id FROM sites WHERE code = 'FITT-04'");
+  const scaffoldAsset = await upgrade.get("SELECT * FROM hse_assets WHERE site_id = ? AND code = 'PON-EST'", scaffoldSite.id);
+  const scaffoldInspection = await upgrade.get('SELECT * FROM hse_inspections WHERE asset_id = ?', scaffoldAsset.id);
+  const userItem = {
+    id: 'user-added-inspection-check',
+    item_code: 'site_extra_check',
+    label: 'User added site check',
+    result: 'not_ok',
+    note: 'Added on site, outside the seed.',
+    position: 10,
+  };
+  const insertUserItem = db => db.run(`INSERT INTO hse_inspection_items (id, inspection_id, item_code, label, result, note, position)
+    VALUES (?, ?, ?, ?, ?, ?, ?)`, userItem.id, scaffoldInspection.id, userItem.item_code,
+  userItem.label, userItem.result, userItem.note, userItem.position);
+  await insertUserItem(upgrade);
+  await insertUserItem(fresh);
+
+  await withDemoEnvironment(() => demo.apply(upgrade));
+
+  const currentScaffold = await upgrade.all(`SELECT * FROM hse_inspection_items
+    WHERE inspection_id = ? AND id <> ? ORDER BY position`, scaffoldInspection.id, userItem.id);
+  assert.deepEqual(currentScaffold.map(row => row.item_code), scaffoldCurrent.items.map(item => item.code),
+    'only current UK scaffolding checks remain');
+  assert.deepEqual(currentScaffold.map(row => row.position), scaffoldCurrent.items.map((_, index) => index));
+  assert.deepEqual(currentScaffold.map(row => row.label), scaffoldCurrent.items.map(item => item.label));
+  assert.deepEqual(currentScaffold.filter(row => row.result === 'not_ok').map(row => [row.item_code, row.note]), [
+    ['uprights', 'Two bent standards.'],
+    ['ties', 'Loose ties on two bays.'],
+  ]);
+  for (const stale of ['anchors', 'guardrails', 'toe_boards']) {
+    assert.equal(Number((await upgrade.get(`SELECT COUNT(*) AS count FROM hse_inspection_items
+      WHERE inspection_id = ? AND item_code = ?`, scaffoldInspection.id, stale)).count), 0, `${stale} must be gone`);
+  }
+  assert.equal(Number((await upgrade.get(`SELECT COUNT(*) AS count FROM demo_seed_records
+    WHERE table_name = 'hse_inspection_items' AND record_id = ?`, userItem.id)).count), 0,
+  'the user row stays outside the seed ledger');
+  const preserved = await upgrade.get('SELECT * FROM hse_inspection_items WHERE id = ?', userItem.id);
+  assert.deepEqual([preserved.item_code, preserved.label, preserved.result, preserved.note, preserved.position],
+    [userItem.item_code, userItem.label, userItem.result, userItem.note, userItem.position]);
+
+  for (const [templateCode, assetQuery] of [
+    ['uk_lifting', "code = 'GRU-T04' AND site_id = (SELECT id FROM sites WHERE code = 'FITT-03')"],
+    ['uk_ppe', "name = 'Final handover PPE kit' AND site_id = (SELECT id FROM sites WHERE code = 'FITT-04')"],
+  ]) {
+    const asset = await upgrade.get(`SELECT id, template_code FROM hse_assets WHERE ${assetQuery}`);
+    assert.equal(asset.template_code, templateCode);
+    const inspection = await upgrade.get('SELECT id FROM hse_inspections WHERE asset_id = ?', asset.id);
+    const rows = await upgrade.all('SELECT item_code, label, position FROM hse_inspection_items WHERE inspection_id = ? ORDER BY position', inspection.id);
+    const template = findTemplate(templateCode);
+    assert.deepEqual(rows.map(row => [row.item_code, row.label, row.position]),
+      template.items.map((item, position) => [item.code, item.label, position]));
+  }
+  assert.deepEqual(await seedSnapshot(upgrade), await seedSnapshot(fresh),
+    'upgraded checklist fixture differs from a fresh rebuild');
+  const settled = await seedSnapshot(upgrade);
+  await withDemoEnvironment(() => demo.apply(upgrade));
+  assert.deepEqual(await seedSnapshot(upgrade), settled, 'reapply changed the cleaned inspection items');
+});

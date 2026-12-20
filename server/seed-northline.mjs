@@ -1856,6 +1856,86 @@ async function storedDayMoved(tx, sites) {
   });
 }
 
+// A fixture revision can change the calendar its rows are derived from without
+// moving the site window: the working-day grid replaced the raw weekday grid at
+// the same reference day, so the window check above sees nothing while
+// composite keys (asset_positions, task event timestamps) and stored dates no
+// longer match the plan. Compare only ledger-owned rows against the planned
+// dataset. Missing planned rows are safe (an incremental apply inserts them);
+// a stored key absent from the plan, or a calendar-bearing column whose value
+// differs, needs the rebuild path so the apply cannot collide with or leave
+// behind the previous shape. `updated_at` is excluded because user actions
+// touch it on fixture heads without changing the fixture calendar.
+const ISO_TEMPORAL = /^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/;
+const MUTABLE_TEMPORAL = new Set(['updated_at']);
+
+function temporalColumns(rows) {
+  const columns = new Set();
+  for (const row of rows) {
+    for (const [column, value] of Object.entries(row)) {
+      if (MUTABLE_TEMPORAL.has(column)) continue;
+      if (typeof value === 'string' && ISO_TEMPORAL.test(value)) columns.add(column);
+    }
+  }
+  return columns;
+}
+
+function temporalMatches(planned, stored) {
+  if (planned === null || planned === undefined) return stored === null || stored === undefined;
+  if (stored === null || stored === undefined) return false;
+  if (typeof planned === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(planned)) {
+    const actual = stored instanceof Date ? stored.toISOString().slice(0, 10) : String(stored).slice(0, 10);
+    return actual === planned;
+  }
+  const actual = stored instanceof Date ? stored.toISOString() : String(stored);
+  const parsed = new Date(actual);
+  const expected = new Date(planned);
+  if (Number.isNaN(parsed.getTime()) || Number.isNaN(expected.getTime())) return actual === String(planned);
+  return parsed.toISOString() === expected.toISOString();
+}
+
+async function storedFixtureRows(tx, tables, table) {
+  const scope = await fixtureScope(tx, tables, table);
+  if (!scope) return [];
+  const scoped = (tables.get(table) ?? []).some(row => row.site_id !== undefined);
+  const ledger = new Set([...await ledgerKeys(tx, table, scoped)].map(canonicalRecordId));
+  if (!ledger.size) return [];
+  const [where, ...values] = scope;
+  const rows = await tx.all(`SELECT * FROM ${table} WHERE ${where}`, ...values);
+  return rows.filter(row => ledger.has(fixtureRecordId(table, row)));
+}
+
+async function storedFixtureDrift(tx, tables) {
+  if (await storedDayMoved(tx, tables.get('sites'))) return true;
+  for (const [table, plannedRows] of tables) {
+    // Sites and users are shells kept across a rebuild; only their window can
+    // signal a moved day, checked above.
+    if (table === 'sites' || table === 'users' || !plannedRows?.length) continue;
+    if (table === 'task_events') {
+      const ledger = new Set([...await ledgerKeys(tx, table, false)].map(canonicalRecordId));
+      if (!ledger.size) continue;
+      const planned = new Set(plannedRows.map(eventKey));
+      const stored = await tx.all(`SELECT e.id, e.task_id, e.at, e.action FROM task_events e
+        JOIN tasks t ON t.id = e.task_id WHERE t.site_id IN (${SITE_IDS.map(() => '?').join(', ')})`,
+      ...SITE_IDS);
+      for (const row of stored) {
+        if (ledger.has(String(row.id)) && !planned.has(eventKey(row))) return true;
+      }
+      continue;
+    }
+    const plannedByKey = new Map(plannedRows.map(row => [fixtureRecordId(table, row), row]));
+    const columns = temporalColumns(plannedRows);
+    for (const row of await storedFixtureRows(tx, tables, table)) {
+      const planned = plannedByKey.get(fixtureRecordId(table, row));
+      if (!planned) return true;
+      for (const column of columns) {
+        if (!temporalMatches(planned[column], row[column])) return true;
+      }
+    }
+  }
+  return false;
+}
+
 // Locator degli oggetti che il seed dichiara per le righe di allegato. Serve ai test:
 // una riga senza oggetto, o un oggetto con il locator sbagliato, e' un allegato che la
 // demo non potra' aprire. Si confrontano gli insiemi, non i conteggi.
@@ -1954,13 +2034,15 @@ export async function apply(db, { password = process.env.NORTHLINE_SEED_PASSWORD
   return db.transaction(async tx => {
     const insertedIds = new Map();
     await requireDemoDatabase(tx);
-    // The stored fixture belongs to the day it was built on. When
-    // DEMO_REFERENCE_DAY moved, keys that embed a day no longer match: inserting
-    // on top would leave a second open asset position (rejected by the partial
-    // unique index asset_positions_open) and a second copy of every task event.
-    // The seed therefore removes its own rows exactly as reset does, inside this
-    // transaction, and writes them again for the new day.
-    const rebuild = await storedDayMoved(tx, tables.get('sites'));
+    // The stored fixture belongs to the day and calendar it was built on. When
+    // DEMO_REFERENCE_DAY moved — or when a fixture revision changed the calendar
+    // or keys at the same day — keys that embed a day or stored dates no longer
+    // match: inserting on top would leave a second open asset position (rejected
+    // by the partial unique index asset_positions_open), a second copy of every
+    // task event or stale rows on the previous calendar. The seed therefore
+    // removes its own rows exactly as reset does, inside this transaction, and
+    // writes them again for the current dataset.
+    const rebuild = await storedFixtureDrift(tx, tables);
     if (rebuild) {
       await removeFixtures(tx, tables, { shells: false });
       // The sites and their people are shells the rebuild keeps: clearing their

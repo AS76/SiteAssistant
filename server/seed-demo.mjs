@@ -1304,6 +1304,57 @@ export async function resetAndApply(db, { demoSandbox = isDemoSandbox() } = {}) 
   }, { atomic: true });
 }
 
+// A fixture calendar can move a registered diary row onto a date another
+// registered row occupied under the previous revision, or onto a slot a person
+// already filled. Slots held by unregistered rows stay protected; every other
+// registered day row is either parked to a temporary free date so the planned
+// upserts can move it safely, or removed when its identity no longer has a slot
+// in the current fixture (blocked desired identities included, so their
+// replacement occupies the slot and their media follows it).
+async function reconcileDayDiary(db, { code, siteId }) {
+  const desired = DIARY[code].map((_, index) => ({
+    id: diaryKey(code, index),
+    date: workingDate(code, index),
+  }));
+  const desiredIds = new Set(desired.map(entry => entry.id));
+  const rows = await db.all(`SELECT id, operational_date, created_at FROM diary
+    WHERE site_id = ? AND shift = 'day' ORDER BY operational_date, id`, siteId);
+  const ledger = new Set((await db.all("SELECT record_id FROM demo_seed_records WHERE table_name = 'diary'"))
+    .map(row => String(row.record_id)));
+  const protectedByDate = new Map();
+  for (const row of rows) {
+    if (ledger.has(String(row.id))) continue;
+    protectedByDate.set(row.operational_date, row);
+  }
+  const blocked = new Map();
+  for (const entry of desired) {
+    const occupant = protectedByDate.get(entry.date);
+    if (occupant && String(occupant.id) !== String(entry.id)) blocked.set(entry.id, occupant);
+  }
+  const keepIds = new Set([...desiredIds].filter(id => !blocked.has(id)));
+  const stale = rows.filter(row => ledger.has(String(row.id)) && !keepIds.has(String(row.id)));
+  if (stale.length) {
+    const references = groupDemoReferences(await inboundDemoReferences(db, await demoDatabaseIsSqlite(db)));
+    for (const row of stale) {
+      const dependent = await referencingTable(db, references, 'diary', 'id = ?', [row.id]);
+      if (dependent) throw new Error(`Demo reset blocked: diary (${row.id}) is referenced by ${dependent}.`);
+      await db.run('DELETE FROM diary WHERE id = ?', row.id);
+      await db.run('DELETE FROM demo_seed_records WHERE table_name = ? AND record_id = ?', 'diary', String(row.id));
+    }
+  }
+  const usedDates = new Set(rows.map(row => row.operational_date));
+  for (const entry of desired) usedDates.add(entry.date);
+  let parkOffset = 0;
+  for (const row of rows) {
+    if (!ledger.has(String(row.id)) || !keepIds.has(String(row.id))) continue;
+    let parked;
+    do parked = date(parkOffset++, '2099-01-01'); while (usedDates.has(parked));
+    usedDates.add(parked);
+    await db.run('UPDATE diary SET operational_date = ? WHERE id = ?', parked, row.id);
+  }
+  return blocked;
+}
+
 async function applyFixtures(db, demoSandbox) {
   // Resolve the password before any write so an invalid DEMO_FITT_PASSWORD fails
   // closed; one hash is drawn per apply and reused for the five owner accounts.
@@ -1731,9 +1782,22 @@ async function applyFixtures(db, demoSandbox) {
         const [result, note] = exceptions?.[item.code] || ['ok', null];
         await db.run(`INSERT INTO hse_inspection_items (id, inspection_id, item_code, label, result, note, position)
           VALUES (?, ?, ?, ?, ?, ?, ?)
-          ON CONFLICT (id) DO UPDATE SET label = excluded.label, result = excluded.result, note = excluded.note`,
+          ON CONFLICT (id) DO UPDATE SET label = excluded.label, result = excluded.result, note = excluded.note,
+            position = excluded.position`,
         id(`${code}:hse-inspection:${index + 1}:item:${item.code}`), inspectionId, item.code, english(code) ? (template.code.startsWith('uk_') ? item.label : EN_CHECKLIST_LABELS[item.code] || item.label) : item.label, result, note, position);
         bump('inspectionItems');
+      }
+      // A template change can leave seed-owned items whose code the current
+      // checklist no longer has (for example the old Italian scaffolding
+      // checks after the UK template took over). Remove only registered rows;
+      // a row a person added to the inspection stays where it is.
+      const currentCodes = new Set(template.items.map(item => item.code));
+      for (const row of await db.all('SELECT id, item_code FROM hse_inspection_items WHERE inspection_id = ?', inspectionId)) {
+        if (currentCodes.has(row.item_code)) continue;
+        if (!await isRegistered(db, 'hse_inspection_items', row.id)) continue;
+        await db.run('DELETE FROM hse_inspection_items WHERE id = ?', row.id);
+        await db.run('DELETE FROM demo_seed_records WHERE table_name = ? AND record_id = ?',
+          'hse_inspection_items', String(row.id));
       }
     }
 
@@ -1771,21 +1835,20 @@ async function applyFixtures(db, demoSandbox) {
     // A diary slot another writer already owns keeps that row, so its media
     // attachment must follow the row that is actually shown. The map is empty on
     // a clean rebuild, where every fixture diary row is written as declared.
+    const blockedDiary = await reconcileDayDiary(db, { code, siteId });
     const mediaTargets = new Map();
     const mediaCreatedAt = new Map();
     for (const [index, [dPlan, dActual, dImp, dNext]] of DIARY[code].entries()) {
       const operationalDate = workingDate(code, index);
       // Keep the original Friday shift in identity keys; all displayed entries describe daytime work.
       const diaryId = diaryKey(code, index);
-      if (await db.get('SELECT id FROM diary WHERE id = ?', diaryId)) await requireRegistered(db, 'diary', diaryId);
-      // The base seed may already own this slot. Leave its entry outside the demo reset manifest.
-      const occupant = await db.get(`SELECT id, created_at FROM diary
-        WHERE site_id = ? AND operational_date = ? AND shift = 'day' AND id <> ?`, siteId, operationalDate, diaryId);
-      if (occupant) {
+      if (blockedDiary.has(diaryId)) {
+        const occupant = blockedDiary.get(diaryId);
         mediaTargets.set(diaryId, occupant.id);
         mediaCreatedAt.set(diaryId, occupant.created_at ?? at2);
         continue;
       }
+      if (await db.get('SELECT id FROM diary WHERE id = ?', diaryId)) await requireRegistered(db, 'diary', diaryId);
       const diaryCreatedAt = `${operationalDate}T16:00:00.000Z`;
       await db.run(`INSERT INTO diary (id, site_id, operational_date, shift, plan, actual, impediments, next_step, created_at, time_zone, day_cutoff_time)
         VALUES (?, ?, ?, 'day', ?, ?, ?, ?, ?, ?, '06:00')
@@ -1799,15 +1862,18 @@ async function applyFixtures(db, demoSandbox) {
 
     // One metadata-only attachment per media entry, after both the diary and HSE
     // rows exist. The uploader is the site's own synthetic owner; created_at matches
-    // the target row clock. ON CONFLICT keeps a reapply from duplicating a row,
-    // and the fixture wrapper records the ledger entry.
+    // the target row clock. ON CONFLICT updates the target and clock of an
+    // existing row (a moved diary slot or a protected occupant), keeps a reapply
+    // from duplicating a row, and lets the fixture wrapper record the ledger
+    // entry when the row is new.
     for (const entry of mediaBySite.get(code) ?? []) {
       const target = mediaTargets.has(entry.entity_id) ? { ...entry, entity_id: mediaTargets.get(entry.entity_id) } : entry;
       const createdAt = entry.entity_type === 'diary' ? mediaCreatedAt.get(entry.entity_id) ?? at2 : at2;
       const { row } = fittMediaAttachment(target, { siteId, uploadedBy: owner.id, createdAt });
       await db.run(`INSERT INTO attachments
         (id, site_id, entity_type, entity_id, filename, mime, size, content_sha256, storage_locator, uploaded_by, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING`,
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT (id) DO UPDATE SET entity_id = excluded.entity_id, created_at = excluded.created_at`,
       row.id, row.site_id, row.entity_type, row.entity_id, row.filename, row.mime, row.size,
       row.content_sha256, row.storage_locator, row.uploaded_by, row.created_at);
       bump('attachments');

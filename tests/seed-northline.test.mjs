@@ -1179,3 +1179,268 @@ test('every Northline diary attachment is a deterministic PDF the diary allowlis
     assert.deepEqual(Buffer.from(again.sample), bytes, `${row.storage_locator} is byte-deterministic`);
   }
 });
+
+// Representative rows from the revision before the national-calendar grid:
+// the same site windows and reference day, but day() was the raw weekday grid
+// anchored 35 days after the site start, attendance covered 20 days per
+// employee and asset positions were keyed by those old timestamps. CI checks
+// out shallow history, so the old shape is simulated through the public
+// dataset and ledger instead of checking out an older revision.
+const OLD_NORTHLINE_DIARY_OFFSET = 35;
+
+async function northlineFixtureSnapshot(db) {
+  const tables = [...Object.keys(EXPECTED), 'sessions', 'demo_seed_records'];
+  const result = {};
+  for (const table of tables) {
+    result[table] = (await db.all(`SELECT * FROM ${table}`)).map(row => {
+      const copy = { ...row };
+      if (table === 'users') delete copy.password_hash;
+      return JSON.stringify(copy);
+    }).sort();
+  }
+  return result;
+}
+
+function oldNorthlineCalendar(site, tables) {
+  const rawStart = shiftDay(site.start_date, OLD_NORTHLINE_DIARY_OFFSET);
+  const currentDays = tables.get('diary')
+    .filter(row => row.site_id === site.id && row.shift === 'day')
+    .map(row => row.operational_date);
+  assert.equal(currentDays.length, 40, `${site.code}: planned diary working days`);
+  assert.equal(new Set(currentDays).size, 40, `${site.code}: distinct planned diary days`);
+  return new Map(currentDays.map((day, index) => [day,
+    shiftDay(rawStart, Math.floor(index / 5) * 7 + index % 5)]));
+}
+
+function oldCalendarTimestamp(value, calendar, label) {
+  if (value === null || value === undefined) return value;
+  const text = String(value);
+  const oldDay = calendar.get(text.slice(0, 10));
+  assert.ok(oldDay, `${label}: ${text} is not on the planned calendar`);
+  return oldDay + text.slice(10);
+}
+
+async function rewriteOldAssetPositions(db, siteIds, calendars) {
+  const placeholders = siteIds.map(() => '?').join(', ');
+  const rows = await db.all(`SELECT * FROM asset_positions WHERE site_id IN (${placeholders})`, ...siteIds);
+  const oldRows = rows.map(row => ({
+    ...row,
+    valid_from: oldCalendarTimestamp(row.valid_from, calendars.get(row.site_id), 'asset position valid_from'),
+    valid_to: oldCalendarTimestamp(row.valid_to, calendars.get(row.site_id), 'asset position valid_to'),
+  }));
+  assert.equal(new Set(oldRows.map(row => fixtureRecordId('asset_positions', row))).size, oldRows.length,
+    'the simulated old composite keys must stay unique');
+  await db.run(`DELETE FROM asset_positions WHERE site_id IN (${placeholders})`, ...siteIds);
+  await db.run('DELETE FROM demo_seed_records WHERE table_name IN (?, ?)',
+    'asset_positions', `${northlineLedgerPrefix}asset_positions`);
+  for (const row of oldRows) {
+    const columns = Object.keys(row);
+    await db.run(`INSERT INTO asset_positions (${columns.join(', ')})
+      VALUES (${columns.map(() => '?').join(', ')})`, ...columns.map(column => row[column]));
+    const key = fixtureRecordId('asset_positions', row);
+    await db.run(`INSERT INTO demo_seed_records (table_name, record_id) VALUES (?, ?), (?, ?)
+      ON CONFLICT DO NOTHING`, 'asset_positions', key, `${northlineLedgerPrefix}asset_positions`, key);
+  }
+}
+
+async function simulateOldNorthlineCalendar(db, tables) {
+  const sites = await db.all("SELECT * FROM sites WHERE code IN ('NL-IT-01', 'NL-UK-01') ORDER BY code");
+  const calendars = new Map(sites.map(site => [site.id, oldNorthlineCalendar(site, tables)]));
+  for (const site of sites) {
+    const calendar = calendars.get(site.id);
+    const diaryRows = await db.all('SELECT id, operational_date, shift FROM diary WHERE site_id = ? ORDER BY id', site.id);
+    for (const [index, row] of diaryRows.entries()) {
+      await db.run('UPDATE diary SET operational_date = ? WHERE id = ?', shiftDay('2098-01-01', index), row.id);
+    }
+    const oldDiary = new Map();
+    for (const row of diaryRows) {
+      const oldDate = calendar.get(row.operational_date);
+      assert.ok(oldDate, `${site.code}: diary day ${row.operational_date}`);
+      const oldCreated = row.shift === 'day' ? `${oldDate}T16:00:00.000Z` : `${shiftDay(oldDate, 1)}T03:00:00.000Z`;
+      await db.run('UPDATE diary SET operational_date = ?, created_at = ? WHERE id = ?',
+        oldDate, oldCreated, row.id);
+      oldDiary.set(row.id, { date: oldDate, createdAt: oldCreated });
+    }
+    const diaryAttachments = await db.all(`SELECT id, entity_id, filename, storage_locator FROM attachments
+      WHERE site_id = ? AND entity_type = 'diary'`, site.id);
+    for (const attachment of diaryAttachments) {
+      const target = oldDiary.get(attachment.entity_id);
+      assert.ok(target, `${site.code}: diary attachment target`);
+      await db.run(`UPDATE attachments SET filename = ?, storage_locator = ?, created_at = ? WHERE id = ?`,
+        attachment.filename.replace(/\d{4}-\d{2}-\d{2}/, target.date),
+        attachment.storage_locator.replace(/\d{4}-\d{2}-\d{2}/, target.date),
+        target.createdAt, attachment.id);
+    }
+
+    // The previous revision stopped attendance after the 20 initial diary days
+    // and applied work_days/stamp() on the naive grid for those days.
+    const plannedWorkDays = tables.get('work_days').filter(row => row.site_id === site.id);
+    assert.equal(plannedWorkDays.length, 14 * 40, `${site.code}: planned attendance`);
+    const removedWorkDays = [];
+    const keptWorkDays = [];
+    for (const [position, row] of plannedWorkDays.entries()) {
+      const dayIndex = position % 40;
+      if (dayIndex < 20) keptWorkDays.push(row);
+      else removedWorkDays.push(row.id);
+    }
+    for (let offset = 0; offset < removedWorkDays.length; offset += 100) {
+      const batch = removedWorkDays.slice(offset, offset + 100);
+      const placeholders = batch.map(() => '?').join(', ');
+      const bookings = await db.all(`SELECT id FROM time_bookings WHERE work_day_id IN (${placeholders})`, ...batch);
+      const bookingIds = bookings.map(row => row.id);
+      await db.run(`DELETE FROM time_bookings WHERE work_day_id IN (${placeholders})`, ...batch);
+      await db.run(`DELETE FROM work_days WHERE id IN (${placeholders})`, ...batch);
+      for (const [table, ids] of [['work_days', batch], ['time_bookings', bookingIds]]) {
+        if (!ids.length) continue;
+        await db.run(`DELETE FROM demo_seed_records WHERE table_name IN (?, ?)
+          AND record_id IN (${ids.map(() => '?').join(', ')})`,
+        table, `${northlineLedgerPrefix}${table}`, ...ids);
+      }
+    }
+    for (const row of keptWorkDays) {
+      const oldDate = calendar.get(row.operational_date);
+      assert.ok(oldDate, `${site.code}: work day ${row.operational_date}`);
+      await db.run('UPDATE work_days SET operational_date = ?, created_at = ? WHERE id = ?',
+        oldDate, `${oldDate}T16:00:00.000Z`, row.id);
+    }
+    const keptBookings = await db.all(`SELECT b.id, w.shift, w.operational_date
+      FROM time_bookings b JOIN work_days w ON w.id = b.work_day_id WHERE b.site_id = ?`, site.id);
+    for (const booking of keptBookings) {
+      const oldCreated = booking.shift === 'night'
+        ? `${shiftDay(booking.operational_date, 1)}T06:00:00.000Z`
+        : `${booking.operational_date}T16:00:00.000Z`;
+      await db.run('UPDATE time_bookings SET created_at = ? WHERE id = ?', oldCreated, booking.id);
+    }
+
+    const events = await db.all(`SELECT e.id, e.at FROM task_events e
+      JOIN tasks t ON t.id = e.task_id WHERE t.site_id = ?`, site.id);
+    for (const event of events) {
+      const oldAt = oldCalendarTimestamp(event.at, calendar, `${site.code}: task event`);
+      await db.run('UPDATE task_events SET at = ? WHERE id = ?', oldAt, event.id);
+    }
+    const replacements = await db.all(`SELECT predecessor_id, effective_at FROM asset_replacements
+      WHERE site_id = ?`, site.id);
+    for (const replacement of replacements) {
+      await db.run(`UPDATE asset_replacements SET effective_at = ? WHERE site_id = ? AND predecessor_id = ?`,
+        oldCalendarTimestamp(replacement.effective_at, calendar, `${site.code}: asset replacement`),
+        site.id, replacement.predecessor_id);
+    }
+  }
+  await rewriteOldAssetPositions(db, sites.map(site => site.id), calendars);
+}
+
+test('apply reconciles old calendar rows at the same reference day and window', t => withDemoEnvironment(async () => {
+  const fresh = await wbsDatabase(t, 'sqlite');
+  const upgrade = await wbsDatabase(t, 'sqlite');
+  await provisionDemoFixture(fresh);
+  await provisionDemoFixture(upgrade);
+  const december = await northlineAt('2026-12-08', 'upgrade-calendar');
+  const password = randomBytes(24).toString('base64url');
+  await december.apply(fresh, { password });
+  await december.apply(upgrade, { password });
+  const tables = december.buildDataset();
+  const sitesBefore = await upgrade.all(`SELECT id, code, start_date, end_date FROM sites
+    WHERE code IN ('NL-IT-01', 'NL-UK-01') ORDER BY code`);
+  await simulateOldNorthlineCalendar(upgrade, tables);
+
+  assert.deepEqual(await upgrade.all(`SELECT id, code, start_date, end_date FROM sites
+    WHERE code IN ('NL-IT-01', 'NL-UK-01') ORDER BY code`), sitesBefore,
+  'the simulated old fixture must keep the site windows');
+  const oldAttendance = await upgrade.all(`SELECT w.operational_date, s.code FROM work_days w
+    JOIN sites s ON s.id = w.site_id`);
+  assert.equal(oldAttendance.length, 14 * 20 * 2, 'the simulated old fixture keeps 20 days per employee');
+  assert.ok(oldAttendance.some(row => !isWorkingDay(row.operational_date, row.code === 'NL-IT-01' ? 'IT' : 'UK')),
+    'the simulated old fixture must include non-working days');
+  const oldOpenPositions = await upgrade.get(`SELECT COUNT(*) AS count FROM asset_positions WHERE valid_to IS NULL`);
+  const freshOpenPositions = await fresh.get(`SELECT COUNT(*) AS count FROM asset_positions WHERE valid_to IS NULL`);
+  assert.equal(Number(oldOpenPositions.count), Number(freshOpenPositions.count),
+    'old shape keeps one open position per non-replaced asset');
+
+  await december.apply(upgrade, { password });
+
+  assert.deepEqual(await upgrade.all(`SELECT id, code, start_date, end_date FROM sites
+    WHERE code IN ('NL-IT-01', 'NL-UK-01') ORDER BY code`), sitesBefore,
+  'reconciling the calendar must not move the site windows');
+  assert.deepEqual(await tableCounts(upgrade), EXPECTED);
+  assert.equal(Number((await upgrade.get(`SELECT COUNT(*) AS count FROM (
+    SELECT asset_id FROM asset_positions WHERE valid_to IS NULL GROUP BY asset_id HAVING COUNT(*) > 1)`)).count),
+  0, 'an asset kept two open positions after reconciliation');
+  assert.deepEqual(await northlineFixtureSnapshot(upgrade), await northlineFixtureSnapshot(fresh),
+    'the upgraded fixture differs from a fresh rebuild');
+  const settled = await northlineFixtureSnapshot(upgrade);
+  assert.ok(Object.values(await december.apply(upgrade, { password })).every(count => count === 0));
+  assert.deepEqual(await northlineFixtureSnapshot(upgrade), settled);
+}));
+
+test('apply rebuilds when only calendar-derived asset position keys drift at the same window', t => withDemoEnvironment(async () => {
+  const fresh = await wbsDatabase(t, 'sqlite');
+  const upgrade = await wbsDatabase(t, 'sqlite');
+  await provisionDemoFixture(fresh);
+  await provisionDemoFixture(upgrade);
+  const december = await northlineAt('2026-12-08', 'upgrade-composite-key');
+  const password = randomBytes(24).toString('base64url');
+  await december.apply(fresh, { password });
+  await december.apply(upgrade, { password });
+  const tables = december.buildDataset();
+  const site = await upgrade.get("SELECT id, code, start_date, end_date FROM sites WHERE code = 'NL-IT-01'");
+  await rewriteOldAssetPositions(upgrade, [site.id], new Map([[site.id, oldNorthlineCalendar(site, tables)]]));
+
+  const oldPosition = await upgrade.get(`SELECT asset_id, place_id, valid_from, valid_to FROM asset_positions
+    WHERE site_id = ? AND valid_to IS NULL ORDER BY asset_id LIMIT 1`, site.id);
+  assert.ok(oldPosition, 'the old shape must keep an open asset position');
+  const planned = tables.get('asset_positions').find(row => row.site_id === site.id
+    && row.asset_id === oldPosition.asset_id && row.valid_to === null && row.place_id === oldPosition.place_id);
+  assert.ok(planned && planned.valid_from !== oldPosition.valid_from,
+    'the simulated old composite key must differ from the planned one');
+  const siteAfter = await upgrade.get('SELECT start_date, end_date FROM sites WHERE id = ?', site.id);
+  assert.equal(siteAfter.start_date, site.start_date);
+  assert.equal(siteAfter.end_date, site.end_date);
+
+  await december.apply(upgrade, { password });
+
+  assert.deepEqual(await tableCounts(upgrade), EXPECTED);
+  assert.equal(Number((await upgrade.get(`SELECT COUNT(*) AS count FROM (
+    SELECT asset_id FROM asset_positions WHERE valid_to IS NULL GROUP BY asset_id HAVING COUNT(*) > 1)`)).count),
+  0, 'an asset kept two open positions after the composite key change');
+  assert.deepEqual(await northlineFixtureSnapshot(upgrade), await northlineFixtureSnapshot(fresh),
+    'the composite-key upgrade differs from a fresh rebuild');
+  const settled = await northlineFixtureSnapshot(upgrade);
+  assert.ok(Object.values(await december.apply(upgrade, { password })).every(count => count === 0));
+  assert.deepEqual(await northlineFixtureSnapshot(upgrade), settled);
+}));
+
+test('apply rebuilds when only a calendar date or timestamp column drifts at the same window', t => withDemoEnvironment(async () => {
+  const db = await wbsDatabase(t, 'sqlite');
+  await provisionDemoFixture(db);
+  const december = await northlineAt('2026-12-08', 'upgrade-temporal-columns');
+  const password = randomBytes(24).toString('base64url');
+  await december.apply(db, { password });
+  const settled = await northlineFixtureSnapshot(db);
+  const site = await db.get("SELECT id, start_date, end_date FROM sites WHERE code = 'NL-IT-01'");
+  const planned = december.buildDataset().get('work_days')
+    .find(row => row.site_id === site.id && row.shift === 'day');
+  assert.ok(planned, 'a planned day work row exists');
+
+  // A scalar-key row whose date column moved keeps its id, so only the
+  // temporal comparison can tell the calendar changed.
+  const oldDay = shiftDay(planned.operational_date, -7);
+  await db.run('UPDATE work_days SET operational_date = ? WHERE id = ?', oldDay, planned.id);
+  assert.notEqual(oldDay, planned.operational_date);
+  await december.apply(db, { password });
+  assert.deepEqual(await tableCounts(db), EXPECTED);
+  assert.deepEqual(await northlineFixtureSnapshot(db), settled,
+    'the moved date column was not reconciled with the planned calendar');
+  const siteAfterDate = await db.get('SELECT start_date, end_date FROM sites WHERE id = ?', site.id);
+  assert.equal(siteAfterDate.start_date, site.start_date);
+  assert.equal(siteAfterDate.end_date, site.end_date);
+
+  // The same holds for a timestamp column that does not take part in any key.
+  const oldStamp = `${shiftDay(planned.created_at.slice(0, 10), -7)}T16:00:00.000Z`;
+  await db.run('UPDATE work_days SET created_at = ? WHERE id = ?', oldStamp, planned.id);
+  await december.apply(db, { password });
+  assert.deepEqual(await northlineFixtureSnapshot(db), settled,
+    'the moved timestamp column was not reconciled with the planned calendar');
+  assert.deepEqual(await tableCounts(db), EXPECTED);
+  assert.ok(Object.values(await december.apply(db, { password })).every(count => count === 0));
+  assert.deepEqual(await northlineFixtureSnapshot(db), settled);
+}));
