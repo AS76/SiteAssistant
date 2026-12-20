@@ -571,8 +571,8 @@ test('Renaissance briefing strings are complete and distinct in Italian and Engl
   assert.equal(messages.en.originShowAll, 'Show all tasks');
   assert.equal(messages.it.originGeneralList, 'Elenco generale delle attività');
   assert.equal(messages.en.originGeneralList, 'General task list');
-  assert.match(messages.it.originForwardGeneral, /Dopo Avanti.*tutte le attività/);
-  assert.match(messages.en.originForwardGeneral, /After Forward.*all tasks/);
+  assert.match(messages.it.originForwardGeneral, /Dopo Avanti.*elenco generale/);
+  assert.match(messages.en.originForwardGeneral, /After Forward.*general task list/);
   assert.equal(messages.it.todayBlockOpen, 'Apri il blocco');
   assert.equal(messages.en.todayBlockOpen, 'Open blocker');
   assert.equal(messages.it.todayHandover, 'Passaggio di turno');
