@@ -311,7 +311,7 @@ async function s1(env) {
         method: 'POST', credentials: 'include', headers: { 'content-type': 'application/json' }, body: JSON.stringify(input),
       });
       return { status: response.status, body: await response.json() };
-    }, { origin: API_ORIGIN, id: refs.wir.id, input: {
+    }, { origin: ORIGIN, id: refs.wir.id, input: {
       filename: PDF.name, content_type: PDF.mimeType, data_base64: PDF.buffer.toString('base64'),
     } });
     assert.equal(frozen.status, 409);
@@ -369,7 +369,7 @@ async function s2(env) {
         body: JSON.stringify({ event: 'response_accepted', version: 3 }),
       });
       return { status: response.status, body: await response.json() };
-    }, { origin: API_ORIGIN, id: refs.ncr.id });
+    }, { origin: ORIGIN, id: refs.ncr.id });
     assert.equal(selfAccept.status, 409);
     assert.equal(selfAccept.body.code, 'QUALITY_NCR_SELF_ACCEPT');
   });
