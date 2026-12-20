@@ -156,10 +156,14 @@ test('every seeded Northline account logs in and reads every populated module on
           }
           assert.equal(result.status, 200, `${who}: expected 200, got ${result.status} ${result.body?.code ?? ''}`);
           assert.ok(Array.isArray(result.body), `${who}: expected an array of rows, got ${typeof result.body}`);
-          const expected = Number((await db.get(`SELECT COUNT(*) AS count FROM ${table} WHERE site_id = ?`, site.id)).count);
-          assert.ok(expected > 0, `${who}: the fixture attributes no ${table} rows to ${site.code}`);
-          assert.equal(result.body.length, expected,
-            `${who}: the API returned ${result.body.length} rows, the fixture attributes ${expected} to ${site.code}`);
+          // Compare identities, never counts alone: the two sites share fixture
+          // arrays and several registers have equal sizes, so a cross-site leak
+          // would satisfy a length-only assertion.
+          const expectedIds = (await db.all(`SELECT id FROM ${table} WHERE site_id = ? ORDER BY id`, site.id)).map(row => row.id);
+          assert.ok(expectedIds.length > 0, `${who}: the fixture attributes no ${table} rows to ${site.code}`);
+          const returnedIds = result.body.map(row => row?.id).sort();
+          assert.deepEqual(returnedIds, expectedIds,
+            `${who}: the API returned ids ${JSON.stringify(returnedIds.slice(0, 4))} but the fixture attributes ${expectedIds.length} ${table} rows to ${site.code}`);
         }
       }
     }
