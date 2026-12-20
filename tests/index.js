@@ -237,6 +237,7 @@ import './quality-ui.test.mjs';
 import './quality-wir-ui.test.mjs';
 import './quality-ncrs.test.mjs';
 import './quality-wirs.test.mjs';
+import './quality-e2e-scenarios.test.mjs';
 
 import './cross-site-matrix.test.mjs';
 import './site-roles.test.mjs';
