@@ -1934,102 +1934,108 @@ async function lockSites(tx, sites) {
   for (const site of sites) await tx.run('UPDATE sites SET id = id WHERE id = ?', site.id);
 }
 
-export async function apply(db, { password = process.env.NORTHLINE_SEED_PASSWORD, demoSandbox = true } = {}) {
-  requireDemoAppEnv();
+function requireValidPassword(password) {
   if (password !== undefined && (typeof password !== 'string' || !password || password.length > 1024)) {
     throw new Error('Invalid NORTHLINE_SEED_PASSWORD.');
   }
-  const tables = buildDataset();
-  return db.transaction(async tx => {
-    const insertedIds = new Map();
-    await requireDemoDatabase(tx);
-    // A different generation recipe is never reconciled in place. The gate has
-    // read-only preflight semantics on refusal and runs before lockSites or any
-    // fixture write; upgrades use an explicit reset/rebuild instead.
-    await gateDemoSeedApply(tx);
-    const registeredSites = await ledgerKeys(tx, 'sites', true);
-    const counts = { sites: await insert(tx, 'sites', tables.get('sites')) };
-    await lockSites(tx, tables.get('sites'));
-    if (demoSandbox) {
-      for (const site of tables.get('sites')) {
-        // Initialising a newly adopted shell is distinct from a compatible
-        // reapply: an existing fixture shell belongs to the site's operational
-        // life and its sandbox choice is never rewritten here.
-        if (registeredSites.has(site.id)) continue;
-        await tx.run('UPDATE sites SET demo_sandbox = TRUE WHERE id = ? AND NOT demo_sandbox', site.id);
-      }
-    }
-    // Fill the preset only when this dataset first adopts the shell. NULL then
-    // falls back to the standard preset that excludes strict modules, while a
-    // later NULL or explicit value is operational state and survives reapply.
+}
+
+async function applyFixtures(tx, tables, password, demoSandbox) {
+  const insertedIds = new Map();
+  await requireDemoDatabase(tx);
+  // A different generation recipe is never reconciled in place. The gate has
+  // read-only preflight semantics on refusal and runs before lockSites or any
+  // fixture write; upgrades use an explicit reset/rebuild instead.
+  await gateDemoSeedApply(tx);
+  const registeredSites = await ledgerKeys(tx, 'sites', true);
+  const counts = { sites: await insert(tx, 'sites', tables.get('sites')) };
+  await lockSites(tx, tables.get('sites'));
+  if (demoSandbox) {
     for (const site of tables.get('sites')) {
+      // Initialising a newly adopted shell is distinct from a compatible
+      // reapply: an existing fixture shell belongs to the site's operational
+      // life and its sandbox choice is never rewritten here.
       if (registeredSites.has(site.id)) continue;
-      await tx.run("UPDATE sites SET module_preset = 'full' WHERE id = ? AND module_preset IS NULL", site.id);
+      await tx.run('UPDATE sites SET demo_sandbox = TRUE WHERE id = ? AND NOT demo_sandbox', site.id);
     }
-    for (const [table, plannedRows] of tables) {
-      if (table === 'sites') continue;
-      let rows = plannedRows;
-      if (table === 'users') {
-        const [where, ...values] = matchingKeys(table, rows);
-        const users = await tx.all(`SELECT id FROM users WHERE ${where}`, ...values);
-        const existing = new Set(users.map(user => user.id));
-        rows = [];
-        for (const row of plannedRows) {
-          if (existing.has(row.id)) continue;
-          const password_hash = await hashPassword(password ?? randomBytes(32).toString('base64url'));
-          rows.push({ ...row, password_hash });
-        }
-      } else if (table === 'task_events') {
-        const [where, ...values] = matchingKeys(table, rows);
-        const events = await tx.all(`SELECT task_id, at, action FROM task_events WHERE ${where}`, ...values);
-        const existing = new Set(events.map(eventKey));
-        const present = rows.filter(row => existing.has(eventKey(row)));
-        const presentKeys = new Set(present.map(eventKey));
-        rows = rows.filter(row => !presentKeys.has(eventKey(row)));
-        // The stored events are filtered out before `insert`, so its early
-        // return never sees them: adopt the ones that already exist here, by
-        // the id they carry, or a restored database keeps them unregistered.
-        await registerExistingRows(tx, table, present);
-      } else if (table === 'quality_ncrs') {
-        // The head references its own responses: the circular pointer columns
-        // go in as null and are linked below, once the responses are in place.
-        rows = rows.map(row => ({ ...row, current_response_id: null, accepted_response_id: null }));
+  }
+  // Fill the preset only when this dataset first adopts the shell. NULL then
+  // falls back to the standard preset that excludes strict modules, while a
+  // later NULL or explicit value is operational state and survives reapply.
+  for (const site of tables.get('sites')) {
+    if (registeredSites.has(site.id)) continue;
+    await tx.run("UPDATE sites SET module_preset = 'full' WHERE id = ? AND module_preset IS NULL", site.id);
+  }
+  for (const [table, plannedRows] of tables) {
+    if (table === 'sites') continue;
+    let rows = plannedRows;
+    if (table === 'users') {
+      const [where, ...values] = matchingKeys(table, rows);
+      const users = await tx.all(`SELECT id FROM users WHERE ${where}`, ...values);
+      const existing = new Set(users.map(user => user.id));
+      rows = [];
+      for (const row of plannedRows) {
+        if (existing.has(row.id)) continue;
+        const password_hash = await hashPassword(password ?? randomBytes(32).toString('base64url'));
+        rows.push({ ...row, password_hash });
       }
-      counts[table] = await insert(tx, table, rows, insertedIds);
+    } else if (table === 'task_events') {
+      const [where, ...values] = matchingKeys(table, rows);
+      const events = await tx.all(`SELECT task_id, at, action FROM task_events WHERE ${where}`, ...values);
+      const existing = new Set(events.map(eventKey));
+      const present = rows.filter(row => existing.has(eventKey(row)));
+      const presentKeys = new Set(present.map(eventKey));
+      rows = rows.filter(row => !presentKeys.has(eventKey(row)));
+      // The stored events are filtered out before `insert`, so its early
+      // return never sees them: adopt the ones that already exist here, by
+      // the id they carry, or a restored database keeps them unregistered.
+      await registerExistingRows(tx, table, present);
+    } else if (table === 'quality_ncrs') {
+      // The head references its own responses: the circular pointer columns
+      // go in as null and are linked below, once the responses are in place.
+      rows = rows.map(row => ({ ...row, current_response_id: null, accepted_response_id: null }));
     }
-    // Document heads are inserted with a null current pointer (their revisions
-    // are their own children, so the reference would be circular); the pointer
-    // is linked here, and only for heads this apply inserted. A head the seed
-    // did not insert belongs to the register's later life: a user may have
-    // issued a newer revision or withdrawn the document, and reapplying the
-    // seed must never walk it back to the fixture revision.
-    const freshDocuments = insertedIds.get('documents') ?? new Set();
-    for (const site of SITES) {
-      for (const [documentIndex, [, , , revisions]] of DOCUMENTS.entries()) {
-        const current = revisions.map(([, , issued]) => issued !== null).lastIndexOf(true);
-        if (current < 0) continue;
-        const documentId = id(site.code, 'document', documentIndex);
-        if (!freshDocuments.has(documentId)) continue;
-        await tx.run('UPDATE documents SET current_revision_id = ? WHERE id = ?',
-          id(site.code, 'document-revision', documentIndex, current),
-          documentId);
-      }
+    counts[table] = await insert(tx, table, rows, insertedIds);
+  }
+  // Document heads are inserted with a null current pointer (their revisions
+  // are their own children, so the reference would be circular); the pointer
+  // is linked here, and only for heads this apply inserted. A head the seed
+  // did not insert belongs to the register's later life: a user may have
+  // issued a newer revision or withdrawn the document, and reapplying the
+  // seed must never walk it back to the fixture revision.
+  const freshDocuments = insertedIds.get('documents') ?? new Set();
+  for (const site of SITES) {
+    for (const [documentIndex, [, , , revisions]] of DOCUMENTS.entries()) {
+      const current = revisions.map(([, , issued]) => issued !== null).lastIndexOf(true);
+      if (current < 0) continue;
+      const documentId = id(site.code, 'document', documentIndex);
+      if (!freshDocuments.has(documentId)) continue;
+      await tx.run('UPDATE documents SET current_revision_id = ? WHERE id = ?',
+        id(site.code, 'document-revision', documentIndex, current),
+        documentId);
     }
-    // The NCR heads go in with null response pointers (their referenced rows
-    // are their own children). The links are filled here, again only for heads
-    // inserted now: quality.mjs deliberately clears both pointers when a user
-    // rejects a response, so a null pointer on an existing head is a real
-    // state, not an uninitialised fixture.
-    const freshNcrs = insertedIds.get('quality_ncrs') ?? new Set();
-    for (const row of tables.get('quality_ncrs')) {
-      if (row.current_response_id === null && row.accepted_response_id === null) continue;
-      if (!freshNcrs.has(row.id)) continue;
-      await tx.run(`UPDATE quality_ncrs SET current_response_id = ?, accepted_response_id = ?
-        WHERE id = ?`,
-      row.current_response_id, row.accepted_response_id, row.id);
-    }
-    return counts;
-  });
+  }
+  // The NCR heads go in with null response pointers (their referenced rows
+  // are their own children). The links are filled here, again only for heads
+  // inserted now: quality.mjs deliberately clears both pointers when a user
+  // rejects a response, so a null pointer on an existing head is a real
+  // state, not an uninitialised fixture.
+  const freshNcrs = insertedIds.get('quality_ncrs') ?? new Set();
+  for (const row of tables.get('quality_ncrs')) {
+    if (row.current_response_id === null && row.accepted_response_id === null) continue;
+    if (!freshNcrs.has(row.id)) continue;
+    await tx.run(`UPDATE quality_ncrs SET current_response_id = ?, accepted_response_id = ?
+      WHERE id = ?`,
+    row.current_response_id, row.accepted_response_id, row.id);
+  }
+  return counts;
+}
+
+export async function apply(db, { password = process.env.NORTHLINE_SEED_PASSWORD, demoSandbox = true } = {}) {
+  requireDemoAppEnv();
+  requireValidPassword(password);
+  const tables = buildDataset();
+  return db.transaction(tx => applyFixtures(tx, tables, password, demoSandbox));
 }
 
 // The document and correspondence registers are append-only evidence: their
@@ -2118,22 +2124,35 @@ export async function reset(db) {
 // Explicit recovery path for a changed recipe. Shell sites/accounts and their
 // ledger ownership stay in place so user rows that reference fixture parents
 // survive the deterministic rebuild; ordinary apply never selects this path.
+async function resetFixturesForRebuild(tx, tables) {
+  await requireDemoDatabase(tx);
+  await lockSites(tx, tables.get('sites'));
+  const removed = await removeFixtures(tx, tables, { shells: false });
+  await clearNorthlineFixtures(tx, { keep: ['sites', 'users'] });
+  // The shell survives for its inbound user references, but an explicit
+  // rebuild still adopts the current fixture window just like a fresh seed.
+  for (const site of tables.get('sites')) {
+    await tx.run('UPDATE sites SET start_date = ?, end_date = ? WHERE id = ?',
+      site.start_date, site.end_date, site.id);
+  }
+  await gateDemoSeedApply(tx, { rebuild: true });
+  return removed;
+}
+
 export async function resetForRebuild(db) {
   requireDemoAppEnv();
   const tables = buildDataset();
+  return db.transaction(tx => resetFixturesForRebuild(tx, tables));
+}
+
+export async function resetAndApply(db, { password = process.env.NORTHLINE_SEED_PASSWORD, demoSandbox = true } = {}) {
+  requireDemoAppEnv();
+  requireValidPassword(password);
+  const tables = buildDataset();
   return db.transaction(async tx => {
-    await requireDemoDatabase(tx);
-    await lockSites(tx, tables.get('sites'));
-    const removed = await removeFixtures(tx, tables, { shells: false });
-    await clearNorthlineFixtures(tx, { keep: ['sites', 'users'] });
-    // The shell survives for its inbound user references, but an explicit
-    // rebuild still adopts the current fixture window just like a fresh seed.
-    for (const site of tables.get('sites')) {
-      await tx.run('UPDATE sites SET start_date = ?, end_date = ? WHERE id = ?',
-        site.start_date, site.end_date, site.id);
-    }
-    await gateDemoSeedApply(tx, { rebuild: true });
-    return removed;
+    const removed = await resetFixturesForRebuild(tx, tables);
+    const inserted = await applyFixtures(tx, tables, password, demoSandbox);
+    return { removed, inserted };
   });
 }
 
@@ -2161,7 +2180,7 @@ if (import.meta.main) {
       const result = action === '--apply' ? { applied: true, inserted: await apply(db) }
         : action === '--reset' ? { reset: true, removed: await reset(db) }
           : action === '--reset-apply'
-            ? { applied: true, removed: await resetForRebuild(db), inserted: await apply(db) }
+            ? { applied: true, ...await resetAndApply(db) }
             : { registered: await registerExisting(db) };
       // Carica i byte dichiarati dalle fixture solo dopo che le righe esistono:
       // se lo storage non e' configurato, il comando fallisce invece di fingere.

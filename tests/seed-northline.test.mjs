@@ -914,6 +914,35 @@ test('the Northline CLI backfills an already seeded SQLite database without chan
   assert.deepEqual(business(await snapshot(fixture.db)), business(rows));
 }));
 
+test('the Northline CLI reset-apply is atomic when the password is invalid', t => withDemoEnvironment(async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'sa-northline-atomic-reset-'));
+  const file = join(directory, 'demo.db');
+  const fixture = await openSqliteTestDb(file);
+  t.after(async () => {
+    await fixture.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+  await provisionDemoFixture(fixture.db);
+  await apply(fixture.db, { password: randomBytes(24).toString('base64url') });
+  const before = await snapshot(fixture.db);
+
+  const result = spawnSync(process.execPath, ['server/seed-northline.mjs', '--reset-apply'], {
+    env: { ...process.env, APP_ENV: 'demo', DB_DRIVER: 'sqlite', DATABASE_URL: '', DATA_DIR: file, NORTHLINE_SEED_PASSWORD: '' },
+    encoding: 'utf8',
+  });
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /Invalid NORTHLINE_SEED_PASSWORD/);
+  assert.deepEqual(await snapshot(fixture.db), before, 'a failed reset-apply removed committed fixture rows');
+
+  const rebuilt = spawnSync(process.execPath, ['server/seed-northline.mjs', '--reset-apply'], {
+    env: { ...process.env, APP_ENV: 'demo', DB_DRIVER: 'sqlite', DATABASE_URL: '', DATA_DIR: file, NORTHLINE_SEED_PASSWORD: 'synthetic-valid-password' },
+    encoding: 'utf8',
+  });
+  assert.equal(rebuilt.status, 0, rebuilt.stderr);
+  assert.deepEqual(JSON.parse(rebuilt.stdout).inserted, { ...EXPECTED, sites: 0, users: 0 });
+  assert.deepEqual(await snapshot(fixture.db), before, 'atomic reset-apply changed the generated rows');
+}));
+
 test('a restored database adopts existing task events during apply', t => withDemoEnvironment(async () => {
   const db = await wbsDatabase(t, 'sqlite');
   await provisionDemoFixture(db);
