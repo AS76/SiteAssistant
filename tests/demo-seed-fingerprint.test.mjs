@@ -9,6 +9,7 @@ import { DEMO_SEED_MARKER } from '../server/demo-seed-environment.mjs';
 import { demoSeedFingerprint, fingerprintFromMarker } from '../server/demo-seed-fingerprint.mjs';
 import * as demo from '../server/seed-demo.mjs';
 import * as northline from '../server/seed-northline.mjs';
+import { transitionPurchaseOrderItem } from '../server/purchase-orders.mjs';
 import { provisionDemoFixture, withDemoEnvironment } from './helpers/demo-seed.mjs';
 import { wbsDatabase } from './helpers/wbs.mjs';
 
@@ -145,6 +146,28 @@ test('compatible reapply preserves fixture edits and user declarations, attachme
     await northline.apply(db);
     await assertOperationalRows(db, expected);
     assert.equal(await fingerprintOf(db), fingerprint);
+  });
+});
+
+test('compatible reapply preserves a purchase line completed through the domain', async t => {
+  const db = await wbsDatabase(t, 'sqlite');
+  await withDemoEnvironment(async () => {
+    await provisionDemoFixture(db);
+    await demo.apply(db);
+    const line = await db.get(`SELECT i.* FROM purchase_order_items i
+      JOIN purchase_orders o ON o.id = i.purchase_order_id
+      JOIN sites s ON s.id = o.site_id
+      WHERE s.code = 'FITT-02' AND o.po_no = 'PO-002' AND i.line_no = 10`);
+    const owner = await db.get(`SELECT u.* FROM users u
+      JOIN site_members m ON m.user_id = u.id
+      JOIN purchase_orders o ON o.site_id = m.site_id
+      WHERE o.id = ? AND m.role = 'owner'`, line.purchase_order_id);
+    const completed = await transitionPurchaseOrderItem(db, line.id, { status: 'completed' }, owner);
+    assert.equal(completed.status, 'completed');
+
+    await demo.apply(db);
+
+    assert.deepEqual(await db.get('SELECT * FROM purchase_order_items WHERE id = ?', line.id), completed);
   });
 });
 

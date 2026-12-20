@@ -1451,23 +1451,27 @@ async function applyFixtures(db, demoSandbox, { rebuild = false } = {}) {
       bump('packages');
       for (const line of pkg.items) {
         const item = await purchaseItem(pkg.poNo, line.lineNo);
-        // A closed historical package may contain a line that was completed later.
-        if (['completed', 'not_relevant'].includes(item.status) && pkg.status !== 'closed') {
-          throw new Error(`Cannot package final demo line ${code}/${pkg.poNo}/${line.lineNo}`);
-        }
         const packageItemId = id(`${code}:package:${pkg.key}:line:${line.lineNo}`);
-        const otherParts = await db.all(`SELECT quantity_packed FROM package_items
-          WHERE purchase_order_item_id = ? AND id <> ?`, item.id, packageItemId);
-        const packed = otherParts.reduce((sum, part) => sum + Math.round(Number(part.quantity_packed) * 1000),
-          Math.round(line.quantity * 1000));
-        if (line.quantity <= 0 || packed > Math.round(Number(item.quantity) * 1000)) {
-          throw new Error(`Invalid demo packed quantity ${code}/${pkg.poNo}/${line.lineNo}`);
-        }
         const insertedPackageItem = await db.run(`INSERT INTO package_items
           (id, package_id, purchase_order_item_id, quantity_packed, unit, material_no, description, created_at)
           VALUES (?, ?, ?, ?, ?, ?, ?, ?)
           ON CONFLICT (id) DO NOTHING`,
         packageItemId, packageId, item.id, line.quantity, item.unit, item.material_no, item.description, createdAt);
+        if (insertedPackageItem.rowCount > 0) {
+          // Creation-time recipe checks do not apply to an existing package row:
+          // its purchase line may since have moved through the domain lifecycle.
+          // A closed historical package may contain a line completed later.
+          if (['completed', 'not_relevant'].includes(item.status) && pkg.status !== 'closed') {
+            throw new Error(`Cannot package final demo line ${code}/${pkg.poNo}/${line.lineNo}`);
+          }
+          const otherParts = await db.all(`SELECT quantity_packed FROM package_items
+            WHERE purchase_order_item_id = ? AND id <> ?`, item.id, packageItemId);
+          const packed = otherParts.reduce((sum, part) => sum + Math.round(Number(part.quantity_packed) * 1000),
+            Math.round(line.quantity * 1000));
+          if (line.quantity <= 0 || packed > Math.round(Number(item.quantity) * 1000)) {
+            throw new Error(`Invalid demo packed quantity ${code}/${pkg.poNo}/${line.lineNo}`);
+          }
+        }
         bump('packageItems');
         // The historical transition is part of the initial fixture only. An
         // existing purchase line is operational state and is never advanced by
