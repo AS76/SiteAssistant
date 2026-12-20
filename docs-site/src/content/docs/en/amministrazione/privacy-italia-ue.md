@@ -22,7 +22,7 @@ Italy's supervisory authority is the **Garante per la protezione dei dati person
 | Data protection by design and security (Articles 25, 32) | Access controls, attachments, backups, logs, offline devices and risk-appropriate measures. |
 | Processors (Article 28) | Agreements and instructions where cloud or support suppliers process data on the organisation's behalf. |
 | Records and DPIA (Articles 30, 35) | Assess records of processing activities and a DPIA where risk requires one. Do not presume exemptions apply. |
-| Incidents (Articles 33–34) | Assessment, response and notification procedures where required. |
+| Incidents (Articles 33–34) | [Personal data breach procedure](../violazioni-dati/): detection, assessment, internal register and notifications where required. |
 | International transfers (Chapter V) | Where data or remote access can reach parties outside the EEA and what safeguards are applicable. |
 
 ## Workers' data and fitness records

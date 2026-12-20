@@ -24,7 +24,7 @@ For every control, document an **owner, result, evidence, date, corrective actio
 | Transfers | Can suppliers or administrators access data from other countries? | Regions, agreements, safeguards and documented assessment. |
 | Retention | What periods and deletion methods apply to records, sessions, audit, attachments, exports, browser cache and backups? | Retention plan with executed, tested controls. |
 | Individual rights | How are relevant records located, collected, corrected, restricted or erased, where applicable? | Request handling procedure and trial results. |
-| Security and incidents | How are incidents detected, communicated and recovered from? | Incident plan, logs, backup and restore tests. |
+| Security and incidents | How are incidents detected, communicated and recovered from? Is the [personal data breach procedure](../violazioni-dati/) approved? | Incident plan, breach register, logs, backup and restore tests. |
 | DPIA | Does the processing create risks requiring a data protection impact assessment? | Screening and DPIA where required. |
 | Production approval | Does the actual installation match the approved design? | Signed go/no-go record with known limitations. |
 
@@ -84,6 +84,7 @@ Do not label a gap “compliant because it is the customer's responsibility”: 
 - [Privacy and responsibilities](../privacy-responsabilita/)
 - [Italy / EU](../privacy-italia-ue/)
 - [United Kingdom](../privacy-uk/)
+- [Personal data breach procedure](../violazioni-dati/)
 - [Data assistant](../../guida/assistente-ai/)
 
 *Project methodology, 20 November 2026. The technical statements on this page are checked by the repository test `tests/docs-privacy-claims.test.mjs`, not pinned to a commit: a commit identifier goes stale with every code change. Seek jurisdiction-specific professional advice where needed.*

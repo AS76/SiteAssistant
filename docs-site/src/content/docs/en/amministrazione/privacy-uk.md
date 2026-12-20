@@ -21,7 +21,7 @@ The relevant supervisory authority is the **Information Commissioner's Office (I
 | Contracts and suppliers | Consider processor agreements where someone handles data on the organisation's behalf; a self-hosted code author is not automatically its processor. |
 | International transfers | Identify suppliers, access and recipients outside the UK; assess applicable transfer rules and safeguards. |
 | Retention and rights | Set retention and erasure procedures, including browser copies, audit logs and backups, and deal with individual requests. |
-| Security, DPIA and incidents | Assess risk, test controls, carry out a DPIA where required and establish incident response and notification procedures. |
+| Security, DPIA and incidents | Assess risk, test controls, carry out a DPIA where required and approve the [personal data breach procedure](../violazioni-dati/), including required communications. |
 
 ## Workers, fitness and construction sites
 

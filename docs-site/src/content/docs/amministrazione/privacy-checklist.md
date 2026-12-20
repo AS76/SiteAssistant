@@ -24,7 +24,7 @@ Per ciascun controllo registrare **referente, esito, evidenza, data, azione corr
 | Trasferimenti | Quali fornitori o amministratori possono vedere dati dall'estero? | Region, contratti, garanzie e decisione documentata. |
 | Conservazione | Quali periodi e cancellazioni si applicano a record, sessioni, audit, allegati, export, cache e backup? | Piano retention con esecuzione e verifica, non solo configurazione. |
 | Diritti delle persone | Come identificare, raccogliere, rettificare, limitare o cancellare informazioni che riguardano una persona? | Procedura di richiesta e test su dati di prova. |
-| Incidenti e continuità | Come vengono rilevati, comunicati, ripristinati e verificati gli incidenti? | Piano incidenti, log, backup e restore test. |
+| Incidenti e continuità | Come vengono rilevati, comunicati, ripristinati e verificati gli incidenti? È approvata la [procedura per le violazioni dei dati personali](../violazioni-dati/)? | Piano incidenti, registro delle violazioni, log, backup e restore test. |
 | DPIA | Il tipo di dati e trattamento richiede valutazione d'impatto? | Screening DPIA e valutazione completa se richiesta. |
 | Messa in esercizio | Quali test dimostrano che il sistema reale è configurato come deliberato? | Verbale go/no-go con limitazioni note. |
 
@@ -84,6 +84,7 @@ Non classificare una lacuna come “conforme perché è responsabilità dell'ute
 - [Principi e responsabilità](../privacy-responsabilita/)
 - [Riferimenti Italia/UE](../privacy-italia-ue/)
 - [Riferimenti UK](../privacy-uk/)
+- [Procedura per le violazioni dei dati personali](../violazioni-dati/)
 - [Guida all'assistente dati](../../guida/assistente-ai/)
 
 *Metodologia di progetto, versione del 20 novembre 2026. Le affermazioni tecniche di questa pagina sono verificate dal test `tests/docs-privacy-claims.test.mjs` del repository, non da un riferimento a un commit: un identificativo di commit invecchia a ogni modifica di codice. Consultare un professionista privacy/legale per l'applicazione a specifici trattamenti e ordinamenti.*
