@@ -397,10 +397,10 @@ const HSE_ASSETS = {
     ['tool', 'Sollevamento', 'Escavatore cingolato E-12', 'ESC-12', 'it_lifting'],
     ['site_work', 'Ponteggi', 'Ponteggio spalla sud', 'PON-SUD', 'it_scaffolding'],
   ],
-  'FITT-03': [['tool', 'Lifting equipment', 'Tower crane T-04', 'GRU-T04', 'it_lifting']],
+  'FITT-03': [['tool', 'Lifting equipment', 'Tower crane T-04', 'GRU-T04', 'uk_lifting']],
   'FITT-04': [
-    ['site_work', 'Scaffolding', 'East access scaffold', 'PON-EST', 'it_scaffolding'],
-    ['ppe', 'Personal protective equipment', 'Final handover PPE kit', null, 'it_ppe'],
+    ['site_work', 'Scaffolding', 'East access scaffold', 'PON-EST', 'uk_scaffolding'],
+    ['ppe', 'Personal protective equipment', 'Final handover PPE kit', null, 'uk_ppe'],
   ],
 };
 
@@ -420,7 +420,7 @@ const HSE_INSPECTIONS = {
   'FITT-04': [
     ['East access scaffold', 19, 'Teresa Greco', 'safety coordinator', 'external', 'fail',
       'Two bent standards and loose ties: east platform isolated and removed during demobilisation.',
-      { uprights: ['not_ok', 'Two bent standards.'], anchors: ['not_ok', 'Loose ties on two bays.'] }],
+      { uprights: ['not_ok', 'Two bent standards.'], ties: ['not_ok', 'Loose ties on two bays.'] }],
     ['Final handover PPE kit', 10, 'Teresa Greco', 'supervisor', 'internal', 'pass', 'Return inspection before removal from site.'],
   ],
 };
@@ -1714,7 +1714,7 @@ async function applyFixtures(db, demoSandbox) {
         ON CONFLICT (id) DO UPDATE SET type = excluded.type, severity = excluded.severity,
           occurred_on = excluded.occurred_on, location = excluded.location, notes = excluded.notes`,
       eventId, siteId, mode === 'internal' ? 'inspection' : 'external_visit', severity, performedOn,
-      asset.name, `${asset.name} — ${english(code) ? EN_CHECKLIST_TITLES[template.code] : template.title}`, at2, at2);
+      asset.name, `${asset.name} — ${english(code) ? EN_CHECKLIST_TITLES[template.code] || template.title : template.title}`, at2, at2);
       bump('hseEvents');
       await db.run(`INSERT INTO hse_inspections (id, site_id, asset_id, performed_on, performed_by, performer_role,
           mode, outcome, notes, next_due_on, hse_event_id, created_at, updated_at)
@@ -1729,7 +1729,7 @@ async function applyFixtures(db, demoSandbox) {
         await db.run(`INSERT INTO hse_inspection_items (id, inspection_id, item_code, label, result, note, position)
           VALUES (?, ?, ?, ?, ?, ?, ?)
           ON CONFLICT (id) DO UPDATE SET label = excluded.label, result = excluded.result, note = excluded.note`,
-        id(`${code}:hse-inspection:${index + 1}:item:${item.code}`), inspectionId, item.code, english(code) ? EN_CHECKLIST_LABELS[item.code] : item.label, result, note, position);
+        id(`${code}:hse-inspection:${index + 1}:item:${item.code}`), inspectionId, item.code, english(code) ? (template.code.startsWith('uk_') ? item.label : EN_CHECKLIST_LABELS[item.code] || item.label) : item.label, result, note, position);
         bump('inspectionItems');
       }
     }

@@ -500,6 +500,34 @@ test('active FITT presence follows each national calendar around the reference d
     ['FITT-05', 'IT', 'Europe/Rome'],
   ]);
 
+  const assets = await db.all(`SELECT s.code AS site_code, s.jurisdiction, a.code, a.template_code
+    FROM hse_assets a JOIN sites s ON s.id = a.site_id WHERE s.code LIKE 'FITT-%'`);
+  assert.deepEqual(assets.map(row => [row.site_code, row.code, row.template_code, row.jurisdiction]).sort(), [
+    ['FITT-01', 'GRU-01', 'it_lifting', 'IT'],
+    ['FITT-01', null, 'it_scaffolding', 'IT'],
+    ['FITT-01', null, 'it_ppe', 'IT'],
+    ['FITT-02', 'ESC-12', 'it_lifting', 'IT'],
+    ['FITT-02', 'PON-SUD', 'it_scaffolding', 'IT'],
+    ['FITT-03', 'GRU-T04', 'uk_lifting', 'UK'],
+    ['FITT-04', 'PON-EST', 'uk_scaffolding', 'UK'],
+    ['FITT-04', null, 'uk_ppe', 'UK'],
+  ].sort());
+  const inspectionEvents = await db.all(`SELECT e.notes FROM hse_events e
+    JOIN sites s ON s.id = e.site_id WHERE s.code IN ('FITT-03', 'FITT-04') AND e.type IN ('inspection', 'external_visit')`);
+  assert.deepEqual(inspectionEvents.map(row => row.notes).sort(), [
+    'Tower crane T-04 — Lifting equipment',
+    'East access scaffold — Scaffolding',
+    'Final handover PPE kit — Personal protective equipment',
+  ].sort());
+  const scaffoldChecks = await db.all(`SELECT i.item_code, i.label, i.result, i.note FROM hse_inspection_items i
+    JOIN hse_inspections h ON h.id = i.inspection_id JOIN hse_assets a ON a.id = h.asset_id
+    JOIN sites s ON s.id = h.site_id WHERE s.code = 'FITT-04' AND a.code = 'PON-EST' ORDER BY i.position`);
+  assert.ok(scaffoldChecks.every(row => row.label && row.label !== 'undefined'), 'UK checklist labels must be seeded');
+  assert.deepEqual(scaffoldChecks.filter(row => row.result === 'not_ok').map(row => [row.item_code, row.label, row.note]), [
+    ['uprights', 'Standards free of bends or visible damage', 'Two bent standards.'],
+    ['ties', 'Ties intact and secured', 'Loose ties on two bays.'],
+  ]);
+
   const active = [
     { code: 'FITT-01', jurisdiction: 'IT', anchorInCalendar: false },
     { code: 'FITT-02', jurisdiction: 'IT', anchorInCalendar: false },
