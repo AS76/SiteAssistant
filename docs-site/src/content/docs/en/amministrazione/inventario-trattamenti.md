@@ -26,7 +26,7 @@ All code sources in the table and later technical statements were rechecked in t
 | --- | --- |
 | T1 | `server/data-map.mjs:1010–1026` (`invitations`) and `2240–2255` (`users`), `server/token-links.mjs:4`, `server/invitations.mjs:15,117–125,242–254`, `server/auth.mjs:142–156`, `server/retention.mjs:5–14,34–44`, `scripts/erasure-request.mjs`. |
 | T2 | `server/auth.mjs:9–11,17,378–408,411–438` (TTL, hashes, metadata and cookie) and `server/data-map.mjs:1849–1864` (`sessions`); cleanup in `server/retention.mjs:5–14,34–44`. |
-| T3 | `server/auth-events.mjs:4–39`, `server/data-map.mjs:137–188` (`audit_events`, `auth_events`), SQLite/PostgreSQL migrations `110_auth_events_retention` and `111_auth_events_user_fk`, `server/retention.mjs:5–27`, `scripts/retention-cleanup.mjs` and `scripts/retention-auth-events.mjs`. |
+| T3 | `server/auth-events.mjs:4–39`, `server/data-map.mjs:137–188` (`audit_events`, `auth_events`), SQLite/PostgreSQL migrations `110_auth_events_retention`, `111_auth_events_user_fk` and `112_auth_events_prune_pending`, `server/retention.mjs:5–27`, `scripts/retention-cleanup.mjs` and `scripts/retention-auth-events.mjs`. |
 | T4 | `server/data-map.mjs:551–610` (`deviations`, `diary` and versions), `1215–1264` (progress declarations and events), `2145–2161` (`tasks`) and the application entries in the same map; pseudonymisation and work-record retention in `scripts/erasure-request.mjs`. |
 | T5 | `server/data-map.mjs:102–134` (`attachment_locations`, `attachments`), `server/s3.mjs`, `app/storage-manifest.mjs` (offline copies and attachments), `scripts/erasure-request.mjs`. |
 | T6 | `server/auth-mail.mjs:25–39,51–86`, `server/invitations.mjs:117–125,133–181`, `server/token-links.mjs:4`, `server/data-map.mjs:1010–1026,1108–1126` (invitations and reset grants) and `server/retention.mjs:5–14`. |
@@ -70,6 +70,16 @@ Truncation is a reduction, not anonymisation. An unsalted hash of the address wo
 - **90 days** is the declared retention period for the log (default `RETENTION_AUTH_EVENTS_DAYS`), with a **30-day floor** at the trigger DB level that cannot be bypassed; it is fixed at the schema level.
 - Pruning is manual and on-demand: `retention-cleanup` removes events older than the threshold, interrupted when an open investigation protects the event. Without `--apply` the procedure is only a preview.
 - Events are **not deleted automatically**: they remain for the declared window; after it, the job removes them, but this is manual and not automatic in the repository — no scheduler.
+
+### Meaning of the append-only constraint
+
+The constraint prevents ordinary edits and deletion, but does not state that rows are kept forever. Migrations `110_auth_events_retention`, `111_auth_events_user_fk` and `112_auth_events_prune_pending`, in both dialects, define the only reviewed exceptions:
+
+- the `ON DELETE SET NULL` foreign key can set `user_id` to `NULL` when the account is deleted, leaving event, outcome, IP, user agent, detail and timestamp unchanged;
+- the retention procedure can delete rows beyond the cutoff (90-day default, 30-day floor), excluding events held by an open investigation;
+- the `account.erasure_objects_pending` event, needed to resume failed object deletion, is not eligible for pruning at any age.
+
+Sources and verification date are those for entry **T3**, including `scripts/retention-cleanup.mjs` and `scripts/retention-auth-events.mjs`, **2026-12-20**.
 
 ### Legal basis
 

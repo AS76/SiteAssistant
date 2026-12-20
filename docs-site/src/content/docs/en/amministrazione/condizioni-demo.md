@@ -5,7 +5,7 @@ description: "Terms for using the SiteAssistant demo configuration on a self-hos
 
 > **Document status.** Draft pending legal review (Lex) and controller approval before publication. It is separate from the [privacy notice](../privacy-demo-informativa/) and does not assert invented legal bases: legal points are pending Lex and the controller.
 
-- **Last updated:** 2026-12-12.
+- **Last updated:** 2026-12-20.
 
 ## 1. Purpose of the demo
 
@@ -36,9 +36,9 @@ The SiteAssistant demo configuration exists solely to **evaluate the product** o
 
 ## 6. Access and suspension
 
-- Access is **by personal invitation**: there is no public form to request an account (see the [privacy notice](../privacy-demo-informativa/)).
+- Access is **by personal invitation**: there is no public form to request an account (see the [privacy notice](../privacy-demo-informativa/)). The single-use link is valid for **72 hours**, unless used or revoked earlier (`server/token-links.mjs:4`; `server/invitations.mjs:242–254`, checked on 2026-12-20).
 - The controller may **suspend or revoke access at any time**, without notice, in case of breach of these terms or for security reasons.
-- Inactive demo accounts are deactivated after 30 days from last access.
+- Demo accounts inactive for 30 days can be disabled by the manually run retention procedure; there is no scheduled automatic deactivation (`server/retention.mjs:13,43` and `scripts/retention-cleanup.mjs`, checked on 2026-12-20).
 
 ## 7. Applicable law
 

@@ -41,7 +41,7 @@ The **AI assistant is disabled by default**: using it requires explicit configur
 ## 3. What personal data we process
 
 - **Account data:** email address (required), display name (at activation it equals the email address; it is not requested at registration and is not editable by the user in the current interface), sign-in credentials (stored only as a hash), account creation date, demo-account flag.
-- **Invitation data:** recipient email, identity of the inviter, preferred language, optional site and role, expiry, delivery outcome, invitation token hash.
+- **Invitation data:** recipient email, identity of the inviter, preferred language, optional site and role, expiry, delivery outcome, invitation token hash. The link is valid for **72 hours**, distinct from the record retention period (`server/token-links.mjs:4`, checked on 2026-12-20).
 - **Browsing and security data:** IP address, user-agent, access timestamps, login attempt outcomes, audit logs of operations (actor, date, modified values).
 - **AI assistant:** disabled by default; until it is explicitly configured and authorized, no data is sent to an AI provider (see § 5).
 - **Local technical data:** on your device the PWA caches the last viewed data and any queued offline changes; these stay on your device and are synchronised when connectivity returns.

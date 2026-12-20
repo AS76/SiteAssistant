@@ -41,7 +41,7 @@ L'**assistente AI è disattivato per impostazione predefinita**: per utilizzarlo
 ## 3. Quali dati personali trattiamo
 
 - **Dati di account:** indirizzo email (obbligatorio), nome visualizzato (all'attivazione coincide con l'indirizzo email; non è richiesto in fase di registrazione e non è modificabile dall'utente nell'interfaccia attuale), credenziali di accesso (conservate solo come hash), data di creazione account, flag account demo.
-- **Dati di invito:** email del destinatario, identità di chi invita, lingua preferita, eventuale cantiere e ruolo, scadenza, esito dell'invio, hash del token di invito.
+- **Dati di invito:** email del destinatario, identità di chi invita, lingua preferita, eventuale cantiere e ruolo, scadenza, esito dell'invio, hash del token di invito. Il link è valido **72 ore**, distinte dal periodo di conservazione del record (`server/token-links.mjs:4`, verifica 2026-12-20).
 - **Dati di navigazione e di sicurezza:** indirizzo IP, user-agent, timestamp di accesso, esito dei tentativi di login, registri di audit delle operazioni (attore, data, valori modificati).
 - **Assistente AI:** disattivato per impostazione predefinita; finché non viene configurato e autorizzato esplicitamente, nessun dato viene inviato a un provider AI (vedi § 5).
 - **Dati tecnici locali:** sul tuo dispositivo la PWA conserva in cache gli ultimi dati visualizzati e le eventuali modifiche in coda offline, che restano sul dispositivo e vengono sincronizzate al ritorno della connessione.
