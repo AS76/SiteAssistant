@@ -9,7 +9,26 @@ If you only use the web app, you do not need this: it is the technical documenta
 
 The API is an HTTP service that the frontend calls directly. There are no API tokens: authentication uses the `sa_session` session cookie, obtained at sign-in and sent automatically by the browser.
 
-**What this page covers.** Against the current routes in `server/http.mjs` (checked on 2026-12-19), this page documents the endpoint families for authentication and account, passkeys, sites and module access, places, assets, tasks, diary, WBS and HR, schedule baselines and freezes, member–worker links, document register, progress, deviations, client messages, correspondence, NCR and WIR, time bookings, cost impacts, procurement and logistics, tools, fitness for work, HSE, audit register, overview and assistant, import status, planning import, attachments, request limits and errors. It does **not** yet cover: handover (dossiers, attestations, releases, execution links, areas), the KPI catalogue, site roles and overrides, the people and companies registry, the people-reconciliation families for tasks, deviations and HSE inspections (workforce and tools are documented), weekly commitments, views, address search, jurisdictions, WBS–place links, and a few supporting routes (account preferences, reauthentication, active-session management, assistant usage, evidence export, workforce review).
+**What this page covers.** Checked on 2026-12-20 against the current routes in `server/http.mjs`. This page documents the endpoint families for authentication and account, passkeys, sites and module access, places, assets, tasks, diary, WBS and attendance (schedule baselines and freezes, hours summary, workforce reconciliation), member–worker link, document register, progress, deviations, client messages, correspondence, NCR and WIR, time bookings, cost impacts, procurement and logistics, tools (with reconciliation), fitness for work, HSE, audit register, overview and assistant, import status, planning import, attachments, request limits and errors.
+
+**What this page does not cover.** The count is made on the distinct path patterns present in the `server/http.mjs` dispatcher (conditions on `path` and `method`, parameters normalised to `{id}`, query variants that change the response counted as separate patterns); a pattern counts as documented when it is declared on this page, in a table, in the prose or with a declared route prefix. Checked on 2026-12-20: of 306 patterns, 179 are documented on this page and 127 are not. The 127 break down as:
+
+- People and companies registry, 10 collections under `/api/sites/{id}/` (people, companies, teams, affiliations, company-roles, team-memberships, account-links, authority-roles, authority-delegations, authority-snapshots): 42
+- Reconciliation for tasks, deviations and HSE inspections (workforce and tools are documented): 20
+- Handover (dossiers, attestations, releases, execution links, areas): 18
+- Supporting routes (assistant usage, `/api/audit` alias, account preferences, reauthentication, expiring certifications, latest deviation import, client-message `close-stuck`, evidence export, workforce review): 9
+- Task and deviation detail sub-routes (acceptance, owner, attribution, events, `?include=` reads): 6
+- Weekly commitments: 5
+- Site roles and overrides: 4
+- HSE findings: 4
+- HSE inspection template catalogue: 4
+- KPI catalogue: 3
+- WBS–place links: 3
+- HSE inspection sub-routes (status, history, evidence): 3
+- Views: 2
+- Active sessions: 2
+- Address search: 1
+- Jurisdictions: 1
 
 ## Authentication and account
 

@@ -9,7 +9,26 @@ Se usi soltanto la webapp, non ti serve: questa è la documentazione tecnica del
 
 L'API è un servizio HTTP che il frontend chiama direttamente. Non esistono token API: l'autenticazione usa il cookie di sessione `sa_session`, ottenuto dal login e inviato automaticamente dal browser.
 
-**Cosa copre questa pagina.** Contro le rotte correnti di `server/http.mjs` (verifica del 2026-12-19), questa pagina documenta le famiglie di endpoint per autenticazione e account, passkey, cantieri e accessi per modulo, luoghi, asset, attività, diario, WBS e presenze, baseline e freeze dello schedule, collegamento membro–dipendente, registro documenti, avanzamento, deviazioni, comunicazioni al cliente, corrispondenze, NCR e WIR, prenotazioni ore, impatti economici, acquisti e logistica, attrezzature, idoneità, HSE, registro di audit, panoramica e assistente, stato importazioni, import di pianificazione, allegati, limiti di richiesta ed errori. **Non** copre ancora: consegne (fascicoli, attestazioni, rilasci, collegamenti di esecuzione, aree), catalogo KPI, ruoli di cantiere e override, anagrafica di persone e imprese, le famiglie di riconciliazione per attività, deviazioni e ispezioni HSE (workforce e attrezzature sono documentate), impegni settimanali, viste, ricerca indirizzi, giurisdizioni, collegamenti WBS–luoghi e alcune rotte di supporto (preferenze account, riautenticazione, gestione delle sessioni attive, utilizzo dell'assistente, export delle evidenze, revisione workforce).
+**Cosa copre questa pagina.** Verifica del 2026-12-20 contro le rotte correnti di `server/http.mjs`. La pagina documenta le famiglie di endpoint per autenticazione e account, passkey, cantieri e accessi per modulo, luoghi, asset, attività, diario, WBS e presenze (baseline e freeze dello schedule, riepilogo ore, riconciliazione workforce), collegamento membro–dipendente, registro documenti, avanzamento, deviazioni, comunicazioni al cliente, corrispondenze, NCR e WIR, prenotazioni ore, impatti economici, acquisti e logistica, attrezzature (con riconciliazione), idoneità, HSE, registro di audit, panoramica e assistente, stato importazioni, import di pianificazione, allegati, limiti di richiesta ed errori.
+
+**Cosa non copre questa pagina.** Il conteggio è fatto sui pattern di percorso distinti presenti nel dispatcher di `server/http.mjs` (condizioni su `path` e `method`, parametri normalizzati in `{id}`, varianti di query che cambiano la risposta contate come pattern a sé stanti); un pattern è considerato documentato se dichiarato in questa pagina, in tabella, nel testo o con un prefisso di rotte dichiarato. Verifica del 2026-12-20: su 306 pattern, 179 sono documentati in questa pagina e 127 no. I 127 si distribuiscono in:
+
+- Anagrafica di persone e imprese, 10 collezioni sotto `/api/sites/{id}/` (people, companies, teams, affiliations, company-roles, team-memberships, account-links, authority-roles, authority-delegations, authority-snapshots): 42
+- Riconciliazione per attività, deviazioni e ispezioni HSE (workforce e attrezzature sono documentate): 20
+- Consegne (dossiers, attestazioni, rilasci, collegamenti di esecuzione, aree): 18
+- Rotte di supporto (utilizzo assistente, alias `/api/audit`, preferenze account, riautenticazione, certificazioni in scadenza, ultimo import deviazioni, `close-stuck` dei messaggi al cliente, export delle evidenze, revisione workforce): 9
+- Sottorotte di dettaglio attività e deviazioni (acceptance, owner, attribution, eventi, letture `?include=`): 6
+- Impegni settimanali: 5
+- Ruoli di cantiere e override: 4
+- Findings HSE: 4
+- Catalogo delle template di ispezione HSE: 4
+- Catalogo KPI: 3
+- Collegamenti WBS–luoghi: 3
+- Sottorotte ispezioni HSE (status, history, evidence): 3
+- Viste: 2
+- Sessioni attive: 2
+- Ricerca indirizzi: 1
+- Giurisdizioni: 1
 
 ## Autenticazione e account
 
