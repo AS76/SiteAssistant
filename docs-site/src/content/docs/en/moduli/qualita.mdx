@@ -3,9 +3,18 @@ title: "Quality registers: NCR and WIR"
 description: 'The NCR register and work inspection requests (WIR): per-site numbering and distinct lifecycles.'
 ---
 
+import Shot from '../../../../components/Shot.astro';
+
 The `quality` module hosts two distinct registers. The **NCR register** (*non conformance report*) keeps a site's nonconformities against the specified requirement; the **WIR register** (*work inspection request*) asks for a piece of work to be inspected and records the outcome. Both use a number unique to the site and an append-only event history.
 
 The register lives in the `quality` module, off by default: the **Minimal** and **Standard** presets do not grant it, the **Full** one does, the column is present in the [Module access](../../concetti/utenti-ruoli/#module-access) table and access is granted there or with `PUT /api/member-access`. The **Nonconformances (NCR)** entry opens the NCR register: a list with status and severity filters, draft creation and editing, a detail view with immutable numbered responses, accepting or rejecting a response, resolving with a note and at least one attachment, closing and cancelling, and attachments. Anyone with the module can read; owners and editors write, while accepting, rejecting and verifying belong to whoever carries the `verify` capability. See [REST API](../../riferimento/api/#ncr-register).
+
+<Shot
+  src="/images/2026-12/en/quality-ncr-desktop.png"
+  alt="NCR register for Northline Midlands with status and severity filters and numbered reports showing title, severity, state, responsible company and creation date"
+  caption="The NCR register lists the site's reports with their severity and lifecycle state."
+  width="1440" height="900"
+/>
 
 ## What an NCR records
 
@@ -50,6 +59,13 @@ Attachments follow the rules of client message documents: 10 MiB and the same al
 The WIR register (*work inspection request*) asks for a piece of work to be inspected and records the outcome. It is not a progress declaration or a contractual acceptance: the request names the inspected place and, when the specification matters, the issued revision of the document that describes the work.
 
 The **Work inspection requests (WIR)** entry opens the register: a newest-first list with status and place filters, request creation, a detail view with events and attachments, inspection, closure and cancellation. The list shows at most **500** requests; past that limit the view says so and asks you to narrow the filters.
+
+<Shot
+  src="/images/2026-12/en/quality-wir-desktop.png"
+  alt="WIR register for Northline Midlands with status and place filters and numbered requests showing title, state, place and request date"
+  caption="The WIR register distinguishes requests, inspection outcomes, closure and cancellation."
+  width="1440" height="900"
+/>
 
 ### What a WIR records
 

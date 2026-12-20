@@ -3,6 +3,8 @@ title: Comunicazione cliente
 description: Compore, far revisionare e inviare i messaggi formali verso il cliente del cantiere.
 ---
 
+import Shot from '../../../components/Shot.astro';
+
 La vista **Comunicazione cliente** raccoglie i messaggi formali verso il cliente del cantiere selezionato: composizione, revisione, approvazione, invio ed esito della consegna, con le stesse regole del server. Il modulo non si concede dalla tabella degli accessi: la voce compare a tutti i membri del cantiere e i permessi seguono i ruoli — tutti leggono, owner ed editor scrivono e inviano, solo l'owner approva o respinge.
 
 La vista richiede la connessione: offline non si compone e non si invia, e una scrittura non resta in coda sul dispositivo.
@@ -12,6 +14,13 @@ La vista richiede la connessione: offline non si compone e non si invia, e una s
 1. Apri **Comunicazione cliente** dalla navigazione, nel gruppo **Operazioni**, accanto a Deviazioni.
 2. L'elenco mostra i messaggi del cantiere dal più recente, con oggetto, stato e numero di destinatari.
 3. Clicca un messaggio per aprire il dettaglio: oggetto, stato, destinatari, riepilogo della consegna e cronologia dei passaggi.
+
+<Shot
+  src="/images/2026-12/client-messages-desktop.png"
+  alt="Vista Comunicazione cliente del cantiere Northline Piacenza con il comando Nuovo messaggio e lo stato vuoto del registro"
+  caption="La vista Comunicazione cliente prima della creazione del primo messaggio."
+  width="1440" height="900"
+/>
 
 ## Comporre un messaggio
 

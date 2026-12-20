@@ -3,9 +3,18 @@ title: "Registri qualità: NCR e WIR"
 description: 'Registro NCR e richieste di ispezione (WIR): numerazione per cantiere, cicli di vita e prove distinte.'
 ---
 
+import Shot from '../../../components/Shot.astro';
+
 Il modulo `quality` ospita due registri distinti. Il **registro NCR** (*non conformance report*, rapporto di non conformità) tiene le non conformità di un cantiere rispetto a quanto richiesto; il **registro WIR** (*work inspection request*, richiesta di ispezione dei lavori) chiede l'ispezione di un'opera e ne registra l'esito. Entrambi usano un numero unico nel cantiere e una storia di eventi in sola aggiunta.
 
 Il registro vive nel modulo `quality`, spento per impostazione predefinita: i preset **Minimo** e **Standard** non lo concedono, il **Completo** sì, la colonna è presente nella tabella [Accessi per modulo](../../concetti/utenti-ruoli/#accessi-per-modulo) e l'accesso si concede da lì o con `PUT /api/member-access`. La voce **Non conformità (NCR)** apre il registro NCR: elenco con filtri per stato e gravità, creazione e modifica della bozza, dettaglio con risposte immutabili e numerate, accettazione o rifiuto della risposta, verifica della risoluzione con nota e almeno un allegato, chiusura e annullamento, allegati. Legge chi ha il modulo; scrivono owner ed editor, mentre accettazione, rifiuto e verifica spettano a chi vanta la capacità `verify`. Vedi [API REST](../../riferimento/api/#registro-ncr).
+
+<Shot
+  src="/images/2026-12/quality-ncr-desktop.png"
+  alt="Registro NCR del cantiere Northline Piacenza con filtri per stato e gravità e rapporti numerati con titolo, gravità, stato, impresa responsabile e data di creazione"
+  caption="Il registro NCR mostra i rapporti del cantiere con gravità e stato del ciclo di vita."
+  width="1440" height="900"
+/>
 
 ## Che cosa registra un NCR
 
@@ -50,6 +59,13 @@ Gli allegati seguono le regole dei documenti dei messaggi al cliente: 10 MiB e l
 Il registro WIR (*work inspection request*) chiede l'ispezione di un lavoro e ne registra l'esito. Non è una dichiarazione di avanzamento né un'accettazione contrattuale: la richiesta nomina il luogo ispezionato e, quando la specifica conta, la revisione emessa del documento che descrive l'opera.
 
 La voce **Richieste di ispezione (WIR)** apre il registro: elenco dal più recente con filtri per stato e luogo, creazione di una richiesta, dettaglio con eventi e allegati, ispezione, chiusura e annullamento. La lista mostra al massimo **500** richieste: oltre quel limite la vista lo dichiara e invita a restringere i filtri.
+
+<Shot
+  src="/images/2026-12/quality-wir-desktop.png"
+  alt="Registro WIR del cantiere Northline Piacenza con filtri per stato e luogo e richieste numerate con titolo, stato, luogo e data di richiesta"
+  caption="Il registro WIR distingue richieste, esiti dell'ispezione, chiusura e annullamento."
+  width="1440" height="900"
+/>
 
 ### Che cosa registra una WIR
 
