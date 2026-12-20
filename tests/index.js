@@ -189,6 +189,7 @@ import './seed-northline.test.mjs';
 import './seed-northline-documents.test.mjs';
 import './seed-northline-quality.test.mjs';
 import './seed-northline-retention.test.mjs';
+import './seed-northline-conformance.test.mjs';
 import './demo-reference-day.test.mjs';
 import './demo-seed-classification.test.mjs';
 import './demo-seed-fingerprint.test.mjs';
