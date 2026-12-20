@@ -215,6 +215,10 @@ async function checkTaskForward(page, env) {
   await hasText(banner, 'Elenco generale delle attività');
   await banner.locator('[data-command=origin-back]').click();
   await page.waitForURL(url => url.hash === '#today');
+  // The hash changes before the Today view re-renders: wait for it before
+  // asserting that the task-list banner is gone.
+  await page.locator('.today-content').waitFor({ state: 'visible' });
+  await page.waitForFunction(() => !document.querySelector('.origin-banner'));
   await absent(page.locator('.origin-banner'));
 }
 
