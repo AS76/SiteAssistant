@@ -46,11 +46,14 @@ export function fingerprintUpgradeError(stored, requested) {
 // schema but before any other write. A legacy database with fixtures fails
 // closed. An empty ledger is the one adoption path: it is either a first seed or
 // the result of an explicit reset, so it may record the current fingerprint.
-export async function gateDemoSeedApply(db, { rebuild = false } = {}) {
-  // With the variable unset the two generators intentionally retain different
+export async function gateDemoSeedApply(db, { rebuild = false, anchor } = {}) {
+  // With the anchor unset the two generators intentionally retain different
   // historical literal grids; they nevertheless form one compatible recipe.
-  const anchor = process.env.DEMO_REFERENCE_DAY ?? 'literal-fixture-defaults';
-  const requested = await demoSeedFingerprint(anchor);
+  // Callers pass the anchor resolved at module load: the provisioning helper
+  // restores the environment after importing, so rereading it here would
+  // fingerprint the placeholder instead of the day that was actually generated.
+  const resolved = anchor ?? process.env.DEMO_REFERENCE_DAY ?? 'literal-fixture-defaults';
+  const requested = await demoSeedFingerprint(resolved);
   const row = await db.get('SELECT marker FROM demo_seed_environment WHERE singleton = 1');
   const stored = fingerprintFromMarker(row?.marker);
   const hasFixtures = Boolean(await db.get('SELECT 1 FROM demo_seed_records LIMIT 1'));

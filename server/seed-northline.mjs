@@ -33,6 +33,10 @@ export function materialiseAttachmentObjects({ storage, objects = attachmentObje
 // Exported so the provisioning command can prove the loaded module and the
 // recorded manifest agree on one day.
 export const REFERENCE_DAY = demoReferenceDay('2026-11-19');
+// The anchor resolved at module load, exactly as the generator saw it: the
+// provisioning helper sets DEMO_REFERENCE_DAY only for the import and restores
+// it afterwards, so a later environment read would lose the requested day.
+const FINGERPRINT_ANCHOR = demoReferenceDay(null) ?? 'literal-fixture-defaults';
 const at = (day, time = '16:00') => `${day}T${time}:00.000Z`;
 const addDays = (day, days) => {
   const date = new Date(at(day, '12:00'));
@@ -1946,7 +1950,7 @@ async function applyFixtures(tx, tables, password, demoSandbox) {
   // A different generation recipe is never reconciled in place. The gate has
   // read-only preflight semantics on refusal and runs before lockSites or any
   // fixture write; upgrades use an explicit reset/rebuild instead.
-  await gateDemoSeedApply(tx);
+  await gateDemoSeedApply(tx, { anchor: FINGERPRINT_ANCHOR });
   const registeredSites = await ledgerKeys(tx, 'sites', true);
   const counts = { sites: await insert(tx, 'sites', tables.get('sites')) };
   await lockSites(tx, tables.get('sites'));
@@ -2135,7 +2139,7 @@ async function resetFixturesForRebuild(tx, tables) {
     await tx.run('UPDATE sites SET start_date = ?, end_date = ? WHERE id = ?',
       site.start_date, site.end_date, site.id);
   }
-  await gateDemoSeedApply(tx, { rebuild: true });
+  await gateDemoSeedApply(tx, { rebuild: true, anchor: FINGERPRINT_ANCHOR });
   return removed;
 }
 

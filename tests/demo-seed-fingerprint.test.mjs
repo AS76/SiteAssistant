@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -9,7 +10,7 @@ import { DEMO_SEED_MARKER } from '../server/demo-seed-environment.mjs';
 import { demoSeedFingerprint, fingerprintFromMarker } from '../server/demo-seed-fingerprint.mjs';
 import * as demo from '../server/seed-demo.mjs';
 import * as northline from '../server/seed-northline.mjs';
-import { transitionPurchaseOrderItem } from '../server/purchase-orders.mjs';
+import { transitionPurchaseOrderItem, updatePurchaseOrderItem } from '../server/purchase-orders.mjs';
 import { approveTemplate, createTemplate } from '../server/hse-templates.mjs';
 import { updateHseAsset } from '../server/hse-assets.mjs';
 import { provisionDemoFixture, withDemoEnvironment } from './helpers/demo-seed.mjs';
@@ -201,6 +202,59 @@ test('compatible reapply preserves an inspection when the asset moves to a custo
     assert.deepEqual(await db.all(`SELECT i.* FROM hse_inspection_items i
       JOIN hse_inspections h ON h.id = i.inspection_id WHERE h.asset_id = ? ORDER BY i.id`, asset.id), itemsBefore);
   });
+});
+
+test('compatible reapply resolves a packaged purchase line by id after a renumber', async t => {
+  const db = await wbsDatabase(t, 'sqlite');
+  await withDemoEnvironment(async () => {
+    await provisionDemoFixture(db);
+    await demo.apply(db);
+    const line = await db.get(`SELECT i.* FROM purchase_order_items i
+      JOIN purchase_orders o ON o.id = i.purchase_order_id
+      JOIN sites s ON s.id = o.site_id
+      WHERE s.code = 'FITT-02' AND o.po_no = 'PO-002' AND i.line_no = 10`);
+    const owner = await db.get(`SELECT u.* FROM users u
+      JOIN site_members m ON m.user_id = u.id
+      JOIN purchase_orders o ON o.site_id = m.site_id
+      WHERE o.id = ? AND m.role = 'owner'`, line.purchase_order_id);
+    const renamed = await updatePurchaseOrderItem(db, line.id, { lineNo: 11 }, owner);
+    assert.equal(renamed.line_no, 11);
+
+    await demo.apply(db);
+
+    assert.equal((await db.get('SELECT line_no FROM purchase_order_items WHERE id = ?', line.id)).line_no, 11);
+  });
+});
+
+test('rebuildDemo with an explicit reference day fingerprints the resolved anchor', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'demo-fgate-anchor-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const dbPath = join(directory, 'anchor.db');
+  const probe = join(directory, 'anchor-probe.mjs');
+  const repoRoot = join(import.meta.dirname, '..');
+  const url = name => pathToFileURL(join(repoRoot, 'server', name)).href;
+  await writeFile(probe, `
+    import { rebuildDemo } from ${JSON.stringify(url('demo-provisioning.mjs'))};
+    import { SqliteStorage } from ${JSON.stringify(url('storage/sqlite.mjs'))};
+    import { fingerprintFromMarker } from ${JSON.stringify(url('demo-seed-fingerprint.mjs'))};
+    const report = await rebuildDemo({ path: process.env.PROBE_DB, referenceDay: '2026-12-08' });
+    const db = new SqliteStorage(process.env.PROBE_DB, { readOnly: true });
+    const row = await db.get('SELECT marker FROM demo_seed_environment WHERE singleton = 1');
+    await db.close();
+    console.log(JSON.stringify({ ok: report.ok, fingerprint: fingerprintFromMarker(row.marker) }));
+  `);
+  const env = { ...process.env, APP_ENV: 'demo', DB_DRIVER: 'sqlite', DATA_DIR: '' };
+  delete env.DEMO_REFERENCE_DAY;
+  const rebuilt = spawnSync(process.execPath, [probe], { env: { ...env, PROBE_DB: dbPath }, encoding: 'utf8' });
+  assert.equal(rebuilt.status, 0, rebuilt.stderr);
+  const out = JSON.parse(rebuilt.stdout.trim().split('\n').pop());
+  assert.equal(out.ok, true);
+  assert.equal(out.fingerprint, await demoSeedFingerprint('2026-12-08'));
+
+  const applied = spawnSync(process.execPath, [join(repoRoot, 'server', 'seed-demo.mjs'), '--apply'], {
+    env: { ...env, DEMO_REFERENCE_DAY: '2026-12-08', DATA_DIR: dbPath }, encoding: 'utf8', cwd: repoRoot,
+  });
+  assert.equal(applied.status, 0, applied.stderr);
 });
 
 test('an unregistered diary slot and its media stay untouched without parking or remapping', async t => {

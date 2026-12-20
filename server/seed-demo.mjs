@@ -65,6 +65,10 @@ const SITES = ['FITT-01', 'FITT-02', 'FITT-03', 'FITT-04', 'FITT-05'];
 // Exported so the provisioning command can prove the loaded module and the
 // recorded manifest agree on one day.
 export const REFERENCE_DAY = demoReferenceDay('2026-11-15');
+// The anchor resolved at module load, exactly as the generators saw it: the
+// provisioning helper sets DEMO_REFERENCE_DAY only for the import and restores
+// it afterwards, so a later environment read would lose the requested day.
+const FINGERPRINT_ANCHOR = demoReferenceDay(null) ?? 'literal-fixture-defaults';
 const SITE_META = {
   'FITT-01': { name: 'Cantiere dimostrativo Borgo Nuvolario', location: 'Comune immaginario di Nuvolario, zona industriale', start: '2026-09-21', end: '2026-12-18', weeks: 8, diary: 40 },
   'FITT-02': { name: 'Cantiere dimostrativo Ponte dei Sogni Blu', location: 'Comune immaginario di Sognalba, piccolo fiume', start: '2026-09-21', end: '2027-03-26', weeks: 8, diary: 40 },
@@ -1297,7 +1301,7 @@ async function requireRegistered(db, table, recordId) {
 
 export async function apply(db, { demoSandbox = isDemoSandbox() } = {}) {
   return runDemoSeed(db, async tx => {
-    await gateDemoSeedApply(tx);
+    await gateDemoSeedApply(tx, { anchor: FINGERPRINT_ANCHOR });
     return applyFixtures(tx, demoSandbox);
   });
 }
@@ -1306,7 +1310,7 @@ export async function resetAndApply(db, { demoSandbox = isDemoSandbox() } = {}) 
   return runDemoSeed(db, async tx => {
     // Rebuild is the explicit escape from an incompatible or legacy recipe.
     // It is never selected by apply itself.
-    await gateDemoSeedApply(tx, { rebuild: true });
+    await gateDemoSeedApply(tx, { rebuild: true, anchor: FINGERPRINT_ANCHOR });
     const resetResult = await resetFixtures(tx);
     const counts = await applyFixtures(tx, demoSandbox, { rebuild: true });
     return { reset: resetResult, counts };
@@ -1430,9 +1434,10 @@ async function applyFixtures(db, demoSandbox, { rebuild = false } = {}) {
     }
 
     const purchaseItem = async (poNo, lineNo) => {
-      const item = await db.get(`SELECT i.* FROM purchase_order_items i
-        JOIN purchase_orders o ON o.id = i.purchase_order_id
-        WHERE o.site_id = ? AND o.po_no = ? AND i.line_no = ?`, siteId, poNo, lineNo);
+      // Resolve by the deterministic fixture id, never by the mutable line number:
+      // an operator may renumber a preserved line without breaking the reapply.
+      const item = await db.get('SELECT * FROM purchase_order_items WHERE id = ?',
+        id(`${code}:purchase-order:${poNo}:line:${lineNo}`));
       if (!item) throw new Error(`Missing demo purchase order line ${code}/${poNo}/${lineNo}`);
       return item;
     };
