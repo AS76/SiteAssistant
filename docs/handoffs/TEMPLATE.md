@@ -1,4 +1,4 @@
-# Handoff Pixel → Codex — <title>
+# Handoff Pixel → OpenCode — <title>
 
 - **Date:** YYYY-MM-DD
 - **Author:** Pixel
