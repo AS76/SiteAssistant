@@ -17,17 +17,32 @@ function dialogUi() {
   let controls = [], danger = null, safe = null, focused = null;
   const nodes = new Map();
   const content = { innerHTML: '' };
+  const body = {};
+  const main = { focus() { focused = this; } };
+  const document = { body, activeElement: body };
   const modal = new EventTarget();
   Object.assign(modal, {
     open: false, classList: { remove() {}, toggle() {} },
-    showModal() { this.open = true; }, close() { this.open = false; },
+    showModal() {
+      this.open = true;
+      // Native showModal marks the element that had focus as the restore target.
+      this._restoreTarget = document.activeElement;
+    },
+    close() {
+      if (!this.open) return; // The native close of an already-closed dialog is a no-op.
+      this.open = false;
+      // Native close restores focus to the restore target, or to the body
+      // when that element was removed from the DOM in the meantime.
+      document.activeElement = this._restoreTarget && this._restoreTarget.isConnected ? this._restoreTarget : body;
+    },
     focus() { focused = this; }, querySelectorAll() { return controls; },
   });
   const context = createContext({
-    modalVersion: 0, esc: value => value, t: key => key,
+    modalVersion: 0, esc: value => value, t: key => key, document,
     $: selector => {
       if (selector === '#modal') return modal;
       if (selector === '#modal-content') return content;
+      if (selector === '#main') return main;
       if (nodes.has(selector)) return nodes.get(selector);
       if (selector === '#modal-content button.danger') return danger;
       if (selector.includes('.form-actions')) return safe;
@@ -43,7 +58,9 @@ function dialogUi() {
     getAttribute() { return this.pressed; }, focus() { focused = this; }, ...extra,
   });
   return {
-    modal, content, context, control, nodes, focused: () => focused,
+    modal, content, context, control, nodes, document, main,
+    focused: () => focused,
+    trigger() { return { isConnected: true, focus() { focused = this; } }; },
     open(fields = [], { destructive = false, form = 'synthetic-form' } = {}) {
       controls = fields; danger = destructive ? control({ type: 'button' }) : null;
       safe = destructive ? control({ type: 'button' }) : null;
@@ -79,6 +96,47 @@ test('loading and informational dialogs focus their container', () => {
   assert.equal(ui.focused(), ui.modal);
   assert.equal(ui.escape().defaultPrevented, false);
   assert.equal(ui.modal.open, false);
+});
+
+test('closing returns focus to the trigger that opened the dialog', () => {
+  const ui = dialogUi(), trigger = ui.trigger();
+  ui.document.activeElement = trigger;
+  ui.open([ui.control()]);
+  ui.close();
+  assert.equal(ui.modal.open, false);
+  assert.equal(ui.focused(), trigger);
+});
+
+test('closing falls back to #main when the trigger was removed from the DOM', () => {
+  const ui = dialogUi(), trigger = ui.trigger();
+  ui.document.activeElement = trigger;
+  ui.open([ui.control()]);
+  trigger.isConnected = false;
+  ui.close();
+  assert.equal(ui.focused(), ui.main);
+});
+
+test('a nested re-open keeps the original trigger for the focus return', () => {
+  const ui = dialogUi(), trigger = ui.trigger();
+  ui.document.activeElement = trigger;
+  const inner = ui.control();
+  ui.open([inner]);
+  assert.equal(ui.focused(), inner);
+  ui.document.activeElement = inner; // The dialog now holds the focus.
+  ui.open([ui.control()]); // Nested re-open: same dialog, new content.
+  assert.equal(ui.modal.open, true);
+  ui.close();
+  assert.equal(ui.focused(), trigger);
+});
+
+test('a programmatic close on an already closed dialog does not steal the focus', () => {
+  const ui = dialogUi(), trigger = ui.trigger();
+  ui.document.activeElement = trigger;
+  ui.open([ui.control()]);
+  ui.close();
+  assert.equal(ui.focused(), trigger);
+  ui.close(); // For example a site switch closing an already closed dialog.
+  assert.equal(ui.focused(), trigger, 'focus stays where the browser left it');
 });
 
 for (const form of ['hse-form', 'cert-form']) {

@@ -1504,6 +1504,34 @@ h1, h2, h3, h4 { font-family: var(--sans); }
 .panel-body { padding: 16px; }
 .panel-header h2, .panel-body h2, .panel-body h3 { overflow-wrap: anywhere; }
 
+/* Shared operational list (primitives for the V2 registers): flat rows
+   separated by single rules, no inner boxes; the 4px left edge carries
+   the semantic state and a clickable row keeps a 54px target. */
+.op-list {
+  border: 1px solid var(--rule); border-radius: var(--radius-md);
+  background: var(--surface); box-shadow: none; overflow: hidden;
+}
+.op-row {
+  display: flex; align-items: center; gap: 12px;
+  padding: 12px 16px; border-bottom: 1px solid var(--rule);
+  overflow-wrap: anywhere;
+}
+.op-row:last-child { border-bottom: 0; }
+a.op-row, button.op-row, .op-row:has(> a), .op-row:has(> button) { min-height: 54px; }
+.op-row.urgent { border-left: 4px solid var(--critical); }
+.op-row.warn { border-left: 4px solid var(--warning); background: var(--warning-bg); }
+.op-row.ok-row { border-left: 4px solid var(--verified); }
+/* Metadata under a record: 4 columns on desktop, 2 on tablet, 1 on phone. */
+.meta-grid { display: grid; grid-template-columns: 1fr; gap: 10px 16px; }
+.meta-grid dt { color: var(--ink-2); font-size: var(--text-meta); letter-spacing: .04em; }
+.meta-grid dd { margin: 0; font-size: 13px; overflow-wrap: anywhere; }
+@media (min-width: 640px) {
+  .meta-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (min-width: 1024px) {
+  .meta-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+
 /* Typography for records and tables. */
 .metric { padding: 14px 16px; display: grid; align-content: start; gap: 4px; }
 .metric-top { font-size: 12px; letter-spacing: .04em; text-transform: uppercase; color: var(--ink-2); }
@@ -1556,6 +1584,8 @@ td:first-child { min-width: 0; max-width: none; }
 .badge.sync-pending { background: var(--amber-bg); color: var(--amber-ink); border-color: var(--amber-border); white-space: normal; }
 .badge.sync-failed { background: var(--critical-bg); color: var(--critical); border-color: var(--critical); white-space: normal; }
 .badge.inspection-never { background: var(--surface-2); color: var(--ink-2); }
+.badge.verified { background: var(--verified-bg); color: var(--verified); border-color: var(--verified); }
+.badge.warn { background: var(--warning-bg); color: var(--warning); border-color: var(--warning); }
 .core-status-open, .core-status-retired, .core-status-not_relevant { background: var(--surface-2); color: var(--ink-2); }
 .core-status-approved, .core-status-notification_sent, .core-status-template_generated, .core-status-in_transit { background: var(--review-bg); color: var(--review); }
 .core-status-in_progress, .core-status-work_completed, .core-status-submitted, .core-status-in_use, .core-status-in_execution { background: var(--action-tint); color: var(--action-deep); }
@@ -1634,8 +1664,16 @@ dialog::backdrop { background: rgba(24, 39, 31, 0.48); }
   animation: skeleton-pulse 1.4s ease-in-out infinite;
 }
 @keyframes skeleton-pulse { 0%, 100% { opacity: .55; } 50% { opacity: 1; } }
+/* Reduced motion: the skeleton stops pulsing and no other animation or
+   transition is perceived. */
 @media (prefers-reduced-motion: reduce) {
   .skeleton-list span { animation: none; opacity: .8; }
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }
 .empty {
   display: grid; gap: 8px; justify-items: center; text-align: center;

@@ -328,3 +328,33 @@ test('the upcoming Today date column leaves room for a full date', () => {
   const body = css.slice(at, css.indexOf('}', at));
   assert.match(body, /grid-template-columns:\s*88px\s+minmax\(0, 1fr\)/);
 });
+
+test('shared operational primitives (op list, meta grid, semantic badges) exist on the industrial tokens', () => {
+  const rule = (selector) => {
+    const at = css.lastIndexOf(selector);
+    assert.ok(at >= 0, `${selector} must exist`);
+    return css.slice(at, css.indexOf('}', at));
+  };
+  // The list: single-rule separators, mineral surface, no shadow, no inner boxes.
+  assert.match(rule('.op-list {'), /border:\s*1px solid var\(--rule\)/);
+  assert.match(rule('.op-list {'), /border-radius:\s*var\(--radius-md\)/);
+  assert.match(rule('.op-list {'), /box-shadow:\s*none/);
+  assert.match(rule('.op-row {'), /border-bottom:\s*1px solid var\(--rule\)/);
+  assert.match(css, /a\.op-row, button\.op-row, \.op-row:has\(> a\), \.op-row:has\(> button\) \{[^}]*min-height: 54px/);
+  assert.match(rule('.op-row.urgent {'), /border-left:\s*4px solid var\(--critical\)/);
+  assert.match(rule('.op-row.warn {'), /border-left:\s*4px solid var\(--warning\)/);
+  assert.match(rule('.op-row.warn {'), /background:\s*var\(--warning-bg\)/);
+  assert.match(rule('.op-row.ok-row {'), /border-left:\s*4px solid var\(--verified\)/);
+  // The metadata grid: 1 column on phone, 2 from 640px, 4 from 1024px.
+  const meta = css.indexOf('.meta-grid {');
+  assert.ok(meta >= 0, '.meta-grid must exist');
+  assert.match(css.slice(meta, css.indexOf('}', meta)), /display:\s*grid; grid-template-columns: 1fr/);
+  assert.match(css, /@media \(min-width: 640px\) \{\s*\.meta-grid \{ grid-template-columns: repeat\(2, minmax\(0, 1fr\)\); \}\s*\}/);
+  assert.match(css, /@media \(min-width: 1024px\) \{\s*\.meta-grid \{ grid-template-columns: repeat\(4, minmax\(0, 1fr\)\); \}\s*\}/);
+  assert.match(rule('.meta-grid dt {'), /color:\s*var\(--ink-2\); font-size:\s*var\(--text-meta\)/);
+  // The two semantic badges ride on the verified/warning pairs.
+  assert.match(rule('.badge.verified {'), /background:\s*var\(--verified-bg\); color:\s*var\(--verified\); border-color:\s*var\(--verified\)/);
+  assert.match(rule('.badge.warn {'), /background:\s*var\(--warning-bg\); color:\s*var\(--warning\); border-color:\s*var\(--warning\)/);
+  // Reduced motion keeps the skeleton rule and stops every other motion.
+  assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{\s*\.skeleton-list span \{ animation: none; opacity: \.8; \}\s*\*, \*::before, \*::after \{\s*animation-duration: 0\.01ms !important;\s*animation-iteration-count: 1 !important;\s*transition-duration: 0\.01ms !important;\s*scroll-behavior: auto !important;/);
+});
