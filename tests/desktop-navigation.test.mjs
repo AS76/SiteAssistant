@@ -192,10 +192,11 @@ test('shell tokens use the industrial palette and the base focus ring uses the r
   const live = Object.fromEntries([.../:root\s*\{([^}]+)\}/.exec(css)[1].matchAll(/(--[a-z0-9-]+)\s*:\s*([^;]+);/g)]
     .map(match => [match[1], match[2].trim()]));
   assert.deepEqual(Object.values(live).filter(value => value.startsWith('#')), [
-    '#F5F4ED', '#EFEFE5', '#FCFBF7', '#EAEBE2', '#DFE4DC', '#202D26', '#212F27', '#354639',
-    '#F6F7EE', '#D6E0D3', '#18271F', '#46584C', '#55665B', '#C3C9BA', '#6B7D72', '#526053',
-    '#255D45', '#1E4D3B', '#E4F1EA', '#FFFFFF', '#27382C', '#F7F8EF', '#FFC866', '#FFD076', '#FBF3E4',
-    '#8C421C', '#462A1A', '#204B83', '#EAF0FA', '#8B2420', '#FDECEA', '#204B83', '#FFC866',
+    '#F2F1EC', '#EFEFE5', '#FCFBF8', '#EAE8E0', '#DFDDD3', '#1C2421', '#212F27', '#354639',
+    '#F5F6F0', '#CBD5CE', '#1A1D1F', '#4A5056', '#61686F', '#D5D4CC', '#737A76', '#526053',
+    '#154D45', '#0F3A34', '#E5F0ED', '#FFFFFF', '#27382C', '#F7F8EF', '#FFC866', '#FFD076', '#FBF3E4',
+    '#8C421C', '#462A1A', '#264785', '#EDF2FA', '#991B1B', '#FEF2F2', '#264785', '#FBBF24',
+    '#A64B2A', '#FDF1EC', '#155E42', '#E7F4EE',
   ]);
   assert.equal(live['--shadow'], 'none');
   assert.equal(live['--radius-sm'], '3px');
@@ -243,6 +244,9 @@ test('exported tokens agree with the live block and the industrial palette clear
   assert.ok(contrast(resolve('--on-hero-cta'), resolve('--hero-cta')) >= 4.5);
   assert.ok(contrast(resolve('--review'), resolve('--review-bg')) >= 4.5);
   assert.ok(contrast(resolve('--critical'), resolve('--critical-bg')) >= 4.5);
+  assert.ok(contrast(resolve('--warning'), resolve('--warning-bg')) >= 4.5);
+  assert.ok(contrast(resolve('--verified'), resolve('--verified-bg')) >= 4.5);
+  assert.ok(contrast(resolve('--ink-3'), resolve('--bg-canvas')) >= 4.5);
   assert.ok(contrast(resolve('--amber-border'), resolve('--amber-bg')) >= 4.5);
   assert.ok(contrast(resolve('--amber-ink'), resolve('--amber-bg')) >= 4.5);
   assert.ok(contrast(resolve('--on-dark'), resolve('--shell-dark-2')) >= 4.5);
