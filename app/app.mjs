@@ -7522,6 +7522,7 @@ function showModal(title, content, { notebook = false, inspection = false } = {}
 function closeModal({ userInitiated = false } = {}) {
   const modal = $('#modal');
   if (userInitiated && modal.inspectionCleanup && modal.querySelector('.hse-stepper[data-saving]')) return;
+  const wasOpen = modal.open;
   modalVersion++;
   delete modal.evidenceDownload;
   if (modal.inspectionCleanup) {
@@ -7531,6 +7532,10 @@ function closeModal({ userInitiated = false } = {}) {
   const returnFocusTo = modal.returnFocusTo;
   delete modal.returnFocusTo;
   modal.close();
+  // Restore focus only on an actual open -> closed transition. Escape closes
+  // natively (the cancel handler has already dropped the target), and a
+  // programmatic close on an already-closed dialog must not steal focus.
+  if (!wasOpen) return;
   // Return focus to the trigger that opened the dialog. When it is gone,
   // fall back to #main only if the focus was lost, so programmatic closes
   // (site switch, post-save) do not steal the focus the user moved on.
@@ -8966,6 +8971,9 @@ $('#modal').addEventListener('cancel', event => {
     closeModal({ userInitiated: true });
     return;
   }
+  // Native Escape close: drop the stored trigger so a later programmatic
+  // close cannot reuse a stale target.
+  delete modal.returnFocusTo;
   modalVersion++;
 });
 document.addEventListener('change', async event => {

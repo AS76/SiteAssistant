@@ -139,6 +139,19 @@ test('a programmatic close on an already closed dialog does not steal the focus'
   assert.equal(ui.focused(), trigger, 'focus stays where the browser left it');
 });
 
+test('an Escape close clears the stored target so a later programmatic close cannot steal focus', () => {
+  const ui = dialogUi(), trigger = ui.trigger();
+  ui.document.activeElement = trigger;
+  ui.open([ui.control()]);
+  assert.equal(ui.escape().defaultPrevented, false);
+  assert.equal(ui.modal.open, false);
+  trigger.focus = () => { throw new Error('stale focus target reused'); };
+  const focusedBefore = ui.focused();
+  ui.document.activeElement = ui.document.body;
+  ui.close(); // For example selectSite() closing an already closed dialog.
+  assert.equal(ui.focused(), focusedBefore, 'no focus move after an Escape close');
+});
+
 for (const form of ['hse-form', 'cert-form']) {
   test(`${form}: editing a value then cancel keeps the dialog and content`, () => {
     const ui = dialogUi(), input = ui.control({ name: form === 'hse-form' ? 'measures' : 'name' });
