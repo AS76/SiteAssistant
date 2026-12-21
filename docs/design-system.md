@@ -12,48 +12,54 @@ Stable reference for UI, UX and handoff. Source of the values: `app/styles.css` 
 
 | Token | Value | Use |
 |---|---|---|
-| `--bg-canvas` | `#F5F4ED` | Page background (alias `--paper`) |
+| `--bg-canvas` | `#F2F1EC` | Page background (alias `--paper`) |
 | `--bg-hero` | `#EFEFE5` | Public cover band |
-| `--surface` | `#FCFBF7` | Cards, panels, dialogs, inputs |
-| `--surface-2` | `#EAEBE2` | Table headers, demo/offline banners, row hover, selected rows |
-| `--surface-3` | `#DFE4DC` | Subtle bands, secondary hover, neutral pills |
-| `--shell-dark` | `#202D26` | Desktop rail (≥1180px), cover masthead, login aside (alias `--sidebar`) |
+| `--surface` | `#FCFBF8` | Cards, panels, dialogs, inputs |
+| `--surface-2` | `#EAE8E0` | Table headers, demo/offline banners, row hover, selected rows |
+| `--surface-3` | `#DFDDD3` | Subtle bands, secondary hover, neutral pills |
+| `--shell-dark` | `#1C2421` | Desktop rail (≥1180px), cover masthead, login aside (aliases `--sidebar`, `--shell-context`) |
 | `--shell-dark-2` | `#212F27` | Hero monitor and dark technical panels |
 | `--shell-dark-elev` | `#354639` | Evidence card inside a dark panel |
-| `--on-dark` | `#F6F7EE` | Primary text on dark surfaces |
-| `--on-dark-muted` | `#D6E0D3` | Secondary text on dark surfaces |
-| `--ink` | `#18271F` | Primary text, headings, KPI values |
-| `--ink-2` | `#46584C` | Secondary text, labels, quiet actions (alias `--muted`) |
-| `--ink-3` | `#55665B` | Tertiary metadata and placeholders at ≥12px; now AA on both mineral surfaces |
-| `--rule` | `#C3C9BA` | Panel borders, dividers, table rows (alias `--line`) |
-| `--rule-2` | `#6B7D72` | Form controls, secondary buttons, non-text indicators |
+| `--on-dark` | `#F5F6F0` | Primary text on dark surfaces |
+| `--on-dark-muted` | `#CBD5CE` | Secondary text on dark surfaces |
+| `--ink` | `#1A1D1F` | Primary text, headings, KPI values |
+| `--ink-2` | `#4A5056` | Secondary text, labels, quiet actions (alias `--muted`) |
+| `--ink-3` | `#61686F` | Tertiary metadata and placeholders at ≥12px; AA on both mineral surfaces |
+| `--rule` | `#D5D4CC` | Panel borders, dividers, table rows (alias `--line`) |
+| `--rule-2` | `#737A76` | Form controls, secondary buttons, non-text indicators (alias `--rule-strong`) |
 | `--rule-dark` | `#526053` | Borders on `--shell-dark` / `--shell-dark-2` |
 
 ### 1.2 Semantic colours and focus
 
 | Token | Value | Use |
 |---|---|---|
-| `--action` | `#255D45` | Primary action, active selection (alias `--green`, `--brick`) |
-| `--action-deep` | `#1E4D3B` | Hover/pressed primary action |
-| `--action-tint` | `#E4F1EA` | `In corso`, `Verificata`, selection tint |
+| `--action` | `#154D45` | Primary action, active selection (alias `--green`, `--brick`) |
+| `--action-deep` | `#0F3A34` | Hover/pressed primary action |
+| `--action-tint` | `#E5F0ED` | `In corso`, selection tint |
 | `--on-action` | `#FFFFFF` | Text on the primary action |
 | `--hero-cta` | `#27382C` | Primary CTA on the public cover |
 | `--on-hero-cta` | `#F7F8EF` | Text on the cover CTA |
 | `--amber` | `#FFC866` | Priority signal on dark: active rail item, brand monogram, `DEMO` |
 | `--amber-signal` | `#FFD076` | Priority border inside the dark monitor |
-| `--amber-bg` | `#FBF3E4` | Priority block and attention notices |
+| `--amber-bg` | `#FBF3E4` | Priority block and attention notices (live-module compatibility pair) |
 | `--amber-border` | `#8C421C` | 4px left border and priority tag on light (alias `--orange`) |
 | `--amber-ink` | `#462A1A` | Text inside the amber block |
-| `--review` | `#204B83` | `Da verificare`, verification context, focus ring on light |
-| `--review-bg` | `#EAF0FA` | Verification badge and informational notes |
-| `--critical` | `#8B2420` | Blocker errors, destructive confirmation, `Bloccata` |
-| `--critical-bg` | `#FDECEA` | Critical badge and error banner |
-| `--focus-light` | `#204B83` | `outline` on light surfaces |
-| `--focus-dark` | `#FFC866` | `outline` on rail, masthead and monitor |
+| `--warning` | `#A64B2A` | Warning semantics of the new shared primitives (badges, row variants) |
+| `--warning-bg` | `#FDF1EC` | Warning badge background and blocked-action notes |
+| `--verified` | `#155E42` | `Verificata` / released states, distinct from the interaction colour `--action` |
+| `--verified-bg` | `#E7F4EE` | Verified badge background |
+| `--review` | `#264785` | `Da verificare`, verification context, focus ring on light |
+| `--review-bg` | `#EDF2FA` | Verification badge and informational notes |
+| `--critical` | `#991B1B` | Blocker errors, destructive confirmation, `Bloccata` |
+| `--critical-bg` | `#FEF2F2` | Critical badge and error banner |
+| `--focus-light` | `#264785` | `outline` on light surfaces (alias of `--review`) |
+| `--focus-dark` | `#FBBF24` | `outline` on rail, masthead and monitor |
 
-Historical aliases kept for incremental migration: `--paper`, `--muted`, `--line`, `--green`, `--pale`, `--orange`, `--brick`, `--brick-deep`, `--brick-tint`, `--sidebar`, `--shadow: none`.
+The `--amber*` pair stays as the compatibility pair of the migrated live modules; `--warning` / `--warning-bg` is the destination pair for the new shared primitives. No rename happens in this release.
 
-**Contrast, calculated on the token values:** ink on canvas **13.99:1**; ink on hero **13.45:1**; ink-2 on canvas **6.90:1**; ink-3 on canvas **5.54:1**; white on action **7.69:1**; cover text on cover CTA **11.63:1**; review on review-bg **7.66:1**; critical on critical-bg **7.74:1**; amber-border on amber-bg **6.54:1**; amber-ink on amber-bg **11.55:1**; on-dark on shell-dark-2 **12.97:1**. Control border `--rule-2` on surface **4.22:1**, above the 3:1 non-text threshold.
+Historical aliases kept for incremental migration: `--paper`, `--muted`, `--line`, `--green`, `--pale`, `--orange`, `--brick`, `--brick-deep`, `--brick-tint`, `--sidebar`, `--shadow: none`. Compatibility aliases added with the 2026-12-21 palette alignment: `--rule-strong: var(--rule-2)` and `--shell-context: var(--shell-dark)`.
+
+**Contrast, calculated on the token values (no WCAG certification claim; asserted in `tests/desktop-navigation.test.mjs`):** ink on canvas **14.98:1**; ink on hero **14.64:1**; ink on surface **16.36:1**; ink-2 on canvas **7.22:1**; ink-3 on canvas **4.99:1**; white on action **9.64:1**; cover text on cover CTA **11.63:1**; review on review-bg **8.04:1**; critical on critical-bg **7.60:1**; warning on warning-bg **5.18:1**; verified on verified-bg **6.85:1**; amber-border on amber-bg **6.54:1**; amber-ink on amber-bg **11.55:1**; on-dark on shell-dark **14.60:1**; on-dark on shell-dark-2 **12.88:1**. Control border `--rule-2` (`--rule-strong`) on surface **4.25:1** and focus ring `--focus-light` on `--amber-bg` **8.20:1**, both above the 3:1 non-text threshold.
 
 ### 1.3 Type, space and shape
 
@@ -150,6 +156,7 @@ What must never disappear on mobile: offline/sync state, status badge with text,
 
 ## Approved exceptions
 
+- **Concept 04 palette alignment (2026-12-21, slice V1-A):** the palette moves to the Concept 04 values — `--bg-canvas #F2F1EC`, `--surface #FCFBF8`, `--surface-2 #EAE8E0`, `--surface-3 #DFDDD3`, `--shell-dark #1C2421`, `--ink #1A1D1F`, `--ink-2 #4A5056`, `--ink-3 #61686F`, `--rule #D5D4CC`, `--rule-2 #737A76`, `--on-dark #F5F6F0`, `--on-dark-muted #CBD5CE`, `--action #154D45`, `--action-deep #0F3A34`, `--action-tint #E5F0ED`, `--review #264785`, `--review-bg #EDF2FA`, `--critical #991B1B`, `--critical-bg #FEF2F2`, `--focus-light #264785`, `--focus-dark #FBBF24` — with new semantic pairs `--warning #A64B2A` / `--warning-bg #FDF1EC` and `--verified #155E42` / `--verified-bg #E7F4EE` (the `--amber*` pair is kept for the live modules), compatibility aliases `--rule-strong` and `--shell-context`, and `app/index.html` `theme-color` / web manifest aligned to `#F2F1EC` / `#154D45`. `--serif` stays IBM Plex Sans and `--text-page` is untouched (deferred to V2). Pre-existing hex values outside `:root` remain legacy until a dedicated cleanup sweep.
 - **Operational modules migrated (2026-12-12, slice 2):** Tasks, Deviations, Diary, Progress, Settings and the secondary registers (WIR/NCR, HSE, documents, correspondence, tools, places, handover, import status) now resolve surfaces, tables, badges, toolbars and record cards to these tokens. Earlier module rules survive only where they describe layout; the semantic badge palettes are overridden by the shared badge layer. The print report and the hero grid texture stay as declared below.
 - **Hero grid texture (2026-12-12):** the dark monitor keeps the 25px repeating grid from the approved reference; it is a texture inside an isolated panel, never a gradient on a content surface.
 - **Legacy print rules (2026-12-12):** the printable report keeps its A4 black/white overrides, including `currentColor` bars, so it remains legible on paper.
