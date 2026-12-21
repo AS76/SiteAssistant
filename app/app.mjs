@@ -7483,7 +7483,13 @@ function showModal(title, content, { notebook = false, inspection = false } = {}
   modalVersion++;
   $('#modal-content').innerHTML = `<div class="modal-header"><h2 id="modal-title">${esc(title)}</h2><button class="close" type="button" data-command="close-modal" aria-label="${t('close')}">×</button></div><div class="modal-body">${content}</div>`;
   modal.initialFormState = modalFormState();
-  if (!modal.open) modal.showModal();
+  if (!modal.open) {
+    // Capture the trigger only on the closed->open transition: a nested
+    // re-open (same dialog, new content) must keep the original target,
+    // not the control that now holds focus inside the dialog.
+    modal.returnFocusTo = document.activeElement;
+    modal.showModal();
+  }
   modal.scrollTop = 0;
   if (inspection) {
     const viewport = window.visualViewport;
@@ -7516,13 +7522,25 @@ function showModal(title, content, { notebook = false, inspection = false } = {}
 function closeModal({ userInitiated = false } = {}) {
   const modal = $('#modal');
   if (userInitiated && modal.inspectionCleanup && modal.querySelector('.hse-stepper[data-saving]')) return;
+  const wasOpen = modal.open;
   modalVersion++;
   delete modal.evidenceDownload;
   if (modal.inspectionCleanup) {
     modal.inspectionCleanup();
     $('#modal-content').replaceChildren();
   }
+  const returnFocusTo = modal.returnFocusTo;
+  delete modal.returnFocusTo;
   modal.close();
+  // Restore focus only on an actual open -> closed transition. Escape closes
+  // natively (the cancel handler has already dropped the target), and a
+  // programmatic close on an already-closed dialog must not steal focus.
+  if (!wasOpen) return;
+  // Return focus to the trigger that opened the dialog. When it is gone,
+  // fall back to #main only if the focus was lost, so programmatic closes
+  // (site switch, post-save) do not steal the focus the user moved on.
+  if (returnFocusTo && returnFocusTo.isConnected) returnFocusTo.focus();
+  else if (document.activeElement === document.body) $('#main').focus();
 }
 function modalFormState() {
   // Read live controls as some values (file drops, step buttons) change without input events.
@@ -8953,6 +8971,9 @@ $('#modal').addEventListener('cancel', event => {
     closeModal({ userInitiated: true });
     return;
   }
+  // Native Escape close: drop the stored trigger so a later programmatic
+  // close cannot reuse a stale target.
+  delete modal.returnFocusTo;
   modalVersion++;
 });
 document.addEventListener('change', async event => {
