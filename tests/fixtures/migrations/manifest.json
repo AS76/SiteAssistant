@@ -676,5 +676,11 @@
     "file": "120_retention_legal_holds.sql",
     "sqlite": "735b0669f80021d4e686b3718782736b8139102a66748b5a16b469805132a8fd",
     "pg": "5221d93da3b3531630a0cd3d976e4bd0ec520b6db0c294794b184dfbcdb216f4"
+  },
+  {
+    "version": "121",
+    "file": "121_itp_points.sql",
+    "sqlite": "fb8abc7d1ea54984f1e0df0dd4e8a8fa57054bef37e3791810bbd0341ba44ff8",
+    "pg": "8e00a278175a6f21d16cd697dd9aaff414d493fbf5cd7b226a403395dd8c13b8"
   }
 ]

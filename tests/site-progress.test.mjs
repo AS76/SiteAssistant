@@ -211,6 +211,30 @@ for (const driver of ['sqlite', 'pg']) test(`Site Progress ${driver}: snapshots,
     t.assert.strictEqual(after[0].booked_hours, 0);
   });
 
+  await t.test('reimport fails closed with an explicit error when a removed item has an ITP hold', async t => {
+    const f = await fixture(); await promote(f.site);
+    const item = (await state(f.site)).find(row => row.source_row === 2);
+    const pointId = randomUUID(), at = '2026-01-15T08:00:00.000Z';
+    await db.run(`INSERT INTO itp_points
+      (id, site_id, code, type, title, acceptance_criteria, site_progress_item_id,
+       status, created_by, created_at, updated_at)
+      VALUES (?, ?, 'ITP-IMPORT-HOLD', 'hold', 'Synthetic hold', 'Synthetic criterion', ?,
+       'released', ?, ?, ?)`, pointId, f.site.id, item.id, auth.users.owner.id, at, at);
+    const before = await state(f.site), marker = await config(f.site);
+    await siteProgressSource(db, f.site, [{ description: 'Synthetic replacement only', source_row: 30 }], { scopeId: f.scopeId });
+    await t.assert.rejects(() => promote(f.site), { status: 409, code: 'SITE_PROGRESS_ITEM_HAS_ITP_HOLD' });
+    t.assert.deepStrictEqual(await state(f.site), before);
+    const unchangedMarker = await config(f.site);
+    for (const field of ['promoted_run_id', 'promoted_batch_id', 'promoted_at']) {
+      t.assert.deepStrictEqual(unchangedMarker[field], marker[field], field);
+    }
+    t.assert.ok(await db.get('SELECT id FROM itp_points WHERE id = ?', pointId));
+    // Even released evidence prevents deletion; lifting the operational gate
+    // does not make its progress-item reference removable.
+    await db.run('DELETE FROM itp_points WHERE id = ?', pointId);
+    t.assert.strictEqual((await promote(f.site)).imported, 1);
+  });
+
   await t.test('a declaration detaches from its item on a later import and keeps its history', async t => {
     const f = await fixture(); await promote(f.site);
     const item = (await state(f.site))[0];

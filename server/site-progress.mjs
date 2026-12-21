@@ -203,18 +203,29 @@ export async function importSiteProgress(db, inputSite, user) {
     await tx.run('UPDATE site_progress_items SET wbs_id = NULL WHERE site_id = ?', site);
     const ids = new Set(rows.map(row => row.id));
     const removals = existing.filter(row => !ids.has(row.id));
-    // Fail-closed: a row with active time bookings is never deleted, silently or by cascade.
+    // Fail-closed: linked evidence is never removed silently or by cascade.
     for (let offset = 0; offset < removals.length; offset += 500) {
       const chunk = removals.slice(offset, offset + 500);
       const booked = await tx.all(`SELECT DISTINCT site_progress_item_id FROM time_bookings
         WHERE site_progress_item_id IN (${chunk.map(() => '?').join(', ')})`, ...chunk.map(row => row.id));
       if (booked.length) fail(409, `Cannot remove ${booked.length} Site Progress item(s) with active time bookings. Delete the bookings first.`, 'SITE_PROGRESS_ITEM_HAS_BOOKINGS');
+      const linked = await tx.all(`SELECT DISTINCT site_progress_item_id FROM itp_points
+        WHERE site_progress_item_id IN (${chunk.map(() => '?').join(', ')})`, ...chunk.map(row => row.id));
+      if (linked.length) fail(409, 'Cannot remove a Site Progress item referenced by an ITP hold point.', 'SITE_PROGRESS_ITEM_HAS_ITP_HOLD');
     }
     for (const row of removals) {
       try {
         await tx.run('DELETE FROM site_progress_items WHERE id = ? AND site_id = ?', row.id, site);
       } catch (error) {
-        // A booking created after the check still fails closed instead of surfacing a driver error.
+        // A linked row created after the checks still fails closed. PostgreSQL
+        // names the ITP constraint; SQLite reports the generic FK error, so the
+        // same transaction can identify the reference there.
+        const itpFk = error.constraint === 'itp_points_site_progress_item_fk' ||
+          (/FOREIGN KEY constraint failed/i.test(error.message || '') && await tx.get(
+            'SELECT id FROM itp_points WHERE site_progress_item_id = ? LIMIT 1', row.id));
+        if (itpFk) {
+          fail(409, 'Cannot remove a Site Progress item referenced by an ITP hold point.', 'SITE_PROGRESS_ITEM_HAS_ITP_HOLD');
+        }
         if (error.code === '23503' || /FOREIGN KEY constraint failed/i.test(error.message || '')) {
           fail(409, 'Cannot remove a Site Progress item with active time bookings. Delete the bookings first.', 'SITE_PROGRESS_ITEM_HAS_BOOKINGS');
         }

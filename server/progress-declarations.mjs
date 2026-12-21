@@ -13,6 +13,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { appendAuditEvent } from './audit.mjs';
+import { assertItpProgressReleased, lockItpProgressItem } from './itp.mjs';
 import { requireModule } from './module-access.mjs';
 import { memberProgressPerimeter, progressPerimeterClause } from './progress-perimeter.mjs';
 import { DEMO_ROLE, RepositoryError, requireRole } from './repository.mjs';
@@ -185,6 +186,10 @@ export async function declareProgress(db, itemId, input, user) {
       await requireRole(tx, item.site_id, user, DECLARE_ROLES);
       if (!OMNISCOPE_ROLES.has(membership.role)) await requirePerimeter(tx, item, user, 403);
 
+      // Serialize with ITP creation/release before reading either the holds or
+      // the declaration. The gate and the write commit in this same transaction.
+      await lockItpProgressItem(tx, item.id, item.site_id);
+      await assertItpProgressReleased(tx, item.id, item.site_id);
       const existing = await tx.get(`SELECT * FROM progress_declarations
         WHERE site_id = ? AND site_progress_item_id = ?`, item.site_id, item.id);
       const at = new Date().toISOString();
