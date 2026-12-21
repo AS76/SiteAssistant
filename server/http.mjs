@@ -48,6 +48,10 @@ import {
   createWir, listWirs, getWir, recordWirEvent,
   attachWirFile, getWirAttachment, deleteWirAttachment,
 } from './wir.mjs';
+import {
+  createItpPoint, getItpPoint, listItpPointEvents, listItpPoints,
+  recordItpPointEvent, updateItpPoint,
+} from './itp.mjs';
 import { createMemberWorkforceLink, listMemberWorkforceLinks, removeMemberWorkforceLink } from './member-workforce-links.mjs';
 import { scheduleOverview, listBaselines, getBaseline, createBaseline, listFreezes, getFreeze, createFreeze,
   exportBaseline, exportFreeze } from './schedule-baselines.mjs';
@@ -1615,6 +1619,36 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
       const qualityWir = /^\/api\/quality\/wirs\/([^/]+)$/.exec(path);
       if (qualityWir && method === 'GET') {
         return json(response, 200, await getWir(db, qualityWir[1], user));
+      }
+      // Inspection and test plan registry. Events are matched before :id.
+      const itpPointEvents = /^\/api\/quality\/itp-points\/([^/]+)\/events$/.exec(path);
+      if (itpPointEvents && method === 'POST') {
+        return json(response, 200, await recordItpPointEvent(db, itpPointEvents[1], await readJson(request), user));
+      }
+      if (itpPointEvents && method === 'GET') {
+        return json(response, 200, await listItpPointEvents(db, itpPointEvents[1], user));
+      }
+      if (path === '/api/quality/itp-points' && method === 'GET') {
+        const siteId = siteFromQuery(url, ['site_id', 'siteId', 'status', 'type',
+          'site_progress_item_id', 'siteProgressItemId', 'limit']);
+        if (!siteId) throw new RepositoryError(400, 'site_id is required.', 'VALIDATION_ERROR');
+        return json(response, 200, await listItpPoints(db, siteId, user, {
+          status: url.searchParams.get('status') ?? undefined,
+          type: url.searchParams.get('type') ?? undefined,
+          siteProgressItemId: url.searchParams.get('site_progress_item_id')
+            ?? url.searchParams.get('siteProgressItemId') ?? undefined,
+          limit: url.searchParams.get('limit'),
+        }));
+      }
+      if (path === '/api/quality/itp-points' && method === 'POST') {
+        return json(response, 201, await createItpPoint(db, await readJson(request), user));
+      }
+      const itpPoint = /^\/api\/quality\/itp-points\/([^/]+)$/.exec(path);
+      if (itpPoint && method === 'GET') {
+        return json(response, 200, await getItpPoint(db, itpPoint[1], user));
+      }
+      if (itpPoint && method === 'PATCH') {
+        return json(response, 200, await updateItpPoint(db, itpPoint[1], await readJson(request), user));
       }
       // The revision routes are matched before the generic :id route: a
       // revision id and a document id are both UUIDs, so order is what decides.

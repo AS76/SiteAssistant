@@ -164,7 +164,7 @@
     "validated": true
   },
   "constraint audit_events.audit_events_entity_type_check": {
-    "definition": "CHECK ((entity_type = ANY (ARRAY['hse_event'::text, 'certification'::text, 'tool'::text, 'site'::text, 'hse_asset'::text, 'hse_inspection'::text, 'hse_inspection_template'::text, 'inspection_finding'::text, 'purchase_order'::text, 'purchase_order_item'::text, 'package'::text, 'package_item'::text, 'shipment'::text, 'shipment_receipt'::text, 'deviation'::text, 'task'::text, 'place'::text, 'asset'::text, 'wbs_place_link'::text, 'handover_dossier'::text, 'handover_revision'::text, 'handover_attestation'::text, 'handover_release'::text, 'handover_release_state'::text, 'handover_execution_link'::text, 'workforce_person_link'::text, 'workforce_company_link'::text, 'workforce_team_link'::text, 'site_role_assignment'::text, 'wbs'::text, 'client_message'::text, 'member_workforce_link'::text, 'progress_declaration'::text, 'document'::text, 'document_revision'::text, 'correspondence'::text, 'correspondence_snapshot'::text, 'correspondence_transmittal_item'::text, 'quality_ncr'::text, 'quality_ncr_response'::text, 'quality_wir'::text])))",
+    "definition": "CHECK ((entity_type = ANY (ARRAY['hse_event'::text, 'certification'::text, 'tool'::text, 'site'::text, 'hse_asset'::text, 'hse_inspection'::text, 'hse_inspection_template'::text, 'inspection_finding'::text, 'purchase_order'::text, 'purchase_order_item'::text, 'package'::text, 'package_item'::text, 'shipment'::text, 'shipment_receipt'::text, 'deviation'::text, 'task'::text, 'place'::text, 'asset'::text, 'wbs_place_link'::text, 'handover_dossier'::text, 'handover_revision'::text, 'handover_attestation'::text, 'handover_release'::text, 'handover_release_state'::text, 'handover_execution_link'::text, 'workforce_person_link'::text, 'workforce_company_link'::text, 'workforce_team_link'::text, 'site_role_assignment'::text, 'wbs'::text, 'client_message'::text, 'member_workforce_link'::text, 'progress_declaration'::text, 'document'::text, 'document_revision'::text, 'correspondence'::text, 'correspondence_snapshot'::text, 'correspondence_transmittal_item'::text, 'quality_ncr'::text, 'quality_ncr_response'::text, 'quality_wir'::text, 'itp_point'::text])))",
     "validated": true
   },
   "constraint audit_events.audit_events_pkey": {
@@ -179,20 +179,20 @@
     "definition": "PRIMARY KEY (auth_event_id, investigation_id)",
     "validated": true
   },
-  "constraint auth_events.auth_events_pkey": {
-    "definition": "PRIMARY KEY (id)",
-    "validated": true
-  },
-  "constraint auth_events.auth_events_user_id_fk": {
-    "definition": "FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL",
-    "validated": true
-  },
   "constraint auth_events_retention_window.auth_events_retention_window_id_check": {
     "definition": "CHECK ((id = 1))",
     "validated": true
   },
   "constraint auth_events_retention_window.auth_events_retention_window_pkey": {
     "definition": "PRIMARY KEY (id)",
+    "validated": true
+  },
+  "constraint auth_events.auth_events_pkey": {
+    "definition": "PRIMARY KEY (id)",
+    "validated": true
+  },
+  "constraint auth_events.auth_events_user_id_fk": {
+    "definition": "FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL",
     "validated": true
   },
   "constraint authorization_shadow_events.authorization_shadow_events_pkey": {
@@ -289,46 +289,6 @@
   },
   "constraint client_messages.client_messages_state_check": {
     "definition": "CHECK ((state = ANY (ARRAY['draft'::text, 'in_review'::text, 'approved'::text, 'rejected'::text, 'cancelled'::text])))",
-    "validated": true
-  },
-  "constraint correspondence.correspondence_amends_correspondence_id_fkey": {
-    "definition": "FOREIGN KEY (amends_correspondence_id) REFERENCES correspondence(id)",
-    "validated": true
-  },
-  "constraint correspondence.correspondence_check": {
-    "definition": "CHECK (((amends_correspondence_id IS NULL) OR (amends_correspondence_id <> id)))",
-    "validated": true
-  },
-  "constraint correspondence.correspondence_created_by_fkey": {
-    "definition": "FOREIGN KEY (created_by) REFERENCES users(id)",
-    "validated": true
-  },
-  "constraint correspondence.correspondence_direction_check": {
-    "definition": "CHECK ((direction = ANY (ARRAY['outgoing'::text, 'incoming'::text])))",
-    "validated": true
-  },
-  "constraint correspondence.correspondence_document_revision_id_fkey": {
-    "definition": "FOREIGN KEY (document_revision_id) REFERENCES document_revisions(id)",
-    "validated": true
-  },
-  "constraint correspondence.correspondence_kind_check": {
-    "definition": "CHECK ((kind = ANY (ARRAY['rfi'::text, 'instruction'::text, 'notice'::text, 'letter'::text, 'transmittal'::text])))",
-    "validated": true
-  },
-  "constraint correspondence.correspondence_pkey": {
-    "definition": "PRIMARY KEY (id)",
-    "validated": true
-  },
-  "constraint correspondence.correspondence_site_id_fkey": {
-    "definition": "FOREIGN KEY (site_id) REFERENCES sites(id)",
-    "validated": true
-  },
-  "constraint correspondence.correspondence_site_id_kind_number_key": {
-    "definition": "UNIQUE (site_id, kind, number)",
-    "validated": true
-  },
-  "constraint correspondence.correspondence_status_check": {
-    "definition": "CHECK ((status = ANY (ARRAY['open'::text, 'answered'::text, 'closed'::text, 'cancelled'::text])))",
     "validated": true
   },
   "constraint correspondence_events.correspondence_events_actor_id_fkey": {
@@ -429,6 +389,46 @@
   },
   "constraint correspondence_transmittal_items.correspondence_transmittal_items_site_id_fkey": {
     "definition": "FOREIGN KEY (site_id) REFERENCES sites(id)",
+    "validated": true
+  },
+  "constraint correspondence.correspondence_amends_correspondence_id_fkey": {
+    "definition": "FOREIGN KEY (amends_correspondence_id) REFERENCES correspondence(id)",
+    "validated": true
+  },
+  "constraint correspondence.correspondence_check": {
+    "definition": "CHECK (((amends_correspondence_id IS NULL) OR (amends_correspondence_id <> id)))",
+    "validated": true
+  },
+  "constraint correspondence.correspondence_created_by_fkey": {
+    "definition": "FOREIGN KEY (created_by) REFERENCES users(id)",
+    "validated": true
+  },
+  "constraint correspondence.correspondence_direction_check": {
+    "definition": "CHECK ((direction = ANY (ARRAY['outgoing'::text, 'incoming'::text])))",
+    "validated": true
+  },
+  "constraint correspondence.correspondence_document_revision_id_fkey": {
+    "definition": "FOREIGN KEY (document_revision_id) REFERENCES document_revisions(id)",
+    "validated": true
+  },
+  "constraint correspondence.correspondence_kind_check": {
+    "definition": "CHECK ((kind = ANY (ARRAY['rfi'::text, 'instruction'::text, 'notice'::text, 'letter'::text, 'transmittal'::text])))",
+    "validated": true
+  },
+  "constraint correspondence.correspondence_pkey": {
+    "definition": "PRIMARY KEY (id)",
+    "validated": true
+  },
+  "constraint correspondence.correspondence_site_id_fkey": {
+    "definition": "FOREIGN KEY (site_id) REFERENCES sites(id)",
+    "validated": true
+  },
+  "constraint correspondence.correspondence_site_id_kind_number_key": {
+    "definition": "UNIQUE (site_id, kind, number)",
+    "validated": true
+  },
+  "constraint correspondence.correspondence_status_check": {
+    "definition": "CHECK ((status = ANY (ARRAY['open'::text, 'answered'::text, 'closed'::text, 'cancelled'::text])))",
     "validated": true
   },
   "constraint cost_impact_deviations.cost_impact_deviations_cost_impact_id_fkey": {
@@ -675,6 +675,22 @@
     "definition": "CHECK (((workflow_status IS NULL) OR (workflow_status = ANY (ARRAY['open'::text, 'approved'::text, 'in_progress'::text, 'work_completed'::text, 'closed'::text, 'rejected'::text]))))",
     "validated": true
   },
+  "constraint diary_entry_versions.diary_entry_versions_author_id_fkey": {
+    "definition": "FOREIGN KEY (author_id) REFERENCES users(id)",
+    "validated": true
+  },
+  "constraint diary_entry_versions.diary_entry_versions_diary_id_fkey": {
+    "definition": "FOREIGN KEY (diary_id) REFERENCES diary(id) ON DELETE RESTRICT",
+    "validated": true
+  },
+  "constraint diary_entry_versions.diary_entry_versions_diary_id_version_key": {
+    "definition": "UNIQUE (diary_id, version)",
+    "validated": true
+  },
+  "constraint diary_entry_versions.diary_entry_versions_pkey": {
+    "definition": "PRIMARY KEY (id)",
+    "validated": true
+  },
   "constraint diary.diary_author_id_fkey": {
     "definition": "FOREIGN KEY (author_id) REFERENCES users(id)",
     "validated": true
@@ -697,22 +713,6 @@
   },
   "constraint diary.diary_updated_by_fkey": {
     "definition": "FOREIGN KEY (updated_by) REFERENCES users(id)",
-    "validated": true
-  },
-  "constraint diary_entry_versions.diary_entry_versions_author_id_fkey": {
-    "definition": "FOREIGN KEY (author_id) REFERENCES users(id)",
-    "validated": true
-  },
-  "constraint diary_entry_versions.diary_entry_versions_diary_id_fkey": {
-    "definition": "FOREIGN KEY (diary_id) REFERENCES diary(id) ON DELETE RESTRICT",
-    "validated": true
-  },
-  "constraint diary_entry_versions.diary_entry_versions_diary_id_version_key": {
-    "definition": "UNIQUE (diary_id, version)",
-    "validated": true
-  },
-  "constraint diary_entry_versions.diary_entry_versions_pkey": {
-    "definition": "PRIMARY KEY (id)",
     "validated": true
   },
   "constraint document_events.document_events_actor_id_fkey": {
@@ -1305,6 +1305,106 @@
   },
   "constraint invitations.invitations_token_hash_key": {
     "definition": "UNIQUE (token_hash)",
+    "validated": true
+  },
+  "constraint itp_point_events.itp_point_events_actor_id_fkey": {
+    "definition": "FOREIGN KEY (actor_id) REFERENCES users(id)",
+    "validated": true
+  },
+  "constraint itp_point_events.itp_point_events_event_check": {
+    "definition": "CHECK ((event = ANY (ARRAY['created'::text, 'ready'::text, 'notified'::text, 'verified'::text, 'released'::text, 'rejected'::text, 'waived'::text])))",
+    "validated": true
+  },
+  "constraint itp_point_events.itp_point_events_note_check": {
+    "definition": "CHECK (((note IS NULL) OR (char_length(note) <= 5000)))",
+    "validated": true
+  },
+  "constraint itp_point_events.itp_point_events_pkey": {
+    "definition": "PRIMARY KEY (id)",
+    "validated": true
+  },
+  "constraint itp_point_events.itp_point_events_point_id_fkey": {
+    "definition": "FOREIGN KEY (point_id) REFERENCES itp_points(id) ON DELETE RESTRICT",
+    "validated": true
+  },
+  "constraint itp_point_events.itp_point_events_point_id_version_key": {
+    "definition": "UNIQUE (point_id, version)",
+    "validated": true
+  },
+  "constraint itp_point_events.itp_point_events_site_id_fkey": {
+    "definition": "FOREIGN KEY (site_id) REFERENCES sites(id)",
+    "validated": true
+  },
+  "constraint itp_point_events.itp_point_events_version_check": {
+    "definition": "CHECK ((version >= 1))",
+    "validated": true
+  },
+  "constraint itp_points.itp_points_acceptance_criteria_check": {
+    "definition": "CHECK (((char_length(btrim(acceptance_criteria)) >= 1) AND (char_length(btrim(acceptance_criteria)) <= 20000)))",
+    "validated": true
+  },
+  "constraint itp_points.itp_points_code_check": {
+    "definition": "CHECK (((char_length(btrim(code)) >= 1) AND (char_length(btrim(code)) <= 120)))",
+    "validated": true
+  },
+  "constraint itp_points.itp_points_created_by_fkey": {
+    "definition": "FOREIGN KEY (created_by) REFERENCES users(id)",
+    "validated": true
+  },
+  "constraint itp_points.itp_points_document_revision_id_fkey": {
+    "definition": "FOREIGN KEY (document_revision_id) REFERENCES document_revisions(id)",
+    "validated": true
+  },
+  "constraint itp_points.itp_points_hold_requires_item": {
+    "definition": "CHECK (((type <> 'hold'::text) OR (site_progress_item_id IS NOT NULL)))",
+    "validated": true
+  },
+  "constraint itp_points.itp_points_pkey": {
+    "definition": "PRIMARY KEY (id)",
+    "validated": true
+  },
+  "constraint itp_points.itp_points_rejected_by_fkey": {
+    "definition": "FOREIGN KEY (rejected_by) REFERENCES users(id)",
+    "validated": true
+  },
+  "constraint itp_points.itp_points_released_by_fkey": {
+    "definition": "FOREIGN KEY (released_by) REFERENCES users(id)",
+    "validated": true
+  },
+  "constraint itp_points.itp_points_site_id_code_key": {
+    "definition": "UNIQUE (site_id, code)",
+    "validated": true
+  },
+  "constraint itp_points.itp_points_site_id_fkey": {
+    "definition": "FOREIGN KEY (site_id) REFERENCES sites(id)",
+    "validated": true
+  },
+  "constraint itp_points.itp_points_site_id_place_id_fkey": {
+    "definition": "FOREIGN KEY (site_id, place_id) REFERENCES places(site_id, id)",
+    "validated": true
+  },
+  "constraint itp_points.itp_points_site_progress_item_fk": {
+    "definition": "FOREIGN KEY (site_progress_item_id) REFERENCES site_progress_items(id) ON DELETE RESTRICT",
+    "validated": true
+  },
+  "constraint itp_points.itp_points_status_check": {
+    "definition": "CHECK ((status = ANY (ARRAY['planned'::text, 'ready'::text, 'verified'::text, 'released'::text, 'rejected'::text])))",
+    "validated": true
+  },
+  "constraint itp_points.itp_points_title_check": {
+    "definition": "CHECK (((char_length(btrim(title)) >= 1) AND (char_length(btrim(title)) <= 300)))",
+    "validated": true
+  },
+  "constraint itp_points.itp_points_type_check": {
+    "definition": "CHECK ((type = ANY (ARRAY['hold'::text, 'witness'::text])))",
+    "validated": true
+  },
+  "constraint itp_points.itp_points_verified_by_fkey": {
+    "definition": "FOREIGN KEY (verified_by) REFERENCES users(id)",
+    "validated": true
+  },
+  "constraint itp_points.itp_points_version_check": {
+    "definition": "CHECK ((version >= 1))",
     "validated": true
   },
   "constraint jurisdictions.jurisdictions_country_code_territory_code_key": {
@@ -3425,6 +3525,9 @@
   "function handover_attestations_append_only()": {
     "definition": "CREATE OR REPLACE FUNCTION handover_attestations_append_only()\n RETURNS trigger\n LANGUAGE plpgsql\nAS $function$\nBEGIN RAISE EXCEPTION 'handover_attestations is append-only'; END;\n$function$\n"
   },
+  "function itp_point_events_append_only()": {
+    "definition": "CREATE OR REPLACE FUNCTION itp_point_events_append_only()\n RETURNS trigger\n LANGUAGE plpgsql\nAS $function$\nBEGIN\n  RAISE EXCEPTION 'itp_point_events is append-only';\nEND;\n$function$\n"
+  },
   "function privacy_consent_events_append_only()": {
     "definition": "CREATE OR REPLACE FUNCTION privacy_consent_events_append_only()\n RETURNS trigger\n LANGUAGE plpgsql\nAS $function$\nBEGIN\n  RAISE EXCEPTION 'privacy_consent_events is append-only';\nEND;\n$function$\n"
   },
@@ -4092,6 +4195,38 @@
   },
   "index invitations_token_hash_key": {
     "definition": "CREATE UNIQUE INDEX invitations_token_hash_key ON invitations USING btree (token_hash)",
+    "valid": true
+  },
+  "index itp_point_events_pkey": {
+    "definition": "CREATE UNIQUE INDEX itp_point_events_pkey ON itp_point_events USING btree (id)",
+    "valid": true
+  },
+  "index itp_point_events_point": {
+    "definition": "CREATE INDEX itp_point_events_point ON itp_point_events USING btree (point_id, at, id)",
+    "valid": true
+  },
+  "index itp_point_events_point_id_version_key": {
+    "definition": "CREATE UNIQUE INDEX itp_point_events_point_id_version_key ON itp_point_events USING btree (point_id, version)",
+    "valid": true
+  },
+  "index itp_points_pkey": {
+    "definition": "CREATE UNIQUE INDEX itp_points_pkey ON itp_points USING btree (id)",
+    "valid": true
+  },
+  "index itp_points_site_id_code_key": {
+    "definition": "CREATE UNIQUE INDEX itp_points_site_id_code_key ON itp_points USING btree (site_id, code)",
+    "valid": true
+  },
+  "index itp_points_site_item": {
+    "definition": "CREATE INDEX itp_points_site_item ON itp_points USING btree (site_id, site_progress_item_id)",
+    "valid": true
+  },
+  "index itp_points_site_status": {
+    "definition": "CREATE INDEX itp_points_site_status ON itp_points USING btree (site_id, status)",
+    "valid": true
+  },
+  "index itp_points_site_type_status": {
+    "definition": "CREATE INDEX itp_points_site_type_status ON itp_points USING btree (site_id, type, status)",
     "valid": true
   },
   "index jurisdictions_country_code_territory_code_key": {
@@ -10595,6 +10730,240 @@
       },
       {
         "name": "acceptance_at",
+        "type": "timestamp with time zone",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      }
+    ]
+  },
+  "table itp_point_events": {
+    "definition": null,
+    "columns": [
+      {
+        "name": "id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "point_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "site_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "event",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "actor_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "at",
+        "type": "timestamp with time zone",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "note",
+        "type": "text",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "version",
+        "type": "integer",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      }
+    ]
+  },
+  "table itp_points": {
+    "definition": null,
+    "columns": [
+      {
+        "name": "id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "site_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "code",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "type",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "title",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "acceptance_criteria",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "place_id",
+        "type": "uuid",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "site_progress_item_id",
+        "type": "uuid",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "document_revision_id",
+        "type": "uuid",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "status",
+        "type": "text",
+        "required": true,
+        "default_value": "'planned'::text",
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "version",
+        "type": "integer",
+        "required": true,
+        "default_value": "1",
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "created_by",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "created_at",
+        "type": "timestamp with time zone",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "updated_at",
+        "type": "timestamp with time zone",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "verified_by",
+        "type": "uuid",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "verified_at",
+        "type": "timestamp with time zone",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "released_by",
+        "type": "uuid",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "released_at",
+        "type": "timestamp with time zone",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "rejected_by",
+        "type": "uuid",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "rejected_at",
         "type": "timestamp with time zone",
         "required": false,
         "default_value": null,
@@ -18803,6 +19172,14 @@
   },
   "trigger handover_attestations.handover_attestations_no_truncate": {
     "definition": "CREATE TRIGGER handover_attestations_no_truncate BEFORE TRUNCATE ON handover_attestations FOR EACH STATEMENT EXECUTE FUNCTION handover_attestations_append_only()",
+    "enabled": "O"
+  },
+  "trigger itp_point_events.itp_point_events_no_mutation": {
+    "definition": "CREATE TRIGGER itp_point_events_no_mutation BEFORE DELETE OR UPDATE ON itp_point_events FOR EACH ROW EXECUTE FUNCTION itp_point_events_append_only()",
+    "enabled": "O"
+  },
+  "trigger itp_point_events.itp_point_events_no_truncate": {
+    "definition": "CREATE TRIGGER itp_point_events_no_truncate BEFORE TRUNCATE ON itp_point_events FOR EACH STATEMENT EXECUTE FUNCTION itp_point_events_append_only()",
     "enabled": "O"
   },
   "trigger privacy_consent_events.privacy_consent_events_no_mutation": {
