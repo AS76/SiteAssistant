@@ -730,7 +730,11 @@ test('all open deviations remain actionable in work without task budget truncati
     snapshots: { 'site-a': { progress: [], deviations: ['first', 'second', 'third'].map((id, index) => ({ id, title: `Deviation ${id}`, status: index === 2 ? 'work_completed' : 'open' })) } } });
   context.renderToday();
   const html = nodes['#main'].innerHTML;
+  const details = [];
+  context.showCoreDetail = (...args) => details.push(args);
   for (const id of ['first', 'second', 'third']) {
     assert.equal((html.match(new RegExp(`data-command="today-open" data-kind="deviation" data-id="${id}"`, 'g')) || []).length, 1);
+    context.openTodayAction({ dataset: { kind: 'deviation', id } });
   }
+  assert.deepEqual(details, [['deviations', 'first'], ['deviations', 'second'], ['deviations', 'third']]);
 });

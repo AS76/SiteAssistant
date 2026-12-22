@@ -1536,6 +1536,8 @@ function openTodayAction(control) {
     if (siteTasks().some(task => task.id === id)) target = { view: 'tasks', filters: { id } };
   } else if (kind === 'progress') {
     if (todayResource('progress').some(item => item.id === id)) target = { view: 'progress', filters: { id } };
+  } else if (kind === 'deviation') {
+    if (todayResource('deviations').some(item => item.id === id)) target = { view: 'deviations', filters: { id } };
   } else {
     target = currentTodayActions().find(row => row.id === id && row.kind === kind)?.target;
   }
