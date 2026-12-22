@@ -360,3 +360,71 @@ test('R01 (it): only the most recent reload paints the state', async () => {
   assert.doesNotMatch(root.innerHTML, /data-area-state=/);
   mount.destroy();
 });
+
+// Punch list slice 2b: the card shows the server counts and block badge when
+// present, and degrades to zeros/false when an older payload omits them.
+for (const language of ['it', 'en']) {
+  test(`punch area card (${language}): shows counts and block badge, and no-punch at zero`, () => {
+    const withPunch = renderHandoverAreas({
+      areas: [area({ punch: { open: 4, blocking_open: 2,
+        by_severity: { blocking: 2, major: 1, minor: 1 } }, blocked_by_punch: true })],
+      counts: counts({ total: 1, not_released: 0 }), t: t(language),
+    });
+    assert.match(withPunch, /data-area-punch="open:blocking"/);
+    const expected = language === 'it'
+      ? 'Punch aperti 4 · bloccanti 2 · blocking 2 / major 1 / minor 1'
+      : 'Open punch items 4 · blocking open 2 · blocking 2 / major 1 / minor 1';
+    assert.ok(withPunch.includes(expected));
+    assert.match(withPunch, /data-area-blocked-by-punch/);
+    assert.ok(withPunch.includes(messages[language].areaBlockedByPunch));
+
+    const zero = renderHandoverAreas({
+      areas: [area({ punch: { open: 0, blocking_open: 0,
+        by_severity: { blocking: 0, major: 0, minor: 0 } }, blocked_by_punch: false })],
+      counts: counts({ total: 1, not_released: 0 }), t: t(language),
+    });
+    assert.match(zero, /data-area-punch="open:blocking"/);
+    assert.ok(zero.includes(messages[language].areaNoPunch));
+    assert.doesNotMatch(zero, /data-area-blocked-by-punch/);
+
+    const missing = renderHandoverAreas({
+      areas: [area()], counts: counts({ total: 1, not_released: 0 }), t: t(language),
+    });
+    assert.ok(missing.includes(messages[language].areaNoPunch));
+    assert.doesNotMatch(missing, /data-area-blocked-by-punch/);
+  });
+
+  test(`punch area card (${language}): creation button only for place/asset and only when punchCreate is true`, () => {
+    const place = area({ kind: 'place', ref_id: 'place-1' });
+    const asset = area({ kind: 'asset', ref_id: 'asset-1' });
+    const document = area({ kind: 'document', ref_id: 'document-1' });
+    const evidence = area({ kind: 'evidence', ref_id: 'evidence-1' });
+
+    const allowed = renderHandoverAreas({
+      areas: [place, asset, document, evidence], counts: counts({ total: 4, not_released: 0 }),
+      t: t(language), punchCreate: true,
+    });
+    assert.match(allowed, new RegExp(`data-command="punch-new"[^>]*data-punch-kind="place"[^>]*data-punch-ref="place-1"[^>]*>${messages[language].areaPunchCreate}<`));
+    assert.match(allowed, new RegExp(`data-command="punch-new"[^>]*data-punch-kind="asset"[^>]*data-punch-ref="asset-1"[^>]*>${messages[language].areaPunchCreate}<`));
+    assert.doesNotMatch(allowed, /data-punch-kind="document"|data-punch-kind="evidence"/);
+
+    const denied = renderHandoverAreas({
+      areas: [place, asset], counts: counts({ total: 2, not_released: 0 }), t: t(language),
+    });
+    assert.doesNotMatch(denied, /data-command="punch-new"/);
+  });
+}
+
+test('punch area card: the mount forwards punchCreate and the create flow remounts areas', async () => {
+  const api = { listHandoverAreas: async () => ({
+    areas: [area({ punch: { open: 1, blocking_open: 1,
+      by_severity: { blocking: 1, major: 0, minor: 0 } }, blocked_by_punch: true })],
+    counts: counts({ total: 1, not_released: 0 }),
+  }) };
+  const root = areasRoot();
+  const mount = mountHandoverAreas(root, { api, site: 'site-1', t: t('it'), punchCreate: true });
+  await flush();
+  assert.match(root.innerHTML, /data-command="punch-new"[^>]*data-punch-kind="place"[^>]*data-punch-ref="place-1"/);
+  assert.match(root.innerHTML, /data-area-blocked-by-punch/);
+  mount.destroy();
+});

@@ -4197,11 +4197,12 @@ async function submitPunchForm(form) {
       ...(teamId ? { responsibleTeamId: teamId } : { responsibleCompanyId: companyId }),
     });
     const wasPunchView = view === 'punch';
+    const wasAreasView = view === 'areas';
     const reopen = wasPunchView && modalStamp === modalVersion;
     invalidatePunch(selected);
     if (siteId !== selected) return row;
     if (modalStamp === modalVersion) closeModal();
-    if (wasPunchView) render();
+    if (wasPunchView || wasAreasView) render();
     if (reopen) await openPunchDetail(row);
     toast(t('punchCreated'));
     return row;
@@ -8128,7 +8129,8 @@ function render() {
     const canMount = () => view === 'areas' && root.areasMount === mount && session?.user.id === userId;
     root.innerHTML = `<p role="status">${esc(t('loading'))}</p>`;
     import('./areas-ui.mjs').then(({ mountHandoverAreas }) => {
-      if (canMount()) mountHandoverAreas(root, { api: freshApi, site: siteId, offline, t, errorMessage, connectivity: window });
+      if (canMount()) mountHandoverAreas(root, { api: freshApi, site: siteId, offline, t, errorMessage, connectivity: window,
+        punchCreate: moduleVisible('quality') && punchCanWrite(role(), offline || !navigator.onLine) });
     }).catch(error => {
       if (canMount()) root.innerHTML = `<p role="alert">${esc(errorMessage(error))}</p>`;
     });
@@ -9078,7 +9080,11 @@ document.addEventListener('click', event => {
     'itp-wir-new': () => { void showWirCreate({ itpPointId: id }); },
     'itp-reload': () => { invalidateItps(siteId); render(); },
     'itp-clear-filters': () => { itpFilters = { status: '', type: '' }; render(); },
-    'punch-new': () => { void showPunchCreate(); },
+    'punch-new': () => {
+      const kind = target.dataset.punchKind;
+      const ref = target.dataset.punchRef;
+      void showPunchCreate(kind && ref ? { kind, ref } : null);
+    },
     'punch-open': () => { void showPunchDetail(id); },
     'punch-reload': () => { invalidatePunch(siteId); render(); },
     'punch-clear-filters': () => { punchFilters = { status: '', severity: '', area: '' }; render(); },

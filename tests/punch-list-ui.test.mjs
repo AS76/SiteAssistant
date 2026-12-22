@@ -528,7 +528,10 @@ test('the shell wires punch as the fourth Assurance entry, online-only and witho
   assert.match(appSource, /punchErrorMessage\(error, t/);
   assert.match(appSource, /punchFilters\[event\.target\.dataset\.punchFilter\]/);
   assert.match(appSource, /punchFilters = \{ status: '', severity: '', area: '' \}/);
-  assert.match(appSource, /'punch-new': \(\) => \{ void showPunchCreate\(\); \}/);
+  assert.match(appSource, /'punch-new': \(\) => \{[\s\S]*target\.dataset\.punchKind[\s\S]*target\.dataset\.punchRef[\s\S]*showPunchCreate\(kind && ref \? \{ kind, ref \} : null\)/);
+  assert.match(appSource, /punchCreate: moduleVisible\('quality'\) && punchCanWrite\(role\(\), offline \|\| !navigator\.onLine\)/);
+  assert.match(submit2(), /const wasAreasView = view === 'areas'/);
+  assert.match(submit2(), /if \(wasPunchView \|\| wasAreasView\) render\(\)/);
   assert.match(appSource, /'punch-open': \(\) => \{ void showPunchDetail\(id\); \}/);
   assert.match(appSource, /'punch-reload': \(\) => \{ invalidatePunch\(siteId\); render\(\); \}/);
   assert.match(appSource, /'punch-clear-filters': \(\) => \{ punchFilters = \{ status: '', severity: '', area: '' \}; render\(\); \}/);
@@ -569,7 +572,7 @@ function submit2() {
 
 test('the service worker, browser allowlists and styles ship the punch module', () => {
   assert.match(swSource, /'\.\/punch-list-ui\.mjs'/);
-  assert.match(swSource, /const VERSION = 'siteassistant-v15-133';/);
+  assert.match(swSource, /const VERSION = 'siteassistant-v15-134';/);
   const swVersion = Number(/const VERSION = 'siteassistant-v15-(\d+)'/.exec(swSource)?.[1]);
   assert.ok(swVersion > 132, `cache version ${swVersion}`);
   assert.match(browserC03, /'punch-list-ui\.mjs'/);
