@@ -8176,7 +8176,7 @@ function selectSite(id) {
   // The place filter is site-specific: keep it across a site switch and the
   // register asks the new site for a place it does not have.
   wirFilters = { ...wirFilters, placeId: '' };
-  punchFilters = { ...punchFilters, area: '' };
+  if (typeof punchFilters !== 'undefined') punchFilters = { ...punchFilters, area: '' };
   resetSavedViews(); originContext = null; closeModal();
   siteId = id; reportDate = operationalDay().date;
   filters = { search: '', status: '', person: '', priority: '', kind: '' }; render();
