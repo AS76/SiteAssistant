@@ -377,8 +377,69 @@ export function renderHandoverRevision({ revision, canWrite = false, isCurrent =
   </article>`;
 }
 
+function exportTargetRevision(dossier, selectedRevision) {
+  if (selectedRevision) return selectedRevision;
+  const revisions = Array.isArray(dossier?.revisions) ? dossier.revisions : [];
+  const current = revisions.find(row => row.id === dossier?.current_revision_id);
+  if (current) return current;
+  return revisions.find(row => row.status === 'published') || null;
+}
+
+export function renderHandoverExport({ dossier, selectedRevision, exportState = null, t }) {
+  const target = exportTargetRevision(dossier, selectedRevision);
+  const draft = target?.status === 'draft';
+  const eligible = Boolean(target && !draft);
+  const loading = exportState?.loading === true;
+  const result = exportState?.result || null;
+  const error = exportState?.error || null;
+  const hintKey = !target ? 'handoverExportNoRevisions' : draft ? 'handoverExportDraft' : null;
+  const feedback = loading
+    ? `<p data-handover-export-preparing>${esc(t('handoverExportPreparing'))}</p>`
+    : error
+      ? `<p role="alert" data-handover-export-error>${esc(error)}</p>`
+      : result
+        ? `<div data-handover-export-success>
+          <p>${esc(t('handoverExportSuccess'))}</p>
+          <dl class="detail-grid">
+            <div><dt>${esc(t('handoverExportFilename'))}</dt><dd data-handover-export-filename>${esc(result.filename || '—')}</dd></div>
+            <div><dt>${esc(t('handoverExportSha256'))}</dt><dd><code class="handover-export-sha" data-handover-export-sha>${esc(result.sha256 || '—')}</code></dd></div>
+            <div><dt>${esc(t('handoverExportGeneratedAt'))}</dt><dd><time data-handover-export-generated-at datetime="${esc(result.generatedAt || '')}">${result.generatedAt ? instantLabel(result.generatedAt) : '—'}</time></dd></div>
+          </dl>
+        </div>`
+        : '';
+  return `<section class="handover-export panel" data-handover-export data-export-revision="${esc(target?.id || '')}"
+    data-export-status="${loading ? 'loading' : eligible ? 'ready' : 'unavailable'}">
+    <div class="panel-header"><div><h2>${esc(t('handoverExportTitle'))}</h2>
+      <p class="subtitle">${esc(t('handoverExportNotice'))}</p></div></div>
+    <div class="panel-body">
+      <div class="handover-export-actions">
+        <button type="button" class="primary" data-handover-action="export" data-id="${esc(target?.id || '')}"
+          ${loading ? 'disabled aria-busy="true"' : eligible ? '' : 'disabled'}>${esc(t(loading ? 'handoverExportPreparing' : 'handoverExportAction'))}</button>
+      </div>
+      ${hintKey ? `<p class="note" data-handover-export-hint>${esc(t(hintKey))}</p>` : ''}
+      <div class="handover-export-feedback" aria-live="polite" data-handover-export-feedback>${feedback}</div>
+    </div>
+  </section>`;
+}
+
+function saveBlob(blob, filename) {
+  const urlApi = globalThis.URL;
+  const documentRef = globalThis.document;
+  if (typeof urlApi?.createObjectURL !== 'function' || typeof documentRef?.createElement !== 'function') return false;
+  const url = urlApi.createObjectURL(blob);
+  try {
+    const anchor = documentRef.createElement('a');
+    anchor.href = url;
+    anchor.download = filename;
+    anchor.click();
+    return true;
+  } finally {
+    urlApi.revokeObjectURL(url);
+  }
+}
+
 export function renderHandoverDetail({ dossier, selectedRevision, canWrite = false, attestationSet = null, releases = null,
-  releaseState = undefined, execution = null, t }) {
+  releaseState = undefined, execution = null, exportState = null, t }) {
   const currentId = dossier.current_revision_id;
   return `<section class="handover-view" data-handover-view="detail">
     <div class="panel"><div class="panel-header"><div><button type="button" class="text-button" data-handover-action="back">← ${esc(t('handoverDossiers'))}</button>
@@ -402,6 +463,7 @@ export function renderHandoverDetail({ dossier, selectedRevision, canWrite = fal
     </div>
     ${renderHandoverRevision({ revision: selectedRevision, canWrite,
       isCurrent: selectedRevision?.id === currentId, t })}
+    ${renderHandoverExport({ dossier, selectedRevision, exportState, t })}
     ${renderHandoverAttestations({ set: attestationSet, canWrite, t })}
     ${renderHandoverState({ state: releaseState, canWrite, t })}
     ${renderHandoverReleases({ releases, canWrite, revision: selectedRevision,
@@ -713,6 +775,7 @@ export function mountHandoverDossiers(root, { api, site, role, language = 'it', 
   // access check at the moment the dossier is opened.
   let executionLinks = [], executionOutcomes = {}, executionError = null, executionRevokeId = null,
     executionCurrentRevision = null, executionTargets = {}, executionTargetStates = {}, executionInputTarget = null;
+  let exportState = null, exportRequest = 0;
   // A lost response re-renders the form, so the retry key of the pending attempt lives here and not
   // in the form dataset: the same declaration must retry with the same key and cannot duplicate.
   let attestationAttempt = null;
@@ -807,7 +870,7 @@ export function mountHandoverDossiers(root, { api, site, role, language = 'it', 
     for (const formKey of discardedInput) dropFormInput(captured, formKey);
     retainDraftInput(captured);
     container.innerHTML = `${error ? failure(error) : ''}${renderHandoverDetail({ dossier, selectedRevision: revision,
-      canWrite, attestationSet, releases, releaseState,
+      canWrite, attestationSet, releases, releaseState, exportState,
       execution: {
         links: executionLinks, outcomes: executionOutcomes, targets: executionTargets,
         targetStates: executionTargetStates, currentRevision: executionCurrentRevision,
@@ -1065,13 +1128,45 @@ export function mountHandoverDossiers(root, { api, site, role, language = 'it', 
   }
 
   async function loadRevision(id) {
+    exportRequest += 1;
+    exportState = null;
     revision = await api.getHandoverRevision(site, dossier.id, id);
     attestationSet = revision.status === 'draft' ? null : await loadAttestations(id);
     if (alive()) renderDetail();
   }
 
+  async function runExport() {
+    if (!dossier || exportState?.loading) return;
+    const target = exportTargetRevision(dossier, revision);
+    if (!target) return;
+    const token = ++exportRequest;
+    const dossierId = dossier.id;
+    exportState = { loading: true, result: null, error: null };
+    renderDetail();
+    try {
+      const exported = await api.exportHandoverDossier(site, dossierId, {
+        language, ...(target.id ? { revisionId: target.id } : {}),
+      });
+      if (!alive() || token !== exportRequest || dossier?.id !== dossierId) return;
+      const filename = exported?.filename || `handover-dossier-${language}.zip`;
+      saveBlob(exported?.blob, filename);
+      exportState = { loading: false, result: {
+        filename, sha256: exported?.sha256 || '', generatedAt: exported?.generatedAt || '',
+      }, error: null };
+      renderDetail();
+    } catch (error) {
+      if (!alive() || token !== exportRequest || dossier?.id !== dossierId) return;
+      const message = error?.status === 409 || error?.code === 'HANDOVER_REVISION_NOT_PUBLISHED'
+        ? t('handoverExportDraft') : errorMessage(error);
+      exportState = { loading: false, result: null, error: message };
+      renderDetail();
+    }
+  }
+
   async function openDossier(id, revisionId = null) {
     try {
+      exportRequest += 1;
+      exportState = null;
       const opened = await api.getHandoverDossier(site, id);
       // The draft of another dossier is not carried over: the input model is
       // scoped to the detail it was typed in.
@@ -1107,7 +1202,9 @@ export function mountHandoverDossiers(root, { api, site, role, language = 'it', 
       else if (action === 'back') { dossier = null; revision = null; attestationSet = null; releases = null; releaseState = undefined;
         executionLinks = []; executionOutcomes = {}; executionError = null; executionRevokeId = null;
         executionCurrentRevision = null; executionTargets = {}; executionTargetStates = {};
+        exportRequest += 1; exportState = null;
         await loadList(); }
+      else if (action === 'export') await runExport();
       else if (action === 'revoke-execution-link') { executionRevokeId = control.dataset.id; renderDetail(); }
       else if (action === 'cancel-execution-link-revoke') { executionRevokeId = null; renderDetail(); }
       else if (action === 'remove-ref') {
