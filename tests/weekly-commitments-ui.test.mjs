@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { runInNewContext } from 'node:vm';
 
 import { messages } from '../app/i18n.mjs';
 import { createApi, weeklyCommitmentFromApi, weeklyCommitmentPayload, weeklyPpcFromApi } from '../app/api.mjs';
@@ -41,6 +42,60 @@ const commitment = (extra = {}) => ({
   task_title: 'Synthetic task', task_status: 'todo', task_company: 'Synthetic company',
   ...extra,
 });
+const LOOKAHEAD_PAST_WEEKS = Number(/const LOOKAHEAD_PAST_WEEKS = (\d+);/.exec(appSource)?.[1]);
+
+// Runs the real lookahead block extracted from app.mjs with stubbed shell
+// globals so the async cache and week-selection behaviour can be exercised.
+function lookaheadUi({
+  week = '2026-01-05',
+  list = async () => [],
+  ppc = async () => ({ status: 'no_plan', published: false }),
+  detail = async () => null,
+} = {}) {
+  const nodes = {
+    '#main': { innerHTML: '', insertAdjacentHTML(_where, html) { this.innerHTML += html; } },
+    '#lookahead-strip': { innerHTML: '' },
+    '#lookahead-current': { innerHTML: '', insertAdjacentHTML(_where, html) { this.innerHTML += html; } },
+  };
+  const context = {
+    view: 'lookahead',
+    session: { user: { id: 'user-1' } },
+    siteId: 'site-1',
+    offline: false,
+    navigator: { onLine: true },
+    moduleVisible: () => true,
+    role: () => 'owner',
+    language: 'it',
+    t: key => messages.it[key] ?? key,
+    esc,
+    heading: title => `<h1>${title}</h1>`,
+    empty: (title, hint) => `<div class="empty">${title}:${hint}</div>`,
+    button: (key, command) => `<button type="button" data-command="${command}">${key}</button>`,
+    $: selector => nodes[selector],
+    freshApi: { listCommitments: list, getWeekPpc: ppc, getCommitment: detail },
+    weeklyCache: new Map(),
+    weeklyLoading: new Map(),
+    lookaheadDetailCache: new Map(),
+    lookaheadCount: LOOKAHEAD_WEEKS,
+    lookaheadOffset: 0,
+    lookaheadDetailId: null,
+    lookaheadEpoch: 0,
+    LOOKAHEAD_PAST_WEEKS,
+    WEEKLY_LIST_LIMIT,
+    weekStart, addDays, operationalDay: () => ({ date: week, shift: 'day' }),
+    normalizeCommitment, normalizeWeekPpc, weeklyPpcMarkup, weeklyWeekNavMarkup,
+    weeklyLookaheadMarkup, weeklyListMarkup, weeklyDetailMarkup, weeklyErrorMessage,
+    render() {},
+  };
+  const block = appSource.slice(appSource.indexOf('function lookaheadViewContext('),
+    appSource.indexOf('function renderItp()'));
+  runInNewContext(block + `
+    this.__lookahead = { renderLookahead, invalidateLookahead, lookaheadSelectedWeek,
+      lookaheadOffsetBounds, lookaheadFutureWeeks, loadLookaheadWeekData, loadLookaheadDetail };
+  `, context);
+  Object.assign(context, context.__lookahead);
+  return { context, nodes };
+}
 
 test('weekly message keys exist in both languages and IT/EN parity holds', () => {
   assert.deepEqual(Object.keys(messages.it).sort(), Object.keys(messages.en).sort());
@@ -415,10 +470,15 @@ test('the shell wires lookahead as the third La Regia entry, online-only and wit
     appSource.indexOf('function showModal('));
   assert.match(selectSite, /weeklyCache\.clear\(\); weeklyLoading\.clear\(\)/);
   assert.match(selectSite, /lookaheadDetailCache\.clear\(\)/);
+  assert.match(selectSite, /lookaheadEpoch \+= 1/);
   const clearSession = appSource.slice(appSource.indexOf('function clearSession('),
     appSource.indexOf('// Counts pending 401 invalidations'));
   assert.match(clearSession, /weeklyCache\.clear\(\); weeklyLoading\.clear\(\)/);
   assert.match(clearSession, /lookaheadDetailCache\.clear\(\)/);
+  assert.match(clearSession, /lookaheadEpoch \+= 1/);
+  const invalidate = appSource.slice(appSource.indexOf('function invalidateLookahead('),
+    appSource.indexOf('async function loadLookaheadWeekData('));
+  assert.match(invalidate, /lookaheadEpoch \+= 1/);
 });
 
 test('a failed commitment list read propagates to the renderer and is never cached', async () => {
@@ -460,8 +520,103 @@ test('a failed commitment list read propagates to the renderer and is never cach
   assert.match(stripBlock, /catch \(error\) \{ failure = error; break; \}/);
   assert.match(stripBlock, /if \(failure\) \{\s*strip\.innerHTML = `<p role="alert">\$\{esc\(weeklyErrorMessage\(failure, t\)\)\}<\/p>`;/);
   assert.match(stripBlock, /weeklyCache\.set\(lookaheadCacheKey\(session\?\.user\?\.id, selected, week\), data\)/);
-  const listBlock = renderer.slice(renderer.indexOf('// The selected week list.'));
+  const listBlock = renderer.slice(renderer.indexOf('// The selected week list'));
   assert.match(listBlock, /catch \(error\) \{[\s\S]*?currentList\.innerHTML = `<p role="alert">\$\{esc\(weeklyErrorMessage\(error, t\)\)\}<\/p>`;[\s\S]*?return;/);
+});
+
+test('an invalidation during a pending lookahead read discards the stale response', async () => {
+  assert.ok(LOOKAHEAD_PAST_WEEKS >= 1);
+  const pending = new Map();
+  const list = (selected, filters) => new Promise(resolve => pending.set(filters.week_start, resolve));
+  const ui = lookaheadUi({ list, ppc: async () => ({ status: 'no_plan', published: false }) });
+  const { context, nodes } = ui;
+  context.renderLookahead();
+  // The strip and the selected week both have a request in flight.
+  assert.equal(pending.size, 2);
+  // A reload/invalidation while the reads are pending bumps the epoch.
+  context.invalidateLookahead('site-1');
+  const epoch = context.lookaheadEpoch;
+  // The old responses resolve after the invalidation.
+  for (const [week, resolve] of pending) resolve([{ id: `old-${week}`, status: 'proposto' }]);
+  await new Promise(resolve => setImmediate(resolve));
+  // The stale responses enter neither the cache nor the rendered list.
+  assert.equal(context.weeklyCache.size, 0);
+  assert.equal(context.lookaheadDetailCache.size, 0);
+  assert.doesNotMatch(nodes['#lookahead-current'].innerHTML, /old-/);
+  assert.doesNotMatch(nodes['#lookahead-strip'].innerHTML, /old-/);
+
+  // A read that completes in the same epoch is cached normally.
+  const fresh = lookaheadUi({
+    list: async (selected, filters) => [{ id: `new-${filters.week_start}`, status: 'proposto' }],
+    ppc: async () => ({ status: 'no_plan', published: false }),
+  });
+  fresh.context.renderLookahead();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(fresh.context.weeklyCache.size, LOOKAHEAD_WEEKS + 1);
+  assert.match(fresh.nodes['#lookahead-current'].innerHTML, /new-2026-01-05/);
+
+  // The detail cache follows the same epoch rule.
+  const detailResolvers = [];
+  const detailUi = lookaheadUi({
+    list: async () => [], ppc: async () => ({ status: 'no_plan', published: false }),
+    detail: () => new Promise(resolve => detailResolvers.push(resolve)),
+  });
+  detailUi.context.lookaheadDetailId = 'commitment-1';
+  detailUi.context.renderLookahead();
+  await Promise.resolve();
+  assert.equal(detailResolvers.length, 1);
+  detailUi.context.invalidateLookahead('site-1');
+  detailResolvers[0]({ id: 'commitment-1', result: 'stale detail' });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(detailUi.context.lookaheadDetailCache.size, 0);
+  assert.doesNotMatch(detailUi.nodes['#main'].innerHTML, /stale detail/);
+});
+
+test('week navigation selects concluded past weeks while the strip stays on future weeks', async () => {
+  const listCalls = [];
+  const ppcCalls = [];
+  const ui = lookaheadUi({
+    list: async (selected, filters) => {
+      listCalls.push(filters.week_start);
+      return [{ id: `commitment-${filters.week_start}`, status: 'mantenuto', task_title: 'Synthetic task' }];
+    },
+    ppc: async (selected, week) => {
+      ppcCalls.push(week);
+      return week === '2025-12-29'
+        ? { status: 'consolidated', published: true, applicable: true, consolidated: true,
+          numerator: 5, denominator: 5, percentage: 100, open_outcomes: 0 }
+        : { status: 'no_plan', published: false };
+    },
+  });
+  const { context, nodes } = ui;
+  assert.equal(LOOKAHEAD_PAST_WEEKS, 12);
+  // The offset can walk into the past, clamped to the past horizon.
+  context.lookaheadOffset = -1;
+  assert.equal(context.lookaheadSelectedWeek(), '2025-12-29');
+  const bounds = context.lookaheadOffsetBounds();
+  assert.equal(bounds.min, -LOOKAHEAD_PAST_WEEKS);
+  assert.equal(bounds.max, LOOKAHEAD_WEEKS);
+  context.lookaheadOffset = -1000;
+  assert.equal(context.lookaheadSelectedWeek(), addDays('2026-01-05', 7 * -LOOKAHEAD_PAST_WEEKS));
+  // The strip lists only the future weeks after the current one.
+  assert.deepEqual([...context.lookaheadFutureWeeks()],
+    ['2026-01-12', '2026-01-19', '2026-01-26', '2026-02-02']);
+  context.lookaheadOffset = -1;
+  context.renderLookahead();
+  await new Promise(resolve => setImmediate(resolve));
+  // The concluded week is requested and its consolidated PPC is visible.
+  assert.ok(listCalls.includes('2025-12-29'));
+  assert.ok(ppcCalls.includes('2025-12-29'));
+  assert.match(nodes['#lookahead-current'].innerHTML, /Consolidato/);
+  assert.match(nodes['#lookahead-current'].innerHTML, /5\/5 · 100\.0%/);
+  // The strip stays on the future weeks and never shows the past selection.
+  assert.match(nodes['#lookahead-strip'].innerHTML, /data-week="2026-01-12"/);
+  assert.doesNotMatch(nodes['#lookahead-strip'].innerHTML, /2025-12-29/);
+
+  // The handlers move the selection across the full range and the epoch guards
+  // past and future navigation.
+  assert.match(appSource, /'lookahead-week-prev': \(\) => \{ lookaheadOffset = Math\.max\(lookaheadOffsetBounds\(\)\.min, lookaheadOffset - 1\); render\(\); \}/);
+  assert.match(appSource, /'lookahead-week-next': \(\) => \{ lookaheadOffset = Math\.min\(lookaheadOffsetBounds\(\)\.max, lookaheadOffset \+ 1\); render\(\); \}/);
 });
 
 test('the service worker, browser allowlists and styles ship the lookahead module', () => {
