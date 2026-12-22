@@ -834,6 +834,9 @@ export function createApi({ baseUrl = DEFAULT_BASE_URL, fetchImpl = globalThis.f
     publishWeek: async (siteId, weekStart, idempotencyKey) => request(
       `/api/sites/${encodeURIComponent(siteId)}/commitments/weeks/${encodeURIComponent(weekStart)}/publish`,
       {}, { idempotencyKey }),
+    // Cross-module exceptions dashboard: read-only aggregate, online only.
+    // Query parameters are snake_case on the wire and validated by the server.
+    getExceptions: (params = {}) => request(`/api/exceptions${query(wireFilters(params))}`),
     listAttachments: (filters = {}) => request(`/api/attachments${query(filters)}`),
     createAttachment: async ({ blob, ...input }, options) => request('/api/attachments', {
       ...input, content_type: blob.type, data_base64: await base64File(blob),

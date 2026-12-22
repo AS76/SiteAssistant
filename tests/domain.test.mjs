@@ -86,8 +86,8 @@ test('operational verification classifies historical closure, waiver, verified c
 test('NAV_HUBS integrity: five hubs, an eight-view Assurance exception, no duplicates, D4 views excluded', () => {
   assert.deepEqual(NAV_HUBS.map(hub => hub.id), ['regia', 'execution', 'assurance', 'logistics', 'governance']);
   const items = NAV_HUBS.flatMap(hub => hub.items);
-  assert.equal(items.length, 27);
-  assert.equal(new Set(items).size, 27);
+  assert.equal(items.length, 28);
+  assert.equal(new Set(items).size, 28);
   assert.ok(NAV_HUBS.every(hub => hub.items.length >= 1
     && hub.items.length <= (hub.id === 'assurance' ? 8 : 6)));
   for (const outOfHub of ['sites', 'reporting', 'report']) assert.ok(!items.includes(outOfHub), outOfHub);
@@ -98,7 +98,7 @@ test('NAV_HUBS integrity: five hubs, an eight-view Assurance exception, no dupli
 test('navHubs keeps the fixed order, filters grants, omits emptied hubs and does not mutate the frozen model', () => {
   const full = { quality: true, documents: true, logistics: true, workforce_presence: true, registry: true };
   assert.deepEqual(navHubs(full).map(hub => [hub.id, hub.items]), [
-    ['regia', ['today', 'overview', 'lookahead']],
+    ['regia', ['today', 'exceptions', 'overview', 'lookahead']],
     ['execution', ['tasks', 'diary', 'progress', 'deviations', 'bookings', 'wbs']],
     ['assurance', ['itp', 'wirs', 'quality', 'punch', 'hse', 'handover', 'areas', 'certifications']],
     ['logistics', ['logistics', 'places', 'assets', 'tools']],
@@ -122,6 +122,10 @@ test('navHubs keeps the fixed order, filters grants, omits emptied hubs and does
   // Lookahead follows the tasks module grant.
   assert.deepEqual(visibleModules(['lookahead'], { tasks: true }), ['lookahead']);
   assert.deepEqual(visibleModules(['lookahead'], { tasks: false }), []);
+  // The exceptions dashboard is gated by the strict quality module.
+  assert.deepEqual(visibleModules(['exceptions'], { quality: true }), ['exceptions']);
+  assert.deepEqual(visibleModules(['exceptions'], { quality: false }), []);
+  assert.deepEqual(visibleModules(['exceptions'], {}), []);
   assert.deepEqual(visibleModules(['quality', 'wirs', 'itp', 'punch', 'documents', 'correspondence'], { quality: true, documents: 1 }),
     ['quality', 'wirs', 'itp', 'punch', 'documents', 'correspondence']);
   assert.deepEqual(visibleModules(['itp'], { quality: 1 }), ['itp']);

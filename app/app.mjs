@@ -49,6 +49,9 @@ import {
   weeklyDetailMarkup, weeklyCreateFormMarkup, weeklyTakeFormMarkup, weeklyOutcomeFormMarkup,
   weeklyErrorMessage,
 } from './weekly-commitments-ui.mjs';
+import {
+  exceptionsContentMarkup,
+} from './exceptions-ui.mjs';
 import { openDb, enqueue, listOps, replayOps, removeOp, getMirror, setMirror, purgeScope, quarantineScope, discardQuarantine, clearQuarantine, getQuarantineStatus, listQuarantineStatuses, runQuarantineMaintenance, overlayPending, scopeFor, registerSync, withSyncLock, confirmedCreation, reviseTaskLocation, taskLocationNeedsReview, reviseAttachmentProvenance, attachmentProvenanceNeedsReview, canReplayOp } from './offline.mjs';
 import { migrateStorageManifest, noticeAcknowledgementKey } from './storage-manifest.mjs';
 
@@ -401,6 +404,7 @@ function clearSession(invalidate = false) {
   if (typeof lookaheadDetailNotice !== 'undefined') lookaheadDetailNotice = '';
   if (typeof lookaheadOffset !== 'undefined') lookaheadOffset = 0;
   if (typeof lookaheadPublishKey !== 'undefined') lookaheadPublishKey = null;
+  if (typeof invalidateExceptions === 'function') { invalidateExceptions(); exceptionsFilters = { scopeAll: false, rule: '', urgency: '' }; }
   session = null; privacyNotice = null; pendingLanguage = undefined; language = interfaceLanguage(); actor = ''; siteId = undefined; loadError = null; offlineScope = undefined; if (!sessionExpiredNotice) pendingOps = [];
   state = { sites: [], tasks: [], diary: [], attachments: [] };
   filters = { search: '', status: '', person: '', priority: '', kind: '' };
@@ -1069,6 +1073,7 @@ function renderChrome() {
   // overview page, which is the closest existing chapter.
   const manualPages = {
     today: 'moduli/panoramica/',
+    exceptions: 'moduli/panoramica/',
     overview: 'moduli/panoramica/',
     lookahead: 'moduli/attivita/',
     report: 'moduli/panoramica/',
@@ -2052,7 +2057,7 @@ const siteRoleMemberLabel = (selected, userId) => {
 // destinations kept out of the hubs (D4) and the server-side-only modules.
 function ownerAccessModules() {
   return [...navHubs(ownerModules).flatMap(hub => hub.items), 'sites', 'reporting', 'workforce_names', 'assets_write']
-    .filter(module => !['today', 'places', 'assets', 'handover', 'areas', 'client_messages', 'wirs', 'itp'].includes(module) && module !== 'punch' && module !== 'lookahead');
+    .filter(module => !['today', 'places', 'assets', 'handover', 'areas', 'client_messages', 'wirs', 'itp'].includes(module) && module !== 'punch' && module !== 'lookahead' && module !== 'exceptions');
 }
 function siteRoleModules() {
   return ownerAccessModules();
@@ -2169,6 +2174,7 @@ function filteredTasks() {
   // overwriting them: the banner explains the context and offers the way out.
   const origin = typeof originContext === 'object' && originContext ? originContext : null;
   if (origin?.source === 'today' && origin.taskId) return siteTasks().filter(task => task.id === origin.taskId);
+  if (origin?.source === 'exceptions' && origin.targetView === 'tasks' && origin.targetId) return siteTasks().filter(task => task.id === origin.targetId);
   const needle = filters.search.trim().toLocaleLowerCase();
   return siteTasks().filter(task => (!filters.id || task.id === filters.id)
     && (!filters.closable || canCloseTodayTask(task))
@@ -2182,7 +2188,9 @@ function filteredTasks() {
 }
 const originSelection = () => {
   const origin = typeof originContext === 'object' && originContext ? originContext : null;
-  return origin?.source === 'today' && origin.taskId ? origin : null;
+  if (origin?.source === 'today' && origin.taskId) return origin;
+  if (origin?.source === 'exceptions' && origin.targetView === 'tasks' && origin.targetId) return origin;
+  return null;
 };
 function originBannerMarkup() {
   const origin = originSelection();
@@ -2196,6 +2204,12 @@ function originBannerMarkup() {
       </div></section>`;
   }
   if (!origin) return '';
+  if (context?.source === 'exceptions') {
+    return `<section class="origin-banner" role="status" aria-label="${esc(t('exceptionsOriginTitle'))}">
+      <p><strong>${esc(t('exceptionsOriginTitle'))}</strong> · ${esc(t('exceptionsOriginNote'))}</p>
+      <div class="notebook-actions"><button type="button" data-command="origin-back-exceptions">← ${esc(t('exceptionsBack'))}</button></div>
+    </section>`;
+  }
   const count = filteredTasks().length;
   const label = count === 1 ? t('originTaskOne') : t('originTaskMany').replace('{count}', count);
   return `<section class="origin-banner" aria-label="${esc(t('originFromToday'))}">
@@ -7025,9 +7039,10 @@ function handleRouteChange() {
   // the task ID, so Forward shows the general list and says why explicitly.
   const closedOrigin = view === 'tasks' && next === 'today' ? originSelection() : null;
   view = initialView({ width: window.innerWidth, hash: next ? `#${next}` : '#today' });
+  const keepExceptionsOrigin = typeof originContext === 'object' && originContext?.source === 'exceptions' && originContext.targetView === view;
   if (view !== 'tasks') {
     if (closedOrigin) originContext = { source: 'today', returnTo: 'today', generalList: true };
-    else if (view !== 'today' || originContext?.generalList !== true) originContext = null;
+    else if (!keepExceptionsOrigin && (view !== 'today' || originContext?.generalList !== true)) originContext = null;
   }
   if (view !== 'report') reportPrintIntent = null;
   // B1: return the content to the top on every view change and focus the main
@@ -8448,6 +8463,163 @@ async function submitCore(form, data) {
   if (isImpact || isSteps || isType || isHours) void showCoreDetail(isImpact ? 'impacts' : 'progress', form.dataset.id);
 }
 
+// Cross-module exceptions dashboard (phase 1 UI, online-only read aggregate).
+// The cache is keyed by user, scope and filters; invalidation bumps the epoch
+// so a response that belongs to a previous site or session is never rendered.
+const exceptionsCache = new Map();
+const exceptionsLoading = new Map();
+const exceptionsErrors = new Map();
+let exceptionsEpoch = 0;
+let exceptionsFilters = { scopeAll: false, rule: '', urgency: '' };
+let exceptionsLastData = null;
+
+function exceptionsCacheKey(user, selected, filters) {
+  return `${user ?? ''}:${filters.scopeAll ? 'all' : (selected ?? '')}:${filters.rule || ''}:${filters.urgency || ''}`;
+}
+function exceptionsQueryParams(selected, filters) {
+  const params = {};
+  if (!filters.scopeAll && selected) params.siteId = selected;
+  if (filters.rule) params.rule = filters.rule;
+  if (filters.urgency) params.urgency = filters.urgency;
+  return params;
+}
+function invalidateExceptions() {
+  exceptionsEpoch += 1;
+  exceptionsCache.clear();
+  exceptionsLoading.clear();
+  exceptionsErrors.clear();
+  exceptionsLastData = null;
+}
+function exceptionsViewContext() {
+  const site = currentSite();
+  return {
+    t, esc, language,
+    timeZone: timeZoneForSite(site),
+    siteLabel: site ? [site.code, site.name].filter(Boolean).join(' · ') : '',
+  };
+}
+async function loadExceptions(selected, filters, key) {
+  if (exceptionsLoading.has(key)) return exceptionsLoading.get(key);
+  const epoch = exceptionsEpoch, user = session?.user?.id;
+  const loading = (async () => {
+    try {
+      const data = await freshApi.getExceptions(exceptionsQueryParams(selected, filters));
+      if (epoch !== exceptionsEpoch || session?.user?.id !== user) return null;
+      exceptionsCache.set(key, data);
+      exceptionsErrors.delete(key);
+      return data;
+    } catch (error) {
+      if (epoch === exceptionsEpoch && session?.user?.id === user) exceptionsErrors.set(key, error);
+      throw error;
+    }
+  })().finally(() => { if (exceptionsLoading.get(key) === loading) exceptionsLoading.delete(key); });
+  exceptionsLoading.set(key, loading);
+  return loading;
+}
+function renderExceptions() {
+  if (view !== 'exceptions' || !moduleVisible('exceptions')) return;
+  const actions = button('exceptionsRefresh', 'exceptions-reload');
+  $('#main').innerHTML = heading('exceptions', 'exceptionsSub', actions);
+  if (offline || !navigator.onLine) {
+    $('#main').removeAttribute('aria-busy');
+    $('#main').insertAdjacentHTML('beforeend', empty('coreOnlineOnly', 'coreOnlineHint'));
+    return;
+  }
+  const selected = siteId, filters = { ...exceptionsFilters };
+  const key = exceptionsCacheKey(session?.user?.id, selected, filters);
+  $('#main').insertAdjacentHTML('beforeend', '<div id="exceptions-view"></div>');
+  const root = $('#exceptions-view');
+  const cached = exceptionsCache.get(key);
+  const failure = exceptionsErrors.get(key);
+  if (cached) {
+    exceptionsLastData = cached;
+    $('#main').removeAttribute('aria-busy');
+    root.innerHTML = exceptionsContentMarkup(cached, filters, exceptionsViewContext());
+    return;
+  }
+  if (failure) {
+    exceptionsLastData = null;
+    $('#main').removeAttribute('aria-busy');
+    root.innerHTML = `<div class="exceptions-error" role="alert"><p>${esc(errorMessage(failure))}</p><button type="button" data-command="exceptions-reload">${esc(t('retry'))}</button></div>`;
+    return;
+  }
+  $('#main').setAttribute('aria-busy', 'true');
+  root.innerHTML = `<p role="status">${esc(t('loading'))}</p>`;
+  const epoch = exceptionsEpoch;
+  void loadExceptions(selected, filters, key).then(() => {
+    if (epoch === exceptionsEpoch && selected === siteId && view === 'exceptions') render();
+  }).catch(error => {
+    if (epoch !== exceptionsEpoch || selected !== siteId || view !== 'exceptions') return;
+    exceptionsErrors.set(key, error);
+    render();
+  });
+}
+function exceptionItemById(id, ruleId, siteIdValue, targetView) {
+  const candidates = [];
+  if (exceptionsLastData) candidates.push(exceptionsLastData);
+  for (const data of exceptionsCache.values()) if (data !== exceptionsLastData) candidates.push(data);
+  for (const data of candidates) {
+    for (const rule of data?.rules || []) {
+      if (ruleId && rule.id !== ruleId) continue;
+      for (const item of rule.items || []) {
+        if (item.id === id && (!targetView || item.target?.view === targetView)
+          && (!siteIdValue || item.siteId === siteIdValue)) return item;
+      }
+    }
+  }
+  return null;
+}
+function exceptionsOriginBannerMarkup() {
+  const origin = typeof originContext === 'object' && originContext?.source === 'exceptions' ? originContext : null;
+  if (!origin) return '';
+  return `<section class="origin-banner" role="status" aria-label="${esc(t('exceptionsOriginTitle'))}">
+    <p><strong>${esc(t('exceptionsOriginTitle'))}</strong> · ${esc(t('exceptionsOriginNote'))}</p>
+    <div class="notebook-actions"><button type="button" data-command="origin-back-exceptions">← ${esc(t('exceptionsBack'))}</button></div>
+  </section>`;
+}
+function exceptionsOriginModalMarkup() {
+  if (typeof originContext !== 'object' || originContext?.source !== 'exceptions') return '';
+  return `<p class="exceptions-origin-return"><button type="button" data-command="origin-back-exceptions">← ${esc(t('exceptionsBack'))}</button></p>`;
+}
+function exceptionsReturnToOrigin() {
+  const origin = typeof originContext === 'object' && originContext?.source === 'exceptions' ? originContext : null;
+  closeModal();
+  originContext = null;
+  if (origin) {
+    if (origin.siteId && origin.siteId !== siteId && state.sites.some(site => site.id === origin.siteId)) selectSite(origin.siteId);
+    if (origin.filters) exceptionsFilters = { ...origin.filters };
+  }
+  if (view === 'exceptions') render(); else go('exceptions');
+}
+function openExceptionItem(item) {
+  if (!item || !item.target?.view) return;
+  const targetView = item.target.view;
+  if (!moduleVisible(targetView)) { toast(t('moduleUnavailable')); return; }
+  const origin = {
+    source: 'exceptions', targetView, targetId: item.target.id,
+    returnTo: 'exceptions', siteId: item.siteId, filters: { ...exceptionsFilters },
+  };
+  const switching = item.siteId && item.siteId !== siteId && state.sites.some(site => site.id === item.siteId);
+  if (switching) selectSite(item.siteId);
+  originContext = origin;
+  if (targetView === 'tasks') {
+    taskView = 'list';
+    filters = { ...filters, id: item.target.id };
+    go('tasks');
+    return;
+  }
+  if (targetView === 'workforce_presence') { go('workforce_presence'); return; }
+  if (['quality', 'wirs', 'itp', 'punch', 'correspondence'].includes(targetView)) {
+    go(targetView);
+    if (targetView === 'quality') void showQualityNcrDetail(item.target.id);
+    else if (targetView === 'wirs') void showWirDetail(item.target.id);
+    else if (targetView === 'itp') void showItpDetail(item.target.id);
+    else if (targetView === 'punch') void showPunchDetail(item.target.id);
+    else void showCorrespondenceDetail(item.target.id);
+    return;
+  }
+  go(targetView);
+}
 function render() {
   document.body.classList.toggle('report-view', view === 'report');
   renderChrome();
@@ -8645,7 +8817,12 @@ function render() {
     });
     return;
   }
+  if (view === 'exceptions') { renderExceptions(); return; }
   ({ today: renderToday, report: renderReport, reporting: renderReporting, overview: renderOverview, sites: renderSites, tasks: renderTasks, diary: renderDiary, wbs: renderWbs, documents: renderDocuments, correspondence: renderCorrespondence, quality: renderQuality, wirs: renderWirs, itp: renderItp, punch: renderPunch, lookahead: renderLookahead, deviations: renderCore, progress: renderCore, bookings: renderCore, workforce_presence: renderCore, impacts: renderCore, tools: renderCore, certifications: renderCore, hse: renderCore, logistics: renderCore })[view]();
+  if (typeof exceptionsOriginBannerMarkup === 'function' && view !== 'tasks'
+    && typeof originContext === 'object' && originContext?.source === 'exceptions') {
+    $('#main').insertAdjacentHTML('afterbegin', exceptionsOriginBannerMarkup());
+  }
 }
 function go(next) { if (location.hash !== `#${next}`) location.hash = next; else { view = next; render(); } }
 // Menu navigation is always a fresh entry into a destination: it never inherits
@@ -8682,6 +8859,7 @@ function selectSite(id) {
   if (typeof lookaheadDetailNotice !== 'undefined') lookaheadDetailNotice = '';
   if (typeof lookaheadOffset !== 'undefined') lookaheadOffset = 0;
   if (typeof lookaheadPublishKey !== 'undefined') lookaheadPublishKey = null;
+  if (typeof invalidateExceptions === 'function') { invalidateExceptions(); exceptionsFilters = { scopeAll: false, rule: '', urgency: '' }; }
   // The place filter is site-specific: keep it across a site switch and the
   // register asks the new site for a place it does not have.
   wirFilters = { ...wirFilters, placeId: '' };
@@ -8699,7 +8877,9 @@ function showModal(title, content, { notebook = false, inspection = false, detai
   modal.classList.toggle('hse-inspection-modal', inspection);
   delete modal.evidenceDownload;
   modalVersion++;
-  $('#modal-content').innerHTML = `<div class="modal-header"><h2 id="modal-title">${esc(title)}</h2><button class="close" type="button" data-command="close-modal" aria-label="${t('close')}">×</button></div><div class="modal-body">${content}</div>`;
+  const originReturn = typeof originContext === 'object' && originContext?.source === 'exceptions'
+    && typeof exceptionsOriginModalMarkup === 'function' ? exceptionsOriginModalMarkup() : '';
+  $('#modal-content').innerHTML = `<div class="modal-header"><h2 id="modal-title">${esc(title)}</h2><button class="close" type="button" data-command="close-modal" aria-label="${t('close')}">×</button></div><div class="modal-body">${originReturn}${content}</div>`;
   modal.initialFormState = modalFormState();
   if (!modal.open) {
     // Capture the trigger only on the closed->open transition: a nested
@@ -9530,6 +9710,13 @@ document.addEventListener('click', event => {
     'today-photo-target': () => openTodayPhoto(target.dataset.entityType, id),
     'origin-back': () => { originContext = null; go('today'); },
     'origin-clear': () => { originContext = null; render(); },
+    'exceptions-reload': () => { invalidateExceptions(); render(); },
+    'exceptions-clear-filters': () => { exceptionsFilters = { scopeAll: false, rule: '', urgency: '' }; invalidateExceptions(); render(); },
+    'exceptions-open': () => {
+      const item = exceptionItemById(id, target.dataset.rule, target.dataset.siteId, target.dataset.targetView);
+      openExceptionItem(item);
+    },
+    'origin-back-exceptions': () => exceptionsReturnToOrigin(),
     'today-clear-filter': () => { if (view === 'tasks') filters = { search: '', status: '', person: '', priority: '', kind: '' }; else if (coreFilters[view]) delete coreFilters[view].id; render(); },
     'sync-now': () => { offline = !navigator.onLine; void syncQueue(); },
     'discard-op': async () => { await accountLock(async () => { await removeOp(id); }); await refreshPending(); render(); },
@@ -10311,6 +10498,16 @@ document.addEventListener('change', async event => {
 });
 $('#site-select').addEventListener('change', event => selectSite(event.target.value));
 document.addEventListener('change', event => {
+  if (event.target.matches('[data-exceptions-scope]')) {
+    exceptionsFilters = { ...exceptionsFilters, scopeAll: event.target.checked };
+    render();
+    return;
+  }
+  if (event.target.dataset.exceptionsFilter) {
+    exceptionsFilters = { ...exceptionsFilters, [event.target.dataset.exceptionsFilter]: event.target.value };
+    render();
+    return;
+  }
   if (event.target.dataset.correspondenceFilter) {
     correspondenceFilters[event.target.dataset.correspondenceFilter] = event.target.value;
     render();
@@ -10504,7 +10701,7 @@ document.addEventListener('click', handleCoverLinkClick);
 window.addEventListener('hashchange', handleRouteChange);
 window.addEventListener('offline', () => {
   offline = true; renderOffline();
-  if (moduleResources[view] || ['today', 'places', 'assets', 'registry', 'documents', 'correspondence', 'quality', 'wirs', 'itp'].includes(view)) { closeModal(); render(); }
+  if (moduleResources[view] || ['today', 'exceptions', 'places', 'assets', 'registry', 'documents', 'correspondence', 'quality', 'wirs', 'itp'].includes(view)) { closeModal(); render(); }
   const sessionsSection = accountSessionsSection();
   if (sessionsSection) showAccountSessionsOffline(sessionsSection);
   void loadAssistantUsage();
@@ -10514,7 +10711,7 @@ for (const breakpoint of ['(width < 640px)', '(min-width: 1180px)']) {
 }
 window.addEventListener('online', () => {
   offline = false; coreCache.clear(); renderOffline();
-  if (moduleResources[view] || ['today', 'tasks', 'places', 'assets', 'registry', 'documents', 'correspondence', 'quality', 'wirs', 'itp'].includes(view)) render();
+  if (moduleResources[view] || ['today', 'tasks', 'exceptions', 'places', 'assets', 'registry', 'documents', 'correspondence', 'quality', 'wirs', 'itp'].includes(view)) render();
   const sessionsSection = accountSessionsSection();
   if (sessionsSection) accountSessionsReconnected(sessionsSection);
   void loadAssistantUsage();
