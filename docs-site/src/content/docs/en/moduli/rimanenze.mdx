@@ -1,0 +1,52 @@
+---
+title: Punch list
+description: "Punch list register: severity, responsible party, area, verification, closure and release/use blocking for the area."
+---
+
+The **Punch list** view is the register of outstanding leftover work on a site place or asset. It lives in the **Assurance** hub, in the `quality` module, off by default: the **Minimal** and **Standard** presets do not grant it, the **Full** one does; the column is in the [Module access](../../concetti/utenti-ruoli/#module-access) table and access is granted there or with `PUT /api/member-access`. Every member with the module can read; owners, editors and site managers create and update. Verification, closure, rejection and failed verification require the `verify` capability. The view requires a connection: offline it shows a notice and composes no forms.
+
+## What a punch item records
+
+- a **title** (up to 300 characters) and **description** (up to 20,000);
+- a **severity**: `blocking`, `major` or `minor`;
+- **one area only**: an active site place or asset, not both. The area cannot be changed after creation;
+- **one responsible party only**: a site registry team or company, not both;
+- an optional **requested date**; when absent, the creation instant counts.
+
+The list has status, severity and area filters and shows at most **500** items: past that limit the view says so and asks you to narrow the filters. Above the list a summary counts open items, open blocking items and the split by severity.
+
+Editing is possible only in `open` state; area and requested date are immutable. Lowering severity from `blocking` to `major` or `minor` requires the `verify` capability.
+
+## States and acts
+
+| State | Meaning |
+| :-- | :-- |
+| `open` | Open |
+| `in_progress` | In progress |
+| `resolved` | Resolved, awaiting verification |
+| `verified` | Verified, awaiting closure |
+| `closed` | Closed |
+| `rejected` | Rejected |
+
+- **Start** moves an `open` item to `in_progress`.
+- **Resolve** records the resolution note (at least 3 characters), author and instant, and moves the item to `resolved` from `open` or `in_progress`.
+- **Verify** moves a `resolved` item to `verified`. **Failed verification** requires a reason of at least 3 characters and sends the item back to `in_progress`, clearing resolution and verification.
+- **Close** moves a `verified` item to `closed`.
+- **Reject** is allowed from `open` or `in_progress`, requires a reason of at least 3 characters and is final.
+
+Whoever resolved the item cannot verify, close, reject it or declare its verification failed. The history is append-only and every write requires the version it read: a conflict reloads the detail with a message.
+
+## Blocking release and use of the area
+
+A **blocking** item in a non-terminal state — `open`, `in_progress`, `resolved` or `verified` — blocks the exact area it is linked to:
+
+- **release decisions**: a decision that authorises use — **Released with restrictions** or **Released for defined use** — is refused as a whole with `PUNCH_ITEM_BLOCKING` when its perimeter covers an area with an unclosed blocking item;
+- **execution links**: access or a transition depending on an execution link on the area answers with the same `PUNCH_ITEM_BLOCKING`.
+
+Only `closed` and `rejected` unblock the area. `major` and `minor` items do not block release and use. The check shares the write lock with punch item creation and with the release decision, so an item cannot slip between the check and the write.
+
+## Counts on areas
+
+The [Areas](../aree/) view shows, for each area published in handover dossiers, the counts of open items, open blocking items and the `blocking` / `major` / `minor` split; when an unclosed blocking item exists it shows the **Area blocked by punch items** badge. There, whoever holds the `quality` module and can write finds **Create punch item for this area**, which opens the form with the area already filled in.
+
+An open blocking item on an area of a published dossier is flagged as critical by the **Open blocking punch items** rule in the [Exceptions](../eccezioni/) view. See [Handover dossier](../fascicolo-consegna/) and [Quality registers](../qualita/).

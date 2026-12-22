@@ -74,7 +74,9 @@ export default defineConfig({
           translations: { en: 'Operations' },
           items: [
             { label: 'Panoramica', translations: { en: 'Overview' }, slug: 'moduli/panoramica' },
+            { label: 'Eccezioni', translations: { en: 'Exceptions' }, slug: 'moduli/eccezioni' },
             { label: 'Attività e verifiche', translations: { en: 'Tasks and verification' }, slug: 'moduli/attivita' },
+            { label: 'Lookahead settimanale e PPC', translations: { en: 'Weekly lookahead and PPC' }, slug: 'moduli/lookahead' },
             { label: 'Registro documenti', translations: { en: 'Document register' }, slug: 'moduli/documenti' },
             { label: 'Deviazioni', translations: { en: 'Deviations' }, slug: 'moduli/deviazioni' },
             { label: 'Comunicazione cliente', translations: { en: 'Client communication' }, slug: 'moduli/comunicazione-cliente' },
@@ -96,6 +98,8 @@ export default defineConfig({
             { label: 'Anagrafica', translations: { en: 'Registry' }, slug: 'moduli/anagrafica' },
             { label: 'Corrispondenza', translations: { en: 'Correspondence' }, slug: 'moduli/corrispondenze' },
             { label: 'Registri qualità', translations: { en: 'Quality registers' }, slug: 'moduli/qualita' },
+            { label: 'Punti ITP', translations: { en: 'ITP points' }, slug: 'moduli/punti-itp' },
+            { label: 'Rimanenze', translations: { en: 'Punch list' }, slug: 'moduli/rimanenze' },
             { label: 'Impatti economici', translations: { en: 'Cost impacts' }, slug: 'moduli/impatti-economici' },
           ],
         },

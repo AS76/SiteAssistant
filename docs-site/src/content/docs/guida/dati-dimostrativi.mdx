@@ -11,11 +11,10 @@ Alla prima apertura, l'avviso **Dati dimostrativi** ricorda che i dati di cantie
 
 In fondo alla pagina, **Informazioni sul demo** apre il pannello dei limiti anche dopo aver chiuso l'avviso. L'ambiente è condiviso fra tester e la conservazione dei dati e delle modifiche non è garantita: il pannello avvisa che il dataset può essere azzerato e ricostruito senza preavviso. Gli operatori possono ricostruire il dataset sintetico fornito dal repository con i comandi del repository; questa pagina non descrive un servizio ospitato né uno scheduler. Nella configurazione demo l'assistente AI è disattivato per impostazione predefinita e richiede configurazione esplicita e i controlli di autorizzazione basati su dichiarazione di trattamento e informativa approvata prima dell'uso, quindi nessuna richiesta raggiunge un fornitore. Dove un proprietario lo attiva sulla propria installazione, lavora su dati dimostrativi fittizi e le richieste generano consumo effettivo presso il provider.
 
-Il pannello indica quattro funzioni fuori dal perimetro della demo.
+Il pannello indica le funzioni fuori dal perimetro della demo.
 
 - Logistica estesa
 - Moduli specifici per paese
-- Qualità e accettazione
 - Gerarchia dei luoghi
 
 Un visitatore della demo può caricare allegati ma non cancellarli: l'eliminazione resta riservata ai ruoli proprietario e redattore, per non distruggere il lavoro caricato da altri tester nello stesso ambiente. La demo parte già con alcuni allegati di esempio sui cantieri Northline, così il registro documenti e le altre viste con allegati non sono vuoti al primo accesso.
@@ -31,13 +30,13 @@ Sono due cantieri gemelli dello stesso programma fittizio. Servono a provare la 
 
 ## Che cosa contengono
 
-I due cantieri pilot hanno attività, diario, presenze, ore, avanzamento, deviazioni, HSE, idoneità, attrezzature e logistica. Hanno anche la gerarchia dei luoghi con i collegamenti alla struttura progetto, gli asset con posizioni datate e sostituzioni, il registro documenti con revisioni, il registro di corrispondenza e i registri qualità NCR e WIR. I dati sono distribuiti su più settimane, con stati e scadenze diversi, per provare filtri, contatori e viste. Le date seguono il giorno di riferimento della demo.
+I due cantieri pilot hanno attività, diario, presenze, ore, avanzamento, deviazioni, HSE, idoneità, attrezzature e logistica. Hanno anche la gerarchia dei luoghi con i collegamenti alla struttura progetto, gli asset con posizioni datate e sostituzioni, il registro documenti con revisioni, il registro di corrispondenza, i registri qualità NCR e WIR, i punti ITP, le rimanenze, il piano settimanale con impegni e PPC e un fascicolo di consegna con revisione pubblicata. I dati sono distribuiti su più settimane, con stati e scadenze diversi, per provare filtri, contatori e viste. Le date seguono il giorno di riferimento della demo.
 
 Il dataset sintetico fornito dal repository può essere ricostruito con i comandi del repository: `npm run demo:rebuild` opera su un database di destinazione vuoto scelto esplicitamente e, a parità di motore e revisione, fornisce una ricostruzione deterministica e un manifest confrontabile. Il comando non pianifica reset automatici né reset di servizi ospitati.
 
 Per chi amministra un'installazione self-hosted, il primo seed registra un fingerprint `fgate-v1` della ricetta di generazione e di `DEMO_REFERENCE_DAY`, senza leggere i contenuti operativi del database. Un `--apply` con lo stesso fingerprint inserisce solo le fixture mancanti e non aggiorna righe esistenti: modifiche, dichiarazioni, allegati e collegamenti creati dagli utenti restano invariati. Un fingerprint diverso o assente su un database già seeded fa rifiutare l'operazione prima di qualsiasi scrittura. Per cambiare ricetta o giorno occorre un rebuild esplicito su database vuoto, oppure i comandi documentati `--reset-apply` per FITT e Northline. Il reset/rebuild ripristina i valori del seed sulle righe fixture ricreate, quindi elimina le modifiche fatte a quelle righe; le righe non-fixture sopravvivono secondo le regole di conservazione e sicurezza dei riferimenti.
 
-**Non sono rappresentati** in questa versione: il piano settimanale con impegni e PPC, l'archivio fotografico per luogo e le notifiche. Il pilot li annota come attrito, non li simula come se esistessero.
+**Non sono rappresentati** in questa versione: l'archivio fotografico per luogo e le notifiche. Il pilot li annota come attrito, non li simula come se esistessero.
 
 ## Come si cambia cantiere
 

@@ -1,0 +1,61 @@
+---
+title: Weekly lookahead and PPC
+description: Weekly commitments from proposal to take to outcome, Monday-to-Monday week, week publication and PPC computed from the snapshot.
+---
+
+The **Weekly lookahead** view lives in the **La Regia** hub and builds on the `tasks` module: whoever holds the module reads the plan and actions follow the site role. Every write is online-only and never enters the offline queue; offline the view shows a notice and composes no forms.
+
+The week runs from **Monday to Monday** and is computed on the site's operational day: the current week is the one containing the current operational day. Under the title, **Previous week** and **Next week** move through the weeks; the strip above shows the lookahead's coming weeks (four by default), each with the number of commitments and the PPC. Below sits the list of the selected week; the list shows at most **500** commitments and says so past that limit.
+
+## The weekly commitment
+
+A commitment ties a site task to a verifiable promise:
+
+- a **result** and an observable **criterion** (up to 4,000 characters each);
+- a **promised day**;
+- a **responsible party**: a crew or a company;
+- a **confirmation form**: structured confirmation (`structured_confirmation`), diary entry (`diary_entry`) or attachment (`attachment`).
+
+The states are `proposto` (proposed), `preso` (taken), `mantenuto` (kept), `mancato` (missed) and `annullato` (cancelled). **New proposal** creates a commitment in `proposto` state; owners, editors and the demo role can propose. The proposal waits for a non-`viewer` member to take it.
+
+### Proposal, taking and outcome
+
+- **Take commitment** moves the proposal to `preso`. Taking requires the promised day and the confirmation form; result, criterion and responsible party can be updated then. Owners and editors can transcribe a taking on behalf of another non-`viewer` member. The confirmation form stays fixed once taken.
+- **Mark kept** and **Mark missed** close a `preso` promise and belong to owners or verifiers. Whoever took the commitment cannot close it.
+- **Kept** requires a confirmer other than the closer and the taker, a confirmation date and time before the deadline, and the confirmation source.
+- **Missed** is allowed only after the deadline. The cause comes from a structured list; for "Other" and "To be determined" a note is also required.
+- **Cancel commitment** preserves history and the structured cause. A proposal can be cancelled by its author or by an owner or editor; a taken promise by an owner or a verifier. Here too a note is required for "Other" and "To be determined".
+
+The **deadline** of a commitment is the opening cutoff of the operational day after the promised day, excluded: work recorded after that instant is late even when verified later. Every write names the version it read; a conflict reloads the detail with a message and overwrites nothing.
+
+## Publishing the week
+
+**Publish week** is available to owners and editors, online, and freezes a **snapshot** of the week:
+
+- the snapshot cohort is the set of `preso` commitments whose promised day falls inside the Monday-to-Monday week;
+- the snapshot keeps original commitments, days, responsible parties and criteria; later changes never rewrite it;
+- each site and week is published **once**: a second publication answers with a conflict;
+- commitments taken after publication do not change the PPC denominator: the view counts them apart as **Added after publication**.
+
+A published week is not republished and its promises stay in the snapshot picture.
+
+## The PPC
+
+The **PPC** (*percent plan complete*) is computed from the **published snapshot** and the current outcomes of its cohort, not from an average of percentages or from promises added afterwards:
+
+- **numerator**: `mantenuto` commitments with an admissible confirmation;
+- **denominator**: commitments frozen in the snapshot;
+- the percentage is rounded to one decimal place.
+
+The displayed states are distinct:
+
+| State | When |
+| :-- | :-- |
+| **No published plan** | The week has no snapshot |
+| **Not applicable · 0/0** | Published snapshot with no commitments in the cohort: zero is not 100% |
+| **Provisional** | The week is not over yet; the open-outcome count is visible |
+| **Consolidated** | Week over with closed outcomes |
+
+If the week is over and outcomes are still open, the server refuses the consolidated calculation with `WEEK_OUTCOMES_OPEN`: the view reports it instead of showing a consolidated PPC. The view also shows **cancellations** grouped by cause, **added after publication** (total, open, kept) and, when present, the snapshot version and publication instant.
+
+A **missed commitment without reason** is flagged by the rule of the same name in the [Exceptions](../eccezioni/) view. Limits and actions follow the role: a `viewer` reads without writing.

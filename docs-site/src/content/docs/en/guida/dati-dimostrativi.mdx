@@ -11,11 +11,10 @@ On your first visit, the **Demo data** notice explains that site data is fiction
 
 At the bottom of the page, **About the demo** opens the limits panel even after you dismiss the notice. Testers share the environment, and retention of data and changes is not guaranteed: the panel warns that the demo dataset may be wiped and rebuilt without notice. Operators can rebuild the synthetic dataset provided by the repository using repository commands; this page does not describe a hosted service or a scheduler. In the demo configuration the AI assistant is disabled by default and requires explicit configuration and the authorization controls based on a processing disclosure and an approved notice before use, so no request reaches a provider. Where an owner enables it on their own installation, it works on fictional demo data and requests count toward actual provider usage.
 
-The panel lists four features outside the demo scope.
+The panel lists the features outside the demo scope.
 
 - Extended logistics
 - Country-specific modules
-- Quality and acceptance
 - Location hierarchy
 
 A demo visitor can upload attachments but cannot delete them: deletion stays reserved to the owner and editor roles, so that one tester cannot destroy what another uploaded in the same shared environment. The demo already starts with some sample attachments on the Northline sites, so the document register and the other views with attachments are not empty at first access.
@@ -31,13 +30,13 @@ They are twin sites of the same fictional programme. Use them to try switching b
 
 ## What they contain
 
-The two pilot sites have tasks, diary, attendance, hours, progress, deviations, HSE, fitness, tools and logistics. They also carry the place hierarchy with its links to the project structure, assets with dated positions and replacements, the document register with revisions, the correspondence register, and the NCR and WIR quality registers. The data spans several weeks, with different statuses and due dates, to exercise filters, counters and views. The dates follow the demo's reference day.
+The two pilot sites have tasks, diary, attendance, hours, progress, deviations, HSE, fitness, tools and logistics. They also carry the place hierarchy with its links to the project structure, assets with dated positions and replacements, the document register with revisions, the correspondence register, the NCR and WIR quality registers, ITP points, punch items, the weekly plan with commitments and PPC and a handover dossier with a published revision. The data spans several weeks, with different statuses and due dates, to exercise filters, counters and views. The dates follow the demo's reference day.
 
 The synthetic dataset provided by the repository can be rebuilt with repository commands: `npm run demo:rebuild` operates on an explicitly selected empty target database and, for the same engine and revision, provides a deterministic rebuild and a comparable manifest. The command does not schedule automatic or hosted resets.
 
 For self-hosted operators, the first seed records an `fgate-v1` fingerprint of the generation recipe and `DEMO_REFERENCE_DAY`, without reading operational database content. An `--apply` with the same fingerprint inserts only missing fixtures and never updates existing rows: user edits, declarations, attachments and operational links remain unchanged. A different fingerprint, or no fingerprint on an already seeded database, refuses the operation before any write. Changing the recipe or day requires an explicit rebuild on an empty database, or the documented FITT and Northline `--reset-apply` commands. Reset/rebuild restores recreated fixture rows to their seeded values, thereby discarding edits to those rows; non-fixture rows survive subject to the existing retention and reference-safety rules.
 
-**Not represented** in this version: the weekly plan with commitments and PPC, the photo archive by location and notifications. The pilot records them as friction; it does not pretend they exist.
+**Not represented** in this version: the photo archive by location and notifications. The pilot records them as friction; it does not pretend they exist.
 
 ## Switching site
 

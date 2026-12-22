@@ -1,13 +1,13 @@
 ---
-title: "Quality registers: NCR and WIR"
-description: 'The NCR register and work inspection requests (WIR): per-site numbering and distinct lifecycles.'
+title: "Quality registers: NCR, WIR, ITP and punch list"
+description: 'NCR register, work inspection requests (WIR), ITP points and punch list: per-site numbering and distinct lifecycles.'
 ---
 
 import Shot from '../../../../components/Shot.astro';
 
-The `quality` module hosts two distinct registers. The **NCR register** (*non conformance report*) keeps a site's nonconformities against the specified requirement; the **WIR register** (*work inspection request*) asks for a piece of work to be inspected and records the outcome. Both use a number unique to the site and an append-only event history.
+The `quality` module hosts four distinct registers. The **NCR register** (*non conformance report*) keeps a site's nonconformities against the specified requirement; the **WIR register** (*work inspection request*) asks for a piece of work to be inspected and records the outcome; **ITP points** (*inspection and test plan*) record hold and witness points with verification, release and progress blocking; the **punch list** keeps outstanding leftover work on a place or asset. This page describes NCR and WIR; ITP and punch list have their own pages. NCR and WIR use a number unique to the site and an append-only event history.
 
-The register lives in the `quality` module, off by default: the **Minimal** and **Standard** presets do not grant it, the **Full** one does, the column is present in the [Module access](../../concetti/utenti-ruoli/#module-access) table and access is granted there or with `PUT /api/member-access`. The **Nonconformances (NCR)** entry opens the NCR register: a list with status and severity filters, draft creation and editing, a detail view with immutable numbered responses, accepting or rejecting a response, resolving with a note and at least one attachment, closing and cancelling, and attachments. Anyone with the module can read; owners and editors write, while accepting, rejecting and verifying belong to whoever carries the `verify` capability. See [REST API](../../riferimento/api/#ncr-register).
+The registers live in the `quality` module, off by default: the **Minimal** and **Standard** presets do not grant it, the **Full** one does, the column is present in the [Module access](../../concetti/utenti-ruoli/#module-access) table and access is granted there or with `PUT /api/member-access`. The **Nonconformances (NCR)** entry opens the NCR register: a list with status and severity filters, draft creation and editing, a detail view with immutable numbered responses, accepting or rejecting a response, resolving with a note and at least one attachment, closing and cancelling, and attachments. Anyone with the module can read; owners and editors write, while accepting, rejecting and verifying belong to whoever carries the `verify` capability. See [REST API](../../riferimento/api/#ncr-register).
 
 <Shot
   src="/images/2026-12/en/quality-ncr-desktop.png"
@@ -76,7 +76,7 @@ The request carries:
 - an optional **external reference**;
 - an optional site **asset**;
 - an optional **document revision**, which must already be issued on the site;
-- an optional **ITP point**, free text recorded as given until the ITP register exists;
+- an optional **ITP point** on the same site: the WIR can provide evidence for a hold or witness point; when the point names a place or document revision, the WIR must carry the same references;
 - an optional **superseded WIR** on the same site.
 
 The number is progressive per site and allocated atomically at creation; the visible number has the form `WIR-0001`. The request is not editable: after creation only events are added, and every write names the `version` it read, with a conflict on a stale version.
@@ -85,12 +85,20 @@ The number is progressive per site and allocated atomically at creation; the vis
 
 The inspection is an act separate from the requester: whoever requested the WIR cannot inspect it. The inspection records an outcome, `passed` or `failed`, with a note; a failure requires a reason and can link an NCR on the same site that is not cancelled.
 
-After the inspection the record becomes evidence: attachments are frozen, closure is allowed only from a `passed` outcome, and cancellation only while the request is `requested`, with a note. The states are `requested`, `passed`, `failed`, `closed` and `cancelled`.
+After the inspection the record becomes evidence: attachments are frozen, closure is allowed only from a `passed` outcome, and cancellation only while the request is `requested`, with a note. The states are `requested`, `passed`, `failed`, `closed` and `cancelled`. A WIR linked to an ITP point counts for releasing the hold: release requires the latest outcome of the linked WIR to be `passed` or `closed`.
 
 ### Access and attachments
 
 The register lives in the `quality` module, off by default. Anyone with the module can read; owners, editors and site managers create, close and cancel; inspection belongs to whoever carries the `verify` capability. Attachments follow the rules of client message documents — 10 MiB and the same allowlist — and owners and editors upload and delete them only while the request is `requested`. After the inspection they can be read and downloaded, never changed. See [REST API](../../riferimento/api/#wir-register).
 
+## ITP points
+
+The **ITP points** (*inspection and test plan*) register keeps **hold** (blocking) and **witness** (attendance) points, with states `planned`, `ready`, `verified`, `released` and `rejected`. Verification, release, rejection and waiver belong to a person other than the creator. An unreleased hold blocks progress declarations on the linked item; releasing a hold requires a linked WIR whose latest outcome is `passed` or `closed`. A witness never blocks. See [ITP points](../punti-itp/).
+
+## Punch list
+
+The **punch list** register keeps leftover work on a place or an asset, with severity `blocking`, `major` or `minor` and lifecycle `open`, `in_progress`, `resolved`, `verified`, `closed` and `rejected`. A blocking item in a non-terminal state blocks release and use of the linked area; the Areas view shows its counts. See [Punch list](../rimanenze/).
+
 ## Audit
 
-Every act on an NCR or a WIR leaves one row in the audit trail. The event history is append-only and every event carries the author, the instant and the report's or request's version.
+Every act on an NCR, WIR, ITP point or punch item leaves one row in the audit trail. The event history is append-only and every event carries the author, the instant and the version of the report, request, point or item.

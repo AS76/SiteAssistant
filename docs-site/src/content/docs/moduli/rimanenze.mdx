@@ -1,0 +1,52 @@
+---
+title: Rimanenze
+description: "Registro delle rimanenze (punch list): gravità, responsabile, area, verifica, chiusura e blocco di rilascio e uso dell'area."
+---
+
+La vista **Rimanenze** (*punch list*) è il registro dei lavori residui di un luogo o di un asset del cantiere. Vive nell'hub **Assurance**, nel modulo `quality`, spento per impostazione predefinita: i preset **Minimo** e **Standard** non lo concedono, il **Completo** sì; la colonna è nella tabella [Accessi per modulo](../../concetti/utenti-ruoli/#accessi-per-modulo) e l'accesso si concede da lì o con `PUT /api/member-access`. Leggono tutti i membri con il modulo; creano e aggiornano owner, editor e site manager. Verifica, chiusura, respingimento e verifica fallita richiedono la capacità `verify`. La vista richiede la connessione: offline mostra un avviso e non compone moduli.
+
+## Che cosa registra una rimanenza
+
+- **titolo** (fino a 300 caratteri) e **descrizione** (fino a 20.000);
+- **gravità**: `blocking` (bloccante), `major` o `minor`;
+- **una sola area**: un luogo o un asset attivo del cantiere, non entrambi. L'area non si cambia più dopo la creazione;
+- **un solo responsabile**: una squadra o un'impresa del registro del cantiere, non entrambi;
+- **data di richiesta** facoltativa; se assente, conta l'istante di creazione.
+
+L'elenco ha filtri per stato, gravità e area e mostra al massimo **500** rimanenze: oltre quel limite la vista lo dichiara e invita a restringere i filtri. Sopra l'elenco un riepilogo conta le rimanenze aperte, quelle bloccanti aperte e la ripartizione per gravità.
+
+La modifica è possibile solo in stato `open`; area e data di richiesta non sono modificabili. Ridurre la gravità da `blocking` a `major` o `minor` richiede la capacità `verify`.
+
+## Stati e atti
+
+| Stato | Significato |
+| :-- | :-- |
+| `open` | Aperta |
+| `in_progress` | In corso |
+| `resolved` | Risolta, in attesa di verifica |
+| `verified` | Verificata, in attesa di chiusura |
+| `closed` | Chiusa |
+| `rejected` | Respinta |
+
+- **Avvia** porta una rimanenza `open` a `in_progress`.
+- **Risolvi** registra la nota di risoluzione (almeno 3 caratteri), l'autore e l'istante, e porta la rimanenza a `resolved` da `open` o `in_progress`.
+- **Verifica** porta una rimanenza `resolved` a `verified`. **Verifica fallita** richiede un motivo di almeno 3 caratteri e riporta la rimanenza a `in_progress`, azzerando risoluzione e verifica.
+- **Chiudi** porta una rimanenza `verified` a `closed`.
+- **Respingi** è ammesso da `open` o `in_progress`, richiede un motivo di almeno 3 caratteri ed è definitivo.
+
+Chi ha risolto la rimanenza non può verificarla, chiuderla, respingerla o dichiararne fallita la verifica. La cronologia è in sola aggiunta e ogni scrittura richiede la versione letta: un conflitto ricarica il dettaglio con un messaggio.
+
+## Blocco di rilascio e uso dell'area
+
+Una rimanenza **bloccante** che si trova in uno stato non terminale — `open`, `in_progress`, `resolved` o `verified` — blocca l'area esatta a cui è collegata:
+
+- **decisioni di rilascio**: una decisione che autorizza l'uso — **Rilasciato con restrizioni** o **Rilasciato per l'uso definito** — viene rifiutata per intero con `PUNCH_ITEM_BLOCKING` se il perimetro copre un'area con una rimanenza bloccante non chiusa;
+- **collegamenti di esecuzione**: l'accesso o la transizione dipendente da un collegamento di esecuzione sull'area risponde con lo stesso `PUNCH_ITEM_BLOCKING`.
+
+Solo `closed` e `rejected` sbloccano l'area. Le rimanenze `major` e `minor` non bloccano rilascio e uso. Il controllo condivide il blocco di scrittura con la creazione della rimanenza e con la decisione di rilascio, così una rimanenza non può inserirsi fra il controllo e la scrittura.
+
+## Conteggi sulle aree
+
+La vista [Aree](../aree/) mostra per ogni area pubblicata nei fascicoli di consegna i conteggi delle rimanenze aperte, delle bloccanti aperte e la ripartizione `blocking` / `major` / `minor`; se c'è una rimanenza bloccante non chiusa compare il contrassegno **Area bloccata da rimanenze**. Da lì, chi ha il modulo `quality` e può scrivere trova **Crea punch item per questa area**, che apre il modulo con area già compilata.
+
+Una rimanenza bloccante aperta su un'area di un fascicolo pubblicato è segnalata in modo critico dalla regola **Rimanenze bloccanti aperte** della vista [Eccezioni](../eccezioni/). Vedi [Fascicolo di consegna](../fascicolo-consegna/) e [Registri qualità](../qualita/).

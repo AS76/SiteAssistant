@@ -41,9 +41,18 @@ Un collegamento dichiara che una transizione di esecuzione (su un nodo WBS, un'a
 
 Per dichiarare un collegamento serve la revisione pubblicata corrente del fascicolo. Il collegamento conserva l'area e il target come erano al momento della dichiarazione. Chi ha un ruolo di sola consultazione può vedere i collegamenti ma non dichiararli né revocarli.
 
+## Scaricare il dossier
+
+Nel dettaglio del fascicolo il pannello **Esporta dossier** scarica un pacchetto ZIP della revisione selezionata, oppure della revisione pubblicata corrente quando non ne selezioni un'altra. **Scarica dossier** è attivo solo per una revisione non in bozza; se non c'è una revisione idonea o quella selezionata è una bozza, la vista lo dice e disabilita il comando. Anche il server rifiuta una bozza o un fascicolo senza revisione pubblicata con `409 HANDOVER_REVISION_NOT_PUBLISHED`. La vista richiede la connessione.
+
+Il pacchetto contiene `manifest.json`, `dossier.json`, un riepilogo `summary.pdf`, le attestazioni e gli allegati della revisione visibili al tuo ruolo. I riferimenti che non puoi leggere sono esclusi e contati senza esporre identificativi; in quel caso lo stato dell'impronta della revisione è «non verificabile nella selezione». Il server ricalcola dimensioni e `sha256` degli allegati e dichiara eventuali discrepanze senza bloccare l'esportazione. Un export che supera i limiti di **200 allegati**, **5.000 riferimenti** o **256 MiB** complessivi di allegati risponde con un errore dedicato.
+
+A esportazione riuscita la vista mostra nome del file, **SHA-256 del manifest** e istante di generazione; lo stesso `sha256` del manifesto viaggia nell'intestazione HTTP `X-Export-SHA256`. L'esportazione scrive prima una riga nel registro di audit e non parte se archivio allegati o audit non sono disponibili. Il pacchetto è una copia verificabile dei dati registrati: non è una firma digitale o qualificata e non aggiunge decisioni di rilascio.
+
 :::caution[Se qualcosa non torna]
 - **Lo stato dell'area è «Non rilasciata»:** non esiste una decisione di rilascio valida per il fascicolo, oppure la revisione corrente non contiene più l'area. Controlla la decisione registrata.
 - **Lo stato è «Sospesa o scaduta»:** la sospensione è attiva o la validità è passata. Non è un errore dell'interfaccia.
 - **Non posso dichiarare un collegamento:** manca la revisione pubblicata corrente, oppure il tuo ruolo non legge i moduli dei target.
+- **Scarica dossier è disabilitato:** non c'è una revisione idonea oppure quella selezionata è una bozza; pubblica la revisione o selezionane una pubblicata. Anche il server risponde `409` a una bozza.
 - **Senza connessione:** lo stato non è verificabile; la vista non mostra uno stato salvato.
 :::
