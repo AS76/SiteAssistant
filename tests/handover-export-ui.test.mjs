@@ -274,6 +274,81 @@ test('mounting the dossier exports with a loading state, downloads the ZIP and s
   }
 });
 
+test('switching revision disables export and ignores an in-flight export from the previous revision', async () => {
+  const exportPending = Promise.withResolvers();
+  const switchPending = Promise.withResolvers();
+  const second = { ...revision, id: 'revision-2', revision: 2, title: 'Second issued handover' };
+  const twoRevisions = { ...dossier, revisions: [revision, second] };
+  const calls = [];
+  const api = exportApi({
+    getHandoverDossier: async () => twoRevisions,
+    getHandoverRevision: async (_site, _dossierId, id) => id === second.id ? switchPending.promise : revision,
+    exportHandoverDossier: async (...args) => { calls.push(args); return exportPending.promise; },
+  });
+  const originalDocument = globalThis.document;
+  const createDescriptor = Object.getOwnPropertyDescriptor(URL, 'createObjectURL');
+  const revokeDescriptor = Object.getOwnPropertyDescriptor(URL, 'revokeObjectURL');
+  const anchors = [], revoked = [];
+  Object.defineProperty(URL, 'createObjectURL', {
+    configurable: true, writable: true, value: () => 'blob:synthetic-export',
+  });
+  Object.defineProperty(URL, 'revokeObjectURL', {
+    configurable: true, writable: true, value: url => { revoked.push(url); },
+  });
+  globalThis.document = { createElement: tag => ({
+    tag, href: '', download: '', click() { anchors.push({ href: this.href, download: this.download }); },
+  }) };
+  try {
+    const root = handoverRoot();
+    mountHandoverDossiers(root, { api, site: 'site-1', role: 'viewer', language: 'it', t: t('it') });
+    await flush();
+    await root.firstElementChild.onclick({ target: { closest: () => ({ dataset: { handoverAction: 'open', id: dossier.id } }) } });
+    await flush();
+    assert.match(root.innerHTML, /data-export-revision="revision-1"/);
+
+    const exportPromise = root.firstElementChild.onclick(exportClick());
+    await flush();
+    assert.equal(calls.length, 1);
+    assert.match(root.innerHTML, /data-export-status="loading"/);
+
+    const switchClick = root.firstElementChild.onclick({
+      target: { closest: () => ({ dataset: { handoverAction: 'open-revision', id: second.id } }) },
+    });
+    await flush();
+    assert.match(buttonTag(root.innerHTML), /\bdisabled\b/);
+
+    await root.firstElementChild.onclick(exportClick());
+    await flush();
+    assert.equal(calls.length, 1, 'export cannot start while the revision switch is pending');
+
+    switchPending.resolve(second);
+    await switchClick;
+    await flush();
+    assert.match(root.innerHTML, /data-handover-revision="revision-2"/);
+    assert.match(root.innerHTML, /data-export-revision="revision-2"/);
+    assert.doesNotMatch(buttonTag(root.innerHTML), /\bdisabled\b/);
+    assert.doesNotMatch(root.innerHTML, /data-handover-export-success/);
+
+    exportPending.resolve({ blob: new Blob(['zip']), filename: 'handover-dossier-1-it.zip',
+      sha256, generatedAt: '2026-12-22T10:00:00.000Z' });
+    await exportPromise;
+    await flush();
+    assert.equal(anchors.length, 0);
+    assert.deepEqual(revoked, []);
+    assert.doesNotMatch(root.innerHTML, /data-handover-export-success/);
+    assert.doesNotMatch(root.innerHTML, /handover-dossier-1-it\.zip/);
+    assert.ok(!root.innerHTML.includes(sha256));
+    assert.match(root.innerHTML, /data-export-revision="revision-2"/);
+  } finally {
+    if (originalDocument === undefined) delete globalThis.document;
+    else globalThis.document = originalDocument;
+    if (createDescriptor) Object.defineProperty(URL, 'createObjectURL', createDescriptor);
+    else delete URL.createObjectURL;
+    if (revokeDescriptor) Object.defineProperty(URL, 'revokeObjectURL', revokeDescriptor);
+    else delete URL.revokeObjectURL;
+  }
+});
+
 test('a draft export 409 shows the localized draft message and is not retried', async () => {
   let calls = 0;
   const api = exportApi({

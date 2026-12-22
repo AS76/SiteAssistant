@@ -385,7 +385,7 @@ function exportTargetRevision(dossier, selectedRevision) {
   return revisions.find(row => row.status === 'published') || null;
 }
 
-export function renderHandoverExport({ dossier, selectedRevision, exportState = null, t }) {
+export function renderHandoverExport({ dossier, selectedRevision, exportState = null, switching = false, t }) {
   const target = exportTargetRevision(dossier, selectedRevision);
   const draft = target?.status === 'draft';
   const eligible = Boolean(target && !draft);
@@ -414,7 +414,7 @@ export function renderHandoverExport({ dossier, selectedRevision, exportState = 
     <div class="panel-body">
       <div class="handover-export-actions">
         <button type="button" class="primary" data-handover-action="export" data-id="${esc(target?.id || '')}"
-          ${loading ? 'disabled aria-busy="true"' : eligible ? '' : 'disabled'}>${esc(t(loading ? 'handoverExportPreparing' : 'handoverExportAction'))}</button>
+          ${loading || switching ? 'disabled aria-busy="true"' : eligible ? '' : 'disabled'}>${esc(t(loading ? 'handoverExportPreparing' : 'handoverExportAction'))}</button>
       </div>
       ${hintKey ? `<p class="note" data-handover-export-hint>${esc(t(hintKey))}</p>` : ''}
       <div class="handover-export-feedback" aria-live="polite" data-handover-export-feedback>${feedback}</div>
@@ -439,7 +439,7 @@ function saveBlob(blob, filename) {
 }
 
 export function renderHandoverDetail({ dossier, selectedRevision, canWrite = false, attestationSet = null, releases = null,
-  releaseState = undefined, execution = null, exportState = null, t }) {
+  releaseState = undefined, execution = null, exportState = null, revisionSwitching = false, t }) {
   const currentId = dossier.current_revision_id;
   return `<section class="handover-view" data-handover-view="detail">
     <div class="panel"><div class="panel-header"><div><button type="button" class="text-button" data-handover-action="back">← ${esc(t('handoverDossiers'))}</button>
@@ -463,7 +463,7 @@ export function renderHandoverDetail({ dossier, selectedRevision, canWrite = fal
     </div>
     ${renderHandoverRevision({ revision: selectedRevision, canWrite,
       isCurrent: selectedRevision?.id === currentId, t })}
-    ${renderHandoverExport({ dossier, selectedRevision, exportState, t })}
+    ${renderHandoverExport({ dossier, selectedRevision, exportState, switching: revisionSwitching, t })}
     ${renderHandoverAttestations({ set: attestationSet, canWrite, t })}
     ${renderHandoverState({ state: releaseState, canWrite, t })}
     ${renderHandoverReleases({ releases, canWrite, revision: selectedRevision,
@@ -775,7 +775,7 @@ export function mountHandoverDossiers(root, { api, site, role, language = 'it', 
   // access check at the moment the dossier is opened.
   let executionLinks = [], executionOutcomes = {}, executionError = null, executionRevokeId = null,
     executionCurrentRevision = null, executionTargets = {}, executionTargetStates = {}, executionInputTarget = null;
-  let exportState = null, exportRequest = 0;
+  let exportState = null, exportRequest = 0, revisionSwitching = false;
   // A lost response re-renders the form, so the retry key of the pending attempt lives here and not
   // in the form dataset: the same declaration must retry with the same key and cannot duplicate.
   let attestationAttempt = null;
@@ -870,7 +870,7 @@ export function mountHandoverDossiers(root, { api, site, role, language = 'it', 
     for (const formKey of discardedInput) dropFormInput(captured, formKey);
     retainDraftInput(captured);
     container.innerHTML = `${error ? failure(error) : ''}${renderHandoverDetail({ dossier, selectedRevision: revision,
-      canWrite, attestationSet, releases, releaseState, exportState,
+      canWrite, attestationSet, releases, releaseState, exportState, revisionSwitching,
       execution: {
         links: executionLinks, outcomes: executionOutcomes, targets: executionTargets,
         targetStates: executionTargetStates, currentRevision: executionCurrentRevision,
@@ -1130,13 +1130,22 @@ export function mountHandoverDossiers(root, { api, site, role, language = 'it', 
   async function loadRevision(id) {
     exportRequest += 1;
     exportState = null;
-    revision = await api.getHandoverRevision(site, dossier.id, id);
-    attestationSet = revision.status === 'draft' ? null : await loadAttestations(id);
+    revisionSwitching = true;
+    if (alive()) renderDetail();
+    try {
+      const loaded = await api.getHandoverRevision(site, dossier.id, id);
+      exportRequest += 1;
+      exportState = null;
+      revision = loaded;
+      attestationSet = revision.status === 'draft' ? null : await loadAttestations(id);
+    } finally {
+      revisionSwitching = false;
+    }
     if (alive()) renderDetail();
   }
 
   async function runExport() {
-    if (!dossier || exportState?.loading) return;
+    if (!dossier || exportState?.loading || revisionSwitching) return;
     const target = exportTargetRevision(dossier, revision);
     if (!target) return;
     const token = ++exportRequest;
@@ -1167,6 +1176,8 @@ export function mountHandoverDossiers(root, { api, site, role, language = 'it', 
     try {
       exportRequest += 1;
       exportState = null;
+      revisionSwitching = true;
+      if (dossier && alive()) renderDetail();
       const opened = await api.getHandoverDossier(site, id);
       // The draft of another dossier is not carried over: the input model is
       // scoped to the detail it was typed in.
@@ -1179,17 +1190,20 @@ export function mountHandoverDossiers(root, { api, site, role, language = 'it', 
       dossier = opened;
       const selected = revisionId || dossier.current_revision_id || dossier.revisions[0]?.id;
       revision = selected ? await api.getHandoverRevision(site, dossier.id, selected) : null;
+      exportRequest += 1;
+      exportState = null;
       attestationSet = revision && revision.status !== 'draft' ? await loadAttestations(revision.id) : null;
       releases = await loadReleases();
       releaseState = await loadReleaseState();
       executionCurrentRevision = await loadExecutionCurrentRevision();
       executionRevokeId = null;
       await loadExecutionLinks();
+      revisionSwitching = false;
       if (!alive()) return;
       renderDetail();
       void loadReferenceChoices().catch(error => { if (alive()) renderDetail(error); });
       void loadExecutionTargets().catch(error => { if (alive()) renderDetail(error); });
-    } catch (error) { if (alive()) renderList(error); }
+    } catch (error) { revisionSwitching = false; if (alive()) renderList(error); }
   }
 
   container.onclick = async event => {
@@ -1202,7 +1216,7 @@ export function mountHandoverDossiers(root, { api, site, role, language = 'it', 
       else if (action === 'back') { dossier = null; revision = null; attestationSet = null; releases = null; releaseState = undefined;
         executionLinks = []; executionOutcomes = {}; executionError = null; executionRevokeId = null;
         executionCurrentRevision = null; executionTargets = {}; executionTargetStates = {};
-        exportRequest += 1; exportState = null;
+        exportRequest += 1; exportState = null; revisionSwitching = false;
         await loadList(); }
       else if (action === 'export') await runExport();
       else if (action === 'revoke-execution-link') { executionRevokeId = control.dataset.id; renderDetail(); }
