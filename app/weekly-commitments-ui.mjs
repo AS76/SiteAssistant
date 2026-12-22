@@ -1,7 +1,7 @@
-// Pure rules and markup for the weekly commitments lookahead (read-only in
-// this slice). The shell supplies translation, escaping and the loaded
-// data. This module never touches the DOM, network or storage and never
-// predicts a server capability beyond the published read model.
+// Pure rules and markup for the weekly commitments lookahead, including the
+// slice B action matrix and forms. The shell supplies translation, escaping
+// and the loaded data. This module never touches the DOM, network or storage
+// and never predicts a server capability beyond the published contract.
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -22,6 +22,8 @@ export const WEEKLY_PROPOSE_ROLES = Object.freeze(['owner', 'editor', 'demo_user
 export const WEEKLY_PUBLISH_ROLES = Object.freeze(['owner', 'editor']);
 export const WEEKLY_VERIFY_ROLES = Object.freeze(['owner', 'verifier']);
 export const WEEKLY_TRANSCRIBE_ROLES = Object.freeze(['owner', 'editor', 'demo_user']);
+export const WEEKLY_ACTIONS = Object.freeze(['take', 'mantenuto', 'mancato', 'annullato']);
+export const WEEKLY_NOTE_REQUIRED_REASONS = Object.freeze(['other', 'to_determine']);
 
 // ---------------------------------------------------------------------------
 // Date helpers (weeks start on Monday, the rule of server/operational-day.mjs)
@@ -174,18 +176,49 @@ export function weeklyPpcStatusKey(ppc) {
 }
 
 // ---------------------------------------------------------------------------
-// Capability predicates (the write matrix is slice B; this slice is read-only)
+// Capability predicates and the per-role action matrix (mirrors the server)
 // ---------------------------------------------------------------------------
 
 export const weeklyCanPropose = (role, offline = false) => !offline && WEEKLY_PROPOSE_ROLES.includes(role);
 export const weeklyCanPublish = (role, offline = false) => !offline && WEEKLY_PUBLISH_ROLES.includes(role);
 export const weeklyCanVerify = (role, offline = false) => !offline && WEEKLY_VERIFY_ROLES.includes(role);
 
-// Slice A exposes no write action: the read-only rows carry no action.
-// The signature follows the other register modules (row, options) even
-// though this slice never emits an action.
-export function weeklyActions(row, { role, userId, offline } = {}) {
-  return [];
+// The UI matrix follows docs/weekly-commitment-cycle.md section 6 and the
+// server rules, but the server stays the authority:
+// - any non-viewer member may take a proposal for themselves; an editor,
+//   owner or demo_user may transcribe for another non-viewer member;
+// - a proposal is cancelled by its author or by an editor-family role;
+// - a taken promise is closed/cancelled only by owner or verifier;
+// - whoever took the promise never sees a kept/missed closure, even when the
+//   role would otherwise allow it (the server rejects kept with that rule).
+export function weeklyActions(row, { role, userId, offline = false } = {}) {
+  const item = normalizeCommitment(row);
+  if (!item || offline) return [];
+  const actions = [];
+  const member = Boolean(role) && role !== 'viewer';
+  const transcriber = WEEKLY_TRANSCRIBE_ROLES.includes(role);
+  const verifier = WEEKLY_VERIFY_ROLES.includes(role);
+  const taker = Boolean(userId && item.takenById && item.takenById === userId);
+  if (item.status === 'proposto') {
+    if (member) actions.push('take');
+    if (transcriber || (userId && item.proposedById === userId)) actions.push('annullato');
+  } else if (item.status === 'preso') {
+    if (verifier) {
+      if (!taker) actions.push('mantenuto', 'mancato');
+      actions.push('annullato');
+    }
+  }
+  return actions;
+}
+
+// The instant typed in the browser (datetime-local, no offset) is converted
+// to an ISO instant with Z. An already explicit offset is normalized through
+// Date so the wire always receives a valid ISO instant.
+export function weeklyInstantIso(value) {
+  const raw = String(value ?? '').trim();
+  if (!raw) return '';
+  const parsed = Date.parse(raw);
+  return Number.isFinite(parsed) ? new Date(parsed).toISOString() : '';
 }
 
 // Every i18n key the module (and its view) may need.
@@ -213,6 +246,17 @@ export const weeklyMessageKeys = Object.freeze([
   'weeklyErrorConfirmationNotAdmissible', 'weeklyErrorConfirmationInFuture',
   'weeklyErrorConfirmationLate', 'weeklyErrorWeekAlreadyPublished', 'weeklyErrorWeekOutcomesOpen',
   'weeklyErrorTakeNotMember',
+  'weeklyNew', 'weeklyPublish', 'weeklyPublished', 'weeklyCreated', 'weeklySaved',
+  'weeklyActionTake', 'weeklyActionMantenuto', 'weeklyActionMancato', 'weeklyActionAnnullato',
+  'weeklyCreateHint', 'weeklyTakeHint', 'weeklyTakeTranscribeHint', 'weeklyTakeResponsibleHint',
+  'weeklyOutcomeKeptHint', 'weeklyOutcomeMissedHint', 'weeklyOutcomeCancelHint',
+  'weeklyTask', 'weeklyChooseTask', 'weeklyResponsibleName', 'weeklyChooseResponsible',
+  'weeklyKindCrew', 'weeklyKindCompany', 'weeklyTaker', 'weeklyTakerSelf',
+  'weeklyConfirmationForm', 'weeklyConfirmationFormFixed',
+  'weeklyConfirmer', 'weeklyChooseConfirmer', 'weeklyConfirmerHint', 'weeklyNoConfirmer',
+  'weeklyConfirmedAt', 'weeklyConfirmedAtHint', 'weeklyConfirmationSource',
+  'weeklyReasonCode', 'weeklyChooseReason', 'weeklyReasonNote', 'weeklyReasonNoteRequired',
+  'weeklyTakerBlocked', 'weeklyReadOnly', 'weeklyOpenTaken', 'weeklyConflictReloaded',
   'loading', 'coreOnlineOnly', 'coreOnlineHint', 'coreUnknown', 'invalidData', 'forbidden', 'apiError',
 ]);
 
@@ -230,7 +274,29 @@ function context(ctx = {}) {
     t: ctx.t || (key => key),
     esc: ctx.esc || escapeHtml,
     language: ctx.language || 'it',
+    role: ctx.role,
+    userId: ctx.userId,
+    offline: Boolean(ctx.offline),
+    members: Array.isArray(ctx.members) ? ctx.members : [],
+    tasks: Array.isArray(ctx.tasks) ? ctx.tasks : [],
   };
+}
+
+function referenceMembers(ctx) {
+  return ctx.members.map(member => ({
+    id: String(member?.userId ?? member?.user_id ?? member?.id ?? ''),
+    name: String(member?.name ?? member?.email ?? ''),
+    role: String(member?.role ?? ''),
+  })).filter(member => member.id);
+}
+
+function formErrorMarkup() {
+  return '<div class="form-error" role="alert" tabindex="-1" hidden></div>';
+}
+
+function formActionsMarkup(t, labelKey = 'save') {
+  return `<div class="form-actions"><button type="button" data-command="close-modal">${escapeHtml(t('cancel'))}</button>
+    <button type="submit" class="primary">${escapeHtml(t(labelKey))}</button></div>`;
 }
 
 // ---------------------------------------------------------------------------
@@ -308,6 +374,23 @@ export function weeklyDetailMarkup(row, ctx = {}) {
   parts.push(`<div class="full"><dt>${esc(t('weeklyCriterion'))}</dt><dd class="prewrap">${esc(item.criterion || '—')}</dd></div>`);
   parts.push(`<div class="full"><dt>${esc(t('weeklyResult'))}</dt><dd class="prewrap">${esc(item.result || '—')}</dd></div>`);
   parts.push('</dl>');
+  const taker = Boolean(normalized.userId && item.takenById && item.takenById === normalized.userId);
+  if (taker && item.status === 'preso') {
+    parts.push(`<p class="note weekly-taker-note" role="note">${esc(t('weeklyTakerBlocked'))}</p>`);
+  }
+  const actions = weeklyActions(item, {
+    role: normalized.role, userId: normalized.userId, offline: normalized.offline,
+  });
+  if (actions.length) {
+    parts.push(`<div class="weekly-actions">${actions.map(action => {
+      const labelKey = action === 'take' ? 'weeklyActionTake'
+        : action === 'mantenuto' ? 'weeklyActionMantenuto'
+          : action === 'mancato' ? 'weeklyActionMancato' : 'weeklyActionAnnullato';
+      return `<button type="button" class="${action === 'annullato' ? 'danger' : ''}" data-command="lookahead-action-${esc(action)}" data-id="${esc(item.id)}">${esc(t(labelKey))}</button>`;
+    }).join('')}</div>`);
+  } else if (normalized.role) {
+    parts.push(`<p class="note weekly-readonly" role="note">${esc(t('weeklyReadOnly'))}</p>`);
+  }
   const events = item.events || [];
   if (!events.length) {
     parts.push(`<p class="note">${esc(t('weeklyNoEvents'))}</p>`);
@@ -316,6 +399,166 @@ export function weeklyDetailMarkup(row, ctx = {}) {
     parts.push(`<ol class="weekly-timeline">${events.map(event => eventMarkup(event, normalized)).join('')}</ol>`);
   }
   parts.push('</section>');
+  return parts.join('');
+}
+
+// ---------------------------------------------------------------------------
+// Slice B forms: create, take, outcome (kept, missed, cancelled)
+// ---------------------------------------------------------------------------
+
+function optionsMarkup(entries, { selected = null, placeholder = null } = {}) {
+  const list = (Array.isArray(entries) ? entries : []).map(entry =>
+    `<option value="${escapeHtml(entry.value)}"${entry.value === selected ? ' selected' : ''}>${escapeHtml(entry.label)}</option>`).join('');
+  return (placeholder == null ? '' : `<option value="">${escapeHtml(placeholder)}</option>`) + list;
+}
+
+function reasonOptionsMarkup(t, selected = null) {
+  return optionsMarkup(WEEKLY_REASON_CODES.map(code => ({ value: code, label: t(weeklyReasonKey(code)) })),
+    { selected, placeholder: t('weeklyChooseReason') });
+}
+
+function formSelect(t, id, name, labelKey, options, { required = false, full = false, hint = '' } = {}) {
+  const label = t(labelKey);
+  return `<label class="field${full ? ' full' : ''}" for="${escapeHtml(id)}"><span>${escapeHtml(label)}${required ? ' *' : ''}</span>
+    <select id="${escapeHtml(id)}" name="${escapeHtml(name)}"${required ? ' required' : ''}>${options}</select>${hint ? `<small>${escapeHtml(t(hint))}</small>` : ''}</label>`;
+}
+
+function formTextarea(t, id, name, labelKey, value = '', { required = false, full = false, max = 4000, hint = '' } = {}) {
+  return `<label class="field${full ? ' full' : ''}" for="${escapeHtml(id)}"><span>${escapeHtml(t(labelKey))}${required ? ' *' : ''}</span>
+    <textarea id="${escapeHtml(id)}" name="${escapeHtml(name)}" rows="3" maxlength="${max}"${required ? ' required' : ''}>${escapeHtml(value ?? '')}</textarea>${hint ? `<small>${escapeHtml(t(hint))}</small>` : ''}</label>`;
+}
+
+function formInput(t, id, name, labelKey, value = '', { type = 'text', required = false, full = false, max = 300, hint = '' } = {}) {
+  return `<label class="field${full ? ' full' : ''}" for="${escapeHtml(id)}"><span>${escapeHtml(t(labelKey))}${required ? ' *' : ''}</span>
+    <input id="${escapeHtml(id)}" name="${escapeHtml(name)}" type="${escapeHtml(type)}" maxlength="${max}"${required ? ' required' : ''} value="${escapeHtml(value ?? '')}">${hint ? `<small>${escapeHtml(t(hint))}</small>` : ''}</label>`;
+}
+
+export function weeklyCreateFormMarkup(ctx = {}) {
+  const normalized = context(ctx);
+  const { t, esc } = normalized;
+  const taskOptions = normalized.tasks.map(task => ({
+    value: task?.id ?? task?.taskId ?? '',
+    label: String(task?.title ?? task?.taskTitle ?? task?.id ?? ''),
+    status: String(task?.status ?? task?.taskStatus ?? ''),
+  })).filter(option => option.value);
+  const options = optionsMarkup(taskOptions.map(option => ({
+    value: option.value,
+    label: `${option.label}${option.status ? ` · ${option.status}` : ''}`,
+  })), { placeholder: t('weeklyChooseTask') });
+  return `<form id="weekly-create-form" class="weekly-form weekly-create-form" data-weekly-form="create">
+    ${formErrorMarkup()}
+    <div class="form-grid">
+      ${formSelect(t, 'weekly-create-task', 'task_id', 'weeklyTask', options, { required: true, full: true })}
+      ${formTextarea(t, 'weekly-create-result', 'result', 'weeklyResult', '', { required: true, full: true, max: 4000 })}
+      ${formTextarea(t, 'weekly-create-criterion', 'criterion', 'weeklyCriterion', '', { required: true, full: true, max: 4000 })}
+      ${formInput(t, 'weekly-create-day', 'promised_day', 'weeklyPromisedDay', '', { type: 'date', full: false })}
+      ${formSelect(t, 'weekly-create-responsible-kind', 'responsible_kind', 'weeklyResponsible',
+        optionsMarkup([
+          { value: 'crew', label: t('weeklyKindCrew') },
+          { value: 'company', label: t('weeklyKindCompany') },
+        ], { placeholder: t('weeklyChooseResponsible') }))}
+      ${formInput(t, 'weekly-create-responsible-name', 'responsible_name', 'weeklyResponsibleName', '', { full: false, max: 300 })}
+    </div>
+    <p class="note">${esc(t('weeklyCreateHint'))}</p>
+    ${formActionsMarkup(t)}
+  </form>`;
+}
+
+export function weeklyTakeFormMarkup(row, ctx = {}) {
+  const normalized = context(ctx);
+  const { t, esc } = normalized;
+  const item = normalizeCommitment(row);
+  if (!item) return '';
+  const members = referenceMembers(normalized).filter(member => member.role !== 'viewer');
+  const transcriber = WEEKLY_TRANSCRIBE_ROLES.includes(normalized.role);
+  const selfId = String(normalized.userId ?? '');
+  const takerOptions = [`<option value="${esc(selfId)}" selected>${esc(t('weeklyTakerSelf'))}</option>`]
+    .concat(transcriber ? members.filter(member => member.id !== selfId).map(member =>
+      `<option value="${esc(member.id)}">${esc(member.name || member.id)}</option>`) : [])
+    .join('');
+  const formOptions = WEEKLY_CONFIRMATION_FORMS.map(form =>
+    `<option value="${esc(form)}"${item.confirmationForm === form ? ' selected' : ''}>${esc(t(weeklyFormKey(form)))}</option>`).join('');
+  const responsibleOptions = optionsMarkup([
+    { value: 'crew', label: t('weeklyKindCrew') },
+    { value: 'company', label: t('weeklyKindCompany') },
+  ], { selected: item.responsibleKind ?? null, placeholder: t('weeklyChooseResponsible') });
+  return `<form id="weekly-take-form" class="weekly-form weekly-take-form" data-weekly-form="take"
+    data-commitment="${esc(item.id)}">
+    ${formErrorMarkup()}
+    <div class="form-grid">
+      ${formInput(t, 'weekly-take-day', 'promised_day', 'weeklyPromisedDay', item.promisedDay ?? '', { type: 'date', required: true })}
+      ${formSelect(t, 'weekly-take-confirmation-form', 'confirmation_form', 'weeklyConfirmationForm', formOptions, { required: true })}
+      ${formSelect(t, 'weekly-take-taker', 'taken_by_id', 'weeklyTaker', takerOptions, {
+        hint: transcriber ? 'weeklyTakeTranscribeHint' : '',
+      })}
+      ${formTextarea(t, 'weekly-take-result', 'result', 'weeklyResult', item.result ?? '', { full: true, max: 4000 })}
+      ${formTextarea(t, 'weekly-take-criterion', 'criterion', 'weeklyCriterion', item.criterion ?? '', { full: true, max: 4000 })}
+      ${formSelect(t, 'weekly-take-responsible-kind', 'responsible_kind', 'weeklyResponsible', responsibleOptions, {
+        hint: 'weeklyTakeResponsibleHint',
+      })}
+      ${formInput(t, 'weekly-take-responsible-name', 'responsible_name', 'weeklyResponsibleName', item.responsibleName ?? '', { max: 300 })}
+    </div>
+    <p class="note">${esc(t('weeklyTakeHint'))}</p>
+    ${formActionsMarkup(t, 'weeklyActionTake')}
+  </form>`;
+}
+
+export function weeklyOutcomeFormMarkup(row, outcomeOrCtx = {}, maybeCtx = {}) {
+  let outcome;
+  let ctx;
+  if (typeof outcomeOrCtx === 'string') {
+    outcome = outcomeOrCtx;
+    ctx = maybeCtx || {};
+  } else {
+    ctx = outcomeOrCtx || {};
+    outcome = ctx.outcome || 'mantenuto';
+  }
+  const normalized = context(ctx);
+  const { t, esc } = normalized;
+  const item = normalizeCommitment(row);
+  if (!item) return '';
+  if (!['mantenuto', 'mancato', 'annullato'].includes(outcome)) outcome = 'mantenuto';
+  const labelKey = outcome === 'mantenuto' ? 'weeklyActionMantenuto'
+    : outcome === 'mancato' ? 'weeklyActionMancato' : 'weeklyActionAnnullato';
+  const parts = [`<form id="weekly-outcome-form" class="weekly-form weekly-outcome-form weekly-outcome-${esc(outcome)}"
+    data-weekly-form="outcome" data-outcome="${esc(outcome)}" data-commitment="${esc(item.id)}"
+    data-confirmation-form="${esc(item.confirmationForm ?? '')}">
+    ${formErrorMarkup()}
+    <input type="hidden" name="outcome" value="${esc(outcome)}">`];
+  if (outcome === 'mantenuto') {
+    const confirmers = referenceMembers(normalized)
+      .filter(member => member.id !== String(normalized.userId ?? '') && member.id !== String(item.takenById ?? ''));
+    const options = optionsMarkup(confirmers.map(member => ({
+      value: member.id, label: member.name || member.id,
+    })), { placeholder: t('weeklyChooseConfirmer') });
+    parts.push(`<div class="form-grid">
+      ${formSelect(t, 'weekly-outcome-confirmer', 'confirmed_by_id', 'weeklyConfirmer', options, {
+        required: true, full: true, hint: 'weeklyConfirmerHint',
+      })}
+      ${confirmers.length ? '' : `<p class="note full" role="note">${esc(t('weeklyNoConfirmer'))}</p>`}
+      ${formInput(t, 'weekly-outcome-confirmed-at', 'confirmed_at', 'weeklyConfirmedAt', '', {
+        type: 'datetime-local', required: true, hint: 'weeklyConfirmedAtHint',
+      })}
+      ${formTextarea(t, 'weekly-outcome-source', 'confirmation_source', 'weeklyConfirmationSource', '', {
+        required: true, full: true, max: 1000,
+      })}
+      <div class="field full"><span>${esc(t('weeklyConfirmationForm'))}</span>
+        <p class="weekly-readonly" data-confirmation-form="${esc(item.confirmationForm ?? '')}">${esc(item.confirmationForm ? t(weeklyFormKey(item.confirmationForm)) : '—')}</p>
+        <input type="hidden" name="confirmation_form" value="${esc(item.confirmationForm ?? '')}">
+        <small>${esc(t('weeklyConfirmationFormFixed'))}</small></div>
+    </div>
+    <p class="note">${esc(t('weeklyOutcomeKeptHint'))}</p>`);
+  } else {
+    const reasonOptions = reasonOptionsMarkup(t);
+    parts.push(`<div class="form-grid">
+      ${formSelect(t, 'weekly-outcome-reason', 'reason_code', 'weeklyReasonCode', reasonOptions, { required: true, full: true })}
+      ${formTextarea(t, 'weekly-outcome-note', 'reason_note', 'weeklyReasonNote', '', {
+        full: true, max: 5000, hint: 'weeklyReasonNoteRequired',
+      })}
+    </div>
+    <p class="note">${esc(t(outcome === 'mancato' ? 'weeklyOutcomeMissedHint' : 'weeklyOutcomeCancelHint'))}</p>`);
+  }
+  parts.push(`${formActionsMarkup(t, labelKey)}</form>`);
   return parts.join('');
 }
 

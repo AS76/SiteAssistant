@@ -205,6 +205,7 @@ const weeklyCommitmentFields = {
   closedById: 'closed_by_id', closedAt: 'closed_at',
   confirmedById: 'confirmed_by_id', confirmedAt: 'confirmed_at',
   confirmationSource: 'confirmation_source', confirmationAdmissible: 'confirmation_admissible',
+  reasonCode: 'reason_code', reasonNote: 'reason_note', outcome: 'outcome',
   version: 'version', createdAt: 'created_at', updatedAt: 'updated_at',
   deadlineAt: 'deadline_at',
 };
@@ -818,6 +819,21 @@ export function createApi({ baseUrl = DEFAULT_BASE_URL, fetchImpl = globalThis.f
       `/api/sites/${encodeURIComponent(siteId)}/commitments/${encodeURIComponent(id)}`)),
     getWeekPpc: async (siteId, weekStart) => weeklyPpcFromApi(await request(
       `/api/sites/${encodeURIComponent(siteId)}/commitments/weeks/${encodeURIComponent(weekStart)}/ppc`)),
+    // Slice B writes against the existing server routes. Every mutation
+    // carries the caller-supplied Idempotency-Key, generated once per form by
+    // the shell and kept across retries.
+    createCommitment: async (siteId, input, idempotencyKey) => weeklyCommitmentFromApi(await request(
+      `/api/sites/${encodeURIComponent(siteId)}/commitments`,
+      weeklyCommitmentPayload(input), { idempotencyKey })),
+    takeCommitment: async (siteId, id, input, idempotencyKey) => weeklyCommitmentFromApi(await request(
+      `/api/sites/${encodeURIComponent(siteId)}/commitments/${encodeURIComponent(id)}/take`,
+      weeklyCommitmentPayload(input), { idempotencyKey })),
+    closeCommitment: async (siteId, id, input, idempotencyKey) => weeklyCommitmentFromApi(await request(
+      `/api/sites/${encodeURIComponent(siteId)}/commitments/${encodeURIComponent(id)}/outcome`,
+      weeklyCommitmentPayload(input), { idempotencyKey })),
+    publishWeek: async (siteId, weekStart, idempotencyKey) => request(
+      `/api/sites/${encodeURIComponent(siteId)}/commitments/weeks/${encodeURIComponent(weekStart)}/publish`,
+      {}, { idempotencyKey }),
     listAttachments: (filters = {}) => request(`/api/attachments${query(filters)}`),
     createAttachment: async ({ blob, ...input }, options) => request('/api/attachments', {
       ...input, content_type: blob.type, data_base64: await base64File(blob),

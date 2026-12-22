@@ -659,6 +659,14 @@ test('assignable exposes only active writing members and no contact or credentia
     t.assert.doesNotMatch(JSON.stringify(result.body), /email|password|hash|@/i);
   }
   t.assert.strictEqual((await as('viewer', path)).status, 403);
+  const confirmerPath = `${path}?purpose=confirmer`;
+  const withViewer = [...expected, { user_id: users.viewer.id, name: users.viewer.name, role: 'viewer' }];
+  for (const role of ['owner', 'editor', 'verifier']) {
+    const result = await as(role, confirmerPath);
+    t.assert.strictEqual(result.status, 200);
+    t.assert.deepStrictEqual(result.body, withViewer);
+  }
+  t.assert.strictEqual((await as('viewer', confirmerPath)).status, 403);
   const other = await createSite(db, { code: 'UNASSIGNED', name: 'Other synthetic site' });
   t.assert.strictEqual((await as('owner', `/api/sites/${other.id}/assignable`)).status, 403);
   for (const id of [randomUUID(), 'missing']) t.assert.strictEqual((await as('owner', `/api/sites/${id}/assignable`)).status, 404);

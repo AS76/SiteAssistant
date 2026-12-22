@@ -2442,7 +2442,13 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
       }
       const members = /^\/api\/sites\/([^/]+)\/members$/.exec(path);
       const assignable = /^\/api\/sites\/([^/]+)\/assignable$/.exec(path);
-      if (assignable && method === 'GET') return json(response, 200, await listAssignable(db, assignable[1], user, { forDeviation: url.searchParams.get('purpose') === 'deviation' }));
+      if (assignable && method === 'GET') {
+        const purpose = url.searchParams.get('purpose');
+        return json(response, 200, await listAssignable(db, assignable[1], user, {
+          forDeviation: purpose === 'deviation',
+          forConfirmer: purpose === 'confirmer',
+        }));
+      }
       if (members && method === 'GET') return json(response, 200, await listMembers(db, members[1], user));
       if (members && method === 'POST') return json(response, 200, await setMember(db, members[1], await readJson(request), user));
       if (path === '/api/tasks' && method === 'GET') {

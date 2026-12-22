@@ -221,12 +221,13 @@ export async function listMembers(db, siteId, user) {
     JOIN users u ON u.id = m.user_id WHERE m.site_id = ? ORDER BY u.id`, siteId);
 }
 
-export async function listAssignable(db, siteId, user, { forDeviation = false } = {}) {
+export async function listAssignable(db, siteId, user, { forDeviation = false, forConfirmer = false } = {}) {
   await requireRole(db, siteId, user, forDeviation ? EDIT_ROLES : WRITE_ROLES);
   if (forDeviation) await requireModule(db, siteId, user, 'deviations');
+  const excludeViewers = !forDeviation && !forConfirmer;
   return await db.all(`SELECT u.id AS user_id, u.name, m.role FROM accessible_site_members m
     JOIN users u ON u.id = m.user_id
-    WHERE m.site_id = ? AND u.disabled_at IS NULL AND u.restricted_at IS NULL ${forDeviation ? '' : "AND m.role <> 'viewer'"}
+    WHERE m.site_id = ? AND u.disabled_at IS NULL AND u.restricted_at IS NULL ${excludeViewers ? "AND m.role <> 'viewer'" : ''}
     ORDER BY lower(u.name), u.name, u.id`, siteId);
 }
 
