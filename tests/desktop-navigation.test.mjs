@@ -172,9 +172,9 @@ test('the shell keeps no navigation state: no sa-nav-open, no storage in the pur
 // ---------------------------------------------------------------------------
 
 test('renderChrome routes the shell between the hub bar, the sub-strip and the six-slot bottom bar', () => {
-  assert.match(source, /const nav = \$\('#navigation'\);\s*\n\s*const subnav = \$\('#hub-subnav'\);\s*\n\s*const hubs = navHubs\(currentModules\(\)\);\s*\n\s*const activeHub = hubForView\(view\);/);
+  assert.match(source, /const nav = \$\('#navigation'\);\s*\n\s*const subnav = \$\('#hub-subnav'\);\s*\n\s*const hubs = navHubs\(currentModules\(\)\);\s*\n\s*const activeHub = hubs\.find\(hub => hub\.items\.includes\(view\)\) \?\? null;/);
   assert.match(source, /const compact = window\.matchMedia\('\(width < 640px\)'\)\.matches;/);
-  assert.match(source, /nav\.innerHTML = renderMobileNav\(\{ modules: currentModules\(\), view, icon, t \}\);/);
+  assert.match(source, /if \(compact\) \{\s*\n\s*nav\.innerHTML = renderMobileNav\(\{ modules: currentModules\(\), view, icon, t \}\);\s*\n\s*subnav\.innerHTML = '';/);
   assert.match(source, /nav\.innerHTML = renderHubBar\(\{ hubs, activeId: activeHub\?\.id, t \}\);/);
   // The sub-strip only appears with two or more visible views of the active hub.
   assert.match(source, /subnav\.innerHTML = activeHub && activeHub\.items\.length >= 2 \? renderSubStrip\(\{ hub: activeHub, view, icon, t \}\) : '';/);
@@ -184,6 +184,9 @@ test('renderChrome routes the shell between the hub bar, the sub-strip and the s
   assert.match(source, /subnav\.hidden = !subnav\.innerHTML \|\| \(!accountReady && !appChromeLoading\);/);
   assert.match(source, /networkState\.dataset\.state = offline \? 'offline' : 'online';/);
   assert.match(source, /networkState\.textContent = t\(offline \? 'offline' : 'online'\);/);
+  // Connectivity events call renderOffline() without re-rendering chrome: the
+  // pill must follow the same state there (and tolerate minimal test contexts).
+  assert.match(source, /function renderOffline\(\) \{[\s\S]{0,400}const networkState = typeof \$ === 'function' \? \$\('#network-state'\) : null;[\s\S]{0,200}networkState\.dataset\.state = offline \? 'offline' : 'online';/);
 });
 
 test('an empty hash navigates to #today and nav clicks cover hub bar, sub-strip and Altro', () => {

@@ -1,4 +1,4 @@
-import { formatDisplayNumber, formatDateInput, parseDateInput, initialView, todayActions, todayBlockedTaskMeta, recentActions, defaultViewState, sanitizeViewState, viewStatePayload, lightTaskRows, transitionNeedsDialog, TASK_COLUMNS, REPORT_PROGRESS_COLUMNS, REPORT_DEVIATION_COLUMNS, reportProgressRows, reportDeviationRows, offlineBannerState, STATUSES, PRIORITIES, today, validDate, allowedTransitions, transitionRequirements, counts, csvCell, taskPayload, diaryPayload, transitionPayload, DEVIATION_STATUSES, groupDeviationRows, DEVIATION_MANAGEMENT_FILTER, isDeviationInManagement, deviationManagementCount, deviationStatusLabelKey, IMPACT_STATUSES, IMPACT_RESULTS, TOOL_STATUSES, TASK_KINDS, taskKindLabelKey, impactTransitions, corePermissions, filterSortRecords, impactTotals, groupBookings, weeklyBookingHours, flattenWbs, navHubs, hubForView, visibleModules, toolCompanies, filterTools, toolStatusLabelKey, filterCertifications, certificationCounts, CERT_CATEGORIES, CERT_STATUSES, certCategoryLabelKey, certStatusLabelKey, HSE_TYPES, HSE_MANUAL_TYPES, HSE_SEVERITIES, filterHseEvents, hseCounts } from './domain.mjs';
+import { formatDisplayNumber, formatDateInput, parseDateInput, initialView, todayActions, todayBlockedTaskMeta, recentActions, defaultViewState, sanitizeViewState, viewStatePayload, lightTaskRows, transitionNeedsDialog, TASK_COLUMNS, REPORT_PROGRESS_COLUMNS, REPORT_DEVIATION_COLUMNS, reportProgressRows, reportDeviationRows, offlineBannerState, STATUSES, PRIORITIES, today, validDate, allowedTransitions, transitionRequirements, counts, csvCell, taskPayload, diaryPayload, transitionPayload, DEVIATION_STATUSES, groupDeviationRows, DEVIATION_MANAGEMENT_FILTER, isDeviationInManagement, deviationManagementCount, deviationStatusLabelKey, IMPACT_STATUSES, IMPACT_RESULTS, TOOL_STATUSES, TASK_KINDS, taskKindLabelKey, impactTransitions, corePermissions, filterSortRecords, impactTotals, groupBookings, weeklyBookingHours, flattenWbs, navHubs, visibleModules, toolCompanies, filterTools, toolStatusLabelKey, filterCertifications, certificationCounts, CERT_CATEGORIES, CERT_STATUSES, certCategoryLabelKey, certStatusLabelKey, HSE_TYPES, HSE_MANUAL_TYPES, HSE_SEVERITIES, filterHseEvents, hseCounts } from './domain.mjs';
 import { createApi, DEFAULT_BASE_URL } from './api.mjs';
 import { navLabel, renderHubBar, renderSubStrip, renderMobileNav, renderMoreMenu } from './navigation.mjs';
 import { supportsPasskeys, runPasskey } from './webauthn-client.mjs';
@@ -785,6 +785,13 @@ function offlineOperationError(op) {
 let offlineBannerMarkup;
 function renderOffline() {
   const banner = $('#offline-banner');
+  // The network pill shares the connectivity state with the offline banner:
+  // an offline/online event calls renderOffline() without re-rendering chrome.
+  const networkState = typeof $ === 'function' ? $('#network-state') : null;
+  if (networkState && networkState.dataset) {
+    networkState.dataset.state = offline ? 'offline' : 'online';
+    networkState.textContent = t(offline ? 'offline' : 'online');
+  }
   // Without a live session the queue cannot be replayed or discarded: keep the
   // pending badge visible and hide the actions that would discard operations.
   const signedIn = Boolean(session);
@@ -1069,11 +1076,12 @@ function renderChrome() {
   const nav = $('#navigation');
   const subnav = $('#hub-subnav');
   const hubs = navHubs(currentModules());
-  const activeHub = hubForView(view);
+  const activeHub = hubs.find(hub => hub.items.includes(view)) ?? null;
   const compact = window.matchMedia('(width < 640px)').matches;
   const navLink = key => `<a href="#${key}"${view === key ? ' aria-current="page"' : ''}>${icon(key)}<span>${t(navLabel(key, { compact: true }))}</span></a>`;
   if (compact) {
     nav.innerHTML = renderMobileNav({ modules: currentModules(), view, icon, t });
+    subnav.innerHTML = '';
   } else {
     nav.innerHTML = renderHubBar({ hubs, activeId: activeHub?.id, t });
     subnav.innerHTML = activeHub && activeHub.items.length >= 2 ? renderSubStrip({ hub: activeHub, view, icon, t }) : '';
