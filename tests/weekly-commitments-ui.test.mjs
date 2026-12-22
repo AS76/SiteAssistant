@@ -111,6 +111,58 @@ test('normalizers accept snake_case wire rows and camelCase rows', () => {
   assert.deepEqual(published.cancellations, [{ reason: 'materials', count: 1 }]);
 });
 
+test('the PPC normalizer accepts camelCase from the real api client and snake_case rows', async () => {
+  const reply = value => ({ status: 200, ok: true, headers: { get: () => null }, json: async () => value });
+  const api = createApi({
+    baseUrl: 'https://api.example.invalid',
+    fetchImpl: async () => reply({
+      site_id: 'site-1', week_start: '2026-01-05', published: true, status: 'provisional',
+      applicable: true, provisional: true, numerator: 4, denominator: 6, percentage: 66.7,
+      open_outcomes: 2, cancellations: [{ reason: 'materials', count: 1 }],
+      added_after_publication: { total: 3, open: 1, kept: 1 },
+      snapshot_id: 'snapshot-1', version: 2, published_at: '2026-01-05T07:00:00.000Z',
+    }),
+  });
+  const fromApi = await api.getWeekPpc('site-1', '2026-01-05');
+  // weeklyPpcFromApi produces camelCase keys; the normalizer must read them.
+  assert.equal(fromApi.openOutcomes, 2);
+  assert.deepEqual(fromApi.addedAfterPublication, { total: 3, open: 1, kept: 1 });
+  assert.equal(fromApi.snapshotId, 'snapshot-1');
+  assert.equal(fromApi.publishedAt, '2026-01-05T07:00:00.000Z');
+  const normalized = normalizeWeekPpc(fromApi);
+  assert.equal(normalized.open_outcomes, 2);
+  assert.deepEqual(normalized.added_after_publication, { total: 3, open: 1, kept: 1 });
+  assert.equal(normalized.snapshot_id, 'snapshot-1');
+  assert.equal(normalized.published_at, '2026-01-05T07:00:00.000Z');
+  assert.equal(normalized.status, 'provisional');
+  // The markup built from the composed client row shows the same counters.
+  const markup = weeklyPpcMarkup(fromApi, context());
+  assert.match(markup, /weeklyOpenOutcomes: 2/);
+  assert.match(markup, /weeklyAddedAfterPublication/);
+  assert.match(markup, /weeklyAddedAfterPublication: 3/);
+  // Snake_case rows keep working unchanged.
+  const snake = normalizeWeekPpc({
+    status: 'consolidated', published: true, applicable: true, consolidated: true,
+    numerator: 5, denominator: 5, percentage: 100, open_outcomes: 0,
+    added_after_publication: { total: 1, open: 0, kept: 1 },
+    snapshot_id: 'snapshot-2', version: 1, published_at: '2026-01-05T08:00:00.000Z',
+  });
+  assert.equal(snake.open_outcomes, 0);
+  assert.deepEqual(snake.added_after_publication, { total: 1, open: 0, kept: 1 });
+  assert.equal(snake.snapshot_id, 'snapshot-2');
+  // A camelCase row with no snake_case fields is accepted as well.
+  const camel = normalizeWeekPpc({
+    status: 'provisional', published: true, applicable: true, provisional: true,
+    numerator: 1, denominator: 2, percentage: 50, openOutcomes: 1,
+    addedAfterPublication: { total: 2, open: 1, kept: 1 },
+    snapshotId: 'snapshot-3', version: 3, publishedAt: '2026-01-06T08:00:00.000Z',
+  });
+  assert.equal(camel.open_outcomes, 1);
+  assert.deepEqual(camel.added_after_publication, { total: 2, open: 1, kept: 1 });
+  assert.equal(camel.snapshot_id, 'snapshot-3');
+  assert.equal(camel.published_at, '2026-01-06T08:00:00.000Z');
+});
+
 test('status, reason, form, event and PPC keys map to the message catalogue', () => {
   assert.equal(weeklyStatusKey('proposto'), 'weeklyStatusProposto');
   assert.equal(weeklyStatusKey('annullato'), 'weeklyStatusAnnullato');
@@ -154,8 +206,10 @@ test('the commitment list is read-only, escaped and links to the detail', () => 
     commitment({ criterion: 'Criterion with <script>alert(1)</script>' }),
     commitment({ id: 'commitment-2', status: 'proposto', promised_day: null, deadline_at: undefined }),
   ], context());
-  assert.match(rows, /data-command="lookahead-open"/);
-  assert.match(rows, /data-id="commitment-1"/);
+  assert.match(rows, /<button type="button" class="weekly-row-open" data-command="lookahead-open" data-id="commitment-1">/);
+  assert.match(rows, /<li class="weekly-row" data-commitment-id="commitment-1">/);
+  // The detail action is a native button: focusable and Enter/Space activatable.
+  assert.doesNotMatch(rows, /<li[^>]*data-command="lookahead-open"/);
   assert.match(rows, /badge weekly-status weekly-status-preso/);
   assert.match(rows, /weeklyStatusPreso/);
   assert.doesNotMatch(rows, /<script>alert/);
@@ -367,6 +421,49 @@ test('the shell wires lookahead as the third La Regia entry, online-only and wit
   assert.match(clearSession, /lookaheadDetailCache\.clear\(\)/);
 });
 
+test('a failed commitment list read propagates to the renderer and is never cached', async () => {
+  // The loader must not swallow a list failure into an empty list.
+  const start = appSource.indexOf('async function loadLookaheadWeekData(');
+  const end = appSource.indexOf('function lookaheadWeekEntry(', start);
+  assert.ok(start >= 0 && end > start);
+  const loaderSource = appSource.slice(start, end);
+  assert.doesNotMatch(loaderSource, /listCommitments[\s\S]*?\.catch\(/);
+  const failure = Object.assign(new Error('list failed'), { code: 'API_ERROR', status: 500 });
+  const runtime = api => new Function('freshApi', 'WEEKLY_LIST_LIMIT',
+    `${loaderSource}; return loadLookaheadWeekData;`)(api, WEEKLY_LIST_LIMIT);
+  const failingList = runtime({
+    listCommitments: async () => { throw failure; },
+    getWeekPpc: async () => ({ status: 'consolidated', published: true }),
+  });
+  await assert.rejects(() => failingList('site-1', '2026-01-05'), error => error === failure);
+  // A non-409 PPC failure also propagates.
+  const failingPpc = runtime({
+    listCommitments: async () => [{ id: 'commitment-1', status: 'proposto' }],
+    getWeekPpc: async () => { throw Object.assign(new Error('ppc failed'), { code: 'API_ERROR', status: 500 }); },
+  });
+  await assert.rejects(() => failingPpc('site-1', '2026-01-05'), /ppc failed/);
+  // A week over with open outcomes still keeps the list and reports no PPC.
+  const openOutcomes = runtime({
+    listCommitments: async () => [{ id: 'commitment-1', status: 'preso' }],
+    getWeekPpc: async () => { throw Object.assign(new Error('open'), { code: 'WEEK_OUTCOMES_OPEN', status: 409 }); },
+  });
+  const result = await openOutcomes('site-1', '2026-01-05');
+  assert.equal(result.rows.length, 1);
+  assert.equal(result.ppc, null);
+
+  // The renderer shows the error state in both the strip and the selected week
+  // list, and the cache write happens only after a successful load.
+  const renderer = appSource.slice(appSource.indexOf('function lookaheadViewContext('),
+    appSource.indexOf('function renderItp()'));
+  const stripBlock = renderer.slice(renderer.indexOf('const entries = [];'),
+    renderer.indexOf('// The selected week list.'));
+  assert.match(stripBlock, /catch \(error\) \{ failure = error; break; \}/);
+  assert.match(stripBlock, /if \(failure\) \{\s*strip\.innerHTML = `<p role="alert">\$\{esc\(weeklyErrorMessage\(failure, t\)\)\}<\/p>`;/);
+  assert.match(stripBlock, /weeklyCache\.set\(lookaheadCacheKey\(session\?\.user\?\.id, selected, week\), data\)/);
+  const listBlock = renderer.slice(renderer.indexOf('// The selected week list.'));
+  assert.match(listBlock, /catch \(error\) \{[\s\S]*?currentList\.innerHTML = `<p role="alert">\$\{esc\(weeklyErrorMessage\(error, t\)\)\}<\/p>`;[\s\S]*?return;/);
+});
+
 test('the service worker, browser allowlists and styles ship the lookahead module', () => {
   assert.match(swSource, /'\.\/weekly-commitments-ui\.mjs'/);
   assert.match(swSource, /const VERSION = 'siteassistant-v15-135';/);
@@ -386,7 +483,7 @@ test('the service worker, browser allowlists and styles ship the lookahead modul
     assert.doesNotMatch(body, /#[0-9a-f]{3,8}/i, `${selector} must use tokens`);
     assert.match(body, /var\(--/);
   }
-  for (const selector of ['.weekly-list', '.weekly-row', '.weekly-detail', '.weekly-timeline',
+  for (const selector of ['.weekly-list', '.weekly-row', '.weekly-row-open', '.weekly-detail', '.weekly-timeline',
     '.weekly-ppc', '.weekly-weeknav', '.weekly-lookahead']) {
     assert.ok(cssSource.includes(selector), `${selector} must be styled`);
   }

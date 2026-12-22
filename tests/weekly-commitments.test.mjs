@@ -678,13 +678,19 @@ for (const driver of ['sqlite', 'pg']) {
 
     await t.test('detail returns the deadline and the ordered events', async () => {
       const f = await fixture('read detail');
-      const commitment = await taken(f);
+      const taskId = await f.task(f.site.id, 'Synthetic Company');
+      const created = checked(t, await propose(f, taskId), 201);
+      const commitment = checked(t, await take(f, created.id), 200);
       checked(t, await publish(f), 201);
       checked(t, await outcome(f, commitment.id, {
         outcome: 'mancato', reason_code: 'materials', reason_note: 'Delivery slipped',
       }), 200);
       const detail = checked(t, await f.send(`/${commitment.id}`, { cookie: f.cookies.viewer }), 200);
       t.assert.equal(detail.id, commitment.id);
+      // The detail carries the joined task fields, scoped to the site.
+      t.assert.equal(detail.task_title, 'Synthetic commitment task read detail');
+      t.assert.equal(detail.task_status, 'todo');
+      t.assert.equal(detail.task_company, 'Synthetic Company');
       const site = await db.get('SELECT time_zone, day_cutoff_time FROM sites WHERE id = ?', f.site.id);
       t.assert.equal(detail.deadline_at, commitmentDeadline(PROMISED, {
         timeZone: site.time_zone, cutoff: site.day_cutoff_time,

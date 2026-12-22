@@ -4424,7 +4424,9 @@ function invalidateLookahead(selected) {
 }
 
 async function loadLookaheadWeekData(selected, week) {
-  const rows = await freshApi.listCommitments(selected, { week_start: week, limit: WEEKLY_LIST_LIMIT }).catch(() => []);
+  // A failed list read must propagate to the renderer: never turn it into an
+  // empty list and never cache a partial or failed read.
+  const rows = await freshApi.listCommitments(selected, { week_start: week, limit: WEEKLY_LIST_LIMIT });
   let ppc = null;
   try {
     ppc = await freshApi.getWeekPpc(selected, week);
@@ -4504,6 +4506,7 @@ function renderLookahead() {
   // The lookahead window: one card per week with its count and PPC state.
   void (async () => {
     const entries = [];
+    let failure = null;
     for (const week of windowWeeks) {
       let data = weeklyCache.get(lookaheadCacheKey(session?.user?.id, selected, week));
       if (!data) {
@@ -4512,11 +4515,16 @@ function renderLookahead() {
           if (session?.user?.id && siteId === selected) {
             weeklyCache.set(lookaheadCacheKey(session?.user?.id, selected, week), data);
           }
-        } catch { data = null; }
+        } catch (error) { failure = error; break; }
       }
       entries.push(lookaheadWeekEntry(week, data));
     }
-    if (selected === siteId && view === 'lookahead') strip.innerHTML = weeklyLookaheadMarkup(entries, context);
+    if (selected !== siteId || view !== 'lookahead') return;
+    if (failure) {
+      strip.innerHTML = `<p role="alert">${esc(weeklyErrorMessage(failure, t))}</p>`;
+      return;
+    }
+    strip.innerHTML = weeklyLookaheadMarkup(entries, context);
   })();
   // The selected week list.
   void (async () => {

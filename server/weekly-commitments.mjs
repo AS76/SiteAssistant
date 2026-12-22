@@ -748,14 +748,19 @@ function publicCommitmentEvent(row) {
   };
 }
 
-// The detail adds the deadline of the promised day (when there is one) and
-// the append-only events, ordered by instant then id.
+// The detail adds the task fields (joined inside the site perimeter), the
+// deadline of the promised day (when there is one) and the append-only
+// events, ordered by instant then id.
 export async function getCommitment(db, siteId, commitmentId, user) {
   siteId = validId(siteId, 'site_id');
   commitmentId = validId(commitmentId, 'commitment_id');
   await requireRole(db, siteId, user);
   await requireModule(db, siteId, user, MODULE);
-  const row = await loadCommitment(db, siteId, commitmentId);
+  const row = await db.get(`SELECT c.*, t.title AS task_title, t.status AS task_status, t.company AS task_company
+    FROM weekly_commitments c
+    LEFT JOIN tasks t ON t.id = c.task_id AND t.site_id = c.site_id
+    WHERE c.id = ? AND c.site_id = ?`, commitmentId, siteId);
+  if (!row) notFound();
   const site = await calendar(db, siteId);
   const commitment = publicCommitmentWithTask(row, site);
   const events = await db.all('SELECT * FROM weekly_commitment_events WHERE commitment_id = ? AND site_id = ? ORDER BY at, id', commitmentId, siteId);

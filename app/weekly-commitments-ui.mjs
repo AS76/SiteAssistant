@@ -140,6 +140,8 @@ const emptyPpc = () => ({
 
 export function normalizeWeekPpc(row) {
   if (!row) return emptyPpc();
+  const pickValue = (snake, camel) => row[snake] ?? row[camel];
+  const added = pickValue('added_after_publication', 'addedAfterPublication');
   return {
     published: Boolean(row.published),
     status: row.status ?? (row.applicable ? 'consolidated' : 'no_plan'),
@@ -148,17 +150,17 @@ export function normalizeWeekPpc(row) {
     numerator: Number(row.numerator ?? 0),
     denominator: Number(row.denominator ?? 0),
     percentage: row.percentage ?? null,
-    open_outcomes: Number(row.open_outcomes ?? 0),
+    open_outcomes: Number(pickValue('open_outcomes', 'openOutcomes') ?? 0),
     cancellations: Array.isArray(row.cancellations) ? row.cancellations : [],
-    added_after_publication: row.added_after_publication
-      ? { total: Number(row.added_after_publication.total ?? 0),
-        open: Number(row.added_after_publication.open ?? 0),
-        kept: Number(row.added_after_publication.kept ?? 0) }
+    added_after_publication: added
+      ? { total: Number(added.total ?? 0),
+        open: Number(added.open ?? 0),
+        kept: Number(added.kept ?? 0) }
       : { total: 0, open: 0, kept: 0 },
     provisional: Boolean(row.provisional),
-    snapshot_id: row.snapshot_id ?? null,
+    snapshot_id: pickValue('snapshot_id', 'snapshotId') ?? null,
     version: row.version ?? null,
-    published_at: row.published_at ?? null,
+    published_at: pickValue('published_at', 'publishedAt') ?? null,
   };
 }
 
@@ -264,17 +266,19 @@ export function weeklyListMarkup(rows, ctx = {}) {
     return `<div class="empty"><strong>${esc(t('weeklyListEmpty'))}</strong>${esc(t('weeklyListEmptyHint'))}</div>`;
   }
   return `<ul class="weekly-list">
-${list.map(item => `<li class="weekly-row" data-commitment-id="${esc(item.id)}" data-command="lookahead-open" data-id="${esc(item.id)}">
-  <div class="weekly-row-main">
-    <strong>${esc(item.taskTitle || item.result || '—')}</strong>
-    ${statusBadgeMarkup(item, normalized)}
-  </div>
-  <div class="weekly-row-meta">
-    <span>${esc(item.promisedDay || '—')}</span>
-    <span>${esc(item.deadlineAt || '—')}</span>
-    <span>${esc(t(weeklyReasonKey(item.statusReasonCode)))}</span>
-  </div>
-  <p class="weekly-row-criterion">${esc(item.criterion || '—')}</p>
+${list.map(item => `<li class="weekly-row" data-commitment-id="${esc(item.id)}">
+  <button type="button" class="weekly-row-open" data-command="lookahead-open" data-id="${esc(item.id)}">
+    <span class="weekly-row-main">
+      <strong>${esc(item.taskTitle || item.result || '—')}</strong>
+      ${statusBadgeMarkup(item, normalized)}
+    </span>
+    <span class="weekly-row-meta">
+      <span>${esc(item.promisedDay || '—')}</span>
+      <span>${esc(item.deadlineAt || '—')}</span>
+      <span>${esc(t(weeklyReasonKey(item.statusReasonCode)))}</span>
+    </span>
+    <span class="weekly-row-criterion">${esc(item.criterion || '—')}</span>
+  </button>
 </li>`).join('')}
 </ul>`;
 }
@@ -335,16 +339,16 @@ export function weeklyPpcMarkup(ppc, ctx = {}) {
   }
   if (state.cancellations.length) {
     parts.push(`<p class="weekly-ppc-cancellations">${esc(t('weeklyCancellations'))}:`
-      + state.cancellations.map(c => `${esc(c.reason || 'other')} × ${esc(String(c.count))}`).join(', '));
+      + state.cancellations.map(c => `${esc(c.reason || 'other')} × ${esc(String(c.count))}`).join(', ') + '</p>');
   }
   if (state.added_after_publication.total) {
     parts.push(`<p class="weekly-ppc-added">${esc(t('weeklyAddedAfterPublication'))}: ${state.added_after_publication.total}`
-      + ` (${esc(String(state.added_after_publication.open))} open, ${esc(String(state.added_after_publication.kept))} kept)`);
+      + ` (${esc(String(state.added_after_publication.open))} open, ${esc(String(state.added_after_publication.kept))} kept)</p>`);
   }
   if (state.snapshot_id || state.version || state.published_at) {
     parts.push(`<p class="weekly-ppc-snapshot">${esc(t('weeklySnapshotPublished'))}`
       + ` ${esc(state.version != null ? `v${state.version}` : '')}`
-      + (state.published_at ? ` · ${esc(state.published_at)}` : ''));
+      + (state.published_at ? ` · ${esc(state.published_at)}` : '') + '</p>');
   }
   parts.push('</section>');
   return parts.join('');

@@ -2191,7 +2191,8 @@ html[data-session="none"] .shell main:has(> .cover) { padding-top: 0; }
 .weekly-lookahead { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 8px; min-width: 0; margin-bottom: 12px; }
 .weekly-week-card { display: grid; gap: 4px; min-width: 0; padding: 10px 12px; border: 1px solid var(--rule); border-radius: var(--radius); background: var(--surface); overflow-wrap: anywhere; }
 .weekly-list { display: grid; gap: 8px; min-width: 0; padding: 0; margin: 0; list-style: none; }
-.weekly-row { display: grid; gap: 6px; min-width: 0; padding: 10px 12px; border: 1px solid var(--rule); border-radius: var(--radius); background: var(--surface); overflow-wrap: anywhere; cursor: pointer; }
+.weekly-row { min-width: 0; }
+.weekly-row-open { display: grid; gap: 6px; width: 100%; min-width: 0; padding: 10px 12px; border: 1px solid var(--rule); border-radius: var(--radius); background: var(--surface); color: inherit; text-align: left; font: inherit; overflow-wrap: anywhere; cursor: pointer; }
 .weekly-row-main { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; min-width: 0; }
 .weekly-row-meta { display: flex; flex-wrap: wrap; gap: 8px; min-width: 0; font-size: 12.5px; color: var(--ink-2); overflow-wrap: anywhere; }
 .weekly-row-criterion { margin: 0; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
