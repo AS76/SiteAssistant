@@ -334,7 +334,7 @@ test('detail shows linked WIRs, opens them and explains the hold release require
   assert.equal(witness.includes(t('itpHoldWirRequired')), false);
 
   const ownerHtml = itpDetailMarkup(itp({ status: 'released' }), context('owner'));
-  assert.match(ownerHtml, /data-command="itp-wir-new" data-itp="itp-1"/);
+  assert.match(ownerHtml, /data-command="itp-wir-new" data-id="itp-1"/);
   assert.match(ownerHtml, /Crea WIR per questo punto/);
   assert.equal(itpDetailMarkup(itp(), context('viewer')).includes('data-command="itp-wir-new"'), false);
   assert.equal(itpDetailMarkup(itp(), context('demo_user')).includes('data-command="itp-wir-new"'), false);

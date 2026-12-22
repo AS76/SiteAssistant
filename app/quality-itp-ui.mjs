@@ -270,7 +270,7 @@ function linkedWirsMarkup(point, ctx) {
   const holdNeedsWir = point.type === 'hold' && point.status === 'verified'
     && (!latest || !['passed', 'closed'].includes(latest.status));
   const createAction = canCreateWir
-    ? `<div class="itp-wir-actions"><button type="button" class="primary" data-command="itp-wir-new" data-itp="${esc(point.id)}">${esc(t('itpWirCreate'))}</button></div>`
+    ? `<div class="itp-wir-actions"><button type="button" class="primary" data-command="itp-wir-new" data-id="${esc(point.id)}">${esc(t('itpWirCreate'))}</button></div>`
     : '';
   return `<section class="itp-wirs">
     <h3>${esc(t('itpLinkedWirs'))}</h3>
