@@ -5,6 +5,7 @@ import {
 } from './handover-releases.mjs';
 import { moduleAllowed, requireModule } from './module-access.mjs';
 import { fail, invalid, lockSite, requireUser, scopedReference, text, uuid, validateInput } from './place-asset-scope.mjs';
+import { blockingPunchItemForArea } from './punch-list.mjs';
 import { ROLES, requireRole } from './repository.mjs';
 
 // C-10 links the released scope of a dossier to the execution records. It is a
@@ -266,6 +267,8 @@ async function prerequisite(db, link, user) {
   // Only a recorded perimeter entry, or an area the released revision itself
   // records, is covered: a stale link is over-restrictive, never permissive.
   const covered = coverage === 'perimeter' || coverage === 'declared_use';
+  const blockedByPunch = Boolean(await blockingPunchItemForArea(
+    db, link.site_id, link.scope_kind, link.scope_ref_id));
   return {
     link_id: link.id,
     dossier_id: link.dossier_id,
@@ -277,6 +280,7 @@ async function prerequisite(db, link, user) {
     covered,
     coverage,
     released: covered && RELEASED_RELEASE_STATES.includes(state.state),
+    blocked_by_punch: blockedByPunch,
   };
 }
 
@@ -306,14 +310,33 @@ export async function executionAccess(db, { siteId, targetKind, targetId, requir
     fail(409, 'release_prerequisite_not_met',
       `Access requires a valid release of the linked handover dossier (${refusalDetail(refused)}).`);
   }
+  if (prerequisites.some(entry => entry.blocked_by_punch)) {
+    fail(409, 'PUNCH_ITEM_BLOCKING', 'A blocking punch item is open for this area.');
+  }
   return { site_id: site, target_kind: targetKind, target_id: id, requirement,
     dependent: true, allowed: true, prerequisites };
+}
+
+// Serialize a dependent write with punch item creation before the owner module
+// takes its own row lock. The established order is site → target row, the same
+// order deleteAttachment uses when it locks the site and then a task.
+export async function lockExecutionSiteIfLinked(db, { siteId, targetKind, targetId, requirement } = {}) {
+  const links = await activeLinks(db, siteId, targetKind, targetId, requirement);
+  if (!links.length) return false;
+  await db.run('UPDATE sites SET id = id WHERE id = ?', siteId);
+  return true;
 }
 
 // Called by the module that owns the transition. A target without an active
 // link is untouched, so the rest of the application behaves as before.
 export async function requireExecutionRelease(db, { siteId, targetKind, targetId, requirement } = {}, user) {
-  const links = await activeLinks(db, siteId, targetKind, targetId, requirement);
+  let links = await activeLinks(db, siteId, targetKind, targetId, requirement);
+  if (!links.length) return null;
+  // A transition that depends on a release shares the site row lock with
+  // punch item creation, so a blocking item cannot be inserted between the
+  // check and the write. A link without blocking punch items is unaffected.
+  await db.run('UPDATE sites SET id = id WHERE id = ?', siteId);
+  links = await activeLinks(db, siteId, targetKind, targetId, requirement);
   if (!links.length) return null;
   const prerequisites = [];
   for (const link of links) prerequisites.push(await prerequisite(db, link, user));
@@ -322,6 +345,9 @@ export async function requireExecutionRelease(db, { siteId, targetKind, targetId
     fail(409, 'release_prerequisite_not_met',
       `The ${requirement} transition requires a valid release of the linked handover dossier ` +
       `(${refusalDetail(refused)}).`);
+  }
+  if (prerequisites.some(entry => entry.blocked_by_punch)) {
+    fail(409, 'PUNCH_ITEM_BLOCKING', 'A blocking punch item is open for this area.');
   }
   return { dependent: true, prerequisites };
 }

@@ -52,6 +52,10 @@ import {
   createItpPoint, getItpPoint, listItpPointEvents, listItpPoints,
   recordItpPointEvent, updateItpPoint,
 } from './itp.mjs';
+import {
+  createPunchItem, getPunchItem, listPunchItemEvents, listPunchItems,
+  recordPunchItemEvent, updatePunchItem,
+} from './punch-list.mjs';
 import { createMemberWorkforceLink, listMemberWorkforceLinks, removeMemberWorkforceLink } from './member-workforce-links.mjs';
 import { scheduleOverview, listBaselines, getBaseline, createBaseline, listFreezes, getFreeze, createFreeze,
   exportBaseline, exportFreeze } from './schedule-baselines.mjs';
@@ -1649,6 +1653,41 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
       }
       if (itpPoint && method === 'PATCH') {
         return json(response, 200, await updateItpPoint(db, itpPoint[1], await readJson(request), user));
+      }
+      // Punch list registry. Events are matched before :id.
+      const punchItemEvents = /^\/api\/quality\/punch-items\/([^/]+)\/events$/.exec(path);
+      if (punchItemEvents && method === 'POST') {
+        return json(response, 200, await recordPunchItemEvent(db, punchItemEvents[1], await readJson(request), user));
+      }
+      if (punchItemEvents && method === 'GET') {
+        return json(response, 200, await listPunchItemEvents(db, punchItemEvents[1], user));
+      }
+      if (path === '/api/quality/punch-items' && method === 'GET') {
+        const siteId = siteFromQuery(url, ['site_id', 'siteId', 'status', 'severity',
+          'place_id', 'placeId', 'asset_id', 'assetId',
+          'responsible_team_id', 'responsibleTeamId', 'responsible_company_id', 'responsibleCompanyId', 'limit']);
+        if (!siteId) throw new RepositoryError(400, 'site_id is required.', 'VALIDATION_ERROR');
+        return json(response, 200, await listPunchItems(db, siteId, user, {
+          status: url.searchParams.get('status') ?? undefined,
+          severity: url.searchParams.get('severity') ?? undefined,
+          placeId: url.searchParams.get('place_id') ?? url.searchParams.get('placeId') ?? undefined,
+          assetId: url.searchParams.get('asset_id') ?? url.searchParams.get('assetId') ?? undefined,
+          responsibleTeamId: url.searchParams.get('responsible_team_id')
+            ?? url.searchParams.get('responsibleTeamId') ?? undefined,
+          responsibleCompanyId: url.searchParams.get('responsible_company_id')
+            ?? url.searchParams.get('responsibleCompanyId') ?? undefined,
+          limit: url.searchParams.get('limit'),
+        }));
+      }
+      if (path === '/api/quality/punch-items' && method === 'POST') {
+        return json(response, 201, await createPunchItem(db, await readJson(request), user));
+      }
+      const punchItem = /^\/api\/quality\/punch-items\/([^/]+)$/.exec(path);
+      if (punchItem && method === 'GET') {
+        return json(response, 200, await getPunchItem(db, punchItem[1], user));
+      }
+      if (punchItem && method === 'PATCH') {
+        return json(response, 200, await updatePunchItem(db, punchItem[1], await readJson(request), user));
       }
       // The revision routes are matched before the generic :id route: a
       // revision id and a document id are both UUIDs, so order is what decides.

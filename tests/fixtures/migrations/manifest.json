@@ -688,5 +688,11 @@
     "file": "122_quality_wir_itp_link.sql",
     "sqlite": "644f6e377ec57ca1297d714397f2c1e7856e468dab8daaa2ede03d7ab516c986",
     "pg": "2ca74abd01767e744cf15a344c1077df3adb7f71ba00ef25a36b1ed2b1827531"
+  },
+  {
+    "version": "123",
+    "file": "123_punch_items.sql",
+    "sqlite": "644700227ff2f82b4ee4f4839ad21b6da4e6bd5c82fce015116df5604510ca4e",
+    "pg": "7b3681a932357c1cddbe48e76e0b0ab84babfdef5f6495b585d67b0f896961a1"
   }
 ]

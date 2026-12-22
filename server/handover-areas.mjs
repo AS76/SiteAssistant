@@ -1,5 +1,6 @@
 import { effectiveReleaseState, RELEASED_RELEASE_STATES, releaseDecisionCoverage } from './handover-releases.mjs';
 import { requireUser, uuid } from './place-asset-scope.mjs';
+import { punchAreaCounts, readPunchAreaCounts } from './punch-list.mjs';
 import { attachmentRecord, DEMO_ROLE, RepositoryError, requireRole, ROLES } from './repository.mjs';
 
 // C-11 answers, for every area a handover dossier records, the only question
@@ -100,7 +101,7 @@ function decisionRestrictions(state) {
   };
 }
 
-function publicArea({ dossier, ref, state, coverage, display, restrictionsVisible }) {
+function publicArea({ dossier, ref, state, coverage, display, restrictionsVisible, punch }) {
   // The conditions of a decision describe its perimeter: attaching them to an
   // area the decision does not cover would suggest conditions that do not apply.
   const covered = coverage === 'perimeter' || coverage === 'declared_use';
@@ -127,6 +128,14 @@ function publicArea({ dossier, ref, state, coverage, display, restrictionsVisibl
     suspended_until: state.suspended_until ?? null,
     restrictions_visible: restrictionsVisible,
     restrictions: restrictionsVisible && covered ? decisionRestrictions(state) : null,
+    // Punch items are operational leftovers, not a release state: the closed
+    // AREA_STATES vocabulary is unchanged and this is the only added signal.
+    punch: punch ? {
+      open: punch.open,
+      blocking_open: punch.blocking_open,
+      by_severity: { ...punch.by_severity },
+    } : { open: 0, blocking_open: 0, by_severity: { blocking: 0, major: 0, minor: 0 } },
+    blocked_by_punch: Boolean(punch?.blocking_open),
   };
 }
 
@@ -139,6 +148,7 @@ export async function listHandoverAreas(db, { siteId } = {}, user) {
   requireUser(user);
   const site = uuid(siteId, 'siteId');
   const role = await requireRole(db, site, user, ROLES);
+  const punchByArea = await readPunchAreaCounts(db, site);
   const dossiers = await db.all(`SELECT dossier.id AS dossier_id, dossier.title AS dossier_title,
       revision.id AS revision_id, revision.revision AS revision_number
     FROM handover_dossiers AS dossier
@@ -164,7 +174,7 @@ export async function listHandoverAreas(db, { siteId } = {}, user) {
       if (!await areaReadable(db, site, user, ref)) continue;
       const coverage = await releaseDecisionCoverage(db, state.decision, { kind: ref.ref_kind, id: ref.ref_id });
       areas.push(publicArea({ dossier, ref, state, coverage, display: areaDisplay(state, coverage),
-        restrictionsVisible: visible }));
+        restrictionsVisible: visible, punch: punchAreaCounts(punchByArea, ref.ref_kind, ref.ref_id) }));
     }
   }
   // The counts are computed over the rows the caller receives: an area the
