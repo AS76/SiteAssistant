@@ -328,6 +328,7 @@ html{-webkit-text-size-adjust:100%;text-size-adjust:100%}button,input,select,tex
     flex: none; font-weight: 700; font-size: 11px; letter-spacing: .07em; text-transform: uppercase; color: var(--on-dark-muted);
   }
   .topbar-actions { color: var(--on-dark-muted); }
+  html[data-session="active"] .topbar-actions { background: var(--shell-context); }
   .topbar-actions button, .topbar-actions .manual-link { color: var(--on-dark-muted); }
   .topbar-actions button:hover, .topbar-actions .manual-link:hover { background: var(--shell-dark-elev); color: var(--on-dark); }
   .topbar-actions :is(button, a):focus-visible { outline-color: var(--focus-dark); }
@@ -356,9 +357,9 @@ html{-webkit-text-size-adjust:100%;text-size-adjust:100%}button,input,select,tex
   .topbar-navigation { grid-template-rows: 48px auto; }
   .topbar-view .brand-name { display: inline; }
   .topbar-view .brand { font-size: 16px; }
-  #site-select { min-height: 32px; font-size: 13.5px; padding-block: 2px; }
-  .demo-pill-btn { min-height: 32px; min-width: auto; padding: 2px 10px; }
-  .topbar-actions button, .topbar-actions .manual-link { min-height: 32px; padding: 4px 8px; }
+  #site-select { font-size: 13.5px; padding-block: 2px; }
+  .demo-pill-btn { min-width: auto; padding: 2px 10px; }
+  .topbar-actions button, .topbar-actions .manual-link { padding: 4px 8px; }
   .operational-context { display: flex; }
   .role-tag { border-left: 1px solid var(--rule-dark); padding-left: 8px; }
   .topbar-navigation #navigation :is(a, .nav-more) { min-height: 48px; }

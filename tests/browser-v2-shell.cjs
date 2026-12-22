@@ -97,14 +97,14 @@ async function shot(page, name) {
 // the public origin header. This keeps the same-origin write guard honest and
 // lets the HttpOnly session cookie work. The test never touches the deployed
 // service: every byte is intercepted and answered locally.
-const ORIGIN = 'https://siteassistant.asassi.cloud';
+const ORIGIN = 'https://app.example.test';
 const APP_DIR = join(__dirname, '../app');
 
 async function newAppPage(browser, contextOptions, apiUrl) {
   const context = await browser.newContext(contextOptions);
   await context.route('**/*', async route => {
     const request = route.request(), url = new URL(request.url());
-    if (url.origin === 'https://api.siteassistant.asassi.cloud' || url.origin === ORIGIN) {
+    if (url.origin === 'https://api.example.test' || url.origin === ORIGIN) {
       if (url.pathname.startsWith('/api/')) {
         // Proxy with the Node fetch directly: route.fetch responses can be
         // disposed when the page navigates mid-request.
@@ -333,7 +333,7 @@ async function run() {
   const server = createServer(db, {
     production: false, staticDir: join(__dirname, '../app'),
     mailer: async () => {}, ownerEmail: 'owner@example.invalid',
-    publicUrl: 'https://siteassistant.asassi.cloud',
+    publicUrl: 'https://app.example.test',
   });
   let browser;
   try {

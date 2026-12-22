@@ -183,7 +183,7 @@ test('renderChrome routes the shell between the hub bar, the sub-strip and the s
   assert.match(source, /nav\.hidden = !accountReady && !appChromeLoading;/);
   assert.match(source, /subnav\.hidden = !subnav\.innerHTML \|\| \(!accountReady && !appChromeLoading\);/);
   // The view row carries the current view's label (mobile row-2 title).
-  assert.match(source, /const viewTitle = \$\('#view-title'\);\s*\n\s*if \(viewTitle\) viewTitle\.textContent = session \? t\(view\) : '';/);
+  assert.match(source, /const viewTitle = \$\('#view-title'\);\s*\n\s*if \(viewTitle\) viewTitle\.textContent = session \? t\(navLabel\(view\)\) : '';/);
   // The pill carries the real state: offline, a non-empty pending queue, or
   // online; the markup is shared between the two call sites.
   assert.match(source, /networkState\.dataset\.state = offline \? 'offline' : \(pendingOps\.length \? 'pending' : 'online'\);/);
@@ -224,7 +224,7 @@ test('the shell markup carries the hub sub-strip and the network state, and no s
 });
 
 test('V2-B route change returns the content to the top without a focus jump (B1)', () => {
-  assert.match(source, /closeModal\(\); render\(\); window\.scrollTo\(0, 0\); \$\('#main'\)\.focus\(\{ preventScroll: true \}\);/);
+  assert.match(source, /closeModal\(\); render\(\);\s*\n\s*if \(typeof window\.scrollTo === 'function'\) window\.scrollTo\(0, 0\);\s*\n\s*\$\('#main'\)\.focus\(\{ preventScroll: true \}\);/);
 });
 
 // ---------------------------------------------------------------------------

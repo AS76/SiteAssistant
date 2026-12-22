@@ -1092,7 +1092,7 @@ function renderChrome() {
   subnav.hidden = !subnav.innerHTML || (!accountReady && !appChromeLoading);
   // Row-2 title (phones) / view label: the current view in the shell language.
   const viewTitle = $('#view-title');
-  if (viewTitle) viewTitle.textContent = session ? t(view) : '';
+  if (viewTitle) viewTitle.textContent = session ? t(navLabel(view)) : '';
   // Network pill: the real connectivity state, online / offline / pending
   // queue, shared with renderOffline on connectivity events.
   const networkState = $('#network-state');
@@ -5861,7 +5861,9 @@ function handleRouteChange() {
   // B1: return the content to the top on every view change and focus the main
   // region without letting the focus jump scroll the sticky top bar onto the
   // heading. The login-panel path above early-returns and keeps its scroll.
-  closeModal(); render(); window.scrollTo(0, 0); $('#main').focus({ preventScroll: true });
+  closeModal(); render();
+  if (typeof window.scrollTo === 'function') window.scrollTo(0, 0);
+  $('#main').focus({ preventScroll: true });
 }
 
 let loginRetryUntil = 0, loginRetryTimer;
