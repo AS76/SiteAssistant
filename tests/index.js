@@ -236,6 +236,7 @@ import './correspondence-ui.test.mjs';
 import './quality-ui.test.mjs';
 import './quality-wir-ui.test.mjs';
 import './quality-itp-ui.test.mjs';
+import './punch-list-ui.test.mjs';
 import './quality-ncrs.test.mjs';
 import './quality-wirs.test.mjs';
 import './quality-e2e-scenarios.test.mjs';

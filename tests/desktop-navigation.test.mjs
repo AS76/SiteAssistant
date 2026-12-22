@@ -21,12 +21,12 @@ const icon = key => `<svg data-icon="${key}"></svg>`;
 // The five hubs (D1/D6): domain model
 // ---------------------------------------------------------------------------
 
-test('the five hubs partition the shell views: Assurance has an explicit seven-item exception, no duplicates, no D4 views', () => {
+test('the five hubs partition the shell views: Assurance has an explicit eight-item exception, no duplicates, no D4 views', () => {
   assert.deepEqual(navHubIds(), ['regia', 'execution', 'assurance', 'logistics', 'governance']);
   const items = NAV_HUBS.flatMap(hub => hub.items);
-  assert.equal(items.length, 25);
-  assert.equal(new Set(items).size, 25);
-  assert.ok(NAV_HUBS.every(hub => hub.items.length <= (hub.id === 'assurance' ? 7 : 6)));
+  assert.equal(items.length, 26);
+  assert.equal(new Set(items).size, 26);
+  assert.ok(NAV_HUBS.every(hub => hub.items.length <= (hub.id === 'assurance' ? 8 : 6)));
   for (const outOfHub of ['sites', 'reporting', 'report']) assert.ok(!items.includes(outOfHub), outOfHub);
 });
 
@@ -155,17 +155,21 @@ test('navLabel applies the compact aliases only in compact mode and never invent
   assert.equal(navLabel('tasks', { compact: true }), 'tasks');
 });
 
-test('ITP is the first live Assurance entry; Lookahead, Punch List and exceptions stay out of the shell', () => {
+test('ITP and Punch list are the only epic views in the shell; Lookahead and exceptions stay out', () => {
   assert.equal(NAV_ITEMS.includes('itp'), true);
+  assert.equal(NAV_ITEMS.includes('punch'), true);
   const assurance = NAV_HUBS.find(hub => hub.id === 'assurance').items;
   assert.equal(assurance[0], 'itp');
-  assert.deepEqual(navHubs({ quality: true }).find(hub => hub.id === 'assurance').items.slice(0, 3),
-    ['itp', 'wirs', 'quality']);
+  assert.deepEqual(navHubs({ quality: true }).find(hub => hub.id === 'assurance').items.slice(0, 4),
+    ['itp', 'wirs', 'quality', 'punch']);
   const every = new Set([...NAV_ITEMS, ...NAV_HUBS.flatMap(hub => hub.items)]);
-  for (const item of every) assert.ok(!/lookahead|punch|exception/i.test(item), item);
+  for (const item of every) assert.ok(!/lookahead|exception/i.test(item), item);
   assert.equal(navLabel('itp'), 'itp');
+  assert.equal(navLabel('punch'), 'punch');
   assert.equal(messages.it.itp, 'Punti ITP');
   assert.equal(messages.en.itp, 'ITP points');
+  assert.equal(messages.it.punch, 'Rimanenze');
+  assert.equal(messages.en.punch, 'Punch list');
 });
 
 test('the shell keeps no navigation state: no sa-nav-open, no storage in the pure module', async () => {
@@ -255,6 +259,7 @@ test('every shell view resolves to a non-root manual page in both languages, rep
   assert.equal(manualPages.report, 'moduli/panoramica/');
   assert.equal(manualPages.wirs, 'moduli/qualita/');
   assert.equal(manualPages.itp, 'moduli/qualita/');
+  assert.equal(manualPages.punch, 'moduli/qualita/');
 });
 
 // ---------------------------------------------------------------------------
