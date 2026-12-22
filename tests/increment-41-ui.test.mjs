@@ -53,7 +53,7 @@ function ui({ language = 'it', width = 1440, tasks = [], diary = [], reconciliat
     compactNavigation: () => width < 800, window: { matchMedia: query => ({
       matches: query.includes('1180') ? (query.startsWith('(min-width') ? width >= 1180 : width < 1180) : width <= 520,
     }) },
-    syncBadge: () => '', icon: () => '', taskRow: () => '', renderOffline() {}, render() {},
+    syncBadge: () => '', icon: () => '', taskRow: () => '', pendingOps: [], renderOffline() {}, render() {},
     document: { documentElement: {}, querySelector: () => ({ classList: { toggle() {} } }), querySelectorAll: () => [] }, sessionStorage: { getItem: () => null }, localStorage: { getItem: () => '1' },
     visibleModules: items => items, moduleVisible: () => true, currentModules: () => [], canWriteTask: () => true, canAttachDiary: () => true,
     navHubs, hubForView, navLabel, renderHubBar, renderSubStrip, renderMobileNav, $: node, noticeAcknowledgementKey,
@@ -236,13 +236,20 @@ test('41.09 M5 — person is plain text populated from the signed-in identity', 
 
 test('41.10 M6 — informative text is at least 11px; only spaced uppercase section headings may use 10px', () => {
   const exceptions = new Set(['.eyebrow', '.nav-label', '.nav-section', '.entry-section h3']);
+  // V2-B (UX-A6): the six bottom-bar slot labels drop to 10.5px at <=320px so
+  // they stay on one line each — the single declared sub-11px shell exception,
+  // and it is confined to the max-width: 359.98px block.
+  const bottomBarLabels = new Set(['#navigation :is(a, .nav-more)']);
   for (const [, selector, declarations] of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
     for (const [, size] of declarations.matchAll(/font-size:\s*([\d.]+)px/g)) {
       if (Number(size) >= 11) continue;
+      if (Number(size) === 10.5 && bottomBarLabels.has(selector.trim())) continue;
       assert.equal(Number(size), 10, selector.trim()); assert.ok(exceptions.has(selector.trim()), selector.trim());
       assert.match(declarations, /letter-spacing:\s*[\d.]+px/);
     }
   }
+  assert.equal((css.match(/font-size: 10\.5px/g) || []).length, 1, 'the 10.5px exception is declared once');
+  assert.match(css, /@media \(max-width: 359\.98px\) \{\s*#navigation :is\(a, \.nav-more\) \{ font-size: 10\.5px; \}/);
 });
 
 test('41.11 M7 — the phone eyebrow keeps the code and hides only the full site name at 520px', () => {

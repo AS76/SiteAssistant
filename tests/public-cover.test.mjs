@@ -114,7 +114,7 @@ function coverUi({ language = 'it', hash = '', view = 'today', width = 390, valu
     session: null, sessionExpiredNotice: false, loading: false, loadError: null, view, siteId: null,
     state: { sites: [], tasks: [], diary: [], attachments: [] }, originContext: undefined, reportPrintIntent: undefined,
     LOGIN_PANEL_HASH: '#login-panel', contactHref: () => '/privacy?lang=it', initialView,
-    window: { innerWidth: width },
+    window: { innerWidth: width, scrollTo() {} },
     document: {
       body: { classList: { toggle() {} } }, documentElement,
       addEventListener() {}, querySelector: () => null,
@@ -274,7 +274,7 @@ test('a deep link to the access panel keeps the default destination for the view
 
 test('the cover keeps the dark masthead and hides the authenticated shell navigation', () => {
   assert.match(css, /html\[data-session="none"\] \.topbar \{\s*background: var\(--shell-dark\);/);
-  assert.match(css, /html\[data-session="none"\] \.topbar-navigation \{ display: none; \}/);
+  assert.match(css, /html\[data-session="none"\] \.topbar-context \{ display: none; \}/);
 });
 
 test('the shell markup carries the hub sub-strip and the network state, and no sidebar', async () => {

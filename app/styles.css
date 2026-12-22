@@ -88,94 +88,126 @@ html{-webkit-text-size-adjust:100%;text-size-adjust:100%}button,input,select,tex
   width: 24px; height: 24px; border: 1px solid var(--amber); border-radius: 2px;
   color: var(--amber); font: 700 15px/1 var(--mono);
 }
+/* V2-B field-first shell: three DOM blocks placed by one CSS grid.
+   <640px: row 1 = dark context bar (site code + site select + network pill),
+   row 2 = brand mark, view title and the compact utilities. Chrome is
+   44 + 44 + 1px border = 89px. >=640px: row 1 = dark context bar with the
+   utilities at the right end, row 2 = hub bar with the compact brand and,
+   only for a hub with two or more visible views, the sub-strip. */
 .topbar {
   position: sticky; top: 0; z-index: 15;
-  display: flex; flex-direction: column; align-items: stretch;
-  padding-inline: 0; border-bottom: 1px solid var(--rule); background: var(--surface);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-rows: 44px 44px;
+  grid-template-areas: "context context" "view actions";
+  border-bottom: 1px solid var(--rule); background: var(--surface);
 }
-.topbar-row-top {
-  display: flex; align-items: center; justify-content: space-between; gap: 6px;
-  min-height: 48px; padding: 2px var(--shell-gutter);
+.topbar-context {
+  grid-area: context; display: flex; align-items: center; gap: 8px;
+  min-width: 0; padding: 0 var(--shell-gutter);
+  background: var(--shell-context); color: var(--on-dark-muted);
 }
-.topbar-brand { display: flex; align-items: center; min-width: 0; }
+.topbar-view {
+  grid-area: view; display: flex; align-items: center; gap: 8px;
+  min-width: 0; padding-inline-start: var(--shell-gutter);
+}
+.topbar-view .brand { min-height: 44px; min-width: 44px; justify-content: center; }
+.topbar-view .brand-name { display: none; }
+#view-title {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font: 700 15px/1.1 var(--sans); letter-spacing: -.015em; color: var(--ink);
+}
+/* On phones the navigation block dissolves into the grid: brand and title sit
+   in the second row; the fixed bottom bar and the hidden sub-strip are out of
+   flow. */
+.topbar-navigation { display: contents; }
 
 /* 44px tap targets on compact chrome controls. */
-.topbar-brand .brand { min-height: 44px; min-width: 44px; justify-content: center; }
 #logout { min-width: 44px; min-height: 44px; }
 #demo-feedback { display: inline-flex; align-items: center; min-height: 44px; padding-inline: 8px; }
-.topbar-actions button, .manual-link { min-height: 44px; }
+.topbar-actions button, .manual-link { min-height: 44px; min-width: 44px; }
 .more-nav a { min-height: 44px; }
-.topbar-actions { display: flex; flex-wrap: wrap; justify-content: end; align-items: center; gap: 2px; margin-inline-start: auto; }
+.topbar-actions {
+  grid-area: actions; display: flex; flex-wrap: nowrap; justify-content: end; align-items: center;
+  gap: 2px; margin-inline-start: auto; padding-inline-end: calc(var(--shell-gutter) - 6px);
+}
 .topbar-actions button, .manual-link {
   border: 0; border-radius: var(--radius); background: transparent; color: var(--ink-2);
   padding: 6px; font-size: 12.5px; font-weight: 600; text-decoration: none;
 }
 .topbar-actions button:hover, .manual-link:hover { background: var(--surface-2); color: var(--ink); }
-/* Network pill: the real offline flag, populated by renderChrome. */
+/* Network pill: the real connectivity flag, populated by renderChrome and
+   renderOffline from the offline flag and the pending-ops queue. */
 #network-state {
+  flex: none; white-space: nowrap; padding: 2px 6px; border-radius: var(--radius-sm);
   font-size: 11px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase;
-  color: var(--ink-2); white-space: nowrap; padding-inline: 4px;
+  color: var(--on-dark-muted);
 }
-#network-state[data-state="offline"] { color: var(--critical); }
+#network-state[data-state="offline"], #network-state[data-state="pending"] { color: var(--amber); }
 .manual-link { display: inline-flex; align-items: center; }
-.site-control {
-  display: flex; align-items: center; gap: 8px; min-width: 0;
-  margin: 0 var(--shell-gutter) 6px; padding: 3px 6px 3px 10px;
-  border: 1px solid var(--rule); border-radius: var(--radius-md); background: var(--surface);
-}
+/* The site control sits flat inside the dark context bar: the label (hidden
+   on phones), the mono code chip, the one-line select and the demo pill. */
+.site-control { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1 1 auto; }
 .demo-pill-btn {
-  display: inline-flex; align-items: center; justify-content: center; gap: 5px; flex: none;
+  display: none; align-items: center; justify-content: center; gap: 5px; flex: none;
   min-width: 44px; min-height: 44px; padding: 4px 10px;
-  border: 1px solid var(--rule-2); border-radius: var(--radius-sm);
-  background: var(--surface); color: var(--ink);
+  border: 1px solid var(--rule-dark); border-radius: var(--radius-sm);
+  background: transparent; color: var(--on-dark);
   font-size: 11.5px; font-weight: 700; cursor: pointer; white-space: nowrap;
 }
-.demo-pill-btn:hover { background: var(--surface-2); }
+.demo-pill-btn:hover { background: var(--shell-dark-elev); }
 .demo-pill-btn .icon-sm { flex: none; }
 #site-label {
-  flex: none; font-weight: 700; font-size: 11px; letter-spacing: .07em; text-transform: uppercase; color: var(--ink-2);
+  position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+  overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0;
 }
 .topbar-code {
   flex: 0 1 auto; min-width: 0; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   pointer-events: none;
-  padding: 3px 6px; border: 1px solid var(--rule); border-radius: var(--radius-sm); background: var(--surface-2); color: var(--ink);
+  padding: 3px 6px; border: 1px solid var(--rule-dark); border-radius: var(--radius-sm); background: var(--shell-dark-2); color: var(--on-dark);
   font-family: var(--mono); font-variant-numeric: tabular-nums; font-size: 11px; font-weight: 600; letter-spacing: .06em;
 }
-.site-choice { flex: 1; min-width: 0; }
+.site-choice { flex: 1; min-width: 0; position: relative; }
 #site-select {
-  width: 100%; min-height: 44px; padding-block: 3px;
-  border: 0; border-radius: var(--radius); background: transparent;
-  color: var(--ink); font-size: 15px; font-weight: 600; text-overflow: ellipsis;
+  width: 100%; min-height: 44px; padding: 3px 20px 3px 0;
+  appearance: none; border: 0; border-radius: var(--radius); background: transparent;
+  color: var(--on-dark); font-size: 16px; font-weight: 600; text-overflow: ellipsis;
+}
+.site-choice::after {
+  content: ""; position: absolute; top: 50%; inset-inline-end: 6px; width: 6px; height: 6px;
+  border-right: 1.5px solid var(--on-dark-muted); border-bottom: 1.5px solid var(--on-dark-muted);
+  transform: translateY(-60%) rotate(45deg); pointer-events: none;
 }
 #site-location {
   display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  font-size: 12.5px; color: var(--ink-2);
+  font-size: 12.5px; color: var(--on-dark-muted);
 }
 .operational-context {
-  display: none; flex-wrap: wrap; align-items: baseline; gap: 2px 8px;
-  min-width: 0; padding: 0 var(--shell-gutter) 6px; font-size: 12.5px; color: var(--ink-2);
+  display: none; align-items: center; flex-wrap: wrap; gap: 2px 8px;
+  min-width: 0; font-size: 12px; color: var(--on-dark-muted);
 }
-.operational-label { font-size: 11px; font-weight: 700; letter-spacing: .075em; text-transform: uppercase; }
+.operational-label { display: none; font-size: 11px; font-weight: 700; letter-spacing: .075em; text-transform: uppercase; }
 /* While the app loads behind an active session, the top bar chrome is reserved in a
-   visibility-hidden invisibility so the bar keeps its height and the content below it
-   does not shift; the rows reveal when the data lands. */
-/* Reserve the top bar while the app loads behind an active session: the chrome rows
-   stay in the layout with their visibility off, so the bar does not grow and push
-   the content below it. */
-.topbar.chrome-loading { min-height: 92px; }
+   visibility-hidden form so the bar keeps its height and the content below it
+   does not shift; the rows reveal when the data lands. The grid rows are fixed,
+   so only the content is hidden, never the geometry. */
+.topbar.chrome-loading { min-height: 89px; }
 .topbar.chrome-loading .site-control,
-.topbar.chrome-loading #operational-context { visibility: hidden; }
-@media (min-width: 640px) and (max-width: 1179px) {
-  .topbar.chrome-loading { min-height: 199px; }
-  .topbar.chrome-loading .topbar-navigation { visibility: hidden; min-height: 48px; }
+.topbar.chrome-loading #operational-context,
+.topbar.chrome-loading #network-state,
+.topbar.chrome-loading #view-title { visibility: hidden; }
+@media (min-width: 640px) and (max-width: 1023.98px) {
+  .topbar.chrome-loading { min-height: 91px; }
+}
+@media (min-width: 1024px) {
+  .topbar.chrome-loading { min-height: 89px; }
 }
 .operational-context time { white-space: nowrap; }
-.operational-context time b { display: inline-block; min-height: 20px; min-width: 2ch; font: 600 20px/1 var(--mono); font-variant-numeric: tabular-nums; color: var(--ink); }
+.operational-context time b { display: inline-block; min-height: 20px; min-width: 2ch; font: 600 20px/1 var(--mono); font-variant-numeric: tabular-nums; color: var(--on-dark); }
 #operational-shift { font-weight: 600; }
 .role-tag { display: inline-flex; align-items: baseline; gap: 6px; min-width: 0; font-weight: 400; white-space: nowrap; }
-.role-tag strong { font-weight: 700; color: var(--ink); }
+.role-tag strong { font-weight: 700; color: var(--on-dark); }
 #actor-name { display: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.topbar-navigation { grid-area: nav; min-width: 0; }
 #navigation :is(a, .nav-more), .more-nav a {
   display: flex; align-items: center; gap: 8px; text-decoration: none;
   color: var(--ink-2); font-weight: 600;
@@ -252,16 +284,13 @@ html{-webkit-text-size-adjust:100%;text-size-adjust:100%}button,input,select,tex
 @media (width < 640px) {
   #navigation {
     position: fixed; inset: auto 0 0; z-index: 30;
-    display: flex; min-height: 56px; padding-bottom: env(safe-area-inset-bottom);
+    display: flex; min-height: 56px; gap: 8px; padding-bottom: env(safe-area-inset-bottom);
     border-top: 1px solid var(--rule-2); background: var(--surface);
   }
-  /* Phone chrome: the visible label leaves; the select keeps its accessible name. */
-  #site-label {
-    position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
-    overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0;
-  }
-  /* Phone chrome: the location sub-line goes. */
+  /* Phone chrome: the location sub-line and the demo pill go; the context row
+     is code + one-line select + network pill only. */
   #site-location { display: none; }
+  #demo-pill { display: none; }
   #navigation :is(a, .nav-more) {
     flex: 1 1 0; min-width: 0; min-height: 55px; flex-direction: column; justify-content: center;
     gap: 2px; padding: 2px 1px 4px; border-radius: 0; font-size: 11px; line-height: 1.1;
@@ -273,32 +302,67 @@ html{-webkit-text-size-adjust:100%;text-size-adjust:100%}button,input,select,tex
   }
   .shell:has(#navigation:not([hidden])) { padding-bottom: calc(56px + env(safe-area-inset-bottom)); }
 }
+/* At 320 the six bottom-bar slot labels must stay on one line each. */
+@media (max-width: 359.98px) {
+  #navigation :is(a, .nav-more) { font-size: 10.5px; }
+}
 @media (min-width: 640px) {
   .shell { --shell-gutter: 24px; }
-  .site-control { margin-bottom: 0; border-radius: 0; border-left: 0; border-right: 0; }
-  #site-location { display: none; }
-  .operational-context {
-    display: flex; align-items: center; gap: 10px; padding: 2px var(--shell-gutter) 8px;
-    font-size: 12.5px; color: var(--ink-2);
+  /* Tablet (640-1023.98): the dark context row keeps 44px touch targets, the
+     hub bar is 46px with the compact brand (mark only) and the sub-strip
+     links grow to 44px for touch. */
+  .topbar { grid-template-rows: 44px auto; grid-template-areas: "context actions" "nav nav"; }
+  .topbar-navigation {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-rows: 46px auto;
+    grid-template-areas: "view nav" "sub sub";
+    grid-area: nav; min-width: 0;
   }
-  .role-tag { border-left: 1px solid var(--rule); padding-left: 8px; }
-  .topbar-navigation #navigation { display: flex; overflow-x: auto; border-top: 1px solid var(--rule); padding-inline: var(--shell-gutter); background: var(--surface); }
+  #view-title { display: none; }
+  #site-location { display: none; }
+  .demo-pill-btn { display: inline-flex; }
+  #site-label {
+    position: static; width: auto; height: auto; margin: 0; padding: 0;
+    overflow: visible; clip-path: none;
+    flex: none; font-weight: 700; font-size: 11px; letter-spacing: .07em; text-transform: uppercase; color: var(--on-dark-muted);
+  }
+  .topbar-actions { color: var(--on-dark-muted); }
+  .topbar-actions button, .topbar-actions .manual-link { color: var(--on-dark-muted); }
+  .topbar-actions button:hover, .topbar-actions .manual-link:hover { background: var(--shell-dark-elev); color: var(--on-dark); }
+  .topbar-actions :is(button, a):focus-visible { outline-color: var(--focus-dark); }
+  .topbar-navigation #navigation { display: flex; overflow-x: auto; grid-area: nav; padding-inline: var(--shell-gutter); background: var(--surface); }
   .topbar-navigation #navigation :is(a, .nav-more) {
-    gap: 6px; min-height: 46px; padding: 0 9px; border: 0; border-bottom: 2px solid transparent;
+    gap: 6px; min-height: 46px; padding: 0 9px; border: 0; border-bottom: 2.5px solid transparent;
     border-radius: 0; font-size: 13px; white-space: nowrap;
   }
   .topbar-navigation #navigation :is([aria-current="page"], .nav-more.active) { border-bottom-color: var(--action); color: var(--ink); }
-  /* Hub sub-strip: the visible views of the active hub, >=640px only. The
-     V2 shell keeps the column topbar at every width; the dark context bar
-     and the compact single-row layout come with the V2-B slice. */
-  .topbar-navigation #hub-subnav { display: flex; overflow-x: auto; border-top: 1px solid var(--rule); padding-inline: var(--shell-gutter); background: var(--surface-2); }
+  /* Hub sub-strip: the visible views of the active hub, >=640px only. Touch
+     targets keep 44px here; the fine-pointer 36px strip comes at >=1024. */
+  .topbar-navigation #hub-subnav { display: flex; overflow-x: auto; border-top: 1px solid var(--rule); grid-area: sub; padding-inline: var(--shell-gutter); background: var(--surface-2); }
   .topbar-navigation #hub-subnav a {
-    display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 9px;
+    display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 9px;
     font-size: 12.5px; white-space: nowrap; text-decoration: none; color: var(--ink-2);
   }
   .topbar-navigation #hub-subnav a:hover { background: var(--surface); color: var(--ink); }
   .topbar-navigation #hub-subnav a[aria-current="page"] { color: var(--ink); font-weight: 700; box-shadow: inset 0 -2px 0 var(--action); }
   #hub-subnav svg { width: 15px; height: 15px; stroke-width: 1.5; flex: none; }
+}
+@media (min-width: 1024px) {
+  /* Desktop: the context bar tightens to 40px (fine pointer, 32px controls),
+     the hub bar to 48px and the sub-strip back to 36px; the brand shows its
+     name and the operational day, shift and role return to the context row. */
+  .topbar { grid-template-rows: 40px auto; }
+  .topbar-navigation { grid-template-rows: 48px auto; }
+  .topbar-view .brand-name { display: inline; }
+  .topbar-view .brand { font-size: 16px; }
+  #site-select { min-height: 32px; font-size: 13.5px; padding-block: 2px; }
+  .demo-pill-btn { min-height: 32px; min-width: auto; padding: 2px 10px; }
+  .topbar-actions button, .topbar-actions .manual-link { min-height: 32px; padding: 4px 8px; }
+  .operational-context { display: flex; }
+  .role-tag { border-left: 1px solid var(--rule-dark); padding-left: 8px; }
+  .topbar-navigation #navigation :is(a, .nav-more) { min-height: 48px; }
+  .topbar-navigation #hub-subnav a { min-height: 36px; }
 }
 .more-nav .more-section h3 {
   margin: 14px 0 4px; font-size: 11px; font-weight: 700; letter-spacing: .08em;
@@ -330,7 +394,7 @@ dialog::backdrop { overflow: hidden; overscroll-behavior: contain; }
 .account-summary button { min-height: 44px; border-radius: var(--radius); }
 .settings-reporting { margin-top: 18px; border-top: 1px solid var(--line); padding-top: 14px; }
 .settings-reporting h3 { font: 600 14px/1.3 var(--sans, inherit); margin: 0 0 4px; }
-.settings-reporting a { min-height: 32px; display: inline-flex; align-items: center; font-weight: 600; }
+.settings-reporting a { min-height: 44px; display: inline-flex; align-items: center; font-weight: 600; }
 .settings-legal { margin-top: 18px; border-top: 1px solid var(--line); padding-top: 14px; }
 .settings-legal h3 { font: 600 14px/1.3 var(--sans, inherit); margin: 0 0 8px; }
 .settings-legal-links { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 12px; }
@@ -721,7 +785,7 @@ button.kpi-card-link:hover .kpi-foot strong{text-decoration:underline}
 /* Personal overview layout: KPI cards first, panels in the selected order. */
 /* D4 entry points kept out of the five hubs: sites and reporting, from the overview. */
 .overview-shortcuts{display:flex;gap:8px;margin-bottom:14px;flex-wrap:wrap}
-.overview-shortcuts a{display:inline-flex;align-items:center;min-height:32px;padding:4px 12px;border:1px solid var(--rule);border-radius:var(--radius-sm);font-size:12.5px;font-weight:600;color:var(--ink-2);text-decoration:none}
+.overview-shortcuts a{display:inline-flex;align-items:center;min-height:44px;padding:4px 12px;border:1px solid var(--rule);border-radius:var(--radius-sm);font-size:12.5px;font-weight:600;color:var(--ink-2);text-decoration:none}
 .overview-shortcuts a:hover{background:var(--surface-2);color:var(--ink)}
 #overview-widgets [data-widget]{min-width:0}
 #overview-widgets .metrics{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
@@ -790,11 +854,13 @@ button.kpi-card-link:hover .kpi-foot strong{text-decoration:underline}
   color: var(--ink); font-size: 11px; font-weight: 700; letter-spacing: .075em; text-transform: uppercase;
 }
 .notebook-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.notebook button {
+/* The Oggi rows and the handover link are full-width list rows, not framed
+   buttons: they opt out of the notebook button border. */
+.notebook button:not(.work-row-main, .handover-open) {
   border: 1px solid var(--rule-2); border-radius: var(--radius); background: var(--surface);
   color: var(--ink); font-weight: 600; text-decoration: none;
 }
-.notebook button:hover { background: var(--surface-2); }
+.notebook button:not(.work-row-main, .handover-open):hover { background: var(--surface-2); }
 :is(body:has(.notebook) #modal, #modal.notebook-detail) :is(button, input, select, textarea, .form-error) { border-radius: var(--radius); }
 :is(body:has(.notebook) #modal, #modal.notebook-detail) .form-error { color: var(--ink); background: var(--surface-2); }
 :is(body:has(.notebook) #modal, #modal.notebook-detail) button:not(.text-button, .close, .notebook-primary) { border-color: var(--rule-2); background: var(--surface); color: var(--ink); }
@@ -917,7 +983,7 @@ button.kpi-card-link:hover .kpi-foot strong{text-decoration:underline}
   border: 1px solid var(--rule-2); border-left: 3px solid var(--brick);
   border-radius: var(--radius); background: var(--brick-tint);
 }
-.today-block-head { display: grid; gap: 3px; }
+.today-block-head { display: grid; gap: 3px; justify-items: start; }
 .today-block .notebook-state { color: var(--brick); }
 .today-block-title { font: 600 var(--card-title-size)/1.25 var(--serif); overflow-wrap: anywhere; }
 .today-block-due { display: flex; flex-wrap: wrap; align-items: baseline; gap: 3px 8px; font-size: 13px; color: var(--ink-2); }
@@ -1728,8 +1794,8 @@ dialog::backdrop { background: rgba(24, 39, 31, 0.48); }
 .today-row { min-height: 56px; }
 .today-row-time { font-family: var(--mono); font-variant-numeric: tabular-nums; }
 .today-list { overflow-wrap: anywhere; }
-.notebook-actions button, .notebook button { border-color: var(--rule-2); }
-.notebook-actions button:hover, .notebook button:hover { background: var(--surface-2); }
+.notebook-actions button, .notebook button:not(.work-row-main, .handover-open) { border-color: var(--rule-2); }
+.notebook-actions button:hover, .notebook button:not(.work-row-main, .handover-open):hover { background: var(--surface-2); }
 :is(.notebook, #modal.notebook-detail) button.notebook-primary {
   border-color: var(--action); background: var(--action); color: var(--on-action);
 }
@@ -1789,11 +1855,10 @@ dialog::backdrop { background: rgba(24, 39, 31, 0.48); }
 /* Settings control is a monoline SVG, never an emoji. */
 #settings-button { display: inline-flex; align-items: center; justify-content: center; }
 #settings-button svg { width: 18px; height: 18px; stroke-width: 1.5; }
-.topbar-brand { min-width: 0; }
-.topbar-brand .brand { max-width: 100%; }
+.topbar-view .brand { max-width: 100%; }
 .brand-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (max-width: 375px) {
-  .topbar-brand .brand-name { display: none; }
+  .topbar-view .brand-name { display: none; }
   .topbar-actions { gap: 0; }
   .topbar-actions button, .manual-link { padding-inline: 6px; }
 }
@@ -1804,15 +1869,16 @@ dialog::backdrop { background: rgba(24, 39, 31, 0.48); }
 html[data-session="none"] .topbar {
   background: var(--shell-dark); border-bottom: 1px solid var(--rule-dark);
 }
-/* The cover keeps the dark masthead only: no hub bar, no sub-strip, no view
-   row — the authenticated shell chrome is hidden by its own [hidden] state. */
-html[data-session="none"] .topbar-row-top { min-height: 58px; }
+/* The cover keeps the dark masthead only: no context bar, no hub bar, no
+   sub-strip — a single 58px row with the brand and the access utilities. */
 html[data-session="none"] .topbar {
-  grid-template-columns: minmax(0, 1fr) auto;
-  grid-template-areas: "brand actions";
+  grid-template-rows: 58px;
+  grid-template-areas: "view actions";
 }
-html[data-session="none"] .topbar-brand { display: flex; }
-html[data-session="none"] .topbar-navigation { display: none; }
+html[data-session="none"] .topbar-context { display: none; }
+html[data-session="none"] .topbar-view { padding-inline-start: var(--shell-gutter); }
+html[data-session="none"] .topbar-view .brand-name { display: inline; }
+html[data-session="none"] .topbar-navigation { display: contents; }
 html[data-session="none"] .topbar :is(a, button, select):focus-visible { outline-color: var(--focus-dark); }
 html[data-session="none"] .topbar .brand { color: var(--on-dark); }
 html[data-session="none"] .topbar-actions button,
@@ -2400,7 +2466,7 @@ button.kpi-card-link { min-height: 44px; }
 }
 .login-legal-links a:hover { color: var(--action); text-decoration-color: var(--action); }
 @media (max-width: 375px) {
-  html[data-session="none"] .topbar-brand .brand-name { display: none; }
+  html[data-session="none"] .topbar-view .brand-name { display: none; }
   .mast-link { padding: 6px 8px; }
   .hero-strip-access { white-space: normal; }
   /* At 320 the shift monitor must be entirely visible in the first 844px:
@@ -2467,6 +2533,11 @@ button.kpi-card-link { min-height: 44px; }
 .today-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; }
 .today-head h1 { font: 700 var(--text-page)/1.08 var(--sans); letter-spacing: -.03em; margin: 0 0 2px; }
 .today-head time { display: block; font: 500 12px/1.3 var(--mono); font-variant-numeric: tabular-nums; color: var(--ink-2); }
+/* V2-B page-head budget: on phones the recurring notebook views keep the H1
+   at 20-22px so the head stays within 56px; .page-heading is untouched. */
+@media (width < 640px) {
+  .today-head h1, .notebook .notebook-page-head h1 { font-size: 21px; }
+}
 .today-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
 .today-blocker-area, .today-aside-area, .today-verify-area, .today-work-area, .today-quick-area { min-width: 0; }
 .today-aside-area { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }

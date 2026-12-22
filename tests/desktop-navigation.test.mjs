@@ -182,11 +182,16 @@ test('renderChrome routes the shell between the hub bar, the sub-strip and the s
   assert.match(source, /subnav\.setAttribute\('aria-label', t\('hubViewsLabel'\)\)/);
   assert.match(source, /nav\.hidden = !accountReady && !appChromeLoading;/);
   assert.match(source, /subnav\.hidden = !subnav\.innerHTML \|\| \(!accountReady && !appChromeLoading\);/);
-  assert.match(source, /networkState\.dataset\.state = offline \? 'offline' : 'online';/);
-  assert.match(source, /networkState\.textContent = t\(offline \? 'offline' : 'online'\);/);
+  // The view row carries the current view's label (mobile row-2 title).
+  assert.match(source, /const viewTitle = \$\('#view-title'\);\s*\n\s*if \(viewTitle\) viewTitle\.textContent = session \? t\(view\) : '';/);
+  // The pill carries the real state: offline, a non-empty pending queue, or
+  // online; the markup is shared between the two call sites.
+  assert.match(source, /networkState\.dataset\.state = offline \? 'offline' : \(pendingOps\.length \? 'pending' : 'online'\);/);
+  assert.match(source, /networkState\.innerHTML = networkStateMarkup\(\);/);
+  assert.match(source, /function networkStateMarkup\(\) \{\s*\n\s*if \(offline\) return `<span aria-hidden="true">▲<\/span> \$\{t\('offline'\)\}`;/);
   // Connectivity events call renderOffline() without re-rendering chrome: the
   // pill must follow the same state there (and tolerate minimal test contexts).
-  assert.match(source, /function renderOffline\(\) \{[\s\S]{0,400}const networkState = typeof \$ === 'function' \? \$\('#network-state'\) : null;[\s\S]{0,200}networkState\.dataset\.state = offline \? 'offline' : 'online';/);
+  assert.match(source, /function renderOffline\(\) \{[\s\S]{0,400}const networkState = typeof \$ === 'function' \? \$\('#network-state'\) : null;[\s\S]{0,200}networkState\.dataset\.state = offline \? 'offline' : \(pendingOps\.length \? 'pending' : 'online'\);/);
 });
 
 test('an empty hash navigates to #today and nav clicks cover hub bar, sub-strip and Altro', () => {
@@ -208,9 +213,18 @@ test('the shell markup carries the hub sub-strip and the network state, and no s
   assert.doesNotMatch(shell, /rail-navigation/);
   assert.match(shell, /<nav id="navigation" aria-label="Main" hidden><\/nav>\s*\n\s*<nav id="hub-subnav" hidden><\/nav>/);
   assert.match(shell, /<span id="network-state" hidden><\/span>/);
-  assert.match(css, /html\[data-session="none"\] \.topbar-navigation \{ display: none; \}/);
+  // V2-B: the dark context bar, the view row with the mobile title and the
+  // utilities are the only topbar children.
+  assert.match(shell, /<div class="topbar-context">\s*\n\s*<div class="site-control" hidden>/);
+  assert.match(shell, /<div class="topbar-view">\s*\n\s*<a href="#today" class="brand">/);
+  assert.match(shell, /<span id="view-title"><\/span>/);
+  assert.match(css, /html\[data-session="none"\] \.topbar-context \{ display: none; \}/);
   assert.doesNotMatch(css, /\.sidebar\s*\{/);
   assert.doesNotMatch(css, /rail-navigation/);
+});
+
+test('V2-B route change returns the content to the top without a focus jump (B1)', () => {
+  assert.match(source, /closeModal\(\); render\(\); window\.scrollTo\(0, 0\); \$\('#main'\)\.focus\(\{ preventScroll: true \}\);/);
 });
 
 // ---------------------------------------------------------------------------
@@ -320,24 +334,47 @@ test('service worker precaches every self-hosted IBM Plex face used by the indus
 });
 
 test('the hub bar, the sub-strip and the bottom bar are styled on the industrial tokens', () => {
-  // Bottom bar (<640px): fixed row with thumb-friendly items.
-  assert.match(css, /@media \(width < 640px\) \{\s*#navigation \{\s*position: fixed; inset: auto 0 0; z-index: 30;\s*display: flex; min-height: 56px/);
+  // Bottom bar (<640px): fixed row with thumb-friendly items and >=8px gaps.
+  assert.match(css, /@media \(width < 640px\) \{\s*#navigation \{\s*position: fixed; inset: auto 0 0; z-index: 30;\s*display: flex; min-height: 56px; gap: 8px/);
   assert.match(css, /@media \(width < 640px\)[\s\S]*?#navigation :is\(a, \.nav-more\) \{\s*flex: 1 1 0;[^}]*min-height: 55px/);
+  assert.match(css, /@media \(max-width: 359\.98px\) \{\s*#navigation :is\(a, \.nav-more\) \{ font-size: 10\.5px; \}/);
   assert.match(css, /\.shell:has\(#navigation:not\(\[hidden\]\)\) \{ padding-bottom: calc\(56px \+ env\(safe-area-inset-bottom\)\); \}/);
-  // Hub bar (>=640px): a flex row under the top bar.
-  assert.match(css, /@media \(min-width: 640px\)[\s\S]*?\.topbar-navigation #navigation \{ display: flex; overflow-x: auto;/);
-  assert.match(css, /\.topbar-navigation #navigation :is\(a, \.nav-more\) \{\s*gap: 6px; min-height: 46px;[^}]*border-bottom: 2px solid transparent/);
-  // Sub-strip: >=640px only, 36px items, current view underlined.
+  // Hub bar (>=640px): a flex row in the grid's nav area, 2.5px active
+  // indicator, overflow-x without wrap.
+  assert.match(css, /@media \(min-width: 640px\)[\s\S]*?\.topbar-navigation #navigation \{ display: flex; overflow-x: auto;[^}]*grid-area: nav/);
+  assert.match(css, /\.topbar-navigation #navigation :is\(a, \.nav-more\) \{\s*gap: 6px; min-height: 46px;[^}]*border-bottom: 2\.5px solid transparent/);
+  // Sub-strip: >=640px only, 44px touch items (tablet), current view underlined.
   assert.match(css, /@media \(min-width: 640px\)[\s\S]*?\.topbar-navigation #hub-subnav \{ display: flex; overflow-x: auto;[^}]*background: var\(--surface-2\); \}/);
-  assert.match(css, /#hub-subnav a \{\s*display: inline-flex; align-items: center; gap: 6px; min-height: 36px/);
+  assert.match(css, /#hub-subnav a \{\s*display: inline-flex; align-items: center; gap: 6px; min-height: 44px/);
   assert.match(css, /#hub-subnav a\[aria-current="page"\] \{[^}]*box-shadow: inset 0 -2px 0 var\(--action\)/);
   // The «Altro» sheet groups its sections under small uppercase headings.
   assert.match(css, /\.more-nav \.more-section h3 \{\s*margin: 14px 0 4px; font-size: 11px;[^}]*text-transform: uppercase/);
 });
 
+test('V2-B shell grid: dark context bar, two-row mobile header, 36px fine-pointer sub-strip', () => {
+  // The topbar is a grid: context row + view/actions rows on phones.
+  assert.match(css, /\.topbar \{\s*position: sticky; top: 0; z-index: 15;\s*display: grid;\s*grid-template-columns: minmax\(0, 1fr\) auto;\s*grid-template-rows: 44px 44px;\s*grid-template-areas: "context context" "view actions"/);
+  assert.match(css, /\.topbar-context \{\s*grid-area: context;[^}]*background: var\(--shell-context\)/);
+  // Tablet keeps the 44px context row and the 46px hub bar; desktop tightens
+  // to 40/48 and the sub-strip back to 36px for the fine pointer.
+  assert.match(css, /@media \(min-width: 640px\)[\s\S]*?\.topbar \{ grid-template-rows: 44px auto; grid-template-areas: "context actions" "nav nav"; \}/);
+  assert.match(css, /@media \(min-width: 1024px\)[\s\S]*?\.topbar \{ grid-template-rows: 40px auto; \}/);
+  assert.match(css, /@media \(min-width: 1024px\)[\s\S]*?\.topbar-navigation \{ grid-template-rows: 48px auto; \}/);
+  assert.match(css, /@media \(min-width: 1024px\)[\s\S]*?\.topbar-navigation #hub-subnav a \{ min-height: 36px; \}/);
+  // The loading reservation follows the new shell and stays under the gates.
+  assert.match(css, /\.topbar\.chrome-loading \{ min-height: 89px; \}/);
+  // B2: the Oggi rows opt out of the notebook button border; the blocked
+  // badge keeps its intrinsic width.
+  assert.match(css, /\.notebook button:not\(\.work-row-main, \.handover-open\) \{[^}]*border: 1px solid var\(--rule-2\)/);
+  assert.match(css, /\.today-block-head \{ display: grid; gap: 3px; justify-items: start; \}/);
+  // B4: the overview shortcuts and the settings reporting link reach 44px.
+  assert.match(css, /\.overview-shortcuts a\{[^}]*min-height:44px/);
+  assert.match(css, /\.settings-reporting a \{ min-height: 44px/);
+});
+
 test('manual link keeps its tap target and alignment in the top-bar actions', () => {
   assert.match(css, /\.manual-link\s*\{[^}]*display: inline-flex[^}]*align-items: center/);
-  assert.match(css, /\.topbar-actions button, \.manual-link \{ min-height: 44px; \}/);
+  assert.match(css, /\.topbar-actions button, \.manual-link \{ min-height: 44px; min-width: 44px; \}/);
 });
 
 test('sortable table headers keep columnheader semantics and sort through an inner button', () => {
