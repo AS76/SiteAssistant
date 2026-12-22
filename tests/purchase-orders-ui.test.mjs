@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { createContext, runInContext } from 'node:vm';
 import { createApi } from '../app/api.mjs';
-import { corePermissions, formatDisplayNumber, formatDateInput, parseDateInput, initialView, navGroups, validDate, visibleModules } from '../app/domain.mjs';
+import { corePermissions, formatDisplayNumber, formatDateInput, parseDateInput, initialView, navHubs, validDate, visibleModules } from '../app/domain.mjs';
 import { messages } from '../app/i18n.mjs';
 
 const source = await readFile(new URL('../app/app.mjs', import.meta.url), 'utf8');
@@ -96,7 +96,7 @@ function purchaseUi({ role = 'editor', granted = true, language = 'it', storedVi
 
 test('logistics route is in Management and requires an explicit non-owner grant', () => {
   assert.equal(initialView({ width: 390, hash: '#logistics' }), 'logistics');
-  for (const grant of [true, 1]) assert.ok(navGroups({ logistics: grant }).find(group => group.label === 'navManagement').items.includes('logistics'));
+  for (const grant of [true, 1]) assert.ok(navHubs({ logistics: grant }).find(hub => hub.id === 'logistics').items.includes('logistics'));
   for (const grant of [undefined, false, 0, 'true']) assert.deepEqual(visibleModules(['logistics'], { logistics: grant }), []);
   assert.equal(purchaseUi({ role: 'owner', granted: false }).run("moduleVisible('logistics')"), true);
   assert.equal(purchaseUi({ granted: false }).run("moduleVisible('logistics')"), false);
@@ -106,7 +106,7 @@ test('owner access panel exposes logistics grants with an unchecked default for 
   const ui = purchaseUi({ role: 'owner' });
   const main = { innerHTML: '', insertAdjacentHTML(_position, html) { this.innerHTML += html; } };
   ui.context.$ = () => main;
-  ui.context.heading = () => ''; ui.context.canCreateSite = () => false; ui.context.navGroups = navGroups;
+  ui.context.heading = () => ''; ui.context.canCreateSite = () => false; ui.context.navHubs = navHubs;
   ui.context.state.sites = []; ui.context.state.tasks = [];
   ui.context.state.memberAccess['site-1'].members = [{ user_id: 'member-2', name: 'Synthetic member', email: 'member@example.invalid', role: 'viewer', modules: {} }];
   runInContext(fragment('function renderSites()', 'function filteredTasks()'), ui.context);

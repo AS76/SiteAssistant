@@ -1,7 +1,7 @@
 import { createApi } from './api.mjs';
 import { getMirror, replayOps, SYNC_TAG } from './offline.mjs';
 
-const VERSION = 'siteassistant-v15-125';
+const VERSION = 'siteassistant-v15-126';
 const SHELL = `${VERSION}-shell`;
 const DATA = `${VERSION}-data-`;
 const shellUrls = [
@@ -9,7 +9,7 @@ const shellUrls = [
   './places-ui.mjs', './place-selector.mjs', './task-locations-ui.mjs', './attachment-evidence-ui.mjs', './assets-ui.mjs', './registry-ui.mjs', './areas-ui.mjs',
   './client-messages-ui.mjs', './client-messages-view.mjs',
   './progress-declarations-ui.mjs', './documents-ui.mjs', './correspondence-ui.mjs', './quality-ui.mjs', './quality-wir-ui.mjs', './status-glyphs.mjs',
-  './domain.mjs', './hse-permissions.mjs', './dashboard-layout.mjs', './certifications-expiring-ui.mjs', './i18n.mjs', './language.mjs', './offline.mjs', './storage-manifest.mjs', './manifest.webmanifest', './assets/logo.svg',
+  './domain.mjs', './navigation.mjs', './hse-permissions.mjs', './dashboard-layout.mjs', './certifications-expiring-ui.mjs', './i18n.mjs', './language.mjs', './offline.mjs', './storage-manifest.mjs', './manifest.webmanifest', './assets/logo.svg',
   './assets/fonts/SourceSans3-normal-300-700-37.woff2', './assets/fonts/SourceSans3-italic-400-30.woff2',
   './assets/fonts/SourceSerif4-normal-400-11.woff2', './assets/fonts/SourceSerif4-italic-400-5.woff2',
   './assets/fonts/plex-sans-400-latin.woff2', './assets/fonts/plex-sans-400-latin-ext.woff2',

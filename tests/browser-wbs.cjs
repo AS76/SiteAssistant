@@ -51,7 +51,7 @@ async function run() {
           return route.fulfill({ response });
         }
         const file = url.pathname === '/' ? 'index.html' : url.pathname.slice(1);
-        if (!['index.html', 'app.mjs', 'api.mjs', 'webauthn-client.mjs', 'domain.mjs', 'hse-permissions.mjs',
+        if (!['index.html', 'app.mjs', 'api.mjs', 'webauthn-client.mjs', 'domain.mjs', 'navigation.mjs', 'hse-permissions.mjs',
           'dashboard-layout.mjs', 'certifications-expiring-ui.mjs', 'offline.mjs', 'storage-manifest.mjs', 'i18n.mjs', 'language.mjs', 'places-ui.mjs', 'place-selector.mjs',
           'task-locations-ui.mjs', 'attachment-evidence-ui.mjs', 'registry-ui.mjs', 'assets-ui.mjs',
           'styles.css', 'fonts.css'].includes(file)) return route.fulfill({ status: 404, body: '' });
@@ -65,18 +65,9 @@ async function run() {
       };
       const go = async view => {
         if (new URL(page.url()).hash === `#${view}`) return;
-        const direct = page.locator(`#navigation a[href="#${view}"]`);
-        if (await direct.isVisible()) await direct.click();
-        else {
-          const more = page.locator('[data-command=more-nav]');
-          if (await more.isVisible()) {
-            await more.click();
-            await page.locator(`.more-nav a[href="#${view}"]`).click();
-          } else {
-            await page.locator('.nav-group').filter({ has: direct }).locator('summary').click();
-            await direct.click();
-          }
-        }
+        // The hub bar anchors one view per hub and the bottom bar keeps six
+        // slots, so the route is driven by the hash, not by a nav control.
+        await page.evaluate(next => { location.hash = next; }, view);
         await page.waitForURL(url => url.hash === `#${view}`);
         await page.locator('#modal').waitFor({ state: 'hidden' });
       };

@@ -5,7 +5,8 @@ import { createContext, runInContext } from 'node:vm';
 import { formatDisplayNumber, formatDateInput, counts, PRIORITIES, DEVIATION_STATUSES, groupDeviationRows, filterSortRecords, flattenWbs,
   DEVIATION_MANAGEMENT_FILTER, isDeviationInManagement, deviationManagementCount, deviationStatusLabelKey,
   validDate, HSE_TYPES, HSE_SEVERITIES, filterHseEvents, hseCounts, CERT_CATEGORIES, CERT_STATUSES,
-  certCategoryLabelKey, certStatusLabelKey, filterCertifications, certificationCounts } from '../app/domain.mjs';
+  certCategoryLabelKey, certStatusLabelKey, filterCertifications, certificationCounts, navHubs, hubForView } from '../app/domain.mjs';
+import { navLabel, renderHubBar, renderSubStrip, renderMobileNav } from '../app/navigation.mjs';
 import { messages } from '../app/i18n.mjs';
 import { expiringPanelState } from '../app/certifications-expiring-ui.mjs';
 import { noticeAcknowledgementKey } from '../app/storage-manifest.mjs';
@@ -31,7 +32,7 @@ function ui({ language = 'it', width = 1440, tasks = [], diary = [], reconciliat
   const nodes = new Map();
   const node = selector => {
     if (!nodes.has(selector)) nodes.set(selector, { textContent: '', innerHTML: '', hidden: false,
-      attributes: {}, focused: false, classList: { add() {} }, setAttribute(key, value) { this.attributes[key] = value; }, focus() { this.focused = true; }, insertAdjacentHTML() {}, append(child) { child.parentElement = this; } });
+      attributes: {}, dataset: {}, focused: false, classList: { add() {} }, setAttribute(key, value) { this.attributes[key] = value; }, focus() { this.focused = true; }, insertAdjacentHTML() {}, append(child) { child.parentElement = this; } });
     return nodes.get(selector);
   };
   const data = { deviations, hse, reconciliation: reconciliation || { items: [], counts: { closed_without_date: 0, close_before_approval: 0 } } };
@@ -54,8 +55,8 @@ function ui({ language = 'it', width = 1440, tasks = [], diary = [], reconciliat
     }) },
     syncBadge: () => '', icon: () => '', taskRow: () => '', renderOffline() {}, render() {},
     document: { documentElement: {}, querySelector: () => ({ classList: { toggle() {} } }), querySelectorAll: () => [] }, sessionStorage: { getItem: () => null }, localStorage: { getItem: () => '1' },
-    visibleModules: items => items, moduleVisible: () => true, currentModules: () => [], headerNavItems: () => ['bookings'], canWriteTask: () => true, canAttachDiary: () => true,
-    desktopNavigation: link => link('bookings'), bindDesktopNavigation() {}, $: node, noticeAcknowledgementKey,
+    visibleModules: items => items, moduleVisible: () => true, currentModules: () => [], canWriteTask: () => true, canAttachDiary: () => true,
+    navHubs, hubForView, navLabel, renderHubBar, renderSubStrip, renderMobileNav, $: node, noticeAcknowledgementKey,
   });
   const evidenceLabels = runInContext(section('const evidenceLabels =', 'const t =') + '\nevidenceLabels', context);
   for (const [start, end] of [
@@ -396,12 +397,29 @@ test('progress list and item detail link the server-reported verification confli
   }
 });
 
-test('41.13 B1 — desktop and tablet navigation use the same hours label and preserve the page title', () => {
-  for (const language of ['it', 'en']) for (const width of [900, 1440]) {
-    const app = ui({ language, width }); app.run('renderChrome()');
-    assert.ok(app.node('#navigation').innerHTML.includes(`<span>${messages[language].bookingsShort}</span>`));
-    assert.notEqual(messages[language].bookingsShort, messages[language].bookings);
+test('41.13 B1 — the bookings hours label is used in the sub-strip and the bottom bar, not in the hub bar', () => {
+  for (const language of ['it', 'en']) {
+    for (const width of [900, 1440]) {
+      const app = ui({ language, width });
+      app.context.view = 'bookings'; app.run('renderChrome()');
+      // The hub bar shows hub labels only; the hours label lives in the
+      // execution sub-strip, marking the current page once.
+      assert.ok(app.node('#hub-subnav').innerHTML.includes(`<span>${messages[language].bookingsShort}</span>`));
+      assert.equal((app.node('#hub-subnav').innerHTML.match(/aria-current="page"/g) || []).length, 1);
+      assert.match(app.node('#navigation').innerHTML, /data-hub="execution" aria-current="true"/);
+      assert.doesNotMatch(app.node('#navigation').innerHTML, /bookingsShort|>Ore<|>Hours</);
+    }
+    // On the phone the six slots are the five primaries plus Altro; Bookings
+    // is reachable from the sheet, so the bar carries no bookings link and
+    // activates Altro for a current page outside the visible primaries.
+    const app = ui({ language, width: 390 });
+    app.context.view = 'bookings'; app.run('renderChrome()');
+    const bar = app.node('#navigation').innerHTML;
+    assert.equal((bar.match(/href="#/g) || []).length, 5);
+    assert.doesNotMatch(bar, /href="#bookings"/);
+    assert.match(bar, /class="nav-more active" data-command="more-nav"/);
   }
+  for (const language of ['it', 'en']) assert.notEqual(messages[language].bookingsShort, messages[language].bookings);
 });
 
 test('41.14 B2 — work produced explains hours in plain language and flags partial bookings', () => {

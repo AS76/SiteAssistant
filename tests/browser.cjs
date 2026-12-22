@@ -52,7 +52,7 @@ async function run() {
       }
       if (url.origin === origin) {
         const file = url.pathname === '/' ? 'index.html' : url.pathname.slice(1);
-        if (!['index.html', 'app.mjs', 'api.mjs', 'webauthn-client.mjs', 'domain.mjs', 'hse-permissions.mjs', 'dashboard-layout.mjs', 'offline.mjs', 'storage-manifest.mjs', 'i18n.mjs', 'language.mjs', 'styles.css'].includes(file)) return route.fulfill({ status: 404, body: '' });
+        if (!['index.html', 'app.mjs', 'api.mjs', 'webauthn-client.mjs', 'domain.mjs', 'navigation.mjs', 'hse-permissions.mjs', 'dashboard-layout.mjs', 'offline.mjs', 'storage-manifest.mjs', 'i18n.mjs', 'language.mjs', 'styles.css'].includes(file)) return route.fulfill({ status: 404, body: '' });
         const contentType = file.endsWith('.html') ? 'text/html' : file.endsWith('.css') ? 'text/css' : 'text/javascript';
         return route.fulfill({ contentType, body: await fs.readFile(path.join(__dirname, '../app', file)) });
       }
@@ -87,7 +87,8 @@ async function run() {
     await page.screenshot({ path: path.join(os.tmpdir(), 'siteassistant-desktop.png'), fullPage: true });
 
     // HSE is a separate register: factual fields only, with restricted reads and writes.
-    await page.locator('#navigation a[href="#hse"]').click();
+    await page.evaluate(() => { location.hash = 'hse'; });
+    await page.waitForURL(url => url.hash === '#hse');
     await contains(page.locator('#main'), 'Nessun dato sanitario: si registrano fatti, luoghi e misure.');
     await page.locator('[data-command="hse-new"]').click();
     assert.equal(await page.locator('#hse-form [name="occurredOn"]').evaluate(input => input === document.activeElement), true);
@@ -196,7 +197,9 @@ async function run() {
     await contains(page.locator('#main'), 'Modulo non disponibile');
     await page.setViewportSize({ width: 390, height: 844 });
     assert.equal(await page.locator('#navigation a[href="#tasks"]').count(), 0);
-    assert.equal(await page.locator('#navigation a[href="#overview"]').count(), 1);
+    // The six-slot bottom bar keeps Today as its first anchor; Overview is
+    // reached from the «Altro» sheet, not from the bar itself.
+    assert.equal(await page.locator('#navigation a[href="#today"]').count(), 1);
     await page.locator('[data-command="more-nav"]').click();
     assert.equal(await page.locator('.more-nav a[href="#tasks"]').count(), 0);
     assert.equal(await page.locator('.more-nav a[href="#sites"]').count(), 1);
@@ -275,8 +278,10 @@ async function run() {
     await overviewReady();
     assert.deepEqual(await visibleWidgets(), visualOrder);
     failLayoutReads = true;
-    await page.locator('a[href="#tasks"]').click();
-    await page.locator('#navigation a[href="#overview"]').click();
+    await page.evaluate(() => { location.hash = 'tasks'; });
+    await page.waitForURL(url => url.hash === '#tasks');
+    await page.evaluate(() => { location.hash = 'overview'; });
+    await page.waitForURL(url => url.hash === '#overview');
     await overviewReady();
     assert.deepEqual(await visibleWidgets(), allWidgets);
     await openLayout();
@@ -291,7 +296,8 @@ async function run() {
     assert.deepEqual(await visibleWidgets(), allWidgets);
     assert.equal(await db.get('SELECT id FROM dashboard_layouts'), undefined);
 
-    await page.locator('a[href="#wbs"]').click();
+    await page.evaluate(() => { location.hash = 'wbs'; });
+    await page.waitForURL(url => url.hash === '#wbs');
     await page.waitForSelector('.wbs-tree');
     await contains(page.locator('#main'), 'Padre sintetico');
     assert.equal(await page.locator('.wbs-tree li').count(), 8);
@@ -314,7 +320,8 @@ async function run() {
     failReads = false;
     await page.locator('[data-command="wbs-reload"]').click();
     await page.waitForSelector('#main tbody tr');
-    await page.locator('a[href="#tasks"]').click();
+    await page.evaluate(() => { location.hash = 'tasks'; });
+    await page.waitForURL(url => url.hash === '#tasks');
     const executorAccount = await db.get("SELECT id, name FROM users WHERE email = 'editor@example.invalid'");
     const verifierAccount = await db.get("SELECT id, name FROM users WHERE email = 'verifier@example.invalid'");
     await page.getByRole('button', { name: 'Nuova attività', exact: true }).click();
@@ -398,7 +405,8 @@ async function run() {
     assert.match(csvText, /Example executor & crew/);
     assert.doesNotMatch(csvText, /&amp;/);
 
-    await page.locator('a[href="#diary"]').click();
+    await page.evaluate(() => { location.hash = 'diary'; });
+    await page.waitForURL(url => url.hash === '#diary');
     await page.locator('#report-date').fill('10/01/2026');
     await page.locator('#report-date').dispatchEvent('change');
     await page.getByRole('button', { name: 'Chiudi il turno', exact: true }).first().click();
@@ -422,21 +430,24 @@ async function run() {
     await page.locator('#logout').click();
     await page.waitForSelector('#login-form');
     await signIn('owner');
-    await page.locator('a[href="#sites"]').click();
+    await page.evaluate(() => { location.hash = 'sites'; });
+    await page.waitForURL(url => url.hash === '#sites');
     await page.getByRole('button', { name: 'New site', exact: true }).click();
     await page.locator('[name="code"]').fill('TEST-03');
     await page.locator('[name="name"]').fill('Synthetic site');
     await page.getByRole('button', { name: 'Save', exact: true }).click();
     await page.waitForSelector('#modal', { state: 'hidden' });
     assert.equal(await page.locator('#site-select option:checked').textContent(), 'Synthetic site');
-    await page.locator('a[href="#tasks"]').click();
+    await page.evaluate(() => { location.hash = 'tasks'; });
+    await page.waitForURL(url => url.hash === '#tasks');
     assert.equal(await page.locator('.task-card').count(), 0);
     await page.reload();
     await page.waitForSelector('#task-results');
     assert.equal(await page.locator('#site-select option').count(), 3);
     await page.locator('#site-select').selectOption({ index: 2 });
     for (const view of ['overview', 'sites', 'tasks', 'wbs', 'diary']) {
-      await page.locator(`a[href="#${view}"]`).click();
+      await page.evaluate(next => { location.hash = next; }, view);
+      await page.waitForURL(url => url.hash === `#${view}`);
       await page.setViewportSize({ width: 390, height: 844 });
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `mobile overflow: ${view}`);
     }

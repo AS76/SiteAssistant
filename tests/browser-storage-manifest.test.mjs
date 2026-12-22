@@ -236,11 +236,11 @@ test('duplicate keys, unknown surfaces, bad prefixes and dangling legacy targets
   assert.ok(validateStorageManifest(trailingColon).some(error => /trailing colon/.test(error)), 'prefix as exact');
 
   const badPrefix = clone();
-  badPrefix[5].keyTemplate = 'sa-something-else:{site}';
+  badPrefix.find(entry => entry.id === 'assistant-notice-acknowledgement').keyTemplate = 'sa-something-else:{site}';
   assert.ok(validateStorageManifest(badPrefix).some(error => /keyTemplate must start/.test(error)), 'prefix template');
 
   const badCap = clone();
-  badCap[12].containsAttachments = false;
+  badCap.find(entry => entry.id === 'offline-queue').containsAttachments = false;
   assert.ok(validateStorageManifest(badCap).some(error => /maxBytes requires containsAttachments/.test(error)), 'cap');
 
   const dangling = [{ ...LEGACY_STORAGE_KEYS[0], replacedBy: 'no-such-entry' }];
@@ -312,7 +312,7 @@ test('every literal storage key in app/, in the privacy source and in the handof
   assert.deepEqual(defects, [], defects.join('\n'));
   // The scan must actually see the application's keys, not pass on an empty set.
   const values = new Set(found.filter(call => call.exact).map(call => call.value));
-  for (const key of ['siteassistant-prefs', 'sa-language', 'sa-nav-open', 'sa-device-locked',
+  for (const key of ['siteassistant-prefs', 'sa-language', 'sa-device-locked',
     'sa-activated', 'sa-logistics-view', 'siteassistant-hse-view',
     'sa-invitation-token', 'sa-reset-token']) {
     assert.ok(values.has(key), `the scan must find ${key}`);

@@ -266,9 +266,24 @@ test('a deep link to the access panel keeps the default destination for the view
   assert.equal(context.__routeHash('#login-panel'), '');
   assert.equal(context.__routeHash('#tasks'), '#tasks');
   assert.equal(context.__routeHash(''), '');
+  // La Regia is the default destination at every viewport width.
   assert.equal(initialView({ width: 390, hash: context.__routeHash('#login-panel') }), 'today');
-  assert.equal(initialView({ width: 1440, hash: context.__routeHash('#login-panel') }), 'overview');
+  assert.equal(initialView({ width: 1440, hash: context.__routeHash('#login-panel') }), 'today');
   assert.equal(initialView({ width: 1440, hash: context.__routeHash('#deviations') }), 'deviations');
+});
+
+test('the cover keeps the dark masthead and hides the authenticated shell navigation', () => {
+  assert.match(css, /html\[data-session="none"\] \.topbar \{\s*background: var\(--shell-dark\);/);
+  assert.match(css, /html\[data-session="none"\] \.topbar-navigation \{ display: none; \}/);
+});
+
+test('the shell markup carries the hub sub-strip and the network state, and no sidebar', async () => {
+  const shell = await readFile(new URL('../app/index.html', import.meta.url), 'utf8');
+  assert.match(shell, /<nav id="navigation" aria-label="Main" hidden><\/nav>/);
+  assert.match(shell, /<nav id="hub-subnav" hidden><\/nav>/);
+  assert.match(shell, /<span id="network-state" hidden><\/span>/);
+  assert.doesNotMatch(shell, /<aside class="sidebar">/);
+  assert.doesNotMatch(shell, /rail-navigation/);
 });
 
 // The cover CSS is split across legacy and Rev2 sections; this picks the Rev2

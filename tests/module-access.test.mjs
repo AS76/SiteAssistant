@@ -11,7 +11,7 @@ import { createCertification } from '../server/certifications.mjs';
 import { chat } from '../server/assistant.mjs';
 import { hashPassword } from '../server/auth.mjs';
 import { migrate, applyMigration } from '../server/migrations/index.mjs';
-import { navGroups, visibleModules } from '../app/domain.mjs';
+import { navHubs, visibleModules } from '../app/domain.mjs';
 import { createApi } from '../app/api.mjs';
 import { messages } from '../app/i18n.mjs';
 import { authFixture, requestListener } from './helpers/auth.mjs';
@@ -477,18 +477,24 @@ test('member module access: repository and HTTP', async t => {
 });
 
 test('navigation filters only explicit denials, preserves anchors and does not mutate inputs', () => {
-  const defaults = navGroups(), modules = { tasks: false, diary: false, deviations: false, sites: false, overview: false, unknown: false };
+  const defaults = navHubs(), modules = { tasks: false, diary: false, deviations: false, sites: false, overview: false, unknown: false };
   const before = structuredClone(modules);
-  assert.deepEqual(navGroups(), defaults);
-  assert.deepEqual(navGroups({}), defaults);
-  assert.deepEqual(navGroups(modules)[0].items, ['overview', 'client_messages']);
+  assert.deepEqual(navHubs(), defaults);
+  assert.deepEqual(navHubs({}), defaults);
+  assert.deepEqual(navHubs(modules).map(hub => [hub.id, hub.items]), [
+    ['regia', ['today', 'overview']],
+    ['execution', ['progress', 'bookings', 'wbs']],
+    ['assurance', ['hse', 'handover', 'areas', 'certifications']],
+    ['logistics', ['places', 'assets', 'tools']],
+    ['governance', ['client_messages', 'impacts']],
+  ]);
   assert.deepEqual(visibleModules(['tasks', 'diary', 'sites', 'overview'], modules), ['sites', 'overview']);
-  // Places, Assets, Handover, the field view of the areas and Client messages
-  // stay available when all optional modules are off.
-  assert.deepEqual(navGroups(Object.fromEntries(MODULES.map(module => [module, false]))).flatMap(group => group.items), ['overview', 'client_messages', 'places', 'assets', 'handover', 'areas', 'sites']);
+  // Today, the overview, Places, Assets, Handover, the field view of the areas
+  // and Client messages stay available when every grantable module is off.
+  assert.deepEqual(navHubs(Object.fromEntries(MODULES.map(module => [module, false]))).flatMap(hub => hub.items), ['today', 'overview', 'handover', 'areas', 'places', 'assets', 'client_messages']);
   assert.deepEqual(modules, before);
-  const groups = navGroups(modules); groups[0].items.push('synthetic');
-  assert.deepEqual(navGroups(), defaults);
+  const hubs = navHubs(modules); hubs[0].items.push('synthetic');
+  assert.deepEqual(navHubs(), defaults);
 });
 
 test('member-access client uses wire fields, PUT and both-language labels', async () => {

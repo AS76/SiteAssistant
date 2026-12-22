@@ -1,5 +1,6 @@
-import { formatDisplayNumber, formatDateInput, parseDateInput, initialView, todayActions, todayBlockedTaskMeta, recentActions, defaultViewState, sanitizeViewState, viewStatePayload, lightTaskRows, transitionNeedsDialog, TASK_COLUMNS, REPORT_PROGRESS_COLUMNS, REPORT_DEVIATION_COLUMNS, reportProgressRows, reportDeviationRows, offlineBannerState, STATUSES, PRIORITIES, today, validDate, allowedTransitions, transitionRequirements, counts, csvCell, taskPayload, diaryPayload, transitionPayload, DEVIATION_STATUSES, groupDeviationRows, DEVIATION_MANAGEMENT_FILTER, isDeviationInManagement, deviationManagementCount, deviationStatusLabelKey, IMPACT_STATUSES, IMPACT_RESULTS, TOOL_STATUSES, TASK_KINDS, taskKindLabelKey, impactTransitions, corePermissions, filterSortRecords, impactTotals, groupBookings, weeklyBookingHours, flattenWbs, navGroups, visibleModules, toolCompanies, filterTools, toolStatusLabelKey, filterCertifications, certificationCounts, CERT_CATEGORIES, CERT_STATUSES, certCategoryLabelKey, certStatusLabelKey, HSE_TYPES, HSE_MANUAL_TYPES, HSE_SEVERITIES, filterHseEvents, hseCounts } from './domain.mjs';
+import { formatDisplayNumber, formatDateInput, parseDateInput, initialView, todayActions, todayBlockedTaskMeta, recentActions, defaultViewState, sanitizeViewState, viewStatePayload, lightTaskRows, transitionNeedsDialog, TASK_COLUMNS, REPORT_PROGRESS_COLUMNS, REPORT_DEVIATION_COLUMNS, reportProgressRows, reportDeviationRows, offlineBannerState, STATUSES, PRIORITIES, today, validDate, allowedTransitions, transitionRequirements, counts, csvCell, taskPayload, diaryPayload, transitionPayload, DEVIATION_STATUSES, groupDeviationRows, DEVIATION_MANAGEMENT_FILTER, isDeviationInManagement, deviationManagementCount, deviationStatusLabelKey, IMPACT_STATUSES, IMPACT_RESULTS, TOOL_STATUSES, TASK_KINDS, taskKindLabelKey, impactTransitions, corePermissions, filterSortRecords, impactTotals, groupBookings, weeklyBookingHours, flattenWbs, navHubs, hubForView, visibleModules, toolCompanies, filterTools, toolStatusLabelKey, filterCertifications, certificationCounts, CERT_CATEGORIES, CERT_STATUSES, certCategoryLabelKey, certStatusLabelKey, HSE_TYPES, HSE_MANUAL_TYPES, HSE_SEVERITIES, filterHseEvents, hseCounts } from './domain.mjs';
 import { createApi, DEFAULT_BASE_URL } from './api.mjs';
+import { navLabel, renderHubBar, renderSubStrip, renderMobileNav, renderMoreMenu } from './navigation.mjs';
 import { supportsPasskeys, runPasskey } from './webauthn-client.mjs';
 import { messages, deviationRegistryErrorKeys, taskReconciliationErrorKeys, toolReconciliationErrorKeys, wbsPlaceErrorKeys } from './i18n.mjs';
 import { mountPlaces, mountWbsPlaceLinks } from './places-ui.mjs';
@@ -1014,19 +1015,36 @@ function renderPrivacyBanner() {
   </div>`;
 }
 function renderChrome() {
+  // Every view resolves to a manual page; `today` and `report` share the
+  // overview page, which is the closest existing chapter.
   const manualPages = {
+    today: 'moduli/panoramica/',
+    overview: 'moduli/panoramica/',
+    report: 'moduli/panoramica/',
     sites: 'moduli/cantieri/',
     tasks: 'moduli/attivita/',
-    wbs: 'moduli/wbs/',
-    deviations: 'moduli/deviazioni/',
-    progress: 'moduli/avanzamento/',
-    bookings: 'moduli/prenotazioni-ore/',
-    impacts: 'moduli/impatti-economici/',
     diary: 'moduli/diario/',
-    tools: 'moduli/attrezzature/',
-    certifications: 'moduli/idoneita/',
+    progress: 'moduli/avanzamento/',
+    deviations: 'moduli/deviazioni/',
+    bookings: 'moduli/prenotazioni-ore/',
+    wbs: 'moduli/wbs/',
+    wirs: 'moduli/qualita/',
+    quality: 'moduli/qualita/',
     hse: 'moduli/hse/',
+    handover: 'moduli/fascicolo-consegna/',
+    areas: 'moduli/aree/',
+    certifications: 'moduli/idoneita/',
     logistics: 'moduli/logistica/',
+    places: 'moduli/luoghi/',
+    assets: 'moduli/asset/',
+    tools: 'moduli/attrezzature/',
+    documents: 'moduli/documenti/',
+    correspondence: 'moduli/corrispondenze/',
+    client_messages: 'moduli/comunicazione-cliente/',
+    impacts: 'moduli/impatti-economici/',
+    workforce_presence: 'moduli/presenze/',
+    registry: 'moduli/anagrafica/',
+    reporting: 'moduli/reporting/',
     settings: 'guida/impostazioni/'
   };
   renderOffline();
@@ -1046,22 +1064,30 @@ function renderChrome() {
   }
   document.title = `SiteAssistant · ${t(session ? view : 'login')}`;
   renderAssistantChrome();
+  // The shell navigation: five hubs in the hub bar (>=640px) with a sub-strip
+  // for the active hub's views, six bottom-bar slots below 640px (D2).
   const nav = $('#navigation');
-  const rail = window.matchMedia('(min-width: 1180px)').matches;
-  const destinations = rail ? [] : visibleModules(headerNavItems(), currentModules());
-  const more = !rail && !destinations.includes(view);
-  const navLabel = key => t(({ bookings: 'bookingsShort', diary: 'diaryNav', deviations: (window.innerWidth || 0) < 640 ? 'deviationsShort' : 'deviations', progress: rail ? 'progress' : 'progressShort', client_messages: 'clientMessages' })[key] || key);
-  const navLink = key => {
-    const active = view === key;
-    return `<a href="#${key}"${active ? ' aria-current="page"' : ''}>${icon(key)}<span>${navLabel(key)}</span></a>`;
-  };
-  const navSlot = $(rail ? '.rail-navigation' : '.topbar-navigation');
-  if (nav.parentElement !== navSlot) navSlot.append(nav);
+  const subnav = $('#hub-subnav');
+  const hubs = navHubs(currentModules());
+  const activeHub = hubForView(view);
+  const compact = window.matchMedia('(width < 640px)').matches;
+  const navLink = key => `<a href="#${key}"${view === key ? ' aria-current="page"' : ''}>${icon(key)}<span>${t(navLabel(key, { compact: true }))}</span></a>`;
+  if (compact) {
+    nav.innerHTML = renderMobileNav({ modules: currentModules(), view, icon, t });
+  } else {
+    nav.innerHTML = renderHubBar({ hubs, activeId: activeHub?.id, t });
+    subnav.innerHTML = activeHub && activeHub.items.length >= 2 ? renderSubStrip({ hub: activeHub, view, icon, t }) : '';
+  }
   nav.setAttribute('aria-label', t('nav'));
-  nav.innerHTML = rail ? desktopNavigation(navLink) : destinations.map(navLink).join('')
-    + `<button type="button" class="nav-more${more ? ' active' : ''}" data-command="more-nav" aria-haspopup="dialog">${icon('more')}<span>${t('more')}</span></button>`;
-  if (rail) bindDesktopNavigation();
+  subnav.setAttribute('aria-label', t('hubViewsLabel'));
   nav.hidden = !accountReady && !appChromeLoading;
+  subnav.hidden = !subnav.innerHTML || (!accountReady && !appChromeLoading);
+  const networkState = $('#network-state');
+  if (networkState) {
+    networkState.dataset.state = offline ? 'offline' : 'online';
+    networkState.textContent = t(offline ? 'offline' : 'online');
+    networkState.hidden = !accountReady && !appChromeLoading;
+  }
   $('#skip').textContent = t('skip');
   $('.site-control').hidden = !accountReady && !appChromeLoading;
   $('#site-label').textContent = t('site');
@@ -1475,10 +1501,17 @@ function openTodayPhoto(type, id) {
   $('#attachment-form [name=file]')?.click();
 }
 function renderOverview() {
+  // D4: sites and reporting live outside the five hubs; the overview is their
+  // entry point in the authenticated shell.
+  const shortcuts = `<nav class="overview-shortcuts" aria-label="${t('hubNavLabel')}">`
+    + `<a href="#sites">${t('manageSites')}</a>`
+    + (moduleVisible('reporting') ? `<a href="#reporting">${t('reporting')}</a>` : '')
+    + `</nav>`;
   $('#main').innerHTML = heading('overviewTitle', 'overviewSub',
     button('layoutCustomize', 'layout-open') + button('reportPrint', 'open-report')
     + (canImport() ? button('importOpen', 'import-open') : '')
     + (canWriteTask() ? button('newTask', 'new-task', '', 'primary') : ''))
+    + shortcuts
     + `<div class="date-caption">${t('today')} · ${new Intl.DateTimeFormat(language === 'it' ? 'it-IT' : 'en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }).format(new Date())}</div>`
     + `<div id="overview-widgets" aria-live="polite" aria-busy="true"><p role="status">${t('loading')}</p></div>`;
   void loadOverviewDashboard();
@@ -1871,7 +1904,7 @@ function renderSites() {
       <p>${t('evidenceChecksumHint')}</p>${button('evidenceExport', 'evidence-export')}</div></section>`);
   }
   if (role() === 'owner' && siteId) {
-    const modules = [...navGroups(ownerModules).flatMap(group => group.items).filter(module => !['places', 'assets', 'handover', 'areas', 'client_messages', 'wirs'].includes(module)), 'workforce_names', 'assets_write'];
+    const modules = ownerAccessModules();
     const members = state.memberAccess?.[siteId]?.members || [];
     $('#main').insertAdjacentHTML('beforeend', `<section class="panel module-access"><div class="panel-body"><h2>${t('moduleAccess')}</h2><p>${t('moduleAccessHint')}</p><div class="table-scroll"><table><thead><tr><th scope="col">${t('accessMember')}</th>${modules.map(module => `<th scope="col">${t(module)}</th>`).join('')}</tr></thead><tbody>${members.map(member => `<tr><th scope="row">${esc(member.name)}<br><small>${esc(member.email)} · ${esc(member.role === 'owner' ? t('accessOwner') : member.role === 'demo_user' ? t('responsibleRole_demo_user') : member.role)}</small></th>${modules.map(module => {
       const assetWriteExcluded = module === 'assets_write' && ['viewer', 'verifier'].includes(member.role);
@@ -1893,8 +1926,15 @@ const siteRoleMemberLabel = (selected, userId) => {
   const member = siteRoleMembers(selected).find(item => item.user_id === userId);
   return member ? `${member.name} · ${member.email}` : userId;
 };
+// The owner matrix and the role presets cover every grantable module: the hub
+// views (the always-visible anchors and the field-only views stay out), the two
+// destinations kept out of the hubs (D4) and the server-side-only modules.
+function ownerAccessModules() {
+  return [...navHubs(ownerModules).flatMap(hub => hub.items), 'sites', 'reporting', 'workforce_names', 'assets_write']
+    .filter(module => !['today', 'places', 'assets', 'handover', 'areas', 'client_messages', 'wirs'].includes(module));
+}
 function siteRoleModules() {
-  return [...navGroups(ownerModules).flatMap(group => group.items).filter(module => !['places', 'assets', 'handover', 'areas', 'client_messages', 'wirs'].includes(module)), 'workforce_names', 'assets_write'];
+  return ownerAccessModules();
 }
 function siteRoleOptions(selected = '') {
   return LEGACY_SITE_ROLE_KEYS.map(key => `<option value="${key}"${key === selected ? ' selected' : ''}>${esc(t(`responsibleRole_${key}`))} (${key})</option>`).join('');
@@ -2599,49 +2639,7 @@ const moduleVisible = module => visibleModules([module], currentModules()).lengt
 
 const permissions = () => corePermissions(role());
 const moduleResources = { wbs: ['wbsPlaceChoices', 'wbsPlaceResults'], deviations: ['deviations', 'reconciliation'], progress: ['progress', 'wbs', 'progressTypes', 'progressStatus'], bookings: ['bookings', 'workDays', 'employees', 'progress', 'workforceSummary'], workforce_presence: ['workforcePresence'], impacts: ['impacts'], tools: ['tools'], certifications: ['certifications', 'employees', 'certificationsExpiring'], hse: ['hse', 'hseAssets'], logistics: ['purchaseOrders', 'packages', 'shipments'] };
-// Mobile keeps four destinations reachable with the thumb; the rest lives behind «Altro».
-const NAV_ITEMS = ['overview', 'sites', 'tasks', 'wbs', 'places', 'assets', 'registry', 'documents', 'correspondence', 'quality', 'wirs', 'deviations', 'client_messages', 'progress', 'bookings', 'workforce_presence', 'impacts', 'diary', 'tools', 'certifications', 'hse', 'logistics', 'reporting'];
-const MOBILE_PRIMARY = ['today', 'tasks', 'diary', 'deviations', 'progress'];
-const TABLET_PRIMARY = [...MOBILE_PRIMARY, 'bookings'];
-const headerNavItems = () => window.matchMedia('(width < 640px)').matches ? MOBILE_PRIMARY : TABLET_PRIMARY;
 const compactNavigation = () => window.matchMedia('(width < 800px)').matches;
-const NAV_OPEN_KEY = 'sa-nav-open';
-const navGroupId = group => group.label.slice(3).toLowerCase();
-let navOpen = null, navRoute;
-function saveNavOpen() {
-  try { localStorage.setItem(NAV_OPEN_KEY, JSON.stringify(navOpen)); } catch { /* storage unavailable */ }
-}
-function desktopNavigation(navLink) {
-  if (!navOpen) {
-    let saved;
-    try { saved = JSON.parse(localStorage.getItem(NAV_OPEN_KEY) || '{}'); } catch { /* storage unavailable */ }
-    navOpen = Object.fromEntries(navGroups().map(group => {
-      const id = navGroupId(group);
-      return [id, typeof saved?.[id] === 'boolean' ? saved[id] : window.innerHeight >= 1000 || group.items.includes(view)];
-    }));
-  }
-  const groups = navGroups(currentModules());
-  if (navRoute !== view) {
-    const active = groups.find(group => group.items.includes(view));
-    if (active && !navOpen[navGroupId(active)]) {
-      navOpen[navGroupId(active)] = true;
-      saveNavOpen();
-    }
-    navRoute = view;
-  }
-  return navLink('today')
-    + groups.map(group => `<details class="nav-group" data-group="${navGroupId(group)}"${navOpen[navGroupId(group)] ? ' open' : ''}><summary class="nav-section">${t(group.label)}</summary><div class="nav-group-items">${group.items.map(navLink).join('')}</div></details>`).join('');
-}
-function bindDesktopNavigation() {
-  for (const section of $('#navigation').querySelectorAll('details[data-group]')) {
-    section.addEventListener('toggle', () => {
-      // Ignore initial toggle notifications and events from a replaced navigation tree.
-      if (!section.isConnected || navOpen[section.dataset.group] === section.open) return;
-      navOpen[section.dataset.group] = section.open;
-      saveNavOpen();
-    });
-  }
-}
 const coreCache = new Map();
 // The document register reads online only and keeps its own cache: no document
 // write or upload is queued offline, so there is nothing to replay later.
@@ -5832,7 +5830,7 @@ function handleRouteChange() {
   // Back leaves the task selection behind. Keep only a navigation notice, not
   // the task ID, so Forward shows the general list and says why explicitly.
   const closedOrigin = view === 'tasks' && next === 'today' ? originSelection() : null;
-  view = initialView({ width: window.innerWidth, hash: next ? `#${next}` : '#overview' });
+  view = initialView({ width: window.innerWidth, hash: next ? `#${next}` : '#today' });
   if (view !== 'tasks') {
     if (closedOrigin) originContext = { source: 'today', returnTo: 'today', generalList: true };
     else if (view !== 'today' || originContext?.generalList !== true) originContext = null;
@@ -6060,7 +6058,12 @@ function showSettingsForm() {
       </div><div class="form-actions"><button type="submit" class="primary" ${offline ? 'disabled' : ''}>${t('aiSettingsSave')}</button></div></form>`
     : `<p>${t(site.assistant_enabled === true ? 'aiEnabled' : 'aiDisabled')}</p>`}
     </section>` : '';
-  showModal(t('settingsTitle'), `${account}${siteSettings}${accessPreset}${assistantSettings}${privacyData}<form id="settings-form"><p class="note">${t('settingsHint')}</p><div class="form-grid">
+  // D4: reporting is not one of the five hubs; the settings is its second
+  // entry point after the overview.
+  const reportingEntry = session && moduleVisible('reporting')
+    ? `<section class="settings-reporting"><h3>${t('reporting')}</h3><p class="note">${t('reportingEntryHint')}</p><a href="#reporting">${t('reporting')}</a></section>`
+    : '';
+  showModal(t('settingsTitle'), `${account}${siteSettings}${accessPreset}${assistantSettings}${privacyData}${reportingEntry}<form id="settings-form"><p class="note">${t('settingsHint')}</p><div class="form-grid">
     <label class="field">${t('settingsCurrency')}<select name="currency">${['EUR', 'USD', 'GBP', 'CHF'].map(code => `<option value="${code}" ${prefs.currency === code ? 'selected' : ''}>${code}</option>`).join('')}</select></label>
     <label class="field">${t('settingsSeparators')}<select name="separators"><option value="auto" ${prefs.separators === 'auto' ? 'selected' : ''}>${t('settingsSeparatorsAuto')}</option><option value="it" ${prefs.separators === 'it' ? 'selected' : ''}>1.234,56 (IT)</option><option value="en" ${prefs.separators === 'en' ? 'selected' : ''}>1,234.56 (EN)</option></select></label>
     </div>${formActions()}</form>`
@@ -8274,7 +8277,7 @@ function exportCsv() {
 // and lives inside a columnheader, so it gets its own delegated listener.
 document.addEventListener('click', handleTaskSortClick);
 document.addEventListener('click', event => {
-  const navAnchor = event.target.closest?.('#navigation a, .more-nav a');
+  const navAnchor = event.target.closest?.('#navigation a, #hub-subnav a, .more-nav a');
   const navHref = navAnchor?.getAttribute?.('href') || '';
   if (navHref.startsWith('#')) {
     const next = navHref.slice(1);
@@ -8500,8 +8503,7 @@ document.addEventListener('click', event => {
     'ai-close': () => { $('#ai-panel').hidden = true; for (const selector of ['#ai-fab', '#ai-top']) $(selector).setAttribute('aria-expanded', 'false'); $(window.matchMedia('(width < 1180px)').matches ? '#ai-top' : '#ai-fab').focus(); },
     'ai-suggest': () => { askAssistant(target.dataset.text); },
     'more-nav': () => {
-      const rest = visibleModules(['today', ...NAV_ITEMS], currentModules()).filter(key => !headerNavItems().includes(key));
-      showModal(t('more'), `<nav class="more-nav" aria-label="${t('more')}">${rest.map(key => `<a href="#${key}">${icon(key)}${t(key)}</a>`).join('')}</nav>`);
+      showModal(t('more'), `<nav class="more-nav" aria-label="${t('more')}">${renderMoreMenu({ modules: currentModules(), icon, t })}</nav>`);
     },
     'reporting-refresh': () => { if (view === 'reporting' && session && moduleVisible('reporting')) renderReporting(); },
   };

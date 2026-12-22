@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { initialView, navGroups } from '../app/domain.mjs';
+import { initialView, navHubs } from '../app/domain.mjs';
 import { buildPlaceOptions, filterPlaceOptions, placeBreadcrumb } from '../app/place-selector.mjs';
 import { buildPlaceTree, filterPlaceTree, placeActions } from '../app/places-ui.mjs';
 
@@ -84,10 +84,10 @@ test('legacy area text is searchable on the unmapped choice', () => {
 
 test('Places deep links resolve on desktop and mobile, even with an explicit module denial', () => {
   for (const width of [390, 1440]) assert.equal(initialView({ width, hash: '#places' }), 'places');
-  const [, siteGroup] = navGroups({ places: false, progress: false, bookings: false, wbs: false, impacts: false });
-  // Places stays visible under an explicit denial; assets, handover and the field
-  // view of the areas are the other core Site destinations.
-  assert.deepEqual(siteGroup.items, ['places', 'assets', 'handover', 'areas']);
+  const [,,, logisticsHub] = navHubs({ places: false, progress: false, bookings: false, wbs: false, impacts: false });
+  // Places stays visible under an explicit denial; assets and the tools register
+  // are the other logistics destinations.
+  assert.deepEqual(logisticsHub.items, ['places', 'assets', 'tools']);
 });
 
 test('successful place create, rename, move and archive writes invalidate the reference caches', async () => {

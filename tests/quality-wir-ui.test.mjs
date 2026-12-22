@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 
 import { messages } from '../app/i18n.mjs';
 import { createApi, qualityWirFromApi, qualityWirPayload } from '../app/api.mjs';
-import { initialView, navGroups, visibleModules } from '../app/domain.mjs';
+import { initialView, navHubs, visibleModules } from '../app/domain.mjs';
 import {
   canCancelWir, canCloseWir, canDeleteWirAttachment, canInspectWir, canUploadWirAttachment,
   formatWirInstant, normalizeQualityWir, QUALITY_WIR_LIST_LIMIT, wirCanVerify, wirCanWrite,
@@ -469,10 +469,11 @@ test('the payload keeps omitted fields out and never invents a version', () => {
 
 test('the WIR entry is gated by the strict quality module', () => {
   assert.equal(initialView({ width: 1440, hash: '#wirs' }), 'wirs');
-  const withQuality = navGroups({ quality: true }).flatMap(group => group.items);
+  const withQuality = navHubs({ quality: true }).flatMap(hub => hub.items);
   assert.ok(withQuality.includes('wirs'));
-  assert.ok(withQuality.indexOf('wirs') > withQuality.indexOf('quality'));
-  const without = navGroups({}).flatMap(group => group.items);
+  // WIR sits at the head of the Assurance hub, right before the NCR register.
+  assert.ok(withQuality.indexOf('wirs') < withQuality.indexOf('quality'));
+  const without = navHubs({}).flatMap(hub => hub.items);
   assert.equal(without.includes('wirs'), false);
   assert.deepEqual(visibleModules(['wirs'], { quality: 1 }), ['wirs']);
   assert.deepEqual(visibleModules(['wirs'], { quality: false }), []);
