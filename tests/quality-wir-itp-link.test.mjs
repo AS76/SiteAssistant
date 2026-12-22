@@ -215,6 +215,61 @@ for (const driver of ['sqlite', 'pg']) test(`quality WIR ITP link ${driver}`,
       assert.equal(await wirCount(site), before + 3);
     });
 
+    await t.test('linked WIRs freeze the point place and document revision references', async () => {
+      const site = await newSite('linked references');
+      const itemId = await item(site);
+      const firstPlace = await place(site, 'Synthetic first place');
+      const secondPlace = await place(site, 'Synthetic second place');
+      const firstRevision = await revision(site), secondRevision = await revision(site);
+      const point = await createPoint(site, itemId, {
+        place_id: firstPlace, document_revision_id: firstRevision,
+      });
+      const linked = await createWir(site, firstPlace, {
+        itp_point_id: point.id, document_revision_id: firstRevision,
+      });
+      assert.equal(linked.status, 201);
+
+      const unchanged = await call('PATCH', `/api/quality/itp-points/${point.id}`, {
+        as: 'editor',
+        body: {
+          version: point.version, title: 'Synthetic edited title',
+          place_id: firstPlace, document_revision_id: firstRevision,
+        },
+      });
+      assert.equal(unchanged.status, 200);
+      assert.equal(unchanged.body.title, 'Synthetic edited title');
+      assert.equal(unchanged.body.placeId, firstPlace);
+      assert.equal(unchanged.body.documentRevisionId, firstRevision);
+
+      const changePlace = await call('PATCH', `/api/quality/itp-points/${point.id}`, {
+        as: 'editor', body: { version: unchanged.body.version, place_id: secondPlace },
+      });
+      assert.equal(changePlace.status, 409);
+      assert.equal(changePlace.body.code, 'ITP_POINT_LINK_HAS_WIRS');
+      const changeRevision = await call('PATCH', `/api/quality/itp-points/${point.id}`, {
+        as: 'editor', body: { version: unchanged.body.version, document_revision_id: secondRevision },
+      });
+      assert.equal(changeRevision.status, 409);
+      assert.equal(changeRevision.body.code, 'ITP_POINT_LINK_HAS_WIRS');
+      const preserved = (await pointDetail(point)).body;
+      assert.equal(preserved.version, unchanged.body.version);
+      assert.equal(preserved.placeId, firstPlace);
+      assert.equal(preserved.documentRevisionId, firstRevision);
+      assert.deepEqual(preserved.wirs.map(row => row.id), [linked.body.id]);
+
+      const withoutWir = await createPoint(site, await item(site), { place_id: firstPlace });
+      const updated = await call('PATCH', `/api/quality/itp-points/${withoutWir.id}`, {
+        as: 'editor',
+        body: {
+          version: withoutWir.version, place_id: secondPlace,
+          document_revision_id: secondRevision,
+        },
+      });
+      assert.equal(updated.status, 200);
+      assert.equal(updated.body.placeId, secondPlace);
+      assert.equal(updated.body.documentRevisionId, secondRevision);
+    });
+
     await t.test('hold release requires the latest linked WIR to be passed or closed', async () => {
       const site = await newSite('gate');
       const itemId = await item(site), placeId = await place(site);

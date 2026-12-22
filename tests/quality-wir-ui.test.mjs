@@ -379,6 +379,23 @@ test('the create form asks for the mandatory place and the contract fields', () 
   assert.match(withItp, /<option value="itp-1">ITP-001 · Synthetic foundation hold<\/option>/);
   assert.match(withItp, /Collega la WIR al punto ITP/);
   assert.equal(withItp.includes('name="itpPointCode"'), false);
+
+  const fromItp = wirCreateFormMarkup(context('owner', {
+    itpPoints: [{ id: 'itp-1', code: 'ITP-001', title: 'Synthetic foundation hold' }],
+    prefill: {
+      itpPointId: 'itp-1', title: 'Prefilled <title>', description: 'Prefilled <description>',
+      placeId: 'place-1', documentRevisionId: 'rev-1',
+    },
+  }));
+  assert.match(fromItp, /data-itp-point="itp-1"/);
+  assert.match(fromItp, /<input id="wir-itp" type="hidden" name="itpPointId" value="itp-1">/);
+  assert.match(fromItp, /<input id="wir-itp-display" value="ITP-001 · Synthetic foundation hold" readonly aria-readonly="true">/);
+  assert.match(fromItp, /Punto ITP selezionato dal dettaglio/);
+  assert.equal(fromItp.includes('<select id="wir-itp"'), false);
+  assert.match(fromItp, /name="title"[^>]*value="Prefilled &lt;title&gt;"/);
+  assert.match(fromItp, />Prefilled &lt;description&gt;<\/textarea>/);
+  assert.match(fromItp, /<option value="place-1" selected>Synthetic place<\/option>/);
+  assert.match(fromItp, /name="documentRevisionId"[^>]*value="rev-1"/);
 });
 
 test('detail markup escapes every user value and shows the timeline and the attachments', () => {
@@ -500,9 +517,9 @@ test('the WIR entry is gated by the strict quality module', () => {
 
 test('the shell ships the module, the browser allowlist names it and the version was bumped', () => {
   assert.match(swSource, /'\.\/quality-wir-ui\.mjs'/);
-  assert.match(swSource, /const VERSION = 'siteassistant-v15-131';/);
+  assert.match(swSource, /const VERSION = 'siteassistant-v15-132';/);
   const swVersion = Number(/const VERSION = 'siteassistant-v15-(\d+)'/.exec(swSource)?.[1]);
-  assert.ok(swVersion >= 131, `cache version ${swVersion}`);
+  assert.ok(swVersion >= 132, `cache version ${swVersion}`);
   assert.match(browserSource, /'quality-wir-ui\.mjs'/);
 });
 
@@ -631,11 +648,18 @@ test('the detail falls back to the legacy code when no linked point exists', () 
 
 test('the shell loads ITP points for the create select and detail and invalidates ITP after changes', () => {
   assert.match(appSource, /freshApi\.listQualityItpPoints\(selected, \{ limit: QUALITY_ITP_LIST_LIMIT \}\)/);
-  assert.match(appSource, /const \[places, itpPoints\] = await Promise\.all/);
+  assert.match(appSource, /const \[places, listedPoints, linkedPoint\] = await Promise\.all/);
+  assert.match(appSource, /pointId \? freshApi\.getQualityItpPoint\(pointId\) : Promise\.resolve\(null\)/);
   assert.match(appSource, /itpPointId: String\(data\.itpPointId/);
+  const showCreate = appSource.slice(appSource.indexOf('async function showWirCreate('),
+    appSource.indexOf('async function openWirDetail('));
+  assert.match(showCreate, /async function showWirCreate\(prefill = null\)/);
+  assert.match(showCreate, /prefill: formPrefill/);
   const submit = appSource.slice(appSource.indexOf('async function submitWirForm('),
     appSource.indexOf('function auditEntityType()'));
   assert.match(submit, /invalidateItps\(selected\)/);
+  assert.match(submit, /String\(form\.dataset\.itpPoint/);
+  assert.match(submit, /await showItpDetail\(itpSource\)/);
   assert.doesNotMatch(submit, /itp-wir-new/);
 });
 

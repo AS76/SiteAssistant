@@ -332,6 +332,16 @@ test('detail shows linked WIRs, opens them and explains the hold release require
   assert.equal(released.includes(t('itpHoldWirRequired')), false);
   const witness = itpDetailMarkup(itp({ type: 'witness', status: 'verified' }), context('viewer'));
   assert.equal(witness.includes(t('itpHoldWirRequired')), false);
+
+  const ownerHtml = itpDetailMarkup(itp({ status: 'released' }), context('owner'));
+  assert.match(ownerHtml, /data-command="itp-wir-new" data-itp="itp-1"/);
+  assert.match(ownerHtml, /Crea WIR per questo punto/);
+  assert.equal(itpDetailMarkup(itp(), context('viewer')).includes('data-command="itp-wir-new"'), false);
+  assert.equal(itpDetailMarkup(itp(), context('demo_user')).includes('data-command="itp-wir-new"'), false);
+  assert.equal(itpDetailMarkup(itp(), context('owner', { offline: true }))
+    .includes('data-command="itp-wir-new"'), false);
+  assert.equal(itpDetailMarkup(itp(), context('owner', { wirCreate: false }))
+    .includes('data-command="itp-wir-new"'), false);
 });
 
 test('the action matrix enforces state, type, role, creator and offline', () => {
@@ -429,6 +439,7 @@ test('ITP errors translate 403/409/404 and validation without the generic forbid
     [error(409, 'ITP_POINT_TRANSITION'), 'itpErrorTransition'],
     [error(409, 'ITP_POINT_LOCKED'), 'itpErrorLocked'],
     [error(409, 'ITP_POINT_LINK_IMMUTABLE'), 'itpErrorLinkImmutable'],
+    [error(409, 'ITP_POINT_LINK_HAS_WIRS'), 'itpErrorLinkHasWirs'],
     [error(403, 'ITP_POINT_CREATOR_EXCLUDED'), 'itpErrorCreatorExcluded'],
     [error(404, 'ITP_POINT_NOT_FOUND'), 'itpErrorNotFound'],
     [error(404, 'ITP_POINT_PROGRESS_ITEM_NOT_FOUND'), 'itpErrorProgressItem'],
@@ -445,20 +456,21 @@ test('ITP errors translate 403/409/404 and validation without the generic forbid
   assert.equal(itpErrorMessage(new Error('Failed to fetch'), t), t('apiError'));
   for (const key of ['itpErrorConflict', 'itpErrorTransition', 'itpErrorCreatorExcluded',
     'itpErrorVerifyForbidden', 'itpErrorLocked', 'itpErrorLinkImmutable', 'itpErrorNotFound',
-    'itpErrorProgressItem', 'itpErrorReference', 'itpErrorHoldWirRequired']) {
+    'itpErrorProgressItem', 'itpErrorReference', 'itpErrorHoldWirRequired', 'itpErrorLinkHasWirs']) {
     assert.match(appSource, new RegExp(`ITP_POINT_|ITP_HOLD_WIR_REQUIRED|itpError|itpErrorMessage`), key);
   }
   for (const code of ['ITP_POINT_CONFLICT', 'ITP_POINT_TRANSITION', 'ITP_POINT_LOCKED',
-    'ITP_POINT_LINK_IMMUTABLE', 'ITP_POINT_CREATOR_EXCLUDED', 'ITP_POINT_NOT_FOUND',
-    'ITP_POINT_PROGRESS_ITEM_NOT_FOUND', 'ITP_POINT_PLACE_NOT_FOUND', 'ITP_POINT_REVISION_NOT_FOUND',
-    'ITP_HOLD_WIR_REQUIRED']) {
+    'ITP_POINT_LINK_IMMUTABLE', 'ITP_POINT_LINK_HAS_WIRS', 'ITP_POINT_CREATOR_EXCLUDED',
+    'ITP_POINT_NOT_FOUND', 'ITP_POINT_PROGRESS_ITEM_NOT_FOUND', 'ITP_POINT_PLACE_NOT_FOUND',
+    'ITP_POINT_REVISION_NOT_FOUND', 'ITP_HOLD_WIR_REQUIRED']) {
     assert.ok(appSource.includes(`${code}:`), code);
   }
   // The generic 409 conflict reloader must not swallow the hold evidence gate.
   const submit = submit2();
   assert.doesNotMatch(submit, /ITP_HOLD_WIR_REQUIRED/);
   assert.ok(appSource.includes("'itp-wir-open': () => { void showWirDetail(id); }"));
-  assert.equal(appSource.includes("'itp-wir-new'"), false);
+  assert.ok(appSource.includes("'itp-wir-new': () => { void showWirCreate({ itpPointId: id }); }"));
+  assert.match(appSource, /wirCreate: ctx\.wirCreate === undefined \? moduleVisible\('wirs'\)/);
 });
 
 test('create form covers the minimum contract and progress selection fallback', () => {
@@ -560,9 +572,9 @@ function submit2() {
 
 test('the service worker, browser allowlists and styles ship the ITP module', () => {
   assert.match(swSource, /'\.\/quality-itp-ui\.mjs'/);
-  assert.match(swSource, /const VERSION = 'siteassistant-v15-131';/);
+  assert.match(swSource, /const VERSION = 'siteassistant-v15-132';/);
   const swVersion = Number(/const VERSION = 'siteassistant-v15-(\d+)'/.exec(swSource)?.[1]);
-  assert.ok(swVersion > 130, `cache version ${swVersion}`);
+  assert.ok(swVersion > 131, `cache version ${swVersion}`);
   assert.match(browserC03, /'quality-itp-ui\.mjs'/);
   assert.match(browserQuality, /'quality-itp-ui\.mjs'/);
   const badgeReset = cssSource.indexOf('.badge { background: var(--surface-2); color: var(--ink-2); border-color: var(--rule); }');

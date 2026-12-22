@@ -6,7 +6,7 @@ import {
   formatQualityInstant, referenceDocumentRevisionLabel, referenceMemberLabel, referencePlaceLabel,
 } from './quality-ui.mjs';
 import { statusGlyphMarkup } from './status-glyphs.mjs';
-import { wirStatusKey } from './quality-wir-ui.mjs';
+import { wirCanWrite, wirStatusKey } from './quality-wir-ui.mjs';
 
 export const formatItpInstant = formatQualityInstant;
 export const QUALITY_ITP_LIST_LIMIT = 500;
@@ -38,6 +38,7 @@ export const itpMessageKeys = Object.freeze([
   'itpRejectHint', 'itpWaiveHint', 'itpReasonLabel', 'itpReasonRequired', 'itpNoteOptional',
   'itpProgressItem', 'itpProgressItemChoose', 'itpProgressItemNone', 'itpProgressItemRequired',
   'itpProgressItemHint', 'itpLinkedWirs', 'itpNoLinkedWirs', 'itpHoldWirRequired', 'itpWirOpen',
+  'itpWirCreate', 'itpErrorLinkHasWirs',
   'itpErrorHoldWirRequired', 'itpErrorConflict', 'itpErrorTransition', 'itpErrorCreatorExcluded',
   'itpErrorVerifyForbidden', 'itpErrorLocked', 'itpErrorLinkImmutable', 'itpErrorNotFound',
   'itpErrorProgressItem', 'itpErrorReference',
@@ -79,6 +80,7 @@ function context(ctx = {}) {
     documents: Array.isArray(ctx.documents) ? ctx.documents : [],
     progressItems: Array.isArray(ctx.progressItems) ? ctx.progressItems : [],
     progressSelectable: Boolean(ctx.progressSelectable), filters: ctx.filters || {},
+    wirCreate: ctx.wirCreate !== false,
   };
 }
 
@@ -251,7 +253,8 @@ function eventsMarkup(point, ctx) {
 }
 
 function linkedWirsMarkup(point, ctx) {
-  const { t, esc, language } = context(ctx);
+  const { t, esc, language, role, offline, wirCreate } = context(ctx);
+  const canCreateWir = wirCreate && wirCanWrite(role, offline);
   const list = point.wirs.length
     ? `<ul class="itp-wir-list">${point.wirs.map(wir => {
       const status = wir.status || 'unknown';
@@ -266,10 +269,14 @@ function linkedWirsMarkup(point, ctx) {
   const latest = point.wirs[0];
   const holdNeedsWir = point.type === 'hold' && point.status === 'verified'
     && (!latest || !['passed', 'closed'].includes(latest.status));
+  const createAction = canCreateWir
+    ? `<div class="itp-wir-actions"><button type="button" class="primary" data-command="itp-wir-new" data-itp="${esc(point.id)}">${esc(t('itpWirCreate'))}</button></div>`
+    : '';
   return `<section class="itp-wirs">
     <h3>${esc(t('itpLinkedWirs'))}</h3>
     ${list}
     ${holdNeedsWir ? `<p class="note" role="note">${esc(t('itpHoldWirRequired'))}</p>` : ''}
+    ${createAction}
   </section>`;
 }
 
@@ -384,6 +391,7 @@ export function itpErrorMessage(error, translate = key => key, { verifyFamily = 
     ITP_POINT_CREATOR_EXCLUDED: 'itpErrorCreatorExcluded', ITP_POINT_NOT_FOUND: 'itpErrorNotFound',
     ITP_POINT_PROGRESS_ITEM_NOT_FOUND: 'itpErrorProgressItem',
     ITP_POINT_PLACE_NOT_FOUND: 'itpErrorReference', ITP_POINT_REVISION_NOT_FOUND: 'itpErrorReference',
+    ITP_POINT_LINK_HAS_WIRS: 'itpErrorLinkHasWirs',
     ITP_HOLD_WIR_REQUIRED: 'itpErrorHoldWirRequired',
   };
   if (keys[code]) return translate(keys[code]);

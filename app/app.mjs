@@ -336,6 +336,7 @@ const errorKeys = {
   ITP_HOLD_WIR_REQUIRED: 'itpErrorHoldWirRequired',
   ITP_POINT_CONFLICT: 'itpErrorConflict', ITP_POINT_TRANSITION: 'itpErrorTransition',
   ITP_POINT_LOCKED: 'itpErrorLocked', ITP_POINT_LINK_IMMUTABLE: 'itpErrorLinkImmutable',
+  ITP_POINT_LINK_HAS_WIRS: 'itpErrorLinkHasWirs',
   ITP_POINT_CREATOR_EXCLUDED: 'itpErrorCreatorExcluded', ITP_POINT_NOT_FOUND: 'itpErrorNotFound',
   ITP_POINT_PROGRESS_ITEM_NOT_FOUND: 'itpErrorProgressItem',
   ITP_POINT_PLACE_NOT_FOUND: 'itpErrorReference', ITP_POINT_REVISION_NOT_FOUND: 'itpErrorReference',
@@ -3751,17 +3752,37 @@ function renderWirs() {
   $('#main').removeAttribute('aria-busy');
   list.innerHTML = wirListMarkup(cached, { ...context, places: wirPlacesCache.get(selected) || [] });
 }
-async function showWirCreate() {
+async function showWirCreate(prefill = null) {
   if (!wirCanWrite(role(), offline || !navigator.onLine)) return toast(t('forbidden'));
   const selected = siteId;
+  const pointId = String(prefill?.itpPointId ?? '').trim() || null;
   showModal(t('wirsNew'), `<p role="status">${t('loading')}</p>`);
   const stamp = modalVersion;
-  const [places, itpPoints] = await Promise.all([
-    loadWirPlaces(selected, { force: true }),
-    freshApi.listQualityItpPoints(selected, { limit: QUALITY_ITP_LIST_LIMIT }).catch(() => []),
-  ]);
-  if (stamp !== modalVersion || selected !== siteId) return;
-  showModal(t('wirsNew'), wirCreateFormMarkup({ ...wirViewContext(), places, itpPoints }));
+  try {
+    const [places, listedPoints, linkedPoint] = await Promise.all([
+      loadWirPlaces(selected, { force: true }),
+      freshApi.listQualityItpPoints(selected, { limit: QUALITY_ITP_LIST_LIMIT }).catch(() => []),
+      pointId ? freshApi.getQualityItpPoint(pointId) : Promise.resolve(null),
+    ]);
+    if (stamp !== modalVersion || selected !== siteId) return;
+    const itpPoints = linkedPoint && !listedPoints.some(item => item?.id === linkedPoint.id)
+      ? [linkedPoint, ...listedPoints] : listedPoints;
+    const formPrefill = pointId ? {
+      itpPointId: pointId,
+      title: prefill?.title ?? linkedPoint?.title ?? '',
+      description: prefill?.description ?? linkedPoint?.acceptanceCriteria ?? '',
+      placeId: prefill?.placeId ?? linkedPoint?.placeId ?? '',
+      documentRevisionId: prefill?.documentRevisionId ?? linkedPoint?.documentRevisionId ?? '',
+      assetId: prefill?.assetId ?? '',
+    } : {};
+    showModal(t('wirsNew'), wirCreateFormMarkup({
+      ...wirViewContext(), places, itpPoints, prefill: formPrefill,
+    }));
+  } catch (error) {
+    if (stamp === modalVersion && selected === siteId) {
+      showModal(t('wirsNew'), `<p role="alert">${esc(errorMessage(error))}</p>`);
+    }
+  }
 }
 async function openWirDetail(row, notice = '') {
   const title = row?.displayNumber || row?.title || t('wirs');
@@ -3824,6 +3845,7 @@ async function submitWirForm(form) {
   // The write can outlive the dialog: remember which detail asked for it.
   const modalStamp = modalVersion;
   const data = Object.fromEntries(new FormData(form));
+  const itpSource = kind === 'create' ? String(form.dataset.itpPoint ?? '').trim() : '';
   const refresh = async row => {
     invalidateWirs(selected);
     invalidateItps(selected);
@@ -3848,9 +3870,11 @@ async function submitWirForm(form) {
       invalidateWirs(selected);
       invalidateItps(selected);
       if (siteId !== selected) return;
-      if (modalStamp === modalVersion) closeModal();
+      const sameModal = modalStamp === modalVersion;
+      if (sameModal) closeModal();
       if (view === 'wirs') render();
       toast(t('wirsCreated'));
+      if (itpSource && sameModal && siteId === selected) await showItpDetail(itpSource);
       return;
     }
     if (kind === 'inspect') {
@@ -3944,6 +3968,7 @@ function itpViewContext(extra = {}) {
     documents: Array.isArray(ctx.documents) ? ctx.documents : [],
     progressItems: Array.isArray(ctx.progressItems) ? ctx.progressItems : [],
     filters: ctx.filters || itpFilters,
+    wirCreate: ctx.wirCreate === undefined ? moduleVisible('wirs') : Boolean(ctx.wirCreate),
   };
 }
 function itpCacheKey(user, selected, filters) {
@@ -8697,6 +8722,7 @@ document.addEventListener('click', event => {
     'itp-new': showItpCreate,
     'itp-open': () => { void showItpDetail(id); },
     'itp-wir-open': () => { void showWirDetail(id); },
+    'itp-wir-new': () => { void showWirCreate({ itpPointId: id }); },
     'itp-reload': () => { invalidateItps(siteId); render(); },
     'itp-clear-filters': () => { itpFilters = { status: '', type: '' }; render(); },
     'reconciliation-filter': () => { reconciliationFilter = reconciliationFilter === target.dataset.kind ? '' : target.dataset.kind; render(); },

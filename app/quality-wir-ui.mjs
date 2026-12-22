@@ -57,7 +57,7 @@ export const wirMessageKeys = Object.freeze([
   'wirOutcomeRequired', 'wirLinkNcr', 'wirNoNcr', 'wirSelfInspectNote',
   'wirClose', 'wirCloseHint', 'wirCancel', 'wirCancelHint', 'wirCancelReasonRequired',
   'wirPlaceChoose', 'wirPlaceRequired', 'wirUuidHint', 'wirNoPlace',
-  'wirItpPointChoose', 'wirItpPointHint', 'wirNoItpPoint',
+  'wirItpPointChoose', 'wirItpPointHint', 'wirItpPointLockedHint', 'wirNoItpPoint',
   'wirErrorConflict', 'wirErrorTransition', 'wirErrorSelfInspect', 'wirErrorNotFound', 'wirErrorEvidenceFrozen',
   'wirErrorReference', 'wirErrorRevisionNotIssued', 'wirErrorNumberExists', 'wirErrorForbidden',
   'wirErrorItpPointNotFound', 'wirErrorItpPointMismatch',
@@ -103,6 +103,8 @@ function context(ctx = {}) {
     ncrs: Array.isArray(ctx.ncrs) ? ctx.ncrs : [],
     wirs: Array.isArray(ctx.wirs) ? ctx.wirs : [],
     itpPoints: Array.isArray(ctx.itpPoints) ? ctx.itpPoints : [],
+    prefill: ctx.prefill && typeof ctx.prefill === 'object' && !Array.isArray(ctx.prefill)
+      ? ctx.prefill : {},
   };
 }
 
@@ -306,24 +308,34 @@ function optionalReference(name, labelKey, value, ctx, id, hintKey = 'wirUuidHin
 // site with places gets a select; an empty list falls back to the identifier the
 // register already knows, never to a guessed place.
 function placeControl(ctx) {
-  const { t, esc } = context(ctx);
+  const { t, esc, prefill } = context(ctx);
   const places = placeOptions(ctx);
   if (!places.length) {
     return `<label class="field" for="wir-place"><span>${esc(t('wirPlace'))} *</span>
-      <input id="wir-place" name="placeId" required maxlength="36" autocomplete="off">
+      <input id="wir-place" name="placeId" required maxlength="36" autocomplete="off" value="${esc(prefill.placeId ?? '')}">
       <small>${esc(t('wirPlaceRequired'))}</small></label>`;
   }
   return `<label class="field" for="wir-place"><span>${esc(t('wirPlace'))} *</span>
     <select id="wir-place" name="placeId" required>
       <option value="">${esc(t('wirPlaceChoose'))}</option>
-      ${places.map(place => `<option value="${esc(place.id)}">${esc(place.name || t('coreUnknown'))}</option>`).join('')}
+      ${places.map(place => `<option value="${esc(place.id)}"${prefill.placeId === place.id ? ' selected' : ''}>${esc(place.name || t('coreUnknown'))}</option>`).join('')}
     </select></label>`;
 }
 
 // Sites with ITP points use their stable ids. The free-text code remains only
 // as the compatibility path for registers that have no ITP points yet.
 function itpPointControl(ctx) {
-  const { t, esc, itpPoints } = context(ctx);
+  const { t, esc, itpPoints, prefill } = context(ctx);
+  if (prefill.itpPointId) {
+    const point = itpPoints.find(item => item?.id === prefill.itpPointId);
+    const label = point
+      ? `${point.code || t('coreUnknown')} · ${point.title || t('coreUnknown')}`
+      : t('coreUnknown');
+    return `<label class="field" for="wir-itp-display"><span>${esc(t('wirItpPoint'))}</span>
+      <input id="wir-itp" type="hidden" name="itpPointId" value="${esc(prefill.itpPointId)}">
+      <input id="wir-itp-display" value="${esc(label)}" readonly aria-readonly="true">
+      <small>${esc(t('wirItpPointLockedHint'))}</small></label>`;
+  }
   const points = itpPoints.filter(point => point && point.id);
   if (!points.length) {
     return `<label class="field" for="wir-itp"><span>${esc(t('wirItpPoint'))} <small>(${esc(t('optional'))})</small></span>
@@ -337,21 +349,21 @@ function itpPointControl(ctx) {
 }
 
 export function wirCreateFormMarkup(ctx = {}) {
-  const { t, esc } = context(ctx);
-  return `<form id="wir-create-form" data-wir-form="create">
+  const { t, esc, prefill } = context(ctx);
+  return `<form id="wir-create-form" data-wir-form="create"${prefill.itpPointId ? ` data-itp-point="${esc(prefill.itpPointId)}"` : ''}>
     <div class="form-error" role="alert" tabindex="-1" hidden></div>
     <div class="form-grid">
       <label class="field full" for="wir-title"><span>${esc(t('wirTitleField'))} *</span>
-        <input id="wir-title" name="title" required maxlength="300" autocomplete="off"></label>
+        <input id="wir-title" name="title" required maxlength="300" autocomplete="off" value="${esc(prefill.title ?? '')}"></label>
       <label class="field full" for="wir-description"><span>${esc(t('wirDescription'))} *</span>
-        <textarea id="wir-description" name="description" rows="3" required maxlength="20000"></textarea></label>
+        <textarea id="wir-description" name="description" rows="3" required maxlength="20000">${esc(prefill.description ?? '')}</textarea></label>
       ${placeControl(ctx)}
-      ${optionalReference('assetId', 'wirAsset', '', ctx, 'wir-asset')}
-      ${optionalReference('documentRevisionId', 'wirDocumentRevision', '', ctx, 'wir-revision')}
+      ${optionalReference('assetId', 'wirAsset', prefill.assetId ?? '', ctx, 'wir-asset')}
+      ${optionalReference('documentRevisionId', 'wirDocumentRevision', prefill.documentRevisionId ?? '', ctx, 'wir-revision')}
       ${itpPointControl(ctx)}
       <label class="field" for="wir-external"><span>${esc(t('wirExternalReference'))} <small>(${esc(t('optional'))})</small></span>
-        <input id="wir-external" name="externalReference" maxlength="300" autocomplete="off"></label>
-      ${optionalReference('supersedesWirId', 'wirSupersedes', '', ctx, 'wir-supersedes')}
+        <input id="wir-external" name="externalReference" maxlength="300" autocomplete="off" value="${esc(prefill.externalReference ?? '')}"></label>
+      ${optionalReference('supersedesWirId', 'wirSupersedes', prefill.supersedesWirId ?? '', ctx, 'wir-supersedes')}
     </div>
     <p class="note">${esc(t('wirsCreateHint'))}</p>
     <div class="form-actions"><button type="button" data-command="close-modal">${esc(t('cancel'))}</button>

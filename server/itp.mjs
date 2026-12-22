@@ -346,6 +346,19 @@ export async function updateItpPoint(db, id, input = {}, user) {
       const placeId = placeProvided ? await placeReference(tx, row.site_id, payload.place_id) : row.place_id;
       const revisionId = revisionProvided
         ? await revisionReference(tx, row.site_id, payload.document_revision_id) : row.document_revision_id;
+      const referenceChanged = (placeProvided && placeId !== row.place_id)
+        || (revisionProvided && revisionId !== row.document_revision_id);
+      if (referenceChanged) {
+        // Serialize reference edits with WIR creation, which locks the site
+        // before checking the point's place and revision.
+        await tx.run('UPDATE sites SET id = id WHERE id = ?', row.site_id);
+        const linkedWir = await tx.get(`SELECT id FROM quality_wirs
+          WHERE site_id = ? AND itp_point_id = ? LIMIT 1`, row.site_id, pointId);
+        if (linkedWir) {
+          fail(409, 'An ITP point with linked WIRs cannot change its place or document revision.',
+            'ITP_POINT_LINK_HAS_WIRS');
+        }
+      }
       const at = new Date().toISOString();
       const updated = await tx.run(`UPDATE itp_points
         SET code = ?, title = ?, acceptance_criteria = ?, place_id = ?, document_revision_id = ?,
