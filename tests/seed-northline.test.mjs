@@ -34,6 +34,8 @@ const EXPECTED = {
   correspondence_transmittal_items: 4, correspondence_snapshots: 10,
   quality_ncr_counters: 2, quality_ncrs: 12, quality_ncr_responses: 8, quality_ncr_events: 30,
   quality_wir_counters: 2, quality_wirs: 12, quality_wir_events: 24,
+  registry_companies: 8, registry_teams: 6,
+  itp_points: 18, itp_point_events: 48, punch_items: 12, punch_item_events: 34,
 };
 
 async function snapshot(db) {

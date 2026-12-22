@@ -43,7 +43,7 @@ const EXPECTED = {
   tasks: 82,
   diary: 249,
   attachments: NORTHLINE_ATTACHMENTS + FITT_MEDIA,
-  demo_seed_records: 8140 + FITT_MEDIA,
+  demo_seed_records: 8392 + FITT_MEDIA,
   demo_sandbox_sites: 7,
 };
 

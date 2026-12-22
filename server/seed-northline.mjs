@@ -479,6 +479,181 @@ const WIRS = [
     null, null, 3, null, null],
 ];
 
+// ITP register. A hold always names one Site Progress item; a witness may
+// name one too. Verification and release are separate acts by members other
+// than the creator, and a released hold has its latest linked WIR passed or
+// closed. Entries: code, type, place, progress item index or null, document
+// reference or null, title pair, acceptance criteria pair, creation [day, time,
+// role], timeline steps [event, day, time, role, note pair|null]. Roles are
+// 'e' (editor), 'o' (owner), 'v' (verifier).
+const ITPS = [
+  ['4.1-03', 'hold', 'L1', 0, ['NL-PRC-01', 'P.02'],
+    ['Punto di attesa per le rulliere della linea 2', 'Hold point for the line 2 roller sections'],
+    ['Rulli sostituiti e sezione a scorrimento libero su dieci giri completi.',
+      'Rollers replaced and the section running freely over ten complete revolutions.'],
+    [15, '09:00', 'e'], [
+      ['ready', 16, '09:00', 'e', ['Sezione pronta per la verifica indipendente.',
+        'Section ready for independent verification.']],
+      ['rejected', 17, '14:00', 'o', ['Tre rulli ancora grippati durante il controllo: ripresentare dopo la sostituzione.',
+        'Three rollers still seized during the check: resubmit after replacement.']],
+    ]],
+  ['6.1-02', 'hold', 'L1', 6, ['NL-PRC-02', 'P.01'],
+    ['Punto di attesa della passerella portacavi linea 1', 'Hold point for the line 1 cable tray'],
+    ['Dodici metri posati, supporti serrati alla coppia e fissaggi completi.',
+      'Twelve metres installed, supports torqued and all fixings complete.'],
+    [6, '09:00', 'e'], [
+      ['ready', 7, '09:00', 'e', ['Passerella completata e pronta per l’ispezione.',
+        'Cable tray complete and ready for inspection.']],
+      ['verified', 7, '15:00', 'o', ['Ispezione indipendente conforme alla procedura.',
+        'Independent inspection conforms to the procedure.']],
+      ['released', 8, '10:00', 'v', ['Rilascio registrato dopo il passaggio della WIR.',
+        'Release recorded after the WIR passed.']],
+    ]],
+  ['5.1-01', 'hold', 'RBA', 5, ['NL-RPT-02', 'P.01'],
+    ['Punto di attesa dei montanti della campata A', 'Hold point for the bay A uprights'],
+    ['Otto montanti entro la tolleranza di verticalità con fissaggi completi.',
+      'Eight uprights within plumb tolerance with all fixings complete.'],
+    [8, '09:00', 'e'], [
+      ['ready', 8, '10:00', 'e', ['Montanti pronti per la verifica indipendente.',
+        'Uprights ready for independent verification.']],
+      ['verified', 9, '09:00', 'o', ['Verticalità e fissaggi verificati sul posto.',
+        'Plumb and fixings verified on site.']],
+      ['released', 9, '15:00', 'v', ['Rilascio registrato dopo l’ispezione superata.',
+        'Release recorded after the passed inspection.']],
+    ]],
+  ['6.3-03', 'hold', 'QC1', 3, ['NL-DRW-03', 'P.02'],
+    ['Punto di attesa del cablaggio del quadro Q01', 'Hold point for the Q01 panel wiring'],
+    ['Venti terminazioni corrispondono allo schema di prova e alla distinta aggiornata.',
+      'Twenty terminations match the test drawing and updated schedule.'],
+    [15, '09:00', 'e'], [
+      ['ready', 16, '09:00', 'e', ['Terminazioni pronte per l’ispezione indipendente.',
+        'Terminations ready for independent inspection.']],
+    ]],
+  ['4.3-01', 'hold', 'MPS', 4, null,
+    ['Punto di attesa del nastro di trasferimento', 'Hold point for the transfer belt'],
+    ['Centratura e tensione del nastro confermate prima del collegamento alla linea.',
+      'Belt tracking and tension confirmed before connection to the line.'],
+    [9, '09:00', 'e'], []],
+  ['8.1-01', 'witness', 'TB1', null, ['NL-PLN-01', 'P.01'],
+    ['Punto di testimonianza dei cicli a vuoto', 'Witness point for the no-load cycles'],
+    ['Dieci cicli registrati senza arresti inattesi.',
+      'Ten cycles recorded without unexpected stops.'],
+    [10, '09:00', 'e'], []],
+  ['6.2-01', 'witness', 'L2', null, ['NL-PRC-02', 'P.01'],
+    ['Punto di testimonianza delle etichette dei cavi', 'Witness point for the cable labels'],
+    ['Dodici cavi etichettati su entrambe le estremità.',
+      'Twelve cables labelled at both ends.'],
+    [10, '09:00', 'e'], [
+      ['ready', 11, '09:00', 'e', ['Etichettatura completata e pronta per la testimonianza.',
+        'Labelling complete and ready for witnessing.']],
+      ['notified', 12, '09:00', 'e', ['Testimone avvisato dell’ispezione del 18.',
+        'Witness notified of the inspection on day 18.']],
+    ]],
+  ['8.2-01', 'witness', 'TB2', null, ['NL-PLN-01', 'P.02'],
+    ['Punto di testimonianza delle prove a carico', 'Witness point for the loaded trials'],
+    ['Cinque trasferimenti registrati senza inceppamenti.',
+      'Five transfers recorded without jams.'],
+    [12, '09:00', 'e'], [
+      ['ready', 13, '09:00', 'e', ['Banco di prova pronto per il carico campione.',
+        'Test bench ready for the trial load.']],
+      ['verified', 14, '11:00', 'o', ['Cinque trasferimenti osservati senza inceppamenti.',
+        'Five transfers observed without jams.']],
+    ]],
+  ['6.3-01', 'witness', 'QC1', null, ['NL-DRW-03', 'P.02'],
+    ['Punto di testimonianza della continuità dei morsetti', 'Witness point for terminal continuity'],
+    ['Quattro misure di continuità riportate nel verbale di prova.',
+      'Four continuity readings recorded in the test record.'],
+    [13, '09:00', 'e'], [
+      ['ready', 14, '09:00', 'e', ['Morsetti pronti per la misura.',
+        'Terminals ready for measurement.']],
+      ['waived', 15, '10:00', 'o', ['Esonero registrato: continuità coperta dal collaudo del quadro.',
+        'Waiver recorded: continuity covered by the panel commissioning.']],
+    ]],
+];
+
+const ITP_INDEX = new Map(ITPS.map(([code], index) => [code, index]));
+
+// Registry entries used as punch responsibilities. The existing narrative
+// companies and crews are reused so the punch list never names a contractor
+// that is absent from the site registry.
+const REGISTRY_COMPANIES = [
+  ['mechanical', 'Montaggi Tramagel — simulazione', 'Flintmere Mechanical — simulation'],
+  ['electrical', 'Impianti Veltoluce — simulazione', 'Copperquill Electrical — simulation'],
+  ['controls', 'Controlli Listarovo — simulazione', 'Nacrewharf Controls — simulation'],
+  ['supplier', 'Forniture Ramofuso — simulazione', 'Coilfen Supplies — simulation'],
+];
+
+const REGISTRY_TEAMS = [
+  ['mechanical', 'mechanical', ['Squadra montaggi', 'Installation crew']],
+  ['electrical', 'electrical', ['Squadra cablaggi', 'Wiring crew']],
+  ['controls', 'controls', ['Squadra prove', 'Test crew']],
+];
+
+// Punch list. Entries: area [kind, code], severity, responsibility
+// [kind, discipline], title pair, description pair, request [day, time], and
+// timeline steps [event, day, time, role, note pair|null]. The blocking open
+// item on place L1 is the area the handover dossier of the next slice will
+// publish, so the exceptions rule marks it inside that perimeter.
+const PUNCHES = [
+  [['place', 'L1'], 'blocking', ['company', 'mechanical'],
+    ['Perni di fissaggio mancanti sulla rulliera 1', 'Missing fixing pins on roller conveyor 1'],
+    ['Su quattro supporti della linea 1 mancano i perni di sicurezza: la rulliera non è utilizzabile in sicurezza.',
+      'Four supports on line 1 are missing their safety pins: the conveyor cannot be used safely.'],
+    [17, '09:00'], []],
+  [['asset', 'A09'], 'blocking', ['team', 'mechanical'],
+    ['Sportello del quadro Q01 danneggiato', 'Damaged door on panel Q01'],
+    ['Lo sportello del quadro principale non si chiude: protezione delle parti in tensione incompleta.',
+      'The main panel door does not close: protection of live parts is incomplete.'],
+    [16, '09:00'], [
+      ['started', 17, '08:00', 'e', ['Squadra incaricata della sostituzione dello sportello.',
+        'Crew assigned to replace the door.']],
+    ]],
+  [['place', 'L2'], 'major', ['company', 'electrical'],
+    ['Guaina danneggiata sul cavo di alimentazione', 'Damaged sheath on the power cable'],
+    ['Tratto di guaina tagliato sul cavo del motore della linea 2; continuità intatta.',
+      'Cut sheath section on the line 2 motor cable; continuity intact.'],
+    [14, '09:00'], [
+      ['started', 14, '11:00', 'e', ['Avviato il ripristino della guaina.',
+        'Sheath repair started.']],
+      ['resolved', 15, '10:00', 'e', ['Guaina ripristinata e fascettata sulla canalina.',
+        'Sheath restored and strapped to the tray.']],
+    ]],
+  [['place', 'QC1'], 'major', ['team', 'electrical'],
+    ['Serraggio insufficiente delle morsettiere', 'Insufficient terminal tightening'],
+    ['Sei morsetti del quadro Q01 sotto la coppia prescritta dalla distinta di collaudo.',
+      'Six terminals of panel Q01 below the torque required by the test schedule.'],
+    [15, '09:00'], [
+      ['started', 15, '10:00', 'e', ['Serraggio ripetuto con chiave tarata.',
+        'Tightening repeated with a calibrated wrench.']],
+      ['resolved', 16, '10:00', 'e', ['Sei morsetti serrati alla coppia prescritta.',
+        'Six terminals tightened to the prescribed torque.']],
+      ['verified', 17, '09:00', 'o', ['Controllo indipendente della coppia superato.',
+        'Independent torque check passed.']],
+    ]],
+  [['place', 'MPS'], 'minor', ['company', 'controls'],
+    ['Etichette di magazzino non aggiornate', 'Warehouse labels not updated'],
+    ['Tre posizioni del magazzino imballi riportano ancora la vecchia codifica.',
+      'Three packaging store positions still show the old code.'],
+    [13, '09:00'], [
+      ['started', 13, '11:00', 'e', ['Sostituzione delle etichette in corso.',
+        'Label replacement under way.']],
+      ['resolved', 14, '10:00', 'e', ['Etichette sostituite su tutte le posizioni.',
+        'Labels replaced on all positions.']],
+      ['verified', 15, '09:00', 'o', ['Verifica a campione delle etichette superata.',
+        'Sample label verification passed.']],
+      ['closed', 16, '11:00', 'v', ['Voce chiusa dopo la verifica.',
+        'Item closed after verification.']],
+    ]],
+  [['place', 'TB1'], 'minor', ['team', 'controls'],
+    ['Cavo di prova lasciato sul banco', 'Test cable left on the bench'],
+    ['Il cavo del banco 1 non era riconsegnato a fine turno, ma la prolunga è risultata integra: segnalazione respinta.',
+      'The bench 1 cable was not returned after the shift, but the extension was intact: report rejected.'],
+    [18, '09:00'], [
+      ['rejected', 18, '15:00', 'o', ['Voce respinta: il cavo era già stato riconsegnato dal tecnico di turno.',
+        'Item rejected: the cable had already been returned by the shift technician.']],
+    ]],
+];
+
 // WBS code and the place where that item's work happens. A deliberate subset:
 // only part of the WBS tree carries an explicit place link.
 const WBS_PLACE_CODES = [
@@ -759,7 +934,7 @@ const INSPECTIONS = [
 // REFERENCE_DAY, so they follow the shift and must not be shifted twice. Today the
 // walk only sees offsets, but a literal date added to any of these registers moves
 // with the reference day instead of stranding the fixture in November.
-shiftFixtureDates([DOCUMENTS, CORRESPONDENCE, NCRS, WIRS, TASKS, DEVIATIONS, DIARY, NIGHTS, TRIALS, PEOPLE,
+shiftFixtureDates([DOCUMENTS, CORRESPONDENCE, NCRS, WIRS, ITPS, PUNCHES, TASKS, DEVIATIONS, DIARY, NIGHTS, TRIALS, PEOPLE,
   CERTIFICATES, TOOLS, HSE_EVENTS, INSPECTIONS, ASSETS, ASSET_MOVES, ASSET_REPLACEMENTS], SITE_DELTA);
 
 export function buildDataset() {
@@ -831,9 +1006,12 @@ export function buildDataset() {
     addLogistics(context);
     addPlaces(context);
     addAssets(context);
+    addRegistry(context);
     addDocumentsAndCorrespondence(context);
     addNcrs(context);
+    addItpPoints(context);
     addWirs(context);
+    addPunchItems(context);
   }
   return tables;
 }
@@ -1291,6 +1469,24 @@ function addAssets({ site, key, day, local, company, editor, addSite }) {
 // The document and correspondence registers follow the modules: the file of a
 // revision lives in the shared attachments table as metadata only, exactly as
 // the diary rows above do, and states are derived from events, never stored.
+function addRegistry({ key, stamp, owner, local, addSite }) {
+  for (const [discipline, it, en] of REGISTRY_COMPANIES) {
+    const name = local([it, en]);
+    addSite('registry_companies', {
+      id: key('registry-company', discipline), name, search_name: name.toLocaleLowerCase('en'),
+      archived_at: null, revision: 1, created_at: stamp(0), created_by: owner.id,
+    });
+  }
+  for (const [discipline, lead, names] of REGISTRY_TEAMS) {
+    const name = local(names);
+    addSite('registry_teams', {
+      id: key('registry-team', discipline), name, search_name: name.toLocaleLowerCase('en'),
+      lead_company_id: key('registry-company', lead), archived_at: null, revision: 1,
+      created_at: stamp(0), created_by: owner.id,
+    });
+  }
+}
+
 function addDocumentsAndCorrespondence({ site, key, day, owner, editor, local, company, addSite }) {
   const draftAt = index => at(day(index), '10:00');
   const issueAt = index => at(day(index), '15:00');
@@ -1623,7 +1819,9 @@ function addWirs({ site, key, day, owner, editor, local, addSite }) {
       title: local(title), description: local(description), place_id: key('place', place),
       asset_id: asset ? key('asset', asset) : null,
       document_revision_id: reference ? revisionId(reference) : null,
-      itp_point_code: itp, requested_by_id: editor.id, requested_at: requestedAt,
+      itp_point_code: itp,
+      itp_point_id: itp && ITP_INDEX.has(itp) ? key('itp-point', ITP_INDEX.get(itp)) : null,
+      requested_by_id: editor.id, requested_at: requestedAt,
       inspector_id: inspectorId, inspected_at: inspectedAt, outcome_note: outcomeNote,
       quality_ncr_id: qualityNcrId,
       supersedes_wir_id: supersedes === null ? null : key('wir', supersedes),
@@ -1644,6 +1842,116 @@ function addWirs({ site, key, day, owner, editor, local, addSite }) {
     }
   }
   addSite('quality_wir_counters', { last_number: WIRS.length });
+}
+
+// The ITP register replays the module's transitions onto deterministic rows:
+// the creation event is version 1 and every recorded act increments the head
+// and carries the same version. The creator never verifies, rejects or
+// releases their own point; released holds keep their verified evidence and
+// cascade their events when the head is removed by an explicit reset.
+function addItpPoints({ site, key, day, owner, editor, verifier, local, addSite }) {
+  const actor = role => role === 'e' ? editor : role === 'v' ? verifier : owner;
+  const revisionId = reference => {
+    const documentIndex = DOCUMENTS.findIndex(entry => entry[0] === reference[0]);
+    const revisionIndex = DOCUMENTS[documentIndex][3].findIndex(revision => revision[0] === reference[1]);
+    return key('document-revision', documentIndex, revisionIndex);
+  };
+  for (const [index, entry] of ITPS.entries()) {
+    const [code, type, place, itemIndex, reference, title, criteria, created, steps] = entry;
+    const pointId = key('itp-point', index);
+    const createdAt = at(day(created[0]), created[1]);
+    const createdBy = actor(created[2]);
+    let status = 'planned';
+    let verifiedById = null, verifiedAt = null;
+    let releasedById = null, releasedAt = null;
+    let rejectedById = null, rejectedAt = null;
+    const events = [{
+      id: key('itp-event', index, 0), point_id: pointId, site_id: key(), event: 'created',
+      actor_id: createdBy.id, at: createdAt, note: null, version: 1,
+    }];
+    for (const [stepIndex, [event, stepDay, time, role, note]] of steps.entries()) {
+      const user = actor(role);
+      const when = at(day(stepDay), time);
+      const nextStatus = event === 'notified' ? status : event === 'waived' ? 'released' : event;
+      if (event === 'verified') { verifiedById = user.id; verifiedAt = when; }
+      if (nextStatus === 'released') { releasedById = user.id; releasedAt = when; }
+      if (nextStatus === 'rejected') { rejectedById = user.id; rejectedAt = when; }
+      status = nextStatus;
+      events.push({
+        id: key('itp-event', index, stepIndex + 1), point_id: pointId, site_id: key(), event,
+        actor_id: user.id, at: when, note: note ? local(note) : null, version: stepIndex + 2,
+      });
+    }
+    addSite('itp_points', {
+      id: pointId, code, type, title: local(title), acceptance_criteria: local(criteria),
+      place_id: place ? key('place', place) : null,
+      site_progress_item_id: itemIndex === null ? null : key('progress-item', itemIndex),
+      document_revision_id: reference ? revisionId(reference) : null,
+      status, version: events.length, created_by: createdBy.id, created_at: createdAt,
+      updated_at: events.at(-1).at, verified_by: verifiedById, verified_at: verifiedAt,
+      released_by: releasedById, released_at: releasedAt, rejected_by: rejectedById, rejected_at: rejectedAt,
+    });
+    for (const event of events) addSite('itp_point_events', event);
+  }
+}
+
+// The punch list mirrors the register statuses and independent verification:
+// resolver and verifier are different members, a rejected item keeps its
+// reason and a closed item has its verification and closing acts. History is
+// append-only; the head is the only deletion entry point for a reset.
+function addPunchItems({ site, key, day, editor, owner, verifier, local, addSite }) {
+  const actor = role => role === 'e' ? editor : role === 'v' ? verifier : owner;
+  for (const [index, entry] of PUNCHES.entries()) {
+    const [areaRef, severity, responsibility, title, description, requested, steps] = entry;
+    const itemId = key('punch-item', index);
+    const requestedAt = at(day(requested[0]), requested[1]);
+    const createdBy = editor;
+    const events = [{
+      id: key('punch-event', index, 0), item_id: itemId, site_id: key(), event: 'created',
+      actor_id: createdBy.id, at: requestedAt, note: null, version: 1,
+    }];
+    let status = 'open';
+    let resolutionNote = null, resolvedById = null, resolvedAt = null;
+    let verifiedById = null, verifiedAt = null;
+    let closedById = null, closedAt = null;
+    let rejectedById = null, rejectedAt = null, rejectionNote = null;
+    for (const [stepIndex, [event, stepDay, time, role, note]] of steps.entries()) {
+      const user = actor(role);
+      const when = at(day(stepDay), time);
+      const text = note ? local(note) : null;
+      if (event === 'started') status = 'in_progress';
+      else if (event === 'resolved') {
+        status = 'resolved';
+        resolutionNote = text; resolvedById = user.id; resolvedAt = when;
+      } else if (event === 'verified') {
+        status = 'verified'; verifiedById = user.id; verifiedAt = when;
+      } else if (event === 'closed') {
+        status = 'closed'; closedById = user.id; closedAt = when;
+      } else if (event === 'rejected') {
+        status = 'rejected'; rejectedById = user.id; rejectedAt = when; rejectionNote = text;
+      }
+      events.push({
+        id: key('punch-event', index, stepIndex + 1), item_id: itemId, site_id: key(), event,
+        actor_id: user.id, at: when, note: text, version: stepIndex + 2,
+      });
+    }
+    const [areaKind, areaCode] = areaRef;
+    const [responsibilityKind, discipline] = responsibility;
+    addSite('punch_items', {
+      id: itemId,
+      place_id: areaKind === 'place' ? key('place', areaCode) : null,
+      asset_id: areaKind === 'asset' ? key('asset', areaCode) : null,
+      title: local(title), description: local(description), severity,
+      responsible_team_id: responsibilityKind === 'team' ? key('registry-team', discipline) : null,
+      responsible_company_id: responsibilityKind === 'company' ? key('registry-company', discipline) : null,
+      requested_at: requestedAt, status, version: events.length,
+      resolution_note: resolutionNote, resolved_by: resolvedById, resolved_at: resolvedAt,
+      verified_by: verifiedById, verified_at: verifiedAt, closed_by: closedById, closed_at: closedAt,
+      rejected_by: rejectedById, rejected_at: rejectedAt, rejection_note: rejectionNote,
+      created_by: createdBy.id, created_at: requestedAt, updated_at: events.at(-1).at,
+    });
+    for (const event of events) addSite('punch_item_events', event);
+  }
 }
 
 // Keys also define the reset scope. Task events use their logical key because
@@ -2062,6 +2370,12 @@ const declarationRegisterTables = new Set(['progress_declarations', 'progress_de
 // NCR; the counters follow the heads they allocated.
 const qualityRegisterTables = new Set(['quality_ncr_counters', 'quality_ncr_responses', 'quality_ncr_events',
   'quality_ncrs', 'quality_wir_counters', 'quality_wir_events', 'quality_wirs']);
+// ITP and punch history cascades from their heads; the weekly snapshot items
+// and events cascade from the snapshot/commitment heads in that order.
+const itpRegisterTables = new Set(['itp_points', 'itp_point_events']);
+const punchRegisterTables = new Set(['punch_items', 'punch_item_events']);
+const weeklyRegisterTables = new Set(['weekly_commitments', 'weekly_commitment_snapshots',
+  'weekly_commitment_snapshot_items', 'weekly_commitment_events']);
 
 // Removal in the foreign-key-safe order: children before parents, except the
 // append-only registers above, whose heads go first so their own cascades take
@@ -2086,6 +2400,12 @@ async function removeFixtures(tx, tables, { shells = true } = {}) {
   for (const table of ['quality_wirs', 'quality_ncrs', 'quality_wir_counters', 'quality_ncr_counters']) {
     await deleteFixtures(tx, tables, table, removable);
   }
+  // WIRs are gone first because their optional ITP link is restrictive; the
+  // ITP heads then cascade their events. Weekly snapshots are removed before
+  // commitments because snapshot items still name the commitment head.
+  for (const table of ['itp_points', 'punch_items', 'weekly_commitment_snapshots', 'weekly_commitments']) {
+    await deleteFixtures(tx, tables, table, removable);
+  }
   for (const table of ['correspondence_transmittal_items', 'correspondence_recipients',
     'correspondence', 'documents']) {
     await deleteFixtures(tx, tables, table, removable);
@@ -2093,7 +2413,8 @@ async function removeFixtures(tx, tables, { shells = true } = {}) {
   await deleteFixtures(tx, tables, 'progress_declarations', removable);
   for (const [table, rows] of [...tables].reverse()) {
     if (documentRegisterTables.has(table) || qualityRegisterTables.has(table)
-      || declarationRegisterTables.has(table)) continue;
+      || declarationRegisterTables.has(table) || itpRegisterTables.has(table)
+      || punchRegisterTables.has(table) || weeklyRegisterTables.has(table)) continue;
     if (!shells && (table === 'sites' || table === 'users')) continue;
     if (table === 'users') {
       const placeholders = rows.map(() => '?').join(', ');
