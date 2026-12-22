@@ -394,6 +394,8 @@ function clearSession(invalidate = false) {
   if (typeof weeklyCache !== 'undefined') { weeklyCache.clear(); weeklyLoading.clear(); }
   if (typeof lookaheadDetailCache !== 'undefined') lookaheadDetailCache.clear();
   if (typeof lookaheadEpoch !== 'undefined') lookaheadEpoch += 1;
+  if (typeof lookaheadDetailId !== 'undefined') lookaheadDetailId = null;
+  if (typeof lookaheadOffset !== 'undefined') lookaheadOffset = 0;
   session = null; privacyNotice = null; pendingLanguage = undefined; language = interfaceLanguage(); actor = ''; siteId = undefined; loadError = null; offlineScope = undefined; if (!sessionExpiredNotice) pendingOps = [];
   state = { sites: [], tasks: [], diary: [], attachments: [] };
   filters = { search: '', status: '', person: '', priority: '', kind: '' };
@@ -4482,7 +4484,11 @@ async function loadLookaheadDetail(id) {
 
 function renderLookahead() {
   if (view !== 'lookahead' || !moduleVisible('lookahead')) return;
-  const actions = button('lookaheadReload', 'lookahead-reload');
+  // The detail is a sub-view: the explicit back action returns to the list and
+  // always clears the selection, so a later site or session reset never asks
+  // for the old commitment id.
+  const back = lookaheadDetailId ? button('lookaheadBack', 'lookahead-back') : '';
+  const actions = back + button('lookaheadReload', 'lookahead-reload');
   $('#main').innerHTML = heading('lookahead', 'lookaheadSub', actions);
   if (offline || !navigator.onLine) {
     $('#main').insertAdjacentHTML('beforeend', empty('coreOnlineOnly', 'coreOnlineHint'));
@@ -8387,6 +8393,8 @@ function selectSite(id) {
   if (typeof weeklyCache !== 'undefined') { weeklyCache.clear(); weeklyLoading.clear(); }
   if (typeof lookaheadDetailCache !== 'undefined') lookaheadDetailCache.clear();
   if (typeof lookaheadEpoch !== 'undefined') lookaheadEpoch += 1;
+  if (typeof lookaheadDetailId !== 'undefined') lookaheadDetailId = null;
+  if (typeof lookaheadOffset !== 'undefined') lookaheadOffset = 0;
   // The place filter is site-specific: keep it across a site switch and the
   // register asks the new site for a place it does not have.
   wirFilters = { ...wirFilters, placeId: '' };
@@ -9287,9 +9295,10 @@ document.addEventListener('click', event => {
     'itp-wir-open': () => { void showWirDetail(id); },
     'itp-wir-new': () => { void showWirCreate({ itpPointId: id }); },
     'itp-reload': () => { invalidateItps(siteId); render(); },
-    'lookahead-reload': () => { invalidateLookahead(siteId); render(); },
-    'lookahead-week-prev': () => { lookaheadOffset = Math.max(lookaheadOffsetBounds().min, lookaheadOffset - 1); render(); },
-    'lookahead-week-next': () => { lookaheadOffset = Math.min(lookaheadOffsetBounds().max, lookaheadOffset + 1); render(); },
+    'lookahead-reload': () => { lookaheadDetailId = null; invalidateLookahead(siteId); render(); },
+    'lookahead-back': () => { lookaheadDetailId = null; lookaheadEpoch += 1; render(); },
+    'lookahead-week-prev': () => { lookaheadDetailId = null; lookaheadOffset = Math.max(lookaheadOffsetBounds().min, lookaheadOffset - 1); lookaheadEpoch += 1; render(); },
+    'lookahead-week-next': () => { lookaheadDetailId = null; lookaheadOffset = Math.min(lookaheadOffsetBounds().max, lookaheadOffset + 1); lookaheadEpoch += 1; render(); },
     'lookahead-open': () => { void showLookaheadDetail(id); },
     'itp-clear-filters': () => { itpFilters = { status: '', type: '' }; render(); },
     'punch-new': () => {

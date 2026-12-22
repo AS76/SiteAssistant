@@ -68,7 +68,7 @@ function lookaheadUi({
     language: 'it',
     t: key => messages.it[key] ?? key,
     esc,
-    heading: title => `<h1>${title}</h1>`,
+    heading: (title, _subtitle, actions = '') => `<h1>${title}</h1>${actions}`,
     empty: (title, hint) => `<div class="empty">${title}:${hint}</div>`,
     button: (key, command) => `<button type="button" data-command="${command}">${key}</button>`,
     $: selector => nodes[selector],
@@ -94,6 +94,12 @@ function lookaheadUi({
       lookaheadOffsetBounds, lookaheadFutureWeeks, loadLookaheadWeekData, loadLookaheadDetail };
   `, context);
   Object.assign(context, context.__lookahead);
+  context.render = () => context.renderLookahead();
+  // The real command handlers are extracted from the shell so their resets can
+  // be exercised against the lookahead state.
+  const commandLines = appSource.split('\n')
+    .filter(line => /^\s+'lookahead-(reload|back|week-prev|week-next|open)':/.test(line));
+  runInNewContext(`this.__commands = {\n${commandLines.join('\n')}\n};`, context);
   return { context, nodes };
 }
 
@@ -461,7 +467,7 @@ test('the shell wires lookahead as the third La Regia entry, online-only and wit
   assert.match(appSource, /lookahead: renderLookahead/);
   assert.match(appSource, /lookahead: 'moduli\/attivita\/'/);
   assert.match(appSource, /module !== 'punch' && module !== 'lookahead'/);
-  assert.match(appSource, /'lookahead-reload': \(\) => \{ invalidateLookahead\(siteId\); render\(\); \}/);
+  assert.match(appSource, /'lookahead-reload': \(\) => \{ lookaheadDetailId = null; invalidateLookahead\(siteId\); render\(\); \}/);
   assert.match(appSource, /'lookahead-week-prev':/);
   assert.match(appSource, /'lookahead-week-next':/);
   assert.match(appSource, /'lookahead-open': \(\) => \{ void showLookaheadDetail\(id\); \}/);
@@ -615,8 +621,94 @@ test('week navigation selects concluded past weeks while the strip stays on futu
 
   // The handlers move the selection across the full range and the epoch guards
   // past and future navigation.
-  assert.match(appSource, /'lookahead-week-prev': \(\) => \{ lookaheadOffset = Math\.max\(lookaheadOffsetBounds\(\)\.min, lookaheadOffset - 1\); render\(\); \}/);
-  assert.match(appSource, /'lookahead-week-next': \(\) => \{ lookaheadOffset = Math\.min\(lookaheadOffsetBounds\(\)\.max, lookaheadOffset \+ 1\); render\(\); \}/);
+  assert.match(appSource, /'lookahead-week-prev': \(\) => \{ lookaheadDetailId = null; lookaheadOffset = Math\.max\(lookaheadOffsetBounds\(\)\.min, lookaheadOffset - 1\); lookaheadEpoch \+= 1; render\(\); \}/);
+  assert.match(appSource, /'lookahead-week-next': \(\) => \{ lookaheadDetailId = null; lookaheadOffset = Math\.min\(lookaheadOffsetBounds\(\)\.max, lookaheadOffset \+ 1\); lookaheadEpoch \+= 1; render\(\); \}/);
+});
+
+test('the detail has a back action and the selection resets on site or session change', async () => {
+  const detailCalls = [];
+  const listCalls = [];
+  const ui = lookaheadUi({
+    list: async (selected, filters) => {
+      listCalls.push([selected, filters.week_start]);
+      return [{ id: 'commitment-1', status: 'preso', task_title: 'Synthetic task', promised_day: '2026-01-08' }];
+    },
+    ppc: async () => ({ status: 'no_plan', published: false }),
+    detail: async (selected, id) => { detailCalls.push([selected, id]); return commitment({ id }); },
+  });
+  const { context, nodes } = ui;
+  assert.deepEqual(Object.keys(context.__commands).sort(),
+    ['lookahead-back', 'lookahead-open', 'lookahead-reload', 'lookahead-week-next', 'lookahead-week-prev']);
+
+  // Open the detail through the real command handler.
+  context.id = 'commitment-1';
+  context.__commands['lookahead-open']();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(detailCalls, [['site-1', 'commitment-1']]);
+  assert.equal(context.lookaheadDetailId, 'commitment-1');
+  assert.match(nodes['#main'].innerHTML, /weekly-detail/);
+  assert.match(nodes['#main'].innerHTML, /data-command="lookahead-back"/);
+
+  // Back returns to the list and clears the selection.
+  context.__commands['lookahead-back']();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(context.lookaheadDetailId, null);
+  assert.doesNotMatch(nodes['#main'].innerHTML, /weekly-detail/);
+  assert.match(nodes['#lookahead-current'].innerHTML, /weekly-list/);
+  assert.match(nodes['#lookahead-current'].innerHTML, /data-id="commitment-1"/);
+  assert.doesNotMatch(nodes['#main'].innerHTML, /data-command="lookahead-back"/);
+
+  // Reopen the detail, then simulate a site switch: the selection is cleared
+  // by selectSite and the old commitment id is never requested again.
+  context.id = 'commitment-1';
+  context.__commands['lookahead-open']();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(detailCalls.length, 2);
+  const callsBeforeSwitch = listCalls.length;
+  context.siteId = 'site-2';
+  context.lookaheadDetailId = null;
+  context.lookaheadOffset = 0;
+  context.lookaheadEpoch += 1;
+  context.renderLookahead();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(detailCalls.length, 2, 'the old commitment id must not be requested after the site switch');
+  assert.ok(listCalls.slice(callsBeforeSwitch).every(([selected]) => selected === 'site-2'));
+  assert.equal(context.lookaheadDetailId, null);
+
+  // Session reset: the selection and offset are cleared, the epoch invalidated
+  // and the old detail id is not requested again.
+  context.lookaheadDetailId = 'commitment-1';
+  context.lookaheadOffset = -2;
+  const detailBeforeReset = detailCalls.length;
+  context.lookaheadDetailId = null;
+  context.lookaheadOffset = 0;
+  context.lookaheadEpoch += 1;
+  context.weeklyCache.clear();
+  context.lookaheadDetailCache.clear();
+  context.renderLookahead();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(detailCalls.length, detailBeforeReset);
+  assert.equal(context.lookaheadDetailId, null);
+  assert.equal(context.lookaheadOffset, 0);
+
+  // The week navigation leaves the detail and moves to the selected week.
+  context.lookaheadDetailId = 'commitment-1';
+  context.__commands['lookahead-week-prev']();
+  assert.equal(context.lookaheadDetailId, null);
+  assert.equal(context.lookaheadOffset, -1);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.doesNotMatch(nodes['#main'].innerHTML, /weekly-detail/);
+
+  // Source: selectSite and clearSession reset the selection and the offset.
+  const selectSite = appSource.slice(appSource.indexOf('function selectSite(id)'),
+    appSource.indexOf('function showModal('));
+  assert.match(selectSite, /lookaheadDetailId = null/);
+  assert.match(selectSite, /lookaheadOffset = 0/);
+  const clearSession = appSource.slice(appSource.indexOf('function clearSession('),
+    appSource.indexOf('// Counts pending 401 invalidations'));
+  assert.match(clearSession, /lookaheadDetailId = null/);
+  assert.match(clearSession, /lookaheadOffset = 0/);
+  assert.match(appSource, /'lookahead-back': \(\) => \{ lookaheadDetailId = null; lookaheadEpoch \+= 1; render\(\); \}/);
 });
 
 test('the service worker, browser allowlists and styles ship the lookahead module', () => {

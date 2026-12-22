@@ -190,7 +190,7 @@ export function weeklyActions(row, { role, userId, offline } = {}) {
 
 // Every i18n key the module (and its view) may need.
 export const weeklyMessageKeys = Object.freeze([
-  'lookahead', 'lookaheadSub',
+  'lookahead', 'lookaheadSub', 'lookaheadReload', 'lookaheadBack',
   'weeklyStatusProposto', 'weeklyStatusPreso', 'weeklyStatusMantenuto',
   'weeklyStatusMancato', 'weeklyStatusAnnullato', 'weeklyStatusUnknown',
   'weeklyReason_predecessor_incomplete', 'weeklyReason_materials', 'weeklyReason_equipment',
