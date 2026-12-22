@@ -238,6 +238,32 @@ const shiftStamp = (value, delta) => {
   moved.setUTCDate(moved.getUTCDate() + delta);
   return `${moved.toISOString().slice(0, 10)}${value.slice(10)}`;
 };
+const addDaysForTest = (day, delta) => shiftStamp(day, delta);
+const previousWorkingDayForTest = (day, jurisdiction) => {
+  let current = addDaysForTest(day, -1);
+  while (!isWorkingDay(current, jurisdiction)) current = addDaysForTest(current, -1);
+  return current;
+};
+const workingDayOffsetForTest = (day, offset, jurisdiction) => {
+  if (offset >= 0) return workingDayAt(day, offset, jurisdiction);
+  let current = workingDayAt(day, 0, jurisdiction);
+  for (let step = 0; step < -offset; step++) current = previousWorkingDayForTest(current, jurisdiction);
+  return current;
+};
+const workingOffsetFromTest = (referenceDay, targetDay, jurisdiction) => {
+  if (targetDay === referenceDay) return 0;
+  for (let offset = 1; offset <= 400; offset++) {
+    const candidate = workingDayOffsetForTest(referenceDay, offset, jurisdiction);
+    if (candidate === targetDay) return offset;
+    if (candidate > targetDay) break;
+  }
+  for (let offset = 1; offset <= 400; offset++) {
+    const candidate = workingDayOffsetForTest(referenceDay, -offset, jurisdiction);
+    if (candidate === targetDay) return -offset;
+    if (candidate < targetDay) break;
+  }
+  return null;
+};
 
 function dateLeaves(value, path = '$', leaves = []) {
   if (typeof value === 'string') {
@@ -278,6 +304,8 @@ const NORTHLINE_PARENT = {
   package_items: ['packages', 'package_id'],
   shipment_receipts: ['shipments', 'shipment_id'],
   purchase_order_items: ['purchase_orders', 'purchase_order_id'],
+  handover_dossier_revisions: ['handover_dossiers', 'dossier_id'],
+  handover_revision_refs: ['handover_dossier_revisions', 'revision_id'],
 };
 
 function northlineSiteId(dataset, table, row, depth = 0) {
@@ -361,6 +389,36 @@ test('every fixture date is the anchor dataset translated by the reference delta
   const afterNorth = dateLeaves(moved.north, 'north');
   assert.equal(afterNorth.length, beforeNorth.length, 'north: the shifted build has a different number of dates');
   const calendars = northlineCalendars(anchor.north.dataset, moved.north.dataset, deltas.north);
+  // Weekly fixture dates that belong to the published Monday-to-Monday week
+  // follow that week's Monday, including when the shifted working-day beat no
+  // longer falls on a Monday. Reference-day promises stay on the working grid.
+  const snapshotWeeks = dataset => new Map((dataset.get('weekly_commitment_snapshots') ?? [])
+    .map(row => [row.site_id, row.week_start]));
+  const anchorWeeks = snapshotWeeks(anchor.north.dataset);
+  const movedWeeks = snapshotWeeks(moved.north.dataset);
+  const frozenStatuses = new Set(['mantenuto', 'mancato', 'annullato']);
+  const anchorCommitments = new Map((anchor.north.dataset.get('weekly_commitments') ?? [])
+    .map(row => [row.id, row]));
+  const weekAnchoredRow = (table, row) => {
+    if (table === 'weekly_commitment_snapshots' || table === 'weekly_commitment_snapshot_items') return true;
+    if (table === 'weekly_commitments') return frozenStatuses.has(row.status);
+    if (table === 'weekly_commitment_events') {
+      if (row.snapshot_id) return true;
+      const commitment = anchorCommitments.get(row.commitment_id);
+      return Boolean(commitment && frozenStatuses.has(commitment.status));
+    }
+    return false;
+  };
+  const referenceAnchoredRow = (table, row) => {
+    if (table === 'weekly_commitments') return !frozenStatuses.has(row.status);
+    if (table === 'weekly_commitment_events') {
+      if (row.snapshot_id) return false;
+      const commitment = anchorCommitments.get(row.commitment_id);
+      return Boolean(commitment && !frozenStatuses.has(commitment.status));
+    }
+    return table === 'handover_dossiers' || table === 'handover_dossier_revisions'
+      || table === 'handover_revision_refs';
+  };
   const expectFromBase = (calendar, baseAnchorDay, targetAnchorDay, suffix) => {
     const index = calendar.indexByDay.get(baseAnchorDay);
     if (index === undefined) return null;
@@ -396,7 +454,20 @@ test('every fixture date is the anchor dataset translated by the reference delta
     // 730 days from installation, the HSE follow-up two days after the inspection,
     // a correspondence due date the entry's due days after its creation, and a
     // night entry or booking is written on the morning of the following day.
-    if (table === 'assets' && column === 'warranty_end') {
+    if (siteId && weekAnchoredRow(table, anchorRow)) {
+      const anchorWeek = anchorWeeks.get(siteId);
+      const movedWeek = movedWeeks.get(siteId);
+      if (anchorWeek && movedWeek) {
+        expected = `${addDaysForTest(movedWeek, dayIndex(anchorDay) - dayIndex(anchorWeek))}${suffix}`;
+      }
+    } else if (siteId && referenceAnchoredRow(table, anchorRow)) {
+      const jurisdiction = anchor.north.dataset.get('sites')
+        .find(site => site.id === siteId).jurisdiction;
+      const offset = workingOffsetFromTest(NORTHLINE_FALLBACK, anchorDay, jurisdiction);
+      if (offset !== null) {
+        expected = `${workingDayOffsetForTest(reference, offset, jurisdiction)}${suffix}`;
+      }
+    } else if (table === 'assets' && column === 'warranty_end') {
       expected = expectFromBase(calendar, anchorRow.installed_on, anchorDay, suffix);
     } else if (table === 'hse_inspections' && column === 'next_due_on') {
       expected = expectFromBase(calendar, anchorRow.performed_on, anchorDay, suffix);

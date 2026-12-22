@@ -215,8 +215,12 @@ test('Northline ITP and punch registers read through the module routes and excep
       assert.deepEqual(new Set(punch.items.map(item => item.status)), new Set(['open', 'in_progress']));
       assert.ok(punch.items.every(item => item.ruleId === 'punch_blocking_open' && item.siteId === site.id));
       assert.ok(punch.items.every(item => item.urgency === 'critical'));
-      assert.ok(punch.items.every(item => item.meta.inPublishedHandover === false),
-        'slice 1 leaves the dossier publication to the next slice');
+      assert.ok(punch.items.some(item => item.status === 'open' && item.meta.areaKind === 'place'
+        && item.meta.inPublishedHandover === true),
+        'the published handover dossier covers the Line 1 blocking punch area');
+      assert.ok(punch.items.some(item => item.status === 'in_progress' && item.meta.areaKind === 'asset'
+        && item.meta.inPublishedHandover === false),
+        'an asset outside the published dossier keeps the plain punch perimeter');
       assert.ok(punch.items.every(item => Number.isInteger(item.ageDays) && item.ageDays > 3));
     }
   }));

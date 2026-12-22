@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { hashPassword } from './auth.mjs';
 import { demoReferenceDay } from './demo-reference-day.mjs';
-import { shiftFixtureDates, workingDayAt } from './demo-fixture-dates.mjs';
+import { isWorkingDay, shiftFixtureDates, workingDayAt } from './demo-fixture-dates.mjs';
 import { stat } from 'node:fs/promises';
 import { demoDatabaseIsSqlite, requireDemoAppEnv, requireDemoDatabase } from './demo-seed-environment.mjs';
 import { gateDemoSeedApply } from './demo-seed-fingerprint.mjs';
@@ -12,6 +12,8 @@ import { findTemplate } from './checklists.mjs';
 import { closeDb, openDb } from './db.mjs';
 import { S3Storage } from './s3.mjs';
 import { materialiseAttachmentObjects as materialiseObjects } from './demo-media.mjs';
+import { weekStart as mondayOf } from './operational-day.mjs';
+import { handoverContentHash } from './handover-dossiers.mjs';
 
 // Every seed attachment declares its own bytes (filename + text). With
 // --upload-attachments those same bytes are uploaded to storage at the same
@@ -142,6 +144,21 @@ const SITES = [
 // the delta is 0 and every day is returned unchanged.
 const ORIGINAL_NORTHLINE_ANCHOR = '2026-11-19';
 const SITE_DELTA = dayDiff(ORIGINAL_NORTHLINE_ANCHOR, REFERENCE_DAY);
+// Reference-relative beats are counted on each site's working calendar from the
+// requested reference day itself, not from a diary index replayed on a shifted
+// diary start: a weekend or public holiday between the two starts would make
+// the index land on another day and push events past the reference day.
+function previousWorkingDay(day, jurisdiction) {
+  let current = addDays(day, -1);
+  while (!isWorkingDay(current, jurisdiction)) current = addDays(current, -1);
+  return current;
+}
+function workingDayOffset(day, offset, jurisdiction) {
+  if (offset >= 0) return workingDayAt(day, offset, jurisdiction);
+  let current = workingDayAt(day, 0, jurisdiction);
+  for (let step = 0; step < -offset; step++) current = previousWorkingDay(current, jurisdiction);
+  return current;
+}
 for (const site of SITES) {
   site.start = addDays(site.start, SITE_DELTA);
   site.finish = addDays(site.finish, SITE_DELTA);
@@ -981,7 +998,14 @@ export function buildDataset() {
     const owner = account('owner'), editor = account('editor'), verifier = account('verifier');
     const area = code => local(AREAS[code]);
     const addSite = (table, row) => add(table, { ...scope, ...row });
-    const context = { site, key, day, stamp, wbsId, owner, editor, verifier, local, company, area, add, addSite };
+    const refDay = offset => workingDayOffset(REFERENCE_DAY, offset, site.jurisdiction);
+    // The published snapshot always covers the Monday-to-Monday week before the
+    // requested reference week. Week-relative dates count calendar days from
+    // that Monday: frozen commitments stay inside the snapshot week.
+    const snapshotWeekStart = addDays(mondayOf(REFERENCE_DAY), -7);
+    const weekDay = offset => addDays(snapshotWeekStart, offset);
+    const context = { site, key, day, stamp, wbsId, owner, editor, verifier, local, company, area, add, addSite,
+      refDay, weekDay };
 
     for (const user of ACCOUNTS) {
       if (['editor', 'verifier'].includes(user.role) && user !== editor && user !== verifier) continue;
@@ -1012,6 +1036,8 @@ export function buildDataset() {
     addItpPoints(context);
     addWirs(context);
     addPunchItems(context);
+    addWeeklyCommitments(context);
+    addHandoverDossier(context);
   }
   return tables;
 }
@@ -1954,6 +1980,173 @@ function addPunchItems({ site, key, day, editor, owner, verifier, local, addSite
   }
 }
 
+// Weekly commitments and one published week. The seed replays the module
+// contracts directly: every status is represented, a missed commitment may be
+// left without a cause only through the CHECK-admissible `to_determine` code,
+// and the published week freezes a coherent cohort whose PPC is derivable
+// server-side (kept / frozen cohort). The open taken promise sits in the
+// reference week so it is never part of the frozen past cohort.
+const WEEKLY_PROMISES = [
+  { name: 'kept', status: 'mantenuto', task: 1, dayOffset: 1,
+    result: ['Sei rulliere della linea 1 montate e verificate', 'Six line 1 roller sections fitted and verified'],
+    criterion: ['Sei rulliere fissate e libere di girare a mano.', 'Six roller sections secured and free to turn by hand.'] },
+  { name: 'missed', status: 'mancato', task: 2, dayOffset: 2, reason: 'to_determine',
+    result: ['Posare i motoriduttori della linea 2', 'Fit the line 2 geared motors'],
+    criterion: ['Tre motoriduttori montati con fissaggi marcati.', 'Three geared motors fitted with marked fixings.'] },
+  { name: 'cancelled', status: 'annullato', task: 7, dayOffset: 2, reason: 'materials',
+    result: ['Etichettare dodici cavi di campo', 'Label twelve field cables'],
+    criterion: ['Dodici cavi etichettati su entrambe le estremità.', 'Twelve cables labelled at both ends.'] },
+  { name: 'open', status: 'preso', task: 8, dayOffset: null,
+    result: ['Terminare i conduttori del quadro Q01', 'Terminate the Q01 panel conductors'],
+    criterion: ['Venti terminazioni conformi allo schema di prova.', 'Twenty terminations conform to the test drawing.'] },
+  { name: 'proposed', status: 'proposto', task: 3, dayOffset: null,
+    result: ['Centrare il nastro di trasferimento', 'Track the transfer belt'],
+    criterion: ['Nessun contatto laterale durante tre giri.', 'There is no side contact over three revolutions.'] },
+];
+
+function addWeeklyCommitments({ site, key, owner, editor, verifier, local, addSite, refDay, weekDay }) {
+  const weekStart = weekDay(0);
+  const publishedAt = at(weekStart, '08:00');
+  const snapshotId = key('weekly-snapshot');
+  const rows = [];
+  const events = [];
+  const snapshotItems = [];
+  const common = { responsible_kind: 'company', responsible_name: local(COMPANIES.mechanical),
+    promised_time_zone: site.timeZone, promised_day_cutoff: '06:00' };
+  for (const promise of WEEKLY_PROMISES) {
+    const commitmentId = key('weekly-commitment', promise.name);
+    const taskId = key('task', promise.task);
+    const result = local(promise.result);
+    const criterion = local(promise.criterion);
+    const taken = promise.status !== 'proposto';
+    const closed = ['mantenuto', 'mancato', 'annullato'].includes(promise.status);
+    const inPublishedCohort = ['kept', 'missed', 'cancelled'].includes(promise.name);
+    let proposedAt, takenAt = null, promisedDay = null, closedAt = null;
+    if (promise.name === 'open') {
+      proposedAt = at(refDay(-2), '09:00');
+      takenAt = at(refDay(-1), '10:00');
+      promisedDay = refDay(0);
+    } else if (promise.name === 'proposed') {
+      proposedAt = at(refDay(-1), '09:00');
+      promisedDay = refDay(3);
+    } else {
+      proposedAt = at(weekDay(-4), '09:00');
+      takenAt = at(weekDay(-3), '10:00');
+      promisedDay = weekDay(promise.name === 'cancelled' ? 3 : promise.dayOffset);
+      if (promise.name === 'kept') closedAt = at(weekDay(promise.dayOffset), '12:00');
+      else if (promise.name === 'missed') closedAt = at(weekDay(3), '09:00');
+      else closedAt = at(weekDay(1), '10:00');
+    }
+    const confirmedAt = promise.name === 'kept' ? at(weekDay(promise.dayOffset), '11:00') : null;
+    const late = promise.name === 'missed';
+    const row = {
+      id: commitmentId, task_id: taskId, supersedes_id: null, ...common,
+      proposed_by_id: editor.id, taken_by_id: taken ? editor.id : null,
+      recorded_by_id: closed ? owner.id : editor.id,
+      result, criterion, confirmation_form: taken ? 'structured_confirmation' : null,
+      promised_day: promisedDay, taken_at: takenAt,
+      status: promise.status,
+      status_reason_code: late || promise.name === 'cancelled' ? promise.reason : null,
+      status_reason_note: null,
+      closed_by_id: closed ? owner.id : null, closed_at: closedAt,
+      confirmed_by_id: promise.name === 'kept' ? verifier.id : null, confirmed_at: confirmedAt,
+      confirmation_source: promise.name === 'kept'
+        ? local(['Verbale di verifica in campo.', 'On-site verification record.']) : null,
+      confirmation_admissible: promise.name === 'kept' ? true : null,
+      version: closed ? 3 : taken ? 2 : 1,
+      created_at: proposedAt, updated_at: closedAt ?? takenAt ?? proposedAt,
+    };
+    rows.push(row);
+    const eventRow = (step, action, fromStatus, toStatus, actorId, recordedById, when, extra = {}) => ({
+      id: key('weekly-event', promise.name, step), commitment_id: commitmentId,
+      snapshot_id: null, action, from_status: fromStatus, to_status: toStatus,
+      actor_id: actorId, recorded_by_id: recordedById, at: when,
+      reason_code: extra.reasonCode ?? null, reason_note: null, source: extra.source ?? null,
+    });
+    events.push(eventRow(0, 'proposed', null, 'proposto', editor.id, editor.id, proposedAt));
+    if (taken) events.push(eventRow(1, 'taken', 'proposto', 'preso', editor.id, editor.id, takenAt));
+    if (promise.name === 'kept') {
+      events.push(eventRow(2, 'kept', 'preso', 'mantenuto', owner.id, owner.id, closedAt,
+        { source: row.confirmation_source }));
+    } else if (promise.name === 'missed') {
+      events.push(eventRow(2, 'missed', 'preso', 'mancato', owner.id, owner.id, closedAt,
+        { reasonCode: promise.reason }));
+    } else if (promise.name === 'cancelled') {
+      events.push(eventRow(2, 'cancelled', 'preso', 'annullato', owner.id, owner.id, closedAt,
+        { reasonCode: promise.reason }));
+    }
+    if (inPublishedCohort) {
+      snapshotItems.push({
+        id: key('weekly-snapshot-item', promise.name), snapshot_id: snapshotId,
+        commitment_id: commitmentId, task_id: taskId, taken_by_id: editor.id,
+        responsible_kind: row.responsible_kind, responsible_name: row.responsible_name,
+        result, criterion, confirmation_form: row.confirmation_form,
+        promised_day: promisedDay, taken_at: takenAt,
+      });
+    }
+  }
+  for (const row of rows) addSite('weekly_commitments', row);
+  addSite('weekly_commitment_snapshots', {
+    id: snapshotId, week_start: weekStart, version: 1,
+    published_by_id: owner.id, published_at: publishedAt, item_count: snapshotItems.length,
+  });
+  for (const row of snapshotItems) addSite('weekly_commitment_snapshot_items', row);
+  for (const row of events) addSite('weekly_commitment_events', row);
+  addSite('weekly_commitment_events', {
+    id: key('weekly-event', 'published'), commitment_id: null, snapshot_id: snapshotId,
+    action: 'published', from_status: null, to_status: null,
+    actor_id: owner.id, recorded_by_id: owner.id, at: publishedAt,
+    reason_code: null, reason_note: null, source: null,
+  });
+}
+
+// One published handover dossier per site. The revision covers Line 1, the
+// asset installed there and two synthetic register files; its content hash is
+// the module's own handoverContentHash over the stored references, so export
+// reports hash_valid true. No attestation or release decision is seeded: those
+// are append-only acts that need the full registry authority chain.
+function addHandoverDossier({ site, key, owner, editor, local, add, addSite, refDay }) {
+  const dossierId = key('handover-dossier');
+  const revisionId = key('handover-revision');
+  const createdAt = at(refDay(-5), '09:00');
+  const publishedAt = at(refDay(-3), '10:00');
+  const title = local(['Fascicolo di consegna — Linea 1', 'Handover dossier — Line 1']);
+  const intendedUse = local(['Consegna dell’area Linea 1 per l’avvio del collaudo integrato.',
+    'Handover of the Line 1 area for the start of integrated testing.']);
+  const placeLabel = local(['Linea 1', 'Line 1']);
+  const assetEntry = ASSETS.find(([code]) => code === 'A01');
+  const assetName = local(assetEntry[7]);
+  const documentFilename = `synthetic-${site.code}-NL-DRW-01-P.01.txt`;
+  const evidenceFilename = `synthetic-${site.code}-NCR-0004-evidence.txt`;
+  const refs = [
+    { id: key('handover-ref', 'place', 'L1'), ref_kind: 'place', ref_id: key('place', 'L1'),
+      label: placeLabel, ref_status: 'active', recorded_path: placePathFor('L1', key, local), position: 0 },
+    { id: key('handover-ref', 'asset', 'A01'), ref_kind: 'asset', ref_id: key('asset', 'A01'),
+      label: `NL-A-01 · ${assetName}`, ref_status: 'installed',
+      recorded_path: placePathFor('L1', key, local), position: 1 },
+    { id: key('handover-ref', 'document', 'NL-DRW-01'), ref_kind: 'document',
+      ref_id: key('document-file', 0, 0), label: documentFilename, ref_status: 'available',
+      recorded_path: null, position: 2 },
+    { id: key('handover-ref', 'evidence', 'NCR-0004'), ref_kind: 'evidence',
+      ref_id: key('ncr-file', 3), label: evidenceFilename, ref_status: 'available',
+      recorded_path: null, position: 3 },
+  ].map(ref => ({ ...ref, revision_id: revisionId, created_at: createdAt }));
+  const revision = {
+    id: revisionId, dossier_id: dossierId, revision: 1, supersedes_id: null, status: 'published',
+    title, intended_use: intendedUse, excluded_place_ids: '[]',
+    valid_until: refDay(60), completion_due: refDay(30),
+    content_hash: null, published_by_id: owner.id, published_at: publishedAt,
+    created_by_id: editor.id, created_at: createdAt, updated_at: publishedAt,
+  };
+  revision.content_hash = handoverContentHash(revision, refs);
+  addSite('handover_dossiers', {
+    id: dossierId, title, current_revision_id: revisionId,
+    created_by_id: editor.id, created_at: createdAt, updated_at: publishedAt,
+  });
+  add('handover_dossier_revisions', revision);
+  for (const ref of refs) add('handover_revision_refs', ref);
+}
+
 // Keys also define the reset scope. Task events use their logical key because
 // the database allocates their integer primary key.
 const rowKeys = table => table === 'task_events' ? ['task_id', 'at', 'action'] : (compositeKeys[table] ?? ['id']);
@@ -2094,6 +2287,26 @@ async function retainCounters(tx, pending) {
 // survivor protects its parents, never its children, so a fixture row nobody
 // outside the plan names still goes, and a fixture-only rebuild removes exactly
 // what it removed before.
+// Some history is part of a surviving parent rather than an independent
+// fixture: a handover revision that survives the reset must keep the references,
+// attestation records and release data that describe its exact content, or the
+// retained revision loses scope and its content hash stops verifying. The
+// default walk protects a survivor's parents; these children are protected by a
+// surviving parent in return.
+const preservedChildren = new Map([
+  ['handover_dossier_revisions', new Set(['handover_revision_refs',
+    'handover_attestation_requirements', 'handover_attestations', 'release_decisions',
+    'handover_execution_links'])],
+  // A surviving weekly commitment keeps its event trail and frozen snapshot
+  // items: a user publication can retain the commitment itself while the
+  // rebuild moves the reference day, and re-dating its events around the same
+  // immutable head would corrupt the history. The walk then reaches the
+  // surviving snapshot through its preserved items, which keeps its own items
+  // and publication event as well.
+  ['weekly_commitments', new Set(['weekly_commitment_events', 'weekly_commitment_snapshot_items'])],
+  ['weekly_commitment_snapshots', new Set(['weekly_commitment_snapshot_items', 'weekly_commitment_events'])],
+]);
+
 async function removableKeys(tx, tables) {
   const pending = new Map();
   for (const table of tables.keys()) pending.set(table, await fixtureKeys(tx, tables, table));
@@ -2105,7 +2318,8 @@ async function removableKeys(tx, tables) {
     changed = false;
     for (const [parent, constraints] of references) {
       const doomed = pending.get(parent);
-      if (!doomed?.size) continue;
+      const preserve = preservedChildren.get(parent);
+      if (!doomed?.size && !preserve) continue;
       if (!scopes.has(parent)) scopes.set(parent, await fixtureScope(tx, tables, parent));
       const scope = scopes.get(parent);
       if (!scope) continue;
@@ -2127,10 +2341,18 @@ async function removableKeys(tx, tables) {
         for (const row of rows) {
           const parentKey = fixtureRecordId(parent,
             Object.fromEntries(parentColumns.map((column, index) => [column, row[`p${index}`]])));
-          if (!doomed.has(parentKey)) continue;
+          const childKey = tracked ? fixtureRecordId(reference.child,
+            Object.fromEntries(childColumns.map((column, index) => [column, row[`c${index}`]]))) : null;
+          if (!doomed.has(parentKey)) {
+            if (!preserve?.has(reference.child) || !tracked) continue;
+            const childDoomed = pending.get(reference.child);
+            if (!childDoomed.has(childKey)) continue;
+            childDoomed.delete(childKey);
+            changed = true;
+            continue;
+          }
           // A child that is leaving too does not protect its parent.
-          if (tracked && pending.get(reference.child).has(fixtureRecordId(reference.child,
-            Object.fromEntries(childColumns.map((column, index) => [column, row[`c${index}`]]))))) continue;
+          if (tracked && pending.get(reference.child).has(childKey)) continue;
           doomed.delete(parentKey);
           changed = true;
         }
@@ -2278,10 +2500,28 @@ async function applyFixtures(tx, tables, password, demoSandbox) {
     if (registeredSites.has(site.id)) continue;
     await tx.run("UPDATE sites SET module_preset = 'full' WHERE id = ? AND module_preset IS NULL", site.id);
   }
+  // Fixture weeks whose site/week is already published by a retained snapshot
+  // (a person published the week before the reference day moved) are skipped
+  // with their dependent items and events: the existing publication is
+  // authoritative and the append-only frozen cohort is left untouched.
+  const skippedSnapshots = new Set();
   for (const [table, plannedRows] of tables) {
     if (table === 'sites') continue;
     let rows = plannedRows;
-    if (table === 'users') {
+    if (table === 'weekly_commitment_snapshots') {
+      const condition = rows.map(() => '(site_id = ? AND week_start = ?)').join(' OR ');
+      const existing = await tx.all(`SELECT id, site_id, week_start FROM weekly_commitment_snapshots
+        WHERE ${condition}`, ...rows.flatMap(row => [row.site_id, row.week_start]));
+      const occupied = new Map(existing.map(row => [`${row.site_id}\u0000${row.week_start}`, row.id]));
+      rows = rows.filter(row => {
+        const id = occupied.get(`${row.site_id}\u0000${row.week_start}`);
+        if (id === undefined || id === row.id) return true;
+        skippedSnapshots.add(row.id);
+        return false;
+      });
+    } else if (table === 'weekly_commitment_snapshot_items' || table === 'weekly_commitment_events') {
+      rows = plannedRows.filter(row => !skippedSnapshots.has(row.snapshot_id));
+    } else if (table === 'users') {
       const [where, ...values] = matchingKeys(table, rows);
       const users = await tx.all(`SELECT id FROM users WHERE ${where}`, ...values);
       const existing = new Set(users.map(user => user.id));

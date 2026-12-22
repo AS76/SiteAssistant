@@ -2,6 +2,11 @@ import { provisionDemoFixture, withDemoEnvironment } from './helpers/demo-seed.m
 import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { test } from 'node:test';
+import { handoverContentHash, supersedeRevision } from '../server/handover-dossiers.mjs';
+import { publishWeek } from '../server/weekly-commitments.mjs';
+import { exportZipChunks, prepareHandoverExport } from '../server/handover-export.mjs';
+import { MemoryObjectStorage } from './helpers/object-storage.mjs';
+import { readZipStore } from './helpers/zip.mjs';
 import { wbsDatabase } from './helpers/wbs.mjs';
 
 // The northline reset selects a row by its site and by the key the seed wrote.
@@ -145,6 +150,100 @@ test('a row a person wrote on a table without site_id survives with the parents 
   assert.ok(await exists(db, 'package_items', 'user-package-item'), 'the row a person wrote was deleted');
   assert.ok(await exists(db, 'packages', pair.package_id), 'the package it names was deleted');
   assert.ok(await exists(db, 'purchase_order_items', pair.item_id), 'the order line it names was deleted');
+});
+
+// A user successor names the seeded revision through supersedes_id, so the
+// retention walk keeps that revision. Its references are part of the retained
+// revision: they must survive too, or the content hash no longer verifies and
+// the exported dossier loses its scope and files.
+test('a superseding revision keeps the seeded revision references, hash and export after rebuild', async t => {
+  const { db, password, seed, site } = await seeded(t);
+  const siteRow = await db.get('SELECT * FROM sites WHERE id = ?', site);
+  const owner = await db.get('SELECT * FROM users WHERE email = ?',
+    `owner.${siteRow.jurisdiction.toLowerCase()}@northline.invalid`);
+  const dossier = await db.get('SELECT * FROM handover_dossiers WHERE site_id = ?', site);
+  const revision = await db.get('SELECT * FROM handover_dossier_revisions WHERE id = ?',
+    dossier.current_revision_id);
+  const seededRefs = await db.all(`SELECT id FROM handover_revision_refs
+    WHERE revision_id = ? ORDER BY position, id`, revision.id);
+  assert.equal(seededRefs.length, 4);
+
+  const successor = await supersedeRevision(db, revision.id, owner, {},
+    { siteId: site, dossierId: dossier.id });
+  assert.equal(successor.supersedes_id, revision.id);
+
+  await rebuild(db, password, MOVED);
+
+  assert.ok(await exists(db, 'handover_dossier_revisions', revision.id),
+    'the seeded revision named by the user successor was deleted');
+  assert.ok(await exists(db, 'handover_dossier_revisions', successor.id),
+    'the user successor revision was deleted');
+  const refs = await db.all(`SELECT * FROM handover_revision_refs
+    WHERE revision_id = ? ORDER BY position, id`, revision.id);
+  assert.deepEqual(refs.map(ref => ref.id), seededRefs.map(ref => ref.id),
+    'the surviving seeded revision lost its references');
+  const surviving = await db.get('SELECT * FROM handover_dossier_revisions WHERE id = ?', revision.id);
+  assert.equal(surviving.content_hash, handoverContentHash(surviving, refs),
+    'the surviving seeded revision content hash no longer verifies');
+
+  const storage = new MemoryObjectStorage();
+  const referenceIds = refs.filter(ref => ['document', 'evidence'].includes(ref.ref_kind))
+    .map(ref => ref.ref_id);
+  const persisted = new Map((await db.all(
+    `SELECT storage_locator, content_sha256 FROM attachments WHERE site_id = ?
+      AND id IN (${referenceIds.map(() => '?').join(', ')})`, site, ...referenceIds))
+    .map(row => [row.storage_locator, row.content_sha256]));
+  await seed.materialiseAttachmentObjects({
+    storage, objects: seed.declaredAttachmentObjects(), persistedSha256: persisted,
+  });
+  const prepared = await prepareHandoverExport(db, {
+    siteId: site, dossierId: dossier.id, revisionId: revision.id,
+    lang: siteRow.jurisdiction === 'IT' ? 'it' : 'en',
+  }, owner, storage);
+  const chunks = [];
+  for await (const chunk of exportZipChunks(prepared)) chunks.push(chunk);
+  const zip = readZipStore(Buffer.concat(chunks));
+  const manifest = JSON.parse(zip.entries.find(entry => entry.name === 'manifest.json').data.toString('utf8'));
+  const dossierJson = JSON.parse(zip.entries.find(entry => entry.name === 'dossier.json').data.toString('utf8'));
+  assert.equal(manifest.revision_id, revision.id);
+  assert.equal(manifest.revision_content_hash, surviving.content_hash);
+  assert.equal(manifest.hash_valid, true);
+  assert.equal(dossierJson.revision.hash_valid, true);
+  assert.equal(dossierJson.refs.length, 4);
+});
+
+// A user publication of the reference week freezes one of the seeded
+// commitments, so the retention walk keeps the commitment head. Its event
+// trail belongs to that surviving head: deleting it would let the moved-day
+// apply reinsert the same event ids with new dates around an unchanged
+// commitment, corrupting the history the frozen snapshot points at.
+test('a surviving seeded commitment keeps its original events and dates after rebuild', async t => {
+  const { db, password, site } = await seeded(t);
+  const siteRow = await db.get('SELECT * FROM sites WHERE id = ?', site);
+  const owner = await db.get('SELECT * FROM users WHERE email = ?',
+    `owner.${siteRow.jurisdiction.toLowerCase()}@northline.invalid`);
+  const published = await publishWeek(db, siteRow.id, '2026-11-16', {}, owner);
+  const frozen = await db.all(`SELECT commitment_id FROM weekly_commitment_snapshot_items
+    WHERE snapshot_id = ? ORDER BY commitment_id`, published.id);
+  assert.ok(frozen.length > 0, 'the user publication has no frozen cohort');
+  const ids = frozen.map(row => row.commitment_id);
+  const placeholders = ids.map(() => '?').join(', ');
+  const commitmentsBefore = await db.all(`SELECT * FROM weekly_commitments
+    WHERE id IN (${placeholders}) ORDER BY id`, ...ids);
+  const eventsBefore = await db.all(`SELECT * FROM weekly_commitment_events
+    WHERE commitment_id IN (${placeholders}) ORDER BY id`, ...ids);
+  assert.ok(eventsBefore.length > 0, 'the frozen commitment has no events');
+
+  await rebuild(db, password, MOVED);
+
+  const commitmentsAfter = await db.all(`SELECT * FROM weekly_commitments
+    WHERE id IN (${placeholders}) ORDER BY id`, ...ids);
+  const eventsAfter = await db.all(`SELECT * FROM weekly_commitment_events
+    WHERE commitment_id IN (${placeholders}) ORDER BY id`, ...ids);
+  assert.deepEqual(commitmentsAfter, commitmentsBefore,
+    'the retained commitment was re-dated by the rebuild');
+  assert.deepEqual(eventsAfter, eventsBefore,
+    'the surviving commitment events were deleted or re-dated by the rebuild');
 });
 
 // A table row per table, with the identity columns of the ledger and of the
