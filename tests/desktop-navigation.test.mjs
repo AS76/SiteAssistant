@@ -21,12 +21,12 @@ const icon = key => `<svg data-icon="${key}"></svg>`;
 // The five hubs (D1/D6): domain model
 // ---------------------------------------------------------------------------
 
-test('the five hubs partition the shell views: at most six per hub, no duplicates, no D4 views', () => {
+test('the five hubs partition the shell views: Assurance has an explicit seven-item exception, no duplicates, no D4 views', () => {
   assert.deepEqual(navHubIds(), ['regia', 'execution', 'assurance', 'logistics', 'governance']);
   const items = NAV_HUBS.flatMap(hub => hub.items);
-  assert.equal(items.length, 24);
-  assert.equal(new Set(items).size, 24);
-  assert.ok(NAV_HUBS.every(hub => hub.items.length <= 6));
+  assert.equal(items.length, 25);
+  assert.equal(new Set(items).size, 25);
+  assert.ok(NAV_HUBS.every(hub => hub.items.length <= (hub.id === 'assurance' ? 7 : 6)));
   for (const outOfHub of ['sites', 'reporting', 'report']) assert.ok(!items.includes(outOfHub), outOfHub);
 });
 
@@ -130,7 +130,7 @@ test('Altro hides denied views, omits emptied hubs and keeps the top block in or
   // Without grants only `sites` is visible on top: wirs lives in the strict quality
   // module and documents in the strict documents module.
   assert.deepEqual(all.slice(0, 1), ['sites']);
-  for (const key of ['wirs', 'quality', 'documents', 'logistics', 'correspondence', 'workforce_presence', 'registry']) assert.ok(!all.includes(key), key);
+  for (const key of ['itp', 'wirs', 'quality', 'documents', 'logistics', 'correspondence', 'workforce_presence', 'registry']) assert.ok(!all.includes(key), key);
   // No duplicates and no emptied sections.
   assert.equal(all.length, new Set(all).size);
   const sections = [...html.matchAll(/<div class="more-section" data-hub="([^"]+)">/g)].map(match => match[1]);
@@ -155,9 +155,17 @@ test('navLabel applies the compact aliases only in compact mode and never invent
   assert.equal(navLabel('tasks', { compact: true }), 'tasks');
 });
 
-test('V2 adds no ITP, Lookahead, Punch List or exceptions entry to the shell navigation', () => {
+test('ITP is the first live Assurance entry; Lookahead, Punch List and exceptions stay out of the shell', () => {
+  assert.equal(NAV_ITEMS.includes('itp'), true);
+  const assurance = NAV_HUBS.find(hub => hub.id === 'assurance').items;
+  assert.equal(assurance[0], 'itp');
+  assert.deepEqual(navHubs({ quality: true }).find(hub => hub.id === 'assurance').items.slice(0, 3),
+    ['itp', 'wirs', 'quality']);
   const every = new Set([...NAV_ITEMS, ...NAV_HUBS.flatMap(hub => hub.items)]);
-  for (const item of every) assert.ok(!/itp|lookahead|punch|exception/i.test(item), item);
+  for (const item of every) assert.ok(!/lookahead|punch|exception/i.test(item), item);
+  assert.equal(navLabel('itp'), 'itp');
+  assert.equal(messages.it.itp, 'Punti ITP');
+  assert.equal(messages.en.itp, 'ITP points');
 });
 
 test('the shell keeps no navigation state: no sa-nav-open, no storage in the pure module', async () => {
@@ -246,6 +254,7 @@ test('every shell view resolves to a non-root manual page in both languages, rep
   assert.equal(manualPages.today, 'moduli/panoramica/');
   assert.equal(manualPages.report, 'moduli/panoramica/');
   assert.equal(manualPages.wirs, 'moduli/qualita/');
+  assert.equal(manualPages.itp, 'moduli/qualita/');
 });
 
 // ---------------------------------------------------------------------------

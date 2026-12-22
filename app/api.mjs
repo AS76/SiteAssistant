@@ -149,6 +149,26 @@ export const qualityWirPayload = input => {
   }
   return result;
 };
+// ITP heads and details share the same field names; only the append-only event
+// collection needs rebuilding for snake_case responses used by contract tests.
+export const qualityItpFromApi = row => row ? {
+  ...camelRecord(row),
+  events: Array.isArray(row.events) ? row.events.map(camelRecord) : [],
+} : row;
+const qualityItpFields = {
+  siteId: 'site_id', code: 'code', type: 'type', title: 'title',
+  acceptanceCriteria: 'acceptance_criteria', placeId: 'place_id',
+  siteProgressItemId: 'site_progress_item_id', documentRevisionId: 'document_revision_id',
+  version: 'version', event: 'event', note: 'note',
+};
+export const qualityItpPayload = input => {
+  const result = {};
+  for (const [camel, wire] of Object.entries(qualityItpFields)) {
+    if (Object.hasOwn(input, camel)) result[wire] = input[camel];
+    else if (Object.hasOwn(input, wire)) result[wire] = input[wire];
+  }
+  return result;
+};
 export const impactFromApi = row => ({ ...camelRecord(row), ...(row.deviations ? { deviations: row.deviations.map(deviationFromApi) } : {}) });
 export const toolFromApi = camelRecord;
 const toolFields = ['name', 'code', 'company', 'status', 'location', 'notes'];
@@ -698,6 +718,16 @@ export function createApi({ baseUrl = DEFAULT_BASE_URL, fetchImpl = globalThis.f
       await request('/api/quality/wirs', qualityWirPayload(input))),
     recordQualityWirEvent: async (id, input) => qualityWirFromApi(
       await request(`/api/quality/wirs/${encodeURIComponent(id)}/events`, qualityWirPayload(input))),
+    // Inspection and test plan points remain online-only. There is deliberately
+    // no PATCH mapper here: editing planned points belongs to a later slice.
+    listQualityItpPoints: async (siteId, { status, type, limit = 500 } = {}) => (await request(
+      `/api/quality/itp-points${query({ site_id: siteId, status, type, limit })}`)).map(qualityItpFromApi),
+    getQualityItpPoint: async id => qualityItpFromApi(
+      await request(`/api/quality/itp-points/${encodeURIComponent(id)}`)),
+    createQualityItpPoint: async input => qualityItpFromApi(
+      await request('/api/quality/itp-points', qualityItpPayload(input))),
+    recordQualityItpEvent: async (id, input) => qualityItpFromApi(
+      await request(`/api/quality/itp-points/${encodeURIComponent(id)}/events`, qualityItpPayload(input))),
     uploadQualityWirAttachment: async (id, upload) => camelRecord(await request(
       `/api/quality/wirs/${encodeURIComponent(id)}/attachment`,
       upload?.data_base64 ? upload : {

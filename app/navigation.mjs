@@ -7,7 +7,7 @@ import { NAV_HUBS, navHubs, visibleModules } from './domain.mjs';
 export const NAV_ITEMS = [
   'today', 'overview',
   'tasks', 'diary', 'progress', 'deviations', 'bookings', 'wbs',
-  'wirs', 'quality', 'hse', 'handover', 'areas', 'certifications',
+  'itp', 'wirs', 'quality', 'hse', 'handover', 'areas', 'certifications',
   'logistics', 'places', 'assets', 'tools',
   'documents', 'correspondence', 'client_messages', 'impacts', 'workforce_presence', 'registry',
   'sites',

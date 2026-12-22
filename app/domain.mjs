@@ -203,7 +203,7 @@ export function counts(tasks, referenceDate = today()) {
     blocked: tasks.filter(task => task.status === 'blocked').length };
 }
 
-const APP_VIEWS = ['today', 'overview', 'sites', 'tasks', 'wbs', 'places', 'assets', 'handover', 'areas', 'registry', 'documents', 'correspondence', 'quality', 'wirs', 'deviations', 'client_messages', 'progress', 'bookings', 'impacts', 'diary', 'tools', 'certifications', 'hse', 'logistics', 'report', 'reporting', 'workforce_presence'];
+const APP_VIEWS = ['today', 'overview', 'sites', 'tasks', 'wbs', 'places', 'assets', 'handover', 'areas', 'registry', 'documents', 'correspondence', 'quality', 'wirs', 'itp', 'deviations', 'client_messages', 'progress', 'bookings', 'impacts', 'diary', 'tools', 'certifications', 'hse', 'logistics', 'report', 'reporting', 'workforce_presence'];
 // An empty hash lands on Today at every viewport width: La Regia is the
 // working surface. Only an unknown hash falls back to the overview.
 export function initialView({ width, hash = '' }) {
@@ -339,7 +339,7 @@ export const TOOL_STATUS_LABELS = Object.freeze({
 export const NAV_HUBS = Object.freeze([
   Object.freeze({ id: 'regia', label: 'hubRegia', items: Object.freeze(['today', 'overview']) }),
   Object.freeze({ id: 'execution', label: 'hubExecution', items: Object.freeze(['tasks', 'diary', 'progress', 'deviations', 'bookings', 'wbs']) }),
-  Object.freeze({ id: 'assurance', label: 'hubAssurance', items: Object.freeze(['wirs', 'quality', 'hse', 'handover', 'areas', 'certifications']) }),
+  Object.freeze({ id: 'assurance', label: 'hubAssurance', items: Object.freeze(['itp', 'wirs', 'quality', 'hse', 'handover', 'areas', 'certifications']) }),
   Object.freeze({ id: 'logistics', label: 'hubLogistics', items: Object.freeze(['logistics', 'places', 'assets', 'tools']) }),
   Object.freeze({ id: 'governance', label: 'hubGovernance', items: Object.freeze(['documents', 'correspondence', 'client_messages', 'impacts', 'workforce_presence', 'registry']) }),
 ]);
@@ -347,7 +347,7 @@ const strictModules = new Set(['logistics', 'workforce_names', 'workforce_presen
 // The correspondence register is not a separate grant: it lives inside the
 // strict documents module, exactly like the register it extends. The work
 // inspection requests live inside the strict quality module for the same reason.
-const moduleAliases = Object.freeze({ correspondence: 'documents', wirs: 'quality' });
+const moduleAliases = Object.freeze({ correspondence: 'documents', wirs: 'quality', itp: 'quality' });
 export function visibleModules(items, modules = {}) {
   return items.filter(module => {
     const target = moduleAliases[module] ?? module;
