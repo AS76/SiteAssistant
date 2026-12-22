@@ -206,7 +206,7 @@ for (const [driver, open] of [['sqlite', temporarySqlite], ['pg', temporaryPGlit
     const index = committed.indexOf('059');
     t.assert.ok(index >= 0);
     t.assert.deepStrictEqual(committed.slice(index + 1),
-      ['060', '061', '062', '063', '064', '065', '066', '067', '068', '069', '070', '071', '072', '073', '074', '075', '076', '077', '078', '079', '080', '081', '082', '083', '084', '085', '086', '087', '088', '089', '090', '091', '093', '094', '095', '096', '097', '098', '099', '100', '101', '102', '103', '104', '105', '106', '107', '108', '109', '110', '111', '112', '113', '114', '115', '116', '117', '118', '119', '120', '121']);
+      ['060', '061', '062', '063', '064', '065', '066', '067', '068', '069', '070', '071', '072', '073', '074', '075', '076', '077', '078', '079', '080', '081', '082', '083', '084', '085', '086', '087', '088', '089', '090', '091', '093', '094', '095', '096', '097', '098', '099', '100', '101', '102', '103', '104', '105', '106', '107', '108', '109', '110', '111', '112', '113', '114', '115', '116', '117', '118', '119', '120', '121', '122']);
     t.assert.deepStrictEqual({ ...await db.get('SELECT * FROM tools WHERE id = ?', tool) }, { ...toolBefore });
     t.assert.deepStrictEqual({ ...await db.get('SELECT * FROM tasks WHERE id = ?', task) }, { ...taskBefore });
     t.assert.strictEqual(taskBefore.company, null);
@@ -453,6 +453,37 @@ for (const [driver, open] of [['sqlite', temporarySqlite], ['pg', temporaryPGlit
       await t.assert.rejects(migrate(db, options), incompatible);
       t.assert.deepStrictEqual((await registry(db)).map(row => row.version), versions.filter(version => Number(version) < 54));
     }
+  });
+}
+
+for (const [driver, open] of [['sqlite', temporarySqlite], ['pg', temporaryPGlite]]) {
+  test(`${driver} 122 upgrades populated WIR registers without losing rows`, async t => {
+    const { db } = await open(t);
+    const site = randomUUID(), user = randomUUID(), place = randomUUID(), wir = randomUUID();
+    const at = '2026-01-01T00:00:00.000Z';
+    const committed = [];
+    await migrate(observeMigrations(db, committed, async version => {
+      if (version !== '121') return;
+      await db.run('INSERT INTO sites (id, code, name, created_at) VALUES (?, ?, ?, ?)',
+        site, 'WIR-122', 'Populated WIR site', at);
+      await db.run(`INSERT INTO users (id, email, name, password_hash, password_algo, created_at)
+        VALUES (?, ?, 'Synthetic WIR author', 'synthetic', 'scrypt', ?)`,
+      user, 'wir-122@example.invalid', at);
+      await db.run(`INSERT INTO places (id, site_id, kind, name, created_at, updated_at, created_by)
+        VALUES (?, ?, 'zone', 'Synthetic zone', ?, ?, ?)`, place, site, at, at, user);
+      await db.run(`INSERT INTO quality_wirs
+        (id, site_id, number, display_number, title, description, place_id,
+         requested_by_id, requested_at, status, version, created_at, updated_at)
+        VALUES (?, ?, 1, 'WIR-0001', 'Existing WIR', 'Synthetic existing row', ?, ?, ?, 'requested', 1, ?, ?)`,
+      wir, site, place, user, at, at, at);
+    }), { driver, demoSandbox: false });
+    t.assert.ok(committed.includes('122'));
+    const row = await db.get('SELECT id, title, itp_point_id FROM quality_wirs WHERE id = ?', wir);
+    t.assert.strictEqual(row.id, wir);
+    t.assert.strictEqual(row.title, 'Existing WIR');
+    t.assert.strictEqual(row.itp_point_id, null);
+    await t.assert.rejects(() => db.run('UPDATE quality_wirs SET itp_point_id = ? WHERE id = ?',
+      randomUUID(), wir), /foreign key|constraint/i);
   });
 }
 

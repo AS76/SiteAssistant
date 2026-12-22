@@ -44,6 +44,7 @@ const itp = (extra = {}) => ({
   releasedBy: null, releasedAt: null, rejectedBy: null, rejectedAt: null,
   events: [{ id: 'ev-1', pointId: 'itp-1', event: 'created', actorId: 'user-creator',
     at: '2026-02-01T08:00:00.000Z', note: null, version: 1 }],
+  wirs: [],
   ...extra,
 });
 
@@ -67,6 +68,9 @@ test('the ITP normalization and API mapper accept camelCase and snake_case', () 
     created_by: 'user-creator', created_at: '2026-02-01T08:00:00.000Z',
     events: [{ id: 'ev-2', point_id: 'itp-1', event: 'ready', actor_id: 'user-creator',
       at: '2026-02-02T08:00:00.000Z', note: 'Synthetic note', version: '2' }],
+    wirs: [{ id: 'wir-1', number: '2', display_number: 'WIR-0002', title: 'Synthetic WIR',
+      status: 'passed', requested_at: '2026-02-01T08:00:00.000Z',
+      inspected_at: '2026-02-02T09:00:00.000Z' }],
   });
   assert.equal(normalized.siteId, 'site-1');
   assert.equal(normalized.siteProgressItemId, null);
@@ -75,17 +79,25 @@ test('the ITP normalization and API mapper accept camelCase and snake_case', () 
   assert.equal(normalized.createdBy, 'user-creator');
   assert.equal(normalized.events[0].actorId, 'user-creator');
   assert.equal(normalized.events[0].version, 2);
+  assert.equal(normalized.wirs[0].displayNumber, 'WIR-0002');
+  assert.equal(normalized.wirs[0].number, 2);
+  assert.equal(normalized.wirs[0].inspectedAt, '2026-02-02T09:00:00.000Z');
   assert.equal(normalizeQualityItp(null), null);
 
   const mapped = qualityItpFromApi({
     id: 'itp-1', site_id: 'site-1', code: 'ITP-001', acceptance_criteria: 'Criterion',
     created_by: 'user-creator', events: [{ id: 'ev-1', actor_id: 'user-creator',
       point_id: 'itp-1', event: 'created', at: '2026-02-01T08:00:00.000Z' }],
+    wirs: [{ id: 'wir-1', number: '2', display_number: 'WIR-0002', title: 'Synthetic WIR',
+      status: 'passed', requested_at: '2026-02-01T08:00:00.000Z',
+      inspected_at: '2026-02-02T09:00:00.000Z' }],
   });
   assert.equal(mapped.siteId, 'site-1');
   assert.equal(mapped.acceptanceCriteria, 'Criterion');
   assert.equal(mapped.createdBy, 'user-creator');
   assert.equal(mapped.events[0].actorId, 'user-creator');
+  assert.equal(mapped.wirs[0].displayNumber, 'WIR-0002');
+  assert.equal(mapped.wirs[0].title, 'Synthetic WIR');
   assert.equal(normalizeQualityItp(mapped).events[0].actorId, 'user-creator');
   assert.equal(qualityItpFromApi(null), null);
 });
@@ -286,6 +298,42 @@ test('a waived witness is displayed as released by waiver, never as missing posi
   assert.equal(/<form/.test(html), false);
 });
 
+test('detail shows linked WIRs, opens them and explains the hold release requirement', () => {
+  const linked = itp({
+    status: 'verified', type: 'hold', verifiedBy: 'user-verifier',
+    verifiedAt: '2026-02-02T09:00:00.000Z',
+    wirs: [
+      { id: 'wir-2', number: 2, displayNumber: '<b>WIR-0002</b>', title: '<img src=x onerror=alert(1)>',
+        status: 'requested', requestedAt: '2026-02-03T08:00:00.000Z', inspectedAt: null },
+      { id: 'wir-1', number: 1, displayNumber: 'WIR-0001', title: 'Synthetic passed inspection',
+        status: 'passed', requestedAt: '2026-02-01T08:00:00.000Z',
+        inspectedAt: '2026-02-02T09:00:00.000Z' },
+    ],
+  });
+  const html = itpDetailMarkup(linked, context('viewer'));
+  assert.match(html, /WIR collegate/);
+  assert.match(html, /class="itp-wir-list"/);
+  assert.match(html, /WIR-0002/);
+  assert.match(html, /Synthetic passed inspection/);
+  assert.match(html, /wir-status-passed/);
+  assert.match(html, /Superata/);
+  assert.match(html, /data-command="itp-wir-open" data-id="wir-1"/);
+  assert.match(html, /Il rilascio del hold richiede una WIR collegata/);
+  assert.equal(html.includes('<img src=x'), false);
+  assert.equal(html.includes('<b>WIR-0002</b>'), false);
+  assert.doesNotMatch(html, /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i);
+
+  const passed = itpDetailMarkup(itp({ status: 'verified', wirs: linked.wirs.slice(1) }), context('viewer'));
+  assert.equal(passed.includes(t('itpHoldWirRequired')), false);
+  const empty = itpDetailMarkup(itp({ status: 'verified' }), context('viewer'));
+  assert.match(empty, /Nessuna WIR collegata a questo punto/);
+  assert.match(empty, /Il rilascio del hold richiede una WIR collegata/);
+  const released = itpDetailMarkup(itp({ status: 'released' }), context('viewer'));
+  assert.equal(released.includes(t('itpHoldWirRequired')), false);
+  const witness = itpDetailMarkup(itp({ type: 'witness', status: 'verified' }), context('viewer'));
+  assert.equal(witness.includes(t('itpHoldWirRequired')), false);
+});
+
 test('the action matrix enforces state, type, role, creator and offline', () => {
   const actions = (status, type, role, extra = {}) => itpActions(itp({ status, type }), {
     role, userId: 'user-other', offline: false, ...extra,
@@ -386,6 +434,7 @@ test('ITP errors translate 403/409/404 and validation without the generic forbid
     [error(404, 'ITP_POINT_PROGRESS_ITEM_NOT_FOUND'), 'itpErrorProgressItem'],
     [error(404, 'ITP_POINT_PLACE_NOT_FOUND'), 'itpErrorReference'],
     [error(404, 'ITP_POINT_REVISION_NOT_FOUND'), 'itpErrorReference'],
+    [error(409, 'ITP_HOLD_WIR_REQUIRED'), 'itpErrorHoldWirRequired'],
     [error(400, 'VALIDATION_ERROR'), 'invalidData'],
   ];
   for (const [failure, key] of cases) assert.equal(translate(failure), t(key), failure.code);
@@ -396,14 +445,20 @@ test('ITP errors translate 403/409/404 and validation without the generic forbid
   assert.equal(itpErrorMessage(new Error('Failed to fetch'), t), t('apiError'));
   for (const key of ['itpErrorConflict', 'itpErrorTransition', 'itpErrorCreatorExcluded',
     'itpErrorVerifyForbidden', 'itpErrorLocked', 'itpErrorLinkImmutable', 'itpErrorNotFound',
-    'itpErrorProgressItem', 'itpErrorReference']) {
-    assert.match(appSource, new RegExp(`ITP_POINT_|itpError|itpErrorMessage`), key);
+    'itpErrorProgressItem', 'itpErrorReference', 'itpErrorHoldWirRequired']) {
+    assert.match(appSource, new RegExp(`ITP_POINT_|ITP_HOLD_WIR_REQUIRED|itpError|itpErrorMessage`), key);
   }
   for (const code of ['ITP_POINT_CONFLICT', 'ITP_POINT_TRANSITION', 'ITP_POINT_LOCKED',
     'ITP_POINT_LINK_IMMUTABLE', 'ITP_POINT_CREATOR_EXCLUDED', 'ITP_POINT_NOT_FOUND',
-    'ITP_POINT_PROGRESS_ITEM_NOT_FOUND', 'ITP_POINT_PLACE_NOT_FOUND', 'ITP_POINT_REVISION_NOT_FOUND']) {
+    'ITP_POINT_PROGRESS_ITEM_NOT_FOUND', 'ITP_POINT_PLACE_NOT_FOUND', 'ITP_POINT_REVISION_NOT_FOUND',
+    'ITP_HOLD_WIR_REQUIRED']) {
     assert.ok(appSource.includes(`${code}:`), code);
   }
+  // The generic 409 conflict reloader must not swallow the hold evidence gate.
+  const submit = submit2();
+  assert.doesNotMatch(submit, /ITP_HOLD_WIR_REQUIRED/);
+  assert.ok(appSource.includes("'itp-wir-open': () => { void showWirDetail(id); }"));
+  assert.equal(appSource.includes("'itp-wir-new'"), false);
 });
 
 test('create form covers the minimum contract and progress selection fallback', () => {
@@ -505,9 +560,9 @@ function submit2() {
 
 test('the service worker, browser allowlists and styles ship the ITP module', () => {
   assert.match(swSource, /'\.\/quality-itp-ui\.mjs'/);
-  assert.match(swSource, /const VERSION = 'siteassistant-v15-130';/);
+  assert.match(swSource, /const VERSION = 'siteassistant-v15-131';/);
   const swVersion = Number(/const VERSION = 'siteassistant-v15-(\d+)'/.exec(swSource)?.[1]);
-  assert.ok(swVersion > 128, `cache version ${swVersion}`);
+  assert.ok(swVersion > 130, `cache version ${swVersion}`);
   assert.match(browserC03, /'quality-itp-ui\.mjs'/);
   assert.match(browserQuality, /'quality-itp-ui\.mjs'/);
   const badgeReset = cssSource.indexOf('.badge { background: var(--surface-2); color: var(--ink-2); border-color: var(--rule); }');

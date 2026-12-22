@@ -1477,7 +1477,7 @@ export const DATA_MAP = [
     table: 'quality_wirs',
     columns: [
       'id', 'site_id', 'number', 'display_number', 'external_reference', 'title', 'description',
-      'place_id', 'asset_id', 'document_revision_id', 'itp_point_code', 'requested_by_id',
+      'place_id', 'asset_id', 'document_revision_id', 'itp_point_code', 'itp_point_id', 'requested_by_id',
       'requested_at', 'inspector_id', 'inspected_at', 'outcome_note', 'quality_ncr_id',
       'supersedes_wir_id', 'status', 'version', 'created_at', 'updated_at',
     ],

@@ -57,8 +57,10 @@ export const wirMessageKeys = Object.freeze([
   'wirOutcomeRequired', 'wirLinkNcr', 'wirNoNcr', 'wirSelfInspectNote',
   'wirClose', 'wirCloseHint', 'wirCancel', 'wirCancelHint', 'wirCancelReasonRequired',
   'wirPlaceChoose', 'wirPlaceRequired', 'wirUuidHint', 'wirNoPlace',
+  'wirItpPointChoose', 'wirItpPointHint', 'wirNoItpPoint',
   'wirErrorConflict', 'wirErrorTransition', 'wirErrorSelfInspect', 'wirErrorNotFound', 'wirErrorEvidenceFrozen',
   'wirErrorReference', 'wirErrorRevisionNotIssued', 'wirErrorNumberExists', 'wirErrorForbidden',
+  'wirErrorItpPointNotFound', 'wirErrorItpPointMismatch',
   'optional', 'cancel', 'save', 'coreUnknown',
 ]);
 
@@ -100,6 +102,7 @@ function context(ctx = {}) {
     members: Array.isArray(ctx.members) ? ctx.members : [],
     ncrs: Array.isArray(ctx.ncrs) ? ctx.ncrs : [],
     wirs: Array.isArray(ctx.wirs) ? ctx.wirs : [],
+    itpPoints: Array.isArray(ctx.itpPoints) ? ctx.itpPoints : [],
   };
 }
 
@@ -141,6 +144,7 @@ export function normalizeQualityWir(row) {
     assetId: pick(row, 'assetId', 'asset_id'),
     documentRevisionId: pick(row, 'documentRevisionId', 'document_revision_id'),
     itpPointCode: pick(row, 'itpPointCode', 'itp_point_code'),
+    itpPointId: pick(row, 'itpPointId', 'itp_point_id'),
     requestedById: pick(row, 'requestedById', 'requested_by_id'),
     requestedAt: pick(row, 'requestedAt', 'requested_at'),
     inspectorId: pick(row, 'inspectorId', 'inspector_id'),
@@ -316,6 +320,22 @@ function placeControl(ctx) {
     </select></label>`;
 }
 
+// Sites with ITP points use their stable ids. The free-text code remains only
+// as the compatibility path for registers that have no ITP points yet.
+function itpPointControl(ctx) {
+  const { t, esc, itpPoints } = context(ctx);
+  const points = itpPoints.filter(point => point && point.id);
+  if (!points.length) {
+    return `<label class="field" for="wir-itp"><span>${esc(t('wirItpPoint'))} <small>(${esc(t('optional'))})</small></span>
+      <input id="wir-itp" name="itpPointCode" maxlength="120" autocomplete="off"></label>`;
+  }
+  return `<label class="field" for="wir-itp"><span>${esc(t('wirItpPoint'))} <small>(${esc(t('optional'))})</small></span>
+    <select id="wir-itp" name="itpPointId">
+      <option value="">${esc(t('wirItpPointChoose'))}</option>
+      ${points.map(point => `<option value="${esc(point.id)}">${esc(point.code || t('coreUnknown'))} · ${esc(point.title || t('coreUnknown'))}</option>`).join('')}
+    </select><small>${esc(t('wirItpPointHint'))}</small></label>`;
+}
+
 export function wirCreateFormMarkup(ctx = {}) {
   const { t, esc } = context(ctx);
   return `<form id="wir-create-form" data-wir-form="create">
@@ -328,8 +348,7 @@ export function wirCreateFormMarkup(ctx = {}) {
       ${placeControl(ctx)}
       ${optionalReference('assetId', 'wirAsset', '', ctx, 'wir-asset')}
       ${optionalReference('documentRevisionId', 'wirDocumentRevision', '', ctx, 'wir-revision')}
-      <label class="field" for="wir-itp"><span>${esc(t('wirItpPoint'))} <small>(${esc(t('optional'))})</small></span>
-        <input id="wir-itp" name="itpPointCode" maxlength="120" autocomplete="off"></label>
+      ${itpPointControl(ctx)}
       <label class="field" for="wir-external"><span>${esc(t('wirExternalReference'))} <small>(${esc(t('optional'))})</small></span>
         <input id="wir-external" name="externalReference" maxlength="300" autocomplete="off"></label>
       ${optionalReference('supersedesWirId', 'wirSupersedes', '', ctx, 'wir-supersedes')}
@@ -451,6 +470,16 @@ function supersededWirLabel(wirId, ctx) {
   return wirNumber(row) || null;
 }
 
+function itpPointLabel(wir, ctx) {
+  const { t, itpPoints } = context(ctx);
+  if (wir.itpPointId) {
+    const point = itpPoints.find(item => item?.id === wir.itpPointId);
+    // Never expose the raw UUID when a bounded reference list cannot resolve it.
+    return point ? point.code || point.title || null : null;
+  }
+  return wir.itpPointCode || t('wirNoItpPoint');
+}
+
 function referenceFact(label, ctx) {
   const { esc, t } = context(ctx);
   return esc(label || t('coreUnknown'));
@@ -472,7 +501,7 @@ export function wirDetailMarkup(row, ctx = {}) {
     <div><dt>${esc(t('wirPlace'))}</dt><dd>${referenceFact(referencePlaceLabel(wir.placeId, ctx), ctx)}</dd></div>
     <div><dt>${esc(t('wirAsset'))}</dt><dd>${referenceFact(referenceAssetLabel(wir.assetId, ctx), ctx)}</dd></div>
     <div><dt>${esc(t('wirDocumentRevision'))}</dt><dd>${referenceFact(referenceDocumentRevisionLabel(wir.documentRevisionId, ctx), ctx)}</dd></div>
-    <div><dt>${esc(t('wirItpPoint'))}</dt><dd>${esc(wir.itpPointCode || t('wirNoPlace'))}</dd></div>
+    <div><dt>${esc(t('wirItpPoint'))}</dt><dd>${esc(itpPointLabel(wir, ctx) || t('coreUnknown'))}</dd></div>
     <div><dt>${esc(t('wirExternalReference'))}</dt><dd>${esc(wir.externalReference || t('wirNoPlace'))}</dd></div>
     <div><dt>${esc(t('wirRequestedBy'))}</dt><dd>${referenceFact(referenceMemberLabel(wir.requestedById, ctx), ctx)}</dd></div>
     <div><dt>${esc(t('wirRequestedAt'))}</dt><dd>${esc(formatWirInstant(wir.requestedAt, language))}</dd></div>

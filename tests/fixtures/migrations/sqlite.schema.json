@@ -2381,6 +2381,24 @@
       }
     ]
   },
+  "index quality_wirs_itp_point": {
+    "relation": "quality_wirs",
+    "sql": "CREATE INDEX quality_wirs_itp_point ON quality_wirs(itp_point_id)",
+    "columns": [
+      {
+        "name": "itp_point_id",
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 1
+      },
+      {
+        "name": null,
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 0
+      }
+    ]
+  },
   "index quality_wirs_place": {
     "relation": "quality_wirs",
     "sql": "CREATE INDEX quality_wirs_place\n  ON quality_wirs(site_id, place_id)",
@@ -17971,7 +17989,7 @@
   },
   "table quality_wirs": {
     "relation": "quality_wirs",
-    "sql": "CREATE TABLE quality_wirs (\n  id TEXT PRIMARY KEY NOT NULL,\n  site_id TEXT NOT NULL REFERENCES sites(id),\n  number INTEGER NOT NULL CHECK (number >= 1),\n  display_number TEXT NOT NULL,\n  external_reference TEXT NULL,\n  title TEXT NOT NULL,\n  description TEXT NOT NULL,\n  -- The place the inspection is about: mandatory and of the same site.\n  place_id TEXT NOT NULL,\n  asset_id TEXT NULL,\n  -- The exact issued revision the work is specified by, of the same site.\n  document_revision_id TEXT NULL REFERENCES document_revisions(id),\n  -- A free text point of the inspection and test plan: recorded as written and\n  -- never interpreted until the ITP slice gives it a reference.\n  itp_point_code TEXT NULL,\n  requested_by_id TEXT NOT NULL REFERENCES users(id),\n  requested_at TEXT NOT NULL,\n  inspector_id TEXT NULL REFERENCES users(id),\n  inspected_at TEXT NULL,\n  outcome_note TEXT NULL,\n  -- The NCR raised from a failed inspection, of the same site and not cancelled.\n  quality_ncr_id TEXT NULL REFERENCES quality_ncrs(id),\n  -- A re-inspection is a new WIR that names the previous one; the previous\n  -- stays failed and immutable.\n  supersedes_wir_id TEXT NULL REFERENCES quality_wirs(id),\n  status TEXT NOT NULL DEFAULT 'requested'\n    CHECK (status IN ('requested', 'passed', 'failed', 'closed', 'cancelled')),\n  version INTEGER NOT NULL DEFAULT 1 CHECK (version >= 1),\n  created_at TEXT NOT NULL,\n  updated_at TEXT NOT NULL,\n  UNIQUE (site_id, number),\n  UNIQUE (site_id, display_number),\n  FOREIGN KEY (site_id, place_id) REFERENCES places(site_id, id),\n  FOREIGN KEY (site_id, asset_id) REFERENCES assets(site_id, id)\n)",
+    "sql": "CREATE TABLE quality_wirs (\n  id TEXT PRIMARY KEY NOT NULL,\n  site_id TEXT NOT NULL REFERENCES sites(id),\n  number INTEGER NOT NULL CHECK (number >= 1),\n  display_number TEXT NOT NULL,\n  external_reference TEXT NULL,\n  title TEXT NOT NULL,\n  description TEXT NOT NULL,\n  -- The place the inspection is about: mandatory and of the same site.\n  place_id TEXT NOT NULL,\n  asset_id TEXT NULL,\n  -- The exact issued revision the work is specified by, of the same site.\n  document_revision_id TEXT NULL REFERENCES document_revisions(id),\n  -- A free text point of the inspection and test plan: recorded as written and\n  -- never interpreted until the ITP slice gives it a reference.\n  itp_point_code TEXT NULL,\n  requested_by_id TEXT NOT NULL REFERENCES users(id),\n  requested_at TEXT NOT NULL,\n  inspector_id TEXT NULL REFERENCES users(id),\n  inspected_at TEXT NULL,\n  outcome_note TEXT NULL,\n  -- The NCR raised from a failed inspection, of the same site and not cancelled.\n  quality_ncr_id TEXT NULL REFERENCES quality_ncrs(id),\n  -- A re-inspection is a new WIR that names the previous one; the previous\n  -- stays failed and immutable.\n  supersedes_wir_id TEXT NULL REFERENCES quality_wirs(id),\n  status TEXT NOT NULL DEFAULT 'requested'\n    CHECK (status IN ('requested', 'passed', 'failed', 'closed', 'cancelled')),\n  version INTEGER NOT NULL DEFAULT 1 CHECK (version >= 1),\n  created_at TEXT NOT NULL,\n  updated_at TEXT NOT NULL, itp_point_id TEXT NULL REFERENCES itp_points(id) ON DELETE RESTRICT,\n  UNIQUE (site_id, number),\n  UNIQUE (site_id, display_number),\n  FOREIGN KEY (site_id, place_id) REFERENCES places(site_id, id),\n  FOREIGN KEY (site_id, asset_id) REFERENCES assets(site_id, id)\n)",
     "columns": [
       {
         "name": "id",
@@ -18148,6 +18166,14 @@
         "default_value": null,
         "pk": 0,
         "hidden": 0
+      },
+      {
+        "name": "itp_point_id",
+        "type": "TEXT",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
       }
     ],
     "foreignKeys": [
@@ -18194,6 +18220,16 @@
       {
         "id": 2,
         "seq": 0,
+        "table": "itp_points",
+        "from": "itp_point_id",
+        "to": "id",
+        "on_update": "NO ACTION",
+        "on_delete": "RESTRICT",
+        "match": "NONE"
+      },
+      {
+        "id": 3,
+        "seq": 0,
         "table": "quality_wirs",
         "from": "supersedes_wir_id",
         "to": "id",
@@ -18202,7 +18238,7 @@
         "match": "NONE"
       },
       {
-        "id": 3,
+        "id": 4,
         "seq": 0,
         "table": "quality_ncrs",
         "from": "quality_ncr_id",
@@ -18212,7 +18248,7 @@
         "match": "NONE"
       },
       {
-        "id": 4,
+        "id": 5,
         "seq": 0,
         "table": "users",
         "from": "inspector_id",
@@ -18222,7 +18258,7 @@
         "match": "NONE"
       },
       {
-        "id": 5,
+        "id": 6,
         "seq": 0,
         "table": "users",
         "from": "requested_by_id",
@@ -18232,7 +18268,7 @@
         "match": "NONE"
       },
       {
-        "id": 6,
+        "id": 7,
         "seq": 0,
         "table": "document_revisions",
         "from": "document_revision_id",
@@ -18242,7 +18278,7 @@
         "match": "NONE"
       },
       {
-        "id": 7,
+        "id": 8,
         "seq": 0,
         "table": "sites",
         "from": "site_id",

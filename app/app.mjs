@@ -330,7 +330,10 @@ const errorKeys = {
   QUALITY_WIR_PLACE_NOT_FOUND: 'wirErrorReference', QUALITY_WIR_ASSET_NOT_FOUND: 'wirErrorReference',
   QUALITY_WIR_REVISION_NOT_FOUND: 'wirErrorReference', QUALITY_WIR_REVISION_NOT_ISSUED: 'wirErrorRevisionNotIssued',
   QUALITY_WIR_SUPERSEDES_NOT_FOUND: 'wirErrorReference', QUALITY_WIR_NCR_INVALID: 'wirErrorReference',
+  QUALITY_WIR_ITP_POINT_NOT_FOUND: 'wirErrorItpPointNotFound',
+  QUALITY_WIR_ITP_POINT_MISMATCH: 'wirErrorItpPointMismatch',
   QUALITY_WIR_FORBIDDEN: 'wirErrorForbidden',
+  ITP_HOLD_WIR_REQUIRED: 'itpErrorHoldWirRequired',
   ITP_POINT_CONFLICT: 'itpErrorConflict', ITP_POINT_TRANSITION: 'itpErrorTransition',
   ITP_POINT_LOCKED: 'itpErrorLocked', ITP_POINT_LINK_IMMUTABLE: 'itpErrorLinkImmutable',
   ITP_POINT_CREATOR_EXCLUDED: 'itpErrorCreatorExcluded', ITP_POINT_NOT_FOUND: 'itpErrorNotFound',
@@ -3616,6 +3619,7 @@ function wirViewContext(extra = {}) {
     members: Array.isArray(ctx.members) ? ctx.members : [],
     ncrs: Array.isArray(ctx.ncrs) ? ctx.ncrs : [],
     wirs: Array.isArray(ctx.wirs) ? ctx.wirs : [],
+    itpPoints: Array.isArray(ctx.itpPoints) ? ctx.itpPoints : [],
   };
 }
 function wirCacheKey(user, selected, filters) {
@@ -3660,8 +3664,9 @@ async function loadWirReferences(selected, row = null, { force = false } = {}) {
       loadReferenceMembers(selected),
       loadWirNcrs(selected, { force }),
       freshApi.listQualityWirs(selected, { limit: QUALITY_WIR_LIST_LIMIT }).catch(() => []),
-    ]).then(([places, assets, documents, members, ncrs, wirs]) => {
-      const refs = { places, assets, documents, members, ncrs, wirs };
+      freshApi.listQualityItpPoints(selected, { limit: QUALITY_ITP_LIST_LIMIT }).catch(() => []),
+    ]).then(([places, assets, documents, members, ncrs, wirs, itpPoints]) => {
+      const refs = { places, assets, documents, members, ncrs, wirs, itpPoints };
       if (cache && session?.user?.id === user && siteId === selected) cache.set(key, refs);
       return refs;
     }).finally(() => loadingCache?.delete(key));
@@ -3671,6 +3676,7 @@ async function loadWirReferences(selected, row = null, { force = false } = {}) {
   if (row) {
     const wirs = [...references.wirs];
     const ncrs = [...references.ncrs];
+    const itpPoints = [...references.itpPoints];
     let changed = false;
     const supersedes = row.supersedesWirId ?? row.supersedes_wir_id;
     if (supersedes && !wirs.some(item => item?.id === supersedes)) {
@@ -3682,8 +3688,13 @@ async function loadWirReferences(selected, row = null, { force = false } = {}) {
       const linked = await freshApi.getQualityNcr(linkedNcr).catch(() => null);
       if (linked) { ncrs.push(linked); changed = true; }
     }
+    const linkedItp = row.itpPointId ?? row.itp_point_id;
+    if (linkedItp && !itpPoints.some(item => item?.id === linkedItp)) {
+      const point = await freshApi.getQualityItpPoint(linkedItp).catch(() => null);
+      if (point) { itpPoints.push(point); changed = true; }
+    }
     if (changed) {
-      references = { ...references, wirs, ncrs };
+      references = { ...references, wirs, ncrs, itpPoints };
       if (cache && session?.user?.id === user && siteId === selected) cache.set(key, references);
     }
   }
@@ -3745,9 +3756,12 @@ async function showWirCreate() {
   const selected = siteId;
   showModal(t('wirsNew'), `<p role="status">${t('loading')}</p>`);
   const stamp = modalVersion;
-  const places = await loadWirPlaces(selected, { force: true });
+  const [places, itpPoints] = await Promise.all([
+    loadWirPlaces(selected, { force: true }),
+    freshApi.listQualityItpPoints(selected, { limit: QUALITY_ITP_LIST_LIMIT }).catch(() => []),
+  ]);
   if (stamp !== modalVersion || selected !== siteId) return;
-  showModal(t('wirsNew'), wirCreateFormMarkup({ ...wirViewContext(), places }));
+  showModal(t('wirsNew'), wirCreateFormMarkup({ ...wirViewContext(), places, itpPoints }));
 }
 async function openWirDetail(row, notice = '') {
   const title = row?.displayNumber || row?.title || t('wirs');
@@ -3812,6 +3826,7 @@ async function submitWirForm(form) {
   const data = Object.fromEntries(new FormData(form));
   const refresh = async row => {
     invalidateWirs(selected);
+    invalidateItps(selected);
     if (siteId !== selected) return;
     if (view === 'wirs') render();
     if (modalStamp === modalVersion) openWirDetail(row);
@@ -3825,11 +3840,13 @@ async function submitWirForm(form) {
         siteId: selected, title: data.title, description: data.description, placeId,
         assetId: String(data.assetId ?? '').trim() || null,
         documentRevisionId: String(data.documentRevisionId ?? '').trim() || null,
+        itpPointId: String(data.itpPointId ?? '').trim() || null,
         itpPointCode: String(data.itpPointCode ?? '').trim() || null,
         externalReference: String(data.externalReference ?? '').trim() || null,
         supersedesWirId: String(data.supersedesWirId ?? '').trim() || null,
       });
       invalidateWirs(selected);
+      invalidateItps(selected);
       if (siteId !== selected) return;
       if (modalStamp === modalVersion) closeModal();
       if (view === 'wirs') render();
@@ -8679,6 +8696,7 @@ document.addEventListener('click', event => {
     },
     'itp-new': showItpCreate,
     'itp-open': () => { void showItpDetail(id); },
+    'itp-wir-open': () => { void showWirDetail(id); },
     'itp-reload': () => { invalidateItps(siteId); render(); },
     'itp-clear-filters': () => { itpFilters = { status: '', type: '' }; render(); },
     'reconciliation-filter': () => { reconciliationFilter = reconciliationFilter === target.dataset.kind ? '' : target.dataset.kind; render(); },

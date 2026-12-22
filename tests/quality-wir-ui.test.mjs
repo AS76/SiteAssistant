@@ -34,7 +34,7 @@ const attachment = (extra = {}) => ({
 const wir = (extra = {}) => ({
   id: 'wir-1', siteId: 'site-1', number: 1, displayNumber: 'WIR-0001', externalReference: null,
   title: 'Synthetic work to inspect', description: 'Synthetic description',
-  placeId: 'place-1', assetId: null, documentRevisionId: null, itpPointCode: null,
+  placeId: 'place-1', assetId: null, documentRevisionId: null, itpPointCode: null, itpPointId: null,
   requestedById: 'user-editor', requestedAt: '2026-02-01T08:00:00.000Z',
   inspectorId: null, inspectedAt: null, outcomeNote: null, qualityNcrId: null,
   supersedesWirId: null, status: 'requested', version: 1,
@@ -95,6 +95,8 @@ test('the server WIR error codes are translated and wired in the app', () => {
     QUALITY_WIR_PLACE_NOT_FOUND: 'wirErrorReference', QUALITY_WIR_ASSET_NOT_FOUND: 'wirErrorReference',
     QUALITY_WIR_REVISION_NOT_FOUND: 'wirErrorReference', QUALITY_WIR_REVISION_NOT_ISSUED: 'wirErrorRevisionNotIssued',
     QUALITY_WIR_SUPERSEDES_NOT_FOUND: 'wirErrorReference', QUALITY_WIR_NCR_INVALID: 'wirErrorReference',
+    QUALITY_WIR_ITP_POINT_NOT_FOUND: 'wirErrorItpPointNotFound',
+    QUALITY_WIR_ITP_POINT_MISMATCH: 'wirErrorItpPointMismatch',
     QUALITY_WIR_FORBIDDEN: 'wirErrorForbidden',
   };
   for (const [code, key] of Object.entries(codes)) {
@@ -368,6 +370,15 @@ test('the create form asks for the mandatory place and the contract fields', () 
   // Without a place list the identifier is typed, never guessed.
   const withoutPlaces = wirCreateFormMarkup(context('owner', { places: [] }));
   assert.match(withoutPlaces, /<input id="wir-place" name="placeId" required/);
+
+  const withItp = wirCreateFormMarkup(context('owner', {
+    itpPoints: [{ id: 'itp-1', code: 'ITP-001', title: 'Synthetic foundation hold' }],
+  }));
+  assert.match(withItp, /<select id="wir-itp" name="itpPointId">/);
+  assert.match(withItp, /<option value="">Scegli un punto ITP del cantiere<\/option>/);
+  assert.match(withItp, /<option value="itp-1">ITP-001 · Synthetic foundation hold<\/option>/);
+  assert.match(withItp, /Collega la WIR al punto ITP/);
+  assert.equal(withItp.includes('name="itpPointCode"'), false);
 });
 
 test('detail markup escapes every user value and shows the timeline and the attachments', () => {
@@ -408,15 +419,15 @@ test('api client sends the documented paths, methods and snake_case bodies', asy
 
   await api.createQualityWir({
     siteId: 'site-1', title: 'Title', description: 'Description', placeId: 'place-1',
-    assetId: null, documentRevisionId: null, itpPointCode: 'ITP-3', externalReference: 'EXT-1',
-    supersedesWirId: null,
+    assetId: null, documentRevisionId: null, itpPointCode: 'ITP-3', itpPointId: 'itp-1',
+    externalReference: 'EXT-1', supersedesWirId: null,
   });
   assert.equal(calls.at(-1).url, 'https://api.example.invalid/api/quality/wirs');
   assert.equal(calls.at(-1).options.method, 'POST');
   assert.deepEqual(JSON.parse(calls.at(-1).options.body), {
     site_id: 'site-1', title: 'Title', description: 'Description', place_id: 'place-1',
-    asset_id: null, document_revision_id: null, itp_point_code: 'ITP-3', external_reference: 'EXT-1',
-    supersedes_wir_id: null,
+    asset_id: null, document_revision_id: null, itp_point_code: 'ITP-3', itp_point_id: 'itp-1',
+    external_reference: 'EXT-1', supersedes_wir_id: null,
   });
 
   await api.getQualityWir('wir-1');
@@ -447,7 +458,8 @@ test('api client sends the documented paths, methods and snake_case bodies', asy
 test('the api mapper rebuilds the events and the attachments', () => {
   const mapped = qualityWirFromApi({
     id: 'wir-1', site_id: 'site-1', display_number: 'WIR-0001', requested_by_id: 'user-editor',
-    requested_at: '2026-02-01T08:00:00.000Z', itp_point_code: 'ITP-3', quality_ncr_id: null,
+    requested_at: '2026-02-01T08:00:00.000Z', itp_point_code: 'ITP-3', itp_point_id: 'itp-1',
+    quality_ncr_id: null,
     events: [{ id: 'ev-1', event: 'inspected', actor_id: 'user-inspector', at: '2026-02-02T09:00:00.000Z' }],
     attachments: [{ id: 'att-1', created_at: '2026-02-01T09:00:00.000Z', content_sha256: 'deadbeef' }],
   });
@@ -455,6 +467,8 @@ test('the api mapper rebuilds the events and the attachments', () => {
   assert.equal(mapped.displayNumber, 'WIR-0001');
   assert.equal(mapped.requestedById, 'user-editor');
   assert.equal(mapped.itpPointCode, 'ITP-3');
+  assert.equal(mapped.itpPointId, 'itp-1');
+  assert.equal(normalizeQualityWir(mapped).itpPointId, 'itp-1');
   assert.equal(mapped.events[0].actorId, 'user-inspector');
   assert.equal(mapped.attachments[0].contentSha256, 'deadbeef');
   assert.equal(normalizeQualityWir(mapped).events[0].actorId, 'user-inspector');
@@ -486,8 +500,9 @@ test('the WIR entry is gated by the strict quality module', () => {
 
 test('the shell ships the module, the browser allowlist names it and the version was bumped', () => {
   assert.match(swSource, /'\.\/quality-wir-ui\.mjs'/);
+  assert.match(swSource, /const VERSION = 'siteassistant-v15-131';/);
   const swVersion = Number(/const VERSION = 'siteassistant-v15-(\d+)'/.exec(swSource)?.[1]);
-  assert.ok(swVersion >= 99, `cache version ${swVersion}`);
+  assert.ok(swVersion >= 131, `cache version ${swVersion}`);
   assert.match(browserSource, /'quality-wir-ui\.mjs'/);
 });
 
@@ -545,11 +560,12 @@ test('detail resolves references to readable labels and never prints identifiers
     inspector: '55555555-5555-4555-8555-555555555555',
     ncr: '66666666-6666-4666-8666-666666666666',
     supersedes: '77777777-7777-4777-8777-777777777777',
+    itp: '88888888-8888-4888-8888-888888888888',
   };
   const row = wir({
     status: 'failed', placeId: uuid.place, assetId: uuid.asset, documentRevisionId: uuid.revision,
     requestedById: uuid.requester, inspectorId: uuid.inspector,
-    qualityNcrId: uuid.ncr, supersedesWirId: uuid.supersedes,
+    qualityNcrId: uuid.ncr, supersedesWirId: uuid.supersedes, itpPointId: uuid.itp,
     inspectedAt: '2026-02-02T09:00:00.000Z', outcomeNote: 'Synthetic outcome note',
   });
   const html = wirDetailMarkup(row, context('viewer', {
@@ -561,6 +577,7 @@ test('detail resolves references to readable labels and never prints identifiers
       { user_id: uuid.inspector, name: 'Synthetic Inspector' }],
     ncrs: [{ id: uuid.ncr, displayNumber: 'NCR-0007', status: 'issued' }],
     wirs: [{ id: uuid.supersedes, displayNumber: 'WIR-0004' }],
+    itpPoints: [{ id: uuid.itp, code: 'ITP-007', title: 'Synthetic linked point' }],
   }));
   assert.ok(html.includes('Synthetic place · PL-01'));
   assert.ok(html.includes('TAG-01 · Synthetic pump'));
@@ -569,6 +586,7 @@ test('detail resolves references to readable labels and never prints identifiers
   assert.ok(html.includes('Synthetic Inspector'));
   assert.ok(html.includes('NCR-0007'));
   assert.ok(html.includes('WIR-0004'));
+  assert.ok(html.includes('ITP-007'));
   assert.doesNotMatch(html, /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i);
 });
 
@@ -581,26 +599,44 @@ test('missing detail references show the neutral label in both languages', () =>
     inspector: '55555555-5555-4555-8555-555555555555',
     ncr: '66666666-6666-4666-8666-666666666666',
     supersedes: '77777777-7777-4777-8777-777777777777',
+    itp: '88888888-8888-4888-8888-888888888888',
   };
   for (const language of ['it', 'en']) {
     const translate = key => messages[language][key] ?? key;
     const row = wir({
       status: 'failed', placeId: uuid.place, assetId: uuid.asset, documentRevisionId: uuid.revision,
       requestedById: uuid.requester, inspectorId: uuid.inspector,
-      qualityNcrId: uuid.ncr, supersedesWirId: uuid.supersedes,
+      qualityNcrId: uuid.ncr, supersedesWirId: uuid.supersedes, itpPointId: uuid.itp,
       inspectedAt: '2026-02-02T09:00:00.000Z', outcomeNote: 'Synthetic outcome note',
     });
     const html = wirDetailMarkup(row, context('viewer', {
       t: translate, language, places: [], assets: [], documents: [], members: [], ncrs: [], wirs: [],
+      itpPoints: [],
     }));
     const neutral = language === 'it' ? 'Non disponibile' : 'Not available';
     assert.equal(messages[language].coreUnknown, neutral);
-    assert.ok(html.split(neutral).length - 1 >= 7, language);
+    assert.ok(html.split(neutral).length - 1 >= 8, language);
     assert.doesNotMatch(html, /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i);
     const list = wirRow(row, { t: translate, language, role: 'viewer', places: [] });
     assert.ok(list.includes(neutral));
     assert.doesNotMatch(list, /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i);
   }
+});
+
+test('the detail falls back to the legacy code when no linked point exists', () => {
+  const html = wirDetailMarkup(wir({ itpPointId: null, itpPointCode: 'ITP-LEGACY-04' }),
+    context('viewer', { itpPoints: [] }));
+  assert.ok(html.includes('ITP-LEGACY-04'));
+});
+
+test('the shell loads ITP points for the create select and detail and invalidates ITP after changes', () => {
+  assert.match(appSource, /freshApi\.listQualityItpPoints\(selected, \{ limit: QUALITY_ITP_LIST_LIMIT \}\)/);
+  assert.match(appSource, /const \[places, itpPoints\] = await Promise\.all/);
+  assert.match(appSource, /itpPointId: String\(data\.itpPointId/);
+  const submit = appSource.slice(appSource.indexOf('async function submitWirForm('),
+    appSource.indexOf('function auditEntityType()'));
+  assert.match(submit, /invalidateItps\(selected\)/);
+  assert.doesNotMatch(submit, /itp-wir-new/);
 });
 
 test('the inspection selector never offers a cancelled NCR', () => {

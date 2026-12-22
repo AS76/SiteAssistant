@@ -2007,6 +2007,10 @@
     "definition": "FOREIGN KEY (inspector_id) REFERENCES users(id)",
     "validated": true
   },
+  "constraint quality_wirs.quality_wirs_itp_point_id_fkey": {
+    "definition": "FOREIGN KEY (itp_point_id) REFERENCES itp_points(id) ON DELETE RESTRICT",
+    "validated": true
+  },
   "constraint quality_wirs.quality_wirs_number_check": {
     "definition": "CHECK ((number >= 1))",
     "validated": true
@@ -4503,6 +4507,10 @@
   },
   "index quality_wirs_document_revision": {
     "definition": "CREATE INDEX quality_wirs_document_revision ON quality_wirs USING btree (document_revision_id)",
+    "valid": true
+  },
+  "index quality_wirs_itp_point": {
+    "definition": "CREATE INDEX quality_wirs_itp_point ON quality_wirs USING btree (itp_point_id)",
     "valid": true
   },
   "index quality_wirs_pkey": {
@@ -13213,6 +13221,14 @@
         "name": "updated_at",
         "type": "timestamp with time zone",
         "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "itp_point_id",
+        "type": "uuid",
+        "required": false,
         "default_value": null,
         "identity": "",
         "generated": ""

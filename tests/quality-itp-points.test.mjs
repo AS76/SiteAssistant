@@ -56,6 +56,10 @@ for (const driver of ['sqlite', 'pg']) test(`quality ITP points ${driver}`,
         (id, document_id, site_id, seq, title, created_at, created_by)
         VALUES (?, ?, ?, 1, 'Synthetic ITP revision', ?, ?)`,
       revisionId, documentId, site.id, at, auth.users.owner.id);
+      await db.run(`INSERT INTO document_revision_events
+        (id, revision_id, site_id, event, actor_id, at, note)
+        VALUES (?, ?, ?, 'issued', ?, ?, NULL)`,
+      randomUUID(), revisionId, site.id, auth.users.owner.id, at);
       return revisionId;
     };
     const baseInput = (site, overrides = {}) => ({
@@ -89,6 +93,29 @@ for (const driver of ['sqlite', 'pg']) test(`quality ITP points ${driver}`,
     };
     const declare = (itemId, body = { percent: 20 }, as = 'editor') =>
       call('POST', `/api/site-progress/${itemId}/declarations`, { as, body });
+    const passedWir = async (site, point) => {
+      const placeId = point.placeId ?? await place(site);
+      const created = await call('POST', '/api/quality/wirs', {
+        as: 'editor',
+        body: {
+          site_id: site.id, title: 'Synthetic ITP evidence WIR',
+          description: 'Synthetic WIR linked to the ITP point', place_id: placeId,
+          itp_point_id: point.id,
+          ...(point.documentRevisionId ? { document_revision_id: point.documentRevisionId } : {}),
+        },
+      });
+      assert.equal(created.status, 201);
+      const inspected = await call('POST', `/api/quality/wirs/${created.body.id}/events`, {
+        as: 'owner',
+        body: {
+          event: 'inspected', outcome: 'passed', note: 'Synthetic ITP evidence inspection',
+          version: created.body.version,
+        },
+      });
+      assert.equal(inspected.status, 200);
+      assert.equal(inspected.body.status, 'passed');
+      return inspected.body;
+    };
     const detail = (id, as = 'viewer') => call('GET', `/api/quality/itp-points/${id}`, { as });
     const auditRows = site => db.all(`SELECT * FROM audit_events
       WHERE site_id = ? AND entity_type = 'itp_point' ORDER BY at, id`, site.id);
@@ -129,6 +156,7 @@ for (const driver of ['sqlite', 'pg']) test(`quality ITP points ${driver}`,
       assert.equal(point.status, 200);
       assert.equal(point.body.status, 'verified');
       assert.equal((await declare(itemId)).body.code, 'ITP_HOLD_POINT_BLOCKING');
+      await passedWir(site, point.body);
       const released = await event(point.body, 'released', {}, 'owner');
       assert.equal(released.status, 200);
       assert.equal(released.body.releasedBy, released.body.verifiedBy);
@@ -183,6 +211,7 @@ for (const driver of ['sqlite', 'pg']) test(`quality ITP points ${driver}`,
 
       const verified = await event(point, 'verified', {}, 'owner');
       assert.equal(verified.status, 200);
+      await passedWir(site, verified.body);
       const selfRelease = await event(verified.body, 'released', {}, 'editor');
       assert.equal(selfRelease.status, 403);
       const released = await event(verified.body, 'released', {}, 'owner');
@@ -286,6 +315,7 @@ for (const driver of ['sqlite', 'pg']) test(`quality ITP points ${driver}`,
       const itemId = await item(site);
       let point = await ready(await hold(site, itemId));
       point = (await event(point, 'verified')).body;
+      await passedWir(site, point);
       point = (await event(point, 'released')).body;
       const rows = await auditRows(site);
       assert.equal(rows.length, 4);
