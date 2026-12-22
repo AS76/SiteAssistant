@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { appendAuditEvent } from './audit.mjs';
 import { attestationHash, DEFAULT_REQUIRED_SIGNATORIES, REAUTHENTICATION_WINDOW_MS } from './handover-attestations.mjs';
 import { fail, instant, invalid, lockSite, requireUser, text, uuid, validateInput } from './place-asset-scope.mjs';
+import { assertNoBlockingPunchItems } from './punch-list.mjs';
 import { ROLES, requireRole } from './repository.mjs';
 
 // A release decision is an explicit act, never a promotion of the dossier: the
@@ -286,6 +287,16 @@ export async function createReleaseDecision(db, dossierId, input, user, { siteId
     const attestations = await requireValidAttestations(tx, dossierRow, revision);
     const refs = await tx.all(`SELECT ref_kind, ref_id FROM handover_revision_refs WHERE revision_id = ?`, revision.id);
     const scope = scopeInput(input.scope ?? [], refs);
+    // Only a decision that authorises use is a takeover: a blocking punch item
+    // on any area it would cover refuses the whole decision inside the same
+    // site lock and transaction that serializes punch item creation.
+    if (RELEASED_RELEASE_STATES.includes(outcome)) {
+      const coveredAreas = scope.length
+        ? scope.filter(entry => entry.kind === 'place' || entry.kind === 'asset')
+        : refs.filter(ref => ref.ref_kind === 'place' || ref.ref_kind === 'asset')
+          .map(ref => ({ kind: ref.ref_kind, id: String(ref.ref_id).toLowerCase() }));
+      await assertNoBlockingPunchItems(tx, site, coveredAreas);
+    }
     const users = await usersInput(input.users ?? [], tx, site);
     const residualActions = await residualActionsInput(input.residualActions ?? [], tx, site);
     // The validity is a calendar day: the zone in force now is the one that
