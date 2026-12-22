@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { runInNewContext } from 'node:vm';
-import { validDate, initialView, todayActions, todayBlockedTaskMeta, recentActions, visibleModules, filterSortRecords, corePermissions, allowedTransitions, defaultViewState, navGroups, counts, deviationManagementCount } from '../app/domain.mjs';
+import { validDate, initialView, todayActions, todayBlockedTaskMeta, recentActions, visibleModules, filterSortRecords, corePermissions, allowedTransitions, defaultViewState, navHubs, hubForView, counts, deviationManagementCount } from '../app/domain.mjs';
+import { navLabel, renderHubBar, renderSubStrip, renderMobileNav } from '../app/navigation.mjs';
 import { messages } from '../app/i18n.mjs';
 import { createOfflineStore, overlayPending } from '../app/offline.mjs';
 import { mockIndexedDB, mockLocks } from './helpers/indexeddb.mjs';
@@ -120,9 +121,8 @@ test('undated closures sort by due descending without presenting due as closure 
   assert.equal(result[1].date, null); assert.deepEqual(recentActions({}), []);
 });
 
-test('initial view uses strict 800px boundary only when no hash was provided', () => {
-  for (const width of [320, 799, 799.5]) assert.equal(initialView({ width }), 'today');
-  for (const width of [800, 801, 1440]) assert.equal(initialView({ width }), 'overview');
+test('initial view lands on Today at every width when no hash was provided', () => {
+  for (const width of [320, 390, 799, 799.5, 800, 801, 1179, 1180, 1280, 1440]) assert.equal(initialView({ width }), 'today');
   for (const hash of ['#overview', '#tasks', '#today', '#diary', '#report']) {
     for (const width of [390, 1440]) assert.equal(initialView({ width, hash }), hash.slice(1));
   }
@@ -356,7 +356,7 @@ test('existing offline mirror reloads Today with cached resources and a derived 
   reloaded.context.siteId = 'site-b'; reloaded.context.renderToday(); assert.doesNotMatch(reloaded.nodes['#main'].innerHTML, /cached-progress/);
 });
 
-test('actual bootstrap and hash listener preserve hash-free mobile default and allow returning to Overview', () => {
+test('actual bootstrap and hash listener land on Today when the hash is empty and allow returning to Overview', () => {
   const listeners = {}, location = { hash: '' };
   let renders = 0, scrolled = 0;
   const context = { initialView, location, window: { innerWidth: 390, addEventListener: (event, fn) => { listeners[event] = fn; } },
@@ -370,12 +370,13 @@ test('actual bootstrap and hash listener preserve hash-free mobile default and a
   assert.equal(context.getView(), 'today'); assert.equal(location.hash, '');
   location.hash = '#overview'; listeners.hashchange(); assert.equal(context.getView(), 'overview');
   location.hash = '#today'; listeners.hashchange(); assert.equal(context.getView(), 'today');
-  location.hash = ''; listeners.hashchange(); assert.equal(context.getView(), 'overview'); assert.equal(renders, 3);
-  // The cover's access panel is not a destination: a deep link keeps the default
-  // viewport destination and a hashchange only scrolls, never reroutes.
+  // An empty hash is not an unknown route: it goes back to Today at this width.
+  location.hash = ''; listeners.hashchange(); assert.equal(context.getView(), 'today'); assert.equal(renders, 3);
+  // The cover's access panel is not a destination: a deep link keeps the current
+  // view and a hashchange only scrolls, never reroutes.
   assert.equal(context.getRouteHash()('#login-panel'), '');
   location.hash = '#login-panel'; listeners.hashchange();
-  assert.equal(context.getView(), 'overview'); assert.equal(renders, 3); assert.equal(scrolled, 1);
+  assert.equal(context.getView(), 'today'); assert.equal(renders, 3); assert.equal(scrolled, 1);
 });
 
 test('every Today label and metadata key is translated in Italian and English', () => {
@@ -385,26 +386,45 @@ test('every Today label and metadata key is translated in Italian and English', 
 });
 
 
-test('mobile navigation starts with Today and desktop keeps every group plus Today while respecting denials', () => {
+test('the shell renders the six-slot bottom bar on mobile and the hub bar with sub-strip at width, respecting denials', () => {
   for (const width of [390, 800, 1280]) {
     const { context, nodes } = todayUi({ modules: { tasks: false } });
-    const node = () => ({ innerHTML: '', setAttribute() {}, insertAdjacentHTML() {}, querySelectorAll: () => [], append(child) { child.parentElement = this; } });
+    const node = () => ({ innerHTML: '', dataset: {}, setAttribute() {}, insertAdjacentHTML() {}, querySelectorAll: () => [], append(child) { child.parentElement = this; } });
     context.$ = selector => nodes[selector] ??= node();
     context.window = { matchMedia: query => ({ matches: query.includes('1180') ? width >= 1180 : width < 640 }) };
     context.document = { documentElement: {}, querySelector: () => ({ classList: { toggle() {} } }) }; context.sessionStorage = { getItem: () => null };
-    Object.assign(context, { language: 'it', loading: false, renderOffline() {}, currentSite: () => undefined, icon: () => '', navGroups, visibleModules });
-    runInNewContext(section('const NAV_ITEMS =', 'const coreCache =') + section('const DEVICE_LOCK_KEY', 'function dueMarkup('), context);
+    Object.assign(context, {
+      language: 'it', loading: false, offline: false, renderOffline() {}, renderAssistantChrome() {}, renderPrivacyBanner() {},
+      currentSite: () => undefined, icon: key => `<svg data-icon="${key}"></svg>`,
+      navLabel, navHubs, hubForView, renderHubBar, renderSubStrip, renderMobileNav,
+      contactHref: () => '/privacy?lang=it', noticeStatusLoaded: true, esc: String,
+    });
+    runInNewContext(section('function renderChrome()', 'let aiScope = null'), context);
     context.renderChrome();
-    const html = nodes['#navigation'].innerHTML;
-    assert.doesNotMatch(html, /href="#tasks"/);
-    if (width < 1180) assert.match(html, /^<a href="#today"/);
-    else {
-      assert.match(html, /href="#overview"/);
-      assert.match(html, /^<a href="#today"/);
-      assert.equal((html.match(/<details class="nav-group"/g) || []).length, 3);
-      // With Tasks disabled, Today and the groups (including Places, Assets,
-      // Handover and the field view of the areas) total 18.
-      assert.equal((html.match(/<a href=/g) || []).length, 18);
+    const nav = nodes['#navigation'], subnav = nodes['#hub-subnav'];
+    assert.equal(nav.hidden, false);
+    assert.equal(nodes['#network-state'].dataset.state, 'online');
+    if (width < 640) {
+      // Bottom bar: the visible primaries (Tasks denied) and Altro last; no hub markup.
+      assert.deepEqual([...nav.innerHTML.matchAll(/href="#([^"]+)"/g)].map(match => match[1]),
+        ['today', 'diary', 'deviations', 'progress']);
+      assert.match(nav.innerHTML, /^<a href="#today" aria-current="page"/);
+      assert.match(nav.innerHTML, /class="nav-more" data-command="more-nav"/);
+      assert.doesNotMatch(nav.innerHTML, /href="#tasks"/);
+      assert.equal(subnav.innerHTML, '');
+      assert.equal(subnav.hidden, true);
+    } else {
+      // Hub bar: one anchor per non-empty hub; the denied Tasks moves the
+      // execution anchor to Diary and Today starts the bar via La Regia.
+      assert.deepEqual([...nav.innerHTML.matchAll(/data-hub="([^"]+)"/g)].map(match => match[1]),
+        ['regia', 'execution', 'assurance', 'logistics', 'governance']);
+      assert.match(nav.innerHTML, /^<a href="#today" data-hub="regia"/);
+      assert.match(nav.innerHTML, /href="#diary" data-hub="execution"/);
+      assert.doesNotMatch(nav.innerHTML, /href="#tasks"/);
+      // The sub-strip lists La Regia's views with the current page marked once.
+      assert.equal(subnav.hidden, false);
+      assert.deepEqual([...subnav.innerHTML.matchAll(/href="#([^"]+)"/g)].map(match => match[1]), ['today', 'overview']);
+      assert.equal((subnav.innerHTML.match(/aria-current="page"/g) || []).length, 1);
     }
   }
 });

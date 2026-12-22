@@ -53,6 +53,7 @@ function renderSettings(language, session, siteId = 'owner-site', jurisdiction =
     // probe has its own suite (tests/privacy-notice.test.mjs).
     renderNoticeStates: () => {}, loadNoticeProbe: async () => {},
     contactHref: () => '/privacy?lang=it',
+    moduleVisible: () => true,
     legalLinksHtml: () => '<nav class="settings-legal-links"></nav>',
   });
   runInContext(settingsSource, context);

@@ -575,6 +575,7 @@ function renderSettings(language, session, { offline = false, api } = {}) {
     loadNoticeProbe: async () => {},
     loadAssistantAuthorization: async () => {},
     contactHref: () => '/privacy?lang=it',
+    moduleVisible: () => true,
     legalLinksHtml: () => '<nav class="settings-legal-links"></nav>',
     ...(api ? { api, $: selector => document.querySelector(selector) } : {}),
   });

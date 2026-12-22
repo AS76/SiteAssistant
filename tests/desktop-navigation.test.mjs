@@ -1,192 +1,242 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { runInNewContext } from 'node:vm';
-import { navGroups, visibleModules } from '../app/domain.mjs';
+import {
+  NAV_HUBS, navHubs, hubForView, initialView,
+} from '../app/domain.mjs';
+import {
+  NAV_ITEMS, MOBILE_BAR, navLabel, navHubIds, renderHubBar, renderSubStrip, renderMobileNav, renderMoreMenu,
+} from '../app/navigation.mjs';
 import { messages } from '../app/i18n.mjs';
 
 const source = await readFile(new URL('../app/app.mjs', import.meta.url), 'utf8');
 const css = await readFile(new URL('../app/styles.css', import.meta.url), 'utf8');
-const section = (start, end) => source.slice(source.indexOf(start), source.indexOf(end));
+const shell = await readFile(new URL('../app/index.html', import.meta.url), 'utf8');
+const worker = await readFile(new URL('../app/sw.js', import.meta.url), 'utf8');
+const manifest = await readFile(new URL('../app/storage-manifest.mjs', import.meta.url), 'utf8');
+const t = language => key => messages[language][key];
+const icon = key => `<svg data-icon="${key}"></svg>`;
 
-// Run the real chrome renderer and native toggle callbacks with synthetic DOM/storage.
-function navigation({ width = 1440, height = 1000, view = 'overview', saved, modules = {}, blocked = false } = {}) {
-  const values = new Map(saved === undefined ? [] : [['sa-nav-open', saved]]), reads = [], writes = [];
-  const node = () => ({ innerHTML: '', setAttribute() {}, insertAdjacentHTML() {},
-    append(child) { child.parentElement = this; } });
-  const nodes = {}, nav = node();
-  let html = '', details = [];
-  Object.defineProperty(nav, 'innerHTML', {
-    get: () => html,
-    set(value) {
-      details.forEach(item => { item.isConnected = false; });
-      html = value;
-      details = [...value.matchAll(/<details class="nav-group" data-group="([^"]+)"( open)?>/g)].map(match => ({
-        dataset: { group: match[1] }, open: Boolean(match[2]), isConnected: true,
-        addEventListener(event, callback) { assert.equal(event, 'toggle'); this.toggle = callback; },
-      }));
-    },
-  });
-  nav.querySelectorAll = selector => { assert.equal(selector, 'details[data-group]'); return details; };
-  nodes['#navigation'] = nav;
-  const context = {
-    view, language: 'it', loading: false, actor: '', siteId: 'site-1', state: { sites: [] }, session: { user: {} },
-    window: { innerHeight: height, matchMedia: query => ({ matches: query.includes('1180') ? width >= 1180 : width < 640 }) },
-    document: { documentElement: {}, querySelector: () => ({ classList: { toggle() {} } }), querySelectorAll: () => [] }, sessionStorage: { getItem: () => null },
-    localStorage: {
-      getItem(key) { reads.push(key); if (blocked) throw new Error('Storage unavailable'); return values.get(key) ?? null; },
-      setItem(key, value) { if (blocked) throw new Error('Storage unavailable'); writes.push([key, value]); values.set(key, value); },
-    },
-    navGroups, visibleModules, currentSite: () => undefined, role: () => undefined, currentModules: () => modules, renderOffline() {}, button: () => '',
-    t: key => messages[context.language][key], icon: key => `<svg data-icon="${key}"></svg>`, esc: String,
-    $: selector => nodes[selector] ??= node(),
-  };
-  runInNewContext(section('const NAV_ITEMS =', 'const coreCache =')
-    + section('const DEVICE_LOCK_KEY', 'function dueMarkup('), context);
-  return {
-    context, nav, reads, writes, values,
-    render() { context.renderChrome(); return html; },
-    get details() { return details; },
-    toggle(id, open) {
-      const detail = details.find(item => item.dataset.group === id);
-      assert.ok(detail, id); detail.open = open; detail.toggle();
-    },
-    resize(nextWidth, nextHeight = height) { width = nextWidth; context.window.innerHeight = nextHeight; },
-  };
-}
-const openState = ui => Object.fromEntries(ui.details.map(item => [item.dataset.group, item.open]));
+// ---------------------------------------------------------------------------
+// The five hubs (D1/D6): domain model
+// ---------------------------------------------------------------------------
 
-test('desktop renders three native collapsible sections in order with their module destinations', () => {
-  for (const width of [1180, 1280, 1440]) {
-    const ui = navigation({ width }), html = ui.render();
-    const sections = [...html.matchAll(/<details[^>]*>(.*?)<\/details>/g)];
-    assert.equal(sections.length, 3);
-    navGroups().forEach((group, index) => {
-      assert.match(sections[index][1], new RegExp(`^<summary class="nav-section">${messages.it[group.label]}</summary>`));
-      assert.deepEqual([...sections[index][1].matchAll(/href="#([^"]+)"/g)].map(match => match[1]), group.items);
-    });
-    // Today is outside the groups, which include Places, Assets, Handover and the
-    // field view of the areas as core links.
-    assert.equal((html.match(/<a href=/g) || []).length, 19);
-    assert.deepEqual(openState(ui), { operations: true, site: true, management: true });
+test('the five hubs partition the shell views: at most six per hub, no duplicates, no D4 views', () => {
+  assert.deepEqual(navHubIds(), ['regia', 'execution', 'assurance', 'logistics', 'governance']);
+  const items = NAV_HUBS.flatMap(hub => hub.items);
+  assert.equal(items.length, 24);
+  assert.equal(new Set(items).size, 24);
+  assert.ok(NAV_HUBS.every(hub => hub.items.length <= 6));
+  for (const outOfHub of ['sites', 'reporting', 'report']) assert.ok(!items.includes(outOfHub), outOfHub);
+});
+
+test('navHubs filters explicit denials, omits emptied hubs and never mutates its input', () => {
+  assert.deepEqual(navHubs(), navHubs({}));
+  const modules = { tasks: false, diary: false, progress: false, deviations: false, bookings: false, wbs: false };
+  const before = structuredClone(modules);
+  assert.deepEqual(navHubs(modules).map(hub => [hub.id, hub.items]), [
+    ['regia', ['today', 'overview']],
+    ['assurance', ['hse', 'handover', 'areas', 'certifications']],
+    ['logistics', ['places', 'assets', 'tools']],
+    ['governance', ['client_messages', 'impacts']],
+  ]);
+  assert.deepEqual(modules, before);
+  // Mutating a result never leaks into the frozen model.
+  const result = navHubs(); result[0].items.push('synthetic');
+  assert.deepEqual(navHubs()[0].items, ['today', 'overview']);
+});
+
+test('hubForView maps each hub view to its hub and nothing else', () => {
+  for (const hub of NAV_HUBS) for (const item of hub.items) assert.equal(hubForView(item).id, hub.id);
+  for (const outOfHub of ['sites', 'reporting', 'report', 'settings', 'unknown']) assert.equal(hubForView(outOfHub), null);
+});
+
+test('an empty hash lands on Today at every viewport width; only unknown hashes fall back to the overview', () => {
+  for (const width of [320, 390, 639, 640, 768, 1179, 1180, 1280, 1440]) {
+    assert.equal(initialView({ width }), 'today');
+    assert.equal(initialView({ width, hash: '' }), 'today');
+    assert.equal(initialView({ width, hash: '#nope' }), 'overview');
+    assert.equal(initialView({ width, hash: '#tasks' }), 'tasks');
+    assert.equal(initialView({ width, hash: '#today' }), 'today');
   }
 });
 
-test('Today is the first desktop link outside the sections, with the same icon as mobile and current-page semantics', () => {
-  const desktop = navigation({ view: 'today' }), html = desktop.render();
-  assert.match(html, /^<a href="#today" aria-current="page"><svg data-icon="today"><\/svg><span>Oggi<\/span><\/a><details/);
+// ---------------------------------------------------------------------------
+// The pure renderers (D6): hub bar, sub-strip, bottom bar, «Altro»
+// ---------------------------------------------------------------------------
+
+test('the hub bar lists one anchor per hub in hub order and marks a single active hub', () => {
+  const hubs = navHubs({});
+  const html = renderHubBar({ hubs, activeId: 'execution', t: t('it') });
+  const links = [...html.matchAll(/<a href="#([^"]+)" data-hub="([^"]+)"([^>]*)><span>([^<]+)<\/span><\/a>/g)];
+  assert.deepEqual(links.map(match => [match[1], match[2]]), [
+    ['today', 'regia'], ['tasks', 'execution'], ['hse', 'assurance'], ['places', 'logistics'], ['client_messages', 'governance'],
+  ]);
+  assert.match(html, /<a href="#tasks" data-hub="execution" aria-current="true"><span>Esecuzione<\/span><\/a>/);
+  assert.equal((html.match(/aria-current="true"/g) || []).length, 1);
+  assert.doesNotMatch(html, /aria-current="page"/);
+  assert.doesNotMatch(renderHubBar({ hubs, activeId: 'reporting', t: t('it') }), /aria-current/);
+});
+
+test('the sub-strip lists the visible views of the active hub with compact labels and one current page', () => {
+  const hub = navHubs({}).find(item => item.id === 'execution');
+  const html = renderSubStrip({ hub, view: 'bookings', icon, t: t('it') });
+  assert.deepEqual([...html.matchAll(/href="#([^"]+)"/g)].map(match => match[1]),
+    ['tasks', 'diary', 'progress', 'deviations', 'bookings', 'wbs']);
   assert.equal((html.match(/aria-current="page"/g) || []).length, 1);
-  assert.match(navigation({ width: 390, view: 'today' }).render(), /<svg data-icon="today"><\/svg><span>Oggi<\/span>/);
+  assert.ok(html.includes(`<a href="#bookings" aria-current="page">${icon('bookings')}<span>${messages.it.bookingsShort}</span></a>`), 'current page in the sub-strip');
+  assert.match(html, new RegExp(`<span>${messages.it.diaryNav}</span>`));
+  assert.match(html, new RegExp(`<span>${messages.it.progressShort}</span>`));
+  assert.match(html, new RegExp(`<span>${messages.it.deviationsShort}</span>`));
+  // The full label is used only when the alias is unknown.
+  assert.match(renderSubStrip({ hub: navHubs({}).find(item => item.id === 'regia'), view: 'overview', icon, t: t('it') }),
+    new RegExp(`<span>${messages.it.overview}</span>`));
 });
 
-test('first desktop visit opens all sections only at 1000px, with only the active group below', () => {
-  for (const height of [799, 800, 900, 999, 1000]) {
-    const ui = navigation({ height, view: 'bookings' }); ui.render();
-    assert.deepEqual(openState(ui), { operations: height >= 1000, site: true, management: height >= 1000 });
+test('the mobile bar keeps six slots: five primaries and Altro, filtered by grants and compact-labeled', () => {
+  const html = renderMobileNav({ modules: {}, view: 'today', icon, t: t('it') });
+  assert.deepEqual([...html.matchAll(/href="#([^"]+)"/g)].map(match => match[1]), ['today', 'tasks', 'diary', 'deviations', 'progress']);
+  assert.ok(html.includes(`href="#today" aria-current="page">${icon('today')}<span>${messages.it.today}</span>`), 'current page in the bar');
+  assert.ok(html.endsWith(`<button type="button" class="nav-more" data-command="more-nav" aria-haspopup="dialog">${icon('more')}<span>Altro</span></button>`), 'Altro closes the bar');
+  assert.equal((html.match(/aria-current="page"/g) || []).length, 1);
+  // Denied primaries drop out of the bar; a view outside the visible bar activates Altro.
+  const denied = renderMobileNav({ modules: { tasks: false, diary: false }, view: 'wbs', icon, t: t('it') });
+  assert.deepEqual([...denied.matchAll(/href="#([^"]+)"/g)].map(match => match[1]), ['today', 'deviations', 'progress']);
+  assert.match(denied, /class="nav-more active"/);
+  // English compact labels on the same bar.
+  const en = renderMobileNav({ modules: {}, view: 'progress', icon, t: t('en') });
+  assert.ok(en.includes(`href="#progress" aria-current="page">${icon('progress')}<span>${messages.en.progressShort}</span>`), 'current page, English');
+  assert.match(en, /<span>More<\/span><\/button>$/);
+});
+
+test('Altro puts sites first, keeps the high-frequency views on top, groups the rest by hub without duplicates', () => {
+  const grants = { quality: true, documents: true, logistics: true, workforce_presence: true, registry: true };
+  const html = renderMoreMenu({ modules: grants, icon, t: t('it') });
+  assert.ok(html.includes(`<a href="#sites">${icon('sites')}<span>${messages.it.manageSites}</span></a><a href="#wirs">`), 'sites first, labeled manageSites');
+  const all = [...html.matchAll(/href="#([^"]+)"/g)].map(match => match[1]);
+  assert.deepEqual(all.slice(0, 3), ['sites', 'wirs', 'documents']);
+  assert.equal(all.length, new Set(all).size, 'every view appears exactly once');
+  assert.equal(all.includes('reporting'), false);
+  assert.match(html, /<div class="more-section" data-hub="regia"><h3>La Regia<\/h3><a href="#overview">/);
+  assert.match(html, /<div class="more-section" data-hub="execution"><h3>Esecuzione<\/h3><a href="#bookings">/);
+  // The bottom-bar views stay out of the sheet; the top block appears exactly once.
+  for (const key of MOBILE_BAR) assert.equal(all.filter(item => item === key).length, 0, key);
+  for (const key of ['sites', 'wirs', 'documents']) assert.equal(all.filter(item => item === key).length, 1, key);
+});
+
+test('Altro hides denied views, omits emptied hubs and keeps the top block in order', () => {
+  const html = renderMoreMenu({ modules: {}, icon, t: t('it') });
+  const all = [...html.matchAll(/href="#([^"]+)"/g)].map(match => match[1]);
+  // Without grants only `sites` is visible on top: wirs lives in the strict quality
+  // module and documents in the strict documents module.
+  assert.deepEqual(all.slice(0, 1), ['sites']);
+  for (const key of ['wirs', 'quality', 'documents', 'logistics', 'correspondence', 'workforce_presence', 'registry']) assert.ok(!all.includes(key), key);
+  // No duplicates and no emptied sections.
+  assert.equal(all.length, new Set(all).size);
+  const sections = [...html.matchAll(/<div class="more-section" data-hub="([^"]+)">/g)].map(match => match[1]);
+  assert.deepEqual(sections, ['regia', 'execution', 'assurance', 'logistics', 'governance']);
+  // Denying the only remaining view of a hub removes the whole section.
+  const denied = renderMoreMenu({ modules: { client_messages: false, impacts: false }, icon, t: t('it') });
+  assert.doesNotMatch(denied, /data-hub="governance"/);
+  assert.match(denied, /data-hub="regia"/);
+});
+
+test('navLabel applies the compact aliases only in compact mode and never invents keys', () => {
+  for (const [key, alias] of [['bookings', 'bookingsShort'], ['diary', 'diaryNav'], ['deviations', 'deviationsShort'],
+    ['progress', 'progressShort']]) {
+    assert.equal(navLabel(key, { compact: true }), alias);
+    assert.equal(navLabel(key), key);
+    assert.ok(Object.hasOwn(messages.it, alias) && Object.hasOwn(messages.en, alias), alias);
   }
-  const ui = navigation({ height: 600, view: 'today' }); ui.render();
-  assert.deepEqual(openState(ui), { operations: false, site: false, management: false });
+  // The register has no plain key of its own: clientMessages is used in every mode.
+  assert.equal(navLabel('client_messages'), 'clientMessages');
+  assert.equal(navLabel('client_messages', { compact: true }), 'clientMessages');
+  assert.equal(navLabel('tasks'), 'tasks');
+  assert.equal(navLabel('tasks', { compact: true }), 'tasks');
 });
 
-test('storage reads and native toggles persist boolean preferences across a reload, including the active section', () => {
-  const ui = navigation({ saved: JSON.stringify({ operations: true, site: false, management: true }) }); ui.render();
-  assert.deepEqual(ui.reads, ['sa-nav-open']);
-  assert.deepEqual(openState(ui), { operations: true, site: false, management: true });
-  ui.toggle('management', false); ui.toggle('site', true); ui.toggle('operations', false);
-  ui.render();
-  assert.deepEqual(openState(ui), { operations: false, site: true, management: false });
-  assert.equal(ui.writes.length, 3);
-  assert.ok(ui.writes.every(([key]) => key === 'sa-nav-open'));
-  assert.deepEqual(JSON.parse(ui.values.get('sa-nav-open')), openState(ui));
-  const reloaded = navigation({ view: 'today', height: 600, saved: ui.values.get('sa-nav-open') }); reloaded.render();
-  assert.deepEqual(openState(reloaded), openState(ui));
+test('V2 adds no ITP, Lookahead, Punch List or exceptions entry to the shell navigation', () => {
+  const every = new Set([...NAV_ITEMS, ...NAV_HUBS.flatMap(hub => hub.items)]);
+  for (const item of every) assert.ok(!/itp|lookahead|punch|exception/i.test(item), item);
 });
 
-test('entering a route opens and persists its group without closing others or reopening on unrelated renders', () => {
-  const ui = navigation({ height: 600 }); ui.render();
-  ui.toggle('management', true); ui.toggle('operations', false); ui.render();
-  assert.equal(openState(ui).operations, false);
-  ui.context.view = 'tasks';
-  const html = ui.render();
-  assert.deepEqual(openState(ui), { operations: true, site: false, management: true });
-  assert.match(html, /href="#tasks" aria-current="page"/);
-  assert.deepEqual(JSON.parse(ui.values.get('sa-nav-open')), openState(ui));
-  ui.context.view = 'bookings'; ui.render();
-  assert.deepEqual(openState(ui), { operations: true, site: true, management: true });
+test('the shell keeps no navigation state: no sa-nav-open, no storage in the pure module', async () => {
+  assert.doesNotMatch(source, /sa-nav-open|NAV_OPEN_KEY|navOpen/);
+  assert.doesNotMatch(manifest, /sa-nav-open|navigation-state/);
+  const pure = await readFile(new URL('../app/navigation.mjs', import.meta.url), 'utf8');
+  assert.doesNotMatch(pure, /localStorage|sessionStorage|document\.|window\./);
 });
 
-test('saved closed active group opens on entry; malformed, non-boolean and unavailable storage recover safely', () => {
-  const ui = navigation({ saved: '{"operations":false,"site":false,"management":false}' }); ui.render();
-  assert.deepEqual(openState(ui), { operations: true, site: false, management: false });
-  for (const saved of ['{', 'null', '[]', '42', '{"operations":"false","site":0,"unknown":true}']) {
-    const other = navigation({ saved }); other.render();
-    assert.deepEqual(openState(other), { operations: true, site: true, management: true });
-    other.toggle('site', false);
-    assert.deepEqual(JSON.parse(other.values.get('sa-nav-open')), { operations: true, site: false, management: true });
+// ---------------------------------------------------------------------------
+// renderChrome wiring (source level): hub bar, sub-strip, bottom bar, D4
+// ---------------------------------------------------------------------------
+
+test('renderChrome routes the shell between the hub bar, the sub-strip and the six-slot bottom bar', () => {
+  assert.match(source, /const nav = \$\('#navigation'\);\s*\n\s*const subnav = \$\('#hub-subnav'\);\s*\n\s*const hubs = navHubs\(currentModules\(\)\);\s*\n\s*const activeHub = hubs\.find\(hub => hub\.items\.includes\(view\)\) \?\? null;/);
+  assert.match(source, /const compact = window\.matchMedia\('\(width < 640px\)'\)\.matches;/);
+  assert.match(source, /if \(compact\) \{\s*\n\s*nav\.innerHTML = renderMobileNav\(\{ modules: currentModules\(\), view, icon, t \}\);\s*\n\s*subnav\.innerHTML = '';/);
+  assert.match(source, /nav\.innerHTML = renderHubBar\(\{ hubs, activeId: activeHub\?\.id, t \}\);/);
+  // The sub-strip only appears with two or more visible views of the active hub.
+  assert.match(source, /subnav\.innerHTML = activeHub && activeHub\.items\.length >= 2 \? renderSubStrip\(\{ hub: activeHub, view, icon, t \}\) : '';/);
+  assert.match(source, /nav\.setAttribute\('aria-label', t\('nav'\)\)/);
+  assert.match(source, /subnav\.setAttribute\('aria-label', t\('hubViewsLabel'\)\)/);
+  assert.match(source, /nav\.hidden = !accountReady && !appChromeLoading;/);
+  assert.match(source, /subnav\.hidden = !subnav\.innerHTML \|\| \(!accountReady && !appChromeLoading\);/);
+  assert.match(source, /networkState\.dataset\.state = offline \? 'offline' : 'online';/);
+  assert.match(source, /networkState\.textContent = t\(offline \? 'offline' : 'online'\);/);
+  // Connectivity events call renderOffline() without re-rendering chrome: the
+  // pill must follow the same state there (and tolerate minimal test contexts).
+  assert.match(source, /function renderOffline\(\) \{[\s\S]{0,400}const networkState = typeof \$ === 'function' \? \$\('#network-state'\) : null;[\s\S]{0,200}networkState\.dataset\.state = offline \? 'offline' : 'online';/);
+});
+
+test('an empty hash navigates to #today and nav clicks cover hub bar, sub-strip and Altro', () => {
+  assert.match(source, /view = initialView\(\{ width: window\.innerWidth, hash: next \? `#\$\{next\}` : '#today' \}\);/);
+  assert.match(source, /const navAnchor = event\.target\.closest\?\.\('#navigation a, #hub-subnav a, \.more-nav a'\);/);
+  assert.match(source, /'more-nav': \(\) => \{\s*\n\s*showModal\(t\('more'\), `<nav class="more-nav" aria-label="\$\{t\('more'\)\}">\$\{renderMoreMenu\(\{ modules: currentModules\(\), icon, t \}\)\}<\/nav>`\);/);
+});
+
+test('D4: sites and reporting stay out of the hubs and enter from the overview and the settings', () => {
+  assert.match(source, /const shortcuts = `<nav class="overview-shortcuts" aria-label="\$\{t\('hubNavLabel'\)\}">`\s*\n\s*\+ `<a href="#sites">\$\{t\('manageSites'\)\}<\/a>`\s*\n\s*\+ \(moduleVisible\('reporting'\) \? `<a href="#reporting">\$\{t\('reporting'\)\}<\/a>` : ''\)/);
+  assert.match(source, /const reportingEntry = session && moduleVisible\('reporting'\)\s*\n\s*\? `<section class="settings-reporting"><h3>\$\{t\('reporting'\)\}<\/h3><p class="note">\$\{t\('reportingEntryHint'\)\}<\/p><a href="#reporting">\$\{t\('reporting'\)\}<\/a><\/section>`/);
+  // The owner matrix and the role presets still grant sites and reporting.
+  assert.match(source, /function ownerAccessModules\(\) \{\s*\n\s*return \[\.\.\.navHubs\(ownerModules\)\.flatMap\(hub => hub\.items\), 'sites', 'reporting', 'workforce_names', 'assets_write'\]/);
+  assert.match(source, /function siteRoleModules\(\) \{\s*\n\s*return ownerAccessModules\(\);\s*\n\}/);
+});
+
+test('the shell markup carries the hub sub-strip and the network state, and no sidebar', () => {
+  assert.doesNotMatch(shell, /<aside class="sidebar">/);
+  assert.doesNotMatch(shell, /rail-navigation/);
+  assert.match(shell, /<nav id="navigation" aria-label="Main" hidden><\/nav>\s*\n\s*<nav id="hub-subnav" hidden><\/nav>/);
+  assert.match(shell, /<span id="network-state" hidden><\/span>/);
+  assert.match(css, /html\[data-session="none"\] \.topbar-navigation \{ display: none; \}/);
+  assert.doesNotMatch(css, /\.sidebar\s*\{/);
+  assert.doesNotMatch(css, /rail-navigation/);
+});
+
+// ---------------------------------------------------------------------------
+// Manual pages
+// ---------------------------------------------------------------------------
+
+test('every shell view resolves to a non-root manual page in both languages, reporting included', () => {
+  const start = source.indexOf('const manualPages = {') + 'const manualPages = '.length;
+  const manualPages = new Function(`return (${source.slice(start, source.indexOf('};', start) + 1)});`)();
+  const views = new Set([...NAV_HUBS.flatMap(hub => hub.items), 'sites', 'report', 'reporting', 'settings']);
+  assert.deepEqual(Object.keys(manualPages).sort(), [...views].sort());
+  for (const [view, path] of Object.entries(manualPages)) {
+    for (const language of ['it', 'en']) {
+      const url = `https://as76.github.io/SiteAssistant/${language === 'en' ? 'en/' : ''}${path}`;
+      assert.match(url, /\/(moduli|guida)\//, `${view} (${language}) must not resolve to the manual root`);
+    }
   }
-  const blocked = navigation({ blocked: true }); blocked.render(); blocked.toggle('site', false); blocked.render();
-  assert.equal(openState(blocked).site, false);
+  assert.equal(manualPages.reporting, 'moduli/reporting/');
+  assert.equal(manualPages.today, 'moduli/panoramica/');
+  assert.equal(manualPages.report, 'moduli/panoramica/');
+  assert.equal(manualPages.wirs, 'moduli/qualita/');
 });
 
-test('initial and detached toggle notifications cannot overwrite current preferences', () => {
-  const ui = navigation(); ui.render();
-  ui.details.forEach(item => item.toggle()); assert.equal(ui.writes.length, 0);
-  const old = ui.details[1]; ui.render(); old.open = false; old.toggle();
-  assert.equal(ui.writes.length, 0); assert.equal(openState(ui).site, true);
-});
-
-test('disabled modules are omitted without empty sections or lost preferences', () => {
-  const modules = Object.fromEntries(['progress', 'bookings', 'wbs', 'impacts', 'tasks', 'tools'].map(key => [key, false]));
-  const ui = navigation({ modules, saved: '{"site":false}' }), html = ui.render();
-  // The Site section retains Places, Assets, Handover and the field view of the areas
-  // when all optional destinations are disabled.
-  assert.deepEqual(ui.details.map(item => item.dataset.group), ['operations', 'site', 'management']);
-  const siteSection = html.match(/<details class="nav-group" data-group="site"[^>]*>(.*?)<\/details>/)?.[1] ?? '';
-  assert.deepEqual([...siteSection.matchAll(/href="#([^"]+)"/g)].map(match => match[1]), ['places', 'assets', 'handover', 'areas']);
-  for (const key of Object.keys(modules)) assert.ok(!html.includes(`href="#${key}"`));
-  ui.toggle('management', false);
-  assert.equal(JSON.parse(ui.values.get('sa-nav-open')).site, false);
-  modules.progress = true; ui.render(); assert.equal(openState(ui).site, false);
-});
-
-test('phone and tablet render their tab links plus More and only the rail uses desktop storage', () => {
-  for (const width of [390, 639, 640, 1179]) {
-    const ui = navigation({ width }), html = ui.render();
-    const links = ['today', 'tasks', 'diary', 'deviations', 'progress'];
-    if (width >= 640) links.push('bookings');
-    assert.deepEqual([...html.matchAll(/href="#([^"]+)"/g)].map(match => match[1]), links);
-    assert.match(html, /href="#progress"><svg data-icon="progress"><\/svg><span>Avanz\.<\/span>/);
-    assert.match(html, /<button type="button" class="nav-more active" data-command="more-nav" aria-haspopup="dialog">.*<span>Altro<\/span><\/button>$/);
-    assert.doesNotMatch(html, /<details|<summary/);
-    assert.equal(ui.reads.length, 0); assert.equal(ui.writes.length, 0);
-    ui.context.language = 'en';
-    assert.match(ui.render(), /href="#progress"><svg data-icon="progress"><\/svg><span>Progress<\/span>/);
-    ui.resize(1180);
-    assert.match(ui.render(), /href="#progress"><svg data-icon="progress"><\/svg><span>Site progress<\/span>/);
-    ui.toggle('site', false);
-    const writes = ui.writes.length;
-    ui.resize(390); ui.render(); assert.equal(ui.details.length, 0); assert.equal(ui.writes.length, writes);
-    ui.context.language = 'it';
-    ui.resize(1440);
-    assert.match(ui.render(), /href="#progress"><svg data-icon="progress"><\/svg><span>Avanzamento<\/span>/);
-    assert.equal(openState(ui).site, false);
-  }
-});
-
-test('the site selector follows the session at the desktop login viewport', () => {
-  const ui = navigation({ width: 1440, height: 900 });
-  const session = ui.context.session;
-  const siteControl = ui.context.$('.site-control');
-  ui.context.session = null;
-  ui.render();
-  assert.equal(siteControl.hidden, true);
-  ui.context.session = session;
-  ui.render();
-  assert.equal(siteControl.hidden, false);
-  ui.context.session = null;
-  ui.render();
-  assert.equal(siteControl.hidden, true);
-});
+// ---------------------------------------------------------------------------
+// Tokens, contrast, service worker and shared primitives (V1-A/V1-B)
+// ---------------------------------------------------------------------------
 
 test('shell tokens use the industrial palette and the base focus ring uses the review blue', () => {
   const live = Object.fromEntries([.../:root\s*\{([^}]+)\}/.exec(css)[1].matchAll(/(--[a-z0-9-]+)\s*:\s*([^;]+);/g)]
@@ -208,7 +258,6 @@ test('shell tokens use the industrial palette and the base focus ring uses the r
   assert.match(css, /button:focus-visible,a:focus-visible[^}]+outline:\s*2px solid var\(--focus-light\)/);
   assert.match(css, /@media \(width < 640px\) \{\s*#navigation \{[^}]*position: fixed;[^}]*min-height: 56px/);
   assert.match(css, /@media \(min-width: 640px\)[\s\S]*?\.topbar-navigation #navigation \{ display: flex;/);
-  assert.match(css, /@media \(min-width: 1180px\) \{\s*\.sidebar \{[^}]*width: 224px/);
 });
 
 test('exported tokens agree with the live block and the industrial palette clears AA', async () => {
@@ -258,8 +307,7 @@ test('exported tokens agree with the live block and the industrial palette clear
   assert.doesNotMatch(stateLabel, /--ink-3/);
 });
 
-test('service worker precaches every self-hosted IBM Plex face used by the industrial shell', async () => {
-  const worker = await readFile(new URL('../app/sw.js', import.meta.url), 'utf8');
+test('service worker precaches every self-hosted IBM Plex face used by the industrial shell', () => {
   for (const family of ['sans', 'mono']) {
     const weights = family === 'sans' ? ['400', '500', '600', '700'] : ['400', '500', '600'];
     for (const weight of weights) for (const subset of ['latin', 'latin-ext']) {
@@ -268,21 +316,28 @@ test('service worker precaches every self-hosted IBM Plex face used by the indus
   }
   const version = Number(/const VERSION = 'siteassistant-v15-(\d+)'/.exec(worker)?.[1]);
   assert.ok(version >= 98, `cache version ${version} must follow the font precache`);
+  assert.ok(worker.includes("'./navigation.mjs'"), 'the shell precaches the navigation module');
 });
 
-test('sidebar exposes a thin visible scrollbar', () => {
-  assert.match(css, /\.sidebar\s*\{[^}]*scrollbar-width: thin;[^}]*scrollbar-color:/);
+test('the hub bar, the sub-strip and the bottom bar are styled on the industrial tokens', () => {
+  // Bottom bar (<640px): fixed row with thumb-friendly items.
+  assert.match(css, /@media \(width < 640px\) \{\s*#navigation \{\s*position: fixed; inset: auto 0 0; z-index: 30;\s*display: flex; min-height: 56px/);
+  assert.match(css, /@media \(width < 640px\)[\s\S]*?#navigation :is\(a, \.nav-more\) \{\s*flex: 1 1 0;[^}]*min-height: 55px/);
+  assert.match(css, /\.shell:has\(#navigation:not\(\[hidden\]\)\) \{ padding-bottom: calc\(56px \+ env\(safe-area-inset-bottom\)\); \}/);
+  // Hub bar (>=640px): a flex row under the top bar.
+  assert.match(css, /@media \(min-width: 640px\)[\s\S]*?\.topbar-navigation #navigation \{ display: flex; overflow-x: auto;/);
+  assert.match(css, /\.topbar-navigation #navigation :is\(a, \.nav-more\) \{\s*gap: 6px; min-height: 46px;[^}]*border-bottom: 2px solid transparent/);
+  // Sub-strip: >=640px only, 36px items, current view underlined.
+  assert.match(css, /@media \(min-width: 640px\)[\s\S]*?\.topbar-navigation #hub-subnav \{ display: flex; overflow-x: auto;[^}]*background: var\(--surface-2\); \}/);
+  assert.match(css, /#hub-subnav a \{\s*display: inline-flex; align-items: center; gap: 6px; min-height: 36px/);
+  assert.match(css, /#hub-subnav a\[aria-current="page"\] \{[^}]*box-shadow: inset 0 -2px 0 var\(--action\)/);
+  // The «Altro» sheet groups its sections under small uppercase headings.
+  assert.match(css, /\.more-nav \.more-section h3 \{\s*margin: 14px 0 4px; font-size: 11px;[^}]*text-transform: uppercase/);
 });
 
-test('manual link follows the current module and language and aligns with the top-bar controls', () => {
-  const ui = navigation({ view: 'impacts' });
-  ui.render();
-  assert.equal(ui.context.$('#manual-link').href, 'https://as76.github.io/SiteAssistant/moduli/impatti-economici/');
-  ui.context.language = 'en'; ui.context.view = 'logistics'; ui.render();
-  assert.equal(ui.context.$('#manual-link').href, 'https://as76.github.io/SiteAssistant/en/moduli/logistica/');
-  ui.context.view = 'reporting'; ui.render();
-  assert.equal(ui.context.$('#manual-link').href, 'https://as76.github.io/SiteAssistant/en/');
+test('manual link keeps its tap target and alignment in the top-bar actions', () => {
   assert.match(css, /\.manual-link\s*\{[^}]*display: inline-flex[^}]*align-items: center/);
+  assert.match(css, /\.topbar-actions button, \.manual-link \{ min-height: 44px; \}/);
 });
 
 test('sortable table headers keep columnheader semantics and sort through an inner button', () => {

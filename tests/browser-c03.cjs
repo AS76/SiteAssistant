@@ -172,7 +172,7 @@ async function session(env, viewport, { mobile = false, loseInspectionResponse =
     if (url.origin !== ORIGIN) return route.abort('blockedbyclient');
     const file = url.pathname === '/' ? 'index.html' : decodeURIComponent(url.pathname.slice(1));
     // Explicit local shell allowlist, including self-hosted fonts; all else is aborted.
-    const shell = ['index.html', 'app.mjs', 'api.mjs', 'webauthn-client.mjs', 'domain.mjs', 'hse-permissions.mjs',
+    const shell = ['index.html', 'app.mjs', 'api.mjs', 'webauthn-client.mjs', 'domain.mjs', 'navigation.mjs', 'hse-permissions.mjs',
       'dashboard-layout.mjs', 'certifications-expiring-ui.mjs', 'progress-declarations-ui.mjs', 'documents-ui.mjs', 'correspondence-ui.mjs', 'quality-ui.mjs', 'quality-wir-ui.mjs', 'status-glyphs.mjs', 'offline.mjs', 'storage-manifest.mjs', 'i18n.mjs', 'language.mjs', 'places-ui.mjs', 'place-selector.mjs', 'task-locations-ui.mjs', 'attachment-evidence-ui.mjs',
       'assets-ui.mjs', 'registry-ui.mjs',
       'styles.css', 'fonts.css', 'manifest.webmanifest', 'assets/logo.svg'];

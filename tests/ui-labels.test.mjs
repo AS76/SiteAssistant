@@ -3,28 +3,34 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 
 import { messages } from '../app/i18n.mjs';
+import { NAV_ITEMS, navLabel } from '../app/navigation.mjs';
+import { NAV_HUBS } from '../app/domain.mjs';
 
 const appSource = await readFile(new URL('../app/app.mjs', import.meta.url), 'utf8');
 
-const navItems = [...appSource.match(/const NAV_ITEMS = \[([^\]]+)\]/)[1].matchAll(/'([^']+)'/g)]
-  .map(match => match[1]);
-const aliasSource = appSource.match(/const navLabel = key => t\(\(\{([\s\S]*?)\}\)\[key\]/)[1];
-
-// The progress alias switches between rail and narrow layouts; every other
-// alias is a single literal. Both progress keys are checked as labels.
-const aliases = Object.fromEntries([...aliasSource.matchAll(/(\w+):\s*(?:rail \? )?'([^']+)'(?:\s*:\s*'([^']+)')?/g)]
-  .map(match => [match[1], match[3] ? [match[2], match[3]] : [match[2]]]));
-const resolvedKeys = key => aliases[key] ?? [key];
-
-test('every navigation entry resolves to a real, human label in both languages', () => {
-  for (const key of navItems) {
-    for (const labelKey of resolvedKeys(key)) {
+test('every navigation entry resolves to a real, human label in both languages and in both label modes', () => {
+  for (const key of NAV_ITEMS) {
+    for (const compact of [false, true]) {
+      const labelKey = navLabel(key, { compact });
       for (const language of ['it', 'en']) {
         const label = messages[language][labelKey];
-        assert.ok(label, `${language}: ${key} resolves to missing key ${labelKey}`);
+        assert.ok(label, `${language}: ${key} (compact=${compact}) resolves to missing key ${labelKey}`);
         assert.notEqual(label, key, `${language}: ${key} renders its raw key`);
         assert.doesNotMatch(label, /_/, `${language}: ${key} renders a technical key`);
       }
+    }
+  }
+});
+
+test('the five hub labels and the D4 shell labels are real labels in both languages', () => {
+  const hubKeys = NAV_HUBS.map(hub => hub.label);
+  assert.deepEqual(hubKeys, ['hubRegia', 'hubExecution', 'hubAssurance', 'hubLogistics', 'hubGovernance']);
+  for (const key of [...hubKeys, 'manageSites', 'hubNavLabel', 'hubViewsLabel', 'online', 'offline', 'reportingEntryHint']) {
+    for (const language of ['it', 'en']) {
+      const label = messages[language][key];
+      assert.ok(label, `${language}: missing hub label ${key}`);
+      assert.notEqual(label, key, `${language}: ${key} renders its raw key`);
+      assert.doesNotMatch(label, /_/, `${language}: ${key} renders a technical key`);
     }
   }
 });

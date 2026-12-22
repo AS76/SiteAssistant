@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createApi } from '../app/api.mjs';
-import { initialView, navGroups } from '../app/domain.mjs';
+import { initialView, navHubs } from '../app/domain.mjs';
 import { messages } from '../app/i18n.mjs';
 import {
   handoverRoleCanEdit, mountHandoverDossiers, renderHandoverDetail, renderHandoverList, renderHandoverRevision,
@@ -127,7 +127,7 @@ test('a list-level dossier create error keeps the list rendered', async () => {
 
 test('handover is a core site destination and its API client uses site-scoped routes', async () => {
   assert.equal(initialView({ width: 390, hash: '#handover' }), 'handover');
-  assert.ok(navGroups({}).find(group => group.label === 'navSite').items.includes('handover'));
+  assert.ok(navHubs({}).find(hub => hub.id === 'assurance').items.includes('handover'));
   const calls = [];
   const api = createApi({ baseUrl: 'https://example.invalid', fetchImpl: async (url, options = {}) => {
     calls.push([url, options.method ?? 'GET', options.body && JSON.parse(options.body)]);

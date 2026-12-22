@@ -1,24 +1,27 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  TOOL_STATUSES, corePermissions, filterTools, navGroups, toolCompanies, toolStatusLabelKey,
+  TOOL_STATUSES, corePermissions, filterTools, navHubs, toolCompanies, toolStatusLabelKey,
 } from '../app/domain.mjs';
 import { createApi, ApiError } from '../app/api.mjs';
 import { messages } from '../app/i18n.mjs';
 
-test('desktop navigation groups keep every route in the requested sections', () => {
-  assert.deepEqual(navGroups(), [
-    { label: 'navOperations', items: ['overview', 'tasks', 'deviations', 'client_messages', 'diary'] },
-    // Places, Assets, Handover and the field view of the areas are core site
-    // destinations, alongside the optional site modules.
-    { label: 'navSite', items: ['progress', 'bookings', 'wbs', 'places', 'assets', 'handover', 'areas', 'impacts'] },
-    { label: 'navManagement', items: ['sites', 'tools', 'certifications', 'hse', 'reporting'] },
+test('the five hubs keep every route in one place, without duplicates or empty hubs', () => {
+  // Strict modules (quality, documents, logistics, workforce_presence, registry)
+  // stay hidden until explicitly granted; the field destinations (Handover,
+  // Areas, Places, Assets) keep their hubs alive without any grant.
+  assert.deepEqual(navHubs(), [
+    { id: 'regia', label: 'hubRegia', items: ['today', 'overview'] },
+    { id: 'execution', label: 'hubExecution', items: ['tasks', 'diary', 'progress', 'deviations', 'bookings', 'wbs'] },
+    { id: 'assurance', label: 'hubAssurance', items: ['hse', 'handover', 'areas', 'certifications'] },
+    { id: 'logistics', label: 'hubLogistics', items: ['places', 'assets', 'tools'] },
+    { id: 'governance', label: 'hubGovernance', items: ['client_messages', 'impacts'] },
   ]);
-  const groups = navGroups();
-  groups[0].items.push('report');
-  assert.deepEqual(navGroups()[0].items, ['overview', 'tasks', 'deviations', 'client_messages', 'diary']);
+  const hubs = navHubs();
+  hubs[0].items.push('report');
+  assert.deepEqual(navHubs()[0].items, ['today', 'overview']);
   for (const language of ['it', 'en']) {
-    for (const key of ['navOperations', 'navSite', 'navManagement', 'tools', 'certifications', 'certificationsSub', 'certStatus_valid']) assert.equal(typeof messages[language][key], 'string');
+    for (const key of ['hubRegia', 'hubExecution', 'hubAssurance', 'hubLogistics', 'hubGovernance', 'manageSites', 'tools', 'certifications', 'certificationsSub', 'certStatus_valid']) assert.equal(typeof messages[language][key], 'string');
   }
 });
 

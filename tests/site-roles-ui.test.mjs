@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { createContext, runInContext } from 'node:vm';
-import { formatDateInput, parseDateInput, validDate, navGroups, visibleModules, today } from '../app/domain.mjs';
+import { formatDateInput, parseDateInput, validDate, navHubs, visibleModules, today } from '../app/domain.mjs';
 import { messages } from '../app/i18n.mjs';
 
 const source = await readFile(new URL('../app/app.mjs', import.meta.url), 'utf8');
@@ -28,7 +28,7 @@ function ui(language = 'it') {
       { user_id: 'user-2', name: 'Synthetic <Member>', email: 'member&2@example.invalid', role: 'viewer', modules: {} },
     ] } } },
     ownerModules: { logistics: true, workforce_names: true, workforce_presence: true, registry: true },
-    validDate, formatDateInput, parseDateInput, navGroups, visibleModules, today,
+    validDate, formatDateInput, parseDateInput, navHubs, visibleModules, today,
     t(key) {
       if (!Object.hasOwn(messages[context.language], key)) missingKeys.push(key);
       return messages[context.language][key] ?? key;

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { assetActions, filterAssets, sortAssets } from '../app/assets-ui.mjs';
 import { createApi } from '../app/api.mjs';
-import { initialView, navGroups } from '../app/domain.mjs';
+import { initialView, navHubs } from '../app/domain.mjs';
 import { assetErrorKey, messages } from '../app/i18n.mjs';
 
 const rows = [
@@ -45,7 +45,7 @@ test('asset actions depend on the site role, status and archive state', () => {
 
 test('Assets is a core Site destination on narrow and wide screens', () => {
   for (const width of [390, 1440]) assert.equal(initialView({ width, hash: '#assets' }), 'assets');
-  assert.ok(navGroups({ assets: false }).find(group => group.label === 'navSite').items.includes('assets'));
+  assert.ok(navHubs({ assets: false }).find(hub => hub.id === 'logistics').items.includes('assets'));
 });
 
 test('asset API client uses the read routes and existing lifecycle mutations', async () => {

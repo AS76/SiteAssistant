@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { createContext, runInContext } from 'node:vm';
 import { createApi } from '../app/api.mjs';
-import { initialView, navGroups, visibleModules, validDate } from '../app/domain.mjs';
+import { initialView, navHubs, visibleModules, validDate } from '../app/domain.mjs';
 import { messages } from '../app/i18n.mjs';
 
 const source = await readFile(new URL('../app/app.mjs', import.meta.url), 'utf8');
@@ -56,12 +56,15 @@ function screen({ language = 'it', load = async () => overview() } = {}) {
   };
 }
 
-test('reporting navigation lives under Management and honors the module grant on both viewport sizes', () => {
+test('reporting stays outside the five hubs (D4) and honors the module grant on both viewport sizes', () => {
   for (const width of [390, 1440]) assert.equal(initialView({ width, hash: '#reporting' }), 'reporting');
-  assert.ok(navGroups().find(group => group.label === 'navManagement').items.includes('reporting'));
-  assert.ok(!navGroups({ reporting: false }).flatMap(group => group.items).includes('reporting'));
+  assert.ok(!navHubs().flatMap(hub => hub.items).includes('reporting'));
+  assert.ok(!navHubs({ reporting: true }).flatMap(hub => hub.items).includes('reporting'));
   assert.deepEqual(visibleModules(['reporting'], { reporting: true }), ['reporting']);
   assert.deepEqual(visibleModules(['reporting'], { reporting: false }), []);
+  // The overview and the settings are its entry points (D4).
+  assert.match(source, /<a href="#reporting">/);
+  assert.match(source, /const reportingEntry = session && moduleVisible\('reporting'\)/);
 });
 
 test('reporting API client is a credentialed, fresh, parameter-free GET', async () => {

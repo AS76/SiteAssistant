@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 
 import { messages } from '../app/i18n.mjs';
 import { createApi, qualityNcrFromApi, qualityNcrPayload } from '../app/api.mjs';
-import { initialView, navGroups, visibleModules } from '../app/domain.mjs';
+import { initialView, navHubs, visibleModules } from '../app/domain.mjs';
 import {
   canAcceptResponse, canCancelNcr, canCloseNcr, canDeleteNcrAttachment, canEditDraftNcr, canIssueNcr,
   canRecordResponse, canRejectResponse, canUploadNcrAttachment, canVerifyResolution, currentQualityResponse,
@@ -480,9 +480,9 @@ test('the payload keeps omitted fields out and never invents a version', () => {
 
 test('the quality entry is gated by the strict quality module', () => {
   assert.equal(initialView({ width: 1440, hash: '#quality' }), 'quality');
-  const withQuality = navGroups({ quality: true }).flatMap(group => group.items);
+  const withQuality = navHubs({ quality: true }).flatMap(hub => hub.items);
   assert.ok(withQuality.includes('quality'));
-  const without = navGroups({}).flatMap(group => group.items);
+  const without = navHubs({}).flatMap(hub => hub.items);
   assert.equal(without.includes('quality'), false);
   assert.deepEqual(visibleModules(['quality'], { quality: 1 }), ['quality']);
   assert.deepEqual(visibleModules(['quality'], { quality: false }), []);

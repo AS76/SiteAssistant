@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { STATUSES, sitePayload, taskPayload, diaryPayload, transitionPayload, allowedTransitions, transitionRequirements, counts, taskVerificationOutcome, today, validDate, csvCell } from '../app/domain.mjs';
+import { STATUSES, sitePayload, taskPayload, diaryPayload, transitionPayload, allowedTransitions, transitionRequirements, counts, taskVerificationOutcome, today, validDate, csvCell, NAV_HUBS, navHubs, hubForView, visibleModules } from '../app/domain.mjs';
 
 const input = { siteId: 'site-example', title: 'Example task', area: 'Area 1', company: 'Example company', assignee: 'Example executor', reviewer: 'Example verifier', priority: 'normal', due: '2026-01-01' };
 
@@ -81,4 +81,44 @@ test('operational verification classifies historical closure, waiver, verified c
   assert.equal(taskVerificationOutcome({ status: 'closed', closed_with_waiver: true }), 'waived');
   assert.equal(taskVerificationOutcome({ status: 'closed', verified_at: '2026-01-01T10:00:00Z' }), 'verified');
   assert.equal(taskVerificationOutcome({ status: 'in_progress', acceptance_state: 'accepted' }), 'pending');
+});
+
+test('NAV_HUBS integrity: five hubs, at most six views each, no duplicates, D4 views excluded', () => {
+  assert.deepEqual(NAV_HUBS.map(hub => hub.id), ['regia', 'execution', 'assurance', 'logistics', 'governance']);
+  const items = NAV_HUBS.flatMap(hub => hub.items);
+  assert.equal(items.length, 24);
+  assert.equal(new Set(items).size, 24);
+  assert.ok(NAV_HUBS.every(hub => hub.items.length >= 1 && hub.items.length <= 6));
+  for (const outOfHub of ['sites', 'reporting', 'report']) assert.ok(!items.includes(outOfHub), outOfHub);
+  for (const hub of NAV_HUBS) for (const item of hub.items) assert.equal(hubForView(item).id, hub.id);
+  for (const outOfHub of ['sites', 'reporting', 'settings', 'unknown']) assert.equal(hubForView(outOfHub), null);
+});
+
+test('navHubs keeps the fixed order, filters grants, omits emptied hubs and does not mutate the frozen model', () => {
+  const full = { quality: true, documents: true, logistics: true, workforce_presence: true, registry: true };
+  assert.deepEqual(navHubs(full).map(hub => [hub.id, hub.items]), [
+    ['regia', ['today', 'overview']],
+    ['execution', ['tasks', 'diary', 'progress', 'deviations', 'bookings', 'wbs']],
+    ['assurance', ['wirs', 'quality', 'hse', 'handover', 'areas', 'certifications']],
+    ['logistics', ['logistics', 'places', 'assets', 'tools']],
+    ['governance', ['documents', 'correspondence', 'client_messages', 'impacts', 'workforce_presence', 'registry']],
+  ]);
+  // No grants: strict modules (and their aliased registers) stay hidden.
+  assert.deepEqual(navHubs().flatMap(hub => hub.items),
+    ['today', 'overview', 'tasks', 'diary', 'progress', 'deviations', 'bookings', 'wbs',
+      'hse', 'handover', 'areas', 'certifications', 'places', 'assets', 'tools', 'client_messages', 'impacts']);
+  // Denying every view of a hub removes the hub, not just its views.
+  assert.deepEqual(navHubs({ client_messages: false, impacts: false }).map(hub => hub.id),
+    ['regia', 'execution', 'assurance', 'logistics']);
+  const before = structuredClone(NAV_HUBS.map(hub => [...hub.items]));
+  navHubs().forEach(hub => hub.items.push('synthetic'));
+  assert.deepEqual(NAV_HUBS.map(hub => [...hub.items]), before);
+  // visibleModules keeps its contract: anchors always, strict only on explicit grant,
+  // everything else only on explicit denial.
+  assert.deepEqual(visibleModules(['sites', 'overview', 'today', 'places', 'assets', 'handover', 'areas'], {}),
+    ['sites', 'overview', 'today', 'places', 'assets', 'handover', 'areas']);
+  assert.deepEqual(visibleModules(['quality', 'wirs', 'documents', 'correspondence'], {}), []);
+  assert.deepEqual(visibleModules(['quality', 'wirs', 'documents', 'correspondence'], { quality: true, documents: 1 }),
+    ['quality', 'wirs', 'documents', 'correspondence']);
+  assert.deepEqual(visibleModules(['tasks', 'diary'], { tasks: false }), ['diary']);
 });

@@ -204,8 +204,10 @@ export function counts(tasks, referenceDate = today()) {
 }
 
 const APP_VIEWS = ['today', 'overview', 'sites', 'tasks', 'wbs', 'places', 'assets', 'handover', 'areas', 'registry', 'documents', 'correspondence', 'quality', 'wirs', 'deviations', 'client_messages', 'progress', 'bookings', 'impacts', 'diary', 'tools', 'certifications', 'hse', 'logistics', 'report', 'reporting', 'workforce_presence'];
+// An empty hash lands on Today at every viewport width: La Regia is the
+// working surface. Only an unknown hash falls back to the overview.
 export function initialView({ width, hash = '' }) {
-  if (!hash) return width < 800 ? 'today' : 'overview';
+  if (!hash) return 'today';
   const name = hash.replace(/^#/, '');
   return APP_VIEWS.includes(name) ? name : 'overview';
 }
@@ -330,10 +332,16 @@ export const TOOL_STATUS_LABELS = Object.freeze({
   available: 'toolStatusAvailable', in_use: 'toolStatusInUse',
   maintenance: 'toolStatusMaintenance', retired: 'toolStatusRetired',
 });
-const NAV_GROUPS = Object.freeze([
-  Object.freeze({ label: 'navOperations', items: Object.freeze(['overview', 'tasks', 'deviations', 'client_messages', 'diary']) }),
-  Object.freeze({ label: 'navSite', items: Object.freeze(['progress', 'bookings', 'workforce_presence', 'wbs', 'places', 'assets', 'handover', 'areas', 'registry', 'documents', 'correspondence', 'quality', 'wirs', 'impacts']) }),
-  Object.freeze({ label: 'navManagement', items: Object.freeze(['sites', 'tools', 'certifications', 'hse', 'logistics', 'reporting']) }),
+// The five hubs replace the three sidebar groups. Every live view except
+// `sites`, `reporting` and `report` lives in exactly one hub: sites stay in
+// the site selector and in the "more" sheet, and reporting is reached from
+// the overview and the settings. No view appears in two hubs.
+export const NAV_HUBS = Object.freeze([
+  Object.freeze({ id: 'regia', label: 'hubRegia', items: Object.freeze(['today', 'overview']) }),
+  Object.freeze({ id: 'execution', label: 'hubExecution', items: Object.freeze(['tasks', 'diary', 'progress', 'deviations', 'bookings', 'wbs']) }),
+  Object.freeze({ id: 'assurance', label: 'hubAssurance', items: Object.freeze(['wirs', 'quality', 'hse', 'handover', 'areas', 'certifications']) }),
+  Object.freeze({ id: 'logistics', label: 'hubLogistics', items: Object.freeze(['logistics', 'places', 'assets', 'tools']) }),
+  Object.freeze({ id: 'governance', label: 'hubGovernance', items: Object.freeze(['documents', 'correspondence', 'client_messages', 'impacts', 'workforce_presence', 'registry']) }),
 ]);
 const strictModules = new Set(['logistics', 'workforce_names', 'workforce_presence', 'registry', 'documents', 'quality']);
 // The correspondence register is not a separate grant: it lives inside the
@@ -347,9 +355,15 @@ export function visibleModules(items, modules = {}) {
       (strictModules.has(target) ? modules[target] === true || modules[target] === 1 : modules[target] !== false);
   });
 }
-export function navGroups(modules = {}) {
-  return NAV_GROUPS.map(group => ({ label: group.label, items: visibleModules(group.items, modules) }))
-    .filter(group => group.items.length);
+// The hubs with their visible items, in fixed order. A hub whose every view
+// is denied disappears from the shell instead of showing an empty section.
+export function navHubs(modules = {}) {
+  return NAV_HUBS
+    .map(hub => ({ id: hub.id, label: hub.label, items: visibleModules(hub.items, modules) }))
+    .filter(hub => hub.items.length);
+}
+export function hubForView(view) {
+  return NAV_HUBS.find(hub => hub.items.includes(view)) || null;
 }
 export function toolStatusLabelKey(status) {
   return TOOL_STATUS_LABELS[status] || 'coreUnknown';

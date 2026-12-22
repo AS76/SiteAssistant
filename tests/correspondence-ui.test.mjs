@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 
 import { messages } from '../app/i18n.mjs';
 import { createApi, correspondenceFromApi, correspondencePayload } from '../app/api.mjs';
-import { navGroups, visibleModules } from '../app/domain.mjs';
+import { navHubs, visibleModules } from '../app/domain.mjs';
 import {
   canAnswer, canCancel, canClose, canDeleteAttachment, canEdit, canSetItems, canTransmit, canWrite,
   channelKey, correspondenceCreateFormMarkup, correspondenceDetailMarkup, correspondenceListMarkup,
@@ -369,10 +369,10 @@ test('the payload keeps omitted fields out and maps the single revision separate
 });
 
 test('the correspondence entry is gated by the strict documents module', () => {
-  const withDocuments = navGroups({ documents: true }).flatMap(group => group.items);
+  const withDocuments = navHubs({ documents: true }).flatMap(hub => hub.items);
   assert.ok(withDocuments.includes('correspondence'));
   assert.ok(withDocuments.includes('documents'));
-  const without = navGroups({}).flatMap(group => group.items);
+  const without = navHubs({}).flatMap(hub => hub.items);
   assert.equal(without.includes('correspondence'), false);
   assert.equal(without.includes('documents'), false);
   assert.deepEqual(visibleModules(['correspondence'], { documents: 1 }), ['correspondence']);

@@ -8,7 +8,7 @@ import { createServer } from '../server/http.mjs';
 import { createSite } from '../server/repository.mjs';
 import { getEmployee, listEmployees, listWorkDays } from '../server/hr.mjs';
 import { createApi } from '../app/api.mjs';
-import { initialView, navGroups, visibleModules } from '../app/domain.mjs';
+import { initialView, navHubs, visibleModules } from '../app/domain.mjs';
 import { authFixture, requestListener } from './helpers/auth.mjs';
 import { wbsDatabase } from './helpers/wbs.mjs';
 import { governanceFor, governancePrivacyConfig } from './helpers/assistant-governance.mjs';
@@ -164,7 +164,7 @@ test('the presence view requires an explicit grant and the client uses the workf
   assert.deepEqual(visibleModules(modules), ['bookings']);
   assert.deepEqual(visibleModules(modules, { bookings: false, workforce_presence: true }), ['workforce_presence']);
   assert.equal(initialView({ width: 390, hash: '#workforce_presence' }), 'workforce_presence');
-  assert.ok(navGroups({ workforce_presence: true }).some(group => group.items.includes('workforce_presence')));
+  assert.ok(navHubs({ workforce_presence: true }).some(hub => hub.items.includes('workforce_presence')));
   const urls = [];
   const api = createApi({ baseUrl: '/', fetchImpl: async (url, options) => {
     assert.equal(options.credentials, 'include');

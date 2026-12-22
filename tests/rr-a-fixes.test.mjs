@@ -139,7 +139,7 @@ test('the session-expired notice is wired through the login localizer', () => {
 });
 
 test('tap-target min-heights are declared in the stylesheet', () => {
-  assert.match(stylesheet, /\.topbar-brand \.brand, \.sidebar \.brand \{ min-height: 44px/);
+  assert.match(stylesheet, /\.topbar-brand \.brand \{ min-height: 44px/);
   assert.match(stylesheet, /#logout \{ min-width: 44px; min-height: 44px/);
   assert.match(stylesheet, /#demo-feedback \{[^}]*min-height: 44px/);
   assert.match(stylesheet, /\.topbar-actions button, \.manual-link \{ min-height: 44px/);

@@ -73,12 +73,13 @@ function originUi({ tasks = [], view = 'today', hash = '#today', filters = blank
     slice("document.addEventListener('click',", "document.addEventListener('submit',"),
     'globalThis.originState = () => originContext;\nglobalThis.originSelection = originSelection;\nglobalThis.setOrigin = value => { originContext = value; };',
   ].join('\n'), context);
+  const navSelector = '#navigation a, #hub-subnav a, .more-nav a';
   const command = dataset => handlers.click({
-    target: { closest: selector => selector === '#navigation a, .more-nav a' ? null : { dataset } },
+    target: { closest: selector => selector === navSelector ? null : { dataset } },
     preventDefault() { prevented.push(dataset); },
   });
   const nav = href => handlers.click({
-    target: { closest: selector => selector === '#navigation a, .more-nav a' ? { getAttribute: () => href } : null },
+    target: { closest: selector => selector === navSelector ? { getAttribute: () => href } : null },
     preventDefault() { prevented.push(href); },
   });
   return { context, routes, renders, prevented, command, nav,

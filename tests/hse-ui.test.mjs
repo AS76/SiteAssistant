@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { corePermissions, navGroups, HSE_TYPES, HSE_MANUAL_TYPES, HSE_SEVERITIES, filterHseEvents, hseCounts, hseAttachmentNeedsReview, validDate, formatDateInput, parseDateInput, inspectionSuggestion, inspectionPhotoRequired } from '../app/domain.mjs';
+import { corePermissions, NAV_HUBS, navHubs, HSE_TYPES, HSE_MANUAL_TYPES, HSE_SEVERITIES, filterHseEvents, hseCounts, hseAttachmentNeedsReview, validDate, formatDateInput, parseDateInput, inspectionSuggestion, inspectionPhotoRequired } from '../app/domain.mjs';
 import { HSE_TYPES as SERVER_TYPES, HSE_SEVERITIES as SERVER_SEVERITIES } from '../server/hse.mjs';
 import { createApi } from '../app/api.mjs';
 import { messages } from '../app/i18n.mjs';
@@ -8,8 +8,8 @@ import { readFile } from 'node:fs/promises';
 import { createContext, runInContext } from 'node:vm';
 
 test('HSE navigation, roles and bilingual labels match the register contract', () => {
-  assert.deepEqual(navGroups().find(group => group.label === 'navManagement').items, ['sites', 'tools', 'certifications', 'hse', 'reporting']);
-  assert.ok(!navGroups({ hse: false }).flatMap(group => group.items).includes('hse'));
+  assert.deepEqual(NAV_HUBS.find(hub => hub.id === 'assurance').items, ['wirs', 'quality', 'hse', 'handover', 'areas', 'certifications']);
+  assert.ok(!navHubs({ hse: false }).flatMap(hub => hub.items).includes('hse'));
   // The register lists every type, including historical inspection events; the manual form
   // offers only the three factual ones.
   assert.deepEqual(HSE_TYPES, SERVER_TYPES);

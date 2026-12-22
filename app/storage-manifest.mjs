@@ -111,23 +111,6 @@ export const STORAGE_MANIFEST = [
     tests: ['tests/public-cover.test.mjs'],
   },
   {
-    id: 'navigation-state',
-    surface: 'localStorage-key',
-    key: 'sa-nav-open',
-    match: 'exact',
-    scope: 'origin',
-    purpose: {
-      it: 'Gruppi della navigazione laterale aperti o chiusi sul dispositivo.',
-      en: 'Side-navigation groups expanded or collapsed on the device.',
-    },
-    lifetime: { it: 'Fino alla cancellazione del browser o dell’utente.', en: 'Until cleared by the browser or user.' },
-    dataClass: 'ui-state',
-    containsPersonal: false,
-    credential: false,
-    code: ['app/app.mjs'],
-    tests: ['tests/desktop-navigation.test.mjs'],
-  },
-  {
     id: 'device-binding',
     surface: 'localStorage-key',
     key: 'sa-device-locked',
