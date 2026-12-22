@@ -53,12 +53,15 @@ function lookaheadUi({
   list = async () => [],
   ppc = async () => ({ status: 'no_plan', published: false }),
   detail = async () => null,
+  assignable = async () => [],
+  tasks = async () => [],
 } = {}) {
   const nodes = {
     '#main': { innerHTML: '', insertAdjacentHTML(_where, html) { this.innerHTML += html; } },
     '#lookahead-strip': { innerHTML: '' },
     '#lookahead-current': { innerHTML: '', insertAdjacentHTML(_where, html) { this.innerHTML += html; } },
   };
+  const modalCalls = [];
   const context = {
     view: 'lookahead',
     session: { user: { id: 'user-1' } },
@@ -76,7 +79,7 @@ function lookaheadUi({
     $: selector => nodes[selector],
     freshApi: {
       listCommitments: list, getWeekPpc: ppc, getCommitment: detail,
-      listAssignable: async () => [], listTasks: async () => [],
+      listAssignable: assignable, listTasks: tasks,
       createCommitment: async () => null, takeCommitment: async () => null,
       closeCommitment: async () => null, publishWeek: async () => null,
     },
@@ -100,7 +103,12 @@ function lookaheadUi({
     weeklyStatusKey, weeklyReasonKey, weeklyFormKey,
     weeklyCanPropose, weeklyCanPublish, weeklyCanVerify, weeklyActions, weeklyInstantIso,
     weeklyCreateFormMarkup, weeklyTakeFormMarkup, weeklyOutcomeFormMarkup,
-    toast() {}, showModal() {}, closeModal() {}, modalVersion: 0,
+    toast() {},
+    showModal(title, content) {
+      context.modalVersion = (context.modalVersion || 0) + 1;
+      modalCalls.push({ title, content });
+    },
+    closeModal() {}, modalVersion: 0,
     FormData: globalThis.FormData,
     render() {},
   };
@@ -119,7 +127,7 @@ function lookaheadUi({
   const commandLines = appSource.split('\n')
     .filter(line => /^\s+'lookahead-(reload|back|week-prev|week-next|open|new|publish|action-[a-z]+)':/.test(line));
   runInNewContext(`this.__commands = {\n${commandLines.join('\n')}\n};`, context);
-  return { context, nodes };
+  return { context, nodes, modalCalls };
 }
 
 test('weekly message keys exist in both languages and IT/EN parity holds', () => {
@@ -860,6 +868,7 @@ test('kept outcome excludes self and taker from confirmers and locks the form', 
       { user_id: 'taker-1', name: 'Taker', role: 'editor' },
       { user_id: 'user-3', name: 'Confirmer <b>', role: 'verifier' },
       { user_id: 'user-4', name: 'Other', role: 'worker' },
+      { user_id: 'user-5', name: 'Viewer confirmer', role: 'viewer' },
     ],
   });
   const kept = weeklyOutcomeFormMarkup(row, 'mantenuto', ctx);
@@ -870,6 +879,8 @@ test('kept outcome excludes self and taker from confirmers and locks the form', 
   assert.match(kept, /name="confirmed_by_id"/);
   assert.match(kept, /value="user-3"/);
   assert.match(kept, /value="user-4"/);
+  assert.match(kept, /value="user-5"/);
+  assert.match(kept, /Viewer confirmer/);
   assert.doesNotMatch(kept, /value="user-1"/);
   assert.doesNotMatch(kept, /value="taker-1"/);
   assert.doesNotMatch(kept, /Current &lt;script&gt;/);
@@ -1018,6 +1029,70 @@ test('the shell keeps one idempotency key per form and reloads conflicts without
   assert.match(appSource, /form\.dataset\?\.weeklyForm/);
   assert.match(appSource, /await submitWeeklyForm\(form\)/);
   assert.doesNotMatch(appSource, /'lookahead-action-take'[\s\S]{0,200}addOp/);
+});
+
+test('lookahead loading dialogs capture the modal version after opening', async () => {
+  let resolveTasks;
+  const ui = lookaheadUi({
+    tasks: () => new Promise(resolve => { resolveTasks = resolve; }),
+  });
+  const creating = ui.context.showLookaheadCreate();
+  assert.equal(ui.context.modalVersion, 1);
+  assert.equal(ui.modalCalls.length, 1);
+  assert.match(ui.modalCalls[0].content, /role="status"/);
+  resolveTasks([{ id: 'task-1', title: 'Synthetic task', status: 'todo' }]);
+  await creating;
+  assert.equal(ui.modalCalls.length, 2);
+  assert.match(ui.modalCalls[1].content, /data-weekly-form="create"/);
+  assert.match(ui.modalCalls[1].content, /value="task-1"/);
+
+  let rejectDetail;
+  const actionUi = lookaheadUi({
+    detail: () => new Promise((_, reject) => { rejectDetail = reject; }),
+    assignable: async () => [{ user_id: 'user-1', name: 'Owner member', role: 'owner' }],
+  });
+  const opening = actionUi.context.openLookaheadAction('commitment-1', 'mantenuto');
+  assert.equal(actionUi.context.modalVersion, 1);
+  rejectDetail(Object.assign(new Error('Synthetic failure'), { status: 409, code: 'COMMITMENT_CONFLICT' }));
+  await opening;
+  assert.equal(actionUi.modalCalls.length, 2);
+  assert.match(actionUi.modalCalls[1].content, /role="alert"/);
+});
+
+test('lookahead confirmers include viewers while takers keep the non-viewer filter', async () => {
+  const calls = [];
+  const members = [
+    { user_id: 'user-1', name: 'Owner member', role: 'owner' },
+    { user_id: 'taker-1', name: 'Taker member', role: 'editor' },
+    { user_id: 'viewer-1', name: 'Viewer member', role: 'viewer' },
+  ];
+  const ui = lookaheadUi({
+    assignable: async (...args) => { calls.push(args); return members; },
+    detail: async () => commitment({
+      status: 'preso', taken_by_id: 'taker-1', confirmation_form: 'attachment',
+    }),
+  });
+  await ui.context.openLookaheadAction('commitment-1', 'mantenuto');
+  assert.deepEqual(calls, [['site-1', 'confirmer']]);
+  const kept = ui.modalCalls.at(-1).content;
+  assert.match(kept, /name="confirmed_by_id"/);
+  assert.match(kept, /value="viewer-1"/);
+  assert.match(kept, /Viewer member/);
+  assert.doesNotMatch(kept, /value="user-1"/);
+  assert.doesNotMatch(kept, /value="taker-1"/);
+
+  const takeUi = lookaheadUi({
+    assignable: async () => members,
+    detail: async () => commitment({
+      status: 'proposto', taken_by_id: null, confirmation_form: 'structured_confirmation',
+    }),
+  });
+  await takeUi.context.openLookaheadAction('commitment-1', 'take');
+  const take = takeUi.modalCalls.at(-1).content;
+  assert.match(take, /name="taken_by_id"/);
+  assert.match(take, /value="user-1" selected/);
+  assert.match(take, /value="taker-1"/);
+  assert.doesNotMatch(take, /value="viewer-1"/);
 });
 
 test('409 WEEK_OUTCOMES_OPEN shows taken commitments to close and does not retry the PPC', async () => {

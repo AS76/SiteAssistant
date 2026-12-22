@@ -4508,8 +4508,10 @@ async function loadLookaheadMembers(selected) {
   const user = session?.user?.id;
   const key = `${user ?? ''}:${selected}`;
   if (lookaheadMembersCache.has(key)) return lookaheadMembersCache.get(key);
+  // Confirmations may be attributed to any site member, viewers included;
+  // the take form keeps its own non-viewer filter on this reference list.
   const loading = typeof freshApi.listAssignable === 'function'
-    ? freshApi.listAssignable(selected).catch(() => [])
+    ? freshApi.listAssignable(selected, 'confirmer').catch(() => [])
     : Promise.resolve([]);
   const rows = await loading;
   if (session?.user?.id === user && siteId === selected) lookaheadMembersCache.set(key, rows);
@@ -4540,8 +4542,8 @@ async function showLookaheadCreate() {
   if (offline || !navigator.onLine) return toast(t('coreOnlineOnly'));
   if (!weeklyCanPropose(role(), false) || !moduleVisible('lookahead')) return toast(t('forbidden'));
   const selected = siteId;
-  const stamp = modalVersion;
   showModal(t('weeklyNew'), `<p role="status">${t('loading')}</p>`);
+  const stamp = modalVersion;
   try {
     const tasks = await freshApi.listTasks({ siteId: selected });
     if (stamp !== modalVersion || selected !== siteId) return;
@@ -4559,8 +4561,8 @@ async function openLookaheadAction(id, action) {
   if (offline || !navigator.onLine) return toast(t('coreOnlineOnly'));
   if (!moduleVisible('lookahead')) return toast(t('forbidden'));
   const selected = siteId;
-  const stamp = modalVersion;
   showModal(t(weeklyActionLabelKey(action)), `<p role="status">${t('loading')}</p>`);
+  const stamp = modalVersion;
   try {
     const [detail, members] = await Promise.all([
       loadLookaheadDetail(id),
