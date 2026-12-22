@@ -2470,10 +2470,28 @@ async function applyFixtures(tx, tables, password, demoSandbox) {
     if (registeredSites.has(site.id)) continue;
     await tx.run("UPDATE sites SET module_preset = 'full' WHERE id = ? AND module_preset IS NULL", site.id);
   }
+  // Fixture weeks whose site/week is already published by a retained snapshot
+  // (a person published the week before the reference day moved) are skipped
+  // with their dependent items and events: the existing publication is
+  // authoritative and the append-only frozen cohort is left untouched.
+  const skippedSnapshots = new Set();
   for (const [table, plannedRows] of tables) {
     if (table === 'sites') continue;
     let rows = plannedRows;
-    if (table === 'users') {
+    if (table === 'weekly_commitment_snapshots') {
+      const condition = rows.map(() => '(site_id = ? AND week_start = ?)').join(' OR ');
+      const existing = await tx.all(`SELECT id, site_id, week_start FROM weekly_commitment_snapshots
+        WHERE ${condition}`, ...rows.flatMap(row => [row.site_id, row.week_start]));
+      const occupied = new Map(existing.map(row => [`${row.site_id}\u0000${row.week_start}`, row.id]));
+      rows = rows.filter(row => {
+        const id = occupied.get(`${row.site_id}\u0000${row.week_start}`);
+        if (id === undefined || id === row.id) return true;
+        skippedSnapshots.add(row.id);
+        return false;
+      });
+    } else if (table === 'weekly_commitment_snapshot_items' || table === 'weekly_commitment_events') {
+      rows = plannedRows.filter(row => !skippedSnapshots.has(row.snapshot_id));
+    } else if (table === 'users') {
       const [where, ...values] = matchingKeys(table, rows);
       const users = await tx.all(`SELECT id FROM users WHERE ${where}`, ...values);
       const existing = new Set(users.map(user => user.id));

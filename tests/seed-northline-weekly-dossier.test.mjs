@@ -8,7 +8,7 @@ import {
   apply, declaredAttachmentObjects, materialiseAttachmentObjects, plan, reset, resetAndApply,
 } from '../server/seed-northline.mjs';
 import { computeExceptions } from '../server/exceptions.mjs';
-import { getCommitment, getWeekPpc, listCommitments } from '../server/weekly-commitments.mjs';
+import { getCommitment, getWeekPpc, listCommitments, publishWeek } from '../server/weekly-commitments.mjs';
 import { handoverContentHash } from '../server/handover-dossiers.mjs';
 import { exportZipChunks, prepareHandoverExport } from '../server/handover-export.mjs';
 import { MemoryObjectStorage } from './helpers/object-storage.mjs';
@@ -39,6 +39,22 @@ async function seed(t) {
   const password = randomBytes(24).toString('base64url');
   await apply(db, { password });
   return { db, password };
+}
+
+let imports = 0;
+
+// The dataset is built at module load, so a rebuild under another reference
+// day is a second instance of the module.
+async function northlineAt(day) {
+  const previous = process.env.DEMO_REFERENCE_DAY;
+  process.env.DEMO_REFERENCE_DAY = day;
+  try {
+    imports += 1;
+    return await import(`../server/seed-northline.mjs?weekly-dossier=${imports}`);
+  } finally {
+    if (previous === undefined) delete process.env.DEMO_REFERENCE_DAY;
+    else process.env.DEMO_REFERENCE_DAY = previous;
+  }
 }
 
 const northlineSites = db => db.all(
@@ -276,4 +292,47 @@ test('Northline weekly and handover fixtures apply, reapply, reset and reset-app
     for (const [table, count] of Object.entries(counts)) {
       assert.equal(restored.inserted[table], count, `${table} reset-apply count`);
     }
+  }));
+
+test('a user publication survives a later-reference-day rebuild without a fixture snapshot collision',
+  t => withDemoEnvironment(async () => {
+    const db = await wbsDatabase(t, 'sqlite');
+    await provisionDemoFixture(db);
+    const password = randomBytes(24).toString('base64url');
+    const first = await northlineAt('2026-11-19');
+    await first.apply(db, { password });
+    const site = (await db.get("SELECT * FROM sites WHERE code = 'NL-IT-01'"));
+    const owner = await siteOwner(db, site);
+    const monday = '2026-11-16';
+    const published = await publishWeek(db, site.id, monday, {}, owner);
+    const frozen = await db.all(
+      'SELECT * FROM weekly_commitment_snapshot_items WHERE snapshot_id = ? ORDER BY id', published.id);
+    assert.ok(frozen.length > 0, 'the user published a non-empty cohort');
+
+    const moved = await northlineAt('2026-11-26');
+    const fixtureSnapshot = moved.buildDataset().get('weekly_commitment_snapshots')
+      .find(row => row.site_id === site.id);
+    assert.equal(fixtureSnapshot.week_start, monday,
+      'the later reference day moves the fixture week onto the user publication');
+    await moved.resetForRebuild(db);
+    await moved.apply(db, { password });
+
+    const sameWeek = await db.all(
+      'SELECT * FROM weekly_commitment_snapshots WHERE site_id = ? AND week_start = ?', site.id, monday);
+    assert.equal(sameWeek.length, 1, 'the user publication remains the only snapshot of the week');
+    assert.equal(sameWeek[0].id, published.id);
+    assert.equal(sameWeek[0].published_by_id, owner.id);
+    const items = await db.all(
+      'SELECT * FROM weekly_commitment_snapshot_items WHERE snapshot_id = ? ORDER BY id', published.id);
+    assert.deepEqual(items.map(row => row.id), frozen.map(row => row.id),
+      'the frozen user cohort is unchanged');
+    assert.equal(await db.get('SELECT 1 AS one FROM weekly_commitment_snapshots WHERE id = ?',
+      fixtureSnapshot.id), undefined);
+    const fixtureItems = await db.all(
+      'SELECT 1 AS one FROM weekly_commitment_snapshot_items WHERE snapshot_id = ?', fixtureSnapshot.id);
+    assert.equal(fixtureItems.length, 0);
+    const fixtureEvents = await db.all(
+      "SELECT 1 AS one FROM weekly_commitment_events WHERE snapshot_id = ? AND action = 'published'",
+      fixtureSnapshot.id);
+    assert.equal(fixtureEvents.length, 0);
   }));
