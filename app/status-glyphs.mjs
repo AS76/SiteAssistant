@@ -8,6 +8,7 @@ const statusGlyphs = Object.freeze({
   response_accepted: '✓', resolution_verified: '✓', passed: '✓', closed: '✓',
   response_rejected: '▲', failed: '▲', high: '▲', critical: '▲',
   low: '▽', cancelled: '◇', superseded: '◇', withdrawn: '◇', dueSoon: '◆', overdue: '▲',
+  planned: '○', ready: '◆', verified: '✓', released: '✓', rejected: '▲',
 });
 
 export function statusGlyph(status) {

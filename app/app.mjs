@@ -32,6 +32,10 @@ import {
   QUALITY_WIR_LIST_LIMIT, wirCanVerify, wirCanWrite,
   wirCreateFormMarkup, wirDetailMarkup, wirFiltersMarkup, wirListMarkup,
 } from './quality-wir-ui.mjs';
+import {
+  QUALITY_ITP_LIST_LIMIT, itpCanVerify, itpCanWrite, itpCreateFormMarkup, itpDetailMarkup,
+  itpErrorMessage, itpFiltersMarkup, itpListMarkup,
+} from './quality-itp-ui.mjs';
 import { openDb, enqueue, listOps, replayOps, removeOp, getMirror, setMirror, purgeScope, quarantineScope, discardQuarantine, clearQuarantine, getQuarantineStatus, listQuarantineStatuses, runQuarantineMaintenance, overlayPending, scopeFor, registerSync, withSyncLock, confirmedCreation, reviseTaskLocation, taskLocationNeedsReview, reviseAttachmentProvenance, attachmentProvenanceNeedsReview, canReplayOp } from './offline.mjs';
 import { migrateStorageManifest, noticeAcknowledgementKey } from './storage-manifest.mjs';
 
@@ -243,6 +247,7 @@ const paths = {
   'document': '<path d="M6 3.5h7.5L18 8v12.5H6z"/><path d="M13.5 3.5V8H18"/><path d="M9 12h6M9 15h4.5"/>',
   'documents': '<path d="M4 4.5h8l4 4v11H4z"/><path d="M12 4.5v4h4"/><path d="M7 12h6M7 15h6M16.5 9.5H20v11h-8"/>',
   'correspondence': '<path d="M3.5 5.5h17v11h-17z"/><path d="M3.5 6l8.5 6 8.5-6"/>',
+  'itp': '<rect x="4" y="3.5" width="16" height="17" rx="1.5"/><path d="M8 8h8M8 12h5M8 16h3"/><path d="m14 16 2 2 3-4"/>',
   'quality': '<path d="M12 3.5 20 7v6c0 4.4-3.3 7.4-8 8.8-4.7-1.4-8-4.4-8-8.8V7z"/><path d="m8.4 11.9 2.6 2.6 4.6-4.6"/>',
   'wirs': '<path d="M12 3.5 20 7v6c0 4.4-3.3 7.4-8 8.8-4.7-1.4-8-4.4-8-8.8V7z"/><path d="M9 11h6M9 14.5h4"/>',
   'client_messages': '<path d="M6 3.5h7.5L18 8v12.5H6z"/><path d="M13.5 3.5V8H18"/><path d="M9 12h6M9 15h4.5"/>',
@@ -326,6 +331,11 @@ const errorKeys = {
   QUALITY_WIR_REVISION_NOT_FOUND: 'wirErrorReference', QUALITY_WIR_REVISION_NOT_ISSUED: 'wirErrorRevisionNotIssued',
   QUALITY_WIR_SUPERSEDES_NOT_FOUND: 'wirErrorReference', QUALITY_WIR_NCR_INVALID: 'wirErrorReference',
   QUALITY_WIR_FORBIDDEN: 'wirErrorForbidden',
+  ITP_POINT_CONFLICT: 'itpErrorConflict', ITP_POINT_TRANSITION: 'itpErrorTransition',
+  ITP_POINT_LOCKED: 'itpErrorLocked', ITP_POINT_LINK_IMMUTABLE: 'itpErrorLinkImmutable',
+  ITP_POINT_CREATOR_EXCLUDED: 'itpErrorCreatorExcluded', ITP_POINT_NOT_FOUND: 'itpErrorNotFound',
+  ITP_POINT_PROGRESS_ITEM_NOT_FOUND: 'itpErrorProgressItem',
+  ITP_POINT_PLACE_NOT_FOUND: 'itpErrorReference', ITP_POINT_REVISION_NOT_FOUND: 'itpErrorReference',
   ASSISTANT_AUTHORIZATION_REQUIRED: 'aiErrorAuthorizationRequired',
   ASSISTANT_AUTHORIZATION_STALE: 'aiErrorAuthorizationStale',
   SESSION_NOT_FOUND: 'sessionsGoneError', SESSION_CURRENT_LOGOUT_REQUIRED: 'sessionCurrentLogoutRequired',
@@ -358,6 +368,9 @@ function clearSession(invalidate = false) {
   wirCache.clear(); wirLoading.clear(); wirPlacesCache.clear(); wirNcrCache.clear();
   if (typeof wirReferenceCache !== 'undefined') wirReferenceCache.clear();
   if (typeof wirReferenceLoading !== 'undefined') wirReferenceLoading.clear();
+  itpCache.clear(); itpLoading.clear();
+  if (typeof itpReferenceCache !== 'undefined') itpReferenceCache.clear();
+  if (typeof itpReferenceLoading !== 'undefined') itpReferenceLoading.clear();
   session = null; privacyNotice = null; pendingLanguage = undefined; language = interfaceLanguage(); actor = ''; siteId = undefined; loadError = null; offlineScope = undefined; if (!sessionExpiredNotice) pendingOps = [];
   state = { sites: [], tasks: [], diary: [], attachments: [] };
   filters = { search: '', status: '', person: '', priority: '', kind: '' };
@@ -1035,6 +1048,7 @@ function renderChrome() {
     deviations: 'moduli/deviazioni/',
     bookings: 'moduli/prenotazioni-ore/',
     wbs: 'moduli/wbs/',
+    itp: 'moduli/qualita/',
     wirs: 'moduli/qualita/',
     quality: 'moduli/qualita/',
     hse: 'moduli/hse/',
@@ -2006,7 +2020,7 @@ const siteRoleMemberLabel = (selected, userId) => {
 // destinations kept out of the hubs (D4) and the server-side-only modules.
 function ownerAccessModules() {
   return [...navHubs(ownerModules).flatMap(hub => hub.items), 'sites', 'reporting', 'workforce_names', 'assets_write']
-    .filter(module => !['today', 'places', 'assets', 'handover', 'areas', 'client_messages', 'wirs'].includes(module));
+    .filter(module => !['today', 'places', 'assets', 'handover', 'areas', 'client_messages', 'wirs', 'itp'].includes(module));
 }
 function siteRoleModules() {
   return ownerAccessModules();
@@ -2741,6 +2755,14 @@ const wirNcrCache = new Map();
 const wirReferenceCache = new Map();
 const wirReferenceLoading = new Map();
 let wirFilters = { status: '', placeId: '' };
+// ITP points share the strict quality grant and are online-only too. The cache
+// is keyed by user, site, status and type so a filtered page never leaks into
+// another query.
+const itpCache = new Map();
+const itpLoading = new Map();
+const itpReferenceCache = new Map();
+const itpReferenceLoading = new Map();
+let itpFilters = { status: '', type: '' };
 let workforceSummaryFilters;
 let coreFilters = { deviations: { status: '', priority: '' }, progress: { wbsId: '' }, bookings: { date: '' }, impacts: { status: '', result: '' }, tools: { company: '', status: '' }, certifications: { employee: '', category: '', status: '' }, hse: { type: '', severity: '', from: '', to: '' }, logistics: { status: '', supplier: '' } };
 let purchaseOrderDetailId = '';
@@ -3326,6 +3348,7 @@ function invalidateReferenceCache(cache, selected) {
 function invalidateReferenceCaches(selected) {
   if (typeof qualityReferenceCache !== 'undefined') invalidateReferenceCache(qualityReferenceCache, selected);
   if (typeof wirReferenceCache !== 'undefined') invalidateReferenceCache(wirReferenceCache, selected);
+  if (typeof itpReferenceCache !== 'undefined') invalidateReferenceCache(itpReferenceCache, selected);
 }
 function invalidateQuality(selected) {
   const prefix = `${session?.user?.id ?? ''}:${selected}:`;
@@ -3885,6 +3908,215 @@ async function submitWirForm(form) {
         }
         return;
       }
+    }
+    throw error;
+  }
+}
+
+// Inspection and test plan (ITP) register. Like WIR/NCR it is online-only and
+// reuses the strict quality grant; no create, transition or note is queued.
+function itpViewContext(extra = {}) {
+  const ctx = {
+    t, esc, language, role: role(), userId: session?.user?.id,
+    offline: offline || !navigator.onLine, ...extra,
+  };
+  return {
+    ...ctx,
+    members: Array.isArray(ctx.members) ? ctx.members : [],
+    places: Array.isArray(ctx.places) ? ctx.places : [],
+    documents: Array.isArray(ctx.documents) ? ctx.documents : [],
+    progressItems: Array.isArray(ctx.progressItems) ? ctx.progressItems : [],
+    filters: ctx.filters || itpFilters,
+  };
+}
+function itpCacheKey(user, selected, filters) {
+  return `${user ?? ''}:${selected}:${filters.status}:${filters.type}`;
+}
+function invalidateItps(selected) {
+  const prefix = `${session?.user?.id ?? ''}:${selected}:`;
+  for (const key of [...itpCache.keys()]) if (key.startsWith(prefix)) itpCache.delete(key);
+  itpReferenceCache.delete(`${session?.user?.id ?? ''}:${selected}`);
+  invalidateReferenceCaches(selected);
+}
+async function loadItpReferences(selected, row = null, { force = false } = {}) {
+  const user = session?.user?.id;
+  const key = `${user ?? ''}:${selected}`;
+  if (!force && itpReferenceCache.has(key)) return itpReferenceCache.get(key);
+  if (!force && itpReferenceLoading.has(key)) return itpReferenceLoading.get(key);
+  const progressSelectable = moduleVisible('progress');
+  const loading = Promise.all([
+    freshApi.listPlaces(selected, { includeArchived: true }).catch(() => []),
+    freshApi.listDocuments(selected).catch(() => []),
+    loadReferenceMembers(selected),
+    progressSelectable ? freshApi.listProgress({ siteId: selected, limit: 200 }).catch(() => []) : Promise.resolve([]),
+  ]).then(async ([places, documents, members, progressItems]) => {
+    const items = [...progressItems];
+    const linked = row?.siteProgressItemId ?? row?.site_progress_item_id;
+    if (progressSelectable && linked && !items.some(item => item?.id === linked)) {
+      const item = await freshApi.getProgress(linked).catch(() => null);
+      if (item) items.push(item);
+    }
+    const references = { places, documents, members, progressItems: items, progressSelectable };
+    if (session?.user?.id === user && siteId === selected) itpReferenceCache.set(key, references);
+    return references;
+  }).finally(() => itpReferenceLoading.delete(key));
+  itpReferenceLoading.set(key, loading);
+  return loading;
+}
+async function loadItpPoints(selected, filters) {
+  const user = session?.user?.id;
+  const key = itpCacheKey(user, selected, filters);
+  if (itpLoading.has(key)) return itpLoading.get(key);
+  const loading = freshApi.listQualityItpPoints(selected, {
+    status: filters.status || undefined, type: filters.type || undefined, limit: QUALITY_ITP_LIST_LIMIT,
+  }).then(rows => {
+    if (session?.user?.id === user && siteId === selected) itpCache.set(key, rows);
+    return rows;
+  }).finally(() => itpLoading.delete(key));
+  itpLoading.set(key, loading);
+  return loading;
+}
+function renderItp() {
+  if (view !== 'itp' || !moduleVisible('itp')) return;
+  const writable = itpCanWrite(role(), offline || !navigator.onLine);
+  const actions = (writable ? button('itpNew', 'itp-new', '', 'primary') : '')
+    + button('itpRefresh', 'itp-reload');
+  $('#main').innerHTML = heading('itp', 'itpSub', actions);
+  if (offline || !navigator.onLine) {
+    $('#main').insertAdjacentHTML('beforeend', empty('coreOnlineOnly', 'coreOnlineHint'));
+    return;
+  }
+  const selected = siteId;
+  const context = itpViewContext();
+  $('#main').insertAdjacentHTML('beforeend', `<div class="core-view">${itpFiltersMarkup(itpFilters, context)}
+    <div id="itp-list"></div></div>`);
+  const filters = { ...itpFilters };
+  const key = itpCacheKey(session?.user?.id, selected, filters);
+  const cached = itpCache.get(key);
+  const list = $('#itp-list');
+  if (!cached) {
+    $('#main').setAttribute('aria-busy', 'true');
+    list.innerHTML = `<p role="status">${t('loading')}</p>`;
+    void loadItpPoints(selected, filters).then(() => {
+      if (selected === siteId && view === 'itp') render();
+    }).catch(error => {
+      if (selected !== siteId || view !== 'itp') return;
+      $('#main').removeAttribute('aria-busy');
+      list.innerHTML = `<p role="alert">${esc(itpErrorMessage(error, t))}</p>`;
+    });
+    return;
+  }
+  $('#main').removeAttribute('aria-busy');
+  const references = itpReferenceCache.get(`${session?.user?.id ?? ''}:${selected}`) || {};
+  list.innerHTML = itpListMarkup(cached, { ...context, filters, ...references });
+}
+async function showItpCreate() {
+  if (!itpCanWrite(role(), offline || !navigator.onLine)) return toast(t('forbidden'));
+  const selected = siteId;
+  showModal(t('itpNew'), `<p role="status">${t('loading')}</p>`);
+  const stamp = modalVersion;
+  const references = await loadItpReferences(selected, null, { force: true });
+  if (stamp !== modalVersion || selected !== siteId) return;
+  showModal(t('itpNew'), itpCreateFormMarkup({ ...itpViewContext(references), ...references }));
+}
+async function openItpDetail(row, notice = '', { error = false } = {}) {
+  if (!row) return;
+  const title = row.code || t('itp');
+  const selected = row.siteId ?? siteId;
+  const stamp = modalVersion;
+  const references = await loadItpReferences(selected, row);
+  if (stamp !== modalVersion) return;
+  const noticeMarkup = notice
+    ? `<div class="${error ? 'form-error' : 'note'}" role="${error ? 'alert' : 'status'}"${error ? ' tabindex="-1"' : ''}>${esc(notice)}</div>`
+    : '';
+  showModal(title, `${noticeMarkup}${itpDetailMarkup(row, { ...itpViewContext(references), ...references })}`);
+}
+async function showItpDetail(id) {
+  showModal(t('itp'), `<p role="status">${t('loading')}</p>`);
+  const version = modalVersion;
+  try {
+    const row = await freshApi.getQualityItpPoint(id);
+    const selected = row?.siteId ?? siteId;
+    const references = await loadItpReferences(selected, row);
+    if (version !== modalVersion) return;
+    showModal(row?.code || t('itp'),
+      itpDetailMarkup(row, { ...itpViewContext(references), ...references }));
+  } catch (error) {
+    if (version === modalVersion) {
+      showModal(t('itp'), `<p role="alert">${esc(itpErrorMessage(error, t))}</p>`);
+    }
+  }
+}
+async function submitItpForm(form) {
+  const kind = form.dataset.itpForm;
+  const selected = siteId;
+  const modalStamp = modalVersion;
+  const offlineNow = offline || !navigator.onLine;
+  const data = Object.fromEntries(new FormData(form));
+  const refresh = async row => {
+    invalidateItps(selected);
+    if (siteId !== selected) return;
+    if (view === 'itp') render();
+    if (modalStamp === modalVersion) await openItpDetail(row);
+    toast(t('itpSaved'));
+  };
+  if (kind === 'create') {
+    if (!itpCanWrite(role(), offlineNow)) throw new Error('forbidden');
+    const type = String(data.type ?? '');
+    if (!['hold', 'witness'].includes(type)) throw new Error('invalidData');
+    const linked = String(data.siteProgressItemId ?? '').trim();
+    if (type === 'hold' && !linked) throw new Error('itpProgressItemRequired');
+    const row = await freshApi.createQualityItpPoint({
+      siteId: selected, code: data.code, type, title: data.title,
+      acceptanceCriteria: data.acceptance_criteria, siteProgressItemId: linked || null,
+    });
+    invalidateItps(selected);
+    if (siteId !== selected) return;
+    if (modalStamp === modalVersion) closeModal();
+    if (view === 'itp') render();
+    toast(t('itpCreated'));
+    return row;
+  }
+  if (kind !== 'event') return;
+  const event = String(data.event ?? '');
+  const id = form.dataset.itp || '';
+  const version = Number(form.dataset.version || 0);
+  const writerEvent = event === 'ready' || event === 'notified';
+  if (writerEvent ? !itpCanWrite(role(), offlineNow) : !itpCanVerify(role(), offlineNow)) {
+    throw new Error('forbidden');
+  }
+  const reason = event === 'rejected' || event === 'waived';
+  const note = String(data.note ?? '').trim();
+  if (reason && note.length < 3) throw new Error('itpReasonRequired');
+  try {
+    const row = await freshApi.recordQualityItpEvent(id, {
+      event, version, ...(note ? { note } : {}),
+    });
+    await refresh(row);
+    return row;
+  } catch (error) {
+    // A stale read is reloaded with an explicit notice and never retried against
+    // the old version. Other 409 reasons stay visible in the form.
+    if (error.status === 409 && id
+      && ['ITP_POINT_CONFLICT', 'ITP_POINT_TRANSITION'].includes(error.code)) {
+      const row = await freshApi.getQualityItpPoint(id).catch(() => null);
+      if (row) {
+        invalidateItps(selected);
+        if (siteId === selected && view === 'itp') render();
+        if (selected === siteId && modalStamp === modalVersion) {
+          if (error.code === 'ITP_POINT_CONFLICT') {
+            await openItpDetail(row, t('itpConflictReloaded'));
+          } else {
+            await openItpDetail(row, itpErrorMessage(error, t, { verifyFamily: true }), { error: true });
+          }
+        }
+        return null;
+      }
+    }
+    if (error.status === 404 && error.code === 'ITP_POINT_NOT_FOUND') {
+      invalidateItps(selected);
+      if (siteId === selected && view === 'itp') render();
+      if (modalStamp === modalVersion) closeModal();
     }
     throw error;
   }
@@ -7525,7 +7757,7 @@ function render() {
     });
     return;
   }
-  ({ today: renderToday, report: renderReport, reporting: renderReporting, overview: renderOverview, sites: renderSites, tasks: renderTasks, diary: renderDiary, wbs: renderWbs, documents: renderDocuments, correspondence: renderCorrespondence, quality: renderQuality, wirs: renderWirs, deviations: renderCore, progress: renderCore, bookings: renderCore, workforce_presence: renderCore, impacts: renderCore, tools: renderCore, certifications: renderCore, hse: renderCore, logistics: renderCore })[view]();
+  ({ today: renderToday, report: renderReport, reporting: renderReporting, overview: renderOverview, sites: renderSites, tasks: renderTasks, diary: renderDiary, wbs: renderWbs, documents: renderDocuments, correspondence: renderCorrespondence, quality: renderQuality, wirs: renderWirs, itp: renderItp, deviations: renderCore, progress: renderCore, bookings: renderCore, workforce_presence: renderCore, impacts: renderCore, tools: renderCore, certifications: renderCore, hse: renderCore, logistics: renderCore })[view]();
 }
 function go(next) { if (location.hash !== `#${next}`) location.hash = next; else { view = next; render(); } }
 // Menu navigation is always a fresh entry into a destination: it never inherits
@@ -7548,6 +7780,9 @@ function selectSite(id) {
   wirCache.clear(); wirLoading.clear(); wirPlacesCache.clear(); wirNcrCache.clear();
   if (typeof wirReferenceCache !== 'undefined') wirReferenceCache.clear();
   if (typeof wirReferenceLoading !== 'undefined') wirReferenceLoading.clear();
+  itpCache.clear(); itpLoading.clear();
+  if (typeof itpReferenceCache !== 'undefined') itpReferenceCache.clear();
+  if (typeof itpReferenceLoading !== 'undefined') itpReferenceLoading.clear();
   // The place filter is site-specific: keep it across a site switch and the
   // register asks the new site for a place it does not have.
   wirFilters = { ...wirFilters, placeId: '' };
@@ -8435,6 +8670,10 @@ document.addEventListener('click', event => {
     'wir-attachment-delete': () => {
       void deleteWirAttachment(target.dataset.wir, target.dataset.attachment);
     },
+    'itp-new': showItpCreate,
+    'itp-open': () => { void showItpDetail(id); },
+    'itp-reload': () => { invalidateItps(siteId); render(); },
+    'itp-clear-filters': () => { itpFilters = { status: '', type: '' }; render(); },
     'reconciliation-filter': () => { reconciliationFilter = reconciliationFilter === target.dataset.kind ? '' : target.dataset.kind; render(); },
     'evidence-export': showEvidenceExport,
     'evidence-download': () => downloadEvidence(target.dataset.format),
@@ -8719,6 +8958,27 @@ document.addEventListener('submit', async event => {
     if (submit) submit.disabled = true;
     try { await submitWirForm(form); }
     catch (error) { if (form.isConnected) formError(form, error); else toast(errorMessage(error)); }
+    finally {
+      delete form.dataset.saving;
+      if (submit?.isConnected) submit.disabled = false;
+    }
+    return;
+  }
+  if (form.dataset?.itpForm) {
+    event.preventDefault();
+    if (form.dataset.saving) return;
+    form.dataset.saving = 'true';
+    const submit = form.querySelector('[type=submit]');
+    if (submit) submit.disabled = true;
+    const eventName = form.elements?.event?.value;
+    const format = error => itpErrorMessage(error, t, {
+      verifyFamily: Boolean(eventName && !['ready', 'notified'].includes(eventName)),
+    });
+    try { await submitItpForm(form); }
+    catch (error) {
+      if (form.isConnected) formError(form, error, format);
+      else toast(format(error));
+    }
     finally {
       delete form.dataset.saving;
       if (submit?.isConnected) submit.disabled = false;
@@ -9096,6 +9356,29 @@ document.addEventListener('change', event => {
     render();
     return;
   }
+  if (event.target.dataset.itpFilter) {
+    itpFilters[event.target.dataset.itpFilter] = event.target.value;
+    render();
+    return;
+  }
+  if (event.target.hasAttribute('data-itp-type')) {
+    const form = event.target.closest('form[data-itp-form="create"]');
+    if (form) {
+      const hold = form.elements.type.value === 'hold';
+      const control = form.elements.siteProgressItemId;
+      if (control) {
+        control.required = hold;
+        if (control.tagName === 'SELECT') {
+          const placeholder = control.querySelector('[data-itp-progress-placeholder]');
+          if (placeholder) placeholder.textContent = t(hold ? 'itpProgressItemChoose' : 'itpProgressItemNone');
+        }
+      }
+      form.querySelectorAll('[data-itp-hold-only]').forEach(marker => { marker.hidden = !hold; });
+      const hint = form.querySelector('[data-itp-progress-hint]');
+      if (hint) hint.textContent = t(hold ? 'itpProgressItemRequired' : 'itpProgressItemHint');
+      return;
+    }
+  }
   // The linked NCR belongs only to a failed inspection: the select is rendered
   // once and enabled by the chosen outcome, so a passed act cannot carry one.
   if (event.target.hasAttribute('data-wir-outcome')) {
@@ -9214,7 +9497,7 @@ document.addEventListener('click', handleCoverLinkClick);
 window.addEventListener('hashchange', handleRouteChange);
 window.addEventListener('offline', () => {
   offline = true; renderOffline();
-  if (moduleResources[view] || ['today', 'places', 'assets', 'registry', 'documents', 'correspondence', 'quality', 'wirs'].includes(view)) { closeModal(); render(); }
+  if (moduleResources[view] || ['today', 'places', 'assets', 'registry', 'documents', 'correspondence', 'quality', 'wirs', 'itp'].includes(view)) { closeModal(); render(); }
   const sessionsSection = accountSessionsSection();
   if (sessionsSection) showAccountSessionsOffline(sessionsSection);
   void loadAssistantUsage();
@@ -9224,7 +9507,7 @@ for (const breakpoint of ['(width < 640px)', '(min-width: 1180px)']) {
 }
 window.addEventListener('online', () => {
   offline = false; coreCache.clear(); renderOffline();
-  if (moduleResources[view] || ['today', 'tasks', 'places', 'assets', 'registry', 'documents', 'correspondence', 'quality', 'wirs'].includes(view)) render();
+  if (moduleResources[view] || ['today', 'tasks', 'places', 'assets', 'registry', 'documents', 'correspondence', 'quality', 'wirs', 'itp'].includes(view)) render();
   const sessionsSection = accountSessionsSection();
   if (sessionsSection) accountSessionsReconnected(sessionsSection);
   void loadAssistantUsage();

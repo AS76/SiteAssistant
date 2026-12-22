@@ -1510,6 +1510,19 @@ button.kpi-card-link:hover .kpi-foot strong{text-decoration:underline}
 .wir-outcomes { border: 0; padding: 0; margin-block: .5rem; display: grid; gap: .35rem; }
 .wir-outcome { display: flex; gap: .4rem; align-items: baseline; }
 .wir-ncr-field { margin-block-start: .5rem; }
+.itp-table td { white-space: normal; vertical-align: top; }
+.itp-table td:nth-child(2), .itp-table td:nth-child(4) { white-space: nowrap; }
+.itp-status-planned { background: var(--surface-2); color: var(--ink-2); border: 1px dashed var(--rule); }
+.itp-status-ready { background: var(--review-bg); color: var(--review); border: 1px solid var(--review); }
+.itp-status-verified, .itp-status-released { background: var(--verified-bg); color: var(--verified); border: 1px solid var(--verified); }
+.itp-status-rejected { background: var(--critical-bg); color: var(--critical); border: 1px solid var(--critical); }
+.itp-type-hold { background: var(--amber-bg); color: var(--amber-ink); border: 1px solid var(--amber-border); }
+.itp-type-witness { background: var(--surface-2); color: var(--ink-2); border: 1px solid var(--rule); }
+.itp-event-actor { margin: .25rem 0 0; color: var(--ink-2); font-size: var(--text-meta); }
+.itp-inline-form .form-error { margin-block-end: .75rem; }
+.itp-detail .quality-meta .full { grid-column: 1 / -1; }
+.itp-detail .quality-description { white-space: pre-wrap; }
+.empty .empty-actions { margin-top: 14px; }
 
 /* Address search: explicit trigger, not autocomplete (OpenStreetMap policy). */
 .location-search-row { display: flex; gap: 8px; align-items: stretch; }

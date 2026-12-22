@@ -8,7 +8,7 @@ import { readFile } from 'node:fs/promises';
 import { createContext, runInContext } from 'node:vm';
 
 test('HSE navigation, roles and bilingual labels match the register contract', () => {
-  assert.deepEqual(NAV_HUBS.find(hub => hub.id === 'assurance').items, ['wirs', 'quality', 'hse', 'handover', 'areas', 'certifications']);
+  assert.deepEqual(NAV_HUBS.find(hub => hub.id === 'assurance').items, ['itp', 'wirs', 'quality', 'hse', 'handover', 'areas', 'certifications']);
   assert.ok(!navHubs({ hse: false }).flatMap(hub => hub.items).includes('hse'));
   // The register lists every type, including historical inspection events; the manual form
   // offers only the three factual ones.
