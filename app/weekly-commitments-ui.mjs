@@ -341,7 +341,7 @@ ${list.map(item => `<li class="weekly-row" data-commitment-id="${esc(item.id)}">
     <span class="weekly-row-meta">
       <span>${esc(item.promisedDay || '—')}</span>
       <span>${esc(item.deadlineAt || '—')}</span>
-      <span>${esc(t(weeklyReasonKey(item.statusReasonCode)))}</span>
+      ${item.statusReasonCode ? `<span>${esc(t(weeklyReasonKey(item.statusReasonCode)))}</span>` : ''}
     </span>
     <span class="weekly-row-criterion">${esc(item.criterion || '—')}</span>
   </button>
