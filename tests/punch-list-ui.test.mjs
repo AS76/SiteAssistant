@@ -572,7 +572,7 @@ function submit2() {
 
 test('the service worker, browser allowlists and styles ship the punch module', () => {
   assert.match(swSource, /'\.\/punch-list-ui\.mjs'/);
-  assert.match(swSource, /const VERSION = 'siteassistant-v15-135';/);
+  assert.match(swSource, /const VERSION = 'siteassistant-v15-136';/);
   const swVersion = Number(/const VERSION = 'siteassistant-v15-(\d+)'/.exec(swSource)?.[1]);
   assert.ok(swVersion > 132, `cache version ${swVersion}`);
   assert.match(browserC03, /'punch-list-ui\.mjs'/);

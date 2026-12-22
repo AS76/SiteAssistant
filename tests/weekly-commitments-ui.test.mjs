@@ -11,12 +11,14 @@ import {
   LOOKAHEAD_WEEKS, WEEKLY_LIST_LIMIT, WEEKLY_LOOKAHEAD_MAX, WEEKLY_LOOKAHEAD_MIN,
   WEEKLY_STATUSES, WEEKLY_REASON_CODES, WEEKLY_CONFIRMATION_FORMS,
   WEEKLY_PROPOSE_ROLES, WEEKLY_PUBLISH_ROLES, WEEKLY_VERIFY_ROLES,
+  WEEKLY_TRANSCRIBE_ROLES, WEEKLY_ACTIONS, WEEKLY_NOTE_REQUIRED_REASONS,
   weekStart, addDays, weeksBetween,
   normalizeCommitment, normalizeCommitmentEvent, normalizeWeekPpc,
   weeklyStatusKey, weeklyReasonKey, weeklyFormKey, weeklyEventKey, weeklyPpcStatusKey,
-  weeklyActions, weeklyCanPropose, weeklyCanPublish, weeklyCanVerify,
+  weeklyActions, weeklyCanPropose, weeklyCanPublish, weeklyCanVerify, weeklyInstantIso,
   weeklyPpcMarkup, weeklyWeekNavMarkup, weeklyLookaheadMarkup, weeklyListMarkup,
-  weeklyDetailMarkup, weeklyErrorMessage, weeklyMessageKeys,
+  weeklyDetailMarkup, weeklyCreateFormMarkup, weeklyTakeFormMarkup, weeklyOutcomeFormMarkup,
+  weeklyErrorMessage, weeklyMessageKeys,
 } from '../app/weekly-commitments-ui.mjs';
 
 const moduleSource = await readFile(new URL('../app/weekly-commitments-ui.mjs', import.meta.url), 'utf8');
@@ -72,33 +74,50 @@ function lookaheadUi({
     empty: (title, hint) => `<div class="empty">${title}:${hint}</div>`,
     button: (key, command) => `<button type="button" data-command="${command}">${key}</button>`,
     $: selector => nodes[selector],
-    freshApi: { listCommitments: list, getWeekPpc: ppc, getCommitment: detail },
+    freshApi: {
+      listCommitments: list, getWeekPpc: ppc, getCommitment: detail,
+      listAssignable: async () => [], listTasks: async () => [],
+      createCommitment: async () => null, takeCommitment: async () => null,
+      closeCommitment: async () => null, publishWeek: async () => null,
+    },
     weeklyCache: new Map(),
     weeklyLoading: new Map(),
     lookaheadDetailCache: new Map(),
+    lookaheadMembersCache: new Map(),
     lookaheadCount: LOOKAHEAD_WEEKS,
     lookaheadOffset: 0,
     lookaheadDetailId: null,
+    lookaheadDetailNotice: '',
     lookaheadEpoch: 0,
+    lookaheadPublishKey: null,
+    lookaheadPublishing: false,
     LOOKAHEAD_PAST_WEEKS,
     WEEKLY_LIST_LIMIT,
+    WEEKLY_NOTE_REQUIRED_REASONS,
     weekStart, addDays, operationalDay: () => ({ date: week, shift: 'day' }),
     normalizeCommitment, normalizeWeekPpc, weeklyPpcMarkup, weeklyWeekNavMarkup,
     weeklyLookaheadMarkup, weeklyListMarkup, weeklyDetailMarkup, weeklyErrorMessage,
+    weeklyStatusKey, weeklyReasonKey, weeklyFormKey,
+    weeklyCanPropose, weeklyCanPublish, weeklyCanVerify, weeklyActions, weeklyInstantIso,
+    weeklyCreateFormMarkup, weeklyTakeFormMarkup, weeklyOutcomeFormMarkup,
+    toast() {}, showModal() {}, closeModal() {}, modalVersion: 0,
+    FormData: globalThis.FormData,
     render() {},
   };
   const block = appSource.slice(appSource.indexOf('function lookaheadViewContext('),
     appSource.indexOf('function renderItp()'));
   runInNewContext(block + `
     this.__lookahead = { renderLookahead, invalidateLookahead, lookaheadSelectedWeek,
-      lookaheadOffsetBounds, lookaheadFutureWeeks, loadLookaheadWeekData, loadLookaheadDetail };
+      lookaheadOffsetBounds, lookaheadFutureWeeks, loadLookaheadWeekData, loadLookaheadDetail,
+      loadLookaheadMembers, weeklyIdempotencyKey, showLookaheadCreate, openLookaheadAction,
+      publishLookaheadWeek, submitWeeklyForm };
   `, context);
   Object.assign(context, context.__lookahead);
   context.render = () => context.renderLookahead();
   // The real command handlers are extracted from the shell so their resets can
   // be exercised against the lookahead state.
   const commandLines = appSource.split('\n')
-    .filter(line => /^\s+'lookahead-(reload|back|week-prev|week-next|open)':/.test(line));
+    .filter(line => /^\s+'lookahead-(reload|back|week-prev|week-next|open|new|publish|action-[a-z]+)':/.test(line));
   runInNewContext(`this.__commands = {\n${commandLines.join('\n')}\n};`, context);
   return { context, nodes };
 }
@@ -243,7 +262,7 @@ test('status, reason, form, event and PPC keys map to the message catalogue', ()
   for (const code of WEEKLY_REASON_CODES) assert.ok(t(weeklyReasonKey(code)) !== weeklyReasonKey(code));
 });
 
-test('the read-only slice exposes capability predicates but no write action', () => {
+test('capability predicates and the per-role action matrix mirror the server', () => {
   assert.equal(weeklyCanPropose('owner'), true);
   assert.equal(weeklyCanPropose('editor'), true);
   assert.equal(weeklyCanPropose('demo_user'), true);
@@ -256,8 +275,36 @@ test('the read-only slice exposes capability predicates but no write action', ()
   assert.equal(weeklyCanVerify('owner'), true);
   assert.equal(weeklyCanVerify('verifier'), true);
   assert.equal(weeklyCanVerify('editor'), false);
-  assert.deepEqual(weeklyActions(commitment(), { role: 'owner', userId: 'user-1', offline: false }), []);
-  assert.deepEqual(weeklyActions(commitment({ status: 'proposto' }), { role: 'editor' }), []);
+  assert.deepEqual([...WEEKLY_ACTIONS], ['take', 'mantenuto', 'mancato', 'annullato']);
+  assert.deepEqual([...WEEKLY_TRANSCRIBE_ROLES], ['owner', 'editor', 'demo_user']);
+  assert.deepEqual([...WEEKLY_NOTE_REQUIRED_REASONS], ['other', 'to_determine']);
+
+  const proposal = commitment({ status: 'proposto', taken_by_id: null, proposed_by_id: 'author-1' });
+  // Proposals: any non-viewer may take; editors/owners/demo_user or the author
+  // may withdraw (annullato).
+  assert.deepEqual(weeklyActions(proposal, { role: 'owner', userId: 'user-1' }), ['take', 'annullato']);
+  assert.deepEqual(weeklyActions(proposal, { role: 'editor', userId: 'user-1' }), ['take', 'annullato']);
+  assert.deepEqual(weeklyActions(proposal, { role: 'demo_user', userId: 'user-1' }), ['take', 'annullato']);
+  assert.deepEqual(weeklyActions(proposal, { role: 'verifier', userId: 'user-1' }), ['take']);
+  assert.deepEqual(weeklyActions(proposal, { role: 'worker', userId: 'user-1' }), ['take']);
+  assert.deepEqual(weeklyActions(proposal, { role: 'viewer', userId: 'user-1' }), []);
+  assert.deepEqual(weeklyActions(proposal, { role: 'viewer', userId: 'author-1' }), ['annullato']);
+  assert.deepEqual(weeklyActions(proposal, { role: 'demo_user', userId: 'author-1', offline: true }), []);
+
+  const taken = commitment({ status: 'preso', taken_by_id: 'taker-1', proposed_by_id: 'author-1' });
+  // Taken: verification closure is owner/verifier only; the taker never gets
+  // the kept/missed closure even if the role would allow it.
+  assert.deepEqual(weeklyActions(taken, { role: 'owner', userId: 'user-1' }), ['mantenuto', 'mancato', 'annullato']);
+  assert.deepEqual(weeklyActions(taken, { role: 'verifier', userId: 'user-1' }), ['mantenuto', 'mancato', 'annullato']);
+  assert.deepEqual(weeklyActions(taken, { role: 'editor', userId: 'user-1' }), []);
+  assert.deepEqual(weeklyActions(taken, { role: 'demo_user', userId: 'user-1' }), []);
+  assert.deepEqual(weeklyActions(taken, { role: 'viewer', userId: 'user-1' }), []);
+  assert.deepEqual(weeklyActions(taken, { role: 'owner', userId: 'taker-1' }), ['annullato']);
+  assert.deepEqual(weeklyActions(taken, { role: 'verifier', userId: 'taker-1' }), ['annullato']);
+  assert.deepEqual(weeklyActions(taken, { role: 'owner', userId: 'user-1', offline: true }), []);
+  for (const status of ['mantenuto', 'mancato', 'annullato']) {
+    assert.deepEqual(weeklyActions(commitment({ status, taken_by_id: 'taker-1' }), { role: 'owner', userId: 'user-1' }), []);
+  }
 });
 
 test('the commitment list is read-only, escaped and links to the detail', () => {
@@ -638,7 +685,9 @@ test('the detail has a back action and the selection resets on site or session c
   });
   const { context, nodes } = ui;
   assert.deepEqual(Object.keys(context.__commands).sort(),
-    ['lookahead-back', 'lookahead-open', 'lookahead-reload', 'lookahead-week-next', 'lookahead-week-prev']);
+    ['lookahead-action-annullato', 'lookahead-action-mancato', 'lookahead-action-mantenuto',
+      'lookahead-action-take', 'lookahead-back', 'lookahead-new', 'lookahead-open',
+      'lookahead-publish', 'lookahead-reload', 'lookahead-week-next', 'lookahead-week-prev']);
 
   // Open the detail through the real command handler.
   context.id = 'commitment-1';
@@ -711,11 +760,294 @@ test('the detail has a back action and the selection resets on site or session c
   assert.match(appSource, /'lookahead-back': \(\) => \{ lookaheadDetailId = null; lookaheadEpoch \+= 1; render\(\); \}/);
 });
 
+test('confirmation instants are normalized to ISO with Z or offset', () => {
+  assert.equal(weeklyInstantIso('2026-01-07T10:30:00+02:00'), '2026-01-07T08:30:00.000Z');
+  assert.equal(weeklyInstantIso('2026-01-07T10:30:00.000Z'), '2026-01-07T10:30:00.000Z');
+  const local = weeklyInstantIso('2026-01-07T10:30');
+  assert.match(local, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+  assert.equal(weeklyInstantIso('not-a-date'), '');
+  assert.equal(weeklyInstantIso(''), '');
+});
+
+test('detail actions follow the role matrix and explain why the taker cannot close', () => {
+  const row = commitment({ status: 'preso', taken_by_id: 'taker-1' });
+  const ownerOther = weeklyDetailMarkup(row, context({ role: 'owner', userId: 'user-1' }));
+  assert.match(ownerOther, /data-command="lookahead-action-mantenuto"/);
+  assert.match(ownerOther, /data-command="lookahead-action-mancato"/);
+  assert.match(ownerOther, /data-command="lookahead-action-annullato"/);
+  assert.doesNotMatch(ownerOther, /weekly-taker-note/);
+
+  const ownerTaker = weeklyDetailMarkup(row, context({ role: 'owner', userId: 'taker-1' }));
+  assert.match(ownerTaker, /weekly-taker-note/);
+  assert.match(ownerTaker, /weeklyTakerBlocked/);
+  assert.doesNotMatch(ownerTaker, /lookahead-action-mantenuto/);
+  assert.doesNotMatch(ownerTaker, /lookahead-action-mancato/);
+  assert.match(ownerTaker, /lookahead-action-annullato/);
+
+  const editor = weeklyDetailMarkup(row, context({ role: 'editor', userId: 'user-1' }));
+  assert.doesNotMatch(editor, /lookahead-action-/);
+  assert.match(editor, /weeklyReadOnly/);
+
+  const proposal = commitment({ status: 'proposto', taken_by_id: null, proposed_by_id: 'author-1' });
+  const editorProposal = weeklyDetailMarkup(proposal, context({ role: 'editor', userId: 'user-1' }));
+  assert.match(editorProposal, /lookahead-action-take/);
+  assert.match(editorProposal, /lookahead-action-annullato/);
+  const viewerProposal = weeklyDetailMarkup(proposal, context({ role: 'viewer', userId: 'user-1' }));
+  assert.doesNotMatch(viewerProposal, /lookahead-action-/);
+  assert.match(viewerProposal, /weeklyReadOnly/);
+});
+
+test('create and take forms expose the documented fields and escape references', () => {
+  const ctx = context({
+    role: 'editor', userId: 'user-1',
+    tasks: [{ id: 'task-1', title: 'Task <script>alert(1)</script>', status: 'todo' }],
+    members: [
+      { user_id: 'user-1', name: 'Self <b>', role: 'editor' },
+      { user_id: 'user-2', name: 'Other member', role: 'worker' },
+      { user_id: 'user-3', name: 'Viewer member', role: 'viewer' },
+    ],
+  });
+  const create = weeklyCreateFormMarkup(ctx);
+  assert.match(create, /data-weekly-form="create"/);
+  assert.match(create, /name="task_id" required/);
+  assert.match(create, /value="task-1"/);
+  assert.doesNotMatch(create, /<script>alert/);
+  assert.match(create, /Task &lt;script&gt;alert\(1\)&lt;\/script&gt;/);
+  assert.match(create, /name="result"/);
+  assert.match(create, /name="criterion"/);
+  assert.match(create, /name="promised_day" type="date"/);
+  assert.match(create, /name="responsible_kind"/);
+  assert.match(create, /value="crew"/);
+  assert.match(create, /value="company"/);
+  assert.match(create, /name="responsible_name"/);
+  assert.match(create, /class="form-error"/);
+  assert.match(create, /type="submit"/);
+
+  const proposal = commitment({
+    status: 'proposto', taken_by_id: null, promised_day: null,
+    confirmation_form: null, result: 'Old <result>', criterion: 'Old <criterion>',
+    responsible_kind: 'crew', responsible_name: 'Crew <1>',
+  });
+  const take = weeklyTakeFormMarkup(proposal, ctx);
+  assert.match(take, /data-weekly-form="take"/);
+  assert.match(take, /data-commitment="commitment-1"/);
+  assert.match(take, /name="promised_day"[^>]*required/);
+  assert.match(take, /name="confirmation_form"/);
+  assert.match(take, /weeklyFormStructuredConfirmation/);
+  assert.match(take, /weeklyFormDiaryEntry/);
+  assert.match(take, /weeklyFormAttachment/);
+  assert.match(take, /name="taken_by_id"/);
+  assert.match(take, /value="user-1" selected/);
+  assert.match(take, /value="user-2"/);
+  assert.doesNotMatch(take, /value="user-3"/);
+  assert.match(take, /Old &lt;result&gt;/);
+  assert.match(take, /Old &lt;criterion&gt;/);
+  assert.match(take, /Crew &lt;1&gt;/);
+  assert.match(take, /weeklyTakeHint/);
+
+  const viewerTake = weeklyTakeFormMarkup(proposal, { ...ctx, role: 'viewer' });
+  assert.doesNotMatch(viewerTake, /value="user-2"/);
+});
+
+test('kept outcome excludes self and taker from confirmers and locks the form', () => {
+  const row = commitment({
+    status: 'preso', taken_by_id: 'taker-1', confirmation_form: 'attachment',
+  });
+  const ctx = context({
+    role: 'owner', userId: 'user-1',
+    members: [
+      { user_id: 'user-1', name: 'Current <script>', role: 'owner' },
+      { user_id: 'taker-1', name: 'Taker', role: 'editor' },
+      { user_id: 'user-3', name: 'Confirmer <b>', role: 'verifier' },
+      { user_id: 'user-4', name: 'Other', role: 'worker' },
+    ],
+  });
+  const kept = weeklyOutcomeFormMarkup(row, 'mantenuto', ctx);
+  assert.match(kept, /data-weekly-form="outcome"/);
+  assert.match(kept, /data-outcome="mantenuto"/);
+  assert.match(kept, /data-confirmation-form="attachment"/);
+  assert.match(kept, /name="outcome" value="mantenuto"/);
+  assert.match(kept, /name="confirmed_by_id"/);
+  assert.match(kept, /value="user-3"/);
+  assert.match(kept, /value="user-4"/);
+  assert.doesNotMatch(kept, /value="user-1"/);
+  assert.doesNotMatch(kept, /value="taker-1"/);
+  assert.doesNotMatch(kept, /Current &lt;script&gt;/);
+  assert.match(kept, /Confirmer &lt;b&gt;/);
+  assert.match(kept, /name="confirmed_at" type="datetime-local" maxlength="300" required/);
+  assert.match(kept, /name="confirmation_source"/);
+  assert.match(kept, /weekly-readonly/);
+  assert.match(kept, /weeklyFormAttachment/);
+  assert.match(kept, /name="confirmation_form" value="attachment"/);
+  assert.match(kept, /weeklyConfirmationFormFixed/);
+  assert.match(kept, /weeklyOutcomeKeptHint/);
+
+  const noConfirmer = weeklyOutcomeFormMarkup(row, 'mantenuto', context({
+    role: 'owner', userId: 'user-1',
+    members: [
+      { user_id: 'user-1', name: 'Current', role: 'owner' },
+      { user_id: 'taker-1', name: 'Taker', role: 'editor' },
+    ],
+  }));
+  assert.match(noConfirmer, /weeklyNoConfirmer/);
+});
+
+test('missed and cancelled outcomes use the catalogue and the note hint', () => {
+  const row = commitment({ status: 'preso', taken_by_id: 'taker-1' });
+  const ctx = context({ role: 'verifier', userId: 'user-2' });
+  for (const outcome of ['mancato', 'annullato']) {
+    const markup = weeklyOutcomeFormMarkup(row, outcome, ctx);
+    assert.match(markup, new RegExp(`data-outcome="${outcome}"`));
+    assert.match(markup, /name="reason_code" required/);
+    assert.match(markup, /name="reason_note"/);
+    assert.match(markup, /weeklyReasonNoteRequired/);
+    for (const code of WEEKLY_REASON_CODES) {
+      assert.match(markup, new RegExp(`value="${code}"`));
+      assert.match(markup, new RegExp(`weeklyReason_${code}`));
+    }
+    assert.doesNotMatch(markup, /name="confirmed_by_id"/);
+  }
+  assert.match(weeklyOutcomeFormMarkup(row, 'mancato', ctx), /weeklyOutcomeMissedHint/);
+  assert.match(weeklyOutcomeFormMarkup(row, 'annullato', ctx), /weeklyOutcomeCancelHint/);
+  // The alternate signature with outcome in the context also works.
+  assert.match(weeklyOutcomeFormMarkup(row, { ...ctx, outcome: 'annullato' }), /data-outcome="annullato"/);
+});
+
+test('the api client sends slice B writes with snake_case bodies and Idempotency-Key', async () => {
+  const calls = [];
+  const reply = value => ({ status: 200, ok: true, headers: { get: () => null }, json: async () => value });
+  const api = createApi({
+    baseUrl: 'https://api.example.invalid',
+    fetchImpl: async (url, options) => {
+      calls.push({ url, options });
+      return reply({ id: 'commitment-1', site_id: 'site-1', status: 'proposto', events: [] });
+    },
+  });
+  await api.createCommitment('site-1', {
+    taskId: 'task-1', result: 'R', criterion: 'C', promisedDay: '2026-01-08',
+    responsibleKind: 'crew', responsibleName: 'Crew',
+  }, 'key-create');
+  let call = calls.at(-1);
+  assert.equal(call.url, 'https://api.example.invalid/api/sites/site-1/commitments');
+  assert.equal(call.options.method, 'POST');
+  assert.equal(call.options.headers['Idempotency-Key'], 'key-create');
+  assert.deepEqual(JSON.parse(call.options.body), {
+    task_id: 'task-1', result: 'R', criterion: 'C', promised_day: '2026-01-08',
+    responsible_kind: 'crew', responsible_name: 'Crew',
+  });
+
+  await api.takeCommitment('site-1', 'commitment-1', {
+    promisedDay: '2026-01-08', confirmationForm: 'structured_confirmation',
+    takenById: 'user-2', result: 'R2', criterion: 'C2',
+  }, 'key-take');
+  call = calls.at(-1);
+  assert.equal(call.url, 'https://api.example.invalid/api/sites/site-1/commitments/commitment-1/take');
+  assert.equal(call.options.method, 'POST');
+  assert.equal(call.options.headers['Idempotency-Key'], 'key-take');
+  assert.deepEqual(JSON.parse(call.options.body), {
+    promised_day: '2026-01-08', confirmation_form: 'structured_confirmation',
+    taken_by_id: 'user-2', result: 'R2', criterion: 'C2',
+  });
+  assert.equal('version' in JSON.parse(call.options.body), false);
+
+  await api.closeCommitment('site-1', 'commitment-1', {
+    outcome: 'mantenuto', confirmedById: 'user-3', confirmedAt: '2026-01-07T10:00:00.000Z',
+    confirmationSource: 'Diary note', confirmationForm: 'structured_confirmation',
+  }, 'key-kept');
+  call = calls.at(-1);
+  assert.equal(call.url, 'https://api.example.invalid/api/sites/site-1/commitments/commitment-1/outcome');
+  assert.equal(call.options.headers['Idempotency-Key'], 'key-kept');
+  assert.deepEqual(JSON.parse(call.options.body), {
+    outcome: 'mantenuto', confirmed_by_id: 'user-3', confirmed_at: '2026-01-07T10:00:00.000Z',
+    confirmation_source: 'Diary note', confirmation_form: 'structured_confirmation',
+  });
+
+  await api.closeCommitment('site-1', 'commitment-1', {
+    outcome: 'mancato', reasonCode: 'other', reasonNote: 'Synthetic note',
+  }, 'key-missed');
+  call = calls.at(-1);
+  assert.deepEqual(JSON.parse(call.options.body), {
+    outcome: 'mancato', reason_code: 'other', reason_note: 'Synthetic note',
+  });
+
+  await api.publishWeek('site-1', '2026-01-05', 'key-publish');
+  call = calls.at(-1);
+  assert.equal(call.url, 'https://api.example.invalid/api/sites/site-1/commitments/weeks/2026-01-05/publish');
+  assert.equal(call.options.method, 'POST');
+  assert.equal(call.options.headers['Idempotency-Key'], 'key-publish');
+  assert.equal(call.options.body, '{}');
+
+  assert.deepEqual(weeklyCommitmentPayload({
+    outcome: 'annullato', reasonCode: 'materials', reasonNote: null,
+  }), { outcome: 'annullato', reason_code: 'materials', reason_note: null });
+  assert.deepEqual(weeklyCommitmentPayload({
+    outcome: 'mantenuto', confirmationSource: 'Source',
+  }), { outcome: 'mantenuto', confirmation_source: 'Source' });
+});
+
+test('the shell keeps one idempotency key per form and reloads conflicts without retry', async () => {
+  const ui = lookaheadUi();
+  const form = { dataset: {} };
+  const first = ui.context.weeklyIdempotencyKey(form);
+  const second = ui.context.weeklyIdempotencyKey(form);
+  assert.match(first, /^[0-9a-f-]{36}$|^weekly-/);
+  assert.equal(first, second);
+  assert.equal(form.dataset.idempotencyKey, first);
+
+  const renderer = appSource.slice(appSource.indexOf('function lookaheadViewContext('),
+    appSource.indexOf('function renderItp()'));
+  assert.match(renderer, /function submitWeeklyForm\(form\)/);
+  assert.match(renderer, /const key = weeklyIdempotencyKey\(form\)/);
+  assert.match(renderer, /freshApi\.createCommitment\(selected, input, key\)/);
+  assert.match(renderer, /freshApi\.takeCommitment\(selected, id, input, key\)/);
+  assert.match(renderer, /freshApi\.closeCommitment\(selected, id, input, key\)/);
+  assert.match(renderer, /freshApi\.publishWeek\(selected, week, lookaheadPublishKey\.key\)/);
+  assert.match(renderer, /error\?\.code === 'COMMITMENT_CONFLICT'/);
+  assert.match(renderer, /reloadLookaheadDetailAfterConflict/);
+  assert.match(renderer, /weeklyConflictReloaded/);
+  assert.match(renderer, /WEEK_OUTCOMES_OPEN/);
+  assert.match(renderer, /outcomesOpen/);
+  assert.match(renderer, /weeklyOpenTaken/);
+  assert.match(renderer, /WEEK_ALREADY_PUBLISHED/);
+  assert.match(renderer, /weeklyNoteRequired\(input\.reasonCode\)/);
+  assert.match(renderer, /new Error\('weeklyReasonNoteRequired'\)/);
+  assert.match(renderer, /weeklyInstantIso\(data\.confirmed_at\)/);
+  assert.match(appSource, /'lookahead-new': \(\) => \{ void showLookaheadCreate\(\); \}/);
+  assert.match(appSource, /'lookahead-publish': \(\) => \{ void publishLookaheadWeek\(\); \}/);
+  assert.match(appSource, /'lookahead-action-take':/);
+  assert.match(appSource, /form\.dataset\?\.weeklyForm/);
+  assert.match(appSource, /await submitWeeklyForm\(form\)/);
+  assert.doesNotMatch(appSource, /'lookahead-action-take'[\s\S]{0,200}addOp/);
+});
+
+test('409 WEEK_OUTCOMES_OPEN shows taken commitments to close and does not retry the PPC', async () => {
+  const ppcCalls = [];
+  const ui = lookaheadUi({
+    list: async () => [
+      { id: 'taken-1', status: 'preso', task_title: 'Synthetic taken', promised_day: '2026-01-08' },
+      { id: 'proposed-1', status: 'proposto', task_title: 'Synthetic proposal' },
+    ],
+    ppc: async (selected, week) => {
+      ppcCalls.push(week);
+      throw Object.assign(new Error('open'), { code: 'WEEK_OUTCOMES_OPEN', status: 409 });
+    },
+  });
+  ui.context.renderLookahead();
+  await new Promise(resolve => setImmediate(resolve));
+  await new Promise(resolve => setImmediate(resolve));
+  const html = ui.nodes['#lookahead-current'].innerHTML;
+  assert.ok(html.includes(messages.it.weeklyErrorWeekOutcomesOpen));
+  assert.ok(html.includes(messages.it.weeklyOpenTaken));
+  assert.match(html, /data-id="taken-1"/);
+  assert.match(html, /data-id="proposed-1"/);
+  assert.equal(ppcCalls.filter(week => week === '2026-01-05').length, 1);
+});
+
 test('the service worker, browser allowlists and styles ship the lookahead module', () => {
   assert.match(swSource, /'\.\/weekly-commitments-ui\.mjs'/);
-  assert.match(swSource, /const VERSION = 'siteassistant-v15-135';/);
+  assert.match(swSource, /const VERSION = 'siteassistant-v15-136';/);
   const swVersion = Number(/const VERSION = 'siteassistant-v15-(\d+)'/.exec(swSource)?.[1]);
-  assert.ok(swVersion >= 135, `cache version ${swVersion}`);
+  assert.ok(swVersion >= 136, `cache version ${swVersion}`);
   assert.match(browserC03, /'weekly-commitments-ui\.mjs'/);
   assert.match(browserQuality, /'weekly-commitments-ui\.mjs'/);
   assert.match(browserAssets, /'weekly-commitments-ui\.mjs'/);

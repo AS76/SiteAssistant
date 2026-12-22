@@ -41,11 +41,13 @@ import {
   punchEditPayload, punchErrorMessage, punchFiltersMarkup, punchListMarkup,
 } from './punch-list-ui.mjs';
 import {
-  LOOKAHEAD_WEEKS, WEEKLY_LIST_LIMIT, weekStart, addDays,
+  LOOKAHEAD_WEEKS, WEEKLY_LIST_LIMIT, WEEKLY_NOTE_REQUIRED_REASONS, weekStart, addDays,
   weeklyStatusKey, weeklyReasonKey, weeklyFormKey, weeklyEventKey, weeklyPpcStatusKey,
+  weeklyCanPropose, weeklyCanPublish, weeklyCanVerify, weeklyActions, weeklyInstantIso,
   normalizeCommitment, normalizeWeekPpc,
   weeklyPpcMarkup, weeklyWeekNavMarkup, weeklyLookaheadMarkup, weeklyListMarkup,
-  weeklyDetailMarkup, weeklyErrorMessage,
+  weeklyDetailMarkup, weeklyCreateFormMarkup, weeklyTakeFormMarkup, weeklyOutcomeFormMarkup,
+  weeklyErrorMessage,
 } from './weekly-commitments-ui.mjs';
 import { openDb, enqueue, listOps, replayOps, removeOp, getMirror, setMirror, purgeScope, quarantineScope, discardQuarantine, clearQuarantine, getQuarantineStatus, listQuarantineStatuses, runQuarantineMaintenance, overlayPending, scopeFor, registerSync, withSyncLock, confirmedCreation, reviseTaskLocation, taskLocationNeedsReview, reviseAttachmentProvenance, attachmentProvenanceNeedsReview, canReplayOp } from './offline.mjs';
 import { migrateStorageManifest, noticeAcknowledgementKey } from './storage-manifest.mjs';
@@ -393,9 +395,12 @@ function clearSession(invalidate = false) {
   if (typeof punchReferenceLoading !== 'undefined') punchReferenceLoading.clear();
   if (typeof weeklyCache !== 'undefined') { weeklyCache.clear(); weeklyLoading.clear(); }
   if (typeof lookaheadDetailCache !== 'undefined') lookaheadDetailCache.clear();
+  if (typeof lookaheadMembersCache !== 'undefined') lookaheadMembersCache.clear();
   if (typeof lookaheadEpoch !== 'undefined') lookaheadEpoch += 1;
   if (typeof lookaheadDetailId !== 'undefined') lookaheadDetailId = null;
+  if (typeof lookaheadDetailNotice !== 'undefined') lookaheadDetailNotice = '';
   if (typeof lookaheadOffset !== 'undefined') lookaheadOffset = 0;
+  if (typeof lookaheadPublishKey !== 'undefined') lookaheadPublishKey = null;
   session = null; privacyNotice = null; pendingLanguage = undefined; language = interfaceLanguage(); actor = ''; siteId = undefined; loadError = null; offlineScope = undefined; if (!sessionExpiredNotice) pendingOps = [];
   state = { sites: [], tasks: [], diary: [], attachments: [] };
   filters = { search: '', status: '', person: '', priority: '', kind: '' };
@@ -2803,11 +2808,15 @@ let punchFilters = { status: '', severity: '', area: '' };
 const weeklyCache = new Map();
 const weeklyLoading = new Map();
 const lookaheadDetailCache = new Map();
+const lookaheadMembersCache = new Map();
 const LOOKAHEAD_PAST_WEEKS = 12;
 let lookaheadCount = LOOKAHEAD_WEEKS;
 let lookaheadOffset = 0;
 let lookaheadDetailId = null;
+let lookaheadDetailNotice = '';
 let lookaheadEpoch = 0;
+let lookaheadPublishKey = null;
+let lookaheadPublishing = false;
 let workforceSummaryFilters;
 let coreFilters = { deviations: { status: '', priority: '' }, progress: { wbsId: '' }, bookings: { date: '' }, impacts: { status: '', result: '' }, tools: { company: '', status: '' }, certifications: { employee: '', category: '', status: '' }, hse: { type: '', severity: '', from: '', to: '' }, logistics: { status: '', supplier: '' } };
 let purchaseOrderDetailId = '';
@@ -4392,15 +4401,21 @@ async function loadItpPoints(selected, filters) {
   return loading;
 }
 // ---------------------------------------------------------------------------
-// Lookahead (read-only in this slice): the view lists the commitments of
-// the selected week and of the lookahead window (3-6 weeks, default 4),
-// plus the PPC of each week. There is no write action in this slice.
+// Lookahead: the view lists the commitments of the selected week and of the
+// lookahead window (3-6 weeks, default 4), plus the PPC of each week. Slice B
+// adds the proposal/take/outcome/publish actions; every mutation stays online
+// and carries a per-form Idempotency-Key.
 // ---------------------------------------------------------------------------
 
 function lookaheadViewContext(extra = {}) {
-  return {
+  const ctx = {
     t, esc, language, role: role(), userId: session?.user?.id,
     offline: offline || !navigator.onLine, ...extra,
+  };
+  return {
+    ...ctx,
+    members: Array.isArray(ctx.members) ? ctx.members : [],
+    tasks: Array.isArray(ctx.tasks) ? ctx.tasks : [],
   };
 }
 
@@ -4440,6 +4455,8 @@ function invalidateLookahead(selected) {
   const prefix = `${session?.user?.id ?? ''}:${selected}:`;
   for (const key of [...weeklyCache.keys()]) if (key.startsWith(prefix)) weeklyCache.delete(key);
   for (const key of [...lookaheadDetailCache.keys()]) if (key.startsWith(prefix)) lookaheadDetailCache.delete(key);
+  const memberPrefix = `${session?.user?.id ?? ''}:${selected}`;
+  for (const key of [...lookaheadMembersCache.keys()]) if (key === memberPrefix) lookaheadMembersCache.delete(key);
 }
 
 async function loadLookaheadWeekData(selected, week) {
@@ -4447,13 +4464,17 @@ async function loadLookaheadWeekData(selected, week) {
   // empty list and never cache a partial or failed read.
   const rows = await freshApi.listCommitments(selected, { week_start: week, limit: WEEKLY_LIST_LIMIT });
   let ppc = null;
+  let outcomesOpen = false;
   try {
     ppc = await freshApi.getWeekPpc(selected, week);
   } catch (error) {
     if (error?.code !== 'WEEK_OUTCOMES_OPEN') throw error;
-    ppc = null; // the week is over with open outcomes: the commitments still list
+    // The week is over with open outcomes: keep the fresh list, mark the
+    // condition and never re-issue the PPC read automatically.
+    ppc = null;
+    outcomesOpen = true;
   }
-  return { week, rows, ppc };
+  return { week, rows, ppc, outcomesOpen };
 }
 
 function lookaheadWeekEntry(week, data) {
@@ -4466,6 +4487,7 @@ function lookaheadWeekEntry(week, data) {
 
 function showLookaheadDetail(id) {
   lookaheadDetailId = id;
+  lookaheadDetailNotice = '';
   invalidateLookahead(siteId);
   render();
 }
@@ -4482,13 +4504,255 @@ async function loadLookaheadDetail(id) {
   return normalized;
 }
 
+async function loadLookaheadMembers(selected) {
+  const user = session?.user?.id;
+  const key = `${user ?? ''}:${selected}`;
+  if (lookaheadMembersCache.has(key)) return lookaheadMembersCache.get(key);
+  const loading = typeof freshApi.listAssignable === 'function'
+    ? freshApi.listAssignable(selected).catch(() => [])
+    : Promise.resolve([]);
+  const rows = await loading;
+  if (session?.user?.id === user && siteId === selected) lookaheadMembersCache.set(key, rows);
+  return rows;
+}
+
+function weeklyIdempotencyKey(form) {
+  // A key is generated once per form instance and kept across retries, so a
+  // double submit replays the same mutation instead of duplicating it.
+  if (!form.dataset.idempotencyKey) {
+    form.dataset.idempotencyKey = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID() : `weekly-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+  }
+  return form.dataset.idempotencyKey;
+}
+
+function weeklyNoteRequired(code) {
+  return WEEKLY_NOTE_REQUIRED_REASONS.includes(String(code || ''));
+}
+
+function weeklyActionLabelKey(action) {
+  return action === 'take' ? 'weeklyActionTake'
+    : action === 'mantenuto' ? 'weeklyActionMantenuto'
+      : action === 'mancato' ? 'weeklyActionMancato' : 'weeklyActionAnnullato';
+}
+
+async function showLookaheadCreate() {
+  if (offline || !navigator.onLine) return toast(t('coreOnlineOnly'));
+  if (!weeklyCanPropose(role(), false) || !moduleVisible('lookahead')) return toast(t('forbidden'));
+  const selected = siteId;
+  const stamp = modalVersion;
+  showModal(t('weeklyNew'), `<p role="status">${t('loading')}</p>`);
+  try {
+    const tasks = await freshApi.listTasks({ siteId: selected });
+    if (stamp !== modalVersion || selected !== siteId) return;
+    showModal(t('weeklyNew'), weeklyCreateFormMarkup(lookaheadViewContext({
+      tasks: Array.isArray(tasks) ? tasks : [],
+    })), { detail: true });
+  } catch (error) {
+    if (stamp === modalVersion) {
+      showModal(t('weeklyNew'), `<p role="alert">${esc(weeklyErrorMessage(error, t))}</p>`);
+    }
+  }
+}
+
+async function openLookaheadAction(id, action) {
+  if (offline || !navigator.onLine) return toast(t('coreOnlineOnly'));
+  if (!moduleVisible('lookahead')) return toast(t('forbidden'));
+  const selected = siteId;
+  const stamp = modalVersion;
+  showModal(t(weeklyActionLabelKey(action)), `<p role="status">${t('loading')}</p>`);
+  try {
+    const [detail, members] = await Promise.all([
+      loadLookaheadDetail(id),
+      loadLookaheadMembers(selected),
+    ]);
+    if (stamp !== modalVersion || selected !== siteId) return;
+    const row = normalizeCommitment(detail);
+    const allowed = weeklyActions(row, {
+      role: role(), userId: session?.user?.id, offline: offline || !navigator.onLine,
+    });
+    if (!allowed.includes(action)) return toast(t('forbidden'));
+    const ctx = lookaheadViewContext({ members });
+    if (action === 'take') {
+      showModal(t('weeklyActionTake'), weeklyTakeFormMarkup(row, ctx), { detail: true });
+    } else {
+      showModal(t(weeklyActionLabelKey(action)), weeklyOutcomeFormMarkup(row, action, ctx), { detail: true });
+    }
+  } catch (error) {
+    if (stamp === modalVersion) {
+      showModal(t('lookahead'), `<p role="alert">${esc(weeklyErrorMessage(error, t))}</p>`);
+    }
+  }
+}
+
+async function publishLookaheadWeek() {
+  if (offline || !navigator.onLine) return toast(t('coreOnlineOnly'));
+  if (!moduleVisible('lookahead') || !weeklyCanPublish(role(), false)) return toast(t('forbidden'));
+  if (lookaheadPublishing) return;
+  const selected = siteId;
+  const week = lookaheadSelectedWeek();
+  const user = session?.user?.id;
+  const keyId = `${user ?? ''}:${selected}:${week}`;
+  if (!lookaheadPublishKey || lookaheadPublishKey.id !== keyId) {
+    lookaheadPublishKey = {
+      id: keyId,
+      key: typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID() : `weekly-publish-${Date.now()}`,
+    };
+  }
+  lookaheadPublishing = true;
+  try {
+    await freshApi.publishWeek(selected, week, lookaheadPublishKey.key);
+    lookaheadPublishKey = null;
+    lookaheadDetailNotice = '';
+    invalidateLookahead(selected);
+    if (siteId !== selected) return;
+    if (view === 'lookahead') render();
+    toast(t('weeklyPublished'));
+  } catch (error) {
+    if (error?.code === 'WEEK_ALREADY_PUBLISHED') {
+      lookaheadPublishKey = null;
+      invalidateLookahead(selected);
+      if (siteId === selected && view === 'lookahead') render();
+      toast(weeklyErrorMessage(error, t));
+    } else {
+      toast(weeklyErrorMessage(error, t));
+    }
+  } finally {
+    lookaheadPublishing = false;
+  }
+}
+
+async function reloadLookaheadDetailAfterConflict(id, selected) {
+  // A conflict is never retried automatically: clear the caches, reload the
+  // fresh detail from the server and show the explicit notice.
+  lookaheadDetailId = id;
+  lookaheadDetailNotice = t('weeklyConflictReloaded');
+  invalidateLookahead(selected);
+  if (siteId !== selected) return null;
+  lookaheadDetailCache.delete(lookaheadCacheKey(session?.user?.id, selected, id));
+  if (view === 'lookahead') render();
+  return null;
+}
+
+async function submitWeeklyForm(form) {
+  const kind = form.dataset.weeklyForm;
+  const selected = siteId;
+  const modalStamp = modalVersion;
+  const offlineNow = offline || !navigator.onLine;
+  const data = Object.fromEntries(new FormData(form));
+  const id = form.dataset.commitment || '';
+  if (offlineNow) throw new Error('coreOnlineOnly');
+  const key = weeklyIdempotencyKey(form);
+  const finish = async row => {
+    lookaheadDetailNotice = '';
+    invalidateLookahead(selected);
+    if (siteId !== selected) return row;
+    if (modalStamp === modalVersion) closeModal();
+    if (view === 'lookahead') render();
+    toast(t(kind === 'create' ? 'weeklyCreated' : 'weeklySaved'));
+    return row;
+  };
+  const reloadOnConflict = async error => {
+    if (error?.status === 409 && error?.code === 'COMMITMENT_CONFLICT' && id) {
+      if (modalStamp === modalVersion) closeModal();
+      await reloadLookaheadDetailAfterConflict(id, selected);
+      return true;
+    }
+    return false;
+  };
+  if (kind === 'create') {
+    if (!weeklyCanPropose(role(), offlineNow) || !moduleVisible('lookahead')) throw new Error('forbidden');
+    const input = {
+      taskId: String(data.task_id ?? '').trim(),
+      result: String(data.result ?? '').trim(),
+      criterion: String(data.criterion ?? '').trim(),
+    };
+    const promisedDay = String(data.promised_day ?? '').trim();
+    if (promisedDay) input.promisedDay = promisedDay;
+    const responsibleKind = String(data.responsible_kind ?? '').trim();
+    const responsibleName = String(data.responsible_name ?? '').trim();
+    if (responsibleKind || responsibleName) {
+      if (!responsibleKind || !responsibleName) throw new Error('invalidData');
+      input.responsibleKind = responsibleKind;
+      input.responsibleName = responsibleName;
+    }
+    if (!input.taskId || !input.result || !input.criterion) throw new Error('invalidData');
+    const row = await freshApi.createCommitment(selected, input, key);
+    await finish(row);
+    return row;
+  }
+  if (kind === 'take') {
+    const input = {
+      promisedDay: String(data.promised_day ?? '').trim(),
+      confirmationForm: String(data.confirmation_form ?? '').trim(),
+    };
+    const takenById = String(data.taken_by_id ?? '').trim();
+    if (takenById) input.takenById = takenById;
+    const result = String(data.result ?? '').trim();
+    const criterion = String(data.criterion ?? '').trim();
+    if (result) input.result = result;
+    if (criterion) input.criterion = criterion;
+    const responsibleKind = String(data.responsible_kind ?? '').trim();
+    const responsibleName = String(data.responsible_name ?? '').trim();
+    if (responsibleKind || responsibleName) {
+      if (!responsibleKind || !responsibleName) throw new Error('invalidData');
+      input.responsibleKind = responsibleKind;
+      input.responsibleName = responsibleName;
+    }
+    if (!input.promisedDay || !input.confirmationForm) throw new Error('invalidData');
+    try {
+      const row = await freshApi.takeCommitment(selected, id, input, key);
+      await finish(row);
+      return row;
+    } catch (error) {
+      if (await reloadOnConflict(error)) return null;
+      throw error;
+    }
+  }
+  if (kind !== 'outcome') return;
+  const outcome = String(data.outcome ?? form.dataset.outcome ?? '').trim();
+  const input = { outcome };
+  if (outcome === 'mantenuto') {
+    if (!weeklyCanVerify(role(), offlineNow)) throw new Error('forbidden');
+    input.confirmedById = String(data.confirmed_by_id ?? '').trim();
+    input.confirmedAt = weeklyInstantIso(data.confirmed_at);
+    input.confirmationSource = String(data.confirmation_source ?? '').trim();
+    const fixedForm = String(data.confirmation_form ?? form.dataset.confirmationForm ?? '').trim();
+    if (fixedForm) input.confirmationForm = fixedForm;
+    if (!input.confirmedById || !input.confirmedAt || !input.confirmationSource) throw new Error('invalidData');
+  } else if (outcome === 'mancato' || outcome === 'annullato') {
+    if (outcome === 'mancato' && !weeklyCanVerify(role(), offlineNow)) throw new Error('forbidden');
+    input.reasonCode = String(data.reason_code ?? '').trim();
+    const note = String(data.reason_note ?? '').trim();
+    if (note) input.reasonNote = note;
+    if (!input.reasonCode) throw new Error('invalidData');
+    if (weeklyNoteRequired(input.reasonCode) && !note) throw new Error('weeklyReasonNoteRequired');
+  } else {
+    throw new Error('invalidData');
+  }
+  try {
+    const row = await freshApi.closeCommitment(selected, id, input, key);
+    await finish(row);
+    return row;
+  } catch (error) {
+    if (await reloadOnConflict(error)) return null;
+    throw error;
+  }
+}
+
 function renderLookahead() {
   if (view !== 'lookahead' || !moduleVisible('lookahead')) return;
   // The detail is a sub-view: the explicit back action returns to the list and
   // always clears the selection, so a later site or session reset never asks
   // for the old commitment id.
   const back = lookaheadDetailId ? button('lookaheadBack', 'lookahead-back') : '';
-  const actions = back + button('lookaheadReload', 'lookahead-reload');
+  const onlineNow = !(offline || !navigator.onLine);
+  const createAction = !lookaheadDetailId && weeklyCanPropose(role(), !onlineNow)
+    ? button('weeklyNew', 'lookahead-new', '', 'primary') : '';
+  const publishAction = !lookaheadDetailId && weeklyCanPublish(role(), !onlineNow)
+    ? button('weeklyPublish', 'lookahead-publish') : '';
+  const actions = back + button('lookaheadReload', 'lookahead-reload') + createAction + publishAction;
   $('#main').innerHTML = heading('lookahead', 'lookaheadSub', actions);
   if (offline || !navigator.onLine) {
     $('#main').insertAdjacentHTML('beforeend', empty('coreOnlineOnly', 'coreOnlineHint'));
@@ -4514,11 +4778,18 @@ function renderLookahead() {
   if (lookaheadDetailId) {
     void (async () => {
       try {
-        const detail = await loadLookaheadDetail(lookaheadDetailId);
+        const [detail, members] = await Promise.all([
+          loadLookaheadDetail(lookaheadDetailId),
+          loadLookaheadMembers(selected),
+        ]);
         if (epoch !== lookaheadEpoch) return;
         if (selected === siteId && view === 'lookahead') {
           $('#main').innerHTML = heading('lookahead', 'lookaheadSub', actions);
-          $('#main').insertAdjacentHTML('beforeend', weeklyDetailMarkup(detail, context));
+          if (lookaheadDetailNotice) {
+            $('#main').insertAdjacentHTML('beforeend',
+              `<p class="form-error weekly-detail-notice" role="alert" tabindex="-1">${esc(lookaheadDetailNotice)}</p>`);
+          }
+          $('#main').insertAdjacentHTML('beforeend', weeklyDetailMarkup(detail, { ...context, members }));
         }
       } catch (error) {
         if (epoch !== lookaheadEpoch) return;
@@ -4572,7 +4843,18 @@ function renderLookahead() {
       }
     }
     if (epoch !== lookaheadEpoch || selected !== siteId || view !== 'lookahead') return;
-    currentList.innerHTML = weeklyListMarkup(data?.rows || [], context);
+    const rows = data?.rows || [];
+    if (data?.outcomesOpen) {
+      currentList.innerHTML = `<p class="form-error weekly-outcomes-open" role="alert">${esc(t('weeklyErrorWeekOutcomesOpen'))}</p>`;
+      const taken = rows.filter(row => normalizeCommitment(row)?.status === 'preso');
+      if (taken.length) {
+        currentList.insertAdjacentHTML('beforeend',
+          `<h3>${esc(t('weeklyOpenTaken'))}</h3>${weeklyListMarkup(taken, context)}`);
+      }
+      currentList.insertAdjacentHTML('beforeend', weeklyListMarkup(rows, context));
+    } else {
+      currentList.innerHTML = weeklyListMarkup(rows, context);
+    }
     if (data?.ppc) {
       currentList.insertAdjacentHTML('beforeend', weeklyPpcMarkup(normalizeWeekPpc(data.ppc), context));
     }
@@ -8392,9 +8674,12 @@ function selectSite(id) {
   if (typeof punchReferenceLoading !== 'undefined') punchReferenceLoading.clear();
   if (typeof weeklyCache !== 'undefined') { weeklyCache.clear(); weeklyLoading.clear(); }
   if (typeof lookaheadDetailCache !== 'undefined') lookaheadDetailCache.clear();
+  if (typeof lookaheadMembersCache !== 'undefined') lookaheadMembersCache.clear();
   if (typeof lookaheadEpoch !== 'undefined') lookaheadEpoch += 1;
   if (typeof lookaheadDetailId !== 'undefined') lookaheadDetailId = null;
+  if (typeof lookaheadDetailNotice !== 'undefined') lookaheadDetailNotice = '';
   if (typeof lookaheadOffset !== 'undefined') lookaheadOffset = 0;
+  if (typeof lookaheadPublishKey !== 'undefined') lookaheadPublishKey = null;
   // The place filter is site-specific: keep it across a site switch and the
   // register asks the new site for a place it does not have.
   wirFilters = { ...wirFilters, placeId: '' };
@@ -9300,6 +9585,12 @@ document.addEventListener('click', event => {
     'lookahead-week-prev': () => { lookaheadDetailId = null; lookaheadOffset = Math.max(lookaheadOffsetBounds().min, lookaheadOffset - 1); lookaheadEpoch += 1; render(); },
     'lookahead-week-next': () => { lookaheadDetailId = null; lookaheadOffset = Math.min(lookaheadOffsetBounds().max, lookaheadOffset + 1); lookaheadEpoch += 1; render(); },
     'lookahead-open': () => { void showLookaheadDetail(id); },
+    'lookahead-new': () => { void showLookaheadCreate(); },
+    'lookahead-publish': () => { void publishLookaheadWeek(); },
+    'lookahead-action-take': () => { void openLookaheadAction(id, 'take'); },
+    'lookahead-action-mantenuto': () => { void openLookaheadAction(id, 'mantenuto'); },
+    'lookahead-action-mancato': () => { void openLookaheadAction(id, 'mancato'); },
+    'lookahead-action-annullato': () => { void openLookaheadAction(id, 'annullato'); },
     'itp-clear-filters': () => { itpFilters = { status: '', type: '' }; render(); },
     'punch-new': () => {
       const kind = target.dataset.punchKind;
@@ -9634,6 +9925,24 @@ document.addEventListener('submit', async event => {
       && Boolean(form.elements?.severity?.value) && form.elements.severity.value !== 'blocking';
     const format = error => punchErrorMessage(error, t, { verifyFamily: verifyEvent || downgrade });
     try { await submitPunchForm(form); }
+    catch (error) {
+      if (form.isConnected) formError(form, error, format);
+      else toast(format(error));
+    }
+    finally {
+      delete form.dataset.saving;
+      if (submit?.isConnected) submit.disabled = false;
+    }
+    return;
+  }
+  if (form.dataset?.weeklyForm) {
+    event.preventDefault();
+    if (form.dataset.saving) return;
+    form.dataset.saving = 'true';
+    const submit = form.querySelector('[type=submit]');
+    if (submit) submit.disabled = true;
+    const format = error => weeklyErrorMessage(error, t);
+    try { await submitWeeklyForm(form); }
     catch (error) {
       if (form.isConnected) formError(form, error, format);
       else toast(format(error));
