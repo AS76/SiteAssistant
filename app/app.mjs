@@ -40,6 +40,13 @@ import {
   PUNCH_LIST_LIMIT, punchCanVerify, punchCanWrite, punchCreateFormMarkup, punchDetailMarkup,
   punchEditPayload, punchErrorMessage, punchFiltersMarkup, punchListMarkup,
 } from './punch-list-ui.mjs';
+import {
+  LOOKAHEAD_WEEKS, WEEKLY_LIST_LIMIT, weekStart, addDays,
+  weeklyStatusKey, weeklyReasonKey, weeklyFormKey, weeklyEventKey, weeklyPpcStatusKey,
+  normalizeCommitment, normalizeWeekPpc,
+  weeklyPpcMarkup, weeklyWeekNavMarkup, weeklyLookaheadMarkup, weeklyListMarkup,
+  weeklyDetailMarkup, weeklyErrorMessage,
+} from './weekly-commitments-ui.mjs';
 import { openDb, enqueue, listOps, replayOps, removeOp, getMirror, setMirror, purgeScope, quarantineScope, discardQuarantine, clearQuarantine, getQuarantineStatus, listQuarantineStatuses, runQuarantineMaintenance, overlayPending, scopeFor, registerSync, withSyncLock, confirmedCreation, reviseTaskLocation, taskLocationNeedsReview, reviseAttachmentProvenance, attachmentProvenanceNeedsReview, canReplayOp } from './offline.mjs';
 import { migrateStorageManifest, noticeAcknowledgementKey } from './storage-manifest.mjs';
 
@@ -384,6 +391,11 @@ function clearSession(invalidate = false) {
   if (typeof punchCache !== 'undefined') { punchCache.clear(); punchLoading.clear(); punchEpoch++; }
   if (typeof punchReferenceCache !== 'undefined') punchReferenceCache.clear();
   if (typeof punchReferenceLoading !== 'undefined') punchReferenceLoading.clear();
+  if (typeof weeklyCache !== 'undefined') { weeklyCache.clear(); weeklyLoading.clear(); }
+  if (typeof lookaheadDetailCache !== 'undefined') lookaheadDetailCache.clear();
+  if (typeof lookaheadEpoch !== 'undefined') lookaheadEpoch += 1;
+  if (typeof lookaheadDetailId !== 'undefined') lookaheadDetailId = null;
+  if (typeof lookaheadOffset !== 'undefined') lookaheadOffset = 0;
   session = null; privacyNotice = null; pendingLanguage = undefined; language = interfaceLanguage(); actor = ''; siteId = undefined; loadError = null; offlineScope = undefined; if (!sessionExpiredNotice) pendingOps = [];
   state = { sites: [], tasks: [], diary: [], attachments: [] };
   filters = { search: '', status: '', person: '', priority: '', kind: '' };
@@ -1053,6 +1065,7 @@ function renderChrome() {
   const manualPages = {
     today: 'moduli/panoramica/',
     overview: 'moduli/panoramica/',
+    lookahead: 'moduli/attivita/',
     report: 'moduli/panoramica/',
     sites: 'moduli/cantieri/',
     tasks: 'moduli/attivita/',
@@ -2034,7 +2047,7 @@ const siteRoleMemberLabel = (selected, userId) => {
 // destinations kept out of the hubs (D4) and the server-side-only modules.
 function ownerAccessModules() {
   return [...navHubs(ownerModules).flatMap(hub => hub.items), 'sites', 'reporting', 'workforce_names', 'assets_write']
-    .filter(module => !['today', 'places', 'assets', 'handover', 'areas', 'client_messages', 'wirs', 'itp'].includes(module) && module !== 'punch');
+    .filter(module => !['today', 'places', 'assets', 'handover', 'areas', 'client_messages', 'wirs', 'itp'].includes(module) && module !== 'punch' && module !== 'lookahead');
 }
 function siteRoleModules() {
   return ownerAccessModules();
@@ -2785,6 +2798,16 @@ const punchReferenceCache = new Map();
 const punchReferenceLoading = new Map();
 let punchEpoch = 0;
 let punchFilters = { status: '', severity: '', area: '' };
+// Weekly commitments lookahead: read-only cache keyed by user, site and
+// week; the detail cache keyed by user, site, id.
+const weeklyCache = new Map();
+const weeklyLoading = new Map();
+const lookaheadDetailCache = new Map();
+const LOOKAHEAD_PAST_WEEKS = 12;
+let lookaheadCount = LOOKAHEAD_WEEKS;
+let lookaheadOffset = 0;
+let lookaheadDetailId = null;
+let lookaheadEpoch = 0;
 let workforceSummaryFilters;
 let coreFilters = { deviations: { status: '', priority: '' }, progress: { wbsId: '' }, bookings: { date: '' }, impacts: { status: '', result: '' }, tools: { company: '', status: '' }, certifications: { employee: '', category: '', status: '' }, hse: { type: '', severity: '', from: '', to: '' }, logistics: { status: '', supplier: '' } };
 let purchaseOrderDetailId = '';
@@ -4368,6 +4391,194 @@ async function loadItpPoints(selected, filters) {
   itpLoading.set(key, loading);
   return loading;
 }
+// ---------------------------------------------------------------------------
+// Lookahead (read-only in this slice): the view lists the commitments of
+// the selected week and of the lookahead window (3-6 weeks, default 4),
+// plus the PPC of each week. There is no write action in this slice.
+// ---------------------------------------------------------------------------
+
+function lookaheadViewContext(extra = {}) {
+  return {
+    t, esc, language, role: role(), userId: session?.user?.id,
+    offline: offline || !navigator.onLine, ...extra,
+  };
+}
+
+function lookaheadCurrentWeek() {
+  // The current week is the Monday of the operational day of the site
+  // calendar, never the browser time zone.
+  return weekStart(operationalDay().date);
+}
+
+function lookaheadOffsetBounds() {
+  // The selection walks back through past weeks (to review consolidated PPC)
+  // and forward through the lookahead window.
+  return { min: -LOOKAHEAD_PAST_WEEKS, max: lookaheadCount };
+}
+
+function lookaheadSelectedWeek() {
+  const { min, max } = lookaheadOffsetBounds();
+  const offset = Math.min(max, Math.max(min, lookaheadOffset));
+  return addDays(lookaheadCurrentWeek(), 7 * offset);
+}
+
+function lookaheadFutureWeeks() {
+  // The lookahead strip always lists the future weeks after the current one,
+  // whatever past or future week is selected in the list below it.
+  const current = lookaheadCurrentWeek();
+  const weeks = [];
+  for (let index = 1; index <= lookaheadCount; index += 1) weeks.push(addDays(current, 7 * index));
+  return weeks;
+}
+
+function lookaheadCacheKey(user, selected, week) {
+  return `${user ?? ''}:${selected}:${week}`;
+}
+
+function invalidateLookahead(selected) {
+  lookaheadEpoch += 1;
+  const prefix = `${session?.user?.id ?? ''}:${selected}:`;
+  for (const key of [...weeklyCache.keys()]) if (key.startsWith(prefix)) weeklyCache.delete(key);
+  for (const key of [...lookaheadDetailCache.keys()]) if (key.startsWith(prefix)) lookaheadDetailCache.delete(key);
+}
+
+async function loadLookaheadWeekData(selected, week) {
+  // A failed list read must propagate to the renderer: never turn it into an
+  // empty list and never cache a partial or failed read.
+  const rows = await freshApi.listCommitments(selected, { week_start: week, limit: WEEKLY_LIST_LIMIT });
+  let ppc = null;
+  try {
+    ppc = await freshApi.getWeekPpc(selected, week);
+  } catch (error) {
+    if (error?.code !== 'WEEK_OUTCOMES_OPEN') throw error;
+    ppc = null; // the week is over with open outcomes: the commitments still list
+  }
+  return { week, rows, ppc };
+}
+
+function lookaheadWeekEntry(week, data) {
+  return {
+    week,
+    count: Array.isArray(data?.rows) ? data.rows.length : 0,
+    ppc: data?.ppc ? normalizeWeekPpc(data.ppc) : normalizeWeekPpc(null),
+  };
+}
+
+function showLookaheadDetail(id) {
+  lookaheadDetailId = id;
+  invalidateLookahead(siteId);
+  render();
+}
+
+async function loadLookaheadDetail(id) {
+  const key = lookaheadCacheKey(session?.user?.id, siteId, id);
+  const cached = lookaheadDetailCache.get(key);
+  if (cached) return cached;
+  // A response started before an invalidation must never overwrite the new state.
+  const epoch = lookaheadEpoch;
+  const commitment = await freshApi.getCommitment(siteId, id);
+  const normalized = normalizeCommitment(commitment);
+  if (epoch === lookaheadEpoch) lookaheadDetailCache.set(key, normalized);
+  return normalized;
+}
+
+function renderLookahead() {
+  if (view !== 'lookahead' || !moduleVisible('lookahead')) return;
+  // The detail is a sub-view: the explicit back action returns to the list and
+  // always clears the selection, so a later site or session reset never asks
+  // for the old commitment id.
+  const back = lookaheadDetailId ? button('lookaheadBack', 'lookahead-back') : '';
+  const actions = back + button('lookaheadReload', 'lookahead-reload');
+  $('#main').innerHTML = heading('lookahead', 'lookaheadSub', actions);
+  if (offline || !navigator.onLine) {
+    $('#main').insertAdjacentHTML('beforeend', empty('coreOnlineOnly', 'coreOnlineHint'));
+    return;
+  }
+  const selected = siteId;
+  const context = lookaheadViewContext();
+  const epoch = lookaheadEpoch;
+  const currentWeek = lookaheadSelectedWeek();
+  const bounds = lookaheadOffsetBounds();
+  const futureWeeks = lookaheadFutureWeeks();
+  const navArgs = {
+    current: { week: currentWeek },
+    previous: lookaheadOffset > bounds.min,
+    next: lookaheadOffset < bounds.max,
+    ctx: context,
+  };
+  $('#main').insertAdjacentHTML('beforeend', `<div class="core-view">
+    ${weeklyWeekNavMarkup(navArgs)}
+    <div id="lookahead-strip"></div>
+    <div id="lookahead-current"></div>
+  </div>`);
+  if (lookaheadDetailId) {
+    void (async () => {
+      try {
+        const detail = await loadLookaheadDetail(lookaheadDetailId);
+        if (epoch !== lookaheadEpoch) return;
+        if (selected === siteId && view === 'lookahead') {
+          $('#main').innerHTML = heading('lookahead', 'lookaheadSub', actions);
+          $('#main').insertAdjacentHTML('beforeend', weeklyDetailMarkup(detail, context));
+        }
+      } catch (error) {
+        if (epoch !== lookaheadEpoch) return;
+        if (selected === siteId && view === 'lookahead') {
+          $('#main').insertAdjacentHTML('beforeend', `<p role="alert">${esc(weeklyErrorMessage(error, t))}</p>`);
+        }
+      }
+    })();
+    return;
+  }
+  const strip = $('#lookahead-strip');
+  const currentList = $('#lookahead-current');
+  // The lookahead strip: future weeks only, one card each with count and PPC.
+  void (async () => {
+    const entries = [];
+    let failure = null;
+    for (const week of futureWeeks) {
+      let data = weeklyCache.get(lookaheadCacheKey(session?.user?.id, selected, week));
+      if (!data) {
+        try {
+          data = await loadLookaheadWeekData(selected, week);
+          if (epoch !== lookaheadEpoch) return;
+          if (session?.user?.id && siteId === selected) {
+            weeklyCache.set(lookaheadCacheKey(session?.user?.id, selected, week), data);
+          }
+        } catch (error) { failure = error; break; }
+      }
+      entries.push(lookaheadWeekEntry(week, data));
+    }
+    if (epoch !== lookaheadEpoch || selected !== siteId || view !== 'lookahead') return;
+    if (failure) {
+      strip.innerHTML = `<p role="alert">${esc(weeklyErrorMessage(failure, t))}</p>`;
+      return;
+    }
+    strip.innerHTML = weeklyLookaheadMarkup(entries, context);
+  })();
+  // The selected week list (past, current or future).
+  void (async () => {
+    let data = weeklyCache.get(lookaheadCacheKey(session?.user?.id, selected, currentWeek));
+    if (!data) {
+      try {
+        data = await loadLookaheadWeekData(selected, currentWeek);
+        if (epoch !== lookaheadEpoch) return;
+        if (session?.user?.id && siteId === selected) {
+          weeklyCache.set(lookaheadCacheKey(session?.user?.id, selected, currentWeek), data);
+        }
+      } catch (error) {
+        if (epoch !== lookaheadEpoch || selected !== siteId || view !== 'lookahead') return;
+        currentList.innerHTML = `<p role="alert">${esc(weeklyErrorMessage(error, t))}</p>`;
+        return;
+      }
+    }
+    if (epoch !== lookaheadEpoch || selected !== siteId || view !== 'lookahead') return;
+    currentList.innerHTML = weeklyListMarkup(data?.rows || [], context);
+    if (data?.ppc) {
+      currentList.insertAdjacentHTML('beforeend', weeklyPpcMarkup(normalizeWeekPpc(data.ppc), context));
+    }
+  })();
+}
+
 function renderItp() {
   if (view !== 'itp' || !moduleVisible('itp')) return;
   const writable = itpCanWrite(role(), offline || !navigator.onLine);
@@ -8150,7 +8361,7 @@ function render() {
     });
     return;
   }
-  ({ today: renderToday, report: renderReport, reporting: renderReporting, overview: renderOverview, sites: renderSites, tasks: renderTasks, diary: renderDiary, wbs: renderWbs, documents: renderDocuments, correspondence: renderCorrespondence, quality: renderQuality, wirs: renderWirs, itp: renderItp, punch: renderPunch, deviations: renderCore, progress: renderCore, bookings: renderCore, workforce_presence: renderCore, impacts: renderCore, tools: renderCore, certifications: renderCore, hse: renderCore, logistics: renderCore })[view]();
+  ({ today: renderToday, report: renderReport, reporting: renderReporting, overview: renderOverview, sites: renderSites, tasks: renderTasks, diary: renderDiary, wbs: renderWbs, documents: renderDocuments, correspondence: renderCorrespondence, quality: renderQuality, wirs: renderWirs, itp: renderItp, punch: renderPunch, lookahead: renderLookahead, deviations: renderCore, progress: renderCore, bookings: renderCore, workforce_presence: renderCore, impacts: renderCore, tools: renderCore, certifications: renderCore, hse: renderCore, logistics: renderCore })[view]();
 }
 function go(next) { if (location.hash !== `#${next}`) location.hash = next; else { view = next; render(); } }
 // Menu navigation is always a fresh entry into a destination: it never inherits
@@ -8179,6 +8390,11 @@ function selectSite(id) {
   if (typeof punchCache !== 'undefined') { punchCache.clear(); punchLoading.clear(); punchEpoch++; }
   if (typeof punchReferenceCache !== 'undefined') punchReferenceCache.clear();
   if (typeof punchReferenceLoading !== 'undefined') punchReferenceLoading.clear();
+  if (typeof weeklyCache !== 'undefined') { weeklyCache.clear(); weeklyLoading.clear(); }
+  if (typeof lookaheadDetailCache !== 'undefined') lookaheadDetailCache.clear();
+  if (typeof lookaheadEpoch !== 'undefined') lookaheadEpoch += 1;
+  if (typeof lookaheadDetailId !== 'undefined') lookaheadDetailId = null;
+  if (typeof lookaheadOffset !== 'undefined') lookaheadOffset = 0;
   // The place filter is site-specific: keep it across a site switch and the
   // register asks the new site for a place it does not have.
   wirFilters = { ...wirFilters, placeId: '' };
@@ -9079,6 +9295,11 @@ document.addEventListener('click', event => {
     'itp-wir-open': () => { void showWirDetail(id); },
     'itp-wir-new': () => { void showWirCreate({ itpPointId: id }); },
     'itp-reload': () => { invalidateItps(siteId); render(); },
+    'lookahead-reload': () => { lookaheadDetailId = null; invalidateLookahead(siteId); render(); },
+    'lookahead-back': () => { lookaheadDetailId = null; lookaheadEpoch += 1; render(); },
+    'lookahead-week-prev': () => { lookaheadDetailId = null; lookaheadOffset = Math.max(lookaheadOffsetBounds().min, lookaheadOffset - 1); lookaheadEpoch += 1; render(); },
+    'lookahead-week-next': () => { lookaheadDetailId = null; lookaheadOffset = Math.min(lookaheadOffsetBounds().max, lookaheadOffset + 1); lookaheadEpoch += 1; render(); },
+    'lookahead-open': () => { void showLookaheadDetail(id); },
     'itp-clear-filters': () => { itpFilters = { status: '', type: '' }; render(); },
     'punch-new': () => {
       const kind = target.dataset.punchKind;

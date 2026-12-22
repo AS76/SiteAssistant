@@ -24,8 +24,8 @@ const icon = key => `<svg data-icon="${key}"></svg>`;
 test('the five hubs partition the shell views: Assurance has an explicit eight-item exception, no duplicates, no D4 views', () => {
   assert.deepEqual(navHubIds(), ['regia', 'execution', 'assurance', 'logistics', 'governance']);
   const items = NAV_HUBS.flatMap(hub => hub.items);
-  assert.equal(items.length, 26);
-  assert.equal(new Set(items).size, 26);
+  assert.equal(items.length, 27);
+  assert.equal(new Set(items).size, 27);
   assert.ok(NAV_HUBS.every(hub => hub.items.length <= (hub.id === 'assurance' ? 8 : 6)));
   for (const outOfHub of ['sites', 'reporting', 'report']) assert.ok(!items.includes(outOfHub), outOfHub);
 });
@@ -43,7 +43,7 @@ test('navHubs filters explicit denials, omits emptied hubs and never mutates its
   assert.deepEqual(modules, before);
   // Mutating a result never leaks into the frozen model.
   const result = navHubs(); result[0].items.push('synthetic');
-  assert.deepEqual(navHubs()[0].items, ['today', 'overview']);
+  assert.deepEqual(navHubs()[0].items, ['today', 'overview', 'lookahead']);
 });
 
 test('hubForView maps each hub view to its hub and nothing else', () => {
@@ -155,15 +155,22 @@ test('navLabel applies the compact aliases only in compact mode and never invent
   assert.equal(navLabel('tasks', { compact: true }), 'tasks');
 });
 
-test('ITP and Punch list are the only epic views in the shell; Lookahead and exceptions stay out', () => {
+test('ITP and Punch list are the epic views in the shell; Lookahead is now present and exceptions stay out', () => {
   assert.equal(NAV_ITEMS.includes('itp'), true);
   assert.equal(NAV_ITEMS.includes('punch'), true);
+  assert.equal(NAV_ITEMS.includes('lookahead'), true);
+  const regia = NAV_HUBS.find(hub => hub.id === 'regia').items;
+  assert.deepEqual(regia, ['today', 'overview', 'lookahead']);
+  assert.deepEqual(navHubs({ tasks: false }).find(hub => hub.id === 'regia').items, ['today', 'overview']);
   const assurance = NAV_HUBS.find(hub => hub.id === 'assurance').items;
   assert.equal(assurance[0], 'itp');
   assert.deepEqual(navHubs({ quality: true }).find(hub => hub.id === 'assurance').items.slice(0, 4),
     ['itp', 'wirs', 'quality', 'punch']);
   const every = new Set([...NAV_ITEMS, ...NAV_HUBS.flatMap(hub => hub.items)]);
-  for (const item of every) assert.ok(!/lookahead|exception/i.test(item), item);
+  for (const item of every) assert.ok(!/exception/i.test(item), item);
+  assert.equal(navLabel('lookahead'), 'lookahead');
+  assert.equal(messages.it.lookahead, 'Lookahead settimanale');
+  assert.equal(messages.en.lookahead, 'Weekly lookahead');
   assert.equal(navLabel('itp'), 'itp');
   assert.equal(navLabel('punch'), 'punch');
   assert.equal(messages.it.itp, 'Punti ITP');

@@ -1,0 +1,737 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { runInNewContext } from 'node:vm';
+
+import { messages } from '../app/i18n.mjs';
+import { createApi, weeklyCommitmentFromApi, weeklyCommitmentPayload, weeklyPpcFromApi } from '../app/api.mjs';
+import { initialView, navHubs, visibleModules } from '../app/domain.mjs';
+import { NAV_ITEMS, navLabel } from '../app/navigation.mjs';
+import {
+  LOOKAHEAD_WEEKS, WEEKLY_LIST_LIMIT, WEEKLY_LOOKAHEAD_MAX, WEEKLY_LOOKAHEAD_MIN,
+  WEEKLY_STATUSES, WEEKLY_REASON_CODES, WEEKLY_CONFIRMATION_FORMS,
+  WEEKLY_PROPOSE_ROLES, WEEKLY_PUBLISH_ROLES, WEEKLY_VERIFY_ROLES,
+  weekStart, addDays, weeksBetween,
+  normalizeCommitment, normalizeCommitmentEvent, normalizeWeekPpc,
+  weeklyStatusKey, weeklyReasonKey, weeklyFormKey, weeklyEventKey, weeklyPpcStatusKey,
+  weeklyActions, weeklyCanPropose, weeklyCanPublish, weeklyCanVerify,
+  weeklyPpcMarkup, weeklyWeekNavMarkup, weeklyLookaheadMarkup, weeklyListMarkup,
+  weeklyDetailMarkup, weeklyErrorMessage, weeklyMessageKeys,
+} from '../app/weekly-commitments-ui.mjs';
+
+const moduleSource = await readFile(new URL('../app/weekly-commitments-ui.mjs', import.meta.url), 'utf8');
+const appSource = await readFile(new URL('../app/app.mjs', import.meta.url), 'utf8');
+const swSource = await readFile(new URL('../app/sw.js', import.meta.url), 'utf8');
+const cssSource = await readFile(new URL('../app/styles.css', import.meta.url), 'utf8');
+const browserC03 = await readFile(new URL('./browser-c03.cjs', import.meta.url), 'utf8');
+const browserQuality = await readFile(new URL('./browser-quality.cjs', import.meta.url), 'utf8');
+const browserAssets = await readFile(new URL('./browser-assets.cjs', import.meta.url), 'utf8');
+const browserPlaces = await readFile(new URL('./browser-places.cjs', import.meta.url), 'utf8');
+
+const t = key => messages.it[key] ?? key;
+const esc = value => String(value ?? '').replace(/[&<>"']/g,
+  character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
+const tKeys = key => key;
+const context = (extra = {}) => ({ t: tKeys, esc, language: 'it', ...extra });
+
+const commitment = (extra = {}) => ({
+  id: 'commitment-1', site_id: 'site-1', task_id: 'task-1',
+  result: 'Synthetic result delivered', criterion: 'Observable criterion met',
+  promised_day: '2026-01-08', deadline_at: '2026-01-09T05:00:00.000Z',
+  status: 'preso', responsible_kind: 'crew', responsible_name: 'Example crew',
+  task_title: 'Synthetic task', task_status: 'todo', task_company: 'Synthetic company',
+  ...extra,
+});
+const LOOKAHEAD_PAST_WEEKS = Number(/const LOOKAHEAD_PAST_WEEKS = (\d+);/.exec(appSource)?.[1]);
+
+// Runs the real lookahead block extracted from app.mjs with stubbed shell
+// globals so the async cache and week-selection behaviour can be exercised.
+function lookaheadUi({
+  week = '2026-01-05',
+  list = async () => [],
+  ppc = async () => ({ status: 'no_plan', published: false }),
+  detail = async () => null,
+} = {}) {
+  const nodes = {
+    '#main': { innerHTML: '', insertAdjacentHTML(_where, html) { this.innerHTML += html; } },
+    '#lookahead-strip': { innerHTML: '' },
+    '#lookahead-current': { innerHTML: '', insertAdjacentHTML(_where, html) { this.innerHTML += html; } },
+  };
+  const context = {
+    view: 'lookahead',
+    session: { user: { id: 'user-1' } },
+    siteId: 'site-1',
+    offline: false,
+    navigator: { onLine: true },
+    moduleVisible: () => true,
+    role: () => 'owner',
+    language: 'it',
+    t: key => messages.it[key] ?? key,
+    esc,
+    heading: (title, _subtitle, actions = '') => `<h1>${title}</h1>${actions}`,
+    empty: (title, hint) => `<div class="empty">${title}:${hint}</div>`,
+    button: (key, command) => `<button type="button" data-command="${command}">${key}</button>`,
+    $: selector => nodes[selector],
+    freshApi: { listCommitments: list, getWeekPpc: ppc, getCommitment: detail },
+    weeklyCache: new Map(),
+    weeklyLoading: new Map(),
+    lookaheadDetailCache: new Map(),
+    lookaheadCount: LOOKAHEAD_WEEKS,
+    lookaheadOffset: 0,
+    lookaheadDetailId: null,
+    lookaheadEpoch: 0,
+    LOOKAHEAD_PAST_WEEKS,
+    WEEKLY_LIST_LIMIT,
+    weekStart, addDays, operationalDay: () => ({ date: week, shift: 'day' }),
+    normalizeCommitment, normalizeWeekPpc, weeklyPpcMarkup, weeklyWeekNavMarkup,
+    weeklyLookaheadMarkup, weeklyListMarkup, weeklyDetailMarkup, weeklyErrorMessage,
+    render() {},
+  };
+  const block = appSource.slice(appSource.indexOf('function lookaheadViewContext('),
+    appSource.indexOf('function renderItp()'));
+  runInNewContext(block + `
+    this.__lookahead = { renderLookahead, invalidateLookahead, lookaheadSelectedWeek,
+      lookaheadOffsetBounds, lookaheadFutureWeeks, loadLookaheadWeekData, loadLookaheadDetail };
+  `, context);
+  Object.assign(context, context.__lookahead);
+  context.render = () => context.renderLookahead();
+  // The real command handlers are extracted from the shell so their resets can
+  // be exercised against the lookahead state.
+  const commandLines = appSource.split('\n')
+    .filter(line => /^\s+'lookahead-(reload|back|week-prev|week-next|open)':/.test(line));
+  runInNewContext(`this.__commands = {\n${commandLines.join('\n')}\n};`, context);
+  return { context, nodes };
+}
+
+test('weekly message keys exist in both languages and IT/EN parity holds', () => {
+  assert.deepEqual(Object.keys(messages.it).sort(), Object.keys(messages.en).sort());
+  for (const key of weeklyMessageKeys) {
+    assert.equal(typeof messages.it[key], 'string', `it: ${key} is missing`);
+    assert.equal(typeof messages.en[key], 'string', `en: ${key} is missing`);
+  }
+  assert.equal(messages.it.lookahead, 'Lookahead settimanale');
+  assert.equal(messages.en.lookahead, 'Weekly lookahead');
+  assert.deepEqual([...WEEKLY_STATUSES], ['proposto', 'preso', 'mantenuto', 'mancato', 'annullato']);
+  assert.equal(WEEKLY_REASON_CODES.length, 12);
+  assert.deepEqual([...WEEKLY_CONFIRMATION_FORMS], ['structured_confirmation', 'diary_entry', 'attachment']);
+  assert.equal(LOOKAHEAD_WEEKS, 4);
+  assert.equal(WEEKLY_LOOKAHEAD_MIN, 3);
+  assert.equal(WEEKLY_LOOKAHEAD_MAX, 6);
+  assert.equal(WEEKLY_LIST_LIMIT, 500);
+  assert.deepEqual([...WEEKLY_PROPOSE_ROLES], ['owner', 'editor', 'demo_user']);
+  assert.deepEqual([...WEEKLY_PUBLISH_ROLES], ['owner', 'editor']);
+  assert.deepEqual([...WEEKLY_VERIFY_ROLES], ['owner', 'verifier']);
+});
+
+test('week helpers follow the Monday rule and never use the browser time zone', () => {
+  assert.equal(weekStart('2026-01-08'), '2026-01-05');
+  assert.equal(weekStart('2026-01-05'), '2026-01-05');
+  assert.equal(weekStart('2026-01-11'), '2026-01-05');
+  assert.equal(addDays('2026-01-05', 7), '2026-01-12');
+  assert.equal(addDays('2026-12-28', 7), '2027-01-04');
+  assert.equal(weeksBetween('2026-01-05', '2026-01-19'), 2);
+  assert.equal(weeksBetween('', '2026-01-19'), 0);
+});
+
+test('normalizers accept snake_case wire rows and camelCase rows', () => {
+  const fromWire = normalizeCommitment(commitment({
+    events: [{ id: 'event-1', action: 'taken', from_status: 'proposto', to_status: 'preso',
+      actor_id: 'user-1', recorded_by_id: 'user-1', at: '2026-01-06T08:00:00.000Z' }],
+  }));
+  assert.equal(fromWire.status, 'preso');
+  assert.equal(fromWire.promisedDay, '2026-01-08');
+  assert.equal(fromWire.deadlineAt, '2026-01-09T05:00:00.000Z');
+  assert.equal(fromWire.taskTitle, 'Synthetic task');
+  assert.equal(fromWire.events[0].fromStatus, 'proposto');
+  assert.equal(fromWire.events[0].recordedById, 'user-1');
+  const fromCamel = normalizeCommitment({
+    id: 'commitment-2', siteId: 'site-1', promisedDay: '2026-01-09', deadlineAt: '2026-01-10T05:00:00.000Z',
+    events: [{ id: 'event-2', action: 'kept', fromStatus: 'preso', toStatus: 'mantenuto', reasonCode: 'materials' }],
+  });
+  assert.equal(fromCamel.promisedDay, '2026-01-09');
+  assert.equal(fromCamel.events[0].toStatus, 'mantenuto');
+  assert.equal(fromCamel.events[0].reasonCode, 'materials');
+  assert.equal(normalizeCommitmentEvent(null), null);
+
+  const noPlan = normalizeWeekPpc(null);
+  assert.equal(noPlan.status, 'no_plan');
+  assert.equal(noPlan.applicable, false);
+  assert.equal(noPlan.numerator, 0);
+  assert.equal(noPlan.denominator, 0);
+  assert.equal(noPlan.percentage, null);
+  const published = normalizeWeekPpc({
+    published: true, status: 'provisional', applicable: true, provisional: true,
+    numerator: 4, denominator: 6, percentage: 66.7, open_outcomes: 2,
+    cancellations: [{ reason: 'materials', count: 1 }],
+    added_after_publication: { total: 3, open: 1, kept: 1 },
+    snapshot_id: 'snapshot-1', version: 2, published_at: '2026-01-05T07:00:00.000Z',
+  });
+  assert.equal(published.status, 'provisional');
+  assert.equal(published.open_outcomes, 2);
+  assert.deepEqual(published.added_after_publication, { total: 3, open: 1, kept: 1 });
+  assert.deepEqual(published.cancellations, [{ reason: 'materials', count: 1 }]);
+});
+
+test('the PPC normalizer accepts camelCase from the real api client and snake_case rows', async () => {
+  const reply = value => ({ status: 200, ok: true, headers: { get: () => null }, json: async () => value });
+  const api = createApi({
+    baseUrl: 'https://api.example.invalid',
+    fetchImpl: async () => reply({
+      site_id: 'site-1', week_start: '2026-01-05', published: true, status: 'provisional',
+      applicable: true, provisional: true, numerator: 4, denominator: 6, percentage: 66.7,
+      open_outcomes: 2, cancellations: [{ reason: 'materials', count: 1 }],
+      added_after_publication: { total: 3, open: 1, kept: 1 },
+      snapshot_id: 'snapshot-1', version: 2, published_at: '2026-01-05T07:00:00.000Z',
+    }),
+  });
+  const fromApi = await api.getWeekPpc('site-1', '2026-01-05');
+  // weeklyPpcFromApi produces camelCase keys; the normalizer must read them.
+  assert.equal(fromApi.openOutcomes, 2);
+  assert.deepEqual(fromApi.addedAfterPublication, { total: 3, open: 1, kept: 1 });
+  assert.equal(fromApi.snapshotId, 'snapshot-1');
+  assert.equal(fromApi.publishedAt, '2026-01-05T07:00:00.000Z');
+  const normalized = normalizeWeekPpc(fromApi);
+  assert.equal(normalized.open_outcomes, 2);
+  assert.deepEqual(normalized.added_after_publication, { total: 3, open: 1, kept: 1 });
+  assert.equal(normalized.snapshot_id, 'snapshot-1');
+  assert.equal(normalized.published_at, '2026-01-05T07:00:00.000Z');
+  assert.equal(normalized.status, 'provisional');
+  // The markup built from the composed client row shows the same counters.
+  const markup = weeklyPpcMarkup(fromApi, context());
+  assert.match(markup, /weeklyOpenOutcomes: 2/);
+  assert.match(markup, /weeklyAddedAfterPublication/);
+  assert.match(markup, /weeklyAddedAfterPublication: 3/);
+  // Snake_case rows keep working unchanged.
+  const snake = normalizeWeekPpc({
+    status: 'consolidated', published: true, applicable: true, consolidated: true,
+    numerator: 5, denominator: 5, percentage: 100, open_outcomes: 0,
+    added_after_publication: { total: 1, open: 0, kept: 1 },
+    snapshot_id: 'snapshot-2', version: 1, published_at: '2026-01-05T08:00:00.000Z',
+  });
+  assert.equal(snake.open_outcomes, 0);
+  assert.deepEqual(snake.added_after_publication, { total: 1, open: 0, kept: 1 });
+  assert.equal(snake.snapshot_id, 'snapshot-2');
+  // A camelCase row with no snake_case fields is accepted as well.
+  const camel = normalizeWeekPpc({
+    status: 'provisional', published: true, applicable: true, provisional: true,
+    numerator: 1, denominator: 2, percentage: 50, openOutcomes: 1,
+    addedAfterPublication: { total: 2, open: 1, kept: 1 },
+    snapshotId: 'snapshot-3', version: 3, publishedAt: '2026-01-06T08:00:00.000Z',
+  });
+  assert.equal(camel.open_outcomes, 1);
+  assert.deepEqual(camel.added_after_publication, { total: 2, open: 1, kept: 1 });
+  assert.equal(camel.snapshot_id, 'snapshot-3');
+  assert.equal(camel.published_at, '2026-01-06T08:00:00.000Z');
+});
+
+test('status, reason, form, event and PPC keys map to the message catalogue', () => {
+  assert.equal(weeklyStatusKey('proposto'), 'weeklyStatusProposto');
+  assert.equal(weeklyStatusKey('annullato'), 'weeklyStatusAnnullato');
+  assert.equal(weeklyStatusKey('unknown'), 'weeklyStatusUnknown');
+  assert.equal(weeklyReasonKey('materials'), 'weeklyReason_materials');
+  assert.equal(weeklyReasonKey('unknown'), 'weeklyReasonOther');
+  assert.equal(weeklyFormKey('attachment'), 'weeklyFormAttachment');
+  assert.equal(weeklyFormKey('unknown'), 'weeklyFormAttachment');
+  assert.equal(weeklyEventKey('missed'), 'weeklyEventMissed');
+  assert.equal(weeklyEventKey('published'), 'weeklyEventPublished');
+  assert.equal(weeklyPpcStatusKey({ status: 'no_plan' }), 'weeklyPpcNoPlan');
+  assert.equal(weeklyPpcStatusKey({ status: 'not_applicable' }), 'weeklyPpcNotApplicable');
+  assert.equal(weeklyPpcStatusKey({ status: 'provisional' }), 'weeklyPpcProvisional');
+  assert.equal(weeklyPpcStatusKey({ status: 'consolidated' }), 'weeklyPpcConsolidated');
+  for (const key of ['weeklyStatusProposto', 'weeklyStatusPreso', 'weeklyStatusMantenuto',
+    'weeklyStatusMancato', 'weeklyStatusAnnullato', 'weeklyStatusUnknown']) assert.ok(t(key) !== key);
+  for (const code of WEEKLY_REASON_CODES) assert.ok(t(weeklyReasonKey(code)) !== weeklyReasonKey(code));
+});
+
+test('the read-only slice exposes capability predicates but no write action', () => {
+  assert.equal(weeklyCanPropose('owner'), true);
+  assert.equal(weeklyCanPropose('editor'), true);
+  assert.equal(weeklyCanPropose('demo_user'), true);
+  assert.equal(weeklyCanPropose('verifier'), false);
+  assert.equal(weeklyCanPropose('owner', true), false);
+  assert.equal(weeklyCanPublish('owner'), true);
+  assert.equal(weeklyCanPublish('editor'), true);
+  assert.equal(weeklyCanPublish('demo_user'), false);
+  assert.equal(weeklyCanPublish('viewer'), false);
+  assert.equal(weeklyCanVerify('owner'), true);
+  assert.equal(weeklyCanVerify('verifier'), true);
+  assert.equal(weeklyCanVerify('editor'), false);
+  assert.deepEqual(weeklyActions(commitment(), { role: 'owner', userId: 'user-1', offline: false }), []);
+  assert.deepEqual(weeklyActions(commitment({ status: 'proposto' }), { role: 'editor' }), []);
+});
+
+test('the commitment list is read-only, escaped and links to the detail', () => {
+  const empty = weeklyListMarkup([], context());
+  assert.match(empty, /weeklyListEmpty/);
+  const rows = weeklyListMarkup([
+    commitment({ criterion: 'Criterion with <script>alert(1)</script>' }),
+    commitment({ id: 'commitment-2', status: 'proposto', promised_day: null, deadline_at: undefined }),
+  ], context());
+  assert.match(rows, /<button type="button" class="weekly-row-open" data-command="lookahead-open" data-id="commitment-1">/);
+  assert.match(rows, /<li class="weekly-row" data-commitment-id="commitment-1">/);
+  // The detail action is a native button: focusable and Enter/Space activatable.
+  assert.doesNotMatch(rows, /<li[^>]*data-command="lookahead-open"/);
+  assert.match(rows, /badge weekly-status weekly-status-preso/);
+  assert.match(rows, /weeklyStatusPreso/);
+  assert.doesNotMatch(rows, /<script>alert/);
+  assert.match(rows, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
+  assert.match(rows, /badge weekly-status weekly-status-proposto/);
+  assert.match(rows, /data-id="commitment-2"/);
+});
+
+test('the detail renders fields, deadline and the event timeline in order', () => {
+  const detail = weeklyDetailMarkup(commitment({
+    events: [
+      { id: 'e1', action: 'proposed', to_status: 'proposto', at: '2026-01-05T08:00:00.000Z' },
+      { id: 'e2', action: 'taken', from_status: 'proposto', to_status: 'preso', at: '2026-01-06T08:00:00.000Z' },
+      { id: 'e3', action: 'missed', from_status: 'preso', to_status: 'mancato',
+        reason_code: 'materials', reason_note: 'Note with <b>markup</b>', at: '2026-01-09T08:00:00.000Z' },
+    ],
+  }), context());
+  assert.match(detail, /Observable criterion met/);
+  assert.match(detail, /2026-01-09T05:00:00\.000Z/);
+  assert.match(detail, /weeklyDetail|weekly-detail/);
+  const first = detail.indexOf('weeklyEventProposed');
+  const second = detail.indexOf('weeklyEventTaken');
+  const third = detail.indexOf('weeklyEventMissed');
+  assert.ok(first >= 0 && second > first && third > second);
+  assert.match(detail, /weeklyReason_materials/);
+  assert.match(detail, /Note with &lt;b&gt;markup&lt;\/b&gt;/);
+  assert.doesNotMatch(detail, /<b>markup<\/b>/);
+  const noEvents = weeklyDetailMarkup(commitment({ events: [] }), context());
+  assert.match(noEvents, /weeklyNoEvents/);
+});
+
+test('the PPC panel shows the fraction, status, cancellations and additions', () => {
+  const noPlan = weeklyPpcMarkup({ status: 'no_plan', published: false }, context());
+  assert.match(noPlan, /weeklyPpcNoPlan/);
+  assert.match(noPlan, /0\/0/);
+  assert.doesNotMatch(noPlan, /%/);
+  const notApplicable = weeklyPpcMarkup({
+    status: 'not_applicable', published: true, applicable: false, numerator: 0, denominator: 0, percentage: null,
+  }, context());
+  assert.match(notApplicable, /weeklyPpcNotApplicable/);
+  assert.match(notApplicable, /0\/0/);
+  assert.doesNotMatch(notApplicable, /%/);
+  const provisional = weeklyPpcMarkup({
+    status: 'provisional', published: true, applicable: true, provisional: true, numerator: 4, denominator: 6,
+    percentage: 66.7, open_outcomes: 2, cancellations: [{ reason: 'materials', count: 1 }],
+    added_after_publication: { total: 3, open: 1, kept: 1 }, snapshot_id: 'snapshot-1', version: 2,
+    published_at: '2026-01-05T07:00:00.000Z',
+  }, context());
+  assert.match(provisional, /weeklyPpcProvisional/);
+  assert.match(provisional, /4\/6 · 66\.7%/);
+  assert.match(provisional, /weeklyOpenOutcomes: 2/);
+  assert.match(provisional, /weeklyCancellations/);
+  assert.match(provisional, /materials × 1/);
+  assert.match(provisional, /weeklyAddedAfterPublication/);
+  assert.match(provisional, /v2/);
+  assert.match(provisional, /2026-01-05T07:00:00\.000Z/);
+  const consolidated = weeklyPpcMarkup({
+    status: 'consolidated', published: true, applicable: true, consolidated: true, numerator: 5, denominator: 5, percentage: 100,
+  }, context());
+  assert.match(consolidated, /weeklyPpcConsolidated/);
+  assert.match(consolidated, /5\/5 · 100\.0%/);
+});
+
+test('week navigation and the lookahead strip expose the read-only cards', () => {
+  const nav = weeklyWeekNavMarkup({
+    current: { week: '2026-01-05' }, previous: true, next: true, ctx: context(),
+  });
+  assert.match(nav, /data-command="lookahead-week-prev"/);
+  assert.match(nav, /data-command="lookahead-week-next"/);
+  assert.match(nav, /data-week="2026-01-05"/);
+  const firstOnly = weeklyWeekNavMarkup({ current: { week: '2026-01-05' }, previous: false, next: true, ctx: context() });
+  assert.doesNotMatch(firstOnly, /lookahead-week-prev/);
+  assert.match(firstOnly, /lookahead-week-next/);
+  const strip = weeklyLookaheadMarkup([
+    { week: '2026-01-12', count: 3, ppc: { status: 'no_plan' } },
+    { week: '2026-01-19', count: 0, ppc: { status: 'provisional' } },
+  ], context());
+  assert.match(strip, /data-week="2026-01-12"/);
+  assert.match(strip, /data-week="2026-01-19"/);
+  assert.match(strip, /weeklyPpcNoPlan/);
+  assert.match(strip, /weeklyPpcProvisional/);
+});
+
+test('the error mapper translates wire codes including open outcomes', () => {
+  for (const code of ['VALIDATION_ERROR', 'FORBIDDEN', 'MODULE_FORBIDDEN', 'TASK_NOT_FOUND',
+    'TASK_NOT_PERSISTENT', 'COMMITMENT_NOT_FOUND', 'COMMITMENT_CONFLICT', 'VERIFIER_NOT_AVAILABLE',
+    'NOT_YET_MISSED', 'CONFIRMATION_FORM_LOCKED', 'CONFIRMATION_NOT_ADMISSIBLE',
+    'CONFIRMATION_IN_FUTURE', 'CONFIRMATION_LATE', 'WEEK_ALREADY_PUBLISHED', 'WEEK_OUTCOMES_OPEN',
+    'TAKER_NOT_MEMBER']) {
+    const message = weeklyErrorMessage({ code, status: 400 }, t);
+    assert.notEqual(message, 'apiError', code);
+    assert.ok(message.length > 0);
+  }
+  assert.equal(weeklyErrorMessage({ code: 'WEEK_OUTCOMES_OPEN' }, t), t('weeklyErrorWeekOutcomesOpen'));
+  assert.equal(weeklyErrorMessage({ status: 403 }, t), t('weeklyErrorForbidden'));
+  assert.equal(weeklyErrorMessage({ status: 400 }, t), t('weeklyErrorValid'));
+  assert.equal(weeklyErrorMessage({ status: 500, message: 'boom' }, t), t('apiError'));
+  assert.equal(weeklyErrorMessage({ message: 'forbidden' }, t), t('forbidden'));
+});
+
+test('the api client sends the documented read paths and maps the wire rows', async () => {
+  const calls = [];
+  const reply = value => ({ status: 200, ok: true, headers: { get: () => null }, json: async () => value });
+  const api = createApi({
+    baseUrl: 'https://api.example.invalid',
+    fetchImpl: async (url, options) => {
+      calls.push({ url, options });
+      if (url.includes('/commitments/weeks/')) {
+        return reply({
+          site_id: 'site-1', week_start: '2026-01-05', published: true, status: 'provisional',
+          numerator: 4, denominator: 6, percentage: 66.7, cancellations: [{ reason: 'materials', count: 1 }],
+          added_after_publication: { total: 2, open: 1, kept: 1 },
+        });
+      }
+      if (url.endsWith('/commitments/commitment-1')) {
+        return reply({
+          id: 'commitment-1', site_id: 'site-1', status: 'preso',
+          events: [{ id: 'event-1', action: 'taken', from_status: 'proposto', to_status: 'preso' }],
+        });
+      }
+      return reply([{ id: 'commitment-1', site_id: 'site-1', promised_day: '2026-01-08' }]);
+    },
+  });
+  const list = await api.listCommitments('site-1', { week_start: '2026-01-05', limit: 500 });
+  assert.equal(calls.at(-1).url,
+    'https://api.example.invalid/api/sites/site-1/commitments?week_start=2026-01-05&limit=500');
+  assert.equal(calls.at(-1).options.method, undefined);
+  assert.equal(list[0].promisedDay, '2026-01-08');
+  assert.equal(list[0].siteId, 'site-1');
+
+  const detail = await api.getCommitment('site-1', 'commitment-1');
+  assert.equal(calls.at(-1).url, 'https://api.example.invalid/api/sites/site-1/commitments/commitment-1');
+  assert.equal(calls.at(-1).options.method, undefined);
+  assert.equal(detail.events[0].fromStatus, 'proposto');
+  assert.equal(detail.events[0].toStatus, 'preso');
+
+  const ppc = await api.getWeekPpc('site-1', '2026-01-05');
+  assert.equal(calls.at(-1).url,
+    'https://api.example.invalid/api/sites/site-1/commitments/weeks/2026-01-05/ppc');
+  assert.equal(calls.at(-1).options.method, undefined);
+  assert.equal(ppc.status, 'provisional');
+  assert.deepEqual(ppc.cancellations, [{ reason: 'materials', count: 1 }]);
+  assert.deepEqual(ppc.addedAfterPublication, { total: 2, open: 1, kept: 1 });
+
+  // The payload mapper keeps snake_case and only the supplied fields.
+  assert.deepEqual(weeklyCommitmentPayload({ taskId: 'task-1', result: 'Result', criterion: 'Criterion' }), {
+    task_id: 'task-1', result: 'Result', criterion: 'Criterion',
+  });
+  assert.deepEqual(weeklyCommitmentPayload({ promisedDay: null, responsibleKind: 'crew' }), {
+    promised_day: null, responsible_kind: 'crew',
+  });
+  assert.deepEqual(weeklyCommitmentPayload({ task_id: 'task-2', status: 'preso' }), {
+    task_id: 'task-2', status: 'preso',
+  });
+  assert.equal('version' in weeklyCommitmentPayload({ result: 'Result' }), false);
+  assert.equal(weeklyCommitmentFromApi(null), null);
+  assert.deepEqual(weeklyPpcFromApi(null), null);
+});
+
+test('the weekly module stays pure and DOM-free', () => {
+  assert.doesNotMatch(moduleSource, /\bdocument\./);
+  assert.doesNotMatch(moduleSource, /\bwindow\./);
+  assert.doesNotMatch(moduleSource, /\bfetch\(/);
+  assert.doesNotMatch(moduleSource, /\blocalStorage|\bsessionStorage/);
+  assert.match(moduleSource, /export function weeklyDetailMarkup/);
+  assert.match(moduleSource, /export function weeklyPpcMarkup/);
+  assert.match(moduleSource, /export function weeklyListMarkup/);
+  assert.match(moduleSource, /export function weeklyErrorMessage/);
+  assert.match(moduleSource, /export const weeklyMessageKeys/);
+});
+
+test('the shell wires lookahead as the third La Regia entry, online-only and without a write queue', () => {
+  assert.equal(initialView({ width: 1280, hash: '#lookahead' }), 'lookahead');
+  assert.equal(NAV_ITEMS.includes('lookahead'), true);
+  assert.equal(navLabel('lookahead'), 'lookahead');
+  assert.equal(messages.it.lookahead, 'Lookahead settimanale');
+  assert.equal(messages.en.lookahead, 'Weekly lookahead');
+  assert.deepEqual(navHubs().find(hub => hub.id === 'regia').items, ['today', 'overview', 'lookahead']);
+  assert.deepEqual(navHubs({ tasks: false }).find(hub => hub.id === 'regia').items, ['today', 'overview']);
+  assert.deepEqual(visibleModules(['lookahead'], { tasks: true }), ['lookahead']);
+  assert.deepEqual(visibleModules(['lookahead'], { tasks: false }), []);
+
+  const renderer = appSource.slice(appSource.indexOf('function lookaheadViewContext('),
+    appSource.indexOf('function renderItp()'));
+  assert.ok(renderer.length > 0);
+  assert.match(renderer, /if \(view !== 'lookahead' \|\| !moduleVisible\('lookahead'\)\) return;/);
+  assert.match(renderer, /offline \|\| !navigator\.onLine/);
+  assert.match(renderer, /empty\('coreOnlineOnly', 'coreOnlineHint'\)/);
+  assert.match(renderer, /freshApi\.listCommitments\(selected/);
+  assert.match(renderer, /freshApi\.getCommitment\(siteId, id\)/);
+  assert.match(renderer, /freshApi\.getWeekPpc\(selected, week\)/);
+  assert.match(renderer, /weeklyErrorMessage\(error, t\)/);
+  assert.doesNotMatch(renderer, /addOp|queueOp|enqueue|localStorage|sessionStorage/);
+  assert.match(appSource, /lookahead: renderLookahead/);
+  assert.match(appSource, /lookahead: 'moduli\/attivita\/'/);
+  assert.match(appSource, /module !== 'punch' && module !== 'lookahead'/);
+  assert.match(appSource, /'lookahead-reload': \(\) => \{ lookaheadDetailId = null; invalidateLookahead\(siteId\); render\(\); \}/);
+  assert.match(appSource, /'lookahead-week-prev':/);
+  assert.match(appSource, /'lookahead-week-next':/);
+  assert.match(appSource, /'lookahead-open': \(\) => \{ void showLookaheadDetail\(id\); \}/);
+
+  const selectSite = appSource.slice(appSource.indexOf('function selectSite(id)'),
+    appSource.indexOf('function showModal('));
+  assert.match(selectSite, /weeklyCache\.clear\(\); weeklyLoading\.clear\(\)/);
+  assert.match(selectSite, /lookaheadDetailCache\.clear\(\)/);
+  assert.match(selectSite, /lookaheadEpoch \+= 1/);
+  const clearSession = appSource.slice(appSource.indexOf('function clearSession('),
+    appSource.indexOf('// Counts pending 401 invalidations'));
+  assert.match(clearSession, /weeklyCache\.clear\(\); weeklyLoading\.clear\(\)/);
+  assert.match(clearSession, /lookaheadDetailCache\.clear\(\)/);
+  assert.match(clearSession, /lookaheadEpoch \+= 1/);
+  const invalidate = appSource.slice(appSource.indexOf('function invalidateLookahead('),
+    appSource.indexOf('async function loadLookaheadWeekData('));
+  assert.match(invalidate, /lookaheadEpoch \+= 1/);
+});
+
+test('a failed commitment list read propagates to the renderer and is never cached', async () => {
+  // The loader must not swallow a list failure into an empty list.
+  const start = appSource.indexOf('async function loadLookaheadWeekData(');
+  const end = appSource.indexOf('function lookaheadWeekEntry(', start);
+  assert.ok(start >= 0 && end > start);
+  const loaderSource = appSource.slice(start, end);
+  assert.doesNotMatch(loaderSource, /listCommitments[\s\S]*?\.catch\(/);
+  const failure = Object.assign(new Error('list failed'), { code: 'API_ERROR', status: 500 });
+  const runtime = api => new Function('freshApi', 'WEEKLY_LIST_LIMIT',
+    `${loaderSource}; return loadLookaheadWeekData;`)(api, WEEKLY_LIST_LIMIT);
+  const failingList = runtime({
+    listCommitments: async () => { throw failure; },
+    getWeekPpc: async () => ({ status: 'consolidated', published: true }),
+  });
+  await assert.rejects(() => failingList('site-1', '2026-01-05'), error => error === failure);
+  // A non-409 PPC failure also propagates.
+  const failingPpc = runtime({
+    listCommitments: async () => [{ id: 'commitment-1', status: 'proposto' }],
+    getWeekPpc: async () => { throw Object.assign(new Error('ppc failed'), { code: 'API_ERROR', status: 500 }); },
+  });
+  await assert.rejects(() => failingPpc('site-1', '2026-01-05'), /ppc failed/);
+  // A week over with open outcomes still keeps the list and reports no PPC.
+  const openOutcomes = runtime({
+    listCommitments: async () => [{ id: 'commitment-1', status: 'preso' }],
+    getWeekPpc: async () => { throw Object.assign(new Error('open'), { code: 'WEEK_OUTCOMES_OPEN', status: 409 }); },
+  });
+  const result = await openOutcomes('site-1', '2026-01-05');
+  assert.equal(result.rows.length, 1);
+  assert.equal(result.ppc, null);
+
+  // The renderer shows the error state in both the strip and the selected week
+  // list, and the cache write happens only after a successful load.
+  const renderer = appSource.slice(appSource.indexOf('function lookaheadViewContext('),
+    appSource.indexOf('function renderItp()'));
+  const stripBlock = renderer.slice(renderer.indexOf('const entries = [];'),
+    renderer.indexOf('// The selected week list.'));
+  assert.match(stripBlock, /catch \(error\) \{ failure = error; break; \}/);
+  assert.match(stripBlock, /if \(failure\) \{\s*strip\.innerHTML = `<p role="alert">\$\{esc\(weeklyErrorMessage\(failure, t\)\)\}<\/p>`;/);
+  assert.match(stripBlock, /weeklyCache\.set\(lookaheadCacheKey\(session\?\.user\?\.id, selected, week\), data\)/);
+  const listBlock = renderer.slice(renderer.indexOf('// The selected week list'));
+  assert.match(listBlock, /catch \(error\) \{[\s\S]*?currentList\.innerHTML = `<p role="alert">\$\{esc\(weeklyErrorMessage\(error, t\)\)\}<\/p>`;[\s\S]*?return;/);
+});
+
+test('an invalidation during a pending lookahead read discards the stale response', async () => {
+  assert.ok(LOOKAHEAD_PAST_WEEKS >= 1);
+  const pending = new Map();
+  const list = (selected, filters) => new Promise(resolve => pending.set(filters.week_start, resolve));
+  const ui = lookaheadUi({ list, ppc: async () => ({ status: 'no_plan', published: false }) });
+  const { context, nodes } = ui;
+  context.renderLookahead();
+  // The strip and the selected week both have a request in flight.
+  assert.equal(pending.size, 2);
+  // A reload/invalidation while the reads are pending bumps the epoch.
+  context.invalidateLookahead('site-1');
+  const epoch = context.lookaheadEpoch;
+  // The old responses resolve after the invalidation.
+  for (const [week, resolve] of pending) resolve([{ id: `old-${week}`, status: 'proposto' }]);
+  await new Promise(resolve => setImmediate(resolve));
+  // The stale responses enter neither the cache nor the rendered list.
+  assert.equal(context.weeklyCache.size, 0);
+  assert.equal(context.lookaheadDetailCache.size, 0);
+  assert.doesNotMatch(nodes['#lookahead-current'].innerHTML, /old-/);
+  assert.doesNotMatch(nodes['#lookahead-strip'].innerHTML, /old-/);
+
+  // A read that completes in the same epoch is cached normally.
+  const fresh = lookaheadUi({
+    list: async (selected, filters) => [{ id: `new-${filters.week_start}`, status: 'proposto' }],
+    ppc: async () => ({ status: 'no_plan', published: false }),
+  });
+  fresh.context.renderLookahead();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(fresh.context.weeklyCache.size, LOOKAHEAD_WEEKS + 1);
+  assert.match(fresh.nodes['#lookahead-current'].innerHTML, /new-2026-01-05/);
+
+  // The detail cache follows the same epoch rule.
+  const detailResolvers = [];
+  const detailUi = lookaheadUi({
+    list: async () => [], ppc: async () => ({ status: 'no_plan', published: false }),
+    detail: () => new Promise(resolve => detailResolvers.push(resolve)),
+  });
+  detailUi.context.lookaheadDetailId = 'commitment-1';
+  detailUi.context.renderLookahead();
+  await Promise.resolve();
+  assert.equal(detailResolvers.length, 1);
+  detailUi.context.invalidateLookahead('site-1');
+  detailResolvers[0]({ id: 'commitment-1', result: 'stale detail' });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(detailUi.context.lookaheadDetailCache.size, 0);
+  assert.doesNotMatch(detailUi.nodes['#main'].innerHTML, /stale detail/);
+});
+
+test('week navigation selects concluded past weeks while the strip stays on future weeks', async () => {
+  const listCalls = [];
+  const ppcCalls = [];
+  const ui = lookaheadUi({
+    list: async (selected, filters) => {
+      listCalls.push(filters.week_start);
+      return [{ id: `commitment-${filters.week_start}`, status: 'mantenuto', task_title: 'Synthetic task' }];
+    },
+    ppc: async (selected, week) => {
+      ppcCalls.push(week);
+      return week === '2025-12-29'
+        ? { status: 'consolidated', published: true, applicable: true, consolidated: true,
+          numerator: 5, denominator: 5, percentage: 100, open_outcomes: 0 }
+        : { status: 'no_plan', published: false };
+    },
+  });
+  const { context, nodes } = ui;
+  assert.equal(LOOKAHEAD_PAST_WEEKS, 12);
+  // The offset can walk into the past, clamped to the past horizon.
+  context.lookaheadOffset = -1;
+  assert.equal(context.lookaheadSelectedWeek(), '2025-12-29');
+  const bounds = context.lookaheadOffsetBounds();
+  assert.equal(bounds.min, -LOOKAHEAD_PAST_WEEKS);
+  assert.equal(bounds.max, LOOKAHEAD_WEEKS);
+  context.lookaheadOffset = -1000;
+  assert.equal(context.lookaheadSelectedWeek(), addDays('2026-01-05', 7 * -LOOKAHEAD_PAST_WEEKS));
+  // The strip lists only the future weeks after the current one.
+  assert.deepEqual([...context.lookaheadFutureWeeks()],
+    ['2026-01-12', '2026-01-19', '2026-01-26', '2026-02-02']);
+  context.lookaheadOffset = -1;
+  context.renderLookahead();
+  await new Promise(resolve => setImmediate(resolve));
+  // The concluded week is requested and its consolidated PPC is visible.
+  assert.ok(listCalls.includes('2025-12-29'));
+  assert.ok(ppcCalls.includes('2025-12-29'));
+  assert.match(nodes['#lookahead-current'].innerHTML, /Consolidato/);
+  assert.match(nodes['#lookahead-current'].innerHTML, /5\/5 · 100\.0%/);
+  // The strip stays on the future weeks and never shows the past selection.
+  assert.match(nodes['#lookahead-strip'].innerHTML, /data-week="2026-01-12"/);
+  assert.doesNotMatch(nodes['#lookahead-strip'].innerHTML, /2025-12-29/);
+
+  // The handlers move the selection across the full range and the epoch guards
+  // past and future navigation.
+  assert.match(appSource, /'lookahead-week-prev': \(\) => \{ lookaheadDetailId = null; lookaheadOffset = Math\.max\(lookaheadOffsetBounds\(\)\.min, lookaheadOffset - 1\); lookaheadEpoch \+= 1; render\(\); \}/);
+  assert.match(appSource, /'lookahead-week-next': \(\) => \{ lookaheadDetailId = null; lookaheadOffset = Math\.min\(lookaheadOffsetBounds\(\)\.max, lookaheadOffset \+ 1\); lookaheadEpoch \+= 1; render\(\); \}/);
+});
+
+test('the detail has a back action and the selection resets on site or session change', async () => {
+  const detailCalls = [];
+  const listCalls = [];
+  const ui = lookaheadUi({
+    list: async (selected, filters) => {
+      listCalls.push([selected, filters.week_start]);
+      return [{ id: 'commitment-1', status: 'preso', task_title: 'Synthetic task', promised_day: '2026-01-08' }];
+    },
+    ppc: async () => ({ status: 'no_plan', published: false }),
+    detail: async (selected, id) => { detailCalls.push([selected, id]); return commitment({ id }); },
+  });
+  const { context, nodes } = ui;
+  assert.deepEqual(Object.keys(context.__commands).sort(),
+    ['lookahead-back', 'lookahead-open', 'lookahead-reload', 'lookahead-week-next', 'lookahead-week-prev']);
+
+  // Open the detail through the real command handler.
+  context.id = 'commitment-1';
+  context.__commands['lookahead-open']();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(detailCalls, [['site-1', 'commitment-1']]);
+  assert.equal(context.lookaheadDetailId, 'commitment-1');
+  assert.match(nodes['#main'].innerHTML, /weekly-detail/);
+  assert.match(nodes['#main'].innerHTML, /data-command="lookahead-back"/);
+
+  // Back returns to the list and clears the selection.
+  context.__commands['lookahead-back']();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(context.lookaheadDetailId, null);
+  assert.doesNotMatch(nodes['#main'].innerHTML, /weekly-detail/);
+  assert.match(nodes['#lookahead-current'].innerHTML, /weekly-list/);
+  assert.match(nodes['#lookahead-current'].innerHTML, /data-id="commitment-1"/);
+  assert.doesNotMatch(nodes['#main'].innerHTML, /data-command="lookahead-back"/);
+
+  // Reopen the detail, then simulate a site switch: the selection is cleared
+  // by selectSite and the old commitment id is never requested again.
+  context.id = 'commitment-1';
+  context.__commands['lookahead-open']();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(detailCalls.length, 2);
+  const callsBeforeSwitch = listCalls.length;
+  context.siteId = 'site-2';
+  context.lookaheadDetailId = null;
+  context.lookaheadOffset = 0;
+  context.lookaheadEpoch += 1;
+  context.renderLookahead();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(detailCalls.length, 2, 'the old commitment id must not be requested after the site switch');
+  assert.ok(listCalls.slice(callsBeforeSwitch).every(([selected]) => selected === 'site-2'));
+  assert.equal(context.lookaheadDetailId, null);
+
+  // Session reset: the selection and offset are cleared, the epoch invalidated
+  // and the old detail id is not requested again.
+  context.lookaheadDetailId = 'commitment-1';
+  context.lookaheadOffset = -2;
+  const detailBeforeReset = detailCalls.length;
+  context.lookaheadDetailId = null;
+  context.lookaheadOffset = 0;
+  context.lookaheadEpoch += 1;
+  context.weeklyCache.clear();
+  context.lookaheadDetailCache.clear();
+  context.renderLookahead();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(detailCalls.length, detailBeforeReset);
+  assert.equal(context.lookaheadDetailId, null);
+  assert.equal(context.lookaheadOffset, 0);
+
+  // The week navigation leaves the detail and moves to the selected week.
+  context.lookaheadDetailId = 'commitment-1';
+  context.__commands['lookahead-week-prev']();
+  assert.equal(context.lookaheadDetailId, null);
+  assert.equal(context.lookaheadOffset, -1);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.doesNotMatch(nodes['#main'].innerHTML, /weekly-detail/);
+
+  // Source: selectSite and clearSession reset the selection and the offset.
+  const selectSite = appSource.slice(appSource.indexOf('function selectSite(id)'),
+    appSource.indexOf('function showModal('));
+  assert.match(selectSite, /lookaheadDetailId = null/);
+  assert.match(selectSite, /lookaheadOffset = 0/);
+  const clearSession = appSource.slice(appSource.indexOf('function clearSession('),
+    appSource.indexOf('// Counts pending 401 invalidations'));
+  assert.match(clearSession, /lookaheadDetailId = null/);
+  assert.match(clearSession, /lookaheadOffset = 0/);
+  assert.match(appSource, /'lookahead-back': \(\) => \{ lookaheadDetailId = null; lookaheadEpoch \+= 1; render\(\); \}/);
+});
+
+test('the service worker, browser allowlists and styles ship the lookahead module', () => {
+  assert.match(swSource, /'\.\/weekly-commitments-ui\.mjs'/);
+  assert.match(swSource, /const VERSION = 'siteassistant-v15-135';/);
+  const swVersion = Number(/const VERSION = 'siteassistant-v15-(\d+)'/.exec(swSource)?.[1]);
+  assert.ok(swVersion >= 135, `cache version ${swVersion}`);
+  assert.match(browserC03, /'weekly-commitments-ui\.mjs'/);
+  assert.match(browserQuality, /'weekly-commitments-ui\.mjs'/);
+  assert.match(browserAssets, /'weekly-commitments-ui\.mjs'/);
+  assert.match(browserPlaces, /'weekly-commitments-ui\.mjs'/);
+  const badgeReset = cssSource.indexOf('.badge { background: var(--surface-2); color: var(--ink-2); border-color: var(--rule); }');
+  assert.ok(badgeReset >= 0);
+  for (const selector of ['.badge.weekly-status-proposto', '.badge.weekly-status-preso',
+    '.badge.weekly-status-mantenuto', '.badge.weekly-status-mancato', '.badge.weekly-status-annullato']) {
+    const at = cssSource.indexOf(selector);
+    assert.ok(at > badgeReset, `${selector} must follow the .badge reset`);
+    const body = cssSource.slice(at, cssSource.indexOf('}', at));
+    assert.doesNotMatch(body, /#[0-9a-f]{3,8}/i, `${selector} must use tokens`);
+    assert.match(body, /var\(--/);
+  }
+  for (const selector of ['.weekly-list', '.weekly-row', '.weekly-row-open', '.weekly-detail', '.weekly-timeline',
+    '.weekly-ppc', '.weekly-weeknav', '.weekly-lookahead']) {
+    assert.ok(cssSource.includes(selector), `${selector} must be styled`);
+  }
+});

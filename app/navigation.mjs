@@ -5,7 +5,7 @@ import { NAV_HUBS, navHubs, visibleModules } from './domain.mjs';
 // `report` and `reporting` are deliberately absent: they are reached from
 // the overview and the settings, never from the shell navigation.
 export const NAV_ITEMS = [
-  'today', 'overview',
+  'today', 'overview', 'lookahead',
   'tasks', 'diary', 'progress', 'deviations', 'bookings', 'wbs',
   'itp', 'wirs', 'quality', 'punch', 'hse', 'handover', 'areas', 'certifications',
   'logistics', 'places', 'assets', 'tools',

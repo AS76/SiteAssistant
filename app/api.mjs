@@ -189,6 +189,45 @@ export const punchPayload = input => {
   }
   return result;
 };
+// Weekly commitments: the wire keeps snake_case; the UI consumes camelCase
+// with the nested events rebuilt.
+export const weeklyCommitmentFromApi = row => row ? {
+  ...camelRecord(row),
+  events: Array.isArray(row.events) ? row.events.map(camelRecord) : [],
+} : row;
+const weeklyCommitmentFields = {
+  id: 'id', siteId: 'site_id', taskId: 'task_id', supersedesId: 'supersedes_id',
+  proposedById: 'proposed_by_id', takenById: 'taken_by_id', recordedById: 'recorded_by_id',
+  responsibleKind: 'responsible_kind', responsibleName: 'responsible_name',
+  result: 'result', criterion: 'criterion', confirmationForm: 'confirmation_form',
+  promisedDay: 'promised_day', takenAt: 'taken_at', status: 'status',
+  statusReasonCode: 'status_reason_code', statusReasonNote: 'status_reason_note',
+  closedById: 'closed_by_id', closedAt: 'closed_at',
+  confirmedById: 'confirmed_by_id', confirmedAt: 'confirmed_at',
+  confirmationSource: 'confirmation_source', confirmationAdmissible: 'confirmation_admissible',
+  version: 'version', createdAt: 'created_at', updatedAt: 'updated_at',
+  deadlineAt: 'deadline_at',
+};
+export const weeklyCommitmentPayload = input => {
+  const result = {};
+  for (const [camel, wire] of Object.entries(weeklyCommitmentFields)) {
+    if (Object.hasOwn(input, camel)) result[wire] = input[camel];
+    else if (Object.hasOwn(input, wire)) result[wire] = input[wire];
+  }
+  return result;
+};
+// The PPC row is mostly camelCase already; the counters of cancellations and
+// of the additions after publication are rebuilt as explicit objects.
+export const weeklyPpcFromApi = row => {
+  if (!row) return row;
+  const mapped = camelRecord(row);
+  return {
+    ...mapped,
+    cancellations: Array.isArray(mapped.cancellations) ? mapped.cancellations : [],
+    addedAfterPublication: mapped.addedAfterPublication
+      ?? { total: 0, open: 0, kept: 0 },
+  };
+};
 export const impactFromApi = row => ({ ...camelRecord(row), ...(row.deviations ? { deviations: row.deviations.map(deviationFromApi) } : {}) });
 export const toolFromApi = camelRecord;
 const toolFields = ['name', 'code', 'company', 'status', 'location', 'notes'];
@@ -770,6 +809,15 @@ export function createApi({ baseUrl = DEFAULT_BASE_URL, fetchImpl = globalThis.f
     deleteQualityWirAttachment: (id, attachmentId) => request(
       `/api/quality/wirs/${encodeURIComponent(id)}/attachments/${encodeURIComponent(attachmentId)}`,
       undefined, { method: 'DELETE' }),
+    // Weekly commitments read model: list with the week/day/status filters
+    // (the proposals without a day are kept), detail with the deadline and
+    // the events, and the PPC of a published week.
+    listCommitments: async (siteId, filters = {}) => (await request(
+      `/api/sites/${encodeURIComponent(siteId)}/commitments${query(filters)}`)).map(weeklyCommitmentFromApi),
+    getCommitment: async (siteId, id) => weeklyCommitmentFromApi(await request(
+      `/api/sites/${encodeURIComponent(siteId)}/commitments/${encodeURIComponent(id)}`)),
+    getWeekPpc: async (siteId, weekStart) => weeklyPpcFromApi(await request(
+      `/api/sites/${encodeURIComponent(siteId)}/commitments/weeks/${encodeURIComponent(weekStart)}/ppc`)),
     listAttachments: (filters = {}) => request(`/api/attachments${query(filters)}`),
     createAttachment: async ({ blob, ...input }, options) => request('/api/attachments', {
       ...input, content_type: blob.type, data_base64: await base64File(blob),

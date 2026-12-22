@@ -254,6 +254,7 @@ import './auth-temporal-boundary.test.mjs';
 import './ui-labels.test.mjs';
 import './geocode.test.mjs';
 import './weekly-commitments.test.mjs';
+import './weekly-commitments-ui.test.mjs';
 import './pr-language.test.mjs';
 import './rr-a-fixes.test.mjs';
 import './public-cover.test.mjs';

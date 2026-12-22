@@ -611,5 +611,111 @@ for (const driver of ['sqlite', 'pg']) {
       checked(t, await propose(f, taskId), 403, 'MODULE_FORBIDDEN');
       t.assert.strictEqual((await db.all('SELECT * FROM weekly_commitments WHERE site_id = ?', f.site.id)).length, 0);
     });
+
+    await t.test('list and detail are read-only and gated like the week PPC', async () => {
+      const a = await fixture('read gates A');
+      const b = await fixture('read gates B');
+      const proposal = checked(t, await propose(a, await a.task()), 201);
+      // An outsider cannot read either endpoint.
+      checked(t, await request(`/api/sites/${a.site.id}/commitments`, { cookie: outsiderCookie }), 403, 'FORBIDDEN');
+      checked(t, await request(`/api/sites/${a.site.id}/commitments/${proposal.id}`, { cookie: outsiderCookie }), 403, 'FORBIDDEN');
+      // A viewer can read the list and the detail.
+      const list = checked(t, await a.send('', { cookie: a.cookies.viewer }), 200);
+      t.assert.equal(Array.isArray(list), true);
+      t.assert.equal(list.length, 1);
+      const detail = checked(t, await a.send(`/${proposal.id}`, { cookie: a.cookies.viewer }), 200);
+      t.assert.equal(detail.id, proposal.id);
+      // A commitment of another site is not reachable through this site's path.
+      t.assert.deepEqual(checked(t, await b.send('', { cookie: b.cookies.owner }), 200), []);
+      checked(t, await b.send(`/${proposal.id}`, { cookie: b.cookies.owner }), 404, 'COMMITMENT_NOT_FOUND');
+      // A non-UUID id is rejected as invalid input.
+      checked(t, await a.send('/not-a-uuid', { cookie: a.cookies.owner }), 400, 'VALIDATION_ERROR');
+      // The module gate applies to both reads too.
+      await db.run(`INSERT INTO member_module_access (id, site_id, user_id, module, allowed, created_at, updated_at)
+        VALUES (?, ?, ?, 'tasks', FALSE, ?, ?)`,
+      randomUUID(), a.site.id, a.users.editor.id, new Date().toISOString(), new Date().toISOString());
+      checked(t, await a.send('', { cookie: a.cookies.editor }), 403, 'MODULE_FORBIDDEN');
+      checked(t, await a.send(`/${proposal.id}`, { cookie: a.cookies.editor }), 403, 'MODULE_FORBIDDEN');
+    });
+
+    await t.test('list filters by week, interval and status and keeps dayless proposals', async () => {
+      const f = await fixture('read list');
+      const daylessTask = await f.task(f.site.id, 'Synthetic Company');
+      const promisedTask = await f.task();
+      const dayless = checked(t, await propose(f, daylessTask), 201);
+      const promised = checked(t, await propose(f, promisedTask), 201);
+      checked(t, await take(f, promised.id), 200);
+      // The week interval crosses the promised day and keeps the proposal without a day.
+      const weekRows = checked(t, await f.send(`?week_start=${WEEK}`, { cookie: f.cookies.viewer }), 200);
+      t.assert.deepEqual(weekRows.map(row => row.id), [promised.id, dayless.id]);
+      t.assert.equal(weekRows[0].status, 'preso');
+      t.assert.equal(weekRows[0].promised_day, PROMISED);
+      t.assert.equal(typeof weekRows[0].deadline_at, 'string');
+      t.assert.equal(weekRows[0].task_title, 'Synthetic commitment task read list');
+      t.assert.equal(weekRows[0].task_status, 'todo');
+      t.assert.equal(weekRows[1].status, 'proposto');
+      t.assert.equal(weekRows[1].promised_day, null);
+      t.assert.equal(weekRows[1].task_title, 'Synthetic commitment task read list');
+      t.assert.equal(weekRows[1].task_company, 'Synthetic Company');
+      t.assert.equal(weekRows[1].deadline_at, undefined);
+      // An interval that excludes the promised day drops the taken promise but
+      // still returns the dayless proposal.
+      const interval = checked(t, await f.send('?from=2026-01-12&to=2026-01-19', { cookie: f.cookies.viewer }), 200);
+      t.assert.deepEqual(interval.map(row => row.id), [dayless.id]);
+      // The status filter narrows the rows.
+      const takenRows = checked(t, await f.send(`?week_start=${WEEK}&status=preso`, { cookie: f.cookies.viewer }), 200);
+      t.assert.deepEqual(takenRows.map(row => row.id), [promised.id]);
+      const proposedRows = checked(t, await f.send(`?week_start=${WEEK}&status=proposto`, { cookie: f.cookies.viewer }), 200);
+      t.assert.deepEqual(proposedRows.map(row => row.id), [dayless.id]);
+      // Invalid filters are refused.
+      checked(t, await f.send('?from=2026-01-05', { cookie: f.cookies.viewer }), 400, 'VALIDATION_ERROR');
+      checked(t, await f.send('?week_start=2026-01-06', { cookie: f.cookies.viewer }), 400, 'VALIDATION_ERROR');
+      checked(t, await f.send('?from=2026-01-12&to=2026-01-05', { cookie: f.cookies.viewer }), 400, 'VALIDATION_ERROR');
+      checked(t, await f.send('?status=unknown', { cookie: f.cookies.viewer }), 400, 'VALIDATION_ERROR');
+      checked(t, await f.send('?limit=0', { cookie: f.cookies.viewer }), 400, 'VALIDATION_ERROR');
+      checked(t, await f.send('?limit=501', { cookie: f.cookies.viewer }), 400, 'VALIDATION_ERROR');
+    });
+
+    await t.test('detail returns the deadline and the ordered events', async () => {
+      const f = await fixture('read detail');
+      const taskId = await f.task(f.site.id, 'Synthetic Company');
+      const created = checked(t, await propose(f, taskId), 201);
+      const commitment = checked(t, await take(f, created.id), 200);
+      checked(t, await publish(f), 201);
+      checked(t, await outcome(f, commitment.id, {
+        outcome: 'mancato', reason_code: 'materials', reason_note: 'Delivery slipped',
+      }), 200);
+      const detail = checked(t, await f.send(`/${commitment.id}`, { cookie: f.cookies.viewer }), 200);
+      t.assert.equal(detail.id, commitment.id);
+      // The detail carries the joined task fields, scoped to the site.
+      t.assert.equal(detail.task_title, 'Synthetic commitment task read detail');
+      t.assert.equal(detail.task_status, 'todo');
+      t.assert.equal(detail.task_company, 'Synthetic Company');
+      const site = await db.get('SELECT time_zone, day_cutoff_time FROM sites WHERE id = ?', f.site.id);
+      t.assert.equal(detail.deadline_at, commitmentDeadline(PROMISED, {
+        timeZone: site.time_zone, cutoff: site.day_cutoff_time,
+      }));
+      t.assert.deepEqual(detail.events.map(event => event.action), ['proposed', 'taken', 'missed']);
+      const timestamps = detail.events.map(event => event.at);
+      t.assert.deepEqual(timestamps, [...timestamps].sort());
+      const missed = detail.events.at(-1);
+      t.assert.equal(missed.from_status, 'preso');
+      t.assert.equal(missed.to_status, 'mancato');
+      t.assert.equal(missed.reason_code, 'materials');
+      t.assert.equal(missed.reason_note, 'Delivery slipped');
+      t.assert.equal(typeof missed.id, 'string');
+      t.assert.equal(typeof missed.actor_id, 'string');
+      t.assert.equal(typeof missed.recorded_by_id, 'string');
+      t.assert.equal('site_id' in missed, false);
+      t.assert.equal('commitment_id' in missed, false);
+      // A missing commitment is not found, never an empty object.
+      checked(t, await f.send(`/${randomUUID()}`, { cookie: f.cookies.owner }), 404, 'COMMITMENT_NOT_FOUND');
+      // A dayless proposal has no deadline yet and only the proposal event.
+      const other = await fixture('read detail dayless');
+      const proposal = checked(t, await propose(other, await other.task()), 201);
+      const proposalDetail = checked(t, await other.send(`/${proposal.id}`, { cookie: other.cookies.viewer }), 200);
+      t.assert.equal(proposalDetail.deadline_at, undefined);
+      t.assert.deepEqual(proposalDetail.events.map(event => event.action), ['proposed']);
+    });
   });
 }
