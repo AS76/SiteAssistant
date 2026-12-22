@@ -238,6 +238,7 @@ const shiftStamp = (value, delta) => {
   moved.setUTCDate(moved.getUTCDate() + delta);
   return `${moved.toISOString().slice(0, 10)}${value.slice(10)}`;
 };
+const addDaysForTest = (day, delta) => shiftStamp(day, delta);
 
 function dateLeaves(value, path = '$', leaves = []) {
   if (typeof value === 'string') {
@@ -363,6 +364,26 @@ test('every fixture date is the anchor dataset translated by the reference delta
   const afterNorth = dateLeaves(moved.north, 'north');
   assert.equal(afterNorth.length, beforeNorth.length, 'north: the shifted build has a different number of dates');
   const calendars = northlineCalendars(anchor.north.dataset, moved.north.dataset, deltas.north);
+  // Weekly fixture dates that belong to the published Monday-to-Monday week
+  // follow that week's Monday, including when the shifted working-day beat no
+  // longer falls on a Monday. Reference-day promises stay on the working grid.
+  const snapshotWeeks = dataset => new Map((dataset.get('weekly_commitment_snapshots') ?? [])
+    .map(row => [row.site_id, row.week_start]));
+  const anchorWeeks = snapshotWeeks(anchor.north.dataset);
+  const movedWeeks = snapshotWeeks(moved.north.dataset);
+  const frozenStatuses = new Set(['mantenuto', 'mancato', 'annullato']);
+  const anchorCommitments = new Map((anchor.north.dataset.get('weekly_commitments') ?? [])
+    .map(row => [row.id, row]));
+  const weekAnchoredRow = (table, row) => {
+    if (table === 'weekly_commitment_snapshots' || table === 'weekly_commitment_snapshot_items') return true;
+    if (table === 'weekly_commitments') return frozenStatuses.has(row.status);
+    if (table === 'weekly_commitment_events') {
+      if (row.snapshot_id) return true;
+      const commitment = anchorCommitments.get(row.commitment_id);
+      return Boolean(commitment && frozenStatuses.has(commitment.status));
+    }
+    return false;
+  };
   const expectFromBase = (calendar, baseAnchorDay, targetAnchorDay, suffix) => {
     const index = calendar.indexByDay.get(baseAnchorDay);
     if (index === undefined) return null;
@@ -398,7 +419,13 @@ test('every fixture date is the anchor dataset translated by the reference delta
     // 730 days from installation, the HSE follow-up two days after the inspection,
     // a correspondence due date the entry's due days after its creation, and a
     // night entry or booking is written on the morning of the following day.
-    if (table === 'assets' && column === 'warranty_end') {
+    if (siteId && weekAnchoredRow(table, anchorRow)) {
+      const anchorWeek = anchorWeeks.get(siteId);
+      const movedWeek = movedWeeks.get(siteId);
+      if (anchorWeek && movedWeek) {
+        expected = `${addDaysForTest(movedWeek, dayIndex(anchorDay) - dayIndex(anchorWeek))}${suffix}`;
+      }
+    } else if (table === 'assets' && column === 'warranty_end') {
       expected = expectFromBase(calendar, anchorRow.installed_on, anchorDay, suffix);
     } else if (table === 'hse_inspections' && column === 'next_due_on') {
       expected = expectFromBase(calendar, anchorRow.performed_on, anchorDay, suffix);

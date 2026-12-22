@@ -9,6 +9,7 @@ import {
 } from '../server/seed-northline.mjs';
 import { computeExceptions } from '../server/exceptions.mjs';
 import { getCommitment, getWeekPpc, listCommitments, publishWeek } from '../server/weekly-commitments.mjs';
+import { weekStart } from '../server/operational-day.mjs';
 import { handoverContentHash } from '../server/handover-dossiers.mjs';
 import { exportZipChunks, prepareHandoverExport } from '../server/handover-export.mjs';
 import { MemoryObjectStorage } from './helpers/object-storage.mjs';
@@ -291,6 +292,43 @@ test('Northline weekly and handover fixtures apply, reapply, reset and reset-app
     const restored = await resetAndApply(db, { password });
     for (const [table, count] of Object.entries(counts)) {
       assert.equal(restored.inserted[table], count, `${table} reset-apply count`);
+    }
+  }));
+
+test('reference day 2026-11-20 keeps the fixture snapshot week on a Monday with readable PPC',
+  t => withDemoEnvironment(async () => {
+    const db = await wbsDatabase(t, 'sqlite');
+    await provisionDemoFixture(db);
+    const password = randomBytes(24).toString('base64url');
+    const seed = await northlineAt('2026-11-20');
+    await seed.apply(db, { password });
+    t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-11-20T12:00:00.000Z') });
+    for (const site of await northlineSites(db)) {
+      const owner = await siteOwner(db, site);
+      const snapshots = await db.all(
+        'SELECT * FROM weekly_commitment_snapshots WHERE site_id = ?', site.id);
+      assert.equal(snapshots.length, 1);
+      const snapshot = snapshots[0];
+      assert.equal(snapshot.week_start, weekStart(snapshot.week_start));
+      assert.equal(snapshot.week_start, '2026-11-09',
+        `${site.code}: snapshot week is the Monday of the shifted working week`);
+      assert.equal(new Date(`${snapshot.week_start}T00:00:00.000Z`).getUTCDay(), 1,
+        `${site.code}: snapshot week must start on Monday`);
+      const items = await db.all(
+        'SELECT * FROM weekly_commitment_snapshot_items WHERE snapshot_id = ? ORDER BY promised_day, id',
+        snapshot.id);
+      assert.equal(items.length, 3);
+      for (const item of items) {
+        assert.ok(item.promised_day >= snapshot.week_start, `${site.code}: item before snapshot week`);
+        assert.ok(item.promised_day < addDays(snapshot.week_start, 7), `${site.code}: item after snapshot week`);
+      }
+      const ppc = await getWeekPpc(db, site.id, snapshot.week_start, owner);
+      assert.equal(ppc.published, true);
+      assert.equal(ppc.consolidated, true);
+      assert.equal(ppc.provisional, false);
+      assert.equal(ppc.denominator, 3);
+      assert.equal(ppc.numerator, 1);
+      assert.equal(ppc.percentage, 33.3);
     }
   }));
 

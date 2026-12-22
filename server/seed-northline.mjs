@@ -1000,7 +1000,12 @@ export function buildDataset() {
     const area = code => local(AREAS[code]);
     const addSite = (table, row) => add(table, { ...scope, ...row });
     const refDay = offset => day(site.referenceIndex + offset);
-    const weekDay = offset => day(site.weekStartIndex + offset);
+    // The working-day beat of the published week can land on any weekday once
+    // the diary start shifts, so snap it to the Monday of that calendar week.
+    // Week-relative dates then count calendar days from the Monday: frozen
+    // commitments always stay inside the Monday-to-Monday snapshot week.
+    const snapshotWeekStart = mondayOf(day(site.weekStartIndex));
+    const weekDay = offset => addDays(snapshotWeekStart, offset);
     const context = { site, key, day, stamp, wbsId, owner, editor, verifier, local, company, area, add, addSite,
       refDay, weekDay };
 
@@ -2294,6 +2299,14 @@ const preservedChildren = new Map([
   ['handover_dossier_revisions', new Set(['handover_revision_refs',
     'handover_attestation_requirements', 'handover_attestations', 'release_decisions',
     'handover_execution_links'])],
+  // A surviving weekly commitment keeps its event trail and frozen snapshot
+  // items: a user publication can retain the commitment itself while the
+  // rebuild moves the reference day, and re-dating its events around the same
+  // immutable head would corrupt the history. The walk then reaches the
+  // surviving snapshot through its preserved items, which keeps its own items
+  // and publication event as well.
+  ['weekly_commitments', new Set(['weekly_commitment_events', 'weekly_commitment_snapshot_items'])],
+  ['weekly_commitment_snapshots', new Set(['weekly_commitment_snapshot_items', 'weekly_commitment_events'])],
 ]);
 
 async function removableKeys(tx, tables) {
