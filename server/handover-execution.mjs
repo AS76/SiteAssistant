@@ -317,6 +317,16 @@ export async function executionAccess(db, { siteId, targetKind, targetId, requir
     dependent: true, allowed: true, prerequisites };
 }
 
+// Serialize a dependent write with punch item creation before the owner module
+// takes its own row lock. The established order is site → target row, the same
+// order deleteAttachment uses when it locks the site and then a task.
+export async function lockExecutionSiteIfLinked(db, { siteId, targetKind, targetId, requirement } = {}) {
+  const links = await activeLinks(db, siteId, targetKind, targetId, requirement);
+  if (!links.length) return false;
+  await db.run('UPDATE sites SET id = id WHERE id = ?', siteId);
+  return true;
+}
+
 // Called by the module that owns the transition. A target without an active
 // link is untouched, so the rest of the application behaves as before.
 export async function requireExecutionRelease(db, { siteId, targetKind, targetId, requirement } = {}, user) {

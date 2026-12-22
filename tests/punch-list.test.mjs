@@ -4,8 +4,10 @@ import { randomUUID } from 'node:crypto';
 import { PGlite } from '@electric-sql/pglite';
 import { createServer } from '../server/http.mjs';
 import { migrate } from '../server/migrations/index.mjs';
-import { createSite } from '../server/repository.mjs';
-import { createPunchItem, punchCountsByArea, punchExceptionCounts } from '../server/punch-list.mjs';
+import { createSite, transitionTask } from '../server/repository.mjs';
+import {
+  createPunchItem, punchCountsByArea, punchExceptionCounts, recordPunchItemEvent, updatePunchItem,
+} from '../server/punch-list.mjs';
 import { translatePlaceholders } from '../server/storage/pg.mjs';
 import { authFixture, requestListener } from './helpers/auth.mjs';
 import { isPg, openSqliteTestDb, openTestDb } from './helpers/db.mjs';
@@ -526,6 +528,112 @@ for (const driver of ['sqlite', 'pg']) test(`punch list ${driver === 'pg' && !is
       `handover/execution-access?target_kind=task&target_id=${secondTask.id}&requirement=start`),
     409, 'release_prerequisite_not_met');
     checked(t, await transition(secondTask.id), 409, 'release_prerequisite_not_met');
+  });
+
+  await t.test('a dependent task verify locks the site before the task row', async () => {
+    const site = await newSite('lock order');
+    const placeId = await place(site, 'Synthetic lock-order room');
+    const prepared = await prepareDossier(site, 'Synthetic lock-order dossier', [
+      { refKind: 'place', refId: placeId },
+    ]);
+    checked(t, await decide(site, prepared.dossier.id, definedBody(prepared.revision.id)), 201);
+    const task = checked(t, await call('POST', '/api/tasks', {
+      as: 'owner',
+      body: { siteId: site.id, title: 'Synthetic lock-order task',
+        executor: 'Synthetic punch crew', verifier: 'Synthetic punch reviewer' },
+    }), 201);
+    checked(t, await call('POST', `/api/tasks/${task.id}/transition`, {
+      as: 'owner', body: { to: 'in_progress' },
+    }), 200);
+    checked(t, await call('POST', `/api/tasks/${task.id}/transition`, {
+      as: 'editor', body: { to: 'to_verify', note: 'Synthetic evidence' },
+    }), 200);
+    checked(t, await siteCall(site, 'POST', `handover/dossiers/${prepared.dossier.id}/execution-links`, {
+      body: { revisionId: prepared.revision.id, scopeKind: 'place', scopeRefId: placeId,
+        targetKind: 'task', targetId: task.id, requirement: 'verify' },
+    }), 201);
+
+    const locks = [];
+    const spy = {
+      ...db,
+      isUniqueViolation: error => db.isUniqueViolation(error),
+      transaction: fn => db.transaction(tx => fn({
+        ...tx,
+        run: async (sql, ...args) => {
+          const result = await tx.run(sql, ...args);
+          if (/^UPDATE (sites|tasks) SET id = id/.test(sql)) locks.push(sql);
+          return result;
+        },
+      })),
+    };
+    const closed = await transitionTask(spy, task.id, {
+      to: 'closed', waiver: true, reason: 'Synthetic waiver justification', note: 'Synthetic review',
+    }, auth.users.owner);
+    t.assert.equal(closed.status, 'closed');
+    const siteLock = locks.findIndex(sql => sql.startsWith('UPDATE sites SET id = id'));
+    const taskLock = locks.findIndex(sql => sql.startsWith('UPDATE tasks SET id = id'));
+    t.assert.ok(siteLock >= 0, JSON.stringify(locks));
+    t.assert.ok(taskLock >= 0, JSON.stringify(locks));
+    t.assert.ok(siteLock < taskLock, JSON.stringify(locks));
+  });
+
+  await t.test('role and quality module are rechecked after the site lock', async () => {
+    const site = await newSite('recheck');
+    const placeId = await place(site, 'Synthetic recheck room');
+    const teamId = await team(site);
+    const item = await createOk(site, { place_id: placeId, responsible_team_id: teamId });
+    const afterLockMutation = (mutationSql, mutationArgs) => ({
+      ...db,
+      isUniqueViolation: error => db.isUniqueViolation(error),
+      transaction: fn => db.transaction(async tx => {
+        let mutated = false;
+        return fn({
+          ...tx,
+          run: async (sql, ...args) => {
+            const result = await tx.run(sql, ...args);
+            if (!mutated && /^UPDATE sites SET id = id WHERE id = \?$/.test(sql)) {
+              mutated = true;
+              await tx.run(mutationSql, ...mutationArgs);
+            }
+            return result;
+          },
+        });
+      }),
+    });
+    const downgrade = afterLockMutation(
+      "UPDATE site_members SET role = 'viewer' WHERE site_id = ? AND user_id = ?",
+      [site.id, auth.users.editor.id]);
+    await assert.rejects(() => createPunchItem(downgrade, punchInput(site, {
+      place_id: placeId, responsible_team_id: teamId, title: 'Synthetic revoked create',
+    }), auth.users.editor), error => error.status === 403 && error.code === 'FORBIDDEN');
+    t.assert.equal(await db.get(`SELECT id FROM punch_items
+      WHERE site_id = ? AND title = 'Synthetic revoked create'`, site.id), undefined);
+
+    const updateDowngrade = afterLockMutation(
+      "UPDATE site_members SET role = 'viewer' WHERE site_id = ? AND user_id = ?",
+      [site.id, auth.users.editor.id]);
+    await assert.rejects(() => updatePunchItem(updateDowngrade, item.id, {
+      version: item.version, title: 'Synthetic revoked update',
+    }, auth.users.editor), error => error.status === 403 && error.code === 'FORBIDDEN');
+
+    const updateModule = afterLockMutation(
+      "UPDATE member_module_access SET allowed = FALSE WHERE site_id = ? AND user_id = ? AND module = 'quality'",
+      [site.id, auth.users.editor.id]);
+    await assert.rejects(() => updatePunchItem(updateModule, item.id, {
+      version: item.version, title: 'Synthetic revoked quality update',
+    }, auth.users.editor), error => error.status === 403 && error.code === 'MODULE_FORBIDDEN');
+
+    const transitionModule = afterLockMutation(
+      "UPDATE member_module_access SET allowed = FALSE WHERE site_id = ? AND user_id = ? AND module = 'quality'",
+      [site.id, auth.users.editor.id]);
+    await assert.rejects(() => recordPunchItemEvent(transitionModule, item.id, {
+      event: 'started', version: item.version,
+    }, auth.users.editor), error => error.status === 403 && error.code === 'MODULE_FORBIDDEN');
+
+    const unchanged = checked(t, await detail(item, 'viewer'), 200);
+    t.assert.equal(unchanged.title, item.title);
+    t.assert.equal(unchanged.status, 'open');
+    t.assert.equal(unchanged.version, item.version);
   });
 
   await t.test('isolation keeps items, readings, counts and decisions inside their site', async () => {

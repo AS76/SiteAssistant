@@ -243,6 +243,10 @@ export async function createPunchItem(db, input = {}, user) {
     await requireRole(tx, siteId, user, WRITE_ROLES);
     await requireModule(tx, siteId, user, 'quality');
     await lockPunchSite(tx, siteId);
+    // Recheck after the shared site lock so a concurrent role downgrade or
+    // module revocation cannot slip a write through the first check.
+    await requireRole(tx, siteId, user, WRITE_ROLES);
+    await requireModule(tx, siteId, user, 'quality');
     const placeId = placeProvided ? await placeReference(tx, siteId, payload.place_id) : null;
     const assetId = assetProvided ? await assetReference(tx, siteId, payload.asset_id) : null;
     const teamId = teamProvided ? await teamReference(tx, siteId, payload.responsible_team_id) : null;
@@ -348,6 +352,8 @@ export async function updatePunchItem(db, id, input = {}, user) {
       await lockPunchSite(tx, initial.site_id);
       const row = await findFor(tx, itemId, user.id);
       if (!row) throw notFound();
+      await requireRole(tx, row.site_id, user, WRITE_ROLES);
+      await requireModule(tx, row.site_id, user, 'quality');
       if (Number(row.version) !== version) throw conflict();
       if (row.status !== 'open') {
         fail(409, 'Only an open punch item can be edited.', 'PUNCH_ITEM_LOCKED');
@@ -424,6 +430,7 @@ export async function recordPunchItemEvent(db, id, input = {}, user) {
       await lockPunchSite(tx, initial.site_id);
       const row = await findFor(tx, itemId, user.id);
       if (!row) throw notFound();
+      await requireModule(tx, row.site_id, user, 'quality');
       if (Number(row.version) !== version) throw conflict();
 
       let status = row.status;

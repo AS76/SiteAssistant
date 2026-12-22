@@ -1002,6 +1002,15 @@ export async function transitionTask(db, id, input, user) {
     }
 
     const at = new Date().toISOString();
+    // A dependent transition takes the site lock before the task row lock, the
+    // same order as deleteAttachment (site → task). The release gate later
+    // rechecks state and punch blockers inside this transaction.
+    if (user) {
+      const { lockExecutionSiteIfLinked } = await import('./handover-execution.mjs');
+      await lockExecutionSiteIfLinked(tx, {
+        siteId: task.site_id, targetKind: 'task', targetId: task.id, requirement: action,
+      });
+    }
     let waiver = false, evidenceId = null;
     if (action === 'verify') {
       // Evidence deletion and formal acceptance take the same task lock.
