@@ -311,6 +311,17 @@ function retrySeconds(value) {
   return Number.isSafeInteger(seconds) && seconds > 0 ? seconds : undefined;
 }
 
+function dispositionFilename(value) {
+  const header = String(value || '');
+  const encoded = /filename\*\s*=\s*(?:UTF-8'')?([^;]+)/i.exec(header);
+  if (encoded) {
+    try { return decodeURIComponent(encoded[1].trim().replace(/^"|"$/g, '')); } catch { /* fall through */ }
+  }
+  const plain = /filename\s*=\s*(?:"([^"]*)"|([^;]+))/i.exec(header);
+  const name = plain ? (plain[1] ?? plain[2]) : '';
+  return name.trim().replace(/^"|"$/g, '') || null;
+}
+
 // Override via <meta name="siteassistant-api-base" content="…"> or createApi({ baseUrl }).
 export function createApi({ baseUrl = DEFAULT_BASE_URL, fetchImpl = globalThis.fetch, onUnauthorized = () => {}, fresh = false } = {}) {
   const base = baseUrl.replace(/\/+$/, '');
@@ -327,7 +338,16 @@ export function createApi({ baseUrl = DEFAULT_BASE_URL, fetchImpl = globalThis.f
     if (response.status === 204) return null;
     if (binary && response.ok) {
       const blob = await response.blob();
-      return binary === 'evidence' ? { blob, sha256: response.headers.get('X-Content-SHA256') } : blob;
+      if (binary === 'evidence') return { blob, sha256: response.headers.get('X-Content-SHA256') };
+      if (binary === 'handover-export') {
+        return {
+          blob,
+          filename: dispositionFilename(response.headers.get('Content-Disposition')),
+          sha256: response.headers.get('X-Export-SHA256'),
+          generatedAt: response.headers.get('X-Export-Generated-At'),
+        };
+      }
+      return blob;
     }
     const retryAfter = response.status === 429 ? retrySeconds(response.headers.get('Retry-After')) : undefined;
     let data;
@@ -548,6 +568,9 @@ export function createApi({ baseUrl = DEFAULT_BASE_URL, fetchImpl = globalThis.f
     updateHseEvent: async (id, input) => hseFromApi(await request(`/api/hse-events/${encodeURIComponent(id)}`, hsePayload(input), { method: 'PATCH' })),
     deleteHseEvent: id => request(`/api/hse-events/${encodeURIComponent(id)}`, undefined, { method: 'DELETE' }),
     evidenceExport: id => request(`/api/sites/${encodeURIComponent(id)}/evidence-export`, undefined, { binary: 'evidence' }),
+    exportHandoverDossier: (siteId, dossierId, { language = 'it', lang, revisionId } = {}) =>
+      request(`${handoverPath(siteId, dossierId, null, 'export')}${query({ lang: lang ?? language, revisionId })}`,
+        undefined, { binary: 'handover-export' }),
     listHandoverDossiers: siteId => request(handoverPath(siteId)),
     createHandoverDossier: (siteId, input) => request(handoverPath(siteId), input),
     getHandoverDossier: (siteId, dossierId) => request(handoverPath(siteId, dossierId)),
