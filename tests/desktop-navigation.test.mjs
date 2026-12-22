@@ -421,6 +421,14 @@ test('the upcoming Today date column leaves room for a full date', () => {
   assert.match(body, /grid-template-columns:\s*88px\s+minmax\(0, 1fr\)/);
 });
 
+test('V2-C Regia is mobile-first, calm on verified tokens and two-column only from 1024px', () => {
+  assert.match(css, /\.calm-banner \{ border-left-color: var\(--verified\); background: var\(--verified-bg\); \}/);
+  assert.match(css, /\.today-partial \{ border-left-color: var\(--warning\); background: var\(--warning-bg\); \}/);
+  assert.match(css, /@media \(min-width: 1024px\) \{[\s\S]*?\.today-grid \{ grid-template-columns: minmax\(0, 1\.55fr\) minmax\(0, 1fr\); grid-template-areas: "blocker aside" "verify aside" "work quick"; gap: 16px; \}/);
+  assert.match(css, /\.today-block-consequence \{[^}]*white-space: nowrap; \}/);
+  assert.match(css, /\.today-block \.notebook-primary \{ width: 100%; min-height: 48px; \}/);
+});
+
 test('shared operational primitives (op list, meta grid, semantic badges) exist on the industrial tokens', () => {
   const rule = (selector) => {
     const at = css.lastIndexOf(selector);

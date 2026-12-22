@@ -5,7 +5,7 @@ import { runInNewContext } from 'node:vm';
 import { validDate, initialView, todayActions, todayBlockedTaskMeta, recentActions, visibleModules, filterSortRecords, corePermissions, allowedTransitions, defaultViewState, navHubs, hubForView, counts, deviationManagementCount } from '../app/domain.mjs';
 import { navLabel, renderHubBar, renderSubStrip, renderMobileNav } from '../app/navigation.mjs';
 import { messages } from '../app/i18n.mjs';
-import { createOfflineStore, overlayPending } from '../app/offline.mjs';
+import { createOfflineStore, overlayPending, taskLocationNeedsReview } from '../app/offline.mjs';
 import { mockIndexedDB, mockLocks } from './helpers/indexeddb.mjs';
 import { hasOpenProgressSteps } from '../app/domain.mjs';
 
@@ -149,7 +149,7 @@ function todayUi({ tasks = [], diary = [], snapshots = {}, modules = {}, memberR
     coreCache: new Map(), role: () => memberRole, canWriteTask: () => ['owner', 'editor', 'verifier'].includes(memberRole),
     permissions: () => corePermissions(memberRole), currentModules: () => modules,
     moduleVisible: module => visibleModules([module], modules).length > 0,
-    todayActions, todayBlockedTaskMeta, recentActions, filterSortRecords, allowedTransitions, hasOpenProgressSteps, counts, deviationManagementCount,
+    todayActions, todayBlockedTaskMeta, recentActions, filterSortRecords, allowedTransitions, hasOpenProgressSteps, counts, deviationManagementCount, taskLocationNeedsReview,
     today: () => day, diaryDayAge: () => 0, operationalDay: () => ({ date: day, shift: 'day' }), validDate, notebookTime: () => '',
     language, t: key => messages[context.language][key], timeLabel: value => value,
     siteTasks: () => context.state.tasks.filter(row => row.siteId === context.siteId),
@@ -206,19 +206,21 @@ test('Today renderer scopes to active site, escapes titles and shows resource lo
 const contextLabels = {
   it: { blocked: 'Bloccata', reason: 'Motivo', one: '1 giorno di ritardo', three: '3 giorni di ritardo', zero: '0 giorni di ritardo',
     date: '14 apr 2026', history: 'Cronologia', next: 'Prossimo passo', shift: 'Turno notturno',
-    open: 'Apri il blocco', handover: 'Diario · contributo del turno' },
+    open: 'Apri attività', handover: 'Diario · contributo del turno' },
   en: { blocked: 'Blocked', reason: 'Reason', one: '1 day overdue', three: '3 days overdue', zero: '0 days overdue',
     date: '14 Apr 2026', history: 'History', next: 'Next step', shift: 'Night shift',
-    open: 'Open blocker', handover: 'Diary · shift contribution' },
+    open: 'Open task', handover: 'Diary · shift contribution' },
 };
-const rowMarkup = (html, id) => [...html.matchAll(/<li>([\s\S]*?)<\/li>/g)].find(([, row]) => row.includes(`data-id="${id}"`))?.[1];
+const rowMarkup = (html, id, tag = 'li') => [...html.matchAll(new RegExp(`<${tag}[^>]*>([\\s\\S]*?)<\\/${tag}>`, 'g'))]
+  .find(([, row]) => row.includes(`data-id="${id}"`))?.[1];
 
 for (const [language, labels] of Object.entries(contextLabels)) {
-  test(`Today opens with the blocker card and keeps remaining blocks out of its work list (${language})`, () => {
+  test(`Today lists every blocker once before verification, work and upcoming (${language})`, () => {
     const { context, nodes, routes } = todayUi({ language, tasks: [
-      task('known', { status: 'blocked', due: '2026-04-12', last_block_note: 'Missing <guard>' }),
+      task('known', { status: 'blocked', due: '2026-04-12', last_block_note: 'Missing <guard>', area: 'Area A', wbsCode: 'WBS-1', company: 'Synthetic company' }),
       task('unknown', { status: 'blocked', due: '2026-04-14', last_block_note: '  ', executor_id: 'other' }),
       task('due-today', { status: 'blocked', events: [{ to_status: 'blocked', reason: 'Synthetic event reason' }] }),
+      task('future-blocked', { status: 'blocked', due: '2026-04-16', last_block_note: 'Future block' }),
     ] });
     context.renderToday();
     const html = nodes['#main'].innerHTML;
@@ -227,17 +229,20 @@ for (const [language, labels] of Object.entries(contextLabels)) {
     assert.match(card, /<h2 class="today-block-title">Synthetic known<\/h2>/);
     assert.match(card, /datetime="2026-04-12"/);
     assert.ok(card.includes(labels.three));
-    assert.ok(card.includes(`${labels.reason}: Missing &lt;guard&gt;`));
+    assert.ok(card.includes(`${labels.reason}: Missing &lt;guard&gt;`), card);
+    assert.ok(card.includes('Area A') && card.includes('WBS-1') && card.includes('Synthetic company'));
     assert.match(card, new RegExp(`data-command="today-open" data-kind="task" data-id="known"[^>]*>${labels.open}`));
-    // The card task is not repeated as a row anywhere else on Today.
-    assert.equal((html.match(/data-id="known"/g) || []).length, 1);
-    assert.ok(html.indexOf('class="today-block"') < html.indexOf('id="today-verify-heading"'));
     const unknown = rowMarkup(html, 'unknown'), dueToday = rowMarkup(html, 'due-today');
-    assert.ok(html.indexOf('id="today-verify-heading"') < html.indexOf(unknown));
-    assert.ok(html.indexOf('id="today-work-heading"') < html.indexOf(unknown));
+    assert.ok(unknown && dueToday, 'all secondary blockers are explicit rows');
+    for (const id of ['known', 'unknown', 'due-today', 'future-blocked']) {
+      assert.equal((html.match(new RegExp(`data-id="${id}"`, 'g')) || []).length, 1, `${id} appears exactly once`);
+    }
+    assert.ok(html.indexOf('class="today-block"') < html.indexOf(unknown));
     assert.ok(html.indexOf(unknown) < html.indexOf(dueToday));
-    assert.ok(dueToday.includes(`<span class="today-row-sub"><span class="num">${labels.zero}</span></span>`)
-      || dueToday.includes(`${labels.reason}: Synthetic event reason`));
+    assert.ok(html.indexOf(dueToday) < html.indexOf(rowMarkup(html, 'future-blocked')));
+    assert.ok(html.indexOf(rowMarkup(html, 'future-blocked')) < html.indexOf('id="today-verify-heading"'));
+    assert.ok(html.indexOf('id="today-verify-heading"') < html.indexOf('id="today-work-heading"'));
+    assert.ok(dueToday.includes(labels.zero) || dueToday.includes(`${labels.reason}: Synthetic event reason`));
     assert.doesNotMatch(dueToday, /class="[^"]*\boverdue\b/);
     todayClick(context, { command: 'today-open', kind: 'task', id: 'known' });
     assert.deepEqual(routes, ['tasks']);
@@ -335,7 +340,7 @@ test('viewers can open progress but cannot invoke write shortcuts, and all denie
   context.runTodayQuick('progress'); assert.deepEqual(routes, ['progress']);
   context.renderToday(); assert.equal((nodes['#main'].innerHTML.match(/data-action="\w+" disabled/g) || []).length, 2);
   const denied = todayUi({ modules: { tasks: false, diary: false, progress: false, deviations: false } });
-  denied.context.renderToday(); assert.doesNotMatch(denied.nodes['#main'].innerHTML, /data-command="today-quick"/);
+  denied.context.renderToday(); assert.doesNotMatch(denied.nodes['#main'].innerHTML, /data-command="today-quick"|data-command="today-see-upcoming"/);
 });
 
 test('existing offline mirror reloads Today with cached resources and a derived queue count including zero', async () => {
@@ -486,6 +491,8 @@ test('hidden Today resources are never requested and offline missing data do not
   disconnected.context.renderToday(); assert.deepEqual(disconnected.requests, []);
   assert.ok(disconnected.nodes['#main'].innerHTML.includes(messages.it.todayUnavailableOffline));
   assert.ok(disconnected.nodes['#main'].innerHTML.includes(messages.it.todayIncomplete));
+  assert.ok(disconnected.nodes['#main'].innerHTML.includes(messages.it.todayPartialTitle));
+  assert.doesNotMatch(disconnected.nodes['#main'].innerHTML, /class="calm-banner"/);
   assert.ok(!disconnected.nodes['#main'].innerHTML.includes(messages.it.todayEmpty));
 });
 
@@ -547,7 +554,8 @@ test('Today shows the blocker card above a real KPI strip without inventing valu
   }
   assert.equal((kpis.match(/<strong class="num">1<\/strong>/g) || []).length, 4);
   assert.ok(html.indexOf('class="today-block"') < html.indexOf('class="kpi-ribbon"'));
-  assert.ok(html.indexOf('class="kpi-ribbon"') < html.indexOf('id="today-verify-heading"'));
+  assert.ok(html.indexOf('id="today-verify-heading"') < html.indexOf('id="today-work-heading"'));
+  assert.ok(html.indexOf('id="today-work-heading"') < html.indexOf('class="kpi-ribbon"'));
   // Values come only from loaded resources: without cached deviations the fourth KPI is absent.
   const noDeviations = todayUi({ offline: true, tasks: [task('blocked', { status: 'blocked' })] });
   noDeviations.context.renderToday();
@@ -593,8 +601,8 @@ test('Renaissance briefing strings are complete and distinct in Italian and Engl
   assert.equal(messages.en.originGeneralList, 'General task list');
   assert.match(messages.it.originForwardGeneral, /Dopo Avanti.*elenco generale/);
   assert.match(messages.en.originForwardGeneral, /After Forward.*general task list/);
-  assert.equal(messages.it.todayBlockOpen, 'Apri il blocco');
-  assert.equal(messages.en.todayBlockOpen, 'Open blocker');
+  assert.equal(messages.it.todayBlockOpen, 'Apri attività');
+  assert.equal(messages.en.todayBlockOpen, 'Open task');
   assert.equal(messages.it.todayHandover, 'Passaggio di turno');
   assert.equal(messages.en.todayHandover, 'Shift handover');
   assert.equal(messages.it.todayKpiDeviations, 'Deviazioni in gestione');
@@ -627,12 +635,15 @@ test('every verification card keeps its detail control even without transition r
   }
 });
 
-test('quick actions stay on Today when the briefing has only upcoming work', () => {
-  const { context, nodes } = todayUi({ tasks: [task('future', { due: '2026-04-16' })] });
+test('complete data with only upcoming work produces the calm banner and keeps quick actions on Today', () => {
+  const { context, nodes } = todayUi({ offline: true, diary: [{ siteId: 'site-a', date: day }],
+    tasks: [task('future', { due: '2026-04-16' })], snapshots: { 'site-a': { progress: [], deviations: [] } } });
   context.renderToday();
   const html = nodes['#main'].innerHTML;
-  assert.ok(html.includes(messages.it.todayEmptyTitle) || html.includes(messages.it.todayIncompleteTitle));
-  assert.doesNotMatch(html, /id="today-work-heading"|id="today-verify-heading"/);
+  assert.match(html, /class="calm-banner"/);
+  assert.ok(html.includes(messages.it.todayCalmTitle));
+  assert.ok(html.includes(messages.it.todayCalmUpcoming.replace('{count}', '1')));
+  assert.doesNotMatch(html, /class="today-partial"|id="today-work-heading"|id="today-verify-heading"/);
   assert.match(html, /id="today-quick-title"/);
   assert.equal((html.match(/data-command="today-quick"/g) || []).length, 3);
   assert.match(html, /data-action="photo"[^>]*disabled/);
@@ -647,4 +658,79 @@ test('quick actions in the empty state respect writer permissions', () => {
   assert.match(html, /data-action="diary"[^>]*disabled/);
   assert.match(html, /data-action="photo"[^>]*disabled/);
   assert.match(html, /data-action="progress"(?![^>]*disabled)/);
+});
+
+test('the single calm-day gate fails closed on omitted, busy, partial, handover or failed-queue inputs', () => {
+  const { context } = todayUi();
+  const clear = { blockedTasks: [], verifyRows: [], workRows: [], diaryNext: null, incomplete: false, offlineFailedOps: false };
+  assert.equal(context.shouldShowCalmToday(clear), true);
+  for (const input of [
+    { ...clear, blockedTasks: undefined }, { ...clear, verifyRows: undefined }, { ...clear, workRows: undefined },
+    { ...clear, blockedTasks: [{}] }, { ...clear, verifyRows: [{}] }, { ...clear, workRows: [{}] },
+    { ...clear, diaryNext: {} }, { ...clear, diaryNext: undefined }, { ...clear, incomplete: true },
+    { ...clear, incomplete: undefined }, { ...clear, offlineFailedOps: true }, { ...clear, offlineFailedOps: undefined },
+  ]) assert.equal(context.shouldShowCalmToday(input), false);
+});
+
+test('partial resources never become a calm empty day and retain actionable retry states', async () => {
+  const ui = todayUi({ diary: [{ siteId: 'site-a', date: day }], load: async name => {
+    if (name === 'progress') throw new Error('Synthetic hidden detail');
+    return [];
+  } });
+  ui.context.renderToday(); await ui.settle();
+  const html = ui.nodes['#main'].innerHTML;
+  assert.doesNotMatch(html, /class="calm-banner"/);
+  assert.match(html, /class="today-partial" role="status"/);
+  assert.ok(html.includes(messages.it.todayPartialTitle));
+  assert.match(html, /class="today-resource-states"[\s\S]*role="alert"[\s\S]*data-command="today-retry" data-resource="progress"/);
+  assert.match(html, /data-command="today-quick" data-action="diary"/);
+  assert.doesNotMatch(html, /hidden detail/);
+});
+
+test('missing current diary is a real work row and opens the current operational day', () => {
+  const { context, nodes, routes } = todayUi({ offline: true, diary: [], snapshots: { 'site-a': { progress: [], deviations: [] } } });
+  context.renderToday();
+  const html = nodes['#main'].innerHTML;
+  assert.doesNotMatch(html, /class="calm-banner"/);
+  assert.ok(html.includes(messages.it.todayDiaryToday));
+  assert.match(html, /data-command="today-open" data-kind="diary" data-id="2026-04-15"/);
+  todayClick(context, { command: 'today-open', kind: 'diary', id: day });
+  assert.equal(context.reportDate, day);
+  assert.deepEqual(routes, ['diary']);
+});
+
+test('offline queue covers the four supported types and exposes failures and provenance reviews without a false calm day', () => {
+  const { context, nodes } = todayUi({ offline: true, diary: [{ siteId: 'site-a', date: day }], snapshots: { 'site-a': { progress: [], deviations: [] } } });
+  context.pendingOps = [
+    { id: 'task-failed', op_type: 'create_task', status: 'failed', payload: { placeId: 'synthetic-place' }, error: { code: 'PLACE_ARCHIVED' } },
+    { id: 'task-transition', op_type: 'transition_task', status: 'pending', payload: {} },
+    { id: 'diary-pending', op_type: 'create_diary', status: 'pending', payload: {} },
+    { id: 'attachment-review', op_type: 'create_attachment', status: 'needs_provenance', payload: {} },
+    { id: 'unsupported', op_type: 'unsupported_operation', status: 'pending', payload: {} },
+  ];
+  context.renderToday();
+  const html = nodes['#main'].innerHTML;
+  assert.deepEqual(plain(context.todayQueueModel()), {
+    ops: context.pendingOps.slice(0, 4).map(op => ({ ...op })),
+    counts: { create_task: 1, transition_task: 1, create_diary: 1, create_attachment: 1 },
+    failed: 1, needsProvenance: 2,
+  });
+  assert.equal((html.match(/data-queue-type=/g) || []).length, 4);
+  for (const type of ['create_task', 'transition_task', 'create_diary', 'create_attachment']) {
+    assert.match(html, new RegExp(`data-queue-type="${type}"[\\s\\S]*?<strong class="num">1<\\/strong>`));
+  }
+  assert.ok(html.includes(messages.it.todayQueueFailed));
+  assert.ok(html.includes(messages.it.todayQueueNeedsProvenance));
+  assert.match(html, /class="today-queue-issue" role="alert"/);
+  assert.doesNotMatch(html, /class="calm-banner"/);
+});
+
+test('all open deviations remain actionable in work without task budget truncation or duplicate rows', () => {
+  const { context, nodes } = todayUi({ offline: true, diary: [{ siteId: 'site-a', date: day }],
+    snapshots: { 'site-a': { progress: [], deviations: ['first', 'second', 'third'].map((id, index) => ({ id, title: `Deviation ${id}`, status: index === 2 ? 'work_completed' : 'open' })) } } });
+  context.renderToday();
+  const html = nodes['#main'].innerHTML;
+  for (const id of ['first', 'second', 'third']) {
+    assert.equal((html.match(new RegExp(`data-command="today-open" data-kind="deviation" data-id="${id}"`, 'g')) || []).length, 1);
+  }
 });

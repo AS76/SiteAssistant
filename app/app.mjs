@@ -1309,34 +1309,52 @@ function todayReviewActions(item, primary = false) {
     : item.canResume ? taskActionButton(item.id, 'to_verify', t('taskResume'), { ...options, resume: true }) : '';
   return actions ? `<div class="notebook-actions today-review-actions">${actions}</div>` : '';
 }
+function shouldShowCalmToday({ blockedTasks, verifyRows, workRows, diaryNext, incomplete, offlineFailedOps }) {
+  // This is the single calm-day gate. Required real inputs fail closed when a
+  // caller omits them or conflates an unavailable resource with an empty one.
+  return [blockedTasks, verifyRows, workRows].every(rows => Array.isArray(rows))
+    && blockedTasks.length === 0 && verifyRows.length === 0 && workRows.length === 0
+    && diaryNext === null && incomplete === false && offlineFailedOps === false;
+}
 function todayBlockCard(task, day) {
   const { blockNote, overdueDays } = todayBlockedTaskMeta(task, day);
   const hasDue = validDate(task.due);
   const delay = hasDue && overdueDays > 0 ? t(overdueDays === 1 ? 'todayLateDay' : 'todayLateDays').replace('{days}', overdueDays) : '';
+  const reason = blockNote || t('todayBlockReasonUnknown');
+  const consequence = [delay, t('todayBlockReason').replace('{text}', () => reason)].filter(Boolean).join(' · ');
   const context = [
-    task.area || t('noArea'),
-    task.wbsCode || (task.wbsId ? t('poWbsUnavailable') : t('wbsUnassigned')),
-    task.company || t('coreUnknown'),
-  ].map(esc).join(' · ');
+    ['area', task.area || t('noArea')],
+    ['wbsCode', task.wbsCode || (task.wbsId ? task.wbsId : t('wbsUnassigned'))],
+    ['company', task.company || t('coreUnknown')],
+  ];
   return `<section class="today-block" aria-label="${esc(t('todayBlockSection'))}">
-    <div class="today-block-head">${notebookState('blocked')}<h2 class="today-block-title">${esc(task.title)}</h2></div>
-    <p class="notebook-meta">${context}</p>
-    <p class="today-block-due">${hasDue
-      ? `<span>${t('due')}</span> <time class="num${task.due < day ? ' overdue' : ''}" datetime="${esc(task.due)}">${esc(dateLabel(task.due))}</time>`
-      : `<span class="num">${t('noDue')}</span>`}${delay ? `<span class="num">· ${esc(delay)}</span>` : ''}</p>
-    ${blockNote ? `<p class="today-block-reason">${esc(t('todayBlockReason').replace('{text}', () => blockNote))}</p>` : ''}
+    <div class="today-block-head">${notebookState('blocked')}<span class="today-record-id num">${esc(task.id)}</span></div>
+    <h2 class="today-block-title">${esc(task.title)}</h2>
+    <p class="today-block-consequence today-block-reason">${esc(consequence)}</p>
     <div class="notebook-actions">${button('todayBlockOpen', 'today-open', `data-kind="task" data-id="${esc(task.id)}"`, 'notebook-primary')}</div>
+    <details class="today-block-details"><summary>${esc(t('todayBlockDetails'))}</summary>
+      <dl class="meta-grid">${context.map(([key, value]) => `<div><dt>${esc(t(key))}</dt><dd>${esc(value)}</dd></div>`).join('')}
+        <div><dt>${esc(t('due'))}</dt><dd>${hasDue
+          ? `<time class="num${task.due < day ? ' overdue' : ''}" datetime="${esc(task.due)}">${esc(dateLabel(task.due))}</time>`
+          : esc(t('noDue'))}</dd></div>
+        <div><dt>${esc(t('todayBlockReasonLabel'))}</dt><dd>${esc(reason)}</dd></div>
+        ${task.assignee ? `<div><dt>${esc(t('assignee'))}</dt><dd>${esc(task.assignee)}</dd></div>` : ''}
+        ${task.syncStatus ? `<div><dt>${esc(t('status'))}</dt><dd>${esc(t(task.syncStatus === 'failed' ? 'syncFailed' : 'syncPending'))}</dd></div>` : ''}
+      </dl>
+    </details>
   </section>`;
 }
-function todayBlockedRow(item, actions) {
+function todayBlockedRow(item) {
   const { blockNote, overdueDays, hasDue, dueTodayOrPast } = item.block;
   const delay = dueTodayOrPast ? t(overdueDays === 1 ? 'todayLateDay' : 'todayLateDays').replace('{days}', overdueDays) : '';
-  return `<li><button type="button" class="today-row today-row-blocked" data-command="detail" data-kind="task" data-id="${esc(item.id)}">
-    ${notebookState(item.status)}
-    <strong>${esc(item.title)}</strong>
+  const consequence = [delay, t('todayBlockReason').replace('{text}', () => blockNote || t('todayBlockReasonUnknown'))].filter(Boolean).join(' · ');
+  const context = item.meta.filter(Boolean).filter((value, index, values) => values.indexOf(value) === index);
+  return `<li class="op-row today-blocked-row"><button type="button" class="today-row today-row-blocked" data-command="today-open" data-kind="task" data-id="${esc(item.id)}">
+    <span class="today-row-problem">${notebookState(item.status)}<strong>${esc(item.title)}</strong><span class="today-record-id num">${esc(item.id)}</span></span>
     ${hasDue ? `<time class="num today-row-time due${overdueDays > 0 ? ' overdue' : ''}" datetime="${esc(item.due)}">${esc(dateLabel(item.due))}</time>` : `<span class="today-row-time">${t('noDue')}</span>`}
-    ${blockNote || delay ? `<span class="today-row-sub">${blockNote ? `<span class="today-row-clamp">${esc(t('todayBlockReason').replace('{text}', () => blockNote))}</span>` : ''}${delay ? `<span class="num">${blockNote ? ' · ' : ''}${esc(delay)}</span>` : ''}</span>` : ''}
-  </button>${button('history', 'task-history', `data-id="${esc(item.id)}"`, 'small today-history')}${actions}</li>`;
+    <span class="today-row-sub">${esc(consequence)}</span>
+    <span class="today-row-context">${esc(context.join(' · '))}</span>
+  </button></li>`;
 }
 function notebookRow(item, upcoming = false, actions = '') {
   if (item.status === 'blocked') return todayBlockedRow(item, actions);
@@ -1355,19 +1373,39 @@ function notebookRow(item, upcoming = false, actions = '') {
   </button>${actions}</li>`;
 }
 const todaySkeleton = (lines = 1) => `<span class="skeleton-list" aria-hidden="true">${'<span></span>'.repeat(lines)}</span>`;
+const TODAY_QUEUE_TYPES = Object.freeze(['create_task', 'transition_task', 'create_diary', 'create_attachment']);
+function todayQueueModel(ops = pendingOps) {
+  const supported = ops.filter(op => TODAY_QUEUE_TYPES.includes(op?.op_type));
+  return {
+    ops: supported,
+    counts: Object.fromEntries(TODAY_QUEUE_TYPES.map(type => [type, supported.filter(op => op.op_type === type).length])),
+    failed: supported.filter(op => op.status === 'failed').length,
+    needsProvenance: supported.filter(op => op.status === 'needs_provenance' || taskLocationNeedsReview(op)).length,
+  };
+}
+function todayQueueMarkup(queue) {
+  const issue = (count, key) => count ? `<p class="today-queue-issue" role="alert"><strong class="num">${count}</strong> ${esc(t(key))}</p>` : '';
+  return `<section class="today-queue" aria-labelledby="today-queue-title">
+    <div class="queue-head"><h2 id="today-queue-title">${esc(t('todayQueueTitle'))}</h2><span class="queue-count num">${queue.ops.length}</span></div>
+    <p class="notebook-meta" role="status"><strong class="num">${queue.ops.length}</strong> ${esc(t('todayQueued'))}</p>
+    <ul class="today-queue-types">${TODAY_QUEUE_TYPES.map(type => `<li data-queue-type="${type}"><span>${esc(t(`todayQueue_${type}`))}</span><strong class="num">${queue.counts[type]}</strong></li>`).join('')}</ul>
+    ${issue(queue.failed, 'todayQueueFailed')}${issue(queue.needsProvenance, 'todayQueueNeedsProvenance')}
+  </section>`;
+}
 function renderToday() {
   const day = operationalDay().date;
   const resources = ['progress', 'deviations'].filter(moduleVisible).map(name => {
     const entry = offline ? null : coreResource(name);
     const cached = state.todayResources?.[siteId]?.[name];
-    const status = offline ? (cached ? 'todayCached' : 'todayUnavailableOffline')
+    const denied = [401, 403].includes(entry?.error?.status);
+    const status = denied ? null : offline ? (cached ? 'todayCached' : 'todayUnavailableOffline')
       : entry.pending ? 'loading' : entry.error ? 'todayResourceError' : !entry.data.length ? 'todayResourceEmpty' : null;
-    return { name, entry, status };
+    return { name, entry, status, denied };
   });
-  const incomplete = resources.some(({ entry, status }) => entry?.pending || entry?.error || status === 'todayUnavailableOffline');
+  const incomplete = resources.some(({ entry, status, denied }) => !denied && (entry?.pending || entry?.error || status === 'todayUnavailableOffline'));
   const resourceStates = resources.filter(row => row.status).map(({ name, entry, status }) => {
     const label = `${t(name)} · ${t(status)}`;
-    return `<p class="notebook-meta" role="${entry?.error ? 'alert' : 'status'}">${label}${entry?.pending ? todaySkeleton() : ''}${entry?.error ? ` ${button('retry', 'today-retry', `data-resource="${name}"`)}` : ''}</p>`;
+    return `<p class="notebook-meta" role="${entry?.error ? 'alert' : 'status'}">${esc(label)}${entry?.pending ? todaySkeleton() : ''}${entry?.error ? ` ${button('retry', 'today-retry', `data-resource="${name}"`)}` : ''}</p>`;
   }).join('');
   const tasksVisible = moduleVisible('tasks');
   const diaryVisible = moduleVisible('diary');
@@ -1375,28 +1413,34 @@ function renderToday() {
     [{ key: 'due' }, { key: 'title' }, { key: 'id' }]).map(task => todayTaskItem(task, day)) : [];
   const review = tasks.filter(item => item.inVerification);
   const verify = review.filter(item => item.status === 'to_verify');
-  // The most urgent blocker becomes the dedicated card at the top of Today and
-  // is not repeated in Today's work.
-  const blockedTask = tasksVisible ? filterSortRecords(siteTasks().filter(task => task.status === 'blocked'), {},
-    [{ key: 'due' }, { key: 'title' }, { key: 'id' }])[0] ?? null : null;
-  const work = tasks.filter(item => item.status !== 'to_verify' && !item.inVerification
-    && validDate(item.due) && item.due <= day && item.id !== blockedTask?.id);
+  const blockedTasks = tasksVisible ? filterSortRecords(siteTasks().filter(task => task.status === 'blocked'), {},
+    [{ key: 'due' }, { key: 'title' }, { key: 'id' }]) : [];
+  const blockedIds = new Set(blockedTasks.map(item => item.id));
+  const blockedTask = blockedTasks[0] ?? null;
+  const remainingBlocked = blockedTasks.slice(1).map(raw => tasks.find(item => item.id === raw.id));
+  const work = tasks.filter(item => item.status !== 'to_verify' && !item.inVerification && !blockedIds.has(item.id)
+    && validDate(item.due) && item.due <= day);
   const upcomingProgress = moduleVisible('progress') ? todayResource('progress').filter(hasOpenProgressSteps).map(item => ({
     kind: 'progress', id: item.id, title: item.description, due: progressPlannedDay(item), meta: [t('todayOpenSteps')],
   })).filter(item => item.due > day) : [];
   const upcoming = filterSortRecords([
-    ...tasks.filter(item => !item.inVerification && validDate(item.due) && item.due > day && item.id !== blockedTask?.id), ...upcomingProgress,
+    ...tasks.filter(item => !item.inVerification && !blockedIds.has(item.id) && validDate(item.due) && item.due > day), ...upcomingProgress,
   ], {}, [{ key: 'due' }, { key: 'title' }]).map(item => ({ ...item, status: 'upcoming' }));
-  const todayRows = currentTodayActions(day).filter(item => item.meta.label !== 'todayDiaryMissing');
-  // The diary next step lives in its own handover panel and is never attributed
-  // to the blocker card or duplicated in Today's work.
+  const todayRows = currentTodayActions(day);
   const diaryNext = todayRows.find(item => item.kind === 'diary-next') || null;
-  const other = todayRows.filter(item => item.kind !== 'diary-next').map(item => ({
-    kind: item.kind, id: item.id, title: item.title || t('journalToday'),
+  const other = todayRows.filter(item => !['diary-next', 'deviation'].includes(item.kind)).map(item => ({
+    kind: item.kind, id: item.id, title: item.kind === 'diary' ? t('todayDiaryToday') : (item.title || t('journalToday')),
     status: item.meta.status,
     meta: [t(item.meta.label), item.meta.status && !Object.hasOwn(notebookStates, item.meta.status) && t(item.meta.status),
       item.meta.date && dateLabel(item.meta.date), item.meta.shift && t(item.meta.shift)],
   }));
+  const deviationWork = moduleVisible('deviations') ? todayResource('deviations')
+    .filter(item => ['open', 'approved', 'in_progress', 'work_completed'].includes(item.status)).map(item => ({
+      kind: 'deviation', id: item.id, title: item.title || item.description || item.id, status: item.status,
+      meta: [t('todayReadOnly'), !Object.hasOwn(notebookStates, item.status) && t(item.status)],
+    })) : [];
+  const workRows = [...work, ...other, ...deviationWork].filter((item, index, rows) =>
+    rows.findIndex(row => row.kind === item.kind && row.id === item.id) === index);
   const kpis = [];
   if (tasksVisible) {
     const taskCounts = counts(siteTasks(), day);
@@ -1404,9 +1448,7 @@ function renderToday() {
   }
   const deviationRows = offline ? state.todayResources?.[siteId]?.deviations
     : resources.find(({ name }) => name === 'deviations')?.entry?.data;
-  if (moduleVisible('deviations') && Array.isArray(deviationRows)) {
-    kpis.push(['todayKpiDeviations', deviationManagementCount(deviationRows)]);
-  }
+  if (moduleVisible('deviations') && Array.isArray(deviationRows)) kpis.push(['todayKpiDeviations', deviationManagementCount(deviationRows)]);
   const ribbonKeys = { todayKpiBlocked: 'todayRibbonBlocked', todayKpiVerify: 'todayRibbonVerify', todayKpiOverdue: 'todayRibbonOverdue', todayKpiDeviations: 'todayRibbonDeviations' };
   const kpiStrip = kpis.length ? `<ul class="kpi-ribbon" aria-label="${esc(t('today'))}">${kpis.map(([key, value]) =>
     `<li><span class="kpi-ribbon-label">${esc(t(ribbonKeys[key] || key))}</span><strong class="num">${value}</strong></li>`).join('')}</ul>` : '';
@@ -1415,8 +1457,6 @@ function renderToday() {
       <span class="handover-source">${esc([t('todayHandoverFrom'), diaryNext.meta.date && dateLabel(diaryNext.meta.date), diaryNext.meta.shift && t(diaryNext.meta.shift)].filter(Boolean).join(' · '))}</span></div>
     <p class="handover-text"><button type="button" class="today-row-diary-next handover-open" data-command="today-open" data-kind="diary-next" data-id="${esc(diaryNext.id)}">${esc(diaryNext.title)}</button></p></section>` : '';
   const verifyRows = review;
-  // The permission note is a property of the whole review set: show it once, and
-  // only when every displayed review row carries the same limitation.
   const verifyNote = verifyRows.length && verifyRows.every(item => item.reviewDenied)
     ? `<p class="note today-verify-note">${t('verifyNoPermission')}</p>` : '';
   const recent = tasksVisible ? recentActions({ tasks: siteTasks() }).map(item => ({
@@ -1425,18 +1465,30 @@ function renderToday() {
   })) : [];
   const section = (id, title, rows, head = '') => rows.length ? `<section aria-labelledby="${id}">
     <div class="notebook-section-head"><h2 id="${id}">${t(title)}</h2><span class="num">${rows.length}</span></div>
-    ${head}<ul class="today-list">${rows.map(item => notebookRow(item, false, '')).join('')}</ul></section>` : '';
+    ${head}<ul class="op-list today-list">${rows.map(item => notebookRow(item, false, '')).join('')}</ul></section>` : '';
   const verifyCard = item => `<article class="verify-card">
     <div class="verify-card-top">${notebookState(item.status)}${item.time ? notebookTime(item.time) : (item.due ? `<time class="verify-time num" datetime="${esc(item.due)}">${esc(dateLabel(item.due))}</time>` : '')}</div>
     <h3>${esc(item.title)}</h3>
     <p class="verify-meta">${esc(item.meta.filter(Boolean).join(' · '))}</p>
     <div class="verify-actions">${todayReviewActions(item, true)}${button('todayVerifyOpen', 'today-open', `data-kind="task" data-id="${esc(item.id)}"`, 'small verify-detail')}</div>
   </article>`;
-  const workRows = [...work, ...other];
-  const workRow = item => (item.status === 'blocked' && item.block)
-    ? todayBlockedRow(item, '')
-    : `<li class="work-row"><button type="button" class="work-row-main" data-command="today-open" data-kind="${esc(item.kind)}" data-id="${esc(item.id)}"><strong>${esc(item.title)}</strong><span>${esc(item.meta.filter(Boolean).join(' · '))}</span></button>${item.status ? notebookState(item.status) : ''}</li>`;
+  const workRow = item => `<li class="op-row work-row"><button type="button" class="work-row-main" data-command="today-open" data-kind="${esc(item.kind)}" data-id="${esc(item.id)}"><strong>${esc(item.title)}</strong><span>${esc(item.meta.filter(Boolean).join(' · '))}</span></button>${item.status ? notebookState(item.status) : ''}</li>`;
+  const queue = todayQueueModel();
+  const offlineFailedOps = queue.failed > 0 || queue.needsProvenance > 0;
   const nothingAtAll = !blockedTask && !verifyRows.length && !workRows.length && !diaryNext;
+  const calmDay = shouldShowCalmToday({ blockedTasks, verifyRows, workRows, diaryNext, incomplete, offlineFailedOps });
+  const calmAction = diaryVisible ? button('todayOpenShiftDiary', 'today-diary', '', 'notebook-primary')
+    : (tasksVisible || upcoming.length) ? `<button type="button" data-command="today-see-upcoming">${esc(t('todaySeeUpcoming'))}</button>` : '';
+  const calm = calmDay ? `<section class="calm-banner" role="status" aria-labelledby="today-calm-title">
+    <h2 id="today-calm-title">${esc(t('todayCalmTitle'))}</h2>
+    <p>${esc(upcoming.length ? t('todayCalmUpcoming').replace('{count}', upcoming.length) : t('todayCalmDiary'))}</p>
+    ${calmAction ? `<div class="notebook-actions">${calmAction}</div>` : ''}
+  </section>` : '';
+  const partial = incomplete ? `<section class="today-partial" role="status" aria-labelledby="today-partial-title">
+    <h2 id="today-partial-title">${esc(t('todayPartialTitle'))}</h2><p>${esc(t('todayIncomplete'))}</p>
+  </section>` : '';
+  const empty = nothingAtAll && !calmDay && !incomplete ? `<div class="today-empty">${icon('today')}<h3>${t('todayEmptyTitle')}</h3>
+    <p class="notebook-meta">${t('todayEmpty')}</p></div>` : '';
   const openDiary = diaryVisible ? button('openDiary', 'today-diary') : '';
   const quick = (label, action, enabled) => button(label, 'today-quick', `data-action="${action}"${enabled ? '' : ' disabled'}`);
   const quickActions = [
@@ -1446,36 +1498,35 @@ function renderToday() {
     moduleVisible('progress') ? quick('todayOpenProgress', 'progress', true) : '',
   ].join('');
   $('#main').innerHTML = `<div class="notebook today-content">
-    <header class="notebook-page-head today-head"><div><h1>${t('today')}</h1><time class="num" datetime="${day}">${esc(dateLabel(day))} · ${esc(t(operationalDay().shift))}</time></div>
-      ${openDiary ? `<div class="notebook-actions">${openDiary}</div>` : ''}</header>
+    <header class="notebook-page-head today-head"><div><h1>${t('today')}</h1><time class="num" datetime="${day}">${esc(dateLabel(day))} · ${esc(t(operationalDay().shift))}${role() ? ` · ${esc(t(`responsibleRole_${role()}`))}` : ''}</time></div>
+      ${openDiary ? `<div class="notebook-actions today-head-actions">${openDiary}</div>` : ''}</header>
     <div class="today-grid">
-      ${nothingAtAll ? `<div class="today-empty">${icon('today')}<h3>${t(incomplete ? 'todayIncompleteTitle' : 'todayEmptyTitle')}</h3>
-        <p class="notebook-meta">${t(incomplete ? 'todayIncomplete' : 'todayEmpty')}</p>
-        <div class="notebook-actions">${openDiary}${tasksVisible ? `<button type="button" data-command="today-see-upcoming">${t('todaySeeUpcoming')} <span aria-hidden="true">→</span></button>` : ''}</div>
-      </div>` : `
-        ${blockedTask ? `<div class="today-blocker-area">${todayBlockCard(blockedTask, day)}</div>` : ''}
-        <div class="today-aside-area">
-          ${kpiStrip}
-          ${handover}
-        </div>
-        <section class="today-verify-area" aria-labelledby="today-verify-heading">
-          <div class="queue-head"><h2 id="today-verify-heading">${t('todayVerifyQueue')}</h2><span class="queue-count num">${verifyRows.length}</span></div>
-          ${verifyNote}
-          ${verifyRows.length ? `<div class="verify-rail" role="region" aria-label="${esc(t('todayVerifyQueue'))}">${verifyRows.map(verifyCard).join('')}</div>` : `<p class="notebook-meta">${esc(t('todayVerifyEmpty'))}</p>`}
-        </section>
-        <section class="today-work-area" aria-labelledby="today-work-heading">
-          <div class="queue-head"><h2 id="today-work-heading">${t('todayWork')}</h2><span class="queue-count num">${workRows.length}</span></div>
-          ${workRows.length ? `<ul class="work-list">${workRows.map(workRow).join('')}</ul>` : `<p class="notebook-meta">${esc(t('todayWorkEmpty'))}</p>`}
-        </section>`}
-      ${quickActions ? `<section class="quick-actions-card today-quick-area" aria-labelledby="today-quick-title"><h2 id="today-quick-title">${t('todayQuick')}</h2><div class="quick-actions-grid">${quickActions}</div></section>` : ''}
+      <div class="today-blocker-area">
+        ${blockedTask ? `${todayBlockCard(blockedTask, day)}${remainingBlocked.length ? `<ul class="op-list today-blocked-list" aria-label="${esc(t('todayBlockSection'))}">${remainingBlocked.map(todayBlockedRow).join('')}</ul>` : ''}` : ''}
+        ${calm}${empty}${partial}
+      </div>
+      ${nothingAtAll ? '' : `<section class="today-verify-area" aria-labelledby="today-verify-heading">
+        <div class="queue-head"><h2 id="today-verify-heading">${t('todayVerifyQueue')}</h2><span class="queue-count num">${verifyRows.length}</span></div>
+        ${verifyNote}
+        ${verifyRows.length ? `<div class="verify-rail op-list" role="region" aria-label="${esc(t('todayVerifyQueue'))}">${verifyRows.map(verifyCard).join('')}</div>` : `<p class="notebook-meta">${esc(t('todayVerifyEmpty'))}</p>`}
+      </section>
+      <section class="today-work-area" aria-labelledby="today-work-heading">
+        ${handover}
+        <div class="queue-head"><h2 id="today-work-heading">${t('todayWork')}</h2><span class="queue-count num">${workRows.length}</span></div>
+        ${workRows.length ? `<ul class="op-list work-list">${workRows.map(workRow).join('')}</ul>` : `<p class="notebook-meta">${esc(t('todayWorkEmpty'))}</p>`}
+      </section>`}
+      <div class="today-aside-area">${kpiStrip}</div>
+      <div class="today-quick-area">
+        ${quickActions ? `<section class="quick-actions-card" aria-labelledby="today-quick-title"><h2 id="today-quick-title">${t('todayQuick')}</h2><div class="quick-actions-grid">${quickActions}</div></section>` : ''}
+        ${offline || pendingOps.length ? todayQueueMarkup(queue) : ''}
+        ${tasksVisible || upcoming.length ? `<section id="today-upcoming" class="today-upcoming" aria-labelledby="today-upcoming-title">
+          <div class="notebook-section-head"><h2 id="today-upcoming-title" tabindex="-1">${t('todayUpcoming')}</h2><span>${t('todayOutsideDay')}</span></div>
+          ${upcoming.length ? `<ul class="op-list today-list">${upcoming.map(item => notebookRow(item, true)).join('')}</ul>`
+            : `<p class="notebook-meta">${t('todayUpcomingEmpty')}</p>`}</section>` : ''}
+        ${section('today-recent', 'todayRecent', recent)}
+        ${resourceStates ? `<div class="today-resource-states">${resourceStates}</div>` : ''}
+      </div>
     </div>
-    ${tasksVisible || upcoming.length ? `<section id="today-upcoming" class="today-upcoming" aria-labelledby="today-upcoming-title">
-      <div class="notebook-section-head"><h2 id="today-upcoming-title" tabindex="-1">${t('todayUpcoming')}</h2><span>${t('todayOutsideDay')}</span></div>
-      ${upcoming.length ? `<ul class="today-list">${upcoming.map(item => notebookRow(item, true)).join('')}</ul>`
-        : `<p class="notebook-meta">${t('todayUpcomingEmpty')}</p>`}</section>` : ''}
-    ${section('today-recent', 'todayRecent', recent)}
-    ${resourceStates ? `<div class="today-resource-states">${resourceStates}</div>` : ''}
-    ${offline ? `<p class="notebook-meta" role="status"><strong class="num">${pendingOps.length}</strong> ${t('todayQueued')}</p>` : ''}
   </div>`;
 }
 function openTodayAction(control) {

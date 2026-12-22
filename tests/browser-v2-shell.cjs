@@ -1,8 +1,7 @@
-// V2-B shell field-first measurements: real Chromium metrics for the compact
-// context bar, the 48/46px hub bar, the conditional sub-strip, the two-row
-// mobile header (<=92px at 390, <=104px at 320), the fixed 56px bottom bar
-// and the 44px tap targets. Run against a seeded in-memory backend; it never
-// touches the deployed service.
+// V2-B/C shell and La Regia measurements: real Chromium metrics for the compact
+// chrome and for the first operational block, its 48px action, DOM order,
+// bordered descendants and per-row state-badge density. The blocked task is a
+// fixture in a seeded in-memory backend; the test never touches deployment.
 //
 // Usage:
 //   node tests/browser-v2-shell.cjs             # assert the V2-B contract
@@ -13,7 +12,7 @@ const fs = require('node:fs');
 const { once } = require('node:events');
 const { join } = require('node:path');
 
-const EVIDENCE = process.env.V2B_EVIDENCE || join('/root/.openclaw/workspace/main/.openclaw/tmp/opencode', 'v2b-evidence');
+const EVIDENCE = process.env.V2C_EVIDENCE || process.env.V2B_EVIDENCE || join('/root/.openclaw/workspace/main/.openclaw/tmp/opencode', 'v2c-evidence');
 const BASELINE = process.argv.includes('--baseline');
 
 // Single page-side collector: Playwright cannot serialize functions as
@@ -35,6 +34,30 @@ function collectMetrics() {
     overflow: document.documentElement.scrollWidth - innerWidth,
     siteSelect: height(document.querySelector('#site-select')) || -1,
   };
+  const firstBlock = document.querySelector('.today-block, .calm-banner, .today-partial');
+  const firstBox = box(firstBlock);
+  out.firstBlock = firstBox ? { top: firstBox.top, height: firstBox.height } : null;
+  const primary = document.querySelector('.today-block .notebook-primary, .calm-banner .notebook-primary');
+  const primaryBox = box(primary);
+  out.primaryCta = primaryBox ? { top: primaryBox.top, bottom: primaryBox.bottom, width: primaryBox.width, height: primaryBox.height,
+    inside: primaryBox.top >= 0 && primaryBox.bottom <= innerHeight } : null;
+  const orderedAreas = ['.today-blocker-area', '.today-verify-area', '.today-work-area', '.today-aside-area', '.today-quick-area']
+    .map(selector => document.querySelector(selector));
+  out.regiaDomOrder = orderedAreas.every((el, index) => index === 0 || (el && orderedAreas[index - 1]
+    && Boolean(orderedAreas[index - 1].compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING)));
+  out.regiaRows = [...document.querySelectorAll('.today-content .op-row')].map(row => ({
+    badges: row.querySelectorAll('.badge, .notebook-state').length,
+    borderedDescendants: [...row.querySelectorAll('*')].filter(el => !el.closest('.badge, .notebook-state') && !['svg', 'path', 'circle', 'rect'].includes(el.tagName.toLowerCase()) && ['Top', 'Right', 'Bottom', 'Left']
+      .some(side => parseFloat(getComputedStyle(el)[`border${side}Width`]) > 0)).map(el => `${el.tagName}.${el.className}`),
+  }));
+  const title = document.querySelector('.today-block-title');
+  const consequence = document.querySelector('.today-block-consequence');
+  const action = document.querySelector('.today-block .notebook-primary');
+  out.regiaSequence = Boolean(title && consequence && action
+    && title.compareDocumentPosition(consequence) & Node.DOCUMENT_POSITION_FOLLOWING
+    && consequence.compareDocumentPosition(action) & Node.DOCUMENT_POSITION_FOLLOWING);
+  out.regiaMetadata = document.querySelector('.today-block-details')?.textContent || '';
+  out.regiaGrid = document.querySelector('.today-grid') ? getComputedStyle(document.querySelector('.today-grid')).gridTemplateColumns : '';
   const nav = document.querySelector('#navigation');
   out.bottomBar = visible(nav) && getComputedStyle(nav).position === 'fixed'
     ? (() => { const b = box(nav); return { top: b.top, height: b.height, inside: b.bottom <= innerHeight + 0.5 }; })()
@@ -149,6 +172,16 @@ async function login(page) {
   await page.locator('#login-form [type=submit]').click();
   await page.locator('#login-form').waitFor({ state: 'detached' });
   await page.locator('#navigation').waitFor();
+  await page.waitForFunction(() => {
+    const select = document.querySelector('#site-select');
+    return select && !select.disabled && select.options.length && document.querySelector('.today-content');
+  });
+  const qaSite = await page.locator('#site-select option').evaluateAll(options =>
+    options.find(option => option.textContent.includes('Borgo Nuvolario'))?.value);
+  assert.ok(qaSite, 'synthetic FITT-01 option is available');
+  if (await page.locator('#site-select').inputValue() !== qaSite) await page.locator('#site-select').selectOption(qaSite);
+  await page.waitForFunction(expected => document.querySelector('#site-select').value === expected
+    && document.querySelector('#topbar-code').textContent.trim() === 'FITT-01' && document.querySelector('.today-content'), qaSite);
 }
 
 async function go(page, hash) {
@@ -185,16 +218,17 @@ function inRange(value, [low, high], what) {
 }
 
 async function checkMobile(browser, apiUrl, width) {
-  const { context, page } = await newAppPage(browser, { viewport: { width, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 }, apiUrl);
+  const viewportHeight = width === 320 ? 640 : 844;
+  const { context, page } = await newAppPage(browser, { viewport: { width, height: viewportHeight }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 }, apiUrl);
   try {
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
     await page.goto(ORIGIN);
     await login(page);
     await go(page, '#today');
-    await waitForView(page, '#main .today-head h1');
+    await waitForView(page, '#main .today-block .notebook-primary');
     const m = await evaluateAll(page);
-    record(`mobile ${width} today`, m);
+    record(`mobile ${width}x${viewportHeight} today`, m);
     if (!BASELINE) {
       assert.equal(errors.length, 0, `page errors: ${errors.join(' | ')}`);
       assert.ok(m.overflow <= 0, `UX-A5 overflow ${m.overflow}px at ${width}`);
@@ -213,8 +247,24 @@ async function checkMobile(browser, apiUrl, width) {
       // Chrome tap targets: every visible control in the two header rows.
       const targets = await page.evaluate(visibleTargets);
       for (const target of targets) assert.ok(target.w >= 44 && target.h >= 44, `UX-A4 target ${target.id} ${target.w}x${target.h}px`);
+      // UX-A3: the first real problem and its complete action are immediately
+      // available; 320 additionally has the shorter 640px field viewport.
+      assert.ok(m.firstBlock && m.firstBlock.top <= 165, `UX-A3 first block Y ${m.firstBlock?.top}px at ${width}`);
+      assert.ok(m.primaryCta && m.primaryCta.inside && m.primaryCta.height >= 48, `UX-A3 CTA outside viewport or undersized: ${JSON.stringify(m.primaryCta)}`);
+      if (width === 390) assert.ok(m.primaryCta.bottom <= 440, `UX-A3 CTA bottom ${m.primaryCta.bottom}px > 440px`);
+      assert.equal(m.regiaDomOrder, true, 'blocker → verification → work → KPI → quick/queue DOM order');
+      assert.equal(m.regiaSequence, true, 'UX-B4 title → consequence → primary action order');
+      assert.ok(m.regiaRows.every(row => row.badges <= 1), `UX-B3 multiple badges in ${JSON.stringify(m.regiaRows)}`);
+      assert.ok(m.regiaRows.every(row => row.borderedDescendants.length === 0), `UX-B2 nested borders ${JSON.stringify(m.regiaRows)}`);
+      for (const labels of [['Area / asset'], ['Codice WBS', 'WBS code'], ['Impresa esecutrice', 'Executing company'], ['Scadenza', 'Due date'], ['Motivo del blocco', 'Block reason']]) {
+        assert.ok(labels.some(label => m.regiaMetadata.includes(label)), `UX-B5 metadata ${labels.join('/')} unavailable`);
+      }
     }
-    await shot(page, `v2b-mobile-${width}-today`);
+    await shot(page, `v2c-mobile-${width}-today`);
+  } catch (error) {
+    await shot(page, `v2c-mobile-${width}-failure`);
+    console.error(`Regia fixture failed at ${width}px; selected site: ${await page.locator('#site-select').inputValue().catch(() => 'unavailable')}`);
+    throw error;
   } finally {
     await context.close();
   }
@@ -226,7 +276,7 @@ async function checkDesktop(browser, apiUrl, width, height) {
     await page.goto(ORIGIN);
     await login(page);
     await go(page, '#today');
-    await waitForView(page, '#main .today-head h1');
+    await waitForView(page, '#main .today-block .notebook-primary');
     const m = await evaluateAll(page);
     record(`desktop ${width}x${height} today`, m);
     if (!BASELINE) {
@@ -244,6 +294,13 @@ async function checkDesktop(browser, apiUrl, width, height) {
       if (borders.workRow) assert.equal(borders.workRow.borderTop, '0px', `B2 work-row border ${borders.workRow.borderTop}`);
       if (borders.handover) assert.equal(borders.handover.borderTop, '0px', `B2 handover border ${borders.handover.borderTop}`);
       if (borders.badge) assert.ok(!borders.badge.stretched, `B2 blocked badge stretched to ${borders.badge.width}px`);
+      const columns = m.regiaGrid.split(' ').map(parseFloat);
+      assert.equal(columns.length, 2, `desktop Regia columns: ${m.regiaGrid}`);
+      assert.ok(Math.abs(columns[0] / columns[1] - 1.55) < 0.02, `Regia grid ratio ${columns[0]} / ${columns[1]} (computed: ${m.regiaGrid})`);
+      assert.equal(m.regiaDomOrder, true, 'desktop preserves the operational DOM sequence');
+      assert.equal(m.regiaSequence, true, 'UX-B4 desktop title → consequence → action');
+      assert.ok(m.regiaRows.every(row => row.badges <= 1), `UX-B3 desktop badges ${JSON.stringify(m.regiaRows)}`);
+      assert.ok(m.regiaRows.every(row => row.borderedDescendants.length === 0), `UX-B2 desktop nested borders ${JSON.stringify(m.regiaRows)}`);
       // B4: overview shortcuts and the settings reporting link reach 44px.
       await go(page, '#overview');
       await waitForView(page, '.overview-shortcuts a');
@@ -269,6 +326,9 @@ async function checkDesktop(browser, apiUrl, width, height) {
       // to the top under the sticky top bar instead of hiding the heading.
       await go(page, '#today');
       await waitForView(page, '#main .today-head h1');
+      // The compact Regia can fit in a 900px viewport. Keep the scroll-return
+      // regression meaningful by using a shorter viewport for this interaction.
+      await page.setViewportSize({ width, height: 600 });
       await page.evaluate(() => window.scrollTo(0, 600));
       assert.ok((await page.evaluate(() => window.scrollY)) > 0, 'B1 precondition: the view is scrolled');
       await go(page, '#tasks');
@@ -329,6 +389,7 @@ async function run() {
   const { openDb, closeDb } = await import('../server/db.mjs');
   const { createServer } = await import('../server/http.mjs');
   const { seed } = await import('../server/seed.mjs');
+  const { transitionTask } = await import('../server/repository.mjs');
   const db = await openDb(':memory:', { driver: 'sqlite' });
   const server = createServer(db, {
     production: false, staticDir: join(__dirname, '../app'),
@@ -338,6 +399,8 @@ async function run() {
   let browser;
   try {
     await seed(db);
+    const fixture = await db.get("SELECT tasks.id FROM tasks JOIN sites ON sites.id = tasks.site_id WHERE sites.code = 'FITT-01' ORDER BY tasks.created_at, tasks.id LIMIT 1");
+    await transitionTask(db, fixture.id, { to: 'blocked', actor: 'Synthetic V2-C QA', reason: 'Synthetic access blocker for La Regia field-first measurements' });
     server.listen(0, '127.0.0.1');
     await once(server, 'listening');
     const apiUrl = `http://127.0.0.1:${server.address().port}`;
@@ -359,7 +422,7 @@ async function run() {
       fs.writeFileSync(join(EVIDENCE, 'baseline-metrics.json'), JSON.stringify(report, null, 1));
       console.log(`\nBaseline metrics written to ${join(EVIDENCE, 'baseline-metrics.json')}`);
     } else {
-      console.log('\nPASS V2-B shell: chrome heights, two-row mobile header, 44px targets, B1/B2/B4 fixes');
+      console.log('\nPASS V2-B/C shell and Regia: chrome heights, UX-A3 first block/CTA, 44–48px targets, B1–B5 fixes');
     }
   } finally {
     await browser?.close();
