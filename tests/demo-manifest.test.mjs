@@ -138,6 +138,8 @@ test('canonical synthetic-demo manifest', async t => {
       'correspondence_events', 'correspondence_transmittal_items', 'correspondence_snapshots',
       'quality_ncr_counters', 'quality_ncrs', 'quality_ncr_responses', 'quality_ncr_events',
       'quality_wir_counters', 'quality_wirs', 'quality_wir_events',
+      'registry_companies', 'registry_teams',
+      'itp_points', 'itp_point_events', 'punch_items', 'punch_item_events',
       'progress_declarations', 'progress_declaration_events', 'audit_events'];
     for (const table of northlineOnly) {
       assert.equal(fittManifest.tables[table].count, 0, `${table} must be empty without Northline`);

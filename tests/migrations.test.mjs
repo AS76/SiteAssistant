@@ -206,7 +206,7 @@ for (const [driver, open] of [['sqlite', temporarySqlite], ['pg', temporaryPGlit
     const index = committed.indexOf('059');
     t.assert.ok(index >= 0);
     t.assert.deepStrictEqual(committed.slice(index + 1),
-      ['060', '061', '062', '063', '064', '065', '066', '067', '068', '069', '070', '071', '072', '073', '074', '075', '076', '077', '078', '079', '080', '081', '082', '083', '084', '085', '086', '087', '088', '089', '090', '091', '093', '094', '095', '096', '097', '098', '099', '100', '101', '102', '103', '104', '105', '106', '107', '108', '109', '110', '111', '112', '113', '114', '115', '116', '117', '118', '119', '120', '121', '122', '123']);
+      ['060', '061', '062', '063', '064', '065', '066', '067', '068', '069', '070', '071', '072', '073', '074', '075', '076', '077', '078', '079', '080', '081', '082', '083', '084', '085', '086', '087', '088', '089', '090', '091', '093', '094', '095', '096', '097', '098', '099', '100', '101', '102', '103', '104', '105', '106', '107', '108', '109', '110', '111', '112', '113', '114', '115', '116', '117', '118', '119', '120', '121', '122', '123', '124']);
     t.assert.deepStrictEqual({ ...await db.get('SELECT * FROM tools WHERE id = ?', tool) }, { ...toolBefore });
     t.assert.deepStrictEqual({ ...await db.get('SELECT * FROM tasks WHERE id = ?', task) }, { ...taskBefore });
     t.assert.strictEqual(taskBefore.company, null);
@@ -484,6 +484,99 @@ for (const [driver, open] of [['sqlite', temporarySqlite], ['pg', temporaryPGlit
     t.assert.strictEqual(row.itp_point_id, null);
     await t.assert.rejects(() => db.run('UPDATE quality_wirs SET itp_point_id = ? WHERE id = ?',
       randomUUID(), wir), /foreign key|constraint/i);
+  });
+}
+
+for (const [driver, open] of [['sqlite', temporarySqlite], ['pg', temporaryPGlite]]) {
+  test(`${driver} 124 keeps append-only writes blocked while head deletion cascades history`, async t => {
+    const { db } = await open(t);
+    const site = randomUUID(), user = randomUUID(), place = randomUUID(), item = randomUUID();
+    const task = randomUUID(), company = randomUUID();
+    const at = '2030-01-01T09:00:00.000Z';
+    await db.run('INSERT INTO sites (id, code, name, created_at) VALUES (?, ?, ?, ?)',
+      site, 'RESET-124', 'Synthetic reset site', at);
+    await db.run(`INSERT INTO users (id, email, name, password_hash, password_algo, created_at)
+      VALUES (?, ?, 'Synthetic reset author', 'synthetic', 'scrypt', ?)`,
+    user, 'reset-124@example.invalid', at);
+    await db.run(`INSERT INTO places (id, site_id, kind, name, created_at, updated_at, created_by)
+      VALUES (?, ?, 'zone', 'Synthetic reset zone', ?, ?, ?)`, place, site, at, at, user);
+    await db.run(`INSERT INTO site_progress_items (id, site_id, description, source_row, created_at)
+      VALUES (?, ?, 'Synthetic reset activity', 1, ?)`, item, site, at);
+    await db.run(`INSERT INTO tasks (id, site_id, title, status, created_at)
+      VALUES (?, ?, 'Synthetic reset task', 'todo', ?)`, task, site, at);
+    await db.run(`INSERT INTO registry_companies (id, site_id, name, search_name, created_at, created_by)
+      VALUES (?, ?, 'Synthetic reset company', 'synthetic reset company', ?, ?)`, company, site, at, user);
+
+    const point = randomUUID(), itpEvent = randomUUID();
+    await db.run(`INSERT INTO itp_points
+      (id, site_id, code, type, title, acceptance_criteria, place_id, site_progress_item_id,
+       status, version, created_by, created_at, updated_at)
+      VALUES (?, ?, 'ITP-124', 'hold', 'Synthetic hold', 'Synthetic criterion', ?, ?,
+       'ready', 2, ?, ?, ?)`, point, site, place, item, user, at, at);
+    await db.run(`INSERT INTO itp_point_events
+      (id, point_id, site_id, event, actor_id, at, note, version)
+      VALUES (?, ?, ?, 'created', ?, ?, NULL, 1)`, itpEvent, point, site, user, at);
+
+    const punch = randomUUID(), punchEvent = randomUUID();
+    await db.run(`INSERT INTO punch_items
+      (id, site_id, place_id, title, description, severity, responsible_company_id,
+       requested_at, status, version, created_by, created_at, updated_at)
+      VALUES (?, ?, ?, 'Synthetic punch', 'Synthetic leftover', 'blocking', ?, ?, 'open', 1, ?, ?, ?)`,
+    punch, site, place, company, at, user, at, at);
+    await db.run(`INSERT INTO punch_item_events
+      (id, item_id, site_id, event, actor_id, at, note, version)
+      VALUES (?, ?, ?, 'created', ?, ?, NULL, 1)`, punchEvent, punch, site, user, at);
+
+    const commitment = randomUUID(), snapshot = randomUUID(), snapshotItem = randomUUID();
+    const commitmentEvent = randomUUID(), snapshotEvent = randomUUID();
+    await db.run(`INSERT INTO weekly_commitments
+      (id, site_id, task_id, proposed_by_id, recorded_by_id, result, criterion, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, 'Synthetic result', 'Synthetic criterion', ?, ?)`,
+    commitment, site, task, user, user, at, at);
+    await db.run(`INSERT INTO weekly_commitment_snapshots
+      (id, site_id, week_start, version, published_by_id, published_at, item_count)
+      VALUES (?, ?, '2030-01-07', 1, ?, ?, 1)`, snapshot, site, user, at);
+    await db.run(`INSERT INTO weekly_commitment_snapshot_items
+      (id, snapshot_id, site_id, commitment_id, task_id, taken_by_id, result, criterion,
+       promised_day, taken_at)
+      VALUES (?, ?, ?, ?, ?, ?, 'Synthetic result', 'Synthetic criterion', '2030-01-07', ?)`,
+    snapshotItem, snapshot, site, commitment, task, user, at);
+    await db.run(`INSERT INTO weekly_commitment_events
+      (id, site_id, commitment_id, action, actor_id, recorded_by_id, at)
+      VALUES (?, ?, ?, 'proposed', ?, ?, ?)`, commitmentEvent, site, commitment, user, user, at);
+    await db.run(`INSERT INTO weekly_commitment_events
+      (id, site_id, snapshot_id, action, actor_id, recorded_by_id, at)
+      VALUES (?, ?, ?, 'published', ?, ?, ?)`, snapshotEvent, site, snapshot, user, user, at);
+
+    await t.assert.rejects(() => db.run('UPDATE itp_point_events SET note = ? WHERE id = ?', 'rewrite', itpEvent),
+      /append-only/i);
+    await t.assert.rejects(() => db.run('DELETE FROM itp_point_events WHERE id = ?', itpEvent), /append-only/i);
+    await t.assert.rejects(() => db.run('UPDATE punch_item_events SET note = ? WHERE id = ?', 'rewrite', punchEvent),
+      /append-only/i);
+    await t.assert.rejects(() => db.run('DELETE FROM punch_item_events WHERE id = ?', punchEvent), /append-only/i);
+    await t.assert.rejects(() => db.run('UPDATE weekly_commitment_snapshots SET item_count = item_count + 1 WHERE id = ?',
+      snapshot), /append-only/i);
+    await t.assert.rejects(() => db.run('UPDATE weekly_commitment_snapshot_items SET result = ? WHERE id = ?',
+      'rewrite', snapshotItem), /append-only/i);
+    await t.assert.rejects(() => db.run('DELETE FROM weekly_commitment_snapshot_items WHERE id = ?', snapshotItem),
+      /append-only/i);
+    await t.assert.rejects(() => db.run('UPDATE weekly_commitment_events SET source = ? WHERE id = ?',
+      'rewrite', commitmentEvent), /append-only/i);
+    await t.assert.rejects(() => db.run('DELETE FROM weekly_commitment_events WHERE id = ?', commitmentEvent),
+      /append-only/i);
+    await t.assert.rejects(() => db.run('DELETE FROM weekly_commitment_events WHERE id = ?', snapshotEvent),
+      /append-only/i);
+
+    await db.run('DELETE FROM itp_points WHERE id = ?', point);
+    await db.run('DELETE FROM punch_items WHERE id = ?', punch);
+    await db.run('DELETE FROM weekly_commitment_snapshots WHERE id = ?', snapshot);
+    t.assert.strictEqual(await db.get('SELECT id FROM itp_point_events WHERE id = ?', itpEvent), undefined);
+    t.assert.strictEqual(await db.get('SELECT id FROM punch_item_events WHERE id = ?', punchEvent), undefined);
+    t.assert.strictEqual(await db.get('SELECT id FROM weekly_commitment_snapshot_items WHERE id = ?', snapshotItem), undefined);
+    t.assert.strictEqual(await db.get('SELECT id FROM weekly_commitment_events WHERE id = ?', snapshotEvent), undefined);
+    t.assert.ok(await db.get('SELECT id FROM weekly_commitment_events WHERE id = ?', commitmentEvent));
+    await db.run('DELETE FROM weekly_commitments WHERE id = ?', commitment);
+    t.assert.strictEqual(await db.get('SELECT id FROM weekly_commitment_events WHERE id = ?', commitmentEvent), undefined);
   });
 }
 

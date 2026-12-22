@@ -1324,7 +1324,7 @@
     "validated": true
   },
   "constraint itp_point_events.itp_point_events_point_id_fkey": {
-    "definition": "FOREIGN KEY (point_id) REFERENCES itp_points(id) ON DELETE RESTRICT",
+    "definition": "FOREIGN KEY (point_id) REFERENCES itp_points(id) ON DELETE CASCADE",
     "validated": true
   },
   "constraint itp_point_events.itp_point_events_point_id_version_key": {
@@ -1796,7 +1796,7 @@
     "validated": true
   },
   "constraint punch_item_events.punch_item_events_item_id_fkey": {
-    "definition": "FOREIGN KEY (item_id) REFERENCES punch_items(id) ON DELETE RESTRICT",
+    "definition": "FOREIGN KEY (item_id) REFERENCES punch_items(id) ON DELETE CASCADE",
     "validated": true
   },
   "constraint punch_item_events.punch_item_events_item_id_version_key": {
@@ -3412,7 +3412,7 @@
     "validated": true
   },
   "constraint weekly_commitment_events.weekly_commitment_events_commitment_id_fkey": {
-    "definition": "FOREIGN KEY (commitment_id) REFERENCES weekly_commitments(id)",
+    "definition": "FOREIGN KEY (commitment_id) REFERENCES weekly_commitments(id) ON DELETE CASCADE",
     "validated": true
   },
   "constraint weekly_commitment_events.weekly_commitment_events_pkey": {
@@ -3428,7 +3428,7 @@
     "validated": true
   },
   "constraint weekly_commitment_events.weekly_commitment_events_snapshot_id_fkey": {
-    "definition": "FOREIGN KEY (snapshot_id) REFERENCES weekly_commitment_snapshots(id)",
+    "definition": "FOREIGN KEY (snapshot_id) REFERENCES weekly_commitment_snapshots(id) ON DELETE CASCADE",
     "validated": true
   },
   "constraint weekly_commitment_snapshot_items.weekly_commitment_snapshot_items_commitment_id_fkey": {
@@ -3448,7 +3448,7 @@
     "validated": true
   },
   "constraint weekly_commitment_snapshot_items.weekly_commitment_snapshot_items_snapshot_id_site_id_fkey": {
-    "definition": "FOREIGN KEY (snapshot_id, site_id) REFERENCES weekly_commitment_snapshots(id, site_id)",
+    "definition": "FOREIGN KEY (snapshot_id, site_id) REFERENCES weekly_commitment_snapshots(id, site_id) ON DELETE CASCADE",
     "validated": true
   },
   "constraint weekly_commitment_snapshot_items.weekly_commitment_snapshot_items_taken_by_id_fkey": {
@@ -3670,7 +3670,7 @@
     "definition": "CREATE OR REPLACE FUNCTION handover_attestations_append_only()\n RETURNS trigger\n LANGUAGE plpgsql\nAS $function$\nBEGIN RAISE EXCEPTION 'handover_attestations is append-only'; END;\n$function$\n"
   },
   "function itp_point_events_append_only()": {
-    "definition": "CREATE OR REPLACE FUNCTION itp_point_events_append_only()\n RETURNS trigger\n LANGUAGE plpgsql\nAS $function$\nBEGIN\n  RAISE EXCEPTION 'itp_point_events is append-only';\nEND;\n$function$\n"
+    "definition": "CREATE OR REPLACE FUNCTION itp_point_events_append_only()\n RETURNS trigger\n LANGUAGE plpgsql\nAS $function$\nBEGIN\n  IF TG_OP = 'DELETE' AND NOT EXISTS (SELECT 1 FROM itp_points WHERE id = OLD.point_id) THEN\n    RETURN OLD;\n  END IF;\n  RAISE EXCEPTION 'itp_point_events is append-only';\nEND;\n$function$\n"
   },
   "function privacy_consent_events_append_only()": {
     "definition": "CREATE OR REPLACE FUNCTION privacy_consent_events_append_only()\n RETURNS trigger\n LANGUAGE plpgsql\nAS $function$\nBEGIN\n  RAISE EXCEPTION 'privacy_consent_events is append-only';\nEND;\n$function$\n"
@@ -3688,7 +3688,7 @@
     "definition": "CREATE OR REPLACE FUNCTION protect_deviation_identity()\n RETURNS trigger\n LANGUAGE plpgsql\nAS $function$\nBEGIN\n  IF OLD.source_id IS NOT NULL AND\n    (NEW.source_id IS DISTINCT FROM OLD.source_id OR NEW.source_system IS DISTINCT FROM OLD.source_system\n      OR NEW.site_id IS DISTINCT FROM OLD.site_id) THEN\n    RAISE EXCEPTION 'Deviation source identity is immutable';\n  END IF;\n  RETURN NEW;\nEND;\n$function$\n"
   },
   "function punch_item_events_append_only()": {
-    "definition": "CREATE OR REPLACE FUNCTION punch_item_events_append_only()\n RETURNS trigger\n LANGUAGE plpgsql\nAS $function$\nBEGIN\n  RAISE EXCEPTION 'punch_item_events is append-only';\nEND;\n$function$\n"
+    "definition": "CREATE OR REPLACE FUNCTION punch_item_events_append_only()\n RETURNS trigger\n LANGUAGE plpgsql\nAS $function$\nBEGIN\n  IF TG_OP = 'DELETE' AND NOT EXISTS (SELECT 1 FROM punch_items WHERE id = OLD.item_id) THEN\n    RETURN OLD;\n  END IF;\n  RAISE EXCEPTION 'punch_item_events is append-only';\nEND;\n$function$\n"
   },
   "function purge_auth_events_before(p_cutoff timestamp with time zone, p_user_id uuid)": {
     "definition": "CREATE OR REPLACE FUNCTION purge_auth_events_before(p_cutoff timestamp with time zone, p_user_id uuid DEFAULT NULL::uuid)\n RETURNS bigint\n LANGUAGE plpgsql\nAS $function$\nDECLARE\n  deleted bigint;\nBEGIN\n  IF p_cutoff IS NULL OR p_cutoff > now() - interval '30 days' THEN\n    RAISE EXCEPTION 'auth_events cutoff must be at least 30 days old';\n  END IF;\n  PERFORM pg_advisory_xact_lock(1297371469);\n  INSERT INTO auth_events_retention_window (id, cutoff_at, opened_at)\n  VALUES (1, p_cutoff, now())\n  ON CONFLICT (id) DO UPDATE\n    SET cutoff_at = EXCLUDED.cutoff_at, opened_at = EXCLUDED.opened_at;\n  DELETE FROM auth_events a\n   WHERE a.created_at < p_cutoff\n     AND (p_user_id IS NULL OR a.user_id = p_user_id)\n     AND a.event <> 'account.erasure_objects_pending'\n     AND NOT EXISTS (\n       SELECT 1 FROM auth_event_investigations i\n        WHERE i.auth_event_id = a.id AND i.closed_at IS NULL\n     );\n  GET DIAGNOSTICS deleted = ROW_COUNT;\n  DELETE FROM auth_events_retention_window WHERE id = 1;\n  RETURN deleted;\nEND;\n$function$\n"
@@ -3718,7 +3718,7 @@
     "definition": "CREATE OR REPLACE FUNCTION site_assistant_authorization_history_append_only()\n RETURNS trigger\n LANGUAGE plpgsql\nAS $function$\nBEGIN\n  IF TG_OP = 'DELETE' AND NOT EXISTS (SELECT 1 FROM sites WHERE id = OLD.site_id) THEN\n    RETURN OLD;\n  END IF;\n  RAISE EXCEPTION 'site_assistant_authorization_history is append-only';\nEND;\n$function$\n"
   },
   "function weekly_provenance_append_only()": {
-    "definition": "CREATE OR REPLACE FUNCTION weekly_provenance_append_only()\n RETURNS trigger\n LANGUAGE plpgsql\nAS $function$\nBEGIN RAISE EXCEPTION '% is append-only', TG_TABLE_NAME; END;\n$function$\n"
+    "definition": "CREATE OR REPLACE FUNCTION weekly_provenance_append_only()\n RETURNS trigger\n LANGUAGE plpgsql\nAS $function$\nBEGIN\n  IF TG_OP = 'DELETE' THEN\n    IF TG_TABLE_NAME = 'weekly_commitment_snapshot_items'\n       AND NOT EXISTS (SELECT 1 FROM weekly_commitment_snapshots WHERE id = OLD.snapshot_id) THEN\n      RETURN OLD;\n    END IF;\n    IF TG_TABLE_NAME = 'weekly_commitment_events'\n       AND NOT EXISTS (SELECT 1 FROM weekly_commitments WHERE id = OLD.commitment_id)\n       AND NOT EXISTS (SELECT 1 FROM weekly_commitment_snapshots WHERE id = OLD.snapshot_id) THEN\n      RETURN OLD;\n    END IF;\n  END IF;\n  RAISE EXCEPTION '% is append-only', TG_TABLE_NAME;\nEND;\n$function$\n"
   },
   "index asset_positions_open": {
     "definition": "CREATE UNIQUE INDEX asset_positions_open ON asset_positions USING btree (asset_id) WHERE (valid_to IS NULL)",
@@ -19783,16 +19783,12 @@
     "definition": "CREATE TRIGGER weekly_commitment_snapshot_items_no_truncate BEFORE TRUNCATE ON weekly_commitment_snapshot_items FOR EACH STATEMENT EXECUTE FUNCTION weekly_provenance_append_only()",
     "enabled": "O"
   },
-  "trigger weekly_commitment_snapshots.weekly_commitment_snapshots_no_mutation": {
-    "definition": "CREATE TRIGGER weekly_commitment_snapshots_no_mutation BEFORE DELETE OR UPDATE ON weekly_commitment_snapshots FOR EACH ROW EXECUTE FUNCTION weekly_provenance_append_only()",
-    "enabled": "O"
-  },
   "trigger weekly_commitment_snapshots.weekly_commitment_snapshots_no_truncate": {
     "definition": "CREATE TRIGGER weekly_commitment_snapshots_no_truncate BEFORE TRUNCATE ON weekly_commitment_snapshots FOR EACH STATEMENT EXECUTE FUNCTION weekly_provenance_append_only()",
     "enabled": "O"
   },
-  "trigger weekly_commitments.weekly_commitments_no_delete": {
-    "definition": "CREATE TRIGGER weekly_commitments_no_delete BEFORE DELETE ON weekly_commitments FOR EACH ROW EXECUTE FUNCTION weekly_provenance_append_only()",
+  "trigger weekly_commitment_snapshots.weekly_commitment_snapshots_no_update": {
+    "definition": "CREATE TRIGGER weekly_commitment_snapshots_no_update BEFORE UPDATE ON weekly_commitment_snapshots FOR EACH ROW EXECUTE FUNCTION weekly_provenance_append_only()",
     "enabled": "O"
   },
   "trigger weekly_commitments.weekly_commitments_no_truncate": {

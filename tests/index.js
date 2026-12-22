@@ -188,6 +188,7 @@ import './identity-evidence.test.mjs';
 import './seed-northline.test.mjs';
 import './seed-northline-documents.test.mjs';
 import './seed-northline-quality.test.mjs';
+import './seed-northline-itp-punch.test.mjs';
 import './seed-northline-retention.test.mjs';
 import './seed-northline-conformance.test.mjs';
 import './demo-reference-day.test.mjs';

@@ -694,5 +694,11 @@
     "file": "123_punch_items.sql",
     "sqlite": "644700227ff2f82b4ee4f4839ad21b6da4e6bd5c82fce015116df5604510ca4e",
     "pg": "7b3681a932357c1cddbe48e76e0b0ab84babfdef5f6495b585d67b0f896961a1"
+  },
+  {
+    "version": "124",
+    "file": "124_append_only_reset_cascade.sql",
+    "sqlite": "bb5948c5c4fc9c712babd5aec40ecfa54878cff6051da06bf9f538338f442097",
+    "pg": "59e4daaf1f16643f6a5fd31fd654ab2355c1e1daf70dba924dcd3c03da7665f7"
   }
 ]
