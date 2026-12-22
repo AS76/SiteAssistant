@@ -1519,7 +1519,22 @@ button.kpi-card-link:hover .kpi-foot strong{text-decoration:underline}
 .itp-wir-list { list-style: none; padding: 0; margin: .5rem 0; display: grid; gap: .5rem; }
 .itp-wir-list li { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
 .itp-wir-actions { margin-top: .5rem; }
+.punch-table td { white-space: normal; vertical-align: top; }
+.punch-table td:nth-child(1), .punch-table td:nth-child(3) { white-space: nowrap; }
+.punch-toolbar .quality-filter { min-width: 150px; }
+.punch-summary, .punch-limit { margin-block-end: .75rem; }
+.punch-blocking-notice { border: 1px solid var(--amber-border); background: var(--amber-bg); color: var(--amber-ink); padding: .5rem .75rem; border-radius: var(--radius-sm); }
+.punch-detail .quality-meta .full { grid-column: 1 / -1; }
+.punch-detail .quality-description { white-space: pre-wrap; }
+.punch-event-actor { margin: .25rem 0 0; color: var(--ink-2); font-size: var(--text-meta); }
+.punch-inline-form .form-error, .punch-edit-form .form-error { margin-block-end: .75rem; }
+.punch-edit-form { margin-block-start: 1.25rem; border-block-start: 1px solid var(--line); padding-block-start: 1rem; }
+.punch-table .mobile-card-action { text-align: left; }
 .empty .empty-actions { margin-top: 14px; }
+@media (max-width: 640px) {
+  .punch-table td:nth-child(1), .punch-table td:nth-child(3) { white-space: normal; }
+  .punch-table .mobile-card-action { min-height: 44px; }
+}
 
 /* Address search: explicit trigger, not autocomplete (OpenStreetMap policy). */
 .location-search-row { display: flex; gap: 8px; align-items: stretch; }
@@ -2155,6 +2170,15 @@ html[data-session="none"] .shell main:has(> .cover) { padding-top: 0; }
 .badge.itp-status-rejected { background: var(--critical-bg); color: var(--critical); border: 1px solid var(--critical); }
 .badge.itp-type-hold { background: var(--amber-bg); color: var(--amber-ink); border: 1px solid var(--amber-border); }
 .badge.itp-type-witness { background: var(--surface-2); color: var(--ink-2); border: 1px solid var(--rule); }
+/* Punch list semantic badges follow the shared .badge reset and keep their tokens. */
+.badge.punch-severity-blocking { background: var(--critical-bg); color: var(--critical); border: 1px solid var(--critical); }
+.badge.punch-severity-major { background: var(--amber-bg); color: var(--amber-ink); border: 1px solid var(--amber-border); }
+.badge.punch-severity-minor { background: var(--surface-2); color: var(--ink-2); border: 1px solid var(--rule); }
+.badge.punch-status-open { background: var(--surface-2); color: var(--ink-2); border: 1px dashed var(--rule); }
+.badge.punch-status-in_progress { background: var(--review-bg); color: var(--review); border: 1px solid var(--review); }
+.badge.punch-status-resolved { background: var(--review-bg); color: var(--review); border: 1px solid var(--review); }
+.badge.punch-status-verified, .badge.punch-status-closed { background: var(--verified-bg); color: var(--verified); border: 1px solid var(--verified); }
+.badge.punch-status-rejected { background: var(--critical-bg); color: var(--critical); border: 1px solid var(--critical); }
 .badge.correspondence-due-overdue { background: var(--amber-bg); color: var(--amber-ink); border-color: var(--amber-border); }
 .badge.correspondence-due-dueSoon { background: var(--surface-3); color: var(--ink); border-color: var(--rule-2); }
 .badge.document-status-withdrawn { background: var(--amber-bg); color: var(--amber-ink); border-color: var(--amber-border); }

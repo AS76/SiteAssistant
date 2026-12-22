@@ -83,13 +83,13 @@ test('operational verification classifies historical closure, waiver, verified c
   assert.equal(taskVerificationOutcome({ status: 'in_progress', acceptance_state: 'accepted' }), 'pending');
 });
 
-test('NAV_HUBS integrity: five hubs, a seven-view Assurance exception, no duplicates, D4 views excluded', () => {
+test('NAV_HUBS integrity: five hubs, an eight-view Assurance exception, no duplicates, D4 views excluded', () => {
   assert.deepEqual(NAV_HUBS.map(hub => hub.id), ['regia', 'execution', 'assurance', 'logistics', 'governance']);
   const items = NAV_HUBS.flatMap(hub => hub.items);
-  assert.equal(items.length, 25);
-  assert.equal(new Set(items).size, 25);
+  assert.equal(items.length, 26);
+  assert.equal(new Set(items).size, 26);
   assert.ok(NAV_HUBS.every(hub => hub.items.length >= 1
-    && hub.items.length <= (hub.id === 'assurance' ? 7 : 6)));
+    && hub.items.length <= (hub.id === 'assurance' ? 8 : 6)));
   for (const outOfHub of ['sites', 'reporting', 'report']) assert.ok(!items.includes(outOfHub), outOfHub);
   for (const hub of NAV_HUBS) for (const item of hub.items) assert.equal(hubForView(item).id, hub.id);
   for (const outOfHub of ['sites', 'reporting', 'settings', 'unknown']) assert.equal(hubForView(outOfHub), null);
@@ -100,7 +100,7 @@ test('navHubs keeps the fixed order, filters grants, omits emptied hubs and does
   assert.deepEqual(navHubs(full).map(hub => [hub.id, hub.items]), [
     ['regia', ['today', 'overview']],
     ['execution', ['tasks', 'diary', 'progress', 'deviations', 'bookings', 'wbs']],
-    ['assurance', ['itp', 'wirs', 'quality', 'hse', 'handover', 'areas', 'certifications']],
+    ['assurance', ['itp', 'wirs', 'quality', 'punch', 'hse', 'handover', 'areas', 'certifications']],
     ['logistics', ['logistics', 'places', 'assets', 'tools']],
     ['governance', ['documents', 'correspondence', 'client_messages', 'impacts', 'workforce_presence', 'registry']],
   ]);
@@ -118,10 +118,12 @@ test('navHubs keeps the fixed order, filters grants, omits emptied hubs and does
   // everything else only on explicit denial.
   assert.deepEqual(visibleModules(['sites', 'overview', 'today', 'places', 'assets', 'handover', 'areas'], {}),
     ['sites', 'overview', 'today', 'places', 'assets', 'handover', 'areas']);
-  assert.deepEqual(visibleModules(['quality', 'wirs', 'itp', 'documents', 'correspondence'], {}), []);
-  assert.deepEqual(visibleModules(['quality', 'wirs', 'itp', 'documents', 'correspondence'], { quality: true, documents: 1 }),
-    ['quality', 'wirs', 'itp', 'documents', 'correspondence']);
+  assert.deepEqual(visibleModules(['quality', 'wirs', 'itp', 'punch', 'documents', 'correspondence'], {}), []);
+  assert.deepEqual(visibleModules(['quality', 'wirs', 'itp', 'punch', 'documents', 'correspondence'], { quality: true, documents: 1 }),
+    ['quality', 'wirs', 'itp', 'punch', 'documents', 'correspondence']);
   assert.deepEqual(visibleModules(['itp'], { quality: 1 }), ['itp']);
   assert.deepEqual(visibleModules(['itp'], { quality: false }), []);
+  assert.deepEqual(visibleModules(['punch'], { quality: true }), ['punch']);
+  assert.deepEqual(visibleModules(['punch'], { quality: 0 }), []);
   assert.deepEqual(visibleModules(['tasks', 'diary'], { tasks: false }), ['diary']);
 });

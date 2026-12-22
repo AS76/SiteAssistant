@@ -170,6 +170,25 @@ export const qualityItpPayload = input => {
   }
   return result;
 };
+// Punch list heads and details share the same field names; events are append-only.
+export const punchItemFromApi = row => row ? {
+  ...camelRecord(row),
+  events: Array.isArray(row.events) ? row.events.map(camelRecord) : [],
+} : row;
+const punchFields = {
+  siteId: 'site_id', placeId: 'place_id', assetId: 'asset_id', title: 'title',
+  description: 'description', severity: 'severity',
+  responsibleTeamId: 'responsible_team_id', responsibleCompanyId: 'responsible_company_id',
+  version: 'version', event: 'event', note: 'note', resolutionNote: 'resolution_note',
+};
+export const punchPayload = input => {
+  const result = {};
+  for (const [camel, wire] of Object.entries(punchFields)) {
+    if (Object.hasOwn(input, camel)) result[wire] = input[camel];
+    else if (Object.hasOwn(input, wire)) result[wire] = input[wire];
+  }
+  return result;
+};
 export const impactFromApi = row => ({ ...camelRecord(row), ...(row.deviations ? { deviations: row.deviations.map(deviationFromApi) } : {}) });
 export const toolFromApi = camelRecord;
 const toolFields = ['name', 'code', 'company', 'status', 'location', 'notes'];
@@ -729,6 +748,18 @@ export function createApi({ baseUrl = DEFAULT_BASE_URL, fetchImpl = globalThis.f
       await request('/api/quality/itp-points', qualityItpPayload(input))),
     recordQualityItpEvent: async (id, input) => qualityItpFromApi(
       await request(`/api/quality/itp-points/${encodeURIComponent(id)}/events`, qualityItpPayload(input))),
+    // Punch list register: the list carries only the heads, the detail adds the
+    // append-only events. Editing is limited to open items.
+    listPunchItems: async (siteId, { status, severity, placeId, assetId, limit = 500 } = {}) => (await request(
+      `/api/quality/punch-items${query({ site_id: siteId, status, severity, place_id: placeId, asset_id: assetId, limit })}`)).map(punchItemFromApi),
+    getPunchItem: async id => punchItemFromApi(
+      await request(`/api/quality/punch-items/${encodeURIComponent(id)}`)),
+    createPunchItem: async input => punchItemFromApi(
+      await request('/api/quality/punch-items', punchPayload(input))),
+    recordPunchItemEvent: async (id, input) => punchItemFromApi(
+      await request(`/api/quality/punch-items/${encodeURIComponent(id)}/events`, punchPayload(input))),
+    updatePunchItem: async (id, input) => punchItemFromApi(
+      await request(`/api/quality/punch-items/${encodeURIComponent(id)}`, punchPayload(input), { method: 'PATCH' })),
     uploadQualityWirAttachment: async (id, upload) => camelRecord(await request(
       `/api/quality/wirs/${encodeURIComponent(id)}/attachment`,
       upload?.data_base64 ? upload : {

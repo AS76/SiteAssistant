@@ -36,6 +36,10 @@ import {
   QUALITY_ITP_LIST_LIMIT, itpCanVerify, itpCanWrite, itpCreateFormMarkup, itpDetailMarkup,
   itpErrorMessage, itpFiltersMarkup, itpListMarkup,
 } from './quality-itp-ui.mjs';
+import {
+  PUNCH_LIST_LIMIT, punchCanVerify, punchCanWrite, punchCreateFormMarkup, punchDetailMarkup,
+  punchEditPayload, punchErrorMessage, punchFiltersMarkup, punchListMarkup,
+} from './punch-list-ui.mjs';
 import { openDb, enqueue, listOps, replayOps, removeOp, getMirror, setMirror, purgeScope, quarantineScope, discardQuarantine, clearQuarantine, getQuarantineStatus, listQuarantineStatuses, runQuarantineMaintenance, overlayPending, scopeFor, registerSync, withSyncLock, confirmedCreation, reviseTaskLocation, taskLocationNeedsReview, reviseAttachmentProvenance, attachmentProvenanceNeedsReview, canReplayOp } from './offline.mjs';
 import { migrateStorageManifest, noticeAcknowledgementKey } from './storage-manifest.mjs';
 
@@ -248,6 +252,7 @@ const paths = {
   'documents': '<path d="M4 4.5h8l4 4v11H4z"/><path d="M12 4.5v4h4"/><path d="M7 12h6M7 15h6M16.5 9.5H20v11h-8"/>',
   'correspondence': '<path d="M3.5 5.5h17v11h-17z"/><path d="M3.5 6l8.5 6 8.5-6"/>',
   'itp': '<rect x="4" y="3.5" width="16" height="17" rx="1.5"/><path d="M8 8h8M8 12h5M8 16h3"/><path d="m14 16 2 2 3-4"/>',
+  'punch': '<path d="M4 5.5h3M4 12h3M4 18.5h3"/><path d="M10 5.5h10M10 12h10M10 18.5h10"/><path d="m4 18.5 1 1 2-2"/>',
   'quality': '<path d="M12 3.5 20 7v6c0 4.4-3.3 7.4-8 8.8-4.7-1.4-8-4.4-8-8.8V7z"/><path d="m8.4 11.9 2.6 2.6 4.6-4.6"/>',
   'wirs': '<path d="M12 3.5 20 7v6c0 4.4-3.3 7.4-8 8.8-4.7-1.4-8-4.4-8-8.8V7z"/><path d="M9 11h6M9 14.5h4"/>',
   'client_messages': '<path d="M6 3.5h7.5L18 8v12.5H6z"/><path d="M13.5 3.5V8H18"/><path d="M9 12h6M9 15h4.5"/>',
@@ -340,6 +345,7 @@ const errorKeys = {
   ITP_POINT_CREATOR_EXCLUDED: 'itpErrorCreatorExcluded', ITP_POINT_NOT_FOUND: 'itpErrorNotFound',
   ITP_POINT_PROGRESS_ITEM_NOT_FOUND: 'itpErrorProgressItem',
   ITP_POINT_PLACE_NOT_FOUND: 'itpErrorReference', ITP_POINT_REVISION_NOT_FOUND: 'itpErrorReference',
+  PUNCH_ITEM_BLOCKING: 'punchErrorBlocking',
   ASSISTANT_AUTHORIZATION_REQUIRED: 'aiErrorAuthorizationRequired',
   ASSISTANT_AUTHORIZATION_STALE: 'aiErrorAuthorizationStale',
   SESSION_NOT_FOUND: 'sessionsGoneError', SESSION_CURRENT_LOGOUT_REQUIRED: 'sessionCurrentLogoutRequired',
@@ -375,6 +381,9 @@ function clearSession(invalidate = false) {
   if (typeof itpCache !== 'undefined') { itpCache.clear(); itpLoading.clear(); }
   if (typeof itpReferenceCache !== 'undefined') itpReferenceCache.clear();
   if (typeof itpReferenceLoading !== 'undefined') itpReferenceLoading.clear();
+  if (typeof punchCache !== 'undefined') { punchCache.clear(); punchLoading.clear(); punchEpoch++; }
+  if (typeof punchReferenceCache !== 'undefined') punchReferenceCache.clear();
+  if (typeof punchReferenceLoading !== 'undefined') punchReferenceLoading.clear();
   session = null; privacyNotice = null; pendingLanguage = undefined; language = interfaceLanguage(); actor = ''; siteId = undefined; loadError = null; offlineScope = undefined; if (!sessionExpiredNotice) pendingOps = [];
   state = { sites: [], tasks: [], diary: [], attachments: [] };
   filters = { search: '', status: '', person: '', priority: '', kind: '' };
@@ -1055,6 +1064,7 @@ function renderChrome() {
     itp: 'moduli/qualita/',
     wirs: 'moduli/qualita/',
     quality: 'moduli/qualita/',
+    punch: 'moduli/qualita/',
     hse: 'moduli/hse/',
     handover: 'moduli/fascicolo-consegna/',
     areas: 'moduli/aree/',
@@ -2024,7 +2034,7 @@ const siteRoleMemberLabel = (selected, userId) => {
 // destinations kept out of the hubs (D4) and the server-side-only modules.
 function ownerAccessModules() {
   return [...navHubs(ownerModules).flatMap(hub => hub.items), 'sites', 'reporting', 'workforce_names', 'assets_write']
-    .filter(module => !['today', 'places', 'assets', 'handover', 'areas', 'client_messages', 'wirs', 'itp'].includes(module));
+    .filter(module => !['today', 'places', 'assets', 'handover', 'areas', 'client_messages', 'wirs', 'itp'].includes(module) && module !== 'punch');
 }
 function siteRoleModules() {
   return ownerAccessModules();
@@ -2767,6 +2777,14 @@ const itpLoading = new Map();
 const itpReferenceCache = new Map();
 const itpReferenceLoading = new Map();
 let itpFilters = { status: '', type: '' };
+// Punch list: the same strict quality grant, online-only, with its own cache
+// keyed by user, site and the three server-side filters.
+const punchCache = new Map();
+const punchLoading = new Map();
+const punchReferenceCache = new Map();
+const punchReferenceLoading = new Map();
+let punchEpoch = 0;
+let punchFilters = { status: '', severity: '', area: '' };
 let workforceSummaryFilters;
 let coreFilters = { deviations: { status: '', priority: '' }, progress: { wbsId: '' }, bookings: { date: '' }, impacts: { status: '', result: '' }, tools: { company: '', status: '' }, certifications: { employee: '', category: '', status: '' }, hse: { type: '', severity: '', from: '', to: '' }, logistics: { status: '', supplier: '' } };
 let purchaseOrderDetailId = '';
@@ -3353,6 +3371,7 @@ function invalidateReferenceCaches(selected) {
   if (typeof qualityReferenceCache !== 'undefined') invalidateReferenceCache(qualityReferenceCache, selected);
   if (typeof wirReferenceCache !== 'undefined') invalidateReferenceCache(wirReferenceCache, selected);
   if (typeof itpReferenceCache !== 'undefined') invalidateReferenceCache(itpReferenceCache, selected);
+  if (typeof punchReferenceCache !== 'undefined') invalidateReferenceCache(punchReferenceCache, selected);
 }
 function invalidateQuality(selected) {
   const prefix = `${session?.user?.id ?? ''}:${selected}:`;
@@ -3949,6 +3968,336 @@ async function submitWirForm(form) {
         }
         return;
       }
+    }
+    throw error;
+  }
+}
+
+// Punch list register. Like ITP it is online-only and reuses the strict
+// quality grant; no create, transition, note or edit is queued offline.
+function punchViewContext(extra = {}) {
+  const ctx = {
+    t, esc, language, role: role(), userId: session?.user?.id,
+    offline: offline || !navigator.onLine, ...extra,
+  };
+  return {
+    ...ctx,
+    members: Array.isArray(ctx.members) ? ctx.members : [],
+    places: Array.isArray(ctx.places) ? ctx.places : [],
+    assets: Array.isArray(ctx.assets) ? ctx.assets : [],
+    teams: Array.isArray(ctx.teams) ? ctx.teams : [],
+    companies: Array.isArray(ctx.companies) ? ctx.companies : [],
+    filters: ctx.filters || punchFilters,
+    registryVisible: ctx.registryVisible === undefined ? moduleVisible('registry') : Boolean(ctx.registryVisible),
+  };
+}
+function punchCacheKey(user, selected, filters) {
+  return `${user ?? ''}:${selected}:${filters.status}:${filters.severity}:${filters.area}`;
+}
+function invalidatePunch(selected) {
+  punchEpoch++;
+  const prefix = `${session?.user?.id ?? ''}:${selected}:`;
+  for (const key of [...punchCache.keys()]) if (key.startsWith(prefix)) punchCache.delete(key);
+  punchReferenceCache.delete(`${session?.user?.id ?? ''}:${selected}`);
+  invalidateReferenceCaches(selected);
+}
+async function ensurePunchResponsible(references, selected, row) {
+  if (!references || !row) return references;
+  const teamId = row.responsibleTeamId ?? row.responsible_team_id;
+  const companyId = row.responsibleCompanyId ?? row.responsible_company_id;
+  let teams = references.teams;
+  let companies = references.companies;
+  let changed = false;
+  if (teamId && !teams.some(team => team?.id === teamId)) {
+    const fetched = references.registryVisible
+      ? await freshApi.getRegistry(selected, 'teams', teamId).catch(() => null) : null;
+    teams = [...teams, fetched ?? { id: teamId, name: '' }];
+    changed = true;
+  }
+  if (companyId && !companies.some(company => company?.id === companyId)) {
+    const fetched = references.registryVisible
+      ? await freshApi.getRegistry(selected, 'companies', companyId).catch(() => null) : null;
+    companies = [...companies, fetched ?? { id: companyId, name: '' }];
+    changed = true;
+  }
+  return changed ? { ...references, teams, companies } : references;
+}
+async function loadPunchReferences(selected, row = null, { force = false } = {}) {
+  const user = session?.user?.id;
+  const key = `${user ?? ''}:${selected}`;
+  let references;
+  if (!force && punchReferenceCache.has(key)) references = punchReferenceCache.get(key);
+  else if (!force && punchReferenceLoading.has(key)) references = await punchReferenceLoading.get(key);
+  else {
+    const epoch = punchEpoch;
+    const registryVisible = moduleVisible('registry');
+    const listAllRegistry = collection => loadPages(page =>
+      freshApi.listRegistry(selected, collection, { limit: 200, ...page }));
+    const loading = Promise.all([
+      freshApi.listPlaces(selected, { includeArchived: true }).catch(() => []),
+      freshApi.listAssets(selected, { includeArchived: true }).catch(() => []),
+      loadReferenceMembers(selected),
+      registryVisible ? listAllRegistry('teams').catch(() => []) : Promise.resolve([]),
+      registryVisible ? listAllRegistry('companies').catch(() => []) : Promise.resolve([]),
+    ]).then(([places, assets, members, teams, companies]) => {
+      const result = { places, assets, members, teams, companies, registryVisible };
+      if (epoch === punchEpoch && session?.user?.id === user && siteId === selected) {
+        punchReferenceCache.set(key, result);
+      }
+      return result;
+    }).finally(() => punchReferenceLoading.delete(key));
+    punchReferenceLoading.set(key, loading);
+    references = await loading;
+  }
+  return await ensurePunchResponsible(references, selected, row);
+}
+async function loadPunchList(selected, filters) {
+  const user = session?.user?.id;
+  const key = punchCacheKey(user, selected, filters);
+  const epoch = punchEpoch;
+  const loadingKey = `${epoch}:${key}`;
+  if (punchLoading.has(loadingKey)) return punchLoading.get(loadingKey);
+  const area = String(filters.area ?? '');
+  const placeId = area.startsWith('place:') ? area.slice(6) : undefined;
+  const assetId = area.startsWith('asset:') ? area.slice(6) : undefined;
+  const loading = freshApi.listPunchItems(selected, {
+    status: filters.status || undefined, severity: filters.severity || undefined,
+    placeId: placeId || undefined, assetId: assetId || undefined, limit: PUNCH_LIST_LIMIT,
+  }).then(rows => {
+    if (epoch === punchEpoch && session?.user?.id === user && siteId === selected) punchCache.set(key, rows);
+    return rows;
+  }).finally(() => {
+    if (punchLoading.get(loadingKey) === loading) punchLoading.delete(loadingKey);
+  });
+  punchLoading.set(loadingKey, loading);
+  return loading;
+}
+function renderPunch() {
+  if (view !== 'punch' || !moduleVisible('punch')) return;
+  const writable = punchCanWrite(role(), offline || !navigator.onLine);
+  const actions = (writable ? button('punchNew', 'punch-new', '', 'primary') : '')
+    + button('punchRefresh', 'punch-reload');
+  $('#main').innerHTML = heading('punch', 'punchSub', actions);
+  if (offline || !navigator.onLine) {
+    $('#main').insertAdjacentHTML('beforeend', empty('coreOnlineOnly', 'coreOnlineHint'));
+    return;
+  }
+  const selected = siteId;
+  const referenceKey = `${session?.user?.id ?? ''}:${selected}`;
+  const references = punchReferenceCache.get(referenceKey);
+  const context = punchViewContext(references || {});
+  $('#main').insertAdjacentHTML('beforeend', `<div class="core-view">${punchFiltersMarkup(punchFilters, context)}
+    <div id="punch-list"></div></div>`);
+  const filters = { ...punchFilters };
+  const key = punchCacheKey(session?.user?.id, selected, filters);
+  const cached = punchCache.get(key);
+  const list = $('#punch-list');
+  if (!references) {
+    void loadPunchReferences(selected).then(() => {
+      if (selected === siteId && view === 'punch') render();
+    }).catch(() => {});
+  }
+  if (!cached) {
+    $('#main').setAttribute('aria-busy', 'true');
+    list.innerHTML = `<p role="status">${t('loading')}</p>`;
+    const requestEpoch = punchEpoch;
+    void loadPunchList(selected, filters).then(() => {
+      if (requestEpoch === punchEpoch && selected === siteId && view === 'punch') render();
+    }).catch(error => {
+      if (requestEpoch !== punchEpoch || selected !== siteId || view !== 'punch') return;
+      $('#main').removeAttribute('aria-busy');
+      list.innerHTML = `<p role="alert">${esc(punchErrorMessage(error, t))}</p>`;
+    });
+    return;
+  }
+  $('#main').removeAttribute('aria-busy');
+  const refs = punchReferenceCache.get(referenceKey) || {};
+  list.innerHTML = punchListMarkup(cached, { ...context, filters, ...refs });
+}
+async function showPunchCreate(prefill = null) {
+  if (!punchCanWrite(role(), offline || !navigator.onLine)) return toast(t('forbidden'));
+  const selected = siteId;
+  showModal(t('punchNew'), `<p role="status">${t('loading')}</p>`);
+  const stamp = modalVersion;
+  const references = await loadPunchReferences(selected, null, { force: true });
+  if (stamp !== modalVersion || selected !== siteId) return;
+  const active = {
+    ...references,
+    places: references.places.filter(place => !(place.archived_at || place.archivedAt)),
+    assets: references.assets.filter(asset => !(asset.archived_at || asset.archivedAt)),
+  };
+  const prefillContext = prefill && typeof prefill === 'object'
+    ? { prefill, kind: prefill.kind, ref: prefill.ref } : {};
+  showModal(t('punchNew'), punchCreateFormMarkup({ ...punchViewContext(active), ...active, ...prefillContext }));
+}
+async function openPunchDetail(row, notice = '', { error = false } = {}) {
+  if (!row) return;
+  const rawTitle = String(row.title || t('punch'));
+  const title = rawTitle.length > 80 ? `${rawTitle.slice(0, 77)}…` : rawTitle;
+  const selected = row.siteId ?? siteId;
+  const stamp = modalVersion;
+  const references = await loadPunchReferences(selected, row);
+  if (stamp !== modalVersion) return;
+  const noticeMarkup = notice
+    ? `<div class="${error ? 'form-error' : 'note'}" role="${error ? 'alert' : 'status'}"${error ? ' tabindex="-1"' : ''}>${esc(notice)}</div>`
+    : '';
+  showModal(title, `${noticeMarkup}${punchDetailMarkup(row, { ...punchViewContext(references), ...references })}`, { detail: true });
+}
+async function showPunchDetail(id) {
+  showModal(t('punch'), `<p role="status">${t('loading')}</p>`);
+  const version = modalVersion;
+  try {
+    const row = await freshApi.getPunchItem(id);
+    const selected = row?.siteId ?? siteId;
+    const references = await loadPunchReferences(selected, row);
+    if (version !== modalVersion) return;
+    const rawTitle = String(row?.title || t('punch'));
+    showModal(rawTitle.length > 80 ? `${rawTitle.slice(0, 77)}…` : rawTitle,
+      punchDetailMarkup(row, { ...punchViewContext(references), ...references }), { detail: true });
+  } catch (error) {
+    if (version === modalVersion) {
+      showModal(t('punch'), `<p role="alert">${esc(punchErrorMessage(error, t))}</p>`);
+    }
+  }
+}
+async function submitPunchForm(form) {
+  const kind = form.dataset.punchForm;
+  const selected = siteId;
+  const modalStamp = modalVersion;
+  const offlineNow = offline || !navigator.onLine;
+  const data = Object.fromEntries(new FormData(form));
+  const refresh = async row => {
+    invalidatePunch(selected);
+    if (siteId !== selected) return;
+    if (view === 'punch') render();
+    if (modalStamp === modalVersion) await openPunchDetail(row);
+    toast(t('punchSaved'));
+  };
+  if (kind === 'create') {
+    if (!punchCanWrite(role(), offlineNow)) throw new Error('forbidden');
+    const title = String(data.title ?? '').trim();
+    const description = String(data.description ?? '').trim();
+    const severity = String(data.severity ?? '').trim();
+    if (!title || !description || !['blocking', 'major', 'minor'].includes(severity)) throw new Error('invalidData');
+    const areaKind = String(data.areaKind ?? '').trim();
+    const placeId = areaKind === 'place' ? String(data.placeId ?? '').trim() : '';
+    const assetId = areaKind === 'asset' ? String(data.assetId ?? '').trim() : '';
+    if ((placeId && assetId) || (!placeId && !assetId)) throw new Error('invalidData');
+    const responsibleKind = String(data.responsibleKind ?? '').trim();
+    const fallbackResponsible = String(data.responsibleId ?? '').trim();
+    const teamId = responsibleKind === 'team'
+      ? (String(data.responsibleTeamId ?? '').trim() || fallbackResponsible) : '';
+    const companyId = responsibleKind === 'company'
+      ? (String(data.responsibleCompanyId ?? '').trim() || fallbackResponsible) : '';
+    if (!['team', 'company'].includes(responsibleKind)
+      || (teamId && companyId) || (!teamId && !companyId)) throw new Error('invalidData');
+    const row = await freshApi.createPunchItem({
+      siteId: selected, title, description, severity,
+      ...(placeId ? { placeId } : { assetId }),
+      ...(teamId ? { responsibleTeamId: teamId } : { responsibleCompanyId: companyId }),
+    });
+    const wasPunchView = view === 'punch';
+    const reopen = wasPunchView && modalStamp === modalVersion;
+    invalidatePunch(selected);
+    if (siteId !== selected) return row;
+    if (modalStamp === modalVersion) closeModal();
+    if (wasPunchView) render();
+    if (reopen) await openPunchDetail(row);
+    toast(t('punchCreated'));
+    return row;
+  }
+  if (kind === 'edit') {
+    if (!punchCanWrite(role(), offlineNow)) throw new Error('forbidden');
+    const id = form.dataset.punch || '';
+    const version = Number(data.version ?? form.dataset.version ?? 0);
+    const title = String(data.title ?? '').trim();
+    const description = String(data.description ?? '').trim();
+    const severity = String(data.severity ?? '').trim();
+    if (!title || !description || !['blocking', 'major', 'minor'].includes(severity)) throw new Error('invalidData');
+    const responsibleKind = String(data.responsibleKind ?? '').trim();
+    const fallbackResponsible = String(data.responsibleId ?? '').trim();
+    const teamId = responsibleKind === 'team'
+      ? (String(data.responsibleTeamId ?? '').trim() || fallbackResponsible) : null;
+    const companyId = responsibleKind === 'company'
+      ? (String(data.responsibleCompanyId ?? '').trim() || fallbackResponsible) : null;
+    if (!['team', 'company'].includes(responsibleKind)
+      || (!teamId && !companyId) || (teamId && companyId)) throw new Error('invalidData');
+    try {
+      // Omit unchanged responsible fields: the server preserves an assignment
+      // whose registry record was archived after creation instead of revalidating it.
+      const payload = punchEditPayload(
+        { responsibleTeamId: form.dataset.punchTeam || null,
+          responsibleCompanyId: form.dataset.punchCompany || null },
+        { version, title, description, severity,
+          responsibleTeamId: teamId || null, responsibleCompanyId: companyId || null });
+      const row = await freshApi.updatePunchItem(id, payload);
+      await refresh(row);
+      return row;
+    } catch (error) {
+      if (error.status === 409 && id
+        && ['PUNCH_ITEM_CONFLICT', 'PUNCH_ITEM_TRANSITION', 'PUNCH_ITEM_LOCKED'].includes(error.code)) {
+        const row = await freshApi.getPunchItem(id).catch(() => null);
+        if (row) {
+          invalidatePunch(selected);
+          if (siteId === selected && view === 'punch') render();
+          if (selected === siteId && modalStamp === modalVersion) {
+            if (error.code === 'PUNCH_ITEM_CONFLICT') await openPunchDetail(row, t('punchConflictReloaded'));
+            else await openPunchDetail(row, punchErrorMessage(error, t), { error: true });
+          }
+          return null;
+        }
+      }
+      if (error.status === 404 && error.code === 'PUNCH_ITEM_NOT_FOUND') {
+        invalidatePunch(selected);
+        if (siteId === selected && view === 'punch') render();
+        if (modalStamp === modalVersion) closeModal();
+      }
+      throw error;
+    }
+  }
+  if (kind !== 'event') return;
+  const event = String(data.event ?? '');
+  const id = form.dataset.punch || '';
+  const version = Number(form.dataset.version || 0);
+  const writerEvent = event === 'started' || event === 'resolved';
+  if (writerEvent ? !punchCanWrite(role(), offlineNow) : !punchCanVerify(role(), offlineNow)) {
+    throw new Error('forbidden');
+  }
+  const noteRequired = ['resolved', 'rejected', 'verification_failed'].includes(event);
+  const note = String(data.note ?? '').trim();
+  if (noteRequired && note.length < 3) throw new Error('punchReasonRequired');
+  if (!['started', 'resolved', 'verified', 'verification_failed', 'closed', 'rejected'].includes(event)) {
+    throw new Error('invalidData');
+  }
+  try {
+    const row = await freshApi.recordPunchItemEvent(id, {
+      event, version, ...(note ? { note } : {}),
+    });
+    await refresh(row);
+    return row;
+  } catch (error) {
+    // A stale read is reloaded with an explicit notice and never retried against
+    // the old version. Other 409 reasons stay visible in the form.
+    if (error.status === 409 && id
+      && ['PUNCH_ITEM_CONFLICT', 'PUNCH_ITEM_TRANSITION'].includes(error.code)) {
+      const row = await freshApi.getPunchItem(id).catch(() => null);
+      if (row) {
+        invalidatePunch(selected);
+        if (siteId === selected && view === 'punch') render();
+        if (selected === siteId && modalStamp === modalVersion) {
+          if (error.code === 'PUNCH_ITEM_CONFLICT') {
+            await openPunchDetail(row, t('punchConflictReloaded'));
+          } else {
+            await openPunchDetail(row, punchErrorMessage(error, t, { verifyFamily: true }), { error: true });
+          }
+        }
+        return null;
+      }
+    }
+    if (error.status === 404 && error.code === 'PUNCH_ITEM_NOT_FOUND') {
+      invalidatePunch(selected);
+      if (siteId === selected && view === 'punch') render();
+      if (modalStamp === modalVersion) closeModal();
     }
     throw error;
   }
@@ -7799,7 +8148,7 @@ function render() {
     });
     return;
   }
-  ({ today: renderToday, report: renderReport, reporting: renderReporting, overview: renderOverview, sites: renderSites, tasks: renderTasks, diary: renderDiary, wbs: renderWbs, documents: renderDocuments, correspondence: renderCorrespondence, quality: renderQuality, wirs: renderWirs, itp: renderItp, deviations: renderCore, progress: renderCore, bookings: renderCore, workforce_presence: renderCore, impacts: renderCore, tools: renderCore, certifications: renderCore, hse: renderCore, logistics: renderCore })[view]();
+  ({ today: renderToday, report: renderReport, reporting: renderReporting, overview: renderOverview, sites: renderSites, tasks: renderTasks, diary: renderDiary, wbs: renderWbs, documents: renderDocuments, correspondence: renderCorrespondence, quality: renderQuality, wirs: renderWirs, itp: renderItp, punch: renderPunch, deviations: renderCore, progress: renderCore, bookings: renderCore, workforce_presence: renderCore, impacts: renderCore, tools: renderCore, certifications: renderCore, hse: renderCore, logistics: renderCore })[view]();
 }
 function go(next) { if (location.hash !== `#${next}`) location.hash = next; else { view = next; render(); } }
 // Menu navigation is always a fresh entry into a destination: it never inherits
@@ -7825,9 +8174,13 @@ function selectSite(id) {
   if (typeof itpCache !== 'undefined') { itpCache.clear(); itpLoading.clear(); }
   if (typeof itpReferenceCache !== 'undefined') itpReferenceCache.clear();
   if (typeof itpReferenceLoading !== 'undefined') itpReferenceLoading.clear();
+  if (typeof punchCache !== 'undefined') { punchCache.clear(); punchLoading.clear(); punchEpoch++; }
+  if (typeof punchReferenceCache !== 'undefined') punchReferenceCache.clear();
+  if (typeof punchReferenceLoading !== 'undefined') punchReferenceLoading.clear();
   // The place filter is site-specific: keep it across a site switch and the
   // register asks the new site for a place it does not have.
   wirFilters = { ...wirFilters, placeId: '' };
+  if (typeof punchFilters !== 'undefined') punchFilters = { ...punchFilters, area: '' };
   resetSavedViews(); originContext = null; closeModal();
   siteId = id; reportDate = operationalDay().date;
   filters = { search: '', status: '', person: '', priority: '', kind: '' }; render();
@@ -8725,6 +9078,10 @@ document.addEventListener('click', event => {
     'itp-wir-new': () => { void showWirCreate({ itpPointId: id }); },
     'itp-reload': () => { invalidateItps(siteId); render(); },
     'itp-clear-filters': () => { itpFilters = { status: '', type: '' }; render(); },
+    'punch-new': () => { void showPunchCreate(); },
+    'punch-open': () => { void showPunchDetail(id); },
+    'punch-reload': () => { invalidatePunch(siteId); render(); },
+    'punch-clear-filters': () => { punchFilters = { status: '', severity: '', area: '' }; render(); },
     'reconciliation-filter': () => { reconciliationFilter = reconciliationFilter === target.dataset.kind ? '' : target.dataset.kind; render(); },
     'evidence-export': showEvidenceExport,
     'evidence-download': () => downloadEvidence(target.dataset.format),
@@ -9026,6 +9383,30 @@ document.addEventListener('submit', async event => {
       verifyFamily: Boolean(eventName && !['ready', 'notified'].includes(eventName)),
     });
     try { await submitItpForm(form); }
+    catch (error) {
+      if (form.isConnected) formError(form, error, format);
+      else toast(format(error));
+    }
+    finally {
+      delete form.dataset.saving;
+      if (submit?.isConnected) submit.disabled = false;
+    }
+    return;
+  }
+  if (form.dataset?.punchForm) {
+    event.preventDefault();
+    if (form.dataset.saving) return;
+    form.dataset.saving = 'true';
+    const submit = form.querySelector('[type=submit]');
+    if (submit) submit.disabled = true;
+    const punchFormKind = form.dataset.punchForm;
+    const eventName = form.elements?.event?.value;
+    const verifyEvent = punchFormKind === 'event' && Boolean(eventName)
+      && !['started', 'resolved'].includes(eventName);
+    const downgrade = punchFormKind === 'edit' && form.dataset.punchBlocking === '1'
+      && Boolean(form.elements?.severity?.value) && form.elements.severity.value !== 'blocking';
+    const format = error => punchErrorMessage(error, t, { verifyFamily: verifyEvent || downgrade });
+    try { await submitPunchForm(form); }
     catch (error) {
       if (form.isConnected) formError(form, error, format);
       else toast(format(error));
@@ -9411,6 +9792,43 @@ document.addEventListener('change', event => {
     itpFilters[event.target.dataset.itpFilter] = event.target.value;
     render();
     return;
+  }
+  if (event.target.dataset.punchFilter) {
+    punchFilters[event.target.dataset.punchFilter] = event.target.value;
+    render();
+    return;
+  }
+  if (event.target.hasAttribute('data-punch-area-kind')) {
+    const form = event.target.closest('form[data-punch-form]');
+    if (form) {
+      const kind = event.target.value;
+      form.querySelectorAll('[data-punch-area-field]').forEach(field => {
+        const active = field.dataset.punchAreaField === kind;
+        field.hidden = !active;
+        const select = field.querySelector('select');
+        if (select) { select.disabled = !active; select.required = active; }
+      });
+      return;
+    }
+  }
+  if (event.target.hasAttribute('data-punch-resp-kind')) {
+    const form = event.target.closest('form[data-punch-form]');
+    if (form) {
+      const kind = event.target.value;
+      const selects = form.querySelectorAll('[data-punch-resp-select]');
+      if (selects.length) {
+        form.querySelectorAll('[data-punch-resp-field]').forEach(field => {
+          const active = field.dataset.punchRespField === kind;
+          field.hidden = !active;
+          const select = field.querySelector('select');
+          if (select) { select.disabled = !active; select.required = active; }
+        });
+      } else {
+        const input = form.querySelector('[data-punch-resp-id]');
+        if (input) input.required = true;
+      }
+      return;
+    }
   }
   if (event.target.hasAttribute('data-itp-type')) {
     const form = event.target.closest('form[data-itp-form="create"]');
