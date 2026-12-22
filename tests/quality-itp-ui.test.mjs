@@ -348,8 +348,12 @@ test('detail renders only the allowed action forms with required reasons and ver
 
   const holdReady = itpDetailMarkup(itp({ status: 'ready', type: 'hold' }), context('owner'));
   assert.equal(holdReady.includes('value="waived"'), false);
+  assert.ok(holdReady.includes(t('itpVerifyHint')));
+  assert.equal(holdReady.includes(t('itpVerifyHintWitness')), false);
   const witnessReady = itpDetailMarkup(itp({ status: 'ready', type: 'witness' }), context('owner'));
   assert.match(witnessReady, /value="waived"/);
+  assert.ok(witnessReady.includes(t('itpVerifyHintWitness')));
+  assert.equal(witnessReady.includes(t('itpVerifyHint')), false);
   const planned = itpDetailMarkup(itp({ status: 'planned' }), context('owner'));
   assert.match(planned, /data-itp-form="event"/);
   assert.match(planned, /name="event" value="ready"/);
@@ -414,6 +418,10 @@ test('create form covers the minimum contract and progress selection fallback', 
   assert.match(withProgress, /<option value="progress-1">Synthetic activity · progress-1<\/option>/);
   assert.match(withProgress, /value="hold"[^>]*>Hold \(bloccante\)/);
   assert.match(withProgress, /value="witness"[^>]*>Witness \(presenza\)/);
+  // The type defaults to hold, so the initial hint under the select is the hold requirement.
+  const withProgressHint = withProgress.slice(withProgress.indexOf('data-itp-progress-hint'));
+  assert.ok(withProgressHint.includes(t('itpProgressItemRequired')));
+  assert.equal(withProgressHint.includes(t('itpProgressItemHint')), false);
 
   const fallback = itpCreateFormMarkup(context('owner', { progressSelectable: false, progressItems: [] }));
   assert.match(fallback, /<input id="itp-progress-item" name="siteProgressItemId" required/);
@@ -481,6 +489,13 @@ test('the shell wires ITP as the first Assurance register, online-only and witho
   assert.match(submit, /itpConflictReloaded/);
   assert.match(submit, /error\.status === 404 && error\.code === 'ITP_POINT_NOT_FOUND'/);
   assert.doesNotMatch(submit, /retry|addOp|queueOp|enqueue/);
+  // ITP detail modals opt into title focus so facts and the 409 banner stay visible.
+  const openDetail = appSource.slice(appSource.indexOf('async function openItpDetail('),
+    appSource.indexOf('async function showItpDetail('));
+  const showDetail = appSource.slice(appSource.indexOf('async function showItpDetail('),
+    appSource.indexOf('async function submitItpForm('));
+  assert.match(openDetail, /\{ detail: true \}/);
+  assert.match(showDetail, /\{ detail: true \}/);
 });
 
 function submit2() {
@@ -490,19 +505,22 @@ function submit2() {
 
 test('the service worker, browser allowlists and styles ship the ITP module', () => {
   assert.match(swSource, /'\.\/quality-itp-ui\.mjs'/);
-  assert.match(swSource, /const VERSION = 'siteassistant-v15-129';/);
+  assert.match(swSource, /const VERSION = 'siteassistant-v15-130';/);
   const swVersion = Number(/const VERSION = 'siteassistant-v15-(\d+)'/.exec(swSource)?.[1]);
   assert.ok(swVersion > 128, `cache version ${swVersion}`);
   assert.match(browserC03, /'quality-itp-ui\.mjs'/);
   assert.match(browserQuality, /'quality-itp-ui\.mjs'/);
-  for (const selector of ['.itp-status-planned', '.itp-status-ready', '.itp-status-verified',
-    '.itp-status-released', '.itp-status-rejected', '.itp-type-hold', '.itp-type-witness']) {
+  const badgeReset = cssSource.indexOf('.badge { background: var(--surface-2); color: var(--ink-2); border-color: var(--rule); }');
+  assert.ok(badgeReset >= 0);
+  for (const selector of ['.badge.itp-status-planned', '.badge.itp-status-ready', '.badge.itp-status-verified',
+    '.badge.itp-status-released', '.badge.itp-status-rejected', '.badge.itp-type-hold', '.badge.itp-type-witness']) {
     const at = cssSource.indexOf(selector);
-    assert.ok(at >= 0, selector);
+    assert.ok(at > badgeReset, `${selector} must follow the .badge reset`);
     const body = cssSource.slice(at, cssSource.indexOf('}', at));
     assert.doesNotMatch(body, /#[0-9a-f]{3,8}/i, `${selector} must use tokens`);
     assert.match(body, /var\(--/);
   }
+  assert.doesNotMatch(cssSource, /(^|\n)\.itp-status-planned\s*\{/, 'legacy unqualified ITP badge rule removed');
 });
 
 test('the ITP module stays pure and DOM-free', () => {
