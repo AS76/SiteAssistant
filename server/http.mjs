@@ -5,6 +5,7 @@ import { createServer as createHttpServer } from 'node:http';
 import { createHash } from 'node:crypto';
 import { extname } from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
+import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { S3Storage, ObjectStorageError, encodeS3Component } from './s3.mjs';
 import { authenticate, assertAuthBypassAllowed, loginFromJson, logout, memberships, publicUser, reauthenticate, updateLanguage, sessionCookie, isSecureRequest, createLoginLimiter, createSessionToken, listAccountSessions, revokeAccountSession } from './auth.mjs';
@@ -118,6 +119,7 @@ import { createAttestation, getAttestationSet, setAttestationRequirement } from 
 import { createReleaseDecision, effectiveReleaseState, getLatestReleaseDecision, listReleaseDecisions, recordReleaseStateEvent } from './handover-releases.mjs';
 import { createExecutionLink, executionAccess, listExecutionLinks, revokeExecutionLink } from './handover-execution.mjs';
 import { listHandoverAreas } from './handover-areas.mjs';
+import { prepareHandoverExport, exportZipChunks } from './handover-export.mjs';
 import { createFindingResponse, listFindings, getFinding, getFindingHistory, transitionFinding } from './inspection-findings.mjs';
 import { importRequest, MAX_IMPORT_BYTES, importDeviationWorkbook, listImportMappings, saveImportMapping, deleteImportMapping } from './planning-import.mjs';
 import { importTemplate } from './import-template.mjs';
@@ -2197,6 +2199,37 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
         const input = await readJson(request);
         return json(response, 201, await createDossier(db, { ...input, siteId: handoverDossiers[1] }, user));
       }
+      const handoverDossierExport = /^\/api\/sites\/([^/]+)\/handover\/dossiers\/([^/]+)\/export$/.exec(path);
+      if (handoverDossierExport && method === 'GET') {
+        for (const key of url.searchParams.keys()) {
+          if (!['lang', 'revisionId'].includes(key)) {
+            throw new RepositoryError(400, `Unknown query parameter: ${key}.`, 'VALIDATION_ERROR');
+          }
+        }
+        for (const key of ['lang', 'revisionId']) {
+          if (url.searchParams.getAll(key).length > 1) {
+            throw new RepositoryError(400, `Duplicate query parameter: ${key}.`, 'VALIDATION_ERROR');
+          }
+        }
+        const lang = url.searchParams.get('lang') ?? 'it';
+        if (!['it', 'en'].includes(lang)) {
+          throw new RepositoryError(400, 'lang must be it or en.', 'VALIDATION_ERROR');
+        }
+        const revisionId = url.searchParams.has('revisionId') ? url.searchParams.get('revisionId') : undefined;
+        const prepared = await prepareHandoverExport(db, {
+          siteId: handoverDossierExport[1], dossierId: handoverDossierExport[2], revisionId, lang,
+        }, user, storage);
+        response.writeHead(200, {
+          'Content-Type': 'application/zip',
+          'Content-Disposition': `attachment; filename="${prepared.filename}"`,
+          'X-Export-SHA256': prepared.manifestSha256,
+          'X-Export-Generated-At': prepared.generatedAt,
+          'Cache-Control': 'no-store',
+          'X-Content-Type-Options': 'nosniff',
+        });
+        await pipeline(Readable.from(exportZipChunks(prepared)), response);
+        return;
+      }
       const handoverDossier = /^\/api\/sites\/([^/]+)\/handover\/dossiers\/([^/]+)$/.exec(path);
       if (handoverDossier && method === 'GET') {
         return json(response, 200, await getDossier(db, handoverDossier[2], user, { siteId: handoverDossier[1] }));
@@ -2493,6 +2526,8 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
         if (error.retryAfter) response.setHeader('Retry-After', String(error.retryAfter));
         json(response, error.status, { ...errorBody(error.message, error.code),
           ...(error instanceof UnsupportedJurisdictionError ? { message: error.message } : {}),
+          ...(error.limit !== undefined ? { limit: error.limit } : {}),
+          ...(error.resource !== undefined ? { resource: error.resource } : {}),
           ...(path === '/api/auth/login' && error.retryAfter ? { retry_after: error.retryAfter } : {}),
         });
       } else {
