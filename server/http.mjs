@@ -91,6 +91,7 @@ import { getAssistantUsage } from './assistant-usage.mjs';
 import { governanceFromEnv } from './assistant-governance.mjs';
 import { searchPlaces } from './geocode.mjs';
 import { dashboard } from './dashboard.mjs';
+import { computeExceptions, EXCEPTION_QUERY_KEYS } from './exceptions.mjs';
 import { getDashboardLayout, saveDashboardLayout, deleteDashboardLayout } from './dashboard-layouts.mjs';
 import { report } from './report.mjs';
 import { reportingOverview, reportingScopeIds } from './reporting.mjs';
@@ -885,6 +886,23 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
           return json(response, 503, { ...invitation, code: invitation.last_delivery_error, error: 'Invitation email delivery failed.' });
         }
         return json(response, 201, invitation);
+      }
+      if (path === '/api/exceptions' && method === 'GET') {
+        const siteId = siteFromQuery(url, EXCEPTION_QUERY_KEYS);
+        const query = key => url.searchParams.has(key) ? url.searchParams.get(key) : null;
+        return json(response, 200, await computeExceptions(db, user, {
+          siteId,
+          rule: query('rule'),
+          urgency: query('urgency'),
+          ncrDays: query('ncr_days'),
+          wirDays: query('wir_days'),
+          punchDays: query('punch_days'),
+          correspondenceDays: query('correspondence_days'),
+          commitmentsDays: query('commitments_days'),
+          attendanceGraceMinutes: query('attendance_grace_minutes'),
+          limit: query('limit'),
+          includeFuturePlanned: query('include_future_planned'),
+        }));
       }
       if (path === '/api/reporting/overview' && method === 'GET') {
         const scopeIds = await reportingScopeIds(db, user, globalReportingOwners);

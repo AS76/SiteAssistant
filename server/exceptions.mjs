@@ -1,0 +1,831 @@
+// Cross-module exceptions aggregator (epic 5, phase 1 backend slice).
+//
+// This module is read-only: it never mutates a row and adds no schema. Every
+// rule reads existing registers, is gated per site by accessible_site_members
+// and moduleAllowed, and reports an explicit `unavailable` state (count null)
+// when the underlying source is absent. A missing source is never a zero.
+
+import { moduleAllowed } from './module-access.mjs';
+import {
+  calendarDateFormatter, calendarDayAge, operationalDate,
+} from './operational-day.mjs';
+import { RepositoryError } from './repository.mjs';
+
+const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const DAY_MS = 86_400_000;
+
+export const RULE_IDS = Object.freeze([
+  'ncr_open_overdue',
+  'wir_pending_inspection',
+  'itp_hold_blocking',
+  'punch_blocking_open',
+  'commitments_missed_no_reason',
+  'attendance_missing_operational_day',
+  'correspondence_unanswered_overdue',
+]);
+
+export const DEFAULT_THRESHOLDS = Object.freeze({
+  ncrDays: 7,
+  wirDays: 0,
+  punchDays: 0,
+  correspondenceDays: 7,
+  commitmentsDays: 14,
+  attendanceGraceMinutes: 0,
+});
+
+export const EXCEPTION_QUERY_KEYS = Object.freeze([
+  'site_id', 'siteId', 'rule', 'urgency',
+  'ncr_days', 'wir_days', 'punch_days', 'correspondence_days',
+  'commitments_days', 'attendance_grace_minutes', 'limit',
+  'include_future_planned',
+]);
+
+const URGENCY_RANK = Object.freeze({ critical: 3, high: 2, attention: 1 });
+const RULE_PRIORITY = Object.freeze({
+  itp_hold_blocking: 1,
+  punch_blocking_open: 2,
+  wir_pending_inspection: 3,
+  ncr_open_overdue: 4,
+  correspondence_unanswered_overdue: 5,
+  attendance_missing_operational_day: 6,
+  commitments_missed_no_reason: 7,
+});
+
+const fail = (status, message, code) => { throw new RepositoryError(status, message, code); };
+const unauthenticated = () => new RepositoryError(401, 'Authentication required.', 'UNAUTHENTICATED');
+
+function compareText(left, right) {
+  const a = String(left ?? ''), b = String(right ?? '');
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+function optionalInt(value, name, min, max, fallback) {
+  if (value === undefined || value === null) return fallback;
+  const text = typeof value === 'number' ? String(value) : typeof value === 'string' ? value : '';
+  if (!/^-?\d+$/.test(text)) {
+    fail(400, `${name} must be an integer between ${min} and ${max}.`, 'VALIDATION_ERROR');
+  }
+  const number = Number(text);
+  if (!Number.isInteger(number) || number < min || number > max) {
+    fail(400, `${name} must be an integer between ${min} and ${max}.`, 'VALIDATION_ERROR');
+  }
+  return number;
+}
+
+function optionalBoolean(value, name, fallback) {
+  if (value === undefined || value === null) return fallback;
+  if (typeof value === 'boolean') return value;
+  if (typeof value === 'string') {
+    const text = value.trim().toLowerCase();
+    if (text === 'true' || text === '1') return true;
+    if (text === 'false' || text === '0') return false;
+  }
+  fail(400, `${name} must be true or false.`, 'VALIDATION_ERROR');
+}
+
+function parseParams(params = {}) {
+  const rawSite = params.siteId !== undefined ? params.siteId
+    : params.site_id !== undefined ? params.site_id
+      : params.siteIdParam !== undefined ? params.siteIdParam : null;
+  let siteId = null;
+  if (rawSite !== undefined && rawSite !== null) {
+    if (typeof rawSite !== 'string' || !uuid.test(rawSite.trim())) {
+      fail(400, 'site_id must be a UUID.', 'VALIDATION_ERROR');
+    }
+    siteId = rawSite.trim().toLowerCase();
+  }
+  const rawRule = params.rule !== undefined ? params.rule : null;
+  let rule = null;
+  if (rawRule !== undefined && rawRule !== null && rawRule !== '') {
+    if (typeof rawRule !== 'string' || !RULE_IDS.includes(rawRule.trim())) {
+      fail(400, `rule must be one of ${RULE_IDS.join(', ')}.`, 'VALIDATION_ERROR');
+    }
+    rule = rawRule.trim();
+  } else if (rawRule !== undefined && rawRule !== null && rawRule === '') {
+    fail(400, `rule must be one of ${RULE_IDS.join(', ')}.`, 'VALIDATION_ERROR');
+  }
+  const rawUrgency = params.urgency !== undefined ? params.urgency : null;
+  let urgency = null;
+  if (rawUrgency !== undefined && rawUrgency !== null && rawUrgency !== '') {
+    const text = typeof rawUrgency === 'string' ? rawUrgency.trim().toLowerCase() : '';
+    if (!Object.hasOwn(URGENCY_RANK, text)) {
+      fail(400, 'urgency must be critical, high or attention.', 'VALIDATION_ERROR');
+    }
+    urgency = text;
+  } else if (rawUrgency !== undefined && rawUrgency !== null && rawUrgency === '') {
+    fail(400, 'urgency must be critical, high or attention.', 'VALIDATION_ERROR');
+  }
+  const thresholds = {
+    ncrDays: optionalInt(params.ncrDays ?? params.ncr_days, 'ncr_days', 1, 365, DEFAULT_THRESHOLDS.ncrDays),
+    wirDays: optionalInt(params.wirDays ?? params.wir_days, 'wir_days', 0, 365, DEFAULT_THRESHOLDS.wirDays),
+    punchDays: optionalInt(params.punchDays ?? params.punch_days, 'punch_days', 0, 365, DEFAULT_THRESHOLDS.punchDays),
+    correspondenceDays: optionalInt(params.correspondenceDays ?? params.correspondence_days,
+      'correspondence_days', 1, 365, DEFAULT_THRESHOLDS.correspondenceDays),
+    commitmentsDays: optionalInt(params.commitmentsDays ?? params.commitments_days,
+      'commitments_days', 7, 90, DEFAULT_THRESHOLDS.commitmentsDays),
+    attendanceGraceMinutes: optionalInt(params.attendanceGraceMinutes ?? params.attendance_grace_minutes,
+      'attendance_grace_minutes', 0, 720, DEFAULT_THRESHOLDS.attendanceGraceMinutes),
+  };
+  const limit = optionalInt(params.limit, 'limit', 1, 500, 200);
+  const includeFuturePlanned = optionalBoolean(
+    params.includeFuturePlanned ?? params.include_future_planned, 'include_future_planned', false,
+  );
+  return { siteId, rule, urgency, thresholds, limit, includeFuturePlanned };
+}
+
+function instantString(value) {
+  if (value === null || value === undefined) return null;
+  if (value instanceof Date) return value.toISOString();
+  return String(value);
+}
+
+// PostgreSQL returns DATE as a local-midnight Date; read its calendar parts
+// instead of converting to an instant, which could move the day.
+function dateOnly(value) {
+  if (value === null || value === undefined) return null;
+  if (value instanceof Date) {
+    const pad = part => String(part).padStart(2, '0');
+    return `${value.getFullYear()}-${pad(value.getMonth() + 1)}-${pad(value.getDate())}`;
+  }
+  const text = String(value);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(text)) return text;
+  const match = /^(\d{4}-\d{2}-\d{2})/.exec(text);
+  return match ? match[1] : text.slice(0, 10);
+}
+
+function addDays(day, days) {
+  const date = new Date(`${day}T00:00:00.000Z`);
+  date.setUTCDate(date.getUTCDate() + days);
+  return date.toISOString().slice(0, 10);
+}
+
+function betweenDays(fromDay, toDay) {
+  if (!fromDay || !toDay) return 0;
+  const value = calendarDayAge(fromDay, toDay);
+  return Number.isFinite(value) ? Math.round(value) : 0;
+}
+
+function siteCalendar(site) {
+  return {
+    timeZone: site.time_zone || 'Europe/Rome',
+    cutoff: site.day_cutoff_time || '06:00',
+  };
+}
+
+function operationalDayOf(value, site) {
+  if (value === null || value === undefined) return null;
+  const date = value instanceof Date ? value : new Date(value);
+  if (!Number.isFinite(date.getTime())) return null;
+  const { timeZone, cutoff } = siteCalendar(site);
+  return operationalDate(date, { timeZone, cutoff });
+}
+
+function localFormatter(timeZone) {
+  return new Intl.DateTimeFormat('en-GB', {
+    timeZone, calendar: 'iso8601', numberingSystem: 'latn',
+    year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  });
+}
+
+// The UTC instant of a local wall clock, matching the DST-safe rule used by
+// the weekly commitment deadline resolver.
+function wallClockInstant(value, clock, timeZone) {
+  const target = Date.parse(`${value}T${clock}:00.000Z`);
+  const formatter = localFormatter(timeZone);
+  const parts = at => Object.fromEntries(formatter.formatToParts(new Date(at))
+    .map(part => [part.type, part.value]));
+  const wallAt = at => {
+    const local = parts(at);
+    return Date.parse(`${local.year.padStart(4, '0')}-${local.month}-${local.day}T${local.hour}:${local.minute}:00.000Z`);
+  };
+  const offsetAt = at => wallAt(at) - at;
+  const before = offsetAt(target - DAY_MS);
+  const after = offsetAt(target + DAY_MS);
+  const candidates = [...new Set([target - before, target - after])].sort((left, right) => left - right);
+  const exact = candidates.find(candidate => Number.isFinite(wallAt(candidate)) && wallAt(candidate) === target);
+  if (exact !== undefined) return exact;
+  let [low, high] = candidates;
+  if (wallAt(low) >= target) return low;
+  if (wallAt(high) < target) return high;
+  for (let step = 0; step < 48; step++) {
+    const middle = (low + high) / 2;
+    if (wallAt(middle) >= target) high = middle; else low = middle;
+  }
+  return high;
+}
+
+function classifyQueryError(error) {
+  const code = String(error?.code ?? '');
+  const message = String(error?.message ?? '');
+  if (['ETIMEDOUT', '57014'].includes(code) || /timeout|timed out/i.test(message)) return 'query_timeout';
+  return 'query_error';
+}
+
+function baseItem(site, ruleId, module, value) {
+  return {
+    id: value.id,
+    siteId: site.id,
+    siteCode: site.code,
+    siteName: site.name,
+    ruleId,
+    module,
+    urgency: value.urgency,
+    reference: value.reference ?? null,
+    title: value.title ?? '',
+    status: value.status ?? null,
+    ageDays: value.ageDays,
+    ageKind: value.ageKind,
+    occurredAt: value.occurredAt ?? null,
+    expectedOwner: value.expectedOwner,
+    target: value.target,
+    meta: value.meta ?? {},
+  };
+}
+
+function roleOwner(key) {
+  return { kind: 'role', key };
+}
+
+function ncrOwner(row) {
+  if (row.status === 'issued' || row.status === 'response_accepted') {
+    return { kind: 'company', key: 'responsible_company', name: row.responsible_company_name };
+  }
+  if (row.status === 'response_recorded') return roleOwner('ncr_verifier');
+  if (row.status === 'resolution_verified') return roleOwner('owner_or_verifier');
+  return roleOwner('ncr_author');
+}
+
+function punchOwner(row) {
+  if (row.status === 'open' || row.status === 'in_progress') {
+    if (row.responsible_team_id) {
+      return { kind: 'team', key: 'responsible_team', name: row.team_name ?? null };
+    }
+    return { kind: 'company', key: 'responsible_company', name: row.company_name ?? null };
+  }
+  if (row.status === 'resolved') return roleOwner('punch_verifier');
+  return roleOwner('owner_or_editor');
+}
+
+function itpOwner(status) {
+  if (status === 'rejected') return roleOwner('editor_or_company');
+  if (status === 'verified') return roleOwner('owner_or_release');
+  return roleOwner('itp_verifier');
+}
+
+async function evaluateNcr(db, site, ctx) {
+  const days = ctx.thresholds.ncrDays;
+  const rows = await db.all(`SELECT * FROM quality_ncrs
+    WHERE site_id = ? AND status NOT IN ('closed', 'cancelled')
+    ORDER BY created_at, id`, site.id);
+  const items = [];
+  for (const row of rows) {
+    const createdDay = operationalDayOf(row.created_at, site);
+    if (!createdDay) continue;
+    const ageDays = betweenDays(createdDay, ctx.operationalDate);
+    if (ageDays < days) continue;
+    const urgency = row.severity === 'critical' || ageDays >= 2 * days ? 'critical'
+      : row.severity === 'high' || ageDays >= days ? 'high' : 'attention';
+    items.push(baseItem(site, 'ncr_open_overdue', 'quality', {
+      id: row.id,
+      urgency,
+      reference: row.display_number,
+      title: row.title,
+      status: row.status,
+      ageDays,
+      ageKind: 'since_created',
+      occurredAt: instantString(row.created_at),
+      expectedOwner: ncrOwner(row),
+      target: { view: 'quality', id: row.id },
+      meta: {
+        displayNumber: row.display_number,
+        severity: row.severity,
+        responsibleCompanyName: row.responsible_company_name,
+      },
+    }));
+  }
+  return { items };
+}
+
+async function evaluateWir(db, site, ctx) {
+  const days = ctx.thresholds.wirDays;
+  const rows = await db.all(`SELECT w.*, p.type AS itp_type, p.code AS itp_code,
+      pl.name AS place_name
+    FROM quality_wirs w
+    LEFT JOIN itp_points p ON p.id = w.itp_point_id AND p.site_id = w.site_id
+    LEFT JOIN places pl ON pl.id = w.place_id AND pl.site_id = w.site_id
+    WHERE w.site_id = ? AND w.status = 'requested'
+    ORDER BY w.requested_at, w.id`, site.id);
+  const items = [];
+  for (const row of rows) {
+    const requestedDay = operationalDayOf(row.requested_at, site);
+    if (!requestedDay) continue;
+    const ageDays = betweenDays(requestedDay, ctx.operationalDate);
+    if (ageDays < days) continue;
+    const urgency = row.itp_type === 'hold' || ageDays >= 3 ? 'critical'
+      : ageDays >= 1 ? 'high' : 'attention';
+    items.push(baseItem(site, 'wir_pending_inspection', 'wirs', {
+      id: row.id,
+      urgency,
+      reference: row.display_number,
+      title: row.title,
+      status: row.status,
+      ageDays,
+      ageKind: 'since_requested',
+      occurredAt: instantString(row.requested_at),
+      expectedOwner: roleOwner('independent_verifier'),
+      target: { view: 'wirs', id: row.id },
+      meta: {
+        displayNumber: row.display_number,
+        placeName: row.place_name ?? null,
+        itpPointCode: row.itp_point_code ?? row.itp_code ?? null,
+        itpPointId: row.itp_point_id ?? null,
+      },
+    }));
+  }
+  return { items };
+}
+
+async function evaluateItp(db, site, ctx) {
+  const rows = await db.all(`SELECT p.*, spi.description AS progress_title,
+      spi.planned_start AS progress_planned_start, pl.name AS place_name
+    FROM itp_points p
+    LEFT JOIN site_progress_items spi ON spi.id = p.site_progress_item_id AND spi.site_id = p.site_id
+    LEFT JOIN places pl ON pl.id = p.place_id AND pl.site_id = p.site_id
+    WHERE p.site_id = ? AND p.type = 'hold' AND p.status <> 'released'
+    ORDER BY p.created_at, p.id`, site.id);
+  const formatter = calendarDateFormatter(siteCalendar(site).timeZone);
+  const items = [];
+  for (const row of rows) {
+    const plannedDay = row.progress_planned_start == null ? null
+      : typeof row.progress_planned_start === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(row.progress_planned_start)
+        ? row.progress_planned_start
+        : formatter(new Date(row.progress_planned_start));
+    const activeStatus = ['ready', 'verified', 'rejected'].includes(row.status);
+    const plannedActive = row.status === 'planned'
+      && (plannedDay == null || plannedDay <= ctx.operationalDate || ctx.includeFuturePlanned);
+    if (!activeStatus && !plannedActive) continue;
+
+    let ageDays, ageKind, occurredAt;
+    if (row.status === 'rejected') {
+      const base = row.rejected_at ?? row.updated_at;
+      ageDays = betweenDays(operationalDayOf(base, site), ctx.operationalDate);
+      ageKind = 'since_rejected';
+      occurredAt = instantString(base);
+    } else if (row.status === 'verified') {
+      const base = row.verified_at ?? row.updated_at;
+      ageDays = betweenDays(operationalDayOf(base, site), ctx.operationalDate);
+      ageKind = 'since_verified';
+      occurredAt = instantString(base);
+    } else if (row.status === 'planned' && plannedDay != null && plannedDay < ctx.operationalDate) {
+      ageDays = betweenDays(plannedDay, ctx.operationalDate);
+      ageKind = 'past_planned_start';
+      occurredAt = instantString(row.progress_planned_start);
+    } else {
+      const base = row.updated_at ?? row.created_at;
+      ageDays = betweenDays(operationalDayOf(base, site), ctx.operationalDate);
+      ageKind = 'since_updated';
+      occurredAt = instantString(base);
+    }
+
+    const urgency = row.status === 'rejected' || row.status === 'verified'
+      || (plannedDay != null && plannedDay < ctx.operationalDate)
+      ? 'critical' : 'high';
+    items.push(baseItem(site, 'itp_hold_blocking', 'itp', {
+      id: row.id,
+      urgency,
+      reference: row.code,
+      title: row.title,
+      status: row.status,
+      ageDays,
+      ageKind,
+      occurredAt,
+      expectedOwner: itpOwner(row.status),
+      target: { view: 'itp', id: row.id },
+      meta: {
+        progressTitle: row.progress_title ?? null,
+        placeName: row.place_name ?? null,
+        plannedStart: instantString(row.progress_planned_start),
+      },
+    }));
+  }
+  return { items };
+}
+
+async function evaluatePunch(db, site, ctx) {
+  const days = ctx.thresholds.punchDays;
+  // Same perimeter as the handover area register: the latest issued revision
+  // of each dossier, published or superseded by a draft not yet issued.
+  const refs = await db.all(`SELECT DISTINCT hr.ref_kind, hr.ref_id
+    FROM handover_revision_refs hr
+    JOIN handover_dossier_revisions rev ON rev.id = hr.revision_id
+    JOIN handover_dossiers hd ON hd.id = rev.dossier_id
+    WHERE hd.site_id = ? AND rev.status IN ('published', 'superseded')
+      AND NOT EXISTS (SELECT 1 FROM handover_dossier_revisions newer
+        WHERE newer.dossier_id = hd.id AND newer.status IN ('published', 'superseded')
+          AND newer.revision > rev.revision)`, site.id);
+  const publishedAreas = new Set(refs.map(ref => `${ref.ref_kind}:${String(ref.ref_id).toLowerCase()}`));
+  const rows = await db.all(`SELECT p.*, pl.name AS place_name, a.name AS asset_name,
+      rt.name AS team_name, rc.name AS company_name
+    FROM punch_items p
+    LEFT JOIN places pl ON pl.id = p.place_id AND pl.site_id = p.site_id
+    LEFT JOIN assets a ON a.id = p.asset_id AND a.site_id = p.site_id
+    LEFT JOIN registry_teams rt ON rt.id = p.responsible_team_id AND rt.site_id = p.site_id
+    LEFT JOIN registry_companies rc ON rc.id = p.responsible_company_id AND rc.site_id = p.site_id
+    WHERE p.site_id = ? AND p.severity = 'blocking'
+      AND p.status IN ('open', 'in_progress', 'resolved', 'verified')
+    ORDER BY p.requested_at, p.id`, site.id);
+  const items = [];
+  for (const row of rows) {
+    const requestedDay = operationalDayOf(row.requested_at, site);
+    if (!requestedDay) continue;
+    const ageDays = betweenDays(requestedDay, ctx.operationalDate);
+    if (ageDays < days) continue;
+    const areaKind = row.place_id ? 'place' : 'asset';
+    const areaId = row.place_id ?? row.asset_id;
+    const inPublishedHandover = publishedAreas.has(`${areaKind}:${String(areaId).toLowerCase()}`);
+    const critical = ((row.status === 'open' || row.status === 'in_progress') && ageDays > 3)
+      || inPublishedHandover;
+    const urgency = critical ? 'critical' : 'high';
+    const areaName = areaKind === 'place' ? row.place_name : row.asset_name;
+    items.push(baseItem(site, 'punch_blocking_open', 'punch', {
+      id: row.id,
+      urgency,
+      reference: row.title,
+      title: row.title,
+      status: row.status,
+      ageDays,
+      ageKind: 'since_requested',
+      occurredAt: instantString(row.requested_at),
+      expectedOwner: punchOwner(row),
+      target: { view: 'punch', id: row.id },
+      meta: {
+        areaKind,
+        areaId,
+        areaName: areaName ?? null,
+        description: row.description,
+        inPublishedHandover,
+      },
+    }));
+  }
+  return { items };
+}
+
+async function evaluateCommitments(db, site, ctx) {
+  const days = ctx.thresholds.commitmentsDays;
+  const startDay = addDays(ctx.operationalDate, -days);
+  const rows = await db.all(`SELECT c.*, t.title AS task_title, t.status AS task_status,
+      t.company AS task_company
+    FROM weekly_commitments c
+    LEFT JOIN tasks t ON t.id = c.task_id AND t.site_id = c.site_id
+    WHERE c.site_id = ? AND c.promised_day IS NOT NULL
+      AND c.promised_day >= ? AND c.promised_day <= ?
+    ORDER BY c.promised_day, c.id`, site.id, startDay, ctx.operationalDate);
+  if (rows.length === 0) return { unavailableReason: 'no_commitments_in_window' };
+  const items = [];
+  for (const row of rows) {
+    if (row.status !== 'mancato') continue;
+    const code = row.status_reason_code;
+    const note = String(row.status_reason_note ?? '').trim();
+    const unreasoned = code == null || code === 'to_determine' || (code === 'other' && note === '');
+    if (!unreasoned) continue;
+    const promisedDay = dateOnly(row.promised_day);
+    const closedDay = row.closed_at ? operationalDayOf(row.closed_at, site) : null;
+    const ageDays = betweenDays(closedDay ?? promisedDay, ctx.operationalDate);
+    const urgency = ageDays >= 3 ? 'high' : 'attention';
+    items.push(baseItem(site, 'commitments_missed_no_reason', 'tasks', {
+      id: row.id,
+      urgency,
+      reference: row.task_title ?? row.id,
+      title: row.result,
+      status: row.status,
+      ageDays,
+      ageKind: closedDay ? 'since_closed' : 'since_promised',
+      occurredAt: row.closed_at ? instantString(row.closed_at) : promisedDay,
+      expectedOwner: roleOwner('owner_or_verifier'),
+      target: { view: 'tasks', id: row.task_id },
+      meta: {
+        taskId: row.task_id,
+        taskTitle: row.task_title ?? null,
+        taskStatus: row.task_status ?? null,
+        promisedDay,
+        result: row.result,
+        responsibleName: row.responsible_name ?? null,
+        reasonCode: code ?? null,
+      },
+    }));
+  }
+  return { items };
+}
+
+async function evaluateAttendance(db, site, ctx) {
+  const source = await db.get('SELECT promoted_at FROM hr_import_sources WHERE site_id = ?', site.id);
+  const history = await db.get(`SELECT COUNT(*) AS total, MAX(operational_date) AS last_date
+    FROM work_days WHERE site_id = ?`, site.id);
+  const historyCount = Number(history?.total ?? 0);
+  const sourceActive = Boolean(source?.promoted_at) || historyCount > 0;
+  if (!sourceActive) return { unavailableReason: 'hr_source_not_configured' };
+
+  const today = await db.get(`SELECT COUNT(*) AS total
+    FROM work_days w
+    JOIN employees e ON e.id = w.employee_id AND e.site_id = w.site_id
+    WHERE w.site_id = ? AND w.operational_date = ?`, site.id, ctx.operationalDate);
+  if (Number(today?.total ?? 0) > 0) return { items: [] };
+
+  const { timeZone, cutoff } = siteCalendar(site);
+  const startMs = wallClockInstant(ctx.operationalDate, cutoff, timeZone);
+  const elapsedMs = Math.max(0, ctx.now.getTime() - startMs);
+  if (elapsedMs < ctx.thresholds.attendanceGraceMinutes * 60_000) return { items: [] };
+
+  const previousDay = addDays(ctx.operationalDate, -1);
+  const previous = await db.get(`SELECT COUNT(*) AS total
+    FROM work_days w
+    JOIN employees e ON e.id = w.employee_id AND e.site_id = w.site_id
+    WHERE w.site_id = ? AND w.operational_date = ?`, site.id, previousDay);
+  const previousPresent = Number(previous?.total ?? 0) > 0;
+  const hoursOpen = elapsedMs / 3_600_000;
+  const urgency = hoursOpen > 4 || !previousPresent ? 'high' : 'attention';
+  const item = baseItem(site, 'attendance_missing_operational_day', 'workforce_presence', {
+    id: site.id,
+    urgency,
+    reference: `Presenze mancanti · ${ctx.operationalDate}`,
+    title: 'Presenze mancanti sul giorno operativo',
+    status: 'missing',
+    ageDays: 0,
+    ageKind: 'since_operational_day_start',
+    occurredAt: new Date(startMs).toISOString(),
+    expectedOwner: roleOwner('owner_presence_import'),
+    target: { view: 'workforce_presence', id: site.id },
+    meta: {
+      operationalDate: ctx.operationalDate,
+      previousOperationalDate: previousDay,
+      previousDayPresent: previousPresent,
+      hoursOpen: Number(hoursOpen.toFixed(2)),
+      graceMinutes: ctx.thresholds.attendanceGraceMinutes,
+      lastWorkDate: dateOnly(history?.last_date),
+      promotedAt: instantString(source?.promoted_at),
+    },
+  });
+  return { items: [item] };
+}
+
+async function evaluateCorrespondence(db, site, ctx) {
+  const days = ctx.thresholds.correspondenceDays;
+  const rows = await db.all(`SELECT * FROM correspondence
+    WHERE site_id = ? AND status = 'open' AND response_required = TRUE
+    ORDER BY created_at, id`, site.id);
+  const events = await db.all(`SELECT correspondence_id, effective_at, recorded_at
+    FROM correspondence_events
+    WHERE site_id = ? AND event = 'transmitted'`, site.id);
+  const transmitted = new Map();
+  for (const event of events) {
+    const value = event.effective_at ?? event.recorded_at;
+    const time = value instanceof Date ? value.getTime() : Date.parse(String(value));
+    if (!Number.isFinite(time)) continue;
+    const prior = transmitted.get(event.correspondence_id);
+    if (prior === undefined || time < prior) transmitted.set(event.correspondence_id, time);
+  }
+  const items = [];
+  for (const row of rows) {
+    const dueDay = dateOnly(row.due_date);
+    let ageDays, ageKind, occurredAt, urgency;
+    if (dueDay != null) {
+      if (dueDay >= ctx.operationalDate) continue;
+      ageDays = betweenDays(dueDay, ctx.operationalDate);
+      ageKind = 'since_due';
+      occurredAt = dueDay;
+      urgency = ageDays >= days ? 'critical' : 'high';
+    } else if (row.direction === 'outgoing') {
+      const sent = transmitted.get(row.id);
+      if (sent === undefined) continue;
+      const sentDay = operationalDayOf(new Date(sent), site);
+      ageDays = betweenDays(sentDay, ctx.operationalDate);
+      if (ageDays < days) continue;
+      ageKind = 'since_transmitted';
+      occurredAt = new Date(sent).toISOString();
+      urgency = ageDays >= 2 * days ? 'critical' : 'high';
+    } else {
+      const createdDay = operationalDayOf(row.created_at, site);
+      ageDays = betweenDays(createdDay, ctx.operationalDate);
+      if (ageDays < days) continue;
+      ageKind = 'since_created';
+      occurredAt = instantString(row.created_at);
+      urgency = ageDays >= 2 * days ? 'critical' : 'high';
+    }
+    const owner = row.direction === 'outgoing'
+      ? { kind: 'counterparty', key: 'counterparty_chase', name: row.counterparty }
+      : roleOwner('internal_team');
+    items.push(baseItem(site, 'correspondence_unanswered_overdue', 'correspondence', {
+      id: row.id,
+      urgency,
+      reference: row.display_number,
+      title: row.subject,
+      status: row.status,
+      ageDays,
+      ageKind,
+      occurredAt,
+      expectedOwner: owner,
+      target: { view: 'correspondence', id: row.id },
+      meta: {
+        displayNumber: row.display_number,
+        counterparty: row.counterparty,
+        direction: row.direction,
+        dueDate: dueDay,
+        kind: row.kind,
+      },
+    }));
+  }
+  return { items };
+}
+
+const RULE_DEFS = Object.freeze([
+  {
+    id: 'ncr_open_overdue',
+    module: 'quality',
+    threshold: thresholds => ({ kind: 'open_overdue', days: thresholds.ncrDays }),
+    evaluate: evaluateNcr,
+  },
+  {
+    id: 'wir_pending_inspection',
+    module: 'quality',
+    threshold: thresholds => ({ kind: 'pending_inspection', days: thresholds.wirDays }),
+    evaluate: evaluateWir,
+  },
+  {
+    id: 'itp_hold_blocking',
+    module: 'quality',
+    threshold: () => ({ kind: 'active_blocking' }),
+    evaluate: evaluateItp,
+  },
+  {
+    id: 'punch_blocking_open',
+    module: 'quality',
+    threshold: thresholds => ({ kind: 'blocking_open', days: thresholds.punchDays }),
+    evaluate: evaluatePunch,
+  },
+  {
+    id: 'commitments_missed_no_reason',
+    module: 'tasks',
+    threshold: thresholds => ({ kind: 'missed_no_reason', days: thresholds.commitmentsDays }),
+    evaluate: evaluateCommitments,
+  },
+  {
+    id: 'attendance_missing_operational_day',
+    module: 'workforce_presence',
+    threshold: thresholds => ({ kind: 'operational_day', graceMinutes: thresholds.attendanceGraceMinutes }),
+    evaluate: evaluateAttendance,
+  },
+  {
+    id: 'correspondence_unanswered_overdue',
+    module: 'documents',
+    threshold: thresholds => ({ kind: 'unanswered_overdue', days: thresholds.correspondenceDays }),
+    evaluate: evaluateCorrespondence,
+  },
+]);
+
+async function evaluateSiteRule(rule, db, site, ctx) {
+  let allowed;
+  try {
+    allowed = await moduleAllowed(db, site.id, ctx.user, rule.module);
+  } catch (error) {
+    return { status: 'unavailable', reason: classifyQueryError(error), items: [] };
+  }
+  if (!allowed) return null;
+  try {
+    const result = await rule.evaluate(db, site, ctx);
+    if (result?.unavailableReason) {
+      return { status: 'unavailable', reason: result.unavailableReason, items: [] };
+    }
+    return { status: 'ok', items: result?.items ?? [] };
+  } catch (error) {
+    return { status: 'unavailable', reason: classifyQueryError(error), items: [] };
+  }
+}
+
+export async function computeExceptions(db, user, params = {}, options = {}) {
+  if (!user?.id) throw unauthenticated();
+  const parsed = parseParams(params);
+  const now = options.now !== undefined ? new Date(options.now) : new Date();
+  if (!Number.isFinite(now.getTime())) {
+    fail(400, 'now must be a valid instant.', 'VALIDATION_ERROR');
+  }
+  const computedAt = now.toISOString();
+
+  let sites;
+  if (parsed.siteId !== null) {
+    const site = await db.get(`SELECT s.id, s.code, s.name, s.time_zone, s.day_cutoff_time
+      FROM accessible_site_members m JOIN sites s ON s.id = m.site_id
+      WHERE m.user_id = ? AND m.site_id = ?`, user.id, parsed.siteId);
+    if (!site) fail(404, 'Site not found.', 'SITE_NOT_FOUND');
+    sites = [site];
+  } else {
+    sites = await db.all(`SELECT s.id, s.code, s.name, s.time_zone, s.day_cutoff_time
+      FROM accessible_site_members m JOIN sites s ON s.id = m.site_id
+      WHERE m.user_id = ? ORDER BY s.code, s.id`, user.id);
+  }
+
+  for (const site of sites) {
+    const { timeZone, cutoff } = siteCalendar(site);
+    site.operationalDate = operationalDate(now, { timeZone, cutoff });
+  }
+
+  const rules = [];
+  for (const def of RULE_DEFS) {
+    if (parsed.rule && def.id !== parsed.rule) continue;
+    const siteResults = [];
+    for (const site of sites) {
+      const result = await evaluateSiteRule(def, db, site, {
+        now, user, thresholds: parsed.thresholds,
+        includeFuturePlanned: parsed.includeFuturePlanned,
+        operationalDate: site.operationalDate,
+      });
+      if (result) siteResults.push({ site, ...result });
+    }
+    // Module denied on every site in scope: the rule is omitted, not zero.
+    if (siteResults.length === 0) continue;
+    for (const result of siteResults) {
+      if (result.status !== 'ok' || !parsed.urgency) continue;
+      result.items = result.items.filter(item => item.urgency === parsed.urgency);
+    }
+    const okResults = siteResults.filter(result => result.status === 'ok');
+    const unavailableResults = siteResults.filter(result => result.status !== 'ok');
+    let status, unavailableReason = null, items = [];
+    if (okResults.length === 0) {
+      status = 'unavailable';
+      unavailableReason = unavailableResults[0]?.reason ?? 'query_error';
+    } else if (unavailableResults.length > 0) {
+      status = 'partial';
+      unavailableReason = unavailableResults[0].reason ?? 'query_error';
+      items = okResults.flatMap(result => result.items);
+    } else {
+      status = 'ok';
+      items = okResults.flatMap(result => result.items);
+    }
+    rules.push({
+      id: def.id,
+      module: def.module,
+      status,
+      unavailableReason,
+      threshold: def.threshold(parsed.thresholds),
+      freshness: status === 'unavailable' ? null : computedAt,
+      count: status === 'unavailable' ? null : items.length,
+      items,
+    });
+  }
+
+  const allItems = rules.flatMap(rule => rule.items);
+  allItems.sort((left, right) =>
+    (URGENCY_RANK[right.urgency] ?? 0) - (URGENCY_RANK[left.urgency] ?? 0)
+    || (Number(right.ageDays) || 0) - (Number(left.ageDays) || 0)
+    || (RULE_PRIORITY[left.ruleId] ?? 99) - (RULE_PRIORITY[right.ruleId] ?? 99)
+    || compareText(left.siteCode, right.siteCode)
+    || compareText(left.id, right.id));
+  const limited = allItems.slice(0, parsed.limit);
+  const byRule = new Map();
+  for (const item of limited) {
+    const bucket = byRule.get(item.ruleId) ?? [];
+    bucket.push(item);
+    byRule.set(item.ruleId, bucket);
+  }
+  for (const rule of rules) {
+    if (rule.status === 'unavailable') {
+      rule.items = [];
+      rule.count = null;
+    } else {
+      rule.items = byRule.get(rule.id) ?? [];
+      rule.count = rule.items.length;
+    }
+  }
+
+  const byUrgency = { critical: 0, high: 0, attention: 0 };
+  for (const item of limited) {
+    if (Object.hasOwn(byUrgency, item.urgency)) byUrgency[item.urgency]++;
+  }
+  const evaluatedRules = rules.filter(rule => rule.status === 'ok').length;
+  const unavailableRules = rules.filter(rule => rule.status !== 'ok').length;
+  const partialData = unavailableRules > 0;
+  const summary = { total: limited.length, byUrgency, evaluatedRules, unavailableRules };
+  const allClear = !partialData && summary.total === 0 && summary.evaluatedRules > 0
+    && rules.every(rule => rule.status === 'ok');
+
+  return {
+    computedAt,
+    scope: { siteId: parsed.siteId, accessibleSiteCount: sites.length },
+    allClear,
+    partialData,
+    summary,
+    sites: sites.map(site => ({
+      id: site.id, code: site.code, name: site.name, operationalDate: site.operationalDate,
+    })),
+    rules: rules.map(rule => ({
+      id: rule.id,
+      module: rule.module,
+      status: rule.status,
+      unavailableReason: rule.unavailableReason,
+      threshold: rule.threshold,
+      freshness: rule.freshness,
+      count: rule.count,
+      items: rule.items,
+    })),
+  };
+}
