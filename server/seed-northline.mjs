@@ -143,8 +143,24 @@ const SITES = [
 // same delta carries the diary and task dates with REFERENCE_DAY. With the env unset
 // the delta is 0 and every day is returned unchanged.
 const ORIGINAL_NORTHLINE_ANCHOR = '2026-11-19';
+const ANCHOR_WEEK_START = addDays(mondayOf(ORIGINAL_NORTHLINE_ANCHOR), -7);
 const SITE_DELTA = dayDiff(ORIGINAL_NORTHLINE_ANCHOR, REFERENCE_DAY);
+// A working-day index names the same story beat in every shifted build: the
+// anchor reference day and its published week are located on the site calendar
+// once, then reused with day(index) so every derived date skips weekends and
+// public holidays instead of relying on raw calendar arithmetic.
+function workingDayIndex(start, target, jurisdiction) {
+  for (let index = 0; ; index++) {
+    const candidate = workingDayAt(start, index, jurisdiction);
+    if (candidate === target) return index;
+    if (candidate > target) {
+      throw new Error(`Anchor day ${target} is not a ${jurisdiction} working day after ${start}.`);
+    }
+  }
+}
 for (const site of SITES) {
+  site.referenceIndex = workingDayIndex(site.diaryStart, ORIGINAL_NORTHLINE_ANCHOR, site.jurisdiction);
+  site.weekStartIndex = workingDayIndex(site.diaryStart, ANCHOR_WEEK_START, site.jurisdiction);
   site.start = addDays(site.start, SITE_DELTA);
   site.finish = addDays(site.finish, SITE_DELTA);
   site.diaryStart = addDays(site.diaryStart, SITE_DELTA);
@@ -983,7 +999,10 @@ export function buildDataset() {
     const owner = account('owner'), editor = account('editor'), verifier = account('verifier');
     const area = code => local(AREAS[code]);
     const addSite = (table, row) => add(table, { ...scope, ...row });
-    const context = { site, key, day, stamp, wbsId, owner, editor, verifier, local, company, area, add, addSite };
+    const refDay = offset => day(site.referenceIndex + offset);
+    const weekDay = offset => day(site.weekStartIndex + offset);
+    const context = { site, key, day, stamp, wbsId, owner, editor, verifier, local, company, area, add, addSite,
+      refDay, weekDay };
 
     for (const user of ACCOUNTS) {
       if (['editor', 'verifier'].includes(user.role) && user !== editor && user !== verifier) continue;
@@ -1982,8 +2001,8 @@ const WEEKLY_PROMISES = [
     criterion: ['Nessun contatto laterale durante tre giri.', 'There is no side contact over three revolutions.'] },
 ];
 
-function addWeeklyCommitments({ site, key, owner, editor, verifier, local, addSite }) {
-  const weekStart = addDays(mondayOf(REFERENCE_DAY), -7);
+function addWeeklyCommitments({ site, key, owner, editor, verifier, local, addSite, refDay, weekDay }) {
+  const weekStart = weekDay(0);
   const publishedAt = at(weekStart, '08:00');
   const snapshotId = key('weekly-snapshot');
   const rows = [];
@@ -2001,21 +2020,21 @@ function addWeeklyCommitments({ site, key, owner, editor, verifier, local, addSi
     const inPublishedCohort = ['kept', 'missed', 'cancelled'].includes(promise.name);
     let proposedAt, takenAt = null, promisedDay = null, closedAt = null;
     if (promise.name === 'open') {
-      proposedAt = at(addDays(REFERENCE_DAY, -2), '09:00');
-      takenAt = at(addDays(REFERENCE_DAY, -1), '10:00');
-      promisedDay = REFERENCE_DAY;
+      proposedAt = at(refDay(-2), '09:00');
+      takenAt = at(refDay(-1), '10:00');
+      promisedDay = refDay(0);
     } else if (promise.name === 'proposed') {
-      proposedAt = at(addDays(REFERENCE_DAY, -1), '09:00');
-      promisedDay = addDays(REFERENCE_DAY, 3);
+      proposedAt = at(refDay(-1), '09:00');
+      promisedDay = refDay(3);
     } else {
-      proposedAt = at(addDays(weekStart, -4), '09:00');
-      takenAt = at(addDays(weekStart, -3), '10:00');
-      promisedDay = addDays(weekStart, promise.name === 'cancelled' ? 3 : promise.dayOffset);
-      if (promise.name === 'kept') closedAt = at(addDays(weekStart, promise.dayOffset), '12:00');
-      else if (promise.name === 'missed') closedAt = at(addDays(weekStart, 3), '09:00');
-      else closedAt = at(addDays(weekStart, 1), '10:00');
+      proposedAt = at(weekDay(-4), '09:00');
+      takenAt = at(weekDay(-3), '10:00');
+      promisedDay = weekDay(promise.name === 'cancelled' ? 3 : promise.dayOffset);
+      if (promise.name === 'kept') closedAt = at(weekDay(promise.dayOffset), '12:00');
+      else if (promise.name === 'missed') closedAt = at(weekDay(3), '09:00');
+      else closedAt = at(weekDay(1), '10:00');
     }
-    const confirmedAt = promise.name === 'kept' ? at(addDays(weekStart, promise.dayOffset), '11:00') : null;
+    const confirmedAt = promise.name === 'kept' ? at(weekDay(promise.dayOffset), '11:00') : null;
     const late = promise.name === 'missed';
     const row = {
       id: commitmentId, task_id: taskId, supersedes_id: null, ...common,
@@ -2083,11 +2102,11 @@ function addWeeklyCommitments({ site, key, owner, editor, verifier, local, addSi
 // the module's own handoverContentHash over the stored references, so export
 // reports hash_valid true. No attestation or release decision is seeded: those
 // are append-only acts that need the full registry authority chain.
-function addHandoverDossier({ site, key, owner, editor, local, add, addSite }) {
+function addHandoverDossier({ site, key, owner, editor, local, add, addSite, refDay }) {
   const dossierId = key('handover-dossier');
   const revisionId = key('handover-revision');
-  const createdAt = at(addDays(REFERENCE_DAY, -5), '09:00');
-  const publishedAt = at(addDays(REFERENCE_DAY, -3), '10:00');
+  const createdAt = at(refDay(-5), '09:00');
+  const publishedAt = at(refDay(-3), '10:00');
   const title = local(['Fascicolo di consegna — Linea 1', 'Handover dossier — Line 1']);
   const intendedUse = local(['Consegna dell’area Linea 1 per l’avvio del collaudo integrato.',
     'Handover of the Line 1 area for the start of integrated testing.']);
@@ -2112,7 +2131,7 @@ function addHandoverDossier({ site, key, owner, editor, local, add, addSite }) {
   const revision = {
     id: revisionId, dossier_id: dossierId, revision: 1, supersedes_id: null, status: 'published',
     title, intended_use: intendedUse, excluded_place_ids: '[]',
-    valid_until: addDays(REFERENCE_DAY, 60), completion_due: addDays(REFERENCE_DAY, 30),
+    valid_until: refDay(60), completion_due: refDay(30),
     content_hash: null, published_by_id: owner.id, published_at: publishedAt,
     created_by_id: editor.id, created_at: createdAt, updated_at: publishedAt,
   };

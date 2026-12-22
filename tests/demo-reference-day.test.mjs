@@ -278,6 +278,8 @@ const NORTHLINE_PARENT = {
   package_items: ['packages', 'package_id'],
   shipment_receipts: ['shipments', 'shipment_id'],
   purchase_order_items: ['purchase_orders', 'purchase_order_id'],
+  handover_dossier_revisions: ['handover_dossiers', 'dossier_id'],
+  handover_revision_refs: ['handover_dossier_revisions', 'revision_id'],
 };
 
 function northlineSiteId(dataset, table, row, depth = 0) {
