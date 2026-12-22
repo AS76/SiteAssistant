@@ -2265,6 +2265,18 @@ async function retainCounters(tx, pending) {
 // survivor protects its parents, never its children, so a fixture row nobody
 // outside the plan names still goes, and a fixture-only rebuild removes exactly
 // what it removed before.
+// Some history is part of a surviving parent rather than an independent
+// fixture: a handover revision that survives the reset must keep the references,
+// attestation records and release data that describe its exact content, or the
+// retained revision loses scope and its content hash stops verifying. The
+// default walk protects a survivor's parents; these children are protected by a
+// surviving parent in return.
+const preservedChildren = new Map([
+  ['handover_dossier_revisions', new Set(['handover_revision_refs',
+    'handover_attestation_requirements', 'handover_attestations', 'release_decisions',
+    'handover_execution_links'])],
+]);
+
 async function removableKeys(tx, tables) {
   const pending = new Map();
   for (const table of tables.keys()) pending.set(table, await fixtureKeys(tx, tables, table));
@@ -2276,7 +2288,8 @@ async function removableKeys(tx, tables) {
     changed = false;
     for (const [parent, constraints] of references) {
       const doomed = pending.get(parent);
-      if (!doomed?.size) continue;
+      const preserve = preservedChildren.get(parent);
+      if (!doomed?.size && !preserve) continue;
       if (!scopes.has(parent)) scopes.set(parent, await fixtureScope(tx, tables, parent));
       const scope = scopes.get(parent);
       if (!scope) continue;
@@ -2298,10 +2311,18 @@ async function removableKeys(tx, tables) {
         for (const row of rows) {
           const parentKey = fixtureRecordId(parent,
             Object.fromEntries(parentColumns.map((column, index) => [column, row[`p${index}`]])));
-          if (!doomed.has(parentKey)) continue;
+          const childKey = tracked ? fixtureRecordId(reference.child,
+            Object.fromEntries(childColumns.map((column, index) => [column, row[`c${index}`]]))) : null;
+          if (!doomed.has(parentKey)) {
+            if (!preserve?.has(reference.child) || !tracked) continue;
+            const childDoomed = pending.get(reference.child);
+            if (!childDoomed.has(childKey)) continue;
+            childDoomed.delete(childKey);
+            changed = true;
+            continue;
+          }
           // A child that is leaving too does not protect its parent.
-          if (tracked && pending.get(reference.child).has(fixtureRecordId(reference.child,
-            Object.fromEntries(childColumns.map((column, index) => [column, row[`c${index}`]]))))) continue;
+          if (tracked && pending.get(reference.child).has(childKey)) continue;
           doomed.delete(parentKey);
           changed = true;
         }
