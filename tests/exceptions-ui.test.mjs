@@ -518,7 +518,7 @@ test('the shell wires exceptions online-only with epoch-guarded cache, invalidat
 
 test('the service worker, browser allowlists and styles ship the exceptions module', () => {
   assert.match(swSource, /'\.\/exceptions-ui\.mjs'/);
-  assert.match(swSource, /const VERSION = 'siteassistant-v15-136';/);
+  assert.match(swSource, /const VERSION = 'siteassistant-v15-137';/);
   const version = Number(/const VERSION = 'siteassistant-v15-(\d+)'/.exec(swSource)?.[1]);
   assert.ok(version >= 136, `cache version ${version}`);
   assert.match(browserC03, /'exceptions-ui\.mjs'/);
