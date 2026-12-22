@@ -203,6 +203,7 @@ for (const driver of ['sqlite', 'pg']) test(`exceptions dashboard ${driver === '
       (id, revision_id, ref_kind, ref_id, label, ref_status, position, created_at)
       VALUES (?, ?, ?, ?, 'Synthetic area', 'open', 1, ?)`,
     randomUUID(), revisionId, kind, String(refId), instant(10));
+    return { dossierId, revisionId };
   };
   const commitment = async (site, taskId, {
     status = 'mancato', promisedDay, reasonCode = null, note = null,
@@ -426,6 +427,27 @@ for (const driver of ['sqlite', 'pg']) test(`exceptions dashboard ${driver === '
     const four = checked(await response(`site_id=${site.id}&rule=punch_blocking_open&punch_days=4`));
     assert.equal(four.rules[0].count, 1);
     assert.equal((await response(`site_id=${site.id}&punch_days=-1`)).status, 400);
+  });
+
+  await t.test('punch rule keeps the latest issued handover perimeter while a draft supersedes it', async () => {
+    const site = await newSite('punch-superseded');
+    const handoverPlace = await place(site, 'Superseded handover zone');
+    const company = await companyRow(site);
+    const handoverItem = await punch(site, handoverPlace, company.id, {
+      daysAgo: 2, title: 'Recent handover punch',
+    });
+    const { dossierId, revisionId } = await publishHandover(site, 'place', handoverPlace);
+    await db.run(`UPDATE handover_dossier_revisions SET status = 'superseded' WHERE id = ?`,
+      revisionId);
+    await db.run(`INSERT INTO handover_dossier_revisions
+      (id, dossier_id, revision, supersedes_id, status, title, intended_use, created_at, updated_at)
+      VALUES (?, ?, 2, ?, 'draft', 'Synthetic dossier', 'Synthetic use', ?, ?)`,
+    randomUUID(), dossierId, revisionId, instant(1), instant(1));
+
+    const body = checked(await response(`site_id=${site.id}&rule=punch_blocking_open`));
+    const item = body.rules[0].items.find(entry => entry.id === handoverItem.id);
+    assert.equal(item.meta.inPublishedHandover, true);
+    assert.equal(item.urgency, 'critical');
   });
 
   await t.test('commitments rule reports unavailable without a plan and filters the window', async () => {

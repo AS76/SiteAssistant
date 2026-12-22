@@ -414,11 +414,16 @@ async function evaluateItp(db, site, ctx) {
 
 async function evaluatePunch(db, site, ctx) {
   const days = ctx.thresholds.punchDays;
+  // Same perimeter as the handover area register: the latest issued revision
+  // of each dossier, published or superseded by a draft not yet issued.
   const refs = await db.all(`SELECT DISTINCT hr.ref_kind, hr.ref_id
     FROM handover_revision_refs hr
     JOIN handover_dossier_revisions rev ON rev.id = hr.revision_id
     JOIN handover_dossiers hd ON hd.id = rev.dossier_id
-    WHERE hd.site_id = ? AND rev.status = 'published'`, site.id);
+    WHERE hd.site_id = ? AND rev.status IN ('published', 'superseded')
+      AND NOT EXISTS (SELECT 1 FROM handover_dossier_revisions newer
+        WHERE newer.dossier_id = hd.id AND newer.status IN ('published', 'superseded')
+          AND newer.revision > rev.revision)`, site.id);
   const publishedAreas = new Set(refs.map(ref => `${ref.ref_kind}:${String(ref.ref_id).toLowerCase()}`));
   const rows = await db.all(`SELECT p.*, pl.name AS place_name, a.name AS asset_name,
       rt.name AS team_name, rc.name AS company_name
