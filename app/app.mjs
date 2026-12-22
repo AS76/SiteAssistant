@@ -10751,7 +10751,7 @@ document.addEventListener('click', handleCoverLinkClick);
 window.addEventListener('hashchange', handleRouteChange);
 window.addEventListener('offline', () => {
   offline = true; renderOffline();
-  if (moduleResources[view] || ['today', 'exceptions', 'lookahead', 'places', 'assets', 'registry', 'documents', 'correspondence', 'quality', 'wirs', 'itp'].includes(view)) { closeModal(); render(); }
+  if (moduleResources[view] || ['today', 'lookahead', 'exceptions', 'places', 'assets', 'registry', 'documents', 'correspondence', 'quality', 'wirs', 'itp'].includes(view)) { closeModal(); render(); }
   const sessionsSection = accountSessionsSection();
   if (sessionsSection) showAccountSessionsOffline(sessionsSection);
   void loadAssistantUsage();
@@ -10761,7 +10761,7 @@ for (const breakpoint of ['(width < 640px)', '(min-width: 1180px)']) {
 }
 window.addEventListener('online', () => {
   offline = false; coreCache.clear(); renderOffline();
-  if (moduleResources[view] || ['today', 'tasks', 'exceptions', 'lookahead', 'places', 'assets', 'registry', 'documents', 'correspondence', 'quality', 'wirs', 'itp'].includes(view)) render();
+  if (moduleResources[view] || ['today', 'tasks', 'lookahead', 'exceptions', 'places', 'assets', 'registry', 'documents', 'correspondence', 'quality', 'wirs', 'itp'].includes(view)) render();
   const sessionsSection = accountSessionsSection();
   if (sessionsSection) accountSessionsReconnected(sessionsSection);
   void loadAssistantUsage();
