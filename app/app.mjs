@@ -2760,17 +2760,19 @@ function renderWbs() {
 // Core modules are online-only and never write to the offline operation queue.
 const role = () => session?.roles?.find(member => member.site_id === siteId)?.role;
 const ownerModules = { logistics: true, workforce_names: true, workforce_presence: true, registry: true, documents: true, quality: true };
-const currentModules = () => {
-  const siteRole = role();
+const siteModules = (targetSiteId = siteId) => {
+  const siteRole = session?.roles?.find(member => member.site_id === targetSiteId)?.role;
   if (siteRole === 'owner') return ownerModules;
   if (siteRole === 'demo_user') return { ...ownerModules, registry: false };
   // The owner-only matrix is not fetched for other members: their own effective
   // decisions arrive with the session.
-  const grants = session?.modules?.[siteId]
-    ?? state.memberAccess?.[siteId]?.members?.find(member => member.user_id === session?.user.id)?.modules;
+  const grants = session?.modules?.[targetSiteId]
+    ?? state.memberAccess?.[targetSiteId]?.members?.find(member => member.user_id === session?.user?.id)?.modules;
   return { ...grants, registry: ['editor', 'verifier', 'viewer'].includes(siteRole) && grants?.registry !== false };
 };
-const moduleVisible = module => visibleModules([module], currentModules()).length > 0;
+const currentModules = () => siteModules(siteId);
+const moduleVisible = (module, targetSiteId = siteId) =>
+  visibleModules([module], siteModules(targetSiteId)).length > 0;
 
 const permissions = () => corePermissions(role());
 const moduleResources = { wbs: ['wbsPlaceChoices', 'wbsPlaceResults'], deviations: ['deviations', 'reconciliation'], progress: ['progress', 'wbs', 'progressTypes', 'progressStatus'], bookings: ['bookings', 'workDays', 'employees', 'progress', 'workforceSummary'], workforce_presence: ['workforcePresence'], impacts: ['impacts'], tools: ['tools'], certifications: ['certifications', 'employees', 'certificationsExpiring'], hse: ['hse', 'hseAssets'], logistics: ['purchaseOrders', 'packages', 'shipments'] };
@@ -7051,6 +7053,7 @@ function handleRouteChange() {
   closeModal(); render();
   if (typeof window.scrollTo === 'function') window.scrollTo(0, 0);
   $('#main').focus({ preventScroll: true });
+  if (typeof openPendingExceptionDetail === 'function') openPendingExceptionDetail();
 }
 
 let loginRetryUntil = 0, loginRetryTimer;
@@ -8472,6 +8475,7 @@ const exceptionsErrors = new Map();
 let exceptionsEpoch = 0;
 let exceptionsFilters = { scopeAll: false, rule: '', urgency: '' };
 let exceptionsLastData = null;
+let pendingExceptionDetail = null;
 
 function exceptionsCacheKey(user, selected, filters) {
   return `${user ?? ''}:${filters.scopeAll ? 'all' : (selected ?? '')}:${filters.rule || ''}:${filters.urgency || ''}`;
@@ -8489,6 +8493,7 @@ function invalidateExceptions() {
   exceptionsLoading.clear();
   exceptionsErrors.clear();
   exceptionsLastData = null;
+  pendingExceptionDetail = null;
 }
 function exceptionsViewContext() {
   const site = currentSite();
@@ -8591,31 +8596,38 @@ function exceptionsReturnToOrigin() {
   }
   if (view === 'exceptions') render(); else go('exceptions');
 }
+function openPendingExceptionDetail() {
+  const pending = pendingExceptionDetail;
+  pendingExceptionDetail = null;
+  if (!pending || view !== pending.view) return;
+  if (pending.view === 'quality') void showQualityNcrDetail(pending.id);
+  else if (pending.view === 'wirs') void showWirDetail(pending.id);
+  else if (pending.view === 'itp') void showItpDetail(pending.id);
+  else if (pending.view === 'punch') void showPunchDetail(pending.id);
+  else if (pending.view === 'correspondence') void showCorrespondenceDetail(pending.id);
+}
 function openExceptionItem(item) {
   if (!item || !item.target?.view) return;
   const targetView = item.target.view;
-  if (!moduleVisible(targetView)) { toast(t('moduleUnavailable')); return; }
+  const targetSiteId = item.siteId || siteId;
+  if (!moduleVisible(targetView, targetSiteId)) { toast(t('moduleUnavailable')); return; }
+  const originalSiteId = siteId;
   const origin = {
     source: 'exceptions', targetView, targetId: item.target.id,
-    returnTo: 'exceptions', siteId: item.siteId, filters: { ...exceptionsFilters },
+    returnTo: 'exceptions', siteId: originalSiteId, filters: { ...exceptionsFilters },
   };
   const switching = item.siteId && item.siteId !== siteId && state.sites.some(site => site.id === item.siteId);
   if (switching) selectSite(item.siteId);
   originContext = origin;
   if (targetView === 'tasks') {
     taskView = 'list';
-    filters = { ...filters, id: item.target.id };
     go('tasks');
     return;
   }
   if (targetView === 'workforce_presence') { go('workforce_presence'); return; }
   if (['quality', 'wirs', 'itp', 'punch', 'correspondence'].includes(targetView)) {
+    pendingExceptionDetail = { view: targetView, id: item.target.id };
     go(targetView);
-    if (targetView === 'quality') void showQualityNcrDetail(item.target.id);
-    else if (targetView === 'wirs') void showWirDetail(item.target.id);
-    else if (targetView === 'itp') void showItpDetail(item.target.id);
-    else if (targetView === 'punch') void showPunchDetail(item.target.id);
-    else void showCorrespondenceDetail(item.target.id);
     return;
   }
   go(targetView);
@@ -8824,7 +8836,7 @@ function render() {
     $('#main').insertAdjacentHTML('afterbegin', exceptionsOriginBannerMarkup());
   }
 }
-function go(next) { if (location.hash !== `#${next}`) location.hash = next; else { view = next; render(); } }
+function go(next) { if (location.hash !== `#${next}`) location.hash = next; else { view = next; render(); if (typeof openPendingExceptionDetail === 'function') openPendingExceptionDetail(); } }
 // Menu navigation is always a fresh entry into a destination: it never inherits
 // a contextual selection opened from Today, and a click on the current hash must
 // still take effect.

@@ -161,11 +161,13 @@ export function filterExceptionsData(data, filters = {}) {
     .filter(entry => !rule || entry?.id === rule)
     .map(entry => ({ ...entry, items: Array.isArray(entry?.items) ? entry.items.slice() : [] }));
   if (urgency) {
+    // A partial rule stays visible with an empty urgency slice: dropping it
+    // would erase its unavailable coverage from the recomputed summary.
     rules = rules.map(entry => {
       if (entry.status === 'unavailable') return entry;
       const items = entry.items.filter(item => item?.urgency === urgency);
       return { ...entry, items, count: items.length };
-    }).filter(entry => entry.status === 'unavailable' || entry.items.length > 0);
+    }).filter(entry => entry.status !== 'ok' || entry.items.length > 0);
   }
   const items = rules.flatMap(entry => entry.items);
   const byUrgency = { critical: 0, high: 0, attention: 0 };
@@ -182,7 +184,7 @@ export function filterExceptionsData(data, filters = {}) {
 function ruleLevel(rule) {
   if (rule?.status === 'unavailable') return 3;
   const items = Array.isArray(rule?.items) ? rule.items : [];
-  if (!items.length) return 4;
+  if (!items.length) return rule?.status && rule.status !== 'ok' ? 3 : 4;
   let best = 3;
   for (const item of items) best = Math.min(best, urgencyRank[item?.urgency] ?? 3);
   return best;

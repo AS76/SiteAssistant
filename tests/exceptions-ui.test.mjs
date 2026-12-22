@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { runInNewContext } from 'node:vm';
 import { messages } from '../app/i18n.mjs';
 import { createApi, ApiError } from '../app/api.mjs';
 import { initialView, navHubs, visibleModules } from '../app/domain.mjs';
@@ -21,6 +22,11 @@ const browserC03 = await readFile(new URL('./browser-c03.cjs', import.meta.url),
 const browserQuality = await readFile(new URL('./browser-quality.cjs', import.meta.url), 'utf8');
 const browserAssets = await readFile(new URL('./browser-assets.cjs', import.meta.url), 'utf8');
 const browserPlaces = await readFile(new URL('./browser-places.cjs', import.meta.url), 'utf8');
+const slice = (start, end) => {
+  const first = appSource.indexOf(start), last = appSource.indexOf(end, first);
+  assert.ok(first >= 0 && last > first, `source section ${start}`);
+  return appSource.slice(first, last);
+};
 
 const esc = value => String(value ?? '').replace(/[&<>"']/g,
   character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
@@ -235,6 +241,181 @@ test('filters select rule and urgency, the toolbar switches to all accessible si
   assert.match(english, /Expected: Responsible company · Example company/);
 });
 
+test('an urgency filter keeps a partial rule and its unavailable coverage with no matching item', () => {
+  const partial = makeRule({
+    id: 'attendance_missing_operational_day', module: 'workforce_presence', status: 'partial',
+    unavailableReason: 'query_timeout', threshold: { kind: 'operational_day', graceMinutes: 0 },
+    count: 1, items: [makeItem({
+      id: 'att-1', ruleId: 'attendance_missing_operational_day', module: 'workforce_presence',
+      urgency: 'critical', target: { view: 'workforce_presence', id: 'att-1' },
+    })],
+  });
+  const data = makeData({
+    allClear: false, partialData: true,
+    summary: { total: 1, byUrgency: { critical: 1, high: 0, attention: 0 }, evaluatedRules: 0, unavailableRules: 1 },
+    rules: [partial],
+  });
+  const filtered = filterExceptionsData(data, { urgency: 'high' });
+  assert.deepEqual(filtered.rules.map(rule => rule.id), ['attendance_missing_operational_day']);
+  assert.equal(filtered.rules[0].status, 'partial');
+  assert.equal(filtered.rules[0].count, 0);
+  assert.equal(filtered.summary.unavailableRules, 1);
+  assert.equal(filtered.summary.total, 0);
+  assert.equal(filtered.partialData, true);
+  assert.equal(filtered.allClear, false);
+  const html = exceptionsContentMarkup(data, { scopeAll: true, urgency: 'high' }, ctx());
+  assert.match(html, /class="today-partial"/);
+  assert.match(html, /data-status="partial"/);
+  assert.match(html, /Nessuna eccezione rilevata sui dati disponibili · 1 regole non verificabili/);
+});
+
+test('the exceptions shell opens detail after route cleanup and keeps destination-site and source-site context', async () => {
+  function exceptionsShell({
+    siteId = 'site-a', view = 'exceptions', hash = '#exceptions',
+    filters = { search: '', status: '', person: '', priority: '', kind: '' },
+    session = {
+      user: { id: 'synthetic' },
+      roles: [{ site_id: 'site-a', role: 'editor' }, { site_id: 'site-b', role: 'editor' }],
+      modules: {
+        'site-a': { quality: true, documents: true, tasks: true, workforce_presence: true, registry: true, logistics: true, workforce_names: true },
+        'site-b': { quality: true, documents: true, tasks: true, workforce_presence: true, registry: true, logistics: true, workforce_names: true },
+      },
+    },
+    sites = [{ id: 'site-a' }, { id: 'site-b' }], tasks = [], language = 'it',
+  } = {}) {
+    const events = [], detailCalls = [], renders = [], switches = [], notifications = [];
+    let modalVersion = 0, modal = null, hashValue = hash;
+    const showModal = (title, content) => { modalVersion += 1; modal = { title, content, version: modalVersion }; };
+    const closeModal = () => { modalVersion += 1; modal = null; events.push('close-modal'); };
+    const context = {
+      siteId, view, filters: { ...filters }, taskView: 'board', language,
+      state: { sites, memberAccess: {} }, session,
+      originContext: null, reportPrintIntent: null,
+      location: {
+        get hash() { return hashValue; },
+        set hash(value) { hashValue = value && !String(value).startsWith('#') ? `#${value}` : String(value); },
+      },
+      initialView, visibleModules,
+      window: { innerWidth: 1344, scrollTo() {} },
+      LOGIN_PANEL_HASH: '#login-panel', scrollToLoginPanel: () => false,
+      $: () => ({ focus() {} }),
+      t: key => messages[language][key] ?? key,
+      toast: message => notifications.push(message),
+      showModal, closeModal,
+      render: () => { renders.push(context.view); },
+      siteTasks: () => tasks,
+      selectSite: id => {
+        switches.push(id);
+        closeModal();
+        context.originContext = null;
+        run('exceptionsFilters = { scopeAll: false, rule: "", urgency: "" }');
+        context.siteId = id;
+        context.filters = { search: '', status: '', person: '', priority: '', kind: '' };
+        context.render();
+      },
+    };
+    const run = code => runInNewContext(code, context);
+    const loader = targetView => async id => {
+      detailCalls.push([targetView, id]);
+      events.push(`detail:${targetView}:${id}:start`);
+      showModal('loading', 'loading');
+      const stamp = modalVersion;
+      await Promise.resolve();
+      if (stamp !== modalVersion) { events.push(`detail:${targetView}:${id}:discarded`); return; }
+      showModal(`detail-${id}`, `detail:${id}`);
+      events.push(`detail:${targetView}:${id}:opened`);
+    };
+    context.showQualityNcrDetail = loader('quality');
+    context.showWirDetail = loader('wirs');
+    context.showItpDetail = loader('itp');
+    context.showPunchDetail = loader('punch');
+    context.showCorrespondenceDetail = loader('correspondence');
+    run([
+      slice('const role = () =>', 'const permissions = () =>'),
+      slice('const exceptionsCache = new Map();', 'function render() {'),
+      slice('function filteredTasks()', 'function originBannerMarkup()'),
+      slice('function handleRouteChange()', 'let loginRetryUntil'),
+      slice('function go(next)', '// Menu navigation'),
+    ].join('\n'));
+    return {
+      context, run, events, detailCalls, renders, switches, notifications,
+      modal: () => modal,
+      route: () => run('handleRouteChange()'),
+      exceptionsFilters: () => JSON.parse(run('JSON.stringify(exceptionsFilters)')),
+      setExceptionsFilters: value => run(`exceptionsFilters = ${JSON.stringify(value)}`),
+      filteredTaskIds: () => JSON.parse(run('JSON.stringify(filteredTasks().map(task => task.id))')),
+    };
+  }
+
+  for (const targetView of ['quality', 'wirs', 'itp', 'punch', 'correspondence']) {
+    const ui = exceptionsShell();
+    ui.context.openExceptionItem({ id: 'exception-1', siteId: 'site-a', target: { view: targetView, id: 'record-1' } });
+    assert.equal(ui.context.location.hash, `#${targetView}`);
+    assert.deepEqual(ui.detailCalls, [], `${targetView}: detail must wait for route handling`);
+    ui.route();
+    assert.deepEqual(ui.detailCalls, [[targetView, 'record-1']], targetView);
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.equal(ui.modal()?.title, 'detail-record-1', `${targetView}: detail modal survives route cleanup`);
+    assert.ok(ui.events.indexOf('close-modal') >= 0);
+    assert.ok(ui.events.indexOf('close-modal') < ui.events.indexOf(`detail:${targetView}:record-1:start`), targetView);
+    assert.equal(ui.events.includes(`detail:${targetView}:record-1:discarded`), false);
+  }
+
+  // Opening a task from exceptions uses the origin selection, not the shared
+  // task filters; returning leaves the general task list unfiltered.
+  const tasks = [{ id: 'task-1', title: 'keep One' }, { id: 'task-2', title: 'keep Two' }];
+  const before = { search: 'keep', status: '', person: '', priority: '', kind: '' };
+  const taskUi = exceptionsShell({ tasks, filters: before });
+  taskUi.context.openExceptionItem({ id: 'exception-2', siteId: 'site-a', target: { view: 'tasks', id: 'task-2' } });
+  assert.deepEqual(taskUi.context.filters, before);
+  assert.equal(taskUi.context.location.hash, '#tasks');
+  taskUi.route();
+  assert.equal(taskUi.context.view, 'tasks');
+  assert.deepEqual(taskUi.filteredTaskIds(), ['task-2']);
+  taskUi.context.exceptionsReturnToOrigin();
+  taskUi.route();
+  assert.equal(taskUi.context.view, 'exceptions');
+  assert.equal(taskUi.context.originContext, null);
+  assert.deepEqual(taskUi.context.filters, before);
+  assert.deepEqual(taskUi.filteredTaskIds(), ['task-1', 'task-2']);
+
+  // All-sites exceptions evaluate module grants on the item's destination site
+  // and return to the original source site with the all-sites filters restored.
+  const crossSite = exceptionsShell();
+  crossSite.context.session.modules['site-a'].tasks = false;
+  crossSite.context.session.modules['site-a'].quality = true;
+  crossSite.context.session.modules['site-b'].tasks = true;
+  crossSite.setExceptionsFilters({ scopeAll: true, rule: 'commitments_missed_no_reason', urgency: 'high' });
+  assert.equal(crossSite.run("moduleVisible('tasks', 'site-a')"), false);
+  assert.equal(crossSite.run("moduleVisible('tasks', 'site-b')"), true);
+  crossSite.context.openExceptionItem({ id: 'exception-3', siteId: 'site-b', target: { view: 'tasks', id: 'task-9' } });
+  assert.deepEqual(crossSite.notifications, []);
+  assert.deepEqual(crossSite.switches, ['site-b']);
+  assert.equal(crossSite.context.siteId, 'site-b');
+  assert.equal(crossSite.context.originContext.siteId, 'site-a');
+  crossSite.route();
+  crossSite.context.exceptionsReturnToOrigin();
+  crossSite.route();
+  assert.deepEqual(crossSite.switches, ['site-b', 'site-a']);
+  assert.equal(crossSite.context.siteId, 'site-a');
+  assert.equal(crossSite.context.view, 'exceptions');
+  assert.deepEqual(crossSite.exceptionsFilters(),
+    { scopeAll: true, rule: 'commitments_missed_no_reason', urgency: 'high' });
+
+  // The reverse mismatch is rejected: the source site's grant never authorizes
+  // a destination site that lacks the target module.
+  const denied = exceptionsShell();
+  denied.context.session.modules['site-b'].quality = false;
+  assert.equal(denied.run("moduleVisible('quality', 'site-a')"), true);
+  assert.equal(denied.run("moduleVisible('quality', 'site-b')"), false);
+  denied.context.openExceptionItem({ id: 'exception-4', siteId: 'site-b', target: { view: 'quality', id: 'ncr-4' } });
+  assert.deepEqual(denied.switches, []);
+  assert.equal(denied.context.location.hash, '#exceptions');
+  assert.equal(denied.notifications.length, 1);
+  assert.equal(denied.notifications[0], messages.it.moduleUnavailable);
+});
+
 test('age, owner and row metadata are localized in both languages without raw keys', () => {
   const item = makeItem({ ageKind: 'since_due', ageDays: 3, expectedOwner: { kind: 'role', key: 'owner_or_verifier' } });
   assert.equal(exceptionAgeLabel(item, ctx('it')), 'Scaduta da 3 gg');
@@ -313,12 +494,19 @@ test('the shell wires exceptions online-only with epoch-guarded cache, invalidat
   assert.match(appSource, /'exceptions-clear-filters': \(\) => \{ exceptionsFilters = \{ scopeAll: false, rule: '', urgency: '' \}; invalidateExceptions\(\); render\(\); \}/);
   assert.match(appSource, /'exceptions-open': \(\) => \{[\s\S]*exceptionItemById\(id, target\.dataset\.rule, target\.dataset\.siteId, target\.dataset\.targetView\)[\s\S]*openExceptionItem\(item\)/);
   assert.match(appSource, /'origin-back-exceptions': \(\) => exceptionsReturnToOrigin\(\)/);
-  assert.match(appSource, /source: 'exceptions', targetView, targetId: item\.target\.id,\s*returnTo: 'exceptions', siteId: item\.siteId/);
-  for (const target of ['quality', 'wirs', 'itp', 'punch', 'correspondence']) {
-    assert.ok(appSource.includes(`void show${target === 'quality' ? 'QualityNcr' : target === 'wirs' ? 'Wir' : target === 'itp' ? 'Itp' : target === 'punch' ? 'Punch' : 'Correspondence'}Detail(item.target.id)`), target);
+  assert.match(appSource, /source: 'exceptions', targetView, targetId: item\.target\.id,\s*returnTo: 'exceptions', siteId: originalSiteId, filters: \{ \.\.\.exceptionsFilters \}/);
+  assert.match(appSource, /if \(!moduleVisible\(targetView, targetSiteId\)\) \{ toast\(t\('moduleUnavailable'\)\); return; \}/);
+  for (const [target, detail] of [['quality', 'QualityNcr'], ['wirs', 'Wir'], ['itp', 'Itp'], ['punch', 'Punch'], ['correspondence', 'Correspondence']]) {
+    assert.ok(appSource.includes(`if (pending.view === '${target}') void show${detail}Detail(pending.id);`), target);
   }
+  const openItem = appSource.slice(appSource.indexOf('function openExceptionItem('),
+    appSource.indexOf('function render() {'));
+  assert.match(openItem, /pendingExceptionDetail = \{ view: targetView, id: item\.target\.id \};\s*go\(targetView\);/);
+  assert.doesNotMatch(openItem, /void show\w+Detail\(item\.target\.id\)/);
+  assert.match(appSource, /function handleRouteChange\(\)[\s\S]*closeModal\(\); render\(\);[\s\S]*openPendingExceptionDetail\(\)/);
   assert.match(appSource, /if \(targetView === 'workforce_presence'\) \{ go\('workforce_presence'\); return; \}/);
-  assert.match(appSource, /if \(targetView === 'tasks'\) \{\s*taskView = 'list';\s*filters = \{ \.\.\.filters, id: item\.target\.id \};\s*go\('tasks'\);/);
+  assert.match(appSource, /if \(targetView === 'tasks'\) \{\s*taskView = 'list';\s*go\('tasks'\);/);
+  assert.doesNotMatch(openItem, /filters = \{ \.\.\.filters, id: item\.target\.id \}/);
   assert.match(appSource, /const keepExceptionsOrigin = typeof originContext === 'object' && originContext\?\.source === 'exceptions' && originContext\.targetView === view;/);
   assert.match(appSource, /exceptionsOriginBannerMarkup\(\)/);
   assert.match(appSource, /exceptionsOriginModalMarkup\(\)/);
