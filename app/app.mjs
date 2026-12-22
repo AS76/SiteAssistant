@@ -38,7 +38,7 @@ import {
 } from './quality-itp-ui.mjs';
 import {
   PUNCH_LIST_LIMIT, punchCanVerify, punchCanWrite, punchCreateFormMarkup, punchDetailMarkup,
-  punchErrorMessage, punchFiltersMarkup, punchListMarkup,
+  punchEditPayload, punchErrorMessage, punchFiltersMarkup, punchListMarkup,
 } from './punch-list-ui.mjs';
 import { openDb, enqueue, listOps, replayOps, removeOp, getMirror, setMirror, purgeScope, quarantineScope, discardQuarantine, clearQuarantine, getQuarantineStatus, listQuarantineStatuses, runQuarantineMaintenance, overlayPending, scopeFor, registerSync, withSyncLock, confirmedCreation, reviseTaskLocation, taskLocationNeedsReview, reviseAttachmentProvenance, attachmentProvenanceNeedsReview, canReplayOp } from './offline.mjs';
 import { migrateStorageManifest, noticeAcknowledgementKey } from './storage-manifest.mjs';
@@ -4223,10 +4223,14 @@ async function submitPunchForm(form) {
     if (!['team', 'company'].includes(responsibleKind)
       || (!teamId && !companyId) || (teamId && companyId)) throw new Error('invalidData');
     try {
-      const row = await freshApi.updatePunchItem(id, {
-        version, title, description, severity,
-        responsibleTeamId: teamId, responsibleCompanyId: companyId,
-      });
+      // Omit unchanged responsible fields: the server preserves an assignment
+      // whose registry record was archived after creation instead of revalidating it.
+      const payload = punchEditPayload(
+        { responsibleTeamId: form.dataset.punchTeam || null,
+          responsibleCompanyId: form.dataset.punchCompany || null },
+        { version, title, description, severity,
+          responsibleTeamId: teamId || null, responsibleCompanyId: companyId || null });
+      const row = await freshApi.updatePunchItem(id, payload);
       await refresh(row);
       return row;
     } catch (error) {

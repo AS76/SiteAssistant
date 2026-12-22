@@ -455,6 +455,27 @@ function responsibleControlsMarkup(item, ctx, prefix) {
     ${teamSelect(currentKind === 'team')}${companySelect(currentKind === 'company')}`;
 }
 
+// The server validates a responsible reference against active registry rows.
+// On edit, omit the responsible fields when they did not change so an existing
+// assignment to a later-archived team or company is preserved without revalidation.
+export function punchEditPayload(current, input = {}) {
+  const currentTeam = current?.responsibleTeamId ?? current?.responsible_team_id ?? null;
+  const currentCompany = current?.responsibleCompanyId ?? current?.responsible_company_id ?? null;
+  const nextTeam = input?.responsibleTeamId ?? null;
+  const nextCompany = input?.responsibleCompanyId ?? null;
+  const payload = {
+    version: Number(input?.version ?? current?.version ?? 0),
+    title: String(input?.title ?? '').trim(),
+    description: String(input?.description ?? '').trim(),
+    severity: String(input?.severity ?? '').trim(),
+  };
+  if (nextTeam !== currentTeam || nextCompany !== currentCompany) {
+    payload.responsibleTeamId = nextTeam;
+    payload.responsibleCompanyId = nextCompany;
+  }
+  return payload;
+}
+
 export function punchEditFormMarkup(row, ctx = {}) {
   const normalized = context(ctx);
   const { t, esc } = normalized;
@@ -468,7 +489,8 @@ export function punchEditFormMarkup(row, ctx = {}) {
   const downgradeHint = item.severity === 'blocking' && !canDowngrade
     ? `<p class="note" role="note">${esc(t('punchDowngradeVerify'))}</p>` : '';
   return `<form class="quality-form punch-edit-form" id="punch-edit-form" data-punch-form="edit"
-    data-punch="${esc(item.id)}" data-version="${esc(item.version)}"${item.severity === 'blocking' ? ' data-punch-blocking="1"' : ''}>
+    data-punch="${esc(item.id)}" data-version="${esc(item.version)}"
+    data-punch-team="${esc(item.responsibleTeamId || '')}" data-punch-company="${esc(item.responsibleCompanyId || '')}"${item.severity === 'blocking' ? ' data-punch-blocking="1"' : ''}>
     <div class="form-error" role="alert" tabindex="-1" hidden></div>
     <input type="hidden" name="version" value="${esc(item.version)}">
     <h4>${esc(t('punchActionEdit'))}</h4>

@@ -9,8 +9,8 @@ import { initialView, navHubs, visibleModules } from '../app/domain.mjs';
 import { NAV_ITEMS, navLabel, renderMoreMenu } from '../app/navigation.mjs';
 import {
   normalizePunchItem, PUNCH_LIST_LIMIT, punchActions, punchCanVerify, punchCanWrite,
-  punchCreateFormMarkup, punchDetailMarkup, punchEditFormMarkup, punchErrorMessage, punchEventKey,
-  punchFiltersMarkup, punchIsReadOnly, punchListMarkup, punchMessageKeys, punchRow,
+  punchCreateFormMarkup, punchDetailMarkup, punchEditFormMarkup, punchEditPayload, punchErrorMessage,
+  punchEventKey, punchFiltersMarkup, punchIsReadOnly, punchListMarkup, punchMessageKeys, punchRow,
   punchSeverityKey, punchStatusKey,
 } from '../app/punch-list-ui.mjs';
 
@@ -489,6 +489,8 @@ test('create and edit forms cover the minimum contract, XOR and registry fallbac
   assert.match(edit, /data-punch="punch-1"/);
   assert.match(edit, /data-version="5"/);
   assert.match(edit, /name="version" value="5"/);
+  assert.match(edit, /data-punch-team="team-1"/);
+  assert.match(edit, /data-punch-company=""/);
   assert.match(edit, /Luogo · Synthetic place · PL-01/);
   assert.equal(/name="placeId"|name="assetId"|name="place_id"|name="asset_id"/.test(edit), false);
   const noVerify = punchEditFormMarkup(punch({ severity: 'blocking', status: 'open' }),
@@ -584,6 +586,113 @@ test('the service worker, browser allowlists and styles ship the punch module', 
     assert.doesNotMatch(body, /#[0-9a-f]{3,8}/i, `${selector} must use tokens`);
     assert.match(body, /var\(--/);
   }
+});
+
+test('the edit payload omits unchanged responsible fields and sends them only on change', () => {
+  const input = { version: 3, title: 'Title', description: 'Description', severity: 'major' };
+  const unchangedTeam = punchEditPayload(
+    { responsibleTeamId: 'team-archived', responsibleCompanyId: null },
+    { ...input, responsibleTeamId: 'team-archived', responsibleCompanyId: null });
+  assert.deepEqual(unchangedTeam, { version: 3, title: 'Title', description: 'Description', severity: 'major' });
+  assert.equal('responsibleTeamId' in unchangedTeam, false);
+  assert.equal('responsibleCompanyId' in unchangedTeam, false);
+
+  const changedTeam = punchEditPayload(
+    { responsibleTeamId: 'team-archived', responsibleCompanyId: null },
+    { ...input, responsibleTeamId: 'team-new', responsibleCompanyId: null });
+  assert.deepEqual(changedTeam, {
+    version: 3, title: 'Title', description: 'Description', severity: 'major',
+    responsibleTeamId: 'team-new', responsibleCompanyId: null,
+  });
+  const switchedCompany = punchEditPayload(
+    { responsibleTeamId: 'team-archived', responsibleCompanyId: null },
+    { ...input, responsibleTeamId: null, responsibleCompanyId: 'company-new' });
+  assert.deepEqual(switchedCompany, {
+    version: 3, title: 'Title', description: 'Description', severity: 'major',
+    responsibleTeamId: null, responsibleCompanyId: 'company-new',
+  });
+});
+
+const submitPunchSource = appSource.slice(appSource.indexOf('async function submitPunchForm(form) {'),
+  appSource.indexOf('// Inspection and test plan (ITP) register.'));
+
+function createPunchSubmitRuntime(freshApi) {
+  class FakeFormData {
+    constructor(form) { this.form = form; }
+    *[Symbol.iterator]() { yield* this.form._entries; }
+  }
+  const runtime = createContext({
+    siteId: 'site-1',
+    view: 'punch',
+    modalVersion: 2,
+    offline: false,
+    navigator: { onLine: true },
+    FormData: FakeFormData,
+    role: () => 'owner',
+    punchCanWrite: () => true,
+    punchCanVerify: () => true,
+    punchEditPayload,
+    freshApi,
+    t: key => messages.it[key] ?? key,
+    punchErrorMessage: (error, translate) => translate(error?.code || 'apiError'),
+    invalidatePunch: () => {},
+    render: () => {},
+    openPunchDetail: async () => {},
+    closeModal: () => {},
+    toast: () => {},
+  });
+  runInContext(submitPunchSource, runtime);
+  return runtime;
+}
+
+function fakePunchEditForm({ currentTeam = '', currentCompany = '', entries }) {
+  return { dataset: { punchForm: 'edit', punch: 'punch-1', version: '3',
+    punchTeam: currentTeam, punchCompany: currentCompany }, _entries: entries };
+}
+
+test('editing only the title of an item assigned to an archived team omits responsible and saves', async () => {
+  const calls = [];
+  const runtime = createPunchSubmitRuntime({
+    updatePunchItem: async (id, payload) => {
+      calls.push({ id, payload });
+      if (payload.responsibleTeamId === 'team-archived') {
+        throw Object.assign(new Error('Team not found'), { status: 404, code: 'PUNCH_ITEM_TEAM_NOT_FOUND' });
+      }
+      return { id, ...payload, status: 'open', version: 4 };
+    },
+    getPunchItem: async () => null,
+  });
+  runtime.form = fakePunchEditForm({
+    currentTeam: 'team-archived',
+    entries: [['version', '3'], ['title', 'Updated title'], ['description', 'Synthetic description'],
+      ['severity', 'major'], ['responsibleKind', 'team'], ['responsibleTeamId', 'team-archived']],
+  });
+  const saved = await runInContext('submitPunchForm(form)', runtime);
+  assert.equal(saved.version, 4);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].payload.title, 'Updated title');
+  assert.equal('responsibleTeamId' in calls[0].payload, false);
+  assert.equal('responsibleCompanyId' in calls[0].payload, false);
+
+  runtime.form = fakePunchEditForm({
+    currentTeam: 'team-archived',
+    entries: [['version', '3'], ['title', 'Updated title'], ['description', 'Synthetic description'],
+      ['severity', 'major'], ['responsibleKind', 'team'], ['responsibleTeamId', 'team-new']],
+  });
+  await runInContext('submitPunchForm(form)', runtime);
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].payload.responsibleTeamId, 'team-new');
+  assert.equal(calls[1].payload.responsibleCompanyId, null);
+
+  // A changed responsible is sent to the server and validated there.
+  runtime.form = fakePunchEditForm({
+    currentTeam: 'team-1',
+    entries: [['version', '3'], ['title', 'Updated title'], ['description', 'Synthetic description'],
+      ['severity', 'major'], ['responsibleKind', 'team'], ['responsibleTeamId', 'team-archived']],
+  });
+  await assert.rejects(() => runInContext('submitPunchForm(form)', runtime),
+    error => error.code === 'PUNCH_ITEM_TEAM_NOT_FOUND');
+  assert.equal(calls.at(-1).payload.responsibleTeamId, 'team-archived');
 });
 
 test('the assigned responsible stays selectable and every loaded registry item is offered', () => {
