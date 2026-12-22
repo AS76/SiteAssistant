@@ -285,6 +285,26 @@ test('detail shows facts, references, acceptance criteria, timeline and escapes 
   assert.equal(itpIsReadOnly(itp({ status: 'planned' })), false);
 });
 
+test('unresolved ITP references show the neutral label instead of raw identifiers', () => {
+  const uuid = {
+    place: '11111111-1111-4111-8111-111111111111',
+    revision: '33333333-3333-4333-8333-333333333333',
+    member: '44444444-4444-4444-8444-444444444444',
+  };
+  for (const language of ['it', 'en']) {
+    const translate = key => messages[language][key] ?? key;
+    const html = itpDetailMarkup(itp({
+      status: 'verified', verifiedBy: uuid.member, verifiedAt: '2026-02-02T09:00:00.000Z',
+      createdBy: uuid.member, placeId: uuid.place, documentRevisionId: uuid.revision,
+    }), context('viewer', {
+      t: translate, language, places: [], documents: [], members: [],
+    }));
+    const neutral = language === 'it' ? 'Non disponibile' : 'Not available';
+    assert.ok(html.split(neutral).length - 1 >= 4, language);
+    assert.doesNotMatch(html, /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i);
+  }
+});
+
 test('a waived witness is displayed as released by waiver, never as missing positive verification', () => {
   const row = itp({
     type: 'witness', status: 'released', verifiedBy: null, verifiedAt: null,
@@ -572,7 +592,7 @@ function submit2() {
 
 test('the service worker, browser allowlists and styles ship the ITP module', () => {
   assert.match(swSource, /'\.\/quality-itp-ui\.mjs'/);
-  assert.match(swSource, /const VERSION = 'siteassistant-v15-138';/);
+  assert.match(swSource, /const VERSION = 'siteassistant-v15-139';/);
   const swVersion = Number(/const VERSION = 'siteassistant-v15-(\d+)'/.exec(swSource)?.[1]);
   assert.ok(swVersion > 131, `cache version ${swVersion}`);
   assert.match(browserC03, /'quality-itp-ui\.mjs'/);

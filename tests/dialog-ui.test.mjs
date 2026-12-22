@@ -93,9 +93,9 @@ test('destructive confirmation initially focuses Cancel', () => {
   assert.equal(ui.modal.open, true);
 });
 
-test('ITP detail dialogs focus the title and keep the dialog scrolled to the top', () => {
+test('detail dialogs focus the title and reset a bottom scroll position to the top', () => {
   const ui = dialogUi(), first = ui.control();
-  ui.modal.scrollTop = 420;
+  ui.modal.scrollTop = 478;
   ui.open([first], { detail: true });
   assert.equal(ui.focused(), ui.title);
   assert.equal(ui.title.tabIndex, -1);

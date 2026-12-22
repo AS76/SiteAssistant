@@ -232,13 +232,13 @@ export function itpListMarkup(rows, ctx = {}) {
 
 function memberLabel(id, ctx) {
   const { t } = context(ctx);
-  return referenceMemberLabel(id, ctx) || id || t('coreUnknown');
+  return referenceMemberLabel(id, ctx) || t('coreUnknown');
 }
 
 function referenceLabel(id, resolve, ctx) {
   const { t } = context(ctx);
   if (!id) return t('coreUnknown');
-  return resolve(id, ctx) || id;
+  return resolve(id, ctx) || t('coreUnknown');
 }
 
 function eventsMarkup(point, ctx) {
