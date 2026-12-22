@@ -332,6 +332,68 @@ test('reference day 2026-11-20 keeps the fixture snapshot week on a Monday with 
     }
   }));
 
+test('reference day 2026-12-22 keeps commitment events at or before the reference day and the open promise in its week',
+  t => withDemoEnvironment(async () => {
+    const db = await wbsDatabase(t, 'sqlite');
+    await provisionDemoFixture(db);
+    const password = randomBytes(24).toString('base64url');
+    const referenceDay = '2026-12-22';
+    const seed = await northlineAt(referenceDay);
+    await seed.apply(db, { password });
+    t.mock.timers.enable({ apis: ['Date'], now: new Date(`${referenceDay}T12:00:00.000Z`) });
+    const referenceEnd = `${referenceDay}T23:59:59.999Z`;
+    const referenceWeekStart = weekStart(referenceDay);
+    assert.equal(referenceWeekStart, '2026-12-21');
+    for (const site of await northlineSites(db)) {
+      const commitments = await db.all(
+        'SELECT * FROM weekly_commitments WHERE site_id = ? ORDER BY created_at, id', site.id);
+      assert.equal(commitments.length, 5);
+      for (const commitment of commitments) {
+        assert.ok(commitment.created_at <= referenceEnd, `${site.code}: commitment created after reference day`);
+        if (commitment.taken_at) {
+          assert.ok(commitment.taken_at <= referenceEnd, `${site.code}: commitment taken after reference day`);
+        }
+        if (commitment.closed_at) {
+          assert.ok(commitment.closed_at <= referenceEnd, `${site.code}: commitment closed after reference day`);
+        }
+      }
+      const events = await db.all(
+        'SELECT * FROM weekly_commitment_events WHERE site_id = ?', site.id);
+      assert.ok(events.length > 0);
+      assert.deepEqual(events.filter(event => event.at > referenceEnd)
+        .map(event => `${event.action}@${event.at}`), [],
+        `${site.code}: commitment events after the reference day`);
+      const open = commitments.find(row => row.status === 'preso');
+      assert.ok(open, `${site.code}: a taken commitment is still open`);
+      assert.equal(open.promised_day, referenceDay,
+        `${site.code}: the open promise lands on the reference day`);
+      assert.ok(open.promised_day >= referenceWeekStart,
+        `${site.code}: the open promise is before the reference week`);
+      assert.ok(open.promised_day < addDays(referenceWeekStart, 7),
+        `${site.code}: the open promise is after the reference week`);
+
+      const snapshots = await db.all(
+        'SELECT * FROM weekly_commitment_snapshots WHERE site_id = ?', site.id);
+      assert.equal(snapshots.length, 1);
+      const snapshot = snapshots[0];
+      assert.equal(snapshot.week_start, addDays(referenceWeekStart, -7));
+      assert.ok(snapshot.published_at <= referenceEnd, `${site.code}: snapshot published after reference day`);
+      const items = await db.all(
+        'SELECT * FROM weekly_commitment_snapshot_items WHERE snapshot_id = ?', snapshot.id);
+      for (const item of items) {
+        assert.ok(item.promised_day >= snapshot.week_start,
+          `${site.code}: snapshot item before the snapshot week`);
+        assert.ok(item.promised_day < addDays(snapshot.week_start, 7),
+          `${site.code}: snapshot item after the snapshot week`);
+        assert.ok(item.taken_at <= referenceEnd, `${site.code}: snapshot item taken after reference day`);
+      }
+
+      const dossier = await db.get('SELECT * FROM handover_dossiers WHERE site_id = ?', site.id);
+      assert.ok(dossier.created_at <= referenceEnd, `${site.code}: dossier created after reference day`);
+      assert.ok(dossier.updated_at <= referenceEnd, `${site.code}: dossier updated after reference day`);
+    }
+  }));
+
 test('a user publication survives a later-reference-day rebuild without a fixture snapshot collision',
   t => withDemoEnvironment(async () => {
     const db = await wbsDatabase(t, 'sqlite');

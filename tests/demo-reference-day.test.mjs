@@ -239,6 +239,31 @@ const shiftStamp = (value, delta) => {
   return `${moved.toISOString().slice(0, 10)}${value.slice(10)}`;
 };
 const addDaysForTest = (day, delta) => shiftStamp(day, delta);
+const previousWorkingDayForTest = (day, jurisdiction) => {
+  let current = addDaysForTest(day, -1);
+  while (!isWorkingDay(current, jurisdiction)) current = addDaysForTest(current, -1);
+  return current;
+};
+const workingDayOffsetForTest = (day, offset, jurisdiction) => {
+  if (offset >= 0) return workingDayAt(day, offset, jurisdiction);
+  let current = workingDayAt(day, 0, jurisdiction);
+  for (let step = 0; step < -offset; step++) current = previousWorkingDayForTest(current, jurisdiction);
+  return current;
+};
+const workingOffsetFromTest = (referenceDay, targetDay, jurisdiction) => {
+  if (targetDay === referenceDay) return 0;
+  for (let offset = 1; offset <= 400; offset++) {
+    const candidate = workingDayOffsetForTest(referenceDay, offset, jurisdiction);
+    if (candidate === targetDay) return offset;
+    if (candidate > targetDay) break;
+  }
+  for (let offset = 1; offset <= 400; offset++) {
+    const candidate = workingDayOffsetForTest(referenceDay, -offset, jurisdiction);
+    if (candidate === targetDay) return -offset;
+    if (candidate < targetDay) break;
+  }
+  return null;
+};
 
 function dateLeaves(value, path = '$', leaves = []) {
   if (typeof value === 'string') {
@@ -384,6 +409,16 @@ test('every fixture date is the anchor dataset translated by the reference delta
     }
     return false;
   };
+  const referenceAnchoredRow = (table, row) => {
+    if (table === 'weekly_commitments') return !frozenStatuses.has(row.status);
+    if (table === 'weekly_commitment_events') {
+      if (row.snapshot_id) return false;
+      const commitment = anchorCommitments.get(row.commitment_id);
+      return Boolean(commitment && !frozenStatuses.has(commitment.status));
+    }
+    return table === 'handover_dossiers' || table === 'handover_dossier_revisions'
+      || table === 'handover_revision_refs';
+  };
   const expectFromBase = (calendar, baseAnchorDay, targetAnchorDay, suffix) => {
     const index = calendar.indexByDay.get(baseAnchorDay);
     if (index === undefined) return null;
@@ -424,6 +459,13 @@ test('every fixture date is the anchor dataset translated by the reference delta
       const movedWeek = movedWeeks.get(siteId);
       if (anchorWeek && movedWeek) {
         expected = `${addDaysForTest(movedWeek, dayIndex(anchorDay) - dayIndex(anchorWeek))}${suffix}`;
+      }
+    } else if (siteId && referenceAnchoredRow(table, anchorRow)) {
+      const jurisdiction = anchor.north.dataset.get('sites')
+        .find(site => site.id === siteId).jurisdiction;
+      const offset = workingOffsetFromTest(NORTHLINE_FALLBACK, anchorDay, jurisdiction);
+      if (offset !== null) {
+        expected = `${workingDayOffsetForTest(reference, offset, jurisdiction)}${suffix}`;
       }
     } else if (table === 'assets' && column === 'warranty_end') {
       expected = expectFromBase(calendar, anchorRow.installed_on, anchorDay, suffix);

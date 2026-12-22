@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { hashPassword } from './auth.mjs';
 import { demoReferenceDay } from './demo-reference-day.mjs';
-import { shiftFixtureDates, workingDayAt } from './demo-fixture-dates.mjs';
+import { isWorkingDay, shiftFixtureDates, workingDayAt } from './demo-fixture-dates.mjs';
 import { stat } from 'node:fs/promises';
 import { demoDatabaseIsSqlite, requireDemoAppEnv, requireDemoDatabase } from './demo-seed-environment.mjs';
 import { gateDemoSeedApply } from './demo-seed-fingerprint.mjs';
@@ -143,24 +143,23 @@ const SITES = [
 // same delta carries the diary and task dates with REFERENCE_DAY. With the env unset
 // the delta is 0 and every day is returned unchanged.
 const ORIGINAL_NORTHLINE_ANCHOR = '2026-11-19';
-const ANCHOR_WEEK_START = addDays(mondayOf(ORIGINAL_NORTHLINE_ANCHOR), -7);
 const SITE_DELTA = dayDiff(ORIGINAL_NORTHLINE_ANCHOR, REFERENCE_DAY);
-// A working-day index names the same story beat in every shifted build: the
-// anchor reference day and its published week are located on the site calendar
-// once, then reused with day(index) so every derived date skips weekends and
-// public holidays instead of relying on raw calendar arithmetic.
-function workingDayIndex(start, target, jurisdiction) {
-  for (let index = 0; ; index++) {
-    const candidate = workingDayAt(start, index, jurisdiction);
-    if (candidate === target) return index;
-    if (candidate > target) {
-      throw new Error(`Anchor day ${target} is not a ${jurisdiction} working day after ${start}.`);
-    }
-  }
+// Reference-relative beats are counted on each site's working calendar from the
+// requested reference day itself, not from a diary index replayed on a shifted
+// diary start: a weekend or public holiday between the two starts would make
+// the index land on another day and push events past the reference day.
+function previousWorkingDay(day, jurisdiction) {
+  let current = addDays(day, -1);
+  while (!isWorkingDay(current, jurisdiction)) current = addDays(current, -1);
+  return current;
+}
+function workingDayOffset(day, offset, jurisdiction) {
+  if (offset >= 0) return workingDayAt(day, offset, jurisdiction);
+  let current = workingDayAt(day, 0, jurisdiction);
+  for (let step = 0; step < -offset; step++) current = previousWorkingDay(current, jurisdiction);
+  return current;
 }
 for (const site of SITES) {
-  site.referenceIndex = workingDayIndex(site.diaryStart, ORIGINAL_NORTHLINE_ANCHOR, site.jurisdiction);
-  site.weekStartIndex = workingDayIndex(site.diaryStart, ANCHOR_WEEK_START, site.jurisdiction);
   site.start = addDays(site.start, SITE_DELTA);
   site.finish = addDays(site.finish, SITE_DELTA);
   site.diaryStart = addDays(site.diaryStart, SITE_DELTA);
@@ -999,12 +998,11 @@ export function buildDataset() {
     const owner = account('owner'), editor = account('editor'), verifier = account('verifier');
     const area = code => local(AREAS[code]);
     const addSite = (table, row) => add(table, { ...scope, ...row });
-    const refDay = offset => day(site.referenceIndex + offset);
-    // The working-day beat of the published week can land on any weekday once
-    // the diary start shifts, so snap it to the Monday of that calendar week.
-    // Week-relative dates then count calendar days from the Monday: frozen
-    // commitments always stay inside the Monday-to-Monday snapshot week.
-    const snapshotWeekStart = mondayOf(day(site.weekStartIndex));
+    const refDay = offset => workingDayOffset(REFERENCE_DAY, offset, site.jurisdiction);
+    // The published snapshot always covers the Monday-to-Monday week before the
+    // requested reference week. Week-relative dates count calendar days from
+    // that Monday: frozen commitments stay inside the snapshot week.
+    const snapshotWeekStart = addDays(mondayOf(REFERENCE_DAY), -7);
     const weekDay = offset => addDays(snapshotWeekStart, offset);
     const context = { site, key, day, stamp, wbsId, owner, editor, verifier, local, company, area, add, addSite,
       refDay, weekDay };
