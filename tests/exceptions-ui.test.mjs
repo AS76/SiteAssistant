@@ -516,6 +516,122 @@ test('the shell wires exceptions online-only with epoch-guarded cache, invalidat
   assert.match(appSource, /window\.addEventListener\('online', \(\) => \{[\s\S]*'exceptions'[\s\S]*\]\.includes\(view\)\) render\(\);/);
 });
 
+test('returning from an exception invalidates the aggregate cache and refetches even on the same site', async () => {
+  const responses = [
+    makeData({ marker: 'stale-open-ncr' }),
+    makeData({ marker: 'fresh-all-clear', allClear: true, rules: [makeRule({ status: 'ok', count: 0, items: [] })] }),
+  ];
+  let calls = 0, renders = 0;
+  const switches = [];
+  const nodes = {
+    '#main': { innerHTML: '', insertAdjacentHTML(_where, html) { this.innerHTML += html; }, removeAttribute() {}, setAttribute() {} },
+    '#exceptions-view': { innerHTML: '' },
+  };
+  const context = {
+    view: 'exceptions', siteId: 'site-a', session: { user: { id: 'synthetic' } },
+    offline: false, navigator: { onLine: true }, language: 'it',
+    state: { sites: [{ id: 'site-a' }] }, originContext: null,
+    t: key => messages.it[key] ?? key, esc,
+    heading: () => '', button: () => '', empty: () => '', errorMessage: error => String(error),
+    moduleVisible: () => true, currentSite: () => ({ id: 'site-a', code: 'FITT-01', name: 'Borgo Nuvolario' }),
+    timeZoneForSite: () => 'UTC',
+    exceptionsContentMarkup: data => `<div data-marker="${data.marker}"></div>`,
+    freshApi: { getExceptions: async () => { calls += 1; return responses[Math.min(calls - 1, responses.length - 1)]; } },
+    $: selector => nodes[selector] || (nodes[selector] = {
+      innerHTML: '', insertAdjacentHTML(_where, html) { this.innerHTML += html; }, removeAttribute() {}, setAttribute() {},
+    }),
+    closeModal: () => {},
+    selectSite: id => { switches.push(id); context.siteId = id; },
+    go: next => { context.view = next; context.__render(); },
+    render: () => { renders += 1; context.__render(); },
+  };
+  const run = code => runInNewContext(code, context);
+  run([
+    slice('const exceptionsCache = new Map();', 'function render() {'),
+    'this.__render = renderExceptions; this.__return = exceptionsReturnToOrigin;',
+  ].join('\n'));
+  context.__render();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(calls, 1);
+  assert.match(nodes['#exceptions-view'].innerHTML, /stale-open-ncr/);
+  const epochBefore = run('exceptionsEpoch');
+
+  context.view = 'quality';
+  context.originContext = {
+    source: 'exceptions', targetView: 'quality', targetId: 'ncr-1', returnTo: 'exceptions',
+    siteId: 'site-a', filters: { scopeAll: false, rule: 'ncr_open_overdue', urgency: '' },
+  };
+  run('exceptionsReturnToOrigin()');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(switches, []);
+  assert.equal(context.originContext, null);
+  assert.equal(run('exceptionsEpoch'), epochBefore + 1);
+  assert.equal(calls, 2);
+  assert.equal(run('exceptionsCache.size'), 1);
+  assert.match(nodes['#exceptions-view'].innerHTML, /fresh-all-clear/);
+  assert.doesNotMatch(nodes['#exceptions-view'].innerHTML, /stale-open-ncr/);
+});
+
+test('a successful source register write invalidates the exceptions aggregate cache', async () => {
+  const events = [];
+  let qualityInvalidations = 0, detailOpened = null;
+  class FakeFormData {
+    constructor(form) { this.form = form; }
+    *[Symbol.iterator]() { yield* (this.form._entries || []); }
+  }
+  const context = {
+    view: 'quality', siteId: 'site-a', session: { user: { id: 'synthetic' } },
+    offline: false, navigator: { onLine: true }, modalVersion: 2, role: () => 'owner',
+    qualityCanVerify: () => true, qualityCanWrite: () => true,
+    FormData: FakeFormData, t: key => key, errorMessage: error => String(error?.message ?? error),
+    api: { recordQualityNcrEvent: async (id, payload) => { events.push({ id, payload }); return { id, status: 'closed', version: 3 }; } },
+    freshApi: { getQualityNcr: async () => null },
+    invalidateQuality: () => { qualityInvalidations += 1; },
+    openQualityDetail: async row => { detailOpened = row; },
+    closeModal: () => {}, render: () => {}, toast: () => {},
+  };
+  const run = code => runInNewContext(code, context);
+  run([
+    slice('const exceptionsCache = new Map();', 'function render() {'),
+    slice('async function submitQualityForm(form) {', '// Work inspection requests (WIR).'),
+  ].join('\n'));
+  run(`exceptionsCache.set('synthetic:site-a::', { stale: true });
+    exceptionsEpoch = 1;
+    exceptionsLoading.set('pending', Promise.resolve());
+    exceptionsErrors.set('error', new Error('stale'));
+    exceptionsLastData = { stale: true };`);
+  context.form = { dataset: { qualityForm: 'close', ncr: 'ncr-1', version: '2' }, _entries: [] };
+  await run('submitQualityForm(form)');
+  assert.deepEqual(JSON.parse(JSON.stringify(events)),
+    [{ id: 'ncr-1', payload: { event: 'closed', version: 2, note: null } }]);
+  assert.equal(qualityInvalidations, 1);
+  assert.equal(detailOpened?.id, 'ncr-1');
+  assert.equal(run('exceptionsEpoch'), 2);
+  assert.equal(run('exceptionsCache.size'), 0);
+  assert.equal(run('exceptionsLoading.size'), 0);
+  assert.equal(run('exceptionsErrors.size'), 0);
+  assert.equal(run('exceptionsLastData'), null);
+});
+
+test('source writes, tasks, work-day imports and return-to-origin invalidate the exceptions aggregate', () => {
+  const blocks = {
+    correspondence: slice('async function submitCorrespondenceForm(', '// Quality register (NCR).'),
+    qualityNcr: slice('async function submitQualityForm(', '// Work inspection requests (WIR).'),
+    wir: slice('async function submitWirForm(', '// Punch list register.'),
+    punch: slice('async function submitPunchForm(', '// Inspection and test plan (ITP) register.'),
+    itp: slice('async function submitItpForm(', 'function auditEntityType()'),
+    weeklyCommitments: slice('async function submitWeeklyForm(', 'function renderLookahead()'),
+  };
+  for (const [name, block] of Object.entries(blocks)) {
+    assert.match(block, /invalidateExceptionsCache\(\)/, name);
+  }
+  assert.match(slice('async function writeOperation(', 'const syncBadge ='), /invalidateExceptionsCache\(\)/);
+  assert.match(slice('async function syncQueue(', 'async function writeOperation('), /invalidateExceptionsCache\(\)/);
+  assert.match(slice('async function handleImport(', 'const deviationWrite ='), /invalidateExceptionsCache\(\)/);
+  assert.match(slice('function exceptionsReturnToOrigin()', 'function openPendingExceptionDetail()'), /invalidateExceptionsCache\(\)/);
+  assert.match(appSource, /function invalidateExceptionsCache\(\) \{\s*exceptionsEpoch \+= 1;\s*exceptionsCache\.clear\(\);\s*exceptionsLoading\.clear\(\);\s*exceptionsErrors\.clear\(\);\s*exceptionsLastData = null;/);
+});
+
 test('the service worker, browser allowlists and styles ship the exceptions module', () => {
   assert.match(swSource, /'\.\/exceptions-ui\.mjs'/);
   assert.match(swSource, /const VERSION = 'siteassistant-v15-137';/);

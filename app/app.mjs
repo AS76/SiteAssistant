@@ -771,7 +771,8 @@ async function syncQueue(currentDiaryId) {
         if (privacyNoticePending()) { render(); return; }
         if (!session) return;
       }
-      await replayOps(freshApi, { scope: offlineScope, userId: session.user.id, currentDiaryId });
+      const replayed = await replayOps(freshApi, { scope: offlineScope, userId: session.user.id, currentDiaryId });
+      if (replayed?.confirmed && typeof invalidateExceptionsCache === 'function') invalidateExceptionsCache();
       await loadData();
     } catch (error) {
       if (error.code === 'NETWORK_ERROR') offline = true;
@@ -787,9 +788,9 @@ async function writeOperation(op_type, payload, entity_id) {
   if (!offlineScope) throw new Error('authRequired');
   if (!storageReady) {
     if (offline) throw new Error('offlineStorageUnavailable');
-    if (op_type === 'create_task') { const task = await api.createTask(payload, { idempotencyKey: crypto.randomUUID() }); state.tasks.push(task); return task; }
+    if (op_type === 'create_task') { const task = await api.createTask(payload, { idempotencyKey: crypto.randomUUID() }); state.tasks.push(task); if (typeof invalidateExceptionsCache === 'function') invalidateExceptionsCache(); return task; }
     if (op_type === 'create_diary') { const entry = await api.createDiary(payload); state.diary.push(entry); return entry; }
-    if (op_type === 'transition_task') { rememberTask(await api.transitionTask(payload.task, payload.input)); return; }
+    if (op_type === 'transition_task') { rememberTask(await api.transitionTask(payload.task, payload.input)); if (typeof invalidateExceptionsCache === 'function') invalidateExceptionsCache(); return; }
     if (op_type === 'create_attachment') {
       const options = payload.provenance ? { idempotencyKey: crypto.randomUUID() } : undefined;
       const file = await api.createAttachment(payload, options);
@@ -804,6 +805,7 @@ async function writeOperation(op_type, payload, entity_id) {
   if (pendingOps.some(canReplayOp)) await registerSync(swRegistration);
   const current = pendingOps.find(item => item.id === op.id);
   if (current?.status === 'failed') throw Object.assign(new Error('syncFailed'), current.error);
+  if (op_type !== 'create_diary' && typeof invalidateExceptionsCache === 'function') invalidateExceptionsCache();
   if (op_type === 'create_diary') return confirmedCreation(op.scope, op.entity_id);
   return op;
 }
@@ -3249,6 +3251,7 @@ async function deleteCorrespondenceAttachment(id, attachmentId) {
     await api.deleteCorrespondenceAttachment(id, attachmentId);
     const row = await freshApi.getCorrespondence(id);
     invalidateCorrespondence(selected);
+    if (typeof invalidateExceptionsCache === 'function') invalidateExceptionsCache();
     if (siteId === selected && view === 'correspondence') render();
     if (selected === siteId && modalStamp === modalVersion) openCorrespondenceDetail(row);
     toast(t('correspondenceSaved'));
@@ -3270,6 +3273,7 @@ async function submitCorrespondenceForm(form) {
   if (!data) return;
   const refresh = async row => {
     invalidateCorrespondence(selected);
+    if (typeof invalidateExceptionsCache === 'function') invalidateExceptionsCache();
     if (siteId !== selected) return;
     if (view === 'correspondence') render();
     if (modalStamp === modalVersion) openCorrespondenceDetail(row);
@@ -3298,6 +3302,7 @@ async function submitCorrespondenceForm(form) {
         catch (error) { itemError = error; }
       }
       invalidateCorrespondence(selected);
+      if (typeof invalidateExceptionsCache === 'function') invalidateExceptionsCache();
       if (siteId !== selected) return;
       if (modalStamp === modalVersion) closeModal();
       if (view === 'correspondence') render();
@@ -3531,6 +3536,7 @@ async function deleteQualityAttachment(id, attachmentId) {
     await api.deleteQualityNcrAttachment(id, attachmentId);
     const row = await freshApi.getQualityNcr(id);
     invalidateQuality(selected);
+    if (typeof invalidateExceptionsCache === 'function') invalidateExceptionsCache();
     if (siteId === selected && view === 'quality') render();
     if (selected === siteId && modalStamp === modalVersion) openQualityDetail(row);
     toast(t('qualitySaved'));
@@ -3553,6 +3559,7 @@ async function submitQualityForm(form) {
   const data = Object.fromEntries(new FormData(form));
   const refresh = async row => {
     invalidateQuality(selected);
+    if (typeof invalidateExceptionsCache === 'function') invalidateExceptionsCache();
     if (siteId !== selected) return;
     if (view === 'quality') render();
     if (modalStamp === modalVersion) openQualityDetail(row);
@@ -3574,6 +3581,7 @@ async function submitQualityForm(form) {
         externalReference: String(data.externalReference ?? '').trim() || null,
       });
       invalidateQuality(selected);
+      if (typeof invalidateExceptionsCache === 'function') invalidateExceptionsCache();
       if (siteId !== selected) return;
       if (modalStamp === modalVersion) closeModal();
       if (view === 'quality') render();
@@ -3894,6 +3902,7 @@ async function deleteWirAttachment(id, attachmentId) {
     await api.deleteQualityWirAttachment(id, attachmentId);
     const row = await freshApi.getQualityWir(id);
     invalidateWirs(selected);
+    if (typeof invalidateExceptionsCache === 'function') invalidateExceptionsCache();
     if (siteId === selected && view === 'wirs') render();
     if (selected === siteId && modalStamp === modalVersion) openWirDetail(row);
     toast(t('wirsSaved'));
@@ -3916,6 +3925,7 @@ async function submitWirForm(form) {
   const refresh = async row => {
     invalidateWirs(selected);
     invalidateItps(selected);
+    if (typeof invalidateExceptionsCache === 'function') invalidateExceptionsCache();
     if (siteId !== selected) return;
     if (view === 'wirs') render();
     if (modalStamp === modalVersion) openWirDetail(row);
@@ -3936,6 +3946,7 @@ async function submitWirForm(form) {
       });
       invalidateWirs(selected);
       invalidateItps(selected);
+      if (typeof invalidateExceptionsCache === 'function') invalidateExceptionsCache();
       if (siteId !== selected) return;
       const sameModal = modalStamp === modalVersion;
       if (sameModal) closeModal();
@@ -3990,6 +4001,7 @@ async function submitWirForm(form) {
           const row = await freshApi.getQualityWir(id).catch(() => null);
           if (row) {
             invalidateWirs(selected);
+            if (typeof invalidateExceptionsCache === 'function') invalidateExceptionsCache();
             if (siteId === selected && view === 'wirs') render();
             if (selected === siteId && modalStamp === modalVersion) {
               openWirDetail(row, t('wirAttachmentPartial'));
@@ -4216,6 +4228,7 @@ async function submitPunchForm(form) {
   const data = Object.fromEntries(new FormData(form));
   const refresh = async row => {
     invalidatePunch(selected);
+    if (typeof invalidateExceptionsCache === 'function') invalidateExceptionsCache();
     if (siteId !== selected) return;
     if (view === 'punch') render();
     if (modalStamp === modalVersion) await openPunchDetail(row);
@@ -4248,6 +4261,7 @@ async function submitPunchForm(form) {
     const wasAreasView = view === 'areas';
     const reopen = wasPunchView && modalStamp === modalVersion;
     invalidatePunch(selected);
+    if (typeof invalidateExceptionsCache === 'function') invalidateExceptionsCache();
     if (siteId !== selected) return row;
     if (modalStamp === modalVersion) closeModal();
     if (wasPunchView || wasAreasView) render();
@@ -4624,6 +4638,7 @@ async function publishLookaheadWeek() {
     lookaheadPublishKey = null;
     lookaheadDetailNotice = '';
     invalidateLookahead(selected);
+    if (typeof invalidateExceptionsCache === 'function') invalidateExceptionsCache();
     if (siteId !== selected) return;
     if (view === 'lookahead') render();
     toast(t('weeklyPublished'));
@@ -4665,6 +4680,7 @@ async function submitWeeklyForm(form) {
   const finish = async row => {
     lookaheadDetailNotice = '';
     invalidateLookahead(selected);
+    if (typeof invalidateExceptionsCache === 'function') invalidateExceptionsCache();
     if (siteId !== selected) return row;
     if (modalStamp === modalVersion) closeModal();
     if (view === 'lookahead') render();
@@ -4958,6 +4974,7 @@ async function submitItpForm(form) {
   const data = Object.fromEntries(new FormData(form));
   const refresh = async row => {
     invalidateItps(selected);
+    if (typeof invalidateExceptionsCache === 'function') invalidateExceptionsCache();
     if (siteId !== selected) return;
     if (view === 'itp') render();
     if (modalStamp === modalVersion) await openItpDetail(row);
@@ -4974,6 +4991,7 @@ async function submitItpForm(form) {
       acceptanceCriteria: data.acceptance_criteria, siteProgressItemId: linked || null,
     });
     invalidateItps(selected);
+    if (typeof invalidateExceptionsCache === 'function') invalidateExceptionsCache();
     if (siteId !== selected) return;
     if (modalStamp === modalVersion) closeModal();
     if (view === 'itp') render();
@@ -7849,6 +7867,7 @@ async function handleImport(form) {
     form.elements.family.disabled = false; form.elements.file.disabled = false;
     form.querySelector('#import-mapping fieldset').disabled = !form.importMappings;
   }
+  if (typeof invalidateExceptionsCache === 'function') invalidateExceptionsCache();
   if (!current()) return;
   importPreview = null;
   closeModal();
@@ -8487,6 +8506,15 @@ function exceptionsQueryParams(selected, filters) {
   if (filters.urgency) params.urgency = filters.urgency;
   return params;
 }
+// Source-module writes and returns from a detail only need the aggregate data
+// cleared; the active filters and origin context stay untouched.
+function invalidateExceptionsCache() {
+  exceptionsEpoch += 1;
+  exceptionsCache.clear();
+  exceptionsLoading.clear();
+  exceptionsErrors.clear();
+  exceptionsLastData = null;
+}
 function invalidateExceptions() {
   exceptionsEpoch += 1;
   exceptionsCache.clear();
@@ -8590,6 +8618,7 @@ function exceptionsReturnToOrigin() {
   const origin = typeof originContext === 'object' && originContext?.source === 'exceptions' ? originContext : null;
   closeModal();
   originContext = null;
+  if (typeof invalidateExceptionsCache === 'function') invalidateExceptionsCache();
   if (origin) {
     if (origin.siteId && origin.siteId !== siteId && state.sites.some(site => site.id === origin.siteId)) selectSite(origin.siteId);
     if (origin.filters) exceptionsFilters = { ...origin.filters };
@@ -10735,7 +10764,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) void
 accountChannel?.addEventListener('message', () => { clearSession(); void loadData(); });
 navigator.serviceWorker?.addEventListener('message', event => {
   if (event.data?.scope !== offlineScope) return;
-  if (event.data.type === 'offline-synced') void loadData();
+  if (event.data.type === 'offline-synced') { if (typeof invalidateExceptionsCache === 'function') invalidateExceptionsCache(); void loadData(); }
   if (event.data.type === 'offline-access-denied') {
     if (event.data.status === 401) { if (session) sessionExpiredNotice = true; clearSession(true); }
     else if (event.data.code === 'MODULE_FORBIDDEN') { wbsCache.clear(); void loadData(); }
