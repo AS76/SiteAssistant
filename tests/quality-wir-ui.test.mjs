@@ -481,7 +481,7 @@ test('the WIR entry is gated by the strict quality module', () => {
   // The entry is an alias, not a separate grant: the owner still sees it through
   // the quality module and the module-access table does not invent a grant.
   assert.match(appSource, /quality: true/);
-  assert.match(appSource, /'client_messages', 'wirs'\].includes\(module\)/);
+  assert.match(appSource, /'client_messages', 'wirs', 'itp'\].includes\(module\)/);
 });
 
 test('the shell ships the module, the browser allowlist names it and the version was bumped', () => {

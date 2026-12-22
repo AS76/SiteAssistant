@@ -368,7 +368,7 @@ function clearSession(invalidate = false) {
   wirCache.clear(); wirLoading.clear(); wirPlacesCache.clear(); wirNcrCache.clear();
   if (typeof wirReferenceCache !== 'undefined') wirReferenceCache.clear();
   if (typeof wirReferenceLoading !== 'undefined') wirReferenceLoading.clear();
-  itpCache.clear(); itpLoading.clear();
+  if (typeof itpCache !== 'undefined') { itpCache.clear(); itpLoading.clear(); }
   if (typeof itpReferenceCache !== 'undefined') itpReferenceCache.clear();
   if (typeof itpReferenceLoading !== 'undefined') itpReferenceLoading.clear();
   session = null; privacyNotice = null; pendingLanguage = undefined; language = interfaceLanguage(); actor = ''; siteId = undefined; loadError = null; offlineScope = undefined; if (!sessionExpiredNotice) pendingOps = [];
@@ -3948,7 +3948,7 @@ async function loadItpReferences(selected, row = null, { force = false } = {}) {
     freshApi.listPlaces(selected, { includeArchived: true }).catch(() => []),
     freshApi.listDocuments(selected).catch(() => []),
     loadReferenceMembers(selected),
-    progressSelectable ? freshApi.listProgress({ siteId: selected, limit: 200 }).catch(() => []) : Promise.resolve([]),
+    progressSelectable ? loadPages(page => freshApi.listProgress({ siteId: selected, ...page })).catch(() => []) : Promise.resolve([]),
   ]).then(async ([places, documents, members, progressItems]) => {
     const items = [...progressItems];
     const linked = row?.siteProgressItemId ?? row?.site_progress_item_id;
@@ -7780,7 +7780,7 @@ function selectSite(id) {
   wirCache.clear(); wirLoading.clear(); wirPlacesCache.clear(); wirNcrCache.clear();
   if (typeof wirReferenceCache !== 'undefined') wirReferenceCache.clear();
   if (typeof wirReferenceLoading !== 'undefined') wirReferenceLoading.clear();
-  itpCache.clear(); itpLoading.clear();
+  if (typeof itpCache !== 'undefined') { itpCache.clear(); itpLoading.clear(); }
   if (typeof itpReferenceCache !== 'undefined') itpReferenceCache.clear();
   if (typeof itpReferenceLoading !== 'undefined') itpReferenceLoading.clear();
   // The place filter is site-specific: keep it across a site switch and the

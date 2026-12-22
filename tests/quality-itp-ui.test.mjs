@@ -193,7 +193,7 @@ test('list markup escapes hostile values and uses distinct empty states without 
   assert.match(html, /&lt;b&gt;ITP-001&lt;\/b&gt;/);
   assert.match(html, /&lt;img src=x onerror=alert\(1\)&gt;/);
   assert.match(html, new RegExp(`title="${linkedId}">11111111…1111</span>`));
-  assert.doesNotMatch(html, /<img src=x|<script>/);
+  assert.doesNotMatch(html, /<img src=x|<script>/i);
 
   const empty = itpListMarkup([], context('viewer'));
   assert.match(empty, /Nessun punto ITP per questo cantiere/);
