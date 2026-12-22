@@ -1512,12 +1512,6 @@ button.kpi-card-link:hover .kpi-foot strong{text-decoration:underline}
 .wir-ncr-field { margin-block-start: .5rem; }
 .itp-table td { white-space: normal; vertical-align: top; }
 .itp-table td:nth-child(2), .itp-table td:nth-child(4) { white-space: nowrap; }
-.itp-status-planned { background: var(--surface-2); color: var(--ink-2); border: 1px dashed var(--rule); }
-.itp-status-ready { background: var(--review-bg); color: var(--review); border: 1px solid var(--review); }
-.itp-status-verified, .itp-status-released { background: var(--verified-bg); color: var(--verified); border: 1px solid var(--verified); }
-.itp-status-rejected { background: var(--critical-bg); color: var(--critical); border: 1px solid var(--critical); }
-.itp-type-hold { background: var(--amber-bg); color: var(--amber-ink); border: 1px solid var(--amber-border); }
-.itp-type-witness { background: var(--surface-2); color: var(--ink-2); border: 1px solid var(--rule); }
 .itp-event-actor { margin: .25rem 0 0; color: var(--ink-2); font-size: var(--text-meta); }
 .itp-inline-form .form-error { margin-block-end: .75rem; }
 .itp-detail .quality-meta .full { grid-column: 1 / -1; }
@@ -2151,6 +2145,13 @@ html[data-session="none"] .shell main:has(> .cover) { padding-top: 0; }
 }
 .badge.wir-status-failed { background: var(--critical-bg); color: var(--critical); border-color: var(--critical); }
 .badge.wir-status-passed { background: var(--action-tint); color: var(--action-deep); border-color: var(--action); }
+/* ITP semantic badges follow the shared .badge reset and keep their tokens. */
+.badge.itp-status-planned { background: var(--surface-2); color: var(--ink-2); border: 1px dashed var(--rule); }
+.badge.itp-status-ready { background: var(--review-bg); color: var(--review); border: 1px solid var(--review); }
+.badge.itp-status-verified, .badge.itp-status-released { background: var(--verified-bg); color: var(--verified); border: 1px solid var(--verified); }
+.badge.itp-status-rejected { background: var(--critical-bg); color: var(--critical); border: 1px solid var(--critical); }
+.badge.itp-type-hold { background: var(--amber-bg); color: var(--amber-ink); border: 1px solid var(--amber-border); }
+.badge.itp-type-witness { background: var(--surface-2); color: var(--ink-2); border: 1px solid var(--rule); }
 .badge.correspondence-due-overdue { background: var(--amber-bg); color: var(--amber-ink); border-color: var(--amber-border); }
 .badge.correspondence-due-dueSoon { background: var(--surface-3); color: var(--ink); border-color: var(--rule-2); }
 .badge.document-status-withdrawn { background: var(--amber-bg); color: var(--amber-ink); border-color: var(--amber-border); }

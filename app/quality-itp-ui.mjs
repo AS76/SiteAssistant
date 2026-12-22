@@ -33,7 +33,7 @@ export const itpMessageKeys = Object.freeze([
   'itpEventCreated', 'itpEventReady', 'itpEventNotified', 'itpEventVerified', 'itpEventReleased',
   'itpEventRejected', 'itpEventWaived', 'itpEventUnknown', 'itpTimeline', 'itpNoEvents',
   'itpActionReady', 'itpActionNotify', 'itpActionVerify', 'itpActionRelease', 'itpActionReject',
-  'itpActionWaive', 'itpReadyHint', 'itpNotifyHint', 'itpVerifyHint', 'itpReleaseHint',
+  'itpActionWaive', 'itpReadyHint', 'itpNotifyHint', 'itpVerifyHint', 'itpVerifyHintWitness', 'itpReleaseHint',
   'itpRejectHint', 'itpWaiveHint', 'itpReasonLabel', 'itpReasonRequired', 'itpNoteOptional',
   'itpProgressItem', 'itpProgressItemChoose', 'itpProgressItemNone', 'itpProgressItemRequired',
   'itpProgressItemHint', 'itpErrorConflict', 'itpErrorTransition', 'itpErrorCreatorExcluded',
@@ -235,6 +235,8 @@ function eventForm(point, event, ctx) {
   const { t, esc } = context(ctx);
   const presentation = actionPresentation[event];
   if (!presentation) return '';
+  const hintKey = event === 'verified' && point.type === 'witness'
+    ? 'itpVerifyHintWitness' : presentation.hint;
   const id = `itp-${event}-note`;
   const note = `<label class="field full" for="${esc(id)}"><span>${esc(t(presentation.reason ? 'itpReasonLabel' : 'itpNoteOptional'))}${presentation.reason ? ' *' : ''}</span>
     <textarea id="${esc(id)}" name="note" rows="2" maxlength="5000"${presentation.reason ? ' required minlength="3"' : ''}></textarea>
@@ -243,7 +245,7 @@ function eventForm(point, event, ctx) {
     data-version="${esc(point.version)}">
     <input type="hidden" name="event" value="${esc(event)}">
     <div class="form-error" role="alert" tabindex="-1" hidden></div>
-    <h4>${esc(t(presentation.label))}</h4>${note}<p class="note">${esc(t(presentation.hint))}</p>
+    <h4>${esc(t(presentation.label))}</h4>${note}<p class="note">${esc(t(hintKey))}</p>
     <div class="form-actions"><button type="submit" class="${presentation.danger ? 'danger' : 'primary'}">${esc(t(presentation.label))}</button></div>
   </form>`;
 }
@@ -293,7 +295,8 @@ export function itpDetailMarkup(row, ctx = {}) {
 function progressControl(ctx) {
   const { t, esc, progressItems, progressSelectable } = context(ctx);
   const requiredMarker = '<span data-itp-hold-only> *</span>';
-  const hint = `<small data-itp-progress-hint>${esc(t('itpProgressItemHint'))}</small>`;
+  // The type select defaults to hold, so the initial hint describes the hold requirement.
+  const hint = `<small data-itp-progress-hint>${esc(t('itpProgressItemRequired'))}</small>`;
   if (!progressSelectable) {
     return `<label class="field full" for="itp-progress-item"><span>${esc(t('itpProgressItem'))}${requiredMarker}</span>
       <input id="itp-progress-item" name="siteProgressItemId" required maxlength="36" autocomplete="off">

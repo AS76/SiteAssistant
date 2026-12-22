@@ -16,6 +16,8 @@ function fragment(start, end) {
 function dialogUi() {
   let controls = [], danger = null, safe = null, focused = null;
   const nodes = new Map();
+  const title = { tabIndex: 0, focus() { focused = this; } };
+  nodes.set('#modal-title', title);
   const content = { innerHTML: '' };
   const body = {};
   const main = { focus() { focused = this; } };
@@ -58,14 +60,15 @@ function dialogUi() {
     getAttribute() { return this.pressed; }, focus() { focused = this; }, ...extra,
   });
   return {
-    modal, content, context, control, nodes, document, main,
+    modal, content, context, control, nodes, document, main, title,
     focused: () => focused,
     trigger() { return { isConnected: true, focus() { focused = this; } }; },
-    open(fields = [], { destructive = false, form = 'synthetic-form' } = {}) {
+    open(fields = [], { destructive = false, form = 'synthetic-form', detail = false } = {}) {
       controls = fields; danger = destructive ? control({ type: 'button' }) : null;
       safe = destructive ? control({ type: 'button' }) : null;
       context.html = fields.length || destructive ? `<form id="${form}">Synthetic form</form>` : '<p role="status">Loading</p>';
-      runInContext("showModal('Synthetic dialog', html)", context);
+      context.modalOptions = detail ? { detail: true } : {};
+      runInContext("showModal('Synthetic dialog', html, modalOptions)", context);
       return { safe, danger };
     },
     escape() {
@@ -88,6 +91,16 @@ test('destructive confirmation initially focuses Cancel', () => {
   const ui = dialogUi(), { safe } = ui.open([], { destructive: true });
   assert.equal(ui.focused(), safe);
   assert.equal(ui.modal.open, true);
+});
+
+test('ITP detail dialogs focus the title and keep the dialog scrolled to the top', () => {
+  const ui = dialogUi(), first = ui.control();
+  ui.modal.scrollTop = 420;
+  ui.open([first], { detail: true });
+  assert.equal(ui.focused(), ui.title);
+  assert.equal(ui.title.tabIndex, -1);
+  assert.equal(ui.modal.scrollTop, 0);
+  assert.notEqual(ui.focused(), first);
 });
 
 test('loading and informational dialogs focus their container', () => {

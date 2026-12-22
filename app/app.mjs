@@ -4029,7 +4029,7 @@ async function openItpDetail(row, notice = '', { error = false } = {}) {
   const noticeMarkup = notice
     ? `<div class="${error ? 'form-error' : 'note'}" role="${error ? 'alert' : 'status'}"${error ? ' tabindex="-1"' : ''}>${esc(notice)}</div>`
     : '';
-  showModal(title, `${noticeMarkup}${itpDetailMarkup(row, { ...itpViewContext(references), ...references })}`);
+  showModal(title, `${noticeMarkup}${itpDetailMarkup(row, { ...itpViewContext(references), ...references })}`, { detail: true });
 }
 async function showItpDetail(id) {
   showModal(t('itp'), `<p role="status">${t('loading')}</p>`);
@@ -4040,7 +4040,7 @@ async function showItpDetail(id) {
     const references = await loadItpReferences(selected, row);
     if (version !== modalVersion) return;
     showModal(row?.code || t('itp'),
-      itpDetailMarkup(row, { ...itpViewContext(references), ...references }));
+      itpDetailMarkup(row, { ...itpViewContext(references), ...references }), { detail: true });
   } catch (error) {
     if (version === modalVersion) {
       showModal(t('itp'), `<p role="alert">${esc(itpErrorMessage(error, t))}</p>`);
@@ -7791,7 +7791,7 @@ function selectSite(id) {
   filters = { search: '', status: '', person: '', priority: '', kind: '' }; render();
   if (!offline) void loadData();
 }
-function showModal(title, content, { notebook = false, inspection = false } = {}) {
+function showModal(title, content, { notebook = false, inspection = false, detail = false } = {}) {
   const modal = $('#modal');
   modal.inspectionCleanup?.();
   modal.classList.remove('core-modal');
@@ -7831,6 +7831,13 @@ function showModal(title, content, { notebook = false, inspection = false } = {}
     const title = $('#modal-title');
     title.tabIndex = -1;
     title.focus();
+  } else if (detail || modal.querySelector?.('.itp-detail')) {
+    // Detail modals carry facts, history and inline forms: focusing the first
+    // field would scroll past the header and any status banner to the bottom.
+    const title = $('#modal-title');
+    title.tabIndex = -1;
+    title.focus();
+    modal.scrollTop = 0;
   } else {
     const first = $('#modal-content input:not([type=hidden]):not(:disabled), #modal-content textarea:not(:disabled), #modal-content select:not(:disabled)');
     const safe = $('#modal-content button.danger') && $('#modal-content .form-actions [data-command="close-modal"]');
