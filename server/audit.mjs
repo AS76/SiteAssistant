@@ -83,6 +83,32 @@ export async function appendAttachmentRead(db, attachment, user) {
   JSON.stringify({ attachment: { id: attachment.id, filename: attachment.filename } }));
 }
 
+// A dossier export is a read of the whole dossier. The event is written before
+// the streaming response starts and repeats the root digest and the counts the
+// client receives, so a failed audit write stops the export before any bytes.
+export async function appendHandoverExport(db, {
+  siteId, dossierId, revisionId, revisionNumber, revisionContentHash, manifestSha256,
+  lang, includedFiles, missingAttachments, restrictedRefsExcluded, formatVersion,
+  exportId, at = new Date().toISOString(),
+}, user) {
+  if (!user?.id) throw new RepositoryError(401, 'Authentication required.', 'UNAUTHENTICATED');
+  const changes = {
+    revision_id: revisionId,
+    revision_number: revisionNumber,
+    revision_content_hash: revisionContentHash,
+    manifest_sha256: manifestSha256,
+    lang,
+    included_files: includedFiles,
+    missing_attachments: missingAttachments,
+    restricted_refs_excluded: restrictedRefsExcluded,
+    format_version: formatVersion,
+    export_id: exportId,
+  };
+  await db.run(`INSERT INTO audit_events (id, site_id, entity_type, entity_id, action, at, actor, changes)
+    VALUES (?, ?, 'handover_dossier', ?, 'read', ?, ?, ?)`,
+  randomUUID(), siteId, dossierId, at, user.id, JSON.stringify(changes));
+}
+
 // H3-6d: legacy structured medical certifications are preserved, together
 // with their audit rows, but neither the rows nor their snapshots are exposed
 // by any audit read. The entity row check is portable SQL and keeps the event

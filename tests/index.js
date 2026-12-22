@@ -217,6 +217,7 @@ import './demo-identity-hygiene.test.mjs';
 import './ux-76-dates.test.mjs';
 import './wbs-places.test.mjs';
 import './handover-dossiers.test.mjs';
+import './handover-export.test.mjs';
 import './handover-attachments.test.mjs';
 import './handover-ui.test.mjs';
 import './handover-attestations.test.mjs';
