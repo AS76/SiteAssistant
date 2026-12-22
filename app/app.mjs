@@ -49,6 +49,9 @@ import {
   weeklyDetailMarkup, weeklyCreateFormMarkup, weeklyTakeFormMarkup, weeklyOutcomeFormMarkup,
   weeklyErrorMessage,
 } from './weekly-commitments-ui.mjs';
+import {
+  exceptionsContentMarkup,
+} from './exceptions-ui.mjs';
 import { openDb, enqueue, listOps, replayOps, removeOp, getMirror, setMirror, purgeScope, quarantineScope, discardQuarantine, clearQuarantine, getQuarantineStatus, listQuarantineStatuses, runQuarantineMaintenance, overlayPending, scopeFor, registerSync, withSyncLock, confirmedCreation, reviseTaskLocation, taskLocationNeedsReview, reviseAttachmentProvenance, attachmentProvenanceNeedsReview, canReplayOp } from './offline.mjs';
 import { migrateStorageManifest, noticeAcknowledgementKey } from './storage-manifest.mjs';
 
@@ -401,6 +404,7 @@ function clearSession(invalidate = false) {
   if (typeof lookaheadDetailNotice !== 'undefined') lookaheadDetailNotice = '';
   if (typeof lookaheadOffset !== 'undefined') lookaheadOffset = 0;
   if (typeof lookaheadPublishKey !== 'undefined') lookaheadPublishKey = null;
+  if (typeof invalidateExceptions === 'function') { invalidateExceptions(); exceptionsFilters = { scopeAll: false, rule: '', urgency: '' }; }
   session = null; privacyNotice = null; pendingLanguage = undefined; language = interfaceLanguage(); actor = ''; siteId = undefined; loadError = null; offlineScope = undefined; if (!sessionExpiredNotice) pendingOps = [];
   state = { sites: [], tasks: [], diary: [], attachments: [] };
   filters = { search: '', status: '', person: '', priority: '', kind: '' };
@@ -767,7 +771,8 @@ async function syncQueue(currentDiaryId) {
         if (privacyNoticePending()) { render(); return; }
         if (!session) return;
       }
-      await replayOps(freshApi, { scope: offlineScope, userId: session.user.id, currentDiaryId });
+      const replayed = await replayOps(freshApi, { scope: offlineScope, userId: session.user.id, currentDiaryId });
+      if (replayed?.confirmed && typeof invalidateExceptionsCache === 'function') invalidateExceptionsCache();
       await loadData();
     } catch (error) {
       if (error.code === 'NETWORK_ERROR') offline = true;
@@ -783,9 +788,9 @@ async function writeOperation(op_type, payload, entity_id) {
   if (!offlineScope) throw new Error('authRequired');
   if (!storageReady) {
     if (offline) throw new Error('offlineStorageUnavailable');
-    if (op_type === 'create_task') { const task = await api.createTask(payload, { idempotencyKey: crypto.randomUUID() }); state.tasks.push(task); return task; }
+    if (op_type === 'create_task') { const task = await api.createTask(payload, { idempotencyKey: crypto.randomUUID() }); state.tasks.push(task); if (typeof invalidateExceptionsCache === 'function') invalidateExceptionsCache(); return task; }
     if (op_type === 'create_diary') { const entry = await api.createDiary(payload); state.diary.push(entry); return entry; }
-    if (op_type === 'transition_task') { rememberTask(await api.transitionTask(payload.task, payload.input)); return; }
+    if (op_type === 'transition_task') { rememberTask(await api.transitionTask(payload.task, payload.input)); if (typeof invalidateExceptionsCache === 'function') invalidateExceptionsCache(); return; }
     if (op_type === 'create_attachment') {
       const options = payload.provenance ? { idempotencyKey: crypto.randomUUID() } : undefined;
       const file = await api.createAttachment(payload, options);
@@ -800,6 +805,7 @@ async function writeOperation(op_type, payload, entity_id) {
   if (pendingOps.some(canReplayOp)) await registerSync(swRegistration);
   const current = pendingOps.find(item => item.id === op.id);
   if (current?.status === 'failed') throw Object.assign(new Error('syncFailed'), current.error);
+  if (op_type !== 'create_diary' && typeof invalidateExceptionsCache === 'function') invalidateExceptionsCache();
   if (op_type === 'create_diary') return confirmedCreation(op.scope, op.entity_id);
   return op;
 }
@@ -1069,6 +1075,7 @@ function renderChrome() {
   // overview page, which is the closest existing chapter.
   const manualPages = {
     today: 'moduli/panoramica/',
+    exceptions: 'moduli/panoramica/',
     overview: 'moduli/panoramica/',
     lookahead: 'moduli/attivita/',
     report: 'moduli/panoramica/',
@@ -2052,7 +2059,7 @@ const siteRoleMemberLabel = (selected, userId) => {
 // destinations kept out of the hubs (D4) and the server-side-only modules.
 function ownerAccessModules() {
   return [...navHubs(ownerModules).flatMap(hub => hub.items), 'sites', 'reporting', 'workforce_names', 'assets_write']
-    .filter(module => !['today', 'places', 'assets', 'handover', 'areas', 'client_messages', 'wirs', 'itp'].includes(module) && module !== 'punch' && module !== 'lookahead');
+    .filter(module => !['today', 'places', 'assets', 'handover', 'areas', 'client_messages', 'wirs', 'itp'].includes(module) && module !== 'punch' && module !== 'lookahead' && module !== 'exceptions');
 }
 function siteRoleModules() {
   return ownerAccessModules();
@@ -2169,6 +2176,7 @@ function filteredTasks() {
   // overwriting them: the banner explains the context and offers the way out.
   const origin = typeof originContext === 'object' && originContext ? originContext : null;
   if (origin?.source === 'today' && origin.taskId) return siteTasks().filter(task => task.id === origin.taskId);
+  if (origin?.source === 'exceptions' && origin.targetView === 'tasks' && origin.targetId) return siteTasks().filter(task => task.id === origin.targetId);
   const needle = filters.search.trim().toLocaleLowerCase();
   return siteTasks().filter(task => (!filters.id || task.id === filters.id)
     && (!filters.closable || canCloseTodayTask(task))
@@ -2182,7 +2190,9 @@ function filteredTasks() {
 }
 const originSelection = () => {
   const origin = typeof originContext === 'object' && originContext ? originContext : null;
-  return origin?.source === 'today' && origin.taskId ? origin : null;
+  if (origin?.source === 'today' && origin.taskId) return origin;
+  if (origin?.source === 'exceptions' && origin.targetView === 'tasks' && origin.targetId) return origin;
+  return null;
 };
 function originBannerMarkup() {
   const origin = originSelection();
@@ -2196,6 +2206,12 @@ function originBannerMarkup() {
       </div></section>`;
   }
   if (!origin) return '';
+  if (context?.source === 'exceptions') {
+    return `<section class="origin-banner" role="status" aria-label="${esc(t('exceptionsOriginTitle'))}">
+      <p><strong>${esc(t('exceptionsOriginTitle'))}</strong> · ${esc(t('exceptionsOriginNote'))}</p>
+      <div class="notebook-actions"><button type="button" data-command="origin-back-exceptions">← ${esc(t('exceptionsBack'))}</button></div>
+    </section>`;
+  }
   const count = filteredTasks().length;
   const label = count === 1 ? t('originTaskOne') : t('originTaskMany').replace('{count}', count);
   return `<section class="origin-banner" aria-label="${esc(t('originFromToday'))}">
@@ -2746,17 +2762,19 @@ function renderWbs() {
 // Core modules are online-only and never write to the offline operation queue.
 const role = () => session?.roles?.find(member => member.site_id === siteId)?.role;
 const ownerModules = { logistics: true, workforce_names: true, workforce_presence: true, registry: true, documents: true, quality: true };
-const currentModules = () => {
-  const siteRole = role();
+const siteModules = (targetSiteId = siteId) => {
+  const siteRole = session?.roles?.find(member => member.site_id === targetSiteId)?.role;
   if (siteRole === 'owner') return ownerModules;
   if (siteRole === 'demo_user') return { ...ownerModules, registry: false };
   // The owner-only matrix is not fetched for other members: their own effective
   // decisions arrive with the session.
-  const grants = session?.modules?.[siteId]
-    ?? state.memberAccess?.[siteId]?.members?.find(member => member.user_id === session?.user.id)?.modules;
+  const grants = session?.modules?.[targetSiteId]
+    ?? state.memberAccess?.[targetSiteId]?.members?.find(member => member.user_id === session?.user?.id)?.modules;
   return { ...grants, registry: ['editor', 'verifier', 'viewer'].includes(siteRole) && grants?.registry !== false };
 };
-const moduleVisible = module => visibleModules([module], currentModules()).length > 0;
+const currentModules = () => siteModules(siteId);
+const moduleVisible = (module, targetSiteId = siteId) =>
+  visibleModules([module], siteModules(targetSiteId)).length > 0;
 
 const permissions = () => corePermissions(role());
 const moduleResources = { wbs: ['wbsPlaceChoices', 'wbsPlaceResults'], deviations: ['deviations', 'reconciliation'], progress: ['progress', 'wbs', 'progressTypes', 'progressStatus'], bookings: ['bookings', 'workDays', 'employees', 'progress', 'workforceSummary'], workforce_presence: ['workforcePresence'], impacts: ['impacts'], tools: ['tools'], certifications: ['certifications', 'employees', 'certificationsExpiring'], hse: ['hse', 'hseAssets'], logistics: ['purchaseOrders', 'packages', 'shipments'] };
@@ -3233,6 +3251,7 @@ async function deleteCorrespondenceAttachment(id, attachmentId) {
     await api.deleteCorrespondenceAttachment(id, attachmentId);
     const row = await freshApi.getCorrespondence(id);
     invalidateCorrespondence(selected);
+    if (typeof invalidateExceptionsCache === 'function') invalidateExceptionsCache();
     if (siteId === selected && view === 'correspondence') render();
     if (selected === siteId && modalStamp === modalVersion) openCorrespondenceDetail(row);
     toast(t('correspondenceSaved'));
@@ -3254,6 +3273,7 @@ async function submitCorrespondenceForm(form) {
   if (!data) return;
   const refresh = async row => {
     invalidateCorrespondence(selected);
+    if (typeof invalidateExceptionsCache === 'function') invalidateExceptionsCache();
     if (siteId !== selected) return;
     if (view === 'correspondence') render();
     if (modalStamp === modalVersion) openCorrespondenceDetail(row);
@@ -3282,6 +3302,7 @@ async function submitCorrespondenceForm(form) {
         catch (error) { itemError = error; }
       }
       invalidateCorrespondence(selected);
+      if (typeof invalidateExceptionsCache === 'function') invalidateExceptionsCache();
       if (siteId !== selected) return;
       if (modalStamp === modalVersion) closeModal();
       if (view === 'correspondence') render();
@@ -3515,6 +3536,7 @@ async function deleteQualityAttachment(id, attachmentId) {
     await api.deleteQualityNcrAttachment(id, attachmentId);
     const row = await freshApi.getQualityNcr(id);
     invalidateQuality(selected);
+    if (typeof invalidateExceptionsCache === 'function') invalidateExceptionsCache();
     if (siteId === selected && view === 'quality') render();
     if (selected === siteId && modalStamp === modalVersion) openQualityDetail(row);
     toast(t('qualitySaved'));
@@ -3537,6 +3559,7 @@ async function submitQualityForm(form) {
   const data = Object.fromEntries(new FormData(form));
   const refresh = async row => {
     invalidateQuality(selected);
+    if (typeof invalidateExceptionsCache === 'function') invalidateExceptionsCache();
     if (siteId !== selected) return;
     if (view === 'quality') render();
     if (modalStamp === modalVersion) openQualityDetail(row);
@@ -3558,6 +3581,7 @@ async function submitQualityForm(form) {
         externalReference: String(data.externalReference ?? '').trim() || null,
       });
       invalidateQuality(selected);
+      if (typeof invalidateExceptionsCache === 'function') invalidateExceptionsCache();
       if (siteId !== selected) return;
       if (modalStamp === modalVersion) closeModal();
       if (view === 'quality') render();
@@ -3878,6 +3902,7 @@ async function deleteWirAttachment(id, attachmentId) {
     await api.deleteQualityWirAttachment(id, attachmentId);
     const row = await freshApi.getQualityWir(id);
     invalidateWirs(selected);
+    if (typeof invalidateExceptionsCache === 'function') invalidateExceptionsCache();
     if (siteId === selected && view === 'wirs') render();
     if (selected === siteId && modalStamp === modalVersion) openWirDetail(row);
     toast(t('wirsSaved'));
@@ -3900,6 +3925,7 @@ async function submitWirForm(form) {
   const refresh = async row => {
     invalidateWirs(selected);
     invalidateItps(selected);
+    if (typeof invalidateExceptionsCache === 'function') invalidateExceptionsCache();
     if (siteId !== selected) return;
     if (view === 'wirs') render();
     if (modalStamp === modalVersion) openWirDetail(row);
@@ -3920,6 +3946,7 @@ async function submitWirForm(form) {
       });
       invalidateWirs(selected);
       invalidateItps(selected);
+      if (typeof invalidateExceptionsCache === 'function') invalidateExceptionsCache();
       if (siteId !== selected) return;
       const sameModal = modalStamp === modalVersion;
       if (sameModal) closeModal();
@@ -3974,6 +4001,7 @@ async function submitWirForm(form) {
           const row = await freshApi.getQualityWir(id).catch(() => null);
           if (row) {
             invalidateWirs(selected);
+            if (typeof invalidateExceptionsCache === 'function') invalidateExceptionsCache();
             if (siteId === selected && view === 'wirs') render();
             if (selected === siteId && modalStamp === modalVersion) {
               openWirDetail(row, t('wirAttachmentPartial'));
@@ -4200,6 +4228,7 @@ async function submitPunchForm(form) {
   const data = Object.fromEntries(new FormData(form));
   const refresh = async row => {
     invalidatePunch(selected);
+    if (typeof invalidateExceptionsCache === 'function') invalidateExceptionsCache();
     if (siteId !== selected) return;
     if (view === 'punch') render();
     if (modalStamp === modalVersion) await openPunchDetail(row);
@@ -4232,6 +4261,7 @@ async function submitPunchForm(form) {
     const wasAreasView = view === 'areas';
     const reopen = wasPunchView && modalStamp === modalVersion;
     invalidatePunch(selected);
+    if (typeof invalidateExceptionsCache === 'function') invalidateExceptionsCache();
     if (siteId !== selected) return row;
     if (modalStamp === modalVersion) closeModal();
     if (wasPunchView || wasAreasView) render();
@@ -4608,6 +4638,7 @@ async function publishLookaheadWeek() {
     lookaheadPublishKey = null;
     lookaheadDetailNotice = '';
     invalidateLookahead(selected);
+    if (typeof invalidateExceptionsCache === 'function') invalidateExceptionsCache();
     if (siteId !== selected) return;
     if (view === 'lookahead') render();
     toast(t('weeklyPublished'));
@@ -4649,6 +4680,7 @@ async function submitWeeklyForm(form) {
   const finish = async row => {
     lookaheadDetailNotice = '';
     invalidateLookahead(selected);
+    if (typeof invalidateExceptionsCache === 'function') invalidateExceptionsCache();
     if (siteId !== selected) return row;
     if (modalStamp === modalVersion) closeModal();
     if (view === 'lookahead') render();
@@ -4942,6 +4974,7 @@ async function submitItpForm(form) {
   const data = Object.fromEntries(new FormData(form));
   const refresh = async row => {
     invalidateItps(selected);
+    if (typeof invalidateExceptionsCache === 'function') invalidateExceptionsCache();
     if (siteId !== selected) return;
     if (view === 'itp') render();
     if (modalStamp === modalVersion) await openItpDetail(row);
@@ -4958,6 +4991,7 @@ async function submitItpForm(form) {
       acceptanceCriteria: data.acceptance_criteria, siteProgressItemId: linked || null,
     });
     invalidateItps(selected);
+    if (typeof invalidateExceptionsCache === 'function') invalidateExceptionsCache();
     if (siteId !== selected) return;
     if (modalStamp === modalVersion) closeModal();
     if (view === 'itp') render();
@@ -7025,9 +7059,10 @@ function handleRouteChange() {
   // the task ID, so Forward shows the general list and says why explicitly.
   const closedOrigin = view === 'tasks' && next === 'today' ? originSelection() : null;
   view = initialView({ width: window.innerWidth, hash: next ? `#${next}` : '#today' });
+  const keepExceptionsOrigin = typeof originContext === 'object' && originContext?.source === 'exceptions' && originContext.targetView === view;
   if (view !== 'tasks') {
     if (closedOrigin) originContext = { source: 'today', returnTo: 'today', generalList: true };
-    else if (view !== 'today' || originContext?.generalList !== true) originContext = null;
+    else if (!keepExceptionsOrigin && (view !== 'today' || originContext?.generalList !== true)) originContext = null;
   }
   if (view !== 'report') reportPrintIntent = null;
   // B1: return the content to the top on every view change and focus the main
@@ -7036,6 +7071,7 @@ function handleRouteChange() {
   closeModal(); render();
   if (typeof window.scrollTo === 'function') window.scrollTo(0, 0);
   $('#main').focus({ preventScroll: true });
+  if (typeof openPendingExceptionDetail === 'function') openPendingExceptionDetail();
 }
 
 let loginRetryUntil = 0, loginRetryTimer;
@@ -7831,6 +7867,7 @@ async function handleImport(form) {
     form.elements.family.disabled = false; form.elements.file.disabled = false;
     form.querySelector('#import-mapping fieldset').disabled = !form.importMappings;
   }
+  if (typeof invalidateExceptionsCache === 'function') invalidateExceptionsCache();
   if (!current()) return;
   importPreview = null;
   closeModal();
@@ -8448,6 +8485,182 @@ async function submitCore(form, data) {
   if (isImpact || isSteps || isType || isHours) void showCoreDetail(isImpact ? 'impacts' : 'progress', form.dataset.id);
 }
 
+// Cross-module exceptions dashboard (phase 1 UI, online-only read aggregate).
+// The cache is keyed by user, scope and filters; invalidation bumps the epoch
+// so a response that belongs to a previous site or session is never rendered.
+const exceptionsCache = new Map();
+const exceptionsLoading = new Map();
+const exceptionsErrors = new Map();
+let exceptionsEpoch = 0;
+let exceptionsFilters = { scopeAll: false, rule: '', urgency: '' };
+let exceptionsLastData = null;
+let pendingExceptionDetail = null;
+
+function exceptionsCacheKey(user, selected, filters) {
+  return `${user ?? ''}:${filters.scopeAll ? 'all' : (selected ?? '')}:${filters.rule || ''}:${filters.urgency || ''}`;
+}
+function exceptionsQueryParams(selected, filters) {
+  const params = {};
+  if (!filters.scopeAll && selected) params.siteId = selected;
+  if (filters.rule) params.rule = filters.rule;
+  if (filters.urgency) params.urgency = filters.urgency;
+  return params;
+}
+// Source-module writes and returns from a detail only need the aggregate data
+// cleared; the active filters and origin context stay untouched.
+function invalidateExceptionsCache() {
+  exceptionsEpoch += 1;
+  exceptionsCache.clear();
+  exceptionsLoading.clear();
+  exceptionsErrors.clear();
+  exceptionsLastData = null;
+}
+function invalidateExceptions() {
+  exceptionsEpoch += 1;
+  exceptionsCache.clear();
+  exceptionsLoading.clear();
+  exceptionsErrors.clear();
+  exceptionsLastData = null;
+  pendingExceptionDetail = null;
+}
+function exceptionsViewContext() {
+  const site = currentSite();
+  return {
+    t, esc, language,
+    timeZone: timeZoneForSite(site),
+    siteLabel: site ? [site.code, site.name].filter(Boolean).join(' · ') : '',
+  };
+}
+async function loadExceptions(selected, filters, key) {
+  if (exceptionsLoading.has(key)) return exceptionsLoading.get(key);
+  const epoch = exceptionsEpoch, user = session?.user?.id;
+  const loading = (async () => {
+    try {
+      const data = await freshApi.getExceptions(exceptionsQueryParams(selected, filters));
+      if (epoch !== exceptionsEpoch || session?.user?.id !== user) return null;
+      exceptionsCache.set(key, data);
+      exceptionsErrors.delete(key);
+      return data;
+    } catch (error) {
+      if (epoch === exceptionsEpoch && session?.user?.id === user) exceptionsErrors.set(key, error);
+      throw error;
+    }
+  })().finally(() => { if (exceptionsLoading.get(key) === loading) exceptionsLoading.delete(key); });
+  exceptionsLoading.set(key, loading);
+  return loading;
+}
+function renderExceptions() {
+  if (view !== 'exceptions' || !moduleVisible('exceptions')) return;
+  const actions = button('exceptionsRefresh', 'exceptions-reload');
+  $('#main').innerHTML = heading('exceptions', 'exceptionsSub', actions);
+  if (offline || !navigator.onLine) {
+    $('#main').removeAttribute('aria-busy');
+    $('#main').insertAdjacentHTML('beforeend', empty('coreOnlineOnly', 'coreOnlineHint'));
+    return;
+  }
+  const selected = siteId, filters = { ...exceptionsFilters };
+  const key = exceptionsCacheKey(session?.user?.id, selected, filters);
+  $('#main').insertAdjacentHTML('beforeend', '<div id="exceptions-view"></div>');
+  const root = $('#exceptions-view');
+  const cached = exceptionsCache.get(key);
+  const failure = exceptionsErrors.get(key);
+  if (cached) {
+    exceptionsLastData = cached;
+    $('#main').removeAttribute('aria-busy');
+    root.innerHTML = exceptionsContentMarkup(cached, filters, exceptionsViewContext());
+    return;
+  }
+  if (failure) {
+    exceptionsLastData = null;
+    $('#main').removeAttribute('aria-busy');
+    root.innerHTML = `<div class="exceptions-error" role="alert"><p>${esc(errorMessage(failure))}</p><button type="button" data-command="exceptions-reload">${esc(t('retry'))}</button></div>`;
+    return;
+  }
+  $('#main').setAttribute('aria-busy', 'true');
+  root.innerHTML = `<p role="status">${esc(t('loading'))}</p>`;
+  const epoch = exceptionsEpoch;
+  void loadExceptions(selected, filters, key).then(() => {
+    if (epoch === exceptionsEpoch && selected === siteId && view === 'exceptions') render();
+  }).catch(error => {
+    if (epoch !== exceptionsEpoch || selected !== siteId || view !== 'exceptions') return;
+    exceptionsErrors.set(key, error);
+    render();
+  });
+}
+function exceptionItemById(id, ruleId, siteIdValue, targetView) {
+  const candidates = [];
+  if (exceptionsLastData) candidates.push(exceptionsLastData);
+  for (const data of exceptionsCache.values()) if (data !== exceptionsLastData) candidates.push(data);
+  for (const data of candidates) {
+    for (const rule of data?.rules || []) {
+      if (ruleId && rule.id !== ruleId) continue;
+      for (const item of rule.items || []) {
+        if (item.id === id && (!targetView || item.target?.view === targetView)
+          && (!siteIdValue || item.siteId === siteIdValue)) return item;
+      }
+    }
+  }
+  return null;
+}
+function exceptionsOriginBannerMarkup() {
+  const origin = typeof originContext === 'object' && originContext?.source === 'exceptions' ? originContext : null;
+  if (!origin) return '';
+  return `<section class="origin-banner" role="status" aria-label="${esc(t('exceptionsOriginTitle'))}">
+    <p><strong>${esc(t('exceptionsOriginTitle'))}</strong> · ${esc(t('exceptionsOriginNote'))}</p>
+    <div class="notebook-actions"><button type="button" data-command="origin-back-exceptions">← ${esc(t('exceptionsBack'))}</button></div>
+  </section>`;
+}
+function exceptionsOriginModalMarkup() {
+  if (typeof originContext !== 'object' || originContext?.source !== 'exceptions') return '';
+  return `<p class="exceptions-origin-return"><button type="button" data-command="origin-back-exceptions">← ${esc(t('exceptionsBack'))}</button></p>`;
+}
+function exceptionsReturnToOrigin() {
+  const origin = typeof originContext === 'object' && originContext?.source === 'exceptions' ? originContext : null;
+  closeModal();
+  originContext = null;
+  if (typeof invalidateExceptionsCache === 'function') invalidateExceptionsCache();
+  if (origin) {
+    if (origin.siteId && origin.siteId !== siteId && state.sites.some(site => site.id === origin.siteId)) selectSite(origin.siteId);
+    if (origin.filters) exceptionsFilters = { ...origin.filters };
+  }
+  if (view === 'exceptions') render(); else go('exceptions');
+}
+function openPendingExceptionDetail() {
+  const pending = pendingExceptionDetail;
+  pendingExceptionDetail = null;
+  if (!pending || view !== pending.view) return;
+  if (pending.view === 'quality') void showQualityNcrDetail(pending.id);
+  else if (pending.view === 'wirs') void showWirDetail(pending.id);
+  else if (pending.view === 'itp') void showItpDetail(pending.id);
+  else if (pending.view === 'punch') void showPunchDetail(pending.id);
+  else if (pending.view === 'correspondence') void showCorrespondenceDetail(pending.id);
+}
+function openExceptionItem(item) {
+  if (!item || !item.target?.view) return;
+  const targetView = item.target.view;
+  const targetSiteId = item.siteId || siteId;
+  if (!moduleVisible(targetView, targetSiteId)) { toast(t('moduleUnavailable')); return; }
+  const originalSiteId = siteId;
+  const origin = {
+    source: 'exceptions', targetView, targetId: item.target.id,
+    returnTo: 'exceptions', siteId: originalSiteId, filters: { ...exceptionsFilters },
+  };
+  const switching = item.siteId && item.siteId !== siteId && state.sites.some(site => site.id === item.siteId);
+  if (switching) selectSite(item.siteId);
+  originContext = origin;
+  if (targetView === 'tasks') {
+    taskView = 'list';
+    go('tasks');
+    return;
+  }
+  if (targetView === 'workforce_presence') { go('workforce_presence'); return; }
+  if (['quality', 'wirs', 'itp', 'punch', 'correspondence'].includes(targetView)) {
+    pendingExceptionDetail = { view: targetView, id: item.target.id };
+    go(targetView);
+    return;
+  }
+  go(targetView);
+}
 function render() {
   document.body.classList.toggle('report-view', view === 'report');
   renderChrome();
@@ -8645,9 +8858,14 @@ function render() {
     });
     return;
   }
+  if (view === 'exceptions') { renderExceptions(); return; }
   ({ today: renderToday, report: renderReport, reporting: renderReporting, overview: renderOverview, sites: renderSites, tasks: renderTasks, diary: renderDiary, wbs: renderWbs, documents: renderDocuments, correspondence: renderCorrespondence, quality: renderQuality, wirs: renderWirs, itp: renderItp, punch: renderPunch, lookahead: renderLookahead, deviations: renderCore, progress: renderCore, bookings: renderCore, workforce_presence: renderCore, impacts: renderCore, tools: renderCore, certifications: renderCore, hse: renderCore, logistics: renderCore })[view]();
+  if (typeof exceptionsOriginBannerMarkup === 'function' && view !== 'tasks'
+    && typeof originContext === 'object' && originContext?.source === 'exceptions') {
+    $('#main').insertAdjacentHTML('afterbegin', exceptionsOriginBannerMarkup());
+  }
 }
-function go(next) { if (location.hash !== `#${next}`) location.hash = next; else { view = next; render(); } }
+function go(next) { if (location.hash !== `#${next}`) location.hash = next; else { view = next; render(); if (typeof openPendingExceptionDetail === 'function') openPendingExceptionDetail(); } }
 // Menu navigation is always a fresh entry into a destination: it never inherits
 // a contextual selection opened from Today, and a click on the current hash must
 // still take effect.
@@ -8682,6 +8900,7 @@ function selectSite(id) {
   if (typeof lookaheadDetailNotice !== 'undefined') lookaheadDetailNotice = '';
   if (typeof lookaheadOffset !== 'undefined') lookaheadOffset = 0;
   if (typeof lookaheadPublishKey !== 'undefined') lookaheadPublishKey = null;
+  if (typeof invalidateExceptions === 'function') { invalidateExceptions(); exceptionsFilters = { scopeAll: false, rule: '', urgency: '' }; }
   // The place filter is site-specific: keep it across a site switch and the
   // register asks the new site for a place it does not have.
   wirFilters = { ...wirFilters, placeId: '' };
@@ -8699,7 +8918,9 @@ function showModal(title, content, { notebook = false, inspection = false, detai
   modal.classList.toggle('hse-inspection-modal', inspection);
   delete modal.evidenceDownload;
   modalVersion++;
-  $('#modal-content').innerHTML = `<div class="modal-header"><h2 id="modal-title">${esc(title)}</h2><button class="close" type="button" data-command="close-modal" aria-label="${t('close')}">×</button></div><div class="modal-body">${content}</div>`;
+  const originReturn = typeof originContext === 'object' && originContext?.source === 'exceptions'
+    && typeof exceptionsOriginModalMarkup === 'function' ? exceptionsOriginModalMarkup() : '';
+  $('#modal-content').innerHTML = `<div class="modal-header"><h2 id="modal-title">${esc(title)}</h2><button class="close" type="button" data-command="close-modal" aria-label="${t('close')}">×</button></div><div class="modal-body">${originReturn}${content}</div>`;
   modal.initialFormState = modalFormState();
   if (!modal.open) {
     // Capture the trigger only on the closed->open transition: a nested
@@ -9530,6 +9751,13 @@ document.addEventListener('click', event => {
     'today-photo-target': () => openTodayPhoto(target.dataset.entityType, id),
     'origin-back': () => { originContext = null; go('today'); },
     'origin-clear': () => { originContext = null; render(); },
+    'exceptions-reload': () => { invalidateExceptions(); render(); },
+    'exceptions-clear-filters': () => { exceptionsFilters = { scopeAll: false, rule: '', urgency: '' }; invalidateExceptions(); render(); },
+    'exceptions-open': () => {
+      const item = exceptionItemById(id, target.dataset.rule, target.dataset.siteId, target.dataset.targetView);
+      openExceptionItem(item);
+    },
+    'origin-back-exceptions': () => exceptionsReturnToOrigin(),
     'today-clear-filter': () => { if (view === 'tasks') filters = { search: '', status: '', person: '', priority: '', kind: '' }; else if (coreFilters[view]) delete coreFilters[view].id; render(); },
     'sync-now': () => { offline = !navigator.onLine; void syncQueue(); },
     'discard-op': async () => { await accountLock(async () => { await removeOp(id); }); await refreshPending(); render(); },
@@ -10311,6 +10539,16 @@ document.addEventListener('change', async event => {
 });
 $('#site-select').addEventListener('change', event => selectSite(event.target.value));
 document.addEventListener('change', event => {
+  if (event.target.matches('[data-exceptions-scope]')) {
+    exceptionsFilters = { ...exceptionsFilters, scopeAll: event.target.checked };
+    render();
+    return;
+  }
+  if (event.target.dataset.exceptionsFilter) {
+    exceptionsFilters = { ...exceptionsFilters, [event.target.dataset.exceptionsFilter]: event.target.value };
+    render();
+    return;
+  }
   if (event.target.dataset.correspondenceFilter) {
     correspondenceFilters[event.target.dataset.correspondenceFilter] = event.target.value;
     render();
@@ -10504,7 +10742,7 @@ document.addEventListener('click', handleCoverLinkClick);
 window.addEventListener('hashchange', handleRouteChange);
 window.addEventListener('offline', () => {
   offline = true; renderOffline();
-  if (moduleResources[view] || ['today', 'places', 'assets', 'registry', 'documents', 'correspondence', 'quality', 'wirs', 'itp'].includes(view)) { closeModal(); render(); }
+  if (moduleResources[view] || ['today', 'exceptions', 'places', 'assets', 'registry', 'documents', 'correspondence', 'quality', 'wirs', 'itp'].includes(view)) { closeModal(); render(); }
   const sessionsSection = accountSessionsSection();
   if (sessionsSection) showAccountSessionsOffline(sessionsSection);
   void loadAssistantUsage();
@@ -10514,7 +10752,7 @@ for (const breakpoint of ['(width < 640px)', '(min-width: 1180px)']) {
 }
 window.addEventListener('online', () => {
   offline = false; coreCache.clear(); renderOffline();
-  if (moduleResources[view] || ['today', 'tasks', 'places', 'assets', 'registry', 'documents', 'correspondence', 'quality', 'wirs', 'itp'].includes(view)) render();
+  if (moduleResources[view] || ['today', 'tasks', 'exceptions', 'places', 'assets', 'registry', 'documents', 'correspondence', 'quality', 'wirs', 'itp'].includes(view)) render();
   const sessionsSection = accountSessionsSection();
   if (sessionsSection) accountSessionsReconnected(sessionsSection);
   void loadAssistantUsage();
@@ -10526,7 +10764,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) void
 accountChannel?.addEventListener('message', () => { clearSession(); void loadData(); });
 navigator.serviceWorker?.addEventListener('message', event => {
   if (event.data?.scope !== offlineScope) return;
-  if (event.data.type === 'offline-synced') void loadData();
+  if (event.data.type === 'offline-synced') { if (typeof invalidateExceptionsCache === 'function') invalidateExceptionsCache(); void loadData(); }
   if (event.data.type === 'offline-access-denied') {
     if (event.data.status === 401) { if (session) sessionExpiredNotice = true; clearSession(true); }
     else if (event.data.code === 'MODULE_FORBIDDEN') { wbsCache.clear(); void loadData(); }

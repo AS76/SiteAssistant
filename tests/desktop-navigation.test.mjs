@@ -24,8 +24,8 @@ const icon = key => `<svg data-icon="${key}"></svg>`;
 test('the five hubs partition the shell views: Assurance has an explicit eight-item exception, no duplicates, no D4 views', () => {
   assert.deepEqual(navHubIds(), ['regia', 'execution', 'assurance', 'logistics', 'governance']);
   const items = NAV_HUBS.flatMap(hub => hub.items);
-  assert.equal(items.length, 27);
-  assert.equal(new Set(items).size, 27);
+  assert.equal(items.length, 28);
+  assert.equal(new Set(items).size, 28);
   assert.ok(NAV_HUBS.every(hub => hub.items.length <= (hub.id === 'assurance' ? 8 : 6)));
   for (const outOfHub of ['sites', 'reporting', 'report']) assert.ok(!items.includes(outOfHub), outOfHub);
 });
@@ -117,7 +117,7 @@ test('Altro puts sites first, keeps the high-frequency views on top, groups the 
   assert.deepEqual(all.slice(0, 3), ['sites', 'wirs', 'documents']);
   assert.equal(all.length, new Set(all).size, 'every view appears exactly once');
   assert.equal(all.includes('reporting'), false);
-  assert.match(html, /<div class="more-section" data-hub="regia"><h3>La Regia<\/h3><a href="#overview">/);
+  assert.match(html, /<div class="more-section" data-hub="regia"><h3>La Regia<\/h3><a href="#exceptions">/);
   assert.match(html, /<div class="more-section" data-hub="execution"><h3>Esecuzione<\/h3><a href="#bookings">/);
   // The bottom-bar views stay out of the sheet; the top block appears exactly once.
   for (const key of MOBILE_BAR) assert.equal(all.filter(item => item === key).length, 0, key);
@@ -155,19 +155,23 @@ test('navLabel applies the compact aliases only in compact mode and never invent
   assert.equal(navLabel('tasks', { compact: true }), 'tasks');
 });
 
-test('ITP and Punch list are the epic views in the shell; Lookahead is now present and exceptions stay out', () => {
+test('ITP and Punch list are the epic views in the shell; Lookahead and Exceptions live in La Regia', () => {
   assert.equal(NAV_ITEMS.includes('itp'), true);
   assert.equal(NAV_ITEMS.includes('punch'), true);
   assert.equal(NAV_ITEMS.includes('lookahead'), true);
+  assert.equal(NAV_ITEMS.includes('exceptions'), true);
   const regia = NAV_HUBS.find(hub => hub.id === 'regia').items;
-  assert.deepEqual(regia, ['today', 'overview', 'lookahead']);
+  assert.deepEqual(regia, ['today', 'exceptions', 'overview', 'lookahead']);
+  assert.deepEqual(navHubs({ quality: true }).find(hub => hub.id === 'regia').items,
+    ['today', 'exceptions', 'overview', 'lookahead']);
   assert.deepEqual(navHubs({ tasks: false }).find(hub => hub.id === 'regia').items, ['today', 'overview']);
   const assurance = NAV_HUBS.find(hub => hub.id === 'assurance').items;
   assert.equal(assurance[0], 'itp');
   assert.deepEqual(navHubs({ quality: true }).find(hub => hub.id === 'assurance').items.slice(0, 4),
     ['itp', 'wirs', 'quality', 'punch']);
-  const every = new Set([...NAV_ITEMS, ...NAV_HUBS.flatMap(hub => hub.items)]);
-  for (const item of every) assert.ok(!/exception/i.test(item), item);
+  assert.equal(navLabel('exceptions'), 'exceptions');
+  assert.equal(messages.it.exceptions, 'Eccezioni');
+  assert.equal(messages.en.exceptions, 'Exceptions dashboard');
   assert.equal(navLabel('lookahead'), 'lookahead');
   assert.equal(messages.it.lookahead, 'Lookahead settimanale');
   assert.equal(messages.en.lookahead, 'Weekly lookahead');
@@ -263,6 +267,7 @@ test('every shell view resolves to a non-root manual page in both languages, rep
   }
   assert.equal(manualPages.reporting, 'moduli/reporting/');
   assert.equal(manualPages.today, 'moduli/panoramica/');
+  assert.equal(manualPages.exceptions, 'moduli/panoramica/');
   assert.equal(manualPages.report, 'moduli/panoramica/');
   assert.equal(manualPages.wirs, 'moduli/qualita/');
   assert.equal(manualPages.itp, 'moduli/qualita/');

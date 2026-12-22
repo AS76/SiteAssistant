@@ -2809,3 +2809,68 @@ button.kpi-card-link { min-height: 44px; }
   .session-row-actions > button, .session-confirm-actions > button { flex: 1 1 100%; }
   .account-sessions-head > button { flex: 1 1 auto; }
 }
+
+/* Cross-module exceptions dashboard (phase 1, La Regia). */
+.exceptions-view { display: grid; gap: 12px; min-width: 0; }
+.exceptions-meta { margin: 0; }
+.exceptions-toolbar { align-items: end; margin-bottom: 0; }
+.exceptions-toolbar .field { display: grid; gap: 4px; min-width: 0; flex: 1 1 150px; }
+.exceptions-toolbar .exceptions-scope-field { flex: 1 1 220px; }
+.exceptions-scope-toggle {
+  display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 6px 2px;
+  color: var(--ink); font-size: 13px; font-weight: 600; cursor: pointer; overflow-wrap: anywhere;
+}
+.exceptions-scope-toggle input { width: 18px; height: 18px; flex: none; }
+.exceptions-scope-label { color: var(--ink-2); font-size: 12px; overflow-wrap: anywhere; }
+.exceptions-toolbar select { width: 100%; max-width: 100%; }
+.exceptions-toolbar .exceptions-refresh { min-height: 44px; }
+.exceptions-toolbar .exceptions-thresholds { flex: 1 1 100%; margin: 0; }
+.kpi-ribbon.exceptions-ribbon { grid-template-columns: repeat(auto-fit, minmax(88px, 1fr)); }
+.kpi-ribbon.exceptions-ribbon > li:last-child { border-right: 0; }
+.exceptions-rules { display: grid; gap: 12px; min-width: 0; }
+.exceptions-rule-panel { overflow: hidden; }
+.exceptions-rule-head { flex-wrap: wrap; }
+.exceptions-rule-title { min-width: 0; flex: 1 1 180px; }
+.exceptions-rule-title h2 { margin: 0; }
+.exceptions-rule-title .notebook-meta { margin: 3px 0 0; overflow-wrap: anywhere; }
+.exceptions-rule-count { flex: none; color: var(--ink); }
+.exceptions-rule-count strong { font: 600 20px/1 var(--mono); font-variant-numeric: tabular-nums; }
+.exceptions-rule-panel .exceptions-partial-body,
+.exceptions-rule-panel .exceptions-unavailable-body { border-top: 1px solid var(--rule); }
+.exceptions-unavailable-text { margin: 0; color: var(--ink-2); font-size: 13px; overflow-wrap: anywhere; }
+.exceptions-row { padding: 0; }
+.op-row.exceptions-row.attention { border-left: 4px solid var(--amber-border); background: var(--surface); }
+.exceptions-row-btn {
+  display: flex; align-items: center; gap: 12px; width: 100%; min-width: 0;
+  min-height: 54px; padding: 12px 14px; border: 0; border-radius: 0;
+  background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer;
+}
+.exceptions-row-btn:hover { background: var(--surface-2); }
+.exceptions-row-main { display: grid; gap: 4px; min-width: 0; flex: 1 1 auto; }
+.exceptions-row-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; min-width: 0; }
+.exceptions-row-title { min-width: 0; flex: 1 1 160px; color: var(--ink); font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
+.exceptions-row-meta { color: var(--ink-2); font-size: 12.5px; line-height: 1.35; overflow-wrap: anywhere; }
+.exceptions-row-open { flex: none; color: var(--ink-2); font-size: 12px; font-weight: 600; white-space: nowrap; }
+.badge.exceptions-urgency-critical { background: var(--critical-bg); color: var(--critical); border: 1px solid var(--critical); }
+.badge.exceptions-urgency-high { background: var(--amber-bg); color: var(--amber-ink); border: 1px solid var(--amber-border); }
+.badge.exceptions-urgency-attention { background: var(--surface-2); color: var(--ink-2); border: 1px solid var(--rule); }
+.badge.exceptions-unavailable { background: var(--surface-2); color: var(--ink-2); border: 1px dashed var(--rule-2); white-space: normal; }
+.exceptions-zero-rules { overflow: hidden; }
+.exceptions-zero-rules summary { min-height: 44px; display: flex; align-items: center; padding: 10px 14px; font-weight: 700; cursor: pointer; }
+.exceptions-zero-list { margin: 0; padding: 0 14px 12px; list-style: none; }
+.exceptions-zero-list li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0; border-top: 1px solid var(--rule); color: var(--ink-2); font-size: 13px; }
+.exceptions-zero-list li span { overflow-wrap: anywhere; }
+.exceptions-origin-return { margin: 0 0 12px; }
+.exceptions-origin-return button { min-height: 44px; }
+@media (width < 640px) {
+  .exceptions-toolbar { display: grid; grid-template-columns: minmax(0, 1fr); }
+  .exceptions-toolbar .field,
+  .exceptions-toolbar .exceptions-scope-field { flex: none; width: 100%; }
+  .exceptions-toolbar select,
+  .exceptions-toolbar input:not([type="checkbox"]) { font-size: 16px; }
+  .exceptions-row-open { display: none; }
+  .exceptions-row-btn { padding: 12px; }
+  .exceptions-ribbon.kpi-ribbon { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .exceptions-ribbon.kpi-ribbon > li:nth-child(even) { border-right: 0; }
+  .exceptions-ribbon.kpi-ribbon > li:nth-child(-n+2) { border-bottom: 1px solid var(--rule); }
+}

@@ -246,6 +246,7 @@ import './quality-wir-itp-link.test.mjs';
 import './punch-list.test.mjs';
 
 import './exceptions.test.mjs';
+import './exceptions-ui.test.mjs';
 import './cross-site-matrix.test.mjs';
 import './site-roles.test.mjs';
 import './site-roles-api.test.mjs';
