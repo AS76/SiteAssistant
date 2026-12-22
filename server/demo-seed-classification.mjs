@@ -22,6 +22,8 @@ const indirectSite = {
   employee_certifications: ['employees', 'employee_id'],
   hse_inspection_items: ['hse_inspections', 'inspection_id'],
   task_events: ['tasks', 'task_id'],
+  handover_dossier_revisions: ['handover_dossiers', 'dossier_id'],
+  handover_revision_refs: ['handover_dossier_revisions', 'revision_id'],
 };
 
 // The first set describes record timestamps. The second describes business

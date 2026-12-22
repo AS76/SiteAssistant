@@ -36,6 +36,9 @@ const EXPECTED = {
   quality_wir_counters: 2, quality_wirs: 12, quality_wir_events: 24,
   registry_companies: 8, registry_teams: 6,
   itp_points: 18, itp_point_events: 48, punch_items: 12, punch_item_events: 34,
+  weekly_commitments: 10, weekly_commitment_snapshots: 2, weekly_commitment_snapshot_items: 6,
+  weekly_commitment_events: 26, handover_dossiers: 2, handover_dossier_revisions: 2,
+  handover_revision_refs: 8,
 };
 
 async function snapshot(db) {
@@ -101,11 +104,14 @@ test('Northline rows are coherent and reapply/reset preserve the five existing d
 
   const fixtureRows = Object.entries(installed).flatMap(([table, rows]) => {
     const original = new Set(baseline[table]);
-    return rows.filter(row => !original.has(row)).map(row => JSON.parse(row));
+    return rows.filter(row => !original.has(row)).map(row => ({ table, row: JSON.parse(row) }));
   });
-  for (const row of fixtureRows) {
+  for (const { table, row } of fixtureRows) {
     for (const [column, value] of Object.entries(row)) {
       if (typeof value !== 'string' || ['password_hash', 'filename', 'storage_locator'].includes(column)) continue;
+      // A dossier reference label copies the synthetic attachment filename; the
+      // file extension is not a domain and the filename column is already excluded.
+      if (table === 'handover_revision_refs' && column === 'label') continue;
       for (const domain of value.matchAll(/(?:[a-z0-9-]+\.)+[a-z]{2,}\b(?!@)/gi)) {
         assert.match(domain[0], /\.invalid$/i, value);
       }
