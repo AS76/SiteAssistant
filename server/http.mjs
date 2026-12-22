@@ -61,6 +61,7 @@ import { scheduleOverview, listBaselines, getBaseline, createBaseline, listFreez
   exportBaseline, exportFreeze } from './schedule-baselines.mjs';
 import {
   createCommitment, takeCommitment, closeCommitment, publishWeek, getWeekPpc,
+  listCommitments, getCommitment,
 } from './weekly-commitments.mjs';
 import { listSiteProgress, countSiteProgress, getSiteProgressItem, importSiteProgress, updateSiteProgressItem } from './site-progress.mjs';
 import {
@@ -1847,6 +1848,23 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
           authorizeReplay: commitmentReplayScope(db, siteId, user),
         }, tx => createCommitment(tx, siteId, input, user));
         return json(response, result.status, result.body);
+      }
+      // The list is read-only: week_start is a shortcut for the week interval,
+      // from/to an explicit interval on the promised day; proposals without
+      // a day are always kept.
+      if (commitments && method === 'GET') {
+        return json(response, 200, await listCommitments(db, commitments[1], {
+          week_start: url.searchParams.get('week_start'),
+          from: url.searchParams.get('from'),
+          to: url.searchParams.get('to'),
+          status: url.searchParams.get('status'),
+          limit: url.searchParams.get('limit'),
+        }, user));
+      }
+      // The single commitment: one path segment, a UUID-shaped id.
+      const commitment = /^\/api\/sites\/([^/]+)\/commitments\/([^/]+)$/.exec(path);
+      if (commitment && method === 'GET') {
+        return json(response, 200, await getCommitment(db, commitment[1], commitment[2], user));
       }
       if (path === '/api/site-progress' && method === 'GET') {
         const siteId = url.searchParams.get('site_id');

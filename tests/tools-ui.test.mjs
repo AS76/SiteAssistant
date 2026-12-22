@@ -11,7 +11,7 @@ test('the five hubs keep every route in one place, without duplicates or empty h
   // stay hidden until explicitly granted; the field destinations (Handover,
   // Areas, Places, Assets) keep their hubs alive without any grant.
   assert.deepEqual(navHubs(), [
-    { id: 'regia', label: 'hubRegia', items: ['today', 'overview'] },
+    { id: 'regia', label: 'hubRegia', items: ['today', 'overview', 'lookahead'] },
     { id: 'execution', label: 'hubExecution', items: ['tasks', 'diary', 'progress', 'deviations', 'bookings', 'wbs'] },
     { id: 'assurance', label: 'hubAssurance', items: ['hse', 'handover', 'areas', 'certifications'] },
     { id: 'logistics', label: 'hubLogistics', items: ['places', 'assets', 'tools'] },
@@ -19,7 +19,7 @@ test('the five hubs keep every route in one place, without duplicates or empty h
   ]);
   const hubs = navHubs();
   hubs[0].items.push('report');
-  assert.deepEqual(navHubs()[0].items, ['today', 'overview']);
+  assert.deepEqual(navHubs()[0].items, ['today', 'overview', 'lookahead']);
   for (const language of ['it', 'en']) {
     for (const key of ['hubRegia', 'hubExecution', 'hubAssurance', 'hubLogistics', 'hubGovernance', 'manageSites', 'tools', 'certifications', 'certificationsSub', 'certStatus_valid']) assert.equal(typeof messages[language][key], 'string');
   }

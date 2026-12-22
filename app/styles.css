@@ -2179,6 +2179,32 @@ html[data-session="none"] .shell main:has(> .cover) { padding-top: 0; }
 .badge.punch-status-resolved { background: var(--review-bg); color: var(--review); border: 1px solid var(--review); }
 .badge.punch-status-verified, .badge.punch-status-closed { background: var(--verified-bg); color: var(--verified); border: 1px solid var(--verified); }
 .badge.punch-status-rejected { background: var(--critical-bg); color: var(--critical); border: 1px solid var(--critical); }
+/* Weekly commitments lookahead: badges after the shared reset, tokens only. */
+.badge.weekly-status-proposto { background: var(--surface-2); color: var(--ink-2); border: 1px dashed var(--rule); }
+.badge.weekly-status-preso { background: var(--review-bg); color: var(--review); border: 1px solid var(--review); }
+.badge.weekly-status-mantenuto { background: var(--verified-bg); color: var(--verified); border: 1px solid var(--verified); }
+.badge.weekly-status-mancato { background: var(--critical-bg); color: var(--critical); border: 1px solid var(--critical); }
+.badge.weekly-status-annullato { background: var(--surface-3); color: var(--ink); border: 1px solid var(--rule-2); }
+.weekly-weeknav { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; margin-bottom: 12px; }
+.weekly-weeknav-button { min-height: 44px; min-width: 44px; }
+.weekly-weeknav-current { font-weight: 700; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.weekly-lookahead { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 8px; min-width: 0; margin-bottom: 12px; }
+.weekly-week-card { display: grid; gap: 4px; min-width: 0; padding: 10px 12px; border: 1px solid var(--rule); border-radius: var(--radius); background: var(--surface); overflow-wrap: anywhere; }
+.weekly-list { display: grid; gap: 8px; min-width: 0; padding: 0; margin: 0; list-style: none; }
+.weekly-row { display: grid; gap: 6px; min-width: 0; padding: 10px 12px; border: 1px solid var(--rule); border-radius: var(--radius); background: var(--surface); overflow-wrap: anywhere; cursor: pointer; }
+.weekly-row-main { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; min-width: 0; }
+.weekly-row-meta { display: flex; flex-wrap: wrap; gap: 8px; min-width: 0; font-size: 12.5px; color: var(--ink-2); overflow-wrap: anywhere; }
+.weekly-row-criterion { margin: 0; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.weekly-detail { display: grid; gap: 10px; min-width: 0; overflow-wrap: anywhere; }
+.weekly-detail-meta { min-width: 0; }
+.weekly-timeline { display: grid; gap: 8px; min-width: 0; padding: 0; margin: 0; list-style: none; }
+.weekly-event { display: grid; gap: 4px; min-width: 0; padding: 8px 10px; border: 1px solid var(--rule); border-radius: var(--radius-sm); background: var(--surface); overflow-wrap: anywhere; }
+.weekly-event-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px; min-width: 0; font-size: 12.5px; }
+.weekly-event-reason, .weekly-event-note { margin: 0; font-size: 12.5px; color: var(--ink-2); white-space: pre-wrap; overflow-wrap: anywhere; }
+.weekly-ppc { display: grid; gap: 4px; min-width: 0; margin-top: 12px; padding: 10px 12px; border: 1px solid var(--rule); border-radius: var(--radius); background: var(--surface-2); overflow-wrap: anywhere; }
+.weekly-ppc-status { margin: 0; font-weight: 700; }
+.weekly-ppc-fraction { margin: 0; font-family: var(--mono); font-variant-numeric: tabular-nums; }
+.weekly-ppc-open, .weekly-ppc-cancellations, .weekly-ppc-added, .weekly-ppc-snapshot { margin: 0; font-size: 12.5px; color: var(--ink-2); }
 .badge.correspondence-due-overdue { background: var(--amber-bg); color: var(--amber-ink); border-color: var(--amber-border); }
 .badge.correspondence-due-dueSoon { background: var(--surface-3); color: var(--ink); border-color: var(--rule-2); }
 .badge.document-status-withdrawn { background: var(--amber-bg); color: var(--amber-ink); border-color: var(--amber-border); }

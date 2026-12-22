@@ -645,3 +645,120 @@ export async function getWeekPpc(db, siteId, weekStart, user) {
     provisional,
   };
 }
+
+// ---------------------------------------------------------------------------
+// Read model (slice A): list and detail of the promises. Both are read-only
+// and gated exactly like the existing week PPC read: any site member with
+// the tasks module in force.
+// ---------------------------------------------------------------------------
+
+// The list filters: `week_start` is a shortcut for [week, week + 7); `from`
+// and `to` form an interval on the promised day; `status` narrows the
+// status; `limit` bounds the result (max 500).
+function commitmentListFilters(input) {
+  const filters = {};
+  if (input.week_start != null && input.week_start !== '') {
+    const week = day(input.week_start, 'week_start');
+    if (mondayOf(week) !== week) fail(400, 'week_start must be a Monday.', 'VALIDATION_ERROR');
+    filters.from = week;
+    filters.to = addDays(week, 7);
+  }
+  if ((input.from != null && input.from !== '') || (input.to != null && input.to !== '')) {
+    if (input.from == null || input.from === '' || input.to == null || input.to === '') {
+      fail(400, 'from and to must be provided together.', 'VALIDATION_ERROR');
+    }
+    filters.from = day(input.from, 'from');
+    filters.to = day(input.to, 'to');
+    if (filters.to < filters.from) fail(400, 'to must not be before from.', 'VALIDATION_ERROR');
+  }
+  if (input.status != null && input.status !== '') {
+    if (!STATUSES.includes(input.status)) fail(400, 'status is not a known status.', 'VALIDATION_ERROR');
+    filters.status = input.status;
+  }
+  let limit = 500;
+  if (input.limit != null && input.limit !== '') {
+    if (!/^\d+$/.test(input.limit)) fail(400, 'limit must be a positive integer.', 'VALIDATION_ERROR');
+    limit = Number(input.limit);
+    if (limit < 1 || limit > 500) fail(400, 'limit must be between 1 and 500.', 'VALIDATION_ERROR');
+  }
+  filters.limit = limit;
+  return filters;
+}
+
+// The task of the commitment, joined read-only. A task of another site is not
+// linkable, so the join keeps the task inside the site perimeter.
+function commitmentTaskFields(row) {
+  return {
+    task_title: row?.task_title ?? null,
+    task_status: row?.task_status ?? null,
+    task_company: row?.task_company ?? null,
+  };
+}
+
+function publicCommitmentWithTask(row, site) {
+  const commitment = publicCommitment(row);
+  if (row.promised_day) {
+    commitment.deadline_at = commitmentDeadline(row.promised_day, {
+      timeZone: row.promised_time_zone || site.time_zone,
+      cutoff: row.promised_day_cutoff || site.day_cutoff_time,
+    });
+  }
+  return { ...commitment, ...commitmentTaskFields(row) };
+}
+
+// The list keeps the proposals without a promised day: they have no day to
+// fall in the interval, but they must not disappear from the list.
+export async function listCommitments(db, siteId, input, user) {
+  siteId = validId(siteId, 'site_id');
+  const filters = commitmentListFilters(input ?? {});
+  await requireRole(db, siteId, user);
+  await requireModule(db, siteId, user, MODULE);
+  const site = await calendar(db, siteId);
+  const conditions = ['c.site_id = ?'];
+  const values = [siteId];
+  if (filters.from != null) {
+    conditions.push('((c.promised_day >= ? AND c.promised_day < ?) OR (c.status = ? AND c.promised_day IS NULL))');
+    values.push(filters.from, filters.to, 'proposto');
+  }
+  if (filters.status != null) {
+    conditions.push('c.status = ?');
+    values.push(filters.status);
+  }
+  const rows = await db.all(`SELECT c.*, t.title AS task_title, t.status AS task_status, t.company AS task_company
+    FROM weekly_commitments c
+    LEFT JOIN tasks t ON t.id = c.task_id AND t.site_id = c.site_id
+    WHERE ${conditions.join(' AND ')}
+    ORDER BY c.promised_day IS NULL, c.promised_day, c.created_at, c.id
+    LIMIT ?`, ...values, filters.limit);
+  return rows.map(row => publicCommitmentWithTask(row, site));
+}
+
+function publicCommitmentEvent(row) {
+  return {
+    id: row.id,
+    action: row.action,
+    from_status: row.from_status,
+    to_status: row.to_status,
+    actor_id: row.actor_id,
+    recorded_by_id: row.recorded_by_id,
+    at: row.at,
+    reason_code: row.reason_code,
+    reason_note: row.reason_note,
+    source: row.source,
+  };
+}
+
+// The detail adds the deadline of the promised day (when there is one) and
+// the append-only events, ordered by instant then id.
+export async function getCommitment(db, siteId, commitmentId, user) {
+  siteId = validId(siteId, 'site_id');
+  commitmentId = validId(commitmentId, 'commitment_id');
+  await requireRole(db, siteId, user);
+  await requireModule(db, siteId, user, MODULE);
+  const row = await loadCommitment(db, siteId, commitmentId);
+  const site = await calendar(db, siteId);
+  const commitment = publicCommitmentWithTask(row, site);
+  const events = await db.all('SELECT * FROM weekly_commitment_events WHERE commitment_id = ? AND site_id = ? ORDER BY at, id', commitmentId, siteId);
+  commitment.events = events.map(publicCommitmentEvent);
+  return commitment;
+}

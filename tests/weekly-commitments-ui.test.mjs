@@ -1,0 +1,393 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+
+import { messages } from '../app/i18n.mjs';
+import { createApi, weeklyCommitmentFromApi, weeklyCommitmentPayload, weeklyPpcFromApi } from '../app/api.mjs';
+import { initialView, navHubs, visibleModules } from '../app/domain.mjs';
+import { NAV_ITEMS, navLabel } from '../app/navigation.mjs';
+import {
+  LOOKAHEAD_WEEKS, WEEKLY_LIST_LIMIT, WEEKLY_LOOKAHEAD_MAX, WEEKLY_LOOKAHEAD_MIN,
+  WEEKLY_STATUSES, WEEKLY_REASON_CODES, WEEKLY_CONFIRMATION_FORMS,
+  WEEKLY_PROPOSE_ROLES, WEEKLY_PUBLISH_ROLES, WEEKLY_VERIFY_ROLES,
+  weekStart, addDays, weeksBetween,
+  normalizeCommitment, normalizeCommitmentEvent, normalizeWeekPpc,
+  weeklyStatusKey, weeklyReasonKey, weeklyFormKey, weeklyEventKey, weeklyPpcStatusKey,
+  weeklyActions, weeklyCanPropose, weeklyCanPublish, weeklyCanVerify,
+  weeklyPpcMarkup, weeklyWeekNavMarkup, weeklyLookaheadMarkup, weeklyListMarkup,
+  weeklyDetailMarkup, weeklyErrorMessage, weeklyMessageKeys,
+} from '../app/weekly-commitments-ui.mjs';
+
+const moduleSource = await readFile(new URL('../app/weekly-commitments-ui.mjs', import.meta.url), 'utf8');
+const appSource = await readFile(new URL('../app/app.mjs', import.meta.url), 'utf8');
+const swSource = await readFile(new URL('../app/sw.js', import.meta.url), 'utf8');
+const cssSource = await readFile(new URL('../app/styles.css', import.meta.url), 'utf8');
+const browserC03 = await readFile(new URL('./browser-c03.cjs', import.meta.url), 'utf8');
+const browserQuality = await readFile(new URL('./browser-quality.cjs', import.meta.url), 'utf8');
+const browserAssets = await readFile(new URL('./browser-assets.cjs', import.meta.url), 'utf8');
+const browserPlaces = await readFile(new URL('./browser-places.cjs', import.meta.url), 'utf8');
+
+const t = key => messages.it[key] ?? key;
+const esc = value => String(value ?? '').replace(/[&<>"']/g,
+  character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
+const tKeys = key => key;
+const context = (extra = {}) => ({ t: tKeys, esc, language: 'it', ...extra });
+
+const commitment = (extra = {}) => ({
+  id: 'commitment-1', site_id: 'site-1', task_id: 'task-1',
+  result: 'Synthetic result delivered', criterion: 'Observable criterion met',
+  promised_day: '2026-01-08', deadline_at: '2026-01-09T05:00:00.000Z',
+  status: 'preso', responsible_kind: 'crew', responsible_name: 'Example crew',
+  task_title: 'Synthetic task', task_status: 'todo', task_company: 'Synthetic company',
+  ...extra,
+});
+
+test('weekly message keys exist in both languages and IT/EN parity holds', () => {
+  assert.deepEqual(Object.keys(messages.it).sort(), Object.keys(messages.en).sort());
+  for (const key of weeklyMessageKeys) {
+    assert.equal(typeof messages.it[key], 'string', `it: ${key} is missing`);
+    assert.equal(typeof messages.en[key], 'string', `en: ${key} is missing`);
+  }
+  assert.equal(messages.it.lookahead, 'Lookahead settimanale');
+  assert.equal(messages.en.lookahead, 'Weekly lookahead');
+  assert.deepEqual([...WEEKLY_STATUSES], ['proposto', 'preso', 'mantenuto', 'mancato', 'annullato']);
+  assert.equal(WEEKLY_REASON_CODES.length, 12);
+  assert.deepEqual([...WEEKLY_CONFIRMATION_FORMS], ['structured_confirmation', 'diary_entry', 'attachment']);
+  assert.equal(LOOKAHEAD_WEEKS, 4);
+  assert.equal(WEEKLY_LOOKAHEAD_MIN, 3);
+  assert.equal(WEEKLY_LOOKAHEAD_MAX, 6);
+  assert.equal(WEEKLY_LIST_LIMIT, 500);
+  assert.deepEqual([...WEEKLY_PROPOSE_ROLES], ['owner', 'editor', 'demo_user']);
+  assert.deepEqual([...WEEKLY_PUBLISH_ROLES], ['owner', 'editor']);
+  assert.deepEqual([...WEEKLY_VERIFY_ROLES], ['owner', 'verifier']);
+});
+
+test('week helpers follow the Monday rule and never use the browser time zone', () => {
+  assert.equal(weekStart('2026-01-08'), '2026-01-05');
+  assert.equal(weekStart('2026-01-05'), '2026-01-05');
+  assert.equal(weekStart('2026-01-11'), '2026-01-05');
+  assert.equal(addDays('2026-01-05', 7), '2026-01-12');
+  assert.equal(addDays('2026-12-28', 7), '2027-01-04');
+  assert.equal(weeksBetween('2026-01-05', '2026-01-19'), 2);
+  assert.equal(weeksBetween('', '2026-01-19'), 0);
+});
+
+test('normalizers accept snake_case wire rows and camelCase rows', () => {
+  const fromWire = normalizeCommitment(commitment({
+    events: [{ id: 'event-1', action: 'taken', from_status: 'proposto', to_status: 'preso',
+      actor_id: 'user-1', recorded_by_id: 'user-1', at: '2026-01-06T08:00:00.000Z' }],
+  }));
+  assert.equal(fromWire.status, 'preso');
+  assert.equal(fromWire.promisedDay, '2026-01-08');
+  assert.equal(fromWire.deadlineAt, '2026-01-09T05:00:00.000Z');
+  assert.equal(fromWire.taskTitle, 'Synthetic task');
+  assert.equal(fromWire.events[0].fromStatus, 'proposto');
+  assert.equal(fromWire.events[0].recordedById, 'user-1');
+  const fromCamel = normalizeCommitment({
+    id: 'commitment-2', siteId: 'site-1', promisedDay: '2026-01-09', deadlineAt: '2026-01-10T05:00:00.000Z',
+    events: [{ id: 'event-2', action: 'kept', fromStatus: 'preso', toStatus: 'mantenuto', reasonCode: 'materials' }],
+  });
+  assert.equal(fromCamel.promisedDay, '2026-01-09');
+  assert.equal(fromCamel.events[0].toStatus, 'mantenuto');
+  assert.equal(fromCamel.events[0].reasonCode, 'materials');
+  assert.equal(normalizeCommitmentEvent(null), null);
+
+  const noPlan = normalizeWeekPpc(null);
+  assert.equal(noPlan.status, 'no_plan');
+  assert.equal(noPlan.applicable, false);
+  assert.equal(noPlan.numerator, 0);
+  assert.equal(noPlan.denominator, 0);
+  assert.equal(noPlan.percentage, null);
+  const published = normalizeWeekPpc({
+    published: true, status: 'provisional', applicable: true, provisional: true,
+    numerator: 4, denominator: 6, percentage: 66.7, open_outcomes: 2,
+    cancellations: [{ reason: 'materials', count: 1 }],
+    added_after_publication: { total: 3, open: 1, kept: 1 },
+    snapshot_id: 'snapshot-1', version: 2, published_at: '2026-01-05T07:00:00.000Z',
+  });
+  assert.equal(published.status, 'provisional');
+  assert.equal(published.open_outcomes, 2);
+  assert.deepEqual(published.added_after_publication, { total: 3, open: 1, kept: 1 });
+  assert.deepEqual(published.cancellations, [{ reason: 'materials', count: 1 }]);
+});
+
+test('status, reason, form, event and PPC keys map to the message catalogue', () => {
+  assert.equal(weeklyStatusKey('proposto'), 'weeklyStatusProposto');
+  assert.equal(weeklyStatusKey('annullato'), 'weeklyStatusAnnullato');
+  assert.equal(weeklyStatusKey('unknown'), 'weeklyStatusUnknown');
+  assert.equal(weeklyReasonKey('materials'), 'weeklyReason_materials');
+  assert.equal(weeklyReasonKey('unknown'), 'weeklyReasonOther');
+  assert.equal(weeklyFormKey('attachment'), 'weeklyFormAttachment');
+  assert.equal(weeklyFormKey('unknown'), 'weeklyFormAttachment');
+  assert.equal(weeklyEventKey('missed'), 'weeklyEventMissed');
+  assert.equal(weeklyEventKey('published'), 'weeklyEventPublished');
+  assert.equal(weeklyPpcStatusKey({ status: 'no_plan' }), 'weeklyPpcNoPlan');
+  assert.equal(weeklyPpcStatusKey({ status: 'not_applicable' }), 'weeklyPpcNotApplicable');
+  assert.equal(weeklyPpcStatusKey({ status: 'provisional' }), 'weeklyPpcProvisional');
+  assert.equal(weeklyPpcStatusKey({ status: 'consolidated' }), 'weeklyPpcConsolidated');
+  for (const key of ['weeklyStatusProposto', 'weeklyStatusPreso', 'weeklyStatusMantenuto',
+    'weeklyStatusMancato', 'weeklyStatusAnnullato', 'weeklyStatusUnknown']) assert.ok(t(key) !== key);
+  for (const code of WEEKLY_REASON_CODES) assert.ok(t(weeklyReasonKey(code)) !== weeklyReasonKey(code));
+});
+
+test('the read-only slice exposes capability predicates but no write action', () => {
+  assert.equal(weeklyCanPropose('owner'), true);
+  assert.equal(weeklyCanPropose('editor'), true);
+  assert.equal(weeklyCanPropose('demo_user'), true);
+  assert.equal(weeklyCanPropose('verifier'), false);
+  assert.equal(weeklyCanPropose('owner', true), false);
+  assert.equal(weeklyCanPublish('owner'), true);
+  assert.equal(weeklyCanPublish('editor'), true);
+  assert.equal(weeklyCanPublish('demo_user'), false);
+  assert.equal(weeklyCanPublish('viewer'), false);
+  assert.equal(weeklyCanVerify('owner'), true);
+  assert.equal(weeklyCanVerify('verifier'), true);
+  assert.equal(weeklyCanVerify('editor'), false);
+  assert.deepEqual(weeklyActions(commitment(), { role: 'owner', userId: 'user-1', offline: false }), []);
+  assert.deepEqual(weeklyActions(commitment({ status: 'proposto' }), { role: 'editor' }), []);
+});
+
+test('the commitment list is read-only, escaped and links to the detail', () => {
+  const empty = weeklyListMarkup([], context());
+  assert.match(empty, /weeklyListEmpty/);
+  const rows = weeklyListMarkup([
+    commitment({ criterion: 'Criterion with <script>alert(1)</script>' }),
+    commitment({ id: 'commitment-2', status: 'proposto', promised_day: null, deadline_at: undefined }),
+  ], context());
+  assert.match(rows, /data-command="lookahead-open"/);
+  assert.match(rows, /data-id="commitment-1"/);
+  assert.match(rows, /badge weekly-status weekly-status-preso/);
+  assert.match(rows, /weeklyStatusPreso/);
+  assert.doesNotMatch(rows, /<script>alert/);
+  assert.match(rows, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
+  assert.match(rows, /badge weekly-status weekly-status-proposto/);
+  assert.match(rows, /data-id="commitment-2"/);
+});
+
+test('the detail renders fields, deadline and the event timeline in order', () => {
+  const detail = weeklyDetailMarkup(commitment({
+    events: [
+      { id: 'e1', action: 'proposed', to_status: 'proposto', at: '2026-01-05T08:00:00.000Z' },
+      { id: 'e2', action: 'taken', from_status: 'proposto', to_status: 'preso', at: '2026-01-06T08:00:00.000Z' },
+      { id: 'e3', action: 'missed', from_status: 'preso', to_status: 'mancato',
+        reason_code: 'materials', reason_note: 'Note with <b>markup</b>', at: '2026-01-09T08:00:00.000Z' },
+    ],
+  }), context());
+  assert.match(detail, /Observable criterion met/);
+  assert.match(detail, /2026-01-09T05:00:00\.000Z/);
+  assert.match(detail, /weeklyDetail|weekly-detail/);
+  const first = detail.indexOf('weeklyEventProposed');
+  const second = detail.indexOf('weeklyEventTaken');
+  const third = detail.indexOf('weeklyEventMissed');
+  assert.ok(first >= 0 && second > first && third > second);
+  assert.match(detail, /weeklyReason_materials/);
+  assert.match(detail, /Note with &lt;b&gt;markup&lt;\/b&gt;/);
+  assert.doesNotMatch(detail, /<b>markup<\/b>/);
+  const noEvents = weeklyDetailMarkup(commitment({ events: [] }), context());
+  assert.match(noEvents, /weeklyNoEvents/);
+});
+
+test('the PPC panel shows the fraction, status, cancellations and additions', () => {
+  const noPlan = weeklyPpcMarkup({ status: 'no_plan', published: false }, context());
+  assert.match(noPlan, /weeklyPpcNoPlan/);
+  assert.match(noPlan, /0\/0/);
+  assert.doesNotMatch(noPlan, /%/);
+  const notApplicable = weeklyPpcMarkup({
+    status: 'not_applicable', published: true, applicable: false, numerator: 0, denominator: 0, percentage: null,
+  }, context());
+  assert.match(notApplicable, /weeklyPpcNotApplicable/);
+  assert.match(notApplicable, /0\/0/);
+  assert.doesNotMatch(notApplicable, /%/);
+  const provisional = weeklyPpcMarkup({
+    status: 'provisional', published: true, applicable: true, provisional: true, numerator: 4, denominator: 6,
+    percentage: 66.7, open_outcomes: 2, cancellations: [{ reason: 'materials', count: 1 }],
+    added_after_publication: { total: 3, open: 1, kept: 1 }, snapshot_id: 'snapshot-1', version: 2,
+    published_at: '2026-01-05T07:00:00.000Z',
+  }, context());
+  assert.match(provisional, /weeklyPpcProvisional/);
+  assert.match(provisional, /4\/6 · 66\.7%/);
+  assert.match(provisional, /weeklyOpenOutcomes: 2/);
+  assert.match(provisional, /weeklyCancellations/);
+  assert.match(provisional, /materials × 1/);
+  assert.match(provisional, /weeklyAddedAfterPublication/);
+  assert.match(provisional, /v2/);
+  assert.match(provisional, /2026-01-05T07:00:00\.000Z/);
+  const consolidated = weeklyPpcMarkup({
+    status: 'consolidated', published: true, applicable: true, consolidated: true, numerator: 5, denominator: 5, percentage: 100,
+  }, context());
+  assert.match(consolidated, /weeklyPpcConsolidated/);
+  assert.match(consolidated, /5\/5 · 100\.0%/);
+});
+
+test('week navigation and the lookahead strip expose the read-only cards', () => {
+  const nav = weeklyWeekNavMarkup({
+    current: { week: '2026-01-05' }, previous: true, next: true, ctx: context(),
+  });
+  assert.match(nav, /data-command="lookahead-week-prev"/);
+  assert.match(nav, /data-command="lookahead-week-next"/);
+  assert.match(nav, /data-week="2026-01-05"/);
+  const firstOnly = weeklyWeekNavMarkup({ current: { week: '2026-01-05' }, previous: false, next: true, ctx: context() });
+  assert.doesNotMatch(firstOnly, /lookahead-week-prev/);
+  assert.match(firstOnly, /lookahead-week-next/);
+  const strip = weeklyLookaheadMarkup([
+    { week: '2026-01-12', count: 3, ppc: { status: 'no_plan' } },
+    { week: '2026-01-19', count: 0, ppc: { status: 'provisional' } },
+  ], context());
+  assert.match(strip, /data-week="2026-01-12"/);
+  assert.match(strip, /data-week="2026-01-19"/);
+  assert.match(strip, /weeklyPpcNoPlan/);
+  assert.match(strip, /weeklyPpcProvisional/);
+});
+
+test('the error mapper translates wire codes including open outcomes', () => {
+  for (const code of ['VALIDATION_ERROR', 'FORBIDDEN', 'MODULE_FORBIDDEN', 'TASK_NOT_FOUND',
+    'TASK_NOT_PERSISTENT', 'COMMITMENT_NOT_FOUND', 'COMMITMENT_CONFLICT', 'VERIFIER_NOT_AVAILABLE',
+    'NOT_YET_MISSED', 'CONFIRMATION_FORM_LOCKED', 'CONFIRMATION_NOT_ADMISSIBLE',
+    'CONFIRMATION_IN_FUTURE', 'CONFIRMATION_LATE', 'WEEK_ALREADY_PUBLISHED', 'WEEK_OUTCOMES_OPEN',
+    'TAKER_NOT_MEMBER']) {
+    const message = weeklyErrorMessage({ code, status: 400 }, t);
+    assert.notEqual(message, 'apiError', code);
+    assert.ok(message.length > 0);
+  }
+  assert.equal(weeklyErrorMessage({ code: 'WEEK_OUTCOMES_OPEN' }, t), t('weeklyErrorWeekOutcomesOpen'));
+  assert.equal(weeklyErrorMessage({ status: 403 }, t), t('weeklyErrorForbidden'));
+  assert.equal(weeklyErrorMessage({ status: 400 }, t), t('weeklyErrorValid'));
+  assert.equal(weeklyErrorMessage({ status: 500, message: 'boom' }, t), t('apiError'));
+  assert.equal(weeklyErrorMessage({ message: 'forbidden' }, t), t('forbidden'));
+});
+
+test('the api client sends the documented read paths and maps the wire rows', async () => {
+  const calls = [];
+  const reply = value => ({ status: 200, ok: true, headers: { get: () => null }, json: async () => value });
+  const api = createApi({
+    baseUrl: 'https://api.example.invalid',
+    fetchImpl: async (url, options) => {
+      calls.push({ url, options });
+      if (url.includes('/commitments/weeks/')) {
+        return reply({
+          site_id: 'site-1', week_start: '2026-01-05', published: true, status: 'provisional',
+          numerator: 4, denominator: 6, percentage: 66.7, cancellations: [{ reason: 'materials', count: 1 }],
+          added_after_publication: { total: 2, open: 1, kept: 1 },
+        });
+      }
+      if (url.endsWith('/commitments/commitment-1')) {
+        return reply({
+          id: 'commitment-1', site_id: 'site-1', status: 'preso',
+          events: [{ id: 'event-1', action: 'taken', from_status: 'proposto', to_status: 'preso' }],
+        });
+      }
+      return reply([{ id: 'commitment-1', site_id: 'site-1', promised_day: '2026-01-08' }]);
+    },
+  });
+  const list = await api.listCommitments('site-1', { week_start: '2026-01-05', limit: 500 });
+  assert.equal(calls.at(-1).url,
+    'https://api.example.invalid/api/sites/site-1/commitments?week_start=2026-01-05&limit=500');
+  assert.equal(calls.at(-1).options.method, undefined);
+  assert.equal(list[0].promisedDay, '2026-01-08');
+  assert.equal(list[0].siteId, 'site-1');
+
+  const detail = await api.getCommitment('site-1', 'commitment-1');
+  assert.equal(calls.at(-1).url, 'https://api.example.invalid/api/sites/site-1/commitments/commitment-1');
+  assert.equal(calls.at(-1).options.method, undefined);
+  assert.equal(detail.events[0].fromStatus, 'proposto');
+  assert.equal(detail.events[0].toStatus, 'preso');
+
+  const ppc = await api.getWeekPpc('site-1', '2026-01-05');
+  assert.equal(calls.at(-1).url,
+    'https://api.example.invalid/api/sites/site-1/commitments/weeks/2026-01-05/ppc');
+  assert.equal(calls.at(-1).options.method, undefined);
+  assert.equal(ppc.status, 'provisional');
+  assert.deepEqual(ppc.cancellations, [{ reason: 'materials', count: 1 }]);
+  assert.deepEqual(ppc.addedAfterPublication, { total: 2, open: 1, kept: 1 });
+
+  // The payload mapper keeps snake_case and only the supplied fields.
+  assert.deepEqual(weeklyCommitmentPayload({ taskId: 'task-1', result: 'Result', criterion: 'Criterion' }), {
+    task_id: 'task-1', result: 'Result', criterion: 'Criterion',
+  });
+  assert.deepEqual(weeklyCommitmentPayload({ promisedDay: null, responsibleKind: 'crew' }), {
+    promised_day: null, responsible_kind: 'crew',
+  });
+  assert.deepEqual(weeklyCommitmentPayload({ task_id: 'task-2', status: 'preso' }), {
+    task_id: 'task-2', status: 'preso',
+  });
+  assert.equal('version' in weeklyCommitmentPayload({ result: 'Result' }), false);
+  assert.equal(weeklyCommitmentFromApi(null), null);
+  assert.deepEqual(weeklyPpcFromApi(null), null);
+});
+
+test('the weekly module stays pure and DOM-free', () => {
+  assert.doesNotMatch(moduleSource, /\bdocument\./);
+  assert.doesNotMatch(moduleSource, /\bwindow\./);
+  assert.doesNotMatch(moduleSource, /\bfetch\(/);
+  assert.doesNotMatch(moduleSource, /\blocalStorage|\bsessionStorage/);
+  assert.match(moduleSource, /export function weeklyDetailMarkup/);
+  assert.match(moduleSource, /export function weeklyPpcMarkup/);
+  assert.match(moduleSource, /export function weeklyListMarkup/);
+  assert.match(moduleSource, /export function weeklyErrorMessage/);
+  assert.match(moduleSource, /export const weeklyMessageKeys/);
+});
+
+test('the shell wires lookahead as the third La Regia entry, online-only and without a write queue', () => {
+  assert.equal(initialView({ width: 1280, hash: '#lookahead' }), 'lookahead');
+  assert.equal(NAV_ITEMS.includes('lookahead'), true);
+  assert.equal(navLabel('lookahead'), 'lookahead');
+  assert.equal(messages.it.lookahead, 'Lookahead settimanale');
+  assert.equal(messages.en.lookahead, 'Weekly lookahead');
+  assert.deepEqual(navHubs().find(hub => hub.id === 'regia').items, ['today', 'overview', 'lookahead']);
+  assert.deepEqual(navHubs({ tasks: false }).find(hub => hub.id === 'regia').items, ['today', 'overview']);
+  assert.deepEqual(visibleModules(['lookahead'], { tasks: true }), ['lookahead']);
+  assert.deepEqual(visibleModules(['lookahead'], { tasks: false }), []);
+
+  const renderer = appSource.slice(appSource.indexOf('function lookaheadViewContext('),
+    appSource.indexOf('function renderItp()'));
+  assert.ok(renderer.length > 0);
+  assert.match(renderer, /if \(view !== 'lookahead' \|\| !moduleVisible\('lookahead'\)\) return;/);
+  assert.match(renderer, /offline \|\| !navigator\.onLine/);
+  assert.match(renderer, /empty\('coreOnlineOnly', 'coreOnlineHint'\)/);
+  assert.match(renderer, /freshApi\.listCommitments\(selected/);
+  assert.match(renderer, /freshApi\.getCommitment\(siteId, id\)/);
+  assert.match(renderer, /freshApi\.getWeekPpc\(selected, week\)/);
+  assert.match(renderer, /weeklyErrorMessage\(error, t\)/);
+  assert.doesNotMatch(renderer, /addOp|queueOp|enqueue|localStorage|sessionStorage/);
+  assert.match(appSource, /lookahead: renderLookahead/);
+  assert.match(appSource, /lookahead: 'moduli\/attivita\/'/);
+  assert.match(appSource, /module !== 'punch' && module !== 'lookahead'/);
+  assert.match(appSource, /'lookahead-reload': \(\) => \{ invalidateLookahead\(siteId\); render\(\); \}/);
+  assert.match(appSource, /'lookahead-week-prev':/);
+  assert.match(appSource, /'lookahead-week-next':/);
+  assert.match(appSource, /'lookahead-open': \(\) => \{ void showLookaheadDetail\(id\); \}/);
+
+  const selectSite = appSource.slice(appSource.indexOf('function selectSite(id)'),
+    appSource.indexOf('function showModal('));
+  assert.match(selectSite, /weeklyCache\.clear\(\); weeklyLoading\.clear\(\)/);
+  assert.match(selectSite, /lookaheadDetailCache\.clear\(\)/);
+  const clearSession = appSource.slice(appSource.indexOf('function clearSession('),
+    appSource.indexOf('// Counts pending 401 invalidations'));
+  assert.match(clearSession, /weeklyCache\.clear\(\); weeklyLoading\.clear\(\)/);
+  assert.match(clearSession, /lookaheadDetailCache\.clear\(\)/);
+});
+
+test('the service worker, browser allowlists and styles ship the lookahead module', () => {
+  assert.match(swSource, /'\.\/weekly-commitments-ui\.mjs'/);
+  assert.match(swSource, /const VERSION = 'siteassistant-v15-135';/);
+  const swVersion = Number(/const VERSION = 'siteassistant-v15-(\d+)'/.exec(swSource)?.[1]);
+  assert.ok(swVersion >= 135, `cache version ${swVersion}`);
+  assert.match(browserC03, /'weekly-commitments-ui\.mjs'/);
+  assert.match(browserQuality, /'weekly-commitments-ui\.mjs'/);
+  assert.match(browserAssets, /'weekly-commitments-ui\.mjs'/);
+  assert.match(browserPlaces, /'weekly-commitments-ui\.mjs'/);
+  const badgeReset = cssSource.indexOf('.badge { background: var(--surface-2); color: var(--ink-2); border-color: var(--rule); }');
+  assert.ok(badgeReset >= 0);
+  for (const selector of ['.badge.weekly-status-proposto', '.badge.weekly-status-preso',
+    '.badge.weekly-status-mantenuto', '.badge.weekly-status-mancato', '.badge.weekly-status-annullato']) {
+    const at = cssSource.indexOf(selector);
+    assert.ok(at > badgeReset, `${selector} must follow the .badge reset`);
+    const body = cssSource.slice(at, cssSource.indexOf('}', at));
+    assert.doesNotMatch(body, /#[0-9a-f]{3,8}/i, `${selector} must use tokens`);
+    assert.match(body, /var\(--/);
+  }
+  for (const selector of ['.weekly-list', '.weekly-row', '.weekly-detail', '.weekly-timeline',
+    '.weekly-ppc', '.weekly-weeknav', '.weekly-lookahead']) {
+    assert.ok(cssSource.includes(selector), `${selector} must be styled`);
+  }
+});
