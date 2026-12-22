@@ -6,6 +6,9 @@ import { messages } from '../app/i18n.mjs';
 import { createApi, ApiError } from '../app/api.mjs';
 import { initialView, navHubs, visibleModules } from '../app/domain.mjs';
 import { NAV_ITEMS, MOBILE_BAR, navLabel, renderMoreMenu } from '../app/navigation.mjs';
+import { qualityNcrDetailMarkup } from '../app/quality-ui.mjs';
+import { wirDetailMarkup } from '../app/quality-wir-ui.mjs';
+import { itpDetailMarkup } from '../app/quality-itp-ui.mjs';
 import {
   RULE_IDS, URGENCY_IDS, exceptionsMessageKeys,
   exceptionRuleKey, exceptionUrgencyKey, exceptionAgeLabel, exceptionOwnerLabel,
@@ -416,6 +419,141 @@ test('the exceptions shell opens detail after route cleanup and keeps destinatio
   assert.equal(denied.notifications[0], messages.it.moduleUnavailable);
 });
 
+test('viewer without the documents grant opens quality, WIR and ITP details without listing documents', async () => {
+  const uuid = {
+    place: '11111111-1111-4111-8111-111111111111',
+    asset: '22222222-2222-4222-8222-222222222222',
+    revision: '33333333-3333-4333-8333-333333333333',
+    member: '44444444-4444-4444-8444-444444444444',
+  };
+  const ncrRow = {
+    id: 'ncr-1', siteId: 'site-1', number: 1, displayNumber: 'NCR-0001',
+    title: 'Synthetic nonconformance', description: 'Synthetic description',
+    severity: 'high', source: 'internal', status: 'issued',
+    placeId: 'place-1', assetId: 'asset-1', documentRevisionId: uuid.revision,
+    responsibleCompanyName: 'Synthetic company', version: 1,
+    createdAt: '2026-02-01T08:00:00.000Z', updatedAt: '2026-02-01T08:00:00.000Z',
+    responses: [], events: [], attachments: [],
+  };
+  const wirRow = {
+    id: 'wir-1', siteId: 'site-1', number: 1, displayNumber: 'WIR-0001',
+    title: 'Synthetic WIR', description: 'Synthetic description', status: 'requested',
+    placeId: 'place-1', assetId: 'asset-1', documentRevisionId: uuid.revision,
+    requestedById: 'user-editor', requestedAt: '2026-02-01T08:00:00.000Z',
+    inspectorId: null, inspectedAt: null, qualityNcrId: null, supersedesWirId: null,
+    itpPointId: null, itpPointCode: null, outcomeNote: null, version: 1,
+    createdAt: '2026-02-01T08:00:00.000Z', updatedAt: '2026-02-01T08:00:00.000Z',
+    events: [], attachments: [],
+  };
+  const itpRow = {
+    id: 'itp-1', siteId: 'site-1', code: 'ITP-001', type: 'hold',
+    title: 'Synthetic ITP point', acceptanceCriteria: 'Synthetic criterion',
+    placeId: 'place-1', siteProgressItemId: 'progress-1', documentRevisionId: uuid.revision,
+    status: 'planned', version: 1, createdBy: 'user-creator',
+    createdAt: '2026-02-01T08:00:00.000Z', updatedAt: '2026-02-01T08:00:00.000Z',
+    verifiedBy: null, verifiedAt: null, releasedBy: null, releasedAt: null,
+    rejectedBy: null, rejectedAt: null, events: [], wirs: [],
+  };
+  let documentCalls = 0;
+  const modals = [];
+  const context = {
+    session: { user: { id: 'synthetic' } }, siteId: 'site-1',
+    state: { memberAccess: {} }, role: () => 'viewer',
+    moduleVisible: name => name !== 'documents',
+    t: key => messages.it[key] ?? key, esc, language: 'it',
+    offline: false, navigator: { onLine: true },
+    qualityReferenceCache: new Map(), qualityReferenceLoading: new Map(),
+    qualityCache: new Map(),
+    wirPlacesCache: new Map(), wirNcrCache: new Map(),
+    wirReferenceCache: new Map(), wirReferenceLoading: new Map(), wirCache: new Map(),
+    itpReferenceCache: new Map(), itpReferenceLoading: new Map(), itpCache: new Map(),
+    QUALITY_NCR_LIST_LIMIT: 500, QUALITY_WIR_LIST_LIMIT: 500, QUALITY_ITP_LIST_LIMIT: 500,
+    loadPages: async load => load({ limit: 500, offset: 0 }),
+    qualityViewContext: extra => ({
+      t: context.t, esc, language: 'it', role: 'viewer', userId: 'synthetic', offline: false, ...extra,
+    }),
+    wirViewContext: extra => ({
+      t: context.t, esc, language: 'it', role: 'viewer', userId: 'synthetic', offline: false, ...extra,
+    }),
+    itpViewContext: extra => ({
+      t: context.t, esc, language: 'it', role: 'viewer', userId: 'synthetic', offline: false, ...extra,
+    }),
+    correspondenceViewContext: () => ({ t: context.t, esc, language: 'it', role: 'viewer', offline: false }),
+    qualityNcrDetailMarkup, wirDetailMarkup, itpDetailMarkup,
+    correspondenceDetailMarkup: row => `<p>${esc(row.subject)}</p>`,
+    modalVersion: 0,
+    showModal(title, content, options = {}) {
+      context.modalVersion += 1;
+      modals.push({ title, content, options });
+    },
+    freshApi: {
+      listPlaces: async () => [{ id: 'place-1', name: 'Synthetic place', code: 'PL-01' }],
+      listAssets: async () => [{ id: 'asset-1', tag: 'TAG-01', name: 'Synthetic pump' }],
+      listDocuments: async () => {
+        documentCalls += 1;
+        throw Object.assign(new Error('Forbidden'), { status: 403, code: 'FORBIDDEN' });
+      },
+      listAssignable: async () => [],
+      listQualityNcrs: async () => [],
+      listQualityWirs: async () => [],
+      listQualityItpPoints: async () => [],
+      listProgress: async () => [{ id: 'progress-1', description: 'Synthetic activity' }],
+      getProgress: async id => ({ id, description: 'Synthetic activity' }),
+      getQualityNcr: async () => ncrRow,
+      getQualityWir: async () => wirRow,
+      getQualityItpPoint: async () => itpRow,
+    },
+  };
+  const run = code => runInNewContext(code, context);
+  run([
+    slice('async function loadReferenceMembers(selected) {', 'async function loadQuality(selected, filters) {'),
+    slice('async function loadWirPlaces(selected, { force = false } = {}) {', 'async function loadWirs(selected, filters) {'),
+    slice('async function loadItpReferences(selected, row = null, { force = false } = {}) {', 'async function loadItpPoints(selected, filters) {'),
+    slice('async function openQualityDetail(row, notice = \'\') {', 'async function showQualityNcrDetail(id) {'),
+    slice('async function showQualityNcrDetail(id) {', '// The bytes travel'),
+    slice('async function openWirDetail(row, notice = \'\') {', 'async function showWirDetail(id) {'),
+    slice('async function showWirDetail(id) {', '// The bytes travel'),
+    slice('async function openItpDetail(row, notice = \'\', { error = false } = {}) {', 'async function showItpDetail(id) {'),
+    slice('async function showItpDetail(id) {', 'async function submitItpForm(form) {'),
+    slice('function openCorrespondenceDetail(row, notice = \'\') {', 'async function showCorrespondenceDetail(id) {'),
+  ].join('\n'));
+  const uuidPattern = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
+
+  await run("showQualityNcrDetail('ncr-1')");
+  await new Promise(resolve => setImmediate(resolve));
+  let modal = modals.at(-1);
+  assert.equal(modal.title, 'NCR-0001');
+  assert.equal(modal.options.detail, true);
+  assert.match(modal.content, /Synthetic place · PL-01/);
+  assert.match(modal.content, /TAG-01 · Synthetic pump/);
+  assert.match(modal.content, /Non disponibile/);
+  assert.doesNotMatch(modal.content, uuidPattern);
+  assert.doesNotMatch(modal.content, /403|Forbidden/);
+
+  await run("showWirDetail('wir-1')");
+  modal = modals.at(-1);
+  assert.equal(modal.title, 'WIR-0001');
+  assert.equal(modal.options.detail, true);
+  assert.match(modal.content, /Synthetic place · PL-01/);
+  assert.match(modal.content, /TAG-01 · Synthetic pump/);
+  assert.match(modal.content, /Non disponibile/);
+  assert.doesNotMatch(modal.content, uuidPattern);
+
+  await run("showItpDetail('itp-1')");
+  modal = modals.at(-1);
+  assert.equal(modal.title, 'ITP-001');
+  assert.equal(modal.options.detail, true);
+  assert.match(modal.content, /Synthetic place · PL-01/);
+  assert.match(modal.content, /Non disponibile/);
+  assert.doesNotMatch(modal.content, uuidPattern);
+
+  run("openCorrespondenceDetail({ id: 'corr-1', subject: 'Synthetic letter' })");
+  modal = modals.at(-1);
+  assert.equal(modal.title, 'Synthetic letter');
+  assert.equal(modal.options.detail, true);
+  assert.equal(documentCalls, 0);
+});
+
 test('age, owner and row metadata are localized in both languages without raw keys', () => {
   const item = makeItem({ ageKind: 'since_due', ageDays: 3, expectedOwner: { kind: 'role', key: 'owner_or_verifier' } });
   assert.equal(exceptionAgeLabel(item, ctx('it')), 'Scaduta da 3 gg');
@@ -634,7 +772,7 @@ test('source writes, tasks, work-day imports and return-to-origin invalidate the
 
 test('the service worker, browser allowlists and styles ship the exceptions module', () => {
   assert.match(swSource, /'\.\/exceptions-ui\.mjs'/);
-  assert.match(swSource, /const VERSION = 'siteassistant-v15-138';/);
+  assert.match(swSource, /const VERSION = 'siteassistant-v15-140';/);
   const version = Number(/const VERSION = 'siteassistant-v15-(\d+)'/.exec(swSource)?.[1]);
   assert.ok(version >= 136, `cache version ${version}`);
   assert.match(browserC03, /'exceptions-ui\.mjs'/);

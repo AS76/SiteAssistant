@@ -308,6 +308,12 @@ const errorKeys = {
   HANDOVER_REVISION_NOT_CURRENT: 'handoverNotCurrent',
   HANDOVER_SUPERSEDES_INVALID: 'handoverSupersedesInvalid',
   HANDOVER_SUPERSEDES_REQUIRED: 'handoverSupersedesRequired',
+  HANDOVER_REVISION_NOT_PUBLISHED: 'handoverExportDraft',
+  HANDOVER_EXPORT_TOO_LARGE: 'handoverExportTooLarge',
+  HANDOVER_DOSSIER_NOT_FOUND: 'handoverExportDossierGone',
+  HANDOVER_REVISION_NOT_FOUND: 'handoverExportRevisionGone',
+  STORAGE_UNAVAILABLE: 'handoverExportStorage',
+  AUDIT_UNAVAILABLE: 'handoverExportAudit',
   ATTESTATION_REVISION_NOT_PUBLISHED: 'attestationNotPublished',
   ATTESTATION_REVISION_SUPERSEDED: 'attestationSuperseded',
   ATTESTATION_REVISION_CHANGED: 'attestationRevisionChanged',
@@ -3220,7 +3226,7 @@ function showCorrespondenceCreate() {
 function openCorrespondenceDetail(row, notice = '') {
   const title = row?.subject || row?.displayNumber || row?.number || t('correspondence');
   showModal(title, `${notice ? `<p class="note" role="status">${esc(notice)}</p>` : ''}`
-    + correspondenceDetailMarkup(row, correspondenceViewContext()));
+    + correspondenceDetailMarkup(row, correspondenceViewContext()), { detail: true });
 }
 async function showCorrespondenceDetail(id) {
   showModal(t('correspondence'), `<p role="status">${t('loading')}</p>`);
@@ -3403,10 +3409,11 @@ async function loadQualityReferences(selected, { force = false } = {}) {
   const loadingCache = typeof qualityReferenceLoading !== 'undefined' ? qualityReferenceLoading : null;
   if (cache && !force && cache.has(key)) return cache.get(key);
   if (loadingCache?.has(key)) return loadingCache.get(key);
+  const documentsVisible = moduleVisible('documents', selected);
   const loading = Promise.all([
     freshApi.listPlaces(selected, { includeArchived: true }).catch(() => []),
     freshApi.listAssets(selected, { includeArchived: true }).catch(() => []),
-    freshApi.listDocuments(selected).catch(() => []),
+    documentsVisible ? freshApi.listDocuments(selected).catch(() => []) : Promise.resolve([]),
     loadReferenceMembers(selected),
   ]).then(([places, assets, documents, members]) => {
     const references = { places, assets, documents, members };
@@ -3505,7 +3512,7 @@ async function openQualityDetail(row, notice = '') {
   const references = await loadQualityReferences(selected).catch(() => ({}));
   if (stamp !== modalVersion) return;
   showModal(title, `${notice ? `<p class="note" role="status">${esc(notice)}</p>` : ''}`
-    + qualityNcrDetailMarkup(row, qualityViewContext(references)));
+    + qualityNcrDetailMarkup(row, qualityViewContext(references)), { detail: true });
 }
 async function showQualityNcrDetail(id) {
   showModal(t('quality'), `<p role="status">${t('loading')}</p>`);
@@ -3733,10 +3740,11 @@ async function loadWirReferences(selected, row = null, { force = false } = {}) {
   if (cache && !force && cache.has(key)) references = cache.get(key);
   else if (loadingCache?.has(key)) references = await loadingCache.get(key);
   else {
+    const documentsVisible = moduleVisible('documents', selected);
     const loading = Promise.all([
       freshApi.listPlaces(selected, { includeArchived: true }).catch(() => []),
       freshApi.listAssets(selected, { includeArchived: true }).catch(() => []),
-      freshApi.listDocuments(selected).catch(() => []),
+      documentsVisible ? freshApi.listDocuments(selected).catch(() => []) : Promise.resolve([]),
       loadReferenceMembers(selected),
       loadWirNcrs(selected, { force }),
       freshApi.listQualityWirs(selected, { limit: QUALITY_WIR_LIST_LIMIT }).catch(() => []),
@@ -3869,7 +3877,7 @@ async function openWirDetail(row, notice = '') {
   const references = await loadWirReferences(selected, row);
   if (stamp !== modalVersion) return;
   showModal(title, `${notice ? `<p class="note" role="status">${esc(notice)}</p>` : ''}`
-    + wirDetailMarkup(row, wirViewContext(references)));
+    + wirDetailMarkup(row, wirViewContext(references)), { detail: true });
 }
 async function showWirDetail(id) {
   showModal(t('wirs'), `<p role="status">${t('loading')}</p>`);
@@ -3879,7 +3887,7 @@ async function showWirDetail(id) {
     const selected = row?.siteId ?? siteId;
     const references = await loadWirReferences(selected, row);
     if (version !== modalVersion) return;
-    showModal(row?.displayNumber || row?.title || t('wirs'), wirDetailMarkup(row, wirViewContext(references)));
+    showModal(row?.displayNumber || row?.title || t('wirs'), wirDetailMarkup(row, wirViewContext(references)), { detail: true });
   } catch (error) {
     if (version === modalVersion) showModal(t('wirs'), `<p role="alert">${esc(errorMessage(error))}</p>`);
   }
@@ -4398,9 +4406,10 @@ async function loadItpReferences(selected, row = null, { force = false } = {}) {
   if (!force && itpReferenceCache.has(key)) return itpReferenceCache.get(key);
   if (!force && itpReferenceLoading.has(key)) return itpReferenceLoading.get(key);
   const progressSelectable = moduleVisible('progress');
+  const documentsVisible = moduleVisible('documents', selected);
   const loading = Promise.all([
     freshApi.listPlaces(selected, { includeArchived: true }).catch(() => []),
-    freshApi.listDocuments(selected).catch(() => []),
+    documentsVisible ? freshApi.listDocuments(selected).catch(() => []) : Promise.resolve([]),
     loadReferenceMembers(selected),
     progressSelectable ? loadPages(page => freshApi.listProgress({ siteId: selected, ...page })).catch(() => []) : Promise.resolve([]),
   ]).then(async ([places, documents, members, progressItems]) => {
