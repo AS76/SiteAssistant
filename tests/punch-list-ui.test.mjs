@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { createContext, runInContext } from 'node:vm';
 
 import { messages } from '../app/i18n.mjs';
 import { createApi, punchItemFromApi, punchPayload } from '../app/api.mjs';
@@ -583,6 +584,133 @@ test('the service worker, browser allowlists and styles ship the punch module', 
     assert.doesNotMatch(body, /#[0-9a-f]{3,8}/i, `${selector} must use tokens`);
     assert.match(body, /var\(--/);
   }
+});
+
+test('the assigned responsible stays selectable and every loaded registry item is offered', () => {
+  const manyTeams = Array.from({ length: 60 }, (_, index) => ({
+    id: `team-${index + 1}`, name: `Synthetic Team ${index + 1}`,
+  }));
+  const create = punchCreateFormMarkup(context('owner', { teams: manyTeams }));
+  assert.match(create, /value="team-60">Synthetic Team 60<\/option>/);
+
+  const outTeam = punch({ responsibleTeamId: 'team-archived', responsibleCompanyId: null });
+  const editTeam = punchEditFormMarkup(outTeam, context('owner', { teams: manyTeams }));
+  assert.match(editTeam, /value="team-archived" selected>Non disponibile<\/option>/);
+  const outCompany = punch({ responsibleTeamId: null, responsibleCompanyId: 'company-archived' });
+  const editCompany = punchEditFormMarkup(outCompany, context('owner', {
+    companies: [{ id: 'company-1', name: 'Synthetic Company' }],
+  }));
+  assert.match(editCompany, /value="company-archived" selected>Non disponibile<\/option>/);
+});
+
+const punchRuntimeSource = [
+  appSource.slice(appSource.indexOf('async function loadPages(load) {'),
+    appSource.indexOf('async function saveLanguagePreference() {')),
+  appSource.slice(appSource.indexOf('function punchCacheKey(user, selected, filters) {'),
+    appSource.indexOf('function renderPunch() {')),
+].join('\n');
+
+function createPunchRuntime(freshApi) {
+  const runtime = createContext({
+    session: { user: { id: 'user-1' } },
+    siteId: 'site-1',
+    punchCache: new Map(),
+    punchLoading: new Map(),
+    punchReferenceCache: new Map(),
+    punchReferenceLoading: new Map(),
+    punchEpoch: 0,
+    PUNCH_LIST_LIMIT: 500,
+    moduleVisible: name => name === 'registry' || name === 'punch',
+    loadReferenceMembers: async () => [],
+    invalidateReferenceCaches: () => {},
+    freshApi,
+  });
+  runInContext(punchRuntimeSource, runtime);
+  return runtime;
+}
+
+test('punch references load every registry page and keep an out-of-list assignee', async () => {
+  const allTeams = Array.from({ length: 430 }, (_, index) => ({
+    id: `team-${index + 1}`, name: `Synthetic Team ${index + 1}`,
+  }));
+  const allCompanies = [{ id: 'company-1', name: 'Synthetic Company' }];
+  const registryCalls = [];
+  const runtime = createPunchRuntime({
+    listPlaces: async () => [],
+    listAssets: async () => [],
+    listRegistry: async (selected, collection, options = {}) => {
+      const limit = options.limit ?? 50, offset = options.offset ?? 0;
+      registryCalls.push({ collection, limit, offset });
+      const rows = collection === 'teams' ? allTeams : allCompanies;
+      return rows.slice(offset, offset + limit);
+    },
+    getRegistry: async (selected, collection, id) => {
+      if (collection === 'teams' && id === 'team-archived') return { id, name: 'Archived Synthetic Team' };
+      if (collection === 'companies' && id === 'company-archived') return { id, name: 'Archived Synthetic Company' };
+      return null;
+    },
+    listPunchItems: async () => [],
+  });
+  const references = await runInContext(`loadPunchReferences('site-1', null, { force: true })`, runtime);
+  assert.equal(references.teams.length, 430);
+  assert.equal(references.teams.at(-1).id, 'team-430');
+  const teamCalls = registryCalls.filter(call => call.collection === 'teams');
+  assert.deepEqual(teamCalls.map(call => call.offset), [0, 200, 400]);
+  assert.ok(teamCalls.every(call => call.limit === 200));
+
+  const outTeam = punch({ responsibleTeamId: 'team-archived', responsibleCompanyId: null });
+  const withTeam = await runInContext(
+    `loadPunchReferences('site-1', ${JSON.stringify(outTeam)}, { force: true })`, runtime);
+  assert.ok(withTeam.teams.some(team => team.id === 'team-archived' && team.name === 'Archived Synthetic Team'));
+  const outCompany = punch({ responsibleTeamId: null, responsibleCompanyId: 'company-archived' });
+  const withCompany = await runInContext(
+    `loadPunchReferences('site-1', ${JSON.stringify(outCompany)}, { force: true })`, runtime);
+  assert.ok(withCompany.companies.some(company => company.id === 'company-archived'
+    && company.name === 'Archived Synthetic Company'));
+  const missing = punch({ responsibleTeamId: 'team-missing', responsibleCompanyId: null });
+  const withMissing = await runInContext(
+    `loadPunchReferences('site-1', ${JSON.stringify(missing)}, { force: true })`, runtime);
+  assert.ok(withMissing.teams.some(team => team.id === 'team-missing'));
+});
+
+test('a deferred punch response cannot repopulate the cache after a mutation epoch', async () => {
+  const deferred = () => {
+    let resolve, reject;
+    const promise = new Promise((res, rej) => { resolve = res; reject = rej; });
+    return { promise, resolve, reject };
+  };
+  const first = deferred(), second = deferred();
+  let calls = 0;
+  const runtime = createPunchRuntime({
+    listPunchItems: async () => {
+      calls += 1;
+      return calls === 1 ? first.promise : second.promise;
+    },
+    listPlaces: async () => [],
+    listAssets: async () => [],
+    listRegistry: async () => [],
+    getRegistry: async () => null,
+  });
+  const filters = { status: '', severity: '', area: '' };
+  const pendingFirst = runInContext(`loadPunchList('site-1', ${JSON.stringify(filters)})`, runtime);
+  assert.equal(calls, 1);
+  runInContext(`invalidatePunch('site-1')`, runtime);
+  const pendingSecond = runInContext(`loadPunchList('site-1', ${JSON.stringify(filters)})`, runtime);
+  assert.equal(calls, 2, 'a mutation must not reuse the in-flight request');
+  assert.notEqual(pendingFirst, pendingSecond);
+
+  const freshRow = punch({ id: 'fresh', title: 'Fresh synthetic row' });
+  second.resolve([freshRow]);
+  const freshRows = await pendingSecond;
+  assert.equal(freshRows[0].title, 'Fresh synthetic row');
+  const key = runInContext(`punchCacheKey('user-1', 'site-1', ${JSON.stringify(filters)})`, runtime);
+  assert.equal(runtime.punchCache.get(key)[0].title, 'Fresh synthetic row');
+
+  const staleRow = punch({ id: 'stale', title: 'Stale synthetic row' });
+  first.resolve([staleRow]);
+  await pendingFirst;
+  assert.equal(runtime.punchCache.get(key)[0].title, 'Fresh synthetic row');
+  assert.equal(runtime.punchCache.get(key)[0].id, 'fresh');
 });
 
 test('the punch module stays pure and DOM-free', () => {

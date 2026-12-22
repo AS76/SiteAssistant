@@ -381,7 +381,7 @@ function clearSession(invalidate = false) {
   if (typeof itpCache !== 'undefined') { itpCache.clear(); itpLoading.clear(); }
   if (typeof itpReferenceCache !== 'undefined') itpReferenceCache.clear();
   if (typeof itpReferenceLoading !== 'undefined') itpReferenceLoading.clear();
-  if (typeof punchCache !== 'undefined') { punchCache.clear(); punchLoading.clear(); }
+  if (typeof punchCache !== 'undefined') { punchCache.clear(); punchLoading.clear(); punchEpoch++; }
   if (typeof punchReferenceCache !== 'undefined') punchReferenceCache.clear();
   if (typeof punchReferenceLoading !== 'undefined') punchReferenceLoading.clear();
   session = null; privacyNotice = null; pendingLanguage = undefined; language = interfaceLanguage(); actor = ''; siteId = undefined; loadError = null; offlineScope = undefined; if (!sessionExpiredNotice) pendingOps = [];
@@ -2783,6 +2783,7 @@ const punchCache = new Map();
 const punchLoading = new Map();
 const punchReferenceCache = new Map();
 const punchReferenceLoading = new Map();
+let punchEpoch = 0;
 let punchFilters = { status: '', severity: '', area: '' };
 let workforceSummaryFilters;
 let coreFilters = { deviations: { status: '', priority: '' }, progress: { wbsId: '' }, bookings: { date: '' }, impacts: { status: '', result: '' }, tools: { company: '', status: '' }, certifications: { employee: '', category: '', status: '' }, hse: { type: '', severity: '', from: '', to: '' }, logistics: { status: '', supplier: '' } };
@@ -3994,35 +3995,68 @@ function punchCacheKey(user, selected, filters) {
   return `${user ?? ''}:${selected}:${filters.status}:${filters.severity}:${filters.area}`;
 }
 function invalidatePunch(selected) {
+  punchEpoch++;
   const prefix = `${session?.user?.id ?? ''}:${selected}:`;
   for (const key of [...punchCache.keys()]) if (key.startsWith(prefix)) punchCache.delete(key);
   punchReferenceCache.delete(`${session?.user?.id ?? ''}:${selected}`);
   invalidateReferenceCaches(selected);
 }
+async function ensurePunchResponsible(references, selected, row) {
+  if (!references || !row) return references;
+  const teamId = row.responsibleTeamId ?? row.responsible_team_id;
+  const companyId = row.responsibleCompanyId ?? row.responsible_company_id;
+  let teams = references.teams;
+  let companies = references.companies;
+  let changed = false;
+  if (teamId && !teams.some(team => team?.id === teamId)) {
+    const fetched = references.registryVisible
+      ? await freshApi.getRegistry(selected, 'teams', teamId).catch(() => null) : null;
+    teams = [...teams, fetched ?? { id: teamId, name: '' }];
+    changed = true;
+  }
+  if (companyId && !companies.some(company => company?.id === companyId)) {
+    const fetched = references.registryVisible
+      ? await freshApi.getRegistry(selected, 'companies', companyId).catch(() => null) : null;
+    companies = [...companies, fetched ?? { id: companyId, name: '' }];
+    changed = true;
+  }
+  return changed ? { ...references, teams, companies } : references;
+}
 async function loadPunchReferences(selected, row = null, { force = false } = {}) {
   const user = session?.user?.id;
   const key = `${user ?? ''}:${selected}`;
-  if (!force && punchReferenceCache.has(key)) return punchReferenceCache.get(key);
-  if (!force && punchReferenceLoading.has(key)) return punchReferenceLoading.get(key);
-  const registryVisible = moduleVisible('registry');
-  const loading = Promise.all([
-    freshApi.listPlaces(selected, { includeArchived: true }).catch(() => []),
-    freshApi.listAssets(selected, { includeArchived: true }).catch(() => []),
-    loadReferenceMembers(selected),
-    registryVisible ? freshApi.listRegistry(selected, 'teams', { limit: 50 }).catch(() => []) : Promise.resolve([]),
-    registryVisible ? freshApi.listRegistry(selected, 'companies', { limit: 50 }).catch(() => []) : Promise.resolve([]),
-  ]).then(([places, assets, members, teams, companies]) => {
-    const references = { places, assets, members, teams, companies, registryVisible };
-    if (session?.user?.id === user && siteId === selected) punchReferenceCache.set(key, references);
-    return references;
-  }).finally(() => punchReferenceLoading.delete(key));
-  punchReferenceLoading.set(key, loading);
-  return loading;
+  let references;
+  if (!force && punchReferenceCache.has(key)) references = punchReferenceCache.get(key);
+  else if (!force && punchReferenceLoading.has(key)) references = await punchReferenceLoading.get(key);
+  else {
+    const epoch = punchEpoch;
+    const registryVisible = moduleVisible('registry');
+    const listAllRegistry = collection => loadPages(page =>
+      freshApi.listRegistry(selected, collection, { limit: 200, ...page }));
+    const loading = Promise.all([
+      freshApi.listPlaces(selected, { includeArchived: true }).catch(() => []),
+      freshApi.listAssets(selected, { includeArchived: true }).catch(() => []),
+      loadReferenceMembers(selected),
+      registryVisible ? listAllRegistry('teams').catch(() => []) : Promise.resolve([]),
+      registryVisible ? listAllRegistry('companies').catch(() => []) : Promise.resolve([]),
+    ]).then(([places, assets, members, teams, companies]) => {
+      const result = { places, assets, members, teams, companies, registryVisible };
+      if (epoch === punchEpoch && session?.user?.id === user && siteId === selected) {
+        punchReferenceCache.set(key, result);
+      }
+      return result;
+    }).finally(() => punchReferenceLoading.delete(key));
+    punchReferenceLoading.set(key, loading);
+    references = await loading;
+  }
+  return await ensurePunchResponsible(references, selected, row);
 }
 async function loadPunchList(selected, filters) {
   const user = session?.user?.id;
   const key = punchCacheKey(user, selected, filters);
-  if (punchLoading.has(key)) return punchLoading.get(key);
+  const epoch = punchEpoch;
+  const loadingKey = `${epoch}:${key}`;
+  if (punchLoading.has(loadingKey)) return punchLoading.get(loadingKey);
   const area = String(filters.area ?? '');
   const placeId = area.startsWith('place:') ? area.slice(6) : undefined;
   const assetId = area.startsWith('asset:') ? area.slice(6) : undefined;
@@ -4030,10 +4064,12 @@ async function loadPunchList(selected, filters) {
     status: filters.status || undefined, severity: filters.severity || undefined,
     placeId: placeId || undefined, assetId: assetId || undefined, limit: PUNCH_LIST_LIMIT,
   }).then(rows => {
-    if (session?.user?.id === user && siteId === selected) punchCache.set(key, rows);
+    if (epoch === punchEpoch && session?.user?.id === user && siteId === selected) punchCache.set(key, rows);
     return rows;
-  }).finally(() => punchLoading.delete(key));
-  punchLoading.set(key, loading);
+  }).finally(() => {
+    if (punchLoading.get(loadingKey) === loading) punchLoading.delete(loadingKey);
+  });
+  punchLoading.set(loadingKey, loading);
   return loading;
 }
 function renderPunch() {
@@ -4064,10 +4100,11 @@ function renderPunch() {
   if (!cached) {
     $('#main').setAttribute('aria-busy', 'true');
     list.innerHTML = `<p role="status">${t('loading')}</p>`;
+    const requestEpoch = punchEpoch;
     void loadPunchList(selected, filters).then(() => {
-      if (selected === siteId && view === 'punch') render();
+      if (requestEpoch === punchEpoch && selected === siteId && view === 'punch') render();
     }).catch(error => {
-      if (selected !== siteId || view !== 'punch') return;
+      if (requestEpoch !== punchEpoch || selected !== siteId || view !== 'punch') return;
       $('#main').removeAttribute('aria-busy');
       list.innerHTML = `<p role="alert">${esc(punchErrorMessage(error, t))}</p>`;
     });
@@ -8133,7 +8170,7 @@ function selectSite(id) {
   if (typeof itpCache !== 'undefined') { itpCache.clear(); itpLoading.clear(); }
   if (typeof itpReferenceCache !== 'undefined') itpReferenceCache.clear();
   if (typeof itpReferenceLoading !== 'undefined') itpReferenceLoading.clear();
-  if (typeof punchCache !== 'undefined') { punchCache.clear(); punchLoading.clear(); }
+  if (typeof punchCache !== 'undefined') { punchCache.clear(); punchLoading.clear(); punchEpoch++; }
   if (typeof punchReferenceCache !== 'undefined') punchReferenceCache.clear();
   if (typeof punchReferenceLoading !== 'undefined') punchReferenceLoading.clear();
   // The place filter is site-specific: keep it across a site switch and the

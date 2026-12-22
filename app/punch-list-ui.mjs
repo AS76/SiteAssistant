@@ -414,14 +414,28 @@ function responsibleControlsMarkup(item, ctx, prefix) {
   const currentKind = item?.responsibleTeamId ? 'team'
     : item?.responsibleCompanyId ? 'company'
       : (teams.length ? 'team' : companies.length ? 'company' : 'team');
+  // The assigned responsible must always remain selectable, even when the
+  // paged reference list does not contain it (for example an archived record).
+  const teamRows = item?.responsibleTeamId && !teams.some(team => team?.id === item.responsibleTeamId)
+    ? [...teams, { id: item.responsibleTeamId, name: '' }] : teams;
+  const companyRows = item?.responsibleCompanyId && !companies.some(company => company?.id === item.responsibleCompanyId)
+    ? [...companies, { id: item.responsibleCompanyId, name: '' }] : companies;
+  const teamOptionsMarkup = (row, renderCtx) => {
+    const placeholder = `<option value="">${esc(renderCtx.t('punchChooseResponsible'))}</option>`;
+    return placeholder + teamRows.map(team => `<option value="${esc(team.id)}"${row?.responsibleTeamId === team.id ? ' selected' : ''}>${esc(String(team.name ?? '').trim() || renderCtx.t('coreUnknown'))}</option>`).join('');
+  };
+  const companyOptionsMarkup = (row, renderCtx) => {
+    const placeholder = `<option value="">${esc(renderCtx.t('punchChooseResponsible'))}</option>`;
+    return placeholder + companyRows.map(company => `<option value="${esc(company.id)}"${row?.responsibleCompanyId === company.id ? ' selected' : ''}>${esc(String(company.name ?? '').trim() || renderCtx.t('coreUnknown'))}</option>`).join('');
+  };
   const teamSelect = (active) => `<label class="field" for="${esc(prefix)}-responsible-team" data-punch-resp-field="team"${active ? '' : ' hidden'}>
       <span>${esc(t('punchResponsibleTeam'))} *</span>
       <select id="${esc(prefix)}-responsible-team" name="responsibleTeamId" data-punch-resp-select="team"${active ? ' required' : ' disabled'}>${teamOptionsMarkup(item, normalized)}</select>
     </label>`;
-  const teamOptionsMarkup = (row, renderCtx) => {
-    const placeholder = `<option value="">${esc(renderCtx.t('punchChooseResponsible'))}</option>`;
-    return placeholder + renderCtx.teams.map(team => `<option value="${esc(team.id)}"${row?.responsibleTeamId === team.id ? ' selected' : ''}>${esc(String(team.name ?? '').trim() || renderCtx.t('coreUnknown'))}</option>`).join('');
-  };
+  const companySelect = (active) => `<label class="field" for="${esc(prefix)}-responsible-company" data-punch-resp-field="company"${active ? '' : ' hidden'}>
+      <span>${esc(t('punchResponsibleCompany'))} *</span>
+      <select id="${esc(prefix)}-responsible-company" name="responsibleCompanyId" data-punch-resp-select="company"${active ? ' required' : ' disabled'}>${companyOptionsMarkup(item, normalized)}</select>
+    </label>`;
   if (!registryMode) {
     const existingId = item?.responsibleTeamId || item?.responsibleCompanyId || '';
     return `<label class="field" for="${esc(prefix)}-responsible-kind"><span>${esc(t('punchResponsibleKind'))} *</span>
@@ -433,14 +447,6 @@ function responsibleControlsMarkup(item, ctx, prefix) {
         <input id="${esc(prefix)}-responsible-id" name="responsibleId" data-punch-resp-id required maxlength="36" autocomplete="off" value="${esc(existingId)}">
         <small>${esc(t('punchResponsibleIdHint'))}</small></label>`;
   }
-  const companySelect = (active) => `<label class="field" for="${esc(prefix)}-responsible-company" data-punch-resp-field="company"${active ? '' : ' hidden'}>
-      <span>${esc(t('punchResponsibleCompany'))} *</span>
-      <select id="${esc(prefix)}-responsible-company" name="responsibleCompanyId" data-punch-resp-select="company"${active ? ' required' : ' disabled'}>${companyOptionsMarkup(item, normalized)}</select>
-    </label>`;
-  const companyOptionsMarkup = (row, renderCtx) => {
-    const placeholder = `<option value="">${esc(renderCtx.t('punchChooseResponsible'))}</option>`;
-    return placeholder + renderCtx.companies.map(company => `<option value="${esc(company.id)}"${row?.responsibleCompanyId === company.id ? ' selected' : ''}>${esc(String(company.name ?? '').trim() || renderCtx.t('coreUnknown'))}</option>`).join('');
-  };
   return `<label class="field" for="${esc(prefix)}-responsible-kind"><span>${esc(t('punchResponsibleKind'))} *</span>
       <select id="${esc(prefix)}-responsible-kind" name="responsibleKind" data-punch-resp-kind required>
         <option value="team"${currentKind === 'team' ? ' selected' : ''}>${esc(t('punchResponsibleTeam'))}</option>
