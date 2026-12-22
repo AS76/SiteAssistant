@@ -48,6 +48,36 @@ function validityText(validity, timeZone, t) {
   return timeZone ? `${day} · ${esc(timeZone)}` : day;
 }
 
+const fill = (template, values) => String(template).replace(/\{(\w+)\}/g,
+  (match, key) => values[key] ?? match);
+const countValue = value => {
+  const number = Number(value);
+  return Number.isFinite(number) && number > 0 ? number : 0;
+};
+
+// Punch counts are operational leftovers, not a release state. Missing fields
+// are rendered as zero/false so an older payload never invents a block.
+function punchBlock(area, t, punchCreate) {
+  const punch = area?.punch && typeof area.punch === 'object' ? area.punch : {};
+  const open = countValue(punch.open);
+  const blockingOpen = countValue(punch.blocking_open);
+  const bySeverity = punch.by_severity && typeof punch.by_severity === 'object' ? punch.by_severity : {};
+  const blocking = countValue(bySeverity.blocking);
+  const major = countValue(bySeverity.major);
+  const minor = countValue(bySeverity.minor);
+  const blocked = area?.blocked_by_punch === true
+    ? `<p class="area-punch-blocked"><span class="badge" data-area-blocked-by-punch>${esc(t('areaBlockedByPunch'))}</span></p>`
+    : '';
+  const line = open > 0
+    ? fill(t('areaPunchCounts'), { open, blocking_open: blockingOpen, blocking, major, minor })
+    : t('areaNoPunch');
+  const canCreate = punchCreate === true && ['place', 'asset'].includes(area?.kind);
+  const create = canCreate
+    ? `<p class="area-punch-actions"><button type="button" data-command="punch-new" data-punch-kind="${esc(area.kind)}" data-punch-ref="${esc(area.ref_id)}">${esc(t('areaPunchCreate'))}</button></p>`
+    : '';
+  return `${blocked}<p class="note area-punch" data-area-punch="open:blocking">${esc(line)}</p>${create}`;
+}
+
 function usersText(users, t) {
   const rows = Array.isArray(users) ? users : [];
   if (!rows.length) return '—';
@@ -114,7 +144,7 @@ function areaNotes(area, t) {
   return notes.join('');
 }
 
-export function renderHandoverAreas({ areas = [], counts = null, computedAt = null, t }) {
+export function renderHandoverAreas({ areas = [], counts = null, computedAt = null, t, punchCreate = false }) {
   const rows = Array.isArray(areas) ? areas : [];
   const totals = counts || { total: rows.length };
   const countRows = ['not_released', 'released_with_restrictions', 'suspended_or_expired', 'released_for_defined_use'];
@@ -135,6 +165,7 @@ export function renderHandoverAreas({ areas = [], counts = null, computedAt = nu
         · ${esc(t('handoverVersion'))} ${Number(area.revision_number)}
         ${area.ref_status ? ` · ${esc(area.ref_status)}` : ''}</p>
       <p class="note" data-area-reason-text>${esc(t(reasonKeys[area.reason] || 'coreUnknown'))}</p>
+      ${punchBlock(area, t, punchCreate)}
       ${areaNotes(area, t)}
       ${restrictionsBlock(area, t)}
     </li>`).join('')}</ul>` : `<p class="note" data-area-empty>${esc(t('areasEmpty'))}</p>`;
@@ -172,7 +203,7 @@ export function renderAreasUnavailable({ offline = false, message = null, t }) {
 }
 
 export function mountHandoverAreas(root, { api, site, offline = false, t,
-  errorMessage = error => error?.message || 'error', connectivity = null }) {
+  errorMessage = error => error?.message || 'error', connectivity = null, punchCreate = false }) {
   const previous = mounted.get(root);
   previous?.abort?.();
   const controller = new AbortController();
@@ -209,7 +240,7 @@ export function mountHandoverAreas(root, { api, site, offline = false, t,
       const result = await api.listHandoverAreas(site);
       if (!alive() || disconnected || ticket !== generation) return;
       container.innerHTML = renderHandoverAreas({ areas: result?.areas, counts: result?.counts,
-        computedAt: result?.computed_at, t });
+        computedAt: result?.computed_at, t, punchCreate });
     } catch (error) {
       // A lost response leaves no state on screen: the view states that it
       // cannot verify it, and never retries from a cached copy.
