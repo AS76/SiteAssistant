@@ -185,6 +185,23 @@ async function supersededWir(tx, siteId, value) {
   return id;
 }
 
+// A WIR may optionally provide evidence for any hold or witness point on the
+// same site. References explicitly present on the point must match exactly;
+// blank point references impose no constraint on the WIR.
+async function linkedItpPoint(tx, siteId, value, placeId, revisionId) {
+  if (value === undefined || value === null) return null;
+  const id = validId(value, 'itp_point_id');
+  const point = await tx.get(`SELECT id, place_id, document_revision_id FROM itp_points
+    WHERE site_id = ? AND id = ?`, siteId, id);
+  if (!point) fail(404, 'ITP point not found.', 'QUALITY_WIR_ITP_POINT_NOT_FOUND');
+  if ((point.place_id !== null && point.place_id !== placeId)
+    || (point.document_revision_id !== null && point.document_revision_id !== revisionId)) {
+    fail(409, 'The WIR place or document revision does not match the ITP point.',
+      'QUALITY_WIR_ITP_POINT_MISMATCH');
+  }
+  return id;
+}
+
 // The linked NCR is of the same site and still live: a cancelled nonconformance
 // is not a record a failed inspection can be attached to.
 async function linkedNcr(tx, siteId, value) {
@@ -237,6 +254,7 @@ function publicHead(row) {
     assetId: row.asset_id,
     documentRevisionId: row.document_revision_id,
     itpPointCode: row.itp_point_code,
+    itpPointId: row.itp_point_id,
     requestedById: row.requested_by_id,
     requestedAt: iso(row.requested_at),
     inspectorId: row.inspector_id,
@@ -289,8 +307,11 @@ export async function createWir(db, input = {}, user) {
     ? null : validId(payload.document_revision_id, 'document_revision_id');
   const supersedesId = payload.supersedes_wir_id === undefined || payload.supersedes_wir_id === null
     ? null : validId(payload.supersedes_wir_id, 'supersedes_wir_id');
-  // The ITP point is free text for now: recorded as written, never interpreted.
+  // The legacy code remains free text. The optional durable link is independent
+  // and, when both are sent, the id drives ITP reads and the hold release gate.
   const itpPointCode = optionalText(payload.itp_point_code, 'itp_point_code', MAX_ITP_POINT);
+  const itpPointId = payload.itp_point_id === undefined || payload.itp_point_id === null
+    ? null : validId(payload.itp_point_id, 'itp_point_id');
 
   try {
     return await db.transaction(async tx => {
@@ -301,6 +322,7 @@ export async function createWir(db, input = {}, user) {
       const asset = await assetValue(tx, siteId, assetId);
       const revision = await issuedRevision(tx, siteId, revisionId);
       const supersedes = await supersededWir(tx, siteId, supersedesId);
+      const itpPoint = await linkedItpPoint(tx, siteId, itpPointId, place, revision);
 
       // One atomic statement, inside the write transaction: a concurrent create
       // either allocates the next number or waits; no read-then-max exists.
@@ -314,13 +336,13 @@ export async function createWir(db, input = {}, user) {
       const at = new Date().toISOString();
       await tx.run(`INSERT INTO quality_wirs
         (id, site_id, number, display_number, external_reference, title, description,
-         place_id, asset_id, document_revision_id, itp_point_code, requested_by_id,
+         place_id, asset_id, document_revision_id, itp_point_code, itp_point_id, requested_by_id,
          requested_at, inspector_id, inspected_at, outcome_note, quality_ncr_id,
          supersedes_wir_id, status, version, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, NULL, ?,
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, NULL, ?,
           'requested', 1, ?, ?)`,
       id, siteId, number, displayNumber, externalReference, title, description,
-      place, asset, revision, itpPointCode, user.id, at, supersedes, at, at);
+      place, asset, revision, itpPointCode, itpPoint, user.id, at, supersedes, at, at);
       const after = await tx.get('SELECT * FROM quality_wirs WHERE id = ?', id);
       // One act, one audit row: the creation is also the 'requested' event.
       await tx.run(`INSERT INTO quality_wir_events

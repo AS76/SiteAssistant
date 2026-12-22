@@ -6,6 +6,7 @@ import {
   formatQualityInstant, referenceDocumentRevisionLabel, referenceMemberLabel, referencePlaceLabel,
 } from './quality-ui.mjs';
 import { statusGlyphMarkup } from './status-glyphs.mjs';
+import { wirCanWrite, wirStatusKey } from './quality-wir-ui.mjs';
 
 export const formatItpInstant = formatQualityInstant;
 export const QUALITY_ITP_LIST_LIMIT = 500;
@@ -36,7 +37,9 @@ export const itpMessageKeys = Object.freeze([
   'itpActionWaive', 'itpReadyHint', 'itpNotifyHint', 'itpVerifyHint', 'itpVerifyHintWitness', 'itpReleaseHint',
   'itpRejectHint', 'itpWaiveHint', 'itpReasonLabel', 'itpReasonRequired', 'itpNoteOptional',
   'itpProgressItem', 'itpProgressItemChoose', 'itpProgressItemNone', 'itpProgressItemRequired',
-  'itpProgressItemHint', 'itpErrorConflict', 'itpErrorTransition', 'itpErrorCreatorExcluded',
+  'itpProgressItemHint', 'itpLinkedWirs', 'itpNoLinkedWirs', 'itpHoldWirRequired', 'itpWirOpen',
+  'itpWirCreate', 'itpErrorLinkHasWirs',
+  'itpErrorHoldWirRequired', 'itpErrorConflict', 'itpErrorTransition', 'itpErrorCreatorExcluded',
   'itpErrorVerifyForbidden', 'itpErrorLocked', 'itpErrorLinkImmutable', 'itpErrorNotFound',
   'itpErrorProgressItem', 'itpErrorReference',
   'loading', 'cancel', 'save', 'optional', 'coreOnlineOnly', 'coreOnlineHint', 'coreUnknown',
@@ -77,6 +80,7 @@ function context(ctx = {}) {
     documents: Array.isArray(ctx.documents) ? ctx.documents : [],
     progressItems: Array.isArray(ctx.progressItems) ? ctx.progressItems : [],
     progressSelectable: Boolean(ctx.progressSelectable), filters: ctx.filters || {},
+    wirCreate: ctx.wirCreate !== false,
   };
 }
 
@@ -87,6 +91,22 @@ function normalizeEvent(row) {
     event: pick(row, 'event', 'event'), actorId: pick(row, 'actorId', 'actor_id'),
     at: pick(row, 'at', 'at'), note: pick(row, 'note', 'note'),
     version: Number(pick(row, 'version', 'version', 0)),
+  };
+}
+
+function normalizeLinkedWir(row) {
+  if (!row) return null;
+  const number = Number(pick(row, 'number', 'number', 0));
+  const displayNumber = pick(row, 'displayNumber', 'display_number')
+    || (number ? `WIR-${String(number).padStart(4, '0')}` : '');
+  return {
+    id: pick(row, 'id', 'id'),
+    number,
+    displayNumber,
+    title: pick(row, 'title', 'title'),
+    status: pick(row, 'status', 'status'),
+    requestedAt: pick(row, 'requestedAt', 'requested_at'),
+    inspectedAt: pick(row, 'inspectedAt', 'inspected_at'),
   };
 }
 
@@ -108,6 +128,7 @@ export function normalizeQualityItp(row) {
     releasedBy: pick(row, 'releasedBy', 'released_by'), releasedAt: pick(row, 'releasedAt', 'released_at'),
     rejectedBy: pick(row, 'rejectedBy', 'rejected_by'), rejectedAt: pick(row, 'rejectedAt', 'rejected_at'),
     events: Array.isArray(row.events) ? row.events.map(normalizeEvent).filter(Boolean) : [],
+    wirs: Array.isArray(row.wirs) ? row.wirs.map(normalizeLinkedWir).filter(Boolean) : [],
   };
 }
 
@@ -231,6 +252,34 @@ function eventsMarkup(point, ctx) {
     </li>`).join('')}</ol>`;
 }
 
+function linkedWirsMarkup(point, ctx) {
+  const { t, esc, language, role, offline, wirCreate } = context(ctx);
+  const canCreateWir = wirCreate && wirCanWrite(role, offline);
+  const list = point.wirs.length
+    ? `<ul class="itp-wir-list">${point.wirs.map(wir => {
+      const status = wir.status || 'unknown';
+      return `<li data-wir-id="${esc(wir.id)}">
+        <span class="quality-meta"><strong>${esc(wir.displayNumber || '—')}</strong> · ${esc(wir.title || '—')}</span>
+        <span class="badge wir-status wir-status-${esc(status)}">${statusGlyphMarkup(status)}${esc(t(wirStatusKey(status)))}</span>
+        <time datetime="${esc(wir.inspectedAt || '')}">${esc(formatItpInstant(wir.inspectedAt, language))}</time>
+        <button type="button" data-command="itp-wir-open" data-id="${esc(wir.id)}">${esc(t('itpWirOpen'))}</button>
+      </li>`;
+    }).join('')}</ul>`
+    : `<p class="note">${esc(t('itpNoLinkedWirs'))}</p>`;
+  const latest = point.wirs[0];
+  const holdNeedsWir = point.type === 'hold' && point.status === 'verified'
+    && (!latest || !['passed', 'closed'].includes(latest.status));
+  const createAction = canCreateWir
+    ? `<div class="itp-wir-actions"><button type="button" class="primary" data-command="itp-wir-new" data-id="${esc(point.id)}">${esc(t('itpWirCreate'))}</button></div>`
+    : '';
+  return `<section class="itp-wirs">
+    <h3>${esc(t('itpLinkedWirs'))}</h3>
+    ${list}
+    ${holdNeedsWir ? `<p class="note" role="note">${esc(t('itpHoldWirRequired'))}</p>` : ''}
+    ${createAction}
+  </section>`;
+}
+
 function eventForm(point, event, ctx) {
   const { t, esc } = context(ctx);
   const presentation = actionPresentation[event];
@@ -280,6 +329,7 @@ export function itpDetailMarkup(row, ctx = {}) {
     <div><dt>${esc(t('itpRejectedBy'))}</dt><dd>${esc(memberLabel(point.rejectedBy, ctx))}</dd></div>
     <div><dt>${esc(t('itpRejectedAt'))}</dt><dd>${esc(formatItpInstant(point.rejectedAt, language))}</dd></div>
   </dl>`);
+  parts.push(linkedWirsMarkup(point, normalizedContext));
   parts.push(`<h3>${esc(t('itpTimeline'))}</h3>${eventsMarkup(point, ctx)}`);
   const actions = itpActions(point, { role, userId, offline });
   if (point.createdBy && point.createdBy === userId && itpCanVerify(role, offline)
@@ -341,6 +391,8 @@ export function itpErrorMessage(error, translate = key => key, { verifyFamily = 
     ITP_POINT_CREATOR_EXCLUDED: 'itpErrorCreatorExcluded', ITP_POINT_NOT_FOUND: 'itpErrorNotFound',
     ITP_POINT_PROGRESS_ITEM_NOT_FOUND: 'itpErrorProgressItem',
     ITP_POINT_PLACE_NOT_FOUND: 'itpErrorReference', ITP_POINT_REVISION_NOT_FOUND: 'itpErrorReference',
+    ITP_POINT_LINK_HAS_WIRS: 'itpErrorLinkHasWirs',
+    ITP_HOLD_WIR_REQUIRED: 'itpErrorHoldWirRequired',
   };
   if (keys[code]) return translate(keys[code]);
   if (error?.status === 403) return translate(verifyFamily ? 'itpErrorVerifyForbidden' : 'forbidden');

@@ -682,5 +682,11 @@
     "file": "121_itp_points.sql",
     "sqlite": "fb8abc7d1ea54984f1e0df0dd4e8a8fa57054bef37e3791810bbd0341ba44ff8",
     "pg": "8e00a278175a6f21d16cd697dd9aaff414d493fbf5cd7b226a403395dd8c13b8"
+  },
+  {
+    "version": "122",
+    "file": "122_quality_wir_itp_link.sql",
+    "sqlite": "644f6e377ec57ca1297d714397f2c1e7856e468dab8daaa2ede03d7ab516c986",
+    "pg": "2ca74abd01767e744cf15a344c1077df3adb7f71ba00ef25a36b1ed2b1827531"
   }
 ]

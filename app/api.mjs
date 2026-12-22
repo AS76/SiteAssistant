@@ -138,7 +138,7 @@ export const qualityWirFromApi = row => {
 const qualityWirFields = {
   siteId: 'site_id', title: 'title', description: 'description', externalReference: 'external_reference',
   placeId: 'place_id', assetId: 'asset_id', documentRevisionId: 'document_revision_id',
-  itpPointCode: 'itp_point_code', supersedesWirId: 'supersedes_wir_id', version: 'version',
+  itpPointCode: 'itp_point_code', itpPointId: 'itp_point_id', supersedesWirId: 'supersedes_wir_id', version: 'version',
   event: 'event', outcome: 'outcome', note: 'note', qualityNcrId: 'quality_ncr_id',
 };
 export const qualityWirPayload = input => {
@@ -154,6 +154,7 @@ export const qualityWirPayload = input => {
 export const qualityItpFromApi = row => row ? {
   ...camelRecord(row),
   events: Array.isArray(row.events) ? row.events.map(camelRecord) : [],
+  wirs: Array.isArray(row.wirs) ? row.wirs.map(camelRecord) : [],
 } : row;
 const qualityItpFields = {
   siteId: 'site_id', code: 'code', type: 'type', title: 'title',

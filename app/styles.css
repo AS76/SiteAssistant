@@ -1516,6 +1516,9 @@ button.kpi-card-link:hover .kpi-foot strong{text-decoration:underline}
 .itp-inline-form .form-error { margin-block-end: .75rem; }
 .itp-detail .quality-meta .full { grid-column: 1 / -1; }
 .itp-detail .quality-description { white-space: pre-wrap; }
+.itp-wir-list { list-style: none; padding: 0; margin: .5rem 0; display: grid; gap: .5rem; }
+.itp-wir-list li { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
+.itp-wir-actions { margin-top: .5rem; }
 .empty .empty-actions { margin-top: 14px; }
 
 /* Address search: explicit trigger, not autocomplete (OpenStreetMap policy). */

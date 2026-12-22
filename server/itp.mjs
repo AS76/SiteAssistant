@@ -208,8 +208,26 @@ async function readEvents(db, pointId) {
     FROM itp_point_events WHERE point_id = ? ORDER BY version, id`, pointId)).map(publicEvent);
 }
 
+// Linked WIRs remain rows of their own register. This is only a read projection:
+// no WIR state, inspection or attachment is copied into the ITP record.
+async function readWirs(db, row) {
+  const wirs = await db.all(`SELECT id, number, display_number, title, status, requested_at, inspected_at
+    FROM quality_wirs WHERE site_id = ? AND itp_point_id = ?
+    ORDER BY created_at DESC, id DESC`, row.site_id, row.id);
+  return wirs.map(wir => ({
+    id: wir.id,
+    number: Number(wir.number),
+    displayNumber: wir.display_number,
+    title: wir.title,
+    status: wir.status,
+    requestedAt: iso(wir.requested_at),
+    inspectedAt: iso(wir.inspected_at),
+  }));
+}
+
 async function readPoint(db, row) {
-  return { ...publicHead(row), events: await readEvents(db, row.id) };
+  const [events, wirs] = await Promise.all([readEvents(db, row.id), readWirs(db, row)]);
+  return { ...publicHead(row), events, wirs };
 }
 
 export async function createItpPoint(db, input = {}, user) {
@@ -328,6 +346,19 @@ export async function updateItpPoint(db, id, input = {}, user) {
       const placeId = placeProvided ? await placeReference(tx, row.site_id, payload.place_id) : row.place_id;
       const revisionId = revisionProvided
         ? await revisionReference(tx, row.site_id, payload.document_revision_id) : row.document_revision_id;
+      const referenceChanged = (placeProvided && placeId !== row.place_id)
+        || (revisionProvided && revisionId !== row.document_revision_id);
+      if (referenceChanged) {
+        // Serialize reference edits with WIR creation, which locks the site
+        // before checking the point's place and revision.
+        await tx.run('UPDATE sites SET id = id WHERE id = ?', row.site_id);
+        const linkedWir = await tx.get(`SELECT id FROM quality_wirs
+          WHERE site_id = ? AND itp_point_id = ? LIMIT 1`, row.site_id, pointId);
+        if (linkedWir) {
+          fail(409, 'An ITP point with linked WIRs cannot change its place or document revision.',
+            'ITP_POINT_LINK_HAS_WIRS');
+        }
+      }
       const at = new Date().toISOString();
       const updated = await tx.run(`UPDATE itp_points
         SET code = ?, title = ?, acceptance_criteria = ?, place_id = ?, document_revision_id = ?,
@@ -390,6 +421,20 @@ export async function recordItpPointEvent(db, id, input = {}, user) {
         if (event === 'waived') {
           if (row.type !== 'witness') throw invalidTransition('A hold point cannot be waived.');
           if (row.status !== 'ready') throw invalidTransition(`A ${row.status} witness point cannot be waived.`);
+        }
+      }
+
+      if (event === 'released' && row.type === 'hold') {
+        // Keep the established lock order: the progress item was locked above,
+        // then the site row shared with WIR creation and inspection serializes
+        // the release decision with the latest linked WIR state.
+        await tx.run('UPDATE sites SET id = id WHERE id = ?', row.site_id);
+        const latestWir = await tx.get(`SELECT status FROM quality_wirs
+          WHERE site_id = ? AND itp_point_id = ?
+          ORDER BY created_at DESC, id DESC LIMIT 1`, row.site_id, pointId);
+        if (!latestWir || !['passed', 'closed'].includes(latestWir.status)) {
+          fail(409, 'Releasing a hold requires its latest linked WIR to be passed or closed.',
+            'ITP_HOLD_WIR_REQUIRED');
         }
       }
 
