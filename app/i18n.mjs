@@ -68,7 +68,7 @@ export const messages = {
     weeklyReason_equipment: 'Attrezzatura', weeklyReason_crew_availability: 'Disponibilità del team',
     weeklyReason_access_permit: 'Accesso o permesso', weeklyReason_decision_information: 'Decisione o informazione tecnica',
     weeklyReason_interference: 'Interferenza', weeklyReason_environmental: 'Condizioni ambientali',
-    weeklyReason_priority_change: 'Cambio di priorità', weeklyReason_insufficient_confirmation: 'Risolto insufficiente',
+    weeklyReason_priority_change: 'Cambio di priorità', weeklyReason_insufficient_confirmation: 'Riscontro insufficiente',
     weeklyReason_to_determine: 'Da determinare', weeklyReason_other: 'Altro', weeklyReasonOther: 'Altro',
     weeklyFormStructuredConfirmation: 'Conferma strutturata', weeklyFormDiaryEntry: 'Diario',
     weeklyFormAttachment: 'Allegato',

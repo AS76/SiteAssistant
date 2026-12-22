@@ -4782,9 +4782,14 @@ function renderLookahead() {
   // for the old commitment id.
   const back = lookaheadDetailId ? button('lookaheadBack', 'lookahead-back') : '';
   const onlineNow = !(offline || !navigator.onLine);
+  const selected = siteId;
+  const currentWeek = lookaheadSelectedWeek();
+  const cachedWeek = weeklyCache.get(lookaheadCacheKey(session?.user?.id, selected, currentWeek));
+  const weekPublished = Boolean(cachedWeek?.ppc
+    && (normalizeWeekPpc(cachedWeek.ppc).published || normalizeWeekPpc(cachedWeek.ppc).snapshot_id));
   const createAction = !lookaheadDetailId && weeklyCanPropose(role(), !onlineNow)
     ? button('weeklyNew', 'lookahead-new', '', 'primary') : '';
-  const publishAction = !lookaheadDetailId && weeklyCanPublish(role(), !onlineNow)
+  const publishAction = !lookaheadDetailId && weeklyCanPublish(role(), !onlineNow) && !weekPublished
     ? button('weeklyPublish', 'lookahead-publish') : '';
   const actions = back + button('lookaheadReload', 'lookahead-reload') + createAction + publishAction;
   $('#main').innerHTML = heading('lookahead', 'lookaheadSub', actions);
@@ -4792,10 +4797,8 @@ function renderLookahead() {
     $('#main').insertAdjacentHTML('beforeend', empty('coreOnlineOnly', 'coreOnlineHint'));
     return;
   }
-  const selected = siteId;
   const context = lookaheadViewContext();
   const epoch = lookaheadEpoch;
-  const currentWeek = lookaheadSelectedWeek();
   const bounds = lookaheadOffsetBounds();
   const futureWeeks = lookaheadFutureWeeks();
   const navArgs = {
@@ -4812,9 +4815,10 @@ function renderLookahead() {
   if (lookaheadDetailId) {
     void (async () => {
       try {
+        const canAct = Boolean(role()) && role() !== 'viewer';
         const [detail, members] = await Promise.all([
           loadLookaheadDetail(lookaheadDetailId),
-          loadLookaheadMembers(selected),
+          canAct ? loadLookaheadMembers(selected) : Promise.resolve([]),
         ]);
         if (epoch !== lookaheadEpoch) return;
         if (selected === siteId && view === 'lookahead') {
@@ -4877,6 +4881,11 @@ function renderLookahead() {
       }
     }
     if (epoch !== lookaheadEpoch || selected !== siteId || view !== 'lookahead') return;
+    if (data?.ppc && !weekPublished
+      && (normalizeWeekPpc(data.ppc).published || normalizeWeekPpc(data.ppc).snapshot_id)) {
+      render();
+      return;
+    }
     const rows = data?.rows || [];
     if (data?.outcomesOpen) {
       currentList.innerHTML = `<p class="form-error weekly-outcomes-open" role="alert">${esc(t('weeklyErrorWeekOutcomesOpen'))}</p>`;
@@ -10742,7 +10751,7 @@ document.addEventListener('click', handleCoverLinkClick);
 window.addEventListener('hashchange', handleRouteChange);
 window.addEventListener('offline', () => {
   offline = true; renderOffline();
-  if (moduleResources[view] || ['today', 'exceptions', 'places', 'assets', 'registry', 'documents', 'correspondence', 'quality', 'wirs', 'itp'].includes(view)) { closeModal(); render(); }
+  if (moduleResources[view] || ['today', 'exceptions', 'lookahead', 'places', 'assets', 'registry', 'documents', 'correspondence', 'quality', 'wirs', 'itp'].includes(view)) { closeModal(); render(); }
   const sessionsSection = accountSessionsSection();
   if (sessionsSection) showAccountSessionsOffline(sessionsSection);
   void loadAssistantUsage();
@@ -10752,7 +10761,7 @@ for (const breakpoint of ['(width < 640px)', '(min-width: 1180px)']) {
 }
 window.addEventListener('online', () => {
   offline = false; coreCache.clear(); renderOffline();
-  if (moduleResources[view] || ['today', 'tasks', 'exceptions', 'places', 'assets', 'registry', 'documents', 'correspondence', 'quality', 'wirs', 'itp'].includes(view)) render();
+  if (moduleResources[view] || ['today', 'tasks', 'exceptions', 'lookahead', 'places', 'assets', 'registry', 'documents', 'correspondence', 'quality', 'wirs', 'itp'].includes(view)) render();
   const sessionsSection = accountSessionsSection();
   if (sessionsSection) accountSessionsReconnected(sessionsSection);
   void loadAssistantUsage();

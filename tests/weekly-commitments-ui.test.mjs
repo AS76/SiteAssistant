@@ -1142,3 +1142,75 @@ test('the service worker, browser allowlists and styles ship the lookahead modul
     assert.ok(cssSource.includes(selector), `${selector} must be styled`);
   }
 });
+
+test('the commitment list omits the reason segment when statusReasonCode is absent', () => {
+  const rows = WEEKLY_STATUSES.map((status, index) => commitment({
+    id: `commitment-${index}`, status, status_reason_code: null, status_reason_note: null,
+  }));
+  for (const row of rows) {
+    const html = weeklyListMarkup([row], context());
+    assert.doesNotMatch(html, /weeklyReason/, `status ${row.status} must not show a reason key`);
+    assert.doesNotMatch(html, /Altro|Other/);
+  }
+  const withReason = weeklyListMarkup([
+    commitment({ id: 'mancato-1', status: 'mancato', status_reason_code: 'materials' }),
+  ], context());
+  assert.match(withReason, /weeklyReason_materials/);
+});
+
+test('viewer detail render does not request assignable members while acting roles do', async () => {
+  const assignableCalls = [];
+  const viewerUi = lookaheadUi({
+    detail: async () => commitment({ id: 'commitment-1' }),
+    assignable: async (...args) => { assignableCalls.push(args); return []; },
+  });
+  viewerUi.context.role = () => 'viewer';
+  viewerUi.context.lookaheadDetailId = 'commitment-1';
+  viewerUi.context.renderLookahead();
+  await new Promise(resolve => setImmediate(resolve));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(assignableCalls, []);
+  assert.match(viewerUi.nodes['#main'].innerHTML, /weekly-detail/);
+
+  const ownerCalls = [];
+  const ownerUi = lookaheadUi({
+    detail: async () => commitment({ id: 'commitment-1' }),
+    assignable: async (...args) => { ownerCalls.push(args); return []; },
+  });
+  ownerUi.context.lookaheadDetailId = 'commitment-1';
+  ownerUi.context.renderLookahead();
+  await new Promise(resolve => setImmediate(resolve));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(ownerCalls, [['site-1', 'confirmer']]);
+});
+
+test('publish week action is hidden when the selected week already has a published snapshot', async () => {
+  const publishedUi = lookaheadUi({
+    ppc: async () => ({
+      status: 'provisional', published: true, applicable: true, provisional: true,
+      snapshot_id: 'snapshot-1', version: 1,
+    }),
+  });
+  publishedUi.context.renderLookahead();
+  await new Promise(resolve => setImmediate(resolve));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.doesNotMatch(publishedUi.nodes['#main'].innerHTML, /lookahead-publish/);
+
+  const unpublishedUi = lookaheadUi({
+    ppc: async () => ({ status: 'no_plan', published: false }),
+  });
+  unpublishedUi.context.renderLookahead();
+  await new Promise(resolve => setImmediate(resolve));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.match(unpublishedUi.nodes['#main'].innerHTML, /lookahead-publish/);
+});
+
+test('offline and online handlers re-render the lookahead view', () => {
+  const offlineHandler = appSource.slice(appSource.indexOf("window.addEventListener('offline'"),
+    appSource.indexOf("window.addEventListener('online'"));
+  const onlineHandler = appSource.slice(appSource.indexOf("window.addEventListener('online'"),
+    appSource.indexOf("document.addEventListener('visibilitychange'"));
+  assert.match(offlineHandler, /\['today', 'lookahead',/);
+  assert.match(onlineHandler, /\['today', 'tasks', 'lookahead',/);
+  assert.equal(messages.it.weeklyReason_insufficient_confirmation, 'Riscontro insufficiente');
+});
