@@ -789,8 +789,8 @@ function renderOffline() {
   // an offline/online event calls renderOffline() without re-rendering chrome.
   const networkState = typeof $ === 'function' ? $('#network-state') : null;
   if (networkState && networkState.dataset) {
-    networkState.dataset.state = offline ? 'offline' : 'online';
-    networkState.textContent = t(offline ? 'offline' : 'online');
+    networkState.dataset.state = offline ? 'offline' : (pendingOps.length ? 'pending' : 'online');
+    networkState.innerHTML = networkStateMarkup();
   }
   // Without a live session the queue cannot be replayed or discarded: keep the
   // pending badge visible and hide the actions that would discard operations.
@@ -1090,10 +1090,16 @@ function renderChrome() {
   subnav.setAttribute('aria-label', t('hubViewsLabel'));
   nav.hidden = !accountReady && !appChromeLoading;
   subnav.hidden = !subnav.innerHTML || (!accountReady && !appChromeLoading);
+  // Row-2 title (phones) / view label: the current view in the shell language.
+  const viewTitle = $('#view-title');
+  if (viewTitle) viewTitle.textContent = session ? t(navLabel(view)) : '';
+  // Network pill: the real connectivity state, online / offline / pending
+  // queue, shared with renderOffline on connectivity events.
   const networkState = $('#network-state');
   if (networkState) {
-    networkState.dataset.state = offline ? 'offline' : 'online';
-    networkState.textContent = t(offline ? 'offline' : 'online');
+    networkState.dataset.state = offline ? 'offline' : (pendingOps.length ? 'pending' : 'online');
+    networkState.innerHTML = networkStateMarkup();
+    networkState.title = offline || !pendingOps.length ? '' : `${pendingOps.length} ${t('syncPending')}`;
     networkState.hidden = !accountReady && !appChromeLoading;
   }
   $('#skip').textContent = t('skip');
@@ -1168,6 +1174,14 @@ function renderChrome() {
   $('#language').textContent = language === 'it' ? 'EN' : 'IT';
   $('#language').setAttribute('aria-label', language === 'it' ? 'Switch to English' : 'Passa all’italiano');
   $('#language').lang = language === 'it' ? 'en' : 'it';
+}
+// The network pill's compact glyph + state, shared by renderChrome and
+// renderOffline: the offline flag and the pending-ops queue are the only
+// inputs, so no invented state reaches the chrome.
+function networkStateMarkup() {
+  if (offline) return `<span aria-hidden="true">▲</span> ${t('offline')}`;
+  if (pendingOps.length) return `<span aria-hidden="true">▲</span> ${pendingOps.length}`;
+  return `<span aria-hidden="true">●</span> ${t('online')}`;
 }
 let aiScope = null, aiMessages = [], aiBusy = false, aiError = null;
 const aiNoticedSites = new Set();
@@ -5844,7 +5858,12 @@ function handleRouteChange() {
     else if (view !== 'today' || originContext?.generalList !== true) originContext = null;
   }
   if (view !== 'report') reportPrintIntent = null;
-  closeModal(); render(); $('#main').focus();
+  // B1: return the content to the top on every view change and focus the main
+  // region without letting the focus jump scroll the sticky top bar onto the
+  // heading. The login-panel path above early-returns and keeps its scroll.
+  closeModal(); render();
+  if (typeof window.scrollTo === 'function') window.scrollTo(0, 0);
+  $('#main').focus({ preventScroll: true });
 }
 
 let loginRetryUntil = 0, loginRetryTimer;

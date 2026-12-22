@@ -359,7 +359,7 @@ test('existing offline mirror reloads Today with cached resources and a derived 
 test('actual bootstrap and hash listener land on Today when the hash is empty and allow returning to Overview', () => {
   const listeners = {}, location = { hash: '' };
   let renders = 0, scrolled = 0;
-  const context = { initialView, location, window: { innerWidth: 390, addEventListener: (event, fn) => { listeners[event] = fn; } },
+  const context = { initialView, location, window: { innerWidth: 390, scrollTo() {}, addEventListener: (event, fn) => { listeners[event] = fn; } },
     closeModal() {}, render: () => renders++, $: selector => selector === '#login-panel'
       ? { scrollIntoView() { scrolled++; }, querySelector: () => null } : { focus() {} } };
   const bootstrap = source.split('\n').find(line => line.startsWith('let view ='));
@@ -394,7 +394,7 @@ test('the shell renders the six-slot bottom bar on mobile and the hub bar with s
     context.window = { matchMedia: query => ({ matches: query.includes('1180') ? width >= 1180 : width < 640 }) };
     context.document = { documentElement: {}, querySelector: () => ({ classList: { toggle() {} } }) }; context.sessionStorage = { getItem: () => null };
     Object.assign(context, {
-      language: 'it', loading: false, offline: false, renderOffline() {}, renderAssistantChrome() {}, renderPrivacyBanner() {},
+      language: 'it', loading: false, offline: false, pendingOps: [], renderOffline() {}, renderAssistantChrome() {}, renderPrivacyBanner() {},
       currentSite: () => undefined, icon: key => `<svg data-icon="${key}"></svg>`,
       navLabel, navHubs, hubForView, renderHubBar, renderSubStrip, renderMobileNav,
       contactHref: () => '/privacy?lang=it', noticeStatusLoaded: true, esc: String,
