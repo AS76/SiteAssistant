@@ -907,7 +907,6 @@ function showDemoInfo() {
     <ul>
       <li>${esc(t('demoInfoLogistics'))}</li>
       <li>${esc(t('demoInfoCountryModules'))}</li>
-      <li>${esc(t('demoInfoQualityAcceptance'))}</li>
       <li>${esc(t('demoInfoLocationHierarchy'))}</li>
     </ul>
     <p>${esc(t('demoInfoAssistant'))}</p>
