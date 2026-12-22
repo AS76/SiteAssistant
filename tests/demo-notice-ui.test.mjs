@@ -43,7 +43,7 @@ test('the demo pill opens the complete Demo dialog (notes, language, GitHub feed
     for (const key of ['demoInfoEnvironment', 'demoInfoService', 'demoInfoAssistant', 'demoInfoReset', 'demoInfoRetention', 'demoLanguageNote']) {
       assert.ok(content.includes(`<p>${labels[key]}</p>`), key);
     }
-    const limitKeys = ['demoInfoLogistics', 'demoInfoCountryModules', 'demoInfoQualityAcceptance', 'demoInfoLocationHierarchy'];
+    const limitKeys = ['demoInfoLogistics', 'demoInfoCountryModules', 'demoInfoLocationHierarchy'];
     assert.deepEqual([...content.matchAll(/<li>(.*?)<\/li>/g)].map(match => match[1]), limitKeys.map(key => labels[key]));
     assert.ok(content.includes('https://github.com/AS76/SiteAssistant/issues'));
     assert.ok(content.includes(`<h3>${labels.demoInfoLimits}</h3>`));
@@ -54,7 +54,7 @@ test('the demo dialog strings exist in both languages and IT/EN key parity holds
   const keys = [
     'demoInfoTitle', 'demoInfoEnvironment', 'demoInfoService', 'demoInfoAssistant', 'demoInfoReset', 'demoInfoRetention',
     'demoLanguageLabel', 'demoLanguageNote', 'demoNoticeFeedback', 'demoInfoLimits',
-    'demoInfoLogistics', 'demoInfoCountryModules', 'demoInfoQualityAcceptance', 'demoInfoLocationHierarchy',
+    'demoInfoLogistics', 'demoInfoCountryModules', 'demoInfoLocationHierarchy',
   ].sort();
   for (const key of keys) assert.equal(typeof messages.it[key], 'string', `it: ${key}`);
   for (const key of keys) assert.equal(typeof messages.en[key], 'string', `en: ${key}`);
