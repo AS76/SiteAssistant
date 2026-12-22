@@ -1,13 +1,13 @@
 ---
-title: "Registri qualità: NCR e WIR"
-description: 'Registro NCR e richieste di ispezione (WIR): numerazione per cantiere, cicli di vita e prove distinte.'
+title: "Registri qualità: NCR, WIR, ITP e rimanenze"
+description: 'Registro NCR, richieste di ispezione (WIR), punti ITP e rimanenze: numerazione per cantiere, cicli di vita e prove distinte.'
 ---
 
 import Shot from '../../../components/Shot.astro';
 
-Il modulo `quality` ospita due registri distinti. Il **registro NCR** (*non conformance report*, rapporto di non conformità) tiene le non conformità di un cantiere rispetto a quanto richiesto; il **registro WIR** (*work inspection request*, richiesta di ispezione dei lavori) chiede l'ispezione di un'opera e ne registra l'esito. Entrambi usano un numero unico nel cantiere e una storia di eventi in sola aggiunta.
+Il modulo `quality` ospita quattro registri distinti. Il **registro NCR** (*non conformance report*, rapporto di non conformità) tiene le non conformità di un cantiere rispetto a quanto richiesto; il **registro WIR** (*work inspection request*, richiesta di ispezione dei lavori) chiede l'ispezione di un'opera e ne registra l'esito; i **punti ITP** (*inspection and test plan*) registrano hold e witness con verifica, rilascio e blocco dell'avanzamento; le **rimanenze** (*punch list*) tengono i lavori residui su luogo o asset. Questa pagina descrive NCR e WIR; ITP e rimanenze hanno le loro pagine dedicate. NCR e WIR usano un numero unico nel cantiere e una storia di eventi in sola aggiunta.
 
-Il registro vive nel modulo `quality`, spento per impostazione predefinita: i preset **Minimo** e **Standard** non lo concedono, il **Completo** sì, la colonna è presente nella tabella [Accessi per modulo](../../concetti/utenti-ruoli/#accessi-per-modulo) e l'accesso si concede da lì o con `PUT /api/member-access`. La voce **Non conformità (NCR)** apre il registro NCR: elenco con filtri per stato e gravità, creazione e modifica della bozza, dettaglio con risposte immutabili e numerate, accettazione o rifiuto della risposta, verifica della risoluzione con nota e almeno un allegato, chiusura e annullamento, allegati. Legge chi ha il modulo; scrivono owner ed editor, mentre accettazione, rifiuto e verifica spettano a chi vanta la capacità `verify`. Vedi [API REST](../../riferimento/api/#registro-ncr).
+I registri vivono nel modulo `quality`, spento per impostazione predefinita: i preset **Minimo** e **Standard** non lo concedono, il **Completo** sì, la colonna è presente nella tabella [Accessi per modulo](../../concetti/utenti-ruoli/#accessi-per-modulo) e l'accesso si concede da lì o con `PUT /api/member-access`. La voce **Non conformità (NCR)** apre il registro NCR: elenco con filtri per stato e gravità, creazione e modifica della bozza, dettaglio con risposte immutabili e numerate, accettazione o rifiuto della risposta, verifica della risoluzione con nota e almeno un allegato, chiusura e annullamento, allegati. Legge chi ha il modulo; scrivono owner ed editor, mentre accettazione, rifiuto e verifica spettano a chi vanta la capacità `verify`. Vedi [API REST](../../riferimento/api/#registro-ncr).
 
 <Shot
   src="/images/2026-12/quality-ncr-desktop.png"
@@ -76,7 +76,7 @@ La richiesta riporta:
 - un **riferimento esterno** facoltativo;
 - un **asset** facoltativo del cantiere;
 - una **revisione di documento** facoltativa, che deve essere già emessa nel cantiere;
-- un **punto ITP** facoltativo, testo libero registrato così com'è finché il registro ITP non esiste;
+- un **punto ITP** facoltativo dello stesso cantiere: la WIR può fornire evidenza a un punto hold o witness; se il punto indica luogo o revisione di documento, la WIR deve riportare gli stessi riferimenti;
 - una **WIR sostituita** facoltativa, dello stesso cantiere.
 
 Il numero è progressivo per cantiere e si alloca in modo atomico alla creazione; il numero visibile ha la forma `WIR-0001`. La richiesta non si modifica: dopo la creazione si aggiungono solo eventi, e ogni scrittura porta la `version` letta, con conflitto su una versione superata.
@@ -85,12 +85,20 @@ Il numero è progressivo per cantiere e si alloca in modo atomico alla creazione
 
 L'ispezione è un atto separato da chi ha fatto la richiesta: chi ha richiesto la WIR non può ispezionarla. L'ispezione registra un esito, `passed` o `failed`, con una nota; un esito negativo richiede un motivo e può collegare un NCR dello stesso cantiere non annullato.
 
-Dopo l'ispezione il fascicolo diventa prova: gli allegati sono congelati, la chiusura è ammessa solo da un esito `passed`, e l'annullamento solo finché la richiesta è `requested`, con nota. Gli stati sono `requested`, `passed`, `failed`, `closed` e `cancelled`.
+Dopo l'ispezione il fascicolo diventa prova: gli allegati sono congelati, la chiusura è ammessa solo da un esito `passed`, e l'annullamento solo finché la richiesta è `requested`, con nota. Gli stati sono `requested`, `passed`, `failed`, `closed` e `cancelled`. Una WIR collegata a un punto ITP conta per il rilascio dell'hold: il rilascio richiede che l'ultimo esito della WIR collegata sia `passed` o `closed`.
 
 ### Accesso e allegati
 
 Il registro vive nel modulo `quality`, spento per impostazione predefinita. Legge chi ha il modulo; creano, chiudono e annullano owner, editor e site manager; l'ispezione spetta a chi vanta la capacità `verify`. Gli allegati seguono le regole dei documenti dei messaggi al cliente — 10 MiB e lo stesso elenco di tipi — e li caricano ed eliminano owner ed editor, solo finché la richiesta è `requested`. Dopo l'ispezione si possono leggere e scaricare, non cambiare. Vedi [API REST](../../riferimento/api/#registro-wir).
 
+## Punti ITP
+
+Il registro dei **punti ITP** (*inspection and test plan*) tiene i punti **hold** (bloccanti) e **witness** (presenza), con stati `planned`, `ready`, `verified`, `released` e `rejected`. Verifica, rilascio, rifiuto e rinuncia spettano a una persona diversa dal creatore. Un hold non rilasciato blocca le dichiarazioni di avanzamento sulla voce collegata; il rilascio di un hold richiede una WIR collegata con ultimo esito `passed` o `closed`. Un witness non blocca mai. Vedi [Punti ITP](../punti-itp/).
+
+## Rimanenze (punch list)
+
+Il registro delle **rimanenze** tiene i lavori residui su un luogo o un asset, con gravità `blocking`, `major` o `minor` e ciclo di vita `open`, `in_progress`, `resolved`, `verified`, `closed` e `rejected`. Una rimanenza bloccante in stato non terminale blocca rilascio e uso dell'area collegata; la vista Aree ne mostra i conteggi. Vedi [Rimanenze](../rimanenze/).
+
 ## Audit
 
-Ogni atto su NCR e WIR lascia una riga nel registro di audit. La cronologia degli eventi è in sola aggiunta e ogni evento porta autore, istante e versione del rapporto o della richiesta.
+Ogni atto su NCR, WIR, punti ITP e rimanenze lascia una riga nel registro di audit. La cronologia degli eventi è in sola aggiunta e ogni evento porta autore, istante e versione del rapporto, della richiesta, del punto o della rimanenza.

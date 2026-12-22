@@ -1,0 +1,35 @@
+---
+title: Eccezioni
+description: Dashboard delle sette regole cross-modulo, ambito cantiere o tutti i cantieri, urgenza e dati non disponibili distinti dallo zero.
+---
+
+La vista **Eccezioni** vive nell'hub **La Regia** ed è un aggregatore in **sola lettura** su più moduli del cantiere: non modifica righe e non inventa zeri. Richiede la connessione; offline mostra un avviso. Ogni regola legge il proprio registro solo se il modulo è concesso al cantiere e al membro.
+
+## Ambito, filtri e lettura
+
+- **Ambito**: l'interruttore **Tutti i cantieri accessibili** passa dal solo cantiere attivo a tutti i cantieri in cui hai un ruolo; l'ambito corrente è scritto in testa.
+- **Filtri**: regola, urgenza (**Critica**, **Alta**, **Attenzione**) e **Aggiorna**. La riga di riepilogo dichiara ambito, ora dell'aggiornamento e regole attive su sette.
+- **Indicatori**: le criticità per urgenza e, se ci sono, le **Regole non disp.**
+- **Apri** su una riga apre il dettaglio nel modulo di origine con il banner **Aperto da Eccezioni**; **Torna a Eccezioni** riporta alla dashboard.
+
+## Le sette regole
+
+| Regola | Modulo | Che cosa segnala | Soglia predefinita |
+| :-- | :-- | :-- | :-- |
+| **NCR aperte oltre soglia** | Qualità | NCR non chiusi né annullati da almeno il numero di giorni operativi indicato; critica se la gravità è critica o l'età raggiunge il doppio della soglia | 7 giorni |
+| **WIR in attesa di ispezione** | Qualità · WIR | WIR ancora `requested` da almeno la soglia; critica se legata a un hold o da almeno 3 giorni | 0 giorni |
+| **Hold point non rilasciati** | Qualità · ITP | Hold attivi non rilasciati: `ready`, `verified`, `rejected` o `planned` con inizio pianificato raggiunto; l'inizio pianificato futuro resta fuori salvo richiesta esplicita | Soglia attiva |
+| **Rimanenze bloccanti aperte** | Qualità · Rimanenze | Rimanenze `blocking` in stato non terminale da almeno la soglia; critica se aperta/in corso da oltre 3 giorni o su un'area del fascicolo pubblicato | 0 giorni |
+| **Impegni mancati senza motivo** | Attività | Impegni `mancato` negli ultimi 14 giorni con causa assente, «Da determinare» o «Altro» senza nota | 14 giorni |
+| **Presenze mancanti sul giorno operativo** | Presenze | Fonte presenze configurata e nessuna giornata registrata oggi dopo la tolleranza indicata | 0 minuti |
+| **Corrispondenza senza riscontro** | Corrispondenza | Corrispondenza aperta che richiede risposta, scaduta o oltre la soglia dalla trasmissione o dalla creazione | 7 giorni |
+
+Le soglie sono mostrate in testa e l'API accetta i parametri corrispondenti (`ncr_days`, `wir_days`, `punch_days`, `correspondence_days`, `commitments_days`, `attendance_grace_minutes`). L'elenco complessivo è limitato dalla pagina e ogni regola conserva il proprio conteggio.
+
+## Dati non disponibili, mai un falso zero
+
+Una regola senza fonte dati non mostra `0`: mostra **Dato non disponibile** con il motivo (per esempio **Fonte presenze non configurata**, **Nessun piano impegni settimanali registrato**, **Errore lettura dati** o **Errore lettura per timeout**) e il conteggio resta vuoto.
+
+Quando solo una parte delle regole è disponibile, la vista dichiara **Copertura parziale** con il numero di regole senza dati e le tiene visibili anche se filtri la regola o l'urgenza. Il banner di calma **✓ Nessuna eccezione aperta sui dati verificati** compare solo se tutte le regole applicabili hanno dati e contano zero. Una regola il cui modulo è negato su tutti i cantieri dell'ambito viene omessa, non conteggiata come zero.
+
+Ogni regola senza eccezioni resta riassunta nella sezione richiudibile **Regole senza eccezioni**, così l'assenza di segnalazioni è esplicita. Le regole con eccezioni sono ordinate per urgenza e priorità; un'eccezione mai vista in un modulo nascosto dal tuo ruolo non compare.

@@ -1,0 +1,49 @@
+---
+title: Punti ITP
+description: "Registro dei punti di ispezione e prova: hold e witness, verifica, rilascio, rinuncia e blocco dell'avanzamento."
+---
+
+La vista **Punti ITP** (*inspection and test plan*) è il registro dei punti di ispezione e prova del cantiere. Vive nell'hub **Assurance**, nel modulo `quality`, spento per impostazione predefinita: i preset **Minimo** e **Standard** non lo concedono, il **Completo** sì; la colonna è nella tabella [Accessi per modulo](../../concetti/utenti-ruoli/#accessi-per-modulo) e l'accesso si concede da lì o con `PUT /api/member-access`. Leggono tutti i membri con il modulo; creano e aggiornano owner, editor e site manager. Verifica, rifiuto, rilascio e rinuncia richiedono la capacità `verify` e spettano a una persona diversa dal creatore del punto. La vista richiede la connessione: offline mostra un avviso e non compone moduli.
+
+Il modulo `quality` ospita anche i [registri NCR e WIR](../qualita/) e le [rimanenze](../rimanenze/).
+
+## Tipi di punto
+
+- **hold** (bloccante): richiede un'**attività collegata** dello stesso cantiere, cioè una voce di [Avanzamento](../avanzamento/). Un hold non rilasciato blocca le dichiarazioni di avanzamento su quella voce; un hold verificato o rifiutato resta bloccante.
+- **witness** (presenza): non blocca mai l'avanzamento. L'attività collegata è facoltativa.
+
+Il punto nasce nello stato **Pianificato**. La creazione richiede codice, tipo, titolo (fino a 300 caratteri) e criterio di accettazione (fino a 20.000 caratteri); luogo e revisione di documento sono facoltativi e devono appartenere al cantiere. L'attività collegata non si cambia dopo la creazione. Un punto modificabile solo in stato `planned` può aggiornare codice, titolo, criterio, luogo e revisione; luogo e revisione non si cambiano più quando il punto ha WIR collegate.
+
+L'elenco ha filtri per stato e tipo e mostra al massimo **500** punti: oltre quel limite la vista lo dichiara e invita a restringere i filtri.
+
+## Stati e atti distinti
+
+| Stato | Significato |
+| :-- | :-- |
+| `planned` | Pianificato, non ancora pronto |
+| `ready` | Pronto alla verifica |
+| `verified` | Verificato, in attesa di rilascio |
+| `released` | Rilasciato |
+| `rejected` | Rifiutato |
+
+Le azioni disponibili dipendono da stato, tipo, ruolo e autore:
+
+- **Segna come pronto** porta un punto `planned` a `ready`; può farlo chi scrive nel registro.
+- **Registra notifica** è disponibile solo per un witness `ready`. È un evento con attore e istante: non cambia lo stato e avanza la versione.
+- **Verifica** e **Rifiuta** sono ammessi su un punto `ready` e richiedono la capacità `verify`. Il rifiuto richiede un motivo di almeno 3 caratteri. Il creatore non può verificare né rifiutare il proprio punto.
+- **Rilascia** è un atto distinto dalla verifica: è ammesso su un punto `verified` e richiede la capacità `verify`; autorizza a proseguire. Per un hold **solo** lo stato `released` sblocca l'avanzamento.
+- **Rinuncia alla presenza** è ammessa solo per un witness `ready`, con motivo di almeno 3 caratteri, e porta il punto a `released` con l'indicazione «Rilasciato per rinuncia alla presenza».
+
+Un hold verificato o rifiutato non è rilasciato e continua a bloccare. La cronologia è in sola aggiunta: ogni evento conserva autore, istante, nota e versione, e ogni scrittura richiede la versione letta; se il punto è cambiato nel frattempo il dettaglio si ricarica con un messaggio invece di sovrascrivere.
+
+## Blocco dell'avanzamento
+
+Una dichiarazione di avanzamento su una voce collegata a un hold non rilasciato viene rifiutata dal server con `ITP_HOLD_POINT_BLOCKING`. Lo sblocco arriva dal rilascio dell'hold, non dalla sua verifica. Il witness non entra in questo controllo.
+
+La regola **Hold point non rilasciati** della vista [Eccezioni](../eccezioni/) segnala gli hold attivi non rilasciati; il collegamento apre il punto nel registro ITP.
+
+## Collegamento alle WIR
+
+Il dettaglio del punto mostra le **WIR collegate** e, per chi può scrivere nel registro WIR, il comando **Crea WIR per questo punto**. La WIR conserva il proprio numero, stato, ispezione e allegati: il collegamento è una relazione, non una copia.
+
+Per rilasciare un hold serve una WIR collegata il cui **ultimo esito** sia `passed` o `closed`: senza, il server rifiuta il rilascio con `ITP_HOLD_WIR_REQUIRED`. Una WIR può indicare un punto ITP dello stesso cantiere; se il punto ha già un luogo o una revisione di documento, la WIR deve portare gli stessi riferimenti. Vedi [Registro WIR](../qualita/#registro-wir) e [Rimanenze](../rimanenze/).

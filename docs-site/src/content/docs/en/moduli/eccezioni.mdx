@@ -1,0 +1,35 @@
+---
+title: Exceptions
+description: Cross-module dashboard of the seven rules, single-site or all-sites scope, urgency and unavailable data kept distinct from zero.
+---
+
+The **Exceptions** view lives in the **La Regia** hub and is a **read-only** aggregator across several site modules: it changes no rows and invents no zeros. It requires a connection; offline it shows a notice. Each rule reads its own register only when the module is granted to the site and the member.
+
+## Scope, filters and reading
+
+- **Scope**: the **All accessible sites** switch moves from the active site only to every site where you hold a role; the current scope is written at the top.
+- **Filters**: rule, urgency (**Critical**, **High**, **Attention**) and **Refresh**. The summary line states scope, refresh time and active rules out of seven.
+- **Indicators**: counts by urgency and, when present, the **Unavailable rules** count.
+- **Open** on a row opens the detail in the source module with the **Opened from Exceptions** banner; **Back to Exceptions** returns to the dashboard.
+
+## The seven rules
+
+| Rule | Module | What it flags | Default threshold |
+| :-- | :-- | :-- | :-- |
+| **Open NCRs past threshold** | Quality | NCRs neither closed nor cancelled for at least the listed operational days; critical when severity is critical or age reaches twice the threshold | 7 days |
+| **WIRs awaiting inspection** | Quality · WIR | WIRs still `requested` for at least the threshold; critical when linked to a hold or at least 3 days old | 0 days |
+| **Unreleased hold points** | Quality · ITP | Active unreleased holds: `ready`, `verified`, `rejected` or `planned` whose planned start has been reached; a future planned start stays out unless explicitly requested | Active threshold |
+| **Open blocking punch items** | Quality · Punch list | `blocking` items in a non-terminal state for at least the threshold; critical when open/in progress for over 3 days or on an area in the published dossier | 0 days |
+| **Missed commitments without reason** | Tasks | `mancato` commitments in the last 14 days with a missing cause, "To be determined" or "Other" without a note | 14 days |
+| **Missing attendance on the operational day** | Attendance | Attendance source configured and no work day recorded today after the listed grace period | 0 minutes |
+| **Unanswered correspondence** | Correspondence | Open correspondence requiring an answer, overdue or past the threshold since transmission or creation | 7 days |
+
+Thresholds are shown at the top and the API accepts the matching parameters (`ncr_days`, `wir_days`, `punch_days`, `correspondence_days`, `commitments_days`, `attendance_grace_minutes`). The overall list is bounded by the page and each rule keeps its own count.
+
+## Unavailable data, never a false zero
+
+A rule without a data source does not show `0`: it shows **Data unavailable** with the reason (for example **Attendance source not configured**, **No weekly commitment plan recorded**, **Data read error** or **Read error due to timeout**) and the count stays empty.
+
+When only some rules are available, the view states **Partial coverage** with the number of rules without data and keeps them visible even when you filter rule or urgency. The calm banner **✓ No open exceptions on verified data** appears only when every applicable rule has data and counts zero. A rule whose module is denied on every site in scope is omitted, not counted as zero.
+
+Every rule with no exceptions stays summarised in the collapsible **Rules without exceptions** section, so the absence of findings is explicit. Rules with exceptions are ordered by urgency and priority; an exception never seen in a module hidden from your role does not appear.

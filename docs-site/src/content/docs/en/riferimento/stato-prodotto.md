@@ -36,13 +36,18 @@ This page describes the currently published version. It is deliberately explicit
 - Settings for currency, decimals and separators on amounts. Owners can also set the site's time zone and operational day start.
 - Sortable tables, optional column filters and cards on phones.
 - Mobile navigation with a bottom bar.
-- Desktop navigation grouped in **Operations**, **Site** and **Management**.
+- Desktop navigation organised in five hubs: **La Regia**, **Execution**, **Assurance**, **Logistics** and **Documents & Governance**; **Sites** and **Import status** are reached from the site selector, the Overview or Settings, not from the hubs.
 - Tasks and diary are available to read offline. Task changes and new diary contributions stay queued until synchronisation. Diary corrections and history require a connection.
 - Overview, board, list with filters, CSV export, diary printing.
 - Italian/English interface and responsive layout.
 
 - **NCR register (quality)**: the **Nonconformances (NCR)** view covers the list with status and severity filters, draft creation and editing, immutable responses, accepting or rejecting, resolving with a note and a mandatory attachment, closing and cancelling, and attachments. The `quality` module is off by default: the **Minimal** and **Standard** presets do not grant it, the **Full** one does; the column is in the **Module access** table. Owners and editors write, and verification also belongs to whoever carries the `verify` capability. See [NCR register](../../moduli/qualita/).
 - **Work inspection requests (WIR)**: the **Work inspection requests (WIR)** entry covers a list with status and place filters (at most 500), creation with a required place, a detail view with events and attachments, inspection with outcome and note, linking an NCR on failure, closure and cancellation. The request is not editable; after the inspection attachments are frozen. Same `quality` module, off in the **Minimal** and **Standard** presets and granted by **Full**; owners, editors and site managers create, close and cancel, and inspection belongs to whoever carries the `verify` capability. See [Quality registers](../../moduli/qualita/#wir-register).
+- **ITP points (quality)**: the **ITP points** entry in the **Assurance** hub keeps hold and witness points with states `planned`, `ready`, `verified`, `released` and `rejected`, acceptance criteria, place, document revision, linked activity and linked WIRs. Verification, release, rejection and waiver require the `verify` capability and belong to a person other than the creator; an unreleased hold blocks progress declarations on the linked item and release requires a linked WIR whose latest outcome is `passed` or `closed`. A witness never blocks. Same `quality` module, off in the **Minimal** and **Standard** presets and granted by **Full**; the view requires a connection. See [ITP points](../../moduli/punti-itp/).
+- **Punch list (quality)**: the **Punch list** entry in the **Assurance** hub keeps leftover work on a place or asset with severity `blocking`, `major` or `minor` and states `open`, `in_progress`, `resolved`, `verified`, `closed` and `rejected`. A blocking item in a non-terminal state blocks release and use of the linked area; the Areas view shows its counts and the area-blocked badge. Same `quality` module, off in the **Minimal** and **Standard** presets and granted by **Full**; the view requires a connection. See [Punch list](../../moduli/rimanenze/).
+- **Weekly lookahead and PPC**: the **Weekly lookahead** entry in the **La Regia** hub presents the Monday-to-Monday week computed on the operational day, proposes commitments (`proposto`), lets a non-viewer member take them (`preso`), closes outcomes (`mantenuto`, `mancato`, `annullato`) with structured causes and publishes once per site and week a snapshot. The PPC is computed from the snapshot and the current outcomes of the frozen cohort, distinguishes "No published plan", "Not applicable · 0/0", "Provisional" and "Consolidated", and never treats zero as 100%. Anyone with the `tasks` module reads; owners and editors propose and publish, owners and verifiers close; the view requires a connection. See [Weekly lookahead and PPC](../../moduli/lookahead/).
+- **Exceptions**: the **Exceptions** entry in the **La Regia** hub is a read-only aggregator of the seven cross-module rules — open NCRs past threshold, WIRs awaiting inspection, unreleased ITP holds, open blocking punch items, missed commitments without reason, missing attendance on the operational day and unanswered correspondence — scoped to the active site or all accessible sites, with rule and urgency filters, default thresholds and manual refresh. A rule without a data source stays **Data unavailable** with its reason and never produces a false zero; partial coverage prevents the calm banner. Each rule reads its own module; the view requires a connection. See [Exceptions](../../moduli/eccezioni/).
+- **Handover dossier export**: from the dossier detail **Export dossier** produces a ZIP of the selected revision or of the current published revision, with `manifest.json`, `dossier.json`, `summary.pdf`, attestations and visible attachments; the preview shows file name, **Manifest SHA-256** and generation instant. A draft revision or a dossier without a published revision answers `409 HANDOVER_REVISION_NOT_PUBLISHED`; export requires a connection, available attachment storage and audit log, and is not a digital signature. See [Handover dossier](../../moduli/fascicolo-consegna/#downloading-the-dossier).
 
 ## Available only via API (not in the interface)
 
@@ -61,12 +66,12 @@ This page describes the currently published version. It is deliberately explicit
 - Editing or deleting tasks and deleting diary entries.
 - Editing or deleting imported data: progress, deviations and attendance stay read-only, except the planned hours of progress items.
 - Deleting purchase orders, packages, shipments and receipts.
-- Acceptance criteria, long descriptions, checklists.
+- Acceptance criteria, long descriptions and checklists on tasks.
 - Signatures in the interface.
-- Notifications, calendar, planning and maps.
-- Offline operation of the core module views (Deviations, Site progress, Time bookings, Cost impacts, Tools, Fitness, HSE, Procurement, Correspondence): they require a connection.
+- Notifications, calendar and maps.
+- Offline operation of the core module views (Deviations, Site progress, Time bookings, Cost impacts, Tools, Fitness, HSE, Procurement, Correspondence, ITP points, Punch list, Weekly lookahead, Exceptions): they require a connection.
 - Connectors to ERP, Primavera P6 or other systems.
-- Server-generated PDF reports.
+- Server-generated site PDF reports: the PDF summary in the handover dossier export package is part of the dossier.
 
 ## Limits to know
 

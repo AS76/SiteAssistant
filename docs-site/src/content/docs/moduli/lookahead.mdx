@@ -1,0 +1,61 @@
+---
+title: Lookahead settimanale e PPC
+description: Impegni settimanali proposta-presa-esito, settimana lunedì-lunedì, pubblicazione della settimana e PPC calcolato dallo snapshot.
+---
+
+La vista **Lookahead settimanale** vive nell'hub **La Regia** e poggia sul modulo `tasks`: chi ha il modulo legge il piano e le azioni seguono il ruolo nel cantiere. Tutte le scritture sono online e non entrano nella coda offline; offline la vista mostra un avviso e non compone moduli.
+
+La settimana va da **lunedì a lunedì** ed è calcolata sul giorno operativo del cantiere: la settimana corrente è quella che contiene il giorno operativo corrente. Sotto il titolo, **Settimana precedente** e **Settimana successiva** scorrono le settimane; la striscia in alto mostra le prossime settimane del lookahead (quattro per impostazione predefinita), ognuna con il numero di impegni e il PPC. Sotto compare l'elenco della settimana selezionata; l'elenco mostra al massimo **500** impegni e lo dichiara oltre il limite.
+
+## L'impegno settimanale
+
+Un impegno lega un'attività del cantiere a una promessa verificabile:
+
+- **risultato** e **criterio** osservabile (fino a 4.000 caratteri ciascuno);
+- **giorno promesso**;
+- **responsabile**: una squadra o un'impresa;
+- **forma di conferma**: conferma strutturata (`structured_confirmation`), voce di diario (`diary_entry`) o allegato (`attachment`).
+
+Gli stati sono `proposto`, `preso`, `mantenuto`, `mancato` e `annullato`. La voce **Nuova proposta** crea un impegno in stato `proposto`; owner, editor e il ruolo dimostrativo possono proporre. La proposta resta in attesa della presa da parte di un membro non `viewer`.
+
+### Proposta, presa ed esito
+
+- **Prendi impegno** porta la proposta a `preso`. La presa richiede giorno promesso e forma di conferma; risultato, criterio e responsabile si possono aggiornare in quel momento. Owner ed editor possono trascrivere la presa a nome di un altro membro non `viewer`. La forma di conferma resta fissata alla presa.
+- **Segna mantenuto** e **Segna mancato** chiudono una promessa `preso` e spettano a owner o verificatore. Chi ha preso l'impegno non può chiuderlo.
+- Per **mantenuto** servono un confermatore diverso da chi chiude e da chi ha preso, data e ora della conferma anteriori al termine e la fonte della conferma.
+- **mancato** è ammesso solo dopo il termine. La causa è scelta da un elenco strutturato; per «Altro» e «Da determinare» è obbligatoria anche la nota.
+- **Annulla impegno** conserva storico e causa strutturata. Una proposta può annullarla chi l'ha creata oppure owner o editor; una promessa presa la annulla un owner o un verificatore. Anche qui la nota è obbligatoria per «Altro» e «Da determinare».
+
+Il **termine** di un impegno è l'ora di taglio del giorno operativo successivo al giorno promesso, escluso: un lavoro registrato dopo quel momento è in ritardo anche se verificato più tardi. Ogni scrittura porta la versione letta; un conflitto ricarica il dettaglio con un messaggio e non sovrascrive.
+
+## Pubblicare la settimana
+
+**Pubblica settimana** è disponibile per owner ed editor, online, e fissa uno **snapshot** della settimana:
+
+- entra nello snapshot la coorte degli impegni in stato `preso` con giorno promesso dentro la settimana lunedì-lunedì;
+- lo snapshot conserva impegni, giorni, responsabili e criteri originali; modifiche successive non lo riscrivono;
+- si pubblica **una sola volta per cantiere e settimana**: una seconda pubblicazione risponde con un conflitto;
+- gli impegni presi dopo la pubblicazione non cambiano il denominatore del PPC: la vista li conta a parte come **Aggiunti dopo la pubblicazione**.
+
+La settimana già pubblicata non si ripubblica e le sue promesse restano nella foto dello snapshot.
+
+## Il PPC
+
+Il **PPC** (*percent plan complete*) si calcola dallo **snapshot pubblicato** e dagli esiti correnti della sua coorte, non dalla media di percentuali né dalle promesse aggiunte dopo:
+
+- **numeratore**: impegni `mantenuto` con conferma ammissibile;
+- **denominatore**: impegni congelati nello snapshot;
+- la percentuale è arrotondata a una cifra decimale.
+
+Gli stati mostrati sono distinti:
+
+| Stato | Quando |
+| :-- | :-- |
+| **Nessun piano pubblicato** | La settimana non ha uno snapshot |
+| **Non applicabile · 0/0** | Snapshot pubblicato senza impegni nella coorte: zero non significa 100% |
+| **Provvisorio** | La settimana non è ancora conclusa; il conto degli esiti aperti è visibile |
+| **Consolidato** | Settimana conclusa con esiti chiusi |
+
+Se la settimana è conclusa e restano esiti aperti, il server rifiuta il calcolo consolidato con `WEEK_OUTCOMES_OPEN`: la vista lo segnala invece di mostrare un PPC consolidato. La vista mostra anche le **cancellazioni** raggruppate per causa, gli **aggiunti dopo la pubblicazione** (totali, aperti, mantenuti) e, quando esiste, la versione e l'istante di pubblicazione dello snapshot.
+
+L'impegno **mancato senza motivo** è segnalato dalla regola omonima nella vista [Eccezioni](../eccezioni/). Il limite e le azioni seguono il ruolo: un `viewer` legge senza scrivere.

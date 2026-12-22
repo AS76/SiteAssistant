@@ -41,9 +41,18 @@ An execution link declares that an execution transition (on a WBS node, a task o
 
 Declaring a link requires the current published revision of the dossier. The link keeps the area and the target as they were when it was declared. A role with read-only access can view links but cannot declare or revoke them.
 
+## Downloading the dossier
+
+In the dossier detail the **Export dossier** panel downloads a ZIP package of the selected revision, or of the current published revision when you select no other. **Export dossier** is enabled only for a revision that is not a draft; when no eligible revision exists or the selection is a draft, the view says so and disables the command. The server also refuses a draft or a dossier without a published revision with `409 HANDOVER_REVISION_NOT_PUBLISHED`. The view requires a connection.
+
+The package contains `manifest.json`, `dossier.json`, a `summary.pdf` summary, the attestations and the revision's attachments visible to your role. References you cannot read are excluded and counted without exposing identifiers; in that case the revision hash status is "not verifiable in selection". The server recomputes attachment sizes and `sha256` and declares any mismatch without blocking the export. An export over the limits of **200 attachments**, **5,000 references** or **256 MiB** of attachments in total answers with a dedicated error.
+
+On a successful export the view shows the file name, the **Manifest SHA-256** and the generation instant; the same manifest `sha256` travels in the HTTP header `X-Export-SHA256`. Export first writes a row in the audit trail and does not start if attachment storage or the audit log are unavailable. The package is a verifiable copy of the recorded data: it is not a digital or qualified signature and adds no release decisions.
+
 :::caution[If something does not add up]
 - **Area state is "Not released":** there is no valid release decision for the dossier, or the current revision no longer contains the area. Check the recorded decision.
 - **State is "Suspended or expired":** the suspension is active or the validity has passed. This is not an interface error.
 - **I cannot declare a link:** the current published revision is missing, or your role cannot read the modules of the targets.
+- **Export dossier is disabled:** there is no eligible revision or the selected one is a draft; publish the revision or select a published one. The server also answers `409` to a draft.
 - **Offline:** the state cannot be verified; the view does not show a saved state.
 :::

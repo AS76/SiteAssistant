@@ -1,0 +1,49 @@
+---
+title: ITP points
+description: "Inspection and test point register: hold and witness points, verification, release, waiver and progress blocking."
+---
+
+The **ITP points** (*inspection and test plan*) view is the site's inspection and test point register. It lives in the **Assurance** hub, in the `quality` module, off by default: the **Minimal** and **Standard** presets do not grant it, the **Full** one does; the column is in the [Module access](../../concetti/utenti-ruoli/#module-access) table and access is granted there or with `PUT /api/member-access`. Every member with the module can read; owners, editors and site managers create and update. Verification, rejection, release and waiver require the `verify` capability and belong to a person other than the point's creator. The view requires a connection: offline it shows a notice and composes no forms.
+
+The `quality` module also hosts the [NCR and WIR registers](../qualita/) and the [punch list](../rimanenze/).
+
+## Point types
+
+- **hold** (blocking): requires a **linked activity** on the same site, that is a [Site progress](../avanzamento/) item. An unreleased hold blocks progress declarations on that item; a verified or rejected hold is still blocking.
+- **witness** (attendance): never blocks progress. The linked activity is optional.
+
+The point starts in state **Planned**. Creation requires code, type, title (up to 300 characters) and acceptance criterion (up to 20,000 characters); place and document revision are optional and must belong to the site. The linked activity cannot be changed after creation. A point is editable only while `planned` and can update code, title, criterion, place and revision; place and revision can no longer change once the point has linked WIRs.
+
+The list has status and type filters and shows at most **500** points: past that limit the view says so and asks you to narrow the filters.
+
+## States and distinct acts
+
+| State | Meaning |
+| :-- | :-- |
+| `planned` | Planned, not ready yet |
+| `ready` | Ready for verification |
+| `verified` | Verified, awaiting release |
+| `released` | Released |
+| `rejected` | Rejected |
+
+The available actions depend on state, type, role and author:
+
+- **Mark as ready** moves a `planned` point to `ready`; writers on the register can do it.
+- **Record notification** is available only for a `ready` witness. It is an event with actor and instant: it does not change the state and advances the version.
+- **Verify** and **Reject** are allowed on a `ready` point and require the `verify` capability. Rejection requires a reason of at least 3 characters. The creator cannot verify or reject their own point.
+- **Release** is an act distinct from verification: it is allowed on a `verified` point and requires the `verify` capability; it authorises work to proceed. For a hold, **only** the `released` state unblocks progress.
+- **Attendance waiver** is allowed only for a `ready` witness, with a reason of at least 3 characters, and moves the point to `released` marked "Released by attendance waiver".
+
+A verified or rejected hold is not released and keeps blocking. The history is append-only: every event keeps author, instant, note and version, and every write requires the version it read; if the point changed in the meantime the detail reloads with a message instead of overwriting.
+
+## Progress blocking
+
+A progress declaration on an item linked to an unreleased hold is refused by the server with `ITP_HOLD_POINT_BLOCKING`. Release of the hold lifts the block, not verification. A witness does not enter this check.
+
+The **Unreleased hold points** rule in the [Exceptions](../eccezioni/) view flags active unreleased holds; the link opens the point in the ITP register.
+
+## Link to WIRs
+
+The point detail shows the **linked WIRs** and, for whoever can write in the WIR register, the **Create WIR for this point** command. The WIR keeps its own number, state, inspection and attachments: the link is a relation, not a copy.
+
+Releasing a hold requires a linked WIR whose **latest outcome** is `passed` or `closed`: without it, the server refuses the release with `ITP_HOLD_WIR_REQUIRED`. A WIR can name an ITP point on the same site; when the point already carries a place or document revision, the WIR must carry the same references. See [WIR register](../qualita/#wir-register) and [Punch list](../rimanenze/).
