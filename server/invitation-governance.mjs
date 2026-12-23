@@ -139,26 +139,26 @@ async function appendEvent(tx, requestId, event, actor, at, note) {
   const head = await tx.get('SELECT version FROM invitation_requests WHERE id = ?', requestId);
   if (!head) throw notFound();
   await tx.run(`INSERT INTO invitation_request_events
-    (id, request_id, event, actor_kind, actor_ref, at, version)
-    VALUES (?, ?, ?, ?, ?, ?, ?)`,
-    randomUUID(), requestId, event, actor.kind, actor.ref, at, head.version + 1, note ?? null);
+    (id, request_id, event, actor_kind, actor_ref, at, note, version)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    randomUUID(), requestId, event, actor.kind, actor.ref, at, note ?? null, head.version);
 }
 
 // Move a request along its state machine. `from` is the only status the move
 // is allowed from (an array lists several); the UPDATE is guarded by
 // `id = ? AND status = ?`, so a concurrent transition aborts it.
-async function transition(tx, id, { from, to, set = [], actor, note }) {
+async function transition(tx, id, { from, to, event, set = [], actor, note }) {
   const existing = await findRequest(tx, id);
   if (!existing) throw notFound();
   const allowed = Array.isArray(from) ? from : [from];
   if (!allowed.includes(existing.status)) throw transitionError(existing.status, to);
   const at = new Date().toISOString();
-  const assignments = ['status = ?', 'updated_at = ?', ...set.map(([column]) => `${column} = ?`)];
+  const assignments = ['status = ?', 'updated_at = ?', 'version = version + 1', ...set.map(([column]) => `${column} = ?`)];
   const params = [to, at, ...set.flatMap(([, value]) => [value]), id, existing.status];
   const result = await tx.run(`UPDATE invitation_requests SET ${assignments.join(', ')}
     WHERE id = ? AND status = ?`, ...params);
   if (Number(result?.rowCount ?? 1) === 0) throw transitionError(existing.status, to);
-  await appendEvent(tx, id, to, actor, at, note ?? null);
+  await appendEvent(tx, id, event ?? to, actor, at, note ?? null);
   return findRequest(tx, id);
 }
 
@@ -182,7 +182,7 @@ export async function createInvitationRequest(db, input = {}, actor = OPERATOR_A
     if (!REQUESTER_KINDS.includes(requesterKind)) invalid(`requester_kind must be one of ${REQUESTER_KINDS.join(', ')}.`);
     let siteId = null;
     let siteRole = null;
-    if (input.site_id !== undefined || input.site_id !== null) {
+    if (input.site_id !== undefined && input.site_id !== null) {
       if (!input.site_role) invalid('Supply a site id and a site role together.');
       siteId = requireText(input.site_id, 'site_id', { max: 64 });
       siteRole = requireText(input.site_role, 'site_role');
@@ -275,7 +275,7 @@ export async function suspendInvitationRequest(db, id, input = {}, actor = OPERA
 export async function reinstateInvitationRequest(db, id, input = {}, actor = OPERATOR_ACTOR) {
   objectInput(input);
   return db.transaction(async tx => transition(tx, id, {
-    from: ['suspended'], to: 'activated',
+    from: ['suspended'], to: 'activated', event: 'reinstated',
     actor: actorOf(actor),
   }));
 }
