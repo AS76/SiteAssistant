@@ -1703,6 +1703,96 @@
       }
     ]
   },
+  "index invitation_request_events_request": {
+    "relation": "invitation_request_events",
+    "sql": "CREATE INDEX invitation_request_events_request\n  ON invitation_request_events (request_id, at, id)",
+    "columns": [
+      {
+        "name": "request_id",
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 1
+      },
+      {
+        "name": "at",
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 1
+      },
+      {
+        "name": "id",
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 1
+      },
+      {
+        "name": null,
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 0
+      }
+    ]
+  },
+  "index invitation_requests_access_due": {
+    "relation": "invitation_requests",
+    "sql": "CREATE INDEX invitation_requests_access_due\n  ON invitation_requests (access_expires_at)\n  WHERE status IN ('activated', 'suspended')",
+    "columns": [
+      {
+        "name": "access_expires_at",
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 1
+      },
+      {
+        "name": null,
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 0
+      }
+    ]
+  },
+  "index invitation_requests_live_subject": {
+    "relation": "invitation_requests",
+    "sql": "CREATE UNIQUE INDEX invitation_requests_live_subject\n  ON invitation_requests (subject_email_hmac)\n  WHERE status IN ('requested', 'verified', 'approved', 'issued', 'activated', 'suspended')",
+    "columns": [
+      {
+        "name": "subject_email_hmac",
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 1
+      },
+      {
+        "name": null,
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 0
+      }
+    ]
+  },
+  "index invitation_requests_status": {
+    "relation": "invitation_requests",
+    "sql": "CREATE INDEX invitation_requests_status ON invitation_requests (status, requested_at)",
+    "columns": [
+      {
+        "name": "status",
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 1
+      },
+      {
+        "name": "requested_at",
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 1
+      },
+      {
+        "name": null,
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 0
+      }
+    ]
+  },
   "index invitations_pending_email": {
     "relation": "invitations",
     "sql": "CREATE UNIQUE INDEX invitations_pending_email ON invitations (email)\n  WHERE used_at IS NULL AND revoked_at IS NULL",
@@ -13654,6 +13744,335 @@
         "to": "id",
         "on_update": "NO ACTION",
         "on_delete": "NO ACTION",
+        "match": "NONE"
+      }
+    ],
+    "implicitIndexes": [
+      {
+        "origin": "pk",
+        "columns": [
+          {
+            "name": "id",
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 1
+          },
+          {
+            "name": null,
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 0
+          }
+        ]
+      }
+    ]
+  },
+  "table invitation_request_events": {
+    "relation": "invitation_request_events",
+    "sql": "CREATE TABLE invitation_request_events (\n  id TEXT PRIMARY KEY NOT NULL,\n  request_id TEXT NOT NULL REFERENCES invitation_requests(id) ON DELETE CASCADE,\n  event TEXT NOT NULL\n    CHECK (event IN ('requested', 'verified', 'approved', 'denied', 'issued', 'activated',\n      'suspended', 'reinstated', 'expired', 'revoked', 'access_expired', 'approval_attempt_rejected')),\n  actor_kind TEXT NOT NULL CHECK (actor_kind IN ('user', 'operator_cli', 'system')),\n  actor_ref TEXT NULL CHECK (actor_ref IS NULL OR length(actor_ref) <= 200),\n  at TEXT NOT NULL,\n  note TEXT NULL CHECK (note IS NULL OR length(note) <= 1000),\n  version INTEGER NOT NULL CHECK (version >= 1),\n  UNIQUE (request_id, version)\n)",
+    "columns": [
+      {
+        "name": "id",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 1,
+        "hidden": 0
+      },
+      {
+        "name": "request_id",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "event",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "actor_kind",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "actor_ref",
+        "type": "TEXT",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "at",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "note",
+        "type": "TEXT",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "version",
+        "type": "INTEGER",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      }
+    ],
+    "foreignKeys": [
+      {
+        "id": 0,
+        "seq": 0,
+        "table": "invitation_requests",
+        "from": "request_id",
+        "to": "id",
+        "on_update": "NO ACTION",
+        "on_delete": "CASCADE",
+        "match": "NONE"
+      }
+    ],
+    "implicitIndexes": [
+      {
+        "origin": "pk",
+        "columns": [
+          {
+            "name": "id",
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 1
+          },
+          {
+            "name": null,
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 0
+          }
+        ]
+      },
+      {
+        "origin": "u",
+        "columns": [
+          {
+            "name": "request_id",
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 1
+          },
+          {
+            "name": "version",
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 1
+          },
+          {
+            "name": null,
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 0
+          }
+        ]
+      }
+    ]
+  },
+  "table invitation_requests": {
+    "relation": "invitation_requests",
+    "sql": "CREATE TABLE invitation_requests (\n  id TEXT PRIMARY KEY NOT NULL,\n  status TEXT NOT NULL DEFAULT 'requested'\n    CHECK (status IN ('requested', 'verified', 'approved', 'denied', 'issued',\n      'activated', 'suspended', 'expired', 'revoked', 'access_expired')),\n  version INTEGER NOT NULL DEFAULT 1 CHECK (version >= 1),\n  requested_at TEXT NOT NULL,\n  updated_at TEXT NOT NULL,\n  requester_kind TEXT NOT NULL CHECK (requester_kind IN ('owner_initiated', 'external_request')),\n  requester_ref TEXT NOT NULL CHECK (length(trim(requester_ref)) BETWEEN 1 AND 200),\n  subject_email_hmac TEXT NOT NULL\n    CHECK (length(subject_email_hmac) = 64 AND subject_email_hmac NOT GLOB '*[^0-9a-f]*'),\n  hmac_key_id TEXT NOT NULL CHECK (length(trim(hmac_key_id)) BETWEEN 1 AND 64),\n  subject_organisation TEXT NOT NULL CHECK (length(trim(subject_organisation)) BETWEEN 1 AND 200),\n  purpose TEXT NOT NULL CHECK (length(trim(purpose)) BETWEEN 1 AND 500),\n  site_id TEXT NULL REFERENCES sites(id) ON DELETE SET NULL,\n  site_role TEXT CHECK (site_role IN ('owner', 'editor', 'verifier', 'viewer')),\n  approved_at TEXT NULL,\n  approver_ref TEXT NULL CHECK (approver_ref IS NULL OR length(trim(approver_ref)) BETWEEN 1 AND 200),\n  approval_ref TEXT NULL CHECK (approval_ref IS NULL OR length(trim(approval_ref)) BETWEEN 1 AND 500),\n  approval_valid_until TEXT NULL,\n  invitation_id TEXT NULL,\n  access_expires_at TEXT NULL,\n  revoked_at TEXT NULL,\n  revoke_reason TEXT NULL CHECK (revoke_reason IS NULL OR length(trim(revoke_reason)) <= 500),\n  CONSTRAINT invitation_requests_approval_requires\n    CHECK (status NOT IN ('approved', 'issued', 'activated')\n      OR (approved_at IS NOT NULL AND approver_ref IS NOT NULL AND approval_ref IS NOT NULL)),\n  CONSTRAINT invitation_requests_revoked_requires\n    CHECK (status <> 'revoked' OR revoked_at IS NOT NULL),\n  CONSTRAINT invitation_requests_approval_validity\n    CHECK (approval_valid_until IS NULL\n      OR (approved_at IS NOT NULL AND approval_valid_until > approved_at))\n)",
+    "columns": [
+      {
+        "name": "id",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 1,
+        "hidden": 0
+      },
+      {
+        "name": "status",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": "'requested'",
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "version",
+        "type": "INTEGER",
+        "required": 1,
+        "default_value": "1",
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "requested_at",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "updated_at",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "requester_kind",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "requester_ref",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "subject_email_hmac",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "hmac_key_id",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "subject_organisation",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "purpose",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "site_id",
+        "type": "TEXT",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "site_role",
+        "type": "TEXT",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "approved_at",
+        "type": "TEXT",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "approver_ref",
+        "type": "TEXT",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "approval_ref",
+        "type": "TEXT",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "approval_valid_until",
+        "type": "TEXT",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "invitation_id",
+        "type": "TEXT",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "access_expires_at",
+        "type": "TEXT",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "revoked_at",
+        "type": "TEXT",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "revoke_reason",
+        "type": "TEXT",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      }
+    ],
+    "foreignKeys": [
+      {
+        "id": 0,
+        "seq": 0,
+        "table": "sites",
+        "from": "site_id",
+        "to": "id",
+        "on_update": "NO ACTION",
+        "on_delete": "SET NULL",
         "match": "NONE"
       }
     ],
@@ -29393,6 +29812,14 @@
   "trigger handover_attestations_no_update": {
     "relation": "handover_attestations",
     "sql": "CREATE TRIGGER handover_attestations_no_update BEFORE UPDATE ON handover_attestations\nBEGIN SELECT RAISE(ABORT, 'handover_attestations is append-only'); END"
+  },
+  "trigger invitation_request_events_no_delete": {
+    "relation": "invitation_request_events",
+    "sql": "CREATE TRIGGER invitation_request_events_no_delete BEFORE DELETE ON invitation_request_events\nWHEN EXISTS (SELECT 1 FROM invitation_requests WHERE id = OLD.request_id)\nBEGIN SELECT RAISE(ABORT, 'invitation_request_events is append-only'); END"
+  },
+  "trigger invitation_request_events_no_update": {
+    "relation": "invitation_request_events",
+    "sql": "CREATE TRIGGER invitation_request_events_no_update BEFORE UPDATE ON invitation_request_events\nBEGIN SELECT RAISE(ABORT, 'invitation_request_events is append-only'); END"
   },
   "trigger itp_point_events_no_delete": {
     "relation": "itp_point_events",
