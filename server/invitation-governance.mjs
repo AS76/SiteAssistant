@@ -166,12 +166,15 @@ function isoTimestamp(value, field) {
   if (typeof value !== 'string' || !ISO_PATTERN.test(value)) invalid(`${field} must be an ISO-8601 UTC timestamp.`);
   // The pattern alone accepts impossible calendar values (2026-99-99): the
   // sweep compares strings lexically, so a fake date would corrupt expiry.
-  // Round-trip through Date and compare on the same millisecond precision.
+  // Round-trip through Date and compare on the same fractional-second
+  // precision as the input, so valid inputs like `.1Z` or no fraction pass.
   const parsed = new Date(value);
   if (Number.isNaN(parsed.getTime())) invalid(`${field} must be a real UTC timestamp.`);
-  const rebuilt = parsed.toISOString();
-  const plain = value.replace(/\.\d+Z$/, 'Z');
-  if (rebuilt !== plain && rebuilt !== value) invalid(`${field} must be a real UTC timestamp.`);
+  const fraction = value.match(/\.(\d+)Z$/);
+  const truncated = fraction
+    ? Math.floor(parsed.getTime() / 1000) * 1000 + Number(fraction[1].padEnd(3, '0').slice(0, 3))
+    : Math.floor(parsed.getTime() / 1000) * 1000;
+  if (parsed.getTime() !== truncated) invalid(`${field} must be a real UTC timestamp.`);
   return value;
 }
 
