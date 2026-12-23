@@ -1267,6 +1267,106 @@
     "definition": "FOREIGN KEY (verified_by_id) REFERENCES users(id)",
     "validated": true
   },
+  "constraint invitation_request_events.invitation_request_events_actor_kind_check": {
+    "definition": "CHECK ((actor_kind = ANY (ARRAY['user'::text, 'operator_cli'::text, 'system'::text])))",
+    "validated": true
+  },
+  "constraint invitation_request_events.invitation_request_events_actor_ref_check": {
+    "definition": "CHECK (((actor_ref IS NULL) OR (char_length(actor_ref) <= 200)))",
+    "validated": true
+  },
+  "constraint invitation_request_events.invitation_request_events_event_check": {
+    "definition": "CHECK ((event = ANY (ARRAY['requested'::text, 'verified'::text, 'approved'::text, 'denied'::text, 'issued'::text, 'activated'::text, 'suspended'::text, 'reinstated'::text, 'expired'::text, 'revoked'::text, 'access_expired'::text, 'approval_attempt_rejected'::text])))",
+    "validated": true
+  },
+  "constraint invitation_request_events.invitation_request_events_note_check": {
+    "definition": "CHECK (((note IS NULL) OR (char_length(note) <= 1000)))",
+    "validated": true
+  },
+  "constraint invitation_request_events.invitation_request_events_pkey": {
+    "definition": "PRIMARY KEY (id)",
+    "validated": true
+  },
+  "constraint invitation_request_events.invitation_request_events_request_id_fkey": {
+    "definition": "FOREIGN KEY (request_id) REFERENCES invitation_requests(id) ON DELETE CASCADE",
+    "validated": true
+  },
+  "constraint invitation_request_events.invitation_request_events_request_id_version_key": {
+    "definition": "UNIQUE (request_id, version)",
+    "validated": true
+  },
+  "constraint invitation_request_events.invitation_request_events_version_check": {
+    "definition": "CHECK ((version >= 1))",
+    "validated": true
+  },
+  "constraint invitation_requests.invitation_requests_approval_ref_check": {
+    "definition": "CHECK (((approval_ref IS NULL) OR ((char_length(btrim(approval_ref)) >= 1) AND (char_length(btrim(approval_ref)) <= 500))))",
+    "validated": true
+  },
+  "constraint invitation_requests.invitation_requests_approval_requires": {
+    "definition": "CHECK (((status <> ALL (ARRAY['approved'::text, 'issued'::text, 'activated'::text])) OR ((approved_at IS NOT NULL) AND (approver_ref IS NOT NULL) AND (approval_ref IS NOT NULL))))",
+    "validated": true
+  },
+  "constraint invitation_requests.invitation_requests_approval_validity": {
+    "definition": "CHECK (((approval_valid_until IS NULL) OR ((approved_at IS NOT NULL) AND (approval_valid_until > approved_at))))",
+    "validated": true
+  },
+  "constraint invitation_requests.invitation_requests_approver_ref_check": {
+    "definition": "CHECK (((approver_ref IS NULL) OR ((char_length(btrim(approver_ref)) >= 1) AND (char_length(btrim(approver_ref)) <= 200))))",
+    "validated": true
+  },
+  "constraint invitation_requests.invitation_requests_hmac_key_id_check": {
+    "definition": "CHECK (((char_length(btrim(hmac_key_id)) >= 1) AND (char_length(btrim(hmac_key_id)) <= 64)))",
+    "validated": true
+  },
+  "constraint invitation_requests.invitation_requests_pkey": {
+    "definition": "PRIMARY KEY (id)",
+    "validated": true
+  },
+  "constraint invitation_requests.invitation_requests_purpose_check": {
+    "definition": "CHECK (((char_length(btrim(purpose)) >= 1) AND (char_length(btrim(purpose)) <= 500)))",
+    "validated": true
+  },
+  "constraint invitation_requests.invitation_requests_requester_kind_check": {
+    "definition": "CHECK ((requester_kind = ANY (ARRAY['owner_initiated'::text, 'external_request'::text])))",
+    "validated": true
+  },
+  "constraint invitation_requests.invitation_requests_requester_ref_check": {
+    "definition": "CHECK (((char_length(btrim(requester_ref)) >= 1) AND (char_length(btrim(requester_ref)) <= 200)))",
+    "validated": true
+  },
+  "constraint invitation_requests.invitation_requests_revoke_reason_check": {
+    "definition": "CHECK (((revoke_reason IS NULL) OR (char_length(btrim(revoke_reason)) <= 500)))",
+    "validated": true
+  },
+  "constraint invitation_requests.invitation_requests_revoked_requires": {
+    "definition": "CHECK (((status <> 'revoked'::text) OR (revoked_at IS NOT NULL)))",
+    "validated": true
+  },
+  "constraint invitation_requests.invitation_requests_site_id_fkey": {
+    "definition": "FOREIGN KEY (site_id) REFERENCES sites(id) ON DELETE SET NULL",
+    "validated": true
+  },
+  "constraint invitation_requests.invitation_requests_site_role_check": {
+    "definition": "CHECK ((site_role = ANY (ARRAY['owner'::text, 'editor'::text, 'verifier'::text, 'viewer'::text])))",
+    "validated": true
+  },
+  "constraint invitation_requests.invitation_requests_status_check": {
+    "definition": "CHECK ((status = ANY (ARRAY['requested'::text, 'verified'::text, 'approved'::text, 'denied'::text, 'issued'::text, 'activated'::text, 'suspended'::text, 'expired'::text, 'revoked'::text, 'access_expired'::text])))",
+    "validated": true
+  },
+  "constraint invitation_requests.invitation_requests_subject_email_hmac_check": {
+    "definition": "CHECK ((subject_email_hmac ~ '^[0-9a-f]{64}$'::text))",
+    "validated": true
+  },
+  "constraint invitation_requests.invitation_requests_subject_organisation_check": {
+    "definition": "CHECK (((char_length(btrim(subject_organisation)) >= 1) AND (char_length(btrim(subject_organisation)) <= 200)))",
+    "validated": true
+  },
+  "constraint invitation_requests.invitation_requests_version_check": {
+    "definition": "CHECK ((version >= 1))",
+    "validated": true
+  },
   "constraint invitations.invitations_acceptance_phase_check": {
     "definition": "CHECK ((acceptance_phase = ANY (ARRAY['pre_acceptance'::text, 'acceptance'::text])))",
     "validated": true
@@ -3669,6 +3769,12 @@
   "function handover_attestations_append_only()": {
     "definition": "CREATE OR REPLACE FUNCTION handover_attestations_append_only()\n RETURNS trigger\n LANGUAGE plpgsql\nAS $function$\nBEGIN RAISE EXCEPTION 'handover_attestations is append-only'; END;\n$function$\n"
   },
+  "function invitation_request_events_append_only()": {
+    "definition": "CREATE OR REPLACE FUNCTION invitation_request_events_append_only()\n RETURNS trigger\n LANGUAGE plpgsql\nAS $function$\nBEGIN\n  IF TG_OP = 'DELETE' AND NOT EXISTS (SELECT 1 FROM invitation_requests WHERE id = OLD.request_id) THEN\n    RETURN OLD;\n  END IF;\n  RAISE EXCEPTION 'invitation_request_events is append-only';\nEND;\n$function$\n"
+  },
+  "function invitation_requests_identity_immutable()": {
+    "definition": "CREATE OR REPLACE FUNCTION invitation_requests_identity_immutable()\n RETURNS trigger\n LANGUAGE plpgsql\nAS $function$\nBEGIN\n  IF NEW.id IS DISTINCT FROM OLD.id\n    OR NEW.requested_at IS DISTINCT FROM OLD.requested_at\n    OR NEW.requester_kind IS DISTINCT FROM OLD.requester_kind\n    OR NEW.requester_ref IS DISTINCT FROM OLD.requester_ref\n    OR NEW.subject_email_hmac IS DISTINCT FROM OLD.subject_email_hmac\n    OR NEW.hmac_key_id IS DISTINCT FROM OLD.hmac_key_id\n    OR NEW.subject_organisation IS DISTINCT FROM OLD.subject_organisation\n    OR NEW.purpose IS DISTINCT FROM OLD.purpose THEN\n    RAISE EXCEPTION 'invitation_requests identity columns are immutable';\n  END IF;\n  RETURN NEW;\nEND;\n$function$\n"
+  },
   "function itp_point_events_append_only()": {
     "definition": "CREATE OR REPLACE FUNCTION itp_point_events_append_only()\n RETURNS trigger\n LANGUAGE plpgsql\nAS $function$\nBEGIN\n  IF TG_OP = 'DELETE' AND NOT EXISTS (SELECT 1 FROM itp_points WHERE id = OLD.point_id) THEN\n    RETURN OLD;\n  END IF;\n  RAISE EXCEPTION 'itp_point_events is append-only';\nEND;\n$function$\n"
   },
@@ -4330,6 +4436,34 @@
   },
   "index inspection_findings_site_status_raised": {
     "definition": "CREATE INDEX inspection_findings_site_status_raised ON inspection_findings USING btree (site_id, status, raised_at)",
+    "valid": true
+  },
+  "index invitation_request_events_pkey": {
+    "definition": "CREATE UNIQUE INDEX invitation_request_events_pkey ON invitation_request_events USING btree (id)",
+    "valid": true
+  },
+  "index invitation_request_events_request": {
+    "definition": "CREATE INDEX invitation_request_events_request ON invitation_request_events USING btree (request_id, at, id)",
+    "valid": true
+  },
+  "index invitation_request_events_request_id_version_key": {
+    "definition": "CREATE UNIQUE INDEX invitation_request_events_request_id_version_key ON invitation_request_events USING btree (request_id, version)",
+    "valid": true
+  },
+  "index invitation_requests_access_due": {
+    "definition": "CREATE INDEX invitation_requests_access_due ON invitation_requests USING btree (access_expires_at) WHERE (status = ANY (ARRAY['activated'::text, 'suspended'::text]))",
+    "valid": true
+  },
+  "index invitation_requests_live_subject": {
+    "definition": "CREATE UNIQUE INDEX invitation_requests_live_subject ON invitation_requests USING btree (subject_email_hmac) WHERE (status = ANY (ARRAY['requested'::text, 'verified'::text, 'approved'::text, 'issued'::text, 'activated'::text, 'suspended'::text]))",
+    "valid": true
+  },
+  "index invitation_requests_pkey": {
+    "definition": "CREATE UNIQUE INDEX invitation_requests_pkey ON invitation_requests USING btree (id)",
+    "valid": true
+  },
+  "index invitation_requests_status": {
+    "definition": "CREATE INDEX invitation_requests_status ON invitation_requests USING btree (status, requested_at)",
     "valid": true
   },
   "index invitations_pending_email": {
@@ -10758,6 +10892,248 @@
         "name": "updated_at",
         "type": "text",
         "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      }
+    ]
+  },
+  "table invitation_request_events": {
+    "definition": null,
+    "columns": [
+      {
+        "name": "id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "request_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "event",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "actor_kind",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "actor_ref",
+        "type": "text",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "at",
+        "type": "timestamp with time zone",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "note",
+        "type": "text",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "version",
+        "type": "integer",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      }
+    ]
+  },
+  "table invitation_requests": {
+    "definition": null,
+    "columns": [
+      {
+        "name": "id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "status",
+        "type": "text",
+        "required": true,
+        "default_value": "'requested'::text",
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "version",
+        "type": "integer",
+        "required": true,
+        "default_value": "1",
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "requested_at",
+        "type": "timestamp with time zone",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "updated_at",
+        "type": "timestamp with time zone",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "requester_kind",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "requester_ref",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "subject_email_hmac",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "hmac_key_id",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "subject_organisation",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "purpose",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "site_id",
+        "type": "uuid",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "site_role",
+        "type": "text",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "approved_at",
+        "type": "timestamp with time zone",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "approver_ref",
+        "type": "text",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "approval_ref",
+        "type": "text",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "approval_valid_until",
+        "type": "timestamp with time zone",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "invitation_id",
+        "type": "text",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "access_expires_at",
+        "type": "timestamp with time zone",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "revoked_at",
+        "type": "timestamp with time zone",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "revoke_reason",
+        "type": "text",
+        "required": false,
         "default_value": null,
         "identity": "",
         "generated": ""
@@ -19637,6 +20013,18 @@
   },
   "trigger handover_attestations.handover_attestations_no_truncate": {
     "definition": "CREATE TRIGGER handover_attestations_no_truncate BEFORE TRUNCATE ON handover_attestations FOR EACH STATEMENT EXECUTE FUNCTION handover_attestations_append_only()",
+    "enabled": "O"
+  },
+  "trigger invitation_request_events.invitation_request_events_no_mutation": {
+    "definition": "CREATE TRIGGER invitation_request_events_no_mutation BEFORE DELETE OR UPDATE ON invitation_request_events FOR EACH ROW EXECUTE FUNCTION invitation_request_events_append_only()",
+    "enabled": "O"
+  },
+  "trigger invitation_request_events.invitation_request_events_no_truncate": {
+    "definition": "CREATE TRIGGER invitation_request_events_no_truncate BEFORE TRUNCATE ON invitation_request_events FOR EACH STATEMENT EXECUTE FUNCTION invitation_request_events_append_only()",
+    "enabled": "O"
+  },
+  "trigger invitation_requests.invitation_requests_identity_before_update": {
+    "definition": "CREATE TRIGGER invitation_requests_identity_before_update BEFORE UPDATE ON invitation_requests FOR EACH ROW EXECUTE FUNCTION invitation_requests_identity_immutable()",
     "enabled": "O"
   },
   "trigger itp_point_events.itp_point_events_no_mutation": {

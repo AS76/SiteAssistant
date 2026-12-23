@@ -700,5 +700,11 @@
     "file": "124_append_only_reset_cascade.sql",
     "sqlite": "bb5948c5c4fc9c712babd5aec40ecfa54878cff6051da06bf9f538338f442097",
     "pg": "59e4daaf1f16643f6a5fd31fd654ab2355c1e1daf70dba924dcd3c03da7665f7"
+  },
+  {
+    "version": "125",
+    "file": "125_invitation_governance.sql",
+    "sqlite": "cac20a3d592b612781539c1f56524deb7da66ce359f69caddbba0a27dfadc927",
+    "pg": "921dab5bb5a26c295f1d9d06e122f6aa44bd3db089dd44e42cd3bc96caab68b3"
   }
 ]
