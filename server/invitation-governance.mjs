@@ -164,6 +164,14 @@ async function transition(tx, id, { from, to, event, set = [], actor, note }) {
 
 function isoTimestamp(value, field) {
   if (typeof value !== 'string' || !ISO_PATTERN.test(value)) invalid(`${field} must be an ISO-8601 UTC timestamp.`);
+  // The pattern alone accepts impossible calendar values (2026-99-99): the
+  // sweep compares strings lexically, so a fake date would corrupt expiry.
+  // Round-trip through Date and compare on the same millisecond precision.
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.getTime())) invalid(`${field} must be a real UTC timestamp.`);
+  const rebuilt = parsed.toISOString();
+  const plain = value.replace(/\.\d+Z$/, 'Z');
+  if (rebuilt !== plain && rebuilt !== value) invalid(`${field} must be a real UTC timestamp.`);
   return value;
 }
 
@@ -173,8 +181,9 @@ export async function createInvitationRequest(db, input = {}, actor = OPERATOR_A
   return db.transaction(async tx => {
     objectInput(input);
     const email = requireText(input.email, 'email', { max: 254 });
+    const normalizedEmail = normalizeEmail(email);
     const keyId = input.hmacKeyId === undefined || input.hmacKeyId === null ? defaultHmacKeyId() : input.hmacKeyId;
-    const hmac = subjectEmailHmac(email, keyId);
+    const hmac = subjectEmailHmac(normalizedEmail, keyId);
     const requesterRef = requireText(input.requester_ref, 'requester_ref', { max: 200 });
     const organisation = requireText(input.subject_organisation, 'subject_organisation', { max: 200 });
     const purpose = requireText(input.purpose, 'purpose', { max: 500 });
@@ -192,9 +201,14 @@ export async function createInvitationRequest(db, input = {}, actor = OPERATOR_A
     } else if (input.site_role !== undefined && input.site_role !== null) {
       invalid('Supply a site id and a site role together.');
     }
+    // The live-subject check must cover every configured key: during key
+    // rotation the same normalized email maps to a different digest per key,
+    // and the unique index alone cannot catch a cross-key duplicate.
+    const keyIds = hmacKeyIds();
+    const digests = keyIds.map(keyId => subjectEmailHmac(normalizedEmail, keyId));
     const live = await tx.get(`SELECT id FROM invitation_requests
-      WHERE subject_email_hmac = ? AND status IN (${LIVE_STATUSES.map(() => '?').join(',')})`,
-      hmac, ...LIVE_STATUSES);
+      WHERE subject_email_hmac IN (${digests.map(() => '?').join(',')}) AND status IN (${LIVE_STATUSES.map(() => '?').join(',')})`,
+      ...digests, ...LIVE_STATUSES);
     if (live) conflict('A live request already exists for this subject email.', 'INVITATION_REQUEST_EXISTS');
     const at = new Date().toISOString();
     const id = randomUUID();
@@ -315,31 +329,35 @@ export async function expireApprovalInvitationRequest(db, id, input = {}, actor 
   });
 }
 
-async function expireAccessTx(tx, id) {
+async function expireAccessTx(tx, id, actor = OPERATOR_ACTOR, now = Date.now()) {
   const request = await findRequest(tx, id);
   if (!request) throw notFound();
   if (!ACCESS_STATUSES.includes(request.status)) throw transitionError(request.status, 'access_expired');
-  if (!request.access_expires_at || Date.parse(request.access_expires_at) > Date.now()) {
+  if (!request.access_expires_at || Date.parse(request.access_expires_at) > now) {
     throw notExpiredAccess('The access has not expired.');
   }
-  return transition(tx, id, { from: ACCESS_STATUSES, to: 'access_expired', actor: OPERATOR_ACTOR });
+  return transition(tx, id, { from: ACCESS_STATUSES, to: 'access_expired', actor: actorOf(actor) });
 }
 
 export async function expireAccessInvitationRequest(db, id, input = {}, actor = OPERATOR_ACTOR) {
-  return db.transaction(async tx => expireAccessTx(tx, id));
+  return db.transaction(async tx => expireAccessTx(tx, id, actor));
 }
 
 // Operator sweep: mark every access past access_expires_at as access_expired.
-// Idempotent: rows already access_expired are not selected again.
+// Idempotent: rows already access_expired are not selected again. The caller's
+// `options.now` is the single reference time for both selection and the
+// per-row re-check, and every event carries the sweep's actor.
 export async function expireDueInvitationRequests(db, options = {}) {
-  const now = options.now instanceof Date ? options.now : new Date(options.now ?? Date.now());
+  const reference = options.now instanceof Date ? options.now.getTime() : Date.parse(options.now ?? new Date());
+  if (Number.isNaN(reference)) invalid('options.now must be a valid timestamp.');
+  const sweepActor = options.actor ? actorOf(options.actor) : OPERATOR_ACTOR;
   return db.transaction(async tx => {
     const due = await tx.all(`SELECT id FROM invitation_requests
       WHERE status IN ('activated', 'suspended') AND access_expires_at IS NOT NULL
-        AND access_expires_at <= ?`, now.toISOString());
+        AND access_expires_at <= ?`, new Date(reference).toISOString());
     const expired = [];
     for (const row of due) {
-      await expireAccessTx(tx, row.id);
+      await expireAccessTx(tx, row.id, sweepActor, reference);
       expired.push(row.id);
     }
     return { expired, count: expired.length };

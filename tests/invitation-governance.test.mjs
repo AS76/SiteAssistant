@@ -269,13 +269,23 @@ for (const driver of ['sqlite', 'pg']) {
       assert.notEqual(digest, governance.subjectEmailHmac(email, 'keyB'));
       assert.equal(governance.subjectEmailHmac(`  ${email.toUpperCase()}  `, 'keyA'), digest);
 
-      const created = await createRequest(db, { email, hmacKeyId: 'keyB' });
-      const row = await rowOf(db, created.id);
-      assert.equal(row.hmac_key_id, 'keyB');
-      assert.equal(row.subject_email_hmac, governance.subjectEmailHmac(email, 'keyB'));
-      // Without a key id, the first configured key is used.
+      // Cross-key duplicate guard: the same email cannot hold two live
+      // requests under different configured keys (key rotation safety).
+      const first = await createRequest(db, { email, hmacKeyId: 'keyA' });
+      await assert.rejects(
+        () => createRequest(db, { email, hmacKeyId: 'keyB' }),
+        error => error.code === 'INVITATION_REQUEST_EXISTS');
+
+      // A distinct email still defaults to the first configured key.
       const defaulted = await createRequest(db);
       assert.equal((await rowOf(db, defaulted.id)).hmac_key_id, 'keyA');
+
+      // Terminal status frees the subject: a new request under another key is
+      // allowed (the ledger keeps the full history).
+      await governance.denyInvitationRequest(db, first.id, { note: 'test' });
+      const second = await createRequest(db, { email, hmacKeyId: 'keyB' });
+      assert.equal((await rowOf(db, second.id)).hmac_key_id, 'keyB');
+      assert.equal((await rowOf(db, second.id)).subject_email_hmac, governance.subjectEmailHmac(email, 'keyB'));
 
       const rows = [
         ...(await db.all('SELECT * FROM invitation_requests')),
