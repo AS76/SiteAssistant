@@ -36,6 +36,7 @@ import './signup-schema.test.mjs';
 import './signup-decision.test.mjs';
 import './invitations.test.mjs';
 import './invitation-acceptance.test.mjs';
+import './invitation-governance.test.mjs';
 import './invitation-ledger-schema.test.mjs';
 import './public-url-diagnostics.test.mjs';
 import './roles-demo-user.test.mjs';
