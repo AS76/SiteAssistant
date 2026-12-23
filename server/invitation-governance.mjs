@@ -1,0 +1,363 @@
+// Invitation governance ledger: the application layer over the schema added
+// by migration 125 (`invitation_requests` head + `invitation_request_events`
+// append-only history).
+//
+// State machine (slice-1 statuses):
+//   requested -> verified -> approved -> issued -> activated
+//   activated -> suspended -> reinstated (back to activated)
+//   any live status -> denied | revoked
+//   approved (with an expired approval) -> expired
+//   activated | suspended with a past access_expires_at -> access_expired
+// The terminal states are denied, expired, revoked and access_expired.
+//
+// Every successful transition is one UPDATE of the head plus exactly one
+// `invitation_request_events` row: version = previous head version + 1,
+// actor_kind/actor_ref from the caller. A rejected attempt (wrong status,
+// missing approval references, expired approval, ...) writes nothing: the
+// transaction rolls back. The identity columns of the head are immutable
+// (SQL trigger); this module never updates them. The subject email is stored
+// only as an HMAC-SHA-256 hex value with a key id; the clear email is never
+// stored or logged. Ledger rows are not touched by the invitation retention
+// purge of `invitations`.
+
+import { createHmac, randomUUID } from 'node:crypto';
+import { RepositoryError } from './repository.mjs';
+
+export const HMAC_KEY_PREFIX = 'INVITATION_LEDGER_HMAC_KEY_';
+const ACTOR_KINDS = ['user', 'operator_cli', 'system'];
+const REQUESTER_KINDS = ['owner_initiated', 'external_request'];
+const SITE_ROLES = ['owner', 'editor', 'verifier', 'viewer'];
+const LIVE_STATUSES = ['requested', 'verified', 'approved', 'issued', 'activated', 'suspended'];
+const ACCESS_STATUSES = ['activated', 'suspended'];
+const TERMINAL_STATUSES = ['denied', 'expired', 'revoked', 'access_expired'];
+const DEFAULT_APPROVAL_TTL_HOURS = 7 * 24;
+const HEX_KEY_PATTERN = /^(?:[0-9a-fA-F]{32}|[0-9a-fA-F]{64})$/;
+const KEY_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
+const ISO_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/;
+
+const OPERATOR_ACTOR = { kind: 'operator_cli', ref: null };
+
+const fail = (status, message, code) => { throw new RepositoryError(status, message, code); };
+const invalid = (message, code = 'VALIDATION_ERROR') => fail(400, message, code);
+const notFound = () => fail(404, 'Invitation request not found.', 'INVITATION_REQUEST_NOT_FOUND');
+const conflict = (message, code) => fail(409, message, code);
+const transitionError = (from, to) => fail(409, `Transition from ${from} to ${to} is not allowed.`, 'INVITATION_TRANSITION');
+const notApproved = message => fail(409, message, 'INVITATION_NOT_APPROVED');
+const notExpiredAccess = message => fail(409, message, 'INVITATION_ACCESS_NOT_EXPIRED');
+const approvalNotExpired = message => fail(409, message, 'INVITATION_APPROVAL_NOT_EXPIRED');
+
+// ---- input validation helpers
+
+function requireText(value, field, { max = 500, min = 1 } = {}) {
+  if (typeof value !== 'string') invalid(`${field} is required.`);
+  const text = value.trim();
+  if (text.length < min || text.length === 0) invalid(`${field} is required.`);
+  if (text.length > max) invalid(`${field} is too long.`);
+  return text;
+}
+
+function optionalText(value, field, max = 1000) {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== 'string') invalid(`${field} must be a string.`);
+  const text = value.trim();
+  if (!text) return null;
+  if (text.length > max) invalid(`${field} is too long.`);
+  return text;
+}
+
+function objectInput(input, message = 'Expected an object.') {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) invalid(message);
+  return input;
+}
+
+// ---- email pseudonymisation
+
+export function normalizeEmail(email) {
+  if (typeof email !== 'string' || !email.trim()) invalid('Email is required.');
+  return email.normalize('NFKC').trim().toLowerCase();
+}
+
+export function hmacKeyIds(env = process.env) {
+  return Object.keys(env ?? {}).filter(name => name.startsWith(HMAC_KEY_PREFIX))
+    .map(name => name.slice(HMAC_KEY_PREFIX.length)).sort();
+}
+
+function hmacKeyMaterial(keyId, env = process.env) {
+  if (typeof keyId !== 'string' || !KEY_ID_PATTERN.test(keyId)) {
+    invalid('Invalid HMAC key id.', 'INVITATION_HMAC_KEY_ID_INVALID');
+  }
+  const name = `${HMAC_KEY_PREFIX}${keyId}`;
+  const raw = env?.[name];
+  if (typeof raw !== 'string' || !HEX_KEY_PATTERN.test(raw.trim())) {
+    fail(500, `HMAC key ${keyId} is not configured with 32 or 64 hex characters.`, 'INVITATION_HMAC_KEY_INVALID');
+  }
+  return Buffer.from(raw.trim(), 'hex');
+}
+
+// The subject email is stored only as this HMAC-SHA-256 hex digest.
+export function subjectEmailHmac(email, keyId, env = process.env) {
+  const normalized = normalizeEmail(email);
+  const key = hmacKeyMaterial(keyId, env);
+  return createHmac('sha256', key).update(normalized).digest('hex');
+}
+
+function defaultHmacKeyId() {
+  const ids = hmacKeyIds();
+  if (!ids.length) fail(500, 'No HMAC key configured: set INVITATION_LEDGER_HMAC_KEY_<KEYID>.', 'INVITATION_HMAC_KEY_MISSING');
+  return ids[0];
+}
+
+// ---- approval validity window
+
+export function invitationApprovalTtlHours(env = process.env) {
+  const raw = env?.INVITATION_APPROVAL_TTL_HOURS;
+  if (raw === undefined || raw === null || String(raw).trim() === '') return DEFAULT_APPROVAL_TTL_HOURS;
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value <= 0) {
+    fail(500, 'INVITATION_APPROVAL_TTL_HOURS must be a positive integer number of hours.', 'INVITATION_APPROVAL_TTL_INVALID');
+  }
+  return value;
+}
+
+// ---- actors
+
+function actorOf(actor) {
+  if (actor === undefined || actor === null) return OPERATOR_ACTOR;
+  if (typeof actor === 'string') return { kind: 'user', ref: actor };
+  if (typeof actor !== 'object' || !ACTOR_KINDS.includes(actor.kind)) invalid('Invalid actor kind.');
+  return { kind: actor.kind, ref: optionalText(actor.ref, 'actor_ref', 200) };
+}
+
+// ---- transaction helpers
+
+async function findRequest(tx, id) {
+  if (typeof id !== 'string' || !id.trim()) invalid('id is required.');
+  return tx.get('SELECT * FROM invitation_requests WHERE id = ?', id.trim());
+}
+
+async function appendEvent(tx, requestId, event, actor, at, note) {
+  const head = await tx.get('SELECT version FROM invitation_requests WHERE id = ?', requestId);
+  if (!head) throw notFound();
+  await tx.run(`INSERT INTO invitation_request_events
+    (id, request_id, event, actor_kind, actor_ref, at, note, version)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    randomUUID(), requestId, event, actor.kind, actor.ref, at, note ?? null, head.version);
+}
+
+// Move a request along its state machine. `from` is the only status the move
+// is allowed from (an array lists several); the UPDATE is guarded by
+// `id = ? AND status = ?`, so a concurrent transition aborts it.
+async function transition(tx, id, { from, to, event, set = [], actor, note }) {
+  const existing = await findRequest(tx, id);
+  if (!existing) throw notFound();
+  const allowed = Array.isArray(from) ? from : [from];
+  if (!allowed.includes(existing.status)) throw transitionError(existing.status, to);
+  const at = new Date().toISOString();
+  const assignments = ['status = ?', 'updated_at = ?', 'version = version + 1', ...set.map(([column]) => `${column} = ?`)];
+  const params = [to, at, ...set.flatMap(([, value]) => [value]), id, existing.status];
+  const result = await tx.run(`UPDATE invitation_requests SET ${assignments.join(', ')}
+    WHERE id = ? AND status = ?`, ...params);
+  if (Number(result?.rowCount ?? 1) === 0) throw transitionError(existing.status, to);
+  await appendEvent(tx, id, event ?? to, actor, at, note ?? null);
+  return findRequest(tx, id);
+}
+
+function isoTimestamp(value, field) {
+  if (typeof value !== 'string' || !ISO_PATTERN.test(value)) invalid(`${field} must be an ISO-8601 UTC timestamp.`);
+  return value;
+}
+
+// ---- create
+
+export async function createInvitationRequest(db, input = {}, actor = OPERATOR_ACTOR) {
+  return db.transaction(async tx => {
+    objectInput(input);
+    const email = requireText(input.email, 'email', { max: 254 });
+    const keyId = input.hmacKeyId === undefined || input.hmacKeyId === null ? defaultHmacKeyId() : input.hmacKeyId;
+    const hmac = subjectEmailHmac(email, keyId);
+    const requesterRef = requireText(input.requester_ref, 'requester_ref', { max: 200 });
+    const organisation = requireText(input.subject_organisation, 'subject_organisation', { max: 200 });
+    const purpose = requireText(input.purpose, 'purpose', { max: 500 });
+    const requesterKind = input.requester_kind === undefined || input.requester_kind === null ? 'owner_initiated' : requireText(input.requester_kind, 'requester_kind', { max: 64 });
+    if (!REQUESTER_KINDS.includes(requesterKind)) invalid(`requester_kind must be one of ${REQUESTER_KINDS.join(', ')}.`);
+    let siteId = null;
+    let siteRole = null;
+    if (input.site_id !== undefined && input.site_id !== null) {
+      if (!input.site_role) invalid('Supply a site id and a site role together.');
+      siteId = requireText(input.site_id, 'site_id', { max: 64 });
+      siteRole = requireText(input.site_role, 'site_role');
+      if (!SITE_ROLES.includes(siteRole)) invalid(`site_role must be one of ${SITE_ROLES.join(', ')}.`);
+      const site = await tx.get('SELECT id FROM sites WHERE id = ?', siteId);
+      if (!site) fail(404, 'Site not found.', 'SITE_NOT_FOUND');
+    } else if (input.site_role !== undefined && input.site_role !== null) {
+      invalid('Supply a site id and a site role together.');
+    }
+    const live = await tx.get(`SELECT id FROM invitation_requests
+      WHERE subject_email_hmac = ? AND status IN (${LIVE_STATUSES.map(() => '?').join(',')})`,
+      hmac, ...LIVE_STATUSES);
+    if (live) conflict('A live request already exists for this subject email.', 'INVITATION_REQUEST_EXISTS');
+    const at = new Date().toISOString();
+    const id = randomUUID();
+    await tx.run(`INSERT INTO invitation_requests
+      (id, status, version, requested_at, updated_at, requester_kind, requester_ref,
+       subject_email_hmac, hmac_key_id, subject_organisation, purpose, site_id, site_role)
+      VALUES (?, 'requested', 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      id, at, at, requesterKind, requesterRef, hmac, keyId, organisation, purpose, siteId, siteRole);
+    await appendEvent(tx, id, 'requested', actorOf(actor), at, null);
+    return findRequest(tx, id);
+  });
+}
+
+// ---- verify
+
+export async function verifyInvitationRequest(db, id, input = {}, actor = OPERATOR_ACTOR) {
+  return db.transaction(async tx => transition(tx, id, { from: ['requested'], to: 'verified', actor: actorOf(actor) }));
+}
+
+// ---- approve
+
+export async function approveInvitationRequest(db, id, input = {}, actor = OPERATOR_ACTOR) {
+  objectInput(input);
+  const approverRef = requireText(input.approver_ref, 'approver_ref', { max: 200 });
+  const approvalRef = requireText(input.approval_ref, 'approval_ref', { max: 500 });
+  return db.transaction(async tx => {
+    const at = new Date().toISOString();
+    const validUntil = new Date(Date.parse(at) + invitationApprovalTtlHours() * 60 * 60 * 1000).toISOString();
+    return transition(tx, id, {
+      from: ['verified'], to: 'approved',
+      set: [['approved_at', at], ['approver_ref', approverRef], ['approval_ref', approvalRef], ['approval_valid_until', validUntil]],
+      actor: actorOf(actor),
+      note: optionalText(input.note, 'note', 1000),
+    });
+  });
+}
+
+// ---- issue
+
+export async function issueInvitationRequest(db, id, input = {}, actor = OPERATOR_ACTOR) {
+  return db.transaction(async tx => {
+    const request = await findRequest(tx, id);
+    if (!request) throw notFound();
+    if (request.status !== 'approved') throw transitionError(request.status, 'issued');
+    if (!request.approval_valid_until || Date.parse(request.approval_valid_until) <= Date.now()) {
+      throw notApproved('The request has no unexpired approval to issue from.');
+    }
+    return transition(tx, id, { from: ['approved'], to: 'issued', actor: actorOf(actor) });
+  });
+}
+
+// ---- record activation
+
+export async function recordActivationInvitationRequest(db, id, input = {}, actor = OPERATOR_ACTOR) {
+  objectInput(input);
+  let accessExpiresAt = null;
+  if (input.access_expires_at !== undefined && input.access_expires_at !== null) {
+    accessExpiresAt = isoTimestamp(input.access_expires_at, 'access_expires_at');
+  }
+  return db.transaction(async tx => transition(tx, id, {
+    from: ['issued'], to: 'activated',
+    set: accessExpiresAt ? [['access_expires_at', accessExpiresAt]] : [],
+    actor: actorOf(actor),
+  }));
+}
+
+// ---- suspend / reinstate
+
+export async function suspendInvitationRequest(db, id, input = {}, actor = OPERATOR_ACTOR) {
+  objectInput(input);
+  return db.transaction(async tx => transition(tx, id, {
+    from: ['activated'], to: 'suspended',
+    actor: actorOf(actor),
+    note: optionalText(input.note, 'note', 1000),
+  }));
+}
+
+export async function reinstateInvitationRequest(db, id, input = {}, actor = OPERATOR_ACTOR) {
+  objectInput(input);
+  return db.transaction(async tx => transition(tx, id, {
+    from: ['suspended'], to: 'activated', event: 'reinstated',
+    actor: actorOf(actor),
+  }));
+}
+
+// ---- deny / revoke
+
+export async function denyInvitationRequest(db, id, input = {}, actor = OPERATOR_ACTOR) {
+  objectInput(input);
+  return db.transaction(async tx => transition(tx, id, {
+    from: LIVE_STATUSES, to: 'denied',
+    actor: actorOf(actor),
+    note: optionalText(input.reason, 'reason', 1000) ?? optionalText(input.note, 'note', 1000),
+  }));
+}
+
+export async function revokeInvitationRequest(db, id, input = {}, actor = OPERATOR_ACTOR) {
+  objectInput(input);
+  const reason = requireText(input.reason, 'reason', { max: 500 });
+  return db.transaction(async tx => transition(tx, id, {
+    from: LIVE_STATUSES, to: 'revoked',
+    set: [['revoked_at', new Date().toISOString()], ['revoke_reason', reason]],
+    actor: actorOf(actor),
+  }));
+}
+
+// ---- approval expiry and access expiry
+
+export async function expireApprovalInvitationRequest(db, id, input = {}, actor = OPERATOR_ACTOR) {
+  return db.transaction(async tx => {
+    const request = await findRequest(tx, id);
+    if (!request) throw notFound();
+    if (request.status !== 'approved') throw transitionError(request.status, 'expired');
+    if (!request.approval_valid_until || Date.parse(request.approval_valid_until) > Date.now()) {
+      throw approvalNotExpired('The approval is still valid.');
+    }
+    return transition(tx, id, { from: ['approved'], to: 'expired', actor: actorOf(actor) });
+  });
+}
+
+async function expireAccessTx(tx, id) {
+  const request = await findRequest(tx, id);
+  if (!request) throw notFound();
+  if (!ACCESS_STATUSES.includes(request.status)) throw transitionError(request.status, 'access_expired');
+  if (!request.access_expires_at || Date.parse(request.access_expires_at) > Date.now()) {
+    throw notExpiredAccess('The access has not expired.');
+  }
+  return transition(tx, id, { from: ACCESS_STATUSES, to: 'access_expired', actor: OPERATOR_ACTOR });
+}
+
+export async function expireAccessInvitationRequest(db, id, input = {}, actor = OPERATOR_ACTOR) {
+  return db.transaction(async tx => expireAccessTx(tx, id));
+}
+
+// Operator sweep: mark every access past access_expires_at as access_expired.
+// Idempotent: rows already access_expired are not selected again.
+export async function expireDueInvitationRequests(db, options = {}) {
+  const now = options.now instanceof Date ? options.now : new Date(options.now ?? Date.now());
+  return db.transaction(async tx => {
+    const due = await tx.all(`SELECT id FROM invitation_requests
+      WHERE status IN ('activated', 'suspended') AND access_expires_at IS NOT NULL
+        AND access_expires_at <= ?`, now.toISOString());
+    const expired = [];
+    for (const row of due) {
+      await expireAccessTx(tx, row.id);
+      expired.push(row.id);
+    }
+    return { expired, count: expired.length };
+  });
+}
+
+// ---- reads
+
+export async function getInvitationRequest(db, id) {
+  const row = await db.get('SELECT * FROM invitation_requests WHERE id = ?', id);
+  if (!row) throw notFound();
+  return row;
+}
+
+export async function listInvitationRequests(db) {
+  return db.all('SELECT * FROM invitation_requests ORDER BY requested_at, id');
+}
+
+export async function listInvitationRequestEvents(db, requestId) {
+  return db.all('SELECT * FROM invitation_request_events WHERE request_id = ? ORDER BY version', requestId);
+}
