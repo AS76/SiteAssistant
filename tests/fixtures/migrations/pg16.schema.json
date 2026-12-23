@@ -3772,6 +3772,9 @@
   "function invitation_request_events_append_only()": {
     "definition": "CREATE OR REPLACE FUNCTION invitation_request_events_append_only()\n RETURNS trigger\n LANGUAGE plpgsql\nAS $function$\nBEGIN\n  IF TG_OP = 'DELETE' AND NOT EXISTS (SELECT 1 FROM invitation_requests WHERE id = OLD.request_id) THEN\n    RETURN OLD;\n  END IF;\n  RAISE EXCEPTION 'invitation_request_events is append-only';\nEND;\n$function$\n"
   },
+  "function invitation_requests_identity_immutable()": {
+    "definition": "CREATE OR REPLACE FUNCTION invitation_requests_identity_immutable()\n RETURNS trigger\n LANGUAGE plpgsql\nAS $function$\nBEGIN\n  IF NEW.id IS DISTINCT FROM OLD.id\n    OR NEW.requested_at IS DISTINCT FROM OLD.requested_at\n    OR NEW.requester_kind IS DISTINCT FROM OLD.requester_kind\n    OR NEW.requester_ref IS DISTINCT FROM OLD.requester_ref\n    OR NEW.subject_email_hmac IS DISTINCT FROM OLD.subject_email_hmac\n    OR NEW.hmac_key_id IS DISTINCT FROM OLD.hmac_key_id\n    OR NEW.subject_organisation IS DISTINCT FROM OLD.subject_organisation\n    OR NEW.purpose IS DISTINCT FROM OLD.purpose THEN\n    RAISE EXCEPTION 'invitation_requests identity columns are immutable';\n  END IF;\n  RETURN NEW;\nEND;\n$function$\n"
+  },
   "function itp_point_events_append_only()": {
     "definition": "CREATE OR REPLACE FUNCTION itp_point_events_append_only()\n RETURNS trigger\n LANGUAGE plpgsql\nAS $function$\nBEGIN\n  IF TG_OP = 'DELETE' AND NOT EXISTS (SELECT 1 FROM itp_points WHERE id = OLD.point_id) THEN\n    RETURN OLD;\n  END IF;\n  RAISE EXCEPTION 'itp_point_events is append-only';\nEND;\n$function$\n"
   },
@@ -20018,6 +20021,10 @@
   },
   "trigger invitation_request_events.invitation_request_events_no_truncate": {
     "definition": "CREATE TRIGGER invitation_request_events_no_truncate BEFORE TRUNCATE ON invitation_request_events FOR EACH STATEMENT EXECUTE FUNCTION invitation_request_events_append_only()",
+    "enabled": "O"
+  },
+  "trigger invitation_requests.invitation_requests_identity_before_update": {
+    "definition": "CREATE TRIGGER invitation_requests_identity_before_update BEFORE UPDATE ON invitation_requests FOR EACH ROW EXECUTE FUNCTION invitation_requests_identity_immutable()",
     "enabled": "O"
   },
   "trigger itp_point_events.itp_point_events_no_mutation": {

@@ -130,24 +130,24 @@ for (const driver of ['sqlite', 'pg']) {
       assert.equal(valid.status, 'approved');
       assert.equal(valid.approver_ref, 'approver-1');
 
+      await assert.rejects(() => insertRequest({ status: 'unknown' }), /check/i);
+      await assert.rejects(() => insertRequest({ requester_kind: 'external' }), /check/i);
+      await assert.rejects(() => insertRequest({ subject_email_hmac: 'z'.repeat(64) }), /check/i);
+      await assert.rejects(() => insertRequest({ subject_email_hmac: 'a'.repeat(63) }), /check/i);
+      await assert.rejects(() => insertRequest({ subject_email_hmac: 'A'.repeat(64) }), /check/i);
+      await assert.rejects(() => insertRequest({ purpose: '' }), /check/i);
+      await assert.rejects(() => insertRequest({ subject_organisation: '' }), /check/i);
+      await assert.rejects(() => insertRequest({ site_role: 'admin' }), /check/i);
+      await assert.rejects(() => insertRequest({ status: 'approved' }), /check/i);
+      await assert.rejects(() => insertRequest({ status: 'revoked' }), /check/i);
+      await assert.rejects(() => insertRequest({ status: 'approved', approved_at: at,
+        approver_ref: 'approver-1', approval_ref: 'approval-1', approval_valid_until: at }), /check/i);
+      await assert.rejects(() => insertRequest({ status: 'approved', approved_at: at,
+        approver_ref: 'approver-1', approval_ref: 'approval-1', approval_valid_until: '2026-01-01T00:00:00.000Z' }), /check/i);
+
       const id = await insertRequest();
       await assert.rejects(() => updateRequest(id, { status: 'unknown' }), /check/i);
-      await assert.rejects(() => updateRequest(id, { requester_kind: 'external' }), /check/i);
-      await assert.rejects(() => updateRequest(id, { subject_email_hmac: 'z'.repeat(64) }), /check/i);
-      await assert.rejects(() => updateRequest(id, { subject_email_hmac: 'a'.repeat(63) }), /check/i);
-      await assert.rejects(() => updateRequest(id, { subject_email_hmac: 'A'.repeat(64) }), /check/i);
-      await assert.rejects(() => updateRequest(id, { purpose: '' }), /check/i);
-      await assert.rejects(() => updateRequest(id, { subject_organisation: '' }), /check/i);
       await assert.rejects(() => updateRequest(id, { site_role: 'admin' }), /check/i);
-      await assert.rejects(() => updateRequest(id, { status: 'approved' }), /check/i);
-      await assert.rejects(() => updateRequest(id, { status: 'revoked' }), /check/i);
-      await updateRequest(id, { status: 'approved', approved_at: at, approver_ref: 'approver-1', approval_ref: 'approval-1' });
-      await assert.rejects(() => updateRequest(id, { approval_valid_until: at }), /check/i);
-      await assert.rejects(() => updateRequest(id, { approval_valid_until: '2026-01-01T00:00:00.000Z' }), /check/i);
-      await updateRequest(id, { approval_valid_until: '2026-03-01T00:00:00.000Z' });
-      const row = await db.get('SELECT status, approval_valid_until FROM invitation_requests WHERE id = ?', id);
-      assert.equal(row.status, 'approved');
-      assert.ok(row.approval_valid_until);
     });
 
     await t.test('the live-subject unique index rejects a second live request and allows a new one after a terminal status', async () => {
@@ -160,6 +160,23 @@ for (const driver of ['sqlite', 'pg']) {
           : { status: terminal });
         await insertRequest({ subject_email_hmac: subjectHmac });
       }
+    });
+
+    await t.test('identity columns of the head are immutable; other fields stay updatable', async () => {
+      const id = await insertRequest();
+      await assert.rejects(() => updateRequest(id, { id: randomUUID() }), /identity/i);
+      await assert.rejects(() => updateRequest(id, { requested_at: '2026-03-01T00:00:00.000Z' }), /identity/i);
+      await assert.rejects(() => updateRequest(id, { requester_kind: 'external_request' }), /identity/i);
+      await assert.rejects(() => updateRequest(id, { requester_ref: 'someone-else' }), /identity/i);
+      await assert.rejects(() => updateRequest(id, { subject_email_hmac: hmacFor() }), /identity/i);
+      await assert.rejects(() => updateRequest(id, { hmac_key_id: 'other-key' }), /identity/i);
+      await assert.rejects(() => updateRequest(id, { subject_organisation: 'Other organisation' }), /identity/i);
+      await assert.rejects(() => updateRequest(id, { purpose: 'Other purpose' }), /identity/i);
+      await updateRequest(id, { status: 'verified' });
+      await updateRequest(id, { updated_at: '2026-02-03T08:00:00.000Z' });
+      const row = await db.get('SELECT status, updated_at FROM invitation_requests WHERE id = ?', id);
+      assert.equal(row.status, 'verified');
+      assert.equal(new Date(row.updated_at).toISOString(), new Date('2026-02-03T08:00:00.000Z').toISOString());
     });
 
     await t.test('events are append-only and cascade from their head', async () => {

@@ -29821,6 +29821,10 @@
     "relation": "invitation_request_events",
     "sql": "CREATE TRIGGER invitation_request_events_no_update BEFORE UPDATE ON invitation_request_events\nBEGIN SELECT RAISE(ABORT, 'invitation_request_events is append-only'); END"
   },
+  "trigger invitation_requests_identity_before_update": {
+    "relation": "invitation_requests",
+    "sql": "CREATE TRIGGER invitation_requests_identity_before_update\nBEFORE UPDATE ON invitation_requests\nWHEN OLD.id IS NOT NEW.id\n  OR OLD.requested_at IS NOT NEW.requested_at\n  OR OLD.requester_kind IS NOT NEW.requester_kind\n  OR OLD.requester_ref IS NOT NEW.requester_ref\n  OR OLD.subject_email_hmac IS NOT NEW.subject_email_hmac\n  OR OLD.hmac_key_id IS NOT NEW.hmac_key_id\n  OR OLD.subject_organisation IS NOT NEW.subject_organisation\n  OR OLD.purpose IS NOT NEW.purpose\nBEGIN\n  SELECT RAISE(ABORT, 'invitation_requests identity columns are immutable');\nEND"
+  },
   "trigger itp_point_events_no_delete": {
     "relation": "itp_point_events",
     "sql": "CREATE TRIGGER itp_point_events_no_delete BEFORE DELETE ON itp_point_events\nWHEN EXISTS (SELECT 1 FROM itp_points WHERE id = OLD.point_id)\nBEGIN SELECT RAISE(ABORT, 'itp_point_events is append-only'); END"

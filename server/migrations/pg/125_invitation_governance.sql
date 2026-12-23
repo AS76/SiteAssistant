@@ -87,3 +87,24 @@ CREATE TRIGGER invitation_request_events_no_mutation BEFORE UPDATE OR DELETE ON 
 FOR EACH ROW EXECUTE FUNCTION invitation_request_events_append_only();
 CREATE TRIGGER invitation_request_events_no_truncate BEFORE TRUNCATE ON invitation_request_events
 FOR EACH STATEMENT EXECUTE FUNCTION invitation_request_events_append_only();
+
+-- The head carries the identity of the request: status, approval and
+-- revocation fields stay updatable, but these columns never change.
+CREATE FUNCTION invitation_requests_identity_immutable() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF NEW.id IS DISTINCT FROM OLD.id
+    OR NEW.requested_at IS DISTINCT FROM OLD.requested_at
+    OR NEW.requester_kind IS DISTINCT FROM OLD.requester_kind
+    OR NEW.requester_ref IS DISTINCT FROM OLD.requester_ref
+    OR NEW.subject_email_hmac IS DISTINCT FROM OLD.subject_email_hmac
+    OR NEW.hmac_key_id IS DISTINCT FROM OLD.hmac_key_id
+    OR NEW.subject_organisation IS DISTINCT FROM OLD.subject_organisation
+    OR NEW.purpose IS DISTINCT FROM OLD.purpose THEN
+    RAISE EXCEPTION 'invitation_requests identity columns are immutable';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+CREATE TRIGGER invitation_requests_identity_before_update
+BEFORE UPDATE ON invitation_requests
+FOR EACH ROW EXECUTE FUNCTION invitation_requests_identity_immutable();

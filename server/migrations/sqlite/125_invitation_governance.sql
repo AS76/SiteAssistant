@@ -81,3 +81,19 @@ BEGIN SELECT RAISE(ABORT, 'invitation_request_events is append-only'); END;
 CREATE TRIGGER invitation_request_events_no_delete BEFORE DELETE ON invitation_request_events
 WHEN EXISTS (SELECT 1 FROM invitation_requests WHERE id = OLD.request_id)
 BEGIN SELECT RAISE(ABORT, 'invitation_request_events is append-only'); END;
+
+-- The head carries the identity of the request: status, approval and
+-- revocation fields stay updatable, but these columns never change.
+CREATE TRIGGER invitation_requests_identity_before_update
+BEFORE UPDATE ON invitation_requests
+WHEN OLD.id IS NOT NEW.id
+  OR OLD.requested_at IS NOT NEW.requested_at
+  OR OLD.requester_kind IS NOT NEW.requester_kind
+  OR OLD.requester_ref IS NOT NEW.requester_ref
+  OR OLD.subject_email_hmac IS NOT NEW.subject_email_hmac
+  OR OLD.hmac_key_id IS NOT NEW.hmac_key_id
+  OR OLD.subject_organisation IS NOT NEW.subject_organisation
+  OR OLD.purpose IS NOT NEW.purpose
+BEGIN
+  SELECT RAISE(ABORT, 'invitation_requests identity columns are immutable');
+END;
