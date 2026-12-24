@@ -189,7 +189,7 @@ test('the list exposes filters, required columns, badges and server-side filter 
   assert.match(html, /itp-type-witness/);
   assert.match(html, /itp-status-ready/);
   assert.match(html, /◆/);
-  assert.match(html, /title="progress-1">progress-1<\/span>/);
+  assert.match(html, /data-progress-item-id="progress-1">Synthetic activity<\/span>/);
   assert.match(html, /ITP-001/);
   const unlinked = itpListMarkup([itp({ type: 'witness', siteProgressItemId: null })], context('viewer'));
   assert.match(unlinked, /data-label="Attività collegata">—<\/td>/);
@@ -204,7 +204,10 @@ test('list markup escapes hostile values and uses distinct empty states without 
   const html = itpListMarkup([row], context('viewer'));
   assert.match(html, /&lt;b&gt;ITP-001&lt;\/b&gt;/);
   assert.match(html, /&lt;img src=x onerror=alert\(1\)&gt;/);
-  assert.match(html, new RegExp(`title="${linkedId}">11111111…1111</span>`));
+  // An unresolvable link keeps the type label and a short reference: the full
+  // identifier survives only in the data-* attribute of the cell.
+  assert.match(html, new RegExp(`data-progress-item-id="${linkedId}">${t('itpProgressItem')} · 11111111…1111</span>`));
+  assert.equal(html.split(linkedId).length - 1, 1);
   assert.doesNotMatch(html, /<img src=x|<script>/i);
 
   const empty = itpListMarkup([], context('viewer'));
@@ -255,7 +258,8 @@ test('detail shows facts, references, acceptance criteria, timeline and escapes 
   assert.match(html, /&lt;svg onload=alert\(1\)&gt;/);
   assert.match(html, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
   assert.match(html, /&lt;u&gt;event&lt;\/u&gt;/);
-  assert.match(html, /Synthetic activity · progress-1/);
+  assert.match(html, /<dd data-progress-item-id="progress-1">Synthetic activity<\/dd>/);
+  assert.doesNotMatch(html, /Synthetic activity · progress-1/);
   assert.match(html, /Synthetic place · PL-01/);
   assert.match(html, /DOC-001 · B/);
   assert.match(html, /Synthetic Creator/);
@@ -303,6 +307,39 @@ test('unresolved ITP references show the neutral label instead of raw identifier
     assert.ok(html.split(neutral).length - 1 >= 4, language);
     assert.doesNotMatch(html, /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i);
   }
+});
+
+test('a linked activity is shown by description and code, never by its identifier', () => {
+  const uuid = '11111111-1111-4111-8111-111111111111';
+  const row = itp({ siteProgressItemId: 'progress-1' });
+  // The code of the record is shown when the record carries one.
+  const withWbs = context('viewer', {
+    progressItems: [{ id: 'progress-1', description: 'Synthetic activity', wbsCode: 'WBS-01' }],
+  });
+  assert.match(itpListMarkup([row], withWbs),
+    /data-progress-item-id="progress-1">Synthetic activity · WBS-01<\/span>/);
+  assert.match(itpDetailMarkup(row, withWbs),
+    /<dd data-progress-item-id="progress-1">Synthetic activity · WBS-01<\/dd>/);
+  const withCode = context('viewer', {
+    progressItems: [{ id: 'progress-1', description: 'Synthetic activity', code: 'ACT-01' }],
+  });
+  assert.match(itpDetailMarkup(row, withCode), /Synthetic activity · ACT-01/);
+
+  // A record without a description keeps the type label and a short reference:
+  // the full identifier appears once, in the data-* attribute of the cell.
+  const withoutDescription = context('viewer', { progressItems: [{ id: uuid }] });
+  const unresolved = itp({ siteProgressItemId: uuid });
+  for (const markup of [itpListMarkup([unresolved], withoutDescription),
+    itpDetailMarkup(unresolved, withoutDescription)]) {
+    assert.match(markup, new RegExp(`${t('itpProgressItem')} · 11111111…1111`));
+    assert.equal(markup.split(uuid).length - 1, 1);
+  }
+
+  // The option label never carries the identifier; only the submitted value does.
+  const form = itpCreateFormMarkup(context('owner', {
+    progressItems: [{ id: uuid, description: 'Synthetic activity' }],
+  }));
+  assert.match(form, new RegExp(`<option value="${uuid}">Synthetic activity</option>`));
 });
 
 test('a waived witness is displayed as released by waiver, never as missing positive verification', () => {
@@ -502,7 +539,8 @@ test('create form covers the minimum contract and progress selection fallback', 
   assert.match(withProgress, /name="title"[^>]*required maxlength="300"/);
   assert.match(withProgress, /name="acceptance_criteria" rows="4" required maxlength="20000"/);
   assert.match(withProgress, /<select id="itp-progress-item" name="siteProgressItemId" required>/);
-  assert.match(withProgress, /<option value="progress-1">Synthetic activity · progress-1<\/option>/);
+  assert.match(withProgress, /<option value="progress-1">Synthetic activity<\/option>/);
+  assert.doesNotMatch(withProgress, /Synthetic activity · progress-1/);
   assert.match(withProgress, /value="hold"[^>]*>Hold \(bloccante\)/);
   assert.match(withProgress, /value="witness"[^>]*>Witness \(presenza\)/);
   // The type defaults to hold, so the initial hint under the select is the hold requirement.

@@ -296,8 +296,9 @@ async function readPath(s, env) {
   assert.equal(new URL(page.url()).hash, '#today');
   await hasText(page.locator('#modal [data-detail-panel=data]'), 'DEMO-C03');
   await page.locator('[data-command=detail-tab][data-panel=refs]').click();
-  // The UI renders linked task IDs as text, rather than task titles or links.
-  await hasText(page.locator('#modal [data-detail-panel=refs]'), `Attività: ${env.task.id}`);
+  // The UI names the linked task by its title; the full id stays in data-*.
+  await hasText(page.locator('#modal [data-detail-panel=refs]'), `Attività: ${STORY}`);
+  assert.equal(await page.locator(`#modal [data-detail-panel=refs] li[data-entity-id="${env.task.id}"]`).count(), 1);
   await noOverflow(page);
   await openTask(page, env); await noOverflow(page);
   await openWbs(page, env, true); await noOverflow(page);
