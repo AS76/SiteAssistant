@@ -22,6 +22,7 @@ export const RULE_IDS = Object.freeze([
   'commitments_missed_no_reason',
   'attendance_missing_operational_day',
   'correspondence_unanswered_overdue',
+  'hse_certification_expired',
 ]);
 
 export const DEFAULT_THRESHOLDS = Object.freeze({
@@ -31,12 +32,13 @@ export const DEFAULT_THRESHOLDS = Object.freeze({
   correspondenceDays: 7,
   commitmentsDays: 14,
   attendanceGraceMinutes: 0,
+  hseCertificationDays: 0,
 });
 
 export const EXCEPTION_QUERY_KEYS = Object.freeze([
   'site_id', 'siteId', 'rule', 'urgency',
   'ncr_days', 'wir_days', 'punch_days', 'correspondence_days',
-  'commitments_days', 'attendance_grace_minutes', 'limit',
+  'commitments_days', 'attendance_grace_minutes', 'hse_certification_days', 'limit',
   'include_future_planned',
 ]);
 
@@ -49,6 +51,8 @@ const RULE_PRIORITY = Object.freeze({
   correspondence_unanswered_overdue: 5,
   attendance_missing_operational_day: 6,
   commitments_missed_no_reason: 7,
+  // Warning only (D-03: never a block): listed after every blocking rule.
+  hse_certification_expired: 8,
 });
 
 const fail = (status, message, code) => { throw new RepositoryError(status, message, code); };
@@ -125,6 +129,8 @@ function parseParams(params = {}) {
       'commitments_days', 7, 90, DEFAULT_THRESHOLDS.commitmentsDays),
     attendanceGraceMinutes: optionalInt(params.attendanceGraceMinutes ?? params.attendance_grace_minutes,
       'attendance_grace_minutes', 0, 720, DEFAULT_THRESHOLDS.attendanceGraceMinutes),
+    hseCertificationDays: optionalInt(params.hseCertificationDays ?? params.hse_certification_days,
+      'hse_certification_days', 0, 365, DEFAULT_THRESHOLDS.hseCertificationDays),
   };
   const limit = optionalInt(params.limit, 'limit', 1, 500, 200);
   const includeFuturePlanned = optionalBoolean(
@@ -638,6 +644,51 @@ async function evaluateCorrespondence(db, site, ctx) {
   return { items };
 }
 
+// Personnel fitness: a certificate whose expiry day is behind the operational
+// day by more than the threshold (0 = already expired, i.e. expires_on before
+// the operational day). Certifications are optional per site, so a site with no
+// rows is an honest zero, never an unavailable source: only a failing query is
+// unavailable, and the framework already reports that. The perimeter mirrors the
+// read paths of server/certifications.mjs: soft-deleted rows and the legacy
+// 'medical' category are never exposed. Warning only (D-03): urgency stays
+// 'attention' and nothing blocks.
+async function evaluateHseCertifications(db, site, ctx) {
+  const days = ctx.thresholds.hseCertificationDays;
+  const cutoffDay = addDays(ctx.operationalDate, -days);
+  const rows = await db.all(`SELECT c.id, c.name, CAST(c.expires_on AS TEXT) AS expires_on,
+      e.first_name, e.last_name, e.employee_no
+    FROM employee_certifications c
+    JOIN employees e ON e.id = c.employee_id AND e.site_id = c.site_id
+    WHERE c.site_id = ? AND c.expires_on IS NOT NULL AND c.deleted_at IS NULL
+      AND c.category NOT IN ('medical')
+    ORDER BY c.expires_on, c.name, c.id`, site.id);
+  const items = [];
+  for (const row of rows) {
+    const expiryDay = dateOnly(row.expires_on);
+    if (!expiryDay || expiryDay >= cutoffDay) continue;
+    const employeeName = [row.first_name, row.last_name].filter(Boolean).join(' ').trim()
+      || row.employee_no;
+    items.push(baseItem(site, 'hse_certification_expired', 'hse', {
+      id: row.id,
+      urgency: 'attention',
+      reference: `${row.name} · ${employeeName}`,
+      title: 'Certificazione scaduta',
+      status: 'expired',
+      ageDays: betweenDays(expiryDay, ctx.operationalDate),
+      ageKind: 'since_expiry',
+      occurredAt: expiryDay,
+      expectedOwner: roleOwner('owner_or_verifier'),
+      target: { view: 'certifications', id: row.id },
+      meta: {
+        employeeName,
+        certificationName: row.name,
+        expiresOn: expiryDay,
+      },
+    }));
+  }
+  return { items };
+}
+
 const RULE_DEFS = Object.freeze([
   {
     id: 'ncr_open_overdue',
@@ -680,6 +731,12 @@ const RULE_DEFS = Object.freeze([
     module: 'documents',
     threshold: thresholds => ({ kind: 'unanswered_overdue', days: thresholds.correspondenceDays }),
     evaluate: evaluateCorrespondence,
+  },
+  {
+    id: 'hse_certification_expired',
+    module: 'hse',
+    threshold: thresholds => ({ kind: 'expired_certification', days: thresholds.hseCertificationDays }),
+    evaluate: evaluateHseCertifications,
   },
 ]);
 

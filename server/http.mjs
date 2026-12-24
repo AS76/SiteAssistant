@@ -924,6 +924,7 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
           correspondenceDays: query('correspondence_days'),
           commitmentsDays: query('commitments_days'),
           attendanceGraceMinutes: query('attendance_grace_minutes'),
+          hseCertificationDays: query('hse_certification_days'),
           limit: query('limit'),
           includeFuturePlanned: query('include_future_planned'),
         }));
