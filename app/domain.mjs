@@ -313,6 +313,40 @@ export function deviationManagementCount(rows, { requireAllStatuses = false } = 
 // "open" is a deviation still to start, not the generic task state: the module
 // keeps its own label instead of inheriting the task wording.
 export const deviationStatusLabelKey = status => status === 'open' ? 'deviationStatusOpen' : status;
+// Short reference for a record whose title cannot be resolved: never the full
+// technical identifier in clear.
+export const shortRecordReference = value => {
+  const text = String(value ?? '');
+  if (!text) return '';
+  return text.length > 16 ? `${text.slice(0, 8)}…${text.slice(-4)}` : text;
+};
+// Resolve a deviation link against the records already loaded in the browser.
+// Returns a readable title/code, or a shortened reference as last resort.
+export function deviationLinkLabel(link, { tasks = [], progressItems = [], diary = [] } = {}) {
+  const type = link?.entityType ?? link?.entity_type ?? '';
+  const id = String(link?.entityId ?? link?.entity_id ?? '');
+  if (!id) return '';
+  const find = list => (Array.isArray(list) ? list : []).find(row => row && String(row.id) === id);
+  if (type === 'task') {
+    const task = find(tasks);
+    const label = [String(task?.title ?? task?.code ?? '').trim(),
+      String(task?.wbsCode ?? task?.wbs_code ?? '').trim()].filter(Boolean).join(' · ');
+    if (label) return label;
+  } else if (type === 'site_progress_item') {
+    const item = find(progressItems);
+    const description = String(item?.description ?? '').trim();
+    const code = String(item?.code ?? item?.wbsCode ?? item?.wbs_code ?? '').trim();
+    const label = [description, code].filter(Boolean).join(' · ');
+    if (label) return label;
+  } else if (type === 'diary') {
+    const entry = find(diary);
+    const label = [String(entry?.title ?? '').trim(),
+      entry?.date ?? entry?.operationalDate ?? entry?.operational_date,
+      entry?.shift].filter(Boolean).join(' · ');
+    if (label) return label;
+  }
+  return shortRecordReference(id);
+}
 // Presentation groups preserve each record and its precise official status.
 export function groupDeviationRows(records = []) {
   const groups = [

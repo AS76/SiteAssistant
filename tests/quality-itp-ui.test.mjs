@@ -189,7 +189,8 @@ test('the list exposes filters, required columns, badges and server-side filter 
   assert.match(html, /itp-type-witness/);
   assert.match(html, /itp-status-ready/);
   assert.match(html, /◆/);
-  assert.match(html, /title="progress-1">progress-1<\/span>/);
+  assert.match(html, /data-progress-item-id="progress-1">Synthetic activity<\/span>/);
+  assert.doesNotMatch(html, />progress-1</);
   assert.match(html, /ITP-001/);
   const unlinked = itpListMarkup([itp({ type: 'witness', siteProgressItemId: null })], context('viewer'));
   assert.match(unlinked, /data-label="Attività collegata">—<\/td>/);
@@ -204,7 +205,8 @@ test('list markup escapes hostile values and uses distinct empty states without 
   const html = itpListMarkup([row], context('viewer'));
   assert.match(html, /&lt;b&gt;ITP-001&lt;\/b&gt;/);
   assert.match(html, /&lt;img src=x onerror=alert\(1\)&gt;/);
-  assert.match(html, new RegExp(`title="${linkedId}">11111111…1111</span>`));
+  assert.match(html, new RegExp(`data-progress-item-id="${linkedId}">11111111…1111</span>`));
+  assert.doesNotMatch(html, new RegExp(`>${linkedId}<`));
   assert.doesNotMatch(html, /<img src=x|<script>/i);
 
   const empty = itpListMarkup([], context('viewer'));
@@ -255,7 +257,8 @@ test('detail shows facts, references, acceptance criteria, timeline and escapes 
   assert.match(html, /&lt;svg onload=alert\(1\)&gt;/);
   assert.match(html, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
   assert.match(html, /&lt;u&gt;event&lt;\/u&gt;/);
-  assert.match(html, /Synthetic activity · progress-1/);
+  assert.match(html, /Synthetic activity/);
+  assert.doesNotMatch(html, /Synthetic activity · progress-1/);
   assert.match(html, /Synthetic place · PL-01/);
   assert.match(html, /DOC-001 · B/);
   assert.match(html, /Synthetic Creator/);
@@ -493,6 +496,24 @@ test('ITP errors translate 403/409/404 and validation without the generic forbid
   assert.match(appSource, /wirCreate: ctx\.wirCreate === undefined \? moduleVisible\('wirs'\)/);
 });
 
+test('linked activity shows title and code, never the raw identifier', () => {
+  const withCode = context('owner', {
+    progressItems: [{ id: 'progress-2', description: 'Synthetic activity', wbsCode: 'WBS-02' }],
+  });
+  const row = itp({ siteProgressItemId: 'progress-2' });
+  assert.match(itpDetailMarkup(row, withCode), /Synthetic activity · WBS-02/);
+  assert.match(itpListMarkup([row], withCode), /data-progress-item-id="progress-2">Synthetic activity · WBS-02<\/span>/);
+  assert.doesNotMatch(itpDetailMarkup(row, withCode), /progress-2/);
+
+  const noDescription = context('owner', {
+    progressItems: [{ id: '11111111-1111-4111-8111-111111111111', wbsCode: 'WBS-03' }],
+  });
+  assert.match(itpDetailMarkup(itp({ siteProgressItemId: '11111111-1111-4111-8111-111111111111' }), noDescription), /WBS-03/);
+  const unknown = itpDetailMarkup(itp({ siteProgressItemId: '22222222-2222-4222-8222-222222222222' }), context('owner'));
+  assert.match(unknown, /22222222…2222/);
+  assert.doesNotMatch(unknown, /22222222-2222-4222-8222-222222222222/);
+});
+
 test('create form covers the minimum contract and progress selection fallback', () => {
   const withProgress = itpCreateFormMarkup(context('owner'));
   assert.match(withProgress, /id="itp-create-form"/);
@@ -502,7 +523,8 @@ test('create form covers the minimum contract and progress selection fallback', 
   assert.match(withProgress, /name="title"[^>]*required maxlength="300"/);
   assert.match(withProgress, /name="acceptance_criteria" rows="4" required maxlength="20000"/);
   assert.match(withProgress, /<select id="itp-progress-item" name="siteProgressItemId" required>/);
-  assert.match(withProgress, /<option value="progress-1">Synthetic activity · progress-1<\/option>/);
+  assert.match(withProgress, /<option value="progress-1">Synthetic activity<\/option>/);
+  assert.doesNotMatch(withProgress, />Synthetic activity · progress-1</);
   assert.match(withProgress, /value="hold"[^>]*>Hold \(bloccante\)/);
   assert.match(withProgress, /value="witness"[^>]*>Witness \(presenza\)/);
   // The type defaults to hold, so the initial hint under the select is the hold requirement.

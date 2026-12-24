@@ -221,6 +221,22 @@ export function weeklyInstantIso(value) {
   return Number.isFinite(parsed) ? new Date(parsed).toISOString() : '';
 }
 
+// Show a published instant in the site time zone with the app date/time style.
+// The ISO value stays in the markup's datetime/data attribute for debugging.
+export function formatWeeklyInstant(value, language = 'it', timeZone = 'UTC') {
+  if (value == null || value === '') return '—';
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.getTime())) return '—';
+  const locale = language === 'it' ? 'it-IT' : 'en-GB';
+  const format = zone => new Intl.DateTimeFormat(locale, {
+    day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: zone,
+  }).format(parsed);
+  try { return format(timeZone || 'UTC'); } catch (error) {
+    if (!(error instanceof RangeError)) throw error;
+    return format('UTC');
+  }
+}
+
 // Every i18n key the module (and its view) may need.
 export const weeklyMessageKeys = Object.freeze([
   'lookahead', 'lookaheadSub', 'lookaheadReload', 'lookaheadBack',
@@ -274,6 +290,7 @@ function context(ctx = {}) {
     t: ctx.t || (key => key),
     esc: ctx.esc || escapeHtml,
     language: ctx.language || 'it',
+    timeZone: ctx.timeZone || 'UTC',
     role: ctx.role,
     userId: ctx.userId,
     offline: Boolean(ctx.offline),
@@ -568,7 +585,7 @@ export function weeklyOutcomeFormMarkup(row, outcomeOrCtx = {}, maybeCtx = {}) {
 
 export function weeklyPpcMarkup(ppc, ctx = {}) {
   const normalized = context(ctx);
-  const { t, esc } = normalized;
+  const { t, esc, language, timeZone } = normalized;
   const state = normalizeWeekPpc(ppc);
   const statusKey = weeklyPpcStatusKey(state);
   const fraction = `${state.numerator}/${state.denominator}`;
@@ -589,9 +606,11 @@ export function weeklyPpcMarkup(ppc, ctx = {}) {
       + ` (${esc(String(state.added_after_publication.open))} open, ${esc(String(state.added_after_publication.kept))} kept)</p>`);
   }
   if (state.snapshot_id || state.version || state.published_at) {
+    const published = state.published_at
+      ? ` · <time class="num" datetime="${esc(state.published_at)}" data-published-at="${esc(state.published_at)}">${esc(formatWeeklyInstant(state.published_at, language, timeZone))}</time>`
+      : '';
     parts.push(`<p class="weekly-ppc-snapshot">${esc(t('weeklySnapshotPublished'))}`
-      + ` ${esc(state.version != null ? `v${state.version}` : '')}`
-      + (state.published_at ? ` · ${esc(state.published_at)}` : '') + '</p>');
+      + ` ${esc(state.version != null ? `v${state.version}` : '')}${published}</p>`);
   }
   parts.push('</section>');
   return parts.join('');

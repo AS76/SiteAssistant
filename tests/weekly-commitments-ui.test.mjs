@@ -8,7 +8,7 @@ import { createApi, weeklyCommitmentFromApi, weeklyCommitmentPayload, weeklyPpcF
 import { initialView, navHubs, visibleModules } from '../app/domain.mjs';
 import { NAV_ITEMS, navLabel } from '../app/navigation.mjs';
 import {
-  LOOKAHEAD_WEEKS, WEEKLY_LIST_LIMIT, WEEKLY_LOOKAHEAD_MAX, WEEKLY_LOOKAHEAD_MIN,
+  LOOKAHEAD_WEEKS, formatWeeklyInstant, WEEKLY_LIST_LIMIT, WEEKLY_LOOKAHEAD_MAX, WEEKLY_LOOKAHEAD_MIN,
   WEEKLY_STATUSES, WEEKLY_REASON_CODES, WEEKLY_CONFIRMATION_FORMS,
   WEEKLY_PROPOSE_ROLES, WEEKLY_PUBLISH_ROLES, WEEKLY_VERIFY_ROLES,
   WEEKLY_TRANSCRIBE_ROLES, WEEKLY_ACTIONS, WEEKLY_NOTE_REQUIRED_REASONS,
@@ -381,7 +381,20 @@ test('the PPC panel shows the fraction, status, cancellations and additions', ()
   assert.match(provisional, /materials × 1/);
   assert.match(provisional, /weeklyAddedAfterPublication/);
   assert.match(provisional, /v2/);
-  assert.match(provisional, /2026-01-05T07:00:00\.000Z/);
+  assert.match(provisional, /datetime="2026-01-05T07:00:00\.000Z"/);
+  assert.match(provisional, /data-published-at="2026-01-05T07:00:00\.000Z"/);
+  assert.match(provisional, />05 gen 2026, 07:00<\/time>/);
+  assert.doesNotMatch(provisional, />[^<]*2026-01-05T07:00:00\.000Z/);
+  // The site time zone is applied instead of the browser default.
+  const inRome = weeklyPpcMarkup({
+    status: 'consolidated', published: true, applicable: true, consolidated: true,
+    numerator: 5, denominator: 5, percentage: 100, snapshot_id: 'snapshot-1', version: 1,
+    published_at: '2026-01-05T07:00:00.000Z',
+  }, context({ timeZone: 'Europe/Rome' }));
+  assert.match(inRome, />05 gen 2026, 08:00<\/time>/);
+  assert.equal(formatWeeklyInstant('2026-01-05T07:00:00.000Z', 'en', 'Europe/Rome'), '05 Jan 2026, 08:00');
+  assert.equal(formatWeeklyInstant('not-a-date', 'it', 'UTC'), '—');
+  assert.equal(formatWeeklyInstant('2026-01-05T07:00:00.000Z', 'it', 'Invalid/Zone'), '05 gen 2026, 07:00');
   const consolidated = weeklyPpcMarkup({
     status: 'consolidated', published: true, applicable: true, consolidated: true, numerator: 5, denominator: 5, percentage: 100,
   }, context());

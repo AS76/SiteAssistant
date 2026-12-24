@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { createContext, runInContext } from 'node:vm';
-import { formatDisplayNumber, DEVIATION_STATUSES, DEVIATION_MANAGEMENT_FILTER, isDeviationInManagement, deviationManagementCount, deviationStatusLabelKey, groupDeviationRows, filterSortRecords, validDate } from '../app/domain.mjs';
+import { formatDisplayNumber, DEVIATION_STATUSES, DEVIATION_MANAGEMENT_FILTER, isDeviationInManagement, deviationManagementCount, deviationStatusLabelKey, deviationLinkLabel, shortRecordReference, groupDeviationRows, filterSortRecords, validDate } from '../app/domain.mjs';
 import { messages } from '../app/i18n.mjs';
 
 const source = await readFile(new URL('../app/app.mjs', import.meta.url), 'utf8');
@@ -197,4 +197,27 @@ test('light table shares the phone card layout and uses notebook styling in the 
   assert.match(block, /\.mobile-card-table \.mobile-card-action\{width:100%;min-height:44px/);
   assert.match(css, /\.notebook-records table td\s*\{[^}]*height: 48px/);
   assert.match(css, /\.notebook-records \.mobile-card-table td\.mobile-card-actions\s*\{[^}]*flex-direction: row/);
+});
+
+
+test('deviation links resolve title or code from loaded records and shorten unresolved ids', () => {
+  const taskId = '11111111-1111-4111-8111-111111111111';
+  const itemId = '22222222-2222-4222-8222-222222222222';
+  const diaryId = '33333333-3333-4333-8333-333333333333';
+  const sources = {
+    tasks: [{ id: taskId, title: 'Synthetic task', wbsCode: 'WBS-01' }],
+    progressItems: [{ id: itemId, description: 'Synthetic activity', wbsCode: 'WBS-02' }],
+    diary: [{ id: diaryId, date: '2026-01-05', shift: 'day' }],
+  };
+  assert.equal(deviationLinkLabel({ entityType: 'task', entityId: taskId }, sources), 'Synthetic task · WBS-01');
+  assert.equal(deviationLinkLabel({ entity_type: 'site_progress_item', entity_id: itemId }, sources), 'Synthetic activity · WBS-02');
+  assert.equal(deviationLinkLabel({ entityType: 'diary', entityId: diaryId }, sources), '2026-01-05 · day');
+  const unresolvedId = '44444444-4444-4444-8444-444444444444';
+  const unresolved = deviationLinkLabel({ entityType: 'task', entityId: unresolvedId }, sources);
+  assert.equal(unresolved, '44444444…4444');
+  assert.equal(unresolved.includes(unresolvedId), false);
+  assert.equal(shortRecordReference('progress-1'), 'progress-1');
+  assert.equal(deviationLinkLabel({ entityType: 'task', entityId: '' }, sources), '');
+  assert.match(source, /deviationLinkLabel\(link, linkSources\)/);
+  assert.doesNotMatch(source, /: \$\{esc\(link\.entityId\)\}/);
 });

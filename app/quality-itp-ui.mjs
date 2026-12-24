@@ -170,14 +170,21 @@ function statusBadgeMarkup(row, ctx) {
   return `<span class="badge itp-status itp-status-${esc(status)}">${statusGlyphMarkup(status)}${esc(t(itpStatusKey(status)))}</span>`;
 }
 
+const shortenedReference = id => String(id).length > 16
+  ? `${String(id).slice(0, 8)}…${String(id).slice(-4)}` : String(id);
+
+// A technical identifier is never shown in clear: prefer title and code from
+// the loaded progress item, then fall back to a shortened reference.
 function activityLabel(id, ctx, { abbreviated = false } = {}) {
   const { progressItems } = context(ctx);
   if (!id) return null;
   const item = progressItems.find(row => row?.id === id);
   const description = String(item?.description ?? '').trim();
-  if (!abbreviated && description) return `${description} · ${id}`;
-  if (abbreviated && String(id).length > 16) return `${String(id).slice(0, 8)}…${String(id).slice(-4)}`;
-  return String(id);
+  const code = String(item?.code ?? item?.wbsCode ?? item?.wbs_code ?? '').trim();
+  if (description && code) return `${description} · ${code}`;
+  if (description) return description;
+  if (code) return code;
+  return shortenedReference(id);
 }
 
 export function itpFiltersMarkup(filters = {}, ctx = {}) {
@@ -200,7 +207,7 @@ export function itpRow(row, ctx = {}) {
   if (!point) return '';
   const linked = activityLabel(point.siteProgressItemId, ctx, { abbreviated: true });
   const linkedMarkup = point.siteProgressItemId
-    ? `<span title="${esc(point.siteProgressItemId)}">${esc(linked || point.siteProgressItemId)}</span>` : '—';
+    ? `<span data-progress-item-id="${esc(point.siteProgressItemId)}">${esc(linked || t('coreUnknown'))}</span>` : '—';
   return `<tr class="itp-row" data-itp-id="${esc(point.id)}">
     <td data-label="${esc(t('itpCode'))}"><button type="button" data-command="itp-open" data-id="${esc(point.id)}">${esc(point.code || '—')}</button></td>
     <td data-label="${esc(t('itpType'))}">${typeBadgeMarkup(point, ctx)}</td>
@@ -355,7 +362,7 @@ function progressControl(ctx) {
   return `<label class="field full" for="itp-progress-item"><span>${esc(t('itpProgressItem'))}${requiredMarker}</span>
     <select id="itp-progress-item" name="siteProgressItemId" required>
       <option value="" data-itp-progress-placeholder>${esc(t('itpProgressItemChoose'))}</option>
-      ${progressItems.map(item => `<option value="${esc(item.id)}">${esc(item.description || t('coreUnknown'))} · ${esc(item.id)}</option>`).join('')}
+      ${progressItems.map(item => `<option value="${esc(item.id)}">${esc(activityLabel(item.id, ctx) || t('coreUnknown'))}</option>`).join('')}
     </select>${hint}</label>`;
 }
 
