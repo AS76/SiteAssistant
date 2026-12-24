@@ -16,6 +16,7 @@ import {
   RULE_IDS, URGENCY_IDS, exceptionsMessageKeys,
   exceptionRuleKey, exceptionUrgencyKey, exceptionAgeLabel, exceptionOwnerLabel,
   shouldShowCalmExceptions, filterExceptionsData, orderExceptionRules,
+  exceptionsCoverageMarkup, exceptionsCoverageState,
   exceptionsRibbonMarkup, exceptionsBannerMarkup, exceptionsToolbarMarkup,
   exceptionsRowMarkup, exceptionsRulePanelMarkup, exceptionsContentMarkup,
 } from '../app/exceptions-ui.mjs';
@@ -61,6 +62,18 @@ const makeData = (extra = {}) => ({
   allClear: false, partialData: false,
   summary: { total: 1, byUrgency: { critical: 1, high: 0, attention: 0 }, evaluatedRules: 1, unavailableRules: 0 },
   sites: [site], rules: [makeRule()], ...extra,
+});
+const makeCoverage = (extra = {}) => ({
+  rules: [
+    { id: 'task_overdue', module: 'tasks', defaultUrgency: 'attention', source: 'tasks', ownerRoleKey: 'owner_or_editor', targetView: 'tasks' },
+    { id: 'hse_certification_expired', module: 'hse', defaultUrgency: 'attention', source: 'employee_certifications', ownerRoleKey: 'owner_or_verifier', targetView: 'certifications' },
+  ],
+  notCovered: [
+    { areaKey: 'deviations_overdue', reason: 'not_implemented', priority: 'medium' },
+    { areaKey: 'materials_purchase_orders', reason: 'needs_model', priority: 'medium' },
+    { areaKey: 'hse_actions_deadlines', reason: 'needs_owner_decision', priority: 'medium' },
+  ],
+  complete: false, ...extra,
 });
 
 test('exceptions message keys exist in IT and EN with the required dashboard names', () => {
@@ -121,6 +134,7 @@ test('the calm banner appears only for a genuine allClear and never for partial 
     allClear: true, partialData: false,
     summary: { total: 0, byUrgency: { critical: 0, high: 0, attention: 0 }, evaluatedRules: 2, unavailableRules: 0 },
     rules: [okZero('ncr_open_overdue', 'quality'), okZero('punch_blocking_open', 'quality')],
+    coverage: makeCoverage({ notCovered: [], complete: true }),
   });
   assert.equal(shouldShowCalmExceptions(allOk), true);
   const calm = exceptionsContentMarkup(allOk, {}, ctx());
@@ -155,6 +169,97 @@ test('the calm banner appears only for a genuine allClear and never for partial 
   assert.match(partialMarkup, /class="today-partial"/);
   assert.doesNotMatch(partialMarkup, /class="calm-banner"/);
   assert.match(partialMarkup, /Dato non disponibile · Errore lettura per timeout/);
+});
+
+test('an allClear with uncovered areas says partial coverage and never all clear', () => {
+  const okZero = (id, module) => makeRule({ id, module, status: 'ok', count: 0, items: [] });
+  const base = makeData({
+    allClear: true, partialData: false,
+    summary: { total: 0, byUrgency: { critical: 0, high: 0, attention: 0 }, evaluatedRules: 2, unavailableRules: 0 },
+    rules: [okZero('ncr_open_overdue', 'quality'), okZero('task_overdue', 'tasks')],
+  });
+
+  // No exception in the active rules, but three areas are not observed.
+  const incomplete = { ...base, coverage: makeCoverage() };
+  assert.deepEqual(exceptionsCoverageState(incomplete), { declared: true, complete: false, notCovered: 3 });
+  assert.equal(shouldShowCalmExceptions(incomplete), false);
+  for (const language of ['it', 'en']) {
+    const html = exceptionsContentMarkup(incomplete, {}, ctx(language));
+    assert.doesNotMatch(html, /class="calm-banner"/, language);
+    assert.doesNotMatch(html, /exceptions[A-Z]/, `${language}: raw key leaked`);
+    assert.match(html, /class="today-partial exceptions-coverage-partial"/);
+    assert.match(html, /data-exceptions-coverage/);
+    assert.match(html, /data-area="deviations_overdue"/);
+    assert.match(html, /data-area="materials_purchase_orders"/);
+    assert.match(html, /data-area="hse_actions_deadlines"/);
+    assert.match(html, /data-rule="task_overdue"/);
+    assert.match(html, /data-rule="hse_certification_expired"/);
+  }
+  const italian = exceptionsContentMarkup(incomplete, {}, ctx('it'));
+  assert.match(italian, /Nessuna eccezione nelle regole attive · copertura parziale: 3 aree non coperte\./);
+  assert.match(italian, /Copertura delle eccezioni/);
+  assert.match(italian, /Aree non coperte \(3\)/);
+  assert.match(italian, /Regole attive \(2\)/);
+  assert.match(italian, /Deviazioni scadute o ferme/);
+  assert.match(italian, /Regola non ancora implementata · Priorità media/);
+  assert.match(italian, /Materiali e ordini in ritardo/);
+  assert.match(italian, /Azioni e scadenze HSE/);
+  assert.match(italian, /Attività scadute non chiuse[\s\S]*Esecuzione · Attività · Amministratore \/ Editor · Attività/);
+  assert.match(italian, /Certificazioni scadute[\s\S]*HSE · Amministratore \/ Verificatore · Certificazioni/);
+  const english = exceptionsContentMarkup(incomplete, {}, ctx('en'));
+  assert.match(english, /No exception in the active rules · partial coverage: 3 areas not covered\./);
+  assert.match(english, /Exception coverage/);
+  assert.match(english, /Areas not covered \(3\)/);
+  assert.match(english, /Overdue or stalled deviations/);
+
+  // A filtered view keeps the declared coverage whole.
+  const filtered = exceptionsContentMarkup(incomplete, { rule: 'task_overdue' }, ctx('it'));
+  assert.match(filtered, /data-area="hse_actions_deadlines"/);
+  assert.match(filtered, /data-rule="hse_certification_expired"/);
+
+  // A server that declares nothing about its perimeter is not an all clear.
+  assert.deepEqual(exceptionsCoverageState(base), { declared: false, complete: false, notCovered: 0 });
+  assert.equal(shouldShowCalmExceptions(base), false);
+  const undeclared = exceptionsContentMarkup(base, {}, ctx('it'));
+  assert.doesNotMatch(undeclared, /class="calm-banner"/);
+  assert.match(undeclared, /copertura delle eccezioni non dichiarata/);
+  assert.doesNotMatch(undeclared, /data-exceptions-coverage/);
+
+  // The absolute message stays with full coverage and no exception.
+  const complete = { ...base, coverage: makeCoverage({ notCovered: [], complete: true }) };
+  assert.deepEqual(exceptionsCoverageState(complete), { declared: true, complete: true, notCovered: 0 });
+  assert.equal(shouldShowCalmExceptions(complete), true);
+  const calm = exceptionsContentMarkup(complete, {}, ctx('it'));
+  assert.match(calm, /class="calm-banner"/);
+  assert.doesNotMatch(calm, /class="today-partial/);
+  assert.match(calm, /Tutte le aree dichiarate sono coperte\./);
+
+  // A payload that claims completeness while listing an uncovered area is not
+  // complete: the list wins.
+  const inconsistent = { ...base, coverage: makeCoverage({ complete: true }) };
+  assert.equal(shouldShowCalmExceptions(inconsistent), false);
+  assert.doesNotMatch(exceptionsContentMarkup(inconsistent, {}, ctx('it')), /class="calm-banner"/);
+
+  // The two task rules and their age have their own labels in both languages.
+  assert.equal(exceptionRuleKey('task_overdue'), 'exceptionsRule_task_overdue');
+  assert.equal(exceptionRuleKey('verification_stalled'), 'exceptionsRule_verification_stalled');
+  assert.equal(messages.it.exceptionsRule_task_overdue, 'Attività scadute non chiuse');
+  assert.equal(messages.en.exceptionsRule_verification_stalled, 'Stalled verifications');
+  const stalled = makeItem({ ruleId: 'verification_stalled', module: 'tasks', ageKind: 'since_to_verify', ageDays: 5 });
+  assert.equal(exceptionAgeLabel(stalled, ctx('it')), 'In attesa di verifica da 5 gg');
+  assert.equal(exceptionAgeLabel(stalled, ctx('en')), 'Awaiting verification for 5 days');
+
+  // Unknown declared ids fall back to a label instead of leaking a key.
+  const unknown = exceptionsCoverageMarkup({
+    coverage: {
+      rules: [{ id: 'future_rule', module: 'future', ownerRoleKey: 'future_role', targetView: 'future_view' }],
+      notCovered: [{ areaKey: 'future_area', reason: 'future_reason', priority: 'future_priority' }],
+      complete: false,
+    },
+  }, ctx('it'));
+  assert.match(unknown, /Regola sconosciuta[\s\S]*Modulo · Proprietario non determinato · Vista non determinata/);
+  assert.match(unknown, /Area non dichiarata[\s\S]*Motivo non disponibile · Priorità non disponibile/);
+  assert.doesNotMatch(unknown, /exceptions[A-Z_]/);
 });
 
 test('an ok rule renders panels, op rows with a single badge and a 54px target, while unavailable never shows zero', () => {
