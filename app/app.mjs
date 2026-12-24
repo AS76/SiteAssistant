@@ -2961,6 +2961,9 @@ function coreTable(columns, rows, rowAttributes = []) {
   return `<div class="core-table-wrap"><table class="core-table"><thead><tr>${columns.map(key => `<th scope="col">${t(key)}</th>`).join('')}</tr></thead><tbody>${rows.map((cells, rowIndex) => `<tr${rowAttributes[rowIndex] ? ` ${rowAttributes[rowIndex]}` : ''}>${cells.map((cell, index) => `<td data-label="${t(columns[index])}">${cell}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
 }
 const coreDetailButton = (module, row, label = row.title || row.description || row.id) => `<button type="button" data-command="core-detail" data-module="${module}" data-id="${esc(row.id)}">${esc(label)}</button>`;
+// A task reference opens the task with the command the task rows already use,
+// so a link never needs a second navigation mechanism.
+const taskDetailButton = (id, label) => `<button type="button" data-command="detail" data-id="${esc(id)}">${esc(label)}</button>`;
 function progressBar(value) {
   if (value == null) return t('coreUnknown');
   return `<div class="core-progress"><span>${coreNumber(value, 'percent')}%</span><progress max="100" value="${Math.min(100, Math.max(0, Number(value)))}" aria-label="${t('coreProgressPct')}"></progress></div>`;
@@ -4932,11 +4935,14 @@ function renderItp() {
   const filters = { ...itpFilters };
   const key = itpCacheKey(session?.user?.id, selected, filters);
   const cached = itpCache.get(key);
+  const references = itpReferenceCache.get(`${session?.user?.id ?? ''}:${selected}`);
   const list = $('#itp-list');
-  if (!cached) {
+  // The linked activity column names the linked item, so the list waits for the
+  // references too: it never paints identifiers for records that are loading.
+  if (!cached || !references) {
     $('#main').setAttribute('aria-busy', 'true');
     list.innerHTML = `<p role="status">${t('loading')}</p>`;
-    void loadItpPoints(selected, filters).then(() => {
+    void Promise.all([loadItpPoints(selected, filters), loadItpReferences(selected)]).then(() => {
       if (selected === siteId && view === 'itp') render();
     }).catch(error => {
       if (selected !== siteId || view !== 'itp') return;
@@ -4946,7 +4952,6 @@ function renderItp() {
     return;
   }
   $('#main').removeAttribute('aria-busy');
-  const references = itpReferenceCache.get(`${session?.user?.id ?? ''}:${selected}`) || {};
   list.innerHTML = itpListMarkup(cached, { ...context, filters, ...references });
 }
 async function showItpCreate() {
@@ -8176,15 +8181,19 @@ async function showCoreDetail(module, id) {
       const details = coreFields(row, [['deviationNo', 'coreReference', deviationCode], ['status', 'status', deviationState], ['priority', 'priority'], ['problemDescription', 'coreDescription'], ['author', 'coreAuthor'], ['assignedTo', 'coreAssignedTo'], ['plcArea', 'area'], ['creationDate', 'coreCreated', coreDate], ['dueDate', 'due', coreDate], ['approvedDate', 'coreApprovedDate', coreDate], ['closedDate', 'coreClosed', coreDate], ['actualCost', 'coreActualCost'], ['claimQuantity', 'coreClaimQuantity'], ['laborHours', 'coreLaborHours'], ['completedTasksPct', 'coreCompletedPct']]);
       // A reference names the linked record with the data already loaded: the
       // full identifier stays in the data-* attributes of the row. The data is
-      // resolved only when the record has references.
+      // resolved only when the record has references. A linked task opens like
+      // any task row, labelled by its title and WBS. A reference whose record is
+      // not loaded keeps its short text: without a canonical label there is
+      // nothing to name a link with.
       const references = row.links?.length ? `<ul class="core-links">${row.links.map(link => {
-        const { typeLabel, label, entityType, entityId } = deviationLinkLabel(link, {
+        const { typeLabel, label, entityType, entityId, resolved } = deviationLinkLabel(link, {
           t,
           tasks: (state.tasks || []).filter(task => task.siteId === selected),
           progressItems: [...todayResource('progress'), ...coreData('progress')],
           diary: (state.diary || []).filter(entry => entry.siteId === selected),
         });
-        return `<li data-entity-type="${esc(entityType || '')}" data-entity-id="${esc(entityId || '')}">${esc(typeLabel)}: ${esc(label)}</li>`;
+        const value = entityType === 'task' && resolved ? taskDetailButton(entityId, label) : esc(label);
+        return `<li data-entity-type="${esc(entityType || '')}" data-entity-id="${esc(entityId || '')}">${esc(typeLabel)}: ${value}</li>`;
       }).join('')}</ul>` : `<p>${t('coreNoReferences')}</p>`;
       const linkedImpacts = moduleVisible('impacts') && row.impacts?.length
         ? `<h3>${t('coreLinkedImpacts')}</h3><ul class="core-links">${row.impacts.map(impact =>

@@ -170,10 +170,11 @@ function statusBadgeMarkup(row, ctx) {
   return `<span class="badge itp-status itp-status-${esc(status)}">${statusGlyphMarkup(status)}${esc(t(itpStatusKey(status)))}</span>`;
 }
 
-// A linked activity is named by its description and, when the record carries
-// one, by its code: the identifier is never printed in full. A link whose
-// record is not loaded keeps the type label plus a short reference, and the
-// full value stays in a data-* attribute of the cell for the technical read.
+// A linked activity is named by its canonical label: the title of the record
+// (the description of a site progress item) and, when the record carries one,
+// its code. The identifier is never printed in full: a link whose record is
+// not loaded keeps the type label plus a short reference, and the full value
+// stays in a data-* attribute of the cell for the technical read.
 function shortReference(id) {
   const value = String(id ?? '');
   if (!value) return '';
@@ -184,9 +185,10 @@ function activityLabel(id, ctx) {
   const { progressItems, t } = context(ctx);
   if (!id) return null;
   const item = progressItems.find(row => row?.id === id);
-  const description = String(pick(item, 'description', 'description') ?? '').trim();
+  const title = String(pick(item, 'title', 'title') ?? '').trim()
+    || String(pick(item, 'description', 'description') ?? '').trim();
   const code = String(pick(item, 'code', 'code') ?? pick(item, 'wbsCode', 'wbs_code') ?? '').trim();
-  const readable = [description, code].filter(Boolean).join(' · ');
+  const readable = [title, code].filter(Boolean).join(' · ');
   return readable || [t('itpProgressItem'), shortReference(id)].filter(Boolean).join(' · ');
 }
 

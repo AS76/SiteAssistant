@@ -342,6 +342,28 @@ test('a linked activity is shown by description and code, never by its identifie
   assert.match(form, new RegExp(`<option value="${uuid}">Synthetic activity</option>`));
 });
 
+test('a linked activity without a description keeps its title and code instead of the identifier', () => {
+  const uuid = '11111111-1111-4111-8111-111111111111';
+  const row = itp({ siteProgressItemId: uuid });
+  // The canonical label is title · code: a record that carries a title and a
+  // code is named by them, and the identifier stays in the data-* attribute.
+  const titled = context('viewer', { progressItems: [{ id: uuid, title: 'Synthetic activity', code: 'ACT-01' }] });
+  const list = itpListMarkup([row], titled);
+  const detail = itpDetailMarkup(row, titled);
+  assert.match(list, new RegExp(`data-progress-item-id="${uuid}">Synthetic activity · ACT-01</span>`));
+  assert.match(detail, new RegExp(`<dd data-progress-item-id="${uuid}">Synthetic activity · ACT-01</dd>`));
+  for (const markup of [list, detail]) assert.equal(markup.split(uuid).length - 1, 1);
+
+  // A record that carries only a code is named by the code; only a record that
+  // is missing, or carries neither, falls back to the short reference.
+  const coded = context('viewer', { progressItems: [{ id: uuid, code: 'ACT-01' }] });
+  assert.match(itpListMarkup([row], coded), new RegExp(`data-progress-item-id="${uuid}">ACT-01</span>`));
+  const blank = context('viewer', { progressItems: [{ id: uuid, description: '  ', title: '', code: '' }] });
+  assert.match(itpListMarkup([row], blank), new RegExp(`data-progress-item-id="${uuid}">${t('itpProgressItem')} · 11111111…1111</span>`));
+  assert.match(itpListMarkup([row], context('viewer', { progressItems: [] })),
+    new RegExp(`data-progress-item-id="${uuid}">${t('itpProgressItem')} · 11111111…1111</span>`));
+});
+
 test('a waived witness is displayed as released by waiver, never as missing positive verification', () => {
   const row = itp({
     type: 'witness', status: 'released', verifiedBy: null, verifiedAt: null,

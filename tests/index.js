@@ -110,6 +110,7 @@ import './increment-16-ui.test.mjs';
 import './increment-25-today.test.mjs';
 import './renaissance-origin.test.mjs';
 import './renaissance-ren-03-deviations.test.mjs';
+import './entity-links-ui.test.mjs';
 import './view-settings.test.mjs';
 import './account-settings-ui.test.mjs';
 import './account-sessions-ui.test.mjs';
