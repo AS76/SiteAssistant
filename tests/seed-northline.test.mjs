@@ -9,6 +9,17 @@ import { test } from 'node:test';
 import { createLoginLimiter, login } from '../server/auth.mjs';
 import { certificationStatus } from '../server/certifications.mjs';
 import { isWorkingDay, nextWorkingDay } from '../server/demo-fixture-dates.mjs';
+
+// The seed window counts working days backwards from a reference day; the
+// tests derive the same grid with this helper (offset must be negative or 0).
+const workingDayBack = (day, offset, jurisdiction) => {
+  let current = day;
+  for (let step = 0; step < offset; step++) {
+    do { const d = new Date(`${current}T12:00:00.000Z`); d.setUTCDate(d.getUTCDate() - 1); current = d.toISOString().slice(0, 10); }
+    while (!isWorkingDay(current, jurisdiction));
+  }
+  return current;
+};
 import { operationalDate } from '../server/operational-day.mjs';
 import { listProgressStatus } from '../server/progress-status.mjs';
 import { declaredAttachmentLocators, declaredAttachmentObjects, materialiseAttachmentObjects } from '../server/seed-northline.mjs';
@@ -157,12 +168,14 @@ test('Northline rows are coherent and reapply/reset preserve the five existing d
 
     const diary = await siteRows('diary');
     const dates = diary.filter(row => row.shift === 'day').map(row => row.operational_date).sort();
-    const start = index ? '2026-10-19' : '2026-10-12';
-    const end = index ? '2026-12-11' : '2026-12-04';
-    const weekdays = [];
-    for (const date = new Date(start); date <= new Date(end); date.setUTCDate(date.getUTCDate() + 1)) {
-      if (date.getUTCDay() % 6 !== 0) weekdays.push(date.toISOString().slice(0, 10));
-    }
+    // The diary window is the 40 working days ending on the fallback reference
+    // day (2026-11-19): no seeded work sits after the demo day.
+    const reference = '2026-11-19';
+    const jurisdiction = index ? 'UK' : 'IT';
+    const start = workingDayBack(reference, 39, jurisdiction);
+    const weekdays = [start];
+    while (weekdays.length < 40) weekdays.push(nextWorkingDay(weekdays.at(-1), jurisdiction));
+    assert.equal(weekdays.at(-1), reference);
     assert.deepEqual(dates, weekdays);
     assert.equal(diary.length, 44);
     const attachments = await siteRows('attachments');
@@ -493,24 +506,28 @@ test('the reference day follows each site calendar and declares progress per sit
   const expectations = [
     { code: 'NL-IT-01', jurisdiction: 'IT', start: '2026-11-02', end: '2026-12-29',
       anchorInCalendar: false, holidays: ['2026-12-08', '2026-12-25', '2026-12-26'],
-      declareDay: '2026-11-30', decideDay: '2026-12-01' },
+      declareDay: '2026-11-10', decideDay: '2026-11-11' },
     { code: 'NL-UK-01', jurisdiction: 'UK', start: '2026-11-09', end: '2027-01-06',
       anchorInCalendar: true, holidays: ['2026-12-25', '2026-12-28', '2027-01-01'],
-      declareDay: '2026-12-07', decideDay: '2026-12-08' },
+      declareDay: '2026-11-11', decideDay: '2026-11-12' },
   ];
 
   for (const expected of expectations) {
     const site = await db.get('SELECT * FROM sites WHERE code = ?', expected.code);
     const country = expected.jurisdiction.toLowerCase();
+    // The diary window ends on the reference day (or the last working day
+    // before it): no seeded work sits after the demo day.
+    const windowEnd = isWorkingDay(reference, expected.jurisdiction) ? reference : workingDayBack(reference, 1, expected.jurisdiction);
+    const windowStart = workingDayBack(windowEnd, 39, expected.jurisdiction);
     const diary = await db.all('SELECT * FROM diary WHERE site_id = ?', site.id);
     const diaryDays = diary.filter(row => row.shift === 'day');
     const dates = diaryDays.map(row => row.operational_date).sort();
-    const expectedDates = [expected.start];
+    const expectedDates = [windowStart];
     while (expectedDates.length < 40) expectedDates.push(nextWorkingDay(expectedDates.at(-1), expected.jurisdiction));
-    assert.equal(expectedDates.at(-1), expected.end);
+    assert.equal(expectedDates.at(-1), windowEnd);
     assert.deepEqual(dates, expectedDates, `${expected.code}: diary working days`);
     assert.equal(new Set(dates).size, 40);
-    assert.ok(dates[0] < reference && dates.at(-1) > reference, `${expected.code}: window must span the reference day`);
+    assert.ok(dates[0] < reference && dates.at(-1) <= reference, `${expected.code}: window ends at the reference day`);
     assert.equal(dates.includes(reference), expected.anchorInCalendar, `${expected.code}: anchor day`);
 
     const attendance = await db.all('SELECT * FROM work_days WHERE site_id = ?', site.id);
@@ -518,7 +535,7 @@ test('the reference day follows each site calendar and declares progress per sit
     const scheduled = [...new Set([...diary.map(row => row.operational_date), ...attendance.map(row => row.operational_date)])];
     assert.ok(scheduled.every(day => isWorkingDay(day, expected.jurisdiction)), `${expected.code}: work on a non-working day`);
     const sundays = [];
-    for (const date = new Date(`${expected.start}T12:00:00.000Z`); date <= new Date(`${expected.end}T12:00:00.000Z`);
+    for (const date = new Date(`${windowStart}T12:00:00.000Z`); date <= new Date(`${windowEnd}T12:00:00.000Z`);
       date.setUTCDate(date.getUTCDate() + 1)) {
       if (date.getUTCDay() === 0) sundays.push(date.toISOString().slice(0, 10));
     }
@@ -1091,3 +1108,47 @@ test('every Northline diary attachment is a deterministic PDF the diary allowlis
 // out shallow history, so the old shape is simulated through the public
 // dataset and ledger instead of checking out an older revision.
 const OLD_NORTHLINE_DIARY_OFFSET = 35;
+
+// F-05 regression: the seeded window is reference-relative. For any
+// DEMO_REFERENCE_DAY no booked hour, diary entry or progress stamp sits after
+// the reference day, task due dates mix overdue and upcoming work, the row
+// counts stay the same as the anchor build, and a second apply is idempotent.
+test('the seed window follows the reference day with no future booked work', t => withDemoEnvironment(async () => {
+  const db = await wbsDatabase(t, 'sqlite');
+  await provisionDemoFixture(db);
+  const password = randomBytes(24).toString('base64url');
+
+  for (const reference of ['2026-12-22', '2027-03-10']) {
+    const seeded = await northlineAt(reference, `f05-window-${reference}`);
+    const counts = await seeded.apply(db, { password });
+    assert.deepEqual(counts, EXPECTED, `reference ${reference}: row counts changed`);
+
+    for (const site of await db.all('SELECT * FROM sites')) {
+      const jurisdiction = site.code.endsWith('UK-01') ? 'UK' : 'IT';
+      const maxWork = await db.get('SELECT MAX(operational_date) AS max FROM work_days WHERE site_id = ?', site.id);
+      const maxDiary = await db.get('SELECT MAX(operational_date) AS max FROM diary WHERE site_id = ?', site.id);
+      const maxBooking = await db.get('SELECT MAX(created_at) AS max FROM time_bookings');
+      const maxProgress = await db.get('SELECT MAX(recorded_at) AS max FROM progress_entries');
+      assert.ok(maxWork.max <= reference, `${site.code}: work_days after the reference day (${maxWork.max})`);
+      assert.ok(maxDiary.max <= reference, `${site.code}: diary after the reference day (${maxDiary.max})`);
+      assert.ok(maxBooking.max.slice(0, 10) <= reference, `${site.code}: time bookings after the reference day`);
+      assert.ok(maxProgress.max.slice(0, 10) <= reference, `${site.code}: progress stamps after the reference day`);
+
+      const dueDates = (await db.all('SELECT due_date FROM tasks WHERE site_id = ?', site.id)).map(row => row.due_date);
+      assert.ok(dueDates.some(day => day < reference), `${site.code}: no overdue task at ${reference}`);
+      assert.ok(dueDates.some(day => day >= reference), `${site.code}: no upcoming task at ${reference}`);
+
+      const windowEnd = isWorkingDay(reference, jurisdiction) ? reference : workingDayBack(reference, 1, jurisdiction);
+      const windowStart = workingDayBack(windowEnd, 39, jurisdiction);
+      const dates = (await db.all('SELECT DISTINCT operational_date AS d FROM diary WHERE site_id = ? AND shift = ?', site.id, 'day'))
+        .map(row => row.d).sort();
+      assert.equal(dates[0], windowStart, `${site.code}: window start is 39 working days before the reference`);
+      assert.equal(dates.at(-1), windowEnd, `${site.code}: window ends at the reference day`);
+      assert.ok(dates.every(day => isWorkingDay(day, jurisdiction)), `${site.code}: diary on a non-working day`);
+    }
+
+    assert.deepEqual(await seeded.apply(db, { password }), Object.fromEntries(Object.keys(EXPECTED).map(key => [key, 0])),
+      `reference ${reference}: second apply is not idempotent`);
+    await seeded.reset(db);
+  }
+}));
