@@ -117,7 +117,7 @@ test('Altro puts sites first, keeps the high-frequency views on top, groups the 
   assert.deepEqual(all.slice(0, 3), ['sites', 'wirs', 'documents']);
   assert.equal(all.length, new Set(all).size, 'every view appears exactly once');
   assert.equal(all.includes('reporting'), false);
-  assert.match(html, /<div class="more-section" data-hub="regia"><h3>La Regia<\/h3><a href="#exceptions">/);
+  assert.match(html, /<div class="more-section" data-hub="regia"><h3>Regia cantiere<\/h3><a href="#exceptions">/);
   assert.match(html, /<div class="more-section" data-hub="execution"><h3>Esecuzione<\/h3><a href="#bookings">/);
   // The bottom-bar views stay out of the sheet; the top block appears exactly once.
   for (const key of MOBILE_BAR) assert.equal(all.filter(item => item === key).length, 0, key);
@@ -179,7 +179,7 @@ test('ITP and Punch list are the epic views in the shell; Lookahead and Exceptio
   assert.equal(navLabel('punch'), 'punch');
   assert.equal(messages.it.itp, 'Punti ITP');
   assert.equal(messages.en.itp, 'ITP points');
-  assert.equal(messages.it.punch, 'Rimanenze');
+  assert.equal(messages.it.punch, 'Elenco pendenze (Punch list)');
   assert.equal(messages.en.punch, 'Punch list');
 });
 

@@ -372,7 +372,7 @@ for (const language of ['it', 'en']) {
     });
     assert.match(withPunch, /data-area-punch="open:blocking"/);
     const expected = language === 'it'
-      ? 'Punch aperti 4 · bloccanti 2 · blocking 2 / major 1 / minor 1'
+      ? 'Punch aperti 4 · bloccanti 2 · bloccanti 2 · maggiori 1 · minori 1'
       : 'Open punch items 4 · blocking open 2 · blocking 2 / major 1 / minor 1';
     assert.ok(withPunch.includes(expected));
     assert.match(withPunch, /data-area-blocked-by-punch/);

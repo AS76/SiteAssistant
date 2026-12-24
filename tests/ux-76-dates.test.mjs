@@ -9,7 +9,7 @@ const source = await readFile(new URL('../app/app.mjs', import.meta.url), 'utf8'
 
 for (const [language, display, leap, invalid, placeholder] of [
   ['it', '20/11/2026', '29/02/2028', '31/04/2026', 'GG/MM/AAAA'],
-  ['en', '11/20/2026', '02/29/2028', '04/31/2026', 'MM/DD/YYYY'],
+  ['en', '20/11/2026', '29/02/2028', '31/04/2026', 'DD/MM/YYYY'],
 ]) {
   test(`localized dates round-trip through ISO (${language})`, () => {
     assert.equal(formatDateInput('2026-11-20', language), display);
