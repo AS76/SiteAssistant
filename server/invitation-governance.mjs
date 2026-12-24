@@ -270,6 +270,9 @@ export async function recordActivationInvitationRequest(db, id, input = {}, acto
   let accessExpiresAt = null;
   if (input.access_expires_at !== undefined && input.access_expires_at !== null) {
     accessExpiresAt = isoTimestamp(input.access_expires_at, 'access_expires_at');
+    // Store a fixed millisecond representation: the expiry sweep compares
+    // strings lexically, so 'Z' would sort after '.' and break chronology.
+    accessExpiresAt = new Date(accessExpiresAt).toISOString();
   }
   return db.transaction(async tx => transition(tx, id, {
     from: ['issued'], to: 'activated',
