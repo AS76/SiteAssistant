@@ -13,7 +13,7 @@ Con la release stabile `v0.2.0` (tag creato il 2026-12-12):
 |---|---|
 | Release | `v0.2.0` (release stabile) |
 | Commit applicativo della release | `e3132a15` (v0.1.1 `e7ff44cf` + refresh Rev2 #290 + polish #292) |
-| Asset statici | `siteassistant-v15-141` |
+| Asset statici | `siteassistant-v15-142` |
 | Schema database | `125` (nel repository; l'applicazione applica le migrazioni all'avvio) |
 | Documentazione versione | allineata al commit `e3132a15` |
 | Release pubblicata precedente | `v0.1.1` (`e7ff44cf`, 2026-12-12) |
@@ -22,7 +22,7 @@ Con la release stabile `v0.2.0` (tag creato il 2026-12-12):
 
 ## Come verificare
 
-- Aprire `<URL_INSTALLAZIONE>/sw.js` e cercare `siteassistant-v15-141`, dove `<URL_INSTALLAZIONE>` è l'indirizzo dell'installazione fornito dall'operatore.
+- Aprire `<URL_INSTALLAZIONE>/sw.js` e cercare `siteassistant-v15-142`, dove `<URL_INSTALLAZIONE>` è l'indirizzo dell'installazione fornito dall'operatore.
 - Aprire `<URL_API>/api/health`, dove `<URL_API>` è l'URL di base dell'API fornito dall'operatore insieme all'indirizzo dell'installazione: deve rispondere `200` con `"status":"ok"` e `"auth_bypass":false`.
 - Aprire la pagina [API REST](../../riferimento/api/) per il contratto pubblico.
 - Aprire la pagina [Stato della release](../../amministrazione/release-status/) per la situazione corrente e i limiti noti.
