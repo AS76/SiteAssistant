@@ -659,3 +659,58 @@ test('the ITP module stays pure and DOM-free', () => {
   assert.match(moduleSource, /export function itpDetailMarkup/);
   assert.match(moduleSource, /export function itpErrorMessage/);
 });
+
+// A pure helper of the shell, evaluated on its own: app.mjs needs a DOM, so the
+// function source is read from the file and compiled without its module scope.
+function shellFunction(name) {
+  const start = appSource.indexOf(`function ${name}(`);
+  assert.ok(start >= 0, `${name} is missing from app/app.mjs`);
+  const end = appSource.indexOf('\n}\n', start);
+  return new Function(`${appSource.slice(start, end + 2)}; return ${name};`)();
+}
+
+test('a deviation link names the linked record and never prints its identifier', () => {
+  const deviationLinkLabel = shellFunction('deviationLinkLabel');
+  const taskId = '11111111-1111-4111-8111-111111111111';
+  const itemId = '22222222-2222-4222-8222-222222222222';
+  const sources = {
+    tasks: [{ id: taskId, title: 'Synthetic task' }],
+    progress: [{ id: itemId, description: 'Synthetic activity', wbsCode: 'WBS 1.2' }],
+    diary: [{ id: 'diary-1', date: '2026-01-08', shift: 'day' }],
+    workDays: [{ id: 'work-day-1', operationalDate: '2026-01-07', shift: 'night' }],
+    t: key => messages.it[key] ?? key,
+    dateLabel: value => String(value),
+  };
+  assert.deepEqual(deviationLinkLabel({ entityType: 'task', entityId: taskId }, sources),
+    { typeKey: 'tasks', text: 'Synthetic task' });
+  assert.deepEqual(deviationLinkLabel({ entityType: 'site_progress_item', entityId: itemId }, sources),
+    { typeKey: 'coreProgressItem', text: 'Synthetic activity · WBS 1.2' });
+  assert.deepEqual(deviationLinkLabel({ entity_type: 'diary', entity_id: 'diary-1' }, sources),
+    { typeKey: 'diary', text: '2026-01-08 · Turno diurno' });
+  // A work day is named by day and shift, never by its employee.
+  assert.deepEqual(deviationLinkLabel({ entityType: 'work_day', entityId: 'work-day-1' }, sources),
+    { typeKey: 'coreReference', text: '2026-01-07 · Turno notturno' });
+  // Nothing loaded: the type and a short reference, never the whole identifier.
+  for (const entityType of ['task', 'site_progress_item', 'diary', 'work_day', 'unknown_kind']) {
+    const label = deviationLinkLabel({ entityType, entityId: taskId }, {});
+    assert.equal(label.text, '11111111…1111', entityType);
+    assert.equal(label.text.includes(taskId), false, entityType);
+  }
+  assert.equal(deviationLinkLabel({ entityType: 'task', entityId: taskId }, {}).typeKey, 'tasks');
+  assert.equal(deviationLinkLabel({ entityType: 'unknown_kind', entityId: taskId }, {}).typeKey, 'coreReference');
+  // A loaded record without any readable field keeps the short reference, and a
+  // record of another list never satisfies the type of the link.
+  assert.equal(deviationLinkLabel({ entityType: 'task', entityId: taskId }, { tasks: [{ id: taskId }] }).text, '11111111…1111');
+  assert.equal(deviationLinkLabel({ entityType: 'task', entityId: itemId }, sources).text, '22222222…2222');
+
+  // The shell renders the label, keeps the complete identifier in data attributes
+  // and looks the records up in the data already loaded for the selected site.
+  const detail = appSource.slice(appSource.indexOf('async function showCoreDetail('),
+    appSource.indexOf('function showBookingDelete('));
+  assert.match(detail, /const \{ typeKey, text \} = deviationLinkLabel\(link, linkSources\);/);
+  assert.match(detail, /data-entity-type="\$\{esc\(link\.entityType\)\}" data-entity-id="\$\{esc\(link\.entityId\)\}"/);
+  assert.equal(detail.includes('${esc(link.entityId)}</li>'), false);
+  assert.equal(/typeLabels/.test(detail), false);
+  assert.match(detail, /tasks: siteTasks\(\), progress: coreData\('progress'\), workDays: coreData\('workDays'\)/);
+  assert.match(detail, /diary: state\.diary\.filter\(entry => entry\.siteId === selected\)/);
+});

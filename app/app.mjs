@@ -2953,6 +2953,32 @@ const impactLabel = status => t({ open: 'impactOpen', notification_sent: 'impact
 const coreNumber = (value, kind = 'number') => value == null ? t('coreUnknown') : `<span class="mono">${esc(formatDisplayNumber(value, { kind, language }))}</span>`;
 const employeeLabel = employee => employee ? [employee.employeeNo, employee.firstName, employee.lastName].filter(Boolean).join(' · ') || employee.id : t('coreUnknown');
 const progressLabel = item => item?.description || item?.id || t('coreUnknown');
+// A deviation link names another record of the site. The screen shows what the
+// data already loaded says about it (description and code, title, day and shift)
+// or, when that record is not loaded, the type of the link and a short reference:
+// the complete identifier never becomes visible text, it stays in the data
+// attributes of the row for debugging. A work day is never named by its employee.
+function deviationLinkLabel(link, { tasks = [], progress = [], diary = [], workDays = [],
+  t = key => key, dateLabel = value => value } = {}) {
+  const type = String(link?.entityType ?? link?.entity_type ?? '');
+  const id = String(link?.entityId ?? link?.entity_id ?? '');
+  const trimmed = value => String(value ?? '').trim();
+  const first = (...values) => values.map(trimmed).find(Boolean) ?? '';
+  const typeKey = { site_progress_item: 'coreProgressItem', task: 'tasks', diary: 'diary' }[type] || 'coreReference';
+  const rows = { site_progress_item: progress, task: tasks, diary, work_day: workDays }[type] || [];
+  const record = rows.find(row => row && trimmed(row.id) === id) || null;
+  const rawDay = first(record?.date, record?.operationalDate, record?.operational_date);
+  const day = rawDay ? dateLabel(rawDay) : '';
+  const shift = first(record?.shift);
+  const named = {
+    site_progress_item: () => [trimmed(record?.description), first(record?.code, record?.wbsCode, record?.wbs_code)],
+    task: () => [trimmed(record?.title)],
+    diary: () => [day, shift ? t(shift) : ''],
+    work_day: () => [day, shift ? t(shift) : ''],
+  }[type]?.() ?? [];
+  const readable = named.filter(Boolean).join(' · ');
+  return { typeKey, text: readable || (id.length > 16 ? `${id.slice(0, 8)}…${id.slice(-4)}` : id) };
+}
 function coreSelect(key, label, options, value, allLabel) {
   return `<label class="field core-filter"><span>${t(label)}</span><select data-core-filter="${key}">${allLabel ? `<option value="">${t(allLabel)}</option>` : ''}${options.map(([id, text]) => `<option value="${esc(id)}" ${id === value ? 'selected' : ''}>${esc(text)}</option>`).join('')}</select></label>`;
 }
@@ -8163,9 +8189,21 @@ async function showCoreDetail(module, id) {
     let content;
     if (module === 'deviations') {
       state.attachments = [...state.attachments.filter(file => file.entity_type !== 'deviation' || file.entity_id !== id || file.localOnly), ...files];
-      const typeLabels = { site_progress_item: 'coreProgressItem', task: 'tasks', diary: 'diary' };
       const details = coreFields(row, [['deviationNo', 'coreReference', deviationCode], ['status', 'status', deviationState], ['priority', 'priority'], ['problemDescription', 'coreDescription'], ['author', 'coreAuthor'], ['assignedTo', 'coreAssignedTo'], ['plcArea', 'area'], ['creationDate', 'coreCreated', coreDate], ['dueDate', 'due', coreDate], ['approvedDate', 'coreApprovedDate', coreDate], ['closedDate', 'coreClosed', coreDate], ['actualCost', 'coreActualCost'], ['claimQuantity', 'coreClaimQuantity'], ['laborHours', 'coreLaborHours'], ['completedTasksPct', 'coreCompletedPct']]);
-      const references = row.links?.length ? `<ul class="core-links">${row.links.map(link => `<li>${esc(t(typeLabels[link.entityType] || 'coreReference'))}: ${esc(link.entityId)}</li>`).join('')}</ul>` : `<p>${t('coreNoReferences')}</p>`;
+      let references = `<p>${t('coreNoReferences')}</p>`;
+      if (row.links?.length) {
+        // The linked records are named from the data already loaded for this site;
+        // the identifier stays in the data attributes of the row for debugging.
+        const linkSources = {
+          tasks: siteTasks(), progress: coreData('progress'), workDays: coreData('workDays'),
+          diary: state.diary.filter(entry => entry.siteId === selected), t,
+          dateLabel: value => dateLabel(String(value).slice(0, 10)),
+        };
+        references = `<ul class="core-links">${row.links.map(link => {
+          const { typeKey, text } = deviationLinkLabel(link, linkSources);
+          return `<li data-entity-type="${esc(link.entityType)}" data-entity-id="${esc(link.entityId)}">${esc(t(typeKey))}: ${esc(text || t('coreUnknown'))}</li>`;
+        }).join('')}</ul>`;
+      }
       const linkedImpacts = moduleVisible('impacts') && row.impacts?.length
         ? `<h3>${t('coreLinkedImpacts')}</h3><ul class="core-links">${row.impacts.map(impact =>
           `<li>${coreDetailButton('impacts', impact)} ${coreStatus(impact.status, impactLabel(impact.status))}</li>`).join('')}</ul>` : '';
