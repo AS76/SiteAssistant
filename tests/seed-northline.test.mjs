@@ -46,6 +46,8 @@ const EXPECTED = {
   quality_ncr_counters: 2, quality_ncrs: 12, quality_ncr_responses: 8, quality_ncr_events: 30,
   quality_wir_counters: 2, quality_wirs: 12, quality_wir_events: 24,
   registry_companies: 8, registry_teams: 6,
+  registry_people: 28, registry_affiliations: 28, registry_team_memberships: 34,
+  registry_account_links: 6, registry_authority_roles: 4,
   itp_points: 18, itp_point_events: 48, punch_items: 12, punch_item_events: 34,
   weekly_commitments: 10, weekly_commitment_snapshots: 2, weekly_commitment_snapshot_items: 6,
   weekly_commitment_events: 26, handover_dossiers: 2, handover_dossier_revisions: 2,

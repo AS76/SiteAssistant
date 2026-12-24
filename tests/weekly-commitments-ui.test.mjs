@@ -16,6 +16,7 @@ import {
   normalizeCommitment, normalizeCommitmentEvent, normalizeWeekPpc,
   weeklyStatusKey, weeklyReasonKey, weeklyFormKey, weeklyEventKey, weeklyPpcStatusKey,
   weeklyActions, weeklyCanPropose, weeklyCanPublish, weeklyCanVerify, weeklyInstantIso,
+  weeklyInstantLabel,
   weeklyPpcMarkup, weeklyWeekNavMarkup, weeklyLookaheadMarkup, weeklyListMarkup,
   weeklyDetailMarkup, weeklyCreateFormMarkup, weeklyTakeFormMarkup, weeklyOutcomeFormMarkup,
   weeklyErrorMessage, weeklyMessageKeys,
@@ -71,6 +72,8 @@ function lookaheadUi({
     moduleVisible: () => true,
     role: () => 'owner',
     language: 'it',
+    currentSite: () => ({ id: 'site-1', time_zone: 'UTC' }),
+    timeZoneForSite: site => site?.time_zone ?? 'UTC',
     t: key => messages.it[key] ?? key,
     esc,
     heading: (title, _subtitle, actions = '') => `<h1>${title}</h1>${actions}`,
@@ -373,7 +376,7 @@ test('the PPC panel shows the fraction, status, cancellations and additions', ()
     percentage: 66.7, open_outcomes: 2, cancellations: [{ reason: 'materials', count: 1 }],
     added_after_publication: { total: 3, open: 1, kept: 1 }, snapshot_id: 'snapshot-1', version: 2,
     published_at: '2026-01-05T07:00:00.000Z',
-  }, context());
+  }, context({ timeZone: 'UTC' }));
   assert.match(provisional, /weeklyPpcProvisional/);
   assert.match(provisional, /4\/6 · 66\.7%/);
   assert.match(provisional, /weeklyOpenOutcomes: 2/);
@@ -381,12 +384,37 @@ test('the PPC panel shows the fraction, status, cancellations and additions', ()
   assert.match(provisional, /materials × 1/);
   assert.match(provisional, /weeklyAddedAfterPublication/);
   assert.match(provisional, /v2/);
-  assert.match(provisional, /2026-01-05T07:00:00\.000Z/);
+  // The publication instant is readable in the calendar of the site: the ISO
+  // value stays in the attributes of the element, never in its text.
+  assert.match(provisional, /<time class="weekly-ppc-published-at" datetime="2026-01-05T07:00:00\.000Z" data-published-at="2026-01-05T07:00:00\.000Z">05 gen 2026, 07:00<\/time>/);
+  assert.doesNotMatch(provisional, />2026-01-05T07:00:00\.000Z</);
   const consolidated = weeklyPpcMarkup({
     status: 'consolidated', published: true, applicable: true, consolidated: true, numerator: 5, denominator: 5, percentage: 100,
   }, context());
   assert.match(consolidated, /weeklyPpcConsolidated/);
   assert.match(consolidated, /5\/5 · 100\.0%/);
+});
+
+test('the publication instant is shown in the calendar of the site, never as a raw ISO value', () => {
+  const iso = '2026-01-05T07:00:00.000Z';
+  assert.equal(weeklyInstantLabel(iso, { language: 'it', timeZone: 'UTC' }), '05 gen 2026, 07:00');
+  assert.equal(weeklyInstantLabel(iso, { language: 'en', timeZone: 'UTC' }), '05 Jan 2026, 07:00');
+  // The zone of the site decides, not the zone of the runtime.
+  assert.equal(weeklyInstantLabel(iso, { language: 'en', timeZone: 'Europe/Rome' }), '05 Jan 2026, 08:00');
+  assert.equal(weeklyInstantLabel(null), '—');
+  assert.equal(weeklyInstantLabel(''), '—');
+  assert.equal(weeklyInstantLabel('not-a-date', { timeZone: 'UTC' }), '—');
+  // An unknown zone must not blank the instant.
+  const unknownZone = weeklyInstantLabel(iso, { language: 'it', timeZone: 'Mars/Olympus' });
+  assert.match(unknownZone, /2026/);
+  assert.notEqual(unknownZone, '—');
+
+  const markup = weeklyPpcMarkup({
+    status: 'consolidated', published: true, applicable: true, consolidated: true,
+    numerator: 5, denominator: 5, percentage: 100, version: 3, published_at: iso,
+  }, context({ timeZone: 'Europe/Rome' }));
+  assert.match(markup, /data-published-at="2026-01-05T07:00:00\.000Z">05 gen 2026, 08:00<\/time>/);
+  assert.doesNotMatch(markup, />2026-01-05T07:00:00\.000Z</);
 });
 
 test('week navigation and the lookahead strip expose the read-only cards', () => {

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { STATUSES, sitePayload, taskPayload, diaryPayload, transitionPayload, allowedTransitions, transitionRequirements, counts, taskVerificationOutcome, today, validDate, csvCell, NAV_HUBS, navHubs, hubForView, visibleModules } from '../app/domain.mjs';
+import { STATUSES, sitePayload, taskPayload, diaryPayload, transitionPayload, allowedTransitions, transitionRequirements, counts, taskVerificationOutcome, today, validDate, csvCell, NAV_HUBS, navHubs, hubForView, visibleModules, deviationLinkLabel, shortReference, DEVIATION_LINK_TYPE_KEYS } from '../app/domain.mjs';
 
 const input = { siteId: 'site-example', title: 'Example task', area: 'Area 1', company: 'Example company', assignee: 'Example executor', reviewer: 'Example verifier', priority: 'normal', due: '2026-01-01' };
 
@@ -133,4 +133,49 @@ test('navHubs keeps the fixed order, filters grants, omits emptied hubs and does
   assert.deepEqual(visibleModules(['punch'], { quality: true }), ['punch']);
   assert.deepEqual(visibleModules(['punch'], { quality: 0 }), []);
   assert.deepEqual(visibleModules(['tasks', 'diary'], { tasks: false }), ['diary']);
+});
+
+test('a deviation reference is labelled by the linked record, never by its full identifier', () => {
+  const uuid = '11111111-1111-4111-8111-111111111111';
+  const t = key => key;
+  const data = {
+    t,
+    tasks: [{ id: 'task-1', title: 'Synthetic task', wbsCode: 'WBS-01' }],
+    progressItems: [{ id: 'progress-1', description: 'Synthetic activity', wbs_code: 'WBS-02' }],
+    diary: [{ id: 'diary-1', date: '2026-01-05' }],
+  };
+
+  const task = deviationLinkLabel({ entityType: 'task', entityId: 'task-1' }, data);
+  assert.deepEqual(task, {
+    entityType: 'task', entityId: 'task-1', typeLabel: 'tasks', resolved: true,
+    label: 'Synthetic task · WBS-01',
+  });
+  const item = deviationLinkLabel({ entity_type: 'site_progress_item', entity_id: 'progress-1' }, data);
+  assert.equal(item.typeLabel, 'coreProgressItem');
+  assert.equal(item.label, 'Synthetic activity · WBS-02');
+  assert.equal(item.resolved, true);
+  // A diary entry has neither title nor code: its day identifies it.
+  const entry = deviationLinkLabel({ entityType: 'diary', entityId: 'diary-1' }, data);
+  assert.equal(entry.typeLabel, 'diary');
+  assert.equal(entry.label, '2026-01-05');
+  assert.equal(entry.resolved, true);
+
+  // An unresolved link keeps the type label and a short reference.
+  for (const [entityType, typeLabel] of [['task', 'tasks'], ['site_progress_item', 'coreProgressItem'],
+    ['diary', 'diary'], ['impact', 'coreReference']]) {
+    const unresolved = deviationLinkLabel({ entityType, entityId: uuid }, data);
+    assert.equal(unresolved.typeLabel, typeLabel);
+    assert.equal(unresolved.resolved, false);
+    assert.equal(unresolved.label, '11111111…1111');
+    assert.equal(unresolved.label.includes(uuid), false, entityType);
+    // The full value stays available for the data-* attributes of the row.
+    assert.equal(unresolved.entityId, uuid);
+  }
+  // A missing link is labelled without inventing a reference.
+  assert.equal(deviationLinkLabel(null, data).label, '');
+  assert.equal(deviationLinkLabel({ entityType: 'task', entityId: 'task-9' }).label, 'task-9');
+  assert.equal(shortReference(uuid), '11111111…1111');
+  assert.equal(shortReference('short-id'), 'short-id');
+  assert.equal(shortReference(null), '');
+  assert.deepEqual({ ...DEVIATION_LINK_TYPE_KEYS }, { site_progress_item: 'coreProgressItem', task: 'tasks', diary: 'diary' });
 });

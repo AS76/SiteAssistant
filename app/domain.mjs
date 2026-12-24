@@ -313,6 +313,42 @@ export function deviationManagementCount(rows, { requireAllStatuses = false } = 
 // "open" is a deviation still to start, not the generic task state: the module
 // keeps its own label instead of inheriting the task wording.
 export const deviationStatusLabelKey = status => status === 'open' ? 'deviationStatusOpen' : status;
+
+// A reference of a deviation is presented by the title and the code of the
+// linked record, resolved against the data the shell already loaded. The
+// identifier is never printed in full: an unresolved link keeps its type label
+// plus a short reference, and the caller keeps the full value in the data-*
+// attributes of the row for the technical read.
+export const DEVIATION_LINK_TYPE_KEYS = Object.freeze({
+  site_progress_item: 'coreProgressItem', task: 'tasks', diary: 'diary',
+});
+export function shortReference(id) {
+  const value = String(id ?? '');
+  if (!value) return '';
+  return value.length > 16 ? `${value.slice(0, 8)}…${value.slice(-4)}` : value;
+}
+const linkedText = value => String(value ?? '').trim();
+export function deviationLinkLabel(link, {
+  t = key => key, tasks = [], progressItems = [], diary = [],
+} = {}) {
+  const entityType = link?.entityType ?? link?.entity_type ?? null;
+  const entityId = link?.entityId ?? link?.entity_id ?? null;
+  const sources = { site_progress_item: progressItems, task: tasks, diary };
+  const source = sources[entityType];
+  const rows = Array.isArray(source) ? source : [];
+  const record = rows.find(row => row?.id === entityId) || null;
+  // A diary entry has neither title nor code: its day identifies it.
+  const title = linkedText(record?.title ?? record?.description)
+    || (entityType === 'diary' ? linkedText(record?.date) : '');
+  const code = linkedText(record?.code ?? record?.wbsCode ?? record?.wbs_code);
+  const parts = [title, code].filter(Boolean);
+  return {
+    entityType, entityId,
+    typeLabel: t(DEVIATION_LINK_TYPE_KEYS[entityType] || 'coreReference'),
+    resolved: parts.length > 0,
+    label: parts.length ? parts.join(' · ') : shortReference(entityId),
+  };
+}
 // Presentation groups preserve each record and its precise official status.
 export function groupDeviationRows(records = []) {
   const groups = [

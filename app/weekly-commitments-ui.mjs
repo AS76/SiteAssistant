@@ -221,6 +221,22 @@ export function weeklyInstantIso(value) {
   return Number.isFinite(parsed) ? new Date(parsed).toISOString() : '';
 }
 
+// The instant is shown in the calendar of the site, like the other dates of
+// the app: the ISO value stays in the attributes of the element, never in the
+// text. An unknown zone must not blank the instant, so the runtime zone is the
+// last resort instead of an exception.
+export function weeklyInstantLabel(value, { language = 'it', timeZone } = {}) {
+  if (value == null || value === '') return '—';
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.getTime())) return '—';
+  const locale = language === 'it' ? 'it-IT' : 'en-GB';
+  const options = { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' };
+  if (timeZone) {
+    try { return new Intl.DateTimeFormat(locale, { ...options, timeZone }).format(parsed); } catch { /* fall through */ }
+  }
+  return new Intl.DateTimeFormat(locale, options).format(parsed);
+}
+
 // Every i18n key the module (and its view) may need.
 export const weeklyMessageKeys = Object.freeze([
   'lookahead', 'lookaheadSub', 'lookaheadReload', 'lookaheadBack',
@@ -274,6 +290,7 @@ function context(ctx = {}) {
     t: ctx.t || (key => key),
     esc: ctx.esc || escapeHtml,
     language: ctx.language || 'it',
+    timeZone: typeof ctx.timeZone === 'string' && ctx.timeZone ? ctx.timeZone : undefined,
     role: ctx.role,
     userId: ctx.userId,
     offline: Boolean(ctx.offline),
@@ -589,9 +606,15 @@ export function weeklyPpcMarkup(ppc, ctx = {}) {
       + ` (${esc(String(state.added_after_publication.open))} open, ${esc(String(state.added_after_publication.kept))} kept)</p>`);
   }
   if (state.snapshot_id || state.version || state.published_at) {
+    // The publication instant is readable in the calendar of the site; the ISO
+    // value stays in the attributes of the element for the technical read.
+    const published = state.published_at
+      ? ` · <time class="weekly-ppc-published-at" datetime="${esc(state.published_at)}"`
+        + ` data-published-at="${esc(state.published_at)}">`
+        + `${esc(weeklyInstantLabel(state.published_at, normalized))}</time>` : '';
     parts.push(`<p class="weekly-ppc-snapshot">${esc(t('weeklySnapshotPublished'))}`
       + ` ${esc(state.version != null ? `v${state.version}` : '')}`
-      + (state.published_at ? ` · ${esc(state.published_at)}` : '') + '</p>');
+      + published + '</p>');
   }
   parts.push('</section>');
   return parts.join('');
