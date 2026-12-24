@@ -52,6 +52,13 @@ const EXPECTED = {
   handover_revision_refs: 8,
 };
 
+// Per-locale seeded company names (IT for NL-IT-01, UK for NL-UK-01); the
+// simulation marker lives on the site location, not on company names.
+const COMPANIES_BY_SITE = {
+  IT: ['Montaggi Tramagel', 'Impianti Veltoluce', 'Controlli Listarovo', 'Forniture Ramofuso'],
+  UK: ['Flintmere Mechanical', 'Copperquill Electrical', 'Nacrewharf Controls', 'Coilfen Supplies'],
+};
+
 async function snapshot(db) {
   const tables = [...Object.keys(EXPECTED), 'sessions', 'demo_seed_records'];
   const result = {};
@@ -211,7 +218,7 @@ test('Northline rows are coherent and reapply/reset preserve the five existing d
       ? 'Flintmere Coilfen Siltbrook Wakeforge Zelowik Drzewan Smolaryn Borzewik Copperquill Wirehurst Rzedlow Gridmarsh Nacrewharf Wrzosvek'
       : 'Tramagel Broccen Filorosso Spondiva Norcast Varosel Corbesc Muntesc Veltoluce Ramefitto Cernavel Datifilo Listarovo Palturel';
     assert.deepEqual(employees.map(row => row.last_name).sort(), inventedSurnames.split(' ').sort());
-    assert.ok(employees.every(row => / — (simulazione|simulation)$/.test(row.company)));
+    assert.ok(employees.every(row => COMPANIES_BY_SITE[jurisdiction].includes(row.company)), 'employee company comes from the seeded companies');
     const attendance = await siteRows('work_days');
     assert.equal(attendance.length, 560);
     for (const employee of employees) {
@@ -582,7 +589,7 @@ test('the reference day follows each site calendar and declares progress per sit
         night.operational_date);
     }
     for (const day of diaryDays) {
-      assert.equal(day.created_at, `${day.operational_date}T16:00:00.000Z`);
+      assert.equal(day.created_at, `${day.operational_date}T07:00:00.000Z`);
     }
 
     const editor = await db.get(`SELECT u.id FROM users u JOIN site_members m ON m.user_id = u.id
@@ -607,7 +614,7 @@ test('the reference day follows each site calendar and declares progress per sit
       assert.equal(booking.created_by, editor.id);
       assert.equal(booking.created_at, booking.shift === 'night'
         ? `${shiftDay(booking.operational_date, 1)}T06:00:00.000Z`
-        : `${booking.operational_date}T16:00:00.000Z`);
+        : `${booking.operational_date}T14:30:00.000Z`);
     }
 
     const declarations = await db.all('SELECT * FROM progress_declarations WHERE site_id = ?', site.id);
