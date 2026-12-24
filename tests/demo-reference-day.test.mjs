@@ -653,7 +653,7 @@ test('active FITT presence follows each national calendar around the reference d
       assert.equal(operationalDate(new Date(row.created_at), {
         timeZone: row.time_zone, cutoff: row.day_cutoff_time,
       }), row.operational_date, `${expected.code}: diary clock and operational day`);
-      if (row.shift === 'day') assert.equal(row.created_at, `${row.operational_date}T16:00:00.000Z`);
+      if (row.shift === 'day') assert.equal(row.created_at, `${row.operational_date}T07:00:00.000Z`);
       else assert.equal(row.created_at, `${shiftStamp(row.operational_date, 1)}T03:00:00.000Z`);
     }
 
@@ -694,7 +694,7 @@ test('active FITT presence follows each national calendar around the reference d
       assert.equal(booking.created_by, owner.id);
       assert.equal(booking.created_at, booking.shift === 'night'
         ? `${shiftStamp(booking.operational_date, 1)}T06:00:00.000Z`
-        : `${booking.operational_date}T16:00:00.000Z`);
+        : `${booking.operational_date}T14:30:00.000Z`);
     }
 
     // Fixture tasks carry a due date; the shared waiver/bridge task has none.
@@ -705,7 +705,7 @@ test('active FITT presence follows each national calendar around the reference d
       const reviewed = ['closed', 'to_verify'].includes(task.status);
       assert.equal(task.declared_at, reviewed ? `${reviewDay}T08:00:00.000Z` : null,
         `${expected.code}: declared clock for ${task.status}`);
-      assert.equal(task.verified_at, task.status === 'closed' ? `${reviewDay}T16:00:00.000Z` : null,
+      assert.equal(task.verified_at, task.status === 'closed' ? `${reviewDay}T15:30:00.000Z` : null,
         `${expected.code}: verified clock for ${task.status}`);
     }
     const events = await db.all(`SELECT e.* FROM task_events e JOIN tasks t ON t.id = e.task_id

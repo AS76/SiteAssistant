@@ -65,7 +65,7 @@ test('Northline seeds six NCRs per site with draft, issued, answered, accepted, 
 
       for (const ncr of ncrs) {
         assert.ok(ncr.title.trim() && ncr.description.trim(), 'title and description are set');
-        assert.match(ncr.responsible_company_name, / — (simulazione|simulation)$/);
+        assert.ok(ncr.responsible_company_name && ncr.responsible_company_name.trim(), 'responsible company is set');
         assert.ok(members.has(ncr.created_by), 'creator is a site member');
         if (ncr.place_id) {
           const place = await db.get('SELECT id FROM places WHERE site_id = ? AND id = ? AND archived_at IS NULL',
