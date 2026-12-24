@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { createContext, runInContext } from 'node:vm';
 import { formatDisplayNumber, formatDateInput, counts, PRIORITIES, DEVIATION_STATUSES, groupDeviationRows, filterSortRecords, flattenWbs,
   DEVIATION_MANAGEMENT_FILTER, isDeviationInManagement, deviationManagementCount, deviationStatusLabelKey,
-  validDate, HSE_TYPES, HSE_SEVERITIES, filterHseEvents, hseCounts, CERT_CATEGORIES, CERT_STATUSES,
+  deviationLinkLabel, validDate, HSE_TYPES, HSE_SEVERITIES, filterHseEvents, hseCounts, CERT_CATEGORIES, CERT_STATUSES,
   certCategoryLabelKey, certStatusLabelKey, filterCertifications, certificationCounts, navHubs, hubForView } from '../app/domain.mjs';
 import { navLabel, renderHubBar, renderSubStrip, renderMobileNav } from '../app/navigation.mjs';
 import { messages } from '../app/i18n.mjs';
@@ -39,6 +39,7 @@ function ui({ language = 'it', width = 1440, tasks = [], diary = [], reconciliat
   const context = createContext({
     supportsPasskeys: () => false, validDate, language, prefs: { currency: 'EUR', separators: language, decimals: 0 }, formatDisplayNumber, formatDateInput, counts, PRIORITIES, DEVIATION_STATUSES, groupDeviationRows, filterSortRecords, flattenWbs,
     DEVIATION_MANAGEMENT_FILTER, isDeviationInManagement, deviationManagementCount, deviationStatusLabelKey,
+    deviationLinkLabel,
     HSE_TYPES, HSE_SEVERITIES, filterHseEvents, hseCounts, expiringPanelState, progressStatusListMarkup, state: { sites: [{ id: 'site-1', code: 'SYN-01', name: 'Synthetic site with a long name' }], diary },
     siteId: 'site-1', actor: 'Synthetic user', loading: false, offline: false, view: 'overview', sessionExpiredNotice: false,
     session: { user: { id: 'user-1' }, roles: [{ site_id: 'site-1', role: 'owner' }] },
@@ -303,6 +304,34 @@ test('deviation details show the localized source field without changing the rec
     await app.run("showCoreDetail('deviations', 'synthetic')");
     assert.ok(modal.innerHTML.includes(`<dt>${field}</dt><dd>${missing}</dd>`));
     assert.equal(row.sourceSystem, null);
+  }
+});
+
+test('deviation detail renders a linked task as a navigable canonical button', async () => {
+  for (const language of ['it', 'en']) {
+    const app = ui({ language });
+    const modal = app.node('#modal');
+    const linkedTask = { id: 'task-1', siteId: 'site-1', title: 'Synthetic task', wbsCode: 'WBS-01' };
+    const row = { id: 'synthetic', siteId: 'site-1', status: 'open', links: [{ entityType: 'task', entityId: linkedTask.id }] };
+    app.context.session.roles[0].role = 'viewer';
+    app.data.progress = [];
+    Object.assign(app.context, {
+      modalVersion: 0, navigator: { onLine: true }, state: { attachments: [], tasks: [linkedTask], diary: [] },
+      freshApi: { getDeviation: async () => row, listDeviationEvents: async () => [], listAttachments: async () => [], listAssignable: async () => [] },
+      todayResource: () => [], rememberTodayResource() {},
+      showModal: (_title, html) => { modal.open = true; modal.innerHTML = html; },
+    });
+    app.run(section('function coreFields(', 'function progressStepsSection('));
+    app.run(section('const deviationWrite =', 'function showBookingDelete('));
+    app.run(section('function attachmentSection(', 'function showAttachmentForm('));
+    await app.run("showCoreDetail('deviations', 'synthetic')");
+    assert.match(modal.innerHTML,
+      /<button type="button" data-command="detail" data-id="task-1">Synthetic task · WBS-01<\/button>/);
+    assert.equal(modal.innerHTML.includes('task-1</button>'), false);
+
+    row.links = [];
+    await app.run("showCoreDetail('deviations', 'synthetic')");
+    assert.doesNotMatch(modal.innerHTML, /data-command="detail"/);
   }
 });
 

@@ -180,13 +180,18 @@ function shortReference(id) {
   return value.length > 16 ? `${value.slice(0, 8)}…${value.slice(-4)}` : value;
 }
 
+const firstText = (...values) => values.map(value => String(value ?? '').trim()).find(Boolean) || '';
+
 function activityLabel(id, ctx) {
   const { progressItems, t } = context(ctx);
   if (!id) return null;
   const item = progressItems.find(row => row?.id === id);
-  const description = String(pick(item, 'description', 'description') ?? '').trim();
-  const code = String(pick(item, 'code', 'code') ?? pick(item, 'wbsCode', 'wbs_code') ?? '').trim();
-  const readable = [description, code].filter(Boolean).join(' · ');
+  // The canonical title comes from description, with title accepted as the
+  // same field when an import or a test row carries it. The short identifier
+  // remains only the diagnostic fallback when the linked item is really absent.
+  const title = firstText(pick(item, 'description', 'description'), pick(item, 'title', 'title'));
+  const code = firstText(pick(item, 'code', 'code'), pick(item, 'wbsCode', 'wbs_code'));
+  const readable = [title, code].filter(Boolean).join(' · ');
   return readable || [t('itpProgressItem'), shortReference(id)].filter(Boolean).join(' · ');
 }
 

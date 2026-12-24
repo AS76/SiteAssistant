@@ -324,6 +324,13 @@ test('a linked activity is shown by description and code, never by its identifie
     progressItems: [{ id: 'progress-1', description: 'Synthetic activity', code: 'ACT-01' }],
   });
   assert.match(itpDetailMarkup(row, withCode), /Synthetic activity · ACT-01/);
+  // A record without a description still shows its title and code, never the identifier.
+  const withoutDescriptionWithTitle = context('viewer', {
+    progressItems: [{ id: 'progress-1', title: 'Synthetic title', code: 'ACT-02' }],
+  });
+  assert.match(itpListMarkup([row], withoutDescriptionWithTitle),
+    /data-progress-item-id="progress-1">Synthetic title · ACT-02<\/span>/);
+  assert.match(itpDetailMarkup(row, withoutDescriptionWithTitle), /Synthetic title · ACT-02/);
 
   // A record without a description keeps the type label and a short reference:
   // the full identifier appears once, in the data-* attribute of the cell.
@@ -586,6 +593,9 @@ test('the shell wires ITP as the first Assurance register, online-only and witho
   assert.match(renderer, /offline \|\| !navigator\.onLine/);
   assert.match(renderer, /empty\('coreOnlineOnly', 'coreOnlineHint'\)/);
   assert.ok(renderer.indexOf('moduleVisible') < renderer.indexOf('loadItpPoints'));
+  // The list waits for its references so linked progress items carry canonical labels.
+  assert.match(renderer, /loadItpReferences\(selected, rows\)/);
+  assert.match(renderer, /itpListMarkup\(cached, \{ \.\.\.context, filters, \.\.\.references \}\)/);
   assert.match(renderer, /writable \? button\('itpNew', 'itp-new', '', 'primary'\) : ''/);
   assert.match(appSource, /\{ today: renderToday,[^\n]*itp: renderItp,/);
   assert.match(appSource, /itp: 'moduli\/qualita\/'/);

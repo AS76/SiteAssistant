@@ -4414,10 +4414,14 @@ async function loadItpReferences(selected, row = null, { force = false } = {}) {
     progressSelectable ? loadPages(page => freshApi.listProgress({ siteId: selected, ...page })).catch(() => []) : Promise.resolve([]),
   ]).then(async ([places, documents, members, progressItems]) => {
     const items = [...progressItems];
-    const linked = row?.siteProgressItemId ?? row?.site_progress_item_id;
-    if (progressSelectable && linked && !items.some(item => item?.id === linked)) {
-      const item = await freshApi.getProgress(linked).catch(() => null);
-      if (item) items.push(item);
+    const linkedIds = [...new Set((Array.isArray(row) ? row : row ? [row] : [])
+      .map(item => item?.siteProgressItemId ?? item?.site_progress_item_id).filter(Boolean))];
+    if (progressSelectable) {
+      for (const linked of linkedIds) {
+        if (items.some(item => item?.id === linked)) continue;
+        const item = await freshApi.getProgress(linked).catch(() => null);
+        if (item) items.push(item);
+      }
     }
     const references = { places, documents, members, progressItems: items, progressSelectable };
     if (session?.user?.id === user && siteId === selected) itpReferenceCache.set(key, references);
@@ -4931,12 +4935,17 @@ function renderItp() {
     <div id="itp-list"></div></div>`);
   const filters = { ...itpFilters };
   const key = itpCacheKey(session?.user?.id, selected, filters);
+  const referencesKey = `${session?.user?.id ?? ''}:${selected}`;
   const cached = itpCache.get(key);
+  const references = itpReferenceCache.get(referencesKey);
   const list = $('#itp-list');
-  if (!cached) {
+  if (!cached || !references) {
     $('#main').setAttribute('aria-busy', 'true');
     list.innerHTML = `<p role="status">${t('loading')}</p>`;
-    void loadItpPoints(selected, filters).then(() => {
+    void (cached ? Promise.resolve(cached) : loadItpPoints(selected, filters)).then(rows => {
+      if (selected !== siteId || view !== 'itp') return null;
+      return references ? null : loadItpReferences(selected, rows);
+    }).then(() => {
       if (selected === siteId && view === 'itp') render();
     }).catch(error => {
       if (selected !== siteId || view !== 'itp') return;
@@ -4946,7 +4955,6 @@ function renderItp() {
     return;
   }
   $('#main').removeAttribute('aria-busy');
-  const references = itpReferenceCache.get(`${session?.user?.id ?? ''}:${selected}`) || {};
   list.innerHTML = itpListMarkup(cached, { ...context, filters, ...references });
 }
 async function showItpCreate() {
@@ -8184,7 +8192,10 @@ async function showCoreDetail(module, id) {
           progressItems: [...todayResource('progress'), ...coreData('progress')],
           diary: (state.diary || []).filter(entry => entry.siteId === selected),
         });
-        return `<li data-entity-type="${esc(entityType || '')}" data-entity-id="${esc(entityId || '')}">${esc(typeLabel)}: ${esc(label)}</li>`;
+        const target = entityType === 'task' && entityId
+          ? `<button type="button" data-command="detail" data-id="${esc(entityId)}">${esc(label)}</button>`
+          : esc(label);
+        return `<li data-entity-type="${esc(entityType || '')}" data-entity-id="${esc(entityId || '')}">${esc(typeLabel)}: ${target}</li>`;
       }).join('')}</ul>` : `<p>${t('coreNoReferences')}</p>`;
       const linkedImpacts = moduleVisible('impacts') && row.impacts?.length
         ? `<h3>${t('coreLinkedImpacts')}</h3><ul class="core-links">${row.impacts.map(impact =>
