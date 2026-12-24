@@ -281,6 +281,39 @@ export async function issueInvitationRequest(db, id, input = {}, actor = OPERATO
   });
 }
 
+// ---- issue eligibility gate
+//
+// The HTTP emission route (POST /api/admin/invitations with a request_id)
+// proves, before any invitation row is created, that the ledger request is
+// approved for the same subject email, inside its approval validity window
+// and within the site/role scope of the invitation being created: the
+// invitation is issued only from a request the emission proves eligible.
+
+export async function assertApprovedForIssue(db, requestId, email, options = {}) {
+  if (typeof requestId !== 'string' || !requestId.trim()) throw notFound();
+  // getInvitationRequest semantics: a missing request is not found.
+  const request = await getInvitationRequest(db, requestId);
+  const { siteId = null, siteRole = null } = options ?? {};
+  // options.now (Date or ISO string) is the single reference time, exactly
+  // like the ledger retention purge; default Date.now().
+  const now = referenceTime(options);
+  if (request.status !== 'approved'
+    || !request.approval_valid_until
+    || Date.parse(request.approval_valid_until) <= now) {
+    throw notApproved('The request is not approved for issuance.');
+  }
+  if (subjectEmailHmac(email, request.hmac_key_id) !== request.subject_email_hmac) {
+    throw notApproved('The request belongs to a different subject email.');
+  }
+  // The site id is normalized (the HTTP route derives it from a lowercased
+  // cantiere_id); null matches only null.
+  const expectedSiteId = siteId === null || siteId === undefined ? null : String(siteId).toLowerCase();
+  if (request.site_id !== expectedSiteId || request.site_role !== siteRole) {
+    throw notApproved('The request does not match the site and role of the invitation being created.');
+  }
+  return request;
+}
+
 // ---- record activation
 
 export async function recordActivationInvitationRequest(db, id, input = {}, actor = OPERATOR_ACTOR) {
@@ -410,20 +443,21 @@ export function ledgerRetentionDays(env = process.env) {
   return value;
 }
 
-export async function purgeLedgerOlderThan(db, options = {}) {
-  let reference = Date.now();
-  if (options?.now !== undefined && options?.now !== null) {
-    if (options.now instanceof Date) {
-      reference = options.now.getTime();
-    } else if (typeof options.now === 'string') {
-      const parsed = Date.parse(options.now);
-      if (Number.isNaN(parsed)) invalid('options.now must be a valid timestamp.');
-      reference = parsed;
-    } else {
-      invalid('options.now must be a valid timestamp.');
-    }
+// The single reference time for `options.now` (Date or ISO string), the
+// same rule as the ledger retention purge: default Date.now().
+function referenceTime(options) {
+  if (options?.now === undefined || options?.now === null) return Date.now();
+  if (options.now instanceof Date) return options.now.getTime();
+  if (typeof options.now === 'string') {
+    const parsed = Date.parse(options.now);
+    if (Number.isNaN(parsed)) invalid('options.now must be a valid timestamp.');
+    return parsed;
   }
-  if (Number.isNaN(reference)) invalid('options.now must be a valid timestamp.');
+  invalid('options.now must be a valid timestamp.');
+}
+
+export async function purgeLedgerOlderThan(db, options = {}) {
+  const reference = referenceTime(options);
   let days = DEFAULT_LEDGER_RETENTION_DAYS;
   if (options?.days !== undefined && options?.days !== null) {
     if (!Number.isInteger(options.days) || options.days <= 0) fail(400, 'days must be a positive integer.', 'RETENTION_DAYS_INVALID');

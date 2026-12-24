@@ -120,7 +120,15 @@ test('without DEMO_REFERENCE_DAY every planned window keeps its literal day', as
     const sites = north.buildDataset().get('sites');
     assert.equal(sites[0].start_date, '2026-09-07');
     assert.equal(sites[0].end_date, '2027-02-27');
-    assert.equal(north.buildDataset().get('diary')[0].operational_date, '2026-10-12');
+    // The site windows stay literal, while the diary window is the working
+    // window that ends on the fallback reference day: with no env the build
+    // is exactly the anchor build, whose diary opens DIARY_WORKING_DAYS - 1
+    // working days before the fallback day.
+    const windowEnd = north.buildDataset().get('diary').filter(row => row.shift === 'day')
+      .map(row => row.operational_date).sort().at(-1);
+    assert.equal(windowEnd, NORTHLINE_FALLBACK);
+    assert.equal(north.buildDataset().get('diary')[0].operational_date,
+      workingDayOffsetForTest(NORTHLINE_FALLBACK, -39, 'IT'));
   } finally {
     restore();
   }
@@ -159,7 +167,10 @@ test('a cross-year delta keeps the day count over 31 December', async () => {
     assert.equal(demo.plan().SITE_META['FITT-05'].start, '2026-12-28');
     assert.equal(demo.plan().SITE_META['FITT-05'].end, '2027-01-22');
     assert.equal(north.buildDataset().get('sites')[0].start_date, '2026-10-29');
-    assert.equal(north.buildDataset().get('diary')[0].operational_date, '2026-12-03');
+    // The diary window ends on the reference day (or the last working day
+    // before it) and opens 39 working days earlier on the same calendar.
+    assert.equal(north.buildDataset().get('diary')[0].operational_date,
+      workingDayOffsetForTest('2027-01-08', -39, 'IT'));
   } finally {
     restore();
   }
@@ -178,7 +189,8 @@ test('each anchor day leaves its own seed untouched', async () => {
     const north = await import('../server/seed-northline.mjs?demo-anchor=own-anchor');
     const sites = north.buildDataset().get('sites');
     assert.equal(sites[0].start_date, '2026-09-07');
-    assert.equal(north.buildDataset().get('diary')[0].operational_date, '2026-10-12');
+    assert.equal(north.buildDataset().get('diary')[0].operational_date,
+      workingDayOffsetForTest(NORTHLINE_FALLBACK, -39, 'IT'));
   } finally {
     restore();
   }
@@ -244,6 +256,10 @@ const previousWorkingDayForTest = (day, jurisdiction) => {
   while (!isWorkingDay(current, jurisdiction)) current = addDaysForTest(current, -1);
   return current;
 };
+// The seed's reference beats resolve from the last working day on or before
+// the build's reference day, matching the diary window end.
+const windowEndForTest = (referenceDay, jurisdiction) =>
+  isWorkingDay(referenceDay, jurisdiction) ? referenceDay : previousWorkingDayForTest(referenceDay, jurisdiction);
 const workingDayOffsetForTest = (day, offset, jurisdiction) => {
   if (offset >= 0) return workingDayAt(day, offset, jurisdiction);
   let current = workingDayAt(day, 0, jurisdiction);
@@ -318,28 +334,32 @@ function northlineSiteId(dataset, table, row, depth = 0) {
   return parentRow ? northlineSiteId(dataset, parentTable, parentRow, depth + 1) : null;
 }
 
-function northlineCalendars(anchor, moved, delta) {
+function northlineCalendars(anchor, moved, movedReference) {
   const movedById = new Map((moved.get('sites') ?? []).map(site => [site.id, site]));
   const calendars = new Map();
   for (const site of anchor.get('sites') ?? []) {
     const movedSite = movedById.get(site.id);
     assert.ok(movedSite, `${site.code}: site missing from the shifted build`);
-    // The anchor fallback starts the diary on a Monday with no holiday around it,
-    // so its first day entry is the raw diary start before the working calendar
-    // rounds a weekend start forward.
-    const diaryStart = anchor.get('diary')
-      .filter(row => row.site_id === site.id && row.shift === 'day')
-      .map(row => row.operational_date).sort()[0];
-    assert.ok(diaryStart, `${site.code}: no diary day in the anchor build`);
-    const movedDiaryStart = shiftStamp(diaryStart, delta);
-    const anchorDays = [];
-    const movedDays = [];
+    // The diary window is the working window that ends on the build's own
+    // reference day: the anchor build ends on the fallback day, the moved one
+    // on the requested reference. Both grids share the same working-day
+    // indices, so a leaf at anchor index i must land on movedDays[i].
+    const buildGrid = endDay => {
+      // The seed's window ends on the last working day on or before the
+      // reference day, so the grid end is resolved the same way here.
+      let resolved = endDay;
+      if (!isWorkingDay(resolved, site.jurisdiction)) {
+        resolved = previousWorkingDayForTest(resolved, site.jurisdiction);
+      }
+      const days = [];
+      for (let index = 0; index < WORKING_DAY_GRID; index++) days.push(workingDayOffsetForTest(resolved, index - (40 - 1), site.jurisdiction));
+      return days;
+    };
+    const anchorDays = buildGrid(NORTHLINE_FALLBACK);
+    const movedDays = buildGrid(movedReference);
     const indexByDay = new Map();
     for (let index = 0; index < WORKING_DAY_GRID; index++) {
-      const day = workingDayAt(diaryStart, index, site.jurisdiction);
-      anchorDays.push(day);
-      movedDays.push(workingDayAt(movedDiaryStart, index, site.jurisdiction));
-      if (!indexByDay.has(day)) indexByDay.set(day, index);
+      if (!indexByDay.has(anchorDays[index])) indexByDay.set(anchorDays[index], index);
     }
     calendars.set(site.id, { anchorDays, movedDays, indexByDay });
   }
@@ -388,7 +408,7 @@ test('every fixture date is the anchor dataset translated by the reference delta
   const beforeNorth = dateLeaves(anchor.north, 'north');
   const afterNorth = dateLeaves(moved.north, 'north');
   assert.equal(afterNorth.length, beforeNorth.length, 'north: the shifted build has a different number of dates');
-  const calendars = northlineCalendars(anchor.north.dataset, moved.north.dataset, deltas.north);
+  const calendars = northlineCalendars(anchor.north.dataset, moved.north.dataset, reference);
   // Weekly fixture dates that belong to the published Monday-to-Monday week
   // follow that week's Monday, including when the shifted working-day beat no
   // longer falls on a Monday. Reference-day promises stay on the working grid.
@@ -463,9 +483,12 @@ test('every fixture date is the anchor dataset translated by the reference delta
     } else if (siteId && referenceAnchoredRow(table, anchorRow)) {
       const jurisdiction = anchor.north.dataset.get('sites')
         .find(site => site.id === siteId).jurisdiction;
-      const offset = workingOffsetFromTest(NORTHLINE_FALLBACK, anchorDay, jurisdiction);
+      // Reference-anchored rows resolve their beat from the seed's window end
+      // (the last working day on or before the build's reference day), so the
+      // expected value maps the anchor offset onto the moved window end.
+      const offset = workingOffsetFromTest(windowEndForTest(NORTHLINE_FALLBACK, jurisdiction), anchorDay, jurisdiction);
       if (offset !== null) {
-        expected = `${workingDayOffsetForTest(reference, offset, jurisdiction)}${suffix}`;
+        expected = `${workingDayOffsetForTest(windowEndForTest(reference, jurisdiction), offset, jurisdiction)}${suffix}`;
       }
     } else if (table === 'assets' && column === 'warranty_end') {
       expected = expectFromBase(calendar, anchorRow.installed_on, anchorDay, suffix);
@@ -477,7 +500,10 @@ test('every fixture date is the anchor dataset translated by the reference delta
       const gridIndex = calendar.indexByDay.get(anchorDay);
       if (gridIndex !== undefined) {
         expected = `${calendar.movedDays[gridIndex]}${suffix}`;
-      } else if ((table === 'diary' || table === 'attachments' || table === 'time_bookings') && column === 'created_at') {
+      } else if ((table === 'diary' || table === 'attachments' || table === 'time_bookings') && column === 'created_at'
+        && calendar.indexByDay.get(shiftStamp(anchorDay, -1)) !== undefined) {
+        // A night-entry or booking timestamp is written the following morning:
+        // its calendar day is the previous working day of the stored date.
         expected = expectFromBase(calendar, shiftStamp(anchorDay, -1), anchorDay, suffix);
       }
     }
