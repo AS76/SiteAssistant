@@ -1527,7 +1527,7 @@ function addAssets({ site, key, day, local, company, editor, addSite }) {
 // The document and correspondence registers follow the modules: the file of a
 // revision lives in the shared attachments table as metadata only, exactly as
 // the diary rows above do, and states are derived from events, never stored.
-function addRegistry({ key, stamp, owner, local, addSite }) {
+function addRegistry({ key, stamp, owner, editor, verifier, local, addSite, site }) {
   for (const [discipline, it, en] of REGISTRY_COMPANIES) {
     const name = local([it, en]);
     addSite('registry_companies', {
@@ -1540,6 +1540,68 @@ function addRegistry({ key, stamp, owner, local, addSite }) {
     addSite('registry_teams', {
       id: key('registry-team', discipline), name, search_name: name.toLocaleLowerCase('en'),
       lead_company_id: key('registry-company', lead), archived_at: null, revision: 1,
+      created_at: stamp(0), created_by: owner.id,
+    });
+  }
+  // Lotto B / F-11 — named people, affiliations, team memberships, account
+  // links and authority roles for the site's workforce. The people are the
+  // workforce names already used for employees and attendance; the
+  // discipline partition mirrors the attendance partition.
+  const people = PEOPLE[site.jurisdiction];
+  const disciplineFor = index => (index < 8 ? 'mechanical' : index < 12 ? 'electrical' : 'controls');
+  const peopleByDiscipline = new Map();
+  for (const [index] of people.entries()) {
+    const discipline = disciplineFor(index);
+    if (!peopleByDiscipline.has(discipline)) peopleByDiscipline.set(discipline, []);
+    peopleByDiscipline.get(discipline).push(index);
+  }
+  const lastOf = discipline => peopleByDiscipline.get(discipline)[peopleByDiscipline.get(discipline).length - 1];
+  const siteStart = at(site.start, '00:00');
+  for (const [index, name] of people.entries()) {
+    const [first, ...family] = name.split(' ');
+    addSite('registry_people', {
+      id: key('registry-person', index), name, search_name: name.toLocaleLowerCase('en'),
+      given_name: first, family_name: family.join(' '), language: site.contentLanguage,
+      archived_at: null, revision: 1, created_at: stamp(0), created_by: owner.id,
+    });
+  }
+  for (const [index] of people.entries()) {
+    addSite('registry_affiliations', {
+      id: key('registry-affiliation', index), person_id: key('registry-person', index),
+      company_id: key('registry-company', disciplineFor(index)), relationship: 'employee', source: 'seed',
+      valid_from: siteStart, valid_to: null, created_at: stamp(0), created_by: owner.id,
+    });
+  }
+  for (const [index] of people.entries()) {
+    addSite('registry_team_memberships', {
+      id: key('registry-team-membership', index), team_id: key('registry-team', disciplineFor(index)),
+      person_id: key('registry-person', index), role: 'member', valid_from: siteStart, valid_to: null,
+      created_at: stamp(0), created_by: owner.id,
+    });
+  }
+  for (const [discipline] of REGISTRY_TEAMS) {
+    addSite('registry_team_memberships', {
+      id: key('registry-team-membership', `lead-${discipline}`), team_id: key('registry-team', discipline),
+      person_id: key('registry-person', lastOf(discipline)), role: 'lead', valid_from: siteStart, valid_to: null,
+      created_at: stamp(0), created_by: owner.id,
+    });
+  }
+  // The key people are the team leads; each site account links to one of them.
+  const keyPeople = REGISTRY_TEAMS.map(([discipline]) => key('registry-person', lastOf(discipline)));
+  const siteAccounts = [owner, editor, verifier];
+  keyPeople.forEach((personId, index) => {
+    addSite('registry_account_links', {
+      id: key('registry-account-link', index), person_id: personId, account_id: siteAccounts[index].id,
+      valid_from: siteStart, revoked_at: null, created_at: stamp(0), created_by: owner.id,
+    });
+  });
+  // The editor account's person is the executor; the verifier's is the verifier.
+  const roleForAccount = account => (account.role === 'editor' ? 'executor' : 'verifier');
+  for (const account of [editor, verifier]) {
+    addSite('registry_authority_roles', {
+      id: key('registry-authority-role', roleForAccount(account)),
+      person_id: keyPeople[siteAccounts.findIndex(candidate => candidate.id === account.id)],
+      role: roleForAccount(account), valid_from: siteStart, valid_to: at(site.finish, '00:00'),
       created_at: stamp(0), created_by: owner.id,
     });
   }
