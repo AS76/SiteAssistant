@@ -25,6 +25,7 @@
 
 import { createHmac, randomUUID } from 'node:crypto';
 import { RepositoryError } from './repository.mjs';
+import { withAuthMutation } from './auth-mutation-lock.mjs';
 
 export const HMAC_KEY_PREFIX = 'INVITATION_LEDGER_HMAC_KEY_';
 const ACTOR_KINDS = ['user', 'operator_cli', 'system'];
@@ -325,7 +326,7 @@ export async function recordActivationInvitationRequest(db, id, input = {}, acto
     // strings lexically, so 'Z' would sort after '.' and break chronology.
     accessExpiresAt = new Date(accessExpiresAt).toISOString();
   }
-  return db.transaction(async tx => {
+  return withAuthMutation(db, async tx => {
     const request = await transition(tx, id, {
       from: ['issued'], to: 'activated',
       set: accessExpiresAt ? [['access_expires_at', accessExpiresAt]] : [],
@@ -334,11 +335,16 @@ export async function recordActivationInvitationRequest(db, id, input = {}, acto
     // The recipient may have activated before the operator recorded the
     // expiry: the account already exists and login/session checks read its
     // own column, so the recorded expiry is propagated to that account too.
+    // The shared authority boundary serializes this with activation on
+    // PostgreSQL, so a concurrent pair cannot leave the account without it.
     if (accessExpiresAt && request.invitation_id) {
       const invitation = await tx.get('SELECT email FROM invitations WHERE id = ?', request.invitation_id);
       if (invitation?.email) {
+        // Match the account the way signup normalizes it (trim + lowercase),
+        // not the ledger's NFKC form: the two differ for compatibility glyphs.
+        const accountEmail = String(invitation.email).trim().toLowerCase();
         await tx.run('UPDATE users SET access_expires_at = ? WHERE lower(email) = ?',
-          accessExpiresAt, normalizeEmail(invitation.email));
+          accessExpiresAt, accountEmail);
       }
     }
     return request;

@@ -11,6 +11,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { createServer } from '../server/http.mjs';
+import { MailRejectedError } from '../server/auth-mail.mjs';
 import { changePermission, INVITATION_PERMISSION } from '../server/admin.mjs';
 import { createUser } from '../server/create-user.mjs';
 import { createSite } from '../server/repository.mjs';
@@ -168,6 +169,29 @@ for (const driver of [isPg ? 'postgresql' : 'sqlite', 'pglite']) {
       assert.equal(after.invitations, before.invitations + 1);
       assert.equal(after.requests, before.requests);
       assert.equal(after.events, before.events + 1);
+    });
+
+    await t.test('a failed delivery still links the invitation to the ledger', async () => {
+      const email = 'gate.failed-delivery@example.invalid';
+      const requestId = await approve(db, email);
+      const failing = requestListener(createServer(db, {
+        mailer: async () => { throw new MailRejectedError(); },
+        publicUrl,
+        privacyConfig: approvedPrivacyConfig(),
+      }));
+      const login = await failing('/api/auth/login', { method: 'POST', body: { email: adminEmail, password }, ip: nextIp() });
+      assert.equal(login.status, 200);
+      const cookie = login.headers['set-cookie'].split(';')[0];
+      const response = await failing('/api/admin/invitations', {
+        method: 'POST', body: { email, request_id: requestId }, cookie, ip: nextIp(),
+      });
+      assert.equal(response.status, 503);
+      // The invitation row exists even though the mail was refused: the
+      // ledger head keeps the link so activation and retry can still find
+      // the request.
+      const [created] = await db.all('SELECT id FROM invitations WHERE email = ?', email);
+      assert.ok(created.id);
+      assert.deepEqual({ ...await head(db, requestId) }, { status: 'issued', version: 4, invitation_id: created.id });
     });
 
     await t.test('a request that is not approved cannot issue', async () => {

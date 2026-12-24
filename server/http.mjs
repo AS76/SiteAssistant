@@ -893,6 +893,12 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
         const { revoked_at, ...invitation } = await createInvitation(db, email, user.id, {
           mailer, publicUrl, locale, cantiere_id, role, demoSandbox, context: authContext,
         });
+        // The invitation exists from here on, so the ledger association is
+        // saved immediately: the delivery outcome (revoked, acceptance
+        // unknown, failed) must not leave an issued invitation without its
+        // request link. A failure here leaves the invitation in place: the
+        // operator can retry the issue via the CLI.
+        await issueInvitationRequest(db, requestId, { invitation_id: invitation.id }, user.id);
         if (revoked_at) return json(response, 409, { ...invitation, code: 'INVITATION_REVOKED', error: 'Invitation was revoked during delivery.' });
         if (invitation.acceptance_state === 'unknown') {
           return json(response, 502, { ...invitation, code: invitation.last_delivery_error, error: 'Invitation email acceptance could not be verified.' });
@@ -900,11 +906,6 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
         if (invitation.delivery_status === 'failed') {
           return json(response, 503, { ...invitation, code: invitation.last_delivery_error, error: 'Invitation email delivery failed.' });
         }
-        // The 201 path: the invitation now exists, so link it to the
-        // ledger request (head.invitation_id and the issued event note).
-        // A failure here leaves the invitation in place: the operator can
-        // retry the issue via the CLI.
-        await issueInvitationRequest(db, requestId, { invitation_id: invitation.id }, user.id);
         return json(response, 201, invitation);
       }
       if (path === '/api/exceptions' && method === 'GET') {
