@@ -234,6 +234,12 @@ const CALENDAR_TRANSLATED = [
   /^north\.dataset\.project_structure\[\d+\]\.(?:created_at|planned_start|planned_finish)$/,
   /^north\.dataset\.wbs_place_links\[\d+\]\.valid_from$/,
   /^north\.dataset\.employee_certifications\[\d+\]\.(?:issued_on|expires_on)$/,
+  // F-11 registry rows anchor their validity window to the site start, the
+  // same literal the site windows carry, so they move with the plain delta.
+  /^north\.dataset\.registry_affiliations\[\d+\]\.valid_from$/,
+  /^north\.dataset\.registry_team_memberships\[\d+\]\.valid_from$/,
+  /^north\.dataset\.registry_account_links\[\d+\]\.valid_from$/,
+  /^north\.dataset\.registry_authority_roles\[\d+\]\.(?:valid_from|valid_to)$/,
 ];
 
 // Dates that may sit outside the coarse two-year guard without being a defect. These
