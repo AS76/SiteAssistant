@@ -8168,14 +8168,15 @@ async function showCoreDetail(module, id) {
       state.attachments = [...state.attachments.filter(file => file.entity_type !== 'deviation' || file.entity_id !== id || file.localOnly), ...files];
       const details = coreFields(row, [['deviationNo', 'coreReference', deviationCode], ['status', 'status', deviationState], ['priority', 'priority'], ['problemDescription', 'coreDescription'], ['author', 'coreAuthor'], ['assignedTo', 'coreAssignedTo'], ['plcArea', 'area'], ['creationDate', 'coreCreated', coreDate], ['dueDate', 'due', coreDate], ['approvedDate', 'coreApprovedDate', coreDate], ['closedDate', 'coreClosed', coreDate], ['actualCost', 'coreActualCost'], ['claimQuantity', 'coreClaimQuantity'], ['laborHours', 'coreLaborHours'], ['completedTasksPct', 'coreCompletedPct']]);
       // A reference names the linked record with the data already loaded: the
-      // full identifier stays in the data-* attributes of the row.
-      const linkData = {
-        t, tasks: state.tasks.filter(task => task.siteId === selected),
-        progressItems: [...todayResource('progress'), ...coreData('progress')],
-        diary: state.diary.filter(entry => entry.siteId === selected),
-      };
+      // full identifier stays in the data-* attributes of the row. The data is
+      // resolved only when the record has references.
       const references = row.links?.length ? `<ul class="core-links">${row.links.map(link => {
-        const { typeLabel, label, entityType, entityId } = deviationLinkLabel(link, linkData);
+        const { typeLabel, label, entityType, entityId } = deviationLinkLabel(link, {
+          t,
+          tasks: (state.tasks || []).filter(task => task.siteId === selected),
+          progressItems: [...todayResource('progress'), ...coreData('progress')],
+          diary: (state.diary || []).filter(entry => entry.siteId === selected),
+        });
         return `<li data-entity-type="${esc(entityType || '')}" data-entity-id="${esc(entityId || '')}">${esc(typeLabel)}: ${esc(label)}</li>`;
       }).join('')}</ul>` : `<p>${t('coreNoReferences')}</p>`;
       const linkedImpacts = moduleVisible('impacts') && row.impacts?.length
