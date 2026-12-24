@@ -164,7 +164,7 @@ test('client assets contain no committed controller identity, contact or notice 
   }
   // The footer points to the installation's legal page instead of the identity.
   const shell = await readFile(new URL('../app/index.html', import.meta.url), 'utf8');
-  assert.match(shell, /<span id="controller-name">Titolare e contatti nell’informativa privacy<\/span>/);
+  assert.match(shell, /<span id="controller-name">Controller and contacts in the privacy notice<\/span>/);
   assert.doesNotMatch(shell, /id="privacy-mail"|id="notice-version"/);
   const source = await readFile(new URL('../app/app.mjs', import.meta.url), 'utf8');
   assert.match(source, /\$\('#controller-name'\)\.textContent = t\('controllerName'\)/);

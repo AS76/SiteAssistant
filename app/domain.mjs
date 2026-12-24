@@ -111,14 +111,13 @@ export function validDate(value) {
 export function formatDateInput(iso, language) {
   if (!iso) return '';
   const [year, month, day] = iso.split('-');
-  return language === 'it' ? `${day}/${month}/${year}` : `${month}/${day}/${year}`;
+  return `${day}/${month}/${year}`;
 }
 export function parseDateInput(value, language) {
   if (value === '') return '';
   const match = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(value);
   if (!match) return null;
-  const [, first, second, year] = match;
-  const [month, day] = language === 'it' ? [second, first] : [first, second];
+  const [, day, month, year] = match;
   const iso = `${year}-${month}-${day}`;
   return year !== '0000' && validDate(iso) ? iso : null;
 }

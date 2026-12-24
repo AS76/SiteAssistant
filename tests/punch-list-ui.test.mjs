@@ -62,7 +62,7 @@ test('every punch i18n key exists in both languages and is translated', () => {
     }
     assert.notEqual(messages.it[key], messages.en[key], `untranslated: ${key}`);
   }
-  assert.equal(messages.it.punch, 'Rimanenze');
+  assert.equal(messages.it.punch, 'Elenco pendenze (Punch list)');
   assert.equal(messages.en.punch, 'Punch list');
   assert.equal(NAV_ITEMS.includes('punch'), true);
   assert.equal(navLabel('punch'), 'punch');
@@ -275,7 +275,7 @@ test('list markup escapes hostile values and uses distinct empty states without 
   ], context('viewer'));
   assert.match(counts, /Aperti 2/);
   assert.match(counts, /Bloccanti 1/);
-  assert.match(counts, /blocking 1 \/ major 1 \/ minor 0/);
+  assert.match(counts, /bloccanti 1 · maggiori 1 · minori 0/);
 });
 
 test('status, severity and event labels cover server values and unknown values', () => {
