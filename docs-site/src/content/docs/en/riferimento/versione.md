@@ -13,8 +13,8 @@ With the `v0.2.0` stable release (tag created on 2026-12-12):
 |---|---|
 | Release | `v0.2.0` (stable release) |
 | Release application commit | `e3132a15` (v0.1.1 `e7ff44cf` + Rev2 refresh #290 + polish #292) |
-| Static assets | `siteassistant-v15-109` |
-| Database schema | `112` (in the repository; the application applies migrations at start-up) |
+| Static assets | `siteassistant-v15-141` |
+| Database schema | `125` (in the repository; the application applies migrations at start-up) |
 | Documentation version | aligned to commit `e3132a15` |
 | Previously published release | `v0.1.1` (`e7ff44cf`, 2026-12-12) |
 
@@ -22,7 +22,7 @@ With the `v0.2.0` stable release (tag created on 2026-12-12):
 
 ## How to verify
 
-- Open `<INSTALLATION_URL>/sw.js` and look for `siteassistant-v15-109`, where `<INSTALLATION_URL>` is the installation address supplied by the operator.
+- Open `<INSTALLATION_URL>/sw.js` and look for `siteassistant-v15-141`, where `<INSTALLATION_URL>` is the installation address supplied by the operator.
 - Open `<API_URL>/api/health`, where `<API_URL>` is the API base URL supplied by the operator along with the installation address: it should return `200` with `"status":"ok"` and `"auth_bypass":false`.
 - Open the [REST API](../../riferimento/api/) page for the public contract.
 - Open the [Release status](../../amministrazione/release-status/) page for current situation and known limits.

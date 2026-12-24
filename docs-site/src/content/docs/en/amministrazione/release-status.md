@@ -20,10 +20,10 @@ description: Published stable release, preserved tags, required checks, and know
 | CI on #290 and #292 (SQLite/PGlite, real PostgreSQL, C03 browser, scan, pr-language, Changes) | **success** |
 | Codex review on #290 and #292 | **clean** — no unresolved findings |
 | Local tests | **3236 tests, 3198 passed, 0 failed**; `test:schema` 9/9; C03 online/offline PASS |
-| Railway deploy | **SUCCESS** — the demo serves `siteassistant-v15-109` with the Rev2 refresh and the KPI/cover polish |
+| Railway deploy | **SUCCESS** — the demo serves `siteassistant-v15-109` with the Rev2 refresh and the KPI/cover polish (state as of 2026-12-19, release v0.2.0) |
 | Live health | **ok** — `{"status":"ok","auth_bypass":false}` |
-| Max independent desktop/mobile verification | **PASS** — Overview KPI card and 320 cover closed on `v15-109`; desktop/mobile screenshots and beta.2 comparison |
-| Manual screenshots | **Max verification set** — 20 screenshots on `v15-109`; the full manual refresh was not run in this release |
+| Max independent desktop/mobile verification | **PASS** — Overview KPI card and 320 cover closed on `v15-109`; desktop/mobile screenshots and beta.2 comparison (state as of 2026-12-19, release v0.2.0) |
+| Manual screenshots | **Max verification set** — 20 screenshots on `v15-109`; the full manual refresh was not run in this release (state as of 2026-12-19, release v0.2.0) |
 
 ## Known limitations — to declare in the release
 
