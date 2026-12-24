@@ -152,7 +152,7 @@ const PURCHASE_ORDERS = {
   ],
   'FITT-02': [
     { poNo: 'PO-001', supplierName: 'Fondazioni Sognalba Demo Srl', orderedOn: '2026-09-21', status: 'completed',
-      closedAt: '2026-10-16T16:00:00.000Z', notes: 'Forniture per gli otto pali completate prima delle opere sulle spalle.', items: [
+      closedAt: '2026-10-16T15:30:00.000Z', notes: 'Forniture per gli otto pali completate prima delle opere sulle spalle.', items: [
         { lineNo: 10, materialNo: 'DEM-GAB-08', description: 'Gabbie di armatura per gli otto pali', unit: 'pz', quantity: 8, wbsCode: '1.1',
           status: 'completed', execution_started_on: '2026-09-28', completed_on: '2026-10-16' },
         { lineNo: 20, materialNo: 'DEM-CLS-PA', description: 'Calcestruzzo per i pali', unit: 'm3', quantity: 80, wbsCode: '1.1',
@@ -169,7 +169,7 @@ const PURCHASE_ORDERS = {
   ],
   'FITT-03': [
     { poNo: 'PO-001', supplierName: 'Cloudstone Demo Supplies Ltd', orderedOn: '2026-10-05', status: 'completed',
-      closedAt: '2026-11-06T16:00:00.000Z', notes: 'Foundation and ground-floor slab materials completed before blockwork starts.', items: [
+      closedAt: '2026-11-06T15:30:00.000Z', notes: 'Foundation and ground-floor slab materials completed before blockwork starts.', items: [
         { lineNo: 10, materialNo: 'DEM-REBAR', description: 'Foundation reinforcement steel', unit: 'kg', quantity: 4200, wbsCode: '1.1',
           status: 'completed', execution_started_on: '2026-10-26', completed_on: '2026-10-27' },
         { lineNo: 20, materialNo: 'DEM-CON-F', description: 'Foundation concrete', unit: 'm3', quantity: 36, wbsCode: '1.1',
@@ -185,7 +185,7 @@ const PURCHASE_ORDERS = {
   ],
   'FITT-04': [
     { poNo: 'PO-001', supplierName: 'Brightbay Demo Fit-out Ltd', orderedOn: '2026-09-14', status: 'completed',
-      closedAt: '2026-11-05T16:00:00.000Z', notes: 'Final fit-out materials completed before warehouse handover.', items: [
+      closedAt: '2026-11-05T15:30:00.000Z', notes: 'Final fit-out materials completed before warehouse handover.', items: [
         { lineNo: 10, materialNo: 'DEM-CEIL', description: 'Office ceiling panels', unit: 'm2', quantity: 200, wbsCode: '1.1',
           status: 'completed', execution_started_on: '2026-09-29', completed_on: '2026-09-30' },
         { lineNo: 20, materialNo: 'DEM-DOOR', description: 'Replacement door leaf and threshold set', unit: 'set', quantity: 1, wbsCode: '1.2',
@@ -194,7 +194,7 @@ const PURCHASE_ORDERS = {
           status: 'completed', execution_started_on: '2026-10-12', completed_on: '2026-10-19' },
       ] },
     { poNo: 'PO-002', supplierName: 'Clearquay Demo Services Ltd', orderedOn: '2026-10-19', status: 'not_relevant',
-      closedAt: '2026-11-06T16:00:00.000Z', notes: 'Duplicate door adjustment and optional extra cleaning were removed at handover.', items: [
+      closedAt: '2026-11-06T15:30:00.000Z', notes: 'Duplicate door adjustment and optional extra cleaning were removed at handover.', items: [
         { lineNo: 10, description: 'Duplicate door adjustment kit', unit: 'set', quantity: 1, wbsCode: '1.2',
           status: 'not_relevant', not_relevant_on: '2026-10-30' },
         { lineNo: 20, description: 'Optional additional cleaning supplies', unit: 'set', quantity: 1,
@@ -1018,7 +1018,7 @@ function fittClassificationFixtures() {
     }
     for (const { key, poNo, packageNo, packedOn, status, items } of PACKAGES[code]) {
       const created_at = `${packedOn}T08:00:00.000Z`;
-      const updated_at = status === 'closed' ? `${packedOn}T16:00:00.000Z` : created_at;
+      const updated_at = status === 'closed' ? `${packedOn}T15:30:00.000Z` : created_at;
       add('packages', { id: packageId(key), site_id, purchase_order_id: orderId(poNo), package_no: packageNo,
         created_at, updated_at });
       for (const { lineNo } of items) {
@@ -1029,13 +1029,13 @@ function fittClassificationFixtures() {
     for (const { shipmentNo, packageKeys, arrivedOn, shippedOn, receipts = [] } of SHIPMENTS[code]) {
       const shipment_id = id(`${code}:shipment:${shipmentNo}`);
       const { packedOn } = PACKAGES[code].find(pkg => pkg.key === packageKeys[0]);
-      add('shipments', { id: shipment_id, site_id, shipment_no: shipmentNo, created_at: `${packedOn}T16:00:00.000Z`,
-        updated_at: `${arrivedOn ?? shippedOn ?? packedOn}T16:00:00.000Z` });
+      add('shipments', { id: shipment_id, site_id, shipment_no: shipmentNo, created_at: `${packedOn}T14:30:00.000Z`,
+        updated_at: `${arrivedOn ?? shippedOn ?? packedOn}T14:30:00.000Z` });
       for (const key of packageKeys) add('shipment_packages', { shipment_id, package_id: packageId(key) });
       for (const { poNo, lineNo, quantity, receivedOn } of receipts) {
         add('shipment_receipts', { id: id(`${code}:shipment:${shipmentNo}:receipt:${poNo}:${lineNo}`),
           shipment_id, purchase_order_item_id: lineId(poNo, lineNo), quantity_received: quantity,
-          created_at: `${receivedOn}T16:00:00.000Z` });
+          created_at: `${receivedOn}T14:30:00.000Z` });
       }
     }
     for (const [index, status] of TASK_PROFILES[code].entries()) {
@@ -1062,7 +1062,7 @@ function fixtureTaskEvents(code, status) {
   if (!['closed', 'to_verify'].includes(status)) return [[at, 'todo', status, null]];
   const events = [[at, 'todo', 'in_progress', 'start'],
     [`${reviewDay}T08:00:00.000Z`, 'in_progress', 'to_verify', 'submit']];
-  if (status === 'closed') events.push([`${reviewDay}T16:00:00.000Z`, 'to_verify', 'closed', 'verify']);
+  if (status === 'closed') events.push([`${reviewDay}T15:30:00.000Z`, 'to_verify', 'closed', 'verify']);
   return events;
 }
 
@@ -1445,7 +1445,7 @@ async function applyFixtures(db, demoSandbox, { rebuild = false } = {}) {
       let advancedByThisApply = false;
       const packageId = id(`${code}:package:${pkg.key}`);
       const createdAt = `${pkg.packedOn}T08:00:00.000Z`;
-      const closedAt = pkg.status === 'closed' ? `${pkg.packedOn}T16:00:00.000Z` : null;
+      const closedAt = pkg.status === 'closed' ? `${pkg.packedOn}T15:30:00.000Z` : null;
       const order = await db.get('SELECT id FROM purchase_orders WHERE site_id = ? AND po_no = ?', siteId, pkg.poNo);
       if (!order) throw new Error(`Missing demo purchase order ${code}/${pkg.poNo}`);
       await db.run(`INSERT INTO packages
@@ -1497,14 +1497,14 @@ async function applyFixtures(db, demoSandbox, { rebuild = false } = {}) {
 
     for (const shipment of SHIPMENTS[code]) {
       const shipmentId = id(`${code}:shipment:${shipment.shipmentNo}`);
-      const createdAt = `${PACKAGES[code].find(pkg => pkg.key === shipment.packageKeys[0]).packedOn}T16:00:00.000Z`;
+      const createdAt = `${PACKAGES[code].find(pkg => pkg.key === shipment.packageKeys[0]).packedOn}T14:30:00.000Z`;
       await db.run(`INSERT INTO shipments
         (id, site_id, shipment_no, carrier, shipped_on, expected_on, arrived_on, status, notes, created_at, updated_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT (id) DO NOTHING`,
       shipmentId, siteId, shipment.shipmentNo, textFor(code, 'Trasporti dimostrativi', 'Demonstration carrier'),
       shipment.shippedOn ?? null, shipment.expectedOn ?? null, shipment.arrivedOn ?? null, shipment.status,
-      shipment.notes, createdAt, `${shipment.arrivedOn ?? shipment.shippedOn ?? createdAt.slice(0, 10)}T16:00:00.000Z`);
+      shipment.notes, createdAt, `${shipment.arrivedOn ?? shipment.shippedOn ?? createdAt.slice(0, 10)}T14:30:00.000Z`);
       bump('shipments');
       for (const key of shipment.packageKeys) {
         const pkg = await db.get('SELECT id FROM packages WHERE id = ? AND site_id = ?', id(`${code}:package:${key}`), siteId);
@@ -1527,7 +1527,7 @@ async function applyFixtures(db, demoSandbox, { rebuild = false } = {}) {
           VALUES (?, ?, ?, ?, ?, ?)
           ON CONFLICT (id) DO NOTHING`,
         id(`${code}:shipment:${shipment.shipmentNo}:receipt:${receipt.poNo}:${receipt.lineNo}`), shipmentId,
-        item.id, receipt.quantity, receipt.note, `${receipt.receivedOn}T16:00:00.000Z`);
+        item.id, receipt.quantity, receipt.note, `${receipt.receivedOn}T14:30:00.000Z`);
         bump('shipmentReceipts');
       }
     }
@@ -1601,7 +1601,7 @@ async function applyFixtures(db, demoSandbox, { rebuild = false } = {}) {
             ON CONFLICT (id) DO NOTHING`,
           workDayId, siteId, employeeId, operationalDate, night ? 'night' : 'day',
           night ? '21:00:00' : '06:00:00', night ? '05:00:00' : extendedShift ? '15:00:00' : '14:00:00',
-          workTime, bookingHours, workTime - bookingHours, `${operationalDate}T16:00:00.000Z`);
+          workTime, bookingHours, workTime - bookingHours, `${operationalDate}T14:30:00.000Z`);
           bump('workDays');
         }
       }
@@ -1645,7 +1645,7 @@ async function applyFixtures(db, demoSandbox, { rebuild = false } = {}) {
     for (const row of typedItems) {
       for (let week = 0; week < meta.weeks; week++) {
         const target = Number(row.percent) * week / (meta.weeks - 1);
-        const recordedAt = `${workingDate(code, week * 5 + 4)}T16:00:00.000Z`;
+        const recordedAt = `${workingDate(code, week * 5 + 4)}T15:30:00.000Z`;
         await db.run(`INSERT INTO progress_entries
           (id, site_id, site_progress_item_id, progress_type_step_id, percent, recorded_at, recorded_by)
           VALUES (?, ?, ?, ?, ?, ?, NULL) ON CONFLICT (id) DO NOTHING`,
@@ -1661,7 +1661,7 @@ async function applyFixtures(db, demoSandbox, { rebuild = false } = {}) {
       const itemId = itemIds[workDay.workDayIndex % Math.min(itemIds.length, 8)];
       const createdAt = workDay.night
         ? `${date(1, workDay.operationalDate)}T06:00:00.000Z`
-        : `${workDay.operationalDate}T16:00:00.000Z`;
+        : `${workDay.operationalDate}T14:30:00.000Z`;
       await db.run(`INSERT INTO time_bookings (id, site_id, work_day_id, site_progress_item_id, hours, created_by, created_at)
         VALUES (?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT (id) DO NOTHING`,
@@ -1757,7 +1757,7 @@ async function applyFixtures(db, demoSandbox, { rebuild = false } = {}) {
       const due = status === 'closed' || status === 'to_verify' ? workingDate(code, 39) : date(3 + index, workingDate(code, 39));
       const reviewDay = fittReviewDay(code, due);
       const declaredAt = ['closed', 'to_verify'].includes(status) ? `${reviewDay}T08:00:00.000Z` : null;
-      const verifiedAt = status === 'closed' ? `${reviewDay}T16:00:00.000Z` : null;
+      const verifiedAt = status === 'closed' ? `${reviewDay}T15:30:00.000Z` : null;
       const executor = textFor(code, 'Squadra dimostrativa', 'Demonstration crew');
       const verifier = textFor(code, 'Verificatore dimostrativo', 'Demonstration verifier');
       await db.run(`INSERT INTO tasks (id, site_id, title, area, company, executor, verifier, priority, due_date, status, created_at,
@@ -1789,7 +1789,7 @@ async function applyFixtures(db, demoSandbox, { rebuild = false } = {}) {
         // and its media alone; insert-if-missing must not remap either one.
         continue;
       }
-      const diaryCreatedAt = `${operationalDate}T16:00:00.000Z`;
+      const diaryCreatedAt = `${operationalDate}T07:00:00.000Z`;
       await db.run(`INSERT INTO diary (id, site_id, operational_date, shift, plan, actual, impediments, next_step, created_at, time_zone, day_cutoff_time)
         VALUES (?, ?, ?, 'day', ?, ?, ?, ?, ?, ?, '06:00')
         ON CONFLICT (id) DO NOTHING`,
@@ -1824,7 +1824,7 @@ async function applyFixtures(db, demoSandbox, { rebuild = false } = {}) {
     VALUES (?, ?, ?, 'C03 night installation', 25, 32, 10003, ?) ON CONFLICT (id) DO NOTHING`, progress, main.id, c03, at);
   await db.run(`INSERT INTO work_days (id, site_id, employee_id, operational_date, shift, start_time, finish_time,
       work_time, booked_hours, open_hours, created_at)
-    VALUES (?, ?, ?, '2026-11-16', 'night', '21:00:00', '05:00:00', 8, 6, 2, '2026-11-16T16:00:00.000Z')
+    VALUES (?, ?, ?, '2026-11-16', 'night', '21:00:00', '05:00:00', 8, 6, 2, '2026-11-17T06:00:00.000Z')
     ON CONFLICT (id) DO NOTHING`, workDay, main.id, employee);
   await db.run(`INSERT INTO time_bookings (id, site_id, work_day_id, site_progress_item_id, hours, created_by, created_at)
     VALUES (?, ?, ?, ?, 6, ?, '2026-11-17T06:00:00.000Z') ON CONFLICT (id) DO NOTHING`,

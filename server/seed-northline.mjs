@@ -39,7 +39,21 @@ export const REFERENCE_DAY = demoReferenceDay('2026-11-19');
 // provisioning helper sets DEMO_REFERENCE_DAY only for the import and restores
 // it afterwards, so a later environment read would lose the requested day.
 const FINGERPRINT_ANCHOR = demoReferenceDay(null) ?? 'literal-fixture-defaults';
-const at = (day, time = '16:00') => `${day}T${time}:00.000Z`;
+// Deterministic time table for the record kinds that used to fall back to a
+// single default. The times are coherent with the shift windows already
+// present in the data (day 06:00-14:00/15:00, night 21:00-05:00, day_cutoff
+// 06:00): creations at 07:00Z, declarations at 09:30Z, verifications at
+// 15:30Z, day bookings at the end of the day turn (14:30Z) and
+// documents/correspondence at 09:00Z.
+const RECORD_TIMES = {
+  created: '07:00',
+  declared: '09:30',
+  verified: '15:30',
+  booked: '14:30',
+  document: '09:00',
+  plannedFinish: '15:00',
+};
+const at = (day, time) => `${day}T${time}:00.000Z`;
 const addDays = (day, days) => {
   const date = new Date(at(day, '12:00'));
   date.setUTCDate(date.getUTCDate() + days);
@@ -171,8 +185,8 @@ const SITE_IDS = SITES.map(site => id(site.code));
 const SITE_SCOPE = `site_id IN (${SITE_IDS.map(() => '?').join(', ')})`;
 
 const ACCOUNTS = [
-  ['owner.it', 'Direzione Tramagel', 'owner'], ['editor.it', 'Squadra Veltoluce', 'editor'],
-  ['verifier.it', 'Verifica Listarovo', 'verifier'], ['owner.uk', 'Flintmere Site Lead', 'owner'],
+  ['owner.it', 'Orsola Calderone', 'owner'], ['editor.it', 'Ivo Brughina', 'editor'],
+  ['verifier.it', 'Enzo Marchetti', 'verifier'], ['owner.uk', 'Flintmere Site Lead', 'owner'],
   ['editor.uk', 'Copperquill Crew Lead', 'editor'], ['verifier.uk', 'Nacrewharf Reviewer', 'verifier'],
   ['viewer', 'Northline Portfolio', 'viewer'],
   ['viewer.schedule', 'Northline Schedule Review', 'viewer'],
@@ -594,10 +608,10 @@ const ITP_INDEX = new Map(ITPS.map(([code], index) => [code, index]));
 // companies and crews are reused so the punch list never names a contractor
 // that is absent from the site registry.
 const REGISTRY_COMPANIES = [
-  ['mechanical', 'Montaggi Tramagel — simulazione', 'Flintmere Mechanical — simulation'],
-  ['electrical', 'Impianti Veltoluce — simulazione', 'Copperquill Electrical — simulation'],
-  ['controls', 'Controlli Listarovo — simulazione', 'Nacrewharf Controls — simulation'],
-  ['supplier', 'Forniture Ramofuso — simulazione', 'Coilfen Supplies — simulation'],
+  ['mechanical', 'Montaggi Tramagel', 'Flintmere Mechanical'],
+  ['electrical', 'Impianti Veltoluce', 'Copperquill Electrical'],
+  ['controls', 'Controlli Listarovo', 'Nacrewharf Controls'],
+  ['supplier', 'Forniture Ramofuso', 'Coilfen Supplies'],
 ];
 
 const REGISTRY_TEAMS = [
@@ -679,10 +693,10 @@ const WBS_PLACE_CODES = [
 ];
 
 const COMPANIES = {
-  mechanical: ['Montaggi Tramagel — simulazione', 'Flintmere Mechanical — simulation'],
-  electrical: ['Impianti Veltoluce — simulazione', 'Copperquill Electrical — simulation'],
-  controls: ['Controlli Listarovo — simulazione', 'Nacrewharf Controls — simulation'],
-  supplier: ['Forniture Ramofuso — simulazione', 'Coilfen Supplies — simulation'],
+  mechanical: ['Montaggi Tramagel', 'Flintmere Mechanical'],
+  electrical: ['Impianti Veltoluce', 'Copperquill Electrical'],
+  controls: ['Controlli Listarovo', 'Nacrewharf Controls'],
+  supplier: ['Forniture Ramofuso', 'Coilfen Supplies'],
 };
 
 // Equipment vendors stay fictional, matching the supplier style of each locale.
@@ -973,10 +987,10 @@ export function buildDataset() {
       // from the default preset, and a demo user who cannot open them sees the
       // work attributed to their own account as missing.
       module_preset: 'full',
-      start_date: site.start, end_date: site.finish, created_at: at(site.start) });
+      start_date: site.start, end_date: site.finish, created_at: at(site.start, RECORD_TIMES.created) });
   }
   for (const user of ACCOUNTS) {
-    add('users', { id: user.id, email: user.email, name: user.name, password_algo: 'scrypt', created_at: at(SITES[0].start) });
+    add('users', { id: user.id, email: user.email, name: user.name, password_algo: 'scrypt', created_at: at(SITES[0].start, RECORD_TIMES.created) });
   }
   for (const site of SITES) {
     const languageIndex = { it: 0, en: 1 }[site.contentLanguage];
@@ -1000,7 +1014,7 @@ export function buildDataset() {
     };
     const wbsId = code => key('wbs', code);
     const scope = { site_id: key() };
-    const stamp = index => at(day(index));
+    const stamp = index => at(day(index), RECORD_TIMES.created);
     const company = discipline => local(COMPANIES[discipline]);
     const account = role => ACCOUNTS.find(user => user.login === `${role}.${site.jurisdiction.toLowerCase()}`);
     const owner = account('owner'), editor = account('editor'), verifier = account('verifier');
@@ -1028,8 +1042,8 @@ export function buildDataset() {
       addSite('project_structure', {
         id: wbsId(code), parent_id: parent === code ? null : wbsId(parent), wbs_code: code, description: local([it, en]),
         level: parent === code ? 0 : 1, sort_order: index + 1, summary_task: WBS.some(([child]) => child.startsWith(`${code}.`)),
-        planned_start: at(addDays(site.start, start), '08:00'), planned_finish: at(addDays(site.start, finish)),
-        planned_hours: hours, section: area(zone), plc_area: zone, is_synthetic: true, created_at: at(site.start),
+        planned_start: at(addDays(site.start, start), '08:00'), planned_finish: at(addDays(site.start, finish), RECORD_TIMES.plannedFinish),
+        planned_hours: hours, section: area(zone), plc_area: zone, is_synthetic: true, created_at: at(site.start, RECORD_TIMES.created),
       });
     }
     addTasksAndDiary(context);
@@ -1059,8 +1073,8 @@ function addTasksAndDiary({ site, key, day, stamp, wbsId, owner, editor, verifie
     const created = Math.min(index, 14);
     const zone = WBS.find(([code]) => code === wbsCode)[6];
     const submitted = status === 'to_verify' || status === 'closed';
-    const declaredAt = submitted ? stamp(created + 1) : null;
-    const verifiedAt = status === 'closed' ? stamp(created + 2) : null;
+    const declaredAt = submitted ? at(day(created + 1), RECORD_TIMES.declared) : null;
+    const verifiedAt = status === 'closed' ? at(day(created + 2), RECORD_TIMES.verified) : null;
     const blocked = status === 'blocked';
     const corrective = index === 15 || index === 16;
     // The due date counts working days from the reference day with a
@@ -1074,7 +1088,7 @@ function addTasksAndDiary({ site, key, day, stamp, wbsId, owner, editor, verifie
       id: taskId, wbs_id: wbsId(wbsCode), title: local(title), area: area(zone), company: company(discipline),
       executor: editor.name, verifier: verifier.name, executor_id: editor.id, verifier_id: verifier.id,
       priority: blocked || corrective ? 'high' : ['normal', 'high', 'low'][index % 3],
-      due_date: refDay(dueOffset), status, created_at: at(day(created), '08:00'),
+      due_date: refDay(dueOffset), status, created_at: at(day(created), RECORD_TIMES.created),
       blocked_from: blocked ? 'todo' : null, submitted_by: submitted ? editor.name : null,
       submitted_by_id: submitted ? editor.id : null, kind: corrective ? 'corrective' : null,
       declared_at: declaredAt, verified_at: verifiedAt,
@@ -1082,11 +1096,11 @@ function addTasksAndDiary({ site, key, day, stamp, wbsId, owner, editor, verifie
     const event = (time, actor, from, to, action, note, reason = '') => add('task_events', {
       task_id: taskId, at: time, actor: actor.name, from_status: from, to_status: to, action, note: local(note), reason,
     });
-    event(at(day(created), '08:00'), owner, 'todo', 'todo', 'create',
+    event(at(day(created), RECORD_TIMES.created), owner, 'todo', 'todo', 'create',
       [`Criterio di accettazione: ${criterion[0]}`, `Acceptance criterion: ${criterion[1]}`]);
-    if (blocked) event(stamp(created), editor, 'todo', 'blocked', 'block',
+    if (blocked) event(at(day(created), RECORD_TIMES.booked), editor, 'todo', 'blocked', 'block',
       ['Montaggio rinviato.', 'Fitting deferred.'], local(['Mancano due carter.', 'Two guards are missing.']));
-    if (status === 'in_progress' || submitted) event(at(day(created), '10:00'), editor, 'todo', 'in_progress', 'start',
+    if (status === 'in_progress' || submitted) event(at(day(created), RECORD_TIMES.booked), editor, 'todo', 'in_progress', 'start',
       ['Avviato il lavoro nell’area assegnata.', 'Work started in the assigned area.']);
     if (declaredAt) event(declaredAt, editor, 'in_progress', 'to_verify', 'submit',
       ['Lavoro dichiarato eseguito. Richiesto controllo indipendente.', 'Work reported complete. Independent review requested.']);
@@ -1302,7 +1316,7 @@ function addAttendance({ site, key, day, stamp, editor, local, company, addSite 
         work_time: hours, booked_hours: sourceHours, open_hours: hours - sourceHours, created_at: stamp(dayIndex) });
       if (booked) addSite('time_bookings', { id: key('booking', index, dayIndex), work_day_id: workDayId,
         site_progress_item_id: key('progress-item', (dayIndex + index) % 12), hours: night ? 5.5 : [6, 7, 7.5][dayIndex % 3],
-        created_by: editor.id, created_at: night ? at(addDays(day(dayIndex), 1), '06:00') : stamp(dayIndex) });
+        created_by: editor.id, created_at: night ? at(addDays(day(dayIndex), 1), '06:00') : at(day(dayIndex), RECORD_TIMES.booked) });
     }
   }
   for (const [index, [category, offset, it, en]] of CERTIFICATES.entries()) {
@@ -1452,12 +1466,12 @@ function addPlaces({ site, key, local, owner, editor, wbsId, addSite }) {
   }
   for (const [code, { kind, name, parent }] of places) {
     addSite('places', { id: placeId(code), kind, name, parent_id: parent ? placeId(parent) : null,
-      archived_at: null, created_at: at(site.start), updated_at: at(site.start), created_by: owner.id });
+      archived_at: null, created_at: at(site.start, RECORD_TIMES.created), updated_at: at(site.start, RECORD_TIMES.created), created_by: owner.id });
   }
   for (const [wbsCode, placeCode] of WBS_PLACE_CODES) {
     const [, it, en] = WBS.find(([code]) => code === wbsCode);
     addSite('wbs_place_links', { id: key('wbs-place', wbsCode, placeCode), wbs_id: wbsId(wbsCode),
-      place_id: placeId(placeCode), version: 1, valid_from: at(site.start), valid_to: null, created_by: editor.id,
+      place_id: placeId(placeCode), version: 1, valid_from: at(site.start, RECORD_TIMES.created), valid_to: null, created_by: editor.id,
       ended_by: null, reason: `${local([it, en])} — ${local(['area di lavoro assegnata.', 'assigned work area.'])}`,
       end_reason: null, provenance: 'explicit', recorded_path: placePathFor(placeCode, key, local) });
   }
@@ -1532,7 +1546,7 @@ function addRegistry({ key, stamp, owner, local, addSite }) {
 }
 
 function addDocumentsAndCorrespondence({ site, key, day, owner, editor, local, company, addSite }) {
-  const draftAt = index => at(day(index), '10:00');
+  const draftAt = index => at(day(index), RECORD_TIMES.document);
   const issueAt = index => at(day(index), '15:00');
   const fileSample = (number, label, title) => `${number} ${label}\n${local(title)}\n`;
   const revisionIdFor = (number, label) => {

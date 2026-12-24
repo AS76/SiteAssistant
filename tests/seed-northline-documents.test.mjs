@@ -23,12 +23,11 @@ const EXPECTED_COUNTS = {
   correspondence_transmittal_items: 4, correspondence_snapshots: 10,
 };
 
-// The company names the rest of the seed already uses, per language.
+// The company names the rest of the seed already uses, per language. The
+// simulation marker lives on the site location, not on every company name.
 const COMPANIES = {
-  IT: ['Montaggi Tramagel — simulazione', 'Impianti Veltoluce — simulazione',
-    'Controlli Listarovo — simulazione', 'Forniture Ramofuso — simulazione'],
-  UK: ['Flintmere Mechanical — simulation', 'Copperquill Electrical — simulation',
-    'Nacrewharf Controls — simulation', 'Coilfen Supplies — simulation'],
+  IT: ['Montaggi Tramagel', 'Impianti Veltoluce', 'Controlli Listarovo', 'Forniture Ramofuso'],
+  UK: ['Flintmere Mechanical', 'Copperquill Electrical', 'Nacrewharf Controls', 'Coilfen Supplies'],
 };
 
 const sample = (number, label, title) => `${number} ${label}\n${title}\n`;
