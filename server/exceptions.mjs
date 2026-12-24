@@ -26,6 +26,8 @@ export const RULE_IDS = Object.freeze([
   'attendance_missing_operational_day',
   'correspondence_unanswered_overdue',
   'hse_certification_expired',
+  'task_overdue',
+  'verification_stalled',
 ]);
 
 export const DEFAULT_THRESHOLDS = Object.freeze({
@@ -36,12 +38,15 @@ export const DEFAULT_THRESHOLDS = Object.freeze({
   commitmentsDays: 14,
   attendanceGraceMinutes: 0,
   hseCertificationDays: 0,
+  taskOverdueDays: 0,
+  verificationStalledDays: 3,
 });
 
 export const EXCEPTION_QUERY_KEYS = Object.freeze([
   'site_id', 'siteId', 'rule', 'urgency',
   'ncr_days', 'wir_days', 'punch_days', 'correspondence_days',
-  'commitments_days', 'attendance_grace_minutes', 'hse_certification_days', 'limit',
+  'commitments_days', 'attendance_grace_minutes', 'hse_certification_days',
+  'task_overdue_days', 'verification_stalled_days', 'limit',
   'include_future_planned',
 ]);
 
@@ -55,7 +60,10 @@ const RULE_PRIORITY = Object.freeze({
   attendance_missing_operational_day: 6,
   commitments_missed_no_reason: 7,
   // Warning only (D-03: never a block): listed after every blocking rule.
-  hse_certification_expired: 8,
+  // Every value is distinct so a tie on urgency and age keeps a stable order.
+  task_overdue: 8,
+  verification_stalled: 9,
+  hse_certification_expired: 10,
 });
 
 const fail = (status, message, code) => { throw new RepositoryError(status, message, code); };
@@ -134,6 +142,10 @@ function parseParams(params = {}) {
       'attendance_grace_minutes', 0, 720, DEFAULT_THRESHOLDS.attendanceGraceMinutes),
     hseCertificationDays: optionalInt(params.hseCertificationDays ?? params.hse_certification_days,
       'hse_certification_days', 0, 365, DEFAULT_THRESHOLDS.hseCertificationDays),
+    taskOverdueDays: optionalInt(params.taskOverdueDays ?? params.task_overdue_days,
+      'task_overdue_days', 0, 365, DEFAULT_THRESHOLDS.taskOverdueDays),
+    verificationStalledDays: optionalInt(params.verificationStalledDays ?? params.verification_stalled_days,
+      'verification_stalled_days', 0, 365, DEFAULT_THRESHOLDS.verificationStalledDays),
   };
   const limit = optionalInt(params.limit, 'limit', 1, 500, 200);
   const includeFuturePlanned = optionalBoolean(
@@ -726,7 +738,101 @@ async function evaluateHseCertifications(db, site, ctx) {
   return { items };
 }
 
-const RULE_DEFS = Object.freeze([
+// Overdue tasks: a task whose due day is behind the operational day by more
+// than the threshold (0 = due before the operational day) and is not closed.
+// The task register always exists, so a site without rows is an honest zero,
+// never an unavailable source. A due day in the future is never reported,
+// whatever includeFuturePlanned says: that flag widens a planned start, and
+// nothing planned in the future is overdue. Warning only: nothing blocks.
+async function evaluateTaskOverdue(db, site, ctx) {
+  const days = ctx.thresholds.taskOverdueDays;
+  const cutoffDay = addDays(ctx.operationalDate, -days);
+  const rows = await db.all(`SELECT t.id, t.title, t.status, t.area, t.company,
+      t.executor, t.verifier, CAST(t.due_date AS TEXT) AS due_date
+    FROM tasks t
+    WHERE t.site_id = ? AND t.due_date IS NOT NULL AND t.status NOT IN ('closed')
+    ORDER BY t.due_date, t.id`, site.id);
+  const items = [];
+  for (const row of rows) {
+    const dueDay = dateOnly(row.due_date);
+    if (!dueDay || dueDay >= cutoffDay) continue;
+    const ageDays = betweenDays(dueDay, ctx.operationalDate);
+    items.push(baseItem(site, 'task_overdue', 'tasks', {
+      id: row.id,
+      urgency: ageDays > days + 7 ? 'high' : 'attention',
+      reference: row.title,
+      title: row.title,
+      status: row.status,
+      ageDays,
+      ageKind: 'since_due',
+      occurredAt: dueDay,
+      expectedOwner: roleOwner('owner_or_editor'),
+      target: { view: 'tasks', id: row.id },
+      meta: {
+        dueDate: dueDay,
+        area: row.area ?? null,
+        company: row.company ?? null,
+        executor: row.executor ?? null,
+        verifier: row.verifier ?? null,
+      },
+    }));
+  }
+  return { items };
+}
+
+// Stalled verifications: a task waiting for verification whose latest recorded
+// passage to to_verify is older than the threshold (default 3 days). The age is
+// read from task_events, not from the task row: a task in to_verify with no
+// such event (incomplete data, imported rows) is not reported, because an
+// unknown age is not a signal. Warning only (D-03): urgency stays 'attention'.
+async function evaluateVerificationStalled(db, site, ctx) {
+  const days = ctx.thresholds.verificationStalledDays;
+  const rows = await db.all(`SELECT t.id, t.title, t.status, t.area, t.company, t.executor, t.verifier
+    FROM tasks t WHERE t.site_id = ? AND t.status = 'to_verify'
+    ORDER BY t.id`, site.id);
+  if (rows.length === 0) return { items: [] };
+  const events = await db.all(`SELECT e.task_id, e.at
+    FROM task_events e JOIN tasks t ON t.id = e.task_id
+    WHERE t.site_id = ? AND e.to_status = 'to_verify'`, site.id);
+  const lastToVerify = new Map();
+  for (const event of events) {
+    const time = event.at instanceof Date ? event.at.getTime() : Date.parse(String(event.at));
+    if (!Number.isFinite(time)) continue;
+    const prior = lastToVerify.get(event.task_id);
+    if (prior === undefined || time > prior) lastToVerify.set(event.task_id, time);
+  }
+  const items = [];
+  for (const row of rows) {
+    const at = lastToVerify.get(row.id);
+    if (at === undefined) continue;
+    const sinceDay = operationalDayOf(new Date(at), site);
+    if (!sinceDay) continue;
+    const ageDays = betweenDays(sinceDay, ctx.operationalDate);
+    if (ageDays <= days) continue;
+    items.push(baseItem(site, 'verification_stalled', 'tasks', {
+      id: row.id,
+      urgency: 'attention',
+      reference: row.title,
+      title: row.title,
+      status: row.status,
+      ageDays,
+      ageKind: 'since_to_verify',
+      occurredAt: new Date(at).toISOString(),
+      expectedOwner: roleOwner('owner_or_verifier'),
+      target: { view: 'tasks', id: row.id },
+      meta: {
+        toVerifySince: sinceDay,
+        area: row.area ?? null,
+        company: row.company ?? null,
+        executor: row.executor ?? null,
+        verifier: row.verifier ?? null,
+      },
+    }));
+  }
+  return { items };
+}
+
+export const RULE_DEFS = Object.freeze([
   {
     id: 'ncr_open_overdue',
     module: 'quality',
@@ -778,6 +884,82 @@ const RULE_DEFS = Object.freeze([
     allowed: certificationsVisible,
     evaluate: evaluateHseCertifications,
   },
+  {
+    id: 'task_overdue',
+    module: 'tasks',
+    threshold: thresholds => ({ kind: 'overdue_task', days: thresholds.taskOverdueDays }),
+    evaluate: evaluateTaskOverdue,
+  },
+  {
+    id: 'verification_stalled',
+    module: 'tasks',
+    threshold: thresholds => ({ kind: 'verification_stalled', days: thresholds.verificationStalledDays }),
+    evaluate: evaluateVerificationStalled,
+  },
+]);
+
+// Declared metadata of every rule: what it reads, who is expected to act and
+// where the item opens. RULE_DEFS stays the engine; this catalog is the
+// documentation the API publishes, so the coverage a client shows is the one
+// the server declares and never one inferred from a response. Tests assert that
+// the two lists have the same ids and modules, with no orphan on either side.
+// ownerRoleKey is the role expected to act on the rule's baseline case; a few
+// rules pick a more specific owner per row (an NCR waiting on the responsible
+// company, an outgoing letter waiting on the counterparty). defaultUrgency is
+// the urgency the rule assigns when nothing escalates it.
+export const RULE_CATALOG = Object.freeze([
+  Object.freeze({
+    id: 'ncr_open_overdue', module: 'quality', defaultUrgency: 'attention',
+    source: 'quality_ncrs', ownerRoleKey: 'ncr_author', targetView: 'quality',
+  }),
+  Object.freeze({
+    id: 'wir_pending_inspection', module: 'quality', defaultUrgency: 'attention',
+    source: 'quality_wirs', ownerRoleKey: 'independent_verifier', targetView: 'wirs',
+  }),
+  Object.freeze({
+    id: 'itp_hold_blocking', module: 'quality', defaultUrgency: 'high',
+    source: 'itp_points', ownerRoleKey: 'itp_verifier', targetView: 'itp',
+  }),
+  Object.freeze({
+    id: 'punch_blocking_open', module: 'quality', defaultUrgency: 'high',
+    source: 'punch_items', ownerRoleKey: 'owner_or_editor', targetView: 'punch',
+  }),
+  Object.freeze({
+    id: 'commitments_missed_no_reason', module: 'tasks', defaultUrgency: 'attention',
+    source: 'weekly_commitments', ownerRoleKey: 'owner_or_verifier', targetView: 'tasks',
+  }),
+  Object.freeze({
+    id: 'attendance_missing_operational_day', module: 'workforce_presence', defaultUrgency: 'attention',
+    source: 'work_days', ownerRoleKey: 'owner_presence_import', targetView: 'workforce_presence',
+  }),
+  Object.freeze({
+    id: 'correspondence_unanswered_overdue', module: 'documents', defaultUrgency: 'high',
+    source: 'correspondence', ownerRoleKey: 'internal_team', targetView: 'correspondence',
+  }),
+  Object.freeze({
+    id: 'hse_certification_expired', module: 'hse', defaultUrgency: 'attention',
+    source: 'employee_certifications', ownerRoleKey: 'owner_or_verifier', targetView: 'certifications',
+  }),
+  Object.freeze({
+    id: 'task_overdue', module: 'tasks', defaultUrgency: 'attention',
+    source: 'tasks', ownerRoleKey: 'owner_or_editor', targetView: 'tasks',
+  }),
+  Object.freeze({
+    id: 'verification_stalled', module: 'tasks', defaultUrgency: 'attention',
+    source: 'tasks + task_events', ownerRoleKey: 'owner_or_verifier', targetView: 'tasks',
+  }),
+]);
+
+// Areas the aggregate is known not to observe. Declaring them keeps a clean
+// dashboard from reading as "nothing is late anywhere": an empty result means
+// no exception in the active rules, never full coverage. reason:
+// not_implemented (the data is there, the rule is missing), needs_model (the
+// register lacks the fields a rule would need), needs_owner_decision (the
+// domain rule itself is still an owner decision).
+export const NOT_COVERED = Object.freeze([
+  Object.freeze({ areaKey: 'deviations_overdue', reason: 'not_implemented', priority: 'medium' }),
+  Object.freeze({ areaKey: 'materials_purchase_orders', reason: 'needs_model', priority: 'medium' }),
+  Object.freeze({ areaKey: 'hse_actions_deadlines', reason: 'needs_owner_decision', priority: 'medium' }),
 ]);
 
 async function evaluateSiteRule(rule, db, site, ctx) {
@@ -924,6 +1106,14 @@ export async function computeExceptions(db, user, params = {}, options = {}) {
     allClear,
     partialData,
     summary,
+    // Declared coverage: the whole catalog and the uncovered areas, independent
+    // of the rule and urgency filters, so a client never shows a filtered view
+    // as if it were the full perimeter. Additive: no existing field changes.
+    coverage: {
+      rules: RULE_CATALOG.map(entry => ({ ...entry })),
+      notCovered: NOT_COVERED.map(entry => ({ ...entry })),
+      complete: NOT_COVERED.length === 0,
+    },
     sites: sites.map(site => ({
       id: site.id, code: site.code, name: site.name, operationalDate: site.operationalDate,
     })),

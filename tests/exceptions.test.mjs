@@ -6,7 +6,10 @@ import { createServer } from '../server/http.mjs';
 import { login, createLoginLimiter, hashPassword } from '../server/auth.mjs';
 import { migrate } from '../server/migrations/index.mjs';
 import { createSite } from '../server/repository.mjs';
-import { computeExceptions } from '../server/exceptions.mjs';
+import { computeExceptions, RULE_IDS, RULE_DEFS, RULE_CATALOG, NOT_COVERED } from '../server/exceptions.mjs';
+import {
+  OWNER_KEYS, TARGET_VIEWS, NOT_COVERED_AREAS, NOT_COVERED_REASONS, NOT_COVERED_PRIORITIES,
+} from '../app/exceptions-ui.mjs';
 import { apply, plan } from '../server/seed-northline.mjs';
 import { translatePlaceholders } from '../server/storage/pg.mjs';
 import { authFixture, requestListener } from './helpers/auth.mjs';
@@ -112,6 +115,19 @@ for (const driver of ['sqlite', 'pg']) test(`exceptions dashboard ${driver === '
       VALUES (?, ?, ?, 'Synthetic executor', 'Synthetic verifier', 'todo', ?)`,
     id, site.id, title, instant(30));
     return { id, title };
+  };
+  const dueTask = async (site, {
+    title = 'Synthetic due task', status = 'todo', dueDay = null, createdDaysAgo = 30,
+  } = {}) => {
+    const id = randomUUID();
+    await db.run(`INSERT INTO tasks (id, site_id, title, executor, verifier, status, due_date, created_at)
+      VALUES (?, ?, ?, 'Synthetic executor', 'Synthetic verifier', ?, ?, ?)`,
+    id, site.id, title, status, dueDay, instant(createdDaysAgo));
+    return { id, title };
+  };
+  const taskEvent = async (taskId, { from = 'in_progress', to = 'to_verify', daysAgo = 0 } = {}) => {
+    await db.run(`INSERT INTO task_events (task_id, at, actor, from_status, to_status)
+      VALUES (?, ?, 'Synthetic actor', ?, ?)`, taskId, instant(daysAgo), from, to);
   };
   const progressItem = async (site, { plannedStart = null, description = 'Synthetic activity' } = {}) => {
     const id = randomUUID();
@@ -1020,14 +1036,21 @@ for (const driver of ['sqlite', 'pg']) test(`exceptions dashboard ${driver === '
     // The standard preset grants HSE to a viewer, but a viewer is outside the
     // WRITE_ROLES perimeter of the certification register: the rule is omitted,
     // and a rule the member may not read can never make the state unclear.
-    assert.deepEqual(clear.rules.map(rule => rule.id), ['commitments_missed_no_reason']);
+    // The two task rules share the tasks module with the commitments rule.
+    assert.deepEqual(clear.rules.map(rule => rule.id),
+      ['commitments_missed_no_reason', 'task_overdue', 'verification_stalled']);
     assert.equal(clear.rules[0].status, 'ok');
     assert.equal(clear.rules[0].count, 0);
+    assert.deepEqual(clear.rules.map(rule => rule.count), [0, 0, 0]);
     assert.equal(clear.summary.total, 0);
-    assert.equal(clear.summary.evaluatedRules, 1);
+    assert.equal(clear.summary.evaluatedRules, 3);
     assert.equal(clear.summary.unavailableRules, 0);
     assert.equal(clear.partialData, false);
     assert.equal(clear.allClear, true);
+    // allClear is about the active rules only: the declared coverage says the
+    // perimeter is not complete, and a client must not read it as "all clear".
+    assert.equal(clear.coverage.complete, false);
+    assert.equal(clear.coverage.notCovered.length, 3);
 
     // The same site seen by a certification reader: the omitted rule comes back
     // and reports an honest zero on a site without certificates.
@@ -1035,13 +1058,13 @@ for (const driver of ['sqlite', 'pg']) test(`exceptions dashboard ${driver === '
     await addMember(site, readerUser.user, 'editor');
     const reader = checked(await response('', { cookie: readerUser.cookie }));
     assert.deepEqual(reader.rules.map(rule => rule.id),
-      ['commitments_missed_no_reason', 'hse_certification_expired']);
+      ['commitments_missed_no_reason', 'hse_certification_expired', 'task_overdue', 'verification_stalled']);
     assert.equal(reader.rules[0].status, 'ok');
     assert.equal(reader.rules[0].count, 0);
     assert.equal(reader.rules[1].status, 'ok');
     assert.equal(reader.rules[1].count, 0);
     assert.equal(reader.summary.total, 0);
-    assert.equal(reader.summary.evaluatedRules, 2);
+    assert.equal(reader.summary.evaluatedRules, 4);
     assert.equal(reader.summary.unavailableRules, 0);
     assert.equal(reader.partialData, false);
     assert.equal(reader.allClear, true);
@@ -1050,11 +1073,13 @@ for (const driver of ['sqlite', 'pg']) test(`exceptions dashboard ${driver === '
     const emptySite = await newSite('allclear-empty');
     await addMember(emptySite, emptyUser.user, 'viewer');
     const unavailable = checked(await response('', { cookie: emptyUser.cookie }));
-    assert.deepEqual(unavailable.rules.map(rule => rule.id), ['commitments_missed_no_reason']);
+    assert.deepEqual(unavailable.rules.map(rule => rule.id),
+      ['commitments_missed_no_reason', 'task_overdue', 'verification_stalled']);
     assert.equal(unavailable.rules[0].status, 'unavailable');
     assert.equal(unavailable.rules[0].count, null);
+    assert.deepEqual(unavailable.rules.map(rule => rule.status), ['unavailable', 'ok', 'ok']);
     assert.equal(unavailable.summary.unavailableRules, 1);
-    assert.equal(unavailable.summary.evaluatedRules, 0);
+    assert.equal(unavailable.summary.evaluatedRules, 2);
     assert.equal(unavailable.partialData, true);
     assert.equal(unavailable.allClear, false);
   });
@@ -1083,6 +1108,253 @@ for (const driver of ['sqlite', 'pg']) test(`exceptions dashboard ${driver === '
     assert.equal(body.summary.unavailableRules, 1);
     assert.equal(body.scope.accessibleSiteCount, 2);
   });
+
+  await t.test('task_overdue flags an open task past its due day, never a closed, due-today or future one', async () => {
+    const site = await newSite('task-overdue');
+    const old = await dueTask(site, { title: 'Old overdue', dueDay: day(-9) });
+    const boundary = await dueTask(site, { title: 'One day overdue', status: 'in_progress', dueDay: day(-1) });
+    const closed = await dueTask(site, { title: 'Closed late', status: 'closed', dueDay: day(-30) });
+    const dueToday = await dueTask(site, { title: 'Due today', dueDay: day(0) });
+    const future = await dueTask(site, { title: 'Due tomorrow', status: 'blocked', dueDay: day(1) });
+    const undated = await dueTask(site, { title: 'No due day' });
+
+    const body = checked(await response(`site_id=${site.id}&rule=task_overdue`));
+    assert.equal(body.rules.length, 1);
+    const rule = body.rules[0];
+    assert.equal(rule.status, 'ok');
+    assert.equal(rule.module, 'tasks');
+    assert.deepEqual(rule.threshold, { kind: 'overdue_task', days: 0 });
+    assert.equal(rule.count, 2);
+    // Nine days is past the threshold + 7 escalation, one day is not.
+    assert.deepEqual(rule.items.map(item => item.id), [old.id, boundary.id]);
+    assert.deepEqual(rule.items.map(item => item.urgency), ['high', 'attention']);
+    assert.deepEqual(rule.items.map(item => item.ageDays), [9, 1]);
+    const item = rule.items[0];
+    assert.equal(item.ruleId, 'task_overdue');
+    assert.equal(item.module, 'tasks');
+    assert.equal(item.reference, 'Old overdue');
+    assert.equal(item.title, 'Old overdue');
+    assert.equal(item.status, 'todo');
+    assert.equal(item.ageKind, 'since_due');
+    assert.equal(item.occurredAt, day(-9));
+    assert.deepEqual(item.target, { view: 'tasks', id: old.id });
+    assert.deepEqual(item.expectedOwner, { kind: 'role', key: 'owner_or_editor' });
+    assert.deepEqual(item.meta, {
+      dueDate: day(-9), area: null, company: null,
+      executor: 'Synthetic executor', verifier: 'Synthetic verifier',
+    });
+    for (const skipped of [closed, dueToday, future, undated]) {
+      assert.ok(!rule.items.some(entry => entry.id === skipped.id), skipped.title);
+    }
+
+    // Threshold from the query: 2 days keeps only the older task, 8 days keeps
+    // it inside the escalation window of 8 + 7 days.
+    const two = checked(await response(`site_id=${site.id}&rule=task_overdue&task_overdue_days=2`));
+    assert.deepEqual(two.rules[0].threshold, { kind: 'overdue_task', days: 2 });
+    assert.deepEqual(two.rules[0].items.map(entry => entry.id), [old.id]);
+    const eight = checked(await response(`site_id=${site.id}&rule=task_overdue&task_overdue_days=8`));
+    assert.deepEqual(eight.rules[0].items.map(entry => entry.id), [old.id]);
+    assert.deepEqual(eight.rules[0].items.map(entry => entry.urgency), ['attention']);
+    const filtered = checked(await response(
+      `site_id=${site.id}&rule=task_overdue&task_overdue_days=2&urgency=high`));
+    assert.equal(filtered.rules[0].count, 0);
+    // A future due day is not an exception under any flag.
+    const futurePlanned = checked(await response(
+      `site_id=${site.id}&rule=task_overdue&include_future_planned=true`));
+    assert.deepEqual(futurePlanned.rules[0].items.map(entry => entry.id), [old.id, boundary.id]);
+    for (const invalid of ['task_overdue_days=-1', 'task_overdue_days=366', 'task_overdue_days=abc']) {
+      const result = await response(`site_id=${site.id}&rule=task_overdue&${invalid}`);
+      assert.equal(result.status, 400, invalid);
+      assert.equal(result.body.code, 'VALIDATION_ERROR');
+    }
+
+    const emptySite = await newSite('task-overdue-empty');
+    const empty = checked(await response(`site_id=${emptySite.id}&rule=task_overdue`));
+    assert.equal(empty.rules[0].status, 'ok');
+    assert.equal(empty.rules[0].count, 0);
+    assert.equal(empty.partialData, false);
+
+    // Module gate: without the tasks module the rule is omitted, not zero.
+    const gated = await addUser('task-overdue-gated');
+    await addMember(site, gated.user, 'viewer');
+    await deny(site, gated.user, 'tasks');
+    const denied = checked(await response(`site_id=${site.id}&rule=task_overdue`, { cookie: gated.cookie }));
+    assert.equal(denied.rules.length, 0);
+    assert.equal(denied.summary.evaluatedRules, 0);
+    assert.equal(denied.partialData, false);
+    assert.equal(denied.allClear, false);
+  });
+
+  await t.test('verification_stalled needs a recorded passage to to_verify older than the threshold', async () => {
+    const site = await newSite('verification-stalled');
+    const old = await dueTask(site, { title: 'Old verification', status: 'to_verify' });
+    await taskEvent(old.id, { daysAgo: 5 });
+    // Two passages: the wait restarted at the latest one, not at the first.
+    const restarted = await dueTask(site, { title: 'Restarted verification', status: 'to_verify' });
+    await taskEvent(restarted.id, { daysAgo: 10 });
+    await taskEvent(restarted.id, { daysAgo: 6 });
+    const boundary = await dueTask(site, { title: 'Three days', status: 'to_verify' });
+    await taskEvent(boundary.id, { daysAgo: 3 });
+    const recent = await dueTask(site, { title: 'Recent verification', status: 'to_verify' });
+    await taskEvent(recent.id, { daysAgo: 1 });
+    const noEvent = await dueTask(site, { title: 'No recorded passage', status: 'to_verify' });
+    const otherStatus = await dueTask(site, { title: 'In progress', status: 'in_progress' });
+    await taskEvent(otherStatus.id, { daysAgo: 20 });
+
+    const body = checked(await response(`site_id=${site.id}&rule=verification_stalled`));
+    assert.equal(body.rules.length, 1);
+    const rule = body.rules[0];
+    assert.equal(rule.status, 'ok');
+    assert.equal(rule.module, 'tasks');
+    assert.deepEqual(rule.threshold, { kind: 'verification_stalled', days: 3 });
+    assert.equal(rule.count, 2);
+    assert.deepEqual(rule.items.map(item => item.id), [restarted.id, old.id]);
+    assert.deepEqual(rule.items.map(item => item.urgency), ['attention', 'attention']);
+    assert.deepEqual(rule.items.map(item => item.ageDays), [6, 5]);
+    const item = rule.items[0];
+    assert.equal(item.ruleId, 'verification_stalled');
+    assert.equal(item.module, 'tasks');
+    assert.equal(item.reference, 'Restarted verification');
+    assert.equal(item.status, 'to_verify');
+    assert.equal(item.ageKind, 'since_to_verify');
+    assert.equal(item.occurredAt, instant(6));
+    assert.deepEqual(item.target, { view: 'tasks', id: restarted.id });
+    assert.deepEqual(item.expectedOwner, { kind: 'role', key: 'owner_or_verifier' });
+    assert.deepEqual(item.meta, {
+      toVerifySince: day(-6), area: null, company: null,
+      executor: 'Synthetic executor', verifier: 'Synthetic verifier',
+    });
+    // Incomplete data is silence, not a signal: no event, no report.
+    for (const skipped of [boundary, recent, noEvent, otherStatus]) {
+      assert.ok(!rule.items.some(entry => entry.id === skipped.id), skipped.title);
+    }
+
+    const two = checked(await response(
+      `site_id=${site.id}&rule=verification_stalled&verification_stalled_days=2`));
+    assert.deepEqual(two.rules[0].threshold, { kind: 'verification_stalled', days: 2 });
+    assert.deepEqual(two.rules[0].items.map(entry => entry.id), [restarted.id, old.id, boundary.id]);
+    const six = checked(await response(
+      `site_id=${site.id}&rule=verification_stalled&verification_stalled_days=6`));
+    assert.equal(six.rules[0].status, 'ok');
+    assert.equal(six.rules[0].count, 0);
+    const zero = checked(await response(
+      `site_id=${site.id}&rule=verification_stalled&verification_stalled_days=0`));
+    assert.deepEqual(zero.rules[0].items.map(entry => entry.id), [restarted.id, old.id, boundary.id, recent.id]);
+    for (const invalid of ['verification_stalled_days=-1', 'verification_stalled_days=366',
+      'verification_stalled_days=abc']) {
+      const result = await response(`site_id=${site.id}&rule=verification_stalled&${invalid}`);
+      assert.equal(result.status, 400, invalid);
+      assert.equal(result.body.code, 'VALIDATION_ERROR');
+    }
+
+    const emptySite = await newSite('verification-stalled-empty');
+    const empty = checked(await response(`site_id=${emptySite.id}&rule=verification_stalled`));
+    assert.equal(empty.rules[0].status, 'ok');
+    assert.equal(empty.rules[0].count, 0);
+
+    const gated = await addUser('verification-stalled-gated');
+    await addMember(site, gated.user, 'viewer');
+    await deny(site, gated.user, 'tasks');
+    const denied = checked(await response(
+      `site_id=${site.id}&rule=verification_stalled`, { cookie: gated.cookie }));
+    assert.equal(denied.rules.length, 0);
+    assert.equal(denied.summary.evaluatedRules, 0);
+  });
+
+  await t.test('a tie on urgency and age keeps a distinct order between the two task rules', async () => {
+    const site = await newSite('task-rules-tie');
+    const overdue = await dueTask(site, { title: 'Five days overdue', dueDay: day(-5) });
+    const stalled = await dueTask(site, { title: 'Five days in verification', status: 'to_verify' });
+    await taskEvent(stalled.id, { daysAgo: 5 });
+    const body = checked(await response(`site_id=${site.id}&limit=1`));
+    // Both are attention with ageDays 5: the tie is broken by rule priority,
+    // and the single capped item is the one of the rule listed first.
+    assert.equal(body.summary.total, 1);
+    const items = body.rules.flatMap(rule => rule.items);
+    assert.deepEqual(items.map(item => item.id), [overdue.id]);
+  });
+
+  await t.test('the response publishes the declared coverage and adds no other field', async () => {
+    const site = await newSite('coverage');
+    const body = checked(await response(`site_id=${site.id}&rule=task_overdue`));
+    assert.deepEqual(Object.keys(body), [
+      'computedAt', 'scope', 'allClear', 'partialData', 'summary', 'coverage', 'sites', 'rules',
+    ]);
+    assert.deepEqual(Object.keys(body.rules[0]), [
+      'id', 'module', 'status', 'unavailableReason', 'threshold', 'freshness', 'count', 'items',
+    ]);
+    assert.deepEqual(Object.keys(body.summary), ['total', 'byUrgency', 'evaluatedRules', 'unavailableRules']);
+    assert.deepEqual(body.coverage, {
+      rules: RULE_CATALOG.map(entry => ({ ...entry })),
+      notCovered: NOT_COVERED.map(entry => ({ ...entry })),
+      complete: false,
+    });
+    assert.deepEqual(body.coverage.notCovered.map(area => area.areaKey),
+      ['deviations_overdue', 'materials_purchase_orders', 'hse_actions_deadlines']);
+
+    // The catalog is the whole perimeter: a rule filter never shrinks it, and
+    // the rules actually evaluated are exactly the ones the catalog declares.
+    const unfiltered = checked(await response(`site_id=${site.id}`));
+    assert.deepEqual(unfiltered.coverage, body.coverage);
+    assert.deepEqual(unfiltered.rules.map(rule => rule.id), RULE_CATALOG.map(entry => entry.id));
+    for (const [index, rule] of unfiltered.rules.entries()) {
+      assert.equal(rule.module, RULE_CATALOG[index].module, rule.id);
+    }
+    // An uncovered area is declared, never silently dropped; an all-clear
+    // aggregate still says the perimeter is partial.
+    const clearSite = await newSite('coverage-clear');
+    const clearUser = await addUser('coverage-clear');
+    await addMember(clearSite, clearUser.user, 'viewer');
+    const clearTask = await task(clearSite, 'Synthetic coverage task');
+    await commitment(clearSite, clearTask.id, {
+      status: 'proposto', promisedDay: day(-1), reasonCode: null, note: null,
+    });
+    const clear = checked(await response(`site_id=${clearSite.id}`, { cookie: clearUser.cookie }));
+    assert.equal(clear.allClear, true);
+    assert.equal(clear.coverage.complete, false);
+    assert.equal(clear.coverage.rules.length, 10);
+    assert.equal(clear.coverage.notCovered.length, 3);
+  });
+});
+
+// Declared metadata against the engine and against the vocabulary the UI ships:
+// one catalog entry per rule, no orphan on either side, and every declared id
+// known to the interface that has to render it.
+test('the rule catalog mirrors the rules and the UI vocabulary knows every declared id', () => {
+  assert.deepEqual(RULE_CATALOG.map(entry => entry.id), RULE_DEFS.map(def => def.id));
+  assert.deepEqual(RULE_CATALOG.map(entry => entry.module), RULE_DEFS.map(def => def.module));
+  assert.deepEqual(RULE_CATALOG.map(entry => entry.id), [...RULE_IDS]);
+  assert.equal(new Set(RULE_CATALOG.map(entry => entry.id)).size, RULE_CATALOG.length);
+  for (const entry of RULE_CATALOG) {
+    assert.deepEqual(Object.keys(entry),
+      ['id', 'module', 'defaultUrgency', 'source', 'ownerRoleKey', 'targetView'], entry.id);
+    assert.ok(['critical', 'high', 'attention'].includes(entry.defaultUrgency), entry.id);
+    assert.ok(entry.source.length > 0, entry.id);
+    assert.ok(OWNER_KEYS.includes(entry.ownerRoleKey), `${entry.id}: ${entry.ownerRoleKey}`);
+    assert.ok(TARGET_VIEWS.includes(entry.targetView), `${entry.id}: ${entry.targetView}`);
+  }
+  assert.deepEqual(RULE_CATALOG.filter(entry => entry.id === 'task_overdue').map(entry => ({
+    module: entry.module, defaultUrgency: entry.defaultUrgency,
+    ownerRoleKey: entry.ownerRoleKey, targetView: entry.targetView,
+  })), [{ module: 'tasks', defaultUrgency: 'attention', ownerRoleKey: 'owner_or_editor', targetView: 'tasks' }]);
+  assert.deepEqual(RULE_CATALOG.filter(entry => entry.id === 'verification_stalled').map(entry => ({
+    module: entry.module, defaultUrgency: entry.defaultUrgency,
+    ownerRoleKey: entry.ownerRoleKey, targetView: entry.targetView,
+  })), [{ module: 'tasks', defaultUrgency: 'attention', ownerRoleKey: 'owner_or_verifier', targetView: 'tasks' }]);
+
+  assert.deepEqual(NOT_COVERED.map(area => area.areaKey), [...NOT_COVERED_AREAS]);
+  const reasons = new Set(), priorities = new Set();
+  for (const area of NOT_COVERED) {
+    assert.deepEqual(Object.keys(area), ['areaKey', 'reason', 'priority'], area.areaKey);
+    assert.ok(NOT_COVERED_REASONS.includes(area.reason), `${area.areaKey}: ${area.reason}`);
+    assert.ok(NOT_COVERED_PRIORITIES.includes(area.priority), `${area.areaKey}: ${area.priority}`);
+    reasons.add(area.reason);
+    priorities.add(area.priority);
+  }
+  assert.equal(NOT_COVERED.length, 3);
+  assert.ok(NOT_COVERED.length > 0, 'the declared perimeter is not complete yet');
+  assert.ok(reasons.has('not_implemented') && reasons.has('needs_model'));
+  assert.ok(priorities.has('medium'));
 });
 
 // Seed-level regression on the fixture the demo actually ships: the IT site

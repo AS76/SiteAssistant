@@ -12,6 +12,8 @@ export const RULE_IDS = Object.freeze([
   'attendance_missing_operational_day',
   'correspondence_unanswered_overdue',
   'hse_certification_expired',
+  'task_overdue',
+  'verification_stalled',
 ]);
 export const URGENCY_IDS = Object.freeze(['critical', 'high', 'attention']);
 export const REASON_KEYS = Object.freeze([
@@ -20,11 +22,27 @@ export const REASON_KEYS = Object.freeze([
 export const AGE_KINDS = Object.freeze([
   'since_created', 'since_requested', 'since_rejected', 'since_verified',
   'past_planned_start', 'since_updated', 'since_due', 'since_transmitted',
-  'since_closed', 'since_promised', 'since_operational_day_start',
+  'since_closed', 'since_promised', 'since_operational_day_start', 'since_to_verify',
 ]);
 export const MODULE_IDS = Object.freeze([
   'quality', 'wirs', 'itp', 'punch', 'tasks', 'workforce_presence', 'correspondence',
+  'documents', 'hse',
 ]);
+// Views an exception item can open, and the vocabulary of the declared
+// coverage (server/exceptions.mjs: RULE_CATALOG, NOT_COVERED). The lists are
+// mirrored here only to map ids to message keys; the server stays the source of
+// what is covered, and the tests check the two sides against each other.
+export const TARGET_VIEWS = Object.freeze([
+  'quality', 'wirs', 'itp', 'punch', 'tasks', 'workforce_presence', 'correspondence',
+  'certifications',
+]);
+export const NOT_COVERED_AREAS = Object.freeze([
+  'deviations_overdue', 'materials_purchase_orders', 'hse_actions_deadlines',
+]);
+export const NOT_COVERED_REASONS = Object.freeze([
+  'not_implemented', 'needs_model', 'needs_owner_decision',
+]);
+export const NOT_COVERED_PRIORITIES = Object.freeze(['high', 'medium', 'low']);
 export const OWNER_KEYS = Object.freeze([
   'ncr_author', 'ncr_verifier', 'owner_or_verifier', 'independent_verifier',
   'editor_or_company', 'owner_or_release', 'itp_verifier', 'punch_verifier',
@@ -48,10 +66,18 @@ export const exceptionsMessageKeys = Object.freeze([
   'exceptionsBack', 'exceptionsOriginTitle', 'exceptionsOriginNote',
   'exceptionsOwnerPrefix', 'exceptionsOwnerUnknown', 'exceptionsAge_unknown',
   'exceptionsAge_operational_day', 'exceptionsModuleUnknown',
+  'exceptionsCoverageTitle', 'exceptionsCoverageRules', 'exceptionsCoverageNotCovered',
+  'exceptionsCoverageComplete', 'exceptionsCoveragePartialText', 'exceptionsCoverageUnknownText',
+  'exceptionsTargetUnknown', 'exceptionsNotCoveredUnknown',
+  'exceptionsNotCoveredReason_unknown', 'exceptionsNotCoveredPriority_unknown',
   ...RULE_IDS.map(id => `exceptionsRule_${id}`),
   ...URGENCY_IDS.map(id => `exceptionsUrgency${id[0].toUpperCase()}${id.slice(1)}`),
   ...REASON_KEYS.map(key => `exceptionsReason_${key}`),
   ...MODULE_IDS.map(id => `exceptionsModule_${id}`),
+  ...TARGET_VIEWS.map(id => `exceptionsTarget_${id}`),
+  ...NOT_COVERED_AREAS.map(id => `exceptionsNotCovered_${id}`),
+  ...NOT_COVERED_REASONS.map(id => `exceptionsNotCoveredReason_${id}`),
+  ...NOT_COVERED_PRIORITIES.map(id => `exceptionsNotCoveredPriority_${id}`),
   ...AGE_KINDS.filter(id => id !== 'since_operational_day_start').map(id => `exceptionsAge_${id}`),
   ...OWNER_KEYS.map(id => `exceptionsOwner_${id}`),
 ]);
@@ -67,10 +93,15 @@ const moduleKeys = Object.freeze({
   punch: 'exceptionsModule_punch', tasks: 'exceptionsModule_tasks',
   workforce_presence: 'exceptionsModule_workforce_presence',
   correspondence: 'exceptionsModule_correspondence',
+  documents: 'exceptionsModule_documents', hse: 'exceptionsModule_hse',
 });
 const reasonKeys = Object.freeze(Object.fromEntries(REASON_KEYS.map(key => [key, `exceptionsReason_${key}`])));
 const ageKinds = new Set(AGE_KINDS);
 const ownerKeys = new Set(OWNER_KEYS);
+const targetViews = new Set(TARGET_VIEWS);
+const notCoveredAreas = new Set(NOT_COVERED_AREAS);
+const notCoveredReasons = new Set(NOT_COVERED_REASONS);
+const notCoveredPriorities = new Set(NOT_COVERED_PRIORITIES);
 
 const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g,
   character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
@@ -94,6 +125,14 @@ export const exceptionModuleKey = module => moduleKeys[module] || 'exceptionsMod
 export const exceptionAgeKindKey = ageKind => ageKinds.has(ageKind)
   ? `exceptionsAge_${ageKind}` : 'exceptionsAge_unknown';
 export const exceptionReasonKey = reason => reasonKeys[reason] || 'exceptionsReason_unknown';
+export const exceptionTargetKey = view => targetViews.has(view)
+  ? `exceptionsTarget_${view}` : 'exceptionsTargetUnknown';
+export const exceptionNotCoveredKey = areaKey => notCoveredAreas.has(areaKey)
+  ? `exceptionsNotCovered_${areaKey}` : 'exceptionsNotCoveredUnknown';
+export const exceptionNotCoveredReasonKey = reason => notCoveredReasons.has(reason)
+  ? `exceptionsNotCoveredReason_${reason}` : 'exceptionsNotCoveredReason_unknown';
+export const exceptionNotCoveredPriorityKey = priority => notCoveredPriorities.has(priority)
+  ? `exceptionsNotCoveredPriority_${priority}` : 'exceptionsNotCoveredPriority_unknown';
 
 function exceptionTime(value, language, timeZone) {
   if (!value) return '—';
@@ -136,10 +175,10 @@ export function isExceptionsPartial(data) {
   return Array.isArray(data.rules) && data.rules.some(rule => rule?.status !== 'ok');
 }
 
-// The calm banner is honest only when the server confirms allClear AND every
-// returned rule is ok with zero items: a single unavailable or partial rule
-// keeps the partial state visible.
-export function shouldShowCalmExceptions(data) {
+// Rules-level calm: the server confirms allClear AND every returned rule is ok
+// with zero items: a single unavailable or partial rule keeps the partial
+// state visible.
+function rulesAreCalm(data) {
   if (!data || typeof data !== 'object' || data.allClear !== true) return false;
   if (data.partialData === true) return false;
   const rules = Array.isArray(data.rules) ? data.rules : [];
@@ -151,6 +190,27 @@ export function shouldShowCalmExceptions(data) {
   if (Number(summary.evaluatedRules ?? 0) <= 0) return false;
   if (Number(summary.unavailableRules ?? 0) > 0) return false;
   return true;
+}
+
+// What the server declares about its own perimeter. Coverage is only complete
+// when the payload says so and lists no uncovered area; a payload without a
+// coverage section declares nothing, so completeness cannot be assumed.
+export function exceptionsCoverageState(data) {
+  const coverage = data?.coverage && typeof data.coverage === 'object' ? data.coverage : null;
+  if (!coverage) return { declared: false, complete: false, notCovered: 0 };
+  const notCovered = Array.isArray(coverage.notCovered) ? coverage.notCovered : [];
+  return {
+    declared: true,
+    complete: coverage.complete === true && notCovered.length === 0,
+    notCovered: notCovered.length,
+  };
+}
+
+// The absolute calm banner needs both halves: no exception in the active rules
+// AND full declared coverage. Rules calm with uncovered areas is not "all
+// clear": it is a partial coverage, and the banner says so.
+export function shouldShowCalmExceptions(data) {
+  return rulesAreCalm(data) && exceptionsCoverageState(data).complete;
 }
 
 export function filterExceptionsData(data, filters = {}) {
@@ -238,16 +298,71 @@ export function exceptionsBannerMarkup(data, ctx = {}) {
       <p>${esc(t('exceptionsCalmText'))}</p>
     </section>`;
   }
-  if (!isExceptionsPartial(data)) return '';
-  const summary = data?.summary && typeof data.summary === 'object' ? data.summary : {};
-  const unavailable = Number(summary.unavailableRules ?? 0);
-  const total = Number(summary.total ?? 0);
-  const text = total === 0
-    ? fill(t('exceptionsPartialEmpty'), { count: unavailable })
-    : fill(t('exceptionsPartialText'), { count: unavailable });
-  return `<section class="today-partial" role="status" aria-labelledby="exceptions-partial-title">
-    <h2 id="exceptions-partial-title">${esc(t('exceptionsPartialTitle'))}</h2>
-    <p>${esc(text)}</p>
+  if (isExceptionsPartial(data)) {
+    const summary = data?.summary && typeof data.summary === 'object' ? data.summary : {};
+    const unavailable = Number(summary.unavailableRules ?? 0);
+    const total = Number(summary.total ?? 0);
+    const text = total === 0
+      ? fill(t('exceptionsPartialEmpty'), { count: unavailable })
+      : fill(t('exceptionsPartialText'), { count: unavailable });
+    return `<section class="today-partial" role="status" aria-labelledby="exceptions-partial-title">
+      <h2 id="exceptions-partial-title">${esc(t('exceptionsPartialTitle'))}</h2>
+      <p>${esc(text)}</p>
+    </section>`;
+  }
+  // No exception in the active rules, but the perimeter is not fully covered:
+  // the same partial-coverage alert, with the count of areas not observed.
+  if (rulesAreCalm(data)) {
+    const state = exceptionsCoverageState(data);
+    const text = state.declared
+      ? fill(t('exceptionsCoveragePartialText'), { count: state.notCovered })
+      : t('exceptionsCoverageUnknownText');
+    return `<section class="today-partial exceptions-coverage-partial" role="status" aria-labelledby="exceptions-coverage-partial-title">
+      <h2 id="exceptions-coverage-partial-title">${esc(t('exceptionsPartialTitle'))}</h2>
+      <p>${esc(text)}</p>
+    </section>`;
+  }
+  return '';
+}
+
+// «Copertura delle eccezioni»: what the aggregate observes and what it declares
+// it does not. Rendered from the server's coverage section, never inferred from
+// the items, so an empty list of exceptions cannot pass for full coverage.
+export function exceptionsCoverageMarkup(data, ctx = {}) {
+  const { t, esc } = context(ctx);
+  const coverage = data?.coverage && typeof data.coverage === 'object' ? data.coverage : null;
+  if (!coverage) return '';
+  const rules = Array.isArray(coverage.rules) ? coverage.rules : [];
+  const notCovered = Array.isArray(coverage.notCovered) ? coverage.notCovered : [];
+  const notCoveredBody = notCovered.length
+    ? `<ul class="exceptions-coverage-list" data-coverage="not-covered">${notCovered.map(area => {
+      const detail = [
+        t(exceptionNotCoveredReasonKey(area?.reason)),
+        t(exceptionNotCoveredPriorityKey(area?.priority)),
+      ];
+      return `<li data-area="${esc(area?.areaKey ?? '')}"><span class="exceptions-coverage-area">${esc(t(exceptionNotCoveredKey(area?.areaKey)))}</span><span class="note">${esc(detail.join(' · '))}</span></li>`;
+    }).join('')}</ul>`
+    : `<p class="note exceptions-coverage-complete">${esc(t('exceptionsCoverageComplete'))}</p>`;
+  const rulesBody = rules.length
+    ? `<ul class="exceptions-coverage-list" data-coverage="rules">${rules.map(rule => {
+      const detail = [
+        t(exceptionModuleKey(rule?.module)),
+        exceptionOwnerLabel({ kind: 'role', key: rule?.ownerRoleKey }, ctx),
+        t(exceptionTargetKey(rule?.targetView)),
+      ];
+      return `<li data-rule="${esc(rule?.id ?? '')}"><span class="exceptions-coverage-rule">${esc(t(exceptionRuleKey(rule?.id)))}</span><span class="note">${esc(detail.join(' · '))}</span></li>`;
+    }).join('')}</ul>`
+    : '';
+  return `<section class="panel exceptions-coverage" data-exceptions-coverage aria-labelledby="exceptions-coverage-title">
+    <div class="panel-header exceptions-coverage-head">
+      <div class="exceptions-rule-title"><h2 id="exceptions-coverage-title">${esc(t('exceptionsCoverageTitle'))}</h2></div>
+    </div>
+    <div class="panel-body exceptions-coverage-body">
+      <h3>${esc(fill(t('exceptionsCoverageNotCovered'), { count: notCovered.length }))}</h3>
+      ${notCoveredBody}
+      <h3>${esc(fill(t('exceptionsCoverageRules'), { count: rules.length }))}</h3>
+      ${rulesBody}
+    </div>
   </section>`;
 }
 
@@ -389,6 +504,7 @@ export function exceptionsContentMarkup(data, filters = {}, ctx = {}) {
     ? exceptionsRibbonMarkup(filtered, normalized) : '';
   const banner = exceptionsBannerMarkup(filtered, normalized);
   const toolbar = exceptionsToolbarMarkup(filtered, filters, normalized);
+  const coverage = exceptionsCoverageMarkup(filtered, normalized);
   let body;
   if (!rules.length) {
     body = hasFilters ? emptyFilteredMarkup(normalized) : emptyMarkup(normalized);
@@ -403,5 +519,6 @@ export function exceptionsContentMarkup(data, filters = {}, ctx = {}) {
     ${banner}
     ${toolbar}
     <div class="exceptions-rules">${body}</div>
+    ${coverage}
   </div>`;
 }
