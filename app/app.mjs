@@ -4448,7 +4448,7 @@ async function loadItpPoints(selected, filters) {
 function lookaheadViewContext(extra = {}) {
   const ctx = {
     t, esc, language, role: role(), userId: session?.user?.id,
-    offline: offline || !navigator.onLine, ...extra,
+    offline: offline || !navigator.onLine, timeZone: timeZoneForSite(currentSite()), ...extra,
   };
   return {
     ...ctx,

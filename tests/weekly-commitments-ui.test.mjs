@@ -12,7 +12,7 @@ import {
   WEEKLY_STATUSES, WEEKLY_REASON_CODES, WEEKLY_CONFIRMATION_FORMS,
   WEEKLY_PROPOSE_ROLES, WEEKLY_PUBLISH_ROLES, WEEKLY_VERIFY_ROLES,
   WEEKLY_TRANSCRIBE_ROLES, WEEKLY_ACTIONS, WEEKLY_NOTE_REQUIRED_REASONS,
-  weekStart, addDays, weeksBetween,
+  weekStart, addDays, weeksBetween, weeklyInstantLabel,
   normalizeCommitment, normalizeCommitmentEvent, normalizeWeekPpc,
   weeklyStatusKey, weeklyReasonKey, weeklyFormKey, weeklyEventKey, weeklyPpcStatusKey,
   weeklyActions, weeklyCanPropose, weeklyCanPublish, weeklyCanVerify, weeklyInstantIso,
@@ -71,6 +71,9 @@ function lookaheadUi({
     moduleVisible: () => true,
     role: () => 'owner',
     language: 'it',
+    // The lookahead context names the site time zone for the readable instants.
+    currentSite: () => ({ time_zone: 'Europe/Rome' }),
+    timeZoneForSite: site => site?.time_zone ?? 'UTC',
     t: key => messages.it[key] ?? key,
     esc,
     heading: (title, _subtitle, actions = '') => `<h1>${title}</h1>${actions}`,
@@ -381,12 +384,40 @@ test('the PPC panel shows the fraction, status, cancellations and additions', ()
   assert.match(provisional, /materials × 1/);
   assert.match(provisional, /weeklyAddedAfterPublication/);
   assert.match(provisional, /v2/);
-  assert.match(provisional, /2026-01-05T07:00:00\.000Z/);
+  // The raw instant is an attribute of the element, never the text of the panel.
+  assert.doesNotMatch(provisional, />[^<]*2026-01-05T07:00:00\.000Z[^<]*</);
+  assert.match(provisional, /data-published-at="2026-01-05T07:00:00\.000Z"/);
   const consolidated = weeklyPpcMarkup({
     status: 'consolidated', published: true, applicable: true, consolidated: true, numerator: 5, denominator: 5, percentage: 100,
   }, context());
   assert.match(consolidated, /weeklyPpcConsolidated/);
   assert.match(consolidated, /5\/5 · 100\.0%/);
+});
+
+test('the publication instant is readable and keeps the ISO value only in attributes', () => {
+  const iso = '2026-01-05T07:00:00.000Z';
+  const ppc = {
+    status: 'consolidated', published: true, applicable: true, consolidated: true,
+    numerator: 5, denominator: 5, percentage: 100, snapshot_id: 'snapshot-1', version: 2, published_at: iso,
+  };
+  const label = (extra = {}) => /<time[^>]*>([^<]*)<\/time>/.exec(weeklyPpcMarkup(ppc, context(extra)))[1];
+  // Same style and language as the instants of the rest of the app, in the site time zone.
+  assert.match(label({ timeZone: 'UTC' }), /^05 gen 2026,\s*07:00$/);
+  assert.match(label({ timeZone: 'Australia/Sydney' }), /^05 gen 2026,\s*18:00$/);
+  assert.match(label({ timeZone: 'UTC', language: 'en' }), /^05 Jan 2026,\s*07:00$/);
+  const utc = weeklyPpcMarkup(ppc, context({ timeZone: 'UTC' }));
+  assert.match(utc, new RegExp(`datetime="${iso.replaceAll('.', '\\.')}" data-published-at="${iso.replaceAll('.', '\\.')}"`));
+  assert.equal(utc.includes(`>${iso}<`), false);
+  // An unknown zone name degrades to the runtime zone instead of breaking the panel.
+  const broken = weeklyPpcMarkup(ppc, context({ timeZone: 'Not/AZone' }));
+  assert.match(broken, /<time[^>]*data-published-at=/);
+  assert.equal(broken.includes(`>${iso}<`), false);
+  // The helper reports an unusable value as unavailable, never as the raw text.
+  assert.equal(weeklyInstantLabel('not-a-date', { timeZone: 'UTC' }), '—');
+  assert.equal(weeklyInstantLabel(null), '—');
+  assert.equal(weeklyInstantLabel(''), '—');
+  // The shell hands the site time zone to the lookahead context.
+  assert.match(appSource, /timeZone: timeZoneForSite\(currentSite\(\)\)/);
 });
 
 test('week navigation and the lookahead strip expose the read-only cards', () => {
