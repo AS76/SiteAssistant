@@ -11,6 +11,7 @@ export const RULE_IDS = Object.freeze([
   'commitments_missed_no_reason',
   'attendance_missing_operational_day',
   'correspondence_unanswered_overdue',
+  'hse_certification_expired',
 ]);
 export const URGENCY_IDS = Object.freeze(['critical', 'high', 'attention']);
 export const REASON_KEYS = Object.freeze([

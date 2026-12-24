@@ -5886,7 +5886,14 @@ function renderCertifications() {
   const names = moduleVisible('workforce_names');
   const all = coreData('certifications'), employees = names ? coreData('employees') : [];
   const filter = { ...coreFilters.certifications, ...(!names && { employee: '' }) }, canWrite = permissions().certificationWrite;
-  const rows = filterCertifications(all, filter), counts = certificationCounts(all);
+  // An exception target selects its row the way a Today point selects a task: the
+  // selection wins over the list filters without overwriting them, and the origin
+  // banner offers the way back. A target the loaded list does not carry falls back
+  // to the ordinary filtered list rather than to an empty table.
+  const origin = typeof originContext === 'object' && originContext?.source === 'exceptions'
+    && originContext.targetView === 'certifications' && originContext.targetId ? originContext : null;
+  const selected = origin ? all.filter(cert => cert.id === origin.targetId) : [];
+  const rows = selected.length ? selected : filterCertifications(all, filter), counts = certificationCounts(all);
   const byEmployee = new Map(employees.map(employee => [employee.id, employee]));
   const kpis = [['certExpired', counts.expired, 'cert-count-expired'], ['certExpiring', counts.expiring, 'cert-count-expiring'],
     ['certValid', counts.valid, 'cert-count-valid'], ['certNoExpiry', counts.no_expiry, 'cert-count-no_expiry']]
@@ -10718,6 +10725,8 @@ document.addEventListener('change', event => {
   } else if (event.target.dataset.coreFilter && coreFilters[view]) {
     const key = event.target.dataset.coreFilter;
     coreFilters[view][key] = event.target.type === 'checkbox' ? event.target.checked : event.target.value;
+    // Changing a filter by hand takes the list back from an exception selection.
+    if (view === 'certifications') originContext = null;
     if (view === 'progress' && key === 'wbsId') coreFilters.progress.includeDescendants = false;
     render();
     if (view === 'progress') $(`[data-core-filter="${key}"]`)?.focus();

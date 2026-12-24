@@ -4,7 +4,10 @@ import { readFile } from 'node:fs/promises';
 import { runInNewContext } from 'node:vm';
 import { messages } from '../app/i18n.mjs';
 import { createApi, ApiError } from '../app/api.mjs';
-import { initialView, navHubs, visibleModules } from '../app/domain.mjs';
+import { initialView, navHubs, visibleModules,
+  CERT_CATEGORIES, CERT_STATUSES, certCategoryLabelKey, certStatusLabelKey,
+  filterCertifications, certificationCounts } from '../app/domain.mjs';
+import { expiringPanelState } from '../app/certifications-expiring-ui.mjs';
 import { NAV_ITEMS, MOBILE_BAR, navLabel, renderMoreMenu } from '../app/navigation.mjs';
 import { qualityNcrDetailMarkup } from '../app/quality-ui.mjs';
 import { wirDetailMarkup } from '../app/quality-wir-ui.mjs';
@@ -280,11 +283,12 @@ test('the exceptions shell opens detail after route cleanup and keeps destinatio
       user: { id: 'synthetic' },
       roles: [{ site_id: 'site-a', role: 'editor' }, { site_id: 'site-b', role: 'editor' }],
       modules: {
-        'site-a': { quality: true, documents: true, tasks: true, workforce_presence: true, registry: true, logistics: true, workforce_names: true },
-        'site-b': { quality: true, documents: true, tasks: true, workforce_presence: true, registry: true, logistics: true, workforce_names: true },
+        'site-a': { quality: true, documents: true, tasks: true, workforce_presence: true, registry: true, logistics: true, workforce_names: true, certifications: true },
+        'site-b': { quality: true, documents: true, tasks: true, workforce_presence: true, registry: true, logistics: true, workforce_names: true, certifications: true },
       },
     },
     sites = [{ id: 'site-a' }, { id: 'site-b' }], tasks = [], language = 'it',
+    certifications = [], employees = [],
   } = {}) {
     const events = [], detailCalls = [], renders = [], switches = [], notifications = [];
     let modalVersion = 0, modal = null, hashValue = hash;
@@ -304,6 +308,15 @@ test('the exceptions shell opens detail after route cleanup and keeps destinatio
       $: () => ({ focus() {} }),
       t: key => messages[language][key] ?? key,
       toast: message => notifications.push(message),
+      // Certifications list: the pieces renderCertifications reads from its surroundings.
+      esc, coreFilters: { certifications: { employee: '', category: '', status: '' } },
+      coreData: name => ({ certifications, employees }[name] ?? []),
+      permissions: () => ({ certificationWrite: false }),
+      expiringPanelState, filterCertifications, certificationCounts,
+      CERT_CATEGORIES, CERT_STATUSES, certCategoryLabelKey, certStatusLabelKey,
+      employeeLabel: employee => employee ? employee.name : '—',
+      coreDate: value => value ?? '', coreValue: value => value ?? '',
+      empty: title => `<p class="empty">${title}</p>`, button: () => '',
       showModal, closeModal,
       render: () => { renders.push(context.view); },
       siteTasks: () => tasks,
@@ -339,11 +352,14 @@ test('the exceptions shell opens detail after route cleanup and keeps destinatio
       slice('function filteredTasks()', 'function originBannerMarkup()'),
       slice('function handleRouteChange()', 'let loginRetryUntil'),
       slice('function go(next)', '// Menu navigation'),
+      slice('function coreSelect(', 'const coreDetailButton'),
+      slice('function certificationStatusBadge(', 'function showCertificationForm()'),
     ].join('\n'));
     return {
       context, run, events, detailCalls, renders, switches, notifications,
       modal: () => modal,
       route: () => run('handleRouteChange()'),
+      renderCertificationsMarkup: () => run('renderCertifications()'),
       exceptionsFilters: () => JSON.parse(run('JSON.stringify(exceptionsFilters)')),
       setExceptionsFilters: value => run(`exceptionsFilters = ${JSON.stringify(value)}`),
       filteredTaskIds: () => JSON.parse(run('JSON.stringify(filteredTasks().map(task => task.id))')),
@@ -417,6 +433,34 @@ test('the exceptions shell opens detail after route cleanup and keeps destinatio
   assert.equal(denied.context.location.hash, '#exceptions');
   assert.equal(denied.notifications.length, 1);
   assert.equal(denied.notifications[0], messages.it.moduleUnavailable);
+
+  // A certification exception target opens past the list filters: the row the
+  // filters would hide is selected, and the filters themselves are left untouched.
+  const certUi = exceptionsShell({
+    certifications: [
+      { id: 'cert-1', employee_id: 'emp-1', category: 'qualification', name: 'Visible valid', status: 'valid' },
+      { id: 'cert-2', employee_id: 'emp-2', category: 'training', name: 'Expired target', status: 'expired' },
+    ],
+    employees: [{ id: 'emp-1', name: 'Ada' }, { id: 'emp-2', name: 'Bruno' }],
+  });
+  const certFilters = { employee: 'emp-1', category: 'qualification', status: 'valid' };
+  certUi.context.coreFilters.certifications = { ...certFilters };
+  const filtered = certUi.renderCertificationsMarkup();
+  assert.match(filtered, /Visible valid/);
+  assert.doesNotMatch(filtered, /Expired target/);
+  certUi.context.openExceptionItem({ id: 'exception-5', siteId: 'site-a', target: { view: 'certifications', id: 'cert-2' } });
+  certUi.route();
+  assert.equal(certUi.context.view, 'certifications');
+  assert.deepEqual(certUi.context.coreFilters.certifications, certFilters);
+  const selected = certUi.renderCertificationsMarkup();
+  assert.match(selected, /Expired target/);
+  assert.doesNotMatch(selected, /Visible valid/);
+  // Leaving the target view drops the selection: the filters answer again.
+  certUi.context.location.hash = '#quality';
+  certUi.route();
+  const unselected = certUi.renderCertificationsMarkup();
+  assert.match(unselected, /Visible valid/);
+  assert.doesNotMatch(unselected, /Expired target/);
 });
 
 test('viewer without the documents grant opens quality, WIR and ITP details without listing documents', async () => {
@@ -645,6 +689,9 @@ test('the shell wires exceptions online-only with epoch-guarded cache, invalidat
   assert.match(appSource, /if \(targetView === 'workforce_presence'\) \{ go\('workforce_presence'\); return; \}/);
   assert.match(appSource, /if \(targetView === 'tasks'\) \{\s*taskView = 'list';\s*go\('tasks'\);/);
   assert.doesNotMatch(openItem, /filters = \{ \.\.\.filters, id: item\.target\.id \}/);
+  assert.match(appSource, /const selected = origin \? all\.filter\(cert => cert\.id === origin\.targetId\) : \[\];/);
+  assert.match(appSource, /const rows = selected\.length \? selected : filterCertifications\(all, filter\)/);
+  assert.match(appSource, /if \(view === 'certifications'\) originContext = null;/);
   assert.match(appSource, /const keepExceptionsOrigin = typeof originContext === 'object' && originContext\?\.source === 'exceptions' && originContext\.targetView === view;/);
   assert.match(appSource, /exceptionsOriginBannerMarkup\(\)/);
   assert.match(appSource, /exceptionsOriginModalMarkup\(\)/);

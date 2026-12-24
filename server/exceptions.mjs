@@ -4,12 +4,15 @@
 // rule reads existing registers, is gated per site by accessible_site_members
 // and moduleAllowed, and reports an explicit `unavailable` state (count null)
 // when the underlying source is absent. A missing source is never a zero.
+// A rule may also declare a stricter visibility condition (`allowed`): a member
+// who may not read the underlying register gets the rule omitted for that
+// site, exactly as for a denied module, so not even a count reaches them.
 
 import { moduleAllowed } from './module-access.mjs';
 import {
   calendarDateFormatter, calendarDayAge, operationalDate,
 } from './operational-day.mjs';
-import { RepositoryError } from './repository.mjs';
+import { RepositoryError, WRITE_ROLES, requireRole } from './repository.mjs';
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const DAY_MS = 86_400_000;
@@ -22,6 +25,7 @@ export const RULE_IDS = Object.freeze([
   'commitments_missed_no_reason',
   'attendance_missing_operational_day',
   'correspondence_unanswered_overdue',
+  'hse_certification_expired',
 ]);
 
 export const DEFAULT_THRESHOLDS = Object.freeze({
@@ -31,12 +35,13 @@ export const DEFAULT_THRESHOLDS = Object.freeze({
   correspondenceDays: 7,
   commitmentsDays: 14,
   attendanceGraceMinutes: 0,
+  hseCertificationDays: 0,
 });
 
 export const EXCEPTION_QUERY_KEYS = Object.freeze([
   'site_id', 'siteId', 'rule', 'urgency',
   'ncr_days', 'wir_days', 'punch_days', 'correspondence_days',
-  'commitments_days', 'attendance_grace_minutes', 'limit',
+  'commitments_days', 'attendance_grace_minutes', 'hse_certification_days', 'limit',
   'include_future_planned',
 ]);
 
@@ -49,6 +54,8 @@ const RULE_PRIORITY = Object.freeze({
   correspondence_unanswered_overdue: 5,
   attendance_missing_operational_day: 6,
   commitments_missed_no_reason: 7,
+  // Warning only (D-03: never a block): listed after every blocking rule.
+  hse_certification_expired: 8,
 });
 
 const fail = (status, message, code) => { throw new RepositoryError(status, message, code); };
@@ -125,6 +132,8 @@ function parseParams(params = {}) {
       'commitments_days', 7, 90, DEFAULT_THRESHOLDS.commitmentsDays),
     attendanceGraceMinutes: optionalInt(params.attendanceGraceMinutes ?? params.attendance_grace_minutes,
       'attendance_grace_minutes', 0, 720, DEFAULT_THRESHOLDS.attendanceGraceMinutes),
+    hseCertificationDays: optionalInt(params.hseCertificationDays ?? params.hse_certification_days,
+      'hse_certification_days', 0, 365, DEFAULT_THRESHOLDS.hseCertificationDays),
   };
   const limit = optionalInt(params.limit, 'limit', 1, 500, 200);
   const includeFuturePlanned = optionalBoolean(
@@ -638,6 +647,85 @@ async function evaluateCorrespondence(db, site, ctx) {
   return { items };
 }
 
+// Visibility of the certification register, beyond the HSE module gate of the
+// rule: the same perimeter as listCertifications (server/certifications.mjs),
+// whose certRole requires a WRITE_ROLES role on the site and the
+// certifications module. A refusal (403) or a failing check answers false, so
+// a member who cannot read the register never learns that a row exists.
+async function certificationsVisible(db, site, user) {
+  try {
+    await requireRole(db, site.id, user, WRITE_ROLES);
+  } catch {
+    return false;
+  }
+  try {
+    return await moduleAllowed(db, site.id, user, 'certifications');
+  } catch {
+    return false;
+  }
+}
+
+// The identity of the person is a separate grant (listEmployees in
+// server/hr.mjs requires workforce_names): without it the item keeps the
+// certificate and drops every personal identifier.
+async function workforceNamesVisible(db, site, user) {
+  try {
+    return await moduleAllowed(db, site.id, user, 'workforce_names');
+  } catch {
+    return false;
+  }
+}
+
+// Personnel fitness: a certificate whose expiry day is behind the operational
+// day by more than the threshold (0 = already expired, i.e. expires_on before
+// the operational day). Certifications are optional per site, so a site with no
+// rows is an honest zero, never an unavailable source: only a failing query is
+// unavailable, and the framework already reports that. The perimeter mirrors the
+// read paths of server/certifications.mjs: soft-deleted rows and the legacy
+// 'medical' category are never exposed, and the rule itself is visible only to
+// the members those paths answer to (certificationsVisible). The employee's
+// name and number are exposed only with workforce_names; without that module
+// they are not even selected. Warning only (D-03): urgency stays 'attention'
+// and nothing blocks.
+async function evaluateHseCertifications(db, site, ctx) {
+  const days = ctx.thresholds.hseCertificationDays;
+  const cutoffDay = addDays(ctx.operationalDate, -days);
+  const named = await workforceNamesVisible(db, site, ctx.user);
+  const identity = named ? 'e.first_name, e.last_name, e.employee_no'
+    : 'NULL AS first_name, NULL AS last_name, NULL AS employee_no';
+  const rows = await db.all(`SELECT c.id, c.name, CAST(c.expires_on AS TEXT) AS expires_on,
+      ${identity}
+    FROM employee_certifications c
+    JOIN employees e ON e.id = c.employee_id AND e.site_id = c.site_id
+    WHERE c.site_id = ? AND c.expires_on IS NOT NULL AND c.deleted_at IS NULL
+      AND c.category NOT IN ('medical')
+    ORDER BY c.expires_on, c.name, c.id`, site.id);
+  const items = [];
+  for (const row of rows) {
+    const expiryDay = dateOnly(row.expires_on);
+    if (!expiryDay || expiryDay >= cutoffDay) continue;
+    const employeeName = named
+      ? [row.first_name, row.last_name].filter(Boolean).join(' ').trim() || row.employee_no
+      : null;
+    items.push(baseItem(site, 'hse_certification_expired', 'hse', {
+      id: row.id,
+      urgency: 'attention',
+      reference: named ? `${row.name} · ${employeeName}` : row.name,
+      title: 'Certificazione scaduta',
+      status: 'expired',
+      ageDays: betweenDays(expiryDay, ctx.operationalDate),
+      ageKind: 'since_expiry',
+      occurredAt: expiryDay,
+      expectedOwner: roleOwner('owner_or_verifier'),
+      target: { view: 'certifications', id: row.id },
+      meta: named
+        ? { employeeName, certificationName: row.name, expiresOn: expiryDay }
+        : { certificationName: row.name, expiresOn: expiryDay },
+    }));
+  }
+  return { items };
+}
+
 const RULE_DEFS = Object.freeze([
   {
     id: 'ncr_open_overdue',
@@ -681,6 +769,15 @@ const RULE_DEFS = Object.freeze([
     threshold: thresholds => ({ kind: 'unanswered_overdue', days: thresholds.correspondenceDays }),
     evaluate: evaluateCorrespondence,
   },
+  {
+    id: 'hse_certification_expired',
+    module: 'hse',
+    threshold: thresholds => ({ kind: 'expired_certification', days: thresholds.hseCertificationDays }),
+    // The rule reads employee_certifications, so on top of the HSE module gate
+    // it is visible only to the members listCertifications answers to.
+    allowed: certificationsVisible,
+    evaluate: evaluateHseCertifications,
+  },
 ]);
 
 async function evaluateSiteRule(rule, db, site, ctx) {
@@ -691,6 +788,19 @@ async function evaluateSiteRule(rule, db, site, ctx) {
     return { status: 'unavailable', reason: classifyQueryError(error), items: [] };
   }
   if (!allowed) return null;
+  // Visibility condition of the rule: not met means omitted for this site, the
+  // same outcome as a denied module. It is never `unavailable`, because the
+  // member is not entitled to the register in the first place, and it fails
+  // closed (an undecidable check hides the rule rather than exposing it).
+  if (rule.allowed) {
+    let visible;
+    try {
+      visible = await rule.allowed(db, site, ctx.user);
+    } catch {
+      visible = false;
+    }
+    if (!visible) return null;
+  }
   try {
     const result = await rule.evaluate(db, site, ctx);
     if (result?.unavailableReason) {

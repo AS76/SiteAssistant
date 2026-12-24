@@ -1,14 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { PGlite } from '@electric-sql/pglite';
 import { createServer } from '../server/http.mjs';
 import { login, createLoginLimiter, hashPassword } from '../server/auth.mjs';
 import { migrate } from '../server/migrations/index.mjs';
 import { createSite } from '../server/repository.mjs';
+import { computeExceptions } from '../server/exceptions.mjs';
+import { apply, plan } from '../server/seed-northline.mjs';
 import { translatePlaceholders } from '../server/storage/pg.mjs';
 import { authFixture, requestListener } from './helpers/auth.mjs';
 import { isPg, openSqliteTestDb, openTestDb } from './helpers/db.mjs';
+import { provisionDemoFixture, withDemoEnvironment } from './helpers/demo-seed.mjs';
+import { wbsDatabase } from './helpers/wbs.mjs';
 
 async function pgliteDatabase() {
   const pg = new PGlite();
@@ -230,6 +234,29 @@ for (const driver of ['sqlite', 'pg']) test(`exceptions dashboard ${driver === '
     await db.run(`INSERT INTO employees (id, site_id, employee_no, created_at)
       VALUES (?, ?, ?, ?)`, id, site.id, `EMP-${randomUUID().slice(0, 8)}`, instant(20));
     return id;
+  };
+  const namedEmployee = async (site, firstName, lastName) => {
+    const id = randomUUID();
+    await db.run(`INSERT INTO employees (id, site_id, employee_no, first_name, last_name, created_at)
+      VALUES (?, ?, ?, ?, ?, ?)`, id, site.id, `EMP-${randomUUID().slice(0, 8)}`,
+    firstName, lastName, instant(20));
+    return id;
+  };
+  const certification = async (site, employeeId, {
+    name = 'Synthetic qualification', category = 'qualification', expiresOn = null, deletedAt = null,
+  } = {}) => {
+    const id = randomUUID();
+    await db.run(`INSERT INTO employee_certifications
+      (id, site_id, employee_id, category, name, issuer, issued_on, expires_on, outcome, notes,
+       created_at, updated_at, deleted_at)
+      VALUES (?, ?, ?, ?, ?, 'Synthetic issuer', ?, ?, NULL, NULL, ?, ?, ?)`,
+    id, site.id, employeeId, category, name, instant(400), expiresOn, instant(20), instant(20), deletedAt);
+    return { id, name, expiresOn };
+  };
+  const deny = async (site, user, module) => {
+    await db.run(`INSERT INTO member_module_access
+      (id, site_id, user_id, module, allowed, created_at, updated_at)
+      VALUES (?, ?, ?, ?, FALSE, ?, ?)`, randomUUID(), site.id, user.id, module, instant(0), instant(0));
   };
   const workDay = async (site, employeeId, operationalDate) => {
     await db.run(`INSERT INTO work_days (id, site_id, employee_id, operational_date, created_at)
@@ -647,6 +674,212 @@ for (const driver of ['sqlite', 'pg']) test(`exceptions dashboard ${driver === '
     assert.equal((await response(`site_id=${site.id}&correspondence_days=366`)).status, 400);
   });
 
+  await t.test('HSE certification rule warns on expired certificates only and honours the threshold', async () => {
+    const site = await newSite('hse-cert');
+    const person = await namedEmployee(site, 'Synthetic', 'Operator');
+    const older = await certification(site, person, { name: 'MEWP qualification', expiresOn: day(-46) });
+    const middle = await certification(site, person, { name: 'Forklift qualification', expiresOn: day(-17) });
+    const recent = await certification(site, person, {
+      name: 'Work at height training', category: 'training', expiresOn: day(-8),
+    });
+    const expiringToday = await certification(site, person, { name: 'Expires today', expiresOn: day(0) });
+    const future = await certification(site, person, { name: 'Future qualification', expiresOn: day(30) });
+    const noExpiry = await certification(site, person, { name: 'No expiry', expiresOn: null });
+    const deleted = await certification(site, person, {
+      name: 'Deleted expired', expiresOn: day(-60), deletedAt: instant(1),
+    });
+
+    const body = checked(await response(`site_id=${site.id}&rule=hse_certification_expired`));
+    const rule = body.rules[0];
+    assert.equal(rule.status, 'ok');
+    assert.equal(rule.module, 'hse');
+    assert.equal(rule.count, 3);
+    assert.deepEqual(rule.threshold, { kind: 'expired_certification', days: 0 });
+    assert.deepEqual(rule.items.map(item => item.id), [older.id, middle.id, recent.id]);
+    assert.deepEqual(rule.items.map(item => item.urgency), ['attention', 'attention', 'attention']);
+    assert.deepEqual(rule.items.map(item => item.ageDays), [46, 17, 8]);
+    assert.deepEqual(rule.items.map(item => item.ageKind),
+      ['since_expiry', 'since_expiry', 'since_expiry']);
+    const item = rule.items[0];
+    assert.equal(item.ruleId, 'hse_certification_expired');
+    assert.equal(item.module, 'hse');
+    assert.equal(item.reference, 'MEWP qualification · Synthetic Operator');
+    assert.equal(item.status, 'expired');
+    assert.deepEqual(item.target, { view: 'certifications', id: older.id });
+    assert.deepEqual(item.meta, {
+      employeeName: 'Synthetic Operator', certificationName: 'MEWP qualification', expiresOn: day(-46),
+    });
+    // No false positives: valid, future, undated and soft-deleted rows never appear.
+    const listed = new Set(rule.items.map(entry => entry.id));
+    for (const excluded of [expiringToday, future, noExpiry, deleted]) {
+      assert.ok(!listed.has(excluded.id), excluded.name);
+    }
+    assert.ok(rule.items.every(entry => entry.meta.expiresOn < body.sites[0].operationalDate));
+
+    // The threshold is the number of days beyond expiry: a row is listed when
+    // expires_on is strictly before the operational day minus the threshold.
+    const seventeen = checked(await response(
+      `site_id=${site.id}&rule=hse_certification_expired&hse_certification_days=17`));
+    assert.equal(seventeen.rules[0].threshold.days, 17);
+    assert.deepEqual(seventeen.rules[0].items.map(entry => entry.id), [older.id]);
+    const eight = checked(await response(
+      `site_id=${site.id}&rule=hse_certification_expired&hse_certification_days=8`));
+    assert.deepEqual(eight.rules[0].items.map(entry => entry.id), [older.id, middle.id]);
+    const fifty = checked(await response(
+      `site_id=${site.id}&rule=hse_certification_expired&hse_certification_days=50`));
+    assert.equal(fifty.rules[0].count, 0);
+    for (const invalid of ['-1', '366', 'abc', '']) {
+      const result = await response(`site_id=${site.id}&hse_certification_days=${invalid}`);
+      assert.equal(result.status, 400, invalid);
+      assert.equal(result.body.code, 'VALIDATION_ERROR');
+    }
+
+    // Certifications are optional: a site without rows is an honest zero, not unavailable.
+    const emptySite = await newSite('hse-cert-empty');
+    const empty = checked(await response(`site_id=${emptySite.id}&rule=hse_certification_expired`));
+    assert.equal(empty.rules[0].status, 'ok');
+    assert.equal(empty.rules[0].count, 0);
+    assert.equal(empty.rules[0].unavailableReason, null);
+    assert.equal(empty.partialData, false);
+
+    // Lowest rule priority (8): on equal urgency and age another rule is listed first.
+    const orderSite = await newSite('hse-cert-priority');
+    const orderPerson = await namedEmployee(orderSite, 'Synthetic', 'Operator');
+    await certification(orderSite, orderPerson, { name: 'Two days expired', expiresOn: day(-2) });
+    const taskRow = await task(orderSite, 'Synthetic priority task');
+    const missed = await commitment(orderSite, taskRow.id, {
+      promisedDay: day(-2), reasonCode: 'to_determine', note: 'Synthetic pending', closedDaysAgo: 2,
+    });
+    const capped = checked(await response(`site_id=${orderSite.id}&urgency=attention&limit=1`));
+    assert.equal(capped.summary.total, 1);
+    assert.deepEqual(capped.rules.flatMap(entry => entry.items).map(entry => entry.id), [missed.id]);
+    assert.equal(capped.rules.find(entry => entry.id === 'hse_certification_expired').count, 0);
+
+    // Module gate: without the HSE module the rule is omitted, never zero. The
+    // member holds a WRITE_ROLES role and the certifications module, so only the
+    // HSE gate decides here.
+    const hseUser = await addUser('hse-gate');
+    await addMember(site, hseUser.user, 'editor');
+    await grant(site, hseUser.user, 'certifications');
+    await deny(site, hseUser.user, 'hse');
+    const denied = checked(await response(
+      `site_id=${site.id}&rule=hse_certification_expired`, { cookie: hseUser.cookie }));
+    assert.equal(denied.rules.length, 0);
+    assert.equal(denied.summary.evaluatedRules, 0);
+    assert.equal(denied.summary.unavailableRules, 0);
+    assert.equal(denied.summary.total, 0);
+    await db.run('UPDATE member_module_access SET allowed = TRUE WHERE site_id = ? AND user_id = ? AND module = ?',
+      site.id, hseUser.user.id, 'hse');
+    const allowed = checked(await response(
+      `site_id=${site.id}&rule=hse_certification_expired`, { cookie: hseUser.cookie }));
+    assert.equal(allowed.rules.length, 1);
+    assert.deepEqual(allowed.rules[0].items.map(entry => entry.id), [older.id, middle.id, recent.id]);
+  });
+
+  await t.test('HSE certification rule follows the certifications and workforce_names permissions', async () => {
+    const site = await newSite('hse-cert-permissions');
+    const person = await namedEmployee(site, 'Synthetic', 'Operator');
+    const employeeNo = (await db.get('SELECT employee_no FROM employees WHERE id = ?', person)).employee_no;
+    const older = await certification(site, person, { name: 'MEWP qualification', expiresOn: day(-46) });
+    const recent = await certification(site, person, {
+      name: 'Work at height training', category: 'training', expiresOn: day(-8),
+    });
+    const other = await newSite('hse-cert-permissions-other');
+    const otherPerson = await namedEmployee(other, 'Synthetic', 'Operator');
+    const otherCert = await certification(other, otherPerson, {
+      name: 'Other site qualification', expiresOn: day(-30),
+    });
+    const scoped = `site_id=${site.id}&rule=hse_certification_expired`;
+    const all = 'rule=hse_certification_expired';
+    // Nothing of the register may reach a member who cannot read it: not the
+    // rows, not their number, and never the identity of the person.
+    const absent = (body, secrets) => {
+      const dump = JSON.stringify(body);
+      for (const secret of secrets) assert.ok(!dump.includes(secret), secret);
+    };
+
+    // Viewer with HSE and certifications granted: the role is outside WRITE_ROLES,
+    // so listCertifications would refuse the same register.
+    const viewer = await addUser('cert-viewer');
+    await addMember(site, viewer.user, 'viewer');
+    await grant(site, viewer.user, 'hse');
+    await grant(site, viewer.user, 'certifications');
+    const viewerBody = checked(await response(scoped, { cookie: viewer.cookie }));
+    assert.equal(viewerBody.rules.length, 0);
+    assert.equal(viewerBody.summary.evaluatedRules, 0);
+    assert.equal(viewerBody.summary.unavailableRules, 0);
+    assert.equal(viewerBody.summary.total, 0);
+    assert.equal(viewerBody.partialData, false);
+    absent(viewerBody, [older.id, recent.id, 'MEWP qualification', 'Synthetic Operator', employeeNo]);
+
+    // Verifier with HSE granted and certifications denied: the role is enough,
+    // the module is not.
+    const denied = await addUser('cert-denied');
+    await addMember(site, denied.user, 'verifier');
+    await grant(site, denied.user, 'hse');
+    await deny(site, denied.user, 'certifications');
+    const deniedBody = checked(await response(scoped, { cookie: denied.cookie }));
+    assert.equal(deniedBody.rules.length, 0);
+    assert.equal(deniedBody.summary.evaluatedRules, 0);
+    assert.equal(deniedBody.summary.unavailableRules, 0);
+    assert.equal(deniedBody.summary.total, 0);
+    absent(deniedBody, [older.id, recent.id, 'MEWP qualification', 'Synthetic Operator', employeeNo]);
+
+    // Editor with certifications but without workforce_names: the expired
+    // certificates are listed, the employee name and number are not exposed.
+    const member = await addUser('cert-unnamed');
+    await addMember(site, member.user, 'editor');
+    await grant(site, member.user, 'hse');
+    await grant(site, member.user, 'certifications');
+    const unnamed = checked(await response(scoped, { cookie: member.cookie }));
+    assert.equal(unnamed.rules.length, 1);
+    const unnamedRule = unnamed.rules[0];
+    assert.equal(unnamedRule.status, 'ok');
+    assert.equal(unnamedRule.count, 2);
+    assert.deepEqual(unnamedRule.items.map(item => item.id), [older.id, recent.id]);
+    assert.deepEqual(unnamedRule.items.map(item => item.urgency), ['attention', 'attention']);
+    for (const item of unnamedRule.items) {
+      assert.equal(item.reference, item.meta.certificationName);
+      assert.deepEqual(Object.keys(item.meta).sort(), ['certificationName', 'expiresOn']);
+      assert.ok(!Object.hasOwn(item.meta, 'employeeName'), 'employeeName must not be exposed');
+      assert.deepEqual(item.target, { view: 'certifications', id: item.id });
+      assert.equal(item.status, 'expired');
+    }
+    assert.equal(unnamedRule.items[0].reference, 'MEWP qualification');
+    assert.equal(unnamedRule.items[0].meta.expiresOn, day(-46));
+    assert.equal(unnamedRule.items[0].ageDays, 46);
+    absent(unnamed, ['Synthetic Operator', 'Operator', employeeNo, otherCert.id]);
+
+    // Per-site omission: on the second site the same member is only a viewer, so
+    // that site contributes nothing while the first one keeps its items.
+    await addMember(other, member.user, 'viewer');
+    const perSite = checked(await response(all, { cookie: member.cookie }));
+    assert.equal(perSite.scope.accessibleSiteCount, 2);
+    assert.equal(perSite.rules.length, 1);
+    assert.equal(perSite.rules[0].status, 'ok');
+    assert.equal(perSite.rules[0].count, 2);
+    assert.deepEqual(perSite.rules[0].items.map(item => item.id), [older.id, recent.id]);
+    assert.ok(perSite.rules[0].items.every(item => item.siteId === site.id));
+    absent(perSite, [otherCert.id, 'Other site qualification']);
+
+    // With workforce_names the item is the one the owner sees: name in the
+    // reference and in the meta, nothing else changes.
+    await grant(site, member.user, 'workforce_names');
+    const named = checked(await response(scoped, { cookie: member.cookie }));
+    assert.equal(named.rules.length, 1);
+    const namedRule = named.rules[0];
+    assert.equal(namedRule.status, 'ok');
+    assert.deepEqual(namedRule.items.map(item => item.id), [older.id, recent.id]);
+    assert.equal(namedRule.items[0].reference, 'MEWP qualification · Synthetic Operator');
+    assert.deepEqual(namedRule.items[0].meta, {
+      employeeName: 'Synthetic Operator', certificationName: 'MEWP qualification', expiresOn: day(-46),
+    });
+    assert.equal(namedRule.items[1].reference, 'Work at height training · Synthetic Operator');
+    assert.deepEqual(namedRule.items[1].meta, {
+      employeeName: 'Synthetic Operator', certificationName: 'Work at height training', expiresOn: day(-8),
+    });
+  });
+
   await t.test('ordering is deterministic by urgency, age, rule priority and limit caps items', async () => {
     const site = await newSite('ordering');
     const placeId = await place(site);
@@ -784,6 +1017,9 @@ for (const driver of ['sqlite', 'pg']) test(`exceptions dashboard ${driver === '
       status: 'proposto', promisedDay: day(-1), reasonCode: null, note: null,
     });
     const clear = checked(await response('', { cookie: minimalUser.cookie }));
+    // The standard preset grants HSE to a viewer, but a viewer is outside the
+    // WRITE_ROLES perimeter of the certification register: the rule is omitted,
+    // and a rule the member may not read can never make the state unclear.
     assert.deepEqual(clear.rules.map(rule => rule.id), ['commitments_missed_no_reason']);
     assert.equal(clear.rules[0].status, 'ok');
     assert.equal(clear.rules[0].count, 0);
@@ -792,6 +1028,23 @@ for (const driver of ['sqlite', 'pg']) test(`exceptions dashboard ${driver === '
     assert.equal(clear.summary.unavailableRules, 0);
     assert.equal(clear.partialData, false);
     assert.equal(clear.allClear, true);
+
+    // The same site seen by a certification reader: the omitted rule comes back
+    // and reports an honest zero on a site without certificates.
+    const readerUser = await addUser('allclear-reader');
+    await addMember(site, readerUser.user, 'editor');
+    const reader = checked(await response('', { cookie: readerUser.cookie }));
+    assert.deepEqual(reader.rules.map(rule => rule.id),
+      ['commitments_missed_no_reason', 'hse_certification_expired']);
+    assert.equal(reader.rules[0].status, 'ok');
+    assert.equal(reader.rules[0].count, 0);
+    assert.equal(reader.rules[1].status, 'ok');
+    assert.equal(reader.rules[1].count, 0);
+    assert.equal(reader.summary.total, 0);
+    assert.equal(reader.summary.evaluatedRules, 2);
+    assert.equal(reader.summary.unavailableRules, 0);
+    assert.equal(reader.partialData, false);
+    assert.equal(reader.allClear, true);
 
     const emptyUser = await addUser('minimal-empty');
     const emptySite = await newSite('allclear-empty');
@@ -831,3 +1084,38 @@ for (const driver of ['sqlite', 'pg']) test(`exceptions dashboard ${driver === '
     assert.equal(body.scope.accessibleSiteCount, 2);
   });
 });
+
+// Seed-level regression on the fixture the demo actually ships: the IT site
+// carries certifications already expired at the reference day and several still
+// valid or future ones. The rule must list exactly the expired ones.
+test('Northline IT site: the HSE rule lists exactly the expired certifications at the reference day',
+  t => withDemoEnvironment(async () => {
+    const db = await wbsDatabase(t, 'sqlite');
+    await provisionDemoFixture(db);
+    await apply(db, { password: randomBytes(24).toString('base64url') });
+    const referenceDay = plan().referenceDay;
+    const site = await db.get("SELECT * FROM sites WHERE code = 'NL-IT-01'");
+    const owner = await db.get('SELECT * FROM users WHERE email = ?',
+      `owner.${site.jurisdiction.toLowerCase()}@northline.invalid`);
+    const body = await computeExceptions(db, { id: owner.id },
+      { site_id: site.id, rule: 'hse_certification_expired' }, { now: `${referenceDay}T12:00:00.000Z` });
+    assert.equal(body.sites[0].operationalDate, referenceDay);
+    const rule = body.rules[0];
+    assert.equal(rule.status, 'ok');
+    assert.equal(rule.count, 3);
+    assert.deepEqual(rule.items.map(item => item.ageDays), [45, 16, 7]);
+    assert.deepEqual(rule.items.map(item => item.urgency), ['attention', 'attention', 'attention']);
+    assert.ok(rule.items.every(item => item.ageKind === 'since_expiry' && item.module === 'hse'));
+    assert.ok(rule.items.every(item => item.meta.expiresOn < referenceDay));
+    const rows = await db.all('SELECT id, expires_on FROM employee_certifications WHERE site_id = ?', site.id);
+    const expired = new Set(rows
+      .filter(row => String(row.expires_on).slice(0, 10) < referenceDay)
+      .map(row => row.id));
+    assert.equal(expired.size, 3);
+    assert.deepEqual(new Set(rule.items.map(item => item.id)), expired);
+
+    const later = await computeExceptions(db, { id: owner.id },
+      { site_id: site.id, rule: 'hse_certification_expired', hse_certification_days: 30 },
+      { now: `${referenceDay}T12:00:00.000Z` });
+    assert.deepEqual(later.rules[0].items.map(item => item.ageDays), [45]);
+  }));
