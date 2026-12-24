@@ -252,6 +252,12 @@ export async function approveInvitationRequest(db, id, input = {}, actor = OPERA
 // ---- issue
 
 export async function issueInvitationRequest(db, id, input = {}, actor = OPERATOR_ACTOR) {
+  objectInput(input);
+  let invitationId = null;
+  if (input.invitation_id !== undefined && input.invitation_id !== null) {
+    invitationId = requireText(input.invitation_id, 'invitation_id', { max: 500 });
+  }
+  const note = optionalText(input.note, 'note', 1000);
   return db.transaction(async tx => {
     const request = await findRequest(tx, id);
     if (!request) throw notFound();
@@ -259,7 +265,16 @@ export async function issueInvitationRequest(db, id, input = {}, actor = OPERATO
     if (!request.approval_valid_until || Date.parse(request.approval_valid_until) <= Date.now()) {
       throw notApproved('The request has no unexpired approval to issue from.');
     }
-    return transition(tx, id, { from: ['approved'], to: 'issued', actor: actorOf(actor) });
+    return transition(tx, id, {
+      from: ['approved'],
+      to: 'issued',
+      set: invitationId ? [['invitation_id', invitationId]] : [],
+      actor: actorOf(actor),
+      // The event trail has no invitation_id column (no migration 126): the
+      // emission link is carried by the event's note when the issue links
+      // an invitation; the head keeps the invitation_id column.
+      note: invitationId ?? note ?? null,
+    });
   });
 }
 
