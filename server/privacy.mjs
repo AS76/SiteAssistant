@@ -358,7 +358,7 @@ ${dpoStatement}
 </tbody></table>
 <table><thead><tr><th>${it ? 'Finalità' : 'Purpose'}</th><th>${it ? 'Base giuridica' : 'Legal basis'}</th></tr></thead><tbody>${purposeRows}</tbody></table>
 <h2>${it ? 'Cookie e memoria del dispositivo' : 'Cookies and device storage'}</h2>
-<p>${it ? `Il cookie ${sessionCookie} è necessario per l’autenticazione. Le preferenze e le cache locali sono descritte nella Cookie Policy. Non usiamo analytics, advertising o profilazione.` : `The ${sessionCookie} cookie is necessary for authentication. Preferences and local caches are described in the Cookie Policy. We do not use analytics, advertising or profiling.`} <a href="/cookie-policy${language === 'it' ? '?lang=it' : '?lang=en'}">${it ? 'Cookie Policy' : 'Cookie Policy'}</a></p><h2>${it ? 'Fornitori e destinatari' : 'Providers and recipients'}</h2>
+<p>${it ? `Il cookie ${sessionCookie} è necessario per l’autenticazione. Le preferenze e le cache locali sono descritte nell’Informativa sui cookie. Non usiamo analytics, advertising o profilazione.` : `The ${sessionCookie} cookie is necessary for authentication. Preferences and local caches are described in the Cookie Policy. We do not use analytics, advertising or profiling.`} <a href="/cookie-policy${language === 'it' ? '?lang=it' : '?lang=en'}">${it ? 'Informativa sui cookie' : 'Cookie Policy'}</a></p><h2>${it ? 'Fornitori e destinatari' : 'Providers and recipients'}</h2>
 ${serviceRows ? `<table><thead><tr><th>${it ? 'Servizio' : 'Service'}</th><th>${it ? 'Finalità' : 'Purpose'}</th><th>${it ? 'Ruolo' : 'Role'}</th><th>${it ? 'Localizzazione' : 'Location'}</th><th>${it ? 'Trasferimenti fuori dallo SEE' : 'Transfers outside the EEA'}</th></tr></thead><tbody>${serviceRows}</tbody></table>` : `<p>${it ? 'Nessun fornitore configurato nell’informativa.' : 'No provider configured in the notice.'}</p>`}
 <p>${aiProviderParagraph}</p>
 <h3>${it ? 'Trasferimenti internazionali' : 'International transfers'}</h3>
@@ -384,9 +384,9 @@ function cookiePage(config, language, state, { manifest = STORAGE_MANIFEST } = {
   const it = language === 'it';
   return pageShell({
     language,
-    title: it ? 'Cookie Policy' : 'Cookie Policy',
+    title: it ? 'Informativa sui cookie' : 'Cookie Policy',
     body: `<a class="back" href="/">← SiteAssistant</a>
-<h1>Cookie Policy</h1>
+<h1>${it ? 'Informativa sui cookie' : 'Cookie Policy'}</h1>
 ${noticeHeader(config, language, state)}
 ${it ? (noticeScope(config) === 'demo' ? `<p>Questa pagina descrive cookie e memorizzazione locale della demo pubblica e della configurazione predefinita. Le installazioni self-hosted devono verificare e aggiornare questa pagina per la propria istanza.</p>` : `<p>Questa pagina descrive cookie e memorizzazione locale di questa installazione. Il titolare e l’operatore devono verificare e aggiornare questa pagina per la propria istanza.</p>`) : (noticeScope(config) === 'demo' ? `<p>This page describes cookies and local storage in the public demo and the default configuration. Self-hosted installations must verify and update this page for their instance.</p>` : `<p>This page describes cookies and local storage in this installation. The controller and operator must verify and update this page for their instance.</p>`)}
 <h2>${it ? 'Cookie' : 'Cookies'}</h2>

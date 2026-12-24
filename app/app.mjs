@@ -7287,13 +7287,13 @@ function showSettingsForm() {
     ${noticeMeta}
     <div class="privacy-data-links">
       <a href="/privacy?lang=${language}">${t('privacyNoticeAcknowledge')}</a>
-      <a href="/cookie-policy?lang=${language}">Cookie Policy</a>
+      <a href="/cookie-policy?lang=${language}">${t('cookiePolicy')}</a>
       <a href="/condizioni?lang=${language}">${t('conditions')}</a>
       <a href="${esc(contactHref())}">${t('controllerContact')}</a>
       <a href="/privacy?lang=${language}#rights">${t('privacyRightsCta')}</a>
     </div>
     <ul class="privacy-state-list" aria-label="${esc(t('legalPagesStatusLabel'))}">
-      ${[['privacy', t('privacyNoticeAcknowledge'), '/privacy'], ['cookie', 'Cookie Policy', '/cookie-policy']].map(([key, label, path]) => `<li class="privacy-state-row">
+      ${[['privacy', t('privacyNoticeAcknowledge'), '/privacy'], ['cookie', t('cookiePolicy'), '/cookie-policy']].map(([key, label, path]) => `<li class="privacy-state-row">
         <span>${esc(label)} <small class="num">${esc(path)}?lang=${language}</small></span>
         <span class="badge notice-state" data-notice-state="${key}" data-state="loading">${esc(t('noticeStateLoading'))}</span>
         <small class="notice-state-hint" data-notice-hint="${key}"></small>
