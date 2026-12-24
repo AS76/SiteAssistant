@@ -945,12 +945,13 @@ const INSPECTIONS = [
   ['scaffolding', 14, 'external', 'fail', 'toe_boards', ['Accesso sospeso. Ripristinare il fissaggio e ricontrollare (DEV-05).', 'Access suspended. Reinstate and recheck the fixing (DEV-05).']],
 ];
 
-// One pass over the literal-date fixtures, matching the demo seed. The site window
-// is the source of every derived day: day() and stamp() read site.diaryStart and
-// site.start, and the offsets in these registers are relative to them or to
-// REFERENCE_DAY, so they follow the shift and must not be shifted twice. Today the
-// walk only sees offsets, but a literal date added to any of these registers moves
-// with the reference day instead of stranding the fixture in November.
+// One pass over the literal-date fixtures, matching the demo seed. The reference
+// day is the source of every derived day: day() and stamp() resolve the working
+// window ending at REFERENCE_DAY, site.start carries the site window, and the
+// offsets in these registers are relative to them, so they follow the shift and
+// must not be shifted twice. Today the walk only sees offsets, but a literal date
+// added to any of these registers moves with the reference day instead of
+// stranding the fixture in November.
 shiftFixtureDates([DOCUMENTS, CORRESPONDENCE, NCRS, WIRS, ITPS, PUNCHES, TASKS, DEVIATIONS, DIARY, NIGHTS, TRIALS, PEOPLE,
   CERTIFICATES, TOOLS, HSE_EVENTS, INSPECTIONS, ASSETS, ASSET_MOVES, ASSET_REPLACEMENTS], SITE_DELTA);
 
@@ -981,13 +982,20 @@ export function buildDataset() {
     const languageIndex = { it: 0, en: 1 }[site.contentLanguage];
     const local = pair => pair[languageIndex];
     const key = (...parts) => id(site.code, ...parts);
-    // Day offsets name working days in the site's national calendar. The raw
-    // shifted diary start can land on a weekend or a public holiday, so offset
-    // zero opens on the first working day on or after it; later offsets skip
-    // weekends and holidays instead of putting work on non-working days.
+    // Day offsets name working days in the site's national calendar. The
+    // window is the DIARY_WORKING_DAYS working days ending at the reference
+    // day: the last working day on or before REFERENCE_DAY is the final diary,
+    // attendance and progress day, so no seeded work is booked after the demo
+    // day. Offset zero opens on the first working day of that window; later
+    // offsets skip weekends and holidays instead of putting work on
+    // non-working days.
+    const windowEnd = isWorkingDay(REFERENCE_DAY, site.jurisdiction)
+      ? REFERENCE_DAY
+      : previousWorkingDay(REFERENCE_DAY, site.jurisdiction);
+    const windowStart = workingDayOffset(windowEnd, -(DIARY_WORKING_DAYS - 1), site.jurisdiction);
     const calendarDays = new Map();
     const day = index => {
-      if (!calendarDays.has(index)) calendarDays.set(index, workingDayAt(site.diaryStart, index, site.jurisdiction));
+      if (!calendarDays.has(index)) calendarDays.set(index, workingDayAt(windowStart, index, site.jurisdiction));
       return calendarDays.get(index);
     };
     const wbsId = code => key('wbs', code);
@@ -998,7 +1006,10 @@ export function buildDataset() {
     const owner = account('owner'), editor = account('editor'), verifier = account('verifier');
     const area = code => local(AREAS[code]);
     const addSite = (table, row) => add(table, { ...scope, ...row });
-    const refDay = offset => workingDayOffset(REFERENCE_DAY, offset, site.jurisdiction);
+    // Reference-relative beats resolve from the same window end as day():
+    // the last working day on or before REFERENCE_DAY, so a beat and a window
+    // day never disagree about where the reference sits on the calendar.
+    const refDay = offset => workingDayOffset(windowEnd, offset, site.jurisdiction);
     // The published snapshot always covers the Monday-to-Monday week before the
     // requested reference week. Week-relative dates count calendar days from
     // that Monday: frozen commitments stay inside the snapshot week.
@@ -1042,7 +1053,7 @@ export function buildDataset() {
   return tables;
 }
 
-function addTasksAndDiary({ site, key, day, stamp, wbsId, owner, editor, verifier, local, company, area, add, addSite }) {
+function addTasksAndDiary({ site, key, day, stamp, wbsId, owner, editor, verifier, local, company, area, add, addSite, refDay }) {
   for (const [index, [wbsCode, discipline, status, title, criterion]] of TASKS.entries()) {
     const taskId = key('task', index);
     const created = Math.min(index, 14);
@@ -1052,11 +1063,18 @@ function addTasksAndDiary({ site, key, day, stamp, wbsId, owner, editor, verifie
     const verifiedAt = status === 'closed' ? stamp(created + 2) : null;
     const blocked = status === 'blocked';
     const corrective = index === 15 || index === 16;
+    // The due date counts working days from the reference day with a
+    // deterministic mixed offset (about -10 to +10 by index), so the seed
+    // shows overdue and upcoming work at once: some due dates land before
+    // REFERENCE_DAY, some after. The offset never reaches back past the
+    // verification stamps (created + 2 stays within the first half of the
+    // window), so a closed task is always verified before its due date.
+    const dueOffset = ((index + 1) * 13) % 21 - 10;
     addSite('tasks', {
       id: taskId, wbs_id: wbsId(wbsCode), title: local(title), area: area(zone), company: company(discipline),
       executor: editor.name, verifier: verifier.name, executor_id: editor.id, verifier_id: verifier.id,
       priority: blocked || corrective ? 'high' : ['normal', 'high', 'low'][index % 3],
-      due_date: addDays(day(created), 7), status, created_at: at(day(created), '08:00'),
+      due_date: refDay(dueOffset), status, created_at: at(day(created), '08:00'),
       blocked_from: blocked ? 'todo' : null, submitted_by: submitted ? editor.name : null,
       submitted_by_id: submitted ? editor.id : null, kind: corrective ? 'corrective' : null,
       declared_at: declaredAt, verified_at: verifiedAt,
