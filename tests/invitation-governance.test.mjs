@@ -5,7 +5,7 @@
 // append-only), head identity immutability, the access-expiry sweep,
 // HMAC pseudonymisation and ledger survival past the invitations
 // retention purge. The driver loop follows invitation-ledger-schema.
-import test from 'node:test';
+import test, { describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { PGlite } from '@electric-sql/pglite';
@@ -321,3 +321,120 @@ for (const driver of ['sqlite', 'pg']) {
     });
   });
 }
+
+describe('invitation governance issue eligibility gate', () => {
+  for (const driver of ['sqlite', 'pg']) {
+    test(`invitation governance issue eligibility gate ${driver}`, async t => {
+      let db;
+      if (driver === 'sqlite') {
+        const database = await openSqliteTestDb();
+        db = database.db;
+        t.after(() => database.close());
+      } else if (isPg) {
+        const database = await openTestDb();
+        db = database.db;
+        t.after(() => database.close());
+      } else {
+        const database = await temporaryPGlite(t);
+        db = database.db;
+        await migrate(db, { driver: 'pg', demoSandbox: false });
+      }
+
+      // Approve a request created from `overrides` (email, site_id and
+      // site_role included) through the standard create -> verify ->
+      // approve flow.
+      const approveRequest = async overrides => {
+        const created = await createRequest(db, overrides);
+        await governance.verifyInvitationRequest(db, created.id);
+        await governance.approveInvitationRequest(db, created.id, {
+          approver_ref: 'approver-1',
+          approval_ref: 'approval-1',
+        });
+        return created;
+      };
+      const seedSite = async () => {
+        const siteId = randomUUID();
+        await db.run('INSERT INTO sites (id, code, name, created_at) VALUES (?, ?, ?, ?)',
+          siteId, randomUUID(), 'Synthetic site', '2026-01-01T00:00:00.000Z');
+        return siteId;
+      };
+
+      await t.test('an approved request matching the email is returned with options.now inside the validity window', async () => {
+        const email = 'gate.approved@example.invalid';
+        const created = await approveRequest({ email });
+        const row = await rowOf(db, created.id);
+        // options.now is past approved_at but inside the validity window.
+        const now = new Date(Date.parse(row.approved_at) + 60 * 1000);
+        const result = await governance.assertApprovedForIssue(db, created.id, email, { now });
+        assert.equal(result.id, created.id);
+        assert.equal(result.status, 'approved');
+        // The same call with an ISO string as options.now.
+        const isoResult = await governance.assertApprovedForIssue(db, created.id, email, { now: row.approved_at });
+        assert.equal(isoResult.id, created.id);
+        // Without options the default reference time (Date.now) applies.
+        const defaultResult = await governance.assertApprovedForIssue(db, created.id, email);
+        assert.equal(defaultResult.id, created.id);
+      });
+
+      await t.test('the request site and role must match the issuing scope', async () => {
+        const siteId = await seedSite();
+        const email = 'gate.site@example.invalid';
+        const created = await approveRequest({ email, site_id: siteId, site_role: 'owner' });
+        // The matching scope passes.
+        const result = await governance.assertApprovedForIssue(db, created.id, email, { siteId, siteRole: 'owner' });
+        assert.equal(result.id, created.id);
+        // A different site id is rejected.
+        await expectError(governance.assertApprovedForIssue(db, created.id, email, { siteId: randomUUID(), siteRole: 'owner' }), { code: 'INVITATION_NOT_APPROVED' });
+        // The request is bound to a site, so a null site is rejected.
+        await expectError(governance.assertApprovedForIssue(db, created.id, email, { siteId: null, siteRole: 'owner' }), { code: 'INVITATION_NOT_APPROVED' });
+        // A different site role is rejected.
+        await expectError(governance.assertApprovedForIssue(db, created.id, email, { siteId, siteRole: 'editor' }), { code: 'INVITATION_NOT_APPROVED' });
+        // A request without a site is rejected when a site scope is required.
+        const global = await approveRequest({ email: 'gate.global@example.invalid' });
+        await expectError(governance.assertApprovedForIssue(db, global.id, 'gate.global@example.invalid', { siteId, siteRole: 'owner' }), { code: 'INVITATION_NOT_APPROVED' });
+      });
+
+      await t.test('a request that is not approved is rejected', async () => {
+        const requested = await createRequest(db, { email: 'gate.requested@example.invalid' });
+        await expectError(governance.assertApprovedForIssue(db, requested.id, 'gate.requested@example.invalid'), { code: 'INVITATION_NOT_APPROVED' });
+        const verified = await createRequest(db, { email: 'gate.verified@example.invalid' });
+        await governance.verifyInvitationRequest(db, verified.id);
+        await expectError(governance.assertApprovedForIssue(db, verified.id, 'gate.verified@example.invalid'), { code: 'INVITATION_NOT_APPROVED' });
+      });
+
+      await t.test('an expired approval is rejected', async () => {
+        const email = 'gate.expired@example.invalid';
+        const created = await approveRequest({ email });
+        const row = await rowOf(db, created.id);
+        // options.now beyond the validity window.
+        await expectError(governance.assertApprovedForIssue(db, created.id, email, {
+          now: new Date(Date.parse(row.approval_valid_until) + 1000),
+        }), { code: 'INVITATION_NOT_APPROVED' });
+        // The stored window rewound.
+        await expireApprovalWindow(db, created.id);
+        await expectError(governance.assertApprovedForIssue(db, created.id, email), { code: 'INVITATION_NOT_APPROVED' });
+      });
+
+      await t.test('a different subject email is rejected', async () => {
+        const created = await approveRequest({ email: 'gate.email@example.invalid' });
+        await expectError(governance.assertApprovedForIssue(db, created.id, 'other@example.invalid'), { code: 'INVITATION_NOT_APPROVED' });
+      });
+
+      await t.test('a missing request id is not found', async () => {
+        await expectError(governance.assertApprovedForIssue(db, randomUUID(), 'gate.missing@example.invalid'), { code: 'INVITATION_REQUEST_NOT_FOUND' });
+        await expectError(governance.assertApprovedForIssue(db, undefined, 'gate.missing@example.invalid'), { code: 'INVITATION_REQUEST_NOT_FOUND' });
+      });
+
+      await t.test('issueInvitationRequest records the invitation_id in the head and the issued event note', async () => {
+        const created = await approveRequest({ email: 'gate.issue@example.invalid' });
+        await governance.issueInvitationRequest(db, created.id, { invitation_id: 'inv-emission-1' });
+        const row = await rowOf(db, created.id);
+        assert.equal(row.status, 'issued');
+        assert.equal(row.invitation_id, 'inv-emission-1');
+        const events = await eventsOf(db, created.id);
+        const issuedEvent = events.find(event => event.event === 'issued');
+        assert.equal(issuedEvent.note, 'inv-emission-1');
+      });
+    });
+  }
+});

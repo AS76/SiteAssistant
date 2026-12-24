@@ -18,6 +18,7 @@ import { acknowledgePrivacyNotice, decidePrivacyConsent, noticeStatusForUser, pr
 import { normalizeEmail, changePassword, forgotPassword, decisionPage, RESET_PATH, readPasswordReset, confirmPasswordReset, resetPage, resetScriptHash } from './signup.mjs';
 import { conditionsResponse } from './conditions.mjs';
 import { ACTIVATION_PATH, activationContext, activationPage, activationScriptHash, activateInvitation, createInvitation, invitationMessage, readInvitation, revokeInvitation } from './invitations.mjs';
+import { assertApprovedForIssue, issueInvitationRequest } from './invitation-governance.mjs';
 import { canManageInvitations } from './admin.mjs';
 import { createTaskResponse, hasTaskLocation, idempotentResponse } from './idempotency.mjs';
 import { listTaskLocations, removeTaskLocation, setTaskLocation, taskLocationWriteScope } from './task-locations.mjs';
@@ -875,6 +876,22 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
         const email = normalizeEmail(input?.email);
         inviteLimiter.attemptAccount(email);
         const { locale, cantiere_id, role } = input;
+        // A request_id links the new invitation to a ledger request: the
+        // request must already be approved for this email, inside its
+        // approval validity, and within the site/role scope of the
+        // invitation being created. The check runs before createInvitation,
+        // so a rejected request leaves no invitation row and no ledger
+        // state change.
+        const requestId = input?.request_id ?? null;
+        if (requestId !== null) {
+          if (typeof requestId !== 'string' || !requestId.trim()) {
+            throw new RepositoryError(400, 'request_id must be a non-empty string.', 'VALIDATION_ERROR');
+          }
+          await assertApprovedForIssue(db, requestId, email, {
+            siteId: cantiere_id?.toLowerCase?.() ?? null,
+            siteRole: role ?? null,
+          });
+        }
         const { revoked_at, ...invitation } = await createInvitation(db, email, user.id, {
           mailer, publicUrl, locale, cantiere_id, role, demoSandbox, context: authContext,
         });
@@ -884,6 +901,13 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
         }
         if (invitation.delivery_status === 'failed') {
           return json(response, 503, { ...invitation, code: invitation.last_delivery_error, error: 'Invitation email delivery failed.' });
+        }
+        // The 201 path: the invitation now exists, so link it to the
+        // ledger request (head.invitation_id and the issued event note).
+        // A failure here leaves the invitation in place: the operator can
+        // retry the issue via the CLI.
+        if (requestId !== null) {
+          await issueInvitationRequest(db, requestId, { invitation_id: invitation.id }, user.id);
         }
         return json(response, 201, invitation);
       }
