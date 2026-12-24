@@ -18,6 +18,7 @@ import {
   revokeInvitationRequest,
   getInvitationRequest,
   listInvitationRequests,
+  purgeLedgerOlderThan,
 } from '../server/invitation-governance.mjs';
 import { RepositoryError } from '../server/repository.mjs';
 
@@ -57,6 +58,7 @@ const COMMANDS = {
   revoke: { positional: ['id'], flags: { '--reason': 'reason' }, required: ['reason'] },
   show: { positional: ['id'], flags: {}, required: [] },
   list: { positional: [], flags: {}, required: [] },
+  'purge-ledger': { positional: [], flags: { '--days': 'days' }, required: [] },
 };
 
 function parseCommandLine(argv) {
@@ -117,6 +119,7 @@ const actions = {
   revoke: (db, { id, input }) => revokeInvitationRequest(db, id, input),
   show: (db, { id }) => getInvitationRequest(db, id),
   list: db => listInvitationRequests(db),
+  'purge-ledger': (db, { input }) => purgeLedgerOlderThan(db, input.days === undefined ? {} : { days: Number(input.days) }),
 };
 
 async function main() {
