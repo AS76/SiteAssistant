@@ -35,7 +35,8 @@ for (const [driver, engine] of [['sqlite', 'SQLite'], ['pg', 'PGlite']]) {
       '050_invitations.sql', '051_demo_user.sql', '052_auth_activity.sql', '053_assistant_usage.sql',
       '054_demo_seed_records.sql', '055_demo_seed_environment.sql', '056_hse_inspection_outcomes.sql',
       '057_places_assets.sql', '058_site_jurisdictions.sql', '115_site_assistant_authorizations.sql',
-      '116_site_assistant_authorization_history.sql', '119_account_restriction.sql']) {
+      '116_site_assistant_authorization_history.sql', '119_account_restriction.sql',
+      '126_users_access_expires_at.sql']) {
       await db.transaction(tx => applyMigration(tx, file, { driver }));
     }
     const { users, cookies } = await authFixture(db, siteA);

@@ -11,6 +11,7 @@ import { tokenHash } from '../server/auth.mjs';
 import { openTestDb } from './helpers/db.mjs';
 import { requestListener } from './helpers/auth.mjs';
 import { NOTICE_URL, approvedPrivacyConfig, privacyConfigIn, useNoticeUrl } from './helpers/privacy.mjs';
+import { approvedRequest } from './helpers/invitation-ledger.mjs';
 
 const publicUrl = 'https://invite.example.invalid';
 const ownerEmail = 'owner@example.invalid';
@@ -263,7 +264,11 @@ test('T4c invitation creation requires an approved notice published over HTTPS',
     assert.equal(f.mail.length, 0, label);
   }
   const f = await invitationFixture(t, { state: 'approved', noticeUrl: NOTICE_URL });
-  const response = await f.request('/api/admin/invitations', { method: 'POST', body: { email: inviteeEmail }, cookie: f.cookie });
+  // The notice gate runs before the ledger gate, so the blocked cases above need
+  // no request; the emission that must reach createInvitation does.
+  const response = await f.request('/api/admin/invitations', {
+    method: 'POST', body: { email: inviteeEmail, request_id: await approvedRequest(f.db, inviteeEmail) }, cookie: f.cookie,
+  });
   assert.equal(response.status, 201);
   assert.equal((await f.db.all('SELECT id FROM invitations')).length, 1);
   assert.equal(f.mail.length, 1);
@@ -336,7 +341,11 @@ test('T7 POST /api/admin/invitations with INVITATIONS_OPEN=0 answers 403 INVITAT
   }));
   const cookie = (await request('/api/auth/login', { method: 'POST', body: { email: adminEmail, password: adminPassword } }))
     .headers['set-cookie'].split(';')[0];
-  const response = await request('/api/admin/invitations', { method: 'POST', body: { email: inviteeEmail }, cookie });
+  // The ledger gate runs before createInvitation, so the closed-switch answer
+  // is only reached with an approved request for the subject email.
+  const response = await request('/api/admin/invitations', {
+    method: 'POST', body: { email: inviteeEmail, request_id: await approvedRequest(db, inviteeEmail) }, cookie,
+  });
   assert.equal(response.status, 403);
   assert.equal(response.body.code, 'INVITATIONS_CLOSED');
   assert.equal(response.body.error, closedInvitationsMessage);

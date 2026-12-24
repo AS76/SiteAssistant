@@ -706,5 +706,11 @@
     "file": "125_invitation_governance.sql",
     "sqlite": "cac20a3d592b612781539c1f56524deb7da66ce359f69caddbba0a27dfadc927",
     "pg": "921dab5bb5a26c295f1d9d06e122f6aa44bd3db089dd44e42cd3bc96caab68b3"
+  },
+  {
+    "version": "126",
+    "file": "126_users_access_expires_at.sql",
+    "sqlite": "51e8a33b116d86f8c8e06301385eb9e72a9f358ee4df164b7b3ce5cf408262ee",
+    "pg": "7d01202c43c5e46ab09fd89aefaf66f91c5e4eaa0926207a791b7fda9ea29c1f"
   }
 ]

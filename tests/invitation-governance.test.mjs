@@ -261,7 +261,13 @@ for (const driver of ['sqlite', 'pg']) {
     });
 
     await t.test('HMAC is deterministic, keyed and normalised; no clear email in rows', async () => {
-      assert.deepEqual(governance.hmacKeyIds(), ['keyA', 'keyB']);
+      // The key ids this suite owns are the ones it configures below; other
+      // suites sharing this process add their own id to the same environment,
+      // so the assertion covers these two ids and their order, not the whole
+      // environment. The default key stays keyA, proved by `defaulted` below.
+      const configured = governance.hmacKeyIds();
+      assert.ok(configured.includes('keyA') && configured.includes('keyB'));
+      assert.deepEqual(configured.filter(id => id === 'keyA' || id === 'keyB'), ['keyA', 'keyB']);
       const email = freshEmail();
       const digest = governance.subjectEmailHmac(email, 'keyA');
       assert.equal(digest, governance.subjectEmailHmac(email, 'keyA'));

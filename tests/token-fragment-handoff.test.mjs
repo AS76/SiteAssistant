@@ -11,6 +11,7 @@ import { FRAGMENT_LINK_CUTOVER, INVITATION_AND_DECISION_TTL, LEGACY_QUERY_LINK_S
 import { openTestDb } from './helpers/db.mjs';
 import { requestListener } from './helpers/auth.mjs';
 import { NOTICE_URL, approvedPrivacyConfig, useNoticeUrl } from './helpers/privacy.mjs';
+import { approvedRequest } from './helpers/invitation-ledger.mjs';
 
 const PUBLIC_URL = 'https://app.example.invalid';
 const PASSWORD = 'Synthetic-old-password!';
@@ -419,8 +420,9 @@ async function issueInvitation(f, email = INVITE_EMAIL) {
     method: 'POST', body: { email: ADMIN_EMAIL, password: PASSWORD },
   });
   const cookie = login.headers['set-cookie'].split(';')[0];
+  // Emission needs the approved ledger request for this subject email.
   const invited = await f.request('/api/admin/invitations', {
-    method: 'POST', cookie, body: { email, locale: 'it' },
+    method: 'POST', cookie, body: { email, locale: 'it', request_id: await approvedRequest(f.db, email, { locale: 'it' }) },
   });
   assert.equal(invited.status, 201);
   const url = mailedUrl(f.mail.at(-1));
@@ -436,7 +438,8 @@ test('fragment invitation context validates in a JSON body and activation retain
   });
   const cookie = login.headers['set-cookie'].split(';')[0];
   const invited = await f.request('/api/admin/invitations', {
-    method: 'POST', cookie, body: { email: INVITE_EMAIL, locale: 'it' },
+    method: 'POST', cookie,
+    body: { email: INVITE_EMAIL, locale: 'it', request_id: await approvedRequest(f.db, INVITE_EMAIL, { locale: 'it' }) },
   });
   assert.equal(invited.status, 201);
   const url = mailedUrl(f.mail[0]);
