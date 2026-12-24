@@ -4448,7 +4448,9 @@ async function loadItpPoints(selected, filters) {
 function lookaheadViewContext(extra = {}) {
   const ctx = {
     t, esc, language, role: role(), userId: session?.user?.id,
-    offline: offline || !navigator.onLine, ...extra,
+    // Instants are rendered in the calendar of the site, never in the zone of
+    // the browser: the view formats them with this zone.
+    offline: offline || !navigator.onLine, timeZone: timeZoneForSite(currentSite()), ...extra,
   };
   return {
     ...ctx,
