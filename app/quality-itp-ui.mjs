@@ -43,6 +43,7 @@ export const itpMessageKeys = Object.freeze([
   'itpErrorVerifyForbidden', 'itpErrorLocked', 'itpErrorLinkImmutable', 'itpErrorNotFound',
   'itpErrorProgressItem', 'itpErrorReference',
   'loading', 'cancel', 'save', 'optional', 'coreOnlineOnly', 'coreOnlineHint', 'coreUnknown',
+  'coreProgressItem',
   'invalidData', 'forbidden', 'versionConflict', 'apiError',
 ]);
 
@@ -170,14 +171,25 @@ function statusBadgeMarkup(row, ctx) {
   return `<span class="badge itp-status itp-status-${esc(status)}">${statusGlyphMarkup(status)}${esc(t(itpStatusKey(status)))}</span>`;
 }
 
-function activityLabel(id, ctx, { abbreviated = false } = {}) {
-  const { progressItems } = context(ctx);
+const readableText = value => String(value ?? '').trim();
+// A reference is never printed in full: an identifier longer than a short
+// synthetic key is shown as prefix…suffix, so the interface never displays a
+// UUID. Debugging keeps the complete value in a data attribute instead.
+const abbreviatedId = id => {
+  const value = String(id ?? '');
+  return value.length > 16 ? `${value.slice(0, 8)}…${value.slice(-4)}` : value;
+};
+// The linked activity is named the way the rest of the interface names a record:
+// its description and, when the loaded record carries one, its code. An activity
+// that cannot be named falls back to its type and to the abbreviated reference.
+function activityLabel(id, ctx) {
+  const { t, progressItems } = context(ctx);
   if (!id) return null;
   const item = progressItems.find(row => row?.id === id);
-  const description = String(item?.description ?? '').trim();
-  if (!abbreviated && description) return `${description} · ${id}`;
-  if (abbreviated && String(id).length > 16) return `${String(id).slice(0, 8)}…${String(id).slice(-4)}`;
-  return String(id);
+  const code = [item?.code, item?.wbsCode, item?.wbs_code].map(readableText).find(Boolean) ?? '';
+  const named = [readableText(item?.description), code].filter(Boolean).join(' · ');
+  if (named) return named;
+  return [t('coreProgressItem'), abbreviatedId(id)].filter(Boolean).join(' · ');
 }
 
 export function itpFiltersMarkup(filters = {}, ctx = {}) {
@@ -198,9 +210,9 @@ export function itpRow(row, ctx = {}) {
   const { t, esc, language } = context(ctx);
   const point = normalizeQualityItp(row);
   if (!point) return '';
-  const linked = activityLabel(point.siteProgressItemId, ctx, { abbreviated: true });
+  const linked = activityLabel(point.siteProgressItemId, ctx);
   const linkedMarkup = point.siteProgressItemId
-    ? `<span title="${esc(point.siteProgressItemId)}">${esc(linked || point.siteProgressItemId)}</span>` : '—';
+    ? `<span data-progress-item-id="${esc(point.siteProgressItemId)}">${esc(linked)}</span>` : '—';
   return `<tr class="itp-row" data-itp-id="${esc(point.id)}">
     <td data-label="${esc(t('itpCode'))}"><button type="button" data-command="itp-open" data-id="${esc(point.id)}">${esc(point.code || '—')}</button></td>
     <td data-label="${esc(t('itpType'))}">${typeBadgeMarkup(point, ctx)}</td>
@@ -355,7 +367,7 @@ function progressControl(ctx) {
   return `<label class="field full" for="itp-progress-item"><span>${esc(t('itpProgressItem'))}${requiredMarker}</span>
     <select id="itp-progress-item" name="siteProgressItemId" required>
       <option value="" data-itp-progress-placeholder>${esc(t('itpProgressItemChoose'))}</option>
-      ${progressItems.map(item => `<option value="${esc(item.id)}">${esc(item.description || t('coreUnknown'))} · ${esc(item.id)}</option>`).join('')}
+      ${progressItems.map(item => `<option value="${esc(item.id)}">${esc(activityLabel(item.id, ctx))}</option>`).join('')}
     </select>${hint}</label>`;
 }
 
