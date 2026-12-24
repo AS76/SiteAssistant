@@ -14,6 +14,7 @@ import { taskFormalAcceptance, taskVerificationOutcome } from './domain.mjs';
 import { INSPECTION_STATUSES, inspectionStatusLabelKey, filterHseAssets, sortHseAssets, hseAssetCounts, inspectionOutcomeLabelKey, inspectionModeLabelKey, inspectionItemResultLabelKey, inspectionTally, sortInspections, inspectionSuggestion, inspectionProgress, inspectionPayload, inspectionPhotoRequired } from './domain.mjs';
 import { inspectionWorkflowStatusLabelKey, inspectionStatusActions } from './domain.mjs';
 import { FINDING_KINDS, findingKindLabelKey, findingStatusLabelKey, findingSeverityLabelKey, findingStatusActions } from './domain.mjs';
+import { deviationLinkLabel } from './domain.mjs';
 import { DASHBOARD_WIDGETS, defaultDashboardLayout, validDashboardWidgets } from './dashboard-layout.mjs';
 import { expiringPanelState } from './certifications-expiring-ui.mjs';
 import { declarationSection, progressStatusListMarkup, REJECT_NOTE_MIN } from './progress-declarations-ui.mjs';
@@ -8165,9 +8166,18 @@ async function showCoreDetail(module, id) {
     let content;
     if (module === 'deviations') {
       state.attachments = [...state.attachments.filter(file => file.entity_type !== 'deviation' || file.entity_id !== id || file.localOnly), ...files];
-      const typeLabels = { site_progress_item: 'coreProgressItem', task: 'tasks', diary: 'diary' };
       const details = coreFields(row, [['deviationNo', 'coreReference', deviationCode], ['status', 'status', deviationState], ['priority', 'priority'], ['problemDescription', 'coreDescription'], ['author', 'coreAuthor'], ['assignedTo', 'coreAssignedTo'], ['plcArea', 'area'], ['creationDate', 'coreCreated', coreDate], ['dueDate', 'due', coreDate], ['approvedDate', 'coreApprovedDate', coreDate], ['closedDate', 'coreClosed', coreDate], ['actualCost', 'coreActualCost'], ['claimQuantity', 'coreClaimQuantity'], ['laborHours', 'coreLaborHours'], ['completedTasksPct', 'coreCompletedPct']]);
-      const references = row.links?.length ? `<ul class="core-links">${row.links.map(link => `<li>${esc(t(typeLabels[link.entityType] || 'coreReference'))}: ${esc(link.entityId)}</li>`).join('')}</ul>` : `<p>${t('coreNoReferences')}</p>`;
+      // A reference names the linked record with the data already loaded: the
+      // full identifier stays in the data-* attributes of the row.
+      const linkData = {
+        t, tasks: state.tasks.filter(task => task.siteId === selected),
+        progressItems: [...todayResource('progress'), ...coreData('progress')],
+        diary: state.diary.filter(entry => entry.siteId === selected),
+      };
+      const references = row.links?.length ? `<ul class="core-links">${row.links.map(link => {
+        const { typeLabel, label, entityType, entityId } = deviationLinkLabel(link, linkData);
+        return `<li data-entity-type="${esc(entityType || '')}" data-entity-id="${esc(entityId || '')}">${esc(typeLabel)}: ${esc(label)}</li>`;
+      }).join('')}</ul>` : `<p>${t('coreNoReferences')}</p>`;
       const linkedImpacts = moduleVisible('impacts') && row.impacts?.length
         ? `<h3>${t('coreLinkedImpacts')}</h3><ul class="core-links">${row.impacts.map(impact =>
           `<li>${coreDetailButton('impacts', impact)} ${coreStatus(impact.status, impactLabel(impact.status))}</li>`).join('')}</ul>` : '';
