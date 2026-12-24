@@ -19,6 +19,9 @@
 // only as an HMAC-SHA-256 hex value with a key id; the clear email is never
 // stored or logged. Ledger rows are not touched by the invitation retention
 // purge of `invitations`.
+// The ledger's own retention purge (purgeLedgerOlderThan) removes the
+// history older than RETENTION_LEDGER_DAYS together with the heads that
+// have no event left in the retention window.
 
 import { createHmac, randomUUID } from 'node:crypto';
 import { RepositoryError } from './repository.mjs';
@@ -252,6 +255,12 @@ export async function approveInvitationRequest(db, id, input = {}, actor = OPERA
 // ---- issue
 
 export async function issueInvitationRequest(db, id, input = {}, actor = OPERATOR_ACTOR) {
+  objectInput(input);
+  let invitationId = null;
+  if (input.invitation_id !== undefined && input.invitation_id !== null) {
+    invitationId = requireText(input.invitation_id, 'invitation_id', { max: 500 });
+  }
+  const note = optionalText(input.note, 'note', 1000);
   return db.transaction(async tx => {
     const request = await findRequest(tx, id);
     if (!request) throw notFound();
@@ -259,7 +268,16 @@ export async function issueInvitationRequest(db, id, input = {}, actor = OPERATO
     if (!request.approval_valid_until || Date.parse(request.approval_valid_until) <= Date.now()) {
       throw notApproved('The request has no unexpired approval to issue from.');
     }
-    return transition(tx, id, { from: ['approved'], to: 'issued', actor: actorOf(actor) });
+    return transition(tx, id, {
+      from: ['approved'],
+      to: 'issued',
+      set: invitationId ? [['invitation_id', invitationId]] : [],
+      actor: actorOf(actor),
+      // The event trail has no invitation_id column (no migration 126): the
+      // emission link is carried by the event's note when the issue links
+      // an invitation; the head keeps the invitation_id column.
+      note: invitationId ?? note ?? null,
+    });
   });
 }
 
@@ -367,6 +385,73 @@ export async function expireDueInvitationRequests(db, options = {}) {
       expired.push(row.id);
     }
     return { expired, count: expired.length };
+  });
+}
+
+// ---- ledger retention purge
+//
+// The ledger history is kept for RETENTION_LEDGER_DAYS (default 365, env
+// override RETENTION_LEDGER_DAYS). An event is removable only when its head
+// is gone: the event trail is append-only, so the purge removes the heads
+// whose events are all older than the cutoff; their history (every event of
+// those heads is older than the cutoff) is removed with the head. Events
+// with `at` >= cutoff are never removed, so a head that still has an event
+// in the retention window stays with its whole history.
+
+export const DEFAULT_LEDGER_RETENTION_DAYS = 365;
+
+export function ledgerRetentionDays(env = process.env) {
+  const raw = env?.RETENTION_LEDGER_DAYS;
+  if (raw === undefined || raw === null || String(raw).trim() === '') return DEFAULT_LEDGER_RETENTION_DAYS;
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value <= 0) {
+    fail(500, 'RETENTION_LEDGER_DAYS must be a positive integer number of days.', 'RETENTION_LEDGER_DAYS_INVALID');
+  }
+  return value;
+}
+
+export async function purgeLedgerOlderThan(db, options = {}) {
+  let reference = Date.now();
+  if (options?.now !== undefined && options?.now !== null) {
+    if (options.now instanceof Date) {
+      reference = options.now.getTime();
+    } else if (typeof options.now === 'string') {
+      const parsed = Date.parse(options.now);
+      if (Number.isNaN(parsed)) invalid('options.now must be a valid timestamp.');
+      reference = parsed;
+    } else {
+      invalid('options.now must be a valid timestamp.');
+    }
+  }
+  if (Number.isNaN(reference)) invalid('options.now must be a valid timestamp.');
+  let days = DEFAULT_LEDGER_RETENTION_DAYS;
+  if (options?.days !== undefined && options?.days !== null) {
+    if (!Number.isInteger(options.days) || options.days <= 0) fail(400, 'days must be a positive integer.', 'RETENTION_DAYS_INVALID');
+    days = options.days;
+  } else {
+    days = ledgerRetentionDays();
+  }
+  const cutoff = new Date(reference - days * 24 * 60 * 60 * 1000).toISOString();
+  return db.transaction(async tx => {
+    const batchLimit = 500;
+    let deletedEvents = 0;
+    let deletedHeads = 0;
+    for (;;) {
+      // A head is purged when none of its events is inside the retention
+      // window; then every event of the head is older than the cutoff.
+      const batch = await tx.all(`SELECT h.id FROM invitation_requests h
+        WHERE NOT EXISTS (SELECT 1 FROM invitation_request_events e
+          WHERE e.request_id = h.id AND e.at >= ?)
+        ORDER BY h.id LIMIT ?`, cutoff, batchLimit);
+      if (batch.length === 0) break;
+      const ids = batch.map(row => row.id);
+      const placeholders = ids.map(() => '?').join(',');
+      const counted = await tx.get(`SELECT count(*) AS total FROM invitation_request_events WHERE request_id IN (${placeholders})`, ...ids);
+      deletedEvents += Number(counted?.total ?? 0);
+      await tx.run(`DELETE FROM invitation_requests WHERE id IN (${placeholders})`, ...ids);
+      deletedHeads += ids.length;
+    }
+    return { deleted_events: deletedEvents, deleted_heads: deletedHeads };
   });
 }
 
