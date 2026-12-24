@@ -876,22 +876,20 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
         const email = normalizeEmail(input?.email);
         inviteLimiter.attemptAccount(email);
         const { locale, cantiere_id, role } = input;
-        // A request_id links the new invitation to a ledger request: the
-        // request must already be approved for this email, inside its
-        // approval validity, and within the site/role scope of the
-        // invitation being created. The check runs before createInvitation,
-        // so a rejected request leaves no invitation row and no ledger
-        // state change.
-        const requestId = input?.request_id ?? null;
-        if (requestId !== null) {
-          if (typeof requestId !== 'string' || !requestId.trim()) {
-            throw new RepositoryError(400, 'request_id must be a non-empty string.', 'VALIDATION_ERROR');
-          }
-          await assertApprovedForIssue(db, requestId, email, {
-            siteId: cantiere_id?.toLowerCase?.() ?? null,
-            siteRole: role ?? null,
-          });
+        // A request_id links the new invitation to a ledger request and is
+        // mandatory: an invitation is issued only from a request that is
+        // approved for this email, inside its approval validity, and within
+        // the site/role scope of the invitation being created. The check runs
+        // before createInvitation, so a missing or rejected request leaves no
+        // invitation row, no mail and no ledger state change.
+        const requestId = input?.request_id;
+        if (typeof requestId !== 'string' || !requestId.trim()) {
+          throw new RepositoryError(409, 'An approved invitation request is required.', 'INVITATION_NOT_APPROVED');
         }
+        await assertApprovedForIssue(db, requestId, email, {
+          siteId: cantiere_id?.toLowerCase?.() ?? null,
+          siteRole: role ?? null,
+        });
         const { revoked_at, ...invitation } = await createInvitation(db, email, user.id, {
           mailer, publicUrl, locale, cantiere_id, role, demoSandbox, context: authContext,
         });

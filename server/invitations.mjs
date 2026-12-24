@@ -269,6 +269,18 @@ export async function activateInvitation(db, invitation, password, confirmation,
       VALUES (?, ?, ?, ?, 'scrypt', ?, ?, ?) ON CONFLICT DO NOTHING
       RETURNING id, email, name, language, shared_demo, demo_sandbox`, randomUUID(), row.email, row.email, encoded, timestamp, row.locale, row.site_role === DEMO_ROLE);
     if (!user) throw gone(row.locale);
+    // The access expiry of the ledger request that issued this invitation is
+    // copied onto the new account: login, session creation and session
+    // authentication enforce it from here. An invitation with no linked
+    // request (issued before the ledger) leaves it NULL, as before.
+    const request = await tx.get(`SELECT access_expires_at FROM invitation_requests
+      WHERE invitation_id = ? ORDER BY requested_at DESC LIMIT 1`, row.id);
+    if (request?.access_expires_at) {
+      // PostgreSQL returns a Date for the timestamp column, SQLite a string.
+      const accessExpiresAt = request.access_expires_at instanceof Date
+        ? request.access_expires_at.toISOString() : request.access_expires_at;
+      await tx.run('UPDATE users SET access_expires_at = ? WHERE id = ?', accessExpiresAt, user.id);
+    }
     if (row.site_id) {
       const membership = await tx.run('INSERT INTO site_members (site_id, user_id, role) VALUES (?, ?, ?)',
         row.site_id, user.id, row.site_role);
