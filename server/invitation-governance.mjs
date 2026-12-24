@@ -432,6 +432,9 @@ export async function purgeLedgerOlderThan(db, options = {}) {
     days = ledgerRetentionDays();
   }
   const cutoff = new Date(reference - days * 24 * 60 * 60 * 1000).toISOString();
+  // PostgreSQL only: row locks must be taken explicitly; SQLite serializes
+  // writers, so locking is a no-op there.
+  const rowLock = db.kind === 'pg' ? ' FOR UPDATE' : '';
   return db.transaction(async tx => {
     const batchLimit = 500;
     let deletedEvents = 0;
@@ -446,10 +449,22 @@ export async function purgeLedgerOlderThan(db, options = {}) {
       if (batch.length === 0) break;
       const ids = batch.map(row => row.id);
       const placeholders = ids.map(() => '?').join(',');
-      const counted = await tx.get(`SELECT count(*) AS total FROM invitation_request_events WHERE request_id IN (${placeholders})`, ...ids);
+      // Lock the candidate heads before re-checking eligibility: every
+      // transition writes the head row inside its transaction, so a
+      // concurrent transition either already committed (visible to the
+      // re-check below) or blocks until this purge commits.
+      await tx.run(`SELECT id FROM invitation_requests WHERE id IN (${placeholders})${rowLock}`, ...ids);
+      const eligible = await tx.all(`SELECT h.id FROM invitation_requests h
+        WHERE h.id IN (${placeholders})
+          AND NOT EXISTS (SELECT 1 FROM invitation_request_events e
+            WHERE e.request_id = h.id AND e.at >= ?)`, ...ids, cutoff);
+      if (eligible.length === 0) break;
+      const eligibleIds = eligible.map(row => row.id);
+      const eligiblePlaceholders = eligibleIds.map(() => '?').join(',');
+      const counted = await tx.get(`SELECT count(*) AS total FROM invitation_request_events WHERE request_id IN (${eligiblePlaceholders})`, ...eligibleIds);
       deletedEvents += Number(counted?.total ?? 0);
-      await tx.run(`DELETE FROM invitation_requests WHERE id IN (${placeholders})`, ...ids);
-      deletedHeads += ids.length;
+      await tx.run(`DELETE FROM invitation_requests WHERE id IN (${eligiblePlaceholders})`, ...eligibleIds);
+      deletedHeads += eligibleIds.length;
     }
     return { deleted_events: deletedEvents, deleted_heads: deletedHeads };
   });
