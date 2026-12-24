@@ -4932,11 +4932,16 @@ function renderItp() {
   const filters = { ...itpFilters };
   const key = itpCacheKey(session?.user?.id, selected, filters);
   const cached = itpCache.get(key);
+  const referenceKey = `${session?.user?.id ?? ''}:${selected}`;
+  const references = itpReferenceCache.get(referenceKey);
   const list = $('#itp-list');
-  if (!cached) {
+  if (!cached || !references) {
     $('#main').setAttribute('aria-busy', 'true');
     list.innerHTML = `<p role="status">${t('loading')}</p>`;
-    void loadItpPoints(selected, filters).then(() => {
+    void Promise.all([
+      cached ? Promise.resolve(cached) : loadItpPoints(selected, filters),
+      references ?? loadItpReferences(selected),
+    ]).then(() => {
       if (selected === siteId && view === 'itp') render();
     }).catch(error => {
       if (selected !== siteId || view !== 'itp') return;
@@ -4946,7 +4951,6 @@ function renderItp() {
     return;
   }
   $('#main').removeAttribute('aria-busy');
-  const references = itpReferenceCache.get(`${session?.user?.id ?? ''}:${selected}`) || {};
   list.innerHTML = itpListMarkup(cached, { ...context, filters, ...references });
 }
 async function showItpCreate() {
@@ -8184,7 +8188,10 @@ async function showCoreDetail(module, id) {
           progressItems: [...todayResource('progress'), ...coreData('progress')],
           diary: (state.diary || []).filter(entry => entry.siteId === selected),
         });
-        return `<li data-entity-type="${esc(entityType || '')}" data-entity-id="${esc(entityId || '')}">${esc(typeLabel)}: ${esc(label)}</li>`;
+        const value = entityType === 'task' && entityId
+          ? `<button type="button" data-command="detail" data-id="${esc(entityId)}">${esc(label)}</button>`
+          : esc(label);
+        return `<li data-entity-type="${esc(entityType || '')}" data-entity-id="${esc(entityId || '')}">${esc(typeLabel)}: ${value}</li>`;
       }).join('')}</ul>` : `<p>${t('coreNoReferences')}</p>`;
       const linkedImpacts = moduleVisible('impacts') && row.impacts?.length
         ? `<h3>${t('coreLinkedImpacts')}</h3><ul class="core-links">${row.impacts.map(impact =>

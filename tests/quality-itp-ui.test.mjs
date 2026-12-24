@@ -335,6 +335,21 @@ test('a linked activity is shown by description and code, never by its identifie
     assert.equal(markup.split(uuid).length - 1, 1);
   }
 
+  // A record without a description still shows its title/code label, not the
+  // identifier; the identifier stays only in the data-* attribute of the cell.
+  const withTitle = context('viewer', { progressItems: [{ id: uuid, title: 'Synthetic title', code: 'ACT-01' }] });
+  const titled = itp({ siteProgressItemId: uuid });
+  for (const markup of [itpListMarkup([titled], withTitle), itpDetailMarkup(titled, withTitle)]) {
+    assert.match(markup, /Synthetic title · ACT-01/);
+    assert.equal(markup.split(uuid).length - 1, 1);
+  }
+  const withCodeOnly = context('viewer', { progressItems: [{ id: uuid, code: 'ACT-01' }] });
+  for (const markup of [itpListMarkup([titled], withCodeOnly), itpDetailMarkup(titled, withCodeOnly)]) {
+    assert.match(markup, /ACT-01/);
+    assert.doesNotMatch(markup, /itpProgressItem|11111111…1111/);
+    assert.equal(markup.split(uuid).length - 1, 1);
+  }
+
   // The option label never carries the identifier; only the submitted value does.
   const form = itpCreateFormMarkup(context('owner', {
     progressItems: [{ id: uuid, description: 'Synthetic activity' }],
