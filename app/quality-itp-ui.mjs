@@ -184,8 +184,9 @@ function activityLabel(id, ctx) {
   const { progressItems, t } = context(ctx);
   if (!id) return null;
   const item = progressItems.find(row => row?.id === id);
-  const description = String(pick(item, 'description', 'description') ?? '').trim();
-  const code = String(pick(item, 'code', 'code') ?? pick(item, 'wbsCode', 'wbs_code') ?? '').trim();
+  const first = (...values) => values.map(value => String(value ?? '').trim()).find(Boolean) || '';
+  const description = first(pick(item, 'description', 'description'), pick(item, 'title', 'title'));
+  const code = first(pick(item, 'code', 'code'), pick(item, 'wbsCode', 'wbs_code'));
   const readable = [description, code].filter(Boolean).join(' · ');
   return readable || [t('itpProgressItem'), shortReference(id)].filter(Boolean).join(' · ');
 }
