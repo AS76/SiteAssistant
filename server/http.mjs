@@ -907,7 +907,7 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
         // A failure here leaves the invitation in place: the operator can
         // retry the issue via the CLI.
         if (requestId !== null) {
-          await issueInvitationRequest(db, requestId, { invitation_id: invitation.id });
+          await issueInvitationRequest(db, requestId, { invitation_id: invitation.id }, user.id);
         }
         return json(response, 201, invitation);
       }
