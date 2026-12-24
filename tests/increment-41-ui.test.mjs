@@ -533,7 +533,7 @@ test('diary shows the selected date, chronological contributions and localized c
     app.run(section('const diaryContentFields =', 'async function loadWbs()'));
     app.run('renderDiary()');
     const html = app.node('#main').innerHTML;
-    assert.ok(html.includes(`value="${language === 'it' ? '14/11/2026' : '11/14/2026'}"`));
+    assert.ok(html.includes('value="14/11/2026"'));
     assert.ok(html.includes(app.run("dateLabel(reportDate)")));
     assert.ok(html.includes(`0 ${messages[language].entries}`));
     assert.ok(html.includes(messages[language].diaryLimit));

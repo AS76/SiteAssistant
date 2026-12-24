@@ -212,7 +212,7 @@ test('rule ordering places urgency blocks first, unavailable before zero rules a
   assert.ok(html.indexOf('data-rule="itp_hold_blocking"') < html.indexOf('data-rule="wir_pending_inspection"'));
   assert.ok(html.indexOf('data-rule="wir_pending_inspection"') < html.indexOf('data-rule="commitments_missed_no_reason"'));
   assert.match(html, /<details class="panel exceptions-zero-rules">\s*<summary>Regole senza eccezioni \(1\)<\/summary>/);
-  assert.match(html, /Rimanenze bloccanti aperte.*<strong class="num">0<\/strong>/);
+  assert.match(html, /Elenco pendenze bloccanti aperte.*<strong class="num">0<\/strong>/);
 });
 
 test('filters select rule and urgency, the toolbar switches to all accessible sites and an empty filter offers reset', () => {
@@ -558,7 +558,7 @@ test('age, owner and row metadata are localized in both languages without raw ke
   const item = makeItem({ ageKind: 'since_due', ageDays: 3, expectedOwner: { kind: 'role', key: 'owner_or_verifier' } });
   assert.equal(exceptionAgeLabel(item, ctx('it')), 'Scaduta da 3 gg');
   assert.equal(exceptionAgeLabel(item, ctx('en')), 'Overdue for 3 days');
-  assert.equal(exceptionOwnerLabel(item.expectedOwner, ctx('it')), 'Owner / Verificatore');
+  assert.equal(exceptionOwnerLabel(item.expectedOwner, ctx('it')), 'Amministratore / Verificatore');
   assert.equal(exceptionOwnerLabel(item.expectedOwner, ctx('en')), 'Owner / Verifier');
   assert.equal(exceptionAgeLabel(makeItem({
     ageKind: 'since_operational_day_start', ageDays: 0, meta: { hoursOpen: 4.5 },

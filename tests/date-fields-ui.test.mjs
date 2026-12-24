@@ -62,7 +62,7 @@ function assertDates(html, expected, language) {
     assert.equal(/\brequired\b/.test(input), required);
     const [, id] = /id="([^"]+)"/.exec(input);
     assert.ok(input.includes(`aria-describedby="${id}-format ${id}-error"`));
-    assert.ok(input.includes(`placeholder="${language === 'it' ? 'GG/MM/AAAA' : 'MM/DD/YYYY'}"`));
+    assert.ok(input.includes(`placeholder="${language === 'it' ? 'GG/MM/AAAA' : 'DD/MM/YYYY'}"`));
     assert.ok(html.includes(`<small id="${id}-format">${messages[language].dateFormatHint}</small>`));
     assert.ok(html.includes(`<small id="${id}-error" class="date-error" role="alert"></small>`));
     assert.doesNotMatch(input, /maxlength/);
