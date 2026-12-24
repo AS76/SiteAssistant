@@ -38,10 +38,11 @@ for (const driver of ['sqlite', 'pg']) {
     const site = { id: randomUUID() };
     await db.run("INSERT INTO sites (id, code, name, created_at) VALUES (?, 'SYN-UPGRADE', 'Synthetic upgrade', ?)", site.id, at);
     // This legacy fixture starts before migration 119 and authenticates through the
-    // current auth module; add only the restriction columns so login can run.
+    // current auth module; add only the restriction and access-expiry columns so
+    // login can run.
     await db.exec(driver === 'pg'
-      ? 'ALTER TABLE users ADD COLUMN restricted_at TIMESTAMPTZ; ALTER TABLE users ADD COLUMN restriction_reason TEXT;'
-      : 'ALTER TABLE users ADD COLUMN restricted_at TEXT; ALTER TABLE users ADD COLUMN restriction_reason TEXT;');
+      ? 'ALTER TABLE users ADD COLUMN restricted_at TIMESTAMPTZ; ALTER TABLE users ADD COLUMN restriction_reason TEXT; ALTER TABLE users ADD COLUMN access_expires_at TIMESTAMPTZ;'
+      : 'ALTER TABLE users ADD COLUMN restricted_at TEXT; ALTER TABLE users ADD COLUMN restriction_reason TEXT; ALTER TABLE users ADD COLUMN access_expires_at TEXT;');
     const { users } = await authFixture(db, site);
     const deviation = randomUUID(), hse = randomUUID(), impact = randomUUID();
     const task = await createTask(db, taskInput(site.id));
