@@ -3079,7 +3079,7 @@ export const messages = {
     todayPhotoEmpty: 'A photo needs an open task or an entry in today’s diary.',
     responsibleChoose: 'Choose a person…', responsibleOther: 'Another person…',
     responsibleName: 'Person or team name',
-    responsibleSeparate: 'Executor and reviewer must be different people. The selected executor is disabled in the reviewer list.',
+    responsibleSeparate: 'Executor and verifier must be different people. The selected executor is disabled in the verifier list.',
     responsibleRole_owner: 'Owner', responsibleRole_editor: 'Editor', responsibleRole_verifier: 'Verifier',
     assignableUnavailable: 'Member list unavailable. You can choose “Another person…” and enter a free name.',
     reconciliationTitle: 'To reconcile', reconciliationReportTitle: 'Inconsistent timelines',
