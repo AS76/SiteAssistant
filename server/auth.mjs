@@ -361,18 +361,44 @@ async function verifyLogin(db, email, password, { ip, userAgent, limiter }) {
   const valid = await verifyPassword(password, encoded);
   if (!valid || !user || user.disabled_at || user.restricted_at) throw invalid();
   const at = new Date();
-  const result = await withAuthMutation(db, async tx => {
-    // A reset may finish while scrypt runs: the auth boundary serializes
-    // session creation with password writers and deactivation, and the user
-    // row lock is defense in depth so an old credential cannot resurrect a
-    // revoked login.
-    const current = await tx.get(`UPDATE users SET id = id
-      WHERE id = ? AND password_hash = ? AND disabled_at IS NULL AND restricted_at IS NULL RETURNING *`, user.id, user.password_hash);
-    if (!current) throw invalid();
-    return createSession(tx, current, { ip, userAgent, at, method: 'password' });
-  });
+  let result;
+  try {
+    result = await withAuthMutation(db, async tx => {
+      // A reset may finish while scrypt runs: the auth boundary serializes
+      // session creation with password writers and deactivation, and the user
+      // row lock is defense in depth so an old credential cannot resurrect a
+      // revoked login. An expired ledger access is refused here as well, so
+      // the expiry is checked against the locked row at the instant the
+      // session would be created.
+      const current = await tx.get(`UPDATE users SET id = id
+        WHERE id = ? AND password_hash = ? AND disabled_at IS NULL AND restricted_at IS NULL
+          AND (access_expires_at IS NULL OR access_expires_at > ?) RETURNING *`,
+      user.id, user.password_hash, at.toISOString());
+      if (!current) throw invalid();
+      return createSession(tx, current, { ip, userAgent, at, method: 'password' });
+    });
+  } catch (error) {
+    // The answer stays the generic INVALID_CREDENTIALS one, so nothing about
+    // the account is revealed, but a login refused because the ledger access
+    // has expired is recorded for audit. The event is written after the
+    // transaction that refused the session has rolled back.
+    if (error?.code === 'INVALID_CREDENTIALS' && await accessExpired(db, user.id, at)) {
+      await recordAuthEvent(db, 'login.blocked_access_expired', {
+        userId: user.id, at: at.toISOString(), ip, userAgent, outcome: 'failure',
+      });
+    }
+    throw error;
+  }
   limiter.succeed(ip, email);
   return result;
+}
+
+// An otherwise active account (not disabled, not restricted) whose ledger
+// access expiry has passed at `at`.
+async function accessExpired(db, userId, at) {
+  return Boolean(await db.get(`SELECT id FROM users
+    WHERE id = ? AND disabled_at IS NULL AND restricted_at IS NULL
+      AND access_expires_at IS NOT NULL AND access_expires_at <= ?`, userId, at.toISOString()));
 }
 
 // The bearer of a session is a random opaque value: it is generated here, at the
@@ -383,6 +409,15 @@ export function createSessionToken() {
 }
 
 export async function createSession(tx, user, { ip, userAgent = '', at, method, credentialId }) {
+  // No session is opened for an account whose ledger access has expired. Each
+  // caller passes the account row it has just locked and re-read
+  // (`RETURNING *`), so the expiry is the one in force at this instant; a row
+  // that does not carry the column (the account created by the activation
+  // itself) keeps the previous behaviour.
+  const expiry = user?.access_expires_at;
+  if (expiry && new Date(expiry).getTime() <= at.getTime()) {
+    throw new RepositoryError(401, 'Invalid email or password.', 'INVALID_CREDENTIALS');
+  }
   const token = createSessionToken();
   const timestamp = at.toISOString();
   await tx.run(`INSERT INTO sessions (id, user_id, token_hash, created_at, expires_at, user_agent, ip,
@@ -419,8 +454,9 @@ export async function authenticate(db, cookie = '', { ip, userAgent } = {}) {
   const row = await db.get(`SELECT u.*, s.id AS session_id,
       s.created_at AS session_created_at, s.last_seen_at AS session_last_seen_at
     FROM sessions s JOIN users u ON u.id = s.user_id
-    WHERE s.token_hash = ? AND s.revoked_at IS NULL AND s.expires_at > ? AND u.disabled_at IS NULL AND u.restricted_at IS NULL`,
-  hash, at);
+    WHERE s.token_hash = ? AND s.revoked_at IS NULL AND s.expires_at > ? AND u.disabled_at IS NULL AND u.restricted_at IS NULL
+      AND (u.access_expires_at IS NULL OR u.access_expires_at > ?)`,
+  hash, at, at);
   if (row) {
     const { session_created_at: createdAt, session_last_seen_at: lastSeenAt, ...user } = row;
     const activityValue = lastSeenAt === null || lastSeenAt === undefined ? createdAt : lastSeenAt;

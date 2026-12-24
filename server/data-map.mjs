@@ -2339,7 +2339,7 @@ export const DATA_MAP = [
     columns: [
       'id', 'email', 'name', 'password_hash', 'password_algo', 'created_at', 'disabled_at',
       'password_change_required', 'email_verified_at', 'language', 'shared_demo', 'demo_sandbox',
-      'restricted_at', 'restriction_reason',
+      'restricted_at', 'restriction_reason', 'access_expires_at',
     ],
     dataClass: 'personal',
     stores: ['sqlite', 'postgresql'],

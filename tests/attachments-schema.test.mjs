@@ -77,7 +77,7 @@ for (const driver of ['sqlite', 'pg']) {
     });
     for (const row of before[tables.indexOf('users')]) Object.assign(row, {
       email_verified_at: null, language: null, shared_demo: driver === 'pg' ? false : 0, demo_sandbox: driver === 'pg' ? false : 0,
-      restricted_at: null, restriction_reason: null,
+      restricted_at: null, restriction_reason: null, access_expires_at: null,
     });
     t.assert.deepStrictEqual(await Promise.all(tables.map(table => db.all(`SELECT * FROM ${table}`))), before);
     const storage = new MemoryObjectStorage();

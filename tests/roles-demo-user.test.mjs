@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { readdir } from 'node:fs/promises';
 import { assignDemoUser, changePermission, INVITATION_PERMISSION, markDemoSite } from '../server/admin.mjs';
 import { memberships } from '../server/auth.mjs';
+import { createInvitation } from '../server/invitations.mjs';
 import { createUser, parseArgs } from '../server/create-user.mjs';
 import { migrateDemoSandbox } from '../server/demo-sandbox.mjs';
 import { createServer } from '../server/http.mjs';
@@ -13,6 +14,7 @@ import { createSite, createTask } from '../server/repository.mjs';
 import { apply as applyDemo, reset as resetDemo } from '../server/seed-demo.mjs';
 import { scopeFor } from '../app/offline.mjs';
 import { authFixture, requestListener } from './helpers/auth.mjs';
+import { approvedRequest } from './helpers/invitation-ledger.mjs';
 import { NOTICE_URL, approvedPrivacyConfig, useNoticeUrl } from './helpers/privacy.mjs';
 import { database } from './helpers/procurement.mjs';
 import { MemoryObjectStorage, taskEvidenceInput } from './helpers/object-storage.mjs';
@@ -241,16 +243,38 @@ for (const driver of ['sqlite', 'pg']) {
     const f = await fixture(t, driver);
     await changePermission(f.db, 'grant', INVITATION_PERMISSION, f.users.owner.email);
     await f.db.run("INSERT INTO site_members VALUES (?, ?, 'owner')", f.outside.id, f.users.owner.id);
-    const invite = (fields, status = 201) => f.write(invitationPath, status, fields, 'owner');
-    await invite({ email: 'invalid@example.invalid', cantiere_id: f.outside.id, role: 'demo_user' }, 400);
-    await invite({ email: 'missing-role@example.invalid', cantiere_id: f.outside.id }, 400);
-    for (const [index, [fields, expected]] of [
-      [{ cantiere_id: f.site.id, role: 'demo_user' }, 'demo_user'],
-      [{ cantiere_id: f.site.id }, 'demo_user'],
-      [{ cantiere_id: f.site.id, role: 'owner' }, 'owner'],
-      [{}, 'demo_user'],
+    // The ledger knows site roles owner/editor/verifier/viewer and demands a
+    // site id and a site role together, so a demo-role scope, or a site with no
+    // role, can never have a matching approved request: the route refuses those
+    // scopes before createInvitation. The validation itself is still exercised
+    // directly on the module, and the demo-role invitations are issued there.
+    const direct = ({ email, ...fields }) => createInvitation(f.db, email, f.users.owner.id, {
+      mailer: async message => { f.mail.push(message); },
+      publicUrl: 'https://demo.example.invalid', demoSandbox: true, ...fields,
+    });
+    const invalidSite = { code: 'INVITATION_SITE_INVALID', status: 400 };
+    await t.assert.rejects(() => direct({ email: 'invalid@example.invalid', cantiere_id: f.outside.id, role: 'demo_user' }), invalidSite);
+    await t.assert.rejects(() => direct({ email: 'missing-role@example.invalid', cantiere_id: f.outside.id }), invalidSite);
+    // A request approved for this subject email, but for no site at all, does
+    // not match a demo-role scope: the route answers 409 and emits nothing.
+    const refusedEmail = 'demo-scope@example.invalid';
+    const refused = await f.write(invitationPath, 409, {
+      email: refusedEmail, cantiere_id: f.site.id, role: 'demo_user',
+      request_id: await approvedRequest(f.db, refusedEmail),
+    }, 'owner');
+    t.assert.strictEqual(refused.code, 'INVITATION_NOT_APPROVED');
+    t.assert.deepStrictEqual(await f.db.all('SELECT id FROM invitations WHERE lower(email) = ?', refusedEmail), []);
+    t.assert.strictEqual(f.mail.length, 0);
+    const invite = async fields => f.write(invitationPath, 201, {
+      ...fields, request_id: await approvedRequest(f.db, fields.email, fields),
+    }, 'owner');
+    for (const [index, [fields, expected, emission]] of [
+      [{ cantiere_id: f.site.id, role: 'demo_user' }, 'demo_user', direct],
+      [{ cantiere_id: f.site.id }, 'demo_user', direct],
+      [{ cantiere_id: f.site.id, role: 'owner' }, 'owner', invite],
+      [{}, 'demo_user', invite],
     ].entries()) {
-      const invitation = await invite({ email: `invite-${index}@example.invalid`, ...fields });
+      const invitation = await emission({ email: `invite-${index}@example.invalid`, ...fields });
       const row = await f.db.get('SELECT site_role FROM invitations WHERE id = ?', invitation.id);
       t.assert.strictEqual(row.site_role, expected);
       const link = new URL(f.mail.at(-1).text.match(/^https:\/\/\S+$/m)[0]);

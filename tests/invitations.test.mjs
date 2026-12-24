@@ -12,6 +12,7 @@ import { createSite } from '../server/repository.mjs';
 import { openTestDb } from './helpers/db.mjs';
 import { requestListener } from './helpers/auth.mjs';
 import { NOTICE_URL, approvedPrivacyConfig, useNoticeUrl } from './helpers/privacy.mjs';
+import { approvedRequest } from './helpers/invitation-ledger.mjs';
 import { database } from './helpers/procurement.mjs';
 
 const email = 'invitee@example.invalid';
@@ -54,7 +55,13 @@ async function fixture(t, options = {}, db) {
   const permission = (action, address = adminEmail) => changePermission(db, action, INVITATION_PERMISSION, address);
   await permission('grant');
   const cookie = (await login(adminEmail, password)).headers['set-cookie'].split(';')[0];
-  const invite = (email, options, fields) => post(invitations, { email, ...fields }, { cookie, ...options });
+  // The emission route issues only from an approved ledger request, so the
+  // helper attaches one for the email and scope of the invitation; a test
+  // that supplies its own `request_id` in `fields` keeps it.
+  const invite = async (email, options, fields) => {
+    const request_id = fields?.request_id ?? await approvedRequest(db, email, fields);
+    return post(invitations, { email, ...fields, request_id }, { cookie, ...options });
+  };
   const revoke = (id, options) => post(`${invitations}/${id}/revoke`, undefined, { cookie, ...options });
   const activate = (token, chosen = password, options) => post('/api/auth/activate', { token, password: chosen }, options);
   const form = (token, confirmation, site = 'same-origin', userAgent = 'Desktop browser') => request('/api/auth/activate', {
@@ -344,7 +351,13 @@ test('existing accounts are reserved, including disabled accounts', async t => {
 
 test('concurrent invitations for a normalized email yield one invite and a 409 suggesting revocation', async t => {
   const f = await fixture(t);
-  const results = await Promise.all([f.invite(email), f.invite(' INVITEE@EXAMPLE.INVALID ')]);
+  // One approved request for the subject: the ledger keeps a single live
+  // request per email, and both emissions are issued from it.
+  const requestId = await approvedRequest(f.db, email);
+  const results = await Promise.all([
+    f.invite(email, undefined, { request_id: requestId }),
+    f.invite(' INVITEE@EXAMPLE.INVALID ', undefined, { request_id: requestId }),
+  ]);
   t.assert.deepStrictEqual(results.map(r => r.status).sort(), [201, 409]);
   t.assert.match(results.find(r => r.status === 409).body.error, /Revoke/);
   t.assert.strictEqual(f.mail.length, 1);
@@ -512,7 +525,13 @@ test('site assignments require owner authority and admit only the intended site 
   const site = await createSite(f.db, { code: 'INVITE-SITE', name: 'Synthetic invitation site' });
   const other = await createSite(f.db, { code: 'INVITE-OTHER', name: 'Synthetic other site' });
   const fields = { cantiere_id: site.id, role: 'verifier' };
-  t.assert.strictEqual((await f.invite(email, undefined, { cantiere_id: site.id })).status, 400);
+  // A site without a role has no matching approved request (the ledger admits
+  // a site and a role only together), so the route refuses it before
+  // createInvitation; the domain validation itself is asserted here directly.
+  await t.assert.rejects(() => createInvitation(f.db, email, f.admin.id, {
+    mailer: async message => { f.mail.push(message); }, publicUrl, cantiere_id: site.id,
+  }), { code: 'INVITATION_SITE_INVALID', status: 400 });
+  t.assert.strictEqual(f.mail.length, 0);
   t.assert.strictEqual((await f.invite(email, undefined, fields)).status, 403);
   await f.db.run("INSERT INTO site_members (site_id, user_id, role) VALUES (?, ?, 'editor')", site.id, f.admin.id);
   t.assert.strictEqual((await f.invite(email, undefined, fields)).status, 403);
@@ -553,12 +572,15 @@ test('Italian form validation and revoked links retain the invitation locale', a
 
 test('create commit failure sends no mail and rolls back invitation and create audit', async t => {
   const f = await fixture(t);
+  // The approved request exists before the transaction boundary is replaced:
+  // the fixture itself runs inside transactions.
+  const requestId = await approvedRequest(f.db, email);
   const transaction = f.db.transaction.bind(f.db);
   f.db.transaction = fn => transaction(async tx => {
     await fn(tx);
     throw new Error('Synthetic commit failure');
   });
-  t.assert.strictEqual((await f.invite(email)).status, 500);
+  t.assert.strictEqual((await f.invite(email, undefined, { request_id: requestId })).status, 500);
   t.assert.strictEqual(f.mail.length, 0);
   t.assert.deepStrictEqual(await f.db.all('SELECT id FROM invitations'), []);
   t.assert.deepStrictEqual(await f.db.all("SELECT id FROM auth_events WHERE event = 'invitation_created'"), []);
@@ -567,6 +589,9 @@ test('create commit failure sends no mail and rolls back invitation and create a
 for (const interruption of ['before claim commit', 'after claim commit', 'after send']) {
   test(`interruption ${interruption} remains pending and reissue invalidates the old link`, async t => {
     const f = await fixture(t);
+    // The approved request exists before the transaction boundary is replaced
+    // and counted: the fixture itself runs inside transactions.
+    const requestId = await approvedRequest(f.db, email);
     const transaction = f.db.transaction.bind(f.db);
     let calls = 0;
     f.db.transaction = async fn => {
@@ -581,7 +606,7 @@ for (const interruption of ['before claim commit', 'after claim commit', 'after 
       if (interruption === 'after claim commit' && call === 2) throw new Error('Synthetic interruption after commit');
       return row;
     };
-    t.assert.strictEqual((await f.invite(email, undefined, { locale: 'it' })).status, 500);
+    t.assert.strictEqual((await f.invite(email, undefined, { locale: 'it', request_id: requestId })).status, 500);
     f.db.transaction = transaction;
     const [pending] = await listInvitations(f.db);
     const after = interruption === 'after send';

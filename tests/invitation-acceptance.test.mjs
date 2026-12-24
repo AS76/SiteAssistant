@@ -7,6 +7,7 @@ import { MailDeliveryError, MailOutcomeUnknownError, MailRejectedError } from '.
 import { openTestDb } from './helpers/db.mjs';
 import { requestListener } from './helpers/auth.mjs';
 import { NOTICE_URL, approvedPrivacyConfig, useNoticeUrl } from './helpers/privacy.mjs';
+import { approvedRequest } from './helpers/invitation-ledger.mjs';
 
 const publicUrl = 'https://invite.example.invalid';
 const password = 'Synthetic-chosen-password!';
@@ -35,7 +36,11 @@ async function fixture(t, mailer) {
     .headers['set-cookie'].split(';')[0];
   return {
     db, admin, request, cookie,
-    invite: body => request('/api/admin/invitations', { method: 'POST', body, cookie }),
+    // The emission route issues only from an approved ledger request, so every
+    // invitation carries the id of the request approved for its subject email.
+    invite: async body => request('/api/admin/invitations', {
+      method: 'POST', body: { ...body, request_id: await approvedRequest(db, body.email) }, cookie,
+    }),
   };
 }
 

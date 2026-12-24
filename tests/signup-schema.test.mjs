@@ -46,6 +46,7 @@ for (const driver of ['sqlite', 'pg']) {
     before.email_verified_at = null;
     before.restricted_at = null;
     before.restriction_reason = null;
+    before.access_expires_at = null;
     t.assert.deepStrictEqual(after, before);
     for (const session of sessions) Object.assign(session, {
       auth_method: null, assurance: null, last_seen_at: null, credential_id: null, expiry_logged_at: null,
