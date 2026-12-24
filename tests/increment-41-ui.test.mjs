@@ -5,7 +5,8 @@ import { createContext, runInContext } from 'node:vm';
 import { formatDisplayNumber, formatDateInput, counts, PRIORITIES, DEVIATION_STATUSES, groupDeviationRows, filterSortRecords, flattenWbs,
   DEVIATION_MANAGEMENT_FILTER, isDeviationInManagement, deviationManagementCount, deviationStatusLabelKey,
   validDate, HSE_TYPES, HSE_SEVERITIES, filterHseEvents, hseCounts, CERT_CATEGORIES, CERT_STATUSES,
-  certCategoryLabelKey, certStatusLabelKey, filterCertifications, certificationCounts, navHubs, hubForView } from '../app/domain.mjs';
+  certCategoryLabelKey, certStatusLabelKey, filterCertifications, certificationCounts, navHubs, hubForView,
+  deviationLinkLabel } from '../app/domain.mjs';
 import { navLabel, renderHubBar, renderSubStrip, renderMobileNav } from '../app/navigation.mjs';
 import { messages } from '../app/i18n.mjs';
 import { expiringPanelState } from '../app/certifications-expiring-ui.mjs';
@@ -303,6 +304,37 @@ test('deviation details show the localized source field without changing the rec
     await app.run("showCoreDetail('deviations', 'synthetic')");
     assert.ok(modal.innerHTML.includes(`<dt>${field}</dt><dd>${missing}</dd>`));
     assert.equal(row.sourceSystem, null);
+  }
+});
+
+test('deviation task references render as navigable canonical labels, without a link when absent', async () => {
+  const uuid = '11111111-1111-4111-8111-111111111111';
+  for (const language of ['it', 'en']) {
+    const app = ui({ language });
+    const modal = app.node('#modal');
+    const row = { id: 'synthetic', siteId: 'site-1', status: 'open', sourceSystem: 'internal',
+      links: [{ entityType: 'task', entityId: uuid }] };
+    app.context.session.roles[0].role = 'viewer';
+    Object.assign(app.context, {
+      modalVersion: 0, navigator: { onLine: true },
+      state: { attachments: [], tasks: [{ id: uuid, siteId: 'site-1', title: 'Synthetic task', wbsCode: 'WBS-07' }] },
+      freshApi: { getDeviation: async () => row, listDeviationEvents: async () => [], listAttachments: async () => [] },
+      todayResource: () => [], coreData: () => [], rememberTodayResource() {}, deviationLinkLabel,
+      showModal: (_title, html) => { modal.open = true; modal.innerHTML = html; },
+    });
+    app.run(section('function coreFields(', 'function progressStepsSection('));
+    app.run(section('const deviationWrite =', 'function showBookingDelete('));
+    app.run(section('function attachmentSection(', 'function showAttachmentForm('));
+
+    await app.run("showCoreDetail('deviations', 'synthetic')");
+    assert.match(modal.innerHTML, new RegExp(
+      `<li data-entity-type="task" data-entity-id="${uuid}">[^<]*: <button type="button" data-command="detail" data-id="${uuid}">Synthetic task · WBS-07</button></li>`));
+    assert.doesNotMatch(modal.innerHTML, new RegExp(`>${uuid}<|11111111…1111`));
+
+    row.links = [];
+    await app.run("showCoreDetail('deviations', 'synthetic')");
+    assert.doesNotMatch(modal.innerHTML, /data-command="detail"|Synthetic task · WBS-07/);
+    assert.ok(modal.innerHTML.includes(messages[language].coreNoReferences));
   }
 });
 

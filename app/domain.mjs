@@ -337,9 +337,10 @@ export function deviationLinkLabel(link, {
   const rows = Array.isArray(source) ? source : [];
   const record = rows.find(row => row?.id === entityId) || null;
   // A diary entry has neither title nor code: its day identifies it.
-  const title = linkedText(record?.title ?? record?.description)
+  const title = linkedText(record?.title) || linkedText(record?.description)
     || (entityType === 'diary' ? linkedText(record?.date) : '');
-  const code = linkedText(record?.code ?? record?.wbsCode ?? record?.wbs_code);
+  const code = linkedText(record?.code) || linkedText(record?.wbsCode)
+    || linkedText(record?.wbs_code) || linkedText(record?.wbs);
   const parts = [title, code].filter(Boolean);
   return {
     entityType, entityId,
