@@ -392,6 +392,10 @@ export async function reissueInvitation(db, value, { mailer, publicUrl }) {
       if (!site || (previous.site_role === DEMO_ROLE && !site.demo_sandbox)) throw notFound();
     }
     const id = await insertInvitation(tx, previous, tokenHash(token), now);
+    // A ledger request issued against the revoked invitation follows the
+    // replacement, so activating it still resolves the request and its
+    // access expiry instead of silently losing the link.
+    await tx.run('UPDATE invitation_requests SET invitation_id = ? WHERE invitation_id = ?', id, previous.id);
     await auditInvitation(tx, null, 'invitation_revoked', previous.id, at);
     await auditInvitation(tx, null, 'invitation_reissued', id, at, { previous_invitation_id: previous.id });
     return id;

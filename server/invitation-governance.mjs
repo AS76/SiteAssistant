@@ -325,11 +325,24 @@ export async function recordActivationInvitationRequest(db, id, input = {}, acto
     // strings lexically, so 'Z' would sort after '.' and break chronology.
     accessExpiresAt = new Date(accessExpiresAt).toISOString();
   }
-  return db.transaction(async tx => transition(tx, id, {
-    from: ['issued'], to: 'activated',
-    set: accessExpiresAt ? [['access_expires_at', accessExpiresAt]] : [],
-    actor: actorOf(actor),
-  }));
+  return db.transaction(async tx => {
+    const request = await transition(tx, id, {
+      from: ['issued'], to: 'activated',
+      set: accessExpiresAt ? [['access_expires_at', accessExpiresAt]] : [],
+      actor: actorOf(actor),
+    });
+    // The recipient may have activated before the operator recorded the
+    // expiry: the account already exists and login/session checks read its
+    // own column, so the recorded expiry is propagated to that account too.
+    if (accessExpiresAt && request.invitation_id) {
+      const invitation = await tx.get('SELECT email FROM invitations WHERE id = ?', request.invitation_id);
+      if (invitation?.email) {
+        await tx.run('UPDATE users SET access_expires_at = ? WHERE lower(email) = ?',
+          accessExpiresAt, normalizeEmail(invitation.email));
+      }
+    }
+    return request;
+  });
 }
 
 // ---- suspend / reinstate

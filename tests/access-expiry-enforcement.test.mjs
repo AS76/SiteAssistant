@@ -11,7 +11,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from '../server/http.mjs';
 import { createSession } from '../server/auth.mjs';
-import { createInvitation } from '../server/invitations.mjs';
+import { createInvitation, reissueInvitation } from '../server/invitations.mjs';
 import { changePermission, INVITATION_PERMISSION } from '../server/admin.mjs';
 import { createUser } from '../server/create-user.mjs';
 import * as governance from '../server/invitation-governance.mjs';
@@ -162,6 +162,47 @@ for (const driver of [isPg ? 'postgresql' : 'sqlite', 'pglite']) {
       const account = await db.get('SELECT access_expires_at FROM users WHERE id = ?', activated.body.user.id);
       // PostgreSQL returns a Date for the timestamp column, SQLite a string.
       assert.equal(new Date(account.access_expires_at).toISOString(), new Date(ledger.access_expires_at).toISOString());
+    });
+
+    await t.test('an expiry recorded after activation is propagated to the existing account', async () => {
+      const email = 'late-expiry@example.invalid';
+      const requestId = await approvedRequest(db, email);
+      const issued = await f.emit({ email, request_id: requestId });
+      assert.equal(issued.status, 201);
+      const token = tokenFromMail(f.mail.at(-1));
+      // The person activates first: the account is created while the ledger
+      // has no expiry yet.
+      const activated = await f.activate(token);
+      assert.equal(activated.status, 200);
+      const before = await db.get('SELECT access_expires_at FROM users WHERE id = ?', activated.body.user.id);
+      assert.equal(before.access_expires_at, null);
+      // The operator records the expiry afterwards: the account follows.
+      await governance.recordActivationInvitationRequest(db, requestId, { access_expires_at: FUTURE });
+      const after = await db.get('SELECT access_expires_at FROM users WHERE id = ?', activated.body.user.id);
+      assert.equal(new Date(after.access_expires_at).toISOString(), new Date(FUTURE).toISOString());
+    });
+
+    await t.test('reissuing a ledger-linked invitation keeps the ledger association', async () => {
+      const email = 'reissued-ledger@example.invalid';
+      const requestId = await approvedRequest(db, email);
+      const issued = await f.emit({ email, request_id: requestId });
+      assert.equal(issued.status, 201);
+      const [original] = await db.all('SELECT id FROM invitations WHERE email = ? AND revoked_at IS NULL', email);
+      const ledgerBefore = await db.get('SELECT invitation_id FROM invitation_requests WHERE id = ?', requestId);
+      assert.equal(ledgerBefore.invitation_id, original.id);
+      const reissued = await reissueInvitation(db, email, { mailer: f.mailer, publicUrl });
+      assert.ok(reissued);
+      const [replacement] = await db.all('SELECT id FROM invitations WHERE email = ? AND revoked_at IS NULL', email);
+      assert.notEqual(replacement.id, original.id);
+      const ledgerAfter = await db.get('SELECT invitation_id FROM invitation_requests WHERE id = ?', requestId);
+      assert.equal(ledgerAfter.invitation_id, replacement.id);
+      // The replacement activates with the ledger expiry, not without it.
+      await governance.recordActivationInvitationRequest(db, requestId, { access_expires_at: FUTURE });
+      const token = tokenFromMail(f.mail.at(-1));
+      const activated = await f.activate(token);
+      assert.equal(activated.status, 200);
+      const account = await db.get('SELECT access_expires_at FROM users WHERE id = ?', activated.body.user.id);
+      assert.equal(new Date(account.access_expires_at).toISOString(), new Date(FUTURE).toISOString());
     });
 
     await t.test('an invitation with no linked request leaves the account without an expiry', async () => {
