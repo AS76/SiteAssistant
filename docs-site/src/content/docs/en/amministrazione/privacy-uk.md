@@ -3,7 +3,7 @@ title: Data protection in the United Kingdom
 description: UK GDPR, Data Protection Act and DUAA references for independently deployed SiteAssistant installations.
 ---
 
-> General guidance only, not UK compliance certification or legal advice. The demo configuration accepts only synthetic, non-confidential data; the hosted demo has been retired.
+> General guidance only, not UK compliance certification or legal advice. The demo configuration accepts only synthetic, non-confidential data; a hosted demo, where an operator runs one, is operated by the operator who offers it.
 
 ## Relevant UK law
 

@@ -312,13 +312,19 @@ const BANNED = [
   { id: 'M12b', file: 'amministrazione/privacy-demo-informativa.md', phrase: 'vengono cancellati dopo 30 giorni' },
   { id: 'M12b', file: 'en/amministrazione/privacy-demo-informativa.md', phrase: 'are deleted after 30 days' },
 
-  // M6-D1: the hosted demo was retired; the old wording implied an active
-  // public evaluation service or an active public demo.
+  // M6-D1: the manual pages must not describe a public evaluation service or a
+  // public demo as if the project operated one, and must not claim that a hosted
+  // demo was retired: a hosted demo, where an operator runs one, belongs to that
+  // operator.
   { id: 'M6', file: 'README.md', phrase: 'Public promotion of the hosted evaluation environment is paused' },
   { id: 'M6', file: 'amministrazione/privacy-responsabilita.md', phrase: 'La demo pubblica deve essere utilizzata soltanto con dati sintetici' },
   { id: 'M6', file: 'en/amministrazione/privacy-responsabilita.md', phrase: 'Use the public demo only with synthetic, non-confidential data.' },
   { id: 'M6', file: 'amministrazione/privacy-checklist.md', phrase: 'Non caricare dati personali o contrattuali reali nella demo pubblica.' },
   { id: 'M6', file: 'en/amministrazione/privacy-checklist.md', phrase: 'Do not upload real personal or confidential information to the public demo.' },
+  { id: 'M6', file: 'amministrazione/privacy-responsabilita.md', phrase: 'La demo ospitata è stata ritirata' },
+  { id: 'M6', file: 'en/amministrazione/privacy-responsabilita.md', phrase: 'The hosted demo has been retired' },
+  { id: 'M6', file: 'amministrazione/privacy-checklist.md', phrase: 'La demo ospitata è stata ritirata' },
+  { id: 'M6', file: 'en/amministrazione/privacy-checklist.md', phrase: 'The hosted demo has been retired' },
 
   // M6-D1: storage on the controller's behalf is processing; human access is
   // not the condition for the processor role or the Art. 28 agreement.
@@ -574,21 +580,22 @@ const REQUIRED = [
   { id: 'M2', file: 'amministrazione/privacy-responsabilita.md', phrase: 'non esiste un interruttore per singolo utente' },
   { id: 'M2', file: 'en/amministrazione/privacy-responsabilita.md', phrase: 'there is no per-user switch' },
 
-  // M6-D1: retired hosted demo, separated maintainer/controller roles and a
-  // privacy contact distinct from the technical/product/security contact.
+  // M6-D1: no public environment by default and no retirement claim in the
+  // manual pages, separated maintainer/controller roles and a privacy contact
+  // distinct from the technical/product/security contact.
   { id: 'M6', file: 'README.md', phrase: 'The hosted demo has been retired' },
   { id: 'M6', file: 'README.md', phrase: 'does not offer a public evaluation environment' },
   { id: 'M6', file: 'README.md', phrase: 'not a controller, processor or DPO' },
   { id: 'M6', file: 'README.md', phrase: 'docs-site/templates/titolare-privacy.md' },
   { id: 'M6', file: 'README.md', phrase: 'docs-site/templates/titolare-privacy.en.md' },
-  { id: 'M6', file: 'amministrazione/privacy-responsabilita.md', phrase: 'La demo ospitata è stata ritirata' },
-  { id: 'M6', file: 'en/amministrazione/privacy-responsabilita.md', phrase: 'The hosted demo has been retired' },
+  { id: 'M6', file: 'amministrazione/privacy-responsabilita.md', phrase: 'Il progetto non promette né gestisce un ambiente pubblico per impostazione predefinita' },
+  { id: 'M6', file: 'en/amministrazione/privacy-responsabilita.md', phrase: 'The project neither promises nor operates a public environment by default' },
   { id: 'M6', file: 'amministrazione/privacy-responsabilita.md', phrase: 'Il DPO si indica solo se realmente nominato' },
   { id: 'M6', file: 'en/amministrazione/privacy-responsabilita.md', phrase: 'A DPO is named only if genuinely appointed' },
   { id: 'M6', file: 'amministrazione/privacy-responsabilita.md', phrase: 'Nessun modello va pubblicato finché contiene celle `controller_to_confirm`' },
   { id: 'M6', file: 'en/amministrazione/privacy-responsabilita.md', phrase: 'No template may be published while unresolved `controller_to_confirm` cells remain' },
-  { id: 'M6', file: 'amministrazione/privacy-checklist.md', phrase: 'La demo ospitata è stata ritirata' },
-  { id: 'M6', file: 'en/amministrazione/privacy-checklist.md', phrase: 'The hosted demo has been retired' },
+  { id: 'M6', file: 'amministrazione/privacy-checklist.md', phrase: 'Il progetto non promette né gestisce un ambiente pubblico per impostazione predefinita' },
+  { id: 'M6', file: 'en/amministrazione/privacy-checklist.md', phrase: 'The project neither promises nor operates a public environment by default' },
   { id: 'M6', file: 'amministrazione/privacy-checklist.md', phrase: 'assenza di celle `controller_to_confirm` nel testo pubblicato' },
   { id: 'M6', file: 'en/amministrazione/privacy-checklist.md', phrase: 'absence of `controller_to_confirm` cells in the published text' },
   { id: 'M6', file: 'amministrazione/privacy-checklist.md', phrase: 'separazione tra contatto privacy del titolare e contatto tecnico/prodotto/sicurezza' },

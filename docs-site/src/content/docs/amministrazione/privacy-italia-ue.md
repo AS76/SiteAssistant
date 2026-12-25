@@ -3,7 +3,7 @@ title: Protezione dei dati in Italia e nell'Unione europea
 description: Riferimenti al GDPR e al Codice Privacy italiano per installazioni autonome di SiteAssistant.
 ---
 
-> Questa pagina è un riferimento generale, **non** una dichiarazione di conformità dell'applicazione né un'informativa privacy del datore di lavoro. La configurazione demo è riservata a dati sintetici; la demo ospitata è stata ritirata.
+> Questa pagina è un riferimento generale, **non** una dichiarazione di conformità dell'applicazione né un'informativa privacy del datore di lavoro. La configurazione demo è riservata a dati sintetici; una demo ospitata, se attiva presso un operatore, è gestita dall'operatore che la offre.
 
 ## Quadro normativo
 

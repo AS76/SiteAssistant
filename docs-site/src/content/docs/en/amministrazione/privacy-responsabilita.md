@@ -3,7 +3,7 @@ title: Privacy and deployment responsibilities
 description: Independent deployment, responsibility for personal data, and the current privacy-related capabilities of SiteAssistant.
 ---
 
-> **Scope.** SiteAssistant is free and open-source software distributed for independent deployment. This page is not the deploying organisation's privacy notice, a compliance certification, or legal advice. **The hosted demo has been retired and the project does not offer a public evaluation environment: any evaluation installations are separate and operated by whoever makes them available.**
+> **Scope.** SiteAssistant is free and open-source software distributed for independent deployment. This page is not the deploying organisation's privacy notice, a compliance certification, or legal advice. **The project neither promises nor operates a public environment by default: a hosted demo, where an operator runs one, is operated by the operator who offers it and accepts synthetic data only; do not upload personal or contractual data.**
 
 ## Software that can be deployed in different countries
 

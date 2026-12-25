@@ -3,7 +3,7 @@ title: Privacy e responsabilità di installazione
 description: Distribuzione autonoma, responsabilità sui dati e limiti reali delle funzioni privacy di SiteAssistant.
 ---
 
-> **Ambito di questa guida.** SiteAssistant è software libero distribuito per installazioni autonome. Questa pagina non è un'informativa privacy dell'organizzazione che lo utilizza, una certificazione di conformità, né consulenza legale. **La demo ospitata è stata ritirata e il progetto non offre un ambiente pubblico di valutazione: eventuali installazioni di valutazione sono separate e gestite da chi le rende disponibili.**
+> **Ambito di questa guida.** SiteAssistant è software libero distribuito per installazioni autonome. Questa pagina non è un'informativa privacy dell'organizzazione che lo utilizza, una certificazione di conformità, né consulenza legale. **Il progetto non promette né gestisce un ambiente pubblico per impostazione predefinita: una demo ospitata, se attiva presso un operatore, è gestita dall'operatore che la offre e accetta solo dati sintetici; non caricare dati personali o contrattuali.**
 
 ## Un'applicazione utilizzabile in Paesi diversi
 

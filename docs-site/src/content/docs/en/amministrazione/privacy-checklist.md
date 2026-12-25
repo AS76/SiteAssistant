@@ -3,7 +3,7 @@ title: Deployment privacy checklist
 description: A verifiable readiness method distinguishing current SiteAssistant capabilities, configuration tasks and gaps before handling real data.
 ---
 
-> **Not a certificate.** This checklist helps the organisation operating an installation evaluate its deployment. Completing it does not itself prove legal compliance. The hosted demo has been retired and the project does not offer a public evaluation environment: do not upload real personal or confidential information to any separate evaluation installation.
+> **Not a certificate.** This checklist helps the organisation operating an installation evaluate its deployment. Completing it does not itself prove legal compliance. The project neither promises nor operates a public environment by default: a hosted demo, where an operator runs one, is operated by the operator who offers it and accepts synthetic data only; do not upload real personal or contractual data.
 
 ## Record each decision
 
