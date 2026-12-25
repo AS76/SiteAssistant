@@ -5,12 +5,12 @@ name: Codex review gate
 #
 # The Codex bot reports its verdict only as a PR comment with a
 # `codex-review-state:v1` JSON block bound to a commit. The job below waits for a
-# receipt on the current head, asks for a review once if none exists, and fails
-# unless the receipt is `completed` with no unresolved findings. Add the check
-# name `codex-review` to the required status checks of `main`.
+# receipt on the current head and fails unless the receipt is `completed` with no
+# unresolved findings. It never requests a review: a user or agent identity must
+# request it with `@codex review`. The check name is `codex-review`.
 #
-# Fork pull requests receive a read-only token and cannot post the review
-# request; this gate is intended for same-repository branches.
+# Fork pull requests receive a read-only token; this gate only reads comments and
+# cannot request a review for them.
 
 on:
   pull_request:
