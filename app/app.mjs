@@ -3795,6 +3795,10 @@ function wirViewContext(extra = {}) {
     ncrs: Array.isArray(ctx.ncrs) ? ctx.ncrs : [],
     wirs: Array.isArray(ctx.wirs) ? ctx.wirs : [],
     itpPoints: Array.isArray(ctx.itpPoints) ? ctx.itpPoints : [],
+    // The detail names the site progress item held by the linked ITP point: the
+    // loader reads that single item and leaves the list empty when the member
+    // cannot see the progress module.
+    progressItems: Array.isArray(ctx.progressItems) ? ctx.progressItems : [],
   };
 }
 function wirCacheKey(user, selected, filters) {
@@ -3854,6 +3858,7 @@ async function loadWirReferences(selected, row = null, { force = false } = {}) {
     const wirs = [...references.wirs];
     const ncrs = [...references.ncrs];
     const itpPoints = [...references.itpPoints];
+    const progressItems = [...(references.progressItems ?? [])];
     let changed = false;
     const supersedes = row.supersedesWirId ?? row.supersedes_wir_id;
     if (supersedes && !wirs.some(item => item?.id === supersedes)) {
@@ -3870,8 +3875,19 @@ async function loadWirReferences(selected, row = null, { force = false } = {}) {
       const point = await freshApi.getQualityItpPoint(linkedItp).catch(() => null);
       if (point) { itpPoints.push(point); changed = true; }
     }
+    // The site progress item hangs off the linked point: the context carries no
+    // item list, so the single item is read the way the ITP detail reads it, and
+    // only for a member who can see the progress module. A missing item or a
+    // denied module leaves the detail on the ITP point alone, without an error.
+    const linkedPoint = linkedItp ? itpPoints.find(item => item?.id === linkedItp) : null;
+    const linkedItem = linkedPoint?.siteProgressItemId ?? linkedPoint?.site_progress_item_id;
+    if (linkedItem && moduleVisible('progress', selected)
+      && !progressItems.some(item => item?.id === linkedItem)) {
+      const item = await freshApi.getProgress(linkedItem).catch(() => null);
+      if (item) { progressItems.push(item); changed = true; }
+    }
     if (changed) {
-      references = { ...references, wirs, ncrs, itpPoints };
+      references = { ...references, wirs, ncrs, itpPoints, progressItems };
       if (cache && session?.user?.id === user && siteId === selected) cache.set(key, references);
     }
   }

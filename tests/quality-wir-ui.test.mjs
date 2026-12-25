@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { runInNewContext } from 'node:vm';
 
 import { messages } from '../app/i18n.mjs';
 import { createApi, qualityWirFromApi, qualityWirPayload } from '../app/api.mjs';
@@ -20,6 +21,15 @@ const browserSource = await readFile(new URL('./browser-c03.cjs', import.meta.ur
 const t = key => messages.it[key] ?? key;
 const esc = value => String(value ?? '').replace(/[&<>"']/g,
   character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
+const uuidPattern = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
+// What a reader sees: the identifiers a navigable reference carries stay in the
+// data-* attributes of its button, which are markup, not text.
+const visibleText = html => html.replace(/<[^>]*>/g, ' ');
+const slice = (start, end) => {
+  const first = appSource.indexOf(start), last = appSource.indexOf(end, first);
+  assert.ok(first >= 0 && last > first, `source section ${start}`);
+  return appSource.slice(first, last);
+};
 const context = (role = 'owner', extra = {}) => ({
   role, userId: 'user-owner', offline: false, t, esc, language: 'it',
   places: [{ id: 'place-1', name: 'Synthetic place' }],
@@ -517,7 +527,7 @@ test('the WIR entry is gated by the strict quality module', () => {
 
 test('the shell ships the module, the browser allowlist names it and the version was bumped', () => {
   assert.match(swSource, /'\.\/quality-wir-ui\.mjs'/);
-  assert.match(swSource, /const VERSION = 'siteassistant-v15-143';/);
+  assert.match(swSource, /const VERSION = 'siteassistant-v15-144';/);
   const swVersion = Number(/const VERSION = 'siteassistant-v15-(\d+)'/.exec(swSource)?.[1]);
   assert.ok(swVersion >= 132, `cache version ${swVersion}`);
   assert.match(browserSource, /'quality-wir-ui\.mjs'/);
@@ -604,7 +614,12 @@ test('detail resolves references to readable labels and never prints identifiers
   assert.ok(html.includes('NCR-0007'));
   assert.ok(html.includes('WIR-0004'));
   assert.ok(html.includes('ITP-007'));
-  assert.doesNotMatch(html, /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i);
+  // The linked ITP point is navigable: its identifier lives in the data-id
+  // attribute of the button, once, and the visible text prints none.
+  assert.match(html, new RegExp(
+    `data-command="itp-open" data-id="${uuid.itp}">ITP-007 · Synthetic linked point</button>`));
+  assert.equal(html.split(uuid.itp).length - 1, 1);
+  assert.doesNotMatch(visibleText(html), uuidPattern);
 });
 
 test('missing detail references show the neutral label in both languages', () => {
@@ -644,6 +659,189 @@ test('the detail falls back to the legacy code when no linked point exists', () 
   const html = wirDetailMarkup(wir({ itpPointId: null, itpPointCode: 'ITP-LEGACY-04' }),
     context('viewer', { itpPoints: [] }));
   assert.ok(html.includes('ITP-LEGACY-04'));
+  // A free-text code is not a reference: nothing to navigate to, nothing to chain.
+  assert.equal(html.includes('data-command="itp-open"'), false);
+  assert.equal(html.includes('data-command="core-detail"'), false);
+});
+
+test('the detail chains the linked ITP point and its site progress item as canonical links', () => {
+  const uuid = {
+    itp: '88888888-8888-4888-8888-888888888888',
+    item: '99999999-9999-4999-8999-999999999999',
+  };
+  const point = { id: uuid.itp, code: 'ITP-007', title: 'Synthetic linked point', siteProgressItemId: uuid.item };
+  const row = wir({ itpPointId: uuid.itp });
+  const pointLink = new RegExp(
+    `<button type="button" data-command="itp-open" data-id="${uuid.itp}">ITP-007 · Synthetic linked point</button>`);
+  for (const [language, activity] of [['it', 'Attività collegata'], ['en', 'Linked activity']]) {
+    const html = wirDetailMarkup(row, context('viewer', {
+      t: key => messages[language][key] ?? key, language,
+      itpPoints: [point],
+      progressItems: [{ id: uuid.item, description: 'Synthetic activity', code: 'ACT-01' }],
+    }));
+    // Both ends of the chain are navigable through the existing commands, the
+    // item to the progress view and the point to the ITP view.
+    assert.match(html, pointLink, language);
+    const itemLink = '<button type="button" data-command="core-detail" data-module="progress"'
+      + ` data-id="${uuid.item}" aria-label="${activity}: Synthetic activity · ACT-01"`
+      + '>Synthetic activity · ACT-01</button>';
+    assert.ok(html.includes(itemLink), language);
+    assert.match(html, /<span class="wir-itp-chain">/, language);
+    assert.match(html, /<span class="wir-chain-separator" aria-hidden="true"> › <\/span>/, language);
+    // The identifiers live in the data-* attributes only, once each, and the
+    // visible text prints none.
+    assert.equal(html.split(uuid.itp).length - 1, 1, language);
+    assert.equal(html.split(uuid.item).length - 1, 1, language);
+    assert.doesNotMatch(visibleText(html), uuidPattern, language);
+  }
+
+  // The canonical label falls back to what the record carries: the title stands
+  // in for a missing description, and one field alone is the whole label.
+  const titled = wirDetailMarkup(row, context('viewer', {
+    itpPoints: [point], progressItems: [{ id: uuid.item, title: 'Synthetic title', code: 'ACT-01' }],
+  }));
+  assert.match(titled, />Synthetic title · ACT-01</);
+  const descriptionOnly = wirDetailMarkup(row, context('viewer', {
+    itpPoints: [point], progressItems: [{ id: uuid.item, description: 'Synthetic activity' }],
+  }));
+  assert.match(descriptionOnly, />Synthetic activity</);
+  assert.doesNotMatch(descriptionOnly, /Synthetic activity · /);
+  const codeOnly = wirDetailMarkup(row, context('viewer', {
+    itpPoints: [point], progressItems: [{ id: uuid.item, code: 'ACT-01' }],
+  }));
+  assert.match(codeOnly, />ACT-01</);
+  for (const html of [titled, descriptionOnly, codeOnly]) assert.doesNotMatch(visibleText(html), uuidPattern);
+});
+
+test('the item link is dropped when there is no readable item in the context', () => {
+  const uuid = {
+    itp: '88888888-8888-4888-8888-888888888888',
+    item: '99999999-9999-4999-8999-999999999999',
+  };
+  const row = wir({ itpPointId: uuid.itp });
+  const pointLink = new RegExp(
+    `<button type="button" data-command="itp-open" data-id="${uuid.itp}">ITP-007 · Synthetic linked point</button>`);
+  const item = { id: uuid.item, description: 'Synthetic activity', code: 'ACT-01' };
+  const point = (extra = {}) => ({
+    id: uuid.itp, code: 'ITP-007', title: 'Synthetic linked point', ...extra,
+  });
+  // The shell leaves the context without the item when the progress module is
+  // denied or the record does not exist; a point may hold no item at all, and an
+  // item may carry nothing readable. None of these is an error and none prints
+  // an identifier: the row stays on the ITP point.
+  const cases = {
+    'item not in the context': { itpPoints: [point({ siteProgressItemId: uuid.item })], progressItems: [] },
+    'point without an item': { itpPoints: [point()], progressItems: [item] },
+    'item without a readable label': {
+      itpPoints: [point({ siteProgressItemId: uuid.item })], progressItems: [{ id: uuid.item }],
+    },
+  };
+  for (const [name, extra] of Object.entries(cases)) {
+    const html = wirDetailMarkup(row, context('viewer', extra));
+    assert.match(html, pointLink, name);
+    assert.equal(html.includes('data-command="core-detail"'), false, name);
+    assert.equal(html.includes('wir-itp-chain'), false, name);
+    assert.equal(html.includes('wir-chain-separator'), false, name);
+    assert.doesNotMatch(visibleText(html), uuidPattern, name);
+  }
+
+  // A point the bounded reference list cannot resolve keeps the neutral label
+  // and offers nothing to navigate to, whatever the context carries.
+  const unresolved = wirDetailMarkup(row, context('viewer', { itpPoints: [], progressItems: [item] }));
+  assert.equal(unresolved.includes('data-command="itp-open"'), false);
+  assert.equal(unresolved.includes('data-command="core-detail"'), false);
+  assert.match(unresolved, /Non disponibile/);
+  assert.doesNotMatch(unresolved, uuidPattern);
+});
+
+test('the shell reads the linked progress item once, caches it and stays on the ITP point without it', async () => {
+  const uuid = {
+    itp: '88888888-8888-4888-8888-888888888888',
+    item: '99999999-9999-4999-8999-999999999999',
+  };
+  const wirRow = wir({ itpPointId: uuid.itp });
+  const pointRow = { id: uuid.itp, siteId: 'site-1', code: 'ITP-007', title: 'Synthetic linked point',
+    siteProgressItemId: uuid.item };
+  const item = { id: uuid.item, description: 'Synthetic activity', code: 'ACT-01' };
+  const pointLink = new RegExp(
+    `<button type="button" data-command="itp-open" data-id="${uuid.itp}">ITP-007 · Synthetic linked point</button>`);
+  const itemLink = new RegExp(
+    `data-command="core-detail" data-module="progress" data-id="${uuid.item}"[^>]*>Synthetic activity · ACT-01</button>`);
+  // The real shell sections run against a fake API: the WIR context builder, the
+  // reference loader and the detail opener.
+  const shell = ({ progress = true, record = item } = {}) => {
+    const calls = [], modals = [];
+    const context = {
+      session: { user: { id: 'user-1' } }, siteId: 'site-1', state: { memberAccess: {} },
+      role: () => 'viewer',
+      moduleVisible: name => name !== 'documents' && (name !== 'progress' || progress),
+      t, esc, language: 'it', offline: false, navigator: { onLine: true },
+      wirPlacesCache: new Map(), wirNcrCache: new Map(),
+      wirReferenceCache: new Map(), wirReferenceLoading: new Map(),
+      QUALITY_WIR_LIST_LIMIT: 500, QUALITY_NCR_LIST_LIMIT: 500, QUALITY_ITP_LIST_LIMIT: 500,
+      wirDetailMarkup, modalVersion: 0,
+      showModal: (title, content, options = {}) => { modals.push({ title, content, options }); },
+      errorMessage: error => String(error?.message ?? error),
+      freshApi: {
+        listPlaces: async () => [], listAssets: async () => [], listDocuments: async () => [],
+        listQualityNcrs: async () => [], listQualityWirs: async () => [],
+        // The bounded list does not carry the point: the detail reads it by id.
+        listQualityItpPoints: async () => [],
+        getQualityWir: async () => wirRow,
+        getQualityItpPoint: async id => { calls.push(['itp', id]); return pointRow; },
+        getProgress: async id => {
+          calls.push(['progress', id]);
+          if (!record) throw Object.assign(new Error('Not found'), { status: 404 });
+          return record;
+        },
+      },
+    };
+    runInNewContext([
+      slice('async function loadReferenceMembers(selected) {', 'async function loadQuality(selected, filters) {'),
+      slice('function wirViewContext(extra = {}) {', 'function wirCacheKey('),
+      slice('async function loadWirPlaces(selected, { force = false } = {}) {', 'async function loadWirs(selected, filters) {'),
+      slice('async function showWirDetail(id) {', '// The bytes travel'),
+    ].join('\n'), context);
+    return {
+      calls, modals, context,
+      open: () => runInNewContext("showWirDetail('wir-1')", context),
+    };
+  };
+
+  // Module visible, item found: the chain is complete, the single item is read
+  // once and stays in the cached context for the next detail.
+  const found = shell();
+  await found.open();
+  assert.equal(found.modals.at(-1).title, 'WIR-0001');
+  assert.match(found.modals.at(-1).content, pointLink);
+  assert.match(found.modals.at(-1).content, itemLink);
+  assert.deepEqual(found.calls.filter(([kind]) => kind === 'progress'), [['progress', uuid.item]]);
+  const cached = found.context.wirReferenceCache.get('user-1:site-1').progressItems;
+  assert.equal(cached.length, 1);
+  assert.equal(cached[0].id, uuid.item);
+  await found.open();
+  assert.equal(found.calls.filter(([kind]) => kind === 'progress').length, 1, 'the cached context is reused');
+  assert.match(found.modals.at(-1).content, itemLink);
+  assert.doesNotMatch(visibleText(found.modals.at(-1).content), uuidPattern);
+
+  // Progress module denied: the item is never read and the detail stays on the point.
+  const denied = shell({ progress: false });
+  await denied.open();
+  assert.equal(denied.modals.at(-1).title, 'WIR-0001');
+  assert.match(denied.modals.at(-1).content, pointLink);
+  assert.equal(denied.modals.at(-1).content.includes('data-command="core-detail"'), false);
+  assert.deepEqual(denied.calls.filter(([kind]) => kind === 'progress'), []);
+
+  // Item missing: the read fails closed and the detail still opens on the point.
+  const missing = shell({ record: null });
+  await missing.open();
+  assert.equal(missing.modals.at(-1).title, 'WIR-0001');
+  assert.match(missing.modals.at(-1).content, pointLink);
+  assert.equal(missing.modals.at(-1).content.includes('data-command="core-detail"'), false);
+  // The failed read is not surfaced: the detail opens as usual, not as an error.
+  assert.equal(missing.modals.at(-1).options.detail, true);
+  assert.doesNotMatch(missing.modals.at(-1).content, /Not found|404/);
+  assert.doesNotMatch(visibleText(missing.modals.at(-1).content), uuidPattern);
 });
 
 test('the shell loads ITP points for the create select and detail and invalidates ITP after changes', () => {
