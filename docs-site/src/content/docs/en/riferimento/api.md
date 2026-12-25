@@ -200,7 +200,7 @@ The `200` response contains the updated outgoing asset with `successorId` and `e
 | GET | `/api/tasks/{id}` | member | Includes the event history |
 | POST | `/api/tasks/{id}/transition` | owner/editor/verifier | `{ to, note?, reason? }` |
 
-`POST /api/tasks` accepts the names `executor` and `verifier` together with the identifiers `executor_id` and `verifier_id`: the names stay on the task as a readable reference, the identifiers link it to accounts and are the ones that count for permissions. With identifiers, review and reopening belong to the designated reviewer or an owner; without identifiers — a task assigned by free name — only owners can do it. Executor and reviewer must remain two different people by identifier too, otherwise the answer is `400 SEPARATE_PEOPLE_REQUIRED`. `GET /api/sites/{id}/assignable` is the list the creation form uses: active members only, without emails, for owners, editors and verifiers; `/members` stays reserved to owners and keeps the emails.
+`POST /api/tasks` accepts the names `executor` and `verifier` together with the identifiers `executor_id` and `verifier_id`: the names stay on the task as a readable reference, the identifiers link it to accounts and are the ones that count for permissions. With identifiers, review and reopening belong to the designated verifier or an owner; without identifiers — a task assigned by free name — only owners can do it. Executor and verifier must remain two different people by identifier too, otherwise the answer is `400 SEPARATE_PEOPLE_REQUIRED`. `GET /api/sites/{id}/assignable` is the list the creation form uses: active members only, without emails, for owners, editors and verifiers; `/members` stays reserved to owners and keeps the emails.
 
 ### Task locations
 
@@ -667,7 +667,7 @@ Reuse the same `batchId` UUID and content to retry an approval. Applying again r
 
 ## Fitness
 
-Employee certifications are managed from the **Fitness** view. Reading is open to owners, editors and verifiers; writing to owners and editors. The `viewer` role has no access: certifications are personal records and the response is `403 CERT_FORBIDDEN`.
+Employee certifications are managed from the **Fitness & certifications** view. Reading is open to owners, editors and verifiers; writing to owners and editors. The `viewer` role has no access: certifications are personal records and the response is `403 CERT_FORBIDDEN`.
 
 | Method | Path | Access | Notes |
 | :-- | :-- | :-- | :-- |
@@ -769,7 +769,7 @@ Rows with `entity_type` `document` and `document_revision` record creation, issu
 
 Each row carries `entity_type`, `entity_id`, `action` (`create`, `update`, `delete`, `read`), `at`, `actor` — the identifier of the user who wrote —, `actor_name` — the user's name, taken from the users table and `null` when the user is no longer present — and `changes`, a JSON object. On `create` it holds the filled fields of the created row; on `delete` the whole row as it was before; on `update` only the fields that changed, as `{ "field": { "from": …, "to": … } }`, without `id`, `site_id`, `created_at`, `updated_at` and `deleted_at`. On `read` it holds `{ "attachment": { "id": …, "filename": … } }`, with `entity_type` `hse_event` or `hse_inspection` and the `entity_id` of the event or inspection: it describes only the object opened, with no copy of the row and no data about people. The metadata list (`GET /api/attachments`) does not write a read. An edit that changes no field is still recorded, with empty `changes`. Purchase order transitions also write the `note` sent into `changes`, when there is one.
 
-The interface uses the same endpoint in the **Latest changes** panel of the HSE, Fitness and Tools views, with `limit=20` and no `entity_id`; further pages are read with `offset`. Reads of HSE event attachments appear in the panel as the `read` action, with the file name; reads of inspection attachments do not, because the panel filters events, and are read with `entity_type=hse_inspection`.
+The interface uses the same endpoint in the **Latest changes** panel of the HSE, Fitness & certifications and Tools views, with `limit=20` and no `entity_id`; further pages are read with `offset`. Reads of HSE event attachments appear in the panel as the `read` action, with the file name; reads of inspection attachments do not, because the panel filters events, and are read with `entity_type=hse_inspection`.
 
 Deletion is therefore **logical** for the four deletable types — HSE events, certificates, tools from the register and HSE assets: the row disappears from the lists, the counters and the details and later reads return the module's “not found” code, but it stays readable in the audit register. Legacy medical certificates excluded by H3-6d are the exception: their rows and audit entries stay stored, but those entries are excluded from every register read and count, filtered or unfiltered, pagination included. Dedicated codes of the register: `AUDIT_INVALID` (400) for a non-UUID identifier, an unknown `entity_type` or invalid filters.
 

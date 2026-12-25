@@ -48,7 +48,7 @@ Per il significato dei ruoli e della tabella **Accessi per modulo** vedi [Utenti
 | Registro NCR | `quality` | Modulo stretto · per ruolo | Scrivono owner ed editor; accettazione, rifiuto e verifica richiedono la capacità `verify`; la verifica vuole nota e allegato | `v0.2.0` |
 | Richieste di ispezione (WIR) | `quality` (vista `wirs`) | Modulo stretto · per ruolo | La richiesta non si modifica e dopo l'ispezione gli allegati sono congelati; l'elenco è limitato a 500 righe | `v0.2.0` (legame con ITP e avanzamento `#391`, `#427`) |
 | Punti ITP | `quality` (vista `itp`) | Modulo stretto · per ruolo | Un hold non rilasciato blocca le dichiarazioni di avanzamento sulla voce collegata; il rilascio richiede una WIR collegata con esito `passed` o `closed`; vista solo online | `#383` (registro), `#389` (vista) |
-| Rimanenze (punch list) | `quality` (vista `punch`) | Modulo stretto · per ruolo | Una rimanenza bloccante non terminale blocca rilascio e uso dell'area collegata; vista solo online | `#392` (registro), `#393` (vista) |
+| Elenco pendenze (Punch list) | `quality` (vista `punch`) | Modulo stretto · per ruolo | Una rimanenza bloccante non terminale blocca rilascio e uso dell'area collegata; vista solo online | `#392` (registro), `#393` (vista) |
 | Lookahead settimanale e PPC | `tasks` (vista `lookahead`) | Disponibile con `tasks` · per ruolo | Propongono e pubblicano owner ed editor, chiudono owner e verificatori; una sola pubblicazione per cantiere e settimana; il PPC non tratta zero come 100%; vista solo online | `#395` (vista), `#398` (azioni), `#428`–`#430` (vincoli e orizzonte) |
 | Eccezioni | `quality` (vista `exceptions`) | Modulo stretto | Sette regole cross-modulo, ognuna legge il proprio modulo: senza fonte dati la regola resta **Dato non disponibile** e non produce un falso zero; vista solo online | `#397` (aggregatore), `#399` (vista), `#418` (certificazioni scadute), `#421` (catalogo e copertura) |
 | Comunicazione cliente | nessun modulo stretto | Disponibile · per ruolo | Solo online; compongono e inviano in revisione owner ed editor, solo l'owner approva o respinge; l'invio avviene una volta sola; modelli di testo e documento allegato alla bozza restano via API | `v0.2.0` |
@@ -68,7 +68,7 @@ Per il significato dei ruoli e della tabella **Accessi per modulo** vedi [Utenti
 | Modifica o eliminazione di attività ed eliminazione delle voci di diario | Assente | Le voci di diario si correggono, non si eliminano |
 | Gestione dei membri del cantiere nell'interfaccia | Solo API | Ruoli e appartenenze si gestiscono via API, riservati agli owner |
 | Mappatura membro–dipendente | Solo API | L'interfaccia non espone né la mappatura né il filtro |
-| Funzionamento offline delle viste dei moduli core | Assente | Deviazioni, Avanzamento, Prenotazioni ore, Impatti economici, Attrezzature, Idoneità, HSE, Logistica, Corrispondenza, Punti ITP, Rimanenze, Lookahead settimanale ed Eccezioni richiedono la connessione |
+| Funzionamento offline delle viste dei moduli core | Assente | Deviazioni, Avanzamento, Prenotazioni ore, Impatti economici, Attrezzature, Idoneità, HSE, Logistica, Corrispondenza, Punti ITP, Elenco pendenze, Lookahead settimanale ed Eccezioni richiedono la connessione |
 
 ## Fonti
 
