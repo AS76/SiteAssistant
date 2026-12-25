@@ -14,18 +14,18 @@ What it is for: recognizing which account and user type you are working with, an
 The **Your account** section shows:
 
 - the **name** and **email** of the signed-in account;
-- the **user type** for the selected site: **Owner**, **Editor**, **Verifier** or **Viewer**;
+- the **user type** for the selected site: **Site administrator**, **Editor**, **Verifier** or **Viewer**;
 - the **Change password** button;
 - the **Security** button, which opens the account's passkeys;
 - where the notice has changed in a way that requires fresh acknowledgement, or a processing requires separate consent, the screen that blocks access to the data asks for confirmation or consent; separate consent can be withdrawn from the same screen or from **Settings**.
 
-The user type is the one for the site chosen in the selector at the top: the same account can be Owner on one site and Viewer on another. If you have no role on the selected site, the window says so.
+The user type is the one for the site chosen in the selector at the top: the same account can be Site administrator on one site and Viewer on another. If you have no role on the selected site, the window says so.
 
 To change the password you need the current password and a new password, different and at least **12 characters** long. Saving closes the other sessions. If the application asks you to change the password, the banner at the top remains a quick route to the same form; if you close it, the button stays here.
 
 ## Site settings
 
-To change the time zone and the start of the operational day, you need an internet connection and the **Owner** role on the selected site.
+To change the time zone and the start of the operational day, you need an internet connection and the **Site administrator** role on the selected site.
 
 1. Select the site and open the **gear** in the top right.
 2. In **Site settings**, choose a **Site time zone** from the list or enter an IANA identifier such as `Europe/London`.
@@ -36,13 +36,13 @@ The saved settings apply to all members of the site. See [The operational day](.
 
 ## Module access preset
 
-With the **Owner** role, the same panel shows a **Module access preset** section. Choose between **Minimal** (Overview, Sites, Tasks and Diary only), **Standard** (every module except those requiring an explicit tick) and **Full** (all modules), then press **Save preset**. A new site starts on **Minimal**.
+With the **Site administrator** role, the same panel shows a **Module access preset** section. Choose between **Minimal** (Overview, Sites, Tasks and Diary only), **Standard** (every module except those requiring an explicit tick) and **Full** (all modules), then press **Save preset**. A new site starts on **Minimal**.
 
 The preset defines the default access of the site's members: decisions already recorded for a member in the [Module access](../../concetti/utenti-ruoli/#module-access) table are never changed. Existing sites without a preset were moved to **Standard** by migration 113, without changing explicit presets or creating explicit decisions for members. After saving, the access matrix is refreshed. The section is unavailable offline.
 
 ## Assistant
 
-The **Assistant** section shows the selected site's name in the heading. Editors, Verifiers and Viewers see the **On** or **Off** status. Changing the settings requires a connection and the **Owner** role.
+The **Assistant** section shows the selected site's name in the heading. Editors, Verifiers and Viewers see the **On** or **Off** status. Changing the settings requires a connection and the **Site administrator** role.
 
 1. Select the site and open **Settings** using the gear.
 2. Under **Assistant**, use **Enable the assistant for this site** to turn it on or off.
@@ -51,7 +51,7 @@ The **Assistant** section shows the selected site's name in the heading. Editors
 
 Changes apply to all members of that site and are recorded in the audit log. Answering questions also requires a model provider configured on the server. See [Data assistant](../assistente-ai/).
 
-Before enabling the assistant, the **Owner** sees the processing disclosure panel with provider, model, verified region, data categories sent, retention, usage and notice version, and must tick the explicit acknowledgement. If the server reports the disclosure missing or not covered by the approved notice, enabling stays disabled and the reason is shown. A site already enabled without an authorization, or with a stale one, shows the missing or stale status and stays blocked from chat until the owner acknowledges again; on an already enabled and currently authorized site, changing only the response timeout needs no new acknowledgement. The check runs on the server before every provider call: changing provider, model, region, categories, retention, usage, notice version or the resolved endpoint configuration invalidates the authorization until a new acknowledgement, with no automatic fallback to another provider, model, region, retention or version. The declaration is an operator attestation read by the software, not independent verification of the provider contract, data processing agreement (DPA), actual region or notice.
+Before enabling the assistant, the **Site administrator** sees the processing disclosure panel with provider, model, verified region, data categories sent, retention, usage and notice version, and must tick the explicit acknowledgement. If the server reports the disclosure missing or not covered by the approved notice, enabling stays disabled and the reason is shown. A site already enabled without an authorization, or with a stale one, shows the missing or stale status and stays blocked from chat until the owner acknowledges again; on an already enabled and currently authorized site, changing only the response timeout needs no new acknowledgement. The check runs on the server before every provider call: changing provider, model, region, categories, retention, usage, notice version or the resolved endpoint configuration invalidates the authorization until a new acknowledgement, with no automatic fallback to another provider, model, region, retention or version. The declaration is an operator attestation read by the software, not independent verification of the provider contract, data processing agreement (DPA), actual region or notice.
 
 ## Setting currency and format
 
@@ -94,7 +94,7 @@ The settings apply to amounts:
 - the **Open claims** and **Settled** counters in the Overview;
 - the totals and details of **Cost impacts**.
 
-The **separators** also apply to hours, percentages and counts: **Work produced** and the **site report**, **Site progress**, **Time bookings**, **Deviations** and the tables of the other views. The choice does not change values, dates or calculations.
+The **separators** also apply to hours, percentages and counts: **Work produced** and the **site report**, **Site progress**, **Time entries**, **Deviations** and the tables of the other views. The choice does not change values, dates or calculations.
 
 ## The currency does not convert
 

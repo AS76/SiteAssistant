@@ -1,101 +1,101 @@
 ---
-title: Time bookings
-description: View hours summaries and scheduled attendance, and book hours against a progress item.
+title: Time entries
+description: View hours summaries and scheduled attendance, and log hours against a progress item.
 ---
 
 import Shot from '../../../../components/Shot.astro';
 
-**Time bookings** (**Hours** in the navigation) shows site-wide totals. **Worker names and individual hours** access opens the detail by operational day and employee, as shown below. Work days and progress items come from the planning import.
+**Time entries** (**Hours** in the navigation) shows site-wide totals. **Worker names and individual hours** access opens the detail by operational day and employee, as shown below. Work days and progress items come from the planning import.
 
 <Shot
   src="/images/2026-11/en/bookings-desktop.png"
-  alt="Time bookings filtered by company and day, with the app total, the day summary, named bookings and the hour columns; in this capture the source hours are unavailable and the variance reads as not calculable"
-  caption="Named booking detail. The app total follows the selected filters. The day summary shows the variance and labels each figure by source." width="1440" height="1120" />
+  alt="Time entries filtered by company and day, with the app total, the day summary, named time entries and the hour columns; in this capture the source hours are unavailable and the variance reads as not calculable"
+  caption="Named time entry detail. The app total follows the selected filters. The day summary shows the variance and labels each figure by source." width="1440" height="1120" />
 
 ## Viewing the hours summary
 
-If you have access to **Time bookings** without the **Worker names and individual hours** permission, the view opens with a daily summary covering the last 30 days, including the current operational day.
+If you have access to **Time entries** without the **Worker names and individual hours** permission, the view opens with a daily summary covering the last 30 days, including the current operational day.
 
 1. Under **Group by**, choose **Company**, **Day** or **Period**. **Period** shows a single total for the range.
 2. Set **From** and **To**. The range includes both dates and can cover 1 to 366 days.
-3. Press **Show summary** to read **Hours worked (source)**, **Uncovered hours (source)** and **Hours booked (source)**.
+3. Press **Show summary** to read **Hours worked (source)**, **Uncovered hours (source)** and **ERP booked hours**.
 
 The summary contains source totals only, with no worker names. If a value is missing from any work day in a group, the total for that column is unavailable.
 
 The default range ends on the [site's current operational day](../../amministrazione/configurare-cantiere/#the-operational-day).
 
-In the named view, filter by company and operational date range. The total adds the hours booked in the app for the displayed records. The company comes from the worker record linked to the site attendance entry. Rows with no company can be selected under **Not available**.
+In the named view, filter by company and operational date range. The total adds the hours logged in the app for the displayed records. The company comes from the worker record linked to the site attendance entry. Rows with no company can be selected under **Not available**.
 
 ## Site attendance
 
-The workers scheduled for the current operational day, with company, shift and scheduled times, are read in the **Site attendance** view, described in [Site attendance](../../moduli/presenze/). The module access is independent of **Time bookings** and **Worker names and individual hours**.
+The workers scheduled for the current operational day, with company, shift and scheduled times, are read in the **Site attendance** view, described in [Site attendance](../../moduli/presenze/). The module access is independent of **Time entries** and **Worker names and individual hours**.
 
-## Source hours and app hours
+## ERP export hours and hours logged in the app
 
 What it is for: telling apart the hours that come from the export from those entered in SiteAssistant, without mixing them up.
 
 Every group has a summary row with five values:
 
 - **Hours worked (source)**: the clocked hours of the imported work day;
-- **Hours booked (source)**: hours already booked in the planning export;
-- **Hours booked in app**: bookings entered in SiteAssistant, editable;
-- **Uncovered hours (source)**: hours worked that the export does not cover with a booking; this is the export snapshot and does not indicate today's availability;
-- **Variance**: **hours worked − (source booked hours + app booked hours)**.
+- **ERP booked hours**: hours already allocated in the planning export;
+- **Hours logged in the app**: time entries entered in SiteAssistant, editable;
+- **Uncovered hours (source)**: hours worked that the export does not cover with ERP booked hours; this is the export snapshot and does not indicate today's availability;
+- **Variance**: **hours worked − (ERP booked hours + hours logged in the app)**.
 
-Read the variance like this: **positive** means work without allocation, **negative** means booked beyond hours worked, **zero** means worked and booked hours match.
+Read the variance like this: **positive** means work without allocation, **negative** means logged beyond hours worked, **zero** means worked and logged hours match.
 
 If a source total is missing — even on a single work day of the group — the variance is **not calculable**. The application does not treat a missing value as zero: an incomplete summary stays incomplete and says so.
 
-## Booking hours in the app
+## Logging hours in the app
 
 What it is for: attributing the hours an employee worked on a given day to a progress item.
 
-1. Open **Time bookings**. On a phone the item is called **Hours**.
-2. In the **Book hours in app** form, choose the **work day / attendance**: the list shows date, employee, shift and start time.
+1. Open **Time entries**. On a phone the item is called **Hours**.
+2. In the **Log hours in app** form, choose the **work day / attendance**: the list shows date, employee, shift and start time.
 3. Choose the **progress item** to charge the hours to.
-4. Enter the **hours booked in app**. The field accepts half hours; the **−0.5 hours**, **+0.5 hours** and **+1 hour** buttons adjust the value without typing.
-5. Press **Book hours in app**. The booking appears in the day and employee group, and the summary refreshes.
+4. Enter the **hours logged in the app**. The field accepts half hours; the **−0.5 hours**, **+0.5 hours** and **+1 hour** buttons adjust the value without typing.
+5. Press **Log hours in app**. The time entry appears in the day and employee group, and the summary refreshes.
 
-The **Operational day** menu filters the list to a single day; **All operational days** shows the groups from the most recent date. The list loads every booking of the site, not just the first page.
+The **Operational day** menu filters the list to a single day; **All operational days** shows the groups from the most recent date. The list loads every time entry of the site, not just the first page.
 
-:::caution[If you cannot book]
-- **No form at the top of the page:** check that you are an owner or editor with access to **Time bookings** and **Worker names and individual hours**. The site also needs imported work days and progress items.
+:::caution[If you cannot log hours]
+- **No form at the top of the page:** check that you are an owner or editor with access to **Time entries** and **Worker names and individual hours**. The site also needs imported work days and progress items.
 - **Message about prerequisites:** imported work days and progress items are required. An administrator must complete the import.
-- **Duplicate booking:** a booking already exists for that work day and that same item. Change the hours on the existing booking instead of creating a second one.
+- **Duplicate time entry:** a time entry already exists for that work day and that same item. Change the hours on the existing entry instead of creating a second one.
 - **Work day and item from different sites:** pick a work day and an item from the same site.
 :::
 
 ## Reading and correcting
 
-What it is for: comparing the app hours with the source and fixing a wrong booking.
+What it is for: comparing the app hours with the source and fixing a wrong time entry.
 
 1. Find the group: the heading shows **date · employee**.
-2. Read the summary row: worked, source booked, app booked, uncovered and variance.
-3. Compare the rows below the summary: employee, progress item and hours booked in app.
-4. To delete a booking, press **Delete** on the row.
-5. Confirm in **Delete booking**. The operation cannot be undone from the interface.
+2. Read the summary row: worked, ERP booked, logged in the app, uncovered and variance.
+3. Compare the rows below the summary: employee, progress item and hours logged in the app.
+4. To delete a time entry, press **Delete** on the row.
+5. Confirm in **Delete time entry**. The operation cannot be undone from the interface.
 
-The summary counts each work day of the group once, even when a work day has several bookings. A group can appear with no rows: the work day exists, but no hour is allocated yet.
+The summary counts each work day of the group once, even when a work day has several time entries. A group can appear with no rows: the work day exists, but no hour is allocated yet.
 
 :::caution[If totals do not add up]
 - **The variance is per group.** It is calculated for that date and employee; for the site picture use **All operational days** and compare the groups.
 - **“Not calculable” is not zero.** It means at least one source total is missing: check the work day import.
-- **Uncovered hours are not availability.** They are the export snapshot: a work day can look uncovered even if hours were booked after the import.
+- **Uncovered hours are not availability.** They are the export snapshot: a work day can look uncovered even if hours were logged after the import.
 - **If the list is empty**, the site has no work days or progress items yet: it is not a filter problem.
-- **Hours are booked against the imported work day**: a booking cannot be created without one.
+- **Hours are logged against the imported work day**: a time entry cannot be created without one.
 :::
 
 ## Overview
 
-The Overview counts the **hours booked in app over the last six weeks**, and the hours-by-week chart places, for each week, the app booked hours beside the source hours worked. The two measures stay separate: the first is editable from the application, the second is the export's. See [Overview](../../moduli/panoramica/).
+The Overview counts the **hours logged in the app over the last six weeks**, and the hours-by-week chart places, for each week, the hours logged in the app beside the source hours worked. The two measures stay separate: the first is editable from the application, the second is the export's. See [Overview](../../moduli/panoramica/).
 
 ## Who can do what
 
 | Action | Role | Module access |
 | :-- | :-- | :-- |
-| View the summary of source hours | Every site member | **Time bookings**. The view shows the summary when **Worker names and individual hours** is off |
-| View individual work days and bookings | Every site member | **Time bookings** and **Worker names and individual hours** |
-| Book hours in app or delete a booking | owner, editor | **Time bookings** and **Worker names and individual hours** |
+| View the summary of source hours | Every site member | **Time entries**. The view shows the summary when **Worker names and individual hours** is off |
+| View individual work days and time entries | Every site member | **Time entries** and **Worker names and individual hours** |
+| Log hours in app or delete a time entry | owner, editor | **Time entries** and **Worker names and individual hours** |
 | View scheduled attendance | Every site member | **Site attendance** |
 
 Owners already have these permissions. For other members, an owner grants them from [Module access](../../concetti/utenti-ruoli/#module-access).
@@ -104,8 +104,8 @@ Work day and employee data come from the import: for the format see [Import a pl
 
 ## Roadmap for hours thresholds
 
-Bookings keep their existing validations. Discrepancies in hours do not trigger an automatic block. Before defining a threshold, the product needs rules for missing hours, corrections and authorized exceptions.
+Time entries keep their existing validations. Discrepancies in hours do not trigger an automatic block. Before defining a threshold, the product needs rules for missing hours, corrections and authorized exceptions.
 
-- **Informational anomalies** flag a discrepancy while bookings can continue.
+- **Informational anomalies** flag a discrepancy while logging can continue.
 - **Checks** ask a responsible person to review or reconcile the hours and record the decision.
 - **Operational blocks** would prevent a specific action under an approved rule, with a defined scope and exception process.

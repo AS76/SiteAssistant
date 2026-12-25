@@ -13,7 +13,7 @@ Every site member granted the **Site attendance** module. It is a read-only view
 
 ## Required permissions
 
-The **Site attendance** (`workforce_presence`) module access. It is independent of **Time bookings** and **Worker names and individual hours**, and it is granted member by member from the [Module access](../../concetti/utenti-ruoli/#module-access) table. A member without the module does not see the entry in the navigation, and a direct link shows **Module unavailable**.
+The **Site attendance** (`workforce_presence`) module access. It is independent of **Time entries** and **Worker names and individual hours**, and it is granted member by member from the [Module access](../../concetti/utenti-ruoli/#module-access) table. A member without the module does not see the entry in the navigation, and a direct link shows **Module unavailable**.
 
 ## Prerequisites
 
@@ -38,8 +38,8 @@ The view is a single screen: the heading with the operational day date and the t
 
 ## Limitations and known behaviour
 
-- **Current day only.** The view has no date filter: it shows the current operational day and nothing else. Past days are read in [Time bookings](../prenotazioni-ore/).
-- **Scheduled times only.** The table shows the scheduled start and finish, not the hours worked: hours are read in Time bookings.
+- **Current day only.** The view has no date filter: it shows the current operational day and nothing else. Past days are read in [Time entries](../prenotazioni-ore/).
+- **Scheduled times only.** The table shows the scheduled start and finish, not the hours worked: hours are read in Time entries.
 - **Read-only data.** Attendance and employees come from the planning import and are not edited or deleted from the interface.
 - **Unlabelled shift.** When the imported attendance has no shift, the cell shows **Not available**.
 - **Missing company.** The company comes from the record of the person linked to the attendance; when it is missing, the cell shows **Not available**.
@@ -47,7 +47,7 @@ The view is a single screen: the heading with the operational day date and the t
 
 ## Related links
 
-- [Time bookings](../prenotazioni-ore/): the hours worked and booked on the same attendance.
+- [Time entries](../prenotazioni-ore/): the hours worked and the hours logged on the same attendance.
 - [Import a planning export](../../amministrazione/import-pianificazione/): where attendance comes from.
 - [Configure a site](../../amministrazione/configurare-cantiere/): the site's time zone and operational day cutoff.
 - [Users, roles and module access](../../concetti/utenti-ruoli/): who grants the module access.

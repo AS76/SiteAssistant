@@ -265,7 +265,7 @@ test('list markup escapes hostile values and uses distinct empty states without 
   assert.equal(PUNCH_LIST_LIMIT, 500);
   const page = Array.from({ length: PUNCH_LIST_LIMIT }, (_, index) => punch({ id: `punch-${index}` }));
   const limited = punchListMarkup(page, context('viewer'));
-  assert.match(limited, /al massimo 500 rimanenze/);
+  assert.match(limited, /al massimo 500 voci/);
   assert.doesNotMatch(limited, /punch-summary/);
 
   const counts = punchListMarkup([
@@ -274,8 +274,8 @@ test('list markup escapes hostile values and uses distinct empty states without 
     punch({ id: 'p-3', status: 'closed', severity: 'minor' }),
   ], context('viewer'));
   assert.match(counts, /Aperti 2/);
-  assert.match(counts, /Bloccanti 1/);
-  assert.match(counts, /bloccanti 1 · maggiori 1 · minori 0/);
+  assert.match(counts, /Bloccanti aperti 1/);
+  assert.match(counts, /Bloccanti totali 1 · maggiori 1 · minori 0/);
 });
 
 test('status, severity and event labels cover server values and unknown values', () => {
@@ -572,7 +572,7 @@ function submit2() {
 
 test('the service worker, browser allowlists and styles ship the punch module', () => {
   assert.match(swSource, /'\.\/punch-list-ui\.mjs'/);
-  assert.match(swSource, /const VERSION = 'siteassistant-v15-153';/);
+  assert.match(swSource, /const VERSION = 'siteassistant-v15-154';/);
   const swVersion = Number(/const VERSION = 'siteassistant-v15-(\d+)'/.exec(swSource)?.[1]);
   assert.ok(swVersion > 132, `cache version ${swVersion}`);
   assert.match(browserC03, /'punch-list-ui\.mjs'/);

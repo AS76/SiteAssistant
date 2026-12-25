@@ -13,14 +13,14 @@ A cosa serve: capire quanto è avanti ogni elemento e quante ore ha assorbito.
 
 1. Apri **Avanzamento** dalla navigazione.
 2. Scegli un **Nodo WBS** per vedere le sole voci collegate direttamente. Attiva **Includi discendenti** per vedere anche le voci collegate ai nodi sottostanti. Sotto il filtro compare il perimetro con il numero di voci mostrate.
-3. Leggi per ogni riga descrizione, sezione, area PLC, percentuale e ore prenotate. Sopra l'elenco, una riga di riepilogo conta le voci visibili e quante sono dichiarate, verificate e ferme; ogni riga porta un badge con il suo stato: **Non dichiarata**, **Dichiarata**, **Verificata**, **Respinta** o **Ferma**, quando una voce dichiarata o respinta non si muove da almeno 14 giorni. Una voce verificata non risulta mai ferma: la verifica chiude la voce.
+3. Leggi per ogni riga descrizione, sezione, area PLC, percentuale e ore registrate in app. Sopra l'elenco, una riga di riepilogo conta le voci visibili e quante sono dichiarate, verificate e ferme; ogni riga porta un badge con il suo stato: **Non dichiarata**, **Dichiarata**, **Verificata**, **Respinta** o **Ferma**, quando una voce dichiarata o respinta non si muove da almeno 14 giorni. Una voce verificata non risulta mai ferma: la verifica chiude la voce.
 4. Apri una riga per il dettaglio: piano, scostamento, date e contrassegni.
 
 Il badge e il riepilogo sono una lettura, non una fonte: arrivano dall'endpoint di stato derivato dal server e seguono i filtri attivi. Se la lettura fallisce, le righe restano senza badge e il riepilogo sparisce, invece di mostrare tutte le voci come «non dichiarate». Chi vede solo il perimetro delle proprie attività legge un riepilogo che dichiara la sua copertura, non il totale del cantiere.
 
 <Shot
   src="/images/2026-12/progress-desktop.png"
-  alt="Vista Avanzamento con il riepilogo delle voci dichiarate e verificate, i badge di stato, il filtro Tutti i nodi WBS e le colonne Descrizione, Sezione, Area asset, Avanzamento e Ore prenotate"
+  alt="Vista Avanzamento con il riepilogo delle voci dichiarate e verificate, i badge di stato, il filtro Tutti i nodi WBS e le colonne Descrizione, Sezione, Area asset, Avanzamento e Ore registrate in app"
   caption="L'elenco dell'avanzamento mostra il riepilogo e il badge di stato di ogni voce; la barra indica la percentuale e l'origine importata o calcolata del valore." width="1440" height="900" />
 
 
@@ -40,7 +40,7 @@ Il dettaglio mostra:
 - l'avanzamento e l'avanzamento pianificato;
 - lo scostamento calcolato dalla sorgente;
 - le ore pianificate, se presenti;
-- le ore prenotate;
+- le ore registrate in app;
 - inizio e fine pianificati, inizio effettivo e ritardo previsto;
 - i contrassegni **File presenti**, **Note presenti** e **Deviazioni presenti**;
 - la **dichiarazione di avanzamento**, quando esiste, con autore, istante, stato ed esito della verifica (vedi sotto).
@@ -135,13 +135,13 @@ Il pulsante **Stampa PDF** compare nella **Panoramica** e nella vista **Avanzame
 Il report contiene due tabelle, un blocco **Lavoro prodotto** e una sezione di riconciliazione:
 
 - **Cockpit · effettivo e pianificato** — per ogni macro-area: numero di elementi, avanzamento effettivo, avanzamento pianificato e origine del valore (**Calcolato**, **Importato** o **Misto**).
-- **Lavoro prodotto** — tre misure in ore: **Pianificato a oggi**, **Prodotto** e **Ore prenotate**. Pianificato a oggi è ore pianificate × avanzamento pianificato; Prodotto è ore pianificate × avanzamento effettivo; Ore prenotate sono le ore registrate nell'app. Sotto, **Efficienza** è Prodotto diviso Ore prenotate e **Rispetto dei tempi** è Prodotto diviso Pianificato a oggi.
+- **Lavoro prodotto** — tre misure in ore: **Pianificato a oggi**, **Prodotto** e **Ore registrate**. Pianificato a oggi è ore pianificate × avanzamento pianificato; Prodotto è ore pianificate × avanzamento effettivo; Ore registrate sono le ore inserite nell'app. Sotto, **Efficienza** è Prodotto diviso Ore registrate e **Rispetto dei tempi** è Prodotto diviso Pianificato a oggi.
 - **Deviazioni** — per ogni macro-area: totale, aperte, chiuse o respinte e conteggio per stato.
 - **Cronologie incoerenti** — il conteggio delle due verifiche sulle date delle deviazioni e le prime dieci segnalazioni.
 
 L'effettivo di una macro-area è la media delle sue voci: quelle con un tipo di avanzamento usano il valore calcolato dagli step, le altre il valore importato. Le voci senza un valore mostrano **Non disponibile**; nel CSV la cella resta vuota.
 
-Il lavoro prodotto usa le ore pianificate delle voci o, quando la voce non ne ha, quelle del nodo WBS collegato. Se il cantiere non ha nessuna ora pianificata, al posto dei numeri compare un avviso; le voci prive di ore sono escluse e il loro numero è indicato sotto il blocco. Efficienza e Rispetto dei tempi restano vuoti quando il denominatore è zero o manca. Se le ore prenotate sono inferiori a quelle prodotte, il pannello avvisa che l'efficienza è parziale: possono mancare registrazioni.
+Il lavoro prodotto usa le ore pianificate delle voci o, quando la voce non ne ha, quelle del nodo WBS collegato. Se il cantiere non ha nessuna ora pianificata, al posto dei numeri compare un avviso; le voci prive di ore sono escluse e il loro numero è indicato sotto il blocco. Efficienza e Rispetto dei tempi restano vuoti quando il denominatore è zero o manca. Se le ore registrate sono inferiori a quelle prodotte, il pannello avvisa che l'efficienza è parziale: possono mancare registrazioni.
 
 Le deviazioni sono raggruppate per **area PLC**, perché i dati importati non hanno zona né sezione; quelle senza area finiscono in **Senza sezione**. **Chiuse / respinte** somma gli stati `closed` e `rejected`: respinta è uno stato finale. Una deviazione con stato mancante resta tra le aperte.
 

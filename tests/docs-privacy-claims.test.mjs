@@ -348,7 +348,7 @@ const REQUIRED = [
 
   // M2: instance kill switch, per-site default-off switch, no per-user switch.
   { id: 'M2', file: 'amministrazione/privacy-checklist.md', phrase: 'ASSISTANT_INSTANCE_DISABLED=1' },
-  { id: 'M2', file: 'amministrazione/privacy-checklist.md', phrase: 'disattivato per impostazione predefinita, che il proprietario può cambiare' },
+  { id: 'M2', file: 'amministrazione/privacy-checklist.md', phrase: 'disattivato per impostazione predefinita, che l\'amministratore del cantiere può cambiare' },
   { id: 'M2', file: 'amministrazione/privacy-checklist.md', phrase: 'non esiste un interruttore per singolo utente' },
   { id: 'M2', file: 'en/amministrazione/privacy-checklist.md', phrase: 'ASSISTANT_INSTANCE_DISABLED=1' },
   { id: 'M2', file: 'en/amministrazione/privacy-checklist.md', phrase: 'its own assistant switch, off by default, which its owner can change' },

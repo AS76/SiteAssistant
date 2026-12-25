@@ -11,9 +11,9 @@ The **data assistant** answers questions about the selected site's data. It read
 
 After you sign in, the **AI** button appears only if the assistant is on for the selected site. Below **1180 px**, it appears in the **top bar**, just before the settings gear. At **1180 px** and above, it appears at the bottom right. The button opens the **Data assistant** panel.
 
-The assistant is off by default, including on existing sites. All site members can see whether it is on in **Settings**, and the site **Owner** can change the setting. See [Assistant settings](../impostazioni/#assistant).
+The assistant is off by default, including on existing sites. All site members can see whether it is on in **Settings**, and the site's **Site administrator** can change the setting. See [Assistant settings](../impostazioni/#assistant).
 
-Before enabling it, the **Owner** sees the processing disclosure configured on the server for that site: provider, model, verified region, data categories sent, retention, data use and notice version. Activation requires an explicit acknowledgement; if the disclosure is missing or invalid, or the approved notice does not cover provider, region or version, the server reports the configuration ineligible and enabling stays disabled. The check is enforced by the server and applies to chat as well: a site already enabled without an authorization, or with a stale one, stays blocked and shows the missing or stale status until the owner acknowledges again. If provider, model, region, categories, retention, usage, notice version or the resolved endpoint configuration changes, the authorization becomes invalid until a new acknowledgement; there is no automatic fallback to another provider, model, region, retention or notice version. The declaration is an operator attestation read by the software, not independent verification of the provider contract, data processing agreement (DPA), actual region or notice.
+Before enabling it, the **Site administrator** sees the processing disclosure configured on the server for that site: provider, model, verified region, data categories sent, retention, data use and notice version. Activation requires an explicit acknowledgement; if the disclosure is missing or invalid, or the approved notice does not cover provider, region or version, the server reports the configuration ineligible and enabling stays disabled. The check is enforced by the server and applies to chat as well: a site already enabled without an authorization, or with a stale one, stays blocked and shows the missing or stale status until the owner acknowledges again. If provider, model, region, categories, retention, usage, notice version or the resolved endpoint configuration changes, the authorization becomes invalid until a new acknowledgement; there is no automatic fallback to another provider, model, region, retention or notice version. The declaration is an operator attestation read by the software, not independent verification of the provider contract, data processing agreement (DPA), actual region or notice.
 
 When a new notice acknowledgement is pending for a `substantial` change (or a missing or unknown class), the assistant stays blocked like the other data APIs: the server answers `409 PRIVACY_NOTICE_REACK_REQUIRED` and no data is read or sent to the provider until the person confirms the current version. A `new_consent` change needs separate, specific, revocable consent and is not treated as a generic acknowledgement: until an active grant exists for the current version and purpose the server answers `409 PRIVACY_CONSENT_REQUIRED`, and withdrawal restores the block. The class and consent metadata are operator or controller policy, not a legal approval or a declaration of compliance.
 
@@ -53,7 +53,7 @@ Suggestions change with the open view. Some examples:
 - in Tasks: "How many tasks are waiting for verification?";
 - in Deviations: "Which deviations are still open?";
 - in Site progress: "Which items are behind plan?";
-- in Time bookings: "How many hours have been booked in total?";
+- in Time entries: "How many hours have been logged in total?";
 - in Cost impacts: "How much has been claimed and settled?";
 - in Diary: "What was recorded in the diary yesterday?".
 
@@ -79,7 +79,7 @@ Record codes stay the same.
 - Only the **selected site**.
 - Only data permitted by your site role and module access.
 - Records from deviations, site progress, cost impacts, tasks, diary and project structure.
-- **Time bookings** access allows totals for app bookings. Individual booking records also require **Worker names and individual hours**.
+- **Time entries** access allows totals for hours logged in the app. Individual time entry records also require **Worker names and individual hours**.
 
 The server sends the model only part of the fields of these records: codes, statuses, amounts, dates and structured data. It does not send the names of the people linked to the records (task executor and verifier, deviation assignee) nor the free text of the diary (plan, actual, impediments, next step): the filter is applied on the server, and asking for those fields directly does not change the result.
 
@@ -95,7 +95,7 @@ It does not see other sites and does not read the content of photos and PDFs.
 
 :::caution[If the assistant does not answer]
 - If the **AI** button is missing, check the selected site and its status in the **Assistant** section of **Settings**.
-- If the panel says the assistant is not authorized or the authorization is no longer valid, the **Owner** must reopen **Settings → Assistant**, check the processing disclosure and acknowledge it again.
+- If the panel says the assistant is not authorized or the authorization is no longer valid, the **Site administrator** must reopen **Settings → Assistant**, check the processing disclosure and acknowledge it again.
 - If the request times out, the panel shows a message. Try again, perhaps with a narrower question.
 - If you see a message about too many requests, wait before trying again. If the service is unavailable, check your connection and report the problem to whoever administers the installation if it persists.
 - If the answer says "no such data in this site", check the selected site and the view you opened the panel from.

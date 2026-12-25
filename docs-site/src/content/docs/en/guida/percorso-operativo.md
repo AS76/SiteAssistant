@@ -15,7 +15,7 @@ View: activation page and **Sign in** form. Open the single-use link in the invi
 
 ## 2. Open Today and the Overview
 
-Views: **Today** (first screen, **La Regia** hub) and **Overview**. Today shows the queues of your role — to verify, my tasks, site, quality — and only the modules granted to you; the Overview shows indicators, deviations and progress by section. Details: [Overview](../../moduli/panoramica/#operational-flow) and [Reading the Overview](../funzioni-comuni/#reading-the-overview).
+Views: **Today** (first screen, **Site control** hub) and **Overview**. Today shows the queues of your role — to verify, my tasks, site, quality — and only the modules granted to you; the Overview shows indicators, deviations and progress by section. Details: [Overview](../../moduli/panoramica/#operational-flow) and [Reading the Overview](../funzioni-comuni/#reading-the-overview).
 
 ## 3. Take charge of the tasks
 
@@ -39,11 +39,11 @@ View: **Deviations**, **Execution** hub. Statuses and dates come from the source
 
 ## 8. Plan the week and read the PPC
 
-View: **Weekly lookahead**, **La Regia** hub. A commitment is proposed, a non-viewer member takes it, the outcome is closed with a structured cause and the week is published once per site and week; the PPC is computed from the published snapshot and never treats zero as 100%. Details: [Publishing the week](../../moduli/lookahead/#publishing-the-week) and [The PPC](../../moduli/lookahead/#the-ppc).
+View: **Weekly lookahead**, **Site control** hub. A commitment is proposed, a non-viewer member takes it, the outcome is closed with a structured cause and the week is published once per site and week; the PPC is computed from the published snapshot and never treats zero as 100%. Details: [Publishing the week](../../moduli/lookahead/#publishing-the-week) and [The PPC](../../moduli/lookahead/#the-ppc).
 
 ## 9. Check the exceptions
 
-View: **Exceptions**, **La Regia** hub. Seven cross-module rules, each reading its own module: if the data source is missing the rule stays **Unavailable data** and never produces a false zero. Details: [The seven rules](../../moduli/eccezioni/#the-seven-rules) and [Unavailable data, never a false zero](../../moduli/eccezioni/#unavailable-data-never-a-false-zero).
+View: **Exceptions**, **Site control** hub. Seven cross-module rules, each reading its own module: if the data source is missing the rule stays **Unavailable data** and never produces a false zero. Details: [The seven rules](../../moduli/eccezioni/#the-seven-rules) and [Unavailable data, never a false zero](../../moduli/eccezioni/#unavailable-data-never-a-false-zero).
 
 ## 10. Export and hand over
 

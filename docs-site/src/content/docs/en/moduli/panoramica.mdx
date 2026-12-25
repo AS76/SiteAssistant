@@ -15,7 +15,7 @@ Every site member: the view has no dedicated access and anyone with a role on th
 
 ## Required permissions
 
-No module access: the Overview is always present in the **La Regia** hub. The import actions remain reserved to owners and editors.
+No module access: the Overview is always present in the **Site control** hub. The import actions remain reserved to owners and editors.
 
 ## Prerequisites
 
@@ -28,16 +28,16 @@ What it is for: reading the site's day from the top down.
 
 1. Choose the site from the **selector at the top**.
 2. If you want to see only some blocks, press **Customize** and choose which ones to show and in what order: the choice is personal and applies to the selected site.
-3. Read the four financial and operational indicators: **Deviations in management**, **Hours booked in app**, **Open claims**, **Settled**.
+3. Read the four financial and operational indicators: **Deviations in management**, **Hours logged in the app**, **Open claims**, **Settled**.
 4. Read the four task counters: **To execute**, **To verify**, **Closed**, **Overdue**.
-5. Scroll the three charts: **Deviations by status**, **Progress by section**, **Hours booked in app and worked per week**, and the **Work produced** panel.
+5. Scroll the three charts: **Deviations by status**, **Progress by section**, **Hours logged in the app and worked per week**, and the **Work produced** panel.
 6. Finish with **Keep an eye on** and **The site at a glance**: tasks ordered by urgency and the summary of verified closures.
 
 On a phone the Overview opens from **More**.
 
 <Shot
   src="/images/2026-12/en/overview-kpi-definition-desktop.png"
-  alt="FITT-03 site overview with the financial indicators, the Hours booked in app indicator with its hours coverage detail, the Deviations by status, Progress by section and Hours booked in app and worked per week charts, and the Work produced panel"
+  alt="FITT-03 site overview with the financial indicators, the Hours logged in the app indicator with its hours coverage detail, the Deviations by status, Progress by section and Hours logged in the app and worked per week charts, and the Work produced panel"
   caption="The FITT-03 overview: financial indicators with hours coverage, deviations by status, progress by section, hours per week and, at the bottom, Work produced. This is an owner account: it also sees Import planning export." width="1348" height="936" />
 
 ## The indicators
@@ -45,19 +45,19 @@ On a phone the Overview opens from **More**.
 The four indicators count:
 
 - **Deviations in management**: deviations that are open, approved, in progress or with work completed; closed and rejected ones are left out. The **How it is counted** section gives the formula: In management = open + approved + in progress + work completed. The **Deviations by status** chart also counts closed deviations, so its total can be higher than the indicator;
-- **Hours booked in app**: sum of the hours booked in the application over the **last six weeks**, with the **h** suffix; under the value, the **hours coverage** detail says which weeks are displayed, how many hours cover the full period and how many fall outside the six-week window, and states the source coverage over days and hours. When the source does not record worked hours, the indicator warns that booking coverage cannot be verified. Hours worked and source booked hours stay separate measures, in the weekly chart;
+- **Hours logged in the app**: sum of the hours logged in the application over the **last six weeks**, with the **h** suffix; under the value, the **hours coverage** detail says which weeks are displayed, how many hours cover the full period and how many fall outside the six-week window, and states the source coverage over days and hours. When the source does not record worked hours, the indicator warns that logged hours coverage cannot be verified. Hours worked and ERP booked hours stay separate measures, in the weekly chart;
 - **Open claims**: claimed amount of claims not closed;
 - **Settled**: sum of the settlement amounts recorded on claims.
 
 The indicators stay four, but the grid follows the width: between **521 and 1100 px** they sit in two rows of two, as already happens below 520 px, while from **1101 px** up they go back to a single row.
 
-The **Hours booked in app and worked per week** panel covers the last six weeks and places, for each one, the hours booked in app beside the source hours worked. The two measures are not added together: the first is editable from the application, the second is the export's. See [Time bookings](../prenotazioni-ore/).
+The **Hours logged in the app and worked per week** panel covers the last six weeks and places, for each one, the hours logged in the app beside the source hours worked. The two measures are not added together: the first is editable from the application, the second is the export's. See [Time entries](../prenotazioni-ore/).
 
-Below the charts, the **Work produced** panel compares planned hours to date, produced hours and booked hours. It also shows **Efficiency** and **On schedule**, with a plain explanation of how to read them and a coverage note: efficiency uses app bookings for the full period, while source hours cover all available workdays and do not prove that all hours were booked. If the site has no planned hours, the panel says so instead of showing figures; if booked hours are lower than produced hours, it warns that efficiency is only partial. See [Site progress](../avanzamento/#planned-hours).
+Below the charts, the **Work produced** panel compares planned hours to date, produced hours and logged hours. It also shows **Efficiency** and **On schedule**, with a plain explanation of how to read them and a coverage note: efficiency uses hours logged in the app for the full period, while source hours cover all available workdays and do not prove that all hours were logged. If the site has no planned hours, the panel says so instead of showing figures; if logged hours are lower than produced hours, it warns that efficiency is only partial. See [Site progress](../avanzamento/#planned-hours).
 
 ## Customizing the blocks
 
-**Customize** opens the list of the eleven available blocks: the four indicators and seven panels (Deviations by status, Progress by section, Hours booked in app and worked per week, Work produced, Keep an eye on, The site at a glance, Today's diary). Tick or untick them, move them with the arrows and save. The four indicators stay at the top; the panels follow the chosen order. **Restore defaults** puts every block back in its original order. A block without data keeps its empty state instead of disappearing, and if the layout cannot be loaded the page shows the defaults.
+**Customize** opens the list of the eleven available blocks: the four indicators and seven panels (Deviations by status, Progress by section, Hours logged in the app and worked per week, Work produced, Keep an eye on, The site at a glance, Today's diary). Tick or untick them, move them with the arrows and save. The four indicators stay at the top; the panels follow the chosen order. **Restore defaults** puts every block back in its original order. A block without data keeps its empty state instead of disappearing, and if the layout cannot be loaded the page shows the defaults.
 
 ## Limitations and known behaviour
 
@@ -74,13 +74,13 @@ Below the charts, the **Work produced** panel compares planned hours to date, pr
 
 ## Exceptions
 
-The exceptions requiring attention today are collected in the [Exceptions](../eccezioni/) view in the **La Regia** hub: seven cross-module rules, active-site or all-accessible-sites scope, urgency and unavailable data kept distinct from zero. Every exception opens its source register.
+The exceptions requiring attention today are collected in the [Exceptions](../eccezioni/) view in the **Site control** hub: seven cross-module rules, active-site or all-accessible-sites scope, urgency and unavailable data kept distinct from zero. Every exception opens its source register.
 
 ## Related links
 
 - [Exceptions](../eccezioni/): the cross-module rules and unavailable data.
 - [Tasks and verification](../attivita/): the counters and the tasks in **Keep an eye on**.
-- [Time bookings](../prenotazioni-ore/): the source of the hours booked in app.
+- [Time entries](../prenotazioni-ore/): the source of the hours logged in the app.
 - [Site progress](../avanzamento/): progress by section and work produced.
 - [Site diary](../diario/): the **Today's diary** panel.
 - [Deviations](../deviazioni/): the indicator and the deviations chart.

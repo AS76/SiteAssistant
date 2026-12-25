@@ -32,7 +32,7 @@ La configurazione demo di SiteAssistant serve esclusivamente a **valutare il pro
 
 - Le presenti condizioni sono **descrittive**: non esiste una casella di accettazione e nessuna accettazione viene registrata; l'attivazione di un account non costituisce accettazione delle condizioni.
 - La **presa visione dell'informativa privacy** è un'azione **distinta dal consenso**: l'informativa non richiede consenso e la sua presa visione non è una condizione d'uso.
-- Nella configurazione demo l'**assistente AI è disattivato per impostazione predefinita**: nessun dato viene inviato a provider AI. Dove un proprietario lo attiva sulla propria installazione si applicano i controlli di autorizzazione descritti nell'[informativa privacy](../privacy-demo-informativa/).
+- Nella configurazione demo l'**assistente AI è disattivato per impostazione predefinita**: nessun dato viene inviato a provider AI. Dove un amministratore del cantiere lo attiva sulla propria installazione si applicano i controlli di autorizzazione descritti nell'[informativa privacy](../privacy-demo-informativa/).
 
 ## 6. Accesso e sospensione
 

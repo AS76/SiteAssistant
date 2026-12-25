@@ -192,7 +192,7 @@ test('overview renderer shows weekly app and worked hours separately, including 
   const context = await ui(), target = {};
   const data = { deviations: [], progress: [], claims: { open: 0, settled: 0 }, hours: [{ week: '2026-01-05', hours: 2 }], workDays: [day] };
   context.renderOverviewWidgets(target, ['kpi_booked_hours', 'hours_by_week'], data);
-  assert.match(target.innerHTML, /Ore prenotate in app: 2/);
+  assert.match(target.innerHTML, /Ore registrate in app: 2/);
   assert.match(target.innerHTML, /Ore lavorate \(sorgente\): 8/);
   assert.doesNotMatch(target.innerHTML, /(?:app|sorgente)\): 10/);
   context.renderOverviewWidgets(target, ['hours_by_week'], { ...data, workDays: [{ ...day, workTime: null }] });
@@ -225,7 +225,7 @@ test('overview uses the same displayed weeks for graph, KPI and outside-window h
     hoursCoverage: { appBookedHours: 8, bookedFrom: '2026-01-05', bookedTo: '2026-01-05',
       workDays: 7, sourceWorkDays: 7, sourceWorkTime: 56, knownSourceWorkTime: 56 },
   });
-  assert.match(target.innerHTML, /Ore prenotate in app: 0[,.]0/);
+  assert.match(target.innerHTML, /Ore registrate in app: 0[,.]0/);
   assert.match(target.innerHTML, new RegExp(`${messages.it.kpiBookedHours}[\\s\\S]*?<strong[^>]*>0[,.]0 h</strong>`));
   assert.match(target.innerHTML, new RegExp(`${messages.it.dashOutsideWindow}[\\s\\S]*?<strong>8[,.]0 h</strong>`));
 });
@@ -325,7 +325,7 @@ test('company and operational date range filter the app total across shifts', as
   ] });
   context.coreFilters.bookings = { company: JSON.stringify('Synthetic contractor A'), from: day.operationalDate, to: day.operationalDate };
   const html = context.renderBookings();
-  assert.match(html, /Total hours booked in the app.*3\.5/);
+  assert.match(html, /Total hours logged in the app.*3\.5/);
   assert.equal((html.match(/class="core-day"/g) || []).length, 1);
   assert.doesNotMatch(html, /SYN-002/);
   assert.match(html, /worker record linked to the site attendance entry/);

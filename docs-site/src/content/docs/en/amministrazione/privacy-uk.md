@@ -27,7 +27,7 @@ The relevant supervisory authority is the **Information Commissioner's Office (I
 
 A Site Manager may need to know whether a worker can perform a task without needing diagnoses, medical reports or detailed health information. ICO guidance recommends collecting only necessary information, potentially limited to current or likely future fitness to work, and identifying the applicable condition for health-data processing. Employee consent should not automatically be relied on given the imbalance of power in employment relationships.
 
-Photos, diary notes, incidents, attendance and time bookings can identify workers. `viewer` access in the application does not automatically authorise a client to see every worker's personal information.
+Photos, diary notes, incidents, attendance and time entries can identify workers. `viewer` access in the application does not automatically authorise a client to see every worker's personal information.
 
 ## SiteAssistant limitations to assess
 

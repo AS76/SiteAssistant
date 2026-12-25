@@ -1,24 +1,24 @@
 ---
-title: "Fitness & certifications"
-description: Employee qualifications and training, with expiry and days left.
+title: "Certifications & training"
+description: Employee qualifications, training courses and other certificates, with expiry dates and alerts.
 ---
 
-The **Fitness & certifications** view collects the certifications of the employees on the selected site: qualifications, training courses and other certificates, each with issuer, issue date, expiry and outcome.
+The **Certifications & training** view collects the certifications of the employees on the selected site: qualifications, training courses and other certificates, each with issuer, issue date, expiry and outcome.
 
 Unlike the data that comes from the site systems, certifications are created and maintained in the application. The status is not a stored field: it is computed from the expiry date every time the list is read, so there is nothing to re-align.
 
 ## Reading the certifications
 
-What it is for: knowing who is fit, with which certificate and until when.
+What it is for: knowing who holds a valid certificate and until when.
 
-1. Open **Fitness & certifications** from the navigation, in the **Management** group.
+1. Open **Certifications & training** from the navigation, in the **Management** group.
 2. Read the four counters at the top: **Expired**, **Expiring**, **Valid** and **No expiry**.
 3. Narrow the list with the **Employee**, **Category** and **Status** menus.
 4. Read the table: **Employee**, **Category**, **Certificate**, **Issuer**, **Issued**, **Expires**, **Days left** and **Status**.
 5. Click a header to sort: the first click sorts ascending, the second descending.
 6. Clear the filters to go back to the full list.
 
-The **Employee** column and filter require **Worker names and individual hours**. Users with access to **Fitness & certifications** can still view certification records and counts and use the **Category** and **Status** filters.
+The **Employee** column and filter require **Worker names and individual hours**. Users with access to **Certifications & training** can still view certification records and counts and use the **Category** and **Status** filters.
 
 The list starts sorted by expiry; certificates without an expiry date go last. The four counters count every certification on the site, not only those that pass the filters. In the **Days left** column an already expired certificate shows how many days ago it expired.
 
@@ -26,22 +26,22 @@ The list starts sorted by expiry; certificates without an expiry date go last. T
 
 Above the table, when there are alerts, the **Certifications expiring soon** panel appears. It is read-only: it lists the certificates about to expire, with no commands.
 
-The panel follows the **site reminder window**, the same one used by the counters and the **Status** column. The window is a site setting the owner changes in **Settings**: it is 5 days by default and a value of 0 disables the alerts and the panel disappears.
+The panel follows the **site expiry reminder window**, the same one used by the counters and the **Status** column. The window is a site setting the owner changes in **Settings**: it is 5 days by default and a value of 0 disables the alerts and the panel disappears.
 
 - Rows are ordered by urgency: the ones expiring first come first. At most eight are shown; if there are more, the panel says so and the rest stays in the table, filterable by **Status**.
 - Expired certificates and certificates without an expiry date are not listed: the former are already in the table and in the **Expired** counter, the latter raise no alerts.
-- The panel refreshes when you save, edit or delete a certification, when the owner changes the reminder window and when you reload the view; it requires a connection, like the rest of the view.
+- The panel refreshes when you save, edit or delete a certification, when the owner changes the expiry reminder window and when you reload the view; it requires a connection, like the rest of the view.
 
 ## The statuses
 
 | Status | Meaning |
 | :-- | :-- |
 | Expired | The expiry date is in the past |
-| Expiring | Expires within the site reminder window, today included |
-| Valid | Expires beyond the reminder window |
+| Expiring | Expires within the site expiry reminder window, today included |
+| Valid | Expires beyond the expiry reminder window |
 | No expiry | No expiry date |
 
-The **site reminder window** is the one used by the four counters, by the **Status** column and by the alerts panel: the owner sets it in **Settings**, it is 5 days by default and it accepts values from 0 to 365. With **0** no certificate is **Expiring**: those expiring today stay **Valid**, future ones stay **Valid** and past ones **Expired**. The calculation happens at read time: a certificate becomes **Expiring** and then **Expired** on its own, without anyone updating the row. For a different window on a single read see [REST API](../../riferimento/api/#fitness).
+The **site expiry reminder window** is the one used by the four counters, by the **Status** column and by the alerts panel: the owner sets it in **Settings**, it is 5 days by default and it accepts values from 0 to 365. With **0** no certificate is **Expiring**: those expiring today stay **Valid**, future ones stay **Valid** and past ones **Expired**. The calculation happens at read time: a certificate becomes **Expiring** and then **Expired** on its own, without anyone updating the row. For a different window on a single read see [REST API](../../riferimento/api/#certifications--training).
 
 ## Adding or editing a certificate
 
@@ -88,7 +88,7 @@ Values are the stored ones: for the category you see the code, not the translate
 | Action | Role |
 | :-- | :-- |
 | Read the certifications | owner, editor, verifier |
-| Change the reminder window in **Settings** | owner |
+| Change the expiry reminder window in **Settings** | owner |
 | Add a certificate in the app | owner, editor with **Worker names and individual hours** |
 | Edit or delete a certificate | owner, editor |
 | Read the latest changes | owner, verifier |
@@ -105,4 +105,4 @@ Certifications are personal records: the `viewer` role does not read them. The v
 - **Empty list:** the site has no certifications yet, or the filters combine. Clear the available filters.
 :::
 
-The same rows are available through the API, with the `/api/certifications` endpoints: see [REST API](../../riferimento/api/#fitness).
+The same rows are available through the API, with the `/api/certifications` endpoints: see [REST API](../../riferimento/api/#certifications--training).

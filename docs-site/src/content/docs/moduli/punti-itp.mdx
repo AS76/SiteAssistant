@@ -3,9 +3,9 @@ title: Punti ITP
 description: "Registro dei punti di ispezione e prova: hold e witness, verifica, rilascio, rinuncia e blocco dell'avanzamento."
 ---
 
-La vista **Punti ITP** (*inspection and test plan*) è il registro dei punti di ispezione e prova del cantiere. Vive nell'hub **Assurance**, nel modulo `quality`, spento per impostazione predefinita: i preset **Minimo** e **Standard** non lo concedono, il **Completo** sì; la colonna è nella tabella [Accessi per modulo](../../concetti/utenti-ruoli/#accessi-per-modulo) e l'accesso si concede da lì o con `PUT /api/member-access`. Leggono tutti i membri con il modulo; creano e aggiornano owner, editor e site manager. Verifica, rifiuto, rilascio e rinuncia richiedono la capacità `verify` e spettano a una persona diversa dal creatore del punto. La vista richiede la connessione: offline mostra un avviso e non compone moduli.
+La vista **Punti ITP** (*inspection and test plan*) è il registro dei punti di ispezione e prova del cantiere. Vive nell'hub **Qualità e sicurezza**, nel modulo `quality`, spento per impostazione predefinita: i preset **Minimo** e **Standard** non lo concedono, il **Completo** sì; la colonna è nella tabella [Accessi per modulo](../../concetti/utenti-ruoli/#accessi-per-modulo) e l'accesso si concede da lì o con `PUT /api/member-access`. Leggono tutti i membri con il modulo; creano e aggiornano owner, editor e site manager. Verifica, rifiuto, rilascio e rinuncia richiedono la capacità `verify` e spettano a una persona diversa dal creatore del punto. La vista richiede la connessione: offline mostra un avviso e non compone moduli.
 
-Il modulo `quality` ospita anche i [registri NCR e WIR](../qualita/) e le [rimanenze](../rimanenze/).
+Il modulo `quality` ospita anche i [registri NCR e WIR](../qualita/) e l'[Elenco pendenze](../rimanenze/).
 
 ## Tipi di punto
 

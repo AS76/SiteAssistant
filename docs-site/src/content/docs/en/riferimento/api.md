@@ -9,7 +9,7 @@ If you only use the web app, you do not need this: it is the technical documenta
 
 The API is an HTTP service that the frontend calls directly. There are no API tokens: authentication uses the `sa_session` session cookie, obtained at sign-in and sent automatically by the browser.
 
-**What this page covers.** Checked on 2026-12-22 against the current routes in `server/http.mjs`. This page documents the endpoint families for authentication and account, passkeys, sites and module access, places, assets, tasks, diary, WBS and attendance (schedule baselines and freezes, hours summary, workforce reconciliation), member–worker link, document register, progress, deviations, client messages, correspondence, NCR and WIR, ITP points, punch list, weekly commitments and PPC, handover dossier export, time bookings, cost impacts, procurement and logistics, tools (with reconciliation), fitness for work, HSE, audit register, exceptions, overview and assistant, import status, planning import, attachments, request limits and errors.
+**What this page covers.** Checked on 2026-12-22 against the current routes in `server/http.mjs`. This page documents the endpoint families for authentication and account, passkeys, sites and module access, places, assets, tasks, diary, WBS and attendance (schedule baselines and freezes, hours summary, workforce reconciliation), member–worker link, document register, progress, deviations, client messages, correspondence, NCR and WIR, ITP points, punch list, weekly commitments and PPC, handover dossier export, time entries, cost impacts, procurement and logistics, tools (with reconciliation), certifications and training, HSE, audit register, exceptions, overview and assistant, import status, planning import, attachments, request limits and errors.
 
 **What this page does not cover.** The count is made on the distinct path patterns present in the `server/http.mjs` dispatcher (conditions on `path` and `method`, parameters normalised to `{id}`, query variants that change the response counted as separate patterns); a pattern counts as documented when it is declared on this page, in a table, in the prose or with a declared route prefix. Checked on 2026-12-22: of 315 patterns, 194 are documented on this page and 121 are not. The 121 break down as:
 
@@ -348,7 +348,7 @@ Progress items imported from the site system are visible in the **Site progress*
 | Method | Path | Access | Notes |
 | :-- | :-- | :-- | :-- |
 | GET | `/api/site-progress?site_id=&wbs_id=&include_descendants=true&own=` | member | `wbs_id` selects the exact node by default. `include_descendants=true` also includes descendants in the operational hierarchy. `own=1` narrows the list to the caller's derived perimeter (see below); `own=0` is the default and covers the whole site. Any other value answers `400 VALIDATION_ERROR`. `X-WBS-Scope` is `all`, `exact` or `subtree`. `X-Total-Count` counts items in that scope. |
-| GET | `/api/site-progress/{id}` | member | Item with `booked_hours` (sum of booked hours), `planned_hours` and its steps |
+| GET | `/api/site-progress/{id}` | member | Item with `booked_hours` (sum of hours logged in the app), `planned_hours` and its steps |
 | PATCH | `/api/site-progress/{id}` | owner/editor | `{ planned_hours }`: updates the planned hours only |
 | POST | `/api/site-progress/import` | owner | Promotes a progress snapshot |
 | GET | `/api/progress-types?site_id=` | member | Site progress types |
@@ -552,17 +552,17 @@ Reason codes are `predecessor_incomplete`, `materials`, `equipment`, `crew_avail
 
 PPC is `100 × numerator / denominator` on the frozen snapshot: the numerator counts `mantenuto` commitments with an admissible confirmation, the denominator every snapshot entry. A zero denominator is not a 100%: the answer has `status: "not_applicable"`, `applicable: false`, `percentage: null`. Without a published snapshot the answer has `published: false`, `status: "no_plan"`. If the week has ended and outcomes remain open, the answer is `409 WEEK_OUTCOMES_OPEN` with the count and identifiers of open outcomes; otherwise the status is `provisional` or `consolidated` (`provisional` also while the week has not ended). The answer also exposes `numerator`, `denominator`, `percentage`, `open_outcomes`, `cancellations` by code and `added_after_publication` (`total`, `open`, `kept`): commitments taken after publication stay manageable but outside the denominator.
 
-## Time bookings
+## Time entries
 
-Bookings are also recorded from the **Time bookings** view. All three endpoints require both `bookings` and `workforce_names` in addition to the site roles below.
+Hours are also logged from the **Time entries** view. All three endpoints require both `bookings` and `workforce_names` in addition to the site roles below.
 
 | Method | Path | Access | Notes |
 | :-- | :-- | :-- | :-- |
 | GET | `/api/time-bookings?site_id=&site_progress_item_id=&work_day_id=` | member | Site list, with optional filters |
 | POST | `/api/time-bookings` | owner/editor | `{ work_day_id, site_progress_item_id, hours }` |
-| DELETE | `/api/time-bookings/{id}` | owner/editor | Deletes a booking |
+| DELETE | `/api/time-bookings/{id}` | owner/editor | Deletes a time entry |
 
-Hours are a finite, non-negative number. Attendance and progress item must belong to the **same site** (`TIME_BOOKING_SITE_MISMATCH`), and the same pair has a single booking (`TIME_BOOKING_DUPLICATE`).
+Hours are a finite, non-negative number. Attendance and progress item must belong to the **same site** (`TIME_BOOKING_SITE_MISMATCH`), and the same pair has a single time entry (`TIME_BOOKING_DUPLICATE`).
 
 ## Cost impacts
 
@@ -665,9 +665,9 @@ The read-only preview returns a `revision` digest and suggestions for up to 50 o
 
 Reuse the same `batchId` UUID and content to retry an approval. Applying again returns the previous receipt. The result reports changed and conflicting occurrences for further review. With adoption enabled and Registry access, `GET /api/tools` includes `company_id`, `company_label`, `company_relationship` and `company_archived_at`. `company` and the exact contractor filter keep their original meaning.
 
-## Fitness
+## Certifications & training
 
-Employee certifications are managed from the **Fitness & certifications** view. Reading is open to owners, editors and verifiers; writing to owners and editors. The `viewer` role has no access: certifications are personal records and the response is `403 CERT_FORBIDDEN`.
+Employee certifications are managed from the **Certifications & training** view. Reading is open to owners, editors and verifiers; writing to owners and editors. The `viewer` role has no access: certifications are personal records and the response is `403 CERT_FORBIDDEN`.
 
 | Method | Path | Access | Notes |
 | :-- | :-- | :-- | :-- |
@@ -769,7 +769,7 @@ Rows with `entity_type` `document` and `document_revision` record creation, issu
 
 Each row carries `entity_type`, `entity_id`, `action` (`create`, `update`, `delete`, `read`), `at`, `actor` — the identifier of the user who wrote —, `actor_name` — the user's name, taken from the users table and `null` when the user is no longer present — and `changes`, a JSON object. On `create` it holds the filled fields of the created row; on `delete` the whole row as it was before; on `update` only the fields that changed, as `{ "field": { "from": …, "to": … } }`, without `id`, `site_id`, `created_at`, `updated_at` and `deleted_at`. On `read` it holds `{ "attachment": { "id": …, "filename": … } }`, with `entity_type` `hse_event` or `hse_inspection` and the `entity_id` of the event or inspection: it describes only the object opened, with no copy of the row and no data about people. The metadata list (`GET /api/attachments`) does not write a read. An edit that changes no field is still recorded, with empty `changes`. Purchase order transitions also write the `note` sent into `changes`, when there is one.
 
-The interface uses the same endpoint in the **Latest changes** panel of the HSE, Fitness & certifications and Tools views, with `limit=20` and no `entity_id`; further pages are read with `offset`. Reads of HSE event attachments appear in the panel as the `read` action, with the file name; reads of inspection attachments do not, because the panel filters events, and are read with `entity_type=hse_inspection`.
+The interface uses the same endpoint in the **Latest changes** panel of the HSE, Certifications & training and Tools views, with `limit=20` and no `entity_id`; further pages are read with `offset`. Reads of HSE event attachments appear in the panel as the `read` action, with the file name; reads of inspection attachments do not, because the panel filters events, and are read with `entity_type=hse_inspection`.
 
 Deletion is therefore **logical** for the four deletable types — HSE events, certificates, tools from the register and HSE assets: the row disappears from the lists, the counters and the details and later reads return the module's “not found” code, but it stays readable in the audit register. Legacy medical certificates excluded by H3-6d are the exception: their rows and audit entries stay stored, but those entries are excluded from every register read and count, filtered or unfiltered, pagination included. Dedicated codes of the register: `AUDIT_INVALID` (400) for a non-UUID identifier, an unknown `entity_type` or invalid filters.
 
@@ -835,9 +835,9 @@ The Overview layout is personal per user and per site. `widgets` is a list of 1 
 
 `/api/report` returns the data of the printable report: `site` with `code` and `name`, `generated_at` in UTC, `progress`, `deviations` and `earnedValue`. Each `progress` row has `area`, `items`, `actual`, `planned` and `source` (`computed`, `imported` or `mixed`); each `deviations` row has `area`, `total`, `open`, `closed` and `by_status` with `{ status, count }`. Deviations are grouped by PLC area (`plc_area`, otherwise `Senza sezione`) and sorted by total descending; `closed` adds `closed` and `rejected`, while a missing status stays open.
 
-`earnedValue` has `available` (false when planned hours are missing, with `reason: "NO_PLANNED_HOURS"`), `bac_hours`, `ev_hours`, `pv_hours`, `ac_hours`, `cpi`, `spi`, `items_total`, `items_without_hours` and `by_section` (with `section`, `ev_hours`, `pv_hours`, `bac_hours` and `cpi`). BAC is the sum of the planned hours of the items or linked WBS nodes; `EV = BAC × actual progress / 100`, `PV = BAC × planned progress / 100`, `AC` is the sum of booked hours; `CPI = EV / AC` and `SPI = EV / PV`, `null` when the denominator is zero or missing.
+`earnedValue` has `available` (false when planned hours are missing, with `reason: "NO_PLANNED_HOURS"`), `bac_hours`, `ev_hours`, `pv_hours`, `ac_hours`, `cpi`, `spi`, `items_total`, `items_without_hours` and `by_section` (with `section`, `ev_hours`, `pv_hours`, `bac_hours` and `cpi`). BAC is the sum of the planned hours of the items or linked WBS nodes; `EV = BAC × actual progress / 100`, `PV = BAC × planned progress / 100`, `AC` is the sum of hours logged in the app; `CPI = EV / AC` and `SPI = EV / PV`, `null` when the denominator is zero or missing.
 
-The dashboard includes `workDays` (only `operationalDate` and `workTime`, preserving `null`) and `hoursCoverage`: full-period app bookings (`appBookedHours`), booking operational date bounds (`bookedFrom`, `bookedTo`), workday count (`workDays`) and days with source hours (`sourceWorkDays`). `sourceWorkTime` is a total only when every workday has source hours; otherwise it is `null`. `knownSourceWorkTime` sums known days only, or is `null` when none are known. Each week in `hours` exposes `hours` for display and `hoursExact` for calculations: the window total is the sum of `hoursExact` over the displayed weeks. These facts cover all site workdays, including days without bookings. Missing hours are never replaced with zero. The KPI keeps the last six available weeks; the full-period total and hours outside the window are shown separately. `earnedValue` calculations are unchanged and use all app bookings. Source hours do not prove that all hours have been booked.
+The dashboard includes `workDays` (only `operationalDate` and `workTime`, preserving `null`) and `hoursCoverage`: full-period hours logged in the app (`appBookedHours`), time entry operational date bounds (`bookedFrom`, `bookedTo`), workday count (`workDays`) and days with source hours (`sourceWorkDays`). `sourceWorkTime` is a total only when every workday has source hours; otherwise it is `null`. `knownSourceWorkTime` sums known days only, or is `null` when none are known. Each week in `hours` exposes `hours` for display and `hoursExact` for calculations: the window total is the sum of `hoursExact` over the displayed weeks. These facts cover all site workdays, including days without time entries. Missing hours are never replaced with zero. The KPI keeps the last six available weeks; the full-period total and hours outside the window are shown separately. `earnedValue` calculations are unchanged and use all app bookings. Source hours do not prove that all hours have been booked.
 
 ## Import status
 
@@ -912,7 +912,7 @@ Every request to `/api/` consumes a one-minute sliding-window limit: **600 reque
 
 All counters are in memory and **per Node process**, cleared by a restart. The supported deployment is one Node process per application instance; there is no shared cross-worker or cross-instance budget and no database or Redis limiter. Multi-process or multi-instance operation needs external reverse-proxy limiting or a separate future implementation mandate, which is not implemented.
 
-The **tasks**, **diary**, **deviations**, **site progress**, **time bookings** and **audit register** lists accept `limit` (default **50**, maximum **200**) and `offset` (default 0). Non-integer or out-of-range values are rejected with `400 VALIDATION_ERROR`. The response stays an array; the total, the applied limit and the offset arrive in the `X-Total-Count`, `X-Limit` and `X-Offset` headers. The application asks for 200 rows on the views that load the whole list, so no view loses records.
+The **tasks**, **diary**, **deviations**, **site progress**, **time entries** and **audit register** lists accept `limit` (default **50**, maximum **200**) and `offset` (default 0). Non-integer or out-of-range values are rejected with `400 VALIDATION_ERROR`. The response stays an array; the total, the applied limit and the offset arrive in the `X-Total-Count`, `X-Limit` and `X-Offset` headers. The application asks for 200 rows on the views that load the whole list, so no view loses records.
 
 ## Errors
 

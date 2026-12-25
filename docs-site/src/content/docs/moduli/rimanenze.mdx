@@ -1,9 +1,9 @@
 ---
 title: Elenco pendenze
-description: "Registro delle rimanenze (punch list): gravità, responsabile, area, verifica, chiusura e blocco di rilascio e uso dell'area."
+description: "Registro dell'Elenco pendenze (punch list): gravità, responsabile, area, verifica, chiusura e blocco di rilascio e uso dell'area."
 ---
 
-La vista **Elenco pendenze** (*punch list*) è il registro dei lavori residui di un luogo o di un asset del cantiere. Vive nell'hub **Assurance**, nel modulo `quality`, spento per impostazione predefinita: i preset **Minimo** e **Standard** non lo concedono, il **Completo** sì; la colonna è nella tabella [Accessi per modulo](../../concetti/utenti-ruoli/#accessi-per-modulo) e l'accesso si concede da lì o con `PUT /api/member-access`. Leggono tutti i membri con il modulo; creano e aggiornano owner, editor e site manager. Verifica, chiusura, respingimento e verifica fallita richiedono la capacità `verify`. La vista richiede la connessione: offline mostra un avviso e non compone moduli.
+La vista **Elenco pendenze** (*punch list*) è il registro dei lavori residui di un luogo o di un asset del cantiere. Vive nell'hub **Qualità e sicurezza**, nel modulo `quality`, spento per impostazione predefinita: i preset **Minimo** e **Standard** non lo concedono, il **Completo** sì; la colonna è nella tabella [Accessi per modulo](../../concetti/utenti-ruoli/#accessi-per-modulo) e l'accesso si concede da lì o con `PUT /api/member-access`. Leggono tutti i membri con il modulo; creano e aggiornano owner, editor e site manager. Verifica, chiusura, respingimento e verifica fallita richiedono la capacità `verify`. La vista richiede la connessione: offline mostra un avviso e non compone moduli.
 
 ## Che cosa registra una rimanenza
 
@@ -13,7 +13,7 @@ La vista **Elenco pendenze** (*punch list*) è il registro dei lavori residui di
 - **un solo responsabile**: una squadra o un'impresa del registro del cantiere, non entrambi;
 - **data di richiesta** facoltativa; se assente, conta l'istante di creazione.
 
-L'elenco ha filtri per stato, gravità e area e mostra al massimo **500** rimanenze: oltre quel limite la vista lo dichiara e invita a restringere i filtri. Sopra l'elenco un riepilogo conta le rimanenze aperte, quelle bloccanti aperte e la ripartizione per gravità.
+L'elenco ha filtri per stato, gravità e area e mostra al massimo **500** voci: oltre quel limite la vista lo dichiara e invita a restringere i filtri. Sopra l'elenco un riepilogo conta le rimanenze aperte, quelle bloccanti aperte e la ripartizione per gravità.
 
 La modifica è possibile solo in stato `open`; area e data di richiesta non sono modificabili. Ridurre la gravità da `blocking` a `major` o `minor` richiede la capacità `verify`.
 
@@ -47,6 +47,6 @@ Solo `closed` e `rejected` sbloccano l'area. Le rimanenze `major` e `minor` non 
 
 ## Conteggi sulle aree
 
-La vista [Aree](../aree/) mostra per ogni area pubblicata nei fascicoli di consegna i conteggi delle rimanenze aperte, delle bloccanti aperte e la ripartizione `blocking` / `major` / `minor`; se c'è una rimanenza bloccante non chiusa compare il contrassegno **Area bloccata da rimanenze**. Da lì, chi ha il modulo `quality` e può scrivere trova **Crea punch item per questa area**, che apre il modulo con area già compilata.
+La vista [Aree](../aree/) mostra per ogni area pubblicata nei fascicoli di consegna i conteggi delle rimanenze aperte, delle bloccanti aperte e la ripartizione `blocking` / `major` / `minor`; se c'è una rimanenza bloccante non chiusa compare il contrassegno **Area bloccata da pendenze aperte**. Da lì, chi ha il modulo `quality` e può scrivere trova **Crea punch item per questa area**, che apre il modulo con area già compilata.
 
 Una rimanenza bloccante aperta su un'area di un fascicolo pubblicato è segnalata in modo critico dalla regola **Elenco pendenze bloccanti aperte** della vista [Eccezioni](../eccezioni/). Vedi [Fascicolo di consegna](../fascicolo-consegna/) e [Registri qualità](../qualita/).

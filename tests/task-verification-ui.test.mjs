@@ -14,10 +14,10 @@ const task = {
 const labels = {
   it: { verify: 'Verifica', reject: 'Respingi', resume: 'Riprendi',
     hint: 'Spiega cosa deve essere rifatto. L’attività torna in corso.',
-    denied: 'Solo il verificatore assegnato o il titolare possono verificare o respingere.' },
+    denied: 'Solo il verificatore assegnato o l’amministratore possono verificare o respingere.' },
   en: { verify: 'Verify', reject: 'Reject', resume: 'Resume',
     hint: 'Explain what must be redone. The task returns to in progress.',
-    denied: 'Only the assigned verifier or the owner can verify or reject.' },
+    denied: 'Only the assigned verifier or the site administrator can verify or reject.' },
 };
 
 function control(dataset = {}) {
