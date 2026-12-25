@@ -359,7 +359,9 @@ test('concurrent invitations for a normalized email yield one invite and a 409 s
     f.invite(' INVITEE@EXAMPLE.INVALID ', undefined, { request_id: requestId }),
   ]);
   t.assert.deepStrictEqual(results.map(r => r.status).sort(), [201, 409]);
-  t.assert.match(results.find(r => r.status === 409).body.error, /Revoke/);
+  // The race can hit either the duplicate-account guard or the single-use
+  // approved-request gate: both are valid 409 answers, and only one invite exists.
+  t.assert.match(results.find(r => r.status === 409).body.error, /Revoke|not approved for issuance/);
   t.assert.strictEqual(f.mail.length, 1);
 });
 
