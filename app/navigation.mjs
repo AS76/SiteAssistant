@@ -1,4 +1,4 @@
-import { NAV_HUBS, navHubs, visibleModules } from './domain.mjs';
+import { NAV_HUBS, navHubs, roleVisibleViews, visibleModules } from './domain.mjs';
 
 // Every view the shell can route to, plus `sites`, which stays out of the
 // hubs (D4) and is reachable from the "more" sheet and the overview.
@@ -46,18 +46,18 @@ export function renderSubStrip({ hub, view, icon, t }) {
     `<a href="#${key}"${view === key ? ' aria-current="page"' : ''}>${icon(key)}<span>${t(navLabel(key, { compact: true }))}</span></a>`).join('');
 }
 
-export function renderMobileNav({ modules, view, icon, t }) {
-  const items = visibleModules(MOBILE_BAR, modules);
+export function renderMobileNav({ modules, view, icon, t, role = null }) {
+  const items = roleVisibleViews(visibleModules(MOBILE_BAR, modules), role);
   const moreActive = !items.includes(view);
   return items.map(key =>
     `<a href="#${key}"${view === key ? ' aria-current="page"' : ''}>${icon(key)}<span>${t(navLabel(key, { compact: true }))}</span></a>`).join('')
     + `<button type="button" class="nav-more${moreActive ? ' active' : ''}" data-command="more-nav" aria-haspopup="dialog">${icon('more')}<span>${t('more')}</span></button>`;
 }
 
-export function renderMoreMenu({ modules, icon, t }) {
-  const bar = visibleModules(MOBILE_BAR, modules);
-  const top = visibleModules(MORE_TOP, modules);
-  const sections = navHubs(modules)
+export function renderMoreMenu({ modules, icon, t, role = null }) {
+  const bar = roleVisibleViews(visibleModules(MOBILE_BAR, modules), role);
+  const top = roleVisibleViews(visibleModules(MORE_TOP, modules), role);
+  const sections = navHubs(modules, role)
     .map(hub => ({ ...hub, items: hub.items.filter(key => !bar.includes(key) && !MORE_TOP.includes(key)) }))
     .filter(hub => hub.items.length);
   return top.map(key =>
