@@ -274,3 +274,4 @@ import './workflow-policy.test.mjs';
 import './content-scan.test.mjs';
 import './docs-privacy-claims.test.mjs';
 import './docs-version.test.mjs';
+import './f18-currency.test.mjs';
