@@ -561,6 +561,13 @@ test('worker excludes auth, POST, registry assignment history, binary and unrela
   assert.equal((await f.dispatch('fetch', { request: new Request(request, { cache: 'reload' }) })).status, 403);
   assert.equal(f.notices[0].type, 'offline-access-denied');
   assert.equal(f.notices[0].code, 'MODULE_FORBIDDEN');
+  // F-22: a revoked membership answers 404 SITE_NOT_FOUND — a denial as well.
+  f.state.network = async () => Response.json({ error: 'Site not found', code: 'SITE_NOT_FOUND' }, { status: 404 });
+  const revoked = await f.dispatch('fetch', { request: new Request(request, { cache: 'reload' }) });
+  assert.equal(revoked.status, 404);
+  assert.equal(f.notices.at(-1).type, 'offline-access-denied');
+  assert.equal(f.notices.at(-1).status, 404);
+  assert.equal(f.notices.at(-1).code, 'SITE_NOT_FOUND');
   const networkOnly = [`${baseUrl}/api/auth/me`, `${baseUrl}/api/auth/reset`, `${baseUrl}/api/auth/activate/context`, `${baseUrl}/api/attachments/file`,
     `${baseUrl}/api/tasks/task-id?include=assignment_history`, 'https://other.invalid/api/tasks'];
   for (const url of networkOnly) await f.dispatch('fetch', { request: new Request(url) });
