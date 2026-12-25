@@ -257,7 +257,7 @@ test('an allClear with uncovered areas says partial coverage and never all clear
       complete: false,
     },
   }, ctx('it'));
-  assert.match(unknown, /Regola sconosciuta[\s\S]*Modulo · Proprietario non determinato · Vista non determinata/);
+  assert.match(unknown, /Regola sconosciuta[\s\S]*Modulo · Amministratore non determinato · Vista non determinata/);
   assert.match(unknown, /Area non dichiarata[\s\S]*Motivo non disponibile · Priorità non disponibile/);
   assert.doesNotMatch(unknown, /exceptions[A-Z_]/);
 });
