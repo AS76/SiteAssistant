@@ -12,7 +12,7 @@ This page describes the currently published version. It is deliberately explicit
 - Per-site roles: `owner`, `editor`, `verifier`, `viewer`.
 - Per-site module access preset: **Minimal**, **Standard** or **Full**, chosen by the owner in **Settings**. The preset only defines the default access of members without an explicit decision in the [Module access](../../concetti/utenti-ruoli/#module-access) table. A new site starts on **Minimal**; existing sites without a preset were moved to **Standard** by migration 113.
 - Site creation reserved to owners; unique code.
-- Tasks with separate executor and reviewer, priority, due date, area, company and ordinary or corrective type; the **Light tasks** view closes and reopens ordinary ones with a single command.
+- Tasks with separate executor and verifier, priority, due date, area, company and ordinary or corrective type; the **Light tasks** view closes and reopens ordinary ones with a single command.
 - Status transitions with notes, reasons and history. From the task details you can verify, reject or resume work when the button is available.
 - Separate review: whoever executes cannot close their own work.
 - Diary per operational day and shift, with plan, actual results, blockers and next step. You can record past shifts, correct entries and view their history online according to the [Diary permissions](../../moduli/diario/).
@@ -23,7 +23,7 @@ This page describes the currently published version. It is deliberately explicit
 - **Documents** view: the site's document register with immutable revisions, issuing and withdrawal. The `documents` module is off in the **Minimal** and **Standard** presets, granted by **Full**, and is granted from the **Module access** table; members with the module read it, owners and editors write. It requires a connection. See [Document register](../../moduli/documenti/).
 - **Correspondence** view: the site's register of formal communications — RFIs, instructions, notices, letters and transmittals, incoming or outgoing — with recorded transmissions, immutable snapshots and flagged deadlines. A transmission is a recorded fact, not a send: the application dispatches no mail. It lives in the `documents` module, off in the **Minimal** and **Standard** presets and granted by **Full**: every member with the module can read, only owners and editors write. It requires a connection. See [Correspondence](../../moduli/corrispondenze/).
 - **Tools** view: a register by contractor, status and location, with create, edit and delete in the interface.
-- **Fitness** view: employee qualifications and training, with expiry, days left and a computed status; owners, editors and verifiers read it, owners and editors write. A read-only panel flags expiring certifications; the reminder window is configurable by the owner in **Settings** (5 days by default, 0 disables the alerts) and the counters, the **Status** column and the panel all follow the same window. The structured **medical** category is excluded from this release: the category menu offers qualification, training and other, legacy medical rows are preserved in the database but not shown, and nothing is deleted automatically.
+- **Fitness & certifications** view: employee qualifications and training, with expiry, days left and a computed status; owners, editors and verifiers read it, owners and editors write. A read-only panel flags expiring certifications; the reminder window is configurable by the owner in **Settings** (5 days by default, 0 disables the alerts) and the counters, the **Status** column and the panel all follow the same window. The structured **medical** category is excluded from this release: the category menu offers qualification, training and other, legacy medical rows are preserved in the database but not shown, and nothing is deleted automatically.
 - **HSE** view: a separate register of near misses, accidents and observations, with date, type, severity, location, a count of people involved and measures; no health data. Owners, editors and verifiers read it, owners and editors write; saved events accept attachments and every opening of an HSE attachment stays in the audit register.
 - **Procurement** view: site purchase orders with supplier, date, lines, quantities, statuses and a link to the project structure, with creation, editing and status changes; the **Packages** and **Shipments** tabs show the packed units and the shipments with their receipts. The `logistics` module is off in the **Minimal** and **Standard** presets, granted by **Full**, and is granted in the **Module access** table; every member with the module reads, owners and editors write. The demo sites contain two orders per site.
 - **Reporting** view: a read-only summary of the latest complete bundle per project scope, with counts by family, declared export date, load date and time and quality issues; counts only, with no detail rows. The `reporting` module is on in the **Standard** and **Full** presets, not in **Minimal**, and is cleared or granted in the **Module access** table; every role reads, no role writes. It needs the reporting database connection configured on the server.
@@ -69,14 +69,14 @@ This page describes the currently published version. It is deliberately explicit
 - Acceptance criteria, long descriptions and checklists on tasks.
 - Signatures in the interface.
 - Notifications, calendar and maps.
-- Offline operation of the core module views (Deviations, Site progress, Time bookings, Cost impacts, Tools, Fitness, HSE, Procurement, Correspondence, ITP points, Punch list, Weekly lookahead, Exceptions): they require a connection.
+- Offline operation of the core module views (Deviations, Site progress, Time bookings, Cost impacts, Tools, Fitness & certifications, HSE, Procurement, Correspondence, ITP points, Punch list, Weekly lookahead, Exceptions): they require a connection.
 - Connectors to ERP, Primavera P6 or other systems.
 - Server-generated site PDF reports: the PDF summary in the handover dossier export package is part of the dossier.
 
 ## Limits to know
 
 - The completion evidence is a **text note**, not an attachment.
-- The executor and reviewer are entered as **free-text names**, not linked to accounts.
+- The executor and verifier are entered as **free-text names**, not linked to accounts.
 - Site dates are descriptive: they do not prevent entries outside the range.
 - Each diary entry keeps the site's time zone and cutoff recorded when it was created.
 - Printing uses the browser: the appearance depends on the browser and the chosen margins.
