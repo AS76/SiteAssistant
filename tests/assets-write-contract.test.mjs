@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import { replaceAsset } from '../server/assets.mjs';
 import { createServer } from '../server/http.mjs';
-import { saveModuleAccess } from '../server/module-access.mjs';
+import { moduleAllowed, saveModuleAccess } from '../server/module-access.mjs';
 import { createPlace } from '../server/places.mjs';
 import { createSite } from '../server/repository.mjs';
 import { authFixture, requestListener } from './helpers/auth.mjs';
@@ -173,6 +173,40 @@ async function checkWriteContract(t, { db, close }) {
     }
     assert.equal((await detail(outgoing.id)).revision, 3);
     assert.equal((await audit(outgoing.id)).length, 3);
+  });
+
+  // F-14: assets_write is module visibility, not authority. The owner can grant
+  // the flag to a viewer or a verifier, and the server must still refuse every
+  // write, because writing an asset requires an edit role. The flag is asserted
+  // first, so the refusal cannot come from a missing module grant.
+  await t.test('an explicit assets_write grant never lets a viewer or verifier write', async () => {
+    // A site of its own, so the grant never leaks into the other cases: the same
+    // four fixture accounts join it with the roles they already hold.
+    const grantSite = await newSite('Example grant site');
+    for (const role of ['owner', 'editor', 'verifier', 'viewer']) {
+      await db.run('INSERT INTO site_members (site_id, user_id, role) VALUES (?, ?, ?)', grantSite.id, users[role].id, role);
+    }
+    const grantRoom = await createPlace(db, { siteId: grantSite.id, name: 'Example grant room', kind: 'room' }, users.owner);
+    const input = inputFor('SYN-GRANT', { siteId: grantSite.id });
+    const created = await create(input, { key: randomUUID() });
+    assert.equal(created.status, 201);
+    const { id, revision } = created.body;
+    const update = { revision, name: 'Reader revision' };
+    for (const role of ['viewer', 'verifier']) {
+      await saveModuleAccess(db, { siteId: grantSite.id, memberId: users[role].id, module: 'assets_write', allowed: true }, users.owner);
+      assert.equal(await moduleAllowed(db, grantSite.id, users[role], 'assets_write'), true, `${role} holds the assets_write flag`);
+      assert.equal((await api(`/${id}`, { role })).status, 200, `${role} still reads the asset`);
+      const key = randomUUID();
+      expectError(await create(inputFor(`SYN-GRANT-${role}`, { siteId: grantSite.id }), { role, key }), 403, 'FORBIDDEN');
+      expectError(await edit(id, update, { role, key }), 403, 'FORBIDDEN');
+      expectError(await api(`/${id}/install`, { method: 'POST', role, key,
+        body: { revision, placeId: grantRoom.id, effectiveAt: installation } }), 403, 'FORBIDDEN');
+      assert.equal(await savedKey(key), undefined, `${role}: a refused write stores no idempotency key`);
+    }
+    const unchanged = await detail(id);
+    assert.equal(unchanged.revision, revision, 'no refused write advanced the revision');
+    assert.equal(unchanged.name, input.name, 'no refused write changed the asset');
+    assert.equal((await audit(id)).length, 1, 'only the owner creation is audited');
   });
 
   await t.test('write and replay respect membership, module access and sandbox isolation', async () => {

@@ -93,6 +93,23 @@ test('every linked Northline account is named after the person it links to', () 
   }
 });
 
+// F-14: the three viewer accounts are not appointments. They hold one
+// authorising role on both sites and no explicit module row, so a name that
+// reads as a review appointment would promise an authority the seed does not
+// grant. The names declare the viewer role; logins, emails, ids, roles and
+// module access are unchanged (the roles are pinned by email further down).
+test('the seeded viewer accounts declare the viewer role instead of a review appointment', () => {
+  const dataset = buildDataset();
+  const viewers = Object.fromEntries(dataset.get('users')
+    .filter(user => user.email.startsWith('viewer'))
+    .map(user => [user.email, user.name]));
+  assert.deepEqual(viewers, {
+    'viewer@northline.invalid': 'Northline Portfolio viewer',
+    'viewer.schedule@northline.invalid': 'Northline Schedule viewer',
+    'viewer.logistics@northline.invalid': 'Northline Logistics viewer',
+  });
+});
+
 test('Northline rows are coherent and reapply/reset preserve the five existing demo sites', t => withDemoEnvironment(async () => {
   const db = await wbsDatabase(t, 'sqlite');
   await provisionDemoFixture(db);
