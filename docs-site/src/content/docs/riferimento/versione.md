@@ -13,7 +13,7 @@ Con la release stabile `v0.2.0` (tag creato il 2026-12-12):
 |---|---|
 | Release | `v0.2.0` (release stabile) |
 | Commit applicativo della release | `e3132a15` (v0.1.1 `e7ff44cf` + refresh Rev2 #290 + polish #292) |
-| Asset statici | `siteassistant-v15-148` (valore corrente in `app/sw.js`) |
+| Asset statici | `siteassistant-v15-149` (valore corrente in `app/sw.js`) |
 | Schema database | `127` (ultima migrazione nel repository; l'applicazione applica le migrazioni all'avvio) |
 | Documentazione della release | allineata al commit `e3132a15` |
 | Release pubblicata precedente | `v0.1.1` (`e7ff44cf`, 2026-12-12) |
@@ -24,7 +24,7 @@ Le righe **Asset statici** e **Schema database** riportano i valori correnti del
 
 ## Come verificare
 
-- Aprire `<URL_INSTALLAZIONE>/sw.js` e cercare `siteassistant-v15-148`, dove `<URL_INSTALLAZIONE>` è l'indirizzo dell'installazione fornito dall'operatore.
+- Aprire `<URL_INSTALLAZIONE>/sw.js` e cercare `siteassistant-v15-149`, dove `<URL_INSTALLAZIONE>` è l'indirizzo dell'installazione fornito dall'operatore.
 - Aprire `<URL_API>/api/health`, dove `<URL_API>` è l'URL di base dell'API fornito dall'operatore insieme all'indirizzo dell'installazione: deve rispondere `200` con `"status":"ok"` e `"auth_bypass":false`.
 - Leggere lo schema applicato all'ambiente interrogando la tabella delle migrazioni, `select max(version) from schema_migrations` (con PostgreSQL la tabella sta nello schema configurato per la connessione): il numero nel repository è `127`, quello di un ambiente può essere uguale o inferiore, perché le migrazioni si applicano all'avvio.
 - Aprire la pagina [API REST](../../riferimento/api/) per il contratto pubblico.
