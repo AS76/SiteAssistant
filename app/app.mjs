@@ -58,7 +58,8 @@ import { migrateStorageManifest, noticeAcknowledgementKey } from './storage-mani
 
 const api = createApi({ baseUrl: new URL(document.querySelector('meta[name=siteassistant-api-base]')?.content || DEFAULT_BASE_URL, location.href).href, onUnauthorized: () => { if (session) sessionExpiredNotice = true; clearSession(true); } });
 const freshApi = createApi({ baseUrl: api.baseUrl, fresh: true, onUnauthorized: () => { if (session) sessionExpiredNotice = true; clearSession(true); } });
-// Display preferences live in this browser: currency and number formatting for money fields.
+// Display preferences live in this browser: number separators, and a currency that applies
+// only to amounts whose record declares one.
 const PREF_KEY = 'siteassistant-prefs';
 let prefs = (() => {
   const defaults = { version: 2, currency: 'EUR', separators: 'auto' };
@@ -70,9 +71,11 @@ let prefs = (() => {
 })();
 const savePrefs = () => { try { localStorage.setItem(PREF_KEY, JSON.stringify(prefs)); } catch { /* private mode */ } };
 savePrefs();
-const money = value => {
+// Amounts carry a currency only when the record declares one: the display preference is
+// never injected into a field that does not declare a currency, so the number stays neutral.
+const money = (value, currency = null) => {
   if (value == null || value === '') return t('coreUnknown');
-  try { return esc(formatDisplayNumber(value, { kind: 'money', language: ['it', 'en'].includes(prefs.separators) ? prefs.separators : language, currency: prefs.currency })); }
+  try { return esc(formatDisplayNumber(value, { kind: 'money', language: ['it', 'en'].includes(prefs.separators) ? prefs.separators : language, currency })); }
   catch { return esc(value); }
 };
 
