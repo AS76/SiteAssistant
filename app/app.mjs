@@ -2122,7 +2122,7 @@ function renderSites() {
   if (role() === 'owner' && siteId) {
     const modules = ownerAccessModules();
     const members = state.memberAccess?.[siteId]?.members || [];
-    $('#main').insertAdjacentHTML('beforeend', `<section class="panel module-access"><div class="panel-body"><h2>${t('moduleAccess')}</h2><p>${t('moduleAccessHint')}</p><div class="table-scroll"><table><thead><tr><th scope="col">${t('accessMember')}</th>${modules.map(module => `<th scope="col">${t(module)}</th>`).join('')}</tr></thead><tbody>${members.map(member => `<tr><th scope="row">${esc(member.name)}<br><small>${esc(member.email)} · ${esc(member.role === 'owner' ? t('accessOwner') : member.role === 'demo_user' ? t('responsibleRole_demo_user') : member.role)}</small></th>${modules.map(module => {
+    $('#main').insertAdjacentHTML('beforeend', `<section class="panel module-access"><div class="panel-body"><h2>${t('moduleAccess')}</h2><p>${t('moduleAccessHint')}</p><div class="table-scroll"><table><thead><tr><th scope="col">${t('accessMember')}</th>${modules.map(module => `<th scope="col">${t(module)}</th>`).join('')}</tr></thead><tbody>${members.map(member => `<tr><th scope="row">${esc(member.name)}<br><small>${esc(member.email)} · ${esc(member.role === 'owner' ? t('accessOwner') : t(`responsibleRole_${member.role}`))}</small></th>${modules.map(module => {
       const assetWriteExcluded = module === 'assets_write' && ['viewer', 'verifier'].includes(member.role);
       const locked = ['owner', 'demo_user'].includes(member.role) || ['sites', 'overview'].includes(module);
       const excluded = assetWriteExcluded || (module === 'registry' && member.role === 'demo_user');
