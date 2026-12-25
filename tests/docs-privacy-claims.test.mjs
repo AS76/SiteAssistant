@@ -312,11 +312,12 @@ const BANNED = [
   { id: 'M12b', file: 'amministrazione/privacy-demo-informativa.md', phrase: 'vengono cancellati dopo 30 giorni' },
   { id: 'M12b', file: 'en/amministrazione/privacy-demo-informativa.md', phrase: 'are deleted after 30 days' },
 
-  // M6-D1: the manual pages must not describe a public evaluation service or a
-  // public demo as if the project operated one, and must not claim that a hosted
-  // demo was retired: a hosted demo, where an operator runs one, belongs to that
-  // operator.
+  // M6-D1: the manual pages and the README must not describe a public evaluation
+  // service or a public demo as if the project operated one, and must not claim
+  // that a hosted demo was retired: a hosted demo, where an operator runs one,
+  // belongs to that operator.
   { id: 'M6', file: 'README.md', phrase: 'Public promotion of the hosted evaluation environment is paused' },
+  { id: 'M6', file: 'README.md', phrase: 'The hosted demo has been retired' },
   { id: 'M6', file: 'amministrazione/privacy-responsabilita.md', phrase: 'La demo pubblica deve essere utilizzata soltanto con dati sintetici' },
   { id: 'M6', file: 'en/amministrazione/privacy-responsabilita.md', phrase: 'Use the public demo only with synthetic, non-confidential data.' },
   { id: 'M6', file: 'amministrazione/privacy-checklist.md', phrase: 'Non caricare dati personali o contrattuali reali nella demo pubblica.' },
@@ -581,10 +582,10 @@ const REQUIRED = [
   { id: 'M2', file: 'en/amministrazione/privacy-responsabilita.md', phrase: 'there is no per-user switch' },
 
   // M6-D1: no public environment by default and no retirement claim in the
-  // manual pages, separated maintainer/controller roles and a privacy contact
-  // distinct from the technical/product/security contact.
-  { id: 'M6', file: 'README.md', phrase: 'The hosted demo has been retired' },
-  { id: 'M6', file: 'README.md', phrase: 'does not offer a public evaluation environment' },
+  // manual pages and the README, separated maintainer/controller roles and a
+  // privacy contact distinct from the technical/product/security contact.
+  { id: 'M6', file: 'README.md', phrase: 'The project neither promises nor operates a public evaluation environment by default' },
+  { id: 'M6', file: 'README.md', phrase: 'is operated by whoever makes it available and accepts only synthetic data' },
   { id: 'M6', file: 'README.md', phrase: 'not a controller, processor or DPO' },
   { id: 'M6', file: 'README.md', phrase: 'docs-site/templates/titolare-privacy.md' },
   { id: 'M6', file: 'README.md', phrase: 'docs-site/templates/titolare-privacy.en.md' },
